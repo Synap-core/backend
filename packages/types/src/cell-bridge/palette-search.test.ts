@@ -91,6 +91,35 @@ describe("paletteSearchAnswer", () => {
     expect(JSON.stringify(a)).not.toContain("SECRET");
   });
 
+  it("keeps what the grammar applied, and leaves it absent from an older pod", () => {
+    const a = paletteSearchAnswer({
+      ...good,
+      understood: {
+        kinds: ["task"],
+        viewTypes: [],
+        rest: "acme",
+        filters: { status: ["open"], tags: [] },
+        excludeFilters: { status: ["done"], tags: ["old", 7] },
+        phrases: ["road map"],
+        exclude: ["draft"],
+      },
+    });
+    expect(a.understood).toEqual({
+      kinds: ["task"],
+      viewTypes: [],
+      rest: "acme",
+      filters: { status: ["open"], tags: [] },
+      excludeFilters: { status: ["done"], tags: ["old"] },
+      phrases: ["road map"],
+      exclude: ["draft"],
+    });
+    // A pod before the grammar read none of them: absent, never an empty list.
+    const old = paletteSearchAnswer(good).understood;
+    expect(old).toEqual({ kinds: ["finding"], viewTypes: [], rest: "road" });
+    expect(old).not.toHaveProperty("filters");
+    expect(old).not.toHaveProperty("exclude");
+  });
+
   it("an answer without rows or sources was not a search: it throws", () => {
     expect(() => paletteSearchAnswer({})).toThrow();
     expect(() =>

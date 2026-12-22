@@ -328,6 +328,52 @@ export function classify({ shards, baseline, root = REPO_ROOT }) {
   return { rerun: out.filter((s) => s.suspect).map((s) => s.k), shards: out };
 }
 
+/**
+ * CERTAIN RED (fail-fast design, 2026-12-19): may ONE shard, alone, know that
+ * the judge ("Full suite") will fail? Yes when, after its in-job retry, it
+ * holds a final new failure (finalNewFailures: not in the baseline, not
+ * passed on the retry) that main's base does not also fail (`redAtBase`,
+ * the selection's list, which the judge also excuses) and that is NOT the
+ * timeout shape (infraShape). Such a shard is never infra-suspect (classify
+ * re-runs a shard only when every failure has the timeout shape), so its own
+ * reports reach the judge, which counts the file as `new-failure`: the
+ * verdict is the judge's, only earlier. A timeout or hook failure keeps the
+ * slow path (the infra re-run may rescue it); no report (a crash) or an
+ * empty one is not certain. Same inputs as finalNewFailures; one shard.
+ * Returns { certain, reasons: string[] }: the certain failures as
+ * "file: first line", else why not. Pure.
+ *
+ * Consumers (to come): a shard step "Shard verdict (certain red only)" in
+ * .github/workflows/ci.yml, merge_group only, behind QUEUE_FAIL_FAST.
+ */
+export function certainRed({
+  reports,
+  retries = [],
+  baseline,
+  redAtBase = new Set(),
+  root = REPO_ROOT,
+}) {
+  if (!reports?.length) return { certain: false, reasons: ["no report"] };
+  const failures = finalNewFailures({ reports, retries, baseline, root });
+  const fresh = failures.filter((f) => !redAtBase.has(f.file));
+  const code = fresh.filter((f) => !f.infra);
+  if (code.length)
+    return {
+      certain: true,
+      reasons: code.map((f) => `${f.file}: ${f.reason}`),
+    };
+  return {
+    certain: false,
+    reasons: [
+      fresh.length
+        ? `every new failure is a timeout or a hook failure: ${fresh.map((f) => f.file).join(", ")}`
+        : failures.length
+          ? `every new failure is red at base: ${failures.map((f) => f.file).join(", ")}`
+          : "no new failure",
+    ],
+  };
+}
+
 const med = (s) =>
   s.median == null
     ? "no other shard measured"
@@ -398,8 +444,65 @@ export function parseRerun(value) {
   return v;
 }
 
+/**
+ * `certain-red --report=<shard report dir> [--selection=<selection.json>]
+ * [--shard=k]`: the shard step's verdict. Returns the exit code: 1 only when
+ * certainRed says so (the file and reason are printed as errors), else 0. Any
+ * error reading the reports or the selection is 0: the checker never fails a
+ * shard itself (the judge still judges every report).
+ */
+export function certainRedCli(argv, env = process.env) {
+  const flag = (name) =>
+    argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
+  try {
+    const dir = flag("report");
+    if (!dir) throw new Error("--report=<shard report dir> is required");
+    const baseline = baselineSet(
+      readFileSync(
+        join(REPO_ROOT, "scripts", "test-ratchet-baseline.txt"),
+        "utf8"
+      )
+    );
+    let redAtBase = new Set();
+    const selection = flag("selection");
+    if (selection && existsSync(selection))
+      redAtBase = new Set(
+        JSON.parse(readFileSync(selection, "utf8")).redAtBase ?? []
+      );
+    const { reports, retries } = readShardDir(dir, Number(flag("shard")) || 0);
+    const r = certainRed({
+      reports,
+      retries,
+      baseline,
+      redAtBase,
+      root: flag("root") ?? REPO_ROOT,
+    });
+    if (!r.certain) {
+      console.log(`certain-red: no (${r.reasons.join("; ")})`);
+      return 0;
+    }
+    for (const reason of r.reasons)
+      console.log(`::error::certain red in this shard: ${reason}`);
+    const lines = [
+      "### Full suite: certain red (fail-fast)",
+      "This shard holds a new failure the judge will also fail (not a timeout, not in the baseline, not red at base, not passed on the retry). The other shards were cancelled by fail-fast; the judge names this one.",
+      ...r.reasons.map((x) => `- ${x}`),
+    ];
+    if (env.GITHUB_STEP_SUMMARY)
+      appendFileSync(env.GITHUB_STEP_SUMMARY, `${lines.join("\n\n")}\n`);
+    return 1;
+  } catch (e) {
+    console.log(`certain-red: not checked (${e.message}); shard unchanged`);
+    return 0;
+  }
+}
+
 // ── CLI ──────────────────────────────────────────────────────────────────────
 export function main(argv = process.argv.slice(2), env = process.env) {
+  if (argv[0] === "certain-red") {
+    process.exitCode = certainRedCli(argv, env);
+    return;
+  }
   const flag = (name) =>
     argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
   const mode = argv[0];

@@ -19,8 +19,11 @@ import {
   spaceHistoryHref,
   spacePageWidth,
   spaceReadMissing,
+  spaceSourcesHref,
   spaceTabHref,
   spaceTabShown,
+  connectionsTabRedirect,
+  KEYS_HREF,
 } from "./space-tabs";
 
 const { en, fr } = SPACE_MAP_CATALOGS;
@@ -33,7 +36,6 @@ describe("the space page's tabs", () => {
     expect(SPACE_TABS[0]).toBe("home");
     expect([...SPACE_TABS].sort()).toEqual([
       "api-keys",
-      "connections",
       "governance",
       "history",
       "home",
@@ -190,7 +192,6 @@ describe("the space page says every word through its catalog", () => {
       "space.tab.overview",
       "space.tab.members",
       "space.tab.apiKeys",
-      "space.tab.connections",
       "space.tab.governance",
       "space.tabs.label",
     ]) {
@@ -226,5 +227,32 @@ describe("the space page says every word through its catalog", () => {
     expect(page).toContain("PROJECT_PARAM");
     expect(page).toContain("filterApplies(spaceTabShown(tab), home.state)");
     expect(page).toContain("projectFilter={projectFilter}");
+  });
+});
+
+describe("the Connections tab is gone: two doors take its place", () => {
+  it("an old ?tab=connections link goes to Sources filtered to the space", () => {
+    expect(connectionsTabRedirect("connections", "w 1")).toBe(
+      "/sources?space=w%201"
+    );
+    expect(spaceSourcesHref("w1")).toBe("/sources?space=w1");
+    expect(SPACE_TABS).not.toContain("connections");
+  });
+
+  it("any other tab value stays on the page", () => {
+    for (const raw of [null, undefined, "", "members", "map", "nope"]) {
+      expect(connectionsTabRedirect(raw, "w1")).toBeNull();
+    }
+  });
+
+  it("the page redirects through it and offers the Sources and Keys doors", () => {
+    const page = source("../page.tsx");
+    expect(page).toContain("connectionsTabRedirect(tab, id)");
+    expect(page).toContain("href={spaceSourcesHref(id)}");
+    expect(page).toContain("href={KEYS_HREF}");
+    expect(page).toContain('t("space.door.sources")');
+    expect(page).toContain('t("space.door.keys")');
+    expect(KEYS_HREF).toBe("/keys");
+    expect(page).not.toContain("ConnectionsTab");
   });
 });

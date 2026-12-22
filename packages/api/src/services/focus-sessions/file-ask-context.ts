@@ -34,7 +34,9 @@ import {
   inArray,
   or,
   drizzleSql,
+  getRequestApiKeyId,
 } from "@synap/database";
+import { accessRefusals, accessRequests } from "@synap/database/schema";
 import type { ExpectedOutput } from "@synap/playbooks";
 import {
   askNotAskedAgainRoomLine,
@@ -111,10 +113,17 @@ export async function readFileAskContext(input: {
       (s.ask != null || "paramName" in s) &&
       (posedNow === null || posedNow(s))
   );
+  const openAccessRequestId = await readOpenAccessRequestFor(
+    input.sessionId,
+    input.slots.filter(
+      (s): s is ExpectedOutput => !!s && (posedNow === null || posedNow(s))
+    )
+  );
   const waiting = (input.lives ?? []).filter((l) => !l.resolvedBy);
   const context: FileAskContext = {
     now: input.now ?? new Date(),
     ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+    ...(openAccessRequestId ? { openAccessRequestId } : {}),
     ...(waiting.length > 0
       ? {
           resolvesWhenByLabel: new Map(
@@ -247,6 +256,57 @@ export async function readFileAskContext(input: {
 const logger = createLogger({ module: "file-ask-context" });
 
 /**
+ * The asking key's ONE open access request, when it already asks what THIS
+ * session was refused: read only when a slot this write poses is handed to
+ * the person on a missing `permission` (check 0 folds it into the request).
+ * The request counts only when this session carries a refusal of this key
+ * (`access_refusals.last_session_id`, 0484) whose permissions overlap the
+ * request's: a `permission` ask about anything else (a governance rule, a
+ * permission nothing refused here) stays a card. The key is the request's
+ * own (`getRequestApiKeyId`): a session login reads nothing. A failed read
+ * files the question as asked (logged), never stops the write.
+ */
+async function readOpenAccessRequestFor(
+  sessionId: string | null | undefined,
+  slots: readonly ExpectedOutput[]
+): Promise<string | undefined> {
+  if (
+    !sessionId ||
+    !slots.some((s) => s.owner === "human" && s.blockedReason === "permission")
+  )
+    return undefined;
+  const keyId = getRequestApiKeyId();
+  if (!keyId) return undefined;
+  try {
+    const [open] = await db
+      .select({ id: accessRequests.id })
+      .from(accessRequests)
+      .innerJoin(
+        accessRefusals,
+        and(
+          eq(accessRefusals.apiKeyId, accessRequests.apiKeyId),
+          eq(accessRefusals.lastSessionId, sessionId),
+          drizzleSql`${accessRefusals.permissions} && ${accessRequests.permissions}`
+        )
+      )
+      .where(
+        and(
+          eq(accessRequests.apiKeyId, keyId),
+          eq(accessRequests.status, "open")
+        )
+      )
+      .limit(1);
+    return open?.id;
+  } catch (err) {
+    logger.warn(
+      { err },
+      "open access request not read (the permission question is filed as asked)"
+    );
+    return undefined;
+  }
+}
+
+/**
  * What the fold and the stakes rule read for a write that poses `slots`
  * (F5, F6): the pod's facts that force a commitment, and this agent's asks
  * today (UTC) for the fold's day cap. Shared by every door that files a
@@ -285,8 +345,12 @@ export async function readBlockAskContext(input: {
   now?: Date;
 }): Promise<FileAskContext> {
   const now = input.now ?? new Date();
+  const openAccessRequestId = await readOpenAccessRequestFor(input.sessionId, [
+    input.slot,
+  ]);
   return {
     now,
+    ...(openAccessRequestId ? { openAccessRequestId } : {}),
     ...(await readFoldContext({
       sessionId: input.sessionId,
       agentUserId: input.agentUserId,

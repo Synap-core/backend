@@ -2,10 +2,13 @@
 
 /**
  * A kind's own page, `/kinds/[slug]` (founder, 6-7 Dec 2026, decision
- * 8ec6b558: "a page per kind"; mockup 1d50c9d5, tab "A kind"): one home that
- * gathers what the console knows about a kind. The header is its mark, name
- * and counts; then, each section answering its own loading, empty and failed
- * states:
+ * 8ec6b558: "a page per kind"; mockup 1d50c9d5, tab "A kind"): the home of
+ * that kind of work. Since 21 Dec 2026 (lane Kind Home) it has four tabs, in
+ * `?tab=`: Home (default dashboard, `kind-home.tsx`), Records, Work (the
+ * lifecycle with the processes starting at each stage, `kind-home.tsx`) and
+ * Settings (fields, lifecycle, default view, links, spaces). The header is
+ * its mark, name and counts; each section answers its own loading, empty and
+ * failed states:
  *   - its records: the entities list filtered to the kind, capped, with
  *     "Show all" into `/entities?kind=<slug>`;
  *   - its fields (`profiles.get` `effectiveProperties`, the pod-wide base);
@@ -20,12 +23,12 @@
  * Shaping in `kind-cards-model.ts`. Editing a kind is not on this page.
  */
 
+import { Tab, Tabs } from "@heroui/react";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, type ReactNode } from "react";
 import { isUnitTone } from "@synap-core/types/units";
-import { resolveStatusLabel } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { navHref, SEARCH_DESTINATION } from "../../../../lib/console-nav";
@@ -47,6 +50,12 @@ import {
 } from "../../components/resource-row";
 import { SectionCard } from "../../components/section-card";
 import { kindsT } from "./copy";
+import { KindHomeTab, KindWorkTab } from "./kind-home";
+import {
+  kindTabFromParam,
+  KIND_TABS,
+  type KindTab,
+} from "../../../_lib/kind-home/model";
 import {
   kindFields,
   kindLinkRows,
@@ -65,6 +74,8 @@ const CHIP =
 export function KindPage() {
   const t = kindsT();
   const router = useRouter();
+  const search = useSearchParams();
+  const tab = kindTabFromParam(search.get("tab"));
   const { slug: rawSlug } = useParams<{ slug: string }>();
   const slug = slugFromParam(rawSlug);
 
@@ -172,6 +183,19 @@ export function KindPage() {
     errorCode: lifecycle.error?.data?.code,
   });
   const links = kindLinkRows(mine);
+  const homeProps = {
+    slug: profile.slug,
+    role,
+    recordCount,
+    mark,
+    processes: mine ? mine.processes : null,
+    processesRead: (overview.isLoading
+      ? "loading"
+      : mine || overview.isSuccess
+        ? "ready"
+        : "failed") as "loading" | "failed" | "ready",
+    onRetryProcesses: () => void overview.refetch(),
+  };
   const overviewSection = (body: ReactNode) =>
     overview.isLoading ? (
       <ResourceRowSkeleton count={2} />
@@ -202,220 +226,226 @@ export function KindPage() {
         description={summary.length > 0 ? summary.join(" · ") : undefined}
       />
 
+      <Tabs
+        aria-label={t("tabs.aria")}
+        size="sm"
+        radius="md"
+        variant="underlined"
+        selectedKey={tab}
+        onSelectionChange={(k) => {
+          const next = k as KindTab;
+          const q = new URLSearchParams(search.toString());
+          if (next === "home") q.delete("tab");
+          else q.set("tab", next);
+          const qs = q.toString();
+          router.replace(qs ? `?${qs}` : "?", { scroll: false });
+        }}
+      >
+        {KIND_TABS.map((k) => (
+          <Tab key={k} title={t(`tab.${k}`)} />
+        ))}
+      </Tabs>
+
       <div className="flex flex-col gap-4">
-        <SectionCard
-          title={t("section.records")}
-          count={!role && records.isSuccess ? records.data.total : undefined}
-          actions={
-            !role && records.isSuccess && records.data.total > 0 ? (
-              <Link
-                href={navHref("entities", { kind: profile.slug })}
-                className="text-[12.5px] font-medium text-primary hover:underline"
-              >
-                {t("records.showAll", { n: records.data.total })}
-              </Link>
-            ) : undefined
-          }
-        >
-          {role ? (
-            <ResourceRowEmpty message={t("records.role")} />
-          ) : records.isError ? (
-            <ResourceRowError
-              message={t("records.failed")}
-              onRetry={() => void records.refetch()}
-            />
-          ) : !records.data ? (
-            <ResourceRowSkeleton count={3} />
-          ) : records.data.items.length === 0 ? (
-            <ResourceRowEmpty message={t("records.none")} />
-          ) : (
-            <div className="-mx-2 divide-y divide-foreground/[0.05]">
-              {records.data.items.map((r) => (
-                <ResourceRow
-                  key={r.id}
-                  Icon={mark.Icon}
-                  primary={r.title?.trim() || t("records.untitled")}
-                  secondary={t("records.where", {
-                    space: r.workspaceName ?? t("records.podWide"),
-                    when: formatRelative(r.createdAt),
-                  })}
-                  onSelect={() =>
-                    router.push(SEARCH_DESTINATION.entity.href(r.id))
-                  }
-                />
-              ))}
-            </div>
-          )}
-        </SectionCard>
-
-        <SectionCard title={t("section.fields")} count={fields.length}>
-          {fields.length === 0 ? (
-            <ResourceRowEmpty message={t("fields.none")} />
-          ) : (
-            <ul className="-mx-2 divide-y divide-foreground/[0.05]">
-              {fields.map((f) => (
-                <li
-                  key={f.slug}
-                  className="flex flex-wrap items-center gap-2 px-2 py-2 text-[13px]"
+        {tab === "home" && <KindHomeTab {...homeProps} />}
+        {tab === "work" && <KindWorkTab {...homeProps} />}
+        {tab === "records" && (
+          <SectionCard
+            title={t("section.records")}
+            count={!role && records.isSuccess ? records.data.total : undefined}
+            actions={
+              !role && records.isSuccess && records.data.total > 0 ? (
+                <Link
+                  href={navHref("entities", { kind: profile.slug })}
+                  className="text-[12.5px] font-medium text-primary hover:underline"
                 >
-                  <span className="font-medium text-foreground">{f.label}</span>
-                  <span className="text-[12px] text-foreground/55">
-                    {f.type}
-                  </span>
-                  {f.required && (
-                    <span className="rounded bg-foreground/[0.06] px-1.5 py-px text-[11px] text-foreground/70">
-                      {t("fields.required")}
-                    </span>
-                  )}
-                  {f.isLifecycle && (
-                    <span className="rounded bg-primary/10 px-1.5 py-px text-[11px] text-primary">
-                      {t("fields.lifecycle")}
-                    </span>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </SectionCard>
-
-        <SectionCard title={t("section.lifecycle")}>
-          {lifecycleState === "loading" ? (
-            <ResourceRowSkeleton count={1} />
-          ) : lifecycleState === "failed" ? (
-            <ResourceRowError
-              message={t("lifecycle.failed")}
-              onRetry={() => void lifecycle.refetch()}
-            />
-          ) : lifecycleState === "none" || !lifecycle.data ? (
-            <ResourceRowEmpty message={t("lifecycle.none")} />
-          ) : (
-            <ol className="flex flex-wrap items-center gap-1.5">
-              {lifecycle.data.options.map((o, i) => (
-                <li key={o.key} className="inline-flex items-center gap-1.5">
-                  {i > 0 && (
-                    <ArrowRight
-                      aria-hidden
-                      className="h-3.5 w-3.5 text-foreground/40"
-                    />
-                  )}
-                  <span
-                    className={`rounded-md px-2 py-0.5 text-[12px] ring-1 ring-inset ${
-                      isUnitTone(o.tone)
-                        ? toneMarkClass(o.tone)
-                        : "bg-foreground/[0.06] text-foreground/75 ring-foreground/10"
-                    }`}
-                  >
-                    {o.label}
-                  </span>
-                </li>
-              ))}
-            </ol>
-          )}
-        </SectionCard>
-
-        {!role && (
-          <DefaultViewSection
-            profile={{
-              id: profile.id,
-              slug: profile.slug,
-              displayName: profile.displayName,
-              workspaceId: profile.workspaceId ?? null,
-              profileKind: profile.profileKind ?? null,
-            }}
-          />
+                  {t("records.showAll", { n: records.data.total })}
+                </Link>
+              ) : undefined
+            }
+          >
+            {role ? (
+              <ResourceRowEmpty message={t("records.role")} />
+            ) : records.isError ? (
+              <ResourceRowError
+                message={t("records.failed")}
+                onRetry={() => void records.refetch()}
+              />
+            ) : !records.data ? (
+              <ResourceRowSkeleton count={3} />
+            ) : records.data.items.length === 0 ? (
+              <ResourceRowEmpty message={t("records.none")} />
+            ) : (
+              <div className="-mx-2 divide-y divide-foreground/[0.05]">
+                {records.data.items.map((r) => (
+                  <ResourceRow
+                    key={r.id}
+                    Icon={mark.Icon}
+                    primary={r.title?.trim() || t("records.untitled")}
+                    secondary={t("records.where", {
+                      space: r.workspaceName ?? t("records.podWide"),
+                      when: formatRelative(r.createdAt),
+                    })}
+                    onSelect={() =>
+                      router.push(SEARCH_DESTINATION.entity.href(r.id))
+                    }
+                  />
+                ))}
+              </div>
+            )}
+          </SectionCard>
         )}
+        {tab === "settings" && (
+          <>
+            <SectionCard title={t("section.fields")} count={fields.length}>
+              {fields.length === 0 ? (
+                <ResourceRowEmpty message={t("fields.none")} />
+              ) : (
+                <ul className="-mx-2 divide-y divide-foreground/[0.05]">
+                  {fields.map((f) => (
+                    <li
+                      key={f.slug}
+                      className="flex flex-wrap items-center gap-2 px-2 py-2 text-[13px]"
+                    >
+                      <span className="font-medium text-foreground">
+                        {f.label}
+                      </span>
+                      <span className="text-[12px] text-foreground/55">
+                        {f.type}
+                      </span>
+                      {f.required && (
+                        <span className="rounded bg-foreground/[0.06] px-1.5 py-px text-[11px] text-foreground/70">
+                          {t("fields.required")}
+                        </span>
+                      )}
+                      {f.isLifecycle && (
+                        <span className="rounded bg-primary/10 px-1.5 py-px text-[11px] text-primary">
+                          {t("fields.lifecycle")}
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </SectionCard>
 
-        <SectionCard
-          title={t("section.links")}
-          count={mine ? links.length : undefined}
-        >
-          {overviewSection(
-            links.length === 0 ? (
-              <ResourceRowEmpty message={t("links.none")} />
-            ) : (
-              <ul className="-mx-2 divide-y divide-foreground/[0.05]">
-                {links.map((l) => (
-                  <li
-                    key={l.key}
-                    className="flex flex-wrap items-center gap-2 px-2 py-2 text-[13px]"
-                  >
-                    <span className="font-medium text-foreground">
-                      {l.relation}
-                    </span>
-                    {l.direction === "out" ? (
-                      <ArrowRight
-                        aria-label={t("link.out")}
-                        className="h-3.5 w-3.5 text-foreground/50"
-                      />
-                    ) : (
-                      <ArrowLeft
-                        aria-label={t("link.in")}
-                        className="h-3.5 w-3.5 text-foreground/50"
-                      />
-                    )}
-                    <Link href={l.other.href} className={CHIP}>
-                      {l.other.name}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )
-          )}
-        </SectionCard>
+            <SectionCard title={t("section.lifecycle")}>
+              {lifecycleState === "loading" ? (
+                <ResourceRowSkeleton count={1} />
+              ) : lifecycleState === "failed" ? (
+                <ResourceRowError
+                  message={t("lifecycle.failed")}
+                  onRetry={() => void lifecycle.refetch()}
+                />
+              ) : lifecycleState === "none" || !lifecycle.data ? (
+                <ResourceRowEmpty message={t("lifecycle.none")} />
+              ) : (
+                <ol className="flex flex-wrap items-center gap-1.5">
+                  {lifecycle.data.options.map((o, i) => (
+                    <li
+                      key={o.key}
+                      className="inline-flex items-center gap-1.5"
+                    >
+                      {i > 0 && (
+                        <ArrowRight
+                          aria-hidden
+                          className="h-3.5 w-3.5 text-foreground/40"
+                        />
+                      )}
+                      <span
+                        className={`rounded-md px-2 py-0.5 text-[12px] ring-1 ring-inset ${
+                          isUnitTone(o.tone)
+                            ? toneMarkClass(o.tone)
+                            : "bg-foreground/[0.06] text-foreground/75 ring-foreground/10"
+                        }`}
+                      >
+                        {o.label}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </SectionCard>
 
-        <SectionCard
-          title={t("section.processes")}
-          count={mine ? mine.processes.length : undefined}
-        >
-          {overviewSection(
-            !mine || mine.processes.length === 0 ? (
-              <ResourceRowEmpty message={t("processes.none")} />
-            ) : (
-              <div className="flex flex-wrap gap-2">
-                {mine.processes.map((p) => (
-                  <Link
-                    key={p.id}
-                    href={`${navHref("processes")}/${encodeURIComponent(p.id)}`}
-                    className={CHIP}
-                  >
-                    {p.name}
-                    <span className="text-[11px] text-foreground/55">
-                      {resolveStatusLabel(p.status)}
-                    </span>
-                  </Link>
-                ))}
-              </div>
-            )
-          )}
-        </SectionCard>
+            {!role && (
+              <DefaultViewSection
+                profile={{
+                  id: profile.id,
+                  slug: profile.slug,
+                  displayName: profile.displayName,
+                  workspaceId: profile.workspaceId ?? null,
+                  profileKind: profile.profileKind ?? null,
+                }}
+              />
+            )}
 
-        <SectionCard
-          title={t("section.spaces")}
-          count={mine ? mine.spaceIds.length : undefined}
-        >
-          {overviewSection(
-            !mine || mine.spaceIds.length === 0 ? (
-              <ResourceRowEmpty message={t("spaces.none")} />
-            ) : (
-              <div className="flex flex-wrap gap-2">
-                {mine.spaceIds.flatMap((id) => {
-                  const spaceName = spaceNames.get(id);
-                  return spaceName
-                    ? [
-                        <Link
-                          key={id}
-                          href={`${navHref("spaces")}/${encodeURIComponent(id)}`}
-                          className={CHIP}
-                        >
-                          {spaceName}
-                        </Link>,
-                      ]
-                    : [];
-                })}
-              </div>
-            )
-          )}
-        </SectionCard>
+            <SectionCard
+              title={t("section.links")}
+              count={mine ? links.length : undefined}
+            >
+              {overviewSection(
+                links.length === 0 ? (
+                  <ResourceRowEmpty message={t("links.none")} />
+                ) : (
+                  <ul className="-mx-2 divide-y divide-foreground/[0.05]">
+                    {links.map((l) => (
+                      <li
+                        key={l.key}
+                        className="flex flex-wrap items-center gap-2 px-2 py-2 text-[13px]"
+                      >
+                        <span className="font-medium text-foreground">
+                          {l.relation}
+                        </span>
+                        {l.direction === "out" ? (
+                          <ArrowRight
+                            aria-label={t("link.out")}
+                            className="h-3.5 w-3.5 text-foreground/50"
+                          />
+                        ) : (
+                          <ArrowLeft
+                            aria-label={t("link.in")}
+                            className="h-3.5 w-3.5 text-foreground/50"
+                          />
+                        )}
+                        <Link href={l.other.href} className={CHIP}>
+                          {l.other.name}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                )
+              )}
+            </SectionCard>
+
+            <SectionCard
+              title={t("section.spaces")}
+              count={mine ? mine.spaceIds.length : undefined}
+            >
+              {overviewSection(
+                !mine || mine.spaceIds.length === 0 ? (
+                  <ResourceRowEmpty message={t("spaces.none")} />
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {mine.spaceIds.flatMap((id) => {
+                      const spaceName = spaceNames.get(id);
+                      return spaceName
+                        ? [
+                            <Link
+                              key={id}
+                              href={`${navHref("spaces")}/${encodeURIComponent(id)}`}
+                              className={CHIP}
+                            >
+                              {spaceName}
+                            </Link>,
+                          ]
+                        : [];
+                    })}
+                  </div>
+                )
+              )}
+            </SectionCard>
+          </>
+        )}
       </div>
     </PageShell>
   );

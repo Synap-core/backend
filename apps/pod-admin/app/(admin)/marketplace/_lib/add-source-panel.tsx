@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Marketplace › Sources › Add a source — three steps in one panel, in the
+ * Marketplace › Catalogs › Add a catalog — three steps in one panel, in the
  * order a careful person checks a new software source (F-Droid style):
  *
  *   1. Where is it      — the address; the POD fetches and verifies the index
@@ -35,7 +35,9 @@ import {
 import { trpc } from "../../../../lib/trpc";
 import { readableError } from "../../../../lib/format";
 import { ErrorNote, errorDetail } from "../../../_lib/copy-button";
+import { useT } from "../../../../lib/i18n/locale-provider";
 import { SectionCard } from "../../components/section-card";
+import { CATALOGS_TAB_CATALOGS } from "./sources-copy";
 import { reAddKeyNotice, trustLabel } from "./sources-model";
 import type { SourcePreview } from "./types";
 
@@ -46,6 +48,7 @@ export function AddSourcePanel({
   onDone: (id: string) => void;
   onCancel: () => void;
 }) {
+  const t = useT(CATALOGS_TAB_CATALOGS);
   const utils = trpc.useUtils();
   const [address, setAddress] = useState("");
   const [preview, setPreview] = useState<SourcePreview | null>(null);
@@ -103,7 +106,7 @@ export function AddSourcePanel({
     !confirm.isPending;
 
   return (
-    <SectionCard title="Add a source">
+    <SectionCard title={t("add.title")}>
       <div ref={panelRef} className="flex scroll-mt-4 flex-col gap-5">
         {/* ── 1 · Where is it ─────────────────────────────────────── */}
         <Step label="1 · Where is it">
@@ -120,7 +123,7 @@ export function AddSourcePanel({
               size="sm"
               radius="md"
               variant="bordered"
-              label="Source address"
+              label={t("add.address")}
               placeholder="https://packages.example.com"
               value={address}
               onValueChange={(v) => {
@@ -292,9 +295,9 @@ export function AddSourcePanel({
             {/* Neutral until the pod has read the source: before that, nobody
                 knows whether it is signed. */}
             {!preview
-              ? "Add source"
+              ? t("add.submit")
               : preview.signed
-                ? "Trust key and add source"
+                ? t("add.submitSigned")
                 : "Add as showcase"}
           </Button>
           <Button

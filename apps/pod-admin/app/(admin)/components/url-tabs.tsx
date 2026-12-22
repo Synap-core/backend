@@ -77,17 +77,21 @@ export function UrlTabs({
   ariaLabel,
   tabs,
   defaultKey: preferred,
+  aliases,
 }: {
   param: string;
   ariaLabel: string;
   tabs: UrlTab[];
   /** The tab shown when the param is absent; the first tab when unset or unknown. */
   defaultKey?: string;
+  /** Old tab keys a link may still carry, and the tab each now means. */
+  aliases?: Readonly<Record<string, string>>;
 }) {
   const searchParams = useSearchParams();
   const replaceParams = useReplaceParams();
   const defaultKey = tabs.find((t) => t.key === preferred)?.key ?? tabs[0].key;
-  const raw = searchParams.get(param);
+  const asked = searchParams.get(param);
+  const raw = (asked && aliases?.[asked]) || asked;
   const active = tabs.find((t) => t.key === raw)?.key ?? defaultKey;
   const box = useRef<HTMLDivElement | null>(null);
   useTabFade(box);

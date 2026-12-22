@@ -206,3 +206,34 @@ describe("resolveProposalAttention — a failed approval handed off (decision A1
     ).toBe("decide");
   });
 });
+
+describe("resolveProposalAttention: failed approval handed back to an ended session", () => {
+  const data = {
+    failure: {
+      handling: {
+        owner: "ai",
+        why: "returned",
+        at: "2026-12-18T10:00:00.000Z",
+        errorId: "e1",
+        errorClass: "conflict",
+        returns: { conflict: 1 },
+      },
+    },
+  };
+  it("is a notice while the session lives, a decision once it ended", () => {
+    expect(
+      resolveProposalAttention({
+        status: "approval_failed",
+        data,
+        sessionStatus: "active",
+      })
+    ).toBe("notice");
+    expect(
+      resolveProposalAttention({
+        status: "approval_failed",
+        data,
+        sessionStatus: "closed",
+      })
+    ).toBe("decide");
+  });
+});

@@ -31,6 +31,7 @@ import {
 } from "./html-frame-links";
 import { frameT } from "./frame-copy";
 import { useBeside } from "../../beside/beside-host";
+import { useFrameProject } from "../../lens/frame-project";
 import { handleFrameSelection, useFrameSelection } from "./frame-selection";
 
 /**
@@ -50,9 +51,12 @@ export function useFrameLinkDoor(
   // Beside a map that shows its selected node (Data, Engine): a node's click
   // selects it there instead of opening it (`frame-selection.ts`).
   const selection = useFrameSelection();
+  // Inside a project, a goal the cell opens opens in the project.
+  const project = useFrameProject();
   const env = useMemo(
     () => ({
       ...browserFrameLinkEnv(setAsking),
+      ...(project ? { project } : {}),
       // Beside a map with its own panel, nothing opens beside too: one
       // side panel per screen (an object the map opens changes the page).
       // An object page with a step panel keeps its opens as they were
@@ -61,7 +65,7 @@ export function useFrameLinkDoor(
         ? { beside: besideOpen }
         : {}),
     }),
-    [besideOpen, selection]
+    [besideOpen, selection, project]
   );
 
   useEffect(() => {

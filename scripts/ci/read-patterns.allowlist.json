@@ -61,19 +61,6 @@
         },
         "reviewBy": "2027-03-13"
       },
-      "packages/api/src/services/lifecycle/status-groups.ts": {
-        "count": 1,
-        "reason": "cheap on the founder's pod, kept; thingsInColumns lastMove; same statements as the key-cast entry of this file (lastMove subquery + join); cheap",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": true,
-          "calls": 2300,
-          "meanMs": 42.8,
-          "totalS": 98.4,
-          "sharePct": 0.033
-        },
-        "reviewBy": "2027-03-13"
-      },
       "packages/api/src/services/object-graph/graph-service.ts": {
         "count": 1,
         "reason": "cheap on the founder's pod, kept; getTemporalNeighbors",
@@ -148,15 +135,6 @@
       "packages/database/src/projectors/metadata-projector.ts": {
         "count": 1,
         "reason": "not seen in the window (rare or never run; not proven cheap); rebuildMetadataProjections",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": false
-        },
-        "reviewBy": "2027-03-13"
-      },
-      "packages/database/src/services/interactions/interaction-evidence.ts": {
-        "count": 1,
-        "reason": "not seen in the window (rare or never run; not proven cheap); collectEdgeEvidence",
         "measured": {
           "window": "2026-12-07..2026-12-13",
           "seen": false

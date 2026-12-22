@@ -87,6 +87,23 @@
  *   condition holds an optional chain, `opts?.since ? …`, is still counted);
  *   in SQL text a bound against a bare
  *   `alias.column` or an imported table's column is NOT counted;
+ * - events, the clock (measured 21 Dec 2026 with fixtures): in SQL TEXT a bound
+ *   whose operand holds a clock read ANYWHERE (`now()`, `current_timestamp`,
+ *   `localtimestamp`, `clock_timestamp()`, …, `'now'::timestamptz`), bare,
+ *   nested in parentheses, wrapped in a function (`date_trunc('day', now())`,
+ *   `greatest(x, now())`, `coalesce(${since}, now())`) or written backwards
+ *   (`now() - interval '1 day' < e.timestamp`), is NOT a bound. It does NOT see
+ *   a clock that reaches the bound some other way, and counts each as bounded:
+ *   (a) a clock in a drizzle chain, `gte(events.timestamp, drizzleSql\`now() -
+ *   …\`)` or `drizzleSql\`${events.timestamp} >= now() - …\``; (b) a clock
+ *   held in a TS variable (`const cutoff = drizzleSql\`now() - …\``) and passed
+ *   as `${cutoff}` or `gte(events.timestamp, cutoff)`: it reads as a parameter;
+ *   (c) a clock from a SQL function or view the query only calls, or spelled
+ *   `pg_catalog.now()` or `CAST('now' AS timestamptz)` (neither is in the clock
+ *   pattern; the `'now'::` cast is). A correlated
+ *   bound written backwards (`fs.created_at <= e.timestamp`) or nested in
+ *   parentheses (`>= ((fs.created_at))`) is still counted as a bound, the
+ *   forward form without parentheses is not;
  * - key casts: only a column named `id` (the primary key), not foreign keys
  *   (`subject_entity_id::text`); a local alias of a subquery
  *   (`${lastMove.subjectId}`) reads as a value, not a column;
@@ -409,11 +426,135 @@ const EVENTS_FROM_RE = (evPlaceholders) =>
  * planned in 176 ms with `now() - interval`, in 1.2 ms with the same instant
  * bound as a parameter; "Chunks excluded during startup: 51").
  */
-const CLOCK_OPERAND =
-  /^\s*\(?\s*(?:now\s*\(|current_timestamp\b|current_date\b|localtimestamp\b|statement_timestamp\s*\(|transaction_timestamp\s*\(|clock_timestamp\s*\()/i;
+const CLOCK_READ =
+  /(?<![\w."])(?:now\s*\(|current_timestamp\b|current_date\b|localtimestamp\b|statement_timestamp\s*\(|transaction_timestamp\s*\(|clock_timestamp\s*\()|'(?:now|today|tomorrow|yesterday)'\s*::/i;
+
+const OPERAND_STOP =
+  /^(?:AND|OR|WHERE|ON|WHEN|THEN|ELSE|GROUP|ORDER|LIMIT|HAVING)\b/i;
+const OPERAND_STOP_BEFORE =
+  /(?:^|\s)(?:AND|OR|WHERE|ON|WHEN|THEN|ELSE|HAVING|LIMIT)$/i;
+
+/**
+ * SQL text with its comments (`-- …`, `/* … *\/`) blanked to spaces, quoted
+ * text kept as is: an apostrophe inside a comment ("don't") would otherwise
+ * break quote parity for the operand walks, and a `now()` inside a comment is
+ * no clock read.
+ */
+function stripSqlComments(text) {
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "'") {
+      const close = text.indexOf("'", i + 1);
+      const end = close === -1 ? text.length : close + 1;
+      out += text.slice(i, end);
+      i = end - 1;
+    } else if (c === "-" && text[i + 1] === "-") {
+      const nl = text.indexOf("\n", i);
+      const end = nl === -1 ? text.length : nl;
+      out += " ".repeat(end - i);
+      i = end - 1;
+    } else if (c === "/" && text[i + 1] === "*") {
+      const close = text.indexOf("*/", i + 2);
+      const end = close === -1 ? text.length : close + 2;
+      out += text.slice(i, end).replace(/[^\n]/g, " ");
+      i = end - 1;
+    } else out += c;
+  }
+  return out;
+}
+
+/**
+ * The SQL expression that starts at `from` and ends at the first `AND` / `OR` /
+ * `,` / unmatched `)` at its own depth: `now() - interval '1 day'`, `((now()))`,
+ * `date_trunc('day', now())`, `greatest(x, now())`. Quoted text is stepped over
+ * but kept, so `'now'::timestamptz` still shows. A `CASE … END` is one
+ * expression: its WHEN / THEN / ELSE do not end the operand.
+ */
+function operandAfter(text, from) {
+  let depth = 0;
+  let caseDepth = 0;
+  let i = from;
+  for (; i < text.length; i++) {
+    const c = text[i];
+    const wordStart = !/[\w.]/.test(text[i - 1] ?? " ");
+    if (c === "'") {
+      const close = text.indexOf("'", i + 1);
+      if (close === -1) return text.slice(from);
+      i = close;
+    } else if (c === "(") depth++;
+    else if (c === ")") {
+      if (depth === 0) break;
+      depth--;
+    } else if (
+      depth === 0 &&
+      wordStart &&
+      /^CASE\b/i.test(text.slice(i, i + 5))
+    )
+      caseDepth++;
+    else if (
+      depth === 0 &&
+      wordStart &&
+      caseDepth > 0 &&
+      /^END\b/i.test(text.slice(i, i + 4))
+    )
+      caseDepth--;
+    else if (caseDepth > 0) continue;
+    else if (c === "," && depth === 0) break;
+    else if (
+      depth === 0 &&
+      /\s/.test(text[i - 1] ?? " ") &&
+      OPERAND_STOP.test(text.slice(i))
+    )
+      break;
+  }
+  return text.slice(from, i);
+}
+
+/** Mirror of `operandAfter`: the expression that ends at `to` (the left side of a `<`). */
+function operandBefore(text, to) {
+  let depth = 0;
+  let caseDepth = 0;
+  let i = to - 1;
+  for (; i >= 0; i--) {
+    const c = text[i];
+    const wordEnd = !/[\w.]/.test(text[i + 1] ?? " ");
+    if (c === "'") {
+      const open = text.lastIndexOf("'", i - 1);
+      if (open === -1) return text.slice(0, to);
+      i = open;
+    } else if (c === ")") depth++;
+    else if (c === "(") {
+      if (depth === 0) break;
+      depth--;
+    } else if (
+      depth === 0 &&
+      wordEnd &&
+      /(?<![\w.])END$/i.test(text.slice(0, i + 1))
+    )
+      caseDepth++;
+    else if (
+      depth === 0 &&
+      wordEnd &&
+      caseDepth > 0 &&
+      /(?<![\w.])CASE$/i.test(text.slice(0, i + 1))
+    )
+      caseDepth--;
+    else if (caseDepth > 0) continue;
+    else if (c === "," && depth === 0) break;
+    else if (
+      depth === 0 &&
+      /\s/.test(text[i] ?? "") &&
+      OPERAND_STOP_BEFORE.test(text.slice(0, i))
+    )
+      break;
+  }
+  return text.slice(i + 1, to);
+}
 
 /** Whether SQL text bounds `alias`'s timestamp by a constant (a parameter or a literal; never the clock). */
-function sqlTextBounded(text, alias, evSpellings, imported) {
+function sqlTextBounded(rawText, alias, evSpellings, imported) {
+  const text = stripSqlComments(rawText);
   const prefix = [
     String.raw`\b${esc(alias)}\.`,
     ...evSpellings.map((s) => String.raw`\$\{\s*${esc(s)}\.`),
@@ -427,14 +568,17 @@ function sqlTextBounded(text, alias, evSpellings, imported) {
     const operand = text.slice(m.index + m[0].length);
     // A correlated bound (another row's column) does not exclude chunks at plan time.
     if (columnOperandAtStart(operand, imported)) continue;
-    if (CLOCK_OPERAND.test(operand)) continue;
+    if (CLOCK_READ.test(operandAfter(text, m.index + m[0].length))) continue;
     return true;
   }
   const rev = new RegExp(
     String.raw`(?:<=|<)\s*(?:${prefix})"?timestamp"?\b`,
-    "i"
+    "gi"
   );
-  return rev.test(text);
+  // `<clock> < e.timestamp` is the forward form written backwards: no bound.
+  for (const m of text.matchAll(rev))
+    if (!CLOCK_READ.test(operandBefore(text, m.index))) return true;
+  return false;
 }
 
 /** Every pattern site in one file, with each marker's fate. */
@@ -484,7 +628,7 @@ export function findReadPatternSites(fileName, text) {
       );
       if (a.test(argText) || b.test(argText) || c.test(argText)) return true;
     }
-    return /(?<![\w."])"?timestamp"?\s*(?:>=|>|BETWEEN\b)\s*(?:\$\{|\$\d|')/i.test(
+    return /(?<![\w."])"?timestamp"?\s*(?:>=|>|BETWEEN\b)\s*(?:\$\{|\$\d|'(?!(?:now|today|tomorrow|yesterday)'))/i.test(
       argText
     );
   };

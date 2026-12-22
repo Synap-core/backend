@@ -113,6 +113,12 @@ export type HubVariables = {
    */
   keyWorkspaceId?: string | null;
   /**
+   * Set by the auth middleware when the fence admitted this call to
+   * `POST /frame/read` only through the room arm (`channel.read`, a grant that
+   * does not read the whole floor): the handler then reads a room only.
+   */
+  frameRoomAdmitted?: boolean;
+  /**
    * The authenticating key's `hub_id` (`integration:<kind>` for a key minted by
    * "Connect an integration"), or null. Read by `rejectAgentReviewer`: an
    * integration key other than the CLI never reviews (audit F10).

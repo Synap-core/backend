@@ -226,7 +226,12 @@ export interface HoldExternalMediaInput {
   deadlineMs?: number;
   links?: {
     /** file --relation--> entity, through the governed relations door. */
-    entities?: ReadonlyArray<{ entityId: string; relation: string }>;
+    entities?: ReadonlyArray<{
+      entityId: string;
+      relation: string;
+      /** This edge's own metadata (`HeldMediaLinkRequest`). */
+      metadata?: Record<string, string>;
+    }>;
     /** The message the media arrived on (REFERENCED context item). */
     channel?: { channelId: string; messageId: string };
   };
@@ -609,6 +614,7 @@ export async function holdExternalMedia(
                 entities: input.links.entities.map((l) => ({
                   entityId: l.entityId,
                   relation: l.relation,
+                  ...(l.metadata ? { metadata: l.metadata } : {}),
                 })),
               }
             : {}),

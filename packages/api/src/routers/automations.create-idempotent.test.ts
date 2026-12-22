@@ -12,6 +12,15 @@
  * surviving row. The test asserts the create door RETURNS that existing id (so
  * the fix is not vacuous — a no-op recovery would return null/throw).
  */
+// No compiled start owns the automation under test: this file is not about the
+// process-owns-starts guard (`automations.compiled-start-guard.pglite.test.ts`).
+vi.mock("../services/playbooks/playbook-automation-links.js", async (orig) => ({
+  ...(await orig<
+    typeof import("../services/playbooks/playbook-automation-links.js")
+  >()),
+  readCompiledStartOwner: async () => null,
+}));
+
 import { describe, expect, it, vi } from "vitest";
 
 const { mockGetDb } = vi.hoisted(() => ({ mockGetDb: vi.fn() }));

@@ -1,5 +1,5 @@
 /**
- * Marketplace › Sources — the pure shaping between `marketplace.sources.*`
+ * Marketplace › Catalogs — the pure shaping between `marketplace.sources.*`
  * and what the console says. No React, so every sentence is tested.
  *
  * Trust words and their consequences come from ONE place,

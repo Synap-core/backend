@@ -308,8 +308,31 @@ get_deploy_dir() {
     elif [ -f "docker-compose.yml" ]; then
         echo "$(pwd)"
     else
-        echo ""
+        _installed_deploy_dir
     fi
+}
+
+# The pod installed on this host, found from any directory (founder, 21 Dec
+# 2026: `synap <cmd>` from / or ~ must not answer "Not in Synap installation
+# directory"). First that is an INSTALLED deploy dir (docker-compose.yml and
+# .env, so a bare checkout is never picked):
+#   1. beside this engine: <dir of the real `synap`>/deploy — install.sh unpacks
+#      the bundle into --dir (/opt/synap) and links /usr/local/bin/synap to
+#      /opt/synap/synap, so this is the --dir the pod was installed with;
+#   2. the dir `synap units install` recorded in synap-heal.service
+#      (Environment=SYNAP_DEPLOY_DIR=…), what heal and updates run on;
+#   3. /opt/synap/deploy (SYNAP_DEFAULT_DEPLOY_DIR), install.sh's default.
+# Empty when none: the caller says "Not in Synap installation directory".
+_installed_deploy_dir() {
+    local self d rec
+    self="$(readlink -f "$SYNAP_SELF" 2>/dev/null || echo "$SYNAP_SELF")"
+    rec="$(sed -n 's/^Environment=SYNAP_DEPLOY_DIR=//p' "${SYNAP_SYSTEMD_DIR:-/etc/systemd/system}/synap-heal.service" 2>/dev/null | head -1)"
+    for d in "$(dirname "$self")/deploy" "$rec" "${SYNAP_DEFAULT_DEPLOY_DIR:-/opt/synap/deploy}"; do
+        [ -n "$d" ] && [ -f "$d/docker-compose.yml" ] && [ -f "$d/.env" ] || continue
+        (cd "$d" && pwd -P)
+        return 0
+    done
+    echo ""
 }
 
 # ─── Deploy-integrity: sync the checkout before a from-source build ───────────
@@ -2515,7 +2538,7 @@ SYNAP_AGE_RECIPIENT_RE='^age1[0-9a-z]{20,200}$'
 # What the pod-agent asks the policy about: its COMMANDS (server.js), the
 # pulled `update`, and the two reads. install-policy.test.sh derives server.js's
 # side and pins this list to it. The self-hosted default is policy.js's.
-SYNAP_POLICY_COMMANDS="update agent-update suspend restore restore-archive archive configure read-host-log read-docker-logs"
+SYNAP_POLICY_COMMANDS="update agent-update suspend restore restore-archive archive configure read-host-log read-docker-logs lab-preview"
 SYNAP_POLICY_SELF_HOSTED_DEFAULT='["archive","restore-archive","configure"]'
 
 _policy_log()  { echo -e "${BLUE}[policy] $*${NC}"; }
@@ -5667,6 +5690,97 @@ _ue_rollback() { # <reason>  — never returns
     exit 1
 }
 
+# ── the console-only fast path (decision D4) ───────
+# A release whose images differ from the installed ones ONLY in
+# SYNAP_IMAGE_POD_ADMIN (same backend, pod-agent and every other digest, same
+# migration level and minFrom, same deploy files) changes nothing the database,
+# the backend or the edge depend on. It skips the Postgres dump, the migrations
+# and the backend canary and recreates pod-admin alone. The signed manifest is
+# verified, the images pulled and the console smoke run first, exactly as for a
+# full update. ANY doubt takes the full path: UE_FAST_WHY says why.
+#
+# The deploy files are compared by CONTENT, not by the bundle's sha256: the
+# bundle is `git archive` of the commit, whose entries carry the commit's mtime,
+# so two commits that ship the same deploy files still hash differently.
+UE_FAST_WHY=""
+_ue_bundle_unchanged() { # every file of the staged bundle is installed, byte for byte
+    local root rel
+    root="$(cd .. && pwd)"
+    while IFS= read -r rel; do
+        [ -n "$rel" ] || continue
+        cmp -s "$UE_BUNDLE_DIR/$rel" "$root/$rel" || { UE_FAST_WHY="deploy file ${rel} differs from the installed one"; return 1; }
+    done < <(cd "$UE_BUNDLE_DIR" && find . -type f | sed 's|^\./||' | sort)
+}
+
+_ue_fast_path_ok() { # <release manifest> <running record> — 0: console-only update
+    local m="$1" prev="$2"
+    UE_FAST_WHY=""
+    if [ "${SYNAP_UPDATE_FAST_PATH:-1}" = 0 ]; then UE_FAST_WHY="SYNAP_UPDATE_FAST_PATH=0"; return 1; fi
+    if [ ! -s "$prev" ] || ! jq -e 'type == "object"' "$prev" >/dev/null 2>&1; then
+        UE_FAST_WHY="no record of the running release to compare with"; return 1
+    fi
+    UE_FAST_WHY="$(jq -r --slurpfile p "$prev" '
+        . as $a | ($p[0]) as $b |
+        if (($b.source // false) == true) or (($b.adopted // false) == true) or (($a.source // false) == true) then "a host build or an adopted record is not comparable"
+        elif (($a.images | type) != "object") or (($b.images | type) != "object") then "a manifest names no images"
+        elif ((($a.images.SYNAP_IMAGE_POD_ADMIN // "") == "") or (($b.images.SYNAP_IMAGE_POD_ADMIN // "") == "")) then "a manifest names no console image"
+        elif ($a.images | del(.SYNAP_IMAGE_POD_ADMIN)) != ($b.images | del(.SYNAP_IMAGE_POD_ADMIN)) then "an image other than the console changed"
+        elif (($a.migrations.last // "") == "") or (($a.migrations.last // "") != ($b.migrations.last // "")) then "the migration level differs"
+        elif ($a.minFrom // null) != ($b.minFrom // null) then "minFrom differs"
+        elif (($a.composeSha // "") == "") or (($a.composeSha // "") != ($b.composeSha // "")) then "docker-compose.yml differs (or is not recorded)"
+        else "" end' "$m" 2>/dev/null)" || { UE_FAST_WHY="the manifests could not be compared"; return 1; }
+    [ -z "$UE_FAST_WHY" ] || return 1
+    if [ -n "$(jq -r '.bundle.asset // empty' "$m" 2>/dev/null)" ]; then
+        [ -n "${UE_BUNDLE_DIR:-}" ] || { UE_FAST_WHY="the release's deploy bundle is not staged, its files cannot be compared"; return 1; }
+        _ue_bundle_unchanged || return 1
+    fi
+    return 0
+}
+
+# Only pod-admin moves: no backup, no migration, no canary. A failure puts the
+# previous console back (images only; nothing else was touched).
+_ue_fast_rollback() { # <reason> — never returns
+    set +e
+    local reason="$1" status=rolled_back
+    _ue_err "fast update ${UE_FROM:-?} → ${UE_TO} failed: ${reason}"
+    _ue_log "↩ Putting the previous console back..."
+    cp -p state/update/env.before .env || status=rollback_failed
+    docker compose up -d --force-recreate --no-deps pod-admin || status=rollback_failed
+    _ue_services_healthy || status=rollback_failed
+    _ue_record "$status" "$UE_FROM" "$UE_TO" "$reason" false ""
+    if [ "$status" = rolled_back ]; then _ue_warn "Rolled back: the pod serves ${UE_FROM:-its previous release}'s console again. Nothing else was touched."
+    else _ue_err "ROLLBACK INCOMPLETE — the console needs attention (synap doctor)."; fi
+    exit 1
+}
+
+_ue_fast_update() { # <release manifest> — cwd = deploy dir, update lock held, the smoke passed
+    local m="$1" backend_sha
+    _ue_log "Only the console image changed (${UE_FROM} → ${UE_TO}): fast path. No database backup, no migrations, no backend canary; only pod-admin is recreated."
+    (umask 077 && cp -p .env state/update/env.before) || { _ue_err "cannot snapshot .env"; _ue_record aborted "$UE_FROM" "$UE_TO" "could not snapshot .env" false; exit 1; }
+    UE_BACKUP=""; UE_LEVEL_BEFORE=""
+    UE_UNHEALTHY_BEFORE="$(_ue_health_states | awk '$2 == "unhealthy" {print $1}')"
+    trap '_ue_fast_rollback "interrupted"' INT TERM HUP
+    _ue_phase apply 0
+    set +e
+    _ue_write_release_env "$m" .env || _ue_fast_rollback "writing the release image pins failed"
+    docker compose up -d --force-recreate --no-deps pod-admin || _ue_fast_rollback "the new console failed to start"
+    docker compose ps --status running --services 2>/dev/null | grep -qx pod-admin || _ue_fast_rollback "the new console is not running"
+    _ue_services_healthy || _ue_fast_rollback "the new console did not become healthy"
+    trap - INT TERM HUP
+    # Same records as the full path. The backend keeps running the commit it was
+    # built from: backendGitSha is what `synap doctor` compares its buildStamp to.
+    backend_sha="$(jq -r '.backendGitSha // .gitSha // empty' state/current-release.json 2>/dev/null)"
+    [ -s state/current-release.json ] && cp -p state/current-release.json state/previous-release.json
+    jq --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg edge "$UE_EDGE" --arg bsha "$backend_sha" \
+        '. + {appliedAt:$at, preUpdateBackup:"", edge:$edge, fastPath:true} + (if $bsha == "" then {} else {backendGitSha:$bsha} end)' "$m" > state/current-release.json.tmp \
+        && mv -f state/current-release.json.tmp state/current-release.json
+    rm -f state/lab-preview.json   # the release wins over a lab preview of the console
+    _ue_prune_images
+    _ue_record succeeded "$UE_FROM" "$UE_TO" "" false ""
+    _ue_ok "Release ${UE_TO} is live (fast path: console only, verified running and healthy)."
+    set -e
+}
+
 # <release|source> <ref> <force 0|1>  — cwd = deploy dir, update lock held
 synap_update_engine() {
     local mode="$1" ref="$2" force="${3:-0}" m errors level_before level_after rc
@@ -5811,6 +5925,16 @@ synap_update_engine() {
         exit 1
     fi
 
+    # 3c. console-only release (D4): nothing but pod-admin moves, so the dump,
+    #     the migrations and the backend canary have nothing to protect.
+    if [ "$mode" = release ]; then
+        if _ue_fast_path_ok "$m" state/current-release.json; then
+            _ue_fast_update "$m"
+            return 0
+        fi
+        _ue_log "Full update path (not console-only: ${UE_FAST_WHY})"
+    fi
+
     # 4. snapshot + verified pre-update dump (Cloudron rule: no backup, no update)
     _ue_phase backup 1
     (umask 077 && cp -p .env state/update/env.before) || { _ue_err "cannot snapshot .env"; _ue_record aborted "$UE_FROM" "$UE_TO" "could not snapshot .env" false; exit 1; }
@@ -5915,6 +6039,7 @@ synap_update_engine() {
     jq --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg backup "$UE_BACKUP" --arg edge "$UE_EDGE" \
         '. + {appliedAt:$at, preUpdateBackup:$backup, edge:$edge}' "$m" > state/current-release.json.tmp \
         && mv -f state/current-release.json.tmp state/current-release.json
+    rm -f state/lab-preview.json   # the release wins over a lab preview of the console
     _ue_prune_images
     # Last known-good kratos.yml (Kratos was just verified healthy on it): the
     # rollback falls back to it when the pre-update snapshot is itself broken.
@@ -5952,7 +6077,8 @@ synap_update_engine() {
 #    `synap units install --enable-auto-update` turns it on (and writes
 #    auto:true into state/update-policy.json); each heal tick then moves it
 #    only as _heal_auto_update_converge says: on or off from the pod's
-#    EXPLICIT setting, off from the operator's auto:false, never on from the
+#    EXPLICIT setting, on from the pod's default (auto on, its owner never
+#    chose), off from the operator's auto:false, never on from the
 #    operator's file.
 # The unattended path always verifies the release signature (D3:
 # SYNAP_RELEASE_VERIFY=enforce); a manual `synap update` keeps the .env setting.
@@ -5992,8 +6118,9 @@ synap_update_engine() {
 #   auto     operator `auto` · the pod's, when explicit · true (the timer being
 #            on is the opt-in). Heal moves the TIMER (_heal_auto_update_converge):
 #            on or off from the pod's explicit setting; only OFF from the
-#            operator's auto:false (the operator's file never turns it on); a
-#            pod whose owner never chose leaves the timer as it was installed.
+#            operator's auto:false (the operator's file never turns it on); ON
+#            for a pod whose owner never chose (the default is on; founder,
+#            21 Dec 2026).
 #   channel  operator `channel` · the pod's, when explicit ·
 #            SYNAP_UPDATE_CHANNEL (.env) · stable
 #   window   operator `window` · 03:00-05:00
@@ -6914,6 +7041,23 @@ cmd_restore() {
     exit 1
 }
 
+# `synap lab preview pod-admin <image-ref> | --reset` — the UI lab runs a pod-admin
+# build before it is released. deploy/lab-preview.sh is the one implementation
+# (pod-agent's `lab-preview` command runs it too).
+cmd_lab() {
+    local deploy_dir sub="${1:-}" svc="${2:-}"
+    deploy_dir="$(get_deploy_dir)"
+    if [ -z "$deploy_dir" ]; then echo -e "${RED}Error: Not in Synap installation directory${NC}"; exit 1; fi
+    if [ "$sub" != preview ] || [ "$svc" != pod-admin ] || [ $# -ne 3 ]; then
+        echo "Usage: synap lab preview pod-admin <ghcr.io/synap-core/pod-admin-preview:<tag>|@sha256:<hex>>" >&2
+        echo "       synap lab preview pod-admin --reset" >&2
+        exit 2
+    fi
+    [ -f "$deploy_dir/lab-preview.sh" ] || { echo -e "${RED}deploy/lab-preview.sh is missing: run synap update${NC}" >&2; exit 1; }
+    if [ "$3" = "--reset" ]; then SYNAP_DEPLOY_DIR="$deploy_dir" exec sh "$deploy_dir/lab-preview.sh" reset; fi
+    SYNAP_DEPLOY_DIR="$deploy_dir" exec sh "$deploy_dir/lab-preview.sh" preview "$3"
+}
+
 cmd_config() {
     local deploy_dir=$(get_deploy_dir)
     if [ -z "$deploy_dir" ]; then
@@ -7186,7 +7330,7 @@ cmd_doctor() {
         _dr release error "no state/current-release.json — this pod has never been updated by the release engine (the first synap update adopts the running images)"
     else
         rel_id="$(jq -r '.id // empty' state/current-release.json)"
-        rel_sha="$(jq -r '.gitSha // empty' state/current-release.json)"
+        rel_sha="$(jq -r '.backendGitSha // .gitSha // empty' state/current-release.json)"   # a console-only update leaves the backend on its own commit
         rel_img="$(jq -r '.images.SYNAP_IMAGE_BACKEND // empty' state/current-release.json)"
         cid="$(command docker compose ps -q --status running backend 2>/dev/null | head -1)"
         if [ -z "$cid" ]; then
@@ -7430,9 +7574,9 @@ cmd_doctor() {
                       [ "$UEP_AUTO" = true ] && uwhy="${uwhy} (the operator's file never turns the timer on, only off)" ;;
             pod)      uwhy="auto ${UEP_AUTO} from the pod's update setting (its owner chose it)" ;;
             *) case "$UEP_POD" in
-                   ok)      uwhy="the pod's owner never chose (pod setting not chosen): the timer stays as installed" ;;
+                   ok)      uwhy="auto true by default: the pod's owner never chose (pod setting not chosen), and the default is on" ;;
                    invalid) uwhy="the pod's ${_UE_POD_SETTING} is NOT valid: the timer stays as installed" ;;
-                   *)       uwhy="the pod's update setting is not applied here yet (no ${_UE_POD_SETTING}: the backend has not written it, or cannot yet): the timer stays as installed" ;;
+                   *)       uwhy="auto true by default: the pod's update setting is not applied here yet (no ${_UE_POD_SETTING}: the backend has not written it, or cannot yet), and the default is on" ;;
                esac ;;
         esac
         [ "$UEP_POD" = invalid ] && [ "$UEP_AUTO_SRC" != default ] && uwhy="${uwhy}; the pod's ${_UE_POD_SETTING} is NOT valid"
@@ -7444,12 +7588,17 @@ cmd_doctor() {
             if [ "$utimer" != enabled ]; then uon="off (timer ${utimer})"; elif [ "$UEP_AUTO" != true ]; then uon="off (auto false)"; fi
             _dr units ok "heal and update-request units active; automatic updates ${uon}, channel ${UEP_CHANNEL} (from: ${UEP_CHANNEL_SRC}); ${uwhy}"
         fi
-        # Only the pod's explicit setting turns the timer on (heal), so only it
-        # makes "on but the timer is off" a finding. The remedy depends on why
+        # The pod's explicit setting and its default (on, when its owner never
+        # chose; founder, 21 Dec 2026) turn the timer on (heal), so either
+        # makes "on but the timer is off" a finding; the operator's auto:true
+        # and an invalid pod file never do, nor a masked timer under the
+        # default (masking is how an operator keeps it off for good). The remedy depends on why
         # the timer is off, and each one says who decides afterwards.
         # `--enable-auto-update` is never offered here: it also writes the
         # operator's auto:true, a second truth that then decides for good.
-        if [ "$UEP_AUTO" = true ] && [ "$UEP_AUTO_SRC" = pod ] && [ "$utimer" != enabled ]; then
+        if [ "$UEP_AUTO" = true ] && [ "$utimer" != enabled ] \
+            && { [ "$UEP_AUTO_SRC" = pod ] || { [ "$UEP_AUTO_SRC" = default ] && [ "$UEP_POD" != invalid ] \
+                     && { [ "$utimer" = disabled ] || [ "$utimer" = not-installed ]; }; }; }; then
             local ufix
             case "$utimer" in
                 disabled)      ufix="heal turns it on within 2 min (the pod's setting keeps deciding); if it stays off, is synap-heal.timer active? (synap units status)" ;;
@@ -7998,11 +8147,19 @@ _heal_units_converge() {
 #             synap-update.timer` under the README's example policy must not
 #             get it back within 2 min (lead's default for the U1 fix wave,
 #             overridable).
-# Otherwise — no pod file, an invalid one, a pod that never chose, an
-# operator file that is not an object — nothing changes: a pod nobody
-# configured keeps its timer as installed. Acts only on enabled|disabled
-# (never masked, static, linked), and only when the state differs; each
-# change is one pod.units event.
+#   default   (no operator `auto`, and the pod's owner never chose: no pod
+#             file yet, or explicit:false) — ON (founder, 21 Dec 2026: an
+#             owner or client never has to go on the server). The pod's
+#             default IS auto on (backend DEFAULT_POD_UPDATE_SETTINGS), the
+#             unattended run already treats it as on, and pod admin shows
+#             it switched on; before, heal left the installed-DISABLED timer
+#             off, so an untouched provisioned pod never updated itself.
+#             Never OFF from the default. An operator who wants it off writes
+#             auto:false in state/update-policy.json, or masks the timer.
+# Nothing changes for an invalid pod file (the unattended run refuses it
+# anyway) or an operator file that is not an object. Acts only on
+# enabled|disabled (never masked, static, linked), and only when the state
+# differs; each change is one pod.units event.
 _heal_auto_update_converge() {
     local dst="${SYNAP_SYSTEMD_DIR:-/etc/systemd/system}" dir st verb
     _units_have_systemd || return 0
@@ -8013,14 +8170,21 @@ _heal_auto_update_converge() {
     [ -f "$dst/synap-update.timer" ] || return 0
     _ue_policy_effective
     [ "$UEP_OPERATOR" != invalid ] || return 0
+    [ "$UEP_POD" != invalid ] || [ "$UEP_AUTO_SRC" = operator ] || return 0
     st="$(_ue_update_timer_state)"
     case "${UEP_AUTO_SRC}|${UEP_AUTO}|${st}" in
-        pod\|true\|disabled) verb=enable ;;
+        pod\|true\|disabled|default\|true\|disabled) verb=enable ;;
         pod\|false\|enabled|operator\|false\|enabled) verb=disable ;;
         *) return 0 ;;
     esac
+    local by
+    case "$UEP_AUTO_SRC" in
+        pod)      by="the pod's update setting" ;;
+        default)  by="the pod's default (on; its owner has not chosen)" ;;
+        *)        by="the operator's ${_UE_POLICY_FILE}" ;;
+    esac
     if systemctl "$verb" --now synap-update.timer >/dev/null 2>&1 </dev/null; then
-        echo "synap heal: automatic updates turned $([ "$verb" = enable ] && echo on || echo off) (synap-update.timer ${verb}d; decided by the $([ "$UEP_AUTO_SRC" = pod ] && echo "pod's update setting" || echo "operator's ${_UE_POLICY_FILE}"))"
+        echo "synap heal: automatic updates turned $([ "$verb" = enable ] && echo on || echo off) (synap-update.timer ${verb}d; decided by ${by})"
         _synap_event "$(jq -cn --arg s "auto-update-$([ "$verb" = enable ] && echo on || echo off)" --arg by "$UEP_AUTO_SRC" \
             '{kind: "pod.units", status: $s, by: $by}')" 0 >/dev/null
     else
@@ -8696,8 +8860,8 @@ cmd_clean_request() {
 # install; --enable-auto-update turns it on and writes auto:true into
 # state/update-policy.json, so heal never turns it off). Heal then moves the
 # timer only as _heal_auto_update_converge says (on/off from the pod's explicit
-# setting, off from the operator's auto:false, never on from the operator's
-# file). Hosts without
+# setting, on from the pod's default when its owner never chose, off from the
+# operator's auto:false, never on from the operator's file). Hosts without
 # systemd get the cron lines to add by hand.
 _units_have_systemd() { [ -d "${SYNAP_SYSTEMD_RUN_DIR:-/run/systemd/system}" ] && command -v systemctl >/dev/null 2>&1; }
 _units_names() { (cd "$1" 2>/dev/null && ls -1 synap-*.service synap-*.timer synap-*.path 2>/dev/null) || true; }
@@ -9846,6 +10010,7 @@ ${YELLOW}Management:${NC}
   synap restore <backups/postgres/<dir>>        Restore a local dump set
   synap config <action>          The one validated .env writer: get|set|unset|validate|diff|list|edit (synap config help)
   synap apply                    Recreate running services so they see the current .env (guarded; no prune)
+  synap lab preview pod-admin <image>|--reset   LAB pods only: run a pod-admin build before release
   synap doctor [--json]          Read-only health: env drift, compose projects, checkout, release, backups, pgdata
   synap federation <action>      External sign-in: status | connect-cloud | disable
   synap pod-key <action>         This pod's own identity key: ensure | show | enroll --pod-id <id> --code <spr_…>
@@ -10186,6 +10351,10 @@ case "${1:-help}" in
     config)
         shift
         cmd_config "$@"
+        ;;
+    lab)
+        shift
+        cmd_lab "$@"
         ;;
     apply)
         shift

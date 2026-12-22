@@ -20,6 +20,7 @@ import { podUrl } from "../../../../lib/pod-address";
 import { navHref } from "../../../../lib/console-nav";
 import { objectPage } from "./markdown-model";
 import { roomOfPath } from "../../beside/beside-model";
+import { projectGoalHref } from "../../lens/hrefs";
 
 /**
  * The kinds that are not records of a kind page but have the console's own
@@ -74,6 +75,12 @@ export interface FrameLinkEnv {
    * Absent outside a beside host: the page opens, as before.
    */
   beside?: (kind: string, id: string) => boolean;
+  /**
+   * The project the placing page sits in: a goal a cell opens then opens
+   * inside it (`projectGoalHref`), the project's sidebar kept. Absent
+   * outside a project: the object's own page.
+   */
+  project?: string | null;
 }
 
 /** An open the console answered by showing the object beside the page. */
@@ -140,7 +147,10 @@ export function handleFrameOpen(
   if (!frameWindow || event.source !== frameWindow) return null;
   const open = parseFrameOpen(event.data);
   if (!open) return null;
-  const href = frameOpenPage(open.surface.objectKind, open.surface.objectId);
+  const href =
+    env.project && open.surface.objectKind === "track"
+      ? projectGoalHref(env.project, open.surface.objectId)
+      : frameOpenPage(open.surface.objectKind, open.surface.objectId);
   if (!href) return null;
   if (env.activated() === false) {
     return { action: "ignore", reason: "not-activated" };

@@ -16,3 +16,4 @@ export * from "./pinned-fetch.js";
 export * from "./env-int.js";
 export * from "./redact-secrets.js";
 export * from "./cron.js";
+export * from "./lab-pod.js";
