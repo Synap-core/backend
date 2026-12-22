@@ -1075,8 +1075,10 @@ const OBJECT_NOUN_ROWS = {
   room: "Room",
   review: "Review",
   // The intake type (`INTAKE_TYPES`) a code host brings in: "What comes in:
-  // Pull requests and checks". A mass noun: one and several read the same.
-  "code-activity": "Pull requests and checks",
+  // Code activity". A mass noun: one and several read the same. Generic on
+  // purpose (rules/agnostic-backend): a code host's package names its own
+  // pull requests and checks in its words, never this door.
+  "code-activity": "Code activity",
   // One devbox gate job a session ran (`devboxJobs` on the session read,
   // backend#637): what a person reads as "its test runs", never a job's name
   // (D-R4). Humanized it read "Test run" in every locale.
@@ -1170,7 +1172,7 @@ export const OBJECT_NOUN_PLURALS: Readonly<
   "renderer-bundle": "Renderer packs",
   room: "Rooms",
   review: "Reviews",
-  "code-activity": "Pull requests and checks",
+  "code-activity": "Code activity",
   test_run: "Test runs",
   orchestrator: "Orchestrators",
   html: "HTML artifacts",

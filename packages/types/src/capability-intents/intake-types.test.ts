@@ -58,10 +58,8 @@ describe("resolveIntakeType", () => {
       arrival: ["pull", "push"],
     });
     for (const noun of [resolveObjectNoun, resolveObjectNounPlural]) {
-      expect(noun("code-activity", "en")).toBe("Pull requests and checks");
-      expect(noun("code-activity", "fr")).toBe(
-        "Pull requests et vérifications"
-      );
+      expect(noun("code-activity", "en")).toBe("Code activity");
+      expect(noun("code-activity", "fr")).toBe("Activité du code");
     }
   });
 
