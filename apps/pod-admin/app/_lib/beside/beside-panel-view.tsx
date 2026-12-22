@@ -8,8 +8,7 @@
  *
  * A body that is a page cell (`pageBody`, `BesidePage`) gets the panel
  * whole: no head row and no More menu here (the cell's own ⋯ is the one;
- * Copy link is Share in full screen; the switch is the More window control
- * `BesidePage` draws over the cell), no
+ * Copy link is Share and the switch is More in full screen), no
  * padding, no scroll of the panel's own (the cell owns its scroll). The
  * heading stays, read by assistive technology only: it still names the
  * panel and takes the focus when the person opened it.
@@ -40,6 +39,7 @@ import { openPath } from "../../open/open-shell";
 import {
   besideMenu,
   besideObject,
+  opensBesideOnClick,
   type BesideMenuItem,
   type BesideTarget,
 } from "./beside-model";
@@ -304,6 +304,15 @@ export function BesidePanel({
               radius="full"
               aria-label={t("panel.openPage")}
               title={t("panel.openPage")}
+              // A room's page stays full only when asked for: a plain click
+              // goes through the panel's own Full screen (`onOpenPage`
+              // marks it), and the room click guard leaves this link alone.
+              data-open-as-page=""
+              onClick={(event) => {
+                if (!opensBesideOnClick(event)) return;
+                event.preventDefault();
+                onOpenPage();
+              }}
             >
               <Maximize2 aria-hidden className="h-4 w-4" />
             </Button>

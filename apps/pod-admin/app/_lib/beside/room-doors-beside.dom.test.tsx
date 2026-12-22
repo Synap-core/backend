@@ -15,7 +15,11 @@
  *   • the command bar, mounted above every page frame: the page's host
  *     reports its door up to it (`BesideReport`);
  *   • a receiver page (`/proposal/*`, `/open/*`) holds a host
- *     (`ReceiverBeside`).
+ *     (`ReceiverBeside`);
+ *   • a command bar result and a "What happened" row (founder, 22 Dec 2026:
+ *     both visited the room's full page before it went beside);
+ *   • the panel head's "Open as a page", which must reach the full page and
+ *     stay there.
  *
  * A plain click writes `?beside=channel:<id>` and stays on the page; a
  * ⌘-click follows the link; any other page stays a plain link.
@@ -26,6 +30,16 @@ import { createRoot, type Root } from "react-dom/client";
 
 const h = vi.hoisted(() => ({
   href: "",
+  pushed: [] as string[],
+  /** What the find door answers in the command bar. */
+  find: undefined as unknown,
+  /** The rows "What happened" draws. */
+  entries: [] as unknown[],
+}));
+
+vi.mock("../happened/happened-model", async (original) => ({
+  ...(await original<typeof import("../happened/happened-model")>()),
+  happenedEntries: () => h.entries,
 }));
 
 vi.mock("next/link", () => ({
@@ -45,20 +59,28 @@ vi.mock("next/link", () => ({
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/home",
-  useRouter: () => ({ push() {}, replace() {} }),
+  useRouter: () => ({
+    push: (href: string) => h.pushed.push(href),
+    replace() {},
+  }),
   useSearchParams: () => new URL(h.href, "http://pod.invalid").searchParams,
 }));
 
 vi.mock("../../../lib/trpc", () => {
-  const leaf = (): unknown =>
+  const leaf = (path = ""): unknown =>
     new Proxy(() => undefined, {
       get(_t, key: string) {
         if (key === "useQuery")
-          return () => ({ data: undefined, isLoading: true, error: null });
+          return () =>
+            path === ".knowledge.find"
+              ? { data: h.find, isLoading: false, isError: false }
+              : path === ".signals.list"
+                ? { data: { signals: [] }, isLoading: false, isError: false }
+                : { data: undefined, isLoading: true, error: null };
         if (key === "useMutation")
           return () => ({ mutate: () => undefined, isPending: false });
         if (key === "useUtils") return () => leaf();
-        return leaf();
+        return leaf(`${path}.${key}`);
       },
     });
   return { trpc: leaf() };
@@ -68,11 +90,14 @@ import { BesideHost, useBeside } from "./beside-host";
 import type { BesideWindow } from "./beside-actions";
 import { besideKey } from "./beside-model";
 import { ObjectPageLink } from "./beside-door";
-import { ReceiverBeside } from "./beside-panel";
+import { BesideSlot, ReceiverBeside } from "./beside-panel";
+import { consumeFullScreen } from "./room-arrival-model";
 import { ObjectRefChip } from "../object/content/object-ref";
 import { MadeRow } from "../object/views/session-made";
 import { LandedDoor } from "../../(admin)/sources/_lib/source-trail-panel";
 import { CommandBarProvider } from "../command-bar/command-bar";
+import { SearchModal } from "../../(admin)/components/search-modal";
+import { HappenedSection } from "../happened/happened-section";
 
 const ROOM = "6f1c2c1e-0000-4000-8000-0000000000c1";
 const ENTITY = "6f1c2c1e-0000-4000-8000-0000000000e1";
@@ -90,6 +115,10 @@ let replaced: string[] = [];
 
 beforeEach(() => {
   h.href = PAGE;
+  h.pushed = [];
+  h.find = undefined;
+  h.entries = [];
+  window.sessionStorage.clear();
   replaced = [];
   window.localStorage.clear();
   window.matchMedia = ((query: string) => ({
@@ -268,5 +297,110 @@ describe("UI outside the page's host reaches its beside door", () => {
       )
     );
     expect(probe("receiver")).toBe("door");
+  });
+});
+
+describe("a command bar result", () => {
+  async function pick(init: MouseEventInit = {}) {
+    h.find = {
+      entities: {
+        matches: [
+          { id: ROOM, kind: "entity", title: "Founder room", open: ROOM_PAGE },
+        ],
+      },
+    };
+    mount(<SearchModal isOpen onClose={() => {}} initialQuery="founder" />);
+    // The words rest before the find door is asked.
+    await act(() => new Promise((done) => setTimeout(done, 400)));
+    const row = [...document.querySelectorAll('[role="option"]')].find((el) =>
+      el.textContent?.includes("Founder room")
+    );
+    expect(row, "the found room's row").toBeDefined();
+    act(() => {
+      row!.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, button: 0, ...init })
+      );
+    });
+  }
+
+  it("that names a room opens it beside, its page never visited", async () => {
+    await pick();
+    expect(replaced).toEqual([BESIDE]);
+    expect(h.pushed).toEqual([]);
+  });
+
+  it("switched off, goes to the room's page", async () => {
+    window.localStorage.setItem(besideKey(EMAIL), "0");
+    await pick();
+    expect(h.pushed).toEqual([ROOM_PAGE]);
+    expect(replaced).toEqual([]);
+  });
+
+  it("⌘-clicked, asks for the page: it does not bounce back beside", async () => {
+    await pick({ metaKey: true });
+    expect(h.pushed).toEqual([ROOM_PAGE]);
+    expect(consumeFullScreen(window.sessionStorage, "channel", ROOM)).toBe(
+      true
+    );
+  });
+});
+
+describe('a "What happened" row', () => {
+  function draw() {
+    h.entries = [
+      {
+        key: "e1",
+        at: "2026-12-22T09:00:00.000Z",
+        who: "Ana",
+        text: "Posted in the room",
+        mark: { state: "done", glyph: "check", tone: "default" },
+        door: { kind: "channel", id: ROOM },
+      },
+    ];
+    mount(
+      <HappenedSection
+        scope={{ workspaceId: ENTITY }}
+        showAllHref={() => "/history"}
+      />
+    );
+  }
+
+  it("about a room is a link to it that opens beside on a plain click", () => {
+    draw();
+    expect(click(ROOM_PAGE)).toBe(false);
+    expect(replaced).toEqual([BESIDE]);
+    expect(h.pushed).toEqual([]);
+  });
+
+  it("switched off, the link leads to the room's page", () => {
+    window.localStorage.setItem(besideKey(EMAIL), "0");
+    draw();
+    expect(click(ROOM_PAGE)).toBe(true);
+    expect(replaced).toEqual([]);
+  });
+});
+
+describe("the panel head's Open as a page", () => {
+  it("goes to the room's page and asks to stay full screen", () => {
+    h.href = BESIDE;
+    mount(<BesideSlot placement="shell" />);
+    act(() => {
+      document
+        .querySelector<HTMLAnchorElement>(`aside a[href="${ROOM_PAGE}"]`)!
+        .dispatchEvent(
+          new MouseEvent("click", {
+            bubbles: true,
+            cancelable: true,
+            button: 0,
+          })
+        );
+    });
+    expect(h.pushed).toEqual([ROOM_PAGE]);
+    // Rules out "the full page bounces back beside".
+    expect(consumeFullScreen(window.sessionStorage, "channel", ROOM)).toBe(
+      true
+    );
+    // Rules out "the room click guard re-opens it beside instead".
+    expect(replaced).toEqual([]);
   });
 });
