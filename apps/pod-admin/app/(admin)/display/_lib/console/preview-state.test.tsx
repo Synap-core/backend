@@ -152,7 +152,7 @@ describe("the console's own-page door", () => {
     const out = render(null);
     // The nav is hidden from 768 px up; its one link is the section, with its filters.
     expect(out).toMatch(
-      /<nav aria-label="Breadcrumb" class="md:hidden"><a href="\/building-blocks\/cells"[^>]*>.*Cells<\/span><\/a><\/nav>/
+      /<nav aria-label="Breadcrumb" class="md:hidden"><a [^>]*href="\/building-blocks\/cells"[^>]*>.*Cells<\/span><\/a><\/nav>/
     );
     // The old trail drew a sibling menu: "Other items in Cells".
     expect(out).not.toContain("Other items");

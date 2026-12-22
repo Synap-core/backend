@@ -120,7 +120,7 @@ describe("Backups › Settings (variant B)", () => {
     // md:hidden nav, one link to /backups. The old trail was a visible link
     // inside the description with data-nav="trail" and a " › " separator.
     expect(html).toMatch(
-      /<nav aria-label="Breadcrumb" class="md:hidden"><a href="\/backups"/
+      /<nav aria-label="Breadcrumb" class="md:hidden"><a [^>]*href="\/backups"/
     );
     expect(html).not.toContain('data-nav="trail"');
     expect(html).not.toContain(" › ");
