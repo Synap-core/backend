@@ -105,7 +105,7 @@ async function hiddenViewsWhere(): Promise<SQL | null> {
       // In ITS space only: a view moved out since is the other space's. Null
       // safe, or a pod-personal view would be dropped by the negation.
       and(
-        drizzleSql`${views.workspaceId} is not distinct from ${id}::uuid`,
+        drizzleSql`${views.workspaceId} = ${id}::uuid`,
         inArray(views.id, [...h.views])
       )
     );
