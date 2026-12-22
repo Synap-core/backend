@@ -398,6 +398,18 @@ export function restatesSourceNote(input: {
   return foldedWords(input.title).some((w) => noteWords.has(w));
 }
 
+/**
+ * Asked of the structuring model for every record (rules 7 and 8). The code
+ * checks the passage is in the note and drops what it does not state, whatever
+ * the model answers. Passed to `assembleStructureContext` as an explicit
+ * instruction, so it counts inside the IS `instructions` budget; keep it short,
+ * every character here is one less for the person's guidelines.
+ */
+export const EXCERPT_INSTRUCTION = [
+  "For EVERY entity, set `excerpt` (else `properties.excerpt`) to the passage of the note it was drawn from, copied VERBATIM: no summary, rewording or ellipsis; the lines that say what it is about.",
+  'Never state what the note does not: leave a status, confidence or verdict empty unless the note says it, and never pick "Other" or "Unknown" to fill a list.',
+].join(" ");
+
 /** An excerpt shorter than this is a word or two, found in any note. */
 export const EXCERPT_MIN_CHARS = 10;
 
