@@ -402,32 +402,65 @@ describe("connectors.sources: a key with no account hint", () => {
     expect(res.sources.find((r) => r.id === S1)).not.toHaveProperty("keyOnly");
   });
 
-  it("is the webhook row alone once its tool has a webhook, per owner", async () => {
-    await q(`update tools set metadata = metadata || $2::jsonb where id = $1`, [
-      SYNC_TOOL,
-      JSON.stringify({
-        calcom: { webhook: { token: "t2", ownerUserId: MEMBER } },
-      }),
-    ]);
+  const setWebhook = (ownerUserId: string, status = "active") =>
+    q(
+      `update tools set status = $3, metadata = metadata || $2::jsonb where id = $1`,
+      [
+        SYNC_TOOL,
+        JSON.stringify({ calcom: { webhook: { token: "t2", ownerUserId } } }),
+        status,
+      ]
+    );
+  const clearWebhook = () =>
+    q(
+      `update tools set status = 'active', metadata = metadata - 'calcom' where id = $1`,
+      [SYNC_TOOL]
+    );
+  const listed = async () => (await caller(MEMBER).sources({})).sources;
+
+  it("is the key row alone once its tool has a webhook, in the worse state", async () => {
+    await setWebhook(MEMBER, "error");
     try {
-      const mine = (await caller(MEMBER).sources({})).sources;
-      expect(mine.map((r) => r.id)).not.toContain(MINE);
-      expect(mine.filter((r) => r.id === SYNC_TOOL)).toMatchObject([
-        { store: "tool_webhook", ownerUserId: MEMBER },
+      const rows = await listed();
+      expect(rows.map((r) => r.id)).not.toContain(SYNC_TOOL);
+      expect(rows.filter((r) => r.id === MINE)).toMatchObject([
+        {
+          store: "connection",
+          state: "failing",
+          intakes: [{ type: "booking", mode: "push" }],
+          href: `/sources/${MINE}`,
+        },
       ]);
-      expect(JSON.stringify(mine)).not.toContain("keyToolIds");
-      // Another owner's key has no webhook of theirs: still listed.
+      expect(JSON.stringify(rows)).not.toContain("keyToolIds");
+    } finally {
+      await clearWebhook();
+    }
+  });
+
+  it("still lists a webhook of an owner who holds no key, and one with no key at all", async () => {
+    try {
+      await setWebhook(ADMIN);
       h.admins.add(ADMIN);
       const all = (await caller(ADMIN).sources({ whose: "everyone" })).sources;
-      expect(all.map((r) => r.id)).toContain(THEIRS);
-      expect(all.map((r) => r.id)).not.toContain(MINE);
-    } finally {
-      await q(`update tools set metadata = metadata - 'calcom' where id = $1`, [
-        SYNC_TOOL,
+      expect(all.map((r) => r.id)).toEqual(
+        expect.arrayContaining([MINE, SYNC_TOOL])
+      );
+
+      await setWebhook(MEMBER);
+      await q(`update secrets set deleted_at = now() where id in ($1, $2)`, [
+        MINE,
+        MINE_SECOND,
       ]);
+      expect((await listed()).find((r) => r.id === SYNC_TOOL)).toMatchObject({
+        store: "tool_webhook",
+      });
+    } finally {
+      await q(`update secrets set deleted_at = null where id in ($1, $2)`, [
+        MINE,
+        MINE_SECOND,
+      ]);
+      await clearWebhook();
     }
-    const alone = (await caller(MEMBER).sources({})).sources;
-    expect(alone.map((r) => r.id)).toContain(MINE);
   });
 
   it("arrives the way its tool declares, and by push when it does not say", async () => {

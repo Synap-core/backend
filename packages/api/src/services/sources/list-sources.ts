@@ -656,18 +656,29 @@ export async function listSources(
     if (result.status === "fulfilled") read.push(...result.value);
     else unavailable.push(SOURCE_STORES[i]!);
   });
-  // A capability whose tool already has a webhook address is that one source:
-  // its owner's key row is hidden. Decided on the rows actually read, so a
-  // failed webhook read hides nothing.
-  const webhooks = new Set(
+  // A capability's key and its tool's webhook address, of one owner, are one
+  // source: the key row (it has a page and the key's health), in the worse of
+  // the two states. Decided on the rows actually read, so a failed webhook
+  // read changes nothing.
+  const webhooks = new Map(
     read
       .filter((r) => r.store === "tool_webhook")
-      .map((r) => `${r.id}|${r.ownerUserId}`)
+      .map((r) => [`${r.id}|${r.ownerUserId}`, r])
   );
+  const merged = new Set<string>();
   const sources = read
-    .filter(
-      (r) => !r.keyToolIds?.some((t) => webhooks.has(`${t}|${r.ownerUserId}`))
-    )
-    .map(({ keyToolIds: _internal, ...row }): SourceRow => row);
+    .map(({ keyToolIds, ...row }): ReadRow => {
+      const twins = (keyToolIds ?? []).flatMap(
+        (t) => webhooks.get(`${t}|${row.ownerUserId}`) ?? []
+      );
+      for (const twin of twins) merged.add(twin.id);
+      return twins.length === 0
+        ? row
+        : {
+            ...row,
+            state: worstState([row.state, ...twins.map((t) => t.state)]),
+          };
+    })
+    .filter((r) => r.store !== "tool_webhook" || !merged.has(r.id));
   return { sources, unavailable };
 }
