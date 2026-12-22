@@ -691,6 +691,7 @@ export {
   createWait,
   createWaitProblem,
   deferWait,
+  redateWait,
   releaseWaitClaim,
   fireWait,
   lapseWait,

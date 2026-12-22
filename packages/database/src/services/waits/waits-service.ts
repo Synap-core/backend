@@ -505,6 +505,60 @@ export async function deferWait(
 }
 
 /**
+ * A waiting `date:` Wait is MOVED to a new date, in place (a standing watch
+ * that is pushed back each time it is fed: a host's silence Wait). Its
+ * `until_ref` and `until_at` take the new date, and `then` (its effect and
+ * params) the one given; `since` restarts at `now`. Compare-and-set on
+ * `waiting` and a `date:` ref. The Wait does not end and nothing is owed (no
+ * history row per move: one Wait, not one row per beat). The due-time job of
+ * the new date is scheduled; the old date's job, when it runs, finds the Wait
+ * not yet due and leaves it waiting (the evaluator judges the stored date).
+ */
+export async function redateWait(
+  db: WaitsExecutor,
+  input: { id: string; at: Date; then?: WaitEffect },
+  now: Date = new Date()
+): Promise<{ status: "redated"; wait: WaitRecord } | { status: "ended" }> {
+  const until = waitUntilOf({ date: input.at.toISOString() });
+  if (!until?.at || !until.ref.startsWith(UNTIL_DATE_PREFIX)) {
+    throw new Error("redateWait: the date must be an instant.");
+  }
+  if (input.then && !isWaitEffect(input.then)) {
+    throw new Error("redateWait: then must be one effect with a known kind.");
+  }
+  const [row] = await (db as Db)
+    .update(waits)
+    .set({
+      untilRef: until.ref,
+      untilAt: until.at,
+      ...(input.then ? { then: input.then } : {}),
+      since: now,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(waits.id, input.id),
+        eq(waits.state, "waiting"),
+        sql`${waits.untilRef} LIKE ${`${UNTIL_DATE_PREFIX}%`}`
+      )
+    )
+    .returning();
+  if (!row) return { status: "ended" };
+  const wait = waitRecordOf(row);
+  if (waitScheduler) {
+    try {
+      await waitScheduler(wait, now);
+    } catch (err) {
+      logger.warn(
+        { err, waitId: wait.id },
+        "wait due-time job not scheduled — the sweeper fires it"
+      );
+    }
+  }
+  return { status: "redated", wait };
+}
+
+/**
  * A claim that ran out on a Wait that waits on a FACT (not a `date:` ref) is
  * released: its `until_at` goes back to null, so the sweeper's tick stops
  * sending it every tick and the fact (or the 5-minute safety net) sends

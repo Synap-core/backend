@@ -5,9 +5,8 @@
  * cron: ONE date Wait per (owner, host), the backbone's one door for waiting.
  *
  *  - Every accepted `host.health` ({@link armHostSilence}, called in the
- *    observation's own transaction) re-arms it: the previous Wait is
- *    superseded and a new one waits until now + periodS + graceS. Never two
- *    live Waits for one host (`uq_waits_waiting`, and the host's lock).
+ *    observation's own transaction) moves it: the same Wait is re-dated to
+ *    now + periodS + graceS (`redateWait`). Never two live Waits for one host.
  *  - If its date passes with no newer beat, its effect (`host_silent`,
  *    {@link hostSilentWaitEffect}) owes ONE `host.silent.completed` and the Wait
  *    ends `fired` with the code {@link HOST_SILENT_OUTCOME}: once per incident
@@ -24,7 +23,7 @@ import {
   desc,
   drizzleSql,
   eq,
-  supersedeWait,
+  redateWait,
   waitRecordOf,
   waits,
   type WaitsExecutor,
@@ -62,7 +61,7 @@ export interface HostBeatResult {
   recovered: OwedEvent | null;
 }
 
-/** One owner's one host: the lock and the Wait's subject. */
+/** One owner's one host: the lock every door of its silence takes first. */
 async function lockHost(tx: OweExecutor, userId: string, host: string) {
   const key = `${HOST_SILENCE_ORIGIN}:${userId}:${host}`;
   await (tx as WaitsExecutor).execute(
@@ -71,8 +70,34 @@ async function lockHost(tx: OweExecutor, userId: string, host: string) {
 }
 
 /**
- * Re-arm the host's silence Wait on a beat, in the caller's transaction (the
+ * The owner rides in the Wait's part: `uq_waits_waiting` has no owner column,
+ * so two owners with a host of the same name never share a key.
+ */
+const partOf = (userId: string) => `owner:${userId}`;
+
+/**
+ * Host names are the owner's own (v1): any of one user's keys may post any
+ * host name, because every key of a user is that user's. No binding of a name
+ * to a key is built.
+ */
+function silenceWhere(userId: string, host: string) {
+  return and(
+    eq(waits.userId, userId),
+    eq(waits.subjectType, "host"),
+    eq(waits.subjectId, host),
+    eq(waits.subjectPart, partOf(userId)),
+    eq(waits.origin, HOST_SILENCE_ORIGIN)
+  );
+}
+
+/**
+ * Feed the host's silence Wait on a beat, in the caller's transaction (the
  * observation's), and owe the recovery when the host had gone silent.
+ *
+ * ONE Wait per host, moved in place (`redateWait`): a beat costs one UPDATE,
+ * no history row. A new Wait is made only when none is live (the first beat,
+ * or the first one after an incident ended the last), so the rows of a host
+ * grow with its incidents, not its beats.
  */
 export async function armHostSilence(
   tx: OweExecutor,
@@ -80,39 +105,47 @@ export async function armHostSilence(
 ): Promise<HostBeatResult> {
   const { userId, host } = beat;
   await lockHost(tx, userId, host);
-  const [row] = await (tx as WaitsExecutor)
+  const exec = tx as WaitsExecutor;
+  const effect = {
+    kind: "host_silent" as const,
+    params: {
+      host,
+      subjectId: beat.subjectId,
+      lastSeenAt: beat.at.toISOString(),
+      periodS: beat.periodS,
+      graceS: beat.graceS,
+    },
+  };
+  const deadline = new Date(
+    beat.at.getTime() + (beat.periodS + beat.graceS) * 1000
+  );
+
+  const [live] = await exec
     .select()
     .from(waits)
-    .where(
-      and(
-        eq(waits.userId, userId),
-        eq(waits.subjectType, "host"),
-        eq(waits.subjectId, host),
-        eq(waits.origin, HOST_SILENCE_ORIGIN)
-      )
-    )
-    // The live Wait first (two beats in one millisecond share a `created_at`).
-    .orderBy(
-      drizzleSql`(${waits.state} = 'waiting') desc`,
-      desc(waits.createdAt)
-    )
+    .where(and(silenceWhere(userId, host), eq(waits.state, "waiting")))
     .limit(1);
-  const last = row ? waitRecordOf(row) : null;
-
-  let recovered: OwedEvent | null = null;
-  if (last?.state === "waiting") {
-    const r = await supersedeWait(
-      tx as WaitsExecutor,
-      { id: last.id, outcomeCode: "rearmed" },
+  if (live) {
+    const moved = await redateWait(
+      exec,
+      { id: live.id, at: deadline, then: effect },
       beat.at
     );
-    if (r.status !== "settled") {
-      throw new Error(`host silence: the Wait ended meanwhile (${r.status})`);
-    }
-  } else if (
-    last?.state === "fired" &&
-    last.outcomeCode === HOST_SILENT_OUTCOME
-  ) {
+    if (moved.status === "redated") return { recovered: null };
+    // Ended since the read: cannot happen under the host's lock (the effect
+    // takes it); fall through and treat the host as having no live Wait.
+  }
+
+  // No live Wait: the host's latest ended one says whether it went silent.
+  const [row] = await exec
+    .select()
+    .from(waits)
+    .where(silenceWhere(userId, host))
+    .orderBy(desc(waits.createdAt))
+    .limit(1);
+  const last = row ? waitRecordOf(row) : null;
+  let recovered: OwedEvent | null = null;
+  if (last?.state === "fired" && last.outcomeCode === HOST_SILENT_OUTCOME) {
     const lastSeenAt = lastSeenOf(last.then.params) ?? last.since;
     recovered = await oweEvent(tx, {
       subjectType: "host",
@@ -134,34 +167,25 @@ export async function armHostSilence(
     });
   }
 
-  const deadline = new Date(
-    beat.at.getTime() + (beat.periodS + beat.graceS) * 1000
-  );
   const made = await createWait(
-    tx as WaitsExecutor,
+    exec,
     {
       userId,
       workspaceId: beat.workspaceId,
       subjectType: "host",
       subjectId: host,
+      subjectPart: partOf(userId),
       until: { date: deadline.toISOString() },
-      then: {
-        kind: "host_silent",
-        params: {
-          host,
-          subjectId: beat.subjectId,
-          lastSeenAt: beat.at.toISOString(),
-          periodS: beat.periodS,
-          graceS: beat.graceS,
-        },
-      },
+      then: effect,
       since: beat.at,
       origin: HOST_SILENCE_ORIGIN,
     },
     beat.at
   );
-  if (made.status === "invalid") {
-    throw new Error(`host silence: ${made.message}`);
+  if (made.status !== "created") {
+    throw new Error(
+      `host silence: no Wait was made (${made.status === "invalid" ? made.message : made.status})`
+    );
   }
   return { recovered };
 }
@@ -178,42 +202,82 @@ export async function dispatchHostBeat(result: HostBeatResult): Promise<void> {
 }
 
 /**
+ * POD DOWNTIME IS NOT HOST SILENCE: after an outage, Waits stored while it
+ * lasted come due at boot, before any host could report again. A process
+ * that has not been up for a host's whole period + grace answers `not_yet`
+ * (the Wait stays; the sweeper judges it again). `process.uptime()` is the
+ * process start: no clock is stored.
+ */
+const processUptimeS = () => process.uptime();
+
+/**
  * THE `host_silent` EFFECT: the date passed with no newer beat. Owes ONE
  * `host.silent.completed` in the Wait's own transaction; the Wait then ends
  * `fired` with {@link HOST_SILENT_OUTCOME}, which is what the next beat reads.
  * Moves nothing (a notice: the chain guard does not apply).
+ *
+ * It takes the host's lock FIRST, as every beat does, then re-reads the Wait:
+ * a beat that landed while this run waited has moved the date (`not_yet`) or
+ * ended nothing yet. A beat that arrives after waits for this commit, finds
+ * the Wait `fired` and owes the recovery, instead of conflicting and rolling
+ * its health fact back.
  */
-export const hostSilentWaitEffect: WaitEffectInTransaction = {
-  moves: false,
-  origins: [HOST_SILENCE_ORIGIN],
-  async apply(tx, { wait, effect }) {
-    if (wait.subjectType !== "host") {
-      return { status: "lost", outcomeCode: "not_a_host" };
-    }
-    const p = effect.params ?? {};
-    const host = typeof p.host === "string" ? p.host : wait.subjectId;
-    const owed = await oweEvent(tx as OweExecutor, {
-      subjectType: "host",
-      subjectId: typeof p.subjectId === "string" ? p.subjectId : wait.subjectId,
-      action: "silent",
-      userId: wait.userId,
-      workspaceId: wait.workspaceId,
-      data: {
-        host,
-        lastSeenAt: typeof p.lastSeenAt === "string" ? p.lastSeenAt : null,
-        periodS: typeof p.periodS === "number" ? p.periodS : 0,
-        graceS: typeof p.graceS === "number" ? p.graceS : 0,
-      },
-      source: "api",
-      delivery: "full",
-    });
-    return {
-      status: "applied",
-      outcomeCode: HOST_SILENT_OUTCOME,
-      afterCommit: async () => {
-        await dispatchOwed(owed);
-        logger.info({ host }, "host silent: fact owed and dispatched");
-      },
-    };
-  },
-};
+export function makeHostSilentWaitEffect(
+  opts: { uptimeS?: () => number } = {}
+): WaitEffectInTransaction {
+  const uptimeS = opts.uptimeS ?? processUptimeS;
+  return {
+    moves: false,
+    origins: [HOST_SILENCE_ORIGIN],
+    async apply(tx, { wait, now }) {
+      if (wait.subjectType !== "host") {
+        return { status: "lost", outcomeCode: "not_a_host" };
+      }
+      await lockHost(tx as OweExecutor, wait.userId, wait.subjectId);
+      const [row] = await (tx as WaitsExecutor)
+        .select()
+        .from(waits)
+        .where(eq(waits.id, wait.id))
+        .limit(1);
+      const current = row ? waitRecordOf(row) : null;
+      if (!current || current.state !== "waiting") {
+        return { status: "lost", outcomeCode: "ended_first" };
+      }
+      if (current.untilAt && current.untilAt.getTime() > now.getTime()) {
+        return { status: "not_yet", outcomeCode: "rearmed" };
+      }
+      const p = current.then.params ?? {};
+      const num = (v: unknown) => (typeof v === "number" ? v : 0);
+      if (uptimeS() < num(p.periodS) + num(p.graceS)) {
+        return { status: "not_yet", outcomeCode: "pod_just_started" };
+      }
+      const host = typeof p.host === "string" ? p.host : current.subjectId;
+      const owed = await oweEvent(tx as OweExecutor, {
+        subjectType: "host",
+        subjectId:
+          typeof p.subjectId === "string" ? p.subjectId : current.subjectId,
+        action: "silent",
+        userId: current.userId,
+        workspaceId: current.workspaceId,
+        data: {
+          host,
+          lastSeenAt: typeof p.lastSeenAt === "string" ? p.lastSeenAt : null,
+          periodS: num(p.periodS),
+          graceS: num(p.graceS),
+        },
+        source: "api",
+        delivery: "full",
+      });
+      return {
+        status: "applied",
+        outcomeCode: HOST_SILENT_OUTCOME,
+        afterCommit: async () => {
+          await dispatchOwed(owed);
+          logger.info({ host }, "host silent: fact owed and dispatched");
+        },
+      };
+    },
+  };
+}
+
+export const hostSilentWaitEffect = makeHostSilentWaitEffect();

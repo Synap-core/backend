@@ -28,6 +28,7 @@ const h = vi.hoisted(() => {
       query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
     },
     db: null as unknown,
+    uptimeS: 1e9,
     /** Every pg-boss send, in order. */
     sent: [] as Array<{ name: string; data: any; options: any }>,
     async init(): Promise<unknown> {
@@ -87,10 +88,6 @@ vi.mock("@synap/events", async (importOriginal) => {
   };
 });
 // The PR → session resolver (a read of sessions' outputs): not under test.
-vi.mock("../../dev-loop/pr-session-resolver.js", () => ({
-  sessionForDevLoopFact: async () => null,
-  sessionsInDeploy: async () => [],
-}));
 
 vi.mock("../../dev-loop/pr-session-resolver.js", () => ({
   sessionForDevLoopFact: async () => null,
@@ -99,7 +96,7 @@ vi.mock("../../dev-loop/pr-session-resolver.js", () => ({
 
 import { evaluateWait, registerWaitEffect } from "@synap/jobs/workers/waits.js";
 import { recordObservation } from "../../observations/record-observation.js";
-import { hostSilentWaitEffect } from "../host-silence.js";
+import { makeHostSilentWaitEffect } from "../host-silence.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -127,7 +124,11 @@ beforeAll(async () => {
   (globalThis as Record<string, unknown>).__synap_pg_boss__ = {
     send: async () => "job",
   };
-  registerWaitEffect("host_silent", hostSilentWaitEffect);
+  // A long-running process: the pod-just-started deferral has its own test.
+  registerWaitEffect(
+    "host_silent",
+    makeHostSilentWaitEffect({ uptimeS: () => h.uptimeS })
+  );
 }, 180_000);
 
 beforeEach(() => {
@@ -154,7 +155,7 @@ const beat = (
       periodS: PERIOD,
       graceS: GRACE,
     },
-    userId: USER,
+    userId: over.userId ?? USER,
     workspaceId: WS,
     ...(over.keyed === false ? {} : { agentUserId: randomUUID() }),
   });
@@ -205,17 +206,23 @@ describe("silence of a host", () => {
     });
   });
 
-  it("re-arms on the second beat: the old Wait is superseded, still one live", async () => {
+  it("re-dates the SAME Wait on the next beat: one row, no history per beat", async () => {
     await beat("rearm-1");
+    const [first] = await waitsOf("rearm-1");
     vi.setSystemTime(at(100));
     await beat("rearm-1");
+    vi.setSystemTime(at(200));
+    await beat("rearm-1");
     const all = await waitsOf("rearm-1");
-    expect(all).toHaveLength(2);
-    expect(all.map((w) => w.state)).toEqual(["superseded", "waiting"]);
-    expect(all[0]!.outcome_code).toBe("rearmed");
-    expect(new Date(all[1]!.until_at).toISOString()).toBe(
-      at(100 + DEADLINE_S).toISOString()
+    expect(all).toHaveLength(1);
+    expect(all[0]).toMatchObject({ id: first!.id, state: "waiting" });
+    expect(new Date(all[0]!.until_at).toISOString()).toBe(
+      at(200 + DEADLINE_S).toISOString()
     );
+    // A beat never ends a Wait: nothing was superseded.
+    expect(
+      await q(`select id from event_outbox where type = 'wait.superseded'`)
+    ).toEqual([]);
   });
 
   it("expiry owes exactly ONE host.silent.completed; a second sweep adds none", async () => {
@@ -245,18 +252,17 @@ describe("silence of a host", () => {
     expect(done).toMatchObject({ state: "fired", outcome_code: "host_silent" });
   });
 
-  it("a beat before the deadline keeps the host quiet: nothing is owed", async () => {
+  it("a beat before the deadline keeps the host quiet: the old date finds the Wait not due", async () => {
     await beat("alive-1");
+    const [w] = await waitsOf("alive-1");
     vi.setSystemTime(at(DEADLINE_S - 1));
     await beat("alive-1");
-    // The first Wait was superseded, so its date passing owes nothing.
-    const all = await waitsOf("alive-1");
     expect(
       await evaluateWait(
-        { waitId: all[0]!.id, eventId: null, why: "due" },
+        { waitId: w!.id, eventId: null, why: "due" },
         at(DEADLINE_S + 1)
       )
-    ).toBe("ended");
+    ).toBe("waiting");
     expect(await factsOf("host.silent.completed", "alive-1")).toHaveLength(0);
   });
 
@@ -300,11 +306,72 @@ describe("silence of a host", () => {
     vi.setSystemTime(at(30));
     await beat("sick-1", { healthy: false });
     expect(await liveOf("sick-1")).toHaveLength(1);
-    expect(await waitsOf("sick-1")).toHaveLength(2);
+    expect(await waitsOf("sick-1")).toHaveLength(1);
   });
 
   it("an unkeyed (asserted) beat is recorded but arms nothing", async () => {
     await beat("spoof-1", { keyed: false });
     expect(await waitsOf("spoof-1")).toHaveLength(0);
+  });
+
+  it("two owners with a host of the same name do not collide", async () => {
+    await beat("twin-1");
+    await beat("twin-1", { userId: "user-host-silence-2" });
+    const rows = await q<{ user_id: string; state: string }>(
+      `select user_id, state from waits where subject_id = 'twin-1' order by user_id`
+    );
+    expect(rows.map((r) => r.state)).toEqual(["waiting", "waiting"]);
+    expect(rows).toHaveLength(2);
+  });
+
+  it("a beat that lands while the expiry runs is not lost: the stale run is not_yet", async () => {
+    await beat("race-1");
+    const [w] = await waitsOf("race-1");
+    // What the evaluator read before the beat landed.
+    const stale = {
+      id: w!.id,
+      userId: USER,
+      subjectType: "host",
+      subjectId: "race-1",
+      then: { kind: "host_silent", params: {} },
+    } as never;
+    vi.setSystemTime(at(DEADLINE_S - 1));
+    await beat("race-1"); // moves the date, commits
+    const out = await (h.db as any).transaction((tx: never) =>
+      makeHostSilentWaitEffect({ uptimeS: () => 1e9 }).apply(tx, {
+        wait: stale,
+        effect: (stale as any).then,
+        target: { subjectType: "host", subjectId: "race-1" },
+        phase: "fire",
+        met: null,
+        hold: null,
+        cause: null,
+        settledEventId: null,
+        now: at(DEADLINE_S + 1),
+      })
+    );
+    expect(out).toMatchObject({ status: "not_yet" });
+    expect(await factsOf("host.silent.completed", "race-1")).toHaveLength(0);
+  });
+
+  it("a beat right after the expiry committed reads fired: it owes the recovery, never throws", async () => {
+    await beat("race-2");
+    await expire("race-2", DEADLINE_S + 1);
+    vi.setSystemTime(at(DEADLINE_S + 2));
+    await expect(beat("race-2")).resolves.toBeDefined();
+    expect(await factsOf("host.recovered.completed", "race-2")).toHaveLength(1);
+    expect(await liveOf("race-2")).toHaveLength(1);
+  });
+
+  it("pod downtime is not host silence: a process up for less than period + grace waits", async () => {
+    await beat("boot-1");
+    h.uptimeS = 5;
+    try {
+      expect(await expire("boot-1", DEADLINE_S + 1)).toBe("waiting");
+      expect(await factsOf("host.silent.completed", "boot-1")).toHaveLength(0);
+    } finally {
+      h.uptimeS = 1e9;
+    }
+    expect(await expire("boot-1", DEADLINE_S + 2)).toBe("fired");
   });
 });
