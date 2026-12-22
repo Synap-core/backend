@@ -979,7 +979,6 @@ export function registerProjectsRoutes(app: HubHono): void {
         ...(outcome.usedWorkspaces
           ? { usedWorkspaces: outcome.usedWorkspaces }
           : {}),
-        ...(outcome.parentLink ? { parentLink: outcome.parentLink } : {}),
       },
       201
     );

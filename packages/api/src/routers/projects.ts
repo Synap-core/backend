@@ -545,8 +545,8 @@ export const projectsRouter = router({
          */
         usedWorkspaceIds: z.array(z.string().uuid()).max(50).optional(),
         /**
-         * The project this one sits inside. Must be visible to the caller; at
-         * most 4 levels. The link gives nobody access.
+         * The project this one sits inside. The caller must be able to edit it;
+         * at most 4 levels. The link gives nobody access.
          */
         parentProjectId: z.string().uuid().optional(),
         /**
@@ -617,9 +617,6 @@ export const projectsRouter = router({
         ...(outcome.usedWorkspaces
           ? { usedWorkspaces: outcome.usedWorkspaces }
           : {}),
-        // Present ONLY when a parent was requested; `failed` = the project
-        // exists but was not placed under it.
-        ...(outcome.parentLink ? { parentLink: outcome.parentLink } : {}),
         // Present ONLY when a subject was requested. `false` = the project was
         // created but the binding did not land (the entity became unreachable
         // between the pre-check and the write) — the caller should surface that

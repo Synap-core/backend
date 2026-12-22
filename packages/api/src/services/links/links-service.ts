@@ -209,8 +209,12 @@ async function oweLinkFacts(
     : ("api" as const);
   const written: Array<{ row: Link; data: Record<string, unknown> }> = [];
   const owed: OwedEvent[] = [];
+  const hidden = await hiddenProjectEnds(tx, actor.userId, rows);
   for (const row of rows) {
     const data = linkEventData(row, extra(row));
+    // The fact reaches its author's events, webhooks and automations.
+    if (hidden.has(row.fromId)) delete data.fromId;
+    if (hidden.has(row.toId)) delete data.toId;
     written.push({ row, data });
     // The verb is spelled as literals, so the catalog tripwire
     // (`emitted-types-catalogued`) reads every type this door owes.
@@ -632,18 +636,33 @@ export async function createLinks(inputs: LinkInput[]): Promise<Link[]> {
 export async function dropHiddenProjectEnds<
   T extends Pick<Link, "fromType" | "fromId" | "toType" | "toId">,
 >(userId: string, rows: T[]): Promise<T[]> {
-  const isParentEdge = (r: T) =>
-    r.fromType === "project" && r.toType === "project";
+  const hidden = await hiddenProjectEnds(db, userId, rows);
+  if (hidden.size === 0) return rows;
+  return rows.filter(
+    (r) => !isParentEdge(r) || !(hidden.has(r.fromId) || hidden.has(r.toId))
+  );
+}
+
+const isParentEdge = (r: Pick<Link, "fromType" | "toType">) =>
+  r.fromType === "project" && r.toType === "project";
+
+/**
+ * The projects these rows' sub-project → parent edges name that the reader
+ * cannot see. No such edge: no read.
+ */
+async function hiddenProjectEnds(
+  reader: Pick<LinkExecutor, "select">,
+  userId: string,
+  rows: readonly Pick<Link, "fromType" | "fromId" | "toType" | "toId">[]
+): Promise<Set<string>> {
   const ids = rows.filter(isParentEdge).flatMap((r) => [r.fromId, r.toId]);
-  if (ids.length === 0) return rows;
+  if (ids.length === 0) return new Set();
   // Loaded here: this door is imported by ~40 modules whose tests mock
   // `@synap/database` whole.
   const { readVisibleProjectRefs } =
     await import("../projects/project-parent.js");
-  const visible = await readVisibleProjectRefs(ids, userId);
-  return rows.filter(
-    (r) => !isParentEdge(r) || (visible.has(r.fromId) && visible.has(r.toId))
-  );
+  const visible = await readVisibleProjectRefs(ids, userId, reader);
+  return new Set(ids.filter((id) => !visible.has(id)));
 }
 
 /**

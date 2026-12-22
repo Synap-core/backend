@@ -13,11 +13,16 @@
  *   - an approval that drops the parent, or applies one that no longer holds;
  *   - a same-name create that silently reuses a project sitting elsewhere;
  *   - a deleted parent leaving a dangling link, or taking its children along;
- *   - a second way in through the link doors.
+ *   - a second way in through the link doors;
+ *   - a parent the caller can only view, at the door and at approval, and a
+ *     parent's editor who cannot take a sub-project out of it;
+ *   - a hidden parent's id read off a proposal, its history, or an event;
+ *   - a loop or a second parent written past a check that went stale.
  *
  * Governance is stubbed (an agent proposes, a person is granted): its own
- * suites prove it. Cannot see: production Postgres constraints; two writers
- * racing to build a loop.
+ * suites prove it. Cannot see: production Postgres constraints; two real
+ * connections waiting on the lock (PGlite has one): the test shows the lock is
+ * taken and that the tree is judged again under it.
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -34,7 +39,14 @@ vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const noop = new Proxy(
     {},
-    { get: (_t, k) => (k === "then" ? undefined : async () => undefined) }
+    {
+      get: (_t, k) =>
+        k === "then"
+          ? undefined
+          : k === "getCorrelatedEventsBatch"
+            ? async () => new Map()
+            : async () => undefined,
+    }
   );
   const mocked = {
     ...actual,
@@ -88,6 +100,10 @@ import { PgTable, getTableConfig } from "drizzle-orm/pg-core";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import * as schema from "@synap/database/schema";
 import { grantOfScope, runWithGrant } from "@synap/database";
+import { eventVisibleWhere } from "../../access/event-visibility.js";
+import { enrichProposalsForDisplay } from "../../routers/proposals/display.js";
+import { redactUnreadableSessionTargets } from "../proposals/session-content-redaction.js";
+import { mergeProposalRevision } from "../proposals/proposals-service.js";
 import { projectsRouter } from "../../routers/projects.js";
 import { registerProjectsRoutes } from "../../routers/hub-protocol/rest/projects.js";
 import type {
@@ -101,21 +117,28 @@ import {
   applyApprovedDependencyLink,
   governedDependencyLink,
   governedRemoveDependencyLink,
-  PROJECT_CYCLE_ERROR,
-  PROJECT_DEPTH_ERROR,
   PROJECT_PARENT_DOOR_ERROR,
-  PROJECT_PARENT_TAKEN_ERROR,
-  PROJECT_SELF_PARENT_ERROR,
   writeDependencyLink,
 } from "../links/dependency-links.js";
 import { getLinksFor } from "../links/links-service.js";
 import { readEdgeViews } from "../links/edge-view-read.js";
-import { PARENT_PROJECT_NOT_FOUND_ERROR } from "./project-parent.js";
+import {
+  PARENT_PROJECT_APPROVER_ERROR,
+  PARENT_PROJECT_NOT_FOUND_ERROR,
+  PARENT_PROJECT_VIEW_ONLY_ERROR,
+  PROJECT_CYCLE_ERROR,
+  PROJECT_DEPTH_ERROR,
+  PROJECT_PLACE_REFUSED_ERROR,
+  PROJECT_SELF_PARENT_ERROR,
+  setProjectParentIn,
+} from "./project-parent.js";
 
 /** Owns the space W and every project below unless said otherwise. */
 const U = randomUUID();
-/** An editor of W: sees W's projects, never U's pod-personal ones. */
+/** An admin of W: sees and edits W's projects, never U's pod-personal ones. */
 const V = randomUUID();
+/** A viewer of W: sees its projects, edits none. */
+const X = randomUUID();
 const AGENT = randomUUID();
 const W = randomUUID();
 
@@ -210,8 +233,39 @@ const parentRows = (id: string) =>
 const parentsOf = async (id: string) =>
   (await parentRows(id)).map((r) => r.to_id);
 
+/** A key that reaches only this project. */
+const limitedTo = <T>(id: string, read: () => Promise<T>) =>
+  runWithGrant(grantOfScope({ permissions: ["*"], projectIds: [id] }), read);
+
+/** The database itself refuses every edge to `parentId`, past every check. */
+async function whileEdgeWritesFail(parentId: string, act: () => Promise<void>) {
+  await client.exec(`
+    create function refuse_edge() returns trigger language plpgsql as
+      $$ begin raise exception 'edge write failed'; end $$;
+    create trigger refuse_edge before insert on links
+      for each row when (new.to_id = '${parentId}') execute function refuse_edge();`);
+  try {
+    await act();
+  } finally {
+    await client.exec(
+      `drop trigger refuse_edge on links; drop function refuse_edge();`
+    );
+  }
+}
+const owedRows = async () =>
+  (await q<{ n: number }>(`select count(*)::int as n from event_outbox`))[0]!.n;
+
+/** The link facts a door owed, as their data. */
+const linkFacts = (action: string) =>
+  h.owed
+    .filter((f) => f.subjectType === "link" && f.action === action)
+    .map((f) => f.data as Record<string, unknown>);
+
 /** Approve what the gate filed last, through the real executor. */
-async function approveFiled(key: "project/create" | "project/update") {
+async function approveFiled(
+  key: "project/create" | "project/update",
+  approver = U
+) {
   const proposalId = randomUUID();
   const { data } = h.filed.at(-1)!;
   await q(
@@ -231,7 +285,7 @@ async function approveFiled(key: "project/create" | "project/update") {
       // JSONB round trip, as the stored row.
       data: JSON.parse(JSON.stringify({ data })),
     },
-    userId: U,
+    userId: approver,
     input: { proposalId },
     deps: {
       reportProposalOutcome: () => {},
@@ -251,7 +305,7 @@ beforeAll(async () => {
     `create unique index if not exists idx_links_unique_edge on links (from_type, from_id, to_type, to_id, link_type) where state = 'active';`
   );
   h.db = drizzle(client, { schema });
-  for (const id of [U, V]) {
+  for (const id of [U, V, X]) {
     await q(`insert into users (id, email, name) values ($1,$2,'n')`, [
       id,
       `${id}@example.test`,
@@ -267,7 +321,8 @@ beforeAll(async () => {
   );
   for (const [user, role] of [
     [U, "owner"],
-    [V, "editor"],
+    [V, "admin"],
+    [X, "viewer"],
   ]) {
     await q(
       `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,$4)`,
@@ -282,6 +337,7 @@ beforeEach(async () => {
   await q(`delete from projects`);
   await q(`delete from links`);
   await q(`delete from proposals`);
+  await q(`delete from events`);
   h.filed.length = 0;
   h.owed.length = 0;
 });
@@ -293,17 +349,13 @@ describe("setting a parent, through every door", () => {
       name: "Synap: landing page",
       parentProjectId: parent,
     });
-    expect(viaTrpc).toMatchObject({
-      status: "created",
-      parentLink: { status: "linked" },
-    });
+    expect(viaTrpc).toMatchObject({ status: "created" });
     const viaRest = await rest("POST", "/projects", {
       name: "Synap: book",
       workspaceId: W,
       parentProjectId: parent,
     });
     expect(viaRest.status).toBe(201);
-    expect(viaRest.body.parentLink).toEqual({ status: "linked" });
     const loose = await project("Synap: ads");
     expect(
       (await rest("PATCH", `/projects/${loose}`, { parentProjectId: parent }))
@@ -384,25 +436,68 @@ describe("a write that fails midway", () => {
       await project("Child"),
     ];
     await place(child, a);
-    h.owed.length = 0;
-    // The database itself refuses the new edge, after every check passed.
-    await client.exec(`
-      create function refuse_edge() returns trigger language plpgsql as
-        $$ begin raise exception 'edge write failed'; end $$;
-      create trigger refuse_edge before insert on links
-        for each row when (new.to_id = '${b}') execute function refuse_edge();`);
-    try {
-      await expect(place(child, b)).rejects.toThrow();
-      expect(await parentsOf(child)).toEqual([a]);
-      expect((await caller().get({ id: child })).parent!.id).toBe(a);
-    } finally {
-      await client.exec(
-        `drop trigger refuse_edge on links; drop function refuse_edge();`
+    const owed = await owedRows();
+    expect(owed).toBeGreaterThan(0); // the table is really read
+    await whileEdgeWritesFail(b, async () => {
+      // A rename beside the move goes back with it.
+      await expect(
+        caller().update({ id: child, name: "Renamed", parentProjectId: b })
+      ).rejects.toThrow();
+    });
+    expect(await parentsOf(child)).toEqual([a]);
+    expect(await caller().get({ id: child })).toMatchObject({
+      project: { name: "Child" },
+      parent: { id: a },
+    });
+    expect(await owedRows()).toBe(owed);
+    // The same change works once the database takes it.
+    await caller().update({ id: child, name: "Renamed", parentProjectId: b });
+    expect(await caller().get({ id: child })).toMatchObject({
+      project: { name: "Renamed" },
+      parent: { id: b },
+    });
+  });
+
+  it("a project whose place cannot be written is not created", async () => {
+    const parent = await project("A");
+    const owed = await owedRows();
+    await whileEdgeWritesFail(parent, async () => {
+      await expect(
+        caller().create({ name: "New", parentProjectId: parent })
+      ).rejects.toThrow();
+    });
+    expect(await q(`select id from projects where name = 'New'`)).toEqual([]);
+    expect(await owedRows()).toBe(owed);
+  });
+});
+
+describe("two changes at the same moment", () => {
+  const move = (projectId: string, parentProjectId: string) =>
+    (
+      h.db as { transaction: (f: (tx: any) => Promise<any>) => Promise<any> }
+    ).transaction(async (tx) => {
+      await setProjectParentIn(tx, { projectId, parentProjectId, userId: U });
+      const locks = await tx.execute(
+        `select count(*)::int as n from pg_locks where locktype = 'advisory'`
       );
-    }
-    // The same move works once the database takes it.
-    await place(child, b);
-    expect(await parentsOf(child)).toEqual([b]);
+      return locks.rows[0].n;
+    });
+
+  it("the second is judged again under the lock: no loop, no second parent", async () => {
+    const [a, b, c] = [
+      await project("A"),
+      await project("B"),
+      await project("C"),
+    ];
+    // Both passed their checks while neither had written; `move` is the write.
+    expect(await move(a, b)).toBe(1);
+    await expect(move(b, a)).rejects.toThrow(PROJECT_CYCLE_ERROR);
+    expect(await parentsOf(b)).toEqual([]);
+    await move(a, c);
+    expect(await parentsOf(a)).toEqual([c]);
+    // A parent deleted since the check.
+    await q(`delete from projects where id = $1`, [b]);
+    await expect(move(c, b)).rejects.toThrow(PARENT_PROJECT_NOT_FOUND_ERROR);
   });
 });
 
@@ -451,12 +546,42 @@ describe("what is refused", () => {
     expect(await parentsOf(top)).toEqual([l2]);
   });
 
-  it("the link doors: a parent is set on the project only", async () => {
-    const [a, b, c] = [
-      await project("A"),
-      await project("B"),
-      await project("C"),
+  it("a level the caller cannot see: one neutral sentence, naming no rule", async () => {
+    // U's hidden project sits on top of three levels V sees.
+    const [top, l1, l2, l3] = [
+      await project("Hidden", { space: null }),
+      await project("L1"),
+      await project("L2"),
+      await project("L3"),
     ];
+    await place(l1, top);
+    await place(l2, l1);
+    await place(l3, l2);
+    const mine = await project("Mine", { owner: V });
+    await expect(place(mine, l3, V)).rejects.toThrow(
+      PROJECT_PLACE_REFUSED_ERROR
+    );
+    expect(PROJECT_PLACE_REFUSED_ERROR).not.toMatch(/level|deep|see/i);
+    // What V sees is enough to break the rule: the rule is named.
+    const kid = await project("Kid", { owner: V });
+    await place(kid, mine, V);
+    await expect(place(mine, l3, V)).rejects.toThrow(PROJECT_DEPTH_ERROR);
+
+    // A loop through a hidden project.
+    const [low, mid] = [
+      await project("Low"),
+      await project("Hidden mid", { space: null }),
+    ];
+    const base = await project("Base", { owner: V });
+    await place(mid, base);
+    await place(low, mid);
+    await expect(place(base, low, V)).rejects.toThrow(
+      PROJECT_PLACE_REFUSED_ERROR
+    );
+  });
+
+  it("the link doors: a parent is set on the project only", async () => {
+    const [a, b] = [await project("A"), await project("B")];
     const edge = (toId: string) =>
       ({
         fromType: "project",
@@ -475,19 +600,17 @@ describe("what is refused", () => {
         ownerUserId: U,
         proposalId: "p",
       })
-    ).toEqual({ ok: false, why: PROJECT_PARENT_DOOR_ERROR });
+    ).toMatchObject({
+      ok: false,
+      why: expect.stringContaining(PROJECT_PARENT_DOOR_ERROR),
+    });
     expect(await parentsOf(b)).toEqual([]);
 
     await place(b, a);
     expect(await governedRemoveDependencyLink(input)).toMatchObject(refused);
-    // The store write itself never gives a project a second parent.
     expect(
-      await writeDependencyLink({
-        edge: edge(c),
-        userId: U,
-        metadata: { primary: true },
-      })
-    ).toMatchObject({ ok: false, error: PROJECT_PARENT_TAKEN_ERROR });
+      await writeDependencyLink({ edge: edge(a), userId: U })
+    ).toMatchObject({ ok: false, error: PROJECT_PARENT_DOOR_ERROR });
     expect(await parentsOf(b)).toEqual([a]);
   });
 
@@ -511,6 +634,81 @@ describe("what is refused", () => {
         })
       ).toMatchObject({ ok: false, reason: "invalid_pair" });
     }
+  });
+});
+
+describe("who may place a project", () => {
+  it("seeing the parent is not enough: every door refuses a viewer, before the gate", async () => {
+    const parent = await project("Shared");
+    const own = await project("Own", { space: null, owner: X });
+    expect((await caller(X).get({ id: parent })).project.id).toBe(parent);
+    for (const agent of [false, true]) {
+      await expect(
+        caller(X, agent).update({ id: own, parentProjectId: parent })
+      ).rejects.toThrow(PARENT_PROJECT_VIEW_ONLY_ERROR);
+      await expect(
+        caller(X, agent).create({ name: "New", parentProjectId: parent })
+      ).rejects.toThrow(PARENT_PROJECT_VIEW_ONLY_ERROR);
+    }
+    const body = { parentProjectId: parent };
+    expect((await rest("PATCH", `/projects/${own}`, body, X)).status).toBe(403);
+    expect(
+      (await rest("POST", "/projects", { name: "New", ...body }, X)).status
+    ).toBe(403);
+    expect(h.filed).toEqual([]);
+    expect(await parentsOf(own)).toEqual([]);
+  });
+
+  it("an approver must edit both too, and access lost since the filing counts", async () => {
+    const [secret, child] = [
+      await project("Secret", { space: null }),
+      await project("Child"),
+    ];
+    await caller(U, true).update({ id: child, parentProjectId: secret });
+    await expect(approveFiled("project/update", V)).rejects.toThrow(
+      PARENT_PROJECT_APPROVER_ERROR
+    );
+    await caller(U, true).create({ name: "New", parentProjectId: secret });
+    await expect(approveFiled("project/create", V)).rejects.toThrow(
+      PARENT_PROJECT_APPROVER_ERROR
+    );
+    expect(await parentsOf(child)).toEqual([]);
+
+    // The project's owner may only view the parent by the time V, who edits
+    // both, says yes.
+    const [shared, xs] = [
+      await project("Shared"),
+      await project("Xs", { owner: X }),
+    ];
+    h.filed.push({ data: { id: xs, parentProjectId: shared } });
+    await expect(approveFiled("project/update", V)).rejects.toThrow(
+      PARENT_PROJECT_VIEW_ONLY_ERROR
+    );
+    expect(await parentsOf(xs)).toEqual([]);
+  });
+
+  it("who edits the parent takes a sub-project out of it, and changes nothing else", async () => {
+    const parent = await project("Us", { space: null });
+    const child = await project("Vs", { owner: V });
+    const link = () =>
+      q(
+        `insert into links (id, from_type, from_id, to_type, to_id, link_type, metadata) values ($1,'project',$2,'project',$3,'serves','{"primary":true}'::jsonb)`,
+        [randomUUID(), child, parent]
+      );
+    await link();
+    // More than the link, or an agent, or someone who does not edit the parent.
+    await expect(
+      caller().update({ id: child, name: "Taken", parentProjectId: null })
+    ).rejects.toThrow("not found");
+    await expect(
+      caller(U, true).update({ id: child, parentProjectId: null })
+    ).rejects.toThrow(/take it out of the parent themselves/);
+    await expect(place(child, null, X)).rejects.toThrow("not found");
+    expect(await parentsOf(child)).toEqual([parent]);
+
+    await place(child, null, U);
+    expect(await parentsOf(child)).toEqual([]);
+    expect((await caller(V).get({ id: child })).project.name).toBe("Vs");
   });
 });
 
@@ -616,13 +814,171 @@ describe("a key limited to one sub-project", () => {
     const whole = await reads();
     for (const id of [parent, sibling, kid]) expect(whole).toContain(id);
 
-    const limited = await runWithGrant(
-      grantOfScope({ permissions: ["*"], projectIds: [only] }),
-      reads
-    );
+    const limited = await limitedTo(only, reads);
     expect(limited).toContain("Only this one");
     for (const id of [parent, sibling, kid]) expect(limited).not.toContain(id);
     expect(limited).not.toContain("Secret");
+  });
+});
+
+describe("a hidden parent in proposals and events", () => {
+  /** What the gate filed last, stored with a past version naming the parent. */
+  async function storedProposal() {
+    const { data } = h.filed.at(-1)!;
+    const id = randomUUID();
+    await q(
+      `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, status, data, revision_history, subject_user_id, agent_user_id, created_by, created_at, updated_at)
+       values ($1,$2,'project',$3,'update','pending',$4::jsonb,$5::jsonb,$6,$7,$7,now(),now())`,
+      [
+        id,
+        W,
+        data.id,
+        JSON.stringify({ targetType: "project", changeType: "update", data }),
+        JSON.stringify([
+          { at: "2026-12-22T00:00:00Z", by: U, before: { data }, patch: data },
+        ]),
+        U,
+        AGENT,
+      ]
+    );
+    const row = async () =>
+      (await (h.db as any).query.proposals.findFirst({
+        where: (p: any, { eq }: any) => eq(p.id, id),
+      })) as never;
+    return { id, row };
+  }
+
+  it("a reader without the parent gets no id and no name; one with it reads its name", async () => {
+    const [secret, child] = [
+      await project("Secret parent", { space: null }),
+      await project("Child"),
+    ];
+    await caller(U, true).update({
+      id: child,
+      phase: "build",
+      parentProjectId: secret,
+    });
+    const { row } = await storedProposal();
+    const reads = async (userId: string) =>
+      JSON.stringify([
+        await redactUnreadableSessionTargets([await row()], { userId }),
+        await enrichProposalsForDisplay([await row()], userId),
+      ]);
+    // Each reader still gets the proposal, with what else it changes.
+    for (const answer of [
+      await reads(V),
+      await limitedTo(child, () => reads(U)),
+    ]) {
+      expect(answer).toContain("build");
+      expect(answer).not.toContain(secret);
+      expect(answer).not.toContain("Secret parent");
+    }
+    const whole = await reads(U);
+    expect(whole).toContain(secret);
+    expect(whole).toContain("Secret parent");
+  });
+
+  it("a reviewer who cannot see the parent does not drop it by saving", async () => {
+    const [secret, child] = [
+      await project("Secret parent", { space: null }),
+      await project("Child"),
+    ];
+    await caller(U, true).update({
+      id: child,
+      phase: "build",
+      parentProjectId: secret,
+    });
+    const { id } = await storedProposal();
+    const save = (actorId: string) =>
+      mergeProposalRevision({
+        proposalId: id,
+        actorId,
+        patch: {
+          kind: "envelope",
+          fields: { data: { id: child, phase: "ship" } },
+        },
+      } as never);
+    const inner = async () =>
+      (
+        await q<{ d: Record<string, unknown> }>(
+          `select data->'data' as d from proposals where id = $1`,
+          [id]
+        )
+      )[0]!.d;
+    await save(V);
+    expect(await inner()).toMatchObject({
+      phase: "ship",
+      parentProjectId: secret,
+    });
+    // One who sees it and leaves it out means it.
+    await save(U);
+    expect(await inner()).not.toHaveProperty("parentProjectId");
+  });
+
+  it("a fact names only the ends its author can see: delete, purge, change of parent", async () => {
+    const hidden = await project("Secret", { space: null });
+    const kids = [await project("Kid 1"), await project("Kid 2")];
+    for (const id of kids) await place(id, hidden);
+    h.owed.length = 0;
+    await caller(V).delete({ id: kids[0]! });
+    await rest("POST", `/projects/${kids[1]}/purge`, { confirm: "Kid 2" }, V);
+    // V owns a project that sits in one V no longer sees, and moves it.
+    const [vs, open] = [
+      await project("Vs", { owner: V }),
+      await project("Open"),
+    ];
+    await q(
+      `insert into links (id, from_type, from_id, to_type, to_id, link_type) values ($1,'project',$2,'project',$3,'serves')`,
+      [randomUUID(), vs, hidden]
+    );
+    await place(vs, open, V);
+
+    const dropped = linkFacts("delete");
+    expect(dropped.map((d) => d.fromId)).toEqual([...kids, vs]);
+    expect(JSON.stringify(h.owed)).not.toContain(hidden);
+    expect(linkFacts("create")).toMatchObject([{ fromId: vs, toId: open }]);
+
+    // An author who sees both ends keeps the whole history.
+    const seen = await project("Seen");
+    await place(seen, hidden);
+    h.owed.length = 0;
+    await caller().delete({ id: seen });
+    expect(linkFacts("delete")).toMatchObject([{ fromId: seen, toId: hidden }]);
+  });
+
+  it("a stored event is read only by who can see both projects, its author's narrow key included", async () => {
+    const [parent, child] = [await project("Secret"), await project("Child")];
+    await place(child, parent);
+    const fact = h.owed.find((f) => f.subjectType === "link")!;
+    expect(fact.data).toMatchObject({ fromId: child, toId: parent });
+    for (const [subjectType, data] of [
+      ["link", fact.data],
+      ["project", { note: "other" }],
+    ]) {
+      await q(
+        `insert into events (id, timestamp, type, subject_type, subject_id, user_id, data, source, version) values ($1, now(), 'x.create.completed', $2, $3, $4, $5::jsonb, 'api', 1)`,
+        [randomUUID(), subjectType, randomUUID(), U, JSON.stringify(data)]
+      );
+    }
+    const types = async () =>
+      (
+        (await (h.db as any)
+          .select({ t: schema.events.subjectType })
+          .from(schema.events)
+          .where(eventVisibleWhere({ userId: U, roster: false }))) as Array<{
+          t: string;
+        }>
+      )
+        .map((r) => r.t)
+        .sort();
+    expect(await types()).toEqual(["link", "project"]);
+    expect(await limitedTo(child, types)).toEqual(["project"]);
+    // The author no longer sees the parent.
+    await q(
+      `update projects set user_id = $1, workspace_id = null where id = $2`,
+      [V, parent]
+    );
+    expect(await types()).toEqual(["project"]);
   });
 });
 
@@ -668,7 +1024,7 @@ describe("an agent's proposal, approved later", () => {
     await q(`delete from projects where name = 'New'`);
     await caller().delete({ id: b });
     await expect(approveFiled("project/create")).rejects.toThrow(
-      PARENT_PROJECT_NOT_FOUND_ERROR
+      PARENT_PROJECT_APPROVER_ERROR
     );
     expect(await q(`select id from projects where name = 'New'`)).toEqual([]);
   });

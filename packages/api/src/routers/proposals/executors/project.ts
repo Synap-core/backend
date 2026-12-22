@@ -27,6 +27,7 @@ import { projectsRouter } from "../../projects.js";
 import { startTrack } from "../../../services/tracks/tracks-service.js";
 import type { Context } from "../../../context.js";
 import type { UsedWorkspaceOutcome } from "../../../services/projects/create-project.js";
+import { assertMayApproveParent } from "../../../services/projects/project-parent.js";
 import { registerProposalExecutor } from "../execution-registry.js";
 import { assertApplied, reportApproved } from "./shared.js";
 
@@ -119,6 +120,12 @@ export function registerProjectExecutors(): void {
           message: "No workspace access",
         });
       }
+      if (typeof innerData.parentProjectId === "string") {
+        await assertMayApproveParent({
+          parentProjectId: innerData.parentProjectId,
+          userId,
+        });
+      }
       const projectCaller = projectsRouter.createCaller({
         db,
         authenticated: true as const,
@@ -171,11 +178,6 @@ export function registerProjectExecutors(): void {
       const refusals = await usedSpaceRefusals(
         "usedWorkspaces" in created ? created.usedWorkspaces : undefined
       );
-      if ("parentLink" in created && created.parentLink?.status === "failed") {
-        refusals.push(
-          `The project was created, but it was not placed inside its parent project: ${created.parentLink.error}`
-        );
-      }
 
       await transitionProposal(db, {
         to: ProposalStatus.APPROVED,
@@ -279,6 +281,14 @@ export function registerProjectExecutors(): void {
         throw new TRPCError({
           code: "FORBIDDEN",
           message: "No workspace access",
+        });
+      }
+
+      if (typeof innerData.parentProjectId === "string") {
+        await assertMayApproveParent({
+          parentProjectId: innerData.parentProjectId,
+          projectId,
+          userId,
         });
       }
 

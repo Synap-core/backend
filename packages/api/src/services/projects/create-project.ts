@@ -68,9 +68,9 @@ import {
 } from "./project-home.js";
 import { setProjectWorkspaceMembershipGoverned } from "./project-workspace-membership.js";
 import {
-  applyProjectParent,
   assertNameFreeUnderParent,
   checkProjectParent,
+  setProjectParentIn,
 } from "./project-parent.js";
 
 type Db = Awaited<ReturnType<typeof getDb>>;
@@ -95,7 +95,7 @@ export interface CreateProjectGovernedInput {
   usedWorkspaceIds?: string[];
   /**
    * The project this one sits inside (`project-parent.ts`). Checked before
-   * anything is written, linked once the project exists.
+   * anything is written; linked in the project's own insert transaction.
    */
   parentProjectId?: string;
   /** Identity-palette slot 1–12 (`isProjectColorSlot`). */
@@ -128,10 +128,6 @@ export type UsedWorkspaceOutcome =
   | { workspaceId: string; status: "linked" }
   | { workspaceId: string; status: "proposed"; proposalId: string }
   | { workspaceId: string; status: "failed"; error: string };
-
-/** What became of the requested parent, after the project was created. */
-export type ParentLinkOutcome =
-  { status: "linked" } | { status: "failed"; error: string };
 
 /**
  * The create hit a project the caller ALREADY has (exact-normalized name).
@@ -167,8 +163,6 @@ export type CreateProjectGovernedOutcome =
       subjectBound?: boolean;
       /** Present ONLY when used spaces were requested — one entry each. */
       usedWorkspaces?: UsedWorkspaceOutcome[];
-      /** Present ONLY when a parent was requested. */
-      parentLink?: ParentLinkOutcome;
     };
 
 /**
@@ -400,6 +394,8 @@ export async function createProjectGoverned(
     icon: input.icon,
     evidenceEntityIds: input.evidenceEntityIds,
     subjectEntityId: input.subjectEntityId,
+    parentProjectId,
+    sessionId: input.sessionId,
   });
   // A deduped create is somebody's EXISTING project: never re-home it or add
   // spaces to it from this payload (same rule as the subject bind).
@@ -428,26 +424,7 @@ export async function createProjectGoverned(
       userId,
     });
   }
-  // Reported, never thrown: the project exists and its create event fired.
-  let parentLink: ParentLinkOutcome | undefined;
-  if (parentProjectId) {
-    try {
-      await applyProjectParent({
-        projectId: written.projectId,
-        parentProjectId,
-        userId,
-        attribution: { agentUserId, sessionId: input.sessionId },
-      });
-      parentLink = { status: "linked" };
-    } catch (err) {
-      parentLink = {
-        status: "failed",
-        error: err instanceof Error ? err.message : String(err),
-      };
-    }
-  }
-  const created = { ...written, ...(parentLink ? { parentLink } : {}) };
-  if (usedWorkspaceIds.length === 0) return created;
+  if (usedWorkspaceIds.length === 0) return written;
   const usedWorkspaces: UsedWorkspaceOutcome[] = [];
   for (const usedId of usedWorkspaceIds) {
     try {
@@ -476,7 +453,7 @@ export async function createProjectGoverned(
       });
     }
   }
-  return { ...created, usedWorkspaces };
+  return { ...written, usedWorkspaces };
 }
 
 export interface WriteGovernedProjectInput {
@@ -495,6 +472,9 @@ export interface WriteGovernedProjectInput {
   icon?: string | null;
   evidenceEntityIds?: string[];
   subjectEntityId?: string;
+  /** Checked by the caller (`checkProjectParent`); re-judged in the write. */
+  parentProjectId?: string;
+  sessionId?: string | null;
 }
 
 /**
@@ -524,7 +504,7 @@ export async function writeGovernedProject(
   // delivery adopts the echo as the ONE events row of that type.
   const fact = { id: randomUUID(), at: new Date() };
   const echoes = holdEchoes(new EventRepository(sql));
-  const { row, owed } = await db.transaction(async (tx) => {
+  const { row, owed, parentMove } = await db.transaction(async (tx) => {
     const created = await new ProjectRepository(tx, echoes.repo).create(
       {
         name: input.name,
@@ -548,7 +528,21 @@ export async function writeGovernedProject(
       fact
     );
     // Idempotent reuse (exact-name match inside the repo) owes nothing.
-    if (created.deduped) return { row: created, owed: null };
+    if (created.deduped) {
+      return { row: created, owed: null, parentMove: undefined };
+    }
+    // Born in its place, or not at all.
+    const parentMove = input.parentProjectId
+      ? await setProjectParentIn(tx, {
+          projectId: created.id,
+          parentProjectId: input.parentProjectId,
+          userId,
+          attribution: {
+            agentUserId: input.agentUserId,
+            sessionId: input.sessionId,
+          },
+        })
+      : undefined;
     const owedFact = await oweEvent(tx, {
       id: fact.id,
       at: fact.at,
@@ -560,7 +554,7 @@ export async function writeGovernedProject(
       data: {},
       delivery: "full",
     });
-    return { row: created, owed: owedFact };
+    return { row: created, owed: owedFact, parentMove };
   });
   await echoes.flush();
 
@@ -587,6 +581,8 @@ export async function writeGovernedProject(
     });
     subjectBound = bound.ok;
   }
+
+  await parentMove?.afterCommit();
 
   auditLog({
     subjectType: "project",
