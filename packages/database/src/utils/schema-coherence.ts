@@ -1530,6 +1530,12 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "role_id",
     addedBy: "0307_grant_roles.sql",
   },
+  // A built-in role's lineage (0560): every grant read and write names it.
+  {
+    table: "grants",
+    column: "preset_id",
+    addedBy: "0560_grants_preset_id.sql",
+  },
   // Where a key made from a role is used (0363); every role read selects it.
   {
     table: "grant_roles",

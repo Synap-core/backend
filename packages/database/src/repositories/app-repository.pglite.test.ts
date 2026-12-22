@@ -28,6 +28,7 @@ const read = (name: string) =>
   readFileSync(resolve(HERE, `../../migrations/${name}`), "utf8");
 const GRANTS = read("0305_grants.sql");
 const ROLES = read("0307_grant_roles.sql"); // grants.role_id — written by attach
+const PRESET_LINEAGE = read("0560_grants_preset_id.sql"); // grants.preset_id — written by attach
 const APPS = read("0309_apps.sql");
 const APPS_REMOVED = read("0312_apps_removed_at.sql");
 const APPS_AGENT = read("0313_apps_agent_user.sql");
@@ -68,6 +69,7 @@ beforeAll(async () => {
   );`);
   await pg.exec(GRANTS);
   await pg.exec(ROLES);
+  await pg.exec(PRESET_LINEAGE);
   await pg.exec(APPS);
   await pg.exec(APPS_REMOVED);
   await pg.exec(APPS_AGENT);

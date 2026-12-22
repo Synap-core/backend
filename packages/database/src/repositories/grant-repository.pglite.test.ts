@@ -39,6 +39,10 @@ const ROLES = readFileSync(
   resolve(HERE, "../../migrations/0307_grant_roles.sql"),
   "utf8"
 );
+const PRESET_LINEAGE = readFileSync(
+  resolve(HERE, "../../migrations/0560_grants_preset_id.sql"),
+  "utf8"
+);
 const KEY = "11111111-1111-4111-8111-111111111111";
 const OTHER_KEY = "22222222-2222-4222-8222-222222222222";
 
@@ -57,6 +61,8 @@ beforeAll(async () => {
   );
   await pg.exec(MIGRATION);
   await pg.exec(ROLES); // grants.role_id — the column `attach` writes (0307)
+  await pg.exec(PRESET_LINEAGE); // grants.preset_id — `attach` writes it too (0560)
+  await pg.exec(PRESET_LINEAGE); // idempotent
   await pg.exec(MIGRATION); // idempotent
   repo = new GrantRepository(
     drizzle(pg, { schema }) as unknown as ConstructorParameters<
@@ -236,6 +242,32 @@ describe("GrantRepository (0305, PGlite)", () => {
     const reach = await repo.reachForKeys([KEY, OTHER_KEY]);
     expect(reach.get(KEY)?.grants.map((g) => g.roleId)).toEqual([ROLE]);
     expect(reach.get(OTHER_KEY)?.grants.map((g) => g.roleId)).toEqual([null]);
+  });
+
+  // 0560 (founder decision D1, 22 Dec 2026): a built-in role leaves a trace.
+  // Rules out: `preset_id` written but not read back (reachForKeys is what
+  // the access writers rebuild a grant from), dropped by a rotation, or a
+  // grant claiming two origins at once.
+  it("keeps a built-in role's lineage: stored, read back, carried by a rotation; never two lineages", async () => {
+    await attach({ presetId: "agent-read-propose" });
+    expect(
+      (await repo.reachForKeys([KEY])).get(KEY)?.grants.map((g) => g.presetId)
+    ).toEqual(["agent-read-propose"]);
+
+    await repo.carryOver({ fromKeyId: KEY, toKeyId: OTHER_KEY, by: "human-1" });
+    expect(
+      (await repo.reachForKeys([OTHER_KEY]))
+        .get(OTHER_KEY)
+        ?.grants.map((g) => [g.presetId, g.roleId])
+    ).toEqual([["agent-read-propose", null]]);
+
+    const ROLE = "55555555-5555-4555-8555-555555555555";
+    await pg.exec(
+      `INSERT INTO grant_roles (id, user_id, name) VALUES ('${ROLE}', 'human-1', 'Reader') ON CONFLICT DO NOTHING`
+    );
+    await expect(
+      attach({ roleId: ROLE, presetId: "agent-read-propose" })
+    ).rejects.toThrow();
   });
 
   it("revokeForKeys touches only ACTIVE grants and reports zero when none", async () => {

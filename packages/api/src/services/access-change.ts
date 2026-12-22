@@ -126,6 +126,7 @@ export function toGrantInput(
     ...(objects ? { entityIds: objects } : {}),
     ...(g.label ? { label: g.label } : {}),
     ...(g.roleId ? { roleId: g.roleId } : {}),
+    ...(g.presetId ? { presetId: g.presetId } : {}),
   };
 }
 

@@ -5847,6 +5847,14 @@ CREATE UNIQUE INDEX IF NOT EXISTS "grant_roles_pod_name_uniq"
 
 ALTER TABLE "grants" ADD COLUMN IF NOT EXISTS "role_id" uuid
   REFERENCES "grant_roles"("id") ON DELETE SET NULL;
+-- 0560: lineage to a BUILT-IN role (a `GRANT_PRESETS` id); at most one of
+-- role_id / preset_id.
+ALTER TABLE "grants" ADD COLUMN IF NOT EXISTS "preset_id" text;
+DO $$ BEGIN
+  ALTER TABLE "grants" ADD CONSTRAINT "grants_one_lineage_check"
+    CHECK ("role_id" IS NULL OR "preset_id" IS NULL);
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
 -- apps (0309) — a developer's application identity (App Connect v1). `public_id`
 -- is the app id AND the `client_id` its grant carries; `approved_requests` is

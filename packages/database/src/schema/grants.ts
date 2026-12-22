@@ -50,6 +50,15 @@ export const grants = pgTable(
     roleId: uuid("role_id").references(() => grantRoles.id, {
       onDelete: "set null",
     }),
+    /**
+     * The BUILT-IN role (a `GRANT_PRESETS` id, e.g. `agent-read-propose`) this
+     * grant was given from (0560): lineage only, like `roleId`, which holds a
+     * stored role's uuid and so cannot name a preset. At most one of the two
+     * is set. The permissions above are what bind; whether the grant still
+     * equals its role (or was customised, or clipped under its computer) is
+     * derived by comparing, never stored.
+     */
+    presetId: text("preset_id"),
     createdBy: text("created_by").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
