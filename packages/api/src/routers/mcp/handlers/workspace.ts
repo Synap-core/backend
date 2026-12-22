@@ -49,6 +49,7 @@ import {
   moveEntitiesDoor,
   renameWorkspaceDoor,
   setStartPageDoor,
+  setExtensionDoor,
   setHealthIgnoreDoor,
   type WorkspaceOpsActor,
 } from "../../../services/workspace-ops-doors.js";
@@ -909,10 +910,25 @@ export const workspaceHandlers = {
     if (!workspaceId) {
       return ok({ error: "workspaceId is required" });
     }
-    const { name, description } = args;
-    // Cross-field: at least one of the two optional inputs.
-    if (name === undefined && description === undefined) {
-      return ok({ error: "Provide name and/or description" });
+    const { name, description, extension } = args;
+    const renames = name !== undefined || description !== undefined;
+    // Cross-field: a rename, or one extension's switch, never both.
+    if (extension) {
+      if (renames)
+        return ok({
+          error: "Send extension alone, not with name or description",
+        });
+      return ok(
+        await setExtensionDoor(opsActor(ctx), {
+          workspaceId,
+          slug: extension.slug,
+          on: extension.on,
+          reasoning: readReasoning(args),
+        })
+      );
+    }
+    if (!renames) {
+      return ok({ error: "Provide name and/or description, or extension" });
     }
     return ok(
       await renameWorkspaceDoor(opsActor(ctx), {

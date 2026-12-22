@@ -446,7 +446,9 @@ export {
 } from "./utils/seed-refs.js";
 export {
   reconcileWorkspaceFromDefinition,
+  homeTileKey,
   nextWorkspaceCapabilities,
+  sidebarItemKey,
   type ReconcileOptions,
   type ReconcileReport,
   type InstallLayerReport,
