@@ -233,7 +233,7 @@ export async function readSpaceKindFacts(
     viewKindIds: values("view"),
     hiddenKinds: hiddenInTemplateState(
       workspaceId,
-      parseExtra(rows.find((r) => r.fact === "hidden")?.extra ?? null).template
+      parseExtra(rows.find((r) => r.fact === "hidden")?.extra ?? null)
     ).kinds,
     toldKinds: visible ? toldKindsIn(workspaceId, rows) : new Set(),
   };
@@ -253,9 +253,7 @@ function kindEvidenceBranches(
         value: noFactValue(),
         extra: drizzleSql<
           string | null
-        >`jsonb_build_object('template', ${workspaces.settings} -> 'template')::text`.as(
-          "extra"
-        ),
+        >`(${workspaces.settings} -> 'template')::text`.as("extra"),
       })
       .from(workspaces)
       .where(eq(workspaces.id, workspaceId)),
