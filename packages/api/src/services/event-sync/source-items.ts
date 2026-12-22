@@ -128,7 +128,7 @@ export async function readSourceItems(input: {
   }
 
   // (3) The items' events, bounded in time, newest first, keyset-paged.
-  const since = feedSince(input.since, input.now ?? new Date());
+  const since = input.since ?? new Date(0);
   const limit = Math.max(
     1,
     Math.min(input.limit ?? SOURCE_FEED_DEFAULT_LIMIT, SOURCE_FEED_MAX_LIMIT)
