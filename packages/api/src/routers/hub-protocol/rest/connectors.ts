@@ -34,6 +34,8 @@ import {
   SOURCE_STORES,
   SourceRowSchema,
 } from "../../../services/sources/list-sources.js";
+import { SOURCE_FEED_MAX_LIMIT } from "../../../services/event-sync/source-feed.js";
+import { readSourceItems } from "../../../services/event-sync/source-items.js";
 import { triggerProviderAction } from "../../../connectors/external-dispatch.js";
 import { materializeConnectorTools } from "../../../connectors/materialize-tools.js";
 import {
@@ -443,6 +445,120 @@ export function registerConnectorsRoutes(app: HubHono): void {
         logger.error(
           { err, whose, workspaceId },
           "GET /connectors/sources failed"
+        );
+        return c.json(
+          { error: err instanceof Error ? err.message : "Unknown error" },
+          httpStatusForTrpcError(err)
+        ) as never;
+      }
+    }
+  );
+
+  // ── GET /connectors/sources/{sourceConfigId}/items ────────────────────────
+  //
+  // What ONE source brought since an agent last read it. "Last read" is
+  // STATELESS: nothing is stored per reader; the first page returns
+  // `readThrough`, which the agent passes back as `since` next time. `since`
+  // defaults to 7 days back and is clamped to 90; `limit` 1..100 (default 50);
+  // `cursor` is the previous page's `nextCursor`. Items newest first. A source
+  // that is missing or not visible to the caller is 404; an item whose record
+  // the caller cannot see is left out. Static `/connectors/sources` above; this
+  // has a path param but a longer path, so it never shadows another door.
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/connectors/sources/{sourceConfigId}/items",
+      tags: ["Connectors"],
+      summary:
+        "What a source brought since you last read it (stateless: pass readThrough back as since)",
+      request: {
+        params: z.object({ sourceConfigId: uuidQueryParam }),
+        query: z.object({
+          since: z.string().datetime({ offset: true }).optional(),
+          cursor: z.string().min(1).max(200).optional(),
+          limit: z.coerce
+            .number()
+            .int()
+            .min(1)
+            .max(SOURCE_FEED_MAX_LIMIT)
+            .optional(),
+        }),
+      },
+      responses: {
+        ...trpcErrorResponses,
+        200: {
+          description: "Items newest first, a cursor and what was read through",
+          content: {
+            "application/json": {
+              schema: z
+                .object({
+                  items: z.array(
+                    z.object({
+                      entityId: z.string(),
+                      title: z.string(),
+                      url: z.string().nullable(),
+                      profileSlug: z.string().nullable(),
+                      relevanceScore: z.number().nullable(),
+                      at: z.string(),
+                    })
+                  ),
+                  nextCursor: z.string().nullable(),
+                  readThrough: z.string().nullable(),
+                })
+                .openapi("ConnectorSourceItems"),
+            },
+          },
+        },
+        400: {
+          description: "Invalid cursor",
+          content: { "application/json": { schema: ErrorSchema } },
+        },
+        403: {
+          description: "Forbidden",
+          content: { "application/json": { schema: ErrorSchema } },
+        },
+        404: {
+          description: "Source not found",
+          content: { "application/json": { schema: ErrorSchema } },
+        },
+        500: {
+          description: "Failed to read the source's items",
+          content: { "application/json": { schema: ErrorSchema } },
+        },
+      },
+    }),
+    async (c): Promise<any> => {
+      if (!hasScope(c.get("scopes") as string[], "hub-protocol.read")) {
+        return c.json(
+          { error: "Insufficient scope: hub-protocol.read required" },
+          403
+        );
+      }
+      const { sourceConfigId } = c.req.valid("param");
+      const { since, cursor, limit } = c.req.valid("query");
+      try {
+        const out = await readSourceItems({
+          sourceConfigId,
+          access: AccessContext.agent({
+            userId: c.get("userId") as string,
+            agentUserId: (c.get("agentUserId") as string | undefined) ?? null,
+          }),
+          ...(since ? { since: new Date(since) } : {}),
+          ...(cursor ? { cursor } : {}),
+          ...(limit ? { limit } : {}),
+        });
+        if (!out.ok) {
+          return c.json(
+            { error: out.error },
+            out.reason === "not_found" ? 404 : 400
+          );
+        }
+        const { ok: _ok, ...page } = out;
+        return c.json(page, 200);
+      } catch (err) {
+        logger.error(
+          { err, sourceConfigId },
+          "GET /connectors/sources/:id/items failed"
         );
         return c.json(
           { error: err instanceof Error ? err.message : "Unknown error" },
