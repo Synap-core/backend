@@ -22,9 +22,8 @@
  * itself. Selection lands on the receiver with `?focus=<id>` so it can scroll
  * the row into view + apply the temporary highlight ring. Two routes are
  * decided per row: a PENDING issuer is a decision and goes to Review, and a
- * workspace-scoped API key goes to `/workspaces/<id>?tab=api-keys&focus=<id>`
- * (the pod-wide Keys list skips workspace keys, so focusing one there would
- * show nothing).
+ * workspace-scoped API key goes to `/keys?space=<id>&focus=<id>`, the Keys
+ * list filtered to its space.
  *
  * A member only searches what they can open — proposals, in Review. The
  * other categories' reads are admin procedures and are never sent.

@@ -28,7 +28,7 @@ export function firstColumnFades(scrollLeft: number): boolean {
 import {
   gridKeyAction,
   type GridPos,
-} from "../../../../../lib/agent-matrix/matrix-view-model";
+} from "../../../../lib/agent-matrix/matrix-view-model";
 
 export interface GridFrameRow {
   readonly key: string;
@@ -170,7 +170,7 @@ export function GridFrame<R extends GridFrameRow, C extends GridFrameColumn>({
         aria-rowcount={rows.length + (grouped ? 2 : 1)}
         aria-colcount={columns.length + 1}
         onKeyDown={onKeyDown}
-        className="border-separate border-spacing-0 text-[12.5px]"
+        className="border-separate border-spacing-0 type-meta"
       >
         <thead>
           <tr role="row">

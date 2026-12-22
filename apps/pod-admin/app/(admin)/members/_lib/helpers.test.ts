@@ -4,6 +4,8 @@ import {
   inviteExpiry,
   rolePillKind,
   type PodMember,
+  memberSpaces,
+  membersOfSpace,
 } from "./helpers";
 
 const member = (id: string, primaryRole: PodMember["primaryRole"]) =>
@@ -60,5 +62,35 @@ describe("inviteExpiry", () => {
 
   it("never renders an unparseable date as a time", () => {
     expect(inviteExpiry("not a date")).toBe("no expiry date");
+  });
+});
+
+describe("a space's People door (?space=)", () => {
+  const seat = (id: string, role: string) => ({
+    id,
+    name: id.toUpperCase(),
+    role,
+    joinedAt: "2026-01-01",
+  });
+  const person = (id: string, seats: ReturnType<typeof seat>[]) => ({
+    id,
+    email: `${id}@x.test`,
+    name: id,
+    avatarUrl: null,
+    primaryRole: "owner" as const,
+    workspaceCount: seats.length,
+    workspaces: seats,
+  });
+  const all = [
+    person("a", [seat("s1", "viewer"), seat("s2", "owner")]),
+    person("b", [seat("s2", "owner")]),
+  ];
+
+  it("keeps the space's people, each under the role held there", () => {
+    expect(membersOfSpace(all, "s1").map((m) => [m.id, m.primaryRole])).toEqual(
+      [["a", "viewer"]]
+    );
+    expect(membersOfSpace(all, null).map((m) => m.id)).toEqual(["a", "b"]);
+    expect(memberSpaces(all).map((s) => s.id)).toEqual(["s1", "s2"]);
   });
 });
