@@ -80,6 +80,7 @@ import {
 } from "../object/content/use-frame-turn";
 import { frameT } from "../object/content/frame-copy";
 import { useDictation } from "./input-extras";
+import { dictationReason } from "./voice-model";
 
 /**
  * Where the bar sits, open: the overlay over the page and the box the cell
@@ -116,18 +117,9 @@ export function closesCommandBar(
   return type === FRAME_NAVIGATE_TYPE || type === FRAME_SURFACE_OPEN_TYPE;
 }
 
-/** The short code the cell is told when dictation fails (it draws its own words). */
-export function dictationReason(
-  problem: { key: string } | null
-): CommandBarDictatedReason {
-  if (problem?.key === "voice.denied") return "denied";
-  if (
-    problem?.key === "voice.noMicrophone" ||
-    problem?.key === "voice.refused.notConfigured"
-  )
-    return "unavailable";
-  return "failed";
-}
+// The reason code a failed dictation tells the cell lives in `voice-model.ts`
+// (a module frame's dictation tells the same, `use-frame-dictation`).
+export { dictationReason };
 
 export function CommandBarFrame({
   cellKey,

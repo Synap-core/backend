@@ -121,6 +121,7 @@ import {
 import { useFrameRoom, type FrameRoomTarget } from "./use-frame-room";
 import { useFrameTurn, type FrameTurnTarget } from "./use-frame-turn";
 import { useFrameRoomEvents } from "./use-frame-room-events";
+import { useFrameDictation } from "./use-frame-dictation";
 import { usePresence } from "../../presence/presence-provider";
 import type { ProvePresence } from "../../presence/presence-model";
 import type { FrameRoomRelayEnd } from "./frame-room-relay";
@@ -1068,6 +1069,7 @@ export function ModuleFrame({
   failedContent,
   room,
   turn,
+  dictate = false,
   acts = false,
   proposed,
   review,
@@ -1131,6 +1133,13 @@ export function ModuleFrame({
    * go unanswered.
    */
   turn?: FrameTurnTarget | null;
+  /**
+   * The frame is lent the microphone (its cell declares `dictate`,
+   * `cellMayDictate`): the host records and transcribes, only the words
+   * cross (`use-frame-dictation`). Absent: its dictate messages go
+   * unanswered.
+   */
+  dictate?: boolean;
   /**
    * The frame may send a block's action (`act`): its installed cell declares
    * it (`cellMayAct`). Default false: every `act` is denied.
@@ -1308,6 +1317,13 @@ export function ModuleFrame({
   });
   const turnGateRef = useRef(liveTurn.gate);
   turnGateRef.current = liveTurn.gate;
+  // The microphone the host lends it (frame contract 54): only a cell that
+  // declares `dictate`, and only once the frame has started.
+  useFrameDictation({
+    enabled: dictate && !readOnly && !review,
+    frame: () => frameRef.current?.contentWindow ?? null,
+    active: live && status === "ready",
+  });
   // What others do in that channel (a message, an agent answering, a branch,
   // a route), relayed to the frame as it happens (`use-frame-room-events`,
   // frame contract 46). A frame in review hears nothing; a read-only one

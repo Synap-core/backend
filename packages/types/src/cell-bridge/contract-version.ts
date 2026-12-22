@@ -437,5 +437,16 @@
  *      and sends in the page's channel (or answers nothing where the page
  *      shows none), so it holds the bundle. From 53 the shape also holds a
  *      send's fields (`FRAME_TURN_SEND_FIELDS`).
+ *  54  a microphone for any module frame (`frame-dictation.ts`; founder, Dec
+ *      2026: dictation in the room): the live op `dictate` a cell declares
+ *      in its `writes` (only a renderer bundle from Synap stores it). The
+ *      HOST owns the microphone and the pod's transcription door; the frame
+ *      is told `synap:dictation` (`available` or `unavailable`, once it has
+ *      started and on a change), asks with `synap:dictate` (`start`, `stop`,
+ *      `cancel`), and hears `synap:dictated` (`listening`, `transcribing`,
+ *      then `idle` with the words to add, or `error` with a reason). The
+ *      vocabulary is the command bar's 52, moved to one shared file. A bundle
+ *      that declares `dictate` needs 54: a host on 53 does not know the op
+ *      and never answers, so it holds the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 53;
+export const CELL_BRIDGE_CONTRACT_VERSION = 54;

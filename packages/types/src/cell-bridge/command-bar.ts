@@ -59,6 +59,21 @@
  * cell's write stays a proposal). Nothing here writes.
  */
 
+import {
+  FRAME_DICTATED_MAX,
+  FRAME_DICTATED_REASONS,
+  FRAME_DICTATED_STATES,
+  FRAME_DICTATE_ACTIONS,
+  FRAME_DICTATION_STATES,
+  dictateActionOf,
+  dictatedFields,
+  dictatedFieldsOf,
+  type FrameDictateAction,
+  type FrameDictatedReason,
+  type FrameDictatedState,
+  type FrameDictation,
+} from "./frame-dictation.js";
+
 /** The slot's key: the bundle default, the binding's subject kind and the cells' contentKind. */
 export const COMMAND_BAR_SLOT = "command-bar" as const;
 
@@ -142,39 +157,27 @@ export const COMMAND_BAR_PAGE_LIMITS = {
   keywords: 12,
 } as const;
 
+// The dictation's vocabulary is `frame-dictation.ts`'s (frame contract 54);
+// these are the same lists under the command bar's names.
+
 /** Most characters of dictated words one `dictated` carries. */
-export const COMMAND_BAR_DICTATED_MAX = 2000;
+export const COMMAND_BAR_DICTATED_MAX = FRAME_DICTATED_MAX;
 
 /** What the frame may ask of the host's dictation. */
-export const COMMAND_BAR_DICTATE_ACTIONS = ["start", "stop", "cancel"] as const;
-export type CommandBarDictateAction =
-  (typeof COMMAND_BAR_DICTATE_ACTIONS)[number];
+export const COMMAND_BAR_DICTATE_ACTIONS = FRAME_DICTATE_ACTIONS;
+export type CommandBarDictateAction = FrameDictateAction;
 
 /** Whether the host can take a dictate request (absent: an older host, no mic). */
-export const COMMAND_BAR_DICTATION_STATES = [
-  "available",
-  "unavailable",
-] as const;
-export type CommandBarDictation = (typeof COMMAND_BAR_DICTATION_STATES)[number];
+export const COMMAND_BAR_DICTATION_STATES = FRAME_DICTATION_STATES;
+export type CommandBarDictation = FrameDictation;
 
 /** Where the host's dictation is, as the cell is told. */
-export const COMMAND_BAR_DICTATED_STATES = [
-  "idle",
-  "listening",
-  "transcribing",
-  "error",
-] as const;
-export type CommandBarDictatedState =
-  (typeof COMMAND_BAR_DICTATED_STATES)[number];
+export const COMMAND_BAR_DICTATED_STATES = FRAME_DICTATED_STATES;
+export type CommandBarDictatedState = FrameDictatedState;
 
 /** Short reason codes of an `error` (the cell draws its own words). */
-export const COMMAND_BAR_DICTATED_REASONS = [
-  "denied",
-  "unavailable",
-  "failed",
-] as const;
-export type CommandBarDictatedReason =
-  (typeof COMMAND_BAR_DICTATED_REASONS)[number];
+export const COMMAND_BAR_DICTATED_REASONS = FRAME_DICTATED_REASONS;
+export type CommandBarDictatedReason = FrameDictatedReason;
 
 /** Host → frame. */
 export interface FrameCommandBarMessage {
@@ -407,7 +410,7 @@ export function parseCommandBarDictate(
   if (!data || typeof data !== "object" || Array.isArray(data)) return null;
   const m = data as Record<string, unknown>;
   if (m.type !== FRAME_COMMAND_BAR_DICTATE_TYPE) return null;
-  const action = COMMAND_BAR_DICTATE_ACTIONS.find((a) => a === m.action);
+  const action = dictateActionOf(m);
   return action ? { type: FRAME_COMMAND_BAR_DICTATE_TYPE, action } : null;
 }
 
@@ -420,16 +423,9 @@ export function commandBarDictatedMessage(
   state: CommandBarDictatedState,
   extra: { text?: string; reason?: CommandBarDictatedReason } = {}
 ): FrameCommandBarDictatedMessage {
-  const text =
-    state === "idle" && typeof extra.text === "string" && extra.text.length > 0
-      ? extra.text.slice(0, COMMAND_BAR_DICTATED_MAX)
-      : null;
-  const reason = state === "error" ? extra.reason : undefined;
   return {
     type: FRAME_COMMAND_BAR_DICTATED_TYPE,
-    state,
-    ...(text ? { text } : {}),
-    ...(reason ? { reason } : {}),
+    ...dictatedFields(state, extra),
   };
 }
 
@@ -444,20 +440,6 @@ export function parseCommandBarDictated(
   if (!data || typeof data !== "object" || Array.isArray(data)) return null;
   const m = data as Record<string, unknown>;
   if (m.type !== FRAME_COMMAND_BAR_DICTATED_TYPE) return null;
-  const state = COMMAND_BAR_DICTATED_STATES.find((s) => s === m.state);
-  if (!state) return null;
-  if (
-    m.text !== undefined &&
-    (state !== "idle" ||
-      typeof m.text !== "string" ||
-      m.text.length === 0 ||
-      m.text.length > COMMAND_BAR_DICTATED_MAX)
-  )
-    return null;
-  const reason = COMMAND_BAR_DICTATED_REASONS.find((r) => r === m.reason);
-  if (m.reason !== undefined && (state !== "error" || !reason)) return null;
-  return commandBarDictatedMessage(state, {
-    text: m.text as string | undefined,
-    reason,
-  });
+  const fields = dictatedFieldsOf(m);
+  return fields ? { type: FRAME_COMMAND_BAR_DICTATED_TYPE, ...fields } : null;
 }

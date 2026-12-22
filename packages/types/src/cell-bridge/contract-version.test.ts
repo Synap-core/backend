@@ -40,6 +40,13 @@ import {
   FRAME_MODULE_BASE_KIT,
   FRAME_MODULE_MESSAGE_TYPES,
   FRAME_ROOM_MESSAGE_TYPES,
+  FRAME_DICTATION_MESSAGE_TYPES,
+  FRAME_DICTATE_ACTIONS,
+  FRAME_DICTATION_STATES,
+  FRAME_DICTATED_STATES,
+  FRAME_DICTATED_REASONS,
+  FRAME_DICTATED_MAX,
+  declaresFrameDictation,
   FRAME_ROOM_PROTOCOL_VERSION,
   FRAME_TURN_MESSAGE_TYPES,
   FRAME_TURN_PROTOCOL_VERSION,
@@ -139,6 +146,9 @@ import {
  * show's `dictation`, `commandBarMessage`).
  * 53 adds a send's fields (`turnSend`: `channelId` and `newConversation`,
  * a frame's new conversation).
+ * 54 adds a microphone for any module frame (`dictation`: the three
+ * messages, the actions, states, reasons and the text's limit, and the live
+ * op `dictate`, which `live` already carries).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -189,6 +199,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   51: "202c857f930a0e591c7b29a097fd68531456620cbf75461aa1ee9b7b369738a8",
   52: "10044fa41d0def44ae5e2d0fb33f968c03cfa1271e0b678975638f89ec30e0be",
   53: "d7b62916e0e03ef121f3b4ec34bbbbf6489d79bf19829b7187d59d432b28a81a",
+  54: "pending",
 };
 
 describe("the frame contract's version", () => {
@@ -244,6 +255,14 @@ describe("the frame contract's version", () => {
             "hostContract",
           ],
           turnSend: FRAME_TURN_SEND_FIELDS,
+          dictation: [
+            ...FRAME_DICTATION_MESSAGE_TYPES,
+            ...FRAME_DICTATE_ACTIONS,
+            ...FRAME_DICTATION_STATES,
+            ...FRAME_DICTATED_STATES,
+            ...FRAME_DICTATED_REASONS,
+            FRAME_DICTATED_MAX,
+          ],
         })
       )
       .digest("hex");
@@ -493,5 +512,18 @@ describe("the frame contract at 51", () => {
     expect(CELL_BRIDGE_LIST_PARAMS.has("kinds")).toBe(true);
     expect(CELL_BRIDGE_LIST_PARAMS.has("viewTypes")).toBe(true);
     expect(CELL_BRIDGE_PROJECT_FILTER_OPS["palette.search"]).toBe("refused");
+  });
+});
+
+describe("the frame contract at 54", () => {
+  it("is at least 54 from the frame dictation on (the live op dictate, three messages)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(54);
+    expect(Object.keys(CELL_BRIDGE_LIVE_OPS)).toContain("dictate");
+    expect(FRAME_DICTATION_MESSAGE_TYPES).toEqual([
+      "synap:dictation",
+      "synap:dictate",
+      "synap:dictated",
+    ]);
+    expect(declaresFrameDictation([{ op: "dictate" }])).toBe(true);
   });
 });
