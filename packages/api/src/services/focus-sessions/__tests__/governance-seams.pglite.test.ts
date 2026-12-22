@@ -191,6 +191,8 @@ import { registerFocusSessionExecutors } from "../../../routers/proposals/execut
 import { proposalExecRegistry } from "../../../routers/proposals/execution-registry.js";
 import { withAgentOutputsLanding } from "../../../routers/proposals/session-before.js";
 import { focusSessionsRouter } from "../../../routers/focus-sessions.js";
+import { answerExpectedOutput } from "../answer-slot.js";
+import { retireSatisfiedProposalsReactor } from "../../proposals/retire-satisfied-reactor.js";
 import { fileEntitiesGoverned } from "../../projects/file-entities.js";
 import { ownWorkOrganiseForFiling } from "../../governance/own-organise.js";
 import { updateEntities } from "../../entities/update-entities.js";
@@ -2423,5 +2425,142 @@ describe("FBD-3: the bulk door lets an agent close its OWN fresh tasks, like the
     expect(verdict.get(mine2)).toBe("execute");
     // CONTROL: a terminal move on a task the agent did not make proposes.
     expect(verdict.get(theirs)).toBe("propose");
+  });
+});
+
+/**
+ * M9 — a pending withdrawal ends when the step it would withdraw no longer
+ * waits on the person (live 22 Dec 2026: 48d8c435 and 6676028c still asked to
+ * withdraw questions the person had answered nine days before). Driven from the
+ * REAL gate's proposal and the REAL slot transition in the outbox, through the
+ * real reactor and rule; only the outbox's fan-out is stood in for.
+ */
+describe("M9: a withdrawal request ends with the step it names", () => {
+  const ASK = {
+    kind: "playbook_param",
+    label: "Answer: Which repo is red?",
+    owner: "human",
+    owedSince: "2026-12-01T10:00:00.000Z",
+    ask: { mode: "confirm", prompt: "Which repo?" },
+  };
+  const OTHER = { ...ASK, label: "Answer: Since when?" };
+
+  async function seed(outputs: unknown[]): Promise<string> {
+    const id = randomUUID();
+    await q(
+      `insert into focus_sessions
+         (id, user_id, title, goal, status, origin, project_id, expected_outputs, criteria, metadata, agent_ids, started_at, created_at, updated_at)
+       values ($1, $2, 'Red', 'Make main green', 'active', 'agent', null,
+               $3::jsonb, '[]'::jsonb, '{}'::jsonb, '{}', now(), now(), now())`,
+      [id, USER, JSON.stringify(outputs)]
+    );
+    return id;
+  }
+  /** The agent asks to withdraw it; the gate files the person's decision. */
+  async function askToWithdraw(sessionId: string, retireOutput: string) {
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      retireOutput,
+    });
+    expect(res.status).toBe("proposed");
+    const row = (await proposalsFor(sessionId)).find(
+      (r) => payloadOf(r).retireOutput === retireOutput
+    )!;
+    expect(row.status).toBe("pending");
+    return row;
+  }
+  /** Deliver every owed slot move to the reactor; how many there were. */
+  async function deliverSlotMoves(sessionId: string): Promise<number> {
+    const { rows } = await q<{ transition: Record<string, unknown> }>(
+      `select transition from lifecycle_transition_outbox
+        where transition ->> 'subjectType' = 'slot'
+          and transition ->> 'subjectId' like $1`,
+      [`${sessionId}/%`]
+    );
+    for (const { transition } of rows) {
+      await retireSatisfiedProposalsReactor.handler(
+        {
+          subjectType: "slot",
+          action: "transition",
+          subjectId: transition.subjectId,
+          userId: USER,
+          data: transition,
+        } as never,
+        {} as never
+      );
+    }
+    return rows.length;
+  }
+  const rowOf = async (sessionId: string, id: string) =>
+    (await proposalsFor(sessionId)).find((r) => r.id === id)!;
+  const answer = (sessionId: string, expectedLabel: string) =>
+    answerExpectedOutput({
+      sessionId,
+      userId: USER,
+      expectedLabel,
+      text: "backend",
+      messageId: null,
+    });
+
+  it("the person answers it: the request ends, the one on a step still owed stays", async () => {
+    const sessionId = await seed([ASK, OTHER]);
+    const moot = await askToWithdraw(sessionId, ASK.label);
+    // By its derived key: the stored slot carries none (a legacy slot).
+    const live = await askToWithdraw(sessionId, "answer-since-when");
+    await answer(sessionId, ASK.label);
+    expect(await deliverSlotMoves(sessionId)).toBeGreaterThan(0);
+
+    const ended = await rowOf(sessionId, moot.id);
+    expect(ended.status).toBe("expired");
+    expect(ended.data.ended).toMatchObject({
+      reason: "lifecycle_move",
+      by: "system",
+    });
+    expect((await rowOf(sessionId, live.id)).status).toBe("pending");
+  });
+
+  it("a request that changes something else too stays the person's", async () => {
+    const sessionId = await seed([ASK]);
+    const row = await askToWithdraw(sessionId, ASK.label);
+    await q(
+      `update proposals set data = jsonb_set(data, '{data,title}', '"New name"') where id = $1`,
+      [row.id]
+    );
+    await answer(sessionId, ASK.label);
+    expect(await deliverSlotMoves(sessionId)).toBeGreaterThan(0);
+    expect((await rowOf(sessionId, row.id)).status).toBe("pending");
+  });
+
+  it("approving it never expires it: the move names its own proposal", async () => {
+    const sessionId = await seed([ASK]);
+    const row = await askToWithdraw(sessionId, ASK.label);
+    await proposalExecRegistry.resolveExact("focus_session/update")!.execute({
+      proposal: {
+        id: row.id,
+        targetId: sessionId,
+        workspaceId: null,
+        projectId: null,
+        subjectUserId: USER,
+        agentUserId: AGENT,
+        data: row.data,
+        targetType: "focus_session",
+        proposalType: "update",
+      },
+      payload: null,
+      userId: USER,
+      input: { proposalId: row.id },
+      deps: {
+        reportProposalOutcome: () => undefined,
+        emitProposalReviewed: () => undefined,
+        emitSideEffects: () => undefined,
+        notify: async () => undefined,
+      },
+    } as never);
+    // The race: the move is delivered while the row still reads undecided.
+    await q(`update proposals set status = 'pending' where id = $1`, [row.id]);
+    expect(await deliverSlotMoves(sessionId)).toBeGreaterThan(0);
+    expect((await rowOf(sessionId, row.id)).status).toBe("pending");
   });
 });
