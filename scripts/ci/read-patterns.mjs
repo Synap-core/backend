@@ -16,8 +16,13 @@
  *    primary-key index cannot be used: every probe is a sequential scan (the
  *    session sweep: 21 s a tick, 32 ms after). Fix: backend#1341, cast the
  *    value instead with `uuidFromTextSql` (packages/database/src/utils/
- *    uuid-from-text.ts). A key compared with another COLUMN
- *    (`l.from_id = s.id::text`) is a join-order choice, not this pattern.
+ *    uuid-from-text.ts). A key compared with another COLUMN is flagged
+ *    only when the key belongs to the JOINED table (`.innerJoin(s, …
+ *    ${s.id}::text …)`, `JOIN ${s} ON ${s.id}::text = l.to_id`): that side is
+ *    probed, so the cast key is a scan per probe (22 Dec 2026: 43 ms to
+ *    0.1 ms). A cast on the driving table (`.from(s).innerJoin(l, …)`, or a
+ *    correlated EXISTS over links) is a join-order choice the other side's
+ *    index serves.
  * 3. `proposal-data-whole`: a list or aggregate read that selects the whole
  *    `proposals.data` JSONB (megabytes for a few thousand rows) when the code
  *    reads one key. Fix: backend#1345 projects
@@ -394,6 +399,48 @@ const KEY_CAST_RE = new RegExp(
   String.raw`(?:${ID_REF}\s*::\s*text\b|CAST\s*\(\s*${ID_REF}\s+AS\s+text\s*\))`,
   "gi"
 );
+
+/**
+ * The tables whose key, cast to text on the JOINED side, is a finding. Scoped:
+ * `focus_sessions` is the one measured slow (22 Dec 2026, 57k rows: 43 ms a
+ * probe, 0.1 ms as a key probe; 15.6 s of statement time in 5 min). The same
+ * check over every table also finds ~40 joins into small tables (tools,
+ * skills, capabilities, projects, workspaces, users, entities); they are not
+ * measured, so they are not in the ratchet. Add a table here once its sites
+ * are fixed or measured into the allowlist.
+ *
+ * Not seen by the join check (reviewed 22 Dec 2026): `CAST(<key> AS text)`,
+ * an aliased or namespaced joined table (`schema.focusSessions`, `fs`), and a
+ * literal table name in raw SQL (`focus_sessions s … s.id::text`). A bad
+ * `const` condition shared by two joins counts twice (still red).
+ */
+const JOINED_KEY_CAST_TABLES = new Set(["focusSessions"]);
+
+/**
+ * The initializer of the `const <name> = …` that `use` refers to: the nearest
+ * enclosing block (or the file) that declares it directly. Undefined when the
+ * name is a parameter, a `let`, or declared elsewhere.
+ */
+function constInitializerOf(use, name) {
+  for (let s = use.parent; s; s = s.parent) {
+    if (!ts.isBlock(s) && !ts.isSourceFile(s)) continue;
+    for (const st of s.statements) {
+      if (
+        !ts.isVariableStatement(st) ||
+        (st.declarationList.flags & ts.NodeFlags.Const) === 0
+      )
+        continue;
+      for (const d of st.declarationList.declarations)
+        if (ts.isIdentifier(d.name) && d.name.text === name)
+          return d.initializer;
+    }
+  }
+  return undefined;
+}
+
+/** `JOIN ${table} [alias] ON <condition up to the next clause>`, raw SQL. */
+const RAW_JOIN_ON_RE =
+  /\bJOIN\s+\$\{\s*(\w+)\s*\}(?:\s+(?:AS\s+)?\w+)?\s+ON\s+([^]*?)(?=\b(?:WHERE|JOIN|LEFT|INNER|GROUP|ORDER|LIMIT|UNION)\b|$)/gi;
 
 /** Key casts in SQL text whose other side is a value, not a column. */
 function keyCastSites(text, imported) {
@@ -881,6 +928,53 @@ export function findReadPatternSites(fileName, text) {
             `\${${site.column.getText(sf)}} inside a subquery of a single-table select prints bare`
           );
     }
+    // ── a join that probes the JOINED table's key cast to text ────────────
+    // `.from(links).innerJoin(focusSessions, eq(sql`${focusSessions.id}::text`,
+    // links.toId))`: the joined table is the probed side, and its cast key
+    // cannot use the primary-key index, so each probe scans the whole table
+    // (founder's pod, 22 Dec 2026: the parent-session read, 332k calls at
+    // 65 ms, 43 ms with a seq scan of 52,853 sessions, 0.1 ms as a key probe).
+    // A cast on the DRIVING table (`.from(focusSessions).innerJoin(links, …
+    // ${focusSessions.id}::text …)`) stays allowed: the other side is probed
+    // by its own index.
+    if (
+      ts.isCallExpression(n) &&
+      JOIN_METHODS.has(methodOf(n)) &&
+      n.arguments.length >= 2 &&
+      ts.isIdentifier(n.arguments[0]) &&
+      JOINED_KEY_CAST_TABLES.has(n.arguments[0].text)
+    ) {
+      const joined = n.arguments[0].text;
+      const castRe = new RegExp(
+        String.raw`\$\{\s*${esc(joined)}\.id\s*\}\s*::\s*text\b`,
+        "i"
+      );
+      const inCondition = (m) => {
+        if (
+          ts.isTemplateExpression(m) ||
+          ts.isNoSubstitutionTemplateLiteral(m)
+        ) {
+          if (castRe.test(literalSqlText(sf, m)))
+            add(
+              "key-cast-to-text",
+              lineOf(m.getStart(sf)),
+              `join probes ${joined}.id::text`
+            );
+          return;
+        }
+        // `const join = eq(…)` then `.innerJoin(t, join)`: read the
+        // condition where it is written (same file, `const` only).
+        if (ts.isIdentifier(m) && !followed.has(m.text)) {
+          followed.add(m.text);
+          const init = constInitializerOf(m, m.text);
+          if (init) inCondition(init);
+          return;
+        }
+        ts.forEachChild(m, inCondition);
+      };
+      const followed = new Set();
+      inCondition(n.arguments[1]);
+    }
     // ── SQL text in literals ──────────────────────────────────────────────
     if (
       ts.isTemplateExpression(n) ||
@@ -900,6 +994,16 @@ export function findReadPatternSites(fileName, text) {
         }
         for (const _ of keyCastSites(sqlText, imported))
           add("key-cast-to-text", line, "pk::text compared with a value");
+        // Raw SQL: `JOIN ${t} ON ${t.id}::text = …` probes the joined key cast.
+        for (const m of sqlText.matchAll(RAW_JOIN_ON_RE)) {
+          if (!JOINED_KEY_CAST_TABLES.has(m[1])) continue;
+          const cast = new RegExp(
+            String.raw`\$\{\s*${esc(m[1])}\.id\s*\}\s*::\s*text\b`,
+            "i"
+          );
+          if (cast.test(m[2]))
+            add("key-cast-to-text", line, `JOIN ${m[1]} ON ${m[1]}.id::text`);
+        }
         if (/\bSELECT\s+\*\s+FROM\s+"?proposals"?(?![\w."])/i.test(sqlText))
           add("proposal-data-whole", line, "SELECT * FROM proposals");
         if (

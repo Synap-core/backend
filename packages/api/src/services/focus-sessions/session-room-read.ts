@@ -59,6 +59,7 @@ import {
   proposals,
   ProposalStatus,
   users,
+  uuidFromTextSql,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import {
@@ -346,7 +347,7 @@ async function readRoomChildren(
     .from(links)
     .innerJoin(
       focusSessions,
-      eq(drizzleSql`${focusSessions.id}::text`, links.fromId)
+      eq(focusSessions.id, uuidFromTextSql(drizzleSql`${links.fromId}`))
     )
     .where(
       and(
