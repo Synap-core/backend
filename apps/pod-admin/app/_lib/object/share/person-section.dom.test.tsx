@@ -433,7 +433,7 @@ describe("Share with a person: the one filled button", () => {
       (b) => b.getAttribute("data-variant") === "solid"
     );
     expect(filled.map((b) => b.textContent)).toEqual(["Invite"]);
-    const copy = h.copies.find((c) => c.label === "Copy link");
+    const copy = h.copies.filter((c) => c.label === "Copy link").at(-1);
     expect(copy).toMatchObject({ variant: "flat", color: "default" });
   });
 
