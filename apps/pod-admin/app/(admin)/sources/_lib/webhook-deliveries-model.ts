@@ -35,7 +35,7 @@ export function deliveriesBody(input: {
 }): DeliveriesBody {
   if (!input.canRead) return "admin_only";
   // A failed read is never "empty": rows already read stay (a failed next page).
-  if (input.isError && input.rowCount === 0) return "failed";
+  if (input.isError && input.rowCount === 0) return "empty";
   if (input.isLoading) return "loading";
   return input.rowCount === 0 ? "empty" : "rows";
 }
