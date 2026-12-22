@@ -23,6 +23,7 @@ import {
   type CellFrameHostModules,
   type CellFrameProposed,
   type CellFrameStatus,
+  type CellFrameViewNarrow,
   type CellFrameWriteRequest,
 } from "@synap-core/types/cell-bridge";
 
@@ -201,6 +202,8 @@ function harness(
     readSurface?: FrameSurface;
     /** A page cell's place (frame contract 37). */
     pageInit?: CellFramePageInit;
+    /** The host's search and stage filter (frame contract 54). */
+    narrow?: CellFrameViewNarrow;
   } = {}
 ) {
   const posted: Posted[] = [];
@@ -254,6 +257,7 @@ function harness(
     ...(opts.readOnly ? { readOnly: true } : {}),
     ...(opts.readSurface ? { readSurface: opts.readSurface } : {}),
     ...(opts.pageInit ? { pageInit: opts.pageInit } : {}),
+    ...(opts.narrow ? { narrow: () => opts.narrow } : {}),
     onWriteAnswer: (r) => answers.push(r),
     onStatus: (s) => statuses.push(s),
   });
@@ -365,6 +369,25 @@ describe("createModuleFrameHost — which messages count", () => {
     expect(
       (none.posted[0]!.message as { context: Record<string, unknown> }).context
     ).not.toHaveProperty("locale");
+  });
+});
+
+describe("createModuleFrameHost — the host's narrow (frame contract 54)", () => {
+  it("init carries the host's search and stage filter when it has one, and none otherwise", async () => {
+    const narrowed = harness({
+      narrow: { search: "acme", statuses: ["open"] },
+    });
+    await narrowed.send({ type: "synap:ready" });
+    expect(
+      (narrowed.posted[0]!.message as { context: Record<string, unknown> })
+        .context
+    ).toMatchObject({ narrow: { search: "acme", statuses: ["open"] } });
+
+    const none = harness();
+    await none.send({ type: "synap:ready" });
+    expect(
+      (none.posted[0]!.message as { context: Record<string, unknown> }).context
+    ).not.toHaveProperty("narrow");
   });
 });
 

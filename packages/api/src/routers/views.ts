@@ -77,6 +77,7 @@ import { resolveFacetVisibilityScope } from "../utils/workspace-membership.js";
 import { workspaceLensWhere } from "../utils/user-visible-where.js";
 import { projectLensWhere, accessScopeWhere } from "../utils/project-scope.js";
 import { membersOfWhere, readMembersOf } from "../utils/members-of-scope.js";
+import { escapeLikePattern } from "../utils/like-pattern.js";
 import {
   viewReadableWhere,
   exposedViewMemberWhere,
@@ -1372,6 +1373,20 @@ export const viewsRouter = router({
          * empty: the answer then carries NO `relations` key. Default: read.
          */
         includeRelations: z.boolean().optional(),
+        /**
+         * NARROW, never replace (frame contract 54, plan dedcc7ab): a host's
+         * search and filters ANDed onto the view's RESOLVED filters (stored,
+         * or the ephemeral `filters` above) inside the same access scope. They
+         * can only remove rows; the stored filters are never dropped, and no
+         * scope, lens or visibility condition is touched. `search` is a
+         * literal text match on title or preview (wildcards escaped).
+         */
+        narrow: z
+          .object({
+            search: z.string().trim().min(1).max(200).optional(),
+            filters: ViewFiltersSchema.max(10).optional(),
+          })
+          .optional(),
       })
     )
     .query(async ({ input, ctx }) => {
@@ -1438,10 +1453,17 @@ export const viewsRouter = router({
       // the meaning is unambiguous, and what cannot be repaired is dropped,
       // logged and returned as `droppedFilters` — one old row never fails
       // the whole view.
-      const { filters, dropped: droppedFilters } = input.filters
-        ? resolveViewFiltersOrThrow(input.id, input.filters, storedFilters)
-        : sanitizeStoredViewFilters(storedFilters);
+      const { filters: resolvedFilters, dropped: droppedFilters } =
+        input.filters
+          ? resolveViewFiltersOrThrow(input.id, input.filters, storedFilters)
+          : sanitizeStoredViewFilters(storedFilters);
       if (!input.filters) warnDroppedFilters(input.id, droppedFilters);
+      // The host's narrow is APPENDED to what resolved (compileFilters ANDs
+      // the list): the stored filters stay, the narrow only removes rows.
+      const filters: ViewFilter[] = [
+        ...(resolvedFilters ?? []),
+        ...(input.narrow?.filters ?? []),
+      ];
 
       const conditions: any[] = [];
 
@@ -1610,6 +1632,14 @@ export const viewsRouter = router({
       if (search) {
         conditions.push(
           sql`(${entities.title} ILIKE ${`%${search}%`} OR ${entities.preview} ILIKE ${`%${search}%`})`
+        );
+      }
+      // The host's search: its OWN condition next to the stored one (both
+      // ANDed), escaped so "50%" matches literally.
+      if (input.narrow?.search) {
+        const narrowed = `%${escapeLikePattern(input.narrow.search)}%`;
+        conditions.push(
+          sql`(${entities.title} ILIKE ${narrowed} OR ${entities.preview} ILIKE ${narrowed})`
         );
       }
 
