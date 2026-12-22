@@ -459,7 +459,7 @@ async function liveRows(keyId: string) {
 /** A saved pod role (`grant_roles`), as `grantRoles.create` stores one. */
 async function savedRole(permissions: string[], workspaceIds: string[] | null) {
   const id = randomUUID();
-  await (h.db as ConstructorParameters<typeof GrantRepository>[0])
+  await (h.db as NonNullable<ConstructorParameters<typeof GrantRepository>[0]>)
     .insert(schema.grantRoles)
     .values({
       id,
