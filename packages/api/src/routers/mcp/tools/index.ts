@@ -2559,6 +2559,45 @@ export function toolDefinitions() {
       }),
     }),
     defineTool({
+      name: "synap_define_relation",
+      group: "schema",
+      access: fence.WRITE,
+      brief: {
+        governance: { subjectType: "relation_def", action: "create" },
+        postureSlug: null,
+      },
+      annotations: {
+        title: "Define relation type",
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+      description:
+        "Add a RELATION TYPE to a space that already exists (a link's meaning, e.g. supports / contradicts), so link_entities and capture relations[] can name it. Read the space's types first (synap_list_profiles relationTypes). Slug-idempotent: an existing slug in that space has its label, description and direction updated; nothing else is touched. Governed like any schema change: 'proposed' is success. For a NEW space, declare relationDefs on the plan's `workspaces[]` step instead. isDirectional false = symmetric (A same_as B = B same_as A); `inverseLabel` is how the link reads from the other end.",
+      input: z.object({
+        workspaceId: z.string().describe("The space that owns the type."),
+        slug: z
+          .string()
+          .describe(
+            "Lowercase letters, digits and underscores, starting with a letter: supports, same_as."
+          ),
+        displayName: z
+          .string()
+          .describe("How the link reads from its source: 'supports'."),
+        inverseLabel: z
+          .string()
+          .optional()
+          .describe(
+            "How it reads from its target: 'supported by'. Omit for a symmetric type."
+          ),
+        description: z.string().optional().describe("When to use it."),
+        isDirectional: z
+          .boolean()
+          .optional()
+          .describe("Default true; false when A→B means the same as B→A."),
+      }),
+    }),
+    defineTool({
       name: "synap_define_kind",
       group: "schema",
       access: fence.WRITE,

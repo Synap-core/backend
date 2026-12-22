@@ -2,7 +2,7 @@
 
 # MCP tools
 
-The pod's MCP server lists 140 tools. A new agent key lists the `entry` tools; the others arrive by group when an agent calls `synap_load_skill` with `tools:<group>` (or `tools:builder` for every group). A group narrows what is listed; it is not a permission. A call still runs under the key's scopes and the pod's governance.
+The pod's MCP server lists 141 tools. A new agent key lists the `entry` tools; the others arrive by group when an agent calls `synap_load_skill` with `tools:<group>` (or `tools:builder` for every group). A group narrows what is listed; it is not a permission. A call still runs under the key's scopes and the pod's governance.
 
 | Tool                                                                      | Title                             | Group        | Read-only |
 | ------------------------------------------------------------------------- | --------------------------------- | ------------ | --------- |
@@ -36,6 +36,7 @@ The pod's MCP server lists 140 tools. A new agent key lists the `entry` tools; t
 | [`synap_detach_facet`](#synap_detach_facet)                               | Detach facet                      | data         | no        |
 | [`synap_update_facet`](#synap_update_facet)                               | Update facet                      | data         | no        |
 | [`synap_define_role`](#synap_define_role)                                 | Define role type                  | schema       | no        |
+| [`synap_define_relation`](#synap_define_relation)                         | Define relation type              | schema       | no        |
 | [`synap_define_kind`](#synap_define_kind)                                 | Define entity kind                | schema       | no        |
 | [`synap_orient`](#synap_orient)                                           | Orient in pod                     | entry        | yes       |
 | [`synap_start_session`](#synap_start_session)                             | Start focus session               | entry        | no        |
@@ -625,6 +626,22 @@ Define or WIDEN a role (facet): a hat on ANY entity kind, not only person/compan
 | `workspaceId`     | string        | yes      | Workspace to define the role in.                                                                                                                                                                                                                                                                                                                          |
 | `reasoning`       | string        | no       | Why you are making this write, in the person's words — shown to the human who reviews it. One line.                                                                                                                                                                                                                                                       |
 | `sessionId`       | string        | no       | Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error. |
+
+## synap_define_relation
+
+**Define relation type** · Group: `schema` · readOnlyHint: false · destructiveHint: false · openWorldHint: false
+
+Add a RELATION TYPE to a space that already exists (a link's meaning, e.g. supports / contradicts), so link_entities and capture relations[] can name it. Read the space's types first (synap_list_profiles relationTypes). Slug-idempotent: an existing slug in that space has its label, description and direction updated; nothing else is touched. Governed like any schema change: 'proposed' is success. For a NEW space, declare relationDefs on the plan's `workspaces[]` step instead. isDirectional false = symmetric (A same_as B = B same_as A); `inverseLabel` is how the link reads from the other end.
+
+| Parameter       | Type    | Required | Description                                                                                                                                                                                                                                                                                                                                               |
+| --------------- | ------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `workspaceId`   | string  | yes      | The space that owns the type.                                                                                                                                                                                                                                                                                                                             |
+| `slug`          | string  | yes      | Lowercase letters, digits and underscores, starting with a letter: supports, same_as.                                                                                                                                                                                                                                                                     |
+| `displayName`   | string  | yes      | How the link reads from its source: 'supports'.                                                                                                                                                                                                                                                                                                           |
+| `inverseLabel`  | string  | no       | How it reads from its target: 'supported by'. Omit for a symmetric type.                                                                                                                                                                                                                                                                                  |
+| `description`   | string  | no       | When to use it.                                                                                                                                                                                                                                                                                                                                           |
+| `isDirectional` | boolean | no       | Default true; false when A→B means the same as B→A.                                                                                                                                                                                                                                                                                                       |
+| `sessionId`     | string  | no       | Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error. |
 
 ## synap_define_kind
 

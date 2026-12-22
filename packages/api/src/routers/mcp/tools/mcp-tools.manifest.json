@@ -1629,6 +1629,50 @@
       }
     },
     {
+      "name": "synap_define_relation",
+      "annotations": {
+        "title": "Define relation type",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "description": "Add a RELATION TYPE to a space that already exists (a link's meaning, e.g. supports / contradicts), so link_entities and capture relations[] can name it. Read the space's types first (synap_list_profiles relationTypes). Slug-idempotent: an existing slug in that space has its label, description and direction updated; nothing else is touched. Governed like any schema change: 'proposed' is success. For a NEW space, declare relationDefs on the plan's `workspaces[]` step instead. isDirectional false = symmetric (A same_as B = B same_as A); `inverseLabel` is how the link reads from the other end.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "The space that owns the type."
+          },
+          "slug": {
+            "type": "string",
+            "description": "Lowercase letters, digits and underscores, starting with a letter: supports, same_as."
+          },
+          "displayName": {
+            "type": "string",
+            "description": "How the link reads from its source: 'supports'."
+          },
+          "inverseLabel": {
+            "description": "How it reads from its target: 'supported by'. Omit for a symmetric type.",
+            "type": "string"
+          },
+          "description": {
+            "description": "When to use it.",
+            "type": "string"
+          },
+          "isDirectional": {
+            "description": "Default true; false when A→B means the same as B→A.",
+            "type": "boolean"
+          },
+          "sessionId": {
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "type": "string"
+          }
+        },
+        "required": ["workspaceId", "slug", "displayName"]
+      }
+    },
+    {
       "name": "synap_define_kind",
       "annotations": {
         "title": "Define entity kind",
@@ -10779,6 +10823,9 @@
       "group": "data"
     },
     "synap_define_role": {
+      "group": "schema"
+    },
+    "synap_define_relation": {
       "group": "schema"
     },
     "synap_define_kind": {
