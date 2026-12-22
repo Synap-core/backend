@@ -63189,6 +63189,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				limit?: number | undefined;
 				profileSlug: string;
 				projectId?: string | undefined;
+				search?: string | undefined;
 				trackId?: string | undefined;
 				window?: {
 					days: number;
@@ -79123,6 +79124,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				id: string;
 				includeRelations?: boolean | undefined;
 				limit?: number | undefined;
+				narrow?: {
+					filters?: unknown[] | undefined;
+					search?: string | undefined;
+				} | undefined;
 				offset?: number | undefined;
 				projectId?: string | undefined;
 			};

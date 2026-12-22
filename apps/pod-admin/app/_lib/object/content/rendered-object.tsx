@@ -61,6 +61,7 @@ import {
   pageCellInitFields,
   type CellFrameProposed,
   type CellFrameReview,
+  type CellFrameViewNarrow,
 } from "@synap-core/types/cell-bridge";
 import type { PageCellPlace } from "../views/page-window";
 import type { FrameSurface } from "./frame-read-door";
@@ -238,6 +239,7 @@ export function ModuleCell({
   local,
   bundleSlug,
   pageInit,
+  narrow,
 }: {
   source: ModuleCellSource;
   identity: ModuleFrameIdentity;
@@ -297,6 +299,8 @@ export function ModuleCell({
   bundleSlug?: string;
   /** A page cell's place, for its init (`ModuleFrame`). */
   pageInit?: CellFramePageInit | null;
+  /** The host's search and stage filter (`ModuleFrame`): not part of the frame's key. */
+  narrow?: CellFrameViewNarrow | null;
 }) {
   // The kit layers the cell reaches (`@synap/kit/editor`, and the ones its
   // kit and layers import: frame contract 10), read on demand; a local
@@ -363,6 +367,7 @@ export function ModuleCell({
           readOnly={localHost.readOnly}
           {...(!local && bundleSlug ? { bundleSlug } : {})}
           {...(pageInit ? { pageInit } : {})}
+          {...(narrow ? { narrow } : {})}
         />
       );
   }
@@ -402,6 +407,7 @@ export function CellByKey({
   failedContent = fallback,
   review,
   page,
+  narrow,
 }: {
   cellKey: string;
   /** The installed pack that owns the cell (`packOfCell`); absent: the default pack. */
@@ -468,6 +474,11 @@ export function CellByKey({
    * (`pageCellInitFields`, the one rule); any other cell, nothing.
    */
   page?: PageCellPlace | null;
+  /**
+   * The host's search and stage filter on the view the cell draws (frame
+   * contract 54): sent in its init and, when it changes, as a live update.
+   */
+  narrow?: CellFrameViewNarrow | null;
 }) {
   // The pod's cell, or a local pack's (`local:<slug>:<key>`): the seam.
   const query = useCellDefinition(cellKey);
@@ -598,6 +609,7 @@ export function CellByKey({
         // A local pack's cell never acts: its code is not the pod's verified
         // bundle (`cellMayAct` trusts the INSTALLED row).
         acts={!review && !proposed && !query.local && cellMayAct(query.data)}
+        {...(narrow ? { narrow } : {})}
         proposed={proposed ?? null}
         review={review ?? null}
         initialHeight={initialHeight}
@@ -706,6 +718,7 @@ export function RenderedObject({
   sayTooLarge = false,
   hostSelects = false,
   failureAlone = false,
+  narrow,
 }: {
   subject: RendererSubject;
   workspaceId: string | null;
@@ -752,6 +765,13 @@ export function RenderedObject({
    * that sent the reader elsewhere does not belong under a failure.
    */
   failureAlone?: boolean;
+  /**
+   * The host's search and stage filter on the view a cell draws (frame
+   * contract 54): they narrow the saved view, never replace it. NOT part of
+   * the frame's key: a change is posted to the running frame as an update,
+   * so typing in a search box never reloads the frame.
+   */
+  narrow?: CellFrameViewNarrow | null;
 }) {
   const { state, drawn } = useDrawnRenderer(subject, { workspaceId });
   const words: RendererWordSubject =
@@ -853,6 +873,7 @@ export function RenderedObject({
             ? { initialHeight: ENGINE_FRAME_HEIGHT }
             : {})}
           sayTooLarge={sayTooLarge}
+          {...(narrow ? { narrow } : {})}
           {...(record ? { cover: fallbackNode } : {})}
           // A cell of another pack than the default runs on its own kit.
           {...(framePackOf(status, cellKey)

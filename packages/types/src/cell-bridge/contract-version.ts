@@ -437,5 +437,15 @@
  *      and sends in the page's channel (or answers nothing where the page
  *      shows none), so it holds the bundle. From 53 the shape also holds a
  *      send's fields (`FRAME_TURN_SEND_FIELDS`).
+ *  54  a view takes the host's search and stage filter (plan dedcc7ab,
+ *      decision 3a603738; `CellFrameViewNarrow`): `views.execute` gains
+ *      `search` and `statuses` (a list param already), `lifecycle.board`
+ *      gains `search`, and the init context gains `narrow` (a change
+ *      arrives as a `synap:update`, no reload). They NARROW the saved view:
+ *      the pod ANDs them onto its stored filters inside the same access
+ *      scope; never a replace, never a widen. A bundle that sends them
+ *      needs 54: an older host drops the params and shows the whole view,
+ *      so it holds the bundle. NOTE: open PR #2410 also claims 54;
+ *      whichever lands second renumbers to 55.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 53;
+export const CELL_BRIDGE_CONTRACT_VERSION = 54;

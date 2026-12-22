@@ -34,6 +34,7 @@ import {
 } from "../renderables/renderer-bundle.js";
 import type { Locale } from "../i18n/locale.js";
 import type { CellFrameProposed } from "./proposed-input.js";
+import type { CellFrameViewNarrow } from "./read-ops.js";
 import type { CellFrameHostInset, CellFramePlacement } from "./page-cell.js";
 import {
   frameTokensWithBrand,
@@ -140,6 +141,14 @@ export interface CellFrameInitContext {
   goalId?: string | null;
   /** The host's filters on what the frame shows. */
   filters?: Record<string, unknown>;
+  /**
+   * Frame contract 54: the host's search and stage filter on the view the
+   * frame draws. They narrow the saved view (the pod ANDs them onto its
+   * stored filters), never replace it. A later change arrives as a
+   * `synap:update` carrying `context.narrow`, never as a second init.
+   * Absent: no narrowing.
+   */
+  narrow?: CellFrameViewNarrow;
   /** The project's brand; its CSS is already in the frame's tokens. */
   brand?: SurfaceContextBrand | null;
   /**
