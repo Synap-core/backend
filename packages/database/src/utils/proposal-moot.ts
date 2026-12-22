@@ -20,6 +20,7 @@
  * are different facts: a failed read throws.
  */
 import { and, eq, inArray, isNotNull, sql, type SQL } from "drizzle-orm";
+import { DAY_MS } from "@synap-core/types/time";
 import { db } from "../client-pg.js";
 import { entities } from "../schema/entities.js";
 import { proposals } from "../schema/proposals.js";
@@ -33,7 +34,6 @@ export type ProposalMootReason = (typeof PROPOSAL_MOOT_REASONS)[number];
 
 /** A soft-deleted target counts as gone only after this many days. */
 export const TARGET_GONE_AFTER_DAYS = 7;
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * SQL: the requests this condition can judge at all (an agent's update or move
