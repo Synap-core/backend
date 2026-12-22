@@ -154,7 +154,6 @@ function matchRow(
   declaredHere: boolean,
   declaredElsewhere: boolean
 ): "stamp" | "name" | null {
-  if (declaredElsewhere) return null;
   if (stamp) return stamp === slug ? "stamp" : null;
   return declaredHere ? "name" : null;
 }
