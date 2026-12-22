@@ -5636,7 +5636,10 @@ export interface TemplatePackOff {
 		automations: string[];
 		playbooks: string[];
 	};
-	/** The values taken out of the space's settings, as they were stored. */
+	/**
+	 * What was taken out, each as `{at, value}`: the value as it was stored and
+	 * its place in the list, so switching on puts the list back in its order.
+	 */
 	removed: {
 		actionButtons: unknown[];
 		homeBlocks: unknown[];
@@ -29917,7 +29920,26 @@ export type HolderSource = {
 /** A handed session nobody runs (0497, `nobody-running.ts`). */
  | {
 	from: "nobody_running";
+}
+/** The session's playbook run, turning under its own executor. */
+ | {
+	from: "playbook_run";
+	status: string;
 };
+/**
+ * WHO RUNS IT when the session's newest playbook run is newer than the roster
+ * agent's runner: the run's own executor (an agent it names, else Synap AI for
+ * this playbook) and where the run stands. The roster `agent` stays the one
+ * the work was handed to.
+ */
+export interface HolderExecutor {
+	/** The agent the run names; `null` = Synap AI (the playbook's `is-agent` executor). */
+	agentUserId: string | null;
+	/** Its name, when the run names an agent and the pod knows it. */
+	name: string | null;
+	/** The run's status (`playbook_runs.status`). */
+	status: string;
+}
 /**
  * The process the holder's agent runs in (`session_runners`, see the header):
  * which harness, which model, which computer, in what state. Each `null` =
@@ -29981,6 +30003,8 @@ export interface SessionHolder {
 	agent: HolderAgent | null;
 	/** Where that agent runs (see the header); `null` = no runner of it was ever seen. */
 	runner: HolderRunner | null;
+	/** The newer playbook run's executor, when it ran more recently than the runner. */
+	executor?: HolderExecutor;
 	source: HolderSource;
 	/** Nobody only: the session ended, or no agent is on it. */
 	reason?: "ended" | "no_agent";
@@ -32430,6 +32454,8 @@ export interface FoundObject {
 }
 /** `matches` and `error` are mutually exclusive: a failed read is `error`. */
 export type FindObjects = {
+	/** Views that match but are not listed: their extension is off. */
+	hiddenByExtensions?: number;
 	matches: FoundObject[];
 } | {
 	error: string;
@@ -34953,6 +34979,62 @@ export interface SpaceStatsRow {
 	 */
 	pausedRuleCount: number | null;
 }
+export interface RequiringTemplate {
+	slug: string;
+	name: string;
+	space: {
+		id: string;
+		name: string;
+	};
+}
+export interface ExtensionItem {
+	id: string;
+	name: string;
+	/** Present = an older row matched by its name, not by who installed it. */
+	matchedByName?: true;
+}
+export interface SpaceExtension {
+	slug: string;
+	name: string;
+	state: "off" | "on";
+	offAt: string | null;
+	/**
+	 * What it adds. On: what switching off would hide and pause (`willPause` =
+	 * running now). Off: what is hidden and paused.
+	 */
+	adds: {
+		actionButtons: number;
+		automations: Array<ExtensionItem & {
+			willPause: boolean;
+		}>;
+		homeBlocks: number;
+		processes: Array<ExtensionItem & {
+			willPause: boolean;
+		}>;
+		sidebarItems: number;
+		types: Array<{
+			name: string;
+			slug: string;
+		}>;
+		/** More of them that the reader's key may not name. */
+		unseen: {
+			automations: number;
+			processes: number;
+			views: number;
+		};
+		views: ExtensionItem[];
+	} | null;
+	/** What stays whatever the switch says. */
+	stays: {
+		note: string;
+		records: number;
+	} | null;
+	openSessions: number | null;
+	/** Installed templates that require it: a warning, never a block. */
+	requiredBy: RequiringTemplate[];
+	/** Why the switch cannot be used now, or null. `adds` is then null. */
+	refusal: string | null;
+}
 export type UpdateSpaceBriefResult = {
 	changes: SpaceBriefFieldChange[];
 	status: "updated";
@@ -35690,6 +35772,8 @@ export interface SurfacesForObject {
 		error: string;
 		source: string;
 	}[];
+	/** Views left out: the extension that brought them is switched off. */
+	hiddenByExtensions?: number;
 }
 declare const ATTACHABLE_SURFACE_TYPES: readonly [
 	"view",
@@ -81603,6 +81687,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: "deleted";
 			};
 		}>;
+		extensions: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				workspaceId: string;
+			};
+			meta: object;
+			output: {
+				extensions: SpaceExtension[];
+			};
+		}>;
 		get: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				id: string;
@@ -82077,6 +82170,27 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				success: boolean;
+			};
+		}>;
+		setExtension: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				on: boolean;
+				reasoning?: string | undefined;
+				slug: string;
+				workspaceId: string;
+			};
+			meta: object;
+			output: {
+				message: string;
+				proposalId: string;
+				skipped: string[];
+				status: "proposed";
+				warnings: string[];
+			} | {
+				message: string;
+				skipped: string[];
+				status: "unchanged" | "updated";
+				warnings: string[];
 			};
 		}>;
 		setHealthIgnore: import("@trpc/server").TRPCMutationProcedure<{
