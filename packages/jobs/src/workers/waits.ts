@@ -425,7 +425,12 @@ export async function scheduleWaitDueJobs(
     if (upTo && at.getTime() > upTo.getTime()) continue;
     await getBoss().send(
       WAITS_QUEUE,
-      { waitId: wait.id, eventId: null, why } satisfies WaitsJobData,
+      {
+        waitId: wait.id,
+        eventId: null,
+        why,
+        dueAt: at.toISOString(),
+      } satisfies WaitsJobData,
       {
         startAfter: at,
         singletonKey: `wait:${wait.id}:${why}-at:${at.getTime()}`,
@@ -833,6 +838,8 @@ export async function evaluateWait(
     eventId: string | null;
     cause?: TransitionCause | null;
     why: Extract<WaitsJobData, { waitId: string }>["why"];
+    /** A due-time job's own time (see `WaitsJobData`). */
+    dueAt?: string | null;
   },
   now: Date = new Date(),
   /** Test seam: runs just before the fire's transaction opens. */
@@ -891,12 +898,21 @@ export async function evaluateWait(
     }
   }
 
-  const met = waitMet(wait, await readWaitFacts(wait, now));
+  // A due-time job was released by the DATABASE clock at its time; this
+  // worker's clock may read a few ms before it. Judge the date at the later
+  // of the two, so an exact-time job is never "not yet" (and left to the
+  // 5-minute tick). A re-dated Wait's old job carries the OLD time, which
+  // still falls short of the new date.
+  const dueMs = input.dueAt ? Date.parse(input.dueAt) : Number.NaN;
+  const judgedAt = Number.isFinite(dueMs)
+    ? new Date(Math.max(now.getTime(), dueMs))
+    : now;
+  const met = waitMet(wait, await readWaitFacts(wait, judgedAt));
   const lapsing =
     !met &&
     input.why === "lapse" &&
     wait.lapsesAt != null &&
-    wait.lapsesAt.getTime() <= now.getTime();
+    wait.lapsesAt.getTime() <= judgedAt.getTime();
   if (!met && !lapsing) {
     // A claim that ran out on a Wait whose fact is not in (a re-grade that
     // said "not yet", then AI went away): released, so the sweeper's tick stops
