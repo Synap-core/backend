@@ -17,6 +17,7 @@ import { describe, it, expect } from "vitest";
 import type { RunnerState, WaitingOnMark } from "@synap-core/types/units";
 import {
   deriveSessionHolder,
+  holderWithPlaybookRun,
   newestRun,
   playbookRunAsRunner,
   type SessionHolderFacts,
@@ -569,5 +570,81 @@ describe("a playbook run's own turns count as a run", () => {
     expect(newestRun(fresh, old)).toBe(fresh);
     expect(newestRun(null, old)).toBe(old);
     expect(newestRun(old, null)).toBe(old);
+  });
+});
+
+describe("holderWithPlaybookRun — who runs it when a run's turns ran last", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const verdict = {
+    kind: "person" as const,
+    waitKind: "agent_not_running" as const,
+    since: ago(DAY),
+    agentUserId: A,
+    runner: null,
+    source: { from: "nobody_running" as const },
+  };
+  const oldRunner = {
+    harness: null,
+    model: null,
+    provider: null,
+    machineUserId: null,
+    processHost: null,
+    state: "ended" as const,
+    stateSince: ago(5 * DAY),
+    lastSeenAt: ago(5 * DAY),
+    live: false,
+    exitCode: null,
+    verdict: "blocked",
+    verdictReason: null,
+    reasonCode: null,
+  };
+  const run = (status: string, over = {}) => ({
+    status,
+    startedAt: ago(DAY / 2),
+    completedAt: status === "running" ? null : ago(1000),
+    agentUserId: null,
+    ...over,
+  });
+
+  it("a running run is who runs it: working, Synap AI, the roster agent kept", () => {
+    const v = holderWithPlaybookRun(verdict, oldRunner, run("running"));
+    expect(v).toMatchObject({
+      kind: "agent",
+      waitKind: "agent_work",
+      agentUserId: A,
+      runner: null,
+      executor: { agentUserId: null, status: "running" },
+    });
+  });
+
+  it("a run waiting on the person reads as the person's answer", () => {
+    const v = holderWithPlaybookRun(verdict, null, run("waiting_on_you"));
+    expect(v).toMatchObject({ kind: "person", waitKind: "answer" });
+  });
+
+  it("an ended newer run is the last run with its verdict, never not running", () => {
+    const v = holderWithPlaybookRun(
+      verdict,
+      oldRunner,
+      run("failed", { error: "boom", agentUserId: B, agentName: "Scout" })
+    );
+    expect(v.waitKind).toBe("agent_stopped");
+    expect(v.runner).toMatchObject({
+      verdict: "failed",
+      verdictReason: "boom",
+    });
+    expect(v.executor).toEqual({
+      agentUserId: B,
+      name: "Scout",
+      status: "failed",
+    });
+  });
+
+  it("an older run leaves the verdict and the runner as they were", () => {
+    const fresh = { ...oldRunner, stateSince: ago(100), lastSeenAt: ago(100) };
+    const v = holderWithPlaybookRun(verdict, fresh, run("completed"));
+    expect(v.waitKind).toBe("agent_not_running");
+    expect(v.runner).toBe(fresh);
+    expect(v.executor).toBeUndefined();
   });
 });
