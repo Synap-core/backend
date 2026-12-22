@@ -742,6 +742,9 @@ export async function deepStructureImportItems(
   const operations: CompositeProposalOperation[] = [];
   const byType: Record<string, number> = {};
   let refCounter = 0;
+  // Pairs already linked, read from either end: one edge per pair.
+  const linkedPairs = new Set<string>();
+  const pairKey = (a: string, b: string) => [a, b].sort().join("|");
   let duplicatesMerged = 0;
   let linkedToExisting = 0;
   let documentCount = 0;
@@ -1146,6 +1149,7 @@ export async function deepStructureImportItems(
       for (const entRef of new Set(localToRef.values())) {
         // A record not made points at the note itself: no self-link.
         if (entRef === srcRef) continue;
+        linkedPairs.add(pairKey(entRef, srcRef));
         operations.push({
           op: "create_relation",
           type: DRAWN_FROM_NOTE_RELATION,
@@ -1159,6 +1163,11 @@ export async function deepStructureImportItems(
       const sourceRef = localToRef.get(rel.sourceTempId);
       const targetRef = localToRef.get(rel.targetTempId);
       if (!sourceRef || !targetRef || sourceRef === targetRef) continue;
+      // The model never doubles a link: a record's `derived_from` its note
+      // wins, else the first link drawn between the two.
+      const pair = pairKey(sourceRef, targetRef);
+      if (linkedPairs.has(pair)) continue;
+      linkedPairs.add(pair);
       operations.push({
         op: "create_relation",
         type: rel.relationType || "relates_to",
