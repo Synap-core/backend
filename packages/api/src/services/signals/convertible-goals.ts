@@ -57,6 +57,14 @@ export async function listConvertibleGoals(args: {
   access: AccessContext;
 }): Promise<ConvertibleGoalsSignalInput> {
   const kinds: string[] = [...GOAL_CONVERTIBLE_KINDS];
+  // The read below is floored and filters on `coalesce(slug, type)`, which no
+  // index serves: ~120 ms on every Home count of a pod that holds none of
+  // these kinds, which is most pods now that the catalog retired them. A
+  // candidate needs a profile slug or a type in `kinds`, so when neither
+  // exists the answer is empty (two index probes, under 1 ms).
+  if (!(await anyConvertibleKind(kinds))) {
+    return { rows: [], truncated: false, newestAt: null };
+  }
   const found = await db
     .select({
       id: entities.id,
@@ -106,6 +114,18 @@ export async function listConvertibleGoals(args: {
     truncated: found.length > CONVERTIBLE_GOALS_SCAN_LIMIT,
     newestAt: rows[0]?.createdAt ?? null,
   };
+}
+
+/** Whether any profile or live entity could carry one of `kinds`, unfloored. */
+async function anyConvertibleKind(kinds: string[]): Promise<boolean> {
+  const { rows } = await db.execute<{ any: boolean }>(drizzleSql`
+    SELECT EXISTS (SELECT 1 FROM ${profiles} WHERE ${inArray(profiles.slug, kinds)})
+        OR EXISTS (
+          SELECT 1 FROM ${entities}
+          WHERE ${and(inArray(entities.type, kinds), isNull(entities.deletedAt))}
+        ) AS "any"
+  `);
+  return rows[0]?.any === true;
 }
 
 /** entity id → the projects it is filed in (`belongs_to_project`) that the caller can see. */
