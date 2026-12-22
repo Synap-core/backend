@@ -672,7 +672,7 @@ export function scratchCall(
     config: { endpoint: url },
     workspaceId: form.workspaceId,
     ...(key
-      ? { secrets: [{ field: API_KEY_FIELD, value: `Bearer ${key}` }] }
+      ? { config: { endpoint: url, headers: { Authorization: `Bearer ${key}` } } }
       : {}),
   };
 }
