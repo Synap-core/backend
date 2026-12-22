@@ -41,7 +41,7 @@ export const en = {
   failed: "Couldn’t read your sources.",
   failedEveryone: "Couldn’t read every member’s sources.",
   failedPollers: "Couldn’t read the older pod-level feeds.",
-  retry: "Try again",
+  retry: "Retry",
   "empty.title": "Connect your mail, calendar or a feed",
   "empty.body":
     "A source brings records into your pod, so Synap can work with them.",

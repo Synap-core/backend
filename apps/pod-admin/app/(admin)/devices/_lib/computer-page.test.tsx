@@ -386,7 +386,7 @@ describe("/devices/[id] — Add agent", () => {
     expect(text(c)).not.toContain("No key");
   });
 
-  it("an add that failed: Not added, and Try again from its template", () => {
+  it("an add that failed: Not added, and Retry from its template", () => {
     const c = agentsCard(
       render({
         agents: [
@@ -408,7 +408,7 @@ describe("/devices/[id] — Add agent", () => {
     );
     expect(text(c)).toContain("Couldn’t add it on Build box");
     expect(text(c)).toContain("Not added");
-    expect(text(c)).toContain("Try again");
+    expect(text(c)).toContain("Retry");
   });
 
   it("a typed refusal: our words and its fix's door, never the pod's sentence", () => {
@@ -965,7 +965,7 @@ describe("/devices/[id] — its Synap, when it is too old for the pod", () => {
     expect(html).not.toContain(">synap update</code>");
   });
 
-  it("did not take: says so, what the computer said, the command, and ONE filled Try again", () => {
+  it("did not take: says so, what the computer said, the command, and ONE filled Retry", () => {
     const { html, page } = render({
       cliUpdate: update("did_not_take", {
         status: "failed",
@@ -976,7 +976,7 @@ describe("/devices/[id] — its Synap, when it is too old for the pod", () => {
     expect(page).toContain("The update did not take");
     expect(page).toContain("What it said: npm: EACCES");
     expect(html).toContain(">synap update</code>");
-    expect(filled(html).map((b) => b.trim())).toEqual(["Try again"]);
+    expect(filled(html).map((b) => b.trim())).toEqual(["Retry"]);
   });
 
   it("nothing to update, or not answering now: no card", () => {

@@ -189,9 +189,12 @@ export function KindRecordsTab({
           }}
           footer={
             last?.isError && items.length > 0 ? (
-              <p role="alert" className="text-[12px] text-status-down">
-                {t("records.nextFailed")}
-              </p>
+              <ResourceRowError
+                compact
+                message={t("records.nextFailed")}
+                onRetry={() => void last.refetch()}
+                retrying={last.isFetching}
+              />
             ) : undefined
           }
         >

@@ -11,7 +11,7 @@ import {
 
 export const en = {
   loading: "Loading {name}…",
-  retry: "Try again",
+  retry: "Retry",
   download: "Download",
   image: "Image: {name}",
   open: "Open {name} full size",

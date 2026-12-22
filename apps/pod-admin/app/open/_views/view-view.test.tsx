@@ -471,8 +471,8 @@ describe("/open/view: a board the pod's renderer bundle draws", () => {
   });
 
   // Catches: the card that names the view back under a failed draw: the
-  // failure stands alone, with Try again and the basic look.
-  it("a drawing that fails names its step and stands alone: Try again and the basic look", () => {
+  // failure stands alone, with Retry and the basic look.
+  it("a drawing that fails names its step and stands alone: Retry and the basic look", () => {
     answer = view({ type: "board" });
     renderers.cellError = {
       data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 500 },
@@ -564,12 +564,12 @@ describe("/open/view: a read that failed (dogfood, 17 Dec 2026)", () => {
     viewError = null;
   });
 
-  it("says Try again and holds the button that does it", () => {
+  it("says Retry and holds the button that does it", () => {
     viewError = { data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 500 } };
     const out = renderToStaticMarkup(<ViewView id="v1" />);
     expect(out).toContain("This view couldn’t be loaded");
     expect(out).toContain("data-open-retry");
-    expect(out).toContain("Try again");
+    expect(out).toContain("Retry");
   });
 
   it("not for a view that is not there or not yours: another try would not change it", () => {

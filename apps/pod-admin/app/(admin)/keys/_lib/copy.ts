@@ -21,7 +21,7 @@ export const en = {
     "A key keeps at least one permission. To stop it altogether, revoke it.",
   "edit.cancel": "Cancel",
   "edit.save": "Save changes",
-  "edit.retry": "Try again",
+  "edit.retry": "Retry",
   "edit.saved": "Saved. {name} now has the access you chose.",
   "edit.failed": "Couldn’t change what this key may do",
   "edit.loadFailed": "Couldn’t load this key’s access.",

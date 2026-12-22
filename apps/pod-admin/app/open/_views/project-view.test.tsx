@@ -147,7 +147,7 @@ describe("/open/project/<id>", () => {
     const out = draw();
     expect(out).toContain(MAP_EN["project.loadFailed"]);
     expect(out).not.toContain(MAP_EN["project.notFound"]);
-    expect(out).toMatch(/Retry|Try again/);
+    expect(out).toMatch(/Retry/);
     expect(h.homes).toEqual([]);
   });
 });

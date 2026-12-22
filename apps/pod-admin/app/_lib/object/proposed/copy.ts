@@ -13,7 +13,7 @@ export const en = {
   "chip.countMore": "More than {n} proposed changes",
   "chip.overlap": "they overlap",
   "read.failed": "Couldn’t check for proposed changes.",
-  "read.retry": "Try again",
+  "read.retry": "Retry",
   "panel.label": "Proposed changes, oldest first",
   "panel.position": "{i} of {n}",
   "panel.previous": "Previous change",

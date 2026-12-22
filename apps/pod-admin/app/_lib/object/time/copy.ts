@@ -46,7 +46,7 @@ export const en = {
   "failed.title": "Its time couldn’t be read",
   "failed.body":
     "This is not “nothing happened”: the read failed. Nothing was changed.",
-  retry: "Try again",
+  retry: "Retry",
   "source.waiting": "Changes waiting on you couldn’t be checked.",
   "source.acts": "Past changes couldn’t be read.",
   "source.comments": "Comments couldn’t be read.",
@@ -114,7 +114,7 @@ export const en = {
   "release.close": "Close",
   "release.refused": "You can’t make a release of this document.",
   "release.failed": "The release couldn’t be made. Nothing was released.",
-  "release.retry": "Try again",
+  "release.retry": "Retry",
   // An agent's ask to release a version, drawn on the document as one line
   // above the decision bar (the agent never releases; the person does).
   "release.ask": "Release this version?",

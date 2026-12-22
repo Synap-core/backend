@@ -44,7 +44,7 @@ export const en = {
   "console.more": "More for {name}",
   "console.notFound":
     "This item is not in the list any more, or you cannot see it.",
-  "console.tryAgain": "Try again",
+  "console.tryAgain": "Retry",
   "console.clearFilters": "Clear filters",
   "preview.failed": "Couldn’t read this cell",
   "console.openPage": "Open as its own page",

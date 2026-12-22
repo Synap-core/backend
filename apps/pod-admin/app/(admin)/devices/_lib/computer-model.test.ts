@@ -904,7 +904,7 @@ describe("Add agent — what it offers, where an add stands, its refusals", () =
         {
           key: "__retry",
           kind: "retry",
-          label: "Try again",
+          label: "Retry",
           description: "Couldn’t load the agents you can add.",
         },
       ]);
@@ -1000,7 +1000,7 @@ describe("cliUpdateCard — its Synap, when it is too old for the pod", () => {
     }
   });
 
-  it("updating: no act, no command; did not take: the command, Try again, and what the computer said", () => {
+  it("updating: no act, no command; did not take: the command, Retry, and what the computer said", () => {
     expect(
       model.cliUpdateCard(
         computer({

@@ -22,7 +22,7 @@ export const en = {
     "{n, plural, one {# view can't} other {# views can't}} be shown here yet.",
   "notice.statusFailed":
     "Couldn't check which layouts this console draws, so no view is marked.",
-  "notice.retry": "Try again",
+  "notice.retry": "Retry",
   "row.untitled": "Untitled view",
   "row.podWide": "Pod-wide",
   "row.changed": "changed {when}",

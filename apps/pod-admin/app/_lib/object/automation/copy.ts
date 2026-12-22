@@ -63,7 +63,7 @@ export const en = {
     "This change needs the map: the sentence can’t make it without losing a step.",
   "runs.label": "How it’s doing",
   "runs.failed": "Its runs couldn’t be loaded.",
-  "runs.tryAgain": "Try again",
+  "runs.tryAgain": "Retry",
   "runs.tally": "{ok} of the latest {n} went through",
   "runs.failedTally": "{failed} of the latest {n} failed",
   "focus.stopped": "Turned off after failing",

@@ -6,7 +6,7 @@
  * `place="object"`) and the real decision bar (`DecisionBar`), each read
  * answered here:
  *
- *   - the chip, omitted when nothing waits, a failed read said with Try again;
+ *   - the chip, omitted when nothing waits, a failed read said with Retry;
  *   - opened, the change drawn in place of the object's body, through the
  *     request page's own layer, for a document, an entity and a session;
  *   - Approve reaches `proposals.approve`, Reject `proposals.reject`;
@@ -484,14 +484,14 @@ describe("the chip", () => {
     expect(text(html)).toContain(BODY);
   });
 
-  it("a failed read says so, with Try again, never 'nothing waits'", () => {
+  it("a failed read says so, with Retry, never 'nothing waits'", () => {
     let retried = 0;
     const html = render(
       changes([], { read: { status: "failed", retry: () => (retried += 1) } })
     );
     expect(html).toContain('data-proposed-changes="failed"');
     expect(text(html)).toContain("Couldn’t check for proposed changes.");
-    presses.get("Try again")!();
+    presses.get("Retry")!();
     expect(retried).toBe(1);
     // The object is still drawn under it.
     expect(text(html)).toContain(BODY);

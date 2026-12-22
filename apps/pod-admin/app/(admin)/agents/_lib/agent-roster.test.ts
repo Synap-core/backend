@@ -530,7 +530,7 @@ describe("agentListMark — the exception, not the default", () => {
       seenAt: "2026-10-12T11:58:00.000Z",
       exception: null,
     });
-    expect(m.label).toBe("Active");
+    expect(m.label).toBe("Works");
   });
 
   it("a waiting key: Needs your OK (outranks a pause)", () => {

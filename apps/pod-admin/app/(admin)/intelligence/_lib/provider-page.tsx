@@ -128,7 +128,7 @@ export function ProviderPage({ providerId }: { providerId: string }) {
       noun: NOUN,
       title: p.name,
       summary: summaryOf(p),
-      status: view.pagePill,
+      status: view.status,
       breadcrumb: FRAME.breadcrumb?.(p.name),
       primaryAction: (
         <Button

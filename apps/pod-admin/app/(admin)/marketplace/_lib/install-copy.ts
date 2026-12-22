@@ -104,7 +104,7 @@ export const en = {
   "review.fill": "Fill in {fields} first.",
   "review.tick": "Tick each box above, then add it.",
   "review.failed": "It didn't go through. Nothing changed.",
-  "review.retry": "Try again",
+  "review.retry": "Retry",
 
   "setup.field":
     "It needs {fields} before it can be added. Fill them in, then add it again.",
@@ -146,7 +146,7 @@ export const en = {
   "truth.notOfferedMember": "Ask a pod admin to add it.",
   "truth.notOfferedAdmin":
     "Add the {service} integration to this pod's connection service (Nango), then come back.",
-  "truth.retry": "Try again",
+  "truth.retry": "Retry",
 
   "update.version": "{from} → {to}",
 } as const;

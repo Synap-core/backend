@@ -150,7 +150,7 @@ export const en = {
   "act.decline": "Decline",
   "act.confirm": "Confirm",
   "act.notNow": "Not now",
-  "act.tryAgain": "Try again",
+  "act.tryAgain": "Retry",
   "allowFailed.title": "Couldn’t connect {name}",
   "allowFailed.hint": "Nothing was given. Your choices are kept.",
   "revoke.before": "You can change or revoke it any time from",

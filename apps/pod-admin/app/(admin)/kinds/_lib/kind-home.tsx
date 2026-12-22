@@ -373,9 +373,11 @@ function StandCard({ ctx }: { ctx: KindCtx }) {
           </p>
         )}
         {groups.unmeasured > 0 && (
-          <p role="alert" className="text-[12px] text-status-down">
-            {t("stand.unmeasured", { n: groups.unmeasured })}
-          </p>
+          <ResourceRowError
+            compact
+            message={t("stand.unmeasured", { n: groups.unmeasured })}
+            onRetry={() => void board.refetch()}
+          />
         )}
       </div>
     );

@@ -140,7 +140,7 @@ export const en = {
   "print.hint": "Your browser’s print dialog can save it as a PDF.",
   "print.loading": "Preparing the print view…",
   "print.failed": "This document couldn’t be read for printing.",
-  "print.retry": "Try again",
+  "print.retry": "Retry",
   "print.untitled": "Untitled document",
 } as const;
 

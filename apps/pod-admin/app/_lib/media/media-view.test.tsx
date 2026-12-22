@@ -44,7 +44,7 @@ describe("MediaFrame — every state drawn and worded", () => {
     expect(img.slice(0, img.indexOf(">"))).not.toContain("ring-inset");
   });
 
-  it("failed: says why and offers Try again when asking again can help", () => {
+  it("failed: says why and offers Retry when asking again can help", () => {
     const out = html(
       <MediaFrame
         draw={{
@@ -58,7 +58,7 @@ describe("MediaFrame — every state drawn and worded", () => {
       />
     );
     expect(out).toContain("The image couldn’t be loaded.");
-    expect(out).toContain("Try again");
+    expect(out).toContain("Retry");
     expect(out).not.toContain("<img");
   });
 
@@ -76,7 +76,7 @@ describe("MediaFrame — every state drawn and worded", () => {
       />
     );
     expect(out).toContain("This image isn’t visible to you.");
-    expect(out).not.toContain("Try again");
+    expect(out).not.toContain("Retry");
   });
 
   it("a stored file that is not a drawable raster is named and downloaded, never drawn", () => {
@@ -166,7 +166,7 @@ describe("MediaFrame — video and audio are played, never downloaded first", ()
     expect(audio).toContain('aria-label="Audio"');
   });
 
-  it("a player that will not play says so, with Try again AND the file", () => {
+  it("a player that will not play says so, with Retry AND the file", () => {
     const out = html(
       <MediaFrame
         draw={{
@@ -181,7 +181,7 @@ describe("MediaFrame — video and audio are played, never downloaded first", ()
       />
     );
     expect(out).toContain("This video couldn’t be played here.");
-    expect(out).toContain("Try again");
+    expect(out).toContain("Retry");
     expect(out).toContain(`href="${VID}"`);
     expect(out).toContain("Download");
     expect(out).not.toContain("<video");
@@ -200,7 +200,7 @@ describe("MediaFrame — video and audio are played, never downloaded first", ()
         onRetry={() => {}}
       />
     );
-    expect(out).toContain("Try again");
+    expect(out).toContain("Retry");
     expect(out).not.toContain("Download");
   });
 

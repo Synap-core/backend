@@ -24,7 +24,7 @@ export const en = {
   "story.you": "you",
   "story.fullTimeline": "See the whole story",
   "story.failed": "What led here and what comes next could not be read.",
-  "story.retry": "Try again",
+  "story.retry": "Retry",
   "story.nothingAfter": "Nothing else waits on this.",
   "story.statusMove": "{now} → {next}",
   "story.subject": "What you decide",
@@ -166,7 +166,7 @@ export const en = {
   "setup.signInAgain": "Sign in again to type a new key, then try once more.",
   "setup.signIn": "Sign in again",
   "setup.unreadable": "What it needs could not be read.",
-  "setup.retry": "Try again",
+  "setup.retry": "Retry",
 } as const;
 
 export const fr: Catalog<typeof en> = {

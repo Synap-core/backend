@@ -16,7 +16,7 @@ export const en = {
   "line.nothing": "No change recorded on it yet.",
   "line.loading": "Loading its history",
   "line.failed": "Couldn’t load its history.",
-  "line.retry": "Try again",
+  "line.retry": "Retry",
   "line.open": "Show its history",
   "line.close": "Hide its history",
   "pending.count":

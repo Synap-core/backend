@@ -14,7 +14,7 @@ export const en = {
   "goal.work.showLess": "Show fewer",
   "goal.work.empty": "No open session is filed in this goal.",
   "goal.work.failed": "Its sessions couldn’t be loaded.",
-  "goal.work.retry": "Try again",
+  "goal.work.retry": "Retry",
   "goal.work.truncated":
     "This goal holds more open sessions than the {n} read here.",
   "goal.work.group": "{label} ({n})",

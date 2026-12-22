@@ -17,7 +17,10 @@ import { trpc } from "../../../../lib/trpc";
 import { personError } from "../../../_lib/person-error";
 import { SEARCH_DESTINATION } from "../../../../lib/console-nav";
 import { FormModal } from "../../components/form-modal";
-import { ResourceRowEmpty } from "../../components/resource-row";
+import {
+  ResourceRowEmpty,
+  ResourceRowError,
+} from "../../components/resource-row";
 import { kindsT } from "./copy";
 
 /** Results the picker lists; the search narrows it, never a second page. */
@@ -142,9 +145,12 @@ export function MarkSheet({
       />
       {query.length > 0 &&
         (found.isError ? (
-          <p role="alert" className="text-[12.5px] text-status-down">
-            {t("mark.searchFailed")}
-          </p>
+          <ResourceRowError
+            compact
+            message={t("mark.searchFailed")}
+            onRetry={() => void found.refetch()}
+            retrying={found.isFetching}
+          />
         ) : !found.data ? null : found.data.items.length === 0 ? (
           <ResourceRowEmpty message={t("mark.none")} />
         ) : (

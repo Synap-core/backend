@@ -54,7 +54,7 @@ export const en = {
   "row.newVersion": "New version in the catalog",
   "review.loading": "Loading the update",
   "review.failed": "Couldn’t read this update from the pod.",
-  "review.retry": "Try again",
+  "review.retry": "Retry",
   "review.gone.title": "No update waits for this package",
   "review.gone.body":
     "It is not installed on this pod, or it already matches the catalog.",

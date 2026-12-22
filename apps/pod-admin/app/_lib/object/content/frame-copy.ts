@@ -71,7 +71,7 @@ export const en = {
   "renderer.needsInput":
     "This cell needs something to draw: pick a record or view",
   "renderer.partly": "Showing the default: couldn’t read this kind’s choice.",
-  "renderer.partly.retry": "Try again",
+  "renderer.partly.retry": "Retry",
   "renderer.needsKit": "This needs parts this pod doesn’t have.",
   "renderer.refused.mark": "Not drawn",
   "renderer.refused.line": "This can’t run here.",
