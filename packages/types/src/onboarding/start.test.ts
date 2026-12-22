@@ -15,6 +15,8 @@ const T = "2026-10-28T10:00:00.000Z";
 const base: StartFacts = {
   values: null,
   waysIn: 0,
+  toolsInstalled: 0,
+  projectsCount: 0,
   journeyStatus: null,
 };
 const f = (o: Partial<StartFacts>): StartFacts => ({ ...base, ...o });
@@ -24,13 +26,16 @@ const done = (facts: StartFacts) =>
     .map((s) => s.id);
 
 const intent = { slug: "sales", source: "here" as const, at: T };
+const past = { at: T };
 
 describe("deriveStartSteps (§2.2 table)", () => {
-  it("pod admin's journey is intent, access, defaults, done (founder, 7 Nov 2026)", () => {
+  it("pod admin's journey is intent, tools, projects, apps, access, done (founder plan, 22 Dec 2026: security last)", () => {
     expect([...START_STEP_IDS]).toEqual([
       "start:intent",
+      "start:tools",
+      "start:projects",
+      "start:apps",
       "start:access",
-      "start:defaults",
       "start:done",
     ]);
   });
@@ -42,54 +47,118 @@ describe("deriveStartSteps (§2.2 table)", () => {
     expect(nextStartStep(s)).toBe("start:intent");
   });
 
-  it("2. intent set marks intent only; next is the secure-access step", () => {
+  it("2. intent set marks intent only; next is tools", () => {
     const facts = f({ values: { v: 1, intent } });
     expect(done(facts)).toEqual(["start:intent"]);
-    expect(nextStartStep(deriveStartSteps(facts))).toBe("start:access");
+    expect(nextStartStep(deriveStartSteps(facts))).toBe("start:tools");
   });
 
-  it("3. access: one way in is not enough; two ways in are, with nothing recorded", () => {
-    const one = f({ values: { v: 1, intent }, waysIn: 1 });
-    expect(done(one)).not.toContain("start:access");
-    const two = f({ values: { v: 1, intent }, waysIn: 2 });
-    expect(done(two)).toContain("start:access");
-    expect(nextStartStep(deriveStartSteps(two))).toBe("start:defaults");
+  it("3. tools: an installed tool marks it, with nothing recorded; going past it marks it too", () => {
+    expect(done(f({ toolsInstalled: 1 }))).toContain("start:tools");
+    expect(done(f({ values: { v: 1, tools: past } }))).toContain("start:tools");
+    expect(done(f({ toolsInstalled: 0 }))).not.toContain("start:tools");
   });
 
-  it("4. access: going past it (Skip for now) marks it, whatever the count", () => {
+  it("4. projects: an owned project marks it; going past it marks it too", () => {
+    expect(done(f({ projectsCount: 2 }))).toContain("start:projects");
+    expect(done(f({ values: { v: 1, projects: past } }))).toContain(
+      "start:projects"
+    );
+    expect(done(f({ projectsCount: 0 }))).not.toContain("start:projects");
+  });
+
+  it("5. a failed read (null) NEVER marks tools or projects done; an empty one (0) is another fact", () => {
+    const failed = f({ toolsInstalled: null, projectsCount: null });
+    expect(done(failed)).not.toContain("start:tools");
+    expect(done(failed)).not.toContain("start:projects");
+    // null differs from 0 only in what the page may say; both leave it open.
+    expect(done(f({ toolsInstalled: 0, projectsCount: 0 }))).toEqual([]);
+    // ...but going past the step still counts when the read failed.
     expect(
-      done(f({ values: { v: 1, access: { at: T } }, waysIn: 0 }))
-    ).toContain("start:access");
+      done(f({ toolsInstalled: null, values: { v: 1, tools: past } }))
+    ).toContain("start:tools");
   });
 
-  it("5. access: a failed count (null) never marks it done", () => {
+  it("6. apps: only going past it marks it; no fact does", () => {
+    expect(
+      done(f({ toolsInstalled: 9, projectsCount: 9, waysIn: 9 }))
+    ).not.toContain("start:apps");
+    expect(done(f({ values: { v: 1, apps: past } }))).toContain("start:apps");
+  });
+
+  it("7. access: one way in is not enough; two are, with nothing recorded; next after apps", () => {
+    const one = f({ waysIn: 1 });
+    expect(done(one)).not.toContain("start:access");
+    expect(done(f({ waysIn: 2 }))).toContain("start:access");
+    const upToApps = f({
+      values: { v: 1, intent, tools: past, projects: past, apps: past },
+      waysIn: 1,
+    });
+    expect(nextStartStep(deriveStartSteps(upToApps))).toBe("start:access");
+  });
+
+  it("8. access: going past it (Skip for now) marks it, whatever the count", () => {
+    expect(done(f({ values: { v: 1, access: past }, waysIn: 0 }))).toContain(
+      "start:access"
+    );
+  });
+
+  it("9. access: a failed count (null) never marks it done", () => {
     expect(done(f({ waysIn: null }))).not.toContain("start:access");
   });
 
-  it("6. defaults: done once the owner went past it; next is done", () => {
+  it("10. access is last: with every step before it done, next is done", () => {
     const facts = f({
-      values: { v: 1, intent, access: { at: T }, defaults: { at: T } },
+      values: {
+        v: 1,
+        intent,
+        tools: past,
+        projects: past,
+        apps: past,
+        access: past,
+      },
     });
     expect(done(facts)).toEqual([
       "start:intent",
+      "start:tools",
+      "start:projects",
+      "start:apps",
       "start:access",
-      "start:defaults",
     ]);
     expect(nextStartStep(deriveStartSteps(facts))).toBe("start:done");
   });
 
-  it("7. done follows the journey's status", () => {
+  it("11. done follows the journey's status", () => {
     const all = f({
-      values: { v: 1, intent, access: { at: T }, defaults: { at: T } },
+      values: {
+        v: 1,
+        intent,
+        tools: past,
+        projects: past,
+        apps: past,
+        access: past,
+      },
       journeyStatus: "completed",
     });
     expect(done(all)).toEqual([...START_STEP_IDS]);
     expect(nextStartStep(deriveStartSteps(all))).toBeNull();
   });
 
+  it("12. a journey stored by the old model (defaults, intent, access) resolves from facts: next is tools, no unknown id leaks", () => {
+    const legacy = f({
+      values: { v: 1, intent, access: past, defaults: past },
+      waysIn: 0,
+    });
+    const steps = deriveStartSteps(legacy);
+    expect(steps.map((x) => x.id)).not.toContain("start:defaults" as never);
+    expect(nextStartStep(steps)).toBe("start:tools");
+    // The old model's `completedActionIds` is never an input: only facts are.
+    expect(completedStartPrefix(steps)).toEqual(["start:intent"]);
+  });
+
   it("completedStartPrefix stops at the first gap", () => {
     const steps = deriveStartSteps(
-      f({ values: { v: 1, intent, defaults: { at: T } }, waysIn: 1 })
+      f({ values: { v: 1, intent, apps: past }, waysIn: 1 })
     );
     expect(completedStartPrefix(steps)).toEqual(["start:intent"]);
   });

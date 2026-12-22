@@ -15,18 +15,24 @@ import { PRESENCE_ENFORCE_MIN_WAYS } from "../presence/index.js";
 
 export const START_STEP_IDS = [
   "start:intent",
-  // Two ways to confirm it's you, before anything else is set (founder,
-  // 7 Nov 2026, session 539e519b): a pod starts in `enforce`, and an owner
-  // with one way in is locked out the day it fails (finding 7bf25c2e). Done
-  // once the owner holds two ways in, or went past it ("Skip for now"; the
-  // top bar keeps saying so until they do).
+  // The tools the pod runs on: done once one is installed on the pod, or the
+  // person went past it (Continue or Skip). (Admin onboarding, one flow,
+  // founder plan 22 Dec 2026, document 07f25702.)
+  "start:tools",
+  // The person's first project: done once they own one, or went past it.
+  "start:projects",
+  // The apps that now apply: done only when the person went past it (no pod
+  // fact says "seen the apps").
+  "start:apps",
+  // Two ways to confirm it's you, LAST (the plan moved security after the
+  // work; the top bar keeps saying so until it is done): a pod starts in
+  // `enforce`, and an owner with one way in is locked out the day it fails
+  // (finding 7bf25c2e). Done once the owner holds two ways in, or went past
+  // it ("Skip for now").
   "start:access",
-  // The pod's notable defaults, shown once as switches the owner may change
-  // (founder, 5 Nov 2026, session b064a220).
-  "start:defaults",
-  // Pod admin's onboarding ends here (founder, 7 Nov 2026, session
-  // 539e519b): the work itself (views, a first space, an agent, the first
-  // session) is the desktop's and Relay's, never a pod admin page.
+  // The journey's own status. `start:defaults` left the trail (22 Dec 2026):
+  // a stored id of it, or any unknown id, is ignored; the next step is
+  // always derived from facts.
   "start:done",
 ] as const;
 export type StartStepId = (typeof START_STEP_IDS)[number];
@@ -37,10 +43,16 @@ export interface StartValues {
   v: 1;
   intent?: { slug: string; source: "cloud" | "here"; at: string };
   /**
-   * The owner went past the defaults step (Continue). The switches
-   * themselves are written by each setting's own door, never here.
+   * LEGACY: the owner went past the retired defaults step. Kept readable
+   * because stored journeys carry it; no step reads or writes it any more.
    */
   defaults?: { at: string };
+  /** The person went past the tools step (Continue or Skip). */
+  tools?: { at: string };
+  /** The person went past the projects step (Continue or Skip). */
+  projects?: { at: string };
+  /** The person went past the apps step (Continue or Skip). */
+  apps?: { at: string };
   /**
    * The owner went past the secure-access step (Continue, or "Skip for now"
    * with fewer than two ways in). The ways themselves are added through each
@@ -71,6 +83,17 @@ export interface StartFacts {
    * the pod could not count them: a failed read never marks the step done.
    */
   waysIn: number | null;
+  /**
+   * Tools installed on the pod (as the person can see them), or null when
+   * the read failed: a failed read never marks the step done, and 0 (an
+   * empty pod) is a different fact from null.
+   */
+  toolsInstalled: number | null;
+  /**
+   * Projects the person owns, or null when the read failed (same rule as
+   * `toolsInstalled`).
+   */
+  projectsCount: number | null;
   journeyStatus:
     "offered" | "active" | "completed" | "dismissed" | string | null;
 }
@@ -83,10 +106,14 @@ export interface StartStepState {
 /** The §2.2 table. One rule per step; each reads facts, never a stored "done". */
 const DONE_RULES: Record<StartStepId, (f: StartFacts) => boolean> = {
   "start:intent": (f) => !!f.values?.intent,
+  "start:tools": (f) =>
+    !!f.values?.tools || (f.toolsInstalled !== null && f.toolsInstalled > 0),
+  "start:projects": (f) =>
+    !!f.values?.projects || (f.projectsCount !== null && f.projectsCount > 0),
+  "start:apps": (f) => !!f.values?.apps,
   "start:access": (f) =>
     !!f.values?.access ||
     (f.waysIn !== null && f.waysIn >= PRESENCE_ENFORCE_MIN_WAYS),
-  "start:defaults": (f) => !!f.values?.defaults,
   "start:done": (f) => f.journeyStatus === "completed",
 };
 

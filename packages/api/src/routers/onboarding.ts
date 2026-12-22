@@ -850,18 +850,22 @@ const startPatchSchemas = {
     slug: z.string().min(1).max(200),
     source: z.enum(["cloud", "here"]),
   }),
+  // Going past tools, projects or apps (Continue or Skip) records only that:
+  // each tool, project or app was installed through its own door.
+  tools: z.object({}).strict(),
+  projects: z.object({}).strict(),
+  apps: z.object({}).strict(),
   // Going past the secure-access step records only that: each way in was
   // added through its own door (passkeys, the authenticator app, codes).
   access: z.object({}).strict(),
-  // Going past the defaults step records only that: each switch was written
-  // by its own setting's door (presence.setMode, governanceRules.*, ...).
-  defaults: z.object({}).strict(),
 } as const;
 type RecordableStep = keyof typeof startPatchSchemas;
 const START_VALUE_KEY: Record<RecordableStep, string> = {
   intent: "intent",
+  tools: "tools",
+  projects: "projects",
+  apps: "apps",
   access: "access",
-  defaults: "defaults",
 };
 
 const startValuesOf = (
@@ -1344,22 +1348,29 @@ export const onboardingRouter = router({
         steps: [],
         next: null,
         counts: { done: 0, total: START_STEP_IDS.length },
+        facts: null,
         cloud: null,
         starts: undefined,
       };
     }
-    const steps = deriveStartSteps(
-      await gatherStartFacts({
-        userId: ctx.userId,
-        values,
-        journeyStatus: journey?.status ?? null,
-      })
-    );
+    const facts = await gatherStartFacts({
+      userId: ctx.userId,
+      values,
+      journeyStatus: journey?.status ?? null,
+    });
+    const steps = deriveStartSteps(facts);
     const intentOpen = !steps[0]!.done;
     return {
       due,
       journey: serializeJourney(journey),
       steps,
+      // What the pod observed, so a step page can say "3 tools installed" or
+      // show a failed read (null) as a failure, never as zero.
+      facts: {
+        toolsInstalled: facts.toolsInstalled,
+        projectsCount: facts.projectsCount,
+        waysIn: facts.waysIn,
+      },
       next: nextStartStep(steps),
       counts: {
         done: steps.filter((s) => s.done).length,
@@ -1482,7 +1493,7 @@ export const onboardingRouter = router({
 
       // The last recordable step finishes pod admin's journey: `start:done`
       // is the journey's own status, so the pod sets it here, never a client
-      // (founder, 7 Nov 2026: onboarding ends after the defaults).
+      // (founder, 7 Nov 2026: onboarding ends after the access step).
       const finishes =
         nextStartStep(
           deriveStartSteps({ ...afterFacts, journeyStatus: "completed" })
