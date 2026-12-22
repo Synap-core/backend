@@ -402,6 +402,34 @@ describe("connectors.sources: a key with no account hint", () => {
     expect(res.sources.find((r) => r.id === S1)).not.toHaveProperty("keyOnly");
   });
 
+  it("is the webhook row alone once its tool has a webhook, per owner", async () => {
+    await q(`update tools set metadata = metadata || $2::jsonb where id = $1`, [
+      SYNC_TOOL,
+      JSON.stringify({
+        calcom: { webhook: { token: "t2", ownerUserId: MEMBER } },
+      }),
+    ]);
+    try {
+      const mine = (await caller(MEMBER).sources({})).sources;
+      expect(mine.map((r) => r.id)).not.toContain(MINE);
+      expect(mine.filter((r) => r.id === SYNC_TOOL)).toMatchObject([
+        { store: "tool_webhook", ownerUserId: MEMBER },
+      ]);
+      expect(JSON.stringify(mine)).not.toContain("keyToolIds");
+      // Another owner's key has no webhook of theirs: still listed.
+      h.admins.add(ADMIN);
+      const all = (await caller(ADMIN).sources({ whose: "everyone" })).sources;
+      expect(all.map((r) => r.id)).toContain(THEIRS);
+      expect(all.map((r) => r.id)).not.toContain(MINE);
+    } finally {
+      await q(`update tools set metadata = metadata - 'calcom' where id = $1`, [
+        SYNC_TOOL,
+      ]);
+    }
+    const alone = (await caller(MEMBER).sources({})).sources;
+    expect(alone.map((r) => r.id)).toContain(MINE);
+  });
+
   it("arrives the way its tool declares, and by push when it does not say", async () => {
     const modeOf = async (kinds: string) => {
       await q(`update tools set metadata = $2::jsonb where id = $1`, [

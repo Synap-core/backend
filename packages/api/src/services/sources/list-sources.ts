@@ -139,7 +139,13 @@ export interface SourcesScope {
   workspaceId?: string;
 }
 
-export type SourceReader = (scope: SourcesScope) => Promise<SourceRow[]>;
+/** A reader's row. `keyToolIds` never leaves `listSources`. */
+type ReadRow = SourceRow & {
+  /** A key-only row: the member tools of its capability. */
+  keyToolIds?: string[];
+};
+
+export type SourceReader = (scope: SourcesScope) => Promise<ReadRow[]>;
 export type SourceReaders = Record<SourceStore, SourceReader>;
 
 const iso = (d: Date | string | null | undefined): string | null =>
@@ -190,8 +196,10 @@ type KeyTool = {
   kinds: Array<{ kind: string; mode: "pull" | "push" }>;
 };
 
+type KeyCapability = { toolIds: string[]; syncing: KeyTool[] };
+
 /**
- * For each capability, its member tools that declare sync kinds
+ * For each capability, its member tools, and those that declare sync kinds
  * (`tools.metadata.sync.kinds`, written from the capability's definition):
  * they bring data in. A capability with none is absent: its key is not a
  * source. A kind arrives the way it declares (`arrival`); one that does not
@@ -199,12 +207,13 @@ type KeyTool = {
  */
 async function syncToolsByCapability(
   capabilityIds: string[]
-): Promise<Map<string, KeyTool[]>> {
-  const out = new Map<string, KeyTool[]>();
+): Promise<Map<string, KeyCapability>> {
+  const out = new Map<string, KeyCapability>();
   if (capabilityIds.length === 0) return out;
   const members = await db
     .select({
       capabilityId: links.toId,
+      toolId: tools.id,
       name: tools.name,
       kinds: drizzleSql<Record<
         string,
@@ -227,11 +236,10 @@ async function syncToolsByCapability(
       kind,
       mode: decl?.arrival === "pull" ? ("pull" as const) : ("push" as const),
     }));
-    if (kinds.length === 0) continue;
-    out.set(m.capabilityId, [
-      ...(out.get(m.capabilityId) ?? []),
-      { name: m.name, kinds },
-    ]);
+    const entry = out.get(m.capabilityId) ?? { toolIds: [], syncing: [] };
+    entry.toolIds.push(m.toolId);
+    if (kinds.length > 0) entry.syncing.push({ name: m.name, kinds });
+    out.set(m.capabilityId, entry);
   }
   return out;
 }
@@ -274,7 +282,8 @@ export const readConnections: SourceReader = async (scope) => {
     ...new Set(rows.flatMap((r) => (r.accountHint ? [] : [r.capabilityId!]))),
   ]);
   const registry = rows.filter(
-    (r) => r.accountHint !== null || syncTools.has(r.capabilityId!)
+    (r) =>
+      r.accountHint !== null || !!syncTools.get(r.capabilityId!)?.syncing.length
   );
   if (registry.length === 0) return [];
 
@@ -310,7 +319,7 @@ export const readConnections: SourceReader = async (scope) => {
     groups.set(key, [...(groups.get(key) ?? []), r]);
   }
 
-  return [...groups.values()].map((rows): SourceRow => {
+  return [...groups.values()].map((rows): ReadRow => {
     const head = rows[0]!;
     const ids = new Set(rows.map((r) => r.id));
     const runs = statuses.filter(
@@ -334,8 +343,9 @@ export const readConnections: SourceReader = async (scope) => {
     // A key has no sync run (`runnableConnection` needs an account hint): its
     // intakes are what its capability declares. `live` with no last arrival
     // is what is known.
-    const keyTools =
-      head.accountHint === null ? syncTools.get(head.capabilityId!)! : [];
+    const keyCapability =
+      head.accountHint === null ? syncTools.get(head.capabilityId!)! : null;
+    const keyTools = keyCapability?.syncing ?? [];
     for (const { kind, mode } of keyTools.flatMap((t) => t.kinds)) {
       const type = resolveIntakeType(kind) ?? kind;
       if (byType.has(type)) continue;
@@ -376,7 +386,9 @@ export const readConnections: SourceReader = async (scope) => {
       intakes,
       state,
       href: hrefOf(head.id),
-      ...(head.accountHint === null ? { keyOnly: true as const } : {}),
+      ...(keyCapability
+        ? { keyOnly: true as const, keyToolIds: keyCapability.toolIds }
+        : {}),
     };
   });
 };
@@ -638,11 +650,24 @@ export async function listSources(
   const settled = await Promise.allSettled(
     SOURCE_STORES.map((store) => readers[store](scope))
   );
-  const sources: SourceRow[] = [];
+  const read: ReadRow[] = [];
   const unavailable: SourceStore[] = [];
   settled.forEach((result, i) => {
-    if (result.status === "fulfilled") sources.push(...result.value);
+    if (result.status === "fulfilled") read.push(...result.value);
     else unavailable.push(SOURCE_STORES[i]!);
   });
+  // A capability whose tool already has a webhook address is that one source:
+  // its owner's key row is hidden. Decided on the rows actually read, so a
+  // failed webhook read hides nothing.
+  const webhooks = new Set(
+    read
+      .filter((r) => r.store === "tool_webhook")
+      .map((r) => `${r.id}|${r.ownerUserId}`)
+  );
+  const sources = read
+    .filter(
+      (r) => !r.keyToolIds?.some((t) => webhooks.has(`${t}|${r.ownerUserId}`))
+    )
+    .map(({ keyToolIds: _internal, ...row }): SourceRow => row);
   return { sources, unavailable };
 }
