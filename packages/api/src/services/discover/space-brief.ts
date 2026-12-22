@@ -99,7 +99,9 @@ export const BRIEF_BUDGET_BYTES = 2048;
  * here is in bytes too: 240 characters of 'é', '"' or CJK are 480-720 B.
  *
  * Shed order (what goes, first to last), each step named in `trimmed`:
- *   1. the `TRIM_LADDER` rungs below;
+ *   1. the `TRIM_LADDER` rungs below (the playbook list goes before the
+ *      `fetch` hints and anchors); anything shed that then fits again is
+ *      restored from the input (`BACKFILL`);
  *   2. the tail of `fitBrief`: each kind's prose, `skills.when`,
  *      `skills.onDemand`, then kind names from the end (their total kept);
  *   3. the FINAL steps (`FINAL_STEPS`): rule keys and always refs beyond the
@@ -432,6 +434,24 @@ const shortenKindDescriptions = (b: BuiltSpaceBrief, cap: number): boolean => {
   return changed;
 };
 
+/**
+ * Rungs `fitBrief` restores from the INPUT brief when the ladder overshot and
+ * room remains: each puts back exactly what its rung deleted. Only rungs that
+ * delete a whole, independent section appear here.
+ */
+const BACKFILL: Record<
+  string,
+  (b: BuiltSpaceBrief, o: BuiltSpaceBrief) => boolean
+> = {
+  fetch: (b, o) => !!o.fetch && ((b.fetch = o.fetch), true),
+  "anchors.context": (b, o) =>
+    !!o.anchors?.context &&
+    ((b.anchors = { ...b.anchors, context: o.anchors.context }), true),
+  "anchors.contextRefs": (b, o) =>
+    !!o.anchors?.contextRefs &&
+    ((b.anchors = { ...b.anchors, contextRefs: o.anchors.contextRefs }), true),
+};
+
 const TRIM_LADDER: Array<[string, (b: BuiltSpaceBrief) => boolean]> = [
   [
     "expertise.starters",
@@ -460,8 +480,25 @@ const TRIM_LADDER: Array<[string, (b: BuiltSpaceBrief) => boolean]> = [
   ["expertise", (b) => !!b.expertise && (delete b.expertise, true)],
   // keyKinds already follow collect's order; the list itself is the cheap half.
   ["collect", (b) => !!b.collect && (delete b.collect, true)],
-  // Below `rules` (protected, never on the ladder): the served `fetch` hints
-  // and the context anchors' entity ids go before the kind-slug list does.
+  // The playbook LIST goes before the authored anchors and `fetch` hints, and
+  // before purpose, persona, the root anchor and the kinds (founder order
+  // 2026-09-28; moved above `fetch` 2026-12-21: the Builder space, 37
+  // playbooks, shed its repo map and fetch hint while 630 B stayed free, yet
+  // the list is one `list_playbooks` call away): its `total` stays, so the
+  // agent knows to call list_playbooks. `items: []`, not deleted — synap-cli <= de24716
+  // reads `playbooks.items.length` unguarded.
+  [
+    "playbooks.items",
+    (b) => {
+      const pb = b.playbooks;
+      if (!pb || "status" in pb || pb.items.length === 0) return false;
+      pb.items = [];
+      return true;
+    },
+  ],
+  // Below `rules` (protected, never on the ladder) and below the playbook
+  // list: the served `fetch` hints and the context anchors' entity ids go
+  // before the kind-slug list does.
   ["fetch", (b) => !!b.fetch && (delete b.fetch, true)],
   [
     "anchors.contextRefs",
@@ -478,19 +515,6 @@ const TRIM_LADDER: Array<[string, (b: BuiltSpaceBrief) => boolean]> = [
       if (!b.anchors?.context) return false;
       delete b.anchors.context;
       if (!Object.keys(b.anchors).length) delete b.anchors;
-      return true;
-    },
-  ],
-  // The playbook LIST goes before purpose, persona, the root anchor and the
-  // kinds (founder order 2026-09-28): its `total` stays, so the agent knows
-  // to call list_playbooks. `items: []`, not deleted — synap-cli <= de24716
-  // reads `playbooks.items.length` unguarded.
-  [
-    "playbooks.items",
-    (b) => {
-      const pb = b.playbooks;
-      if (!pb || "status" in pb || pb.items.length === 0) return false;
-      pb.items = [];
       return true;
     },
   ],
@@ -671,6 +695,27 @@ export function fitBrief(
   for (const [name, shed] of TRIM_LADDER) {
     if (size() <= budget) break;
     if (shed(b)) trimmed.push(name);
+  }
+  // Back-fill: a rung can overshoot (it sheds a whole section), so the brief
+  // may fit with room to spare. Put back, most valuable (latest shed) first,
+  // what still fits, copied from the input. Only when the ladder alone made it
+  // fit: past that, a tail step has already shortened other sections.
+  if (size() <= budget) {
+    for (const name of [...trimmed].reverse()) {
+      const restore = BACKFILL[name];
+      if (!restore) continue;
+      const saved = { anchors: b.anchors, fetch: b.fetch };
+      const rest = trimmed.filter((n) => n !== name);
+      restore(b, brief);
+      if (briefBytes({ ...b, trimmed: rest }) <= budget) {
+        trimmed.splice(0, trimmed.length, ...rest);
+      } else {
+        b.anchors = saved.anchors;
+        b.fetch = saved.fetch;
+        if (b.anchors === undefined) delete b.anchors;
+        if (b.fetch === undefined) delete b.fetch;
+      }
+    }
   }
   // Last resort, one item at a time from the tail: kind prose, then the
   // shed-able half of the declared skills, then list tails (keeping their

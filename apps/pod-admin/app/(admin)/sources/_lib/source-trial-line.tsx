@@ -9,6 +9,7 @@
  */
 
 import { Button } from "@heroui/react";
+import { readableError } from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { SOURCE_CATALOGS } from "./source-copy";
 import { trialView, type TrialInput } from "./source-page-model";
@@ -41,9 +42,12 @@ export function TrialLine({
         {t("in.try")}
       </Button>
       {error ? (
-        <p role="alert" className="text-[12px] text-status-down">
-          {t("in.tryFailed", { error })}
-        </p>
+        <div role="alert" className="text-[12px] text-status-down">
+          <p>{t("in.tryFailed")}</p>
+          {readableError(error) && (
+            <p className="text-foreground/65">{readableError(error)}</p>
+          )}
+        </div>
       ) : view ? (
         <p className="text-[12px] text-foreground/85" aria-live="polite">
           {t("trial.line", {

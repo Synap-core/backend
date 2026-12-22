@@ -70,6 +70,41 @@ export interface ProposalHeading {
    * stored summary when it names the object) only when it is true.
    */
   generic: boolean;
+  /**
+   * The heading names the properties of ONE request's update (`Set session on
+   * "X"`). A card grouping several requests must not say it: it would name the
+   * first request's keys for all of them.
+   */
+  setsProperties: boolean;
+}
+
+/**
+ * The property names an entity update sets, when that is ALL it does (a
+ * payload of `{entityId, properties}`): at most three, each NAMED BY THE POD'S
+ * OWN LABEL for the property (`propertyLabels`, the property def's label, in
+ * the pod's language). A key with no label is not named (humanizing a raw key
+ * would be English-only): the whole reading is then null and the title is the
+ * generic update.
+ */
+function propertySetKeys(
+  p: { targetType?: string | null; proposalType?: string | null },
+  payload: unknown,
+  labels: Readonly<Record<string, string>> | null | undefined
+): string[] | null {
+  if (p.targetType !== "entity") return null;
+  const type = String(p.proposalType ?? "");
+  if (type.slice(type.lastIndexOf(".") + 1) !== "update") return null;
+  if (!payload || typeof payload !== "object") return null;
+  const { properties, ...rest } = payload as Record<string, unknown>;
+  if (!properties || typeof properties !== "object") return null;
+  if (Object.keys(rest).some((k) => k !== "entityId" && k !== "id"))
+    return null;
+  const keys = Object.keys(properties);
+  if (keys.length === 0 || keys.length > 3) return null;
+  const named = keys.map((k) => labels?.[k]?.trim());
+  return named.every((l): l is string => !!l)
+    ? named.map((l) => l.toLowerCase())
+    : null;
 }
 
 export function proposalHeading(
@@ -79,6 +114,10 @@ export function proposalHeading(
     targetName?: string | null;
     /** The pod's resolved refs (`objectRefs`): a name the row did not store. */
     objectRefs?: unknown;
+    /** The target's own kind as the pod read it (an entity's profile slug, a skill's `skillObjectKind`). */
+    targetProfileSlug?: string | null;
+    /** The pod's label per property key a property-only update sets (property defs). */
+    propertyLabels?: Record<string, string> | null;
     proposalType?: string | null;
     /** The agent that filed it, as the pod resolved its name. */
     agentActorName?: string | null;
@@ -122,7 +161,11 @@ export function proposalHeading(
   const name = proposalSubjectName(p, payload);
   const kind = p.targetType
     ? proposalSubjectKind(
-        { targetType: String(p.targetType), proposalType: p.proposalType },
+        {
+          targetType: String(p.targetType),
+          targetProfileSlug: p.targetProfileSlug,
+          proposalType: p.proposalType,
+        },
         payload
       )
     : "";
@@ -173,8 +216,25 @@ export function proposalHeading(
     !special && name && readingKindOf(p) === "release"
       ? proposalsT()("proposals.reading.release.heading", { name })
       : null;
+  // An update that only sets properties says which, on what: `Set session on
+  // "<PR title>"`, never a bare "Update" over a name-less row.
+  const setProps =
+    !special && name ? propertySetKeys(p, payload, p.propertyLabels) : null;
+  const setTitle =
+    setProps && name
+      ? proposalsT()("proposals.reading.setProperty.heading", {
+          verb: resolveActionLabel("set", "imperative"),
+          properties: setProps.join(", "),
+          name,
+        })
+      : null;
   const read =
-    special ?? saves?.heading ?? imported ?? moveTitle ?? releaseTitle;
+    special ??
+    saves?.heading ??
+    imported ??
+    moveTitle ??
+    releaseTitle ??
+    setTitle;
   const heading =
     read ??
     buildObjectActionTitle({
@@ -189,6 +249,7 @@ export function proposalHeading(
     // (a payload `profileSlug`, else the `capability` target) cannot see; it
     // read "Install Tool" there (finding bc420849).
     generic: read === null && !isPackageInstall(p),
+    setsProperties: setTitle !== null && read === setTitle,
     heading,
     title:
       special ??
@@ -196,6 +257,7 @@ export function proposalHeading(
       imported ??
       moveTitle ??
       releaseTitle ??
+      setTitle ??
       (name ? buildObjectActionTitle({ action, objectName: name }) : heading),
   };
 }

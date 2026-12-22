@@ -151,3 +151,59 @@ export async function readCompiledStartOwner(
     .limit(1);
   return row ? { ...row, role: row.role ?? "activator" } : null;
 }
+
+/** The process an automation starts, as the Automations list shows it. */
+export interface StartsProcess {
+  playbookId: string;
+  playbookName: string;
+  /** `activator` and `link` are compiled starts; `starter` is a hand-written flow's. */
+  role: string;
+}
+
+const STARTS_ROLES = ["activator", LINK_ROLE, "starter"] as const;
+/** Compiled starts outrank a hand-written starter when one automation has both. */
+const STARTS_RANK: Record<string, number> = {
+  activator: 0,
+  [LINK_ROLE]: 0,
+  starter: 1,
+};
+
+/**
+ * Which process each of a page's automations starts, in ONE grouped read
+ * (playbook_automations join playbooks, roles activator, link, starter), never
+ * one read per row. An automation that starts no process has no entry.
+ */
+export async function readStartsProcessFor(
+  db: Pick<Db, "select">,
+  automationIds: readonly string[]
+): Promise<Map<string, StartsProcess>> {
+  const out = new Map<string, StartsProcess>();
+  if (automationIds.length === 0) return out;
+  const rows = await db
+    .select({
+      automationId: playbookAutomations.automationId,
+      playbookId: playbookAutomations.playbookId,
+      playbookName: playbooks.name,
+      role: playbookAutomations.role,
+    })
+    .from(playbookAutomations)
+    .innerJoin(playbooks, eq(playbooks.id, playbookAutomations.playbookId))
+    .where(
+      and(
+        inArray(playbookAutomations.automationId, [...automationIds]),
+        inArray(playbookAutomations.role, [...STARTS_ROLES])
+      )
+    )
+    .orderBy(asc(playbookAutomations.createdAt));
+  for (const r of rows) {
+    const role = r.role ?? "activator";
+    const held = out.get(r.automationId);
+    if (held && STARTS_RANK[held.role]! <= (STARTS_RANK[role] ?? 1)) continue;
+    out.set(r.automationId, {
+      playbookId: r.playbookId,
+      playbookName: r.playbookName,
+      role,
+    });
+  }
+  return out;
+}

@@ -60,6 +60,7 @@ import {
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import { proposalItemRefs } from "@synap-core/types/whiteboard";
 import type { PlanStepOutcome } from "@synap-core/types/proposals";
+import { readClusterTargets } from "../services/proposals/cluster-targets.js";
 import { ProposalStatus } from "@synap/database/schema";
 import type {
   StoredProposalData,
@@ -1657,6 +1658,9 @@ export const proposalsRouter = router({
         );
       };
 
+      // The target's name and kind, for the title (an update or a run stores
+      // none in its payload). A failed read fails the read, never a bare title.
+      const clusterTargets = await readClusterTargets(readableRows, userId);
       const clusterRows: ClusterInputRow[] = readableRows.map((r) => {
         const needsYouClass = needsYouClasses?.get(r.id) ?? null;
         return {
@@ -1671,6 +1675,7 @@ export const proposalsRouter = router({
           // What the title reader reads beyond the payload (a capture's
           // records): the row's title, never its fingerprint.
           review: proposalTitleReview(r),
+          resolvedTarget: clusterTargets.get(r.id) ?? null,
           agentUserId: r.agentUserId ?? null,
           sessionId: r.sessionId ?? null,
           automationId: r.stepRunId

@@ -238,6 +238,7 @@ import {
   runFrameReadOp,
 } from "./frame-read-ops.js";
 import { shortMemo } from "./short-memo.js";
+import { judgeRoomRead, type RoomVerdict } from "./frame-room-grant.js";
 import { TRPCError } from "@trpc/server";
 import {
   assertUserRateLimit,
@@ -393,8 +394,11 @@ export class FrameReadError extends Error {
       | typeof FRAME_POD_LENS_REFUSED
       | typeof FRAME_SPACE_NARROW_REFUSED
       | "FRAME_SURFACE_NOT_FOUND"
-      | "FRAME_SPACE_FORBIDDEN",
-    message: string
+      | "FRAME_SPACE_FORBIDDEN"
+      | "FRAME_ROOM_PERMISSION",
+    message: string,
+    /** The permissions a refused key lacks, when permissions would open it. */
+    readonly missing?: string[]
   ) {
     super(message);
     this.name = "FrameReadError";
@@ -1094,7 +1098,6 @@ export async function frameRead(
     agentUserId: ctx.agentUserId,
     keyWorkspaceId: ctx.keyWorkspaceId,
   });
-
   // The project filter (frame contract 18): a cell in a space, alone, on an op
   // the pod can narrow. Judged by shape here; the project itself below, after
   // the space (so a refusal never tells a project exists).
@@ -1326,9 +1329,23 @@ export async function frameRead(
       input.surface.kind === "cell" &&
       (await isSynapBundleCell(input.surface.typeKey, surface.cellRow))
     );
+  // A room read: the key's permissions for the op and the tie of an object it
+  // names to this room, judged only for a declared read (an undeclared one is
+  // refused below, reading nothing), and before the log, so a refusal is
+  // logged refused.
+  const roomVerdict: RoomVerdict =
+    input.surface.kind === "room" && inDeclaration
+      ? await judgeRoomRead({
+          op,
+          params,
+          channelId: input.surface.channelId,
+          grant: principal.grant,
+        })
+      : { ok: true };
   const allowed =
     !notYours &&
     inDeclaration &&
+    roomVerdict.ok &&
     !sampleOnly &&
     !notAPerson &&
     !synapOnlyRefused;
@@ -1370,6 +1387,14 @@ export async function frameRead(
       403,
       FRAME_DRAFT_NOT_YOURS,
       "This draft is another person's, so the pod refuses its reads."
+    );
+  }
+  if (!roomVerdict.ok) {
+    throw new FrameReadError(
+      roomVerdict.status,
+      roomVerdict.code,
+      roomVerdict.message,
+      roomVerdict.missing
     );
   }
   if (notAPerson) {

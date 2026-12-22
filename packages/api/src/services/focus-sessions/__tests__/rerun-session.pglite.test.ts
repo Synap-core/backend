@@ -141,9 +141,11 @@ const DDL = `
     created_at timestamptz not null default now()
   );
   create schema pgboss;
+  -- pg-boss v10's own enum, so a filter that only works on text fails here too.
+  create type pgboss.job_state as enum ('created', 'retry', 'active', 'completed', 'cancelled', 'failed');
   create table pgboss.job (
     id uuid primary key default gen_random_uuid(), name text not null,
-    state text not null, data jsonb not null
+    state pgboss.job_state not null, data jsonb not null
   );
   create table chat_turns (
     id uuid primary key default gen_random_uuid(), channel_id uuid,

@@ -165,7 +165,9 @@ export async function listSessionBoundJobs(args: {
     await args.database.execute(drizzleSql`
       SELECT id::text AS id, name, state::text AS state
       FROM pgboss.job
-      WHERE state::text IN ('created', 'retry', 'active')
+      -- Compare the enum, never state::text: the cast runs per row over every
+      -- queue partition (~1.5 s on a pod with 870k kept jobs; the enum: ~0.3 s).
+      WHERE state IN ('created', 'retry', 'active')
         AND name IN (${drizzleSql.join(
           SESSION_WORK_QUEUES.map((queue) => drizzleSql`${queue}`),
           drizzleSql`, `
@@ -289,7 +291,7 @@ export async function stopSessionWork(args: {
         SELECT id::text AS id, name, state::text AS state
         FROM pgboss.job
         WHERE name = ${IMPORT_CORPUS_QUEUE}
-          AND state::text IN ('created', 'retry', 'active')
+          AND state IN ('created', 'retry', 'active')
           AND data->>'userId' = ${session.userId}
           AND data->>'sessionId' IS NULL
         LIMIT ${JOB_SCAN_LIMIT + 1}

@@ -25,12 +25,21 @@ import { PageFallback } from "../../components/page-header";
 import { SourcePage } from "../_lib/source-page";
 import { WebhookSourcePage } from "../_lib/webhook-source-page";
 
+/** A malformed `%` in the address is an id like any other, never a crash. */
+function decodeId(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
 export default function SourceRoute() {
   const { connectionId } = useParams<{ connectionId: string }>();
   return (
     // The feed's filter chip reads the address (`useSearchParams`).
     <Suspense fallback={<PageFallback />}>
-      <SourceRouteBody id={decodeURIComponent(connectionId)} />
+      <SourceRouteBody id={decodeId(connectionId)} />
     </Suspense>
   );
 }
@@ -69,7 +78,9 @@ function SourceRouteBody({ id }: { id: string }) {
       </PageShell>
     );
   }
-  const row = list.data?.sources.find((s) => s.id === id);
+  const row = list.data?.sources.find(
+    (s) => s.id === id || s.connectionIds?.includes(id)
+  );
   // Absent from a list that was read in full: there is no such source for this
   // reader. A store that could not be read leaves the answer to the page.
   if (!row && list.data && list.data.unavailable.length === 0) {

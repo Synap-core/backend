@@ -100,7 +100,10 @@
  *   as `${cutoff}` or `gte(events.timestamp, cutoff)`: it reads as a parameter;
  *   (c) a clock from a SQL function or view the query only calls, or spelled
  *   `pg_catalog.now()` or `CAST('now' AS timestamptz)` (neither is in the clock
- *   pattern; the `'now'::` cast is). A correlated
+ *   pattern; the `'now'::` cast is); (d) a constant bound on one side of an
+ *   `OR` (`e.timestamp >= ${since} OR e.type = 'x'`): the other branch plans
+ *   every chunk. Each is pinned as counted-bounded in the tripwire test, so
+ *   closing one turns that test red. A correlated
  *   bound written backwards (`fs.created_at <= e.timestamp`) or nested in
  *   parentheses (`>= ((fs.created_at))`) is still counted as a bound, the
  *   forward form without parentheses is not;
