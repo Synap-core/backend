@@ -228,7 +228,7 @@ describe("the Versions section", () => {
 });
 
 describe("a refused release", () => {
-  it("says our translated refusal, never the pod's English; any other failure says nothing was released", () => {
+  it("says the pod's refusal under our words; any other failure says nothing was released", () => {
     expect(
       releaseFailure(
         {
@@ -240,7 +240,8 @@ describe("a refused release", () => {
       )
     ).toEqual({
       headline: en["release.refused"],
-      detail: null,
+      detail:
+        "Only an owner or admin of this document's space can make a release.",
     });
     expect(fr["release.refused"]).not.toBe(en["release.refused"]);
     expect(
