@@ -1,5 +1,5 @@
 /**
- * PERF REPORT (0563): the pod measures its own load, so an agent can say what
+ * PERF REPORT (0570): the pod measures its own load, so an agent can say what
  * costs without SSH.
  *
  * WHY. On 22 Dec 2026 the live pod's Postgres ran at 4/4 cores. Every

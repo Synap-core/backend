@@ -585,7 +585,7 @@ export async function registerCronSchedules(): Promise<void> {
     "Registered cron: frame-read-log-retention (daily at 2:35 AM UTC)"
   );
 
-  // Perf report (0563): the pod measures its own statements every 10 min
+  // Perf report (0570): the pod measures its own statements every 10 min
   // (22 Dec 2026: finding why Postgres ran at 4/4 cores took root SSH), and
   // keeps 30 days of intervals and MCP tool buckets.
   await scheduleSafe(boss, PERF_SNAPSHOT_QUEUE, PERF_SNAPSHOT_CRON, {});

@@ -1,5 +1,5 @@
 /**
- * REAL-POSTGRES (PGlite) proof for the perf report (0563): the statement
+ * REAL-POSTGRES (PGlite) proof for the perf report (0570): the statement
  * snapshot, the tool timings, the retention and the read.
  *
  * The tables are built by the REAL migration (applied twice: idempotent).
@@ -44,7 +44,7 @@ import type { PerfStatementCounters } from "../schema/perf-report.js";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const read = (f: string) =>
   readFileSync(resolve(HERE, `../../migrations/${f}`), "utf8");
-const FILE = "0563_perf_report.sql";
+const FILE = "0570_perf_report.sql";
 const MIGRATION = read(FILE);
 const BASELINE = read("0000_baseline_schema.sql");
 
@@ -82,7 +82,7 @@ async function storedDeltas(): Promise<Record<string, [number, number]>> {
   );
 }
 
-describe("0563 statement snapshots", () => {
+describe("0570 statement snapshots", () => {
   it("two snapshots give the interval's deltas; the read gives totals, shares and the previous window", async () => {
     expect(
       await takeStatementSnapshot(
@@ -235,7 +235,7 @@ describe("0563 statement snapshots", () => {
   });
 });
 
-describe("0563 tool timings", () => {
+describe("0570 tool timings", () => {
   it("sums per tool and bucket in memory, and a second flush adds", async () => {
     const counter = new PerfToolCounter();
     const t = at(0).getTime() + 1000;
@@ -284,7 +284,7 @@ describe("0563 tool timings", () => {
   });
 });
 
-describe("0563 retention", () => {
+describe("0570 retention", () => {
   it("deletes intervals (with their statements) and tool buckets past 30 days, keeps the rest", async () => {
     const now = new Date("2026-12-22T12:00:00Z");
     const days = (n: number) =>
@@ -327,7 +327,7 @@ describe("0563 retention", () => {
   });
 });
 
-describe("0563 schema", () => {
+describe("0570 schema", () => {
   it("the baseline and the boot coherence list carry every table", () => {
     for (const table of [
       "perf_statement_baseline",

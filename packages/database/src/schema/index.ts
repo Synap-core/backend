@@ -221,7 +221,7 @@ export * from "./host-jobs.js";
 export * from "./api-usage-buckets.js";
 // Server faults — the exact cause of each 5xx by errorId, pod admins only (0392)
 export * from "./server-faults.js";
-// Perf report — statement intervals and MCP tool timings, pod admins only (0563)
+// Perf report — statement intervals and MCP tool timings, pod admins only (0570)
 export * from "./perf-report.js";
 
 // Agent Skills were merged into the `skills` table (migration 0133_merge_agent_skills.sql);

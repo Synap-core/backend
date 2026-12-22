@@ -1,6 +1,6 @@
 /**
  * `perf.report`: the ONE read of what the pod measured of its own load
- * (0563; @synap/database utils/perf-report.ts): Postgres statement time and
+ * (0570; @synap/database utils/perf-report.ts): Postgres statement time and
  * MCP tool timings over a window, with the window before it for deltas.
  *
  * WHY A CAPABILITY VERB. On 22 Dec 2026 the cause of Postgres at 4/4 cores

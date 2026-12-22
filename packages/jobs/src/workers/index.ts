@@ -444,7 +444,7 @@ const ALL_QUEUES = [
   API_USAGE_RETENTION_QUEUE,
   // Frame read log: 30-day retention of frame_read_log (0456).
   FRAME_READ_LOG_RETENTION_QUEUE,
-  // Perf report (0563): the 10-minute statement snapshot + 30-day retention.
+  // Perf report (0570): the 10-minute statement snapshot + 30-day retention.
   PERF_SNAPSHOT_QUEUE,
   PERF_RETENTION_QUEUE,
   // Write receipts: 24-hour retention of write_receipts (0531).
@@ -1044,7 +1044,7 @@ export async function registerAllWorkers(): Promise<void> {
   });
   logger.info("Registered worker: frame-read-log-retention");
 
-  // Perf report (0563): statement snapshot (every 10 min) + retention (daily)
+  // Perf report (0570): statement snapshot (every 10 min) + retention (daily)
   await boss.work(PERF_SNAPSHOT_QUEUE, async () => {
     await handlePerfSnapshot();
   });

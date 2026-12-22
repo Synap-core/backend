@@ -1,5 +1,5 @@
 /**
- * MCP tool timings (0563): every tools/call that `withToolCallLog` wraps is
+ * MCP tool timings (0570): every tools/call that `withToolCallLog` wraps is
  * recorded once per call, under the tool it RAN (the inner tool of
  * `synap_call_tool`), failed unless it ended `ok`; and the flusher writes
  * the per-tool sums, keeping them for the next flush when a write fails.

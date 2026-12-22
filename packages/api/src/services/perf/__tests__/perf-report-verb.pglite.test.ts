@@ -1,5 +1,5 @@
 /**
- * `perf.report` (0563), driven through the REGISTERED handler
+ * `perf.report` (0570), driven through the REGISTERED handler
  * (`BUILTIN_VERBS`, its zod params) on PGlite with the real migration, under
  * real request grants (`runWithGrant`):
  *  - the pod owner (no key: an automation or a session) and an agent acting
@@ -36,7 +36,7 @@ vi.mock("@synap/database", async (importOriginal) => {
   const client = new PGlite();
   await client.exec(
     readFileSync(
-      resolve(here, "../../../../../database/migrations/0563_perf_report.sql"),
+      resolve(here, "../../../../../database/migrations/0570_perf_report.sql"),
       "utf8"
     )
   );

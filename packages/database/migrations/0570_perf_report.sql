@@ -1,4 +1,4 @@
--- 0563 — perf report: the pod measures its own Postgres statements and MCP
+-- 0570 — perf report: the pod measures its own Postgres statements and MCP
 -- tool timings, so an agent can read what costs without SSH.
 --
 -- On 22 Dec 2026 the live pod's Postgres ran at 4/4 cores. Finding the causes

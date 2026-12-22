@@ -7594,8 +7594,8 @@ BEGIN
   END IF;
 END $$;
 
--- 0563: perf report — Postgres statement intervals and MCP tool timings the
--- pod measures itself (perf.report). Mirrors 0563_perf_report.sql.
+-- 0570: perf report — Postgres statement intervals and MCP tool timings the
+-- pod measures itself (perf.report). Mirrors 0570_perf_report.sql.
 CREATE TABLE IF NOT EXISTS "perf_statement_baseline" (
   "id"          smallint    PRIMARY KEY DEFAULT 1 CHECK ("id" = 1),
   "taken_at"    timestamptz NOT NULL,

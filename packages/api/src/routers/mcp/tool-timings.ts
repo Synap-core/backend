@@ -1,5 +1,5 @@
 /**
- * MCP tool timings, kept (0563 `perf_tool_buckets`): the `mcp-tool-call` log
+ * MCP tool timings, kept (0570 `perf_tool_buckets`): the `mcp-tool-call` log
  * line's tool, time and outcome, summed per 10-minute bucket and tool.
  *
  * On 22 Dec 2026 which tools cost was found by grepping those lines from the

@@ -1,5 +1,5 @@
 /**
- * Perf report schema (0563): what the pod measures of its own load, so an
+ * Perf report schema (0570): what the pod measures of its own load, so an
  * agent reads it without SSH (22 Dec 2026: Postgres at 4/4 cores, and every
  * measurement that found why needed root on the host).
  *
