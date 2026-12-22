@@ -23,7 +23,8 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useBeside } from "./beside-host";
-import { opensBesideOnClick, roomOfPath } from "./beside-model";
+import { opensBesideOnClick, roomOfPath, type DoorClick } from "./beside-model";
+import { markFullScreen, sessionStore } from "./room-arrival-model";
 
 export { opensBesideOnClick, type DoorClick } from "./beside-model";
 
@@ -40,6 +41,25 @@ export function useOpenBesideFirst(): (
   const router = useRouter();
   return (kind, id, href) => {
     if (beside?.open(kind, id)) return;
+    router.push(href);
+  };
+}
+
+/**
+ * The act behind a door known only by its address (a search result, where a
+ * route lands): a room's page opens beside first, without visiting it; any
+ * other page is gone to. A modified click asks for the room's page itself.
+ */
+export function useOpenHref(): (href: string, click?: DoorClick) => void {
+  const openBesideFirst = useOpenBesideFirst();
+  const router = useRouter();
+  return (href, click) => {
+    const room = roomOfPath(href);
+    if (room && (!click || opensBesideOnClick(click))) {
+      openBesideFirst(room.kind, room.id, href);
+      return;
+    }
+    if (room) markFullScreen(sessionStore(), room.kind, room.id);
     router.push(href);
   };
 }
