@@ -41066,8 +41066,10 @@ export interface StartFirstSessionResult {
 }
 declare const START_STEP_IDS: readonly [
 	"start:intent",
+	"start:tools",
+	"start:projects",
+	"start:apps",
 	"start:access",
-	"start:defaults",
 	"start:done"
 ];
 export type StartStepId = (typeof START_STEP_IDS)[number];
@@ -65991,6 +65993,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					total: number;
 				};
 				due: boolean;
+				facts: {
+					projectsCount: number | null;
+					toolsInstalled: number | null;
+					waysIn: number | null;
+				} | null;
 				journey: {
 					completedAt: string | null;
 					createdAt: string;
@@ -66020,7 +66027,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					updatedAt: string;
 					userId: string;
 				} | null;
-				next: "start:access" | "start:defaults" | "start:done" | "start:intent" | null;
+				next: "start:access" | "start:apps" | "start:done" | "start:intent" | "start:projects" | "start:tools" | null;
 				starts: StartCard[] | undefined;
 				steps: StartStepState[];
 			};
