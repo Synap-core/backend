@@ -10,7 +10,8 @@
  *   Called after relationRepo.create() or .delete() in the relations router.
  *
  * No infinite loops because:
- *   - Forward sync writes directly to the relations table (bypasses relations router)
+ *   - Forward sync writes through the relation writer's "property" path
+ *     (services/links/relation-writer.ts), which never reverse-syncs
  *   - Reverse sync writes directly to the entities table (bypasses entity router)
  *   - Neither path triggers the other's sync hook
  */
@@ -131,36 +132,37 @@ export async function syncPropertyToRelations(
       }
     }
 
-    // Create new relation if value set
+    // Create new relation if value set — through THE relation writer, the
+    // same function `relations.create` writes through (its "property" path:
+    // skip an existing edge, else a silent insert; see the table there).
     if (newValue) {
-      // Check for existing to avoid duplicates (no unique constraint on relations)
-      const existing = await db.query.relations.findFirst({
-        where: and(
-          eq(relations.sourceEntityId, entityId),
-          eq(relations.targetEntityId, newValue),
-          eq(relations.type, relTypeSlug)
-        ),
+      const { writeRelation } = await loadRelationWriter();
+      const written = await writeRelation({
+        via: "property",
+        sourceEntityId: entityId,
+        targetEntityId: newValue,
+        type: relTypeSlug,
+        propertySlug: propDef.slug,
+        workspaceId,
+        userId,
       });
-
-      if (!existing) {
-        try {
-          await db.insert(relations).values({
-            userId,
-            workspaceId,
-            sourceEntityId: entityId,
-            targetEntityId: newValue,
-            type: relTypeSlug,
-            metadata: { source: "property_sync", propertySlug: propDef.slug },
-          });
-        } catch (err) {
-          logger.warn(
-            { entityId, newValue, relTypeSlug, err },
-            "Failed to create synced relation"
-          );
-        }
+      if (written.status === "failed") {
+        logger.warn(
+          { entityId, newValue, relTypeSlug, err: written.error },
+          "Failed to create synced relation"
+        );
       }
     }
   }
+}
+
+/**
+ * The writer is loaded on first use, not imported: it imports this module
+ * (the door's reverse sync), and a static import both ways is a cycle that
+ * the many suites mocking this module with `importOriginal` would re-enter.
+ */
+function loadRelationWriter() {
+  return import("../services/links/relation-writer.js");
 }
 
 // ─── Reverse Sync: Relation → Property ────────────────────────────────────
