@@ -68,7 +68,7 @@ export const fr: Catalog<typeof en> = {
   "state.needs_you": "À traiter",
   "state.failing": "En échec",
   "state.needs_moving": "À déplacer",
-  "state.live": "Active",
+  "state.live": "En service",
   "state.paused": "En pause",
   "card.lastArrival": "Dernière arrivée {when}",
   "card.noArrival": "Rien n’est encore arrivé",

@@ -28,10 +28,7 @@ import Link from "next/link";
 import { Suspense, useEffect, useMemo, type ReactNode } from "react";
 import type { GrantRole } from "@synap-core/types/grants";
 import type { ActionRunMode } from "@synap-core/types/governance-rules";
-import {
-  resolveActionRunModeLabel,
-  resolveMemberRoleLabel,
-} from "@synap-core/types/vocabulary";
+import { resolveMemberRoleLabel } from "@synap-core/types/vocabulary";
 import { navHref } from "../../../lib/console-nav";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
@@ -48,15 +45,15 @@ import {
   roleLine,
   roleName,
 } from "../../_lib/access/roles";
-import { MODE_ICON, MODE_TONE } from "../approvals/_lib/approval-line";
+import { VerdictMark } from "../components/verdict-mark";
 import { PageFallback, PageHeader, PageShell } from "../components/page-header";
 import { ResourceRowError } from "../components/resource-row";
-import { StatusPill } from "../components/status-pill";
 import { PERMISSIONS_CATALOGS } from "./_lib/copy";
 import { ROLE_GRID, RoleCard } from "./_lib/role-card";
 import { SynapAiBanner } from "./_lib/synap-ai-banner";
 import { useCreateRole } from "./_lib/use-create-role";
 import { useRolesData } from "./_lib/use-roles";
+import { SectionTitle } from "../components/section-title";
 
 /** The order the exceptions are counted in: the strongest first. */
 const MODES: readonly ActionRunMode[] = ["never", "ask", "auto"];
@@ -240,18 +237,13 @@ function PermissionsInner() {
           // One row of counted verdicts, each a door to Exceptions filtered.
           <div className="flex flex-wrap items-center gap-2">
             {MODES.map((mode) => {
-              const Icon = MODE_ICON[mode];
               return (
                 <Link
                   key={mode}
                   href={navHref("approvals", { verdict: VERDICT_OF[mode] })}
                   className="inline-flex min-h-9 items-center gap-2 rounded-xl bg-foreground/[0.04] py-1.5 pl-1.5 pr-3 ring-1 ring-inset ring-foreground/10 transition-colors hover:bg-foreground/[0.07] focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
                 >
-                  <StatusPill
-                    kind={MODE_TONE[mode]}
-                    label={resolveActionRunModeLabel(mode, locale)}
-                    icon={Icon}
-                  />
+                  <VerdictMark mode={mode} />
                   <span className="text-[14px] font-medium tabular-nums text-foreground">
                     {rules.isSuccess ? counts[mode] : "–"}
                   </span>
@@ -310,14 +302,7 @@ function Section({
   return (
     <section aria-label={title} className="mb-8 flex flex-col gap-3">
       <div className="flex items-baseline justify-between gap-3">
-        <h2 className="flex items-baseline gap-1.5 text-[14px] font-medium tracking-tight text-foreground">
-          {title}
-          {tally ? (
-            <span className="text-[13px] tabular-nums text-foreground/45">
-              {tally}
-            </span>
-          ) : null}
-        </h2>
+        <SectionTitle as="h2" title={title} count={tally} />
         {door ? (
           <Link
             href={door.href}
