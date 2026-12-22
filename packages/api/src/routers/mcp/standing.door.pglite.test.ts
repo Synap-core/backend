@@ -379,7 +379,10 @@ describe("the reply carries the standing rules", () => {
     h.focus = SPACE_A;
     const focused = await call("synap_orient", {});
     expect(focused.standing!.text).toContain("- Answer in French.");
-    expect(focused.standing!.version).toBe(pinned.standing!.version);
+    // The words, not the version: the space's generated "how we work here"
+    // skill (hub getSkills) is named only when its read beats its wait, and
+    // the version covers the every-turn skills too.
+    expect(focused.standing!.text).toBe(pinned.standing!.text);
   });
 
   it("start_session: the rules of the session's own space, stamped session-start", async () => {
@@ -429,7 +432,8 @@ describe("the reply carries the standing rules", () => {
   it("the tool: the same words, stamped on-request; a session's space by its id", async () => {
     const viaOrient = await call("synap_orient", { workspaceId: SPACE_A });
     const out = await standingTool({}, { requestedWorkspaceId: SPACE_A });
-    expect(out.standing).toEqual(viaOrient.standing);
+    expect(out.standing!.status).toBe("served");
+    expect(out.standing!.text).toBe(viaOrient.standing!.text);
     const channels = (await stamps()).map((r) => r.channel);
     expect(channels).toEqual(["on-request", "orient"]);
     expect(await standingTool({ sessionId: "not-a-session" })).toMatchObject({
@@ -491,6 +495,11 @@ describe("who gets nothing, and what they are told", () => {
 
 describe("standingVersion: no repeat", () => {
   it("the current version: unchanged, no words, the stamp left as it was", async () => {
+    // A session in no space: the version covers only what this test pins.
+    h.replies.synap_start_session = JSON.stringify({
+      status: "created",
+      session: { id: SESSION, workspaceId: null },
+    });
     const first = await call("synap_orient", {});
     const version = first.standing!.version!;
     await h.client!.query(
