@@ -121,8 +121,10 @@ async function seedOwed(
   };
   await q(
     `insert into focus_sessions (id, user_id, workspace_id, goal, title, status, expected_outputs, agent_ids, metadata, criteria, created_at, updated_at, started_at)
-     values ($1,$2,$3,$4,$4,'active',$5::jsonb,'{}','{}'::jsonb,'[]'::jsonb,now(),now(),now())`,
-    [randomUUID(), user, ws, label, JSON.stringify([slot])]
+     values ($1,$2,$3,$4,$6,'active',$5::jsonb,'{}','{}'::jsonb,'[]'::jsonb,now(),now(),now())`,
+    // goal and title get a parameter each: one text/varchar parameter has no
+    // single deduced type.
+    [randomUUID(), user, ws, label, JSON.stringify([slot]), label]
   );
 }
 

@@ -42,6 +42,7 @@ import {
 } from "../../access/grant-door-fence.js";
 import type { Context } from "../../types/context.js";
 import { accessScopeWhere } from "../../utils/project-scope.js";
+import { viewsShownWhere } from "../extensions/hidden.js";
 import { viewReadableWhere } from "../../utils/view-visibility.js";
 
 /** Opened rows looked at: some may name a record since deleted or unshared. */
@@ -167,7 +168,9 @@ export async function readRecentOpened(
           .where(
             and(
               inArray(views.id, viewIds),
-              viewReadableWhere(userId, undefined)
+              viewReadableWhere(userId, undefined),
+              // A LIST a person browses: an off extension's views are out.
+              await viewsShownWhere()
             )
           ),
   ]);
