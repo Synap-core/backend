@@ -266,7 +266,9 @@ export interface RendererBundleCell {
   /**
    * The inputs it draws beyond the object itself (frame contract v9,
    * `cell-bridge/proposed-input.ts`): `"proposed"` = it draws the object as
-   * a pending request would leave it (`CellFrameInitContext.proposed`). A
+   * a pending request would leave it (`CellFrameInitContext.proposed`);
+   * `"proposed-edit"` (contract 53) = it draws a document change over the
+   * stored text, with the hunks (`content.before`, `content.hunks`). A
    * host passes an input ONLY to a cell that declares it. Absent: none.
    */
   inputs?: CellFrameInput[];

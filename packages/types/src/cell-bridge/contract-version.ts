@@ -422,5 +422,15 @@
  *      reason), and a show carries `dictation` (`available` or
  *      `unavailable`). A host on 51 sends no `dictation`, so a cell that
  *      draws a microphone draws none there.
+ *  53  a document CHANGE drawn in the document's own editor (plan
+ *      8516bc85, slice 1; `proposed-input.ts`): a cell may declare the input
+ *      `proposed-edit` (`CELL_FRAME_INPUTS`), and only then its init carries
+ *      `proposed` with `content.before` (the stored body the change was
+ *      computed on) and `content.hunks` (`{ id, old, new }`); the frame
+ *      posts what the person staged as `synap:context-update` meta
+ *      (`parseProposedDecisions`). A bundle that declares it needs 53: a pod
+ *      on 52 refuses the unknown input name, so it holds the bundle. From 53
+ *      the shape also holds the declarable inputs' new name and the decision
+ *      words (`CELL_FRAME_PROPOSED_DECISIONS`).
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 52;
+export const CELL_BRIDGE_CONTRACT_VERSION = 53;

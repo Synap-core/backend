@@ -17,6 +17,7 @@ import {
   COMMAND_BAR_PAGES_MAX,
   FRAME_COMMAND_BAR_MESSAGE_TYPES,
   CELL_FRAME_INPUTS,
+  CELL_FRAME_PROPOSED_DECISIONS,
   CELL_FRAME_PAGE_INIT_FIELDS,
   CHAT_MENTIONABLE_KINDS,
   FRAME_CHAT_MESSAGE_TYPES,
@@ -134,6 +135,8 @@ import {
  * kinds `run` and `agent`.
  * 51 adds the palette door, the read `palette.search` (one of the pod-wide
  * lens ops and of the ops a project's page reads once).
+ * 53 adds the input `proposed-edit` (`inputs`) and, from 53, the decision
+ * words an edit's frame posts (`proposedDecisions`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -183,6 +186,9 @@ const RECORDED_SHAPES: Record<number, string> = {
   50: "2429a9fd0889b33c9d74d7919e31ee5dcb17020cb19be6161b01e44c629c756f",
   51: "202c857f930a0e591c7b29a097fd68531456620cbf75461aa1ee9b7b369738a8",
   52: "10044fa41d0def44ae5e2d0fb33f968c03cfa1271e0b678975638f89ec30e0be",
+  // 53: recorded from CI's first run (the Mac runs no tests): replace with the
+  // hash the shape test prints.
+  53: "pending",
 };
 
 describe("the frame contract's version", () => {
@@ -203,6 +209,7 @@ describe("the frame contract's version", () => {
           openKinds: FRAME_OPEN_KINDS,
           inputs: CELL_FRAME_INPUTS,
           proposedOps: CELL_FRAME_PROPOSED_OPS,
+          proposedDecisions: CELL_FRAME_PROPOSED_DECISIONS,
           kitLayerEmbedding: FRAME_KIT_LAYER_EMBEDDING,
           proposedContent: CELL_FRAME_PROPOSED_CONTENT_FORMATS,
           modules: FRAME_MODULE_MESSAGE_TYPES,
@@ -268,13 +275,19 @@ describe("the frame contract's version", () => {
 
   it("is at least 9 from the proposed input on (a cell declares it, only then its init carries it)", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(9);
-    expect(CELL_FRAME_INPUTS).toEqual(["proposed"]);
+    expect(CELL_FRAME_INPUTS).toEqual(["proposed", "proposed-edit"]);
     expect(CELL_FRAME_PROPOSED_OPS).toEqual([
       "create",
       "update",
       "delete",
       "move",
     ]);
+  });
+
+  it("is at least 53 from the proposed edit on (a document change drawn in its own editor, decided at the hunk)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(53);
+    expect(CELL_FRAME_INPUTS).toContain("proposed-edit");
+    expect(CELL_FRAME_PROPOSED_DECISIONS).toEqual(["accept", "reject"]);
   });
 
   it("is at least 29 from the count door on (entities.count: the list's params, no page)", () => {
