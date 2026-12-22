@@ -91,7 +91,7 @@ export function switchOffEffect(adds: Adds): {
 /** The items the pod matched by their name only, not by who installed them. */
 export function matchedByName(adds: Adds): string[] {
   return [...adds.views, ...adds.processes, ...adds.automations]
-    .filter((i) => i.matchedByName && i.name === "")
+    .filter((i) => i.matchedByName)
     .map((i) => i.name);
 }
 
