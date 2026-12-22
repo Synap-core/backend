@@ -15,7 +15,10 @@ import {
   buildRequestFromProposal,
   type Proposal,
 } from "@synap-core/types/proposals";
-import { buildObjectActionTitle } from "@synap-core/types/vocabulary";
+import {
+  buildObjectActionTitle,
+  resolveObjectNoun,
+} from "@synap-core/types/vocabulary";
 import * as display from "../display.js";
 import {
   collapseProposalsToClusters,
@@ -293,6 +296,51 @@ describe('a cluster row names its target when the payload does not (live: 57 bar
     expect(cluster!.count).toBe(2);
     expect(signalFromCluster(cluster!).title).toBe(
       'Update Change "backend#2063"'
+    );
+  });
+
+  it("a space update names the space and what it sets", () => {
+    const space = row({
+      targetType: "workspace",
+      data: {
+        data: {
+          id: TARGET,
+          operation: "set_primary_surface",
+          primarySurface: { kind: "document" },
+        },
+        summary: "Update Space",
+      },
+      resolvedTarget: { name: "Pensée", kind: null },
+    });
+    expect(titleOf(space)).toBe('Set primary surface on "Pensée"');
+    // Two requests in one card: neither one's field.
+    const [cluster] = collapseProposalsToClusters([
+      space,
+      { ...space, id: "p2" },
+    ]);
+    expect(cluster!.count).toBe(2);
+    expect(signalFromCluster(cluster!).title).toBe('Update Space "Pensée"');
+  });
+
+  it("a playbook update names the fields it changes", () => {
+    const playbook = (patch: Record<string, unknown>) =>
+      titleOf(
+        row({
+          targetType: "playbook",
+          data: { data: { id: TARGET, __editBase: {}, ...patch } },
+          resolvedTarget: { name: "Ship a change", kind: null },
+        })
+      );
+    const noun = resolveObjectNoun("playbook");
+    expect(playbook({ goalTemplate: "g", stages: [] })).toBe(
+      'Set goal template, stages on "Ship a change"'
+    );
+    // Attaching an automation sets no field, and a rename shows the new name.
+    expect(playbook({ name: "Ship a change", addAutomationId: TARGET })).toBe(
+      `Update ${noun} "Ship a change"`
+    );
+    expect(playbook({ name: "New name", goalTemplate: "g" })).toBe(
+      `Update ${noun} "New name"`
     );
   });
 

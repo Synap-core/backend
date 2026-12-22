@@ -567,7 +567,9 @@ function headingOf(row: TitleReadingRow, sole = true): string | null {
     },
     request.data
   );
-  return read.generic ? null : read.heading;
+  // A card grouping several requests never names one request's fields.
+  if (read.generic || (!sole && read.setsProperties)) return null;
+  return read.heading;
 }
 
 interface ClusterAccumulator {

@@ -43,6 +43,7 @@ import { describeMarketInstallProposal } from "./market-install.js";
 import { proposalsT } from "../copy.js";
 import {
   buildObjectActionTitle,
+  humanizeToken,
   resolveActionLabel,
 } from "../../vocabulary/index.js";
 import { captureTitle, captureView } from "./capture.js";
@@ -71,8 +72,8 @@ export interface ProposalHeading {
    */
   generic: boolean;
   /**
-   * The heading names the properties of ONE request's update (`Set session on
-   * "X"`). A card grouping several requests must not say it: it would name the
+   * The heading names what ONE request's update sets (`Set session on "X"`:
+   * an entity's properties, a process's or space's fields). A card grouping several requests must not say it: it would name the
    * first request's keys for all of them.
    */
   setsProperties: boolean;
@@ -105,6 +106,40 @@ function propertySetKeys(
   return named.every((l): l is string => !!l)
     ? named.map((l) => l.toLowerCase())
     : null;
+}
+
+/** Payload keys that address the target or pick the write, never a change. */
+const ADDRESS_KEYS = new Set(["id", "playbookId", "workspaceId", "operation"]);
+/** Space operations whose other keys ARE the fields they set. */
+const SPACE_FIELD_OPERATIONS = new Set([
+  "set_primary_surface",
+  "set_identity_icon",
+  "set_intelligence_service",
+]);
+
+/**
+ * The fields a process or space update sets, at most three, spelled by the
+ * vocabulary door. Null (the generic update) for a rename (it shows the name it
+ * asks for), an attach/enrol, and any operation that is not a field write.
+ */
+function changedFieldNames(
+  p: { targetType?: string | null; proposalType?: string | null },
+  payload: unknown
+): string[] | null {
+  if (p.targetType !== "playbook" && p.targetType !== "workspace") return null;
+  const type = String(p.proposalType ?? "");
+  if (type.slice(type.lastIndexOf(".") + 1) !== "update") return null;
+  if (!payload || typeof payload !== "object") return null;
+  const { operation } = payload as { operation?: unknown };
+  if (operation !== undefined && !SPACE_FIELD_OPERATIONS.has(String(operation)))
+    return null;
+  const keys = Object.keys(payload).filter(
+    (k) => !ADDRESS_KEYS.has(k) && !k.startsWith("__")
+  );
+  if (keys.length === 0 || keys.length > 3) return null;
+  if (keys.some((k) => /^(name$|(add|remove|enroll|unenroll)[A-Z])/.test(k)))
+    return null;
+  return keys.map((k) => humanizeToken(k.replace(/Id$/, "")).toLowerCase());
 }
 
 export function proposalHeading(
@@ -216,10 +251,13 @@ export function proposalHeading(
     !special && name && readingKindOf(p) === "release"
       ? proposalsT()("proposals.reading.release.heading", { name })
       : null;
-  // An update that only sets properties says which, on what: `Set session on
-  // "<PR title>"`, never a bare "Update" over a name-less row.
+  // An update that only sets properties or fields says which, on what: `Set
+  // session on "<PR title>"`, never a bare "Update" that says nothing.
   const setProps =
-    !special && name ? propertySetKeys(p, payload, p.propertyLabels) : null;
+    !special && name
+      ? (propertySetKeys(p, payload, p.propertyLabels) ??
+        changedFieldNames(p, payload))
+      : null;
   const setTitle =
     setProps && name
       ? proposalsT()("proposals.reading.setProperty.heading", {
