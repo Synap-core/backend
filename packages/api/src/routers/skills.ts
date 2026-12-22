@@ -50,6 +50,7 @@ import {
 } from "../services/skills/skill-write-authority.js";
 import { alwaysSkillBudgetWarningsOnEdit } from "../services/skills/template-skills.js";
 import { ruleNotExpiredWhere } from "../services/rules/expiry.js";
+import { everyTurnSkillFits } from "@synap-core/types/space-brief";
 import { ruleSentenceSchema } from "../services/rules/sentence-schema.js";
 import {
   ruleEditFieldsSchema,
@@ -557,6 +558,34 @@ function isDefinitionApplier(ctx: unknown): boolean {
   );
 }
 
+/** "Every turn" is an instruction's delivery, and only for one that fits. */
+function assertMayBeEveryTurn(
+  kind: string,
+  skill: { name: string; description?: string | null; body?: string | null }
+): void {
+  if (kind !== "instruction") {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "Only an instruction skill can be sent every turn.",
+    });
+  }
+  if (!everyTurnSkillFits(skill)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "This skill is too long to send every turn. Shorten it, or keep it loaded when it fits.",
+    });
+  }
+}
+
+/** Does this metadata patch turn "every turn" on where it was off? */
+function everyTurnWidened(
+  patch: Record<string, unknown> | undefined,
+  existing: Record<string, unknown> | null
+): boolean {
+  return patch?.autoLoad === true && existing?.autoLoad !== true;
+}
+
 /**
  * The base of a skill edit: the fingerprint of every column it writes and of
  * every metadata key it patches, as the skill stands when the edit is filed.
@@ -595,6 +624,11 @@ export const skillsRouter = router({
            * `workspaceId`, a space's skills are not listed. Wins over `workspaceId`.
            */
           allSpaces: z.boolean().optional(),
+          /**
+           * Also list expired rules: an owner-facing list keeps them, to renew
+           * or delete them. Omitted (every agent read), they are out.
+           */
+          includeExpired: z.boolean().optional(),
           limit: z.number().min(1).max(100).default(50),
           offset: z.number().min(0).default(0),
         })
@@ -604,10 +638,14 @@ export const skillsRouter = router({
       const userId = requireUserId(ctx.userId);
       const conditions: SQL[] = [];
 
+      const includeExpired = input?.includeExpired === true;
       conditions.push(
         input?.allSpaces
-          ? visibleSkillsWhere(userId, undefined, { allSpaces: true })
-          : visibleSkillsWhere(userId, input?.workspaceId)
+          ? visibleSkillsWhere(userId, undefined, {
+              allSpaces: true,
+              includeExpired,
+            })
+          : visibleSkillsWhere(userId, input?.workspaceId, { includeExpired })
       );
       // An EXPIRED rule must stop acting. This is the read the IS
       // `dynamic-skill-loader` reaches through `/agent-skills/executable`, so
@@ -617,7 +655,7 @@ export const skillsRouter = router({
       // NOTE: deliberately NOT applied to `GET /api/hub/rules` — the owner must
       // still SEE an expired rule to renew or delete it. Expiry stops a rule
       // from ACTING, it does not hide it.
-      conditions.push(ruleNotExpiredWhere());
+      if (!includeExpired) conditions.push(ruleNotExpiredWhere());
 
       if (input?.kind) {
         conditions.push(eq(skills.kind, input.kind));
@@ -656,6 +694,8 @@ export const skillsRouter = router({
         workspaceId: z.string().uuid().optional(),
         /** Resolve it in any space the reader can see (a page reached by id alone). */
         allSpaces: z.boolean().optional(),
+        /** An owner-facing page opens an expired rule too, to renew it. */
+        includeExpired: z.boolean().optional(),
       })
     )
     .query(async ({ ctx, input }) => {
@@ -664,8 +704,13 @@ export const skillsRouter = router({
         where: and(
           eq(skills.id, input.id),
           input.allSpaces
-            ? visibleSkillsWhere(userId, undefined, { allSpaces: true })
-            : visibleSkillsWhere(userId, input.workspaceId)
+            ? visibleSkillsWhere(userId, undefined, {
+                allSpaces: true,
+                includeExpired: input.includeExpired === true,
+              })
+            : visibleSkillsWhere(userId, input.workspaceId, {
+                includeExpired: input.includeExpired === true,
+              })
         ),
       });
 
@@ -1416,6 +1461,12 @@ export const skillsRouter = router({
          *  so a published fix can reconcile the installed skill. */
         metadata: z.record(z.string(), z.unknown()).optional(),
         /**
+         * An instruction skill's delivery: `true` = its words are sent every
+         * turn (`metadata.autoLoad`, what the IS honours), `false` or absent =
+         * loaded when the work calls for it.
+         */
+        everyTurn: z.boolean().optional(),
+        /**
          * A proof of presence for `skill:new:<name>` (W3 slice 3): a skill
          * this door would create ON is born on only with it (or in report
          * mode).
@@ -1507,10 +1558,14 @@ export const skillsRouter = router({
       assertSkillCodeAllowed(kind, input.code, input.executionMode);
       // A box skill carries its declaration in `metadata.box`, normalised
       // here so the proposal, the review and the stored row read ONE shape.
+      if (input.everyTurn) assertMayBeEveryTurn(kind, input);
       const metadata = boxSkillMetadata({
         executionMode: input.executionMode,
         kind,
-        metadata: input.metadata,
+        metadata:
+          input.everyTurn === undefined
+            ? input.metadata
+            : { ...input.metadata, autoLoad: input.everyTurn },
       });
 
       // A declared tool must exist and be visible to the author NOW — a
@@ -1798,6 +1853,11 @@ export const skillsRouter = router({
          * skill's baseline could never advance past the first reconcile.
          */
         metadata: z.record(z.string(), z.unknown()).optional(),
+        /**
+         * The delivery, as on `create` (`metadata.autoLoad`). An agent turning
+         * it ON widens what is put in every prompt: it re-earns approval.
+         */
+        everyTurn: z.boolean().optional(),
         /** WHY — shown to the reviewer when an agent's edit is proposed. */
         reasoning: z.string().max(2000).optional(),
         /**
@@ -1818,11 +1878,18 @@ export const skillsRouter = router({
         id,
         agentUserId: _agentUserId,
         reasoning,
-        metadata: metadataPatch,
+        metadata: rawMetadataPatch,
+        everyTurn,
         requiredToolIds: requestedToolIds,
         __editBase: filedBase,
         ...updateData
       } = input;
+      // The delivery lives in the bag, so it is patched (and replayed from an
+      // approved proposal) as metadata.
+      const metadataPatch =
+        everyTurn === undefined
+          ? rawMetadataPatch
+          : { ...rawMetadataPatch, autoLoad: everyTurn };
 
       // Verify skill exists and user has access (owner or pod-scoped)
       const existingSkill = await ctx.db.query.skills.findFirst({
@@ -1863,6 +1930,13 @@ export const skillsRouter = router({
       const writtenKind = skillKindAfterUpdate(input, existingSkill.kind);
       const writtenMode = input.executionMode ?? existingSkill.executionMode;
       assertSkillCodeAllowed(writtenKind, input.code, writtenMode);
+      if (everyTurn) {
+        assertMayBeEveryTurn(writtenKind, {
+          name: input.name ?? existingSkill.name,
+          description: input.description ?? existingSkill.description,
+          body: input.body ?? existingSkill.body,
+        });
+      }
       // `category: "rule"` makes a skill a rule, pushed into every piece of
       // work in its scope (decision D1). Refused before the gate, so no
       // proposal is filed for a change that could never apply.
@@ -2005,6 +2079,13 @@ export const skillsRouter = router({
         // only the author's own edit keeps the approval it had.
         (updateData.body !== undefined &&
           (!!actingAgentUserId || existingSkill.userId !== userId)) ||
+        // An agent turning "every turn" on puts the words in front of every
+        // agent on every turn: more reach than the person approved.
+        (!!actingAgentUserId &&
+          everyTurnWidened(
+            metadataPatch as Record<string, unknown> | undefined,
+            existingSkill.metadata as Record<string, unknown> | null
+          )) ||
         // Widening the sandbox's egress allowlist is an execution change: it is
         // what decides which hosts an approved skill may reach. It cannot ride
         // in `RE_APPROVAL_FIELDS` because `metadata` is peeled off `updateData`

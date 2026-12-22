@@ -47,6 +47,8 @@ import {
   type PackItemDecision,
 } from "./cleanup-pack-model";
 import { proposalPageT } from "./copy";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
+import { readableError } from "../../../lib/format";
 
 type T = ReturnType<typeof proposalPageT>;
 
@@ -281,7 +283,9 @@ function PackRow({
   t: T;
 }) {
   const refused =
-    row.outcome?.outcome === "refused" ? row.outcome.reason : undefined;
+    row.outcome?.outcome === "refused"
+      ? readableError(row.outcome.reason)
+      : undefined;
   return (
     <li data-pack-item={row.ref} className="flex min-w-0 flex-col gap-1 py-2.5">
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
@@ -386,26 +390,16 @@ export function CleanupPackReview({
 
   if (review.readFailed) {
     return (
-      <section
-        role="alert"
-        data-pack-read-failed=""
-        className="flex flex-col items-start gap-2 rounded-lg bg-status-down/5 px-4 py-3.5 ring-1 ring-inset ring-status-down/25"
-      >
-        <h2 className="font-heading text-[15px] font-medium text-foreground">
-          {t("pack.readFailed")}
-        </h2>
-        <p className="text-[12.5px] text-foreground/75">
-          {t("pack.readFailedHint")}
-        </p>
-        <Button
-          size="sm"
-          variant="flat"
-          radius="md"
-          className="h-7 px-2.5 text-[12.5px]"
-          onPress={() => void utils.proposals.get.invalidate()}
-        >
-          {t("pack.retry")}
-        </Button>
+      <section data-pack-read-failed="">
+        <ResourceRowError
+          message={t("pack.readFailed")}
+          hint={
+            <p className="text-[12.5px] text-foreground/75">
+              {t("pack.readFailedHint")}
+            </p>
+          }
+          onRetry={() => void utils.proposals.get.invalidate()}
+        />
       </section>
     );
   }

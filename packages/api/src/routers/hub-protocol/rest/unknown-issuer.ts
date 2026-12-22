@@ -36,13 +36,9 @@ import jwt from "jsonwebtoken";
 import type { Context } from "hono";
 import {
   db,
-  eq,
-  and,
-  inArray,
-  workspaces,
-  workspaceMembers,
   eventRepository,
   TrustedIssuerService,
+  podAdmins,
 } from "@synap/database";
 import { NotificationService } from "../../../notifications/NotificationService.js";
 import {
@@ -129,22 +125,14 @@ async function notifyAdminsOfPendingIssuer(
   derivedDisplayName: string
 ): Promise<void> {
   try {
-    const podAdminWorkspace = await db.query.workspaces.findFirst({
-      where: eq(workspaces.systemSlug, "pod-admin"),
-      columns: { id: true },
-    });
-    if (!podAdminWorkspace) return;
-    const admins = await db.query.workspaceMembers.findMany({
-      where: and(
-        eq(workspaceMembers.workspaceId, podAdminWorkspace.id),
-        inArray(workspaceMembers.role, ["admin", "owner"])
-      ),
-      columns: { userId: true },
-    });
+    // THE reader of the pod role (R3 W2). The notice is still homed in the
+    // Pod Admin space until it is retired (W5: pod-level).
+    const { spaceId, admins } = await podAdmins(db);
+    if (!spaceId) return;
     for (const admin of admins) {
       await NotificationService.create({
         type: "system.issuer_pending_approval",
-        workspaceId: podAdminWorkspace.id,
+        workspaceId: spaceId,
         userId: admin.userId,
         sourceType: "system",
         sourceId: issuer.id,

@@ -497,7 +497,7 @@ describe("an agent updates an installed space through synap_apply_package_update
     expect(byLabel["Fields added"]).toEqual(["change.state"]);
     expect(byLabel["Views added"]).toEqual(["Changes by state"]);
     expect(byLabel["Automations replaced by the template's copy"]).toEqual([
-      "Triage inbox: this space's copy differs from the template (description, status) and is overwritten; it is paused now, the template sets it active",
+      "Triage inbox: this space's copy differs from the template (description) and is overwritten; it stays paused",
     ]);
     expect(byLabel["Space capabilities removed"]).toEqual(["chat"]);
     expect(byLabel["Existing records"]).toMatch(/^None changed/);

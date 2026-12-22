@@ -9,6 +9,9 @@
  *     rule the turn skips (`skipped: "too-long" | "no-room"`).
  *   knowhow.reachesNow({ skillId }) → ReachesNow
  *     the spaces it applies in and every agent it reaches now.
+ *   knowhow.overview() → KnowhowOverview
+ *     every skill and rule the viewer can see, each with its delivery, why,
+ *     and the agents it reaches now: see `services/knowhow/overview.ts`.
  *
  * READ-ONLY, and a mirror only of what the doors that feed an agent return:
  * see `services/knowhow/agent-reach.ts`. Floors: the agent roster
@@ -26,6 +29,8 @@ import {
   readAgentReach,
   readReachesNow,
 } from "../services/knowhow/agent-reach.js";
+import { readKnowhowOverview } from "../services/knowhow/overview.js";
+import { AccessContext } from "../access/context.js";
 
 function notFound(err: unknown): never {
   if (err instanceof ReachNotFound)
@@ -49,6 +54,13 @@ export const knowhowRouter = router({
         workspaceId: input.workspaceId ?? null,
       }).catch(notFound)
     ),
+
+  overview: protectedProcedure.query(async ({ ctx }) =>
+    readKnowhowOverview({
+      viewerUserId: requireUserId(ctx.userId),
+      access: AccessContext.from(ctx),
+    })
+  ),
 
   reachesNow: protectedProcedure
     .input(z.object({ skillId: z.string().uuid() }))

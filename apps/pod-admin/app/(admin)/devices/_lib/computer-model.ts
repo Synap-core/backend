@@ -38,13 +38,14 @@ import {
   resolveComputerBelongsToLabel,
   resolveWorkProtocolLabel,
   sentenceCaseLabel,
+  resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
 import {
   AGENT_ADD_REFUSALS,
   type AgentAddRefusal,
 } from "@synap-core/types/host-jobs";
 import type { SubjectEventLike } from "../../../_lib/object/subject-activity";
-import type { StatusKind } from "../../components/status-pill";
+import type { StatusKind, StatusMark } from "../../components/status-pill";
 
 // The key rule, the "never seen" words, the OS names and the commands are the
 // ONE computer rule (`@synap-core/types/computers`), shared with the desktop
@@ -168,18 +169,27 @@ const KEY_PILL: Record<ComputerKeyState, StatusKind> = {
  * lapse is amber and says how long it has (the computer renews it on its own
  * at `synap login`); a lapsed key failed; a revoked one is simply off.
  *
- * `withDetail` is for a pill with room (the computer's own header): an active
- * key then adds the shared rule's detail, "Active · 12 days left".
+ * An active key is quiet (a dot, no word). `withDetail` is for a mark with
+ * room (the computer's own header): it then adds the shared rule's detail,
+ * "12 days left".
  */
 export function keyStatus(
   key: ComputerKeyLike | null,
   now: number = Date.now(),
   { withDetail = false }: { withDetail?: boolean } = {}
-): { kind: StatusKind; label: string } {
+): StatusMark {
   const { state, label, detail } = computerKeyRead(key, now);
+  // A live key is the default: a quiet dot, its days left where there is room.
+  if (state === "active")
+    return {
+      kind: "healthy",
+      label: resolveStatusLabel("works"),
+      quiet: true,
+      time: withDetail ? detail : null,
+    };
   return {
     kind: KEY_PILL[state],
-    label: withDetail && detail ? `${label} · ${detail}` : label,
+    label,
   };
 }
 
@@ -190,14 +200,16 @@ export type ComputerFilter =
 
 export const COMPUTER_FILTERS: ReadonlyArray<{
   key: ComputerFilter;
-  label: string;
-}> = [
-  { key: "all", label: "All" },
-  { key: "active", label: "Active" },
-  { key: "expiring", label: "Expiring" },
-  { key: "expired", label: "Expired" },
-  { key: "revoked", label: "Revoked" },
-];
+  readonly label: string;
+}> = (["all", "active", "expiring", "expired", "revoked"] as const).map(
+  (key) => ({
+    key,
+    // Read at draw time, in the catalog language of the moment.
+    get label() {
+      return computersT()(`filter.${key}`);
+    },
+  })
+);
 
 /** `?status=` → a filter; anything unknown is the default. */
 export function computerFilterOf(

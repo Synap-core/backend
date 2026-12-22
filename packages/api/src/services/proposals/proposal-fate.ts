@@ -25,7 +25,10 @@ import {
   type SQL,
 } from "@synap/database";
 import { isUuid } from "@synap-core/types/property-render";
-import { proposalEnded } from "@synap-core/types/proposals/ended";
+import {
+  isKeptByPerson,
+  proposalEnded,
+} from "@synap-core/types/proposals/ended";
 import {
   OUTBOUND_SEND_PROPOSAL_TYPES,
   REVIEW_LATER_AFTER_MS,
@@ -48,7 +51,7 @@ import {
 export interface ProposalFateRow {
   proposalType: string;
   targetType: string;
-  /** Read only for a capability run's `verbId` (its class). */
+  /** Read for a capability run's `verbId` (its class) and a person's keep. */
   data?: unknown;
   createdAt: Date | string;
   sessionId?: string | null;
@@ -86,7 +89,9 @@ function proposalFateInput(
     now,
     lastRevisedAt: lastRevisedAt(row.revisionHistory),
     lastSetAsideUntil: row.lastSetAsideUntil ?? null,
-    waits: row.waits ?? null,
+    // One a person reopened never ends unanswered (the sweep skips it), so it
+    // gets no end date either.
+    waits: isKeptByPerson(row.data) || (row.waits ?? null),
   };
 }
 

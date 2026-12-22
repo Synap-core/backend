@@ -20,7 +20,7 @@ import { runWithGrant, type KeyGrant } from "@synap/database";
 const h = vi.hoisted(() => ({
   ranked: [] as unknown[],
   rankedThrows: false,
-  overlayRows: [] as Array<{ profileId: string | null }>,
+  facts: {} as Record<string, Set<string>>,
   playbooks: [] as Array<Record<string, unknown>>,
   playbooksThrow: false,
   playbookInput: null as null | Record<string, unknown>,
@@ -41,11 +41,26 @@ vi.mock("@synap/database", async (importOriginal) => {
   return {
     ...actual,
     db: {
-      selectDistinct: () => chain(() => h.overlayRows),
       select: () => chain(() => []),
     },
   };
 });
+
+// The facts have their own test (`profiles/space-relevance.pglite.test.ts`);
+// the RULE over them is the real one.
+vi.mock("../profiles/space-relevance.js", () => ({
+  readSpaceKindFacts: async (_reader: unknown, workspaceId: string) => ({
+    workspaceId,
+    grantedKindIds: new Set(),
+    overlaidKindIds: new Set(),
+    producedKinds: new Set(),
+    playbookKinds: new Set(),
+    recordKinds: new Set(),
+    viewKindIds: new Set(),
+    toldKinds: "all",
+    ...h.facts,
+  }),
+}));
 
 vi.mock("./start-here.js", () => ({
   readRankedLensProfiles: async () => {
@@ -164,7 +179,10 @@ beforeEach(() => {
     row("team-member", { workspaceId: WS, profileKind: "role" }),
   ];
   h.rankedThrows = false;
-  h.overlayRows = [{ profileId: "id-person" }, { profileId: null }];
+  h.facts = {
+    overlaidKindIds: new Set(["id-person"]),
+    recordKinds: new Set(["id-note", "id-brand-color", "id-brand-identity"]),
+  };
   h.playbooks = [
     {
       id: "pb-own",
@@ -208,6 +226,25 @@ describe("buildSpaceBrief", () => {
     expect(asset.entityCount).toBe(0);
     expect(asset.description).toMatch(/^Reusable visual or media asset/);
     expect(brief.keyKindsTotal).toBeUndefined();
+  });
+
+  it("lists every kind THE relevance rule calls own or used, even with no records", async () => {
+    h.ranked = ["made", "worked", "granted", "viewed", "knowledge"].map((s) =>
+      row(s)
+    );
+    h.facts = {
+      producedKinds: new Set(["made"]),
+      playbookKinds: new Set(["worked"]),
+      grantedKindIds: new Set(["id-granted"]),
+      viewKindIds: new Set(["id-viewed"]),
+    };
+    const kinds = (await build()).keyKinds as Array<{ slug: string }>;
+    expect(kinds.map((k) => k.slug)).toEqual([
+      "made",
+      "worked",
+      "granted",
+      "viewed",
+    ]);
   });
 
   it("carries the template's onboarding: purpose, persona, expertise, collect", async () => {
@@ -300,7 +337,7 @@ describe("buildSpaceBrief", () => {
 
   it("omits empty sections entirely — no nulls, no empty arrays", async () => {
     h.ranked = [row("knowledge"), row("deal", { workspaceId: OTHER })];
-    h.overlayRows = [];
+    h.facts = {};
     h.playbooks = [];
     const brief = await build({
       id: WS,

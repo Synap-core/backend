@@ -422,5 +422,20 @@
  *      reason), and a show carries `dictation` (`available` or
  *      `unavailable`). A host on 51 sends no `dictation`, so a cell that
  *      draws a microphone draws none there.
+ *  53  a new conversation from a frame (plan "one input, next" 336c184e,
+ *      lane A1; founder decisions D1 and D3, 21 Dec 2026; `chat-turn.ts`):
+ *      `synap:turn:send` gains `newConversation` (true: the pod makes a NEW
+ *      room for this question, in the space and project of the HOST's page,
+ *      pod-wide on a page with no space; its id comes back in the turn's
+ *      `start` event) and `channelId` (keep talking in a channel the host
+ *      gave the frame: the page's, or a new conversation's from its
+ *      `start`). A send naming a channel the host did not give, or asking for
+ *      a new conversation where the host starts none, is answered
+ *      `failed: no-access`. Only the command bar's host starts new
+ *      conversations, for a cell whose installed row declares `chat.send`.
+ *      A bundle that sends either field needs 53: a host on 52 drops both
+ *      and sends in the page's channel (or answers nothing where the page
+ *      shows none), so it holds the bundle. From 53 the shape also holds a
+ *      send's fields (`FRAME_TURN_SEND_FIELDS`).
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 52;
+export const CELL_BRIDGE_CONTRACT_VERSION = 53;

@@ -100,6 +100,7 @@ import {
   replayableDeferredPair,
   type DeferredWrite,
 } from "@synap-core/types/proposals/deferred-writes";
+import { PROPOSAL_KEPT_KEY } from "@synap-core/types/proposals/ended";
 import type { RequestShapedProposalData } from "@synap-core/types";
 import type {
   DuplicateCheck,
@@ -2849,6 +2850,8 @@ async function evaluatePermission(
         const {
           expectedLabel: _callerSlotClaim,
           expectedKey: _callerSlotKey,
+          // Only `proposals.reopen` stamps a keep.
+          [PROPOSAL_KEPT_KEY]: _callerKeep,
           ...receiptData
         } = data ?? {};
         try {
@@ -3216,6 +3219,8 @@ async function evaluatePermission(
         // is logged loudly rather than swallowed. The PRIMARY durable audit
         // remains the event spine.
         let autoApprovedProposalId: string | undefined;
+        // Only `proposals.reopen` stamps a keep.
+        const { [PROPOSAL_KEPT_KEY]: _callerKeep, ...filedData } = data ?? {};
         const receiptProjectId = await deriveProposalProjectId({
           projectId,
           sessionId: sessionId ?? null,
@@ -3231,7 +3236,7 @@ async function evaluatePermission(
               targetId: String(data?.id ?? randomUUID()),
               proposalType: eventKey,
               data: {
-                ...data,
+                ...filedData,
                 ...(correlationId ? { correlationId } : {}),
                 ...(requestedEventId ? { requestedEventId } : {}),
                 ...(opts.reasoning ? { reasoning: opts.reasoning } : {}),
@@ -4281,7 +4286,7 @@ type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
  * from the INSERT so it can run AFTER the transaction commits — we never hold a
  * tx open across this notification network/queue work (would pin a pool conn).
  */
-async function notifyProposalCreated(
+export async function notifyProposalCreated(
   proposal: typeof proposals.$inferSelect,
   input: CreatePendingProposalInput
 ): Promise<void> {

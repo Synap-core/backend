@@ -143,7 +143,6 @@ export const en = {
   "reading.loading": "Loading this version",
   "reading.missing": "This document has no such version.",
   "reading.failed": "This version couldn’t be read.",
-  "reading.retry": "Try again",
   // Comparing two versions: the summary first, the changes on demand.
   "compare.title": "Changes from {from} to {to}",
   "compare.lines":
@@ -288,7 +287,6 @@ export const fr: Catalog<typeof en> = {
   "reading.loading": "Chargement de cette version",
   "reading.missing": "Ce document n’a pas cette version.",
   "reading.failed": "Impossible de lire cette version.",
-  "reading.retry": "Réessayer",
   "compare.title": "Modifications de {from} à {to}",
   "compare.lines":
     "{added, plural, one {# ligne ajoutée} other {# lignes ajoutées}}, {removed, plural, one {# ligne supprimée} other {# lignes supprimées}}",

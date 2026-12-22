@@ -11,7 +11,11 @@
  */
 
 import { OPEN_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
-import { needsYouReason, WAIT_KINDS } from "@synap-core/types/units";
+import {
+  needsYouReason,
+  WAIT_KINDS,
+  type NeedsYouReason,
+} from "@synap-core/types/units";
 import { resolveWaitKindLabel } from "@synap-core/types/vocabulary";
 import { goalSessionRows, type GoalSessionRow } from "./goal-page-model";
 
@@ -52,6 +56,10 @@ export interface GoalWorkGroup {
 export interface GoalWork {
   needsYou: GoalSessionRow[];
   moving: GoalWorkGroup[];
+  /** The asks, in read order, with why each needs the person (the primary's verb). */
+  asks: Array<{ sessionId: string; reason: NeedsYouReason }>;
+  /** Every Moving session in read order (most recently moved first), with its wait. */
+  movingRows: Array<GoalSessionRow & { wait: string }>;
   /** The open sessions in all: what the page says it left out when truncated. */
   open: number;
 }
@@ -78,15 +86,16 @@ export function goalWork(
   noWaitLabel: string
 ): GoalWork {
   const open = sessions.filter((s) => isOpen(s.status));
-  const needs = (s: GoalWorkInput): boolean =>
+  const reasonOf = (s: GoalWorkInput): NeedsYouReason | null =>
     s.unitFacts
       ? needsYouReason({
           owedFromYou: s.unitFacts.owedFromYou,
           pendingDecisions: s.unitFacts.pendingDecisions,
           awaitingReview: s.unitFacts.awaitingReview,
           draft: s.unitFacts.draft,
-        }) !== null
-      : false;
+        })
+      : null;
+  const needs = (s: GoalWorkInput): boolean => reasonOf(s) !== null;
   const asking = open.filter(needs);
   const rest = open.filter((s) => !needs(s));
   const byKind = new Map<string, GoalWorkInput[]>();
@@ -106,5 +115,15 @@ export function goalWork(
       label: key === NO_WAIT ? noWaitLabel : resolveWaitKindLabel(key),
       rows: goalSessionRows(rows),
     }));
-  return { needsYou: goalSessionRows(asking), moving, open: open.length };
+  const restRows = goalSessionRows(rest);
+  return {
+    needsYou: goalSessionRows(asking),
+    asks: asking.map((s) => ({
+      sessionId: s.id,
+      reason: reasonOf(s) as NeedsYouReason,
+    })),
+    movingRows: restRows.map((r, i) => ({ ...r, wait: waitKindOf(rest[i]!) })),
+    moving,
+    open: open.length,
+  };
 }

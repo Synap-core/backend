@@ -122,7 +122,7 @@ describe("Allow less: presets as area levels, never more than Allow", () => {
     const wide = allowLessPresets(t, at("full"), { app: false });
     expect(wide.options.map((o) => o.id)).toEqual(["asks", "read-suggest"]);
     expect(wide.options[0]!.levels).toEqual(at("full"));
-    expect(wide.options.map((o) => o.name)).not.toContain("Ask first");
+    expect(wide.options.map((o) => o.name)).not.toContain("Asks first");
     // Allow already gives no more than Read & suggest: nothing to narrow.
     const narrow = allowLessPresets(t, readSuggestLevels(at("full")), {
       app: false,

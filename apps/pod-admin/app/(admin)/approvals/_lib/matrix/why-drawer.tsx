@@ -18,7 +18,7 @@ import { AlertTriangle, Check, Lock, Pause, User } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import {
-  MATRIX_MARKS,
+  matrixMarkMode,
   type MatrixAgentRow,
   type MatrixColumn,
 } from "@synap-core/types/agent-matrix";
@@ -27,10 +27,7 @@ import {
   resolveNextRungOutcomeView,
   type NextRungOutcome,
 } from "@synap-core/types/trust-ladder";
-import {
-  resolveGovernanceRungLabel,
-  resolveMatrixMarkLabel,
-} from "@synap-core/types/vocabulary";
+import { resolveGovernanceRungLabel } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../../lib/trpc";
 import { computerHref } from "../../../../../lib/console-nav";
 import {
@@ -47,7 +44,9 @@ import { ConfirmModal } from "../../../components/confirm-modal";
 import { DetailDrawer } from "../../../components/detail-drawer";
 import { matrixT } from "./copy";
 import { toneTextClass } from "./mark-tone";
+import { VerdictMark } from "../../../components/verdict-mark";
 import { useWidenCell } from "../../../../_lib/presence/use-sensitive-actions";
+import { personError } from "../../../../_lib/person-error";
 
 export interface WhyTarget {
   row: MatrixRow;
@@ -79,13 +78,8 @@ export function WhyDrawer({
       headerRight={
         mark ? (
           <span className="flex items-center gap-1.5 text-[12px] text-foreground/70">
-            <span
-              className={["text-[15px]", toneTextClass(mark.tone)].join(" ")}
-              aria-hidden
-            >
-              {mark.glyph}
-            </span>
-            {mark.splitWords ? `${mark.label}: ${mark.splitWords}` : mark.label}
+            <VerdictMark mode={mark.mode} />
+            {mark.splitWords}
           </span>
         ) : undefined
       }
@@ -137,7 +131,7 @@ function AgentWhy({
     onError: (err) =>
       addToast({
         title: "Couldn’t take it back",
-        description: err.message,
+        description: personError(err),
         color: "danger",
       }),
   });
@@ -190,24 +184,13 @@ function AgentWhy({
 
       <ul className="flex flex-col divide-y divide-foreground/[0.06]">
         {probes.map((p) => {
-          const m = MATRIX_MARKS[p.answer.verdict];
           return (
             <li key={p.probe.key} className="flex flex-col gap-1 py-3">
               <div className="flex items-center gap-2">
-                <span
-                  aria-hidden
-                  className={["w-4 text-[14px]", toneTextClass(m.tone)].join(
-                    " "
-                  )}
-                >
-                  {m.glyph}
-                </span>
                 <span className="flex-1 text-[13px] font-medium text-foreground">
                   {p.title}
                 </span>
-                <span className="text-[12px] text-foreground/70">
-                  {resolveMatrixMarkLabel(p.answer.verdict)}
-                </span>
+                <VerdictMark mode={matrixMarkMode(p.answer.verdict)} />
               </div>
               <p className="pl-6 text-[12px] text-foreground/70">
                 {t("why.decidedBy", {
@@ -336,25 +319,15 @@ function GroupWhy({
                 onClick={() => onOpenAgent(a)}
                 className="flex w-full items-center gap-2 py-2.5 text-left outline-none hover:bg-foreground/[0.03] focus-visible:ring-2 focus-visible:ring-primary"
               >
-                <span
-                  aria-hidden
-                  className={[
-                    "w-4 text-[14px]",
-                    m ? toneTextClass(m.tone) : "",
-                  ].join(" ")}
-                >
-                  {m?.glyph}
-                </span>
                 <span className="flex-1 truncate text-[13px] text-foreground">
                   {a.name}
                 </span>
-                <span className="text-[12px] text-foreground/70">
-                  {m
-                    ? m.splitWords
-                      ? `${m.label}: ${m.splitWords}`
-                      : m.label
-                    : ""}
-                </span>
+                {m && (
+                  <span className="flex items-center gap-1.5 text-[12px] text-foreground/70">
+                    <VerdictMark mode={m.mode} />
+                    {m.splitWords}
+                  </span>
+                )}
               </button>
             </li>
           );

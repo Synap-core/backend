@@ -14,6 +14,7 @@ import * as Y from "yjs";
 import {
   applyDocumentRoomPlan,
   markDocumentRoomLoadFailed,
+  markRoomReplaced,
   planDocumentRoomLoad,
   roomMeta,
   ROOM_META_KEYS,
@@ -80,5 +81,83 @@ describe("trustedCacheRevision", () => {
     roomMeta(ydoc).set(ROOM_META_KEYS.revision, 2);
     markDocumentRoomLoadFailed(ydoc, "could not read");
     expect(trustedCacheRevision(ydoc, 2)).toBeNull();
+  });
+});
+
+/** What the client does at seed / write-back (roomMeta.ts `markRoomSeeded`, `markRoomWrittenBack`). */
+function clientSeeds(ydoc: Y.Doc, text: string, revision: number): void {
+  ydoc.getText("t").insert(0, text);
+  roomMeta(ydoc).set(ROOM_META_KEYS.revision, revision);
+  roomMeta(ydoc).delete(ROOM_META_KEYS.seedRevision);
+}
+
+function openRoom(text: string, revision: number): Y.Doc {
+  const ydoc = new Y.Doc();
+  applyDocumentRoomPlan(
+    ydoc,
+    planDocumentRoomLoad({
+      contentRevision: revision,
+      workingState: cachedState(text),
+      workingStateRevision: revision,
+    })
+  );
+  return ydoc;
+}
+
+describe("markRoomReplaced (a room that is ALREADY OPEN)", () => {
+  it("asks an open, unedited room to re-seed the new revision (the agent edit becomes visible)", () => {
+    const ydoc = openRoom("revision one text", 1);
+    expect(markRoomReplaced(ydoc, 4)).toBe("reseed");
+    const meta = roomMeta(ydoc);
+    // The same contract a stale-cache load uses: seedRevision ahead of revision.
+    expect(meta.get(ROOM_META_KEYS.seedRevision)).toBe(4);
+    expect(meta.get(ROOM_META_KEYS.revision)).toBe(1);
+  });
+
+  it("a client seed settles it: no second request, the room is at the new revision", () => {
+    const ydoc = openRoom("revision one text", 1);
+    markRoomReplaced(ydoc, 4);
+    ydoc.transact(() => {
+      ydoc.getText("t").delete(0, ydoc.getText("t").length);
+      clientSeeds(ydoc, "revision four text", 4);
+    });
+    expect(roomMeta(ydoc).get(ROOM_META_KEYS.seedRevision)).toBeUndefined();
+    expect(markRoomReplaced(ydoc, 4)).toBe("current");
+    expect(trustedCacheRevision(ydoc, 4)).toBe(4);
+  });
+
+  it("never clobbers a person's unsaved typing: a room with edits is left untouched", () => {
+    const ydoc = openRoom("revision one text", 1);
+    ydoc.getText("t").insert(0, "typing... "); // a person edits the room
+    expect(markRoomReplaced(ydoc, 4)).toBe("kept-edits");
+    expect(roomMeta(ydoc).get(ROOM_META_KEYS.seedRevision)).toBeUndefined();
+    expect(ydoc.getText("t").toString()).toBe("typing... revision one text");
+  });
+
+  it("edits settled by a write-back (revision moves) allow a later replacement", () => {
+    const ydoc = openRoom("revision one text", 1);
+    ydoc.getText("t").insert(0, "typed ");
+    roomMeta(ydoc).set(ROOM_META_KEYS.revision, 2); // leader wrote back as revision 2
+    expect(markRoomReplaced(ydoc, 3)).toBe("reseed");
+  });
+
+  it("is idempotent and ignores a revision the room already holds or asked for", () => {
+    const ydoc = openRoom("x", 5);
+    expect(markRoomReplaced(ydoc, 5)).toBe("current");
+    expect(markRoomReplaced(ydoc, 4)).toBe("current");
+    expect(markRoomReplaced(ydoc, 6)).toBe("reseed");
+    expect(markRoomReplaced(ydoc, 6)).toBe("current");
+  });
+
+  it("a room that failed to load takes no signal", () => {
+    const ydoc = new Y.Doc();
+    markDocumentRoomLoadFailed(ydoc, "could not read");
+    expect(markRoomReplaced(ydoc, 2)).toBe("load-failed");
+  });
+
+  it("a room nobody tracked is treated as edited (fail safe)", () => {
+    const ydoc = new Y.Doc();
+    roomMeta(ydoc).set(ROOM_META_KEYS.revision, 1);
+    expect(markRoomReplaced(ydoc, 2)).toBe("kept-edits");
   });
 });

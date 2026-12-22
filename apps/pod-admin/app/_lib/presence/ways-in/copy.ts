@@ -19,7 +19,6 @@ export const en = {
   "waysIn.line.report":
     "Approvals don’t need you in person on this pod yet. Keep two ways in for when they do.",
   "waysIn.failed": "Couldn’t count your ways to confirm it’s you.",
-  "waysIn.retry": "Try again",
   "waysIn.summary": "Your ways to confirm it’s you",
   "waysIn.manage": "Manage",
 
@@ -37,7 +36,6 @@ export const en = {
   "devices.cancel": "Cancel",
   "devices.removed": "Removed",
   "devices.failed": "Couldn’t load your phones and computers.",
-  "devices.retry": "Try again",
   "devices.notRemoved": "Not removed.",
   "devices.twoWays":
     "Not removed: approvals need you in person, and this would leave you fewer than two ways in. Add another way first.",
@@ -72,7 +70,6 @@ export const fr: Catalog<typeof en> = {
     "Les approbations ne demandent pas encore votre présence sur ce pod. Gardez-en deux pour le jour où elles le feront.",
   "waysIn.failed":
     "Impossible de compter vos moyens de confirmer que c’est vous.",
-  "waysIn.retry": "Réessayer",
   "waysIn.summary": "Vos moyens de confirmer que c’est vous",
   "waysIn.manage": "Gérer",
 
@@ -90,7 +87,6 @@ export const fr: Catalog<typeof en> = {
   "devices.cancel": "Annuler",
   "devices.removed": "Retiré",
   "devices.failed": "Impossible de charger vos téléphones et ordinateurs.",
-  "devices.retry": "Réessayer",
   "devices.notRemoved": "Rien n’a été retiré.",
   "devices.twoWays":
     "Rien n’a été retiré : les approbations demandent votre présence, et il vous resterait moins de deux moyens. Ajoutez-en un autre d’abord.",

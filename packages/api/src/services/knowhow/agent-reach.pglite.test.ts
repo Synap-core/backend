@@ -12,6 +12,12 @@
  *    as the personality's;
  *  - an agent that connects from outside gets NO rule pushed: a rule with a
  *    slug is "when it fits", a rule-loop rule with none never reaches it;
+ *  - the standing read itself: the exact STANDING RULES bytes the IS writes
+ *    (an oracle written here from the IS's rules, not from the mirror), the
+ *    same text a pod-run turn's inputs give, its fences (house agent, the
+ *    key's grant, another person's key), its version stamp and its budget
+ *    (rules tier only,
+ *    every-turn skills named, never their bodies);
  *  - the person's own skills are named to the person only (counted for
  *    anyone else);
  *  - "Reaches now" for a rule lists exactly the agents that read it.
@@ -19,9 +25,12 @@
  * Mocked (each the input, not the subject): the agent roster floor
  * (`queryAgentUsers`, its own suites), the turn's personality resolution
  * (`resolveTurnPersonality`: the seam lane W5a widens), the agent's focus
- * space, and the hub key context (as `prose-rule.pglite.test.ts`). Not
- * covered here: a space's brief (`buildSpaceBrief` has its own suites; the
- * mirror's space tier is pinned in `turn-tiers.is-mirror.tripwire.test.ts`).
+ * space, the hub key context (as `prose-rule.pglite.test.ts`), a space's brief
+ * (`buildSpaceBrief` has its own suites; here only the `always` refs it
+ * serves) and the space read door (the person owns the one space).
+ *
+ * The same fixtures then drive `readKnowhowOverview`: it must name, for every
+ * item, the agents "Reaches now" names.
  */
 
 import { describe, it, expect, vi, beforeAll } from "vitest";
@@ -35,6 +44,16 @@ const h = vi.hoisted(() => ({
   db: null as unknown,
   roster: [] as Array<Record<string, unknown>>,
   personality: null as null | { slug: string; name: string; skills: string[] },
+  /** The connected agent's own default (`users.agent_role`). */
+  agentDefault: null as null | {
+    slug: string;
+    name: string;
+    skills: string[];
+  },
+  listed: [] as Array<{ slug: string; name: string; skills: string[] }>,
+  alwaysRefs: {} as Record<string, string[]>,
+  /** A space whose turn read fails. */
+  failSpace: null as null | string,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -50,16 +69,24 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 vi.mock("../../routers/hub-protocol/utils.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  createHubProtocolCallerContext: async (userId: string) => ({
-    db: h.db,
-    authenticated: true,
-    userId,
-    user: null,
-    session: null,
-    req: undefined,
-    workspaceId: null,
-    agentUserId: null,
-  }),
+  createHubProtocolCallerContext: async (
+    userId: string,
+    _scopes: string[],
+    workspaceId: string | null
+  ) => {
+    if (workspaceId && workspaceId === h.failSpace)
+      throw new Error("space read failed");
+    return {
+      db: h.db,
+      authenticated: true,
+      userId,
+      user: null,
+      session: null,
+      req: undefined,
+      workspaceId: null,
+      agentUserId: null,
+    };
+  },
 }));
 vi.mock("../../routers/hub-protocol/guard.js", () => ({
   assertMayActAs: () => undefined,
@@ -76,7 +103,21 @@ vi.mock("../../middleware/api-key-auth.js", async () => {
 vi.mock("../../routers/agent-users.js", () => ({
   queryAgentUsers: async () => h.roster,
 }));
+const asTurnPersonality = (
+  p: null | { slug: string; name: string; skills: string[] }
+) =>
+  p
+    ? {
+        ...p,
+        instructions: "",
+        contextRefs: [],
+        toolEmphasis: [],
+        modelTier: null,
+      }
+    : null;
 vi.mock("../personalities/personalities.js", () => ({
+  agentDefaultPersonality: async () => asTurnPersonality(h.agentDefault),
+  listPersonalities: async () => h.listed,
   resolveTurnPersonality: async () => ({
     ok: true,
     personality: h.personality
@@ -90,19 +131,53 @@ vi.mock("../personalities/personalities.js", () => ({
       : null,
   }),
 }));
+// A space's brief (its own suites): here only the `always` refs it serves.
+vi.mock("../discover/space-brief.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  buildSpaceBrief: async ({ workspaceId }: { workspaceId: string }) => ({
+    skills: (h.alwaysRefs[workspaceId] ?? []).map((slug) => ({
+      slug,
+      mode: "always",
+    })),
+  }),
+}));
+vi.mock("../../access/door.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  canRead: async () => true,
+  userPrincipal: (userId: string) => ({ userId }),
+}));
 vi.mock("../agent-identity-service.js", () => ({
   getAgentFocusWorkspaceId: async () => null,
 }));
 
-import { links, skills } from "@synap/database/schema";
+import {
+  apiKeys,
+  governanceRules,
+  links,
+  podMembers,
+  projectMembers,
+  skills,
+  spaceAccess,
+  users,
+  workspaceMembers,
+  workspaces,
+} from "@synap/database/schema";
+import type { KeyGrant } from "@synap/database";
+import { estimateSkillTokens } from "@synap-core/types/space-brief";
+import { STANDING_RULES_TIER_TOKENS } from "../rules/index.js";
 import { pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
+import { placeTurnSkills } from "./turn-tiers.js";
 
-const { readAgentReach, readReachesNow } = await import("./agent-reach.js");
+const { readAgentReach, readReachesNow, readTurnInputs } =
+  await import("./agent-reach.js");
+const { readStandingForAgent } = await import("./standing-for-agent.js");
+const { readKnowhowOverview } = await import("./overview.js");
 // The read imports the hub skills router on first use (the whole skills
 // router behind it): load it at collection, so a cold import under a busy
 // runner never spends the first test's 30 s (measured: 5 s idle, 30 s on a
 // loaded devbox).
 await import("../../routers/hub-protocol/skills.js");
+await import("../../routers/hub-protocol/index.js");
 
 const PERSON = "person-1";
 const OTHER = "person-2";
@@ -120,13 +195,17 @@ type Seed = {
   category?: string | null;
   metadata?: unknown;
   agentTypes?: string[] | null;
+  /** The row's `created_at` (a rule's order in the block); default now. */
+  createdAt?: string;
+  workspaceId?: string;
+  description?: string;
 };
 
 async function seed(s: Seed): Promise<string> {
   const id = randomUUID();
   await h.client!.query(
-    `insert into skills (id, user_id, slug, kind, scope, name, body, status, approved, category, metadata, agent_types)
-     values ($1,$2,$3,$4,$5,$6,$7,'active',$8,$9,$10,$11)`,
+    `insert into skills (id, user_id, slug, kind, scope, name, body, status, approved, category, metadata, agent_types, workspace_id, description, created_at)
+     values ($1,$2,$3,$4,$5,$6,$7,'active',$8,$9,$10,$11,$12,$13,coalesce($14::timestamptz, now()))`,
     [
       id,
       s.userId ?? PERSON,
@@ -139,6 +218,9 @@ async function seed(s: Seed): Promise<string> {
       s.category ?? null,
       s.metadata === undefined ? null : JSON.stringify(s.metadata),
       s.agentTypes ? JSON.stringify(s.agentTypes) : null,
+      s.workspaceId ?? null,
+      s.description ?? null,
+      s.createdAt ?? null,
     ]
   );
   return id;
@@ -155,6 +237,7 @@ beforeAll(async () => {
     body: "Never delete a client file.",
     category: "rule",
     metadata: { strength: "must" },
+    createdAt: "2026-12-04T00:00:00.000Z",
   });
   ids.loopRule = await seed({
     name: "Cite where a number comes from",
@@ -169,12 +252,14 @@ beforeAll(async () => {
         createdAt: "2026-12-01T00:00:00.000Z",
       },
     },
+    createdAt: "2026-12-01T00:00:00.000Z",
   });
   ids.hugeRule = await seed({
     name: "The whole handbook",
     slug: "rules/handbook",
     body: "y".repeat(2_100 * 4),
     category: "rule",
+    createdAt: "2026-12-07T00:00:00.000Z",
   });
   ids.deploy = await seed({
     name: "Deploy runbook",
@@ -211,12 +296,37 @@ beforeAll(async () => {
     name: "Chase an unpaid invoice within 2 days",
     slug: "rules/chase-invoice",
     category: "rule",
+    createdAt: "2026-12-05T00:00:00.000Z",
   });
   ids.onFact = await seed({ name: "Client tone", slug: "client-tone" });
   ids.tone = await seed({
     name: "Write to clients with vous",
     slug: "rules/vous",
     category: "rule",
+    createdAt: "2026-12-06T00:00:00.000Z",
+  });
+  // For one agent type only (the connected agent's): in ITS standing text.
+  ids.testsRule = await seed({
+    name: "Run the tests before a push",
+    slug: "rules/tests-before-push",
+    category: "rule",
+    agentTypes: ["claude-code"],
+    createdAt: "2026-12-09T00:00:00.000Z",
+  });
+  // The person's own rule, its words not starting with its name.
+  ids.myTone = await seed({
+    name: "My tone",
+    body: "Keep it short.",
+    category: "rule",
+    scope: "user",
+    createdAt: "2026-12-08T00:00:00.000Z",
+  });
+  // Core DNA: in every turn, its body never in the standing read.
+  ids.core = await seed({
+    name: "Where the work is",
+    slug: "where-the-work-is",
+    body: "CORE-BODY-7f3a",
+    metadata: { autoLoad: true },
   });
   for (const [fact, rule] of [
     [ids.offFact, ids.chase],
@@ -300,7 +410,8 @@ describe("an agent the pod runs: what its turn gets", () => {
     h.personality = null;
     const r = await readAgentReach({ viewerUserId: OTHER, agentUserId: RUNS });
     expect(byId(r.skills, ids.weekly)).toBeUndefined();
-    expect(r.hiddenPersonal).toBe(1);
+    expect(byId(r.rules, ids.myTone)).toBeUndefined();
+    expect(r.hiddenPersonal).toBe(2);
   });
 });
 
@@ -359,6 +470,14 @@ describe("an agent that connects from outside: nothing is pushed", () => {
     );
   });
 
+  it("the agent the pod runs does not get a rule scoped to another type", async () => {
+    const r = await readAgentReach({ viewerUserId: PERSON, agentUserId: RUNS });
+    expect(byId(r.rules, ids.testsRule)).toMatchObject({
+      reaches: "no",
+      notBecause: "agent-type",
+    });
+  });
+
   it("an agent the viewer cannot list is not found", async () => {
     await expect(
       readAgentReach({ viewerUserId: PERSON, agentUserId: "nobody" })
@@ -405,5 +524,452 @@ describe("Reaches now: the agents one rule reaches", () => {
     });
     const runs = now.agents.find((a) => a.agentUserId === RUNS);
     expect(runs).toMatchObject({ skipped: "too-long" });
+  });
+});
+
+// ── The standing read (K2 W0) ───────────────────────────────────────────────
+
+const SPACE_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const SPACE_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const grantOf = (...scopes: Array<Record<string, unknown>>): KeyGrant =>
+  ({ scopes, clientId: null }) as never;
+const outsideRow = () =>
+  h.roster.find((a) => a.id === OUTSIDE) as unknown as Parameters<
+    typeof readStandingForAgent
+  >[0]["agent"];
+const standingFor = (
+  over: Partial<Parameters<typeof readStandingForAgent>[0]> = {}
+) =>
+  readStandingForAgent({
+    agent: outsideRow(),
+    workspaceId: null,
+    grant: null,
+    keyPersonUserId: PERSON,
+    ...over,
+  });
+
+/**
+ * THE ORACLE: the STANDING RULES section the IS writes
+ * (`dynamic-skill-loader.ts` `loadInstructionSkillsContent`), by ITS rules,
+ * for the fixture above, written by hand: the header, then each rule that
+ * fits, newest first, `- <intent>` when the intent starts with the name, else
+ * `- **<name>** — <intent>`. The 2,100-token handbook is over the tier.
+ */
+const IS_HEADER =
+  "## STANDING RULES — the user's own rules, always in effect\n" +
+  "Follow these on every turn unless the user says otherwise.\n\n";
+const ORACLE_LINES = [
+  "- Run the tests before a push.", // 12-09, claude-code only
+  "- **My tone** — Keep it short.", // 12-08, the person's own
+  "- Write to clients with vous.", // 12-06
+  "- Chase an unpaid invoice within 2 days.", // 12-05
+  "- Never delete a client file.", // 12-04
+  "- Cite where a number comes from.", // 12-01, the loop rule's intent
+];
+
+describe("the standing read: the bytes a pod-run turn receives", () => {
+  it("is the IS's STANDING RULES section, byte for byte, for the agent's type", async () => {
+    h.personality = null;
+    h.agentDefault = null;
+    const read = await standingFor();
+    if (!read.served) throw new Error(`refused: ${read.why}`);
+    expect(read.standing.text).toBe(IS_HEADER + ORACLE_LINES.join("\n"));
+    expect(read.standing.version).toMatch(/^[0-9a-f]{16}$/);
+    expect(read.standing.rules.find((r) => r.id === ids.mustProse)).toEqual({
+      id: ids.mustProse,
+      name: "Never delete a client file",
+      strength: "must",
+    });
+  });
+
+  it("parity: the pod-run turn's own inputs and placement give the same text", async () => {
+    h.personality = null;
+    h.agentDefault = null;
+    const turn = await readTurnInputs(PERSON, null);
+    const podRun = placeTurnSkills({
+      rows: turn.rows,
+      agentType: "claude-code",
+      spaceAlwaysSlugs: turn.spaceAlwaysSlugs,
+      personality: turn.personality,
+    });
+    const read = await standingFor();
+    if (!read.served) throw new Error(`refused: ${read.why}`);
+    expect(read.standing.text).toBe(podRun.standingText);
+    // The agent the pod runs (another type) gets the same rules, less the one
+    // scoped to claude-code: its always-reaching rules are the oracle's.
+    const runs = await readAgentReach({
+      viewerUserId: PERSON,
+      agentUserId: RUNS,
+    });
+    expect(
+      runs.rules
+        .filter((r) => r.reaches === "always")
+        .map((r) => r.id)
+        .sort()
+    ).toEqual(
+      read.standing.rules
+        .map((r) => r.id)
+        .filter((id) => id !== ids.testsRule)
+        .sort()
+    );
+  });
+
+  it("the version moves when the served words move", async () => {
+    const before = await standingFor();
+    await h.client!.query(`update skills set body = $1 where id = $2`, [
+      "Never delete a client file, ever.",
+      ids.mustProse,
+    ]);
+    const after = await standingFor();
+    await h.client!.query(`update skills set body = $1 where id = $2`, [
+      "Never delete a client file.",
+      ids.mustProse,
+    ]);
+    if (!before.served || !after.served) throw new Error("refused");
+    expect(after.standing.text).toContain(
+      "- Never delete a client file, ever."
+    );
+    expect(after.standing.version).not.toBe(before.standing.version);
+  });
+
+  it("the version moves when a rule's strength moves, its words unchanged", async () => {
+    const strength = (value: string) =>
+      h.client!.query(`update skills set metadata = $1 where id = $2`, [
+        JSON.stringify({ strength: value }),
+        ids.mustProse,
+      ]);
+    const before = await standingFor();
+    await strength("guidance");
+    const after = await standingFor();
+    await strength("must");
+    if (!before.served || !after.served) throw new Error("refused");
+    expect(after.standing.text).toBe(before.standing.text);
+    expect(after.standing.version).not.toBe(before.standing.version);
+  });
+});
+
+describe("the standing read's fences", () => {
+  it("never for an agent the pod runs: its turn already carries the words", async () => {
+    const runs = h.roster.find((a) => a.id === RUNS) as never;
+    expect(await standingFor({ agent: runs })).toEqual({
+      served: false,
+      why: "house-agent",
+    });
+  });
+
+  it("a key that could not load a skill is served nothing", async () => {
+    expect(await standingFor({ grant: grantOf({ permissions: [] }) })).toEqual({
+      served: false,
+      why: "grant",
+    });
+  });
+
+  it("a key pinned to another space: refused, never an empty block", async () => {
+    const inA = grantOf({
+      permissions: ["skill.read"],
+      workspaceIds: [SPACE_A],
+    });
+    // Asked in a space its grant does not reach.
+    expect(await standingFor({ grant: inA, workspaceId: SPACE_B })).toEqual({
+      served: false,
+      why: "grant",
+    });
+    // Asked outside any space: pod-wide and personal rules, which a space
+    // pin does not read.
+    expect(await standingFor({ grant: inA })).toEqual({
+      served: false,
+      why: "grant",
+    });
+  });
+
+  it("a full-access key is served what the agent's own read gives", async () => {
+    const open = await standingFor({ grant: grantOf({ permissions: ["*"] }) });
+    const bare = await standingFor();
+    expect(open).toEqual(bare);
+  });
+
+  it("another person's key is served nothing: the read runs as the agent's person", async () => {
+    for (const workspaceId of [null, SPACE_A]) {
+      expect(
+        await standingFor({ keyPersonUserId: OTHER, workspaceId })
+      ).toEqual({ served: false, why: "person" });
+    }
+    // Its own person's key gets the person's own rules.
+    const own = await standingFor();
+    if (!own.served) throw new Error(`refused: ${own.why}`);
+    expect(own.standing.rules.map((r) => r.id)).toContain(ids.myTone);
+  });
+});
+
+describe("the standing read's budget", () => {
+  it("the rules tier only; every-turn skills named, never their bodies", async () => {
+    // The space's personality is NOT what it wears; its own default is.
+    h.personality = {
+      slug: "commercial",
+      name: "Commercial",
+      skills: ["weekly-review"],
+    };
+    h.agentDefault = {
+      slug: "reviewer",
+      name: "Reviewer",
+      skills: ["brand-checklist"],
+    };
+    const read = await standingFor();
+    h.personality = null;
+    h.agentDefault = null;
+    if (!read.served) throw new Error(`refused: ${read.why}`);
+    const { standing } = read;
+
+    const lines = standing.text.slice(IS_HEADER.length).split("\n");
+    expect(
+      lines.reduce((n, l) => n + estimateSkillTokens(l), 0)
+    ).toBeLessThanOrEqual(STANDING_RULES_TIER_TOKENS);
+    expect(standing.skipped).toEqual([
+      { id: ids.hugeRule, name: "The whole handbook", why: "too-long" },
+    ]);
+    expect(standing.text).not.toContain("yyyy");
+
+    expect(standing.everyTurnSkills).toEqual(
+      expect.arrayContaining([
+        {
+          id: ids.core,
+          name: "Where the work is",
+          ref: "where-the-work-is",
+          why: "core",
+        },
+        {
+          id: ids.persona,
+          name: "Brand checklist",
+          ref: "brand-checklist",
+          why: "personality",
+        },
+      ])
+    );
+    expect(standing.everyTurnSkills.map((s) => s.id)).not.toContain(ids.weekly);
+    expect(JSON.stringify(read)).not.toContain("CORE-BODY-7f3a");
+  });
+});
+
+describe("Know-how overview", () => {
+  const SPACE = randomUUID();
+  const extra: Record<string, string> = {};
+  const overview = () =>
+    readKnowhowOverview({ viewerUserId: PERSON, access: {} as never });
+
+  beforeAll(async () => {
+    for (const table of [
+      workspaces,
+      workspaceMembers,
+      users,
+      apiKeys,
+      podMembers,
+      projectMembers,
+      spaceAccess,
+      governanceRules,
+    ]) {
+      await h.client!.exec(pgliteTableDdl(table));
+    }
+    await h.client!.query(
+      `insert into workspaces (id, owner_id, name, settings) values ($1,$2,'Builder','{}')`,
+      [SPACE, PERSON]
+    );
+    for (const [revoked, expires] of [
+      [null, null],
+      [null, null],
+      ["2026-01-01", null],
+      [null, "2026-01-01"],
+    ]) {
+      await h.client!.query(
+        `insert into governance_rules (id, scope_kind, workspace_id, revoked_at, expires_at) values ($1,'pod',null,$2,$3)`,
+        [randomUUID(), revoked, expires]
+      );
+    }
+    extra.ended = await seed({
+      name: "Offer the launch discount",
+      slug: "rules/discount",
+      category: "rule",
+      metadata: {
+        rule: {
+          v: 1,
+          intent: "Offer the launch discount.",
+          scope: { kind: "pod" },
+          behaviours: [],
+          createdAt: "2026-01-01T00:00:00.000Z",
+          expiresAt: "2026-02-01T00:00:00.000Z",
+        },
+      },
+    });
+    extra.spaceRule = await seed({
+      name: "Never push to main",
+      slug: "rules/no-push",
+      category: "rule",
+      scope: "workspace",
+      workspaceId: SPACE,
+    });
+    extra.spaceAlways = await seed({
+      name: "Brand voice",
+      slug: "brand-voice",
+      description: "When writing in public",
+    });
+    h.alwaysRefs[SPACE] = ["brand-voice"];
+    h.listed = [{ slug: "dev", name: "Dev", skills: ["Brand checklist"] }];
+  });
+
+  it("names the same agents as Reaches now, for every item", async () => {
+    h.personality = null;
+    const o = await overview();
+    expect(o.items.length).toBeGreaterThan(8);
+    for (const item of o.items) {
+      const now = await readReachesNow({
+        viewerUserId: PERSON,
+        skillId: item.id,
+      });
+      expect([item.name, item.reach.map((a) => a.agentUserId)]).toEqual([
+        item.name,
+        now.agents.map((a) => a.agentUserId),
+      ]);
+      expect(item.reachCount).toBe(now.agents.length);
+    }
+    expect(o.unreadAgents).toBe(0);
+  });
+
+  it("says how each is delivered, and why", async () => {
+    h.personality = null;
+    const o = await overview();
+    const get = (id: string) => o.items.find((i) => i.id === id)!;
+
+    expect(get(ids.mustProse)).toMatchObject({
+      delivery: "every-turn",
+      everyTurnBecause: [{ kind: "pod" }],
+      strength: "must",
+    });
+    expect(get(ids.mustProse).reach).toEqual([
+      { agentUserId: RUNS, delivery: "pushed" },
+      { agentUserId: OUTSIDE, delivery: "on-request" },
+    ]);
+    expect(get(extra.spaceRule)).toMatchObject({
+      delivery: "every-turn",
+      everyTurnBecause: [{ kind: "space", workspaceId: SPACE }],
+      appliesIn: { kind: "space", workspaceId: SPACE },
+    });
+    // Declared "always" by a space, though it applies everywhere.
+    expect(get(extra.spaceAlways)).toMatchObject({
+      delivery: "every-turn",
+      everyTurnBecause: [{ kind: "space", workspaceId: SPACE }],
+      when: "When writing in public",
+    });
+    // Named by a personality, by its display name.
+    expect(get(ids.persona)).toMatchObject({
+      delivery: "every-turn",
+      everyTurnBecause: [{ kind: "personality", slug: "dev", name: "Dev" }],
+    });
+    expect(get(ids.persona).noTrigger).toBe(true);
+    expect(get(extra.spaceAlways).noTrigger).toBeUndefined();
+    expect(get(ids.mustProse).noTrigger).toBeUndefined();
+  });
+
+  it("an ended rule, an off skill, a skipped rule, a rule whose skill is off", async () => {
+    const o = await overview();
+    const get = (id: string) => o.items.find((i) => i.id === id)!;
+
+    expect(get(extra.ended)).toMatchObject({
+      delivery: "ended",
+      expiresAt: "2026-02-01T00:00:00.000Z",
+      everyTurnBecause: [],
+      reachCount: 0,
+    });
+    expect(get(ids.unapproved)).toMatchObject({
+      delivery: "off",
+      reachCount: 0,
+    });
+    expect(get(ids.hugeRule)).toMatchObject({
+      delivery: "when-it-fits",
+      skipped: "too-long",
+    });
+    expect(
+      get(ids.hugeRule).reach.find((a) => a.agentUserId === RUNS)?.delivery
+    ).toBe("not-sent");
+    expect(get(ids.chase)).toMatchObject({
+      blockedBy: "skill-off",
+      factSkillId: ids.offFact,
+    });
+    // Another person's own rows are not listed.
+    expect(o.items.some((i) => i.id === ids.othersOwn)).toBe(false);
+  });
+
+  it("room per lens is a ratio, exceptions are the live ones, no size leaves", async () => {
+    const o = await overview();
+    const room = new Map(o.lenses.map((l) => [l.workspaceId, l.roomUsed]));
+    expect([...room.keys()]).toEqual([null, SPACE]);
+    for (const used of room.values()) {
+      expect(used).toBeGreaterThan(0);
+      expect(used).toBeLessThanOrEqual(1);
+    }
+    expect(room.get(SPACE)!).toBeGreaterThanOrEqual(room.get(null)!);
+    expect(o.exceptions).toEqual({ total: 2 });
+    expect(JSON.stringify(o)).not.toMatch(/token/i);
+  });
+
+  it("a space whose read fails is marked, the rest is answered", async () => {
+    h.personality = null;
+    h.failSpace = SPACE;
+    try {
+      const o = await overview();
+      const [everywhere, space] = o.lenses;
+      expect(space).toEqual({ workspaceId: SPACE, unavailable: true });
+      expect(everywhere!.unavailable).toBeUndefined();
+      expect(everywhere!.roomUsed).toBeGreaterThan(0);
+      expect(o.items.find((i) => i.id === ids.mustProse)).toMatchObject({
+        delivery: "every-turn",
+      });
+      expect(o.unreadAgents).toBe(1);
+    } finally {
+      h.failSpace = null;
+    }
+  });
+
+  // LAST: it seeds two long rules that change the room for everything after.
+  it("another agent type's rule takes no room from a turn it is not in", async () => {
+    h.personality = null;
+    const long = (name: string, chars: number, createdAt: string) => ({
+      name,
+      category: "rule",
+      metadata: {
+        rule: {
+          v: 1,
+          intent: "x".repeat(chars),
+          scope: { kind: "pod" },
+          behaviours: [],
+          createdAt,
+        },
+      },
+    });
+    // ~1,200 tokens, newer, for another type; ~1,000 tokens for every agent.
+    // Together over the 2,000 rules tier; apart, each fits.
+    const theirs = await seed({
+      ...long("Coder only", 4_800, "2026-12-20T00:00:00.000Z"),
+      agentTypes: ["claude-code"],
+    });
+    const everyones = await seed(
+      long("For every agent", 4_000, "2026-12-19T00:00:00.000Z")
+    );
+
+    const o = await overview();
+    const get = (id: string) => o.items.find((i) => i.id === id)!;
+    expect(get(everyones).reach).toContainEqual({
+      agentUserId: RUNS,
+      delivery: "pushed",
+    });
+    expect(get(everyones)).toMatchObject({
+      delivery: "every-turn",
+      everyTurnBecause: [{ kind: "pod" }],
+    });
+    expect(get(everyones).skipped).toBeUndefined();
+    // No agent of its type has a turn: not in every turn, and not "skipped".
+    expect(get(theirs).delivery).toBe("when-it-fits");
+    expect(get(theirs).skipped).toBeUndefined();
+    const used = o.lenses.find((l) => l.workspaceId === null)!.roomUsed!;
+    expect(used).toBeGreaterThan(0.5);
+    expect(used).toBeLessThan(0.6);
   });
 });

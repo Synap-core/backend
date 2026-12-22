@@ -815,3 +815,14 @@ export function rowsOfKind<R extends Pick<FeedRowInput, "kind">>(
 export function hasTrail(row: FeedRowInput): boolean {
   return row.via === "sync" && !!row.landed && row.outcome !== "skipped";
 }
+
+/**
+ * A connection that is only a key: `connectors.sources` says so (`keyOnly`),
+ * and `connectors.syncStatus` has no row for it.
+ */
+export function isKeySource(row: {
+  store: string;
+  keyOnly?: boolean;
+}): boolean {
+  return row.store === "connection" && row.keyOnly === true;
+}

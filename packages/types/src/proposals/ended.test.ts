@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   PROPOSAL_END_REASONS,
+  reconciledWaitId,
   proposalEnded,
   proposalEndLine,
   proposalItemsLeft,
@@ -121,6 +122,37 @@ describe("proposalEnded — the one stamp, else the old keys", () => {
         data: { ended: { reason: "nope" }, expiredBy: "session_ended" },
       })?.reason
     ).toBe("session_ended");
+  });
+});
+
+describe("a reconciler's close", () => {
+  const ended = {
+    reason: "reconciled",
+    by: "system",
+    at: "2026-12-22T00:00:00Z",
+    waitId: "w-1",
+  };
+
+  it("carries the Wait that closed it, on an expired row only", () => {
+    const row = { status: "expired", data: { ended } };
+    expect(proposalEnded(row)).toMatchObject({
+      reason: "reconciled",
+      waitId: "w-1",
+    });
+    expect(reconciledWaitId(row)).toBe("w-1");
+    expect(reconciledWaitId({ ...row, status: "withdrawn" })).toBeNull();
+    expect(
+      reconciledWaitId({
+        status: "expired",
+        data: { ended: { ...ended, waitId: " " } },
+      })
+    ).toBeNull();
+    expect(
+      reconciledWaitId({
+        status: "expired",
+        data: { ended: { reason: "lapsed", by: "system", at: ended.at } },
+      })
+    ).toBeNull();
   });
 });
 

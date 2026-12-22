@@ -6,9 +6,9 @@
  *  - the bundle runs the cell: that cell's code is read and run, pod-wide (no
  *    anchor, no filters), with no ring of its own (rules out "pod admin draws
  *    the sections itself");
- *  - no bundle: why, with a door to the renderers, no Retry, no frame;
+ *  - no bundle: why, with a door to the renderers, no Try again, no frame;
  *  - a bundle without the cell: it updates on its own, no door, no frame;
- *  - a failed renderer read: the failure with Retry;
+ *  - a failed renderer read: the failure with Try again;
  *  - none of them is ever "All good".
  */
 import { describe, expect, it, vi } from "vitest";
@@ -103,11 +103,11 @@ describe("the sections are the bundle's health-section cell", () => {
     expect(out).not.toContain("All good");
   });
 
-  it("no bundle: why, with a door to the renderers, no Retry, no frame", () => {
+  it("no bundle: why, with a door to the renderers, no Try again, no frame", () => {
     const out = sections(status([], null));
     expect(out).toContain("This pod has no renderers yet");
     expect(out).toContain('href="/building-blocks/renderers"');
-    expect(out).not.toContain("Retry");
+    expect(out).not.toContain("Try again");
     expect(out).not.toContain("<iframe");
     expect(out).not.toContain("All good");
   });
@@ -123,14 +123,14 @@ describe("the sections are the bundle's health-section cell", () => {
   });
 
   // Catches: a failed renderer read drawn as calm sections.
-  it("a failed renderer read: the failure with Retry", () => {
+  it("a failed renderer read: the failure with Try again", () => {
     const out = sections({
       isLoading: false,
       error: { data: { code: "INTERNAL_SERVER_ERROR" } },
       data: undefined,
     });
     expect(out).toContain('data-region="failed"');
-    expect(out).toContain("Retry");
+    expect(out).toContain("Try again");
     expect(out).not.toContain("no renderers yet");
     expect(out).not.toContain("All good");
   });

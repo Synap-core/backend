@@ -14,6 +14,7 @@
 import { ambientCatalogLocale } from "@synap-core/types/i18n";
 import type { ExitTarget } from "../../../lib/open-in";
 import { approvalProgressT } from "./copy";
+import { readableError } from "../../../lib/format";
 
 type T = ReturnType<typeof approvalProgressT>;
 
@@ -162,7 +163,7 @@ function runCopy(run: ApprovalRun, t: T): ApprovalProgressCopy {
         tone: "danger",
         busy: false,
         title: t("run.stopped"),
-        detail: run.error ?? t("stopped.detail"),
+        detail: readableError(run.error) ?? t("stopped.detail"),
         percent: null,
         door: null,
         resumable: true,
@@ -243,7 +244,7 @@ export function approvalProgressCopy(
         tone: "danger",
         busy: false,
         title: t("stopped.title", of),
-        detail: run.error ?? t("stopped.detail"),
+        detail: readableError(run.error) ?? t("stopped.detail"),
         percent: percentOf(run),
         door: null,
         resumable: true,

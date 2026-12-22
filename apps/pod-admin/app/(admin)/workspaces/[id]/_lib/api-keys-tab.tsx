@@ -32,7 +32,9 @@ import {
 import { StatusPill } from "../../../components/status-pill";
 import { useFocusRow } from "../../../components/use-focus-row";
 import { newKeyHref } from "../../../keys/_lib/key-form-model";
+import { keyStatus } from "../../../keys/_lib/key-model";
 import { formatRelative } from "../../../../../lib/format";
+import { personError } from "../../../../_lib/person-error";
 
 interface ApiKey {
   id: string;
@@ -53,20 +55,6 @@ function normalizeScopes(s: string[] | string | null | undefined): string[] {
     .split(",")
     .map((x) => x.trim())
     .filter(Boolean);
-}
-
-function keyStatus(k: ApiKey): {
-  kind: "healthy" | "stale" | "down";
-  label: string;
-} {
-  if (!k.isActive) return { kind: "down", label: "Revoked" };
-  if (k.expiresAt) {
-    const exp = new Date(k.expiresAt).getTime();
-    if (exp < Date.now()) return { kind: "stale", label: "Expired" };
-    if (exp - Date.now() < 7 * 24 * 60 * 60 * 1000)
-      return { kind: "stale", label: "Expiring soon" };
-  }
-  return { kind: "healthy", label: "Active" };
 }
 
 function typeBadge(keyType: string | null | undefined): string {
@@ -106,7 +94,7 @@ export function ApiKeysTab({ workspaceId }: { workspaceId: string }) {
     onError: (err) =>
       addToast({
         title: "Revoke failed",
-        description: err.message,
+        description: personError(err),
         color: "danger",
       }),
   });
@@ -225,7 +213,7 @@ function KeyRow({
         </span>
       </div>
 
-      <StatusPill kind={status.kind} label={status.label} />
+      <StatusPill {...status} />
 
       {onRevoke ? (
         <Button

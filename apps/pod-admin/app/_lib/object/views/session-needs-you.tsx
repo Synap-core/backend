@@ -108,6 +108,7 @@ import {
   type SweepPlan,
   type SweepRow,
 } from "./proposed-sweep";
+import { personError } from "../../person-error";
 
 /** The most rows one needs-you read returns (Review's page size). */
 const NEEDS_YOU_LIMIT = 100;
@@ -380,7 +381,7 @@ function CriterionVerdictButtons({
       if (redirectToLoginIfUnauthorized(err)) return;
       const refusal = classifyAskRefusal(err.message);
       if (refusal.kind === "failed") {
-        setFailure(refusal.message);
+        setFailure(personError({ message: refusal.message }));
         return;
       }
       addToast({
@@ -636,7 +637,7 @@ function RoomReply({
     },
     onError: (err) => {
       if (redirectToLoginIfUnauthorized(err)) return;
-      setFailure(err.message);
+      setFailure(personError(err));
     },
   });
   if (!channelId) return <ActLine text={t("act.reply.noRoom")} />;
@@ -718,7 +719,7 @@ function CriterionVerdict({
     },
     onError: (err) => {
       if (redirectToLoginIfUnauthorized(err)) return;
-      setFailure(err.message);
+      setFailure(personError(err));
     },
   });
   const send = (verdict: "pass" | "fail") => {
@@ -907,7 +908,7 @@ export function ProposedChangesSection({
           <ul className="flex flex-col gap-0.5">
             {failures.map((f, i) => (
               <li key={i} className="text-[12px] text-status-down">
-                {f.title}: {f.error}
+                {f.title}: {personError({ message: f.error })}
               </li>
             ))}
           </ul>

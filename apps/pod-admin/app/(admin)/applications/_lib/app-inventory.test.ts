@@ -101,7 +101,7 @@ describe("key apps", () => {
       via: "key",
       who: "Antoine",
       state: "ready",
-      status: { kind: "healthy", label: "Connected" },
+      status: { kind: "healthy", label: "Connected", quiet: true },
       href: "/applications/key/app_1",
     });
     expect(row.reach).toMatch(/Sales/);

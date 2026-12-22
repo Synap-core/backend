@@ -40,11 +40,11 @@
 
 import { useId, useState, type ReactNode } from "react";
 import { Button } from "@heroui/react";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
 import {
   AppWindow,
   ArrowUpRight,
   ChevronRight,
-  RotateCw,
   UserRound,
   Workflow,
 } from "lucide-react";
@@ -634,29 +634,6 @@ export function StoryDepth({ children }: { children: ReactNode }) {
 export const STORY_FOOTER =
   "z-10 flex flex-col gap-2 border-t border-foreground/[0.08] bg-content1";
 
-/** A failed story read, said once and quietly under Now, with Try again
- *  (never drawn as "nothing happened"). */
-function StoryReadFailed({ retry }: { retry: () => void }) {
-  const t = useT(REQUEST_CATALOGS);
-  return (
-    <p
-      data-story-unreadable="all"
-      className="flex flex-wrap items-center gap-2 text-[12.5px] text-status-stale"
-    >
-      {t("story.failed")}
-      <Button
-        size="sm"
-        variant="light"
-        className="min-h-11"
-        startContent={<RotateCw className="h-3 w-3" aria-hidden />}
-        onPress={retry}
-      >
-        {t("story.retry")}
-      </Button>
-    </p>
-  );
-}
-
 // ─── The story ───────────────────────────────────────────────────────────────
 
 export function RequestStoryView({
@@ -842,7 +819,15 @@ export function RequestStoryView({
         >
           {nowEntry?.body}
           <Unreadable lines={[...pastUnreadable, ...afterUnreadable]} />
-          {read.status === "error" && <StoryReadFailed retry={read.retry} />}
+          {read.status === "error" && (
+            <div data-story-unreadable="all">
+              <ResourceRowError
+                compact
+                message={t("story.failed")}
+                onRetry={read.retry}
+              />
+            </div>
+          )}
         </div>
         {footer}
         {/* Depth hugs the bar: it is last and quiet, not a section. */}

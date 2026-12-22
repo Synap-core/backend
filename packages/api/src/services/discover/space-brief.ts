@@ -23,14 +23,7 @@
  * `{ status: "unavailable" }` — never folded into "this space has none".
  */
 
-import {
-  db,
-  workspaces,
-  propertyDefs,
-  eq,
-  and,
-  isNotNull,
-} from "@synap/database";
+import { db, workspaces, eq } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import {
   readSpaceBrief,
@@ -38,6 +31,10 @@ import {
   resolveSpacePurpose as resolveSpacePurposeLeaf,
   type SpaceBriefSkillRef,
 } from "@synap-core/types/space-brief";
+import {
+  kindRelevanceIn,
+  type SpaceKindFacts,
+} from "@synap-core/types/profiles/space-relevance";
 import type { HubProtocolCaller } from "../../routers/hub-protocol/rest/_shared.js";
 import { resolveProfileDescription } from "../../utils/profile-presentation.js";
 import { spacesWithinRequestGrant } from "../../utils/grant-spaces.js";
@@ -314,33 +311,16 @@ export interface SpaceBriefWorkspaceRow {
   settings: unknown;
 }
 
-/** Profile ids this workspace extends with an overlay property def. */
-async function readOverlayProfileIds(
-  workspaceId: string
-): Promise<Set<string>> {
-  const rows = await db
-    .selectDistinct({ profileId: propertyDefs.profileId })
-    .from(propertyDefs)
-    .where(
-      and(
-        eq(propertyDefs.workspaceId, workspaceId),
-        isNotNull(propertyDefs.profileId)
-      )
-    );
-  return new Set(rows.flatMap((r) => (r.profileId ? [r.profileId] : [])));
-}
-
 /**
  * PURE: the kinds that live in this space, from the lens-ranked listing.
- * A kind belongs when this workspace OWNS it, OVERLAYS it, or HOLDS entities
- * of it. Order: the onboarding `collect` order first (templates list the root
- * kind first — Brand Library's `brand-identity`), then entity count, then the
- * shared usage rank.
+ * A kind belongs when it is the space's own or used in it (`kindRelevanceIn`,
+ * THE rule the kind lists are labelled by). Order: the onboarding `collect`
+ * order first (templates list the root kind first — Brand Library's
+ * `brand-identity`), then entity count, then the shared usage rank.
  */
 export function selectKeyKinds(
   ranked: ReadonlyArray<RankedProfile<LensProfile>>,
-  workspaceId: string,
-  overlayProfileIds: ReadonlySet<string>,
+  facts: SpaceKindFacts,
   collectOrder: readonly string[]
 ): { kinds: SpaceBriefKind[]; total: number } {
   const order = (slug: string) => {
@@ -349,11 +329,8 @@ export function selectKeyKinds(
   };
   const belongs = ranked.filter((r) => {
     if ((r.profile.profileKind ?? "kind") !== "kind") return false;
-    return (
-      r.profile.workspaceId === workspaceId ||
-      (!!r.profile.id && overlayProfileIds.has(r.profile.id)) ||
-      r.entityCount > 0
-    );
+    const relevance = kindRelevanceIn(r.profile, facts);
+    return relevance === "own" || relevance === "used";
   });
   belongs.sort(
     (a, b) =>
@@ -915,19 +892,22 @@ export async function buildSpaceBrief(p: {
   const [keyKinds, playbooks] = await Promise.all([
     (async () => {
       try {
-        const [ranked, overlays] = await Promise.all([
+        // Imported here: the facts read the space contract's playbook set, and
+        // that module reads this one's purpose ladder.
+        const { readSpaceKindFacts } =
+          await import("../profiles/space-relevance.js");
+        const [ranked, facts] = await Promise.all([
           p.ranked ??
             readRankedLensProfiles({
               caller: p.caller,
               userId: p.userId,
               workspaceId: p.workspaceId,
             }),
-          readOverlayProfileIds(p.workspaceId),
+          readSpaceKindFacts({ userId: p.userId }, p.workspaceId),
         ]);
         return selectKeyKinds(
           ranked,
-          p.workspaceId,
-          overlays,
+          facts,
           collect.map((c) => c.kind)
         );
       } catch {

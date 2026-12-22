@@ -36,6 +36,7 @@ import {
   withRow,
   type SensitivityRowView,
 } from "./sensitivity-model";
+import { ResourceRowError } from "../../components/resource-row";
 
 const CATALOGS = { en, fr };
 
@@ -112,19 +113,10 @@ export function SensitivityCard() {
       {read.isLoading ? (
         <div className="h-16 rounded-medium bg-foreground/[0.05] shimmer-pulse" />
       ) : read.isError || !view || !read.data ? (
-        <div className="flex flex-wrap items-center gap-3">
-          <p className="text-[12.5px] text-status-down">
-            {t("sensitivity.failed")}
-          </p>
-          <Button
-            size="sm"
-            variant="flat"
-            radius="md"
-            onPress={() => void read.refetch()}
-          >
-            {t("sensitivity.retry")}
-          </Button>
-        </div>
+        <ResourceRowError
+          message={t("sensitivity.failed")}
+          onRetry={() => void read.refetch()}
+        />
       ) : (
         <div className="flex flex-col gap-4">
           {read.data.mode === "report" ? (

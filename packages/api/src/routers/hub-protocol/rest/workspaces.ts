@@ -41,6 +41,7 @@ import {
   resolveTemplateCatalog,
   templateInstallWire,
   templateStateWire,
+  packWire,
 } from "../../../services/template-health.js";
 import { dispatchOwed } from "@synap/events";
 import { purgeWorkspaceOwingFacts } from "../../../services/workspace-purge.js";
@@ -657,7 +658,7 @@ export function registerWorkspacesRoutes(app: HubHono): void {
           // CLI unions this with `packageSlug` to match the browser's
           // `useInstalledPackageSlugs` "installed" set (see that hook's doc).
           installedPacks: (templateState?.packs ?? []).map((p) => ({
-            ...p,
+            ...packWire(p),
             version: p.version ?? "",
           })),
           systemSlug: settings.systemSlug ?? null,

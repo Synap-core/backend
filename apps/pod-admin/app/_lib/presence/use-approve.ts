@@ -30,6 +30,7 @@ import {
 import { presenceT } from "./copy";
 import { usePresence } from "./presence-provider";
 import { usePodSensitivity } from "./use-sensitivity";
+import { personError } from "../person-error";
 
 type ApproveMutation = ReturnType<typeof trpc.proposals.approve.useMutation>;
 /** `proposals.approve`'s input; `presence` is this hook's to add. */
@@ -239,7 +240,7 @@ export function useBatchApproveProposals(
             return {
               proposalId,
               success: false,
-              error: err instanceof Error ? err.message : String(err),
+              error: personError(err),
             } as BatchItem;
           }
           return { proposalId, success: false } as BatchItem;

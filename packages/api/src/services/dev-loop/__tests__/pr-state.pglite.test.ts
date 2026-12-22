@@ -192,6 +192,15 @@ beforeAll(async () => {
     userId: STRANGER,
     workspaceId: WS_HIDDEN,
   });
+  // #390: opened by a trusted fact; its merge is ASSERTED only. #391: an
+  // asserted merge and nothing else.
+  await event(T.prOpened, 1, prData(390, { sha: "9".repeat(40) }));
+  await event(
+    T.prMerged,
+    2,
+    prData(390, { sha: "8".repeat(40), trust: "asserted" })
+  );
+  await event(T.prMerged, 2, prData(391, { trust: "asserted" }));
 });
 
 // These reads pass no running build: the test process carries no image stamp
@@ -250,6 +259,22 @@ describe("readPullRequestStates — the recorded dev facts, under the reader's f
       liveOnPodUnknown: "build_unstamped",
       at: at(20),
     });
+  });
+
+  it("an ASSERTED merge is not a merge: the PR reads open, or absent when it is the only fact", async () => {
+    const states = await readPullRequestStates(
+      [
+        { repo: REPO, number: 390 },
+        { repo: REPO, number: 391 },
+      ],
+      reader,
+      undefined,
+      SINCE
+    );
+    expect(states.get(pullRequestKey({ repo: REPO, number: 390 }))?.state).toBe(
+      "open"
+    );
+    expect(states.has(pullRequestKey({ repo: REPO, number: 391 }))).toBe(false);
   });
 
   it("a PR with no recorded fact is ABSENT, never guessed", async () => {

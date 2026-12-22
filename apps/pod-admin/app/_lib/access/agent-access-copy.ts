@@ -22,7 +22,7 @@ export const en = {
   "chooser.preset.normal.name": "Normal",
   "chooser.preset.normal.line":
     "Does the work inside your pod, each change listed with Undo. It asks you before it shares, changes members or connects an account; your pod’s mode decides what else asks first.",
-  "chooser.preset.ask-first.name": "Ask first",
+  "chooser.preset.ask-first.name": "Asks first",
   "chooser.preset.ask-first.line":
     "Can do everything Normal can, but asks you before each change.",
   "chooser.preset.read-suggest.name": "Read & suggest",
@@ -78,7 +78,6 @@ export const en = {
     "Its access was saved, but how its changes land was not. Try again.",
   "chooser.loading": "Reading what it may do",
   "chooser.loadFailed": "Couldn’t read what it may do now.",
-  "chooser.retry": "Try again",
 
   "chooser.agent.byArea":
     "This pod can’t set an AI’s access by preset yet. Set it by area instead.",
@@ -112,7 +111,7 @@ export const fr: Catalog<typeof en> = {
   "chooser.preset.normal.name": "Normal",
   "chooser.preset.normal.line":
     "Fait le travail dans votre pod, chaque modification peut être annulée. Elle vous demande avant de partager, de changer les membres ou de connecter un compte ; le mode de votre pod décide du reste.",
-  "chooser.preset.ask-first.name": "Demander d’abord",
+  "chooser.preset.ask-first.name": "Demande d’abord",
   "chooser.preset.ask-first.line":
     "Peut tout ce que fait Normal, mais vous demande avant chaque modification.",
   "chooser.preset.read-suggest.name": "Lecture et suggestions",
@@ -171,7 +170,6 @@ export const fr: Catalog<typeof en> = {
     "Son accès a été enregistré, mais pas la façon dont ses modifications s’appliquent. Réessayez.",
   "chooser.loading": "Lecture de ce qu’elle peut faire",
   "chooser.loadFailed": "Impossible de lire ce qu’elle peut faire.",
-  "chooser.retry": "Réessayer",
 
   "chooser.agent.byArea":
     "Ce pod ne peut pas encore régler l’accès d’une IA par préréglage. Réglez-le par domaine.",

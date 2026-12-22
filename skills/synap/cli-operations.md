@@ -44,7 +44,8 @@ synap get entity <id> --json
 
 ```bash
 synap create entity --profile=decision --name="Use Typesense for entity search" \
-  --props='{"summary":"Use Typesense for entity search","decisionStatus":"accepted"}' --json
+  --props='{"summary":"Use Typesense for entity search"}' --json
+# Born `proposed`: accepting it is the person's, on the decision itself (an agent's "accepted" is a proposal).
 # Retrieve later with the one read verb: synap ask "Typesense decision"
 ```
 
@@ -66,8 +67,9 @@ synap create entity --profile=knowledge --name="Verify library APIs at runtime" 
   --content=$'Validate the installed version before depending on an API.' --json
 
 # A Decision is its own lifecycle entity; link it to the supporting Knowledge.
+# Born `proposed`; the person accepts it on the decision itself.
 synap create entity --profile=decision --name="Use Typesense for entity search" \
-  --props='{"summary":"pgvector deferred to V1; Typesense ships now","decisionStatus":"accepted"}' --json
+  --props='{"summary":"pgvector deferred to V1; Typesense ships now"}' --json
 
 # A Reference is source material, not a Knowledge form. Create/use a source
 # entity or document and link it as evidence; global runbooks remain knowledge_keys.

@@ -143,13 +143,13 @@ describe("a link to one tab of a space", () => {
 });
 
 describe("a space read that brought no space", () => {
-  it("is not found when it answered NOT_FOUND or nothing: no Retry", () => {
+  it("is not found when it answered NOT_FOUND or nothing: no Try again", () => {
     expect(spaceReadMissing(null)).toBe(true);
     expect(spaceReadMissing(undefined)).toBe(true);
     expect(spaceReadMissing({ data: { code: "NOT_FOUND" } })).toBe(true);
   });
 
-  it("failed on any other error: Retry, never “not found”", () => {
+  it("failed on any other error: Try again, never “not found”", () => {
     for (const code of ["INTERNAL_SERVER_ERROR", "FORBIDDEN", "TIMEOUT"]) {
       expect(spaceReadMissing({ data: { code } })).toBe(false);
     }
@@ -157,7 +157,7 @@ describe("a space read that brought no space", () => {
     expect(spaceReadMissing({ data: null })).toBe(false);
   });
 
-  it("the page offers Retry only on a failure, and says it in its words", () => {
+  it("the page offers Try again only on a failure, and says it in its words", () => {
     const page = source("../page.tsx");
     expect(page).toContain("spaceReadMissing(wsQuery.error)");
     expect(page).toContain(

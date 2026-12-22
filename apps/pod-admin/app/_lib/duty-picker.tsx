@@ -37,6 +37,8 @@ import {
 } from "@synap-core/types/agents";
 import { trpc } from "../../lib/trpc";
 import { appT } from "./copy";
+import { ResourceRowError } from "../(admin)/components/resource-row";
+import { personError } from "./person-error";
 
 /** The duties' radio list, drawn from the view model (no fetch: testable). */
 export function DutyPickerView({
@@ -120,14 +122,11 @@ export function DutyPicker({
   const [adding, setAdding] = useState(false);
   if (duties.error)
     return (
-      <div className="flex items-center gap-2">
-        <p role="alert" className="text-small text-danger">
-          {t("duty.failed")}
-        </p>
-        <Button size="sm" variant="light" onPress={() => void duties.refetch()}>
-          {t("duty.retry")}
-        </Button>
-      </div>
+      <ResourceRowError
+        compact
+        message={t("duty.failed")}
+        onRetry={() => void duties.refetch()}
+      />
     );
   if (!duties.data)
     return <p className="text-small text-foreground/65">{t("duty.reading")}</p>;
@@ -254,7 +253,7 @@ function AddDutyForm({
       </Switch>
       {add.error ? (
         <p role="alert" className="text-small text-danger">
-          {add.error.message}
+          {personError(add.error)}
         </p>
       ) : null}
       <div className="flex gap-2">

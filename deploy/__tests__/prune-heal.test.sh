@@ -104,7 +104,8 @@ case "$1" in
     esac; exit 0 ;;
   image)
     [ "$2" = inspect ] || exit 0
-    if [ "$3" != -f ]; then [ -n "$(ref_id "$4")" ]; exit $?; fi
+    # (2026-12-22: was "$4": `docker image inspect <ref>` never found a cached image)
+    if [ "$3" != -f ]; then [ -n "$(ref_id "$3")" ]; exit $?; fi
     id="$(ref_id "$5")"; [ -n "$id" ] || exit 1
     case "$4" in
       "{{.Id}}") echo "$id" ;;
@@ -195,7 +196,8 @@ images_json() { # <digest-char> — every compose key pinned by digest
 manifest() { # <id> <digest-char>
   jq -n --arg id "$1" --argjson images "$(images_json "$2")" --arg sha "$(printf 'b%.0s' $(seq 1 40))" --arg compose "sha256:$(D64 e)" \
     '{schema:1, id:$id, channel:"fast", gitSha:$sha, createdAt:"2026-10-04T00:00:00Z", images:$images,
-      migrations:{last:"0012_new.sql", count:12}, composeSha:$compose, envSchemaVersion:null, minFrom:null, bundle:null}'
+      migrations:{last:"0012_new.sql", count:12}, composeSha:$compose, envSchemaVersion:null, minFrom:null, bundle:null}
+      | .imageSizes = (.images | with_entries({key: .value, value: 1000000}))'   # 1 MB each: the disk need stays small unless a test says otherwise
 }
 
 # setup <name> — a pod (release R2 current, R1 previous) beside an `eve` stack
@@ -310,6 +312,68 @@ out="$( PATH="$S/badjq:$PATH" SYNAP_DEPLOY_DIR="$DEPLOY" bash -c 'source "$1/pgd
 setup norecord; rm -f "$DEPLOY/state/current-release.json"
 run_synap clean images
 ! grep -q "^rmi" "$FAKE/log" && ok "(b) no release record: no image is removed" || bad "norecord: $(grep '^rmi' "$FAKE/log")"
+
+# ═══ 1b. the disk need is computed per release (sillage, 21 Dec 2026) ═════════
+# A fixed 2 GB floor passed, then the pull brought a multi-GB timescaledb digest and
+# died "no space left on device". The need is what THIS release will pull.
+need_of() { sed -n 's/.*this update needs \([0-9][0-9]*\) MB.*/\1/p' "$S/out" | head -1; }
+third_ref() { manifest x 3 | jq -r '[.images[] | select(test("^ghcr.io/synap-core/") | not)][0]'; }
+BIG="$(third_ref)"
+publish_big() { # <id> <bytes|none> — a release whose third-party image weighs <bytes> in the registry
+  mkdir -p "$TMP/rel/$1"
+  manifest "$1" 3 | jq --arg r "$BIG" --arg b "$2" 'if $b == "none" then del(.imageSizes[$r]) else .imageSizes[$r] = ($b | tonumber) end' > "$TMP/rel/$1/release.json"
+}
+noprune() { # nothing left for the update's own prune to free: the free space is what the test sets
+  awk -F'|' '$1 ~ /^sha256:rel[12]-/ || $2 !~ /^(ghcr\.io\/synap-core|synap-)/' "$FAKE/images.tsv" | grep -v dangling-ours > "$FAKE/i" && mv "$FAKE/i" "$FAKE/images.tsv"
+}
+publish_big main-5555555 4000000000
+setup need1; noprune
+echo 8000000 > "$FAKE/free_kb"; echo 0 > "$FAKE/cache"   # 7.8 GB free
+SYNAP_RELEASE_VERIFY=off run_synap update --release main-5555555; rc=$?
+n="$(need_of)"
+[ "$rc" != 0 ] && [ "$(jq -r .reason "$DEPLOY/state/last-update.json")" = "not enough disk" ] && [ -n "$n" ] && [ "$n" -ge 10500 ] && [ "$n" -le 10700 ] \
+  && grep -q "${BIG%%@*} [0-9]* MB (manifest size)" "$S/out" && ! grep -q "^pull " "$FAKE/log" \
+  && ok "need: an uncached 4 GB image makes the update need ~10.5 GB (4 GB x2.5 + margin), refused BEFORE the pull; the error names what it is for" \
+  || { bad "need1: rc=$rc need=$n"; show; }
+setup need2; noprune
+echo "sha256:bigcached|${BIG%%@*}|<none>|${BIG#*@}|4000000000|0" >> "$FAKE/images.tsv"
+echo 8000000 > "$FAKE/free_kb"; echo 0 > "$FAKE/cache"
+SYNAP_RELEASE_VERIFY=off run_synap update --release main-5555555; rc=$?
+[ "$(jq -r .reason "$DEPLOY/state/last-update.json")" = "image pull failed" ] && ! grep -q "MB free on" "$S/out" \
+  && ok "need: the same image already present (by digest) costs 0 — the disk check passes on the floor" || { bad "need2: rc=$rc"; show; }
+publish_big main-6666666 none
+setup need3; noprune
+echo 5000000 > "$FAKE/free_kb"; echo 0 > "$FAKE/cache"
+SYNAP_RELEASE_VERIFY=off run_synap update --release main-6666666; rc=$?
+n="$(need_of)"
+[ "$rc" != 0 ] && [ -n "$n" ] && [ "$n" -ge 7000 ] && grep -q "${BIG%%@*} 6144 MB (size unknown, assumed)" "$S/out" \
+  && ok "need: an uncached third-party image with no known size is assumed 6 GB" || { bad "need3: rc=$rc need=$n"; show; }
+
+# ═══ 1c. this pod's OWN older third-party images are pruned too ═══════════════
+setup retire
+CURTHIRD="$(jq -r '[.images[] | select(test("^ghcr.io/synap-core/") | not)][0]' "$DEPLOY/state/current-release.json")"
+OLD3="timescale/timescaledb-ha:pg15@sha256:$(D64 7)"; USED3="caddy:2@sha256:$(D64 6)"
+{
+  echo "sha256:tsdb-old|timescale/timescaledb-ha|<none>|sha256:$(D64 7)|$(( 3 * GB ))|0"
+  echo "sha256:never-named|ghcr.io/other-stack/tool|<none>|sha256:$(D64 8)|$GB|0"
+  echo "sha256:caddy-used|caddy|<none>|sha256:$(D64 6)|$GB|0"
+  echo "sha256:cur-third|${CURTHIRD%%@*}|<none>|${CURTHIRD#*@}|$GB|0"
+} >> "$FAKE/images.tsv"
+echo "c-edge|synap-backend-caddy-1|synap-backend|caddy|False|running|sha256:caddy-used|healthy" >> "$FAKE/containers.tsv"
+printf '%s\n%s\n%s\n' "$OLD3" "$USED3" "$CURTHIRD" > "$DEPLOY/state/retired-images"
+run_synap clean images
+! img sha256:tsdb-old && ok "retired: a third-party digest an older release of this pod named is removed" || bad "retired: old third-party image kept"
+img sha256:never-named && img sha256:webui && img sha256:hermes && ok "retired: an image no release record of this pod named is kept (other stacks' images untouched)" || bad "retired: removed an unnamed image"
+img sha256:caddy-used && ok "retired: a named digest a container still uses is kept" || bad "retired: removed an image in use"
+img sha256:cur-third && ok "retired: a named digest that is in the current release is kept" || bad "retired: removed a current-release image"
+# Rotating the release records writes the dropped previous release's images down.
+setup rotate
+eval "$(awk '/^_ue_rotate_release_records\(\) \{/,/^}/' "$HERE/synap")"
+cur_before="$(jq -c . "$DEPLOY/state/current-release.json")"
+( cd "$DEPLOY" && _ue_rotate_release_records )
+[ "$(jq -c . "$DEPLOY/state/previous-release.json")" = "$cur_before" ] && [ "$(grep -c . "$DEPLOY/state/retired-images")" = "$(jq -r '.images | length' "$DEPLOY/state/previous-release.json" 2>/dev/null | head -1)" ] \
+  && grep -qF "$(jq -r '.images.SYNAP_IMAGE_BACKEND' <(manifest main-1111111 1))" "$DEPLOY/state/retired-images" \
+  && ok "retired: rotating the records keeps the dropped previous release's digests for the pruner" || bad "rotate: $(cat "$DEPLOY/state/retired-images" 2>&1 | head -3)"
 
 # ═══ 2. (d) the update prunes FIRST, then checks the disk ═════════════════════
 publish() { mkdir -p "$TMP/rel/$1"; manifest "$1" 3 > "$TMP/rel/$1/release.json"; }

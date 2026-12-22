@@ -235,6 +235,30 @@ function snippetOf(hit: IndexHit): string | null {
   return null;
 }
 
+/**
+ * The line under a row's title: a real excerpt of the matched text, or none.
+ * An entity's stored preview can be a `key: value` dump ("title: Send pricing
+ * deck · status: todo · dueDate: ..."), and an index highlight can repeat the
+ * title: neither is an excerpt, so neither is shown (review 86f14e8d, K4).
+ */
+const FIELD_DUMP = /(^|\s·\s)[A-Za-z][A-Za-z0-9_]{1,40}:\s*\S/;
+export function cleanSnippet(
+  snippet: string | null | undefined,
+  title: string
+): string | null {
+  const text = snippet?.replace(/\s+/g, " ").trim();
+  if (!text || FIELD_DUMP.test(text)) return null;
+  const norm = (v: string) =>
+    v
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
+      .trim();
+  const t = norm(title);
+  if (t && norm(text).startsWith(t) && norm(text).length <= t.length + 3)
+    return null;
+  return text.slice(0, 200);
+}
+
 function indexRows(hits: IndexHit[], terms: string[], browse: boolean) {
   const best = Math.max(0, ...hits.map((h) => h.textMatch || 0));
   return hits.map((hit): PaletteRow => {
@@ -245,7 +269,8 @@ function indexRows(hits: IndexHit[], terms: string[], browse: boolean) {
         : typeof doc.name === "string"
           ? doc.name
           : "";
-    const snippet = snippetOf(hit);
+    const rawSnippet = snippetOf(hit);
+    const snippet = cleanSnippet(rawSnippet, title);
     const ws = hitWorkspaceId(doc);
     return {
       id: typeof doc.id === "string" ? doc.id : hit.id,
@@ -260,7 +285,7 @@ function indexRows(hits: IndexHit[], terms: string[], browse: boolean) {
         : rowScore({
             terms,
             title,
-            snippet,
+            snippet: rawSnippet,
             signal: best > 0 ? (hit.textMatch || 0) / best : 0.5,
           }),
       from: "index",
@@ -564,7 +589,7 @@ export async function paletteSearch(
           profileSlug: m.profileSlug ?? null,
           viewType: null,
           workspaceId: m.workspaceId,
-          snippet: m.why ? m.why.slice(0, 200) : null,
+          snippet: cleanSnippet(m.why, m.title),
           score: rowScore({
             terms,
             title: m.title,

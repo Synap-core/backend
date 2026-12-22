@@ -44,6 +44,7 @@ import type { PartEdge } from "./composite-parts-model";
 import type { RecordGroup } from "./record-groups";
 import type { RecordValue } from "./proposal-record-model";
 import type { LayerRow, ObjectLayerView } from "./proposed-object-model";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
 
 /** Label beside value from a phone's width up; one column below it. */
 const ROWS_CLASS =
@@ -333,22 +334,13 @@ export function ProposedObject({
         </dl>
       )}
       {view.live === "failed" && (
-        <p
-          data-layer-unread=""
-          className="flex flex-wrap items-center gap-2 text-[12.5px] text-foreground/65"
-        >
-          <span>{named ? t("object.failed", obj) : t("object.failedAny")}</span>
-          {onRetry && (
-            <Button
-              size="sm"
-              variant="light"
-              className="h-7 min-w-0 px-2 text-[12.5px]"
-              onPress={onRetry}
-            >
-              {t("object.retry")}
-            </Button>
-          )}
-        </p>
+        <div data-layer-unread="">
+          <ResourceRowError
+            compact
+            message={named ? t("object.failed", obj) : t("object.failedAny")}
+            onRetry={onRetry}
+          />
+        </div>
       )}
       {!textLeads && text}
       {view.more.length > 0 && !all && (

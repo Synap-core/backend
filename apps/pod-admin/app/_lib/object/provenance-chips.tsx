@@ -213,11 +213,24 @@ export function AgentMark({
   );
 }
 
-export function PersonAvatar({ name }: { name: string }) {
+/** A person's sizes: a chip's (xs), a list row's (sm, the agent mark's). */
+const PERSON_SIZE = {
+  xs: "h-[18px] w-[18px] text-[9px]",
+  sm: "h-7 w-7 text-[10.5px]",
+} as const;
+
+export function PersonAvatar({
+  name,
+  size = "xs",
+}: {
+  name: string;
+  size?: keyof typeof PERSON_SIZE;
+}) {
   return (
     <span
       aria-hidden
-      className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-primary/15 text-[9px] font-semibold text-primary"
+      data-person-avatar=""
+      className={`flex shrink-0 items-center justify-center rounded-full bg-primary/15 font-semibold text-primary ${PERSON_SIZE[size]}`}
     >
       {initials(name)}
     </span>

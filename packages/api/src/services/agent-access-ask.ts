@@ -50,6 +50,7 @@ import {
   drizzleSql,
   proposals,
   GrantRepository,
+  grantLineage,
   ProposalStatus,
 } from "@synap/database";
 import {
@@ -673,7 +674,7 @@ export async function approveAgentAccessAsk(args: {
         expiresAt: row.expiresAt,
         label: row.label,
         clientId: row.clientId,
-        roleId: row.roleId,
+        ...grantLineage(row),
         createdBy: args.approverId,
       })),
       ...[...bySpace].map(([workspaceId, perms]) => ({

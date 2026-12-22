@@ -141,9 +141,11 @@ const DDL = `
     created_at timestamptz not null default now()
   );
   create schema pgboss;
+  -- pg-boss v10's own enum, so a filter that only works on text fails here too.
+  create type pgboss.job_state as enum ('created', 'retry', 'active', 'completed', 'cancelled', 'failed');
   create table pgboss.job (
     id uuid primary key default gen_random_uuid(), name text not null,
-    state text not null, data jsonb not null
+    state pgboss.job_state not null, data jsonb not null
   );
   create table chat_turns (
     id uuid primary key default gen_random_uuid(), channel_id uuid,
@@ -645,11 +647,11 @@ describe("rerunSession — a rerun is a new session spawned from the previous on
 
     // A finished job and another session's job are not this session's work.
     await q(
-      `insert into pgboss.job (name, state, data) values ('capture', 'completed', $1::jsonb)`,
+      `insert into pgboss.job (name, state, data) values ('import-corpus', 'completed', $1::jsonb)`,
       [JSON.stringify({ userId: USER, sessionId: parent })]
     );
     await q(
-      `insert into pgboss.job (name, state, data) values ('capture', 'created', $1::jsonb)`,
+      `insert into pgboss.job (name, state, data) values ('import-corpus', 'created', $1::jsonb)`,
       [JSON.stringify({ userId: USER, sessionId: randomUUID() })]
     );
     expect(
@@ -660,7 +662,7 @@ describe("rerunSession — a rerun is a new session spawned from the previous on
 
     // A queued job bound to the session → in flight, nothing minted.
     await q(
-      `insert into pgboss.job (name, state, data) values ('capture', 'created', $1::jsonb)`,
+      `insert into pgboss.job (name, state, data) values ('import-corpus', 'created', $1::jsonb)`,
       [JSON.stringify({ userId: USER, sessionId: parent })]
     );
     const queued = await run({

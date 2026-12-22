@@ -31,7 +31,7 @@ import {
   resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
 import { objectPage } from "../../../_lib/object/content/markdown-model";
-import type { StatusKind } from "../../components/status-pill";
+import type { StatusMark } from "../../components/status-pill";
 import { statusKindForTone, statusPillFor } from "../../components/status-tone";
 
 /** The wire shape of `apps.madeOnPod` this model reads. */
@@ -87,7 +87,7 @@ export interface MadeCard {
   name: string | null;
   /** What it is, in a word ("Site", "Private app"). */
   typeLabel: string | null;
-  status: { kind: StatusKind; label: string } | null;
+  status: StatusMark | null;
   /** Where it is reached; null = not published. */
   address: string | null;
   /** The kinds it reads, as nouns ("Deals, Projects"); null = none recorded. */
@@ -114,11 +114,16 @@ export interface MadeOnPodModel {
 
 const CATEGORIES: ReadonlySet<string> = new Set(LIFECYCLE_CATEGORIES);
 
+/** Healthy is quiet on a card: a dot, the word kept for assistive tech. */
+function quietWhenHealthy(mark: StatusMark | null): StatusMark | null {
+  return mark?.kind === "healthy" ? { ...mark, quiet: true } : mark;
+}
+
 /** A record's mark: its status word, toned by its lifecycle category. */
 export function recordStatus(
   status: string | null,
   category: string | null
-): { kind: StatusKind; label: string } | null {
+): StatusMark | null {
   if (!status) return null;
   if (!category || !CATEGORIES.has(category)) return statusPillFor(status);
   return {
@@ -149,7 +154,7 @@ export function madeOnPodModel(
         key: `record:${r.id}`,
         name: r.title.trim() || null,
         typeLabel: r.appType ? humanizeToken(r.appType) : null,
-        status: recordStatus(r.status, r.statusCategory),
+        status: quietWhenHealthy(recordStatus(r.status, r.statusCategory)),
         address: r.address,
         reads:
           r.reads.length > 0
@@ -172,7 +177,7 @@ export function madeOnPodModel(
         key: `site:${s.siteId}`,
         name: s.name,
         typeLabel: humanizeToken("site"),
-        status: statusPillFor(s.state),
+        status: quietWhenHealthy(statusPillFor(s.state)),
         address: null,
         reads: null,
         unrecorded: true,

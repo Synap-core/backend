@@ -531,7 +531,7 @@ A pathway is not a new object. It is a lens: a goal (`workKind: "pathway"`), a r
 
 **Dates.** `plannedFor` is when a step may start, `dueBy` is its deadline: a month (`2027-03`), a day (`2027-03-14`) or an ISO date-time with its offset. Put a date only where the person gave one, or the thing the step is about has one.
 
-**Every choice is a decision; every branch is one of its options.** A choice the person must make is a `decision` with `decisionStatus: "proposed"`, its `decisionOptions` and one `recommendedOption` (fields: `writes`). A proposed decision that an agent wrote asks the person by itself: it becomes an ask they owe (wait kind `decide`). The `decisions` number in needs-you counts pending proposals, not these asks.
+**Every choice is a decision; every branch is one of its options.** A choice the person must make is a `decision` with `decisionStatus: "proposed"`, its `decisionOptions` and one `recommendedOption` (fields: `writes`). A proposed decision that an agent wrote is the person's to accept or reject on the decision itself (a needs-you row derived from its status); with real alternatives it also becomes an ask they owe (wait kind `decide`). The `decisions` number in needs-you counts pending proposals, not these.
 
 - A step that runs whatever is chosen waits on the decision: accepted clears it, rejected holds it.
 - A step that runs only for ONE option is an arm of the decision. In the plan, its link names the option: `{ "type": "blocked_by", "fromRef": "<step>", "toEntityRef": "<decision>", "option": "angels" }` (the option's `value`, else its `label`). When the person chooses, the arm chosen goes on, every other arm closes as skipped, and a skipped step holds nothing that waits on it. When no arm matches the choice, nothing is skipped and the owner is told. A rejected decision holds every arm. The pod refuses an option the decision does not list.
@@ -1074,7 +1074,8 @@ synap get entity <id> --json
 
 ```bash
 synap create entity --profile=decision --name="Use Typesense for entity search" \
-  --props='{"summary":"Use Typesense for entity search","decisionStatus":"accepted"}' --json
+  --props='{"summary":"Use Typesense for entity search"}' --json
+# Born `proposed`: accepting it is the person's, on the decision itself (an agent's "accepted" is a proposal).
 # Retrieve later with the one read verb: synap ask "Typesense decision"
 ```
 
@@ -1096,8 +1097,9 @@ synap create entity --profile=knowledge --name="Verify library APIs at runtime" 
   --content=$'Validate the installed version before depending on an API.' --json
 
 # A Decision is its own lifecycle entity; link it to the supporting Knowledge.
+# Born `proposed`; the person accepts it on the decision itself.
 synap create entity --profile=decision --name="Use Typesense for entity search" \
-  --props='{"summary":"pgvector deferred to V1; Typesense ships now","decisionStatus":"accepted"}' --json
+  --props='{"summary":"pgvector deferred to V1; Typesense ships now"}' --json
 
 # A Reference is source material, not a Knowledge form. Create/use a source
 # entity or document and link it as evidence; global runbooks remain knowledge_keys.
@@ -1248,15 +1250,13 @@ User: _"I'm trying to figure out whether we should build our own orchestrator or
      } }
    ```
 
-4. When the user picked through an answered `confirm`/`choose` ask, the pod ALREADY filed the decision (`slot.decisionId`) — link that one, never create a twin. Picked in plain chat? Create it yourself, linked to the question:
+4. When the user picked through an answered `confirm`/`choose` ask, the pod ALREADY filed the decision (`slot.decisionId`) — link that one, never create a twin. Picked in plain chat? Relay their words to your ask (`synap_relay_answer`): that files the decision as theirs, accepted. With no ask to relay to, create it yourself, linked to the question; it is born `proposed` and the person accepts it on the decision itself (an agent never writes `accepted`):
 
    ```json
    POST /api/hub/entities
    { "profileSlug": "decision",
      "title": "Use LangGraph orchestrator over OpenClaude native",
      "properties": {
-       "decisionStatus": "accepted",
-       "decidedAt": "2026-04-22",
        "rationale": "Separates Orchestration Brain from UX.",
        "alternatives": "Standardize on OpenClaude's multi-agent logic.",
        "projectId": "ent_project_eve"
@@ -1782,8 +1782,6 @@ POST /api/hub/entities
   "profileSlug": "decision",
   "title": "Use LangGraph orchestrator over OpenClaude native",
   "properties": {
-    "decisionStatus": "accepted",
-    "decidedAt": "2026-04-20",
     "summary": "Dedicated orchestrator service; OpenClaude CLI as UX",
     "rationale": "Separates the Orchestration Brain (LangGraph) from the UX (OpenClaude CLI).",
     "alternatives": "Standardize entirely on OpenClaude's multi-agent logic.",
@@ -1792,9 +1790,9 @@ POST /api/hub/entities
 }
 ```
 
-This creates a first-class decision entity linked to Project Eve. It shows up in traversals, can be superseded later (`supersededBy: newDecisionId`), and survives governance. Memory can't do any of that.
+This creates a first-class decision entity linked to Project Eve, born `proposed`: recording it accepted is the person's answer (on the decision itself, or their words relayed to your ask), never an agent's `"accepted"`, which only files a proposal. It shows up in traversals, can be superseded later (`supersededBy: newDecisionId`), and survives governance. Memory can't do any of that.
 
-**A decision the PERSON must make** — create it with `decisionStatus: "proposed"` and the pod asks them for you: pass `decisionOptions` (≤8 of `{label, value?, description?}`) and `recommendedOption` (an option's `value`, else its `label`); set `sourceSessionId` to keep the question in your session. With no options the person sees its `title` with Accept / Reject, each saying what it does. So give it a short `title` (the decision itself, never "Decide: …") and a `summary` that says what the title does not. Only a decision YOU propose asks: a person's own proposed decision is their note, and the pod never asks them about it. Their answer UPDATES that decision — never create a second one. Every answered `confirm`/`choose` ask already files its decision (`slot.decisionId`): don't create one for it. A person-owned slot blocked on a decision is ANSWERED by them (Yes/No or a choice) — it is never closed by marking it done. **Before you recommend**, recall the user's past decisions (`synap_ask`, or find `decision` entities) so your pick follows their past choices.
+**A decision the PERSON must make** — create it as a `decision`: an agent's decision is born `decisionStatus: "proposed"` (unless you name a status), and accepting or rejecting it is the person's alone, on the decision itself: it shows in their needs-you, its page offers Accept (and Reject), and you cannot accept it. **With real alternatives** it also ASKS them to choose: pass `decisionOptions` (2 to 8 of `{label, value?, description?}`) and `recommendedOption` (an option's `value`, else its `label`), or list the alternatives in `alternatives` (one `- Label — what it does` line each); set `sourceSessionId` to keep that question in your session. With no alternatives no card is filed. So give it a short `title` (the decision itself, never "Decide: …") and a `summary` that says what the title does not. Only a decision YOU propose asks: a person's own proposed decision is their note, and the pod never asks them about it. Their answer UPDATES that decision — never create a second one. Every answered `confirm`/`choose` ask already files its decision (`slot.decisionId`): don't create one for it. A person-owned slot blocked on a decision is ANSWERED by them (Yes/No or a choice) — it is never closed by marking it done. **Before you recommend**, recall the user's past decisions (`synap_ask`, or find `decision` entities) so your pick follows their past choices.
 
 ### Post to the user's personal channel
 
@@ -2713,7 +2711,7 @@ On `synap_update_session`, `outcomes` UPSERTS by key — a renamed label keeps i
 - `PATCH /api/hub/focus-sessions/:id` — update `{ workspaceId, progress, status, goal, agentIds, outcomes }` (outcomes upsert by key)
 - Send `X-Session-Id` to name the session a call belongs to; without it, your writes group under your own session.
 
-**Before you hand work to the human — check the guidelines first.** When you cannot take a deliverable, you file it on the human with `owner: 'human'`, a `blockedReason` (`credential` · `permission` · `capability` · `policy` · `decision` · `physical`) and a one-line `why`. Before you do, look up standing guidance for that kind of block. When the same block keeps recurring, the human may have approved a guideline for it, e.g. "Stripe keys live in the team vault under billing/".
+**Before you hand work to the human — check the guidelines first.** When you cannot take a deliverable, you file it on the human with `owner: 'human'`, a `blockedReason` (`credential` · `permission` · `capability` · `policy` · `decision` · `physical`) and a one-line `why`. A permission your own key lacks is not a question for the person: ask for it with `synap_request_access`. If your key already has an open request for what this session was refused, a `permission` block folds into it (`merged`): that request is their one card, so go on with other work. Before you do, look up standing guidance for that kind of block. When the same block keeps recurring, the human may have approved a guideline for it, e.g. "Stripe keys live in the team vault under billing/".
 
 - IS agent: `get_work_guidelines { workKind: "<blockedReason>" }`
 - Hub REST: `GET /api/hub/guidelines?workKind=<blockedReason>&workspaceId=<id>` → `{ workKind, guidelines: [{ id, text }] }`
@@ -3136,6 +3134,7 @@ Work `degraded` sections, then `attention`; inside a section, the metrics whose 
 | `work.filed_into_goal`         | the share of work filed into a goal (`neutral`)                                      | context only                                                               |
 | `work.link_use`                | links made in 7 days (`neutral`)                                                     | context; `add_link` only for a link you can show is real                   |
 | `work.holds_without_wait`      | paused things no Wait can resume (`attention` above 0)                               | a "You do this": report the sample; its `until` was bound to no Wait       |
+| `work.open_without_wait` | open requests that should have a Wait and have none (`neutral`) | context; a number to drive down |
 | `work.asks_per_day`            | questions agents put to the person a day, over 7 days (`attention` at 20 a day)      | context; name the agent that asks most (`topAgent`) in your report         |
 | `reactions.rule_outcomes`      | the share of reaction attempts that failed                                           | look at the failures; usually a "You do this"                              |
 | `reactions.dead_rules`         | reactions switched on that did nothing in 30 days (`neutral`)                        | context: a quiet reaction may have had nothing to react to                 |
@@ -3436,10 +3435,13 @@ describing it:
   lay them out on a whiteboard with `synap_place_on_board` (Hub
   `POST /api/hub/whiteboards/{viewId}/placements`): `resources` of
   `{kind: entity|view|cellInstance|cellDefinition|html|url|automation|artboard-deck}`,
-  optional `options` `{x, y, frameId, layout}`. New shapes appear at once,
+  optional `options` `{x, y, frameId, frame, layout}`. New shapes appear at once,
   marked pending until the person keeps or rejects them; changing or removing
   shapes (`update`, `remove`) is a proposal. Read the board first with
-  `synap_read_board`.
+  `synap_read_board`. For a conversation, pass `options.frame: {key, title?}`
+  (key = the channel id): the shapes go inside the frame `shape:conv-<key>`,
+  which the call makes when the board has none (a create, like the shapes) and
+  otherwise reuses; use `frameId` only for a frame you read off the board.
 
 **Rules:** show when it genuinely helps the user see or act — not every turn, one
 surface at a time. Lead with the direct answer, THEN open. `focus_surface` only
@@ -3563,7 +3565,7 @@ proposal; the review is the catalog commit.
 | `stages[].criteria`             | stage                          | 2–5 binary statements; `check.kind` evidence (cheapest) · capability · judge · human.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `expectedOutputs[]`             | stage or playbook              | What the step must produce: `kind` + `label` + `relationToSubject` (an existing relation slug, or `none`). The UI shows what was produced from this.                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | Slot blocker fields             | session slot, not the playbook | An agent declares them on a session's outcome (`start_session` / `update_session`), not in an `expectedOutputs` entry: `blocks: {entityId?, to?}` (the thing held up, default the subject; the status it cannot reach yet, default its next), `blockerKey` (snake_case), `clearedBy` (exactly one of `{answer: true}` · `{intent}` · `{playbookId}` · `{capability}`). The thing stays in its status, marked blocked. Shapes: `asks`.                                                                                                                                                                               |
-| `activators[]` (workers)        | playbook                       | `on`: `created` · `enters_status` (+ `status`) · `count` (+ `status`, `min` ≥ 2) · `schedule` (+ `cron`, `timezone`) · `manual` · `run_ended` (+ `playbook`, by name; `outcome`: `done` · `not_done`): a LINK, the next playbook starts on the same subject when the owner's run of that one ends; a loop of links or steps is refused. `size`: `per_thing` (default) · `per_moment` (count and schedule always are). `mode`: `propose` (default) · `run` when cheap and safe. `maxPendingApprovals` (default 20) throttles. Compiled to an automation the owner can pause; it fires once per thing per transition. |
+| `activators[]` (workers)        | playbook                       | `on`: `created` · `enters_status` (+ `status`) · `count` (+ `status`, `min` ≥ 2) · `schedule` (+ `cron`, `timezone`) · `manual` · `run_ended` (+ `playbook`, by name; `outcome`: `done` · `not_done`): a LINK, the next playbook starts on the same subject when the owner's run of that one ends; a loop of links or steps is refused. `size`: `per_thing` (default) · `per_moment` (count and schedule always are). `mode`: `propose` (default) · `run` when cheap and safe. `maxPendingApprovals` (default 20) throttles. `params` (string values, not on `manual`): answers to the playbook's declared params this start fixes for every run it starts (`subjectId` names one fixed thing); an undeclared name denies the start, and two starts that differ only by params are two starts. Needs `subjectProfileSlug` (a schedule may run without). Compiled to an automation the owner can pause; it fires once per thing per transition. |
 | `humanOnlyStatuses`             | playbook                       | Legacy: the options no stage owns. Mark a person-only option `humanOnly` on the lifecycle instead; while `statusProperty` is set, `synap catalog validate` still checks that stages and this list cover every option.                                                                                                                                                                                                                                                                                                                                                                                               |
 | `goalTemplate`                  | playbook                       | Placeholders are `{paramName}`. Never `@{arg:…}` (read-only legacy).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `params`                        | playbook                       | The subject is a `type: entity` param. A required param left unanswered becomes a question owed by the person, not an empty string.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |

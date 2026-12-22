@@ -518,7 +518,7 @@ describe("the live entity's own states", () => {
     expect(text(foldOf(html))).toContain("OWNER-AS-ASKED");
   });
 
-  it("a failed read says so, with Retry, never as an empty entity", () => {
+  it("a failed read says so, with Try again, never as an empty entity", () => {
     state.proposal = ownerUpdate("approved", { landed: landedTask("updated") });
     state.entity = () => ({
       data: undefined,
@@ -529,7 +529,7 @@ describe("the live entity's own states", () => {
     const live = liveOf(html);
     expect(live.startsWith('data-live-object="error"')).toBe(true);
     expect(text(live)).toContain("It couldn’t be loaded.");
-    expect(presses.has("Retry")).toBe(true);
+    expect(presses.has("Try again")).toBe(true);
     expect(html).not.toContain("boom");
     expect(live).not.toContain("data-rendered-object");
   });

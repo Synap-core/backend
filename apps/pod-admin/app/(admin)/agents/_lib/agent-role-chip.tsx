@@ -16,6 +16,7 @@ import Link from "next/link";
 import { navHref } from "../../../../lib/console-nav";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { heldRoleLabel, roleHref, roleLine } from "../../../_lib/access/roles";
+import { DoorChip } from "../../../_lib/object/door-chip";
 import { ACCESS_CATALOGS } from "../../../_lib/access/copy";
 import { andList, areaWord } from "../../../_lib/access/access-view";
 import { useRolesData } from "../../permissions/_lib/use-roles";
@@ -55,14 +56,13 @@ export function AgentRoleChip({
   const href =
     face.kind === "role" ? roleHref(face.role.id) : navHref("permRoles");
   return (
-    <Link
+    <DoorChip
       href={href}
-      aria-label={t("role.open", { role: word })}
-      className={`${className} h-6 items-center gap-1 rounded-md px-2 text-[12px] text-foreground/80 ring-1 ring-inset ring-foreground/12 hover:bg-content2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40`}
-    >
-      <LockKeyhole aria-hidden className="h-3 w-3 text-foreground/50" />
-      {word}
-    </Link>
+      Icon={LockKeyhole}
+      label={word}
+      ariaLabel={t("role.open", { role: word })}
+      className={className}
+    />
   );
 }
 

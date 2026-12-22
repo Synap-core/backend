@@ -246,7 +246,7 @@ export function PanelRest({
     if (card.key === "automations")
       return card.errors > 0
         ? { mark: "error", words: t("card.errors", { n: card.errors }) }
-        : { mark: "healthy", words: t("card.ok") };
+        : { mark: "healthy", words: t("card.ok"), quiet: true };
     if (!pod || member) return null;
     const tone =
       card.key === "kinds"
@@ -254,7 +254,13 @@ export function PanelRest({
         : card.key === "records"
           ? toneOf("entities")
           : null;
-    return tone ? { mark: TONE_MARK[tone], words: th(`tone.${tone}`) } : null;
+    return tone
+      ? {
+          mark: TONE_MARK[tone],
+          words: th(`tone.${tone}`),
+          quiet: tone === "ok",
+        }
+      : null;
   };
   const shown =
     name ??
@@ -869,7 +875,7 @@ function EnginePanel({
         ? { mark: "error", words: t("state.error") }
         : node.health === "warning"
           ? { mark: "warning", words: t("state.warning") }
-          : { mark: "healthy", words: t("state.ok") };
+          : { mark: "healthy", words: t("state.ok"), quiet: true };
   const sub =
     node.type === "event" && node.trigger
       ? engineMapWhenWords(node.trigger, locale, (k) =>

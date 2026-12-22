@@ -76,7 +76,11 @@ import { resolveWorkspaceTemplate } from "./capabilities/resolve-workspace-templ
 import { officialCatalogCondition } from "./capabilities/catalog-cache-query.js";
 import type { PackageDefinitionOutput } from "@synap-core/workspace-templates";
 import { applyLayerOne } from "./template-apply/layer-one.js";
-import { composeOntoBaseWorkspace } from "./compose-overlay.js";
+import {
+  composeOntoBaseWorkspace,
+  type ComposeReport,
+} from "./compose-overlay.js";
+import { extensionOffInCause } from "./extension-off.js";
 import { layerTwoFailedSentence } from "./template-health.js";
 import { isPackDefinition, primaryPackDomain } from "./pack-definition.js";
 import {
@@ -165,12 +169,28 @@ async function seedDependencyLayers(
   return { slug, status: "no-layers" };
 }
 
+/**
+ * A dependency on an extension that is switched OFF counts as present: it is
+ * installed, a person switched it off, and installing something else never
+ * switches it back on. Any other error is rethrown.
+ */
+function presentButOff(err: unknown): ResolveResult {
+  const off = extensionOffInCause(err);
+  if (!off) throw err;
+  return {
+    workspaceId: off.workspaceId,
+    action: "found",
+    message: `"${off.slug}" is already on this space but switched off: it was left off, not applied again.`,
+  };
+}
+
 /** Editor+ roles that may host a compose overlay (write-gate floor). */
 const WRITE_ROLES = new Set(["owner", "admin", "editor"]);
 
 /**
  * What happened to a single dependency during resolution.
- *   - `found`          — a matching artifact already existed on the pod.
+ *   - `found`          — a matching artifact already existed on the pod
+ *                        (`message` says so when it is a switched-off extension).
  *   - `installed`      — a built-in `workspace` template was materialized now.
  *   - `composed`       — the dependency is itself an OVERLAY (its template
  *                        declares `compose`), so it was layered ADDITIVELY onto
@@ -275,6 +295,8 @@ export interface ResolvePackageDependenciesResult {
  *   - `false` (require): ANY visible membership — presence is all that's needed
  *     (nothing is written), so an existing base is REUSED rather than a
  *     duplicate being installed for a user who can only view it.
+ * An ARCHIVED space never matches: it holds no identity (0308), so a dependency
+ * on it installs a live space beside it, as every other install lookup does.
  * Deterministic when several match: prefer a workspace the user owns, then the
  * most recently created. Ambiguity is logged.
  */
@@ -298,7 +320,8 @@ export async function findWorkspaceBySubtype(
     .where(
       and(
         eq(workspaceMembers.userId, userId),
-        drizzleSql`${workspaces.settings}->>'workspaceSubtype' = ${slug}`
+        drizzleSql`${workspaces.settings}->>'workspaceSubtype' = ${slug}`,
+        isNull(workspaces.archivedAt)
       )
     );
 
@@ -941,7 +964,9 @@ async function ensureWorkspaceDependencyPresent(
     (await sourceListsDependency("template", slug, sourceId))
   ) {
     return record(
-      await installWorkspaceFromSource(slug, userId, sourceId, path)
+      await installWorkspaceFromSource(slug, userId, sourceId, path).catch(
+        presentButOff
+      )
     );
   }
 
@@ -1065,14 +1090,19 @@ async function ensureWorkspaceDependencyPresent(
       });
     }
     // The ONE compose door — same primitive `materializeWorkspaceCore` drives.
-    const composed = await composeOntoBaseWorkspace({
-      composeTargetWorkspaceId: ownComposeBase.workspaceId,
-      userId,
-      definition,
-      // Record the transitive overlay (e.g. grants on Operations) in the base's
-      // `installedPacks`, so boot re-syncs its layers + playbooks.
-      overlay: { slug, version: resolvedTemplate.version },
-    });
+    let composed: ComposeReport;
+    try {
+      composed = await composeOntoBaseWorkspace({
+        composeTargetWorkspaceId: ownComposeBase.workspaceId,
+        userId,
+        definition,
+        // Record the transitive overlay (e.g. grants on Operations) in the base's
+        // `installedPacks`, so boot re-syncs its layers + playbooks.
+        overlay: { slug, version: resolvedTemplate.version },
+      });
+    } catch (err) {
+      return record(presentButOff(err));
+    }
     // The overlay's own capabilities/automations/playbooks/loops attach to the
     // base workspace it composed onto (e.g. grants' 4 grant capabilities land on
     // Operations). composeOntoBaseWorkspace reconciles only the workspace shape,
@@ -1108,12 +1138,17 @@ async function ensureWorkspaceDependencyPresent(
         message: `Pack "${slug}" could not resolve any of the workspace templates it requires — install one of them first.`,
       });
     }
-    const composed = await composeOntoBaseWorkspace({
-      composeTargetWorkspaceId: primary.workspaceId,
-      userId,
-      definition,
-      overlay: { slug, version: resolvedTemplate.version },
-    });
+    let composed: ComposeReport;
+    try {
+      composed = await composeOntoBaseWorkspace({
+        composeTargetWorkspaceId: primary.workspaceId,
+        userId,
+        definition,
+        overlay: { slug, version: resolvedTemplate.version },
+      });
+    } catch (err) {
+      return record(presentButOff(err));
+    }
     const seedOutcome = await seedDependencyLayers(
       primary.workspaceId,
       slug,

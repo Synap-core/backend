@@ -11,7 +11,7 @@
  *    (rules out the founder's "click every box" dialog as the first screen);
  *  - picking Ask first on a Normal key sends the posture and no grant;
  *  - what always asks is listed, and Careful adds its line;
- *  - a failed read of its posture is the failure with Retry, never a guess.
+ *  - a failed read of its posture is the failure with Try again, never a guess.
  * Not covered: the look, the dialog variant's modal (same body).
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -292,7 +292,7 @@ describe("a connected AI", () => {
     expect(door.textContent).toContain("Change in Settings");
   });
 
-  it("a failed read of how its writes land is the failure with Retry, never a guessed preset", () => {
+  it("a failed read of how its writes land is the failure with Try again, never a guessed preset", () => {
     answer();
     h.failed.add("agentUsers.governance");
     h.answers.delete("agentUsers.governance");
