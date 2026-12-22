@@ -55,6 +55,7 @@ import type { SQL } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { IMPORT_CORPUS_QUEUE } from "@synap/jobs/workers/import-corpus-worker.js";
 import { IMPORT_UNITS_QUEUE } from "@synap/jobs/workers/import-units-worker.js";
+import { AGENT_TURN_QUEUE } from "@synap/jobs/workers/agent-turn-queue.js";
 import { createLogger } from "@synap-core/core";
 
 const logger = createLogger({ module: "cancel-session" });
@@ -115,13 +116,12 @@ export const JOB_SCAN_LIMIT = 200;
  * (seen live 21 Dec). Every fact reaches its reactions, never missed. With an
  * allow-list a new reaction queue is safe by default; a new work queue that
  * should stop on cancel is added here. Work today:
- *   - `a2ai-response-trigger`: an agent turn (a playbook run's IS kickoff
- *     names `channelId`, a session turn `focusSessionId`). Literal, not the
- *     worker's constant: that module pulls in the whole turn runtime.
+ *   - the agent-turn queue (`AGENT_TURN_QUEUE`): a playbook run's IS kickoff
+ *     names `channelId`, a session turn `focusSessionId`.
  *   - `import-corpus`, `import-units`: the session's bulk imports.
  */
 export const SESSION_WORK_QUEUES: readonly string[] = [
-  "a2ai-response-trigger",
+  AGENT_TURN_QUEUE,
   IMPORT_CORPUS_QUEUE,
   IMPORT_UNITS_QUEUE,
 ];
