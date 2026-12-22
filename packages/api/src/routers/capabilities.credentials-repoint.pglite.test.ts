@@ -267,7 +267,14 @@ describe("capabilities.credentials.add re-points a tool whose fixed key is gone"
       deleted: true,
     });
     const out = await addKey(OTHER, cap);
-    expect(out.keyUse).toMatchObject({ repointed: [], proposed: [] });
+    // Not even attempted: the tool is not the caller's, so it is never handed
+    // to the tool door (which would refuse it, landing in `failed`).
+    expect(out.keyUse).toEqual({
+      repointed: [],
+      proposed: [],
+      keptFixedKey: [],
+      failed: [],
+    });
     expect((await refOf(tool)).credential_ref).toBe(`vault://${oldSecret}`);
   });
 
