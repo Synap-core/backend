@@ -450,11 +450,22 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
         resolve: resolvePack,
         catalog: overlayCatalog,
       });
-      const notable = outcomes.filter((o) => o.status !== "skipped");
+      const notable = outcomes.filter(
+        (o) => o.status !== "skipped" && o.status !== "off"
+      );
       if (notable.length > 0) {
         logger.info(
           { workspaceId: ws.id, packs: notable },
           "Installed packs reconciled"
+        );
+      }
+      const offUnreadable = outcomes.filter(
+        (o) => o.status === "off" && o.reason
+      );
+      if (offUnreadable.length > 0) {
+        logger.warn(
+          { workspaceId: ws.id, packs: offUnreadable },
+          "Switched-off extensions whose off record cannot be read: left off"
         );
       }
       const skipped = outcomes.filter((o) => o.status === "skipped");

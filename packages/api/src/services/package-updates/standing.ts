@@ -68,6 +68,8 @@ export interface InstalledPackage extends PackageStanding {
 /** The reason a package is not compared, for a person. */
 const NOT_STAMPED =
   "Installed without a version stamp, so it cannot be compared with the catalog.";
+const SWITCHED_OFF =
+  "Switched off on its space, so no update is offered. Switch it on to update it.";
 const NOT_IN_CATALOG = "This package is not in the pod's copy of the catalog.";
 const UNFINISHED =
   "Its last update did not finish: updating it again finishes it.";
@@ -100,6 +102,14 @@ function verdict(
 
 /** Fold one more installation of a package into its standing. */
 function merge(into: InstalledPackage, next: InstalledPackage): void {
+  // Switched off on one space says nothing about a space where it is on.
+  if (next.off) return;
+  if (into.off) {
+    delete into.off;
+    delete into.reason;
+    Object.assign(into, next);
+    return;
+  }
   into.workspaceIds.push(...next.workspaceIds);
   into.containerIds.push(...next.containerIds);
   into.rows.push(...next.rows);
@@ -183,6 +193,22 @@ async function workspacePackages(): Promise<InstalledPackage[]> {
       });
     }
     for (const overlay of readOverlayLedger(w.settings)) {
+      if (overlay.off) {
+        out.push({
+          slug: overlay.slug,
+          kind: "workspace",
+          name: names.get(overlay.slug) ?? overlay.slug,
+          installedVersion: overlay.version,
+          latestVersion: catalog.latestBySlug.get(overlay.slug) ?? null,
+          hasUpdate: false,
+          off: true,
+          reason: SWITCHED_OFF,
+          workspaceIds: [], // an apply must not reach this space
+          containerIds: [],
+          rows: [],
+        });
+        continue;
+      }
       const health = templateHealthFor(
         overlay.slug,
         overlay.version,
@@ -382,6 +408,7 @@ export function toStanding(p: InstalledPackage): PackageStanding {
     installedVersion: p.installedVersion,
     latestVersion: p.latestVersion,
     hasUpdate: p.hasUpdate,
+    ...(p.off ? { off: true } : {}),
     ...(p.reason ? { reason: p.reason } : {}),
   };
 }
