@@ -166,7 +166,8 @@ function parseExtra(text: string | null): Record<string, unknown> {
 }
 
 /**
- * The slugs those branches declare. An artifact word (`document`, `view`) is no kind (`isMadeRecordKind`).
+ * The slugs those branches declare. An artifact word (`document`, `view`) is no
+ * kind (`isMadeRecordKind`).
  */
 export function foldKindDeclarations(
   rows: readonly FactRow[]

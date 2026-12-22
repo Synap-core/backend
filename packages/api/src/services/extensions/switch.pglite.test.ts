@@ -85,7 +85,16 @@ vi.mock("@synap/database", async (importOriginal) => {
     { get: () => async () => ({ id: globalThis.crypto.randomUUID() }) }
   );
   const db = await h.init();
-  return { ...actual, db, getDb: async () => db, eventRepository };
+  return {
+    ...actual,
+    db,
+    getDb: async () => db,
+    eventRepository,
+    // The structure merge has its own tests; here every row is there already.
+    reconcileWorkspaceFromDefinition: async () => ({
+      profiles: { added: [] },
+    }),
+  };
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -114,6 +123,7 @@ import { AccessContext } from "../../access/index.js";
 import { listMentionables } from "../../routers/channels/mentionables.js";
 import { hubViewsRouter } from "../../routers/hub-protocol/views.js";
 import { viewsRouter } from "../../routers/views.js";
+import { composeOntoBaseWorkspace } from "../compose-overlay.js";
 import { searchObjectCatalogs } from "../capabilities/find-objects.js";
 import { withKindRelevance } from "../profiles/space-relevance.js";
 import { withoutUnlistableEntityHits } from "../retrieval/listable-search-hits.js";
@@ -777,6 +787,97 @@ describe("the read", () => {
     );
     const { extensions } = await as(OWNER).extensions({ workspaceId: WS });
     expect(extensions.map((e) => e.slug)).toEqual(["events"]);
+  });
+});
+
+describe("composing another extension while one is off", () => {
+  /** `festivals`: brings `grant` and one view, tile and process of grants'. */
+  const DEF = {
+    profiles: [{ slug: "grant" }],
+    views: [{ name: "Grants board", type: "kanban" }],
+    bentoLayout: [
+      {
+        widgetType: "grants-radar",
+        pos: { x: 0, y: 0, w: 4, h: 2 },
+        config: { days: 30 },
+      },
+    ],
+  };
+  const compose = async () => {
+    template("festivals", "Festivals", DEF, {
+      playbooks: [{ name: "Find grants" }],
+    });
+    await composeOntoBaseWorkspace({
+      composeTargetWorkspaceId: WS,
+      userId: OWNER,
+      definition: DEF as never,
+      overlay: { slug: "festivals", version: "h-1" },
+    });
+  };
+
+  it("what it declares shows and runs again, the rest stays off, and switching the first on later restores the rest", async () => {
+    // A second kind only `grants` brings.
+    await q(
+      `insert into profiles (id, slug, display_name, scope, workspace_id, is_active) values (gen_random_uuid(),'dossier','dossier','workspace',$1,true)`,
+      [WS]
+    );
+    const grants = h.templates.get("grants") as {
+      workspaceDefinition: { profiles: unknown[] };
+    };
+    grants.workspaceDefinition.profiles.push({ slug: "dossier" });
+    await turn(false);
+    expect([...(await offOf()).hidden.kinds].sort()).toEqual([
+      "dossier",
+      "grant",
+    ]);
+
+    await compose();
+
+    const off = await offOf();
+    expect(off.hidden).toEqual({ kinds: ["dossier"], views: [] });
+    expect(off.paused.playbooks).toEqual([]);
+    expect(off.paused.automations).toEqual([id.scan]);
+    expect((await settingsOf()).template.packs).toMatchObject([
+      { slug: "grants" },
+      { slug: "events" },
+      { slug: "festivals", version: null },
+    ]);
+    expect((await statuses("playbooks"))["Find grants"]).toBe("active");
+    expect((await statuses("playbooks"))["Paused by me"]).toBe("paused");
+    expect(await statuses("automations")).toMatchObject({
+      "When a grant opens": "active",
+      "Every morning": "paused",
+      "Nightly scan": "paused",
+    });
+
+    await turn(true);
+    expect(await offOf()).toBeUndefined();
+    expect((await statuses("automations"))["Nightly scan"]).toBe("active");
+    const shown = (await blocksOf()).filter(
+      (b) => (b as { viewId?: string }).viewId === id.board
+    );
+    expect(shown).toHaveLength(1);
+  });
+
+  it("composed again, nothing moves", async () => {
+    await turn(false);
+    await compose();
+    const once = await state();
+    await compose();
+    expect(await state()).toEqual(once);
+  });
+
+  it("one that shares nothing leaves the off record as it is", async () => {
+    await turn(false);
+    const before = await offOf();
+    template("other", "Other", {});
+    await composeOntoBaseWorkspace({
+      composeTargetWorkspaceId: WS,
+      userId: OWNER,
+      definition: { profiles: [], views: [] } as never,
+      overlay: { slug: "other", version: "h-1" },
+    });
+    expect(await offOf()).toEqual(before);
   });
 });
 

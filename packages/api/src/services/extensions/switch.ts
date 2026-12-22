@@ -32,6 +32,7 @@ import {
   eq,
   eventRepository,
   holdEchoes,
+  homeTileKey,
   inArray,
   isNull,
   isPackOff,
@@ -54,6 +55,7 @@ import {
 import { entities, focusSessions } from "@synap/database/schema";
 import { dispatchOwed, oweEvent } from "@synap/events";
 import { nextCronRunAtFor } from "@synap/shared-utils";
+import { readLegacyBlock } from "@synap-core/types/blocks";
 import { OPEN_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
 import {
   resolveObjectNoun,
@@ -117,6 +119,11 @@ function putBack(
 }
 
 const homeBlockKey = (v: unknown) => String(bag(v).id ?? JSON.stringify(v));
+/** What a home block shows, whatever its id. */
+const homeContentKey = (v: unknown) => {
+  const block = readLegacyBlock(v);
+  return block?.kind === "view" ? `view:${block.viewId}` : homeTileKey(bag(v));
+};
 const itemKey = (v: unknown) =>
   sidebarItemKey(v as Parameters<typeof sidebarItemKey>[0]);
 const buttonKey = (v: unknown) => {
@@ -247,6 +254,7 @@ async function contentsFor(
       slug,
       extension: declaredBy(own),
       others,
+      claim: opts.subtract ? "owned" : "declared",
     }),
   };
 }
@@ -1178,8 +1186,9 @@ async function switchOff(
 
 /**
  * What another extension that is OFF hid or paused and this one also brings:
- * it comes back with this one, and leaves the other's record. (While both were
- * off, the one switched off last listed what they share.)
+ * it is shown and running while this one is on, so it comes back and leaves the
+ * other's record. The one rule for it, asked when this one is switched on and
+ * when it is composed onto the space.
  */
 function handBack(
   other: TemplatePackOff,
@@ -1226,6 +1235,26 @@ function handBack(
   return { back: part("back"), rest: part("rest") };
 }
 
+/** {@link handBack} over every other pack that is off with a readable record. */
+function handBackFrom(
+  packs: TemplatePackEntry[],
+  slug: string,
+  contents: ExtensionContents
+): { back: TemplatePackOff[]; packs: TemplatePackEntry[] } {
+  const out = {
+    back: [] as TemplatePackOff[],
+    packs: [] as TemplatePackEntry[],
+  };
+  for (const other of packs) {
+    if (other.slug === slug || !other.off || "unreadable" in other.off)
+      continue;
+    const { back, rest } = handBack(other.off, contents);
+    out.back.push(back);
+    out.packs.push({ ...other, off: rest });
+  }
+  return out;
+}
+
 async function switchOn(
   tx: Tx,
   input: {
@@ -1252,12 +1281,39 @@ async function switchOn(
     skipped.push(
       `anything it shares with ${others.map((p) => `"${p.slug}"`).join(", ")}, which is off too (its template cannot be read)`
     );
-  for (const other of others) {
-    if (!contents || !other.off || "unreadable" in other.off) continue;
-    const { back, rest } = handBack(other.off, contents);
-    toRestore.push(back);
-    written.push({ ...other, off: rest });
+  if (contents) {
+    const shared = handBackFrom(packs, slug, contents);
+    toRestore.push(...shared.back);
+    written.push(...shared.packs);
   }
+  const restored = await restore(tx, {
+    workspaceId,
+    toRestore,
+    triggers: input.triggers,
+    lists: input.lists,
+    homeKey: homeBlockKey,
+  });
+  return {
+    ...restored,
+    packs: written,
+    skipped: [...skipped, ...restored.skipped],
+  };
+}
+
+/** Show, resume and put back what these records list. */
+async function restore(
+  tx: Tx,
+  input: {
+    workspaceId: string;
+    toRestore: TemplatePackOff[];
+    triggers: Set<string>;
+    lists: EditLists;
+    /** When a home block to put back is there already. */
+    homeKey: (block: unknown) => string;
+  }
+): Promise<Omit<Change, "packs">> {
+  const { workspaceId, toRestore } = input;
+  const skipped: string[] = [];
   const all = <T>(of: (o: TemplatePackOff) => T[]) => [
     ...new Set(toRestore.flatMap(of)),
   ];
@@ -1395,7 +1451,7 @@ async function switchOn(
       return putBack(
         blocks,
         back(want.removed.homeBlocks, ["home block", "home blocks"]),
-        homeBlockKey
+        input.homeKey
       );
     },
     sidebar: (items) =>
@@ -1413,7 +1469,6 @@ async function switchOn(
   });
 
   return {
-    packs: written,
     touched: {
       types: kindSlugs.size,
       views: live.views.length,
@@ -1425,4 +1480,87 @@ async function switchOn(
     changed,
     resumedPlaybooks: [...resumedPlaybooks],
   };
+}
+
+// ── Composing an extension while another is off ─────────────────────────────
+
+/**
+ * Hand a composed extension what it declares that another one, switched off,
+ * hid or paused on the space, and record the compose (`record`, the compose
+ * door's own pack write) in the SAME transaction under the space's row lock: a
+ * switch running beside it reads either all of it or none. Called after the
+ * compose's own merge, and does not place twice what that already placed on
+ * the home or the sidebar. Safe to repeat.
+ */
+export async function handBackToComposed(input: {
+  workspaceId: string;
+  slug: string;
+  userId: string;
+  /** What was just composed. */
+  definition: unknown;
+  record?: (packs: TemplatePackEntry[]) => TemplatePackEntry[];
+}): Promise<void> {
+  const { workspaceId, slug, userId } = input;
+  const contents = await readExtensionContents({
+    workspaceId,
+    slug,
+    extension: declaredBy({
+      workspaceDefinition: input.definition,
+      // The processes and buttons are the package's, not the definition's.
+      packageDefinition:
+        (await resolveWorkspaceTemplate(slug))?.packageDefinition ?? {},
+    } as unknown as ResolvedWorkspaceTemplate),
+    others: [],
+    claim: "declared",
+  });
+
+  const echoes = holdEchoes(eventRepository);
+  const done = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select({
+        settings: workspaces.settings,
+        packageSlug: workspaces.packageSlug,
+      })
+      .from(workspaces)
+      .where(eq(workspaces.id, workspaceId))
+      .for("update")
+      .limit(1);
+    if (!row) return refuse("NOT_FOUND", "Workspace not found");
+    const shared = handBackFrom(extensionsOf(row).packs, slug, contents);
+    const restored = await restore(tx, {
+      workspaceId,
+      toRestore: shared.back,
+      triggers: new Set(),
+      lists: (edit) =>
+        editLists(
+          tx,
+          echoes.repo,
+          workspaceId,
+          userId,
+          (row.settings ?? {}) as WorkspaceSettings,
+          edit
+        ),
+      homeKey: homeContentKey,
+    });
+    await writeTemplateState(tx, workspaceId, (current) => {
+      const packs = (current?.packs ?? []).map(
+        (p) => shared.packs.find((c) => c.slug === p.slug) ?? p
+      );
+      return { packs: input.record ? input.record(packs) : packs };
+    });
+    const owed = await oweEvent(tx, {
+      subjectType: "workspace",
+      action: "update",
+      subjectId: workspaceId,
+      userId,
+      workspaceId,
+      data: {},
+      delivery: "full",
+    });
+    return { resumed: restored.resumedPlaybooks, owed };
+  });
+  await echoes.flush();
+  await dispatchOwed(done.owed);
+  for (const playbookId of done.resumed)
+    await convergePlaybookActivatorsSafely({ playbookId, userId });
 }
