@@ -13,7 +13,8 @@ import { Button } from "@heroui/react";
 import { ChevronRight, X } from "lucide-react";
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
-import { navHref, SEARCH_DESTINATION } from "../../../../lib/console-nav";
+import { navHref } from "../../../../lib/console-nav";
+import { openPath } from "../../../open/open-shell";
 import { formatRelative } from "../../../../lib/format";
 import {
   useHomeState,
@@ -319,7 +320,7 @@ export function RecordInspector({
       </dl>
       <Button
         as={Link}
-        href={SEARCH_DESTINATION.entity.href(record.id)}
+        href={openPath("entity", record.id)}
         size="sm"
         variant="flat"
         radius="md"
