@@ -1014,7 +1014,8 @@ async function readCriterionServers(
       status: focusSessions.status,
     })
     .from(links)
-    // `links.from_id` is text, a session id a uuid: compare as text.
+    // `links.from_id` is text, a session id a uuid: probe the key with the
+    // text read as a uuid (a cast key would scan every session).
     .innerJoin(
       focusSessions,
       eq(focusSessions.id, uuidFromTextSql(drizzleSql`${links.fromId}`))
