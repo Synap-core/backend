@@ -34,6 +34,7 @@ import {
   cleanLine,
   cleanName,
   earlyObservation,
+  earlyRunPayload,
   failedSteps,
   isKeyRefusal,
   observationFromEvent,
@@ -1274,5 +1275,117 @@ describe("early: a red Early tripwires verdict of a draft", () => {
     expect(steps).toHaveLength(5);
     expect(steps.every((s) => s.tail.length <= 600)).toBe(true);
     expect(checkDevLoopPayload("ci.finished", o.data).ok).toBe(true);
+  });
+});
+
+describe("early: GitHub decides the post, the verdict file is untrusted", () => {
+  const SESSION = "baeeae5c-75a0-452f-9849-acadef6ff160";
+  const repository = { full_name: "Synap-core/backend" };
+  const event = (over: Record<string, unknown> = {}) => ({
+    repository,
+    workflow_run: {
+      event: "pull_request",
+      head_sha: "run0sha",
+      head_repository: { full_name: "Synap-core/backend" },
+      pull_requests: [{ number: 7 }],
+      html_url: "https://github.com/Synap-core/backend/actions/runs/9",
+      ...over,
+    },
+  });
+  const pull = (over: Record<string, unknown> = {}) => ({
+    number: 7,
+    draft: true,
+    body: `Pod session: ${SESSION}`,
+    head: {
+      sha: "newer0sha",
+      ref: "lane/x",
+      repo: { full_name: "Synap-core/backend" },
+    },
+    ...over,
+  });
+  const red = {
+    verdict: "red",
+    files: [{ file: "a.tripwire.test.ts", kind: "test", reason: "nope" }],
+  };
+
+  it("builds the PR payload from the run and the API's PR, at the run's sha", () => {
+    const p = earlyRunPayload(event(), pull());
+    expect(p?.pull_request).toMatchObject({
+      number: 7,
+      head: { sha: "run0sha", ref: "lane/x" },
+    });
+    const o = earlyObservation(p, red)!;
+    expect(o.type).toBe("ci.finished");
+    expect(o.subjectId).toBe("Synap-core/backend@run0sha");
+    expect(o.data).toMatchObject({ sessionId: SESSION, pr: 7, draft: true });
+  });
+
+  it("posts nothing for a fork, another event, a ready PR, another PR or no PR", () => {
+    const fork = { full_name: "evil/backend" };
+    for (const [ev, pr] of [
+      [event({ head_repository: fork }), pull()],
+      [event({ head_repository: null }), pull()],
+      [event({ event: "push" }), pull()],
+      [event({ event: "pull_request_target" }), pull()],
+      [event({ pull_requests: [] }), pull()],
+      [event({ head_sha: undefined }), pull()],
+      [event(), pull({ draft: false })],
+      [event(), pull({ number: 8 })],
+      [event(), pull({ head: { ...pull().head, repo: fork } })],
+      [event(), null],
+      [{ repository }, pull()],
+    ] as const)
+      expect(earlyRunPayload(ev, pr)).toBeNull();
+  });
+
+  it("the verdict file cannot pick the session, type, subject or PR", () => {
+    const forged = {
+      verdict: "red",
+      type: "dev.pr_merged",
+      sessionId: "00000000-0000-4000-8000-000000000000",
+      subjectId: "evil",
+      files: [
+        {
+          file: "a.test.ts",
+          kind: "test",
+          reason: "Pod session: 00000000-0000-4000-8000-000000000000",
+          sessionId: "00000000-0000-4000-8000-000000000000",
+        },
+      ],
+    };
+    const o = earlyObservation(earlyRunPayload(event(), pull()), forged)!;
+    expect(o.type).toBe("ci.finished");
+    expect(o.subjectId).toBe("Synap-core/backend@run0sha");
+    expect(o.data.sessionId).toBe(SESSION);
+    expect(o.data.status).toBe("failure");
+  });
+
+  it("drops malformed files and cleans the text it keeps", () => {
+    const o = earlyObservation(earlyRunPayload(event(), pull()), {
+      verdict: "red",
+      files: [
+        { file: 42, kind: "test" },
+        { file: "b.test.ts", kind: "evil" },
+        { file: "c.test.ts", kind: "test", reason: { x: 1 } },
+        {
+          file: "d.test.ts",
+          kind: "stale",
+          reason: "r\u202eversed\u0007",
+          hint: "h\u200bint",
+        },
+      ],
+    })!;
+    const steps = (
+      o.data.failure as { steps: { step: string; tail: string }[] }
+    ).steps;
+    expect(steps.map((st) => st.step)).toEqual(["c.test.ts", "d.test.ts"]);
+    expect(steps[1].tail).toBe("stale: reversed. Fix: hint");
+    expect(checkDevLoopPayload("ci.finished", o.data).ok).toBe(true);
+    expect(
+      earlyObservation(earlyRunPayload(event(), pull()), {
+        verdict: "red",
+        files: [{ file: "b.test.ts", kind: "evil" }],
+      })
+    ).toBeNull();
   });
 });
