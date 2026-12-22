@@ -63,6 +63,7 @@ import {
   type CellFrameReview,
   type CellFrameViewNarrow,
 } from "@synap-core/types/cell-bridge";
+import { proposedInputOf } from "./proposed-input-name";
 import type { PageCellPlace } from "../views/page-window";
 import type { FrameSurface } from "./frame-read-door";
 import { StatusPill } from "../../../(admin)/components/status-pill";
@@ -545,8 +546,9 @@ export function CellByKey({
     : cellEmbedRead({ isLoading: false, error: null, data: query.data });
   // (`htmlPage`, not `page`: `page` is the place a page gave the cell.)
   const htmlPage = read?.state === "page" && !read.tooLarge ? read : null;
-  // A proposed state goes ONLY to a cell that declared it can draw one.
-  if (proposed && !cellDeclaresInput(query.data, "proposed"))
+  // A proposed state goes ONLY to a cell that declared it can draw one (a
+  // document edit: the `proposed-edit` input, `proposedInputOf`).
+  if (proposed && !cellDeclaresInput(query.data, proposedInputOf(proposed)))
     return <>{fallback}</>;
   if (sayTooLarge && read?.state === "page" && read.tooLarge) {
     const t = frameT();
