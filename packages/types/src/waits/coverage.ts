@@ -48,7 +48,7 @@ export const WAIT_COVERAGE: Record<OpenThingKind, WaitCoverage> = {
   },
   "proposal.gate": {
     waits: false,
-    reason: "An awaited plan or deploy gate is answered by a person.",
+    reason: "A stage, plan or deploy gate is answered by a person.",
   },
   task: {
     waits: false,

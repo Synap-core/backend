@@ -12,7 +12,7 @@
  */
 
 import { db, proposals, waits, and, eq, inArray } from "@synap/database";
-import { AWAITED_GATE_PROPOSAL_TYPES } from "@synap/playbooks";
+import { GATE_PROPOSAL_TYPES } from "@synap-core/types/proposals/fate";
 import { WAIT_COVERAGE, type OpenThingKind } from "@synap-core/types/waits";
 import {
   capabilityRunVerbId,
@@ -36,9 +36,7 @@ export interface OpenProposal {
 
 /** PURE: the open-thing kind of a proposal. */
 export function openThingKindOfProposal(p: OpenProposal): OpenThingKind {
-  if (
-    (AWAITED_GATE_PROPOSAL_TYPES as readonly string[]).includes(p.proposalType)
-  )
+  if ((GATE_PROPOSAL_TYPES as readonly string[]).includes(p.proposalType))
     return "proposal.gate";
   return `proposal.${classifyProposal(
     p.proposalType,
@@ -117,6 +115,6 @@ export const openWithoutWaitMetric: MetricDefinition = {
   unit: "count",
   cadence: "daily",
   windowDays: 0,
-  subject: "session",
+  subject: "proposal",
   read: readOpenWithoutWait,
 };
