@@ -13,7 +13,10 @@ import { drizzle } from "drizzle-orm/pglite";
 import * as schema from "@synap/database/schema";
 import { governanceRules } from "@synap/database/schema";
 import { resolveEveryoneCapabilityVerdicts } from "@synap/database/agent-governance";
-import { allSchemaTables, pgliteSchemaDdl } from "../../__tests__/pglite-ddl.js";
+import {
+  allSchemaTables,
+  pgliteSchemaDdl,
+} from "../../__tests__/pglite-ddl.js";
 
 let pg: PGlite;
 let db: ReturnType<typeof drizzle<typeof schema>>;
