@@ -190,6 +190,11 @@ export interface WaitFacts {
   session?: WaitAnswerSession | null;
   /** The proposal a `proposal:` names. */
   proposal?: WaitProposal | null;
+  /**
+   * Why the proposal a `moot:` names has nothing left to decide (a stable
+   * code), or null while it has.
+   */
+  moot?: string | null;
 }
 
 /** A Wait as the evaluator reads it (a `WaitRecord` is one). */
@@ -211,7 +216,8 @@ export type WaitMet =
   | { by: "ai" }
   | { by: "moved" | "stands"; move: WaitSubjectMove }
   | { by: "answered" | "ended" }
-  | { by: "decided" };
+  | { by: "decided" }
+  | { by: "moot"; reason: string };
 
 function read<T>(value: T | undefined, name: keyof WaitFacts): T {
   if (value === undefined) {
@@ -272,6 +278,10 @@ export function waitMet(wait: WaitToJudge, facts: WaitFacts): WaitMet | null {
         read(facts.moves, "moves")
       );
       return met;
+    }
+    case "moot": {
+      const reason = read(facts.moot, "moot");
+      return reason ? { by: "moot", reason } : null;
     }
     case "wait": {
       if (target.ref.kind === "answer") {
