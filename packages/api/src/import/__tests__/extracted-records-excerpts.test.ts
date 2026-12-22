@@ -20,7 +20,14 @@ import {
 } from "../extracted-records.js";
 import { buildImportQualityReport } from "../quality-report.js";
 
-const SLUGS = new Set(["note", "research", "decision", "knowledge", "company"]);
+const SLUGS = new Set([
+  "note",
+  "research",
+  "decision",
+  "knowledge",
+  "company",
+  "task",
+]);
 
 const NOTE = [
   "# Store SFTs rather than NFTs",
@@ -155,7 +162,7 @@ describe("rule 6, widened: a record that restates a short file note is folded", 
     }
   });
 
-  it("an atomic note IS the idea: a record of part of it folds, a task stays", () => {
+  it("an atomic note IS the idea: a record of part of it folds, an act stays", () => {
     const review = (slug: string, body: string) =>
       reviewExtractedRecord(
         {
@@ -174,6 +181,7 @@ describe("rule 6, widened: a record that restates a short file note is folded", 
     });
     expect(review("task", short).keep).toBe(true);
     expect(review("event", short).keep).toBe(true);
+    expect(review("decision", short).keep).toBe(true);
     // Past the atomic size, an idea covering a part of the note stays.
     const longer = `${short}\n${"Another line of the note. ".repeat(30)}`;
     expect(review("knowledge", longer).keep).toBe(true);
@@ -238,8 +246,7 @@ describe("through deepStructureImportItems", () => {
 
   it("the quoted passage becomes the record's body; stats count hollow and invented", async () => {
     const out = await deepStructureImportItems(
-      // Past the atomic size: a shorter note is not split (rule 6).
-      [item("SFT", `${NOTE}\n${"Another line of the note. ".repeat(30)}`)],
+      [item("SFT", NOTE)],
       answering([
         {
           tempId: "a",
@@ -252,7 +259,7 @@ describe("through deepStructureImportItems", () => {
         },
         {
           tempId: "b",
-          profileSlug: "knowledge",
+          profileSlug: "task",
           title: "Wallets and paymasters",
           description: "Fees can be paid by a paymaster.",
           confidence: 1,
