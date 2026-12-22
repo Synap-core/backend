@@ -14,25 +14,48 @@ export const en = {
   back: "Back",
 
   // Step 1.
-  "pick.title": "What do you want to bring in?",
-  "pick.search": "Search a service or what comes in",
-  "pick.none": "No service matches “{query}”.",
-  "pick.showAll": "Show all {n}",
-  "pick.showFewer": "Show fewer",
-  "pick.failed": "The services this pod can connect couldn’t be read.",
-  "pick.noBroker":
-    "This pod can’t connect accounts yet. A pod admin sets that up first.",
-  "pick.empty": "This pod offers no service to connect yet.",
-  "chip.connected": "Connected",
-  "chip.pending": "Waiting for approval",
-  "webhook.row": "Any service that sends webhooks",
-  "webhook.rowWhy": "It posts to a web address Synap gives you.",
-  "group.other": "Other services",
+  "intent.title": "What do you want to bring in?",
+  "intent.search": "Search what comes in",
+  "intent.none": "Nothing matches “{query}”.",
+  "intent.else": "Something else",
+  "intent.elseWhy": "Bring it in from scratch.",
 
-  // Step 2, a service.
+  // Step 2: who brings it.
+  "offers.title": "Which service sends your {plural}?",
+  "offers.failed": "The services that bring {plural} couldn’t be read.",
+  "offers.unavailable":
+    "Some places couldn’t be read ({places}): services may be missing.",
+  "offers.place.installed": "your installed tools",
+  "offers.place.providers": "your accounts",
+  "offers.place.catalog": "the Marketplace",
+  "offers.empty": "No package brings {plural} yet.",
+  "offers.browse": "Browse the Marketplace",
+  "offers.showAll": "Show all {n}",
+  "offers.showFewer": "Show fewer",
+  "chip.connected": "Connected",
+  "chip.toConnect": "Ready to connect",
+  "chip.installable": "In the Marketplace",
+  "scratch.row": "From scratch",
+  "scratch.rowWhy": "A webhook, a page to follow or an API.",
+
+  // From scratch.
+  "scratch.title": "How will it reach the pod?",
+  "scratch.webhook": "A webhook any service can post to",
+  "scratch.webhookWhy": "It posts to a web address Synap gives you.",
+  "scratch.feed": "A page or feed to follow",
+  "scratch.feedWhy": "Synap checks it and brings in what’s new.",
+  "scratch.api": "An HTTP API with a key",
+  "scratch.apiWhy": "Synap calls it with a key you give.",
+  "scratch.refused": "Only a pod admin can add this.",
+
+  // Steps S5 fills: a key kept in the vault, a feed, an API.
+  "soon.vault": "Connect it with a key",
+  "soon.line": "This way of bringing it in is not ready yet.",
+
+  // Step 3, a service.
   "connect.title": "Connect {service}",
 
-  // Step 2, a webhook.
+  // Step 3, a webhook.
   "webhook.title": "Any service that sends webhooks",
   "webhook.name": "Name",
   "webhook.namePlaceholder": "For example GitHub",
@@ -60,7 +83,7 @@ export const en = {
   "minted.how":
     "Send JSON (content type application/json). Sign the raw body with HMAC-SHA256 and this secret, as sha256=<hex> in X-Hub-Signature-256 (GitHub does this) or X-Synap-Signature. The event name rides in X-GitHub-Event or X-Synap-Event.",
 
-  // Step 3.
+  // The landing.
   "done.title": "{service} is connected",
   "done.line": "What comes in from now on:",
   "done.button": "Done",
@@ -72,21 +95,41 @@ export const fr: Catalog<typeof en> = {
   cancel: "Annuler",
   back: "Retour",
 
-  "pick.title": "Que voulez-vous faire entrer ?",
-  "pick.search": "Chercher un service ou ce qui entre",
-  "pick.none": "Aucun service ne correspond à « {query} ».",
-  "pick.showAll": "Tout afficher ({n})",
-  "pick.showFewer": "En afficher moins",
-  "pick.failed":
-    "Les services que ce pod peut connecter n’ont pas pu être lus.",
-  "pick.noBroker":
-    "Ce pod ne peut pas encore connecter de comptes. Un admin du pod doit d’abord le configurer.",
-  "pick.empty": "Ce pod ne propose encore aucun service à connecter.",
+  "intent.title": "Que voulez-vous faire entrer ?",
+  "intent.search": "Chercher ce qui entre",
+  "intent.none": "Rien ne correspond à « {query} ».",
+  "intent.else": "Autre chose",
+  "intent.elseWhy": "Le faire entrer de zéro.",
+
+  "offers.title": "Quel service envoie vos {plural} ?",
+  "offers.failed":
+    "Les services qui apportent vos {plural} n’ont pas pu être lus.",
+  "offers.unavailable":
+    "Certaines sources n’ont pas pu être lues ({places}) : des services peuvent manquer.",
+  "offers.place.installed": "vos outils installés",
+  "offers.place.providers": "vos comptes",
+  "offers.place.catalog": "le Marketplace",
+  "offers.empty": "Aucun paquet n’apporte encore de {plural}.",
+  "offers.browse": "Parcourir le Marketplace",
+  "offers.showAll": "Tout afficher ({n})",
+  "offers.showFewer": "En afficher moins",
   "chip.connected": "Connecté",
-  "chip.pending": "En attente d’approbation",
-  "webhook.row": "Tout service qui envoie des webhooks",
-  "webhook.rowWhy": "Il envoie vers une adresse web que Synap vous donne.",
-  "group.other": "Autres services",
+  "chip.toConnect": "Prêt à connecter",
+  "chip.installable": "Dans le Marketplace",
+  "scratch.row": "De zéro",
+  "scratch.rowWhy": "Un webhook, une page à suivre ou une API.",
+
+  "scratch.title": "Comment arrivera-t-il dans le pod ?",
+  "scratch.webhook": "Un webhook où tout service peut envoyer",
+  "scratch.webhookWhy": "Il envoie vers une adresse web que Synap vous donne.",
+  "scratch.feed": "Une page ou un flux à suivre",
+  "scratch.feedWhy": "Synap le consulte et fait entrer ce qui est nouveau.",
+  "scratch.api": "Une API HTTP avec une clé",
+  "scratch.apiWhy": "Synap l’appelle avec une clé que vous donnez.",
+  "scratch.refused": "Seul un admin du pod peut ajouter ceci.",
+
+  "soon.vault": "Le connecter avec une clé",
+  "soon.line": "Cette façon de le faire entrer n’est pas encore prête.",
 
   "connect.title": "Connecter {service}",
 
