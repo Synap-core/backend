@@ -55,7 +55,6 @@ function readField(payload: unknown, spec: DeliveryFieldSpec): unknown {
   }
   if (spec.ifSame) {
     const [a, b] = spec.ifSame.map((p) => readDeliveryPath(payload, p));
-    if (a === undefined || a !== b) return undefined;
   }
   const v = readDeliveryPath(payload, spec.path);
   return typeof v === "string" && spec.max !== undefined
