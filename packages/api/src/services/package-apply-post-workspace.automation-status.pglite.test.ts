@@ -186,6 +186,7 @@ describe("a template re-apply keeps an existing automation's status", () => {
 
   it("an active row is not paused by a template that now ships paused", async () => {
     await apply(automation(1), "created");
+    await q(`update automations set status = 'active'`);
     await apply(automation(2, "paused"), "updated");
     expect((await row()).status).toBe("active");
   });
@@ -209,13 +210,15 @@ describe("a template re-apply keeps an existing automation's status", () => {
     });
 
     expect(preview).toMatchObject({
-      automationsReplaced: [
-        {
-          name: "Digest",
-          status: "paused",
-          differs: ["trigger settings", "flow"],
-        },
-      ],
+      changes: {
+        automationsReplaced: [
+          {
+            name: "Digest",
+            status: "paused",
+            differs: ["trigger settings", "flow"],
+          },
+        ],
+      },
     });
     expect(JSON.stringify(preview)).not.toContain("templateStatus");
   });
