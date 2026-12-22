@@ -57,7 +57,11 @@
 
 import { z } from "zod";
 
-import { checkDevLoopPayload, OBSERVATION_NAMESPACES } from "@synap-core/types";
+import {
+  checkDevLoopPayload,
+  checkHostPayload,
+  OBSERVATION_NAMESPACES,
+} from "@synap-core/types";
 import { getRequestGrant } from "@synap/database";
 
 import { router } from "../../trpc.js";
@@ -290,6 +294,10 @@ export const observationsRouter = router({
           const contract = checkDevLoopPayload(obs.type, obs.data);
           if (contract.contract && !contract.ok) {
             throw new Error(contract.error);
+          }
+          const hostContract = checkHostPayload(obs.type, obs.data);
+          if (hostContract.contract && !hostContract.ok) {
+            throw new Error(hostContract.error);
           }
           // ONE writer (the event, the unified trigger hop, the pod's own
           // consumers): shared with the pod's own facts (`dev.deployed`).

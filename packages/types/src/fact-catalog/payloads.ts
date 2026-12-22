@@ -745,7 +745,7 @@ export const ProactivePostPayload = z.object({
   messageId: id.nullable().optional(),
 });
 
-// ── Observations (the observation door: `dev.*`, `ci.*`) ────────────────────
+// ── Observations (the observation door: `dev.*`, `ci.*`, `host.*`) ────────────────────
 
 /**
  * What every observation's `data` carries beside its producer's own keys (an
@@ -760,4 +760,43 @@ export const ObservationPayload = z.looseObject({
   workspaceId: id.optional(),
   sessionId: id.optional(),
   sessionIds: z.array(id).optional(),
+});
+
+/**
+ * `host.health` — a computer or server reporting its own state. The HOST
+ * decides `healthy` with its own policy (`reason` says why when it is not);
+ * the pod only relays. `periodS` is how often it promises to report and
+ * `graceS` the extra wait before the pod calls it silent (`host.silent`).
+ */
+export const HostHealthPayload = ObservationPayload.extend({
+  // The pod stamps `subjectRef` AFTER the door checks this, so a producer omits it.
+  subjectRef: z.string().optional(),
+  /** The computer's name (`devbox`). */
+  host: z.string().min(1),
+  healthy: z.boolean(),
+  reason: z.string().optional(),
+  rootWritable: z.boolean(),
+  diskFreeGb: z.number(),
+  load1: z.number().optional(),
+  running: z.number().optional(),
+  queued: z.number().optional(),
+  maintenance: z.boolean(),
+  periodS: z.number().positive(),
+  graceS: z.number().nonnegative(),
+});
+
+/** `host.silent.completed` — the pod heard nothing from a host past its period plus grace. */
+export const HostSilentPayload = z.object({
+  host: z.string(),
+  /** When the pod last heard the host; null when it never did. */
+  lastSeenAt: z.string().nullable(),
+  periodS: z.number(),
+  graceS: z.number(),
+});
+
+/** `host.recovered.completed` — a silent host is heard again. */
+export const HostRecoveredPayload = z.object({
+  host: z.string(),
+  silentSince: z.string(),
+  downForS: z.number(),
 });
