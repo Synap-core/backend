@@ -156,10 +156,6 @@ export async function readSourceItems(input: {
             inArray(ev.c.userId, [...new Set(subs.map((s) => s.userId))]),
             // Strictly after `since`: `since = readThrough` returns nothing new.
             drizzleSql`${ev.c.timestamp} > ${since}`,
-            drizzleSql`${ev.c.data} ->> 'subscriptionId' IN (${drizzleSql.join(
-              subs.map((s) => drizzleSql`${s.id}`),
-              drizzleSql`, `
-            )})`,
             beforeCursor(ev.c.timestamp, ev.c.id, cursor),
             sdb.predicate(events)
           )
