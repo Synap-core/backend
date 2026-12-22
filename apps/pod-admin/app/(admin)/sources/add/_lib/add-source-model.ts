@@ -762,7 +762,7 @@ export function firstSyncView(
   },
   now: Date
 ): FirstSyncView {
-  if (read.isError) return { state: "readFailed" };
+
   if (read.isLoading || !read.data) return { state: "loading" };
   const sub = read.data[0];
   if (!sub) return { state: "notFollowed" };
