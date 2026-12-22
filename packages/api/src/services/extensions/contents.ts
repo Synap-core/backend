@@ -198,7 +198,7 @@ export async function readExtensionContents(input: {
     others.some((o) => keys.some((k) => o[of].has(k)));
 
   // ── Kinds ───────────────────────────────────────────────────────────────
-  const slugs = [...extension.kinds].filter((k) => !elsewhere("kinds", k));
+  const slugs = [...extension.kinds];
   const kindRows = slugs.length
     ? await db
         .select({
