@@ -21,6 +21,7 @@ import { trpc } from "../../../../lib/trpc";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
 import { MediaView } from "../../media/media-view";
 import { objectPage } from "../content/markdown-model";
+import { ObjectPageLink } from "../../beside/beside-door";
 import {
   goalProduced,
   PRODUCED_CARDS,
@@ -41,9 +42,9 @@ const DOOR =
 function Door({ item }: { item: GoalOutputItem }) {
   const href = objectPage(item.ref.kind, item.ref.id);
   return href ? (
-    <Link href={href} className={DOOR}>
+    <ObjectPageLink href={href} className={DOOR}>
       {item.title}
-    </Link>
+    </ObjectPageLink>
   ) : (
     <span className="break-words text-[12.5px] text-foreground/80">
       {item.title}
