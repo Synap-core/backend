@@ -65,6 +65,12 @@ const ArrowEndSchema = zOpenapi.object({
   y: zOpenapi.number().nullable(),
   via: zOpenapi.enum(["binding", "legacy-terminal", "point"]),
 });
+const StyleSchema = zOpenapi.object({
+  color: zOpenapi.string().optional(),
+  fill: zOpenapi.string().optional(),
+  size: zOpenapi.string().optional(),
+  dash: zOpenapi.string().optional(),
+});
 const BoardSceneReadSchema = zOpenapi
   .object({
     viewId: zOpenapi.string(),
@@ -74,6 +80,10 @@ const BoardSceneReadSchema = zOpenapi
     source: zOpenapi.enum(["live", "stored", "new"]),
     asOf: zOpenapi.string(),
     access: zOpenapi.enum(["read", "edit"]),
+    contentVersion: zOpenapi.string().openapi({
+      description:
+        "The version of everything the board holds as read: a whole-board write (`synap_update_view_content`, `baseContentVersion`) is refused when the board has changed since.",
+    }),
     legacyFormat: zOpenapi.literal(true).optional(),
     scene: zOpenapi.object({
       pages: zOpenapi.array(
@@ -106,6 +116,15 @@ const BoardSceneReadSchema = zOpenapi
               cellInstanceId: zOpenapi.string().optional(),
               cellKey: zOpenapi.string().optional(),
               url: zOpenapi.string().optional(),
+              documentId: zOpenapi.string().optional(),
+            })
+            .optional(),
+          style: StyleSchema.optional(),
+          image: zOpenapi
+            .object({
+              assetId: zOpenapi.string().optional(),
+              name: zOpenapi.string().optional(),
+              mimeType: zOpenapi.string().optional(),
             })
             .optional(),
           artboard: zOpenapi
@@ -129,6 +148,7 @@ const BoardSceneReadSchema = zOpenapi
           start: ArrowEndSchema,
           end: ArrowEndSchema,
           text: zOpenapi.string().optional(),
+          style: StyleSchema.optional(),
           relationId: zOpenapi.string().optional(),
           graphSourced: zOpenapi.literal(true).optional(),
           placedBy: PlacedBySchema.optional(),
@@ -185,7 +205,8 @@ const BoardSceneErrorSchema = zOpenapi.object({
 // Parsed by `PlaceOnBoardRequestSchema` (@synap-core/types/whiteboard, the one
 // contract); these schemas only document it.
 
-const PlacementResourceDoc = zOpenapi
+/** Exported for the parity tripwire (same kinds as `BoardResourceRefSchema`). */
+export const PlacementResourceDoc = zOpenapi
   .object({
     kind: zOpenapi.enum([
       "entity",
@@ -196,12 +217,14 @@ const PlacementResourceDoc = zOpenapi
       "artboard-deck",
       "automation",
       "url",
+      "image",
+      "document",
     ]),
   })
   .passthrough()
   .openapi({
     description:
-      "One thing to place (`BoardResourceRef`): entity {entityId, title?}, view {viewId}, cellInstance {cellInstanceId}, cellDefinition {cellKey, props?}, html {name, html}, artboard-deck {preset, title?, slides:[{html, title?}]}, automation {automationId, mode}, url {url, title?}.",
+      "One thing to place (`BoardResourceRef`): entity {entityId, title?}, view {viewId}, cellInstance {cellInstanceId}, cellDefinition {cellKey, props?}, html {name, html}, artboard-deck {preset, title?, slides:[{html, title?}]}, automation {automationId, mode}, url {url, title?}, image {fileId | svg, title?} (a stored file: its file card; an svg: tldraw's image shape, copied onto the board), document {documentId} (a document card).",
   });
 /** Exported for the parity tripwire (same keys as `PlaceOnBoardRequestObject`). */
 export const PlacementRequestDoc = zOpenapi

@@ -86,7 +86,7 @@ import {
   ScopedBoardError,
   resolveScopedSurface,
 } from "../services/whiteboards/scoped-board.js";
-import { boardPlaceOf } from "@synap-core/types/whiteboard";
+import { boardPlaceOf, boardRoomId } from "@synap-core/types/whiteboard";
 
 /** Every view the caller may read, no lens — the one predicate (view-visibility.ts). */
 function viewVisibleWhere(userId: string) {
@@ -505,6 +505,52 @@ const owedOf = (fact: EchoReceipt) => ({
   agentUserId: fact.agentUserId ?? null,
   sessionId: fact.sessionId ?? null,
 });
+
+/**
+ * Refuse a whole-board write when the board changed since the caller read it:
+ * its content version now (the open room's records first, else the saved
+ * file, `loadBoardRecords`) must be `base`. A board whose content cannot be
+ * read is refused too: an unverified write could overwrite what it cannot see.
+ */
+async function assertBoardUnchanged(
+  view: typeof views.$inferSelect,
+  base: string
+): Promise<void> {
+  if (view.type !== "whiteboard") {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `baseContentVersion is checked on a whiteboard; this view is a ${view.type}.`,
+    });
+  }
+  const { boardContentVersion } =
+    await import("../services/whiteboards/board-scene.js");
+  let current = boardContentVersion({});
+  if (view.documentId) {
+    const { loadBoardRecords, BoardSceneReadError } =
+      await import("../services/whiteboards/read-board-scene.js");
+    try {
+      const read = await loadBoardRecords(
+        view.yjsRoomId ?? boardRoomId(view.documentId),
+        view.documentId
+      );
+      current = boardContentVersion(read.records);
+    } catch (err) {
+      if (err instanceof BoardSceneReadError) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: `board_unreadable: the board's current content could not be read (${err.reason}: ${err.message}), so whether it changed since you read it is unknown. Nothing was written; retry shortly.`,
+        });
+      }
+      throw err;
+    }
+  }
+  if (current !== base) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: `board_changed: the board changed since you read it (you sent baseContentVersion ${base}; currentContentVersion: ${current}). Nothing was written. Read it again (synap_read_board), keep what was added, and send its contentVersion as baseContentVersion.`,
+    });
+  }
+}
 
 export const viewsRouter = router({
   /**
@@ -1871,7 +1917,15 @@ export const viewsRouter = router({
         store: z.record(z.string(), z.unknown()).optional(),
         elements: z.array(z.unknown()).optional(),
         embeddedEntities: z.array(z.string().uuid()).optional(),
+        /** The content FORMAT version: always 1 (it protects nothing). */
         version: z.number().int().positive(),
+        /**
+         * Optimistic concurrency: the board's `contentVersion` as the caller
+         * read it (`synap_read_board`, Hub `GET /whiteboards/:id/scene`). When
+         * given, a board that changed since is refused (CONFLICT, with the
+         * current version), never overwritten.
+         */
+        baseContentVersion: z.string().min(1).max(64).optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -1884,6 +1938,10 @@ export const viewsRouter = router({
       }
 
       await assertViewAccess(view, ctx.userId, "write");
+
+      if (input.baseContentVersion !== undefined) {
+        await assertBoardUnchanged(view, input.baseContentVersion);
+      }
 
       // Ensure this is a canvas view
       const expectedCategory = getViewCategory(view.type);
@@ -1994,10 +2052,14 @@ export const viewsRouter = router({
         );
       }
 
+      const { boardContentVersion } =
+        await import("../services/whiteboards/board-scene.js");
       return {
         success: true,
         viewId: view.id,
         version: newVersion, // Return the new version
+        // The board's content version now: the base of the next write.
+        contentVersion: boardContentVersion(input.store ?? {}),
         broadcastSuccess,
         status: "updated",
       };
