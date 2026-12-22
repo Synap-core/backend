@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
   readPasskeys: vi.fn(),
   counts: vi.fn(),
   mode: vi.fn(),
+  signIn: vi.fn(),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -35,6 +36,9 @@ vi.mock("../services/presence/proof.js", () => ({
   passkeyRpIds: () => ["pod.example.test"],
   presencePodOrigin: () => "https://pod.example.test",
   PresenceError: class PresenceError extends Error {},
+}));
+vi.mock("../services/presence/sign-in-facts.js", () => ({
+  readSignInFacts: (userId: string) => h.signIn(userId),
 }));
 vi.mock("../services/presence/mode.js", () => ({
   readPresenceMode: () => h.mode(),
@@ -62,6 +66,8 @@ const caller = () =>
 beforeEach(() => {
   h.counts.mockReset();
   h.mode.mockReset();
+  h.signIn.mockReset();
+  h.signIn.mockResolvedValue({ hasPassword: false, cloudLinked: false });
   h.mode.mockResolvedValue({ mode: "enforce", source: "default" });
 });
 
@@ -82,6 +88,8 @@ describe("presence.factors", () => {
       // Every passkey is one way (they are lost together), each device key
       // one, the 2FA app one.
       waysIn: 3,
+      hasPassword: false,
+      cloudLinked: false,
     });
     expect(h.counts).toHaveBeenCalledWith(PERSON);
   });
@@ -122,6 +130,32 @@ describe("presence.factors", () => {
       recoveryCodes: 0,
     });
     h.mode.mockRejectedValue(new Error("db down"));
+    await expect(caller().factors()).rejects.toThrow();
+  });
+
+  it("says whether the caller holds a password and a Synap Cloud sign-in", async () => {
+    h.counts.mockResolvedValue({
+      passkeys: 0,
+      deviceKeys: 0,
+      totp: false,
+      recoveryCodes: 0,
+    });
+    h.signIn.mockResolvedValue({ hasPassword: false, cloudLinked: true });
+    await expect(caller().factors()).resolves.toMatchObject({
+      hasPassword: false,
+      cloudLinked: true,
+    });
+    expect(h.signIn).toHaveBeenCalledWith(PERSON);
+  });
+
+  it("a failed sign-in read fails the call, never 'no password'", async () => {
+    h.counts.mockResolvedValue({
+      passkeys: 1,
+      deviceKeys: 0,
+      totp: false,
+      recoveryCodes: 0,
+    });
+    h.signIn.mockRejectedValue(new Error("kratos: 503"));
     await expect(caller().factors()).rejects.toThrow();
   });
 

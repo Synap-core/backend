@@ -171,11 +171,13 @@ export function SecurityView({
               <h2 className="text-[15px] font-semibold text-foreground">
                 Signing in
               </h2>
-              <PasswordCard
-                initialFlowId={initialFlowId}
-                onRecovered={onRecovered}
-                focus={recovered}
-              />
+              <div id="password" className="scroll-mt-6">
+                <PasswordCard
+                  initialFlowId={initialFlowId}
+                  onRecovered={onRecovered}
+                  focus={recovered}
+                />
+              </div>
               {s && s.cloud.available && s.cloud.trust !== "off" ? (
                 <LinkCloudCard />
               ) : null}
