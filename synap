@@ -7724,7 +7724,7 @@ cmd_doctor() {
         case "$UEP_AUTO_SRC" in
             operator) uwhy="auto ${UEP_AUTO} from the operator's ${_UE_POLICY_FILE}"
                       [ "$UEP_AUTO" = true ] && uwhy="${uwhy} (the operator's file never turns the timer on, only off)" ;;
-            pod)      uwhy="auto ${UEP_AUTO} from the pod's update setting (its owner chose it)" ;;
+            pod)      uwhy="auto ${UEP_AUTO} from the pod's update setting (set on the pod)" ;;
             *) case "$UEP_POD" in
                    ok)      uwhy="auto true by default: the pod's owner never chose (pod setting not chosen), and the default is on" ;;
                    invalid) uwhy="the pod's ${_UE_POD_SETTING} is NOT valid: the timer stays as installed" ;;
