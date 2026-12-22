@@ -76049,6 +76049,34 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				workspaceId: string | null;
 			};
 		}>;
+		createAndFollow: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				config: Record<string, unknown>;
+				description?: string | undefined;
+				enabled?: boolean | undefined;
+				name: string;
+				providerType: string;
+				secrets?: {
+					field: string;
+					value: string;
+				}[] | undefined;
+				workspaceId: string;
+			};
+			meta: object;
+			output: {
+				error: string | null;
+				sourceConfigId?: undefined;
+				status: "unreachable";
+				subscriptionId?: undefined;
+				sync?: undefined;
+			} | {
+				error?: undefined;
+				sourceConfigId: string;
+				status: "followed";
+				subscriptionId: string;
+				sync: "not_started" | "queued";
+			};
+		}>;
 		delete: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				id: string;
