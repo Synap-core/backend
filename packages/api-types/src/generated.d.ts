@@ -32406,6 +32406,8 @@ export interface FoundObject {
 }
 /** `matches` and `error` are mutually exclusive: a failed read is `error`. */
 export type FindObjects = {
+	/** Views that match but are not listed: their extension is off. */
+	hiddenByExtensions?: number;
 	matches: FoundObject[];
 } | {
 	error: string;
@@ -34966,6 +34968,12 @@ export interface SpaceExtension {
 			name: string;
 			slug: string;
 		}>;
+		/** More of them that the reader's key may not name. */
+		unseen: {
+			automations: number;
+			processes: number;
+			views: number;
+		};
 		views: ExtensionItem[];
 	} | null;
 	/** What stays whatever the switch says. */
@@ -35743,6 +35751,8 @@ export interface SurfacesForObject {
 		error: string;
 		source: string;
 	}[];
+	/** Views left out: the extension that brought them is switched off. */
+	hiddenByExtensions?: number;
 }
 declare const ATTACHABLE_SURFACE_TYPES: readonly [
 	"view",
