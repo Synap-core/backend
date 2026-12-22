@@ -36429,7 +36429,7 @@ export interface KnowhowItem {
 	delivery: KnowhowDelivery;
 	/** Empty unless `delivery` is `every-turn`. */
 	everyTurnBecause: EveryTurnCause[];
-	/** Its words are left out of the turn: over the limit alone, or no room. */
+	/** Every turn it applies to leaves its words out: too long, or no room. */
 	skipped?: "no-room" | "too-long";
 	/** A body over its budget, loaded on demand instead. */
 	demoted?: true;
@@ -36461,7 +36461,9 @@ export interface KnowhowOverview {
 	}>;
 	/**
 	 * Everywhere (`workspaceId: null`) and each space with something of its
-	 * own: how full the room for rules is, 0 to 1.
+	 * own. `roomUsed`: the fullest rules tier among the turns read there, 0 to
+	 * 1; absent when no turn was read. `unavailable`: an agent's read failed
+	 * there, so this lens and its items may be missing what it would add.
 	 */
 	lenses: Array<{
 		roomUsed?: number;
