@@ -1,8 +1,7 @@
 import { Suspense } from "react";
 import { headers } from "next/headers";
 import { AcceptForm } from "./AcceptForm";
-import { readCloudSignIn } from "../../../lib/cloud-sign-in";
-import { cloudNotice } from "./join-ways";
+import { cloudNotice, readCloudSignIn } from "../../../lib/cloud-sign-in";
 
 export const dynamic = "force-dynamic";
 

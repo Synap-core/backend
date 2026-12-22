@@ -26,6 +26,24 @@ export interface CloudSignInDiscovery {
   reason?: CloudOffReason | null;
 }
 
+/**
+ * Why Cloud is not offered, when the person should be told. Discovery says why
+ * (`reason`); two reasons are the admin's doing and the invitee is told
+ * ("turned off", "not working"). A pod that never set Cloud up
+ * (`not_configured`, `issuer_not_approved`) just does not show the way: there
+ * is nothing to explain to someone who never expected it. A failed discovery
+ * read (`null`) hides the way quietly too.
+ */
+export type CloudNotice = "turned_off" | "sign_in_unavailable";
+export function cloudNotice(
+  cloud: CloudSignInDiscovery | null
+): CloudNotice | null {
+  if (!cloud || cloud.available) return null;
+  return cloud.reason === "turned_off" || cloud.reason === "sign_in_unavailable"
+    ? cloud.reason
+    : null;
+}
+
 export async function readCloudSignIn(
   incoming: Headers
 ): Promise<CloudSignInDiscovery | null> {

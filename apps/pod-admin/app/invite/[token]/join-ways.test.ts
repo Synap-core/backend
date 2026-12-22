@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import type { KratosFlow, KratosUiNode } from "../../../lib/kratos-flow";
+import { cloudNotice } from "../../../lib/cloud-sign-in";
 import { PasskeyCancelled } from "../../../lib/passkey";
 import {
   JOIN_FAILED,
   joinWithPasskey,
-  cloudNotice,
   joinWithSynapCloud,
   orderJoinWays,
   type JoinDeps,

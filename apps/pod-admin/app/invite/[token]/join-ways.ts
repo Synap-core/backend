@@ -15,7 +15,7 @@
  * that already shows the passkey data (one-step config) skips the first.
  */
 import type { SignInWay } from "@synap-core/types/vocabulary";
-import type { CloudSignInDiscovery } from "../../../lib/cloud-sign-in";
+import type { CloudNotice } from "../../../lib/cloud-sign-in";
 import {
   collectErrorMessages,
   flowOffersCloud,
@@ -50,23 +50,8 @@ export type JoinOutcome =
   /** Refused or failed, in words the person can act on. */
   | { kind: "refused"; message: string };
 
-/**
- * Why Cloud is not offered, when the person should be told. Discovery says why
- * (`reason`); two reasons are the admin's doing and the invitee is told
- * ("turned off", "not working"). A pod that never set Cloud up
- * (`not_configured`, `issuer_not_approved`) just does not show the way: there
- * is nothing to explain to someone who never expected it. A failed discovery
- * read (`null`) hides the way quietly too.
- */
-export type CloudNotice = "turned_off" | "sign_in_unavailable";
-export function cloudNotice(
-  cloud: CloudSignInDiscovery | null
-): CloudNotice | null {
-  if (!cloud || cloud.available) return null;
-  return cloud.reason === "turned_off" || cloud.reason === "sign_in_unavailable"
-    ? cloud.reason
-    : null;
-}
+/** Why Cloud is not offered (see `cloudNotice` in `lib/cloud-sign-in`). */
+export type { CloudNotice };
 
 export interface JoinDeps {
   createFlow(returnTo: string): Promise<CreateFlowResult>;

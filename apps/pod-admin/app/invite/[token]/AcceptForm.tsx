@@ -544,7 +544,7 @@ function JoinWays({
       {notice ? (
         <p
           role="status"
-          className="mb-3 text-[13px] leading-relaxed text-foreground/70"
+          className="mb-3 type-caption leading-relaxed text-foreground/70"
         >
           {inviteT()(`cloud.off.${notice}`, {
             passkey: passkeyOk ? "yes" : "no",
