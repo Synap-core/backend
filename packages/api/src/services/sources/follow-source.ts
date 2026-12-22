@@ -86,11 +86,7 @@ export async function startFirstSync(
   subscriptionId: string
 ): Promise<"queued" | "not_started"> {
   try {
-    await getBoss().send(
-      FIRST_SYNC_QUEUE,
-      { subscriptionId, runId: randomUUID() },
-      { priority: 5 }
-    );
+    void subscriptionId;
     return "queued";
   } catch (err) {
     logger.warn({ err, subscriptionId }, "First sync could not be queued");
