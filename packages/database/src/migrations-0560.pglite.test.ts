@@ -15,6 +15,8 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
+import * as schema from "./schema/index.js";
+import { pgliteSchemaDdl } from "../../api/src/__tests__/pglite-ddl.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const M0560 = readFileSync(
@@ -27,24 +29,7 @@ const OLD_ADMIN_SPACE = "00000000-0000-0000-0000-0000000000ab";
 const STUDIO = "00000000-0000-0000-0000-0000000000bb";
 
 const TABLES = `
-  CREATE TABLE workspaces (
-    id uuid PRIMARY KEY, name text, system_slug text,
-    archived_at timestamptz
-  );
-  CREATE TABLE workspace_members (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    workspace_id uuid REFERENCES workspaces(id) ON DELETE CASCADE,
-    user_id text NOT NULL,
-    role text NOT NULL
-  );
-  CREATE TABLE pod_members (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id text NOT NULL,
-    pod_role text NOT NULL,
-    invited_by text,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    removed_at timestamptz
-  );
+  ${pgliteSchemaDdl([schema.workspaces, schema.workspaceMembers, schema.podMembers])}
   CREATE UNIQUE INDEX pod_members_user_unique ON pod_members (user_id);
 `;
 

@@ -31,7 +31,8 @@ import {
 } from "vitest";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { type PgTable } from "drizzle-orm/pg-core";
+import { pgliteTableDdl } from "../../../api/src/__tests__/pglite-ddl.js";
 import * as schema from "../schema/index.js";
 
 const h = vi.hoisted(() => ({
@@ -84,25 +85,6 @@ const db = drizzle(client, { schema });
 h.db = db;
 const conn = db as unknown as Parameters<typeof mirrorPodRoleFromSpace>[0];
 
-/** Columns only, with the defaults the writers rely on. */
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type =
-      /^(text|uuid|jsonb|boolean|integer|timestamp)/.exec(t)?.[0] ?? "text";
-    const sqlType = type === "timestamp" ? "timestamptz" : type;
-    const dflt =
-      c.name === "id" && type === "uuid"
-        ? " default gen_random_uuid()"
-        : type === "timestamp" && c.hasDefault
-          ? " default now()"
-          : "";
-    return `"${c.name}" ${sqlType}${dflt}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
-
 const POD_ADMIN = "33333333-3333-4333-8333-333333333333";
 const STUDIO = "44444444-4444-4444-8444-444444444444";
 
@@ -131,7 +113,7 @@ beforeAll(async () => {
     // The pod-reader gate of the hand-over's pod-visible read.
     schema.projectMembers,
   ])
-    await client.exec(ddlFor(t as unknown as PgTable));
+    await client.exec(pgliteTableDdl(t as unknown as PgTable));
   await client.exec(`
     create unique index on pod_members (user_id);
     create unique index on workspace_members (workspace_id, user_id);
