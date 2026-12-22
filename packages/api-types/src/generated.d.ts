@@ -13168,6 +13168,12 @@ export interface GuidelineValue {
  * the caller sent). Absent when the refusal is not a validation one.
  */
 export type FieldErrors = Record<string, string[]>;
+declare const KIND_RELEVANCES: readonly [
+	"own",
+	"used",
+	"other"
+];
+export type KindRelevance = (typeof KIND_RELEVANCES)[number];
 declare const VIEW_FILTER_OPERATORS: readonly [
 	"equals",
 	"not_equals",
@@ -15957,23 +15963,22 @@ export interface NextRungPaused {
 	ruleId: string;
 	revokedAt: string;
 }
-/**
- * THE AGENT × WORK MATRIX — the contract of `governance.matrix` (agent routing
- * W2) and the pure rules every surface draws it with.
- *
- * Rows: agents, grouped type → computer → agent. Columns: per space, one per
- * PROCESS (a playbook that works a kind's lifecycle — founder decision
- * 2026-10-14: one column per process), one "Other work" per space, and one
- * locked "Floors" column of platform limits no rule can widen. A cell is what
- * the agent's write WOULD do there, answered by the ONE resolver
- * (`dryRunAgentGovernanceDecision`), for each of the column's probes.
- *
- * Marks (founder decisions 2026-10-14): ✓ auto · ? ask · — off (no grant and
- * capability-denied share ONE mark; the why-drawer names which) · ◐ mixed
- * with its split. A collapsed group never shows one member's verdict.
- *
- * Pure + zero-dep — safe in browser, Electron, React Native, Node and CLI.
- */
+declare const ACTION_RUN_MODES: readonly [
+	"auto",
+	"ask",
+	"never"
+];
+export type ActionRunMode = (typeof ACTION_RUN_MODES)[number];
+declare const PRE_APPROVAL_HELD_REASONS: readonly [
+	"version_changed",
+	"declares_tools",
+	"runs_elsewhere",
+	"runs_other_playbook",
+	"could_not_check"
+];
+export type PreApprovalHeldReason = (typeof PRE_APPROVAL_HELD_REASONS)[number];
+/** Why a playbook cannot be pre-approved for agents, whatever its rules. */
+export type PreApprovalIneligibleReason = Exclude<PreApprovalHeldReason, "version_changed">;
 /** What one probe would do: act, ask a person, or not at all. */
 export type MatrixVerdict = "ask" | "auto" | "off";
 /** A cell's mark: one verdict, or `mixed` when its probes / members disagree. */
@@ -16064,22 +16069,6 @@ export interface AgentMatrix {
 		columnsOmitted: number;
 	};
 }
-declare const ACTION_RUN_MODES: readonly [
-	"auto",
-	"ask",
-	"never"
-];
-export type ActionRunMode = (typeof ACTION_RUN_MODES)[number];
-declare const PRE_APPROVAL_HELD_REASONS: readonly [
-	"version_changed",
-	"declares_tools",
-	"runs_elsewhere",
-	"runs_other_playbook",
-	"could_not_check"
-];
-export type PreApprovalHeldReason = (typeof PRE_APPROVAL_HELD_REASONS)[number];
-/** Why a playbook cannot be pre-approved for agents, whatever its rules. */
-export type PreApprovalIneligibleReason = Exclude<PreApprovalHeldReason, "version_changed">;
 declare const PROCESS_STEP_RUNNER_KINDS: readonly [
 	"ai",
 	"person",
@@ -53714,6 +53703,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				offset?: number | undefined;
 				profileSlug?: string | undefined;
 				search?: string | undefined;
+				sort?: "created" | "updated" | undefined;
+				status?: string | undefined;
 				workspaceId?: string | null | undefined;
 			};
 			meta: object;
@@ -53724,6 +53715,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					preview: string | null;
 					profileSlug: string;
 					propertiesPreview: string;
+					status: string | null;
 					title: string | null;
 					updatedAt: Date;
 					userId: string;
@@ -70865,10 +70857,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				creatableOnly?: boolean | undefined;
 				profileSlugs?: string[] | undefined;
+				relevance?: boolean | undefined;
 			} | undefined;
 			meta: object;
 			output: {
-				profiles: {
+				profiles: ({
 					aiPosture: AiPosture | null;
 					applicableKinds: string[] | null;
 					createdAt: Date;
@@ -70898,7 +70891,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					userId: string | null;
 					version: number;
 					workspaceId: string | null;
-				}[];
+				} & {
+					relevance?: KindRelevance;
+				})[];
 			};
 		}>;
 		listMulti: import("@trpc/server").TRPCQueryProcedure<{
@@ -75172,6 +75167,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				category?: string | undefined;
 				code?: string | undefined;
 				description?: string | undefined;
+				everyTurn?: boolean | undefined;
 				executionMode?: "async" | "box" | "sync" | undefined;
 				inputMap?: Record<string, unknown> | undefined;
 				intent?: string | undefined;
@@ -75313,6 +75309,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				allSpaces?: boolean | undefined;
 				id: string;
+				includeExpired?: boolean | undefined;
 				workspaceId?: string | undefined;
 			};
 			meta: object;
@@ -75454,6 +75451,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				allSpaces?: boolean | undefined;
 				approved?: boolean | undefined;
+				includeExpired?: boolean | undefined;
 				kind?: "builtin" | "code" | "declarative" | "instruction" | undefined;
 				limit?: number | undefined;
 				offset?: number | undefined;
@@ -75654,6 +75652,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				category?: string | undefined;
 				code?: string | undefined;
 				description?: string | undefined;
+				everyTurn?: boolean | undefined;
 				executionMode?: "async" | "sync" | undefined;
 				id: string;
 				kind?: "builtin" | "code" | "declarative" | "instruction" | undefined;

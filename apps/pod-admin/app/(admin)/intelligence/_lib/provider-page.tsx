@@ -23,6 +23,7 @@ import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { trpc } from "../../../../lib/trpc";
 import { loadFailure, notFound } from "../../../_lib/object/load-failure";
 import { consoleFrame } from "../../../_lib/object/views/object-frame";
+import { objectViewsT } from "../../../_lib/object/views/copy";
 import { SectionCard } from "../../components/section-card";
 import {
   hostOf,
@@ -152,11 +153,12 @@ export function ProviderPage({ providerId }: { providerId: string }) {
               ? enable.mutate({ providerId: p.providerId })
               : disable.mutate({ providerId: p.providerId })
           }
-        >
-          <span className="text-[12px] text-foreground/75">
-            {p.enabled ? "On" : "Off"}
-          </span>
-        </Switch>
+          // The switch is the state: no "On" beside it.
+          aria-label={objectViewsT()(
+            p.enabled ? "cap.turnOffAria" : "cap.turnOnAria",
+            { name: p.name }
+          )}
+        />
       ),
     },
     facts: [

@@ -11,7 +11,6 @@ import type { Catalog } from "@synap-core/types/i18n";
 export const en = {
   waiting:
     "{n, plural, one {# agent needs your OK} other {# agents need your OK}}",
-  "waiting.review": "Review",
   wakesFailed: "Couldn’t load whether these agents can start.",
   "list.failed": "Couldn’t load the other agents.",
   "list.none":
@@ -46,7 +45,6 @@ export const en = {
 export const fr: Catalog<typeof en> = {
   waiting:
     "{n, plural, one {# agent attend votre accord} other {# agents attendent votre accord}}",
-  "waiting.review": "Examiner",
   wakesFailed: "Impossible de savoir si ces agents peuvent démarrer.",
   "list.failed": "Impossible de charger les autres agents.",
   "list.none":

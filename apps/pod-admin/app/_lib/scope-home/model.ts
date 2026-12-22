@@ -162,7 +162,9 @@ export type HomeChoice =
   | { kind: "cell"; cellKey: string };
 
 /** The anchor a Home is attached to: the space or the project. */
-type HomeAnchor = { kind: HomeOwnerKind; id: string };
+/** The owners a surface can be attached to: a kind's Home is a binding, not an attachment. */
+export type SurfaceHomeOwner = Exclude<HomeOwnerKind, "profile">;
+type HomeAnchor = { kind: SurfaceHomeOwner; id: string };
 
 /** The Home slot of a scope: the one the pod reads as its Home. */
 const HOME_SLOT = "detail";
@@ -199,7 +201,7 @@ export type HomeWrite =
 const LABEL_MAX = 120;
 
 export function homeWrite(
-  of: HomeOwnerKind,
+  of: SurfaceHomeOwner,
   id: string,
   choice: HomeChoice,
   /** The space the scope lives in (a cell is made there). */
@@ -248,7 +250,7 @@ export function homeWrite(
  * binding. No column: the Home IS the surface in the scope's `detail` slot.
  */
 export function homeWhiteboard(scope: {
-  of: HomeOwnerKind;
+  of: SurfaceHomeOwner;
   id: string;
   name: string;
 }): {
@@ -479,4 +481,36 @@ export function homeSpaceName(
   if (!workspaceId || !spaces) return null;
   const name = spaces.find((s) => s.id === workspaceId)?.name?.trim();
   return name ? name : null;
+}
+
+// ─── A kind's Home: its write ───────────────────────────────────────────────
+
+/**
+ * What a choice in the Home picker writes for a KIND (founder, 22 Dec 2026):
+ * its `entity-profile` binding, never an attached surface. A view or a cell
+ * is the Home; a document is not (null: the picker does not list one). The
+ * audience is who sees it ("pod": everyone, "user": just me). PURE: the
+ * picker's choice in, the look write out, tested at the seam.
+ */
+export function kindHomeWrite(
+  scope: { id: string; name: string; workspaceId: string | null },
+  choice: HomeChoice,
+  audience: "pod" | "user"
+): {
+  kind: { slug: string; name: string; workspaceId: string | null };
+  part: "home";
+  cellKey: string | null;
+  viewId: string | null;
+  scope: "pod" | "user";
+  spaceId: string | null;
+} | null {
+  if (choice.kind === "document") return null;
+  return {
+    kind: { slug: scope.id, name: scope.name, workspaceId: scope.workspaceId },
+    part: "home",
+    cellKey: choice.kind === "cell" ? choice.cellKey : null,
+    viewId: choice.kind === "view" ? choice.viewId : null,
+    scope: audience,
+    spaceId: scope.workspaceId,
+  };
 }

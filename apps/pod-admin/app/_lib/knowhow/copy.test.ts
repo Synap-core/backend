@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { catalogProblems } from "@synap-core/types/i18n";
 import { en, fr } from "./copy";
-import { en as rulesEn, fr as rulesFr } from "../rules/_lib/copy";
+import {
+  en as rulesEn,
+  fr as rulesFr,
+} from "../../(admin)/knowhow/rules/_lib/copy";
 
 describe("Know-how's catalogs", () => {
   it("translate every English key, with the same arguments", () => {

@@ -59,6 +59,7 @@ export function toProfileDigest(
     out.description = capString(description, PROFILE_DESCRIPTION_CAP);
   }
   if (workspaceId !== undefined) out.workspaceId = workspaceId;
+  if (p.relevance) out.relevance = p.relevance;
   return out;
 }
 
@@ -111,6 +112,11 @@ export const PROFILES_DIGEST_NOTE =
   "detail:'full' for complete profile rows and full relation-type rows (displayName, " +
   "description, isDirectional, inverseLabel). Exposure edges are not listed: file an " +
   "entity into a project with synap_file_into_project.";
+
+/** Rides a list read through ONE space only: its rows are in this order. */
+export const PROFILES_RELEVANCE_NOTE =
+  "relevance = how a kind matters to this space: own (brought or worked by it), used (it " +
+  "holds records or a view of it), other (neither; still usable here). Absent = not told.";
 
 /** Picks `keys` that are present and non-null — a digest never invents a field. */
 function pick(

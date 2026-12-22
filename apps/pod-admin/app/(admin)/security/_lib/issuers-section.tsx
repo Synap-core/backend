@@ -30,8 +30,7 @@ import {
   addToast,
   useDisclosure,
 } from "@heroui/react";
-import Link from "next/link";
-import { ArrowRight, Ban, Lock, ShieldCheck } from "lucide-react";
+import { Ban, Lock, ShieldCheck } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -49,6 +48,7 @@ import {
   ResourceRowSkeleton,
 } from "../../components/resource-row";
 import type { StatusKind } from "../../components/status-pill";
+import { WaitingBand } from "../../components/waiting-band";
 import { useFocusRow } from "../../components/use-focus-row";
 import { formatRelative } from "../../../../lib/format";
 import { BROKER_TRUST_QUERY_KEY } from "./broker-trust";
@@ -249,19 +249,10 @@ export function IssuersSection() {
       />
 
       {pendingCount > 0 && (
-        <Link
+        <WaitingBand
           href={pendingIssuerHref()}
-          className="flex min-h-10 items-center justify-between gap-3 rounded-lg bg-status-stale/10 px-3 py-2 text-[12.5px] text-foreground ring-1 ring-inset ring-status-stale/30 transition-colors hover:bg-status-stale/15"
-        >
-          <span>
-            {pendingCount} {pendingCount === 1 ? "issuer is" : "issuers are"}{" "}
-            waiting for your approval
-          </span>
-          <span className="inline-flex shrink-0 items-center gap-1 font-medium">
-            Review
-            <ArrowRight className="h-3.5 w-3.5" />
-          </span>
-        </Link>
+          title={`${pendingCount} ${pendingCount === 1 ? "issuer is" : "issuers are"} waiting for your approval`}
+        />
       )}
 
       {/* Filter chips */}

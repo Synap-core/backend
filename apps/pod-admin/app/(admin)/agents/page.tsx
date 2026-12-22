@@ -27,7 +27,6 @@
 import { Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight } from "lucide-react";
 import type { AgentRunsOn } from "@synap-core/types/agents";
 import {
   resolveAgentRunsOnLabel,
@@ -45,6 +44,7 @@ import {
   ResourceRowError,
   ResourceRowSkeleton,
 } from "../components/resource-row";
+import { WaitingBand } from "../components/waiting-band";
 import { SectionCard } from "../components/section-card";
 import { FilterChip, ListToolbar } from "../components/list-page";
 import type { FilterOption } from "../components/filter-chip";
@@ -330,16 +330,10 @@ function AgentsInner() {
 
       <div className="flex flex-col gap-4">
         {waiting > 0 && (
-          <Link
+          <WaitingBand
             href={ACCESS_REVIEW_HREF}
-            className="flex min-h-10 items-center justify-between gap-3 rounded-lg bg-status-stale/10 px-3 py-2 text-[12.5px] text-foreground ring-1 ring-inset ring-status-stale/30 transition-colors hover:bg-status-stale/15"
-          >
-            <span>{t("waiting", { n: waiting })}</span>
-            <span className="inline-flex shrink-0 items-center gap-1 font-medium">
-              {t("waiting.review")}
-              <ArrowRight className="h-3.5 w-3.5" />
-            </span>
-          </Link>
+            title={t("waiting", { n: waiting })}
+          />
         )}
 
         <YourAi

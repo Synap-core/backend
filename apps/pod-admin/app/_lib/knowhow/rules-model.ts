@@ -7,9 +7,9 @@
  * its "when" is that scope, never an event. A rule that came with an
  * automation (the rule loop) shows the automation as a second, linked object.
  *
- * Marks name the exception only (founder, 10 Dec 2026): Off (not approved),
- * Draft (it cannot fire), its skill is off, a review date; Must in its own
- * look. A rule with none of them draws none.
+ * Marks name the exception only (founder, 10 Dec 2026):
+ * Ended, Off (not approved), Draft (it cannot fire), its skill is off, the
+ * date it stops; Must in its own look. A rule with none of them draws none.
  */
 
 import {
@@ -24,7 +24,7 @@ import {
   scopeOf,
   whereKeyOf,
   type WhereScope,
-} from "../../_lib/knowhow-model";
+} from "./knowhow-model";
 
 /** The `skills.list` fields this page reads (structural). */
 export interface RuleSourceLike extends RuleSkillLike {
@@ -50,7 +50,7 @@ export interface RuleRow {
   /** It exists with holes and cannot fire. */
   draft: boolean;
   /** When it stops applying unless renewed (ISO), or null. */
-  reviewBy: string | null;
+  until: string | null;
   /** The skill it joins, or null. */
   factSkillId: string | null;
   /** Guidance (the default, never drawn) or Must (backend#1847). */
@@ -96,19 +96,28 @@ export function automationsByRule(
   return out;
 }
 
+/** Past its date: no agent gets it until it is renewed. */
+export function ruleIsEnded(
+  row: Pick<RuleRow, "until">,
+  now: number = Date.now()
+): boolean {
+  return row.until !== null && Date.parse(row.until) <= now;
+}
+
 /**
- * A rule's one STATE mark, the exception it is: Off (not approved), then
- * Draft (it cannot fire), then "Its skill is off" (it joins a skill that is
- * off: agents read the rule, not that skill). None for a rule in effect.
- * Its strength is not a state: Must is drawn apart (`isMust`), in its own
- * look, so Must and Draft never read as the same kind of mark.
+ * A rule's one STATE mark, the exception it is: Ended, then Off (not
+ * approved), then Draft (it cannot fire), then "Its skill is off" (it joins a
+ * skill that is off: agents read the rule, not that skill). None for a rule in
+ * effect. Its strength is not a state: Must is drawn apart (`isMust`), in its
+ * own look, so Must and Draft never read as the same kind of mark.
  */
-export type RuleMark = "off" | "draft" | "skill-off";
+export type RuleMark = "ended" | "off" | "draft" | "skill-off";
 
 export function ruleMarkOf(
-  row: Pick<RuleRow, "approved" | "draft">,
+  row: Pick<RuleRow, "approved" | "draft" | "until">,
   skillOff = false
 ): RuleMark | null {
+  if (ruleIsEnded(row)) return "ended";
   if (!row.approved) return "off";
   if (row.draft) return "draft";
   return skillOff ? "skill-off" : null;

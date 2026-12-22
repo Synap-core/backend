@@ -45,6 +45,10 @@ import {
   type TurnSkillRow,
 } from "./turn-tiers.js";
 import { TURN_SKILLS_READ } from "./agent-reach.js";
+import {
+  EVERY_TURN_SKILL_MAX_TOKENS,
+  everyTurnSkillFits,
+} from "@synap-core/types/space-brief";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const MIRROR_SRC = readFileSync(join(HERE, "turn-tiers.ts"), "utf8");
@@ -378,5 +382,28 @@ describe("4. one renderer of the STANDING RULES text", () => {
     expect(
       [...standing.matchAll(/\btext\b\s*[:=]\s*([^,;\n]+)/g)].map((m) => m[1])
     ).toEqual(["string", "tiers.standingText"]);
+  });
+});
+
+describe("the 'every turn' ceiling doors and screens use", () => {
+  it("is the block less the catalog floor, and placement agrees on both sides", () => {
+    const { TOTAL, CATALOG_FLOOR } = TURN_SKILL_BLOCK_TOKENS;
+    expect(EVERY_TURN_SKILL_MAX_TOKENS).toBe(TOTAL - CATALOG_FLOOR);
+    const how = (chars: number) => {
+      const skill = {
+        id: "s",
+        name: "S",
+        kind: "instruction",
+        body: "x".repeat(chars),
+        metadata: { autoLoad: true },
+        createdAt: "2026-01-01T00:00:00.000Z",
+      };
+      return {
+        fits: everyTurnSkillFits(skill),
+        how: placeTurnSkills({ rows: [skill] }).placed.get("s")?.how,
+      };
+    };
+    expect(how(19_000)).toEqual({ fits: true, how: "always" });
+    expect(how(21_000)).toEqual({ fits: false, how: "when-it-fits" });
   });
 });
