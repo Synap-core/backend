@@ -33,12 +33,13 @@ export async function orderProfilesForSpace<
   relevanceError?: string;
 }> {
   const read = await withKindRelevance(reader, workspaceId, profiles);
-  // Untold rows sort with "other". A home is on the row itself, so the space's
-  // own kinds still lead when the facts could not be read.
+  // The rule's answer decides, always. Only an UNTOLD row falls back: to its
+  // home, which is on the row itself (so the space's own kinds still lead when
+  // the facts could not be read), else with "other".
   const group = (p: P & { relevance?: KindRelevance }) =>
-    p.workspaceId === workspaceId
-      ? 0
-      : KIND_RELEVANCES.indexOf(p.relevance ?? "other");
+    KIND_RELEVANCES.indexOf(
+      p.relevance ?? (p.workspaceId === workspaceId ? "own" : "other")
+    );
   const name = (p: P) => String(p.displayName ?? p.slug ?? "");
   return {
     ...read,
