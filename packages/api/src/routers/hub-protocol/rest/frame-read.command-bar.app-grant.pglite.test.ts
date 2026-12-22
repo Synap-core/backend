@@ -176,8 +176,8 @@ beforeAll(async () => {
   );
   await q(
     `insert into links (workspace_id, from_type, from_id, to_type, to_id, link_type)
-     values ($1,'project',$2,'workspace',$1,'uses')`,
-    [WS_C, PROJECT]
+     values ($1::uuid,'project',$2,'workspace',$3,'uses')`,
+    [WS_C, PROJECT, WS_C]
   );
   await q(
     `insert into channels (id, user_id, workspace_id, channel_type, scope, status, title)

@@ -2571,7 +2571,7 @@ export function restDoorRefusal(
   if (door === FRAME_READ) {
     return {
       error:
-        "This key's grant does not let it read through this door: it reads a room (one conversation) with 'channel.read', or every kind it serves pod-wide; the pod's command bar in a space where it reads every one of those kinds. Any other cell, a page or a board is read as the person, never by a key pinned to spaces, whatever it holds. Nothing was read: this is a refusal, not an empty answer. The person can widen this access in pod admin.",
+        "This key's grant does not let it read through this door: it reads a room (one conversation) with 'channel.read', or every kind it serves pod-wide; the pod's command bar in a space where it reads every one of those kinds. Any other cell, page or board is read as the person, never by a key pinned to spaces, whatever it holds. Nothing was read: this is a refusal, not an empty answer. The person can widen this access in pod admin.",
       missing,
     };
   }
