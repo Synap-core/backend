@@ -16,7 +16,6 @@
 import {
   TRANSITION_SUBJECT_TYPES,
   type TransitionCause,
-  type TransitionSubjectType,
 } from "../lifecycle/index.js";
 
 /**

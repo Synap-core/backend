@@ -332,9 +332,14 @@ export async function currentHoldOf(
   const facetId = wait.subjectPart?.startsWith("facet:")
     ? wait.subjectPart.slice("facet:".length)
     : null;
+  // Only a hold's Wait is asked: a hold is on a transition subject, never a host.
   const [h] = await listHolds(db, {
     subjects: [
-      { subjectType: wait.subjectType, subjectId: wait.subjectId, facetId },
+      {
+        subjectType: wait.subjectType as TransitionSubjectType,
+        subjectId: wait.subjectId,
+        facetId,
+      },
     ],
   });
   return h ?? null;
