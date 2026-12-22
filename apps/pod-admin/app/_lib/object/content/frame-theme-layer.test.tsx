@@ -17,6 +17,14 @@ import type { CellFrameHostModules } from "@synap-core/types/cell-bridge";
 
 const context = vi.hoisted(() => ({ brand: null as null | { css: string } }));
 
+// `HtmlFrame` keeps a page's reads in the console's query cache
+// (`kept-page-reads.ts`); the console always provides one.
+vi.mock("@tanstack/react-query", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tanstack/react-query")>();
+  const client = new actual.QueryClient();
+  return { ...actual, useQueryClient: () => client };
+});
+
 vi.mock("../../../../lib/trpc", () => ({
   trpc: {
     useUtils: () => ({ client: {} }),
