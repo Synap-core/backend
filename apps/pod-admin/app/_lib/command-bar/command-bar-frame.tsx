@@ -6,12 +6,15 @@
  * is mounted HIDDEN as soon as the bar exists (after sign-in) and kept warm:
  * ⌘K only shows it, it never waits for a boot.
  *
- *   - Its source is the cell's row on the viewer's floor
- *     (`widgetDefinitions.get`), run in the module frame's sandbox with the
- *     bundle's host modules, through the same frame host as every module
- *     cell (`createModuleFrameHost`): reads go through THE frame read door as
- *     the cell's type, stamped with the page's lens (never the cell's), and
- *     writes through the governed doors (`synap:mutate`).
+ *   - Its source is read through THE cell seam (`useCellDefinition`): the
+ *     cell's row on the viewer's floor, or a local pack's cell
+ *     (`local:<slug>:<key>`, `local-pack/`) run on the pack's own host
+ *     modules. It runs in the module frame's sandbox through the same frame
+ *     host as every module cell (`createModuleFrameHost`): reads go through
+ *     THE frame read door as the cell's type (a local cell: as the tab's
+ *     draft), stamped with the page's lens (never the cell's), and writes
+ *     through the governed doors (`synap:mutate`; none for a local cell
+ *     while the tab's writes are off).
  *   - Shown or hidden, it is told so with the page's context and, on a show,
  *     the words the opening was handed (`synap:command-bar`, its `query`) and
  *     pod admin's own pages the viewer may open (its `pages`, frame contract
@@ -50,6 +53,10 @@ import { useConsoleLocale } from "../../../lib/i18n/locale-provider";
 import { personThemeFrameCss } from "../../../lib/theme-frame";
 import { moduleCellSource } from "../object/content/markdown-model";
 import { useHostModules } from "../object/content/use-host-modules";
+import {
+  localCellFrameHost,
+  useCellDefinition,
+} from "../object/content/local-pack/local-pack-provider";
 import {
   FRAME_START_TIMEOUT_MS,
   ModuleSandbox,
@@ -183,13 +190,27 @@ export function CommandBarFrame({
   const tellRef = useRef(tell);
   tellRef.current = tell;
 
-  const query = trpc.widgetDefinitions.get.useQuery(
-    { typeKey: cellKey },
-    { retry: false }
-  );
+  // The pod's cell, or a local pack's (`local:<slug>:<key>`): the seam.
+  const query = useCellDefinition(cellKey);
   const source = useMemo(() => moduleCellSource(query.data), [query.data]);
-  // The kit layers it reaches (frame contract 26) are read from its code.
-  const modules = useHostModules(source !== null, source?.code ?? "");
+  // The kit layers it reaches (frame contract 26) are read from its code; a
+  // local cell's from the local pack's own set.
+  const modules = useHostModules(
+    source !== null,
+    source?.code ?? "",
+    query.local?.modules ?? null
+  );
+  // A local cell reads as the tab's draft and writes nothing while the
+  // tab's writes are off; by value, so a render never rebuilds the host.
+  const draftId = query.local?.draftId ?? null;
+  const localReadOnly = query.local?.readOnly ?? false;
+  const localHost = useMemo(
+    () =>
+      localCellFrameHost(
+        draftId === null ? null : { draftId, readOnly: localReadOnly }
+      ),
+    [draftId, localReadOnly]
+  );
   const ready = modules.state === "ready" ? modules : null;
   const refusal = useMemo(
     () =>
@@ -249,6 +270,8 @@ export function CommandBarFrame({
       // The bar may search pod-wide ("Elsewhere in your pod", frame contract
       // 39): only this host honours the frame's ask; the pod checks the cell.
       podLens: true,
+      ...(localHost.readSurface ? { readSurface: localHost.readSurface } : {}),
+      ...(localHost.readOnly ? { readOnly: true } : {}),
       theme: () => themeRef.current,
       locale: () => localeRef.current,
       // Only a failed START falls back: once ready, an error the cell
@@ -299,7 +322,7 @@ export function CommandBarFrame({
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [live, client, cellKey, lensKey, projectKey]);
+  }, [live, client, cellKey, lensKey, projectKey, localHost]);
 
   // A cell that never says it is ready failed: the host's own bar opens.
   useEffect(() => {

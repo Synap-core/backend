@@ -29,6 +29,7 @@ import {
   type LocalPackUse,
 } from "@synap-core/types/renderables";
 import { trpc } from "../../../../../lib/trpc";
+import type { FrameSurface } from "../frame-read-door";
 import type { HostModuleFetcher } from "../host-module-fetch";
 import type { HostModuleSource } from "../use-host-modules";
 import {
@@ -349,6 +350,25 @@ export interface CellDefinitionRead {
 }
 
 /**
+ * How a local cell's frame host reads and writes: as the tab's draft (the
+ * pod never stored its code), and nothing while the person has not turned
+ * writes on for the tab. A pod cell (null): its own type, unchanged.
+ */
+export function localCellFrameHost(
+  local: Pick<
+    NonNullable<CellDefinitionRead["local"]>,
+    "draftId" | "readOnly"
+  > | null
+): { readSurface?: FrameSurface; readOnly: boolean } {
+  return local
+    ? {
+        readSurface: { kind: "draft", draftId: local.draftId },
+        readOnly: local.readOnly,
+      }
+    : { readOnly: false };
+}
+
+/**
  * THE cell source read of a frame (the third read of the seam, beside the
  * status and the host modules): a `local:<slug>:<key>` cell from the local
  * pack (not kept on disk, read again on every build), any other from the
@@ -384,6 +404,13 @@ export function useCellDefinition(cellKey: string): CellDefinitionRead {
       : key && url
         ? lastReadyCell.get(`${url} ${key}`)
         : undefined;
+  const writesOn = local.tab?.writes ?? false;
+  // One object per build and writes setting: a frame builds its srcdoc from
+  // it, so a new but equal object every render would reload the frame.
+  const data = useMemo(
+    () => (shown ? localCellAsDefinition(shown, writesOn) : undefined),
+    [shown, writesOn]
+  );
   if (parts === null) {
     return {
       data: pod.data,
@@ -402,9 +429,8 @@ export function useCellDefinition(cellKey: string): CellDefinitionRead {
       local: null,
     };
   }
-  const writesOn = local.tab.writes;
   return {
-    data: shown ? localCellAsDefinition(shown, writesOn) : undefined,
+    data,
     error:
       entry?.state === "failed" && !shown
         ? { message: entry.error.message }
