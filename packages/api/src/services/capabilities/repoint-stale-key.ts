@@ -99,7 +99,7 @@ export async function repointStaleToolKeys(input: {
     );
   const mine = members.filter(
     (t) =>
-      t.createdBy === actorUserId &&
+
       t.authBinding === "static" &&
       t.credentialRef !== newRef &&
       vaultSecretIdOf(t.credentialRef)
