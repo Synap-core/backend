@@ -2,8 +2,9 @@
 
 /**
  * `/sources/add`: "Add a source", the step flow (Island): one question per
- * step. The flow is `_lib/add-source.tsx`; this route only mounts it. The
- * step is in the address (`?step=&service=`), which reads `useSearchParams`.
+ * step, intent first. The flow is `_lib/add-source.tsx`; this route only
+ * mounts it. The step is in the address (`?intent=&step=&service=`), which
+ * reads `useSearchParams`.
  */
 
 import { Suspense } from "react";

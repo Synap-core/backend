@@ -572,6 +572,7 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "status.enabled": "Activé",
   "status.disabled": "Désactivé",
   "status.active": "Actif",
+  "status.works": "Fonctionne",
   "status.paused": "En pause",
   "status.draft": "Brouillon",
   "status.archived": "Archivé",

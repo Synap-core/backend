@@ -325,7 +325,7 @@ describe("MarkdownView — embeds are drawn from the shared model", () => {
     expect(hidden).not.toContain("href");
     const failed = withRead({ state: "failed", retry: () => {} });
     expect(failed).toContain("couldn’t be loaded");
-    expect(failed).toContain(">Retry<");
+    expect(failed).toContain(">Try again<");
   });
 });
 

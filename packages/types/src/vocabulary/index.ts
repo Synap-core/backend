@@ -1962,6 +1962,8 @@ const STATUS_LABEL_ROWS = {
   enabled: "Enabled",
   disabled: "Disabled",
   active: "Active",
+  // A healthy key, computer or agent: the name of its quiet dot.
+  works: "Works",
   paused: "Paused",
   draft: "Draft",
   archived: "Archived",

@@ -179,10 +179,10 @@ describe("GitHub pushes by your AIs: each state", () => {
   });
 
   // Catches: a failed read drawn as "Not allowed", which invites a re-grant.
-  it("a failed read is an error with Retry, never Not allowed", () => {
+  it("a failed read is an error with Try again, never Not allowed", () => {
     const out = render({ kind: "failed", onRetry: () => {} });
     expect(out).toContain("Couldn’t read whether your AIs may push");
-    expect(out).toContain(">Retry<");
+    expect(out).toContain(">Try again<");
     expect(out).not.toContain("Not allowed");
   });
 
@@ -341,7 +341,7 @@ describe("the code-host place: each state", () => {
   });
 
   // Catches: a failed repositories read drawn as an empty list.
-  it("a failed repositories read says so with Retry, never an empty list", () => {
+  it("a failed repositories read says so with Try again, never an empty list", () => {
     const out = render(
       ready(["acme/api"]),
       connected({ error: "GITHUB_INSTALLATION_GONE" })
@@ -349,14 +349,14 @@ describe("the code-host place: each state", () => {
     expect(out).toContain(
       "Couldn’t read the repositories this connection covers."
     );
-    expect(out).toContain(">Retry<");
+    expect(out).toContain(">Try again<");
     expect(out).not.toContain("Covers no repository");
     expect(mark(out, "passes")).toBe("unknown");
   });
 
   // Catches: a failed connection read drawn as "not connected", which invites
   // a second connect.
-  it("a failed connection read is an error with Retry, never not connected", () => {
+  it("a failed connection read is an error with Try again, never not connected", () => {
     const out = render(ready(null), {
       kind: "failed",
       reason: "GITHUB_POD_NOT_ENROLLED",
@@ -364,7 +364,7 @@ describe("the code-host place: each state", () => {
     });
     expect(out).toContain("Couldn’t read your GitHub connection.");
     expect(out).toContain("isn’t linked to Synap Cloud");
-    expect(out).toContain(">Retry<");
+    expect(out).toContain(">Try again<");
     expect(out).not.toContain("GitHub not connected");
     expect(out).not.toContain(">Connect GitHub<");
     expect(mark(out, "connection")).toBe("unknown");

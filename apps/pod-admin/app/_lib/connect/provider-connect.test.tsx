@@ -116,13 +116,13 @@ describe("the account section, per state", () => {
     expect(text(html)).not.toContain("can’t be connected here yet");
   });
 
-  it("a failed read says so with Retry — never 'not set up', never 'not connected'", () => {
+  it("a failed read says so with Try again — never 'not set up', never 'not connected'", () => {
     h.state.failed = true;
     const html = render();
     expect(html).toContain('data-provider-connect="failed"');
     const page = text(html);
     expect(page).toContain("Your Google account couldn’t be checked.");
-    expect(page).toContain("Retry");
+    expect(page).toContain("Try again");
     expect(page).not.toContain("can’t be connected here yet");
     expect(page).not.toContain("Connect Google");
   });

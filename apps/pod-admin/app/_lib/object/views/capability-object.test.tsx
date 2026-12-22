@@ -472,7 +472,7 @@ describe("a tool's page reads the approval rows", () => {
     expect(html).toContain("data-approvals-failed");
     const page = text(html);
     expect(page).toContain("Its approvals couldn’t be read.");
-    expect(page).toContain("Retry");
+    expect(page).toContain("Try again");
     expect(html).not.toContain("data-everyone-mode");
   });
 });

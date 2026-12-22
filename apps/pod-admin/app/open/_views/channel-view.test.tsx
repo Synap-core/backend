@@ -40,9 +40,9 @@ const messagesRead = {
 let bounceAsked = false;
 /** The pod's renderer status (`renderers.status`). */
 let rendererStatus: Read;
-/** Its refetch: what the room's Retry asks. */
+/** Its refetch: what the room's Try again asks. */
 const statusRefetch = vi.fn();
-/** The Retry a failed room was handed (the stub below keeps it). */
+/** The Try again a failed room was handed (the stub below keeps it). */
 const retries: Array<() => void> = [];
 const NO_BUNDLE: Read = {
   data: { bundle: null, installed: [] },
@@ -105,7 +105,7 @@ vi.mock("../../_lib/object/content/rendered-object", () => ({
         : " IN-A-BOX"}
     </p>
   ),
-  // The failed draw (its own tests): here, that it is asked, with a Retry,
+  // The failed draw (its own tests): here, that it is asked, with a Try again,
   // and what it keeps under it.
   FailedWithDoor: (props: {
     failure: { step: string };
@@ -281,7 +281,7 @@ describe("where the person talks: the bundle's room cell", () => {
     expect(html).toContain('aria-label="Latest messages"');
   });
 
-  it("a failed read of the renderer status says so, with Retry, above the transcript", () => {
+  it("a failed read of the renderer status says so, with Try again, above the transcript", () => {
     loaded();
     retries.length = 0;
     statusRefetch.mockClear();

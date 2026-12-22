@@ -161,10 +161,8 @@ export interface ProviderLike {
 }
 
 export interface ProviderRowView {
-  /** Null when it works: a ready connection carries no chip on a row. */
+  /** Null when it works: a ready connection is quiet, on the row and page. */
   status: Pill | null;
-  /** The detail page's mark, ready included. */
-  pagePill: Pill;
   line: string;
 }
 
@@ -194,7 +192,6 @@ export function providerRowView(
   const pill: Pill = { kind: unitTonePill(view.tone), label: view.label };
   return {
     status: view.showChip ? pill : null,
-    pagePill: pill,
     line: [`#${p.priority}`, modelCount(p.models.length), hostOf(p.baseUrl)]
       .filter(Boolean)
       .join(" · "),

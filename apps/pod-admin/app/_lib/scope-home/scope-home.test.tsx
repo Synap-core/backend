@@ -427,11 +427,11 @@ describe("nothing bound: the invitation, never a default", () => {
     expect(out).not.toContain("Give this space a Home");
   });
 
-  it("a failed Home read says so in plain words, with Retry and Copy details beside it (2 controls)", () => {
+  it("a failed Home read says so in plain words, with Try again and Copy details beside it (2 controls)", () => {
     h.effective = { isLoading: false, error: new Error("boom"), data: null };
     const out = html(<Page scope={project} />);
     expect(out).toContain("The Home couldn’t be read.");
-    expect(out).toContain("Retry");
+    expect(out).toContain("Try again");
     expect(out).toContain(en["home.copyDetails"]);
     expect(controls(out)).toBe(2);
     expect(filled(out)).toBe(0);
@@ -673,7 +673,7 @@ describe("the picker (lane H3 prototype)", () => {
     h.views = { isLoading: false, error: new Error("down"), data: undefined };
     const out = html(<Page scope={space} open />);
     expect(out).toContain(en["home.pick.views.failed"]);
-    expect(out).toContain("Retry");
+    expect(out).toContain("Try again");
     expect(out).not.toContain("has no page or bento yet");
   });
 
@@ -1397,7 +1397,7 @@ describe("a page or a document is a Home too", () => {
     h.docsError = new Error("boom");
     const out = html(<Page scope={space} open />);
     expect(out).toContain(en["home.pick.pages.failed"]);
-    expect(h.presses.has("Retry")).toBe(true);
+    expect(h.presses.has("Try again")).toBe(true);
   });
 
   it("choosing a page is the ONE filled act, and its write is surfaces.attach of a document in the detail slot", async () => {

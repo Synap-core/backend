@@ -4,7 +4,7 @@
  * `?layer=` focus, and its honest states. No bundle, or a bundle without the
  * cell: the map comes with a Synap plan, said plainly (founder, 2 Dec 2026).
  * A cell this pod hides: the identity card and why. Never a blank. A failed
- * renderer read: the failure with Retry, never the plan note.
+ * renderer read: the failure with Try again, never the plan note.
  */
 import { describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
@@ -156,11 +156,11 @@ describe("SpaceMap — what the page draws", () => {
 
   // A pod with no Synap plan (founder, 2 Dec 2026): no bundle, or a bundle
   // without the map. The page says the map comes with a plan, plainly: no
-  // error tone, no mark, no Retry, no dead button, never a blank.
+  // error tone, no mark, no Try again, no dead button, never a blank.
   const plainPlanNote = (out: string, noun: "space" | "project") => {
     expect(out).toContain("The map comes with a Synap plan");
     expect(out).toContain(`It shows what this ${noun} holds, runs, shows`);
-    expect(out).not.toContain("Retry");
+    expect(out).not.toContain("Try again");
     expect(out).not.toContain("Not drawn");
     expect(out).not.toContain('role="alert"');
     expect(out).not.toContain("<button");
@@ -180,7 +180,7 @@ describe("SpaceMap — what the page draws", () => {
     expect(out).toContain("renderers are older than the map");
     expect(out).toContain("Building blocks &gt; Renderers");
     expect(out).not.toContain("comes with a Synap plan");
-    expect(out).not.toContain("Retry");
+    expect(out).not.toContain("Try again");
     expect(out).not.toContain("<iframe");
   });
 
@@ -197,14 +197,14 @@ describe("SpaceMap — what the page draws", () => {
     plainPlanNote(out, "project");
   });
 
-  it("a failed renderer read: the failure and Retry, never the plan note", () => {
+  it("a failed renderer read: the failure and Try again, never the plan note", () => {
     h.status = {
       isLoading: false,
       error: { data: { code: "INTERNAL_SERVER_ERROR" } },
       data: undefined,
     };
     const out = map();
-    expect(out).toContain("Retry");
+    expect(out).toContain("Try again");
     expect(out).not.toContain("comes with a Synap plan");
   });
 
