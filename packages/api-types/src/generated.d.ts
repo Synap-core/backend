@@ -13205,6 +13205,12 @@ export interface GuidelineValue {
  * the caller sent). Absent when the refusal is not a validation one.
  */
 export type FieldErrors = Record<string, string[]>;
+declare const KIND_RELEVANCES: readonly [
+	"own",
+	"used",
+	"other"
+];
+export type KindRelevance = (typeof KIND_RELEVANCES)[number];
 declare const VIEW_FILTER_OPERATORS: readonly [
 	"equals",
 	"not_equals",
@@ -70736,10 +70742,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				creatableOnly?: boolean | undefined;
 				profileSlugs?: string[] | undefined;
+				relevance?: boolean | undefined;
 			} | undefined;
 			meta: object;
 			output: {
-				profiles: {
+				profiles: ({
 					aiPosture: AiPosture | null;
 					applicableKinds: string[] | null;
 					createdAt: Date;
@@ -70769,7 +70776,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					userId: string | null;
 					version: number;
 					workspaceId: string | null;
-				}[];
+				} & {
+					relevance?: KindRelevance;
+				})[];
 			};
 		}>;
 		listMulti: import("@trpc/server").TRPCQueryProcedure<{

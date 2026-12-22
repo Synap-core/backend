@@ -90,6 +90,7 @@ import { openLink } from "../../utils/deep-links.js";
 import { readBoundRenderer } from "../renderers/renderer-target-checks.js";
 import { RENDERER_TARGETS } from "../renderers/renderer-targets.js";
 import { NOT_AN_EMPTY_AUTO_BOARD } from "../../utils/view-visibility.js";
+import { countHiddenViews, viewsShownWhere } from "../extensions/hidden.js";
 import { readAttachedSurfaces, SURFACE_SOURCE_LIMIT } from "./attach.js";
 
 export interface SurfacesForObjectContext {
@@ -117,10 +118,15 @@ interface LoadedAnchor {
   workspaceSettings?: Record<string, unknown>;
 }
 
+type Truncated = ((limit: number) => void) & {
+  /** `n` views were left out: the extension that brought them is off. */
+  hidden: (n: number) => void;
+};
+
 interface Source {
   source: string;
   /** `truncated` reports that the store had more rows than it answered. */
-  read: (truncated: (limit: number) => void) => Promise<SurfaceRow[]>;
+  read: (truncated: Truncated) => Promise<SurfaceRow[]>;
 }
 
 export async function surfacesForObject(
@@ -141,13 +147,23 @@ export async function surfacesForObject(
   const sources = sourcesFor(ctx, access, loaded, workspaceId);
 
   const unavailable: SurfacesForObject["unavailable"] = [];
+  let hidden = 0;
   const settled = await Promise.allSettled(
     sources.map((s) =>
-      s.read((limit) =>
-        unavailable.push({
-          source: s.source,
-          error: `More than ${limit} surfaces: only the first ${limit} are listed.`,
-        })
+      s.read(
+        Object.assign(
+          (limit: number) => {
+            unavailable.push({
+              source: s.source,
+              error: `More than ${limit} surfaces: only the first ${limit} are listed.`,
+            });
+          },
+          {
+            hidden: (n: number) => {
+              hidden += n;
+            },
+          }
+        )
       )
     )
   );
@@ -163,7 +179,11 @@ export async function surfacesForObject(
             : String(result.reason),
       });
   });
-  return { rows: dedupe(rows), unavailable };
+  return {
+    rows: dedupe(rows),
+    unavailable,
+    ...(hidden > 0 ? { hiddenByExtensions: hidden } : {}),
+  };
 }
 
 /** One row per (relation, body id): two stores naming one surface say it once. */
@@ -494,14 +514,15 @@ const VIEW_COLUMNS = {
 
 /** Views anchored by `where`, read under the visible floor. */
 async function readViews(
-  truncated: (limit: number) => void,
+  truncated: Truncated,
   access: AccessContext,
   anchor: SurfaceAnchor,
   where: SQL,
   relationOf: (v: ViewRow) => SurfaceRelation
 ): Promise<SurfaceRow[]> {
-  const rows = await scopedDb(access).findMany<ViewRow>(views, {
-    where,
+  const scoped = scopedDb(access);
+  const rows = await scoped.findMany<ViewRow>(views, {
+    where: and(where, await viewsShownWhere()),
     columns: VIEW_COLUMNS,
     limit: SURFACE_SOURCE_LIMIT + 1,
   });
@@ -509,6 +530,7 @@ async function readViews(
     rows.length = SURFACE_SOURCE_LIMIT;
     truncated(SURFACE_SOURCE_LIMIT);
   }
+  truncated.hidden(await countHiddenViews(and(scoped.predicate(views), where)));
   return rows.map((v) => viewRow(v, anchor, relationOf(v), "views"));
 }
 

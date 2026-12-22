@@ -119,6 +119,8 @@ export interface SurfacesForObject {
   rows: SurfaceRow[];
   /** A store that could not be read: NOT "nothing there". */
   unavailable: { source: string; error: string }[];
+  /** Views left out: the extension that brought them is switched off. */
+  hiddenByExtensions?: number;
 }
 
 // ── The write contract: create, attach, detach ──────────────────────────────

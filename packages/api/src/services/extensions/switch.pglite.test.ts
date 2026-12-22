@@ -16,10 +16,14 @@
  *    another ON extension taken from them, one shared with an extension that
  *    is OFF left hidden when this one comes back;
  *  - an agent's call applied, or its approval run as a template install;
- *  - a viewer's call applied, a stranger told the space exists.
+ *  - a viewer's call applied, a stranger told the space exists;
+ *  and, for the hiding: a list door that still lists a hidden view, a hidden
+ * view that no longer opens, a total or a page that counts it, a name told to
+ * a key that may not read it.
  *
- * Cannot see: the hiding of the listed kinds and views (another change), the
- * Hub and MCP wiring (`workspace-ops-doors.test.ts`).
+ * Cannot see: the Hub and MCP wiring (`workspace-ops-doors.test.ts`), a list
+ * door not named in LISTS (the tripwire `views-lists-hide-extensions` is what
+ * makes a new one say so).
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -101,7 +105,19 @@ vi.mock("../capabilities/resolve-workspace-template.js", () => ({
     h.templates.get(slug) ?? null,
 }));
 
-import { runWithActingAgent } from "@synap/database";
+import {
+  runWithActingAgent,
+  runWithGrant,
+  type KeyGrant,
+} from "@synap/database";
+import { AccessContext } from "../../access/index.js";
+import { listMentionables } from "../../routers/channels/mentionables.js";
+import { hubViewsRouter } from "../../routers/hub-protocol/views.js";
+import { viewsRouter } from "../../routers/views.js";
+import { searchObjectCatalogs } from "../capabilities/find-objects.js";
+import { withKindRelevance } from "../profiles/space-relevance.js";
+import { withoutUnlistableEntityHits } from "../retrieval/listable-search-hits.js";
+import { surfacesForObject } from "../surfaces/for-object.js";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { proposalExecRegistry } from "../../routers/proposals/execution-registry.js";
 import { registerWorkspaceExecutors } from "../../routers/proposals/executors/workspace.js";
@@ -117,6 +133,7 @@ const VIEWER = randomUUID();
 const STRANGER = randomUUID();
 const AGENT = randomUUID();
 const WS = randomUUID();
+const ADMIN_WS = randomUUID();
 const id = Object.fromEntries(
   [
     "grant",
@@ -619,7 +636,7 @@ describe("on", () => {
     const res = await turn(true);
 
     expect(res.status).toBe("updated");
-    expect(res.skipped.join("; ")).toContain("1 view deleted since");
+    expect(res.skipped.join("; ")).toContain("1 view deleted or moved since");
     expect(res.skipped.join("; ")).toContain('"Nightly scan" was changed');
     expect(res.message).toContain("Not put back:");
     expect((await statuses("automations"))["Nightly scan"]).toBe("archived");
@@ -760,6 +777,300 @@ describe("the read", () => {
     );
     const { extensions } = await as(OWNER).extensions({ workspaceId: WS });
     expect(extensions.map((e) => e.slug)).toEqual(["events"]);
+  });
+});
+
+describe("records: the space's own", () => {
+  it("counts one homed or filed here, never a shared one filed for another space or for none", async () => {
+    const add = (home: string | null) =>
+      q(
+        `insert into entities (id, user_id, workspace_id, home_workspace_id, profile_id, type, title) values (gen_random_uuid(),$1,null,$2,$3,'grant','Shared')`,
+        [OWNER, home, id.grant]
+      );
+    await add(WS);
+    await add(randomUUID());
+    await add(null);
+    const { extensions } = await as(OWNER).extensions({ workspaceId: WS });
+    expect(extensions[0]!.stays!.records).toBe(3);
+  });
+});
+
+describe("names: only what the reader's key may see", () => {
+  const spaceOnly = {
+    scopes: [
+      {
+        permissions: ["workspace.read", "workspace.update"],
+        workspaceIds: [WS],
+        projectIds: null,
+        entityIds: null,
+      },
+    ],
+    clientId: null,
+  } as KeyGrant;
+
+  it("a key that reads the space but not its views or processes gets counts, no name; the switch acts on all", async () => {
+    const { extensions } = await runWithGrant(spaceOnly, () =>
+      as(OWNER).extensions({ workspaceId: WS })
+    );
+    expect(extensions[0]!.adds).toMatchObject({
+      views: [],
+      processes: [],
+      automations: [],
+      unseen: { views: 1, processes: 3, automations: 2 },
+    });
+    expect(JSON.stringify(extensions)).not.toMatch(/Find grants|Nightly scan/);
+
+    await turn(false);
+    await q(`update automations set status = 'archived' where id = $1`, [
+      id.scan,
+    ]);
+    const back = await runWithGrant(spaceOnly, () => turn(true));
+    expect(back.status).toBe("updated");
+    expect(back.skipped.join()).not.toContain("Nightly scan");
+    expect(back.skipped.join()).toContain("1 automation changed");
+    expect((await statuses("playbooks"))["Find grants"]).toBe("active");
+  });
+
+  it("CONTROL: with no key grant every name is there and nothing is unseen", async () => {
+    const { extensions } = await as(VIEWER).extensions({ workspaceId: WS });
+    expect(extensions[0]!.adds!.unseen).toEqual({
+      views: 0,
+      processes: 0,
+      automations: 0,
+    });
+  });
+
+  it("a process moved to another space while it was off is neither named nor started", async () => {
+    await turn(false);
+    const elsewhere = randomUUID();
+    await q(`update playbooks set workspace_id = $1 where id = $2`, [
+      elsewhere,
+      id.find,
+    ]);
+    const { extensions } = await as(OWNER).extensions({ workspaceId: WS });
+    expect(JSON.stringify(extensions[0])).not.toContain("Find grants");
+    const res = await turn(true);
+    expect(res.skipped.join()).toContain("1 process deleted or moved since");
+    expect((await statuses("playbooks"))["Find grants"]).toBe("paused");
+  });
+});
+
+describe("hiding", () => {
+  const ME = { userId: OWNER, agentUserId: null };
+  /** Every door that lists views, by the ids it lists. */
+  const LISTS: Record<string, () => Promise<string[]>> = {
+    "views.list": async () =>
+      (
+        (await viewsRouter
+          .createCaller(CTX())
+          .list({ workspaceId: WS, limit: 50 })) as {
+          items: Array<{ id: string }>;
+        }
+      ).items.map((v) => v.id),
+    "views.adminList": async () =>
+      (
+        await viewsRouter.createCaller(CTX()).adminList({ workspaceId: WS })
+      ).items.map((v) => v.id),
+    "hub listViews": async () =>
+      (
+        (await hub().listViews({ userId: OWNER, workspaceId: WS })) as Array<{
+          id: string;
+        }>
+      ).map((v) => v.id),
+    "find (views)": async () => {
+      const found = await searchObjectCatalogs({
+        query: "grants suppliers",
+        userId: OWNER,
+        workspaceId: WS,
+        catalogs: ["views"],
+        limit: 20,
+      });
+      const views = found.views!;
+      if ("error" in views) throw new Error(views.error);
+      return views.matches.map((m) => m.id);
+    },
+    mentionables: async () =>
+      JSON.stringify(
+        await listMentionables(ME, {
+          place: { kind: "space", workspaceId: WS },
+          kinds: ["view"],
+          limit: 50,
+        } as never)
+      ).match(/[0-9a-f-]{36}/g) ?? [],
+    "surfaces of a kind": async () =>
+      (
+        await surfacesForObject(
+          { userId: OWNER, access: AccessContext.operator({ userId: OWNER }) },
+          { kind: "profile", id: id.supplier!, workspaceId: WS }
+        )
+      ).rows.map((r) => r.id),
+    "search hits": async () =>
+      (
+        await withoutUnlistableEntityHits({
+          results: [id.board, id.suppliers].map((v) => ({
+            id: v!,
+            collection: "views",
+            document: { id: v },
+          })),
+          found: 2,
+        })
+      ).results.map((r) => r.id),
+  };
+  const CTX = () =>
+    ({
+      db: h.db,
+      authenticated: true,
+      userId: OWNER,
+      workspaceId: WS,
+    }) as never;
+  const hub = () =>
+    hubViewsRouter.createCaller({
+      db: h.db,
+      authenticated: true,
+      userId: OWNER,
+      apiKeyId: "key-1",
+      scopes: ["hub-protocol.read"],
+      isHubProtocol: true,
+    } as never);
+
+  beforeEach(async () => {
+    // Both boards name the supplier kind, so its own list of surfaces has them.
+    await q(
+      `update views set scope_profile_ids = array[$1]::uuid[] where id in ($2,$3)`,
+      [id.supplier, id.board, id.suppliers]
+    );
+    // OWNER runs the pod (`views.adminList`).
+    await q(
+      `insert into workspaces (id, name, owner_id, system_slug, settings) values ($1,'Pod Admin',$2,'pod-admin','{"systemSlug":"pod-admin"}'::jsonb)`,
+      [ADMIN_WS, OWNER]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(),$1,$2,'owner')`,
+      [ADMIN_WS, OWNER]
+    );
+  });
+
+  it.each(Object.keys(LISTS))(
+    "%s: off leaves the extension's view out and keeps the others; on lists it again",
+    async (door) => {
+      const list = LISTS[door]!;
+      expect(await list()).toEqual(
+        expect.arrayContaining([id.board, id.suppliers])
+      );
+      await turn(false);
+      const off = await list();
+      expect(off).not.toContain(id.board);
+      expect(off).toContain(id.suppliers);
+      await turn(true);
+      expect(await list()).toContain(id.board);
+    }
+  );
+
+  it("a hidden view still opens by its id", async () => {
+    await turn(false);
+    const { view } = (await viewsRouter
+      .createCaller(CTX())
+      .get({ id: id.board!, includeContent: false })) as {
+      view: { id: string };
+    };
+    expect(view.id).toBe(id.board);
+  });
+
+  it("totals and pages count what is shown", async () => {
+    const admin = (over = {}) =>
+      viewsRouter
+        .createCaller(CTX())
+        .adminList({ workspaceId: WS, limit: 1, ...over });
+    const before = await admin();
+    await turn(false);
+    const after = await admin();
+    expect(after.total).toBe(before.total - 1);
+    expect(after.typeCounts.find((t) => t.type === "kanban")).toBeUndefined();
+    const paged = [];
+    for (let offset = 0; offset < after.total; offset++)
+      paged.push(...(await admin({ offset })).items.map((v) => v.id));
+    expect(new Set(paged).size).toBe(after.total);
+  });
+
+  it("a list that answers an agent says how many it left out, within what it may see", async () => {
+    await turn(false);
+    const ask = (over = {}) =>
+      hub().listViews({
+        userId: OWNER,
+        workspaceId: WS,
+        withHidden: true,
+        ...over,
+      });
+    expect(await ask()).toMatchObject({ hiddenByExtensions: 1 });
+    expect(await ask({ type: "table" })).toMatchObject({
+      hiddenByExtensions: 0,
+    });
+    const found = await searchObjectCatalogs({
+      query: "grants",
+      userId: STRANGER,
+      workspaceId: null,
+      catalogs: ["views"],
+      limit: 5,
+    });
+    expect(found.views).toEqual({ matches: [] });
+  });
+
+  it("a view with no space, and one moved out of the space, are never hidden", async () => {
+    await turn(false);
+    const elsewhere = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1,'Other',$2,'{}'::jsonb)`,
+      [elsewhere, OWNER]
+    );
+    await q(`update views set workspace_id = $1 where id = $2`, [
+      elsewhere,
+      id.board,
+    ]);
+    const personal = randomUUID();
+    await q(
+      `insert into views (id, workspace_id, user_id, name, type) values ($1,null,$2,'Mine','table')`,
+      [personal, OWNER]
+    );
+    const all = (await hub().listViews({ userId: OWNER })) as Array<{
+      id: string;
+    }>;
+    expect(all.map((v) => v.id)).toEqual(
+      expect.arrayContaining([id.board, personal])
+    );
+  });
+
+  it("an unreadable off record hides nothing", async () => {
+    await turn(false);
+    await q(
+      `update workspaces set settings = settings #- '{template,packs,0,off,by}' where id = $1`,
+      [WS]
+    );
+    // The pack is still off; only its record is broken.
+    expect(await offOf()).toBeDefined();
+    expect(await LISTS["views.list"]!()).toContain(id.board);
+  });
+
+  it("a hidden kind reads `other` though it is homed and used here; on, it is own again", async () => {
+    const relevance = async () =>
+      Object.fromEntries(
+        (
+          await withKindRelevance(
+            ME,
+            WS,
+            ["grant", "supplier"].map((slug) => ({
+              id: id[slug],
+              slug,
+              workspaceId: WS,
+              profileKind: "kind",
+            }))
+          )
+        ).profiles.map((p) => [p.slug, p.relevance])
+      );
+    expect(await relevance()).toEqual({ grant: "own", supplier: "own" });
+    await turn(false);
+    expect(await relevance()).toEqual({ grant: "other", supplier: "own" });
+    await turn(true);
+    expect(await relevance()).toEqual({ grant: "own", supplier: "own" });
   });
 });
 
