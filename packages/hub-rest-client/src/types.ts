@@ -1185,6 +1185,8 @@ export type HubSlotAsk = (
           };
           required?: boolean;
           help?: string;
+          /** The value the field opens with; the person may change it. */
+          initial?: string | number | boolean;
         }>;
       };
     }
@@ -2919,6 +2921,8 @@ export interface CreateProjectInput {
   workspaceId?: string;
   settings?: Record<string, unknown>;
   metadata?: Record<string, unknown>;
+  /** The project this one sits inside (at most 4 levels). */
+  parentProjectId?: string;
   evidenceEntityIds?: string[];
 }
 
@@ -2955,6 +2959,10 @@ export interface HubProject {
   usedWorkspaceIds?: string[];
   /** GET /projects/:id only: the same ids, hydrated. */
   usedWorkspaces?: Array<{ id: string; name: string; domain: string | null }>;
+  /** The project it sits inside; null = none you can see. */
+  parent?: { id: string; name: string; status: string } | null;
+  /** Its direct sub-projects you can see. */
+  children?: Array<{ id: string; name: string; status: string }>;
   createdAt: string;
   updatedAt: string;
 }
@@ -2971,6 +2979,8 @@ export interface UpdateProjectInput {
   phase?: string | null;
   /** ISO-8601 date. */
   targetDate?: string | null;
+  /** The project this one sits inside; `null` clears it. */
+  parentProjectId?: string | null;
   reasoning?: string;
 }
 

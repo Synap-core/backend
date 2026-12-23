@@ -154,9 +154,14 @@ describe("document content has ONE write door", () => {
  */
 const CREATE_EXEMPT: Record<string, { count: number; reason: string }> = {
   "packages/api/src/routers/views.ts": {
-    count: 4,
+    count: 3,
     reason:
-      "whiteboard/canvas VIEW content (tldraw JSON) — create ×2, `save` and `updateContent` canvas writes",
+      "whiteboard/canvas VIEW content (tldraw JSON) — create, `save` and `updateContent` canvas writes",
+  },
+  "packages/api/src/services/whiteboards/scoped-board.ts": {
+    count: 1,
+    reason:
+      "the empty canvas (tldraw JSON `{}`) of a place's board, made by the one board resolver (moved out of views.ts)",
   },
   "packages/database/src/utils/create-default-whiteboard.ts": {
     count: 1,

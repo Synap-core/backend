@@ -118,6 +118,7 @@ const STEM_TABLE: Readonly<Record<string, RefTable>> = {
   sourcesession: "session",
   parentsession: "session",
   project: "project",
+  parentproject: "project",
   workspace: "workspace",
   space: "workspace",
   sourceworkspace: "workspace",

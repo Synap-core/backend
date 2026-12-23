@@ -289,7 +289,14 @@ export type ReactionDo =
    * through its own doors. One router for every kind; a slot no kind
    * recognizes routes nowhere.
    */
-  | { effect: "route_answer" };
+  | { effect: "route_answer" }
+  /**
+   * The target ask (a slot), or the session holding it, is over: the asks
+   * other sessions merged into it are settled by the same answer, or one of
+   * them becomes the card (api `focus-sessions/merged-asks.ts`). An act: the
+   * asks' own doors move them.
+   */
+  | { effect: "settle_merged_asks" };
 
 export type ReactionEffectKey = ReactionDo["effect"];
 
@@ -362,6 +369,9 @@ export interface ReactionDeclaration {
 const ENDED_NOT_CANCELLED = sessionStatusesIn(["done", "lost"]).filter(
   (s) => s !== "cancelled"
 );
+
+const SETTLE_MERGED_ALWAYS_ON =
+  "Sessions that ask for the same thing share one card: paused, the others would wait on an answer that never reaches them.";
 
 /**
  * The pod's built-in rules: defaults 3 (an outcome is met wherever it was
@@ -547,6 +557,36 @@ export const BUILT_IN_REACTIONS: readonly ReactionDeclaration[] = [
       why: "It is how your answers reach what asked them: paused, every answer would be recorded and nothing would act on it.",
     },
   },
+  {
+    // S4: several sessions asked for one thing and share its card. Every way
+    // an ask stops being the person's: answered, done, retired, handed back.
+    id: "builtin:ended-ask-settles-merged",
+    title: "Doing something once settles it for every session that asked",
+    when: {
+      subjectType: "slot",
+      to: ["answered", "done", "retired", "pending"],
+    },
+    via: { link: "subject" },
+    do: { effect: "settle_merged_asks" },
+    order: 90,
+    hearsUnchained: true,
+    source: "built_in",
+    enabled: true,
+    alwaysOn: { why: SETTLE_MERGED_ALWAYS_ON },
+  },
+  {
+    // …and the session holding the card ended with the ask still owed.
+    id: "builtin:ended-session-frees-merged",
+    title: "A session that ends hands its shared card to the next that asked",
+    when: { subjectType: "focus_session", category: ["done", "lost"] },
+    via: { link: "subject" },
+    do: { effect: "settle_merged_asks" },
+    order: 91,
+    hearsUnchained: true,
+    source: "built_in",
+    enabled: true,
+    alwaysOn: { why: SETTLE_MERGED_ALWAYS_ON },
+  },
 ];
 
 /** Pod rule: a run nobody started asks its person who should run it. */
@@ -564,6 +604,11 @@ export const REPEAT_NEXT_REACTION_ID = "builtin:closed-repeat-makes-next";
 /** Pod rule: an ended session with required criteria unmet tells its owner. */
 export const CRITERIA_UNMET_REACTION_ID =
   "builtin:ended-with-criteria-unmet-told";
+
+/** Pod rules: what ends a shared ask settles or frees the ones merged into it. */
+export const ENDED_ASK_REACTION_ID = "builtin:ended-ask-settles-merged";
+export const ENDED_SESSION_MERGED_REACTION_ID =
+  "builtin:ended-session-frees-merged";
 
 /** A step's own advance is fired by a grade too (not a transition). */
 export const STAGE_MET_REACTION_ID = "builtin:stage-met-advances";

@@ -51,6 +51,7 @@ import { waits } from "../schema/waits.js";
 import { eventOutbox } from "../schema/event-outbox.js";
 import { writeReceipts } from "../schema/write-receipts.js";
 import { connectionSyncState } from "../schema/connection-sync-state.js";
+import { views } from "../schema/views.js";
 
 /**
  * A single column the runtime requires to exist.
@@ -4035,6 +4036,11 @@ const REQUIRED_INDEX_TABLES = [
   // Connection sync state (0547): the owner reads (a disconnect's clear, a
   // connection's feed) look rows up by `connection_sync_state_connection_idx`.
   connectionSyncState,
+  // The board of a place (0166, per person for the pod place since 0573):
+  // `views_scoped_surface_uniq_idx` IS "one board per place, one pod board
+  // per person"; the resolver converges a racing second create on it, and
+  // without it two opens of an empty place mint twin boards.
+  views,
 ] as const;
 
 /** Every index declared in the drizzle schema but absent from the live DB. */

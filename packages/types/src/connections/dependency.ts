@@ -226,7 +226,8 @@ export function isDependencyLinkType(
 /**
  * `X --serves--> G`: the work X is done FOR goal G. X is a session (optionally
  * naming ONE of G's criteria in `links.metadata.criterionKey`) or a sub-goal
- * (a track serving its parent goal). G is always a track.
+ * (a track serving its parent goal). G is a track, with ONE exception: a
+ * sub-project serves its parent PROJECT (project → project, its one parent).
  *
  * NOT a dependency: nothing waits on anything, so every blocker reader (they
  * read {@link DEPENDENCY_LINK_TYPES}) ignores it. Goal rollups follow it: a
@@ -279,16 +280,33 @@ export function isWorkLinkType(
   return type != null && (WORK_LINK_TYPES as readonly string[]).includes(type);
 }
 
-/** The kinds that may SERVE a goal; the served end is always a track. */
-export const SERVES_FROM_KINDS = ["session", "track"] as const;
+/**
+ * The kinds that may SERVE. A session or a goal serves a goal; a project
+ * serves only a project (its parent). The pair rule is {@link isServesPair}.
+ */
+export const SERVES_FROM_KINDS = ["session", "track", "project"] as const;
 
-/** Is `from --serves--> to` a pair the edge allows (session|track → track)? */
+/**
+ * Is `from --serves--> to` a pair the edge allows: session|track → track, or
+ * project → project? Never a mix of the two (project → track, track → project).
+ */
 export function isServesPair(fromType: string, toType: string): boolean {
+  if (fromType === "project" || toType === "project") {
+    return isProjectParentPair(fromType, toType);
+  }
   return (
     (SERVES_FROM_KINDS as readonly string[]).includes(fromType) &&
     toType === "track"
   );
 }
+
+/** Is this pair a sub-project and its parent project (project → project)? */
+export function isProjectParentPair(fromType: string, toType: string): boolean {
+  return fromType === "project" && toType === "project";
+}
+
+/** How deep projects nest, the root project counted. */
+export const PROJECT_TREE_MAX_LEVELS = 4;
 
 /** Is `from --advances--> to` the pair the edge allows (track → workspace)? */
 export function isAdvancesPair(fromType: string, toType: string): boolean {

@@ -119,6 +119,7 @@ import { opensBesideOnClick } from "../../beside/beside-model";
 import { FrameOwnGoalProvider } from "../../lens/frame-own-goal";
 import { isGoalPage } from "../../lens/hrefs";
 import { SCOPE_HOME_CATALOGS } from "../../scope-home/copy";
+import type { HomeState } from "../../scope-home/model";
 import { GoalRollup, useGoalStanding } from "./goal-standing";
 import { GoalMoving, GoalNeedsYou, useGoalSessions } from "./goal-work";
 import { CriterionNext } from "./goal-criterion-next";
@@ -654,6 +655,7 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
             {shown === "home" && !project.isLoading ? (
               <GoalHome
                 scope={homeScope}
+                read={home}
                 control={homeControl}
                 onProgress={toProgress}
               />
@@ -728,10 +730,12 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
  */
 function GoalHome({
   scope,
+  read,
   control,
   onProgress,
 }: {
   scope: HomeScope;
+  read: HomeState;
   control: HomeControl;
   onProgress: () => void;
 }) {
@@ -751,7 +755,7 @@ function GoalHome({
   return (
     <div data-testid="goal-home" onClickCapture={onClickCapture}>
       <FrameOwnGoalProvider value={own}>
-        <ScopeHome scope={scope} control={control} quiet />
+        <ScopeHome scope={scope} read={read} control={control} quiet />
       </FrameOwnGoalProvider>
     </div>
   );

@@ -27,6 +27,7 @@ import { projectsRouter } from "../../projects.js";
 import { startTrack } from "../../../services/tracks/tracks-service.js";
 import type { Context } from "../../../context.js";
 import type { UsedWorkspaceOutcome } from "../../../services/projects/create-project.js";
+import { assertMayApproveParent } from "../../../services/projects/project-parent.js";
 import { registerProposalExecutor } from "../execution-registry.js";
 import { assertApplied, reportApproved } from "./shared.js";
 
@@ -119,6 +120,12 @@ export function registerProjectExecutors(): void {
           message: "No workspace access",
         });
       }
+      if (typeof innerData.parentProjectId === "string") {
+        await assertMayApproveParent({
+          parentProjectId: innerData.parentProjectId,
+          userId,
+        });
+      }
       const projectCaller = projectsRouter.createCaller({
         db,
         authenticated: true as const,
@@ -157,6 +164,11 @@ export function registerProjectExecutors(): void {
                 (id): id is string => typeof id === "string"
               ),
             }
+          : {}),
+        // Re-checked by the create itself, today: still visible, still room
+        // for a level, the name still free.
+        ...(typeof innerData.parentProjectId === "string"
+          ? { parentProjectId: innerData.parentProjectId }
           : {}),
       });
       assertApplied(created);
@@ -272,6 +284,14 @@ export function registerProjectExecutors(): void {
         });
       }
 
+      if (typeof innerData.parentProjectId === "string") {
+        await assertMayApproveParent({
+          parentProjectId: innerData.parentProjectId,
+          projectId,
+          userId,
+        });
+      }
+
       // Act as the project's OWNER, not the approver — the same choice
       // `project/archive` below makes, and for the same reason:
       // `ProjectRepository.update` gates `.where(eq(projects.userId, userId))`,
@@ -363,6 +383,10 @@ export function registerProjectExecutors(): void {
             // (still this project's, still live) in `updateProjectGoverned`.
             ...("mainGoalId" in innerData
               ? { mainGoalId: innerData.mainGoalId as string | null }
+              : {}),
+            // `in`: `null` CLEARS the parent. Re-checked by the update.
+            ...("parentProjectId" in innerData
+              ? { parentProjectId: innerData.parentProjectId as string | null }
               : {}),
             ...("settings" in innerData
               ? { settings: innerData.settings as Record<string, unknown> }
