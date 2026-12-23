@@ -9,7 +9,14 @@
  * playbook that keeps its declaration compiles nothing new, on any later pass.
  */
 import { createHash } from "node:crypto";
-import { db, eq, templateItemKey, workspaces } from "@synap/database";
+import {
+  db,
+  eq,
+  personTimeZone,
+  templateItemKey,
+  workspaces,
+} from "@synap/database";
+import { workerWhen } from "@synap-core/types/workers";
 
 import {
   activatorKey,
@@ -17,6 +24,7 @@ import {
 } from "../../schemas/playbook-process.js";
 import { stableStringify } from "../../utils/stable-stringify.js";
 import {
+  ruleIsOff,
   ruleRunsAsCompiled,
   templateRuleHash,
 } from "../rules/template-rules.js";
@@ -40,11 +48,13 @@ function startsPrint(subjectProfile: unknown): string {
     .slice(0, 16);
 }
 
-/** Did a person change, pause or delete what starts this playbook? */
-async function startsAreTheirs(row: Record<string, unknown>): Promise<boolean> {
+/** Did a person pause, change or delete what starts this playbook? */
+async function whatTheyDid(
+  row: Record<string, unknown>
+): Promise<"paused" | "changed" | null> {
   const process = readPlaybookProcess(row.subjectProfile);
-  if (process.activatorsInvalid || process.activators.length === 0)
-    return false;
+  if (process.activatorsInvalid || process.activators.length === 0) return null;
+  let did: "changed" | null = null;
   const memory = (
     (row.metadata as Record<string, unknown> | null)?.[ACTIVATOR_MEMORY_KEY] as
       | { rules?: Record<string, { ruleId?: string; retired?: true }> }
@@ -62,18 +72,58 @@ async function startsAreTheirs(row: Record<string, unknown>): Promise<boolean> {
       rules.find((r) => r.meta.seed?.key === key);
     if (!rule) {
       // It had a rule, and it is gone: they deleted it.
-      if (known) return true;
+      if (known) did = "changed";
       continue;
     }
     if (rule.meta.draft) {
       // Paused by them, not by a pass, and not born paused.
-      if (!known?.retired && !a.startsPaused) return true;
+      if (!known?.retired && !a.startsPaused) return "paused";
       continue;
     }
-    if (templateRuleHash(rule.meta) !== rule.meta.seed?.hash) return true;
-    if (!(await ruleRunsAsCompiled(rule.id, rule.meta))) return true;
+    if (await ruleIsOff(rule.id, rule.meta)) return "paused";
+    if (
+      templateRuleHash(rule.meta) !== rule.meta.seed?.hash ||
+      !(await ruleRunsAsCompiled(rule.id, rule.meta))
+    )
+      did = "changed";
   }
-  return false;
+  return did;
+}
+
+/** The box's words. A paused one says when the template starts it now. */
+async function boxLabel(
+  row: Record<string, unknown>,
+  name: string,
+  next: unknown,
+  paused: boolean
+): Promise<string> {
+  const before = new Set(
+    readPlaybookProcess(row.subjectProfile).activators.map(activatorKey)
+  );
+  const { profileSlug, activators } = readPlaybookProcess(next);
+  const a = activators.find(
+    (x) => x.on !== "manual" && !before.has(activatorKey(x))
+  );
+  const when =
+    paused && a
+      ? workerWhen({
+          state: "paused",
+          profileSlug,
+          activator: {
+            ...a,
+            ...(a.on === "schedule"
+              ? {
+                  timezone:
+                    a.timezone ??
+                    (await personTimeZone(db, row.createdBy as string)),
+                }
+              : {}),
+          },
+        })
+      : null;
+  return when
+    ? `The template now starts playbook "${name}" ${when[0]!.toLowerCase()}${when.slice(1)}. Yours is paused, and stays paused`
+    : `What starts playbook "${name}" becomes the template's`;
 }
 
 export type InstalledPlaybookPlan = PlaybookReconcilePlan & {
@@ -105,7 +155,9 @@ export async function planInstalledPlaybook(
       args.row.metadata as Record<string, unknown> | null
     )?.baseline.subjectProfile;
     if (answer === startsPrint(before)) return plan;
-  } else if (!(await startsAreTheirs(args.row))) return plan;
+  }
+  const did = await whatTheyDid(args.row);
+  if (!edited && !did) return plan;
 
   const name = (args.templateElement as { name?: string }).name ?? "";
   const key = templateItemKey.trigger(name);
@@ -123,7 +175,12 @@ export async function planInstalledPlaybook(
     ...planPlaybookReconcile({ ...args, keepTriggers: true }),
     asks: {
       key,
-      label: `What starts playbook "${String(args.row.name ?? name)}" becomes the template's`,
+      label: await boxLabel(
+        args.row,
+        String(args.row.name ?? name),
+        taken.patch.subjectProfile,
+        did === "paused"
+      ),
       answer,
     },
   };
