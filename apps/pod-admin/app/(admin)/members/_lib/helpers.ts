@@ -39,6 +39,32 @@ export type PodMember = {
   }>;
 };
 
+/** The spaces the members hold a seat in, by name (the Space chip). */
+export function memberSpaces(
+  members: readonly PodMember[]
+): { id: string; name: string }[] {
+  const byId = new Map<string, string>();
+  for (const m of members) for (const w of m.workspaces) byId.set(w.id, w.name);
+  return [...byId]
+    .map(([id, name]) => ({ id, name }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * The people of one space (`?space=`, a space's People door), each grouped
+ * under the role held THERE, not their highest one. null = everyone.
+ */
+export function membersOfSpace(
+  members: readonly PodMember[],
+  spaceId: string | null
+): PodMember[] {
+  if (!spaceId) return [...members];
+  return members.flatMap((m) => {
+    const seat = m.workspaces.find((w) => w.id === spaceId);
+    return seat ? [{ ...m, primaryRole: seat.role as MemberRole }] : [];
+  });
+}
+
 export function groupByPrimaryRole(
   members: readonly PodMember[]
 ): Record<MemberRole, PodMember[]> {

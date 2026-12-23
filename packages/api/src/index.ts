@@ -67,6 +67,7 @@ export {
   getAgentIdBySlug,
 } from "./utils/personal-channel.js";
 export { mcpHttpApp } from "./routers/mcp/http-handler.js";
+export { mcpToolTimings } from "./routers/mcp/tool-timings.js";
 export { readOnlyToolNames as mcpReadOnlyToolNames } from "./routers/mcp/define-tool.js";
 // Pod-as-OAuth-2.1-authorization-server (Path B): /.well-known/*, /register,
 // /authorize, /token. Mounted at the pod root in apps/api/src/index.ts.
@@ -717,6 +718,7 @@ export { registerDocumentDiagnosticsReactor } from "./services/document-patch/di
 // fills the @synap/jobs `registerNeedsYouProjector` slot with `projectFact`.
 export { registerNeedsYouProjectionReactor } from "./services/signals/attention-projection/reactor.js";
 export { projectFact as projectNeedsYouFact } from "./services/signals/attention-projection/project-subject.js";
+export { runNeedsYouShadowTick } from "./services/signals/attention-projection/shadow.js";
 export { scanBrokenAutomations } from "./services/automations/scan-broken-automations.js";
 export {
   runEventEnd,

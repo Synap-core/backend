@@ -1,7 +1,7 @@
 /**
- * Transcribe a STORED video's (or audio's) speech with the existing
- * transcription service — the IS `POST /api/transcribe` the dictation door
- * and the Library light read already use. No ffmpeg: the container goes as
+ * Transcribe a STORED video's (or audio's) speech with the pod's engines, in
+ * its order (`services/dictation/route.ts`), as the dictation door and the
+ * Library light read do. No ffmpeg: the container goes as
  * it is (MP4/WebM carry their audio track; the provider decodes it), exactly
  * as the light read sends a kept video file.
  *
@@ -33,9 +33,9 @@ export type TranscribeStoredMediaResult =
         | "not_media" // not audio/* or an inline video type
         | "too_large" // over the one-upload ceiling
         | "empty" // no speech came back
-        | "not_configured" // no transcription provider (or an older IS)
-        | "refused" // the IS refused it (budget, undecodable…) — final
-        | "unavailable"; // IS unreachable / 5xx / 429 — try again later
+        | "not_configured" // no engine to use: none set up, or cloud off
+        | "refused" // the engine refused it (budget, undecodable…) — final
+        | "unavailable"; // engine unreachable, busy / 5xx / 429 — try again later
       detail?: string;
     };
 
@@ -93,7 +93,7 @@ export async function transcribeStoredMedia(
     const bytes = await download(doc.storageKey);
     if (bytes.byteLength > TRANSCRIBE_STORED_MEDIA_MAX_BYTES)
       return { failed: "too_large" };
-    const transcribe = deps.transcribe ?? transcribeViaIs;
+    const transcribe = deps.transcribe ?? transcribeRouted;
     const got = await transcribe(userId, doc.workspaceId ?? null, {
       content: bytes.toString("base64"),
       mimeType,
@@ -105,7 +105,8 @@ export async function transcribeStoredMedia(
     }
     if (
       got.code === "transcription_not_configured" ||
-      got.code === "is_route_missing"
+      got.code === "is_route_missing" ||
+      got.code === "cloud_off"
     )
       return { failed: "not_configured", detail: got.error };
     if (got.status >= 500 || got.status === 429)
@@ -119,17 +120,19 @@ export async function transcribeStoredMedia(
   }
 }
 
-async function transcribeViaIs(
+/** The pod's engines, in its order (`services/dictation/route.ts`). */
+async function transcribeRouted(
   userId: string,
   workspaceId: string | null,
   input: { content: string; mimeType: string }
 ) {
-  const { resolveIntelligenceService } =
-    await import("../../utils/intelligence-routing.js");
-  const { client } = await resolveIntelligenceService({
-    userId,
-    workspaceId: workspaceId ?? undefined,
-    capability: "default",
-  });
-  return client.transcribe(input);
+  const { transcribeSpeech } = await import("../dictation/route.js");
+  return transcribeSpeech(
+    {
+      userId,
+      workspaceId: workspaceId ?? undefined,
+      capability: "default",
+    },
+    input
+  );
 }

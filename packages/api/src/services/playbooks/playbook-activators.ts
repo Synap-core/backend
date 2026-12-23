@@ -83,6 +83,7 @@ import {
   db,
   skills,
   playbooks,
+  PAUSED_WITH_PLAYBOOK,
   personTimeZone,
   workspaces,
   playbookAutomations,
@@ -783,7 +784,7 @@ async function applyOnce(input: {
     );
     return { playbookId: pb.id, status: "invalid", outcomes: [] };
   }
-  const retired = await readRetiredSchedule(pb, stored);
+  const retired = await readRetiredSchedule(pb, stored, input.atStart);
   const process = retired?.process ?? stored;
   // ONLY A LIVE PLAYBOOK DECLARES (header).
   const declared = pb.status === "active" ? process.activators : [];
@@ -1409,7 +1410,8 @@ interface RetiredSchedule {
  */
 async function readRetiredSchedule(
   pb: { id: string; status: string; schedule: unknown },
-  process: PlaybookProcess
+  process: PlaybookProcess,
+  atStart?: boolean
 ): Promise<RetiredSchedule | null> {
   if (pb.schedule === null || pb.schedule === undefined) return null;
   const driver = await readScheduleDriver(db, pb.id);
@@ -1425,7 +1427,9 @@ async function readRetiredSchedule(
         { playbookId: pb.id, reason: folded.error },
         "retired schedule cannot become an activator — it fires only while the playbook is live"
       );
-      if (driver) await followPlaybookLiveness(driver, pb.status === "active");
+      if (driver) {
+        await followPlaybookLiveness(driver, pb.status === "active", atStart);
+      }
     }
     return null;
   }
@@ -1497,17 +1501,23 @@ async function settleRetiredSchedule(
   });
 }
 
-/** Marks an automation this pass paused because its playbook is not live. */
-const PAUSED_WITH_PLAYBOOK = "pausedWithPlaybook" as const;
-
 /**
  * An unfoldable schedule's automation follows its playbook: paused (and
  * marked) when the playbook is not live, resumed when it is live again — only
  * one this pass paused, never one a person paused.
+ *
+ * NEVER resumed at a pod start. Any status move clears the mark
+ * (`setAutomationStatus`), a person pausing what we had paused included, but
+ * one written before that did cannot prove the pause is still ours: a person's
+ * switch by hand used to leave it. A resume a failed pass still owes waits for
+ * a save that changes the playbook's name or status or sends its process
+ * (`playbooks.update` runs this pass only then), or for the person to switch
+ * the automation on.
  */
 async function followPlaybookLiveness(
   driver: ScheduleDriver,
-  live: boolean
+  live: boolean,
+  atStart?: boolean
 ): Promise<void> {
   const meta = driver.metadata ?? {};
   if (!live && driver.status === "active") {
@@ -1515,26 +1525,26 @@ async function followPlaybookLiveness(
       id: driver.id,
       from: "active",
       to: "paused",
-      set: {
-        nextRunAt: null,
-        metadata: { ...meta, [PAUSED_WITH_PLAYBOOK]: true },
-      },
+      pausedWithPlaybook: true,
+      set: { nextRunAt: null },
     });
   } else if (
     live &&
     driver.status === "paused" &&
     meta[PAUSED_WITH_PLAYBOOK] === true
   ) {
-    const { [PAUSED_WITH_PLAYBOOK]: _was, ...rest } = meta;
-    void _was;
+    if (atStart) {
+      logger.warn(
+        { automationId: driver.id },
+        "a paused schedule stays paused at a pod start — changing its playbook's name or status, sending its process, or switching the automation on resumes it"
+      );
+      return;
+    }
     await setAutomationStatus(db, {
       id: driver.id,
       from: "paused",
       to: "active",
-      set: {
-        nextRunAt: nextCronRunAtFor(driver.triggerConfig, new Date()),
-        metadata: rest,
-      },
+      set: { nextRunAt: nextCronRunAtFor(driver.triggerConfig, new Date()) },
     });
   }
 }

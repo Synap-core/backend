@@ -6,6 +6,7 @@
  * Object page, column + rail, in the frame the connection page uses:
  *
  *   header   name, ONE state chip, one sentence, ⋯ (Delete)
+ *   body     what came in (`WebhookDeliveries`): one mark per delivery
  *   rail     the address to post to (copy), Rotate secret (the new secret is
  *            shown once), Pause / Resume, the space and the last delivery
  *
@@ -45,6 +46,7 @@ import { PageShell } from "../../components/page-header";
 import { LabeledSnippet, SaveOnceBanner } from "./connection-guides";
 import { SOURCE_LIST_CATALOGS } from "./source-list-copy";
 import { toneOfState, type CardState } from "./source-list-model";
+import { WebhookDeliveries } from "./webhook-deliveries";
 import { WEBHOOK_SOURCE_CATALOGS } from "./webhook-source-copy";
 
 /** The row of `connectors.sources` this page reads. */
@@ -260,7 +262,14 @@ export function WebhookSourcePage({
         }}
         rail={rail}
         railLabel={row.name}
-      />
+      >
+        <WebhookDeliveries
+          sourceId={row.id}
+          workspaceId={workspaceId}
+          canRead={canAct}
+          active={active}
+        />
+      </ObjectPage>
 
       <Modal
         isOpen={revealed !== null}

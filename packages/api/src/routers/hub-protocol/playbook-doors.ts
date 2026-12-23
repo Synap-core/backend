@@ -310,8 +310,8 @@ export async function runPlaybookDoor(
      */
     trial?: { guidanceOverride: Record<string, string> };
     /**
-     * Start a second run although one is live on the subject (`playbooks.run`
-     * `startAnother`); otherwise the live run comes back as `already_running`.
+     * Start a second run although one is live on the subject, or with no
+     * subject on the same goal criteria (`playbooks.run` `startAnother`); otherwise the live run comes back as `already_running`.
      */
     startAnother?: boolean;
     /**

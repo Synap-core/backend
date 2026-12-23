@@ -109,7 +109,12 @@ describe("skills.update — agent body rewrite without agentUserId in the input"
     );
 
     expect(h.permCalls).toHaveLength(1);
-    expect(h.permCalls[0]).toMatchObject({ agentUserId: AGENT });
+    // Asked to hold the edit; this stub grants it anyway, and the write still
+    // never leaves unreviewed words approved.
+    expect(h.permCalls[0]).toMatchObject({
+      agentUserId: AGENT,
+      forcePropose: true,
+    });
     expect(h.sets).toHaveLength(1);
     expect(h.sets[0]).toMatchObject({
       body: "# rewritten by an agent",
