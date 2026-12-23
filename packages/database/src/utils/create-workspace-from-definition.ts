@@ -1623,7 +1623,7 @@ export async function createWorkspaceFromDefinition(
   /** Who installed a view, and the name the template gave it. */
   const viewStamps = (name: string) =>
     packageSlug
-      ? { installedByPackage: packageSlug, [VIEW_NAME_STAMP_KEY]: name }
+      ? { installedByPackage: packageSlug }
       : {};
   const flowViews: Array<(typeof normalizedViews)[number]> = [];
   const bentoViews: Array<(typeof normalizedViews)[number]> = [];
