@@ -40,6 +40,7 @@ import {
   routeNamedInstall,
   type NamedInstallRoute,
 } from "../../../services/template-apply/propose.js";
+import { isOutdatedCatalogCopy } from "../../../services/template-apply/catalog-copy.js";
 import { packagePreflightReadable } from "../../../access/grant-door-fence.js";
 import {
   packageObjectCount,
@@ -621,6 +622,28 @@ const CATALOG_DEFINITION_UNREADABLE = {
     "The catalog's definition of this package could not be read, so nothing was installed.",
 };
 
+/** A request that only names a template this pod cannot get: why, and no write. */
+function catalogReferenceRefused(
+  c: Parameters<typeof readJsonBody>[0],
+  refused: { kind: "missing" | "unreadable"; slug: string }
+) {
+  return refused.kind === "missing"
+    ? c.json(
+        {
+          code: "TEMPLATE_NOT_IN_CATALOG",
+          error: `The catalog has no "${refused.slug}" for this pod, so nothing was installed.`,
+        },
+        404
+      )
+    : c.json(
+        {
+          code: "CATALOG_UNREADABLE",
+          error: `The catalog could not be read, so "${refused.slug}" was not installed. Try again in a moment.`,
+        },
+        503
+      );
+}
+
 /** The wire shape of the 409 a refused apply answers. */
 function dataChangesNeedConsentBody(
   pending: TemplateDataChange[],
@@ -686,7 +709,7 @@ export function registerPackagesRoutes(app: HubHono): void {
     const userId = c.get("userId");
     const read = await readPackageBody(c);
     if (!read.ok) return read.res;
-    const { raw, body } = read;
+    let { raw, body } = read;
     // A key the fence admitted on `package.install` alone (an app asking to
     // "Add to my pod"): what the package itself brings (no pod read, no
     // connection state), and the pod's parts said withheld, never empty.
@@ -710,6 +733,15 @@ export function registerPackagesRoutes(app: HubHono): void {
         },
         200
       );
+    }
+    // A body that only names a template previews what `/apply` would install.
+    const reference = await resolveCatalogReference(read);
+    if (reference && reference.kind !== "catalog")
+      return catalogReferenceRefused(c, reference);
+    if (reference) {
+      const named = namedInstallBody(read, reference);
+      if (!named) return c.json(CATALOG_DEFINITION_UNREADABLE, 502);
+      ({ raw, body } = named);
     }
     const composeTarget = await resolvePreflightComposeTarget({
       definition: body,
@@ -788,13 +820,21 @@ export function registerPackagesRoutes(app: HubHono): void {
       namedRoute.kind === "unchanged"
         ? await resolveCatalogReference(read)
         : null;
-    if (reference?.kind === "missing")
+    if (reference && reference.kind !== "catalog")
+      return catalogReferenceRefused(c, reference);
+    // An old page's copy of a template never replaces the newer one a space has.
+    if (
+      namedRoute.kind === "unchanged" &&
+      !reference &&
+      (await isOutdatedCatalogCopy({ userId, raw: read.raw }))
+    )
       return c.json(
         {
-          code: "TEMPLATE_NOT_IN_CATALOG",
-          error: `The catalog has no "${reference.slug}" for this pod, so nothing was installed.`,
+          code: "OUTDATED_TEMPLATE_COPY",
+          error:
+            "This is a former version of the template, and the space already has another one, so nothing was changed. Reload the page you installed from and try again.",
         },
-        404
+        409
       );
     const named = namedInstallBody(read, reference ?? namedRoute);
     if (!named) return c.json(CATALOG_DEFINITION_UNREADABLE, 502);

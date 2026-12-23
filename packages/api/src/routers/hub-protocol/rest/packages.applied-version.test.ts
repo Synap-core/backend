@@ -17,7 +17,11 @@ const {
   mockApplyPost,
   mockVerdict,
   mockResolve,
+  mockListing,
+  mockOutdated,
 } = vi.hoisted(() => ({
+  mockListing: vi.fn(),
+  mockOutdated: vi.fn(async () => false),
   mockResolve: vi.fn(),
   mockVerdict: vi.fn(),
   mockPreflight: vi.fn(),
@@ -76,6 +80,10 @@ vi.mock(
     resolveWorkspaceTemplate: (...a: unknown[]) => mockResolve(...a),
   })
 );
+vi.mock("../../../services/template-apply/catalog-copy.js", () => ({
+  catalogListing: mockListing,
+  isOutdatedCatalogCopy: mockOutdated,
+}));
 vi.mock("../../../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 vi.mock(
   "../../../services/workspace-creation-service.js",
@@ -213,9 +221,25 @@ describe("POST /packages/apply — the stamp is derived, never the caller's labe
 
   it("a named template the catalog does not give installs nothing", async () => {
     mockResolve.mockResolvedValue(null);
-    const res = await apply({ _meta: { slug: "content-os" } });
-    expect(res.status).toBe(404);
-    expect(await res.json()).toMatchObject({ code: "TEMPLATE_NOT_IN_CATALOG" });
+    for (const [listing, status, code] of [
+      ["absent", 404, "TEMPLATE_NOT_IN_CATALOG"],
+      ["listed", 503, "CATALOG_UNREADABLE"],
+      ["unreadable", 503, "CATALOG_UNREADABLE"],
+    ] as const) {
+      mockListing.mockResolvedValue(listing);
+      const res = await apply({ _meta: { slug: "content-os" } });
+      expect(res.status, listing).toBe(status);
+      expect(await res.json()).toMatchObject({ code });
+    }
+    expect(mockCheckPermission).not.toHaveBeenCalled();
+    expect(mockMaterialize).not.toHaveBeenCalled();
+  });
+
+  it("an outdated catalog copy writes and proposes nothing", async () => {
+    mockOutdated.mockResolvedValueOnce(true);
+    const res = await apply(STALE);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "OUTDATED_TEMPLATE_COPY" });
     expect(mockCheckPermission).not.toHaveBeenCalled();
     expect(mockMaterialize).not.toHaveBeenCalled();
   });

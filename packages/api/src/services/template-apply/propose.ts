@@ -27,6 +27,7 @@ import {
 } from "@synap/database";
 import { grantDeniedKey } from "../../utils/grant-write-check.js";
 import { resolveWorkspaceTemplate } from "../capabilities/resolve-workspace-template.js";
+import { catalogListing } from "./catalog-copy.js";
 import type { z } from "zod";
 import type { PackageApplySchema } from "../../routers/hub-protocol/rest/packages.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
@@ -229,26 +230,29 @@ function isCatalogReference(
  * install, and what is proposed, stay the door's.
  *
  * null = the body carries content, installed as sent. `missing` = the catalog
- * gives this pod no such template (or another version): never an empty space,
- * and never the older copy built into the image.
+ * gives this pod no such template (or another version); `unreadable` = it
+ * lists it, or may, and could not be read. Either way nothing installs: never
+ * an empty space, and never the older copy built into the image.
  */
 export async function resolveCatalogReference(input: {
   raw: Record<string, unknown>;
   body: PackageApplyBody;
 }): Promise<
   | Extract<NamedInstallRoute, { kind: "catalog" }>
-  | { kind: "missing"; slug: string }
+  | { kind: "missing" | "unreadable"; slug: string }
   | null
 > {
   const slug = input.body._meta?.slug?.trim() || undefined;
   if (!slug || !isCatalogReference(input.raw, slug)) return null;
   const resolved = await resolveWorkspaceTemplate(slug);
+  if (!resolved || resolved.source === "bundle")
+    return {
+      kind:
+        (await catalogListing(slug)) === "absent" ? "missing" : "unreadable",
+      slug,
+    };
   const asked = input.body._meta?.version;
-  if (
-    !resolved ||
-    resolved.source === "bundle" ||
-    (asked !== undefined && asked !== resolved.version)
-  )
+  if (asked !== undefined && asked !== resolved.version)
     return { kind: "missing", slug };
   return {
     kind: "catalog",
