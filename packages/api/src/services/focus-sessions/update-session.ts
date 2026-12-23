@@ -4433,6 +4433,19 @@ const applySessionUpdate = async (
       outputsAfter = grades.outputs;
     }
   }
+  // A PR this write recorded on an output says so in the room.
+  if (outputsAfter.length > 0) {
+    const [{ pullRequestsOfSlots }, { recordPullRequestLines }] =
+      await Promise.all([
+        import("../dev-loop/pr-session-resolver.js"),
+        import("./session-record-line.js"),
+      ]);
+    await recordPullRequestLines({
+      sessionId,
+      before: pullRequestsOfSlots(outputsBefore as unknown as ExpectedOutput[]),
+      after: pullRequestsOfSlots(outputsAfter as unknown as ExpectedOutput[]),
+    });
+  }
   // C6: the own-session criteria change says so in the room, with its Undo.
   if (ownSessionCriteria && params.criteria) {
     await postOwnCriteriaChangeNotice({

@@ -1929,6 +1929,7 @@ export {
   ROOM_POST_META_KEY,
   ROOM_POST_SLOT_LABEL_MAX,
   readRoomPostMeta,
+  type RoomPostRecord,
   type RoomPostKind,
   type RoomPostMeta,
 } from "./room-post.js";

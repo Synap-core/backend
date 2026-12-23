@@ -608,3 +608,29 @@ describe("(f) a late delivery is still news for a change-feed cursor", () => {
     expect(next.events.map((e) => e.event.id)).toEqual([`event:${id}`]);
   });
 });
+
+describe("an opened PR naming its session", () => {
+  it("is one line in that session's room, and only for its owner", async () => {
+    const lineOf = async (owner: string) => {
+      const sessionId = randomUUID();
+      const channelId = randomUUID();
+      await q(
+        `insert into channels (id, user_id, channel_type, scope, status, title)
+         values ($1, $2, 'group', 'pod', 'active', 'room')`,
+        [channelId, owner]
+      );
+      await q(
+        `insert into focus_sessions (id, user_id, goal, status, channel_id)
+         values ($1, $2, 'g', 'active', $3)`,
+        [sessionId, owner, channelId]
+      );
+      await observe("dev.pr_opened", { ...merged(901), sessionId });
+      return q<{ content: string }>(
+        `select content from messages where channel_id = $1`,
+        [channelId]
+      );
+    };
+    expect(await lineOf(USER)).toEqual([{ content: `Opened PR ${REPO}#901` }]);
+    expect(await lineOf("someone-else")).toEqual([]);
+  });
+});
