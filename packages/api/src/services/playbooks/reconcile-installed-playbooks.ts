@@ -33,9 +33,9 @@ import type { Context } from "../../types/context.js";
 import type { TemplateNameChange } from "@synap/database";
 import { planPlaybookReconcile } from "./playbook-market-source.js";
 import {
-  convergeTemplatePlaybookNames,
   findArchivedTemplatePlaybookRow,
   findTemplatePlaybookRow,
+  withSureFormerNames,
 } from "./template-playbook-names.js";
 
 export interface InstalledPlaybookReconcileResult {
@@ -175,16 +175,18 @@ export async function reconcileWorkspacePlaybooksToTemplate(args: {
     workspaceRole: "owner",
   } as unknown as Context;
 
-  report.names = await convergeTemplatePlaybookNames({
-    ctx,
+  const templatePlaybooks = await withSureFormerNames(args.templatePlaybooks);
+  const { readTemplateNames, stampTemplateNames } =
+    await import("@synap/database");
+  const names = await readTemplateNames(db, {
     workspaceId: args.workspaceId,
     packageSlug: args.packageSlug,
-    playbooks: args.templatePlaybooks,
-    apply: false,
-    readOnly: args.dryRun,
+    template: { playbooks: templatePlaybooks },
   });
+  report.names = names.changes;
+  if (!args.dryRun) await stampTemplateNames(db, names);
 
-  for (const el of args.templatePlaybooks) {
+  for (const el of templatePlaybooks) {
     const name =
       el && typeof el === "object"
         ? ((el as { name?: unknown }).name as string | undefined)

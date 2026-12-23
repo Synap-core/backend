@@ -122,6 +122,7 @@ export const en = {
     "You write {field}. What you save becomes yours, and Synap compares the next catalog change with the catalog’s new value.",
   "edit.label": "{field}, as it will read",
   "space.title": "What changes in {name}",
+  "space.choices": "Tick what you want changed",
   "records.title": "Changes to your records",
   "records.meta": "Runs once, when you apply",
   "records.destructive": "An operator step: an update never runs it.",
@@ -352,6 +353,7 @@ export const fr: Catalog<typeof en> = {
     "Vous écrivez {field}. Ce que vous enregistrez devient le vôtre, et Synap compare le prochain changement du catalogue avec sa nouvelle valeur.",
   "edit.label": "{field}, tel qu’il se lira",
   "space.title": "Ce qui change dans {name}",
+  "space.choices": "Cochez ce que vous voulez changer",
   "records.title": "Changements sur vos fiches",
   "records.meta": "S’exécute une fois, quand vous appliquez",
   "records.destructive":

@@ -13,6 +13,7 @@ import {
   fieldShape,
   groupMark,
   groupUpdates,
+  initialAccepted,
   initialChoices,
   isWholePackage,
   nextAfter,
@@ -369,6 +370,36 @@ describe("the decision — what applying writes", () => {
     expect(applyInput(p, { "row1:body": "catalog" }, {}).choices).toEqual({
       "row1:body": "catalog",
     });
+  });
+});
+
+describe("the changes to what a space holds", () => {
+  const choice = (id: string, suggested: boolean) => ({
+    id,
+    label: id,
+    suggested,
+  });
+  const space = (choices?: ReturnType<typeof choice>[]) => ({
+    workspaceId: "w",
+    name: "Brand",
+    changes: [],
+    ...(choices ? { choices } : {}),
+  });
+
+  it("opens with only the proven ones ticked, and sends what is ticked", () => {
+    const p = plan([], {
+      spaces: [space([choice("a", true), choice("b", false)])],
+    });
+    expect([...initialAccepted(p)]).toEqual(["a"]);
+    expect(applyInput(p, {}, {}, new Set(["b", "x"])).acceptItems).toEqual([
+      "b",
+    ]);
+    expect(applyInput(p, {}, {}).acceptItems).toEqual([]);
+  });
+
+  it("sends no list when a space's boxes could not be read: nothing was chosen", () => {
+    const p = plan([], { spaces: [space([choice("a", true)]), space()] });
+    expect("acceptItems" in applyInput(p, {}, {}, new Set(["a"]))).toBe(false);
   });
 });
 

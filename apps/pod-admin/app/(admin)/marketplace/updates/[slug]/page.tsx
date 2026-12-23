@@ -68,6 +68,7 @@ import {
   decisionOf,
   fieldMark,
   groupMark,
+  initialAccepted,
   initialChoices,
   isWholePackage,
   nextAfter,
@@ -201,8 +202,11 @@ function ReviewUpdate({
     initialChoices(plan)
   );
   const [edits, setEdits] = useState<Record<string, string>>({});
-  // The changes to records the person ticked, by id (`acceptDataChanges`).
-  const [accepted, setAccepted] = useState<ReadonlySet<string>>(new Set());
+  // What the person ticked, by id: changes to records (`acceptDataChanges`)
+  // and to what a space already holds (`acceptItems`).
+  const [accepted, setAccepted] = useState<ReadonlySet<string>>(() =>
+    initialAccepted(plan)
+  );
   const [outcome, setOutcome] = useState<Outcome>({ kind: "editing" });
   const [step, setStep] = useState<Exclude<UpdateStepKey, "updated">>("news");
   const [stopping, setStopping] = useState(false);
@@ -408,7 +412,21 @@ function ReviewUpdate({
 
       {/* A space's update: what it adds, renames and keeps, before it runs. */}
       {plan.spaces?.map((space) => (
-        <SpaceChanges key={space.workspaceId} t={t} space={space} />
+        <SpaceChanges
+          key={space.workspaceId}
+          t={t}
+          space={space}
+          ticked={accepted}
+          disabled={busy}
+          onTick={(id, on) =>
+            setAccepted((prev) => {
+              const next = new Set(prev);
+              if (on) next.add(id);
+              else next.delete(id);
+              return next;
+            })
+          }
+        />
       ))}
 
       {/* The change: each changed field, with its choice. */}
@@ -893,9 +911,15 @@ function DecisionBar({
 function SpaceChanges({
   t,
   space,
+  ticked,
+  disabled,
+  onTick,
 }: {
   t: TFunction<typeof en>;
   space: NonNullable<PackageUpdatePlan["spaces"]>[number];
+  ticked: ReadonlySet<string>;
+  disabled: boolean;
+  onTick: (id: string, on: boolean) => void;
 }) {
   return (
     <section className="flex flex-col gap-2" data-space-changes>
@@ -916,6 +940,34 @@ function SpaceChanges({
           </div>
         ))}
       </dl>
+      {space.choices && space.choices.length > 0 && (
+        <fieldset className="flex flex-col gap-1.5" disabled={disabled}>
+          <legend className="pb-1 text-[12.5px] text-foreground/75">
+            {t("space.choices")}
+          </legend>
+          {space.choices.map((choice) => (
+            <label
+              key={choice.id}
+              className="flex w-fit items-start gap-2 text-[13px] text-foreground"
+            >
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={ticked.has(choice.id)}
+                onChange={(e) => onTick(choice.id, e.target.checked)}
+              />
+              <span className="flex flex-col">
+                {choice.label}
+                {choice.note && (
+                  <span className="text-[12px] text-foreground/65">
+                    {choice.note}
+                  </span>
+                )}
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      )}
     </section>
   );
 }

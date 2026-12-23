@@ -7,16 +7,12 @@
  *
  * Every lookup of a template's playbook goes through
  * {@link findTemplatePlaybookRow}: the applier, the start-up pass, and the
- * preview a person reads before accepting.
+ * preview a person reads before accepting. The renames themselves are the
+ * person's to take (`template-apply/template-items.ts`).
  */
 
-import type { Context } from "../../types/context.js";
-import type { TemplateNameChange } from "@synap/database";
 import type { Playbook } from "@synap/database/schema";
-import {
-  MARKET_SOURCE_KEY,
-  readMarketSource,
-} from "../capabilities/market-source.js";
+import { readMarketSource } from "../capabilities/market-source.js";
 
 interface TemplatePlaybookRef {
   workspaceId: string | null;
@@ -38,6 +34,44 @@ function nameStampOf(row: Playbook, packageSlug: string | undefined) {
   if (!source || source.packageSlug !== packageSlug) return null;
   const name = source.baseline.name;
   return typeof name === "string" ? name : null;
+}
+
+/** The key THIS package knows the row by, or null. */
+function keyStampOf(row: Playbook, packageSlug: string | undefined) {
+  const source = readMarketSource(
+    row.metadata as Record<string, unknown> | null
+  );
+  return source?.packageSlug === packageSlug ? (source?.key ?? null) : null;
+}
+
+const keyOf = (element: unknown): string | undefined => {
+  const key = (element as { key?: unknown } | null)?.key;
+  return typeof key === "string" && key ? key : undefined;
+};
+
+/**
+ * A template's playbooks with only the former names that name one of them
+ * (`sureFormerNames`): what every pass over the list looks rows up with.
+ */
+export async function withSureFormerNames<T>(
+  elements: readonly T[]
+): Promise<T[]> {
+  if (!elements.some((e) => (e as { formerNames?: unknown })?.formerNames))
+    return [...elements];
+  const { readFormerNames, sureFormerNames } = await import("@synap/database");
+  const sure = sureFormerNames(
+    elements.map((e) => ({
+      name: nameOf(e) ?? "",
+      formerNames: readFormerNames(
+        (e as { formerNames?: unknown } | null)?.formerNames
+      ),
+    }))
+  );
+  return elements.map((e, i) =>
+    (e as { formerNames?: unknown } | null)?.formerNames === undefined
+      ? e
+      : { ...e, formerNames: sure[i]!.length > 0 ? sure[i] : undefined }
+  );
 }
 
 async function pick(
@@ -64,6 +98,7 @@ async function pick(
   const formerNames = readFormerNames(
     (ref.element as { formerNames?: unknown }).formerNames
   );
+  const itemKey = keyOf(ref.element);
   const keys = [name, ...formerNames].map(templateNameKey);
   // Oldest first, like `playbooks_workspace_name_active_uq`'s reuse rule.
   const rows = (await db
@@ -79,7 +114,12 @@ async function pick(
           inArray(
             drizzleSql`lower(${playbooks.metadata} #>> '{marketSource,baseline,name}')`,
             keys
-          )
+          ),
+          ...(itemKey
+            ? [
+                drizzleSql`${playbooks.metadata} #>> '{marketSource,key}' = ${itemKey}`,
+              ]
+            : [])
         ),
         archived
           ? eq(playbooks.status, "archived")
@@ -88,10 +128,15 @@ async function pick(
     )
     .orderBy(asc(playbooks.createdAt), asc(playbooks.id))
     .limit(100)) as Playbook[];
-  return pickTemplateItemRow(rows, { name, formerNames }, (row) => ({
-    name: row.name,
-    stamp: nameStampOf(row, ref.packageSlug),
-  }));
+  return pickTemplateItemRow(
+    rows,
+    { name, formerNames, key: itemKey },
+    (row) => ({
+      name: row.name,
+      stamp: nameStampOf(row, ref.packageSlug),
+      key: keyStampOf(row, ref.packageSlug),
+    })
+  );
 }
 
 /** The live (not archived) playbook a template element is installed as. */
@@ -102,110 +147,76 @@ export const findTemplatePlaybookRow = (ref: TemplatePlaybookRef) =>
 export const findArchivedTemplatePlaybookRow = (ref: TemplatePlaybookRef) =>
   pick(ref, true);
 
+/** What a layer-2 body says about playbooks by name. */
+interface NamesPlaybooks {
+  automations?: Array<{ flowDefinition?: unknown }>;
+  actionPlacements?: Array<{ kind: string; ref: string }>;
+}
+
 /**
- * Bring the names of a template's installed playbooks to the template's.
- * `apply: false` writes no name: a rename is reported `offered` (a preview, or
- * a pass nobody accepted). Either way a playbook that holds the template's
- * name records it, unless `readOnly`.
+ * The body with its automations and action placements naming each playbook as
+ * the SPACE does. A template names its playbook by the template's name; a
+ * person who kept another name still has that playbook, so the name is read
+ * through the one lookup before anything resolves it.
  */
-export async function convergeTemplatePlaybookNames(input: {
-  ctx: Context;
-  workspaceId: string | null;
-  packageSlug: string | undefined;
-  playbooks: readonly unknown[];
-  apply: boolean;
-  readOnly?: boolean;
-}): Promise<TemplateNameChange[]> {
-  const { workspaceId, packageSlug } = input;
-  const changes: TemplateNameChange[] = [];
-  // No package: nothing to recognise a row by, and nothing to converge to.
-  if (!packageSlug) return changes;
-  const {
-    db,
-    and,
-    eq,
-    ne,
-    isNull,
-    drizzleSql,
-    playbooks,
-    decideTemplateName,
-    readFormerNames,
-  } = await import("@synap/database");
-  for (const element of input.playbooks) {
-    const to = nameOf(element);
-    if (!to) continue;
-    const row = await findTemplatePlaybookRow({
-      workspaceId,
-      packageSlug,
-      element,
-    });
-    if (!row) continue;
-    const metadata = (row.metadata as Record<string, unknown> | null) ?? {};
-    const source = readMarketSource(metadata);
-    // Another package's playbook is never renamed by this one.
-    if (source && source.packageSlug !== packageSlug) continue;
-    const stamp = nameStampOf(row, packageSlug);
-    const decision = decideTemplateName({
-      live: row.name,
-      declared: to,
-      formerNames: readFormerNames(
-        (element as { formerNames?: unknown }).formerNames
-      ),
-      stamp,
-    });
-    const stamped = source && {
-      ...metadata,
-      [MARKET_SOURCE_KEY]: {
-        ...source,
-        baseline: { ...source.baseline, name: to },
-      },
-    };
-    if (decision === "same" && stamped && stamp !== to && !input.readOnly) {
-      await db
-        .update(playbooks)
-        .set({
-          metadata: drizzleSql`jsonb_set(${playbooks.metadata}, ${`{${MARKET_SOURCE_KEY},baseline,name}`}::text[], ${JSON.stringify(to)}::jsonb, true)`,
-        })
-        .where(eq(playbooks.id, row.id));
-    }
-    const change = { what: "playbook" as const, key: to, from: row.name, to };
-    if (decision === "yours") changes.push({ ...change, outcome: "yours" });
-    if (decision !== "rename") continue;
-    const [taken] = await db
-      .select({ id: playbooks.id })
-      .from(playbooks)
-      .where(
-        and(
-          drizzleSql`lower(${playbooks.name}) = lower(${to})`,
-          workspaceId
-            ? eq(playbooks.workspaceId, workspaceId)
-            : isNull(playbooks.workspaceId),
-          ne(playbooks.status, "archived"),
-          ne(playbooks.id, row.id)
-        )
-      )
-      .limit(1);
-    if (taken) {
-      changes.push({ ...change, outcome: "taken" });
-      continue;
-    }
-    if (!input.apply) {
-      changes.push({ ...change, outcome: "offered" });
-      continue;
-    }
-    // Through the governed door, like every write of a playbook's fields.
-    const { playbooksRouter } = await import("../../routers/playbooks.js");
-    const res = (await playbooksRouter.createCaller(input.ctx).update({
-      id: row.id,
-      name: to,
-      ...(stamped ? { metadata: stamped } : {}),
-    } as Parameters<
-      ReturnType<typeof playbooksRouter.createCaller>["update"]
-    >[0])) as { status?: string };
-    changes.push({
-      ...change,
-      outcome: res?.status === "proposed" ? "offered" : "renamed",
-    });
+export async function withLivePlaybookNames<T extends NamesPlaybooks>(
+  body: T,
+  ref: {
+    workspaceId: string;
+    packageSlug: string | undefined;
+    playbooks: readonly unknown[];
   }
-  return changes;
+): Promise<T> {
+  const said = new Set([
+    ...(body.automations ?? []).flatMap((a) => {
+      const nodes = (a.flowDefinition as { nodes?: unknown } | null)?.nodes;
+      return (Array.isArray(nodes) ? nodes : []).map(
+        (n) => (n as { data?: { playbookName?: unknown } })?.data?.playbookName
+      );
+    }),
+    ...(body.actionPlacements ?? []).map((p) =>
+      p.kind === "playbook" ? p.ref : undefined
+    ),
+  ]);
+  const live = new Map<string, string>();
+  for (const element of ref.playbooks) {
+    const name = nameOf(element);
+    if (!name || !said.has(name)) continue;
+    const row = await findTemplatePlaybookRow({ ...ref, element });
+    if (row && row.name !== name) live.set(name, row.name);
+  }
+  if (live.size === 0) return body;
+  const renamed = (flow: unknown) => {
+    const nodes = (flow as { nodes?: unknown } | null)?.nodes;
+    if (!Array.isArray(nodes)) return flow;
+    return {
+      ...(flow as object),
+      nodes: nodes.map((node) => {
+        const data = (node as { data?: { playbookName?: unknown } } | null)
+          ?.data;
+        const to = live.get(String(data?.playbookName));
+        return to ? { ...node, data: { ...data, playbookName: to } } : node;
+      }),
+    };
+  };
+  return {
+    ...body,
+    ...(body.automations
+      ? {
+          automations: body.automations.map((a) => ({
+            ...a,
+            flowDefinition: renamed(a.flowDefinition),
+          })),
+        }
+      : {}),
+    ...(body.actionPlacements
+      ? {
+          actionPlacements: body.actionPlacements.map((p) =>
+            p.kind === "playbook" && live.has(p.ref)
+              ? { ...p, ref: live.get(p.ref)! }
+              : p
+          ),
+        }
+      : {}),
+  };
 }

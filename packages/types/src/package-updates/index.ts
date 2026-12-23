@@ -346,6 +346,16 @@ export interface CapabilityActionChanges {
   breaking: CapabilityActionBreak[];
 }
 
+/** One change of a space update the person takes or leaves (a tick box). */
+export interface PackageUpdateItemChoice {
+  /** Sent back in `acceptItems` when ticked. */
+  id: string;
+  label: string;
+  note?: string;
+  /** Start ticked: the template named it and nobody changed it since. */
+  suggested: boolean;
+}
+
 /** `GET /package-updates/:slug` / `packageUpdates.get`. */
 export interface PackageUpdatePlan {
   slug: string;
@@ -393,6 +403,11 @@ export interface PackageUpdatePlan {
     workspaceId: string;
     name: string;
     changes: ProposalReviewChange[];
+    /**
+     * Changes to what the space already holds (a new name), each the person's
+     * to take: written only when its id is sent in `acceptItems`.
+     */
+    choices?: PackageUpdateItemChoice[];
   }>;
   /**
    * The choice the pod recommends per `both` field, keyed `<rowId>:<field>`:
@@ -440,6 +455,12 @@ export const applyPackageUpdateInputSchema = z.object({
   choices: z.record(z.string(), packageUpdateChoiceSchema).default({}),
   /** A space update's data changes the person agreed to (by id). */
   acceptDataChanges: z.array(z.string()).optional(),
+  /**
+   * Ids of `spaces[].choices` the person ticked. Send the list (`[]` for none)
+   * once they were shown: absent, nothing is changed and the update stays
+   * offered until they choose.
+   */
+  acceptItems: z.array(z.string().min(1).max(200)).max(500).optional(),
 });
 export type ApplyPackageUpdateInput = z.input<
   typeof applyPackageUpdateInputSchema

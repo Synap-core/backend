@@ -4,7 +4,10 @@
  * Handles CRUD operations for profiles (entity types).
  */
 
-import { KIND_NAME_STAMP_KEY } from "../utils/template-item-name.js";
+import {
+  KIND_NAME_STAMP_KEY,
+  KIND_PACKAGE_STAMP_KEY,
+} from "../utils/template-item-name.js";
 import {
   eq,
   and,
@@ -1020,29 +1023,6 @@ export async function setProfilePresentation(
 export const PRESENTATION_FROM_CATALOG_KEY = "presentationFromCatalog";
 
 /**
- * Give a kind the name its template gives it now, and stamp that name
- * (`KIND_NAME_STAMP_KEY`), so a name the person chooses later is recognised as
- * theirs. Written only while the kind still has the name that was read
- * (`from`): a person's rename in between wins. Returns whether it wrote.
- */
-export async function renameProfileFromTemplate(
-  db: Pick<PostgresJsDatabase<typeof schema>, "update">,
-  profileId: string,
-  name: { from: string; to: string }
-): Promise<boolean> {
-  const rows = await db
-    .update(profiles)
-    .set({
-      displayName: name.to,
-      uiHints: drizzleSql`coalesce(${profiles.uiHints}, '{}'::jsonb) || jsonb_build_object(${KIND_NAME_STAMP_KEY}::text, ${name.to}::text)`,
-      updatedAt: new Date(),
-    })
-    .where(and(eq(profiles.id, profileId), eq(profiles.displayName, name.from)))
-    .returning({ id: profiles.id });
-  return rows.length > 0;
-}
-
-/**
  * A caller's full `uiHints` replacement, with the server-owned catalog stamps
  * (its presentation, its name) carried over from the stored row when the caller did not send it. Without
  * this, a client that round-trips uiHints without the stamp would make the
@@ -1055,7 +1035,11 @@ export function withCatalogPresentationStamp(
 ): Record<string, unknown> | undefined {
   if (!next || !stored || typeof stored !== "object") return next;
   let out = next;
-  for (const key of [PRESENTATION_FROM_CATALOG_KEY, KIND_NAME_STAMP_KEY]) {
+  for (const key of [
+    PRESENTATION_FROM_CATALOG_KEY,
+    KIND_NAME_STAMP_KEY,
+    KIND_PACKAGE_STAMP_KEY,
+  ]) {
     const stamp = (stored as Record<string, unknown>)[key];
     if (stamp !== undefined && !(key in out)) out = { ...out, [key]: stamp };
   }

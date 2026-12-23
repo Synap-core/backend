@@ -23,6 +23,7 @@
  */
 
 import { TRPCError } from "@trpc/server";
+import { createLogger } from "@synap-core/core";
 import { mergeText3 } from "@synap-core/markdown-core";
 import {
   sql,
@@ -61,6 +62,10 @@ import {
   toStanding,
   type InstalledPackage,
 } from "./standing.js";
+import {
+  itemChoices,
+  readSpaceTemplateItems,
+} from "../template-apply/template-items.js";
 import { spaceUpdatePreviewRows } from "./space-update-preview-rows.js";
 import { readRendererBundleUpdateNotes } from "../renderers/renderer-bundle-updates.js";
 import {
@@ -68,6 +73,8 @@ import {
   resolveCatalogDefinition,
 } from "../capabilities/marketplace-install.js";
 import { capabilityUpdateActions } from "./capability-actions.js";
+
+const logger = createLogger({ module: "package-update-plan" });
 
 /** One resolved row, compared. */
 export interface PlannedRow {
@@ -253,8 +260,7 @@ async function spaceChanges(
   hasDataChanges: boolean
 ): Promise<NonNullable<PackageUpdatePlan["spaces"]>> {
   if (p.workspaceIds.length === 0 || !p.latestVersion) return [];
-  const { db, inArray, readTemplateState, workspaces } =
-    await import("@synap/database");
+  const { db, inArray, workspaces } = await import("@synap/database");
   const { previewSpaceTemplateUpdate } =
     await import("./space-update-preview.js");
   const resolved = await resolveWorkspaceTemplate(p.slug);
@@ -263,14 +269,11 @@ async function spaceChanges(
       id: workspaces.id,
       name: workspaces.name,
       ownerId: workspaces.ownerId,
-      settings: workspaces.settings,
-      packageSlug: workspaces.packageSlug,
     })
     .from(workspaces)
     .where(inArray(workspaces.id, p.workspaceIds));
   const out: NonNullable<PackageUpdatePlan["spaces"]> = [];
   for (const ws of spaces) {
-    const own = readTemplateState(ws.settings, ws)?.slug ?? null;
     const rows = spaceUpdatePreviewRows(
       await previewSpaceTemplateUpdate({
         userId: ws.ownerId,
@@ -282,14 +285,27 @@ async function spaceChanges(
           string,
           unknown
         >,
-        overlay: own !== null && own !== p.slug,
       })
     );
+    // Not read is not "none": then the page has no boxes, sends no list, and
+    // the update stays offered.
+    const choices = await readSpaceTemplateItems(p.slug, ws.id)
+      .then(({ items }) => itemChoices(items))
+      .catch((err: unknown) => {
+        logger.warn(
+          { err, slug: p.slug, workspaceId: ws.id },
+          "package updates: what the person may rename could not be read"
+        );
+        return undefined;
+      });
     out.push({
       workspaceId: ws.id,
       name: ws.name,
+      ...(choices ? { choices } : {}),
       changes: (rows ?? []).filter(
         (r) =>
+          // Drawn as tick boxes (`choices`).
+          !(choices && r.path === "updatePreview.names") &&
           // The page shows the versions, and the changes to records, itself.
           r.path !== "updatePreview.version" &&
           !(hasDataChanges && r.path === "updatePreview.records")

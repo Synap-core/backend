@@ -1,8 +1,9 @@
 /**
  * A template that renames its space, a kind and a view, and gives a kind its
  * type and its path, through the real `reconcileWorkspaceFromDefinition` on
- * PGlite. Rules out: a rename nobody accepted; a person's name overwritten; a
- * second view under the new name; a record with no value being given one.
+ * PGlite. Rules out: a rename nobody ticked; half of them written; a person's
+ * name overwritten; another package's item renamed; a second view under the
+ * new name; a record with no value being given one.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -40,6 +41,7 @@ vi.mock("../client-pg.js", async () => {
 
 import { reconcileWorkspaceFromDefinition } from "./reconcile-workspace-from-definition.js";
 import { templateNamesOffered } from "./template-item-name.js";
+import { applyTemplateNames, readTemplateNames } from "./template-names.js";
 import { pgliteAllTablesDdl } from "../../../api/src/__tests__/pglite-ddl.js";
 
 const q = async <T = any>(sql: string, params?: unknown[]) =>
@@ -96,8 +98,17 @@ const run = (definition: unknown, opts: object = {}) =>
     workspaceId: WS,
     userId: USER,
     definition: definition as never,
+    packageSlug: "builder",
     ...opts,
   });
+const read = (template: object, packageSlug = "builder") =>
+  readTemplateNames(h.db, { workspaceId: WS, packageSlug, template });
+/** Everything offered, ticked. */
+const accept = async (template: object) =>
+  applyTemplateNames(
+    h.db,
+    (await read(template)).changes.filter((c) => c.outcome === "offered")
+  );
 const spaceName = async () =>
   (
     await q<{ name: string }>(`select name from workspaces where id=$1`, [WS])
@@ -142,54 +153,105 @@ beforeEach(async () => {
 });
 
 describe("a template renames what it named", () => {
-  it("a pass nobody accepted writes no name, and says what waits", async () => {
+  it("no pass writes a name: it says what waits, and makes no second view", async () => {
     const report = await run(AFTER);
     expect([await spaceName(), await kindName(), await viewNames()]).toEqual([
       "Builder",
       "App",
-      ["Apps"], // and no second view under the new name
+      ["Apps"],
     ]);
     expect(templateNamesOffered(report)).toEqual([
       "space: Builder → Software",
       "kind: App → Software",
       "view: Apps → All software",
     ]);
+    // The template named them and nobody touched them: offered ticked.
+    expect(report.names!.map((n) => n.suggested)).toEqual([true, true, true]);
   });
 
-  it("an accepted update renames the space, the kind and the view, once", async () => {
-    await run(AFTER, { applyNames: true });
+  it("ticked, the space, the kind and the view are renamed, once", async () => {
+    expect(await accept(AFTER)).toHaveLength(3);
     expect([await spaceName(), await kindName(), await viewNames()]).toEqual([
       "Software",
       "Software",
       ["All software"],
     ]);
-    const again = await run(AFTER, { applyNames: true });
-    expect(again.names ?? []).toEqual([]);
+    await run(AFTER);
+    const after = await read(AFTER);
+    expect([after.changes, after.settled.length]).toEqual([[], 3]);
+    expect(await viewNames()).toEqual(["All software"]);
   });
 
-  it("names the person chose stay, also when they put the old name back", async () => {
+  it("all or none: one row renamed meanwhile undoes the others, and a new read works", async () => {
+    const seen = (await read(AFTER)).changes;
+    await q(`update views set name='Ma liste'`);
+    await expect(applyTemplateNames(h.db, seen)).rejects.toThrow(
+      /Nothing was renamed/
+    );
+    expect([await spaceName(), await kindName()]).toEqual(["Builder", "App"]);
+    await accept(AFTER);
+    expect([await spaceName(), await kindName(), await viewNames()]).toEqual([
+      "Software",
+      "Software",
+      ["Ma liste"],
+    ]);
+  });
+
+  it("two updates at once: the second finds it done", async () => {
+    const seen = (await read(AFTER)).changes;
+    const [a, b] = await Promise.all([
+      applyTemplateNames(h.db, seen),
+      applyTemplateNames(h.db, seen),
+    ]);
+    expect(a.length + b.length).toBe(3);
+    expect(await spaceName()).toBe("Software");
+  });
+
+  it("names the person chose are theirs, never offered", async () => {
     await q(`update workspaces set name='Mon atelier' where id=$1`, [WS]);
     await q(`update profiles set display_name='Projet'`);
     await q(`update views set name='Ma liste'`);
-    const kept = await run(AFTER, { applyNames: true });
-    expect([await spaceName(), await kindName(), await viewNames()]).toEqual([
-      "Mon atelier",
-      "Projet",
-      ["Ma liste"], // recognised by its stamp: no second one
-    ]);
-    expect(kept.names!.map((n) => n.outcome)).toEqual([
+    await run(AFTER);
+    expect(await viewNames()).toEqual(["Ma liste"]);
+    expect((await read(AFTER)).changes.map((n) => n.outcome)).toEqual([
       "yours",
       "yours",
       "yours",
     ]);
   });
 
-  it("the old name put back after the update is the person's", async () => {
-    await run(AFTER, { applyNames: true });
+  it("an old name of the template the person picks AFTER the install is theirs", async () => {
+    // Installed at the new names: nothing was ever renamed by an update.
+    await q(`delete from views`);
+    await q(`delete from profiles`);
+    await q(
+      `update workspaces set name='Software', settings='{}'::jsonb, package_slug=null where id=$1`,
+      [WS]
+    );
+    await run(AFTER);
     await q(`update workspaces set name='Builder' where id=$1`, [WS]);
     await q(`update profiles set display_name='App'`);
-    await run(AFTER, { applyNames: true });
-    expect([await spaceName(), await kindName()]).toEqual(["Builder", "App"]);
+    await q(`update views set name='Apps'`);
+    expect((await read(AFTER)).changes.map((n) => n.outcome)).toEqual([
+      "yours",
+      "yours",
+      "yours",
+    ]);
+  });
+
+  it("a pod older than the stamps: offered, not ticked", async () => {
+    await q(
+      `update workspaces set settings = settings #- '{template,nameFromTemplate}'`
+    );
+    await q(`update profiles set ui_hints = '{}'::jsonb`);
+    await q(`update views set metadata = '{}'::jsonb`);
+    expect(
+      (await read(AFTER)).changes.map((n) => [n.outcome, n.suggested])
+    ).toEqual([
+      ["offered", false],
+      ["offered", false],
+      ["offered", false],
+    ]);
   });
 
   it("a name another space holds is left alone", async () => {
@@ -198,17 +260,37 @@ describe("a template renames what it named", () => {
        values ($1, 'software', $2, '{}'::jsonb, now(), now())`,
       [randomUUID(), USER]
     );
-    const report = await run(AFTER, { applyNames: true });
-    expect(await spaceName()).toBe("Builder");
-    expect(report.names).toContainEqual(
-      expect.objectContaining({ what: "space", outcome: "taken" })
-    );
+    expect((await read(AFTER)).changes[0]).toMatchObject({
+      what: "space",
+      outcome: "taken",
+    });
   });
 
-  it("an overlay never renames the space it sits on", async () => {
-    const { workspaceSubtype: _s, ...overlay } = AFTER;
-    await run(overlay, { applyNames: true });
-    expect(await spaceName()).toBe("Builder");
+  it("another package renames nothing here, and a shared kind says who shares it", async () => {
+    expect((await read(AFTER, "extension")).changes).toEqual([]);
+    // Nor does the space's own template rename an extension's kind and view.
+    await q(
+      `update profiles set ui_hints = ui_hints || '{"nameFromPackage":"extension"}'::jsonb`
+    );
+    await q(
+      `update views set metadata = metadata || '{"installedByPackage":"extension"}'::jsonb`
+    );
+    expect((await read(AFTER)).changes.map((n) => n.what)).toEqual(["space"]);
+    expect((await read(AFTER, "extension")).changes.map((n) => n.what)).toEqual(
+      ["kind", "view"]
+    );
+
+    const [kind] = await q<{ id: string }>(`select id from profiles`);
+    await q(
+      `insert into space_access (object_type, object_id, workspace_id, granted_at)
+       values ('profile', $1, $2, now()), ('profile', $1, $3, now())`,
+      [kind!.id, randomUUID(), randomUUID()]
+    );
+    expect((await read(AFTER, "extension")).changes[0]).toMatchObject({
+      what: "kind",
+      otherSpaces: 2,
+      suggested: false,
+    });
   });
 });
 
@@ -230,7 +312,7 @@ describe("a type and a path arrive on a kind that has records", () => {
       { profile: "devplane_app", property: "stage" },
     ]);
 
-    const report = await run(AFTER, { applyNames: true });
+    const report = await run(AFTER);
     expect(report.properties.added.map((p) => p.slug)).toEqual([
       "stage",
       "softwareType",

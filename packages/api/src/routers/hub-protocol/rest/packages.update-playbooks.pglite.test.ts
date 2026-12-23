@@ -140,6 +140,7 @@ import {
   projectPlaybookDefinition,
   stampPlaybookMarketSource,
 } from "../../../services/playbooks/playbook-market-source.js";
+import { withLivePlaybookNames } from "../../../services/playbooks/template-playbook-names.js";
 import {
   playbookReportConverged,
   reconcileWorkspacePlaybooksToTemplate,
@@ -413,16 +414,26 @@ describe("a template update reaches an existing space's playbooks", () => {
     expect(rows.get("Old review")).toHaveLength(1);
   });
 
-  it("a playbook the template renamed is renamed on an accepted apply, never made twice; one the person renamed keeps their name", async () => {
+  it("a playbook the template renamed: no pass renames it or makes a second one, its new content and its key still land", async () => {
     // The person renames one the template named (its last pass recorded that).
     await q(`update playbooks set name = 'Mon tri' where id = $1`, [
       ids.qualify,
     ]);
     const V3 = V2_PLAYBOOKS.map((p) =>
       p.name === "Weekly pipeline"
-        ? { ...p, name: "Monday pipeline", formerNames: ["Weekly pipeline"] }
+        ? {
+            ...p,
+            name: "Monday pipeline",
+            formerNames: ["Weekly pipeline"],
+            goalTemplate: "Review the pipeline on Monday",
+          }
         : p.name === "Qualify a lead"
-          ? { ...p, name: "Sort a lead", formerNames: ["Qualify a lead"] }
+          ? {
+              ...p,
+              name: "Sort a lead",
+              formerNames: ["Qualify a lead"],
+              key: "qualify-lead",
+            }
           : p
     );
     const boot = await reconcileWorkspacePlaybooksToTemplate({
@@ -432,15 +443,14 @@ describe("a template update reaches an existing space's playbooks", () => {
       packageSlug: SLUG,
       packageVersion: "h-v3",
       installedAt: new Date().toISOString(),
+      dryRun: true,
     });
-    // Nobody accepted it: nothing renamed, nothing "missing", no stamp.
     expect(boot.missing).toEqual([]);
     expect(boot.names).toEqual([
       expect.objectContaining({ from: "Mon tri", outcome: "yours" }),
       expect.objectContaining({ from: "Weekly pipeline", outcome: "offered" }),
     ]);
     expect(playbookReportConverged(boot)).toBe(false);
-    expect((await rowsByName()).get("Weekly pipeline")).toHaveLength(1);
 
     const res = await buildApp().request("/packages/apply", {
       method: "POST",
@@ -454,9 +464,45 @@ describe("a template update reaches an existing space's playbooks", () => {
     });
     expect(res.status, await res.clone().text()).toBe(201);
     const rows = await rowsByName();
-    expect(rows.get("Monday pipeline")!.map((r) => r.id)).toEqual([ids.weekly]);
+    expect(rows.get("Weekly pipeline")!.map((r) => r.id)).toEqual([ids.weekly]);
     expect(rows.get("Mon tri")!.map((r) => r.id)).toEqual([ids.qualify]);
-    expect(rows.has("Weekly pipeline")).toBe(false);
+    expect(rows.has("Monday pipeline")).toBe(false);
     expect(rows.has("Sort a lead")).toBe(false);
+    const [weekly] = (
+      await q(`select goal_template from playbooks where id = $1`, [ids.weekly])
+    ).rows as Array<{ goal_template: string }>;
+    expect(weekly!.goal_template).toBe("Review the pipeline on Monday");
+    // What an app finds it by, whatever it is called.
+    expect(rows.get("Mon tri")![0]!.metadata).toMatchObject({
+      marketSource: { packageSlug: SLUG, key: "qualify-lead" },
+    });
+  });
+
+  it("what the template says about a playbook by name follows the name it has here", async () => {
+    const element = {
+      name: "Sort a lead",
+      formerNames: ["Qualify a lead"],
+      key: "qualify-lead",
+    };
+    const flow = (playbookName: string) => ({
+      nodes: [{ id: "n", type: "playbook_run", data: { playbookName } }],
+      edges: [],
+    });
+    const placement = { kind: "playbook", ref: "Sort a lead" };
+    expect(
+      await withLivePlaybookNames(
+        {
+          automations: [{ flowDefinition: flow("Sort a lead") }],
+          actionPlacements: [placement, { ...placement, ref: "Win a deal" }],
+        },
+        { workspaceId: WS, packageSlug: SLUG, playbooks: [element] }
+      )
+    ).toEqual({
+      automations: [{ flowDefinition: flow("Mon tri") }],
+      actionPlacements: [
+        { ...placement, ref: "Mon tri" },
+        { ...placement, ref: "Win a deal" },
+      ],
+    });
   });
 });

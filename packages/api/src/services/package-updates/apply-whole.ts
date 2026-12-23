@@ -56,13 +56,18 @@ import { reconcileCapabilitiesToTemplates } from "../capabilities/reconcile-capa
 import { createPendingProposal } from "../../utils/permission-check.js";
 import type { Context } from "../../types/context.js";
 import type { InstalledPackage } from "./standing.js";
+import {
+  applyItemChoices,
+  assertItemChoices,
+  readSpaceTemplateItems,
+} from "../template-apply/template-items.js";
 import { pendingSpaceDataChanges } from "./plan.js";
 import { packageUpdateRefusal } from "./refusals.js";
 import { previewSpaceTemplateUpdate } from "./space-update-preview.js";
 
 type WholeInput = Pick<
   ApplyPackageUpdateInput,
-  "expectedVersion" | "acceptDataChanges"
+  "expectedVersion" | "acceptDataChanges" | "acceptItems"
 >;
 
 /** The door name an agent's space update is filed under (`data.via`). */
@@ -199,7 +204,17 @@ export async function applyWholeUpdateAsPerson(
   }
 
   if (pkg.kind === "workspace") {
+    // Read before the first write: what the person ticked must still be
+    // offered, or nothing runs.
+    const ids = input.acceptItems ?? [];
+    const readItems = () =>
+      Promise.all(
+        pkg.workspaceIds.map((id) => readSpaceTemplateItems(pkg.slug, id))
+      );
+    assertItemChoices(ids, await readItems());
     await runAgreedDataChanges(pkg.slug, input.acceptDataChanges);
+    // Before the template: its automations then find what they name.
+    await applyItemChoices({ userId, ids, spaces: await readItems() });
     // Dynamic import: the workspaces router pulls a large graph, and it
     // imports services that import this module's neighbours.
     const { installTemplateFromCatalog } =
@@ -207,7 +222,11 @@ export async function applyWholeUpdateAsPerson(
     for (const workspaceId of pkg.workspaceIds) {
       const reply = await installTemplateFromCatalog(
         { userId, agentUserId: null },
-        { slug: pkg.slug, workspaceId }
+        {
+          slug: pkg.slug,
+          workspaceId,
+          itemChoicesMade: input.acceptItems !== undefined,
+        }
       );
       if (reply.warning) warnings.push(reply.warning);
     }
@@ -243,6 +262,14 @@ async function fileWholePackageUpdate(
   input: WholeInput
 ): Promise<PackageUpdateApplyResult> {
   if (pkg.kind === "workspace") {
+    if (input.acceptItems?.length) {
+      throw packageUpdateRefusal(
+        "FORBIDDEN",
+        "NEEDS_PERSON",
+        `Only a person chooses what "${pkg.slug}" renames, on pod admin: ${packageUpdateReviewPath(pkg.slug)}. Nothing was filed.`,
+        { reviewUrl: packageUpdateReviewPath(pkg.slug) }
+      );
+    }
     return fileSpaceUpdate(userId, agentUserId, pkg, input.expectedVersion);
   }
   if (pkg.kind === RENDERER_BUNDLE_KIND) {

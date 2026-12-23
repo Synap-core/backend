@@ -18,8 +18,9 @@
  *   - automations: the row layer 2 overwrites (`findTemplateAutomationRow`):
  *     its description, trigger, flow and status become the template's;
  *   - playbooks: the three-way merge layer 2 runs (`planPlaybookReconcile`);
- *   - names: the one naming rule (`template-item-name.ts`), in the reconcile
- *     for the space, its kinds and views, and for its playbooks.
+ *   - names: the one naming rule (`template-item-name.ts`),
+ *     read once for the tick boxes, these lines and the apply
+ *     (`template-apply/template-items.ts`).
  * Existing records: none. A space update that changes existing records is
  * refused for an agent before anything is filed (`fileSpaceUpdate`,
  * NEEDS_PERSON); the template's documents it adds are listed.
@@ -40,16 +41,18 @@ import {
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 
 import { deepEqual } from "../capabilities/market-source.js";
-import { overlayDefinitionForIdentifiedBase } from "../compose-overlay.js";
-import { resolveWorkspaceTemplate } from "../capabilities/resolve-workspace-template.js";
 import { findTemplateAutomationRow } from "../automations/template-automation-row.js";
 import { planPlaybookReconcile } from "../playbooks/playbook-market-source.js";
 import {
-  convergeTemplatePlaybookNames,
   findArchivedTemplatePlaybookRow,
   findTemplatePlaybookRow,
+  withLivePlaybookNames,
+  withSureFormerNames,
 } from "../playbooks/template-playbook-names.js";
-import type { Context } from "../../types/context.js";
+import {
+  readTemplateItems,
+  templateLayersFor,
+} from "../template-apply/template-items.js";
 import type {
   ReplacedAutomation,
   SpaceUpdateChanges,
@@ -163,24 +166,15 @@ export async function previewSpaceTemplateUpdate(input: {
   targetVersion: string;
   /** The filed body: what layer 2 applies when the catalog resolves nothing. */
   body: Record<string, unknown>;
-  /**
-   * An extension on a space that keeps its own template: the definition the
-   * compose applies (its shell removed), capabilities added, never replaced.
-   */
-  overlay?: boolean;
 }): Promise<SpaceUpdatePreview> {
   const head = {
     installedVersion: input.installedVersion,
     targetVersion: input.targetVersion,
   };
   try {
-    const resolved = await resolveWorkspaceTemplate(input.slug);
-    const declared = (resolved?.workspaceDefinition ??
-      input.body) as unknown as WorkspaceDefinitionInput;
-    const layerOne = input.overlay
-      ? overlayDefinitionForIdentifiedBase(declared)
-      : declared;
-    const layerTwo = (resolved?.packageDefinition ?? input.body) as unknown as {
+    const layers = await templateLayersFor(input);
+    const layerOne = layers.layerOne as unknown as WorkspaceDefinitionInput;
+    const layerTwo = layers.layerTwo as unknown as {
       automations?: TemplateAutomation[];
       playbooks?: Array<{ name: string } & Record<string, unknown>>;
     };
@@ -199,16 +193,19 @@ export async function previewSpaceTemplateUpdate(input: {
     const capabilities = nextWorkspaceCapabilities(
       (ws?.settings as WorkspaceSettings | null)?.workspaceCapabilities,
       layerOne.workspaceCapabilities,
-      !!input.overlay
+      layers.overlay
     );
-    const playbookNames = await convergeTemplatePlaybookNames({
-      // Read only: no write reaches the context.
-      ctx: { db, userId: input.userId } as unknown as Context,
+    const items = await readTemplateItems({
       workspaceId: input.workspaceId,
       packageSlug: input.slug,
-      playbooks: layerTwo.playbooks ?? [],
-      apply: false,
-      readOnly: true,
+      definition: layerOne,
+      playbooks: layerTwo.playbooks,
+    });
+    const playbooks = await withSureFormerNames(layerTwo.playbooks ?? []);
+    const { automations } = await withLivePlaybookNames(layerTwo, {
+      workspaceId: input.workspaceId,
+      packageSlug: input.slug,
+      playbooks,
     });
     const changes: SpaceUpdateChanges = {
       kindsAdded: report.profiles.added,
@@ -219,12 +216,9 @@ export async function previewSpaceTemplateUpdate(input: {
       viewsAdded: report.views.added,
       linksAdded: report.entityLinks.added,
       documentsAdded: report.documents.added,
-      ...(await automationChanges(
-        input.workspaceId,
-        layerTwo.automations ?? []
-      )),
+      ...(await automationChanges(input.workspaceId, automations ?? [])),
       capabilitiesRemoved: capabilities?.removed ?? [],
-      names: [...(report.names ?? []), ...playbookNames],
+      names: items.names,
       choicesChanged: report.properties.enumsUpdated.map(
         (p) => `${p.profile}.${p.slug}`
       ),
@@ -234,7 +228,7 @@ export async function previewSpaceTemplateUpdate(input: {
       })),
       ...(await playbookChanges(
         input.workspaceId,
-        layerTwo.playbooks ?? [],
+        playbooks,
         input.slug,
         input.targetVersion
       )),

@@ -404,6 +404,9 @@ export interface PackagePostWorkspaceBody {
   }>;
   playbooks?: Array<{
     name: string;
+    /** What the playbook is known by whatever its name (`marketSource.key`). */
+    key?: string;
+    formerNames?: string[];
     description?: string;
     goalTemplate?: string;
     params?: unknown;
@@ -542,7 +545,24 @@ export interface ApplyPackagePostWorkspaceInput {
 export async function applyPackagePostWorkspace(
   input: ApplyPackagePostWorkspaceInput
 ): Promise<Record<string, unknown>> {
-  const { workspaceId, body, userId, agentUserId } = input;
+  const { workspaceId, userId, agentUserId } = input;
+  const { withLivePlaybookNames, withSureFormerNames } =
+    await import("./playbooks/template-playbook-names.js");
+  const declaredPlaybooks = await withSureFormerNames(
+    input.body.playbooks ?? []
+  );
+  // A playbook the person calls otherwise is still the one the template's
+  // automations and buttons name.
+  const body: PackagePostWorkspaceBody = {
+    ...(workspaceId
+      ? await withLivePlaybookNames(input.body, {
+          workspaceId,
+          packageSlug: input.body._meta?.slug,
+          playbooks: declaredPlaybooks,
+        })
+      : input.body),
+    ...(input.body.playbooks ? { playbooks: declaredPlaybooks } : {}),
+  };
   const scopes = input.scopes ?? [];
   const result: Record<string, unknown> = {};
 
@@ -620,21 +640,6 @@ export async function applyPackagePostWorkspace(
       }
     }
     result.capabilities = caps;
-  }
-
-  // ── Playbook names ──────────────────────────────────────────────────────
-  // Before the automations: a template's automation names its playbook, and
-  // one the template renamed must already hold the new name.
-  if (body.playbooks?.length && workspaceId) {
-    const { convergeTemplatePlaybookNames } =
-      await import("./playbooks/template-playbook-names.js");
-    await convergeTemplatePlaybookNames({
-      ctx: ctx as never,
-      workspaceId,
-      packageSlug: body._meta?.slug,
-      playbooks: body.playbooks,
-      apply: true,
-    });
   }
 
   // ── Automations ─────────────────────────────────────────────────────────
@@ -955,6 +960,7 @@ export async function applyPackagePostWorkspace(
                 packageVersion,
                 installedAt: new Date().toISOString(),
                 name: p.name,
+                key: p.key,
               })
             : p.metadata,
           status: p.status as PlaybookCreateInput["status"],
@@ -1007,6 +1013,18 @@ export async function applyPackagePostWorkspace(
       }
     }
     result.playbooks = pbs;
+    // The template's name and key, on the rows that hold them: no rename.
+    const { readTemplateNames, stampTemplateNames } =
+      await import("@synap/database");
+    if (packageSlug)
+      await stampTemplateNames(
+        db,
+        await readTemplateNames(db, {
+          workspaceId,
+          packageSlug,
+          template: { playbooks: body.playbooks },
+        })
+      );
   }
 
   // ── Loops ───────────────────────────────────────────────────────────────

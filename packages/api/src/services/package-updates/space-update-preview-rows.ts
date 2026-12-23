@@ -115,7 +115,11 @@ export function spaceUpdatePreviewRows(
   const renamed = names.filter((n) => n.outcome === "offered");
   if (renamed.length > 0) {
     changed = true;
-    row("names", "Renamed", renamed.map(nameLine));
+    row(
+      "names",
+      "Names the template changed (a person takes each on the update's page)",
+      renamed.map(nameLine)
+    );
   }
   const keptNames = names.filter((n) => n.outcome !== "offered");
   if (keptNames.length > 0) {

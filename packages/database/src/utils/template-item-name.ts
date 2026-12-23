@@ -26,6 +26,9 @@ export const FORMER_NAMES_MAX = 10;
 export const KIND_NAME_STAMP_KEY = "nameFromCatalog";
 export const VIEW_NAME_STAMP_KEY = "nameFromTemplate";
 
+/** `ui_hints` key naming the package whose template made the kind. */
+export const KIND_PACKAGE_STAMP_KEY = "nameFromPackage";
+
 /** Names compare as the pod's own unique name indexes do. */
 export const templateNameKey = (name: string): string =>
   name.trim().toLowerCase();
@@ -36,6 +39,24 @@ export function readFormerNames(raw: unknown): string[] {
   return raw
     .filter((n): n is string => typeof n === "string" && n.trim() !== "")
     .slice(0, FORMER_NAMES_MAX);
+}
+
+/**
+ * The former names that name ONE item of their list. A former name that is
+ * also another item's name, or another item's former name (a chain A to B and
+ * B to C, a swap), says nothing sure about a row called so: it is dropped, and
+ * no row is matched or renamed by it. Publishing refuses it too.
+ */
+export function sureFormerNames(
+  items: ReadonlyArray<{ name: string; formerNames: readonly string[] }>
+): string[][] {
+  const uses = new Map<string, number>();
+  for (const i of items)
+    for (const key of new Set([i.name, ...i.formerNames].map(templateNameKey)))
+      uses.set(key, (uses.get(key) ?? 0) + 1);
+  return items.map((i) =>
+    i.formerNames.filter((n) => uses.get(templateNameKey(n)) === 1)
+  );
 }
 
 export type TemplateNameDecision =
@@ -68,14 +89,24 @@ export function decideTemplateName(input: {
 }
 
 /**
- * Which of `rows` is the template's item: by stamp, then by name, then by a
- * former name. `rows` is in the caller's order of preference (oldest first).
+ * Which of `rows` is the template's item: by its key when both have one (then
+ * nothing else counts), else by stamp, then by name, then by a former name. `rows` is in the caller's order of preference (oldest first).
  */
 export function pickTemplateItemRow<R>(
-  rows: readonly R[],
-  item: { name: string; formerNames: readonly string[] },
-  read: (row: R) => { name: string; stamp?: string | null }
+  all: readonly R[],
+  item: { name: string; formerNames: readonly string[]; key?: string | null },
+  read: (row: R) => {
+    name: string;
+    stamp?: string | null;
+    key?: string | null;
+  }
 ): R | undefined {
+  if (item.key) {
+    const keyed = all.find((r) => read(r).key === item.key);
+    if (keyed) return keyed;
+  }
+  // A row with another key is another item, whatever it is called.
+  const rows = item.key ? all.filter((r) => !read(r).key) : all;
   const own = templateNameKey(item.name);
   const former = new Set(item.formerNames.map(templateNameKey));
   const stampOf = (r: R) => {
@@ -96,25 +127,34 @@ export function pickTemplateItemRow<R>(
   );
 }
 
-/** One name an update changes, would change, or leaves as the person's. */
+/** One name the template changed: a choice for the person, or theirs, kept. */
 export interface TemplateNameChange {
+  /** `name:<what>:<row id>`: what the person ticks. */
+  id: string;
+  rowId: string;
   what: "space" | "kind" | "view" | "playbook";
   /** The kind's slug; the view's or playbook's template name; the space's id. */
   key: string;
   from: string;
   to: string;
   /**
-   *   renamed — written by this pass;
-   *   offered — waits for an accepted update (a preview, or a pass nobody
-   *             accepted: the start-up sync);
+   *   offered — the person may take it. Nothing writes it untaken;
    *   yours   — the person's own name, kept;
-   *   taken   — another active space already has the new name, kept.
+   *   taken   — something else here already has the new name, kept.
    */
-  outcome: "renamed" | "offered" | "yours" | "taken";
+  outcome: "offered" | "yours" | "taken";
+  /**
+   * The template gave the row its name and nobody changed it since: the page
+   * may offer it ticked. False when that cannot be told (a row older than the
+   * stamps), or when other spaces use the kind.
+   */
+  suggested: boolean;
+  /** A kind other spaces use too: how many. */
+  otherSpaces?: number;
 }
 
 /**
- * The renames a pass left waiting: the version stamp must not claim them
+ * The renames that wait for the person: the version stamp must not claim them
  * (backend-rules: a marker asserts only what was checked), or the update that
  * carries them would never be offered.
  */

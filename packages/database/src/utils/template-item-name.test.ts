@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   decideTemplateName,
   pickTemplateItemRow,
+  sureFormerNames,
 } from "./template-item-name.js";
 
 const decide = (live: string, stamp?: string) =>
@@ -57,5 +58,42 @@ describe("pickTemplateItemRow", () => {
     expect(pick([{ id: "a", name: "Old", stamp: "Something else" }])).toBe(
       undefined
     );
+  });
+});
+
+describe("a playbook's key", () => {
+  type Row = { id: string; name: string; stamp?: string; key?: string };
+  const pick = (rows: Row[]) =>
+    pickTemplateItemRow(
+      rows,
+      { name: "New", formerNames: ["Old"], key: "win-deal" },
+      (r) => r
+    )?.id;
+
+  it("decides alone when the row has one, whatever the names say", () => {
+    expect(
+      pick([
+        { id: "named", name: "New", stamp: "New", key: "other" },
+        { id: "keyed", name: "Mine", stamp: "Older still", key: "win-deal" },
+      ])
+    ).toBe("keyed");
+    expect(pick([{ id: "a", name: "New", key: "other" }])).toBe(undefined);
+    expect(pick([{ id: "a", name: "Old" }])).toBe("a");
+  });
+});
+
+describe("sureFormerNames", () => {
+  const sure = (...items: Array<[string, string[]]>) =>
+    sureFormerNames(
+      items.map(([name, formerNames]) => ({ name, formerNames }))
+    );
+
+  it("drops a former name that also names another item: a chain, a swap, a share", () => {
+    expect(sure(["B", ["A"]], ["C", ["b"]])).toEqual([["A"], []]);
+    expect(sure(["B", ["A"]], ["A", ["B"]])).toEqual([[], []]);
+    expect(sure(["B", ["Old"]], ["C", ["Old", "Older"]])).toEqual([
+      [],
+      ["Older"],
+    ]);
   });
 });
