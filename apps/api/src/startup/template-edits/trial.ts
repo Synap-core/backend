@@ -66,9 +66,11 @@ import {
   changes,
   knownTypes,
   make,
+  newHours,
   notRefreshed,
   photograph,
   runLater,
+  schedulesOf,
   say,
   see,
   stable,
@@ -416,8 +418,21 @@ async function openOldPod(): Promise<Map<EditRow, string>> {
 /**
  * How the person answers the boxes. `page`: as pod admin sends them when they
  * just press the button, the suggested ones ticked. `none`: every box empty.
+ * `schedules`: as `page`, and the new hour of each paused schedule too.
  */
-let boxes: "page" | "none" = "page";
+let boxes: "page" | "none" | "schedules" = "page";
+/** The lines that name each paused playbook, and what became of its schedule. */
+const pausedAsked = new Map<
+  EditRow,
+  Array<{ label: string; suggested?: boolean }>
+>();
+const pausedNow = new Map<EditRow, Array<{ state: string; cron?: string }>>();
+const pausedIn = (slug: string) =>
+  rows.flatMap((row) =>
+    row.template === slug && row.edit.do === "pauseSchedule"
+      ? [{ row, playbook: row.edit.playbook }]
+      : []
+  );
 /** Boxes left empty, `template → what would have changed name`. */
 const leftEmpty = new Map<string, Array<{ from: string; to: string }>>();
 /** What the page says under the line. */
@@ -441,9 +456,19 @@ async function answers(
         `box ${slug}: ${c.suggested ? "[x]" : "[ ]"} ${c.label}${notedOn(c)}`
     )
   );
-  if (boxes === "page")
+  const hours = new Set<string>();
+  for (const { row, playbook } of pausedIn(slug)) {
+    const about = offered.filter((c) => c.label.includes(`"${playbook}"`));
+    pausedAsked.set(row, about);
+    about.forEach((c) => hours.add(c.id));
+  }
+  if (boxes !== "none")
     return {
-      acceptItems: offered.filter((c) => c.suggested).map((c) => c.id),
+      acceptItems: offered
+        .filter(
+          (c) => c.suggested || (boxes === "schedules" && hours.has(c.id))
+        )
+        .map((c) => c.id),
       acceptDataChanges,
     };
   const names = offered.flatMap((c) => {
@@ -569,6 +594,10 @@ async function play(): Promise<void> {
         (await newPlaybooksMissing(slug)).length === 0
       );
   await lookAt("update", wanted);
+  for (const slug of templates)
+    for (const { row, playbook } of pausedIn(slug))
+      if (wanted.has(row))
+        pausedNow.set(row, await schedulesOf(spaces.get(slug)!, playbook));
   const updated = await photos();
   for (const slug of templates)
     for (const { from, to } of leftEmpty.get(slug) ?? []) {
@@ -672,6 +701,14 @@ function report(): void {
     "## Updates that did not finish",
     ...[...broken].map(([slug, why]) => `${slug}: ${why}`),
     "",
+    "## Paused schedules after the update",
+    ...[...pausedNow].map(
+      ([row, now]) =>
+        `${say(row.edit)}: ${now.map((x) => `${x.state} ${x.cron}`).join(", ")}; asked: ${
+          (pausedAsked.get(row) ?? []).map((c) => c.label).join(" / ") || "no"
+        }`
+    ),
+    "",
     "## Notes",
     ...notes,
   ];
@@ -705,7 +742,7 @@ export function trial(
   wholeSpaceRed: Record<string, WholeSpaceRed>,
   opts: {
     stopFirstYes?: boolean;
-    boxes?: "page" | "none";
+    boxes?: "page" | "none" | "schedules";
     madeBefore?: boolean;
     /** Start from `fixtures/pods/<name>.json.gz`, saved by `makeOldPod`. */
     oldPod?: string;
@@ -781,6 +818,22 @@ export function trial(
       }
     );
 
+    it.for(pausedIn(slug))(
+      "the new hour of paused $playbook is offered, never taken alone",
+      ({ row, playbook }, ctx) => {
+        // Put back or not made: there is no pause to respect.
+        if (!pausedNow.has(row)) ctx.skip();
+        expect(pausedAsked.get(row)?.map((c) => !!c.suggested)).toEqual([
+          false,
+        ]);
+        const now = pausedNow.get(row)!;
+        expect(now.map((x) => x.state)).toEqual(["paused"]);
+        const later = newHours(slug, playbook);
+        expect(later).toHaveLength(1);
+        if (boxes === "schedules") expect(now[0]!.cron).toBe(later[0]);
+        else expect(now[0]!.cron).not.toBe(later[0]);
+      }
+    );
     it.runIf(boxes === "none")("a box left empty is not written", () => {
       if (wholeSpaceRed[slug]?.offersNames)
         expect(leftEmpty.get(slug), "no name was offered").toBeDefined();
