@@ -195,7 +195,7 @@ export function RequestRowLines({
         {detail && (
           <span
             data-row-text="detail"
-            className="min-w-0 break-words text-[12.5px] leading-snug text-foreground/70"
+            className="min-w-0 break-words type-meta leading-snug text-foreground/70"
           >
             {detail}
           </span>
