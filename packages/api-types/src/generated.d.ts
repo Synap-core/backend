@@ -6483,6 +6483,8 @@ export interface WorkspaceSettings {
 			commands: string[];
 			relationDefs: string[];
 		};
+		/** Versions the pod moved past: never offered again after a rollback. */
+		superseded?: string[];
 		version: string | null;
 	};
 	/** Who/what created this workspace: user, control-plane provisioning, or plugin seed */
