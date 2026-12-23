@@ -90,7 +90,7 @@ export async function setAutomationStatus(
     .set({
       updatedAt: new Date(),
       ...input.set,
-      metadata: movedMetadata(input),
+      ...(input.pausedWithPlaybook ? { metadata: movedMetadata(input) } : {}),
       status: input.to,
     })
     .where(
