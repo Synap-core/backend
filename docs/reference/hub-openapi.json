@@ -12770,6 +12770,15 @@
                   "acceptDataChanges": {
                     "type": "array",
                     "items": { "type": "string" }
+                  },
+                  "acceptItems": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "maxItems": 500
                   }
                 },
                 "required": ["expectedVersion"]

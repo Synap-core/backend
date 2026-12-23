@@ -5695,6 +5695,18 @@ export interface TemplateState {
 	 */
 	needsSetup?: string[];
 	packs?: TemplatePackEntry[];
+	/** The template built this space (a space it only adopted says nothing). */
+	builtByTemplate?: true;
+	/**
+	 * Choices of an update the person left unticked (`name:<what>:<row id>`):
+	 * offered again, never ticked for them.
+	 */
+	declinedItems?: string[];
+	/**
+	 * The name the template last gave this space (`template-item-name.ts`).
+	 * A space whose name differs from it was renamed by a person.
+	 */
+	nameFromTemplate?: string;
 	/**
 	 * The template data changes (conversion opKeys) the last stamp is HELD for
 	 * (TEMPLATE-LIFECYCLE Contract C): layer 1 and layer 2 converged, but a
@@ -16666,6 +16678,15 @@ export interface CapabilityActionChanges {
 	removed: string[];
 	breaking: CapabilityActionBreak[];
 }
+/** One change of a space update the person takes or leaves (a tick box). */
+export interface PackageUpdateItemChoice {
+	/** Sent back in `acceptItems` when ticked. */
+	id: string;
+	label: string;
+	note?: string;
+	/** Start ticked: the template named it and nobody changed it since. */
+	suggested: boolean;
+}
 /** `GET /package-updates/:slug` / `packageUpdates.get`. */
 export interface PackageUpdatePlan {
 	slug: string;
@@ -16706,6 +16727,22 @@ export interface PackageUpdatePlan {
 		items: PackageDataChange[];
 		needsPodAdmin: boolean;
 	};
+	/**
+	 * Space template only: what the update changes on each space that holds it
+	 * (added, renamed, updated, and the person's own edits it keeps), the same
+	 * lines an agent's request shows. A space that could not be read says so in
+	 * its lines, never an empty list.
+	 */
+	spaces?: Array<{
+		changes: ProposalReviewChange[];
+		/**
+		 * Changes to what the space already holds (a new name), each the person's
+		 * to take: written only when its id is sent in `acceptItems`.
+		 */
+		choices?: PackageUpdateItemChoice[];
+		name: string;
+		workspaceId: string;
+	}>;
 	/**
 	 * The choice the pod recommends per `both` field, keyed `<rowId>:<field>`:
 	 * `catalog` when the pod's edit is already inside the catalog's text,
@@ -17735,6 +17772,34 @@ export interface PropertyTargetResolutionReport {
 		reason: PropertyTargetUnresolvedReason;
 	}>;
 }
+/** One name the template changed: a choice for the person, or theirs, kept. */
+export interface TemplateNameChange {
+	/** `name:<what>:<row id>`: what the person ticks. */
+	id: string;
+	rowId: string;
+	what: "kind" | "playbook" | "space" | "view";
+	/** The kind's slug; the view's or playbook's template name; the space's id. */
+	key: string;
+	from: string;
+	to: string;
+	/**
+	 *   offered — the person may take it. Nothing writes it untaken;
+	 *   yours   — the person's own name, kept;
+	 *   taken   — something else here already has the new name, kept.
+	 */
+	outcome: "offered" | "taken" | "yours";
+	/**
+	 * The template CREATED the row, nobody changed its name since and nobody
+	 * said no before: the page may offer it ticked. False when that cannot be
+	 * told (a row older than the stamps, one the template only adopted), or when
+	 * other spaces use the kind.
+	 */
+	suggested: boolean;
+	/** The person left this unticked in an earlier update. */
+	declined?: true;
+	/** A kind other spaces use too: how many. */
+	otherSpaces?: number;
+}
 /**
  * INSTALL LAYER — one axis of "did this install fully land?".
  *
@@ -17778,6 +17843,11 @@ export interface ReconcileReport {
 	settings: {
 		merged: string[];
 	};
+	/**
+	 * Names the template changed, for the person to take (`template-names.ts`).
+	 * This pass writes none of them, accepted or not.
+	 */
+	names?: TemplateNameChange[];
 	/**
 	 * The space brief's three-way convergence (`settings.onboarding`). Absent
 	 * when this reconcile does not own the brief (no identity: a compose
@@ -66280,6 +66350,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		applyUpdate: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				acceptDataChanges?: string[] | undefined;
+				acceptItems?: string[] | undefined;
 				choices?: Record<string, "catalog" | "combine" | "mine" | {
 					value: unknown;
 				}> | undefined;
