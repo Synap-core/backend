@@ -36,7 +36,7 @@ export const PERF_FORBIDDEN_MESSAGE =
   "The perf report is pod-wide (every statement and tool, with the statements' text): only the pod's owner and admins can read it.";
 
 export const PERF_LIMITED_KEY_MESSAGE =
-  "The perf report reads the whole pod; a key with limited access cannot read it. Ask the pod's owner or an admin, or use a key with full access.";
+  "The perf report reads the whole pod (every statement and tool), so no permission opens it to a key limited to part of the pod (there is nothing to ask for). Ask the pod's owner or an admin to read it.";
 
 export interface PerfReportDeps {
   isPodAdmin?: (userId: string) => Promise<boolean>;
