@@ -433,7 +433,11 @@ describe("GitHub connects through the verified code-host connection", () => {
         state: "read",
         connections: [{ installationId: "1" }],
       })
-    ).toEqual({ kind: "connected", connectionId: null });
+    ).toEqual({
+      kind: "connected",
+      connectionId: null,
+      manageHref: "/sources/code_host%3A1",
+    });
   });
   it("a Control Plane without its GitHub sign-in is said plainly; other refusals are not", () => {
     expect(

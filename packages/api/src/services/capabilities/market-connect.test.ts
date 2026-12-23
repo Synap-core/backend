@@ -141,3 +141,42 @@ describe("marketConnectOf", () => {
     ).toEqual({ connect: null, setup: [] });
   });
 });
+
+describe("marketConnectOf: code-host://github", () => {
+  const CODE_HOST = {
+    key: "github",
+    tools: [{ name: "github", credentialRef: "code-host://github" }],
+    skills: [{ name: "github_pr_get", requires: ["github"] }],
+  };
+
+  it("the broker not offering GitHub, or being absent, asks no setup (it is not a broker account)", () => {
+    expect(
+      marketConnectOf(CODE_HOST, live({ available: new Set(["notion"]) })).setup
+    ).toEqual([]);
+    expect(marketConnectOf(CODE_HOST, live({ broker: false })).setup).toEqual(
+      []
+    );
+  });
+
+  it("marks the way as the verified GitHub connection, and a broker way is not", () => {
+    expect(marketConnectWays(CODE_HOST)[0]).toMatchObject({
+      provider: "github",
+      codeHost: true,
+    });
+    expect(marketConnectWays(GITHUB)[0]!.codeHost).toBeUndefined();
+  });
+
+  it("is connected when the code-host read lists github", () => {
+    const { connect } = marketConnectOf(
+      CODE_HOST,
+      live({ connected: new Set(["github"]) })
+    );
+    expect(connect?.connected).toBe(true);
+  });
+
+  it("control: a broker GitHub still asks the setup it always did", () => {
+    expect(marketConnectOf(GITHUB, live({ broker: false })).setup).toEqual([
+      { need: "no_broker", provider: "github", who: "admin" },
+    ]);
+  });
+});
