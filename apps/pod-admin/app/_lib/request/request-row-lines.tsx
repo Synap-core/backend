@@ -134,6 +134,8 @@ export function RequestRowLines({
   trail,
   titleSlot,
   hero,
+  detail,
+  answerSlot,
 }: {
   family: RequestFamily;
   what: readonly RequestRowPart[];
@@ -147,6 +149,10 @@ export function RequestRowLines({
   titleSlot?: (text: string) => ReactNode;
   /** The picture the request shows (`RequestRowView.hero`); absent = none. */
   hero?: LensRowHero | null;
+  /** The agent's why, under the question (`RequestRowView.detail`); absent = none. */
+  detail?: string | null;
+  /** A confirm's yes / no, on the row (`RequestRowView.answers`); absent = none. */
+  answerSlot?: ReactNode;
 }) {
   const tile = what.find((p) => p.kind === "tile");
   const title = what.find((p) => p.kind === "text" && p.role === "title");
@@ -186,7 +192,16 @@ export function RequestRowLines({
             {expiryView.label}
           </span>
         )}
+        {detail && (
+          <span
+            data-row-text="detail"
+            className="min-w-0 break-words type-meta leading-snug text-foreground/70"
+          >
+            {detail}
+          </span>
+        )}
         {trail}
+        {answerSlot && <div className="relative z-10 mt-1">{answerSlot}</div>}
         {holds.length > 0 && (
           <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-[12.5px] text-foreground/80">
             {holds.map((p, i) => (

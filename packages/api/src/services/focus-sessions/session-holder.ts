@@ -49,7 +49,7 @@
  * answer `unavailable`, never "nobody".
  */
 
-import { db, inArray, users } from "@synap/database";
+import { db, desc, inArray, playbookRuns, users } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import {
   agentDisplayName,
@@ -126,6 +126,21 @@ export type HolderSource =
   | { from: "nobody_running" };
 
 /**
+ * WHO RUNS IT when the session's newest playbook run is newer than the roster
+ * agent's runner: the run's own executor (an agent it names, else Synap AI for
+ * this playbook) and where the run stands. The roster `agent` stays the one
+ * the work was handed to.
+ */
+export interface HolderExecutor {
+  /** The agent the run names; `null` = Synap AI (the playbook's `is-agent` executor). */
+  agentUserId: string | null;
+  /** Its name, when the run names an agent and the pod knows it. */
+  name: string | null;
+  /** The run's status (`playbook_runs.status`). */
+  status: string;
+}
+
+/**
  * The process the holder's agent runs in (`session_runners`, see the header):
  * which harness, which model, which computer, in what state. Each `null` =
  * its client named none (unknown), never a default.
@@ -189,6 +204,8 @@ export interface SessionHolder {
   agent: HolderAgent | null;
   /** Where that agent runs (see the header); `null` = no runner of it was ever seen. */
   runner: HolderRunner | null;
+  /** The newer playbook run's executor, when it ran more recently than the runner. */
+  executor?: HolderExecutor;
   source: HolderSource;
   /** Nobody only: the session ended, or no agent is on it. */
   reason?: "ended" | "no_agent";
@@ -572,6 +589,142 @@ export function nameHolder(
 }
 
 /**
+ * A playbook run's own ending, as the runner it stands for (a run under its
+ * own executor leaves no `session_runners` row: its turns are the run's).
+ * `null` while it is still going (queued or running), which is no ending.
+ * Pure.
+ */
+export function playbookRunAsRunner(run: {
+  status: string;
+  startedAt: Date | string;
+  completedAt?: Date | string | null;
+  error?: string | null;
+  summary?: string | null;
+}): HolderRunner | null {
+  if (run.status === "queued" || run.status === "running") return null;
+  const verdict =
+    run.status === "completed" || run.status === "proposed"
+      ? "done"
+      : run.status === "failed"
+        ? "failed"
+        : run.status === "cancelled"
+          ? null
+          : "blocked";
+  const at = iso(run.completedAt ?? run.startedAt);
+  const reason = (run.status === "failed" ? run.error : run.summary)?.trim();
+  return {
+    harness: null,
+    model: null,
+    provider: null,
+    machineUserId: null,
+    processHost: null,
+    state: "ended",
+    stateSince: at,
+    lastSeenAt: at,
+    live: false,
+    exitCode: null,
+    verdict,
+    verdictReason: reason || null,
+    reasonCode: null,
+  };
+}
+
+/** The session's newest playbook run, as the holder reads it. */
+export interface HolderPlaybookRun {
+  status: string;
+  startedAt: Date | string;
+  completedAt?: Date | string | null;
+  error?: string | null;
+  summary?: string | null;
+  /** The agent the run was dispatched to (`runOn`), else the one that started it. */
+  agentUserId: string | null;
+  agentName?: string | null;
+}
+
+/**
+ * A handed session that nobody-running would call "Agent not running", with
+ * its newest playbook run in hand. When that run's turns are NEWER than the
+ * roster agent's runner, the run is who runs it, in its real state:
+ *   running / queued  → working (the executor named);
+ *   waiting_on_you    → the person's answer, the executor named;
+ *   ended             → the run's own ending as the last run (its verdict).
+ * Never "not running" while the run ran more recently. Otherwise the verdict
+ * is the rule's, unchanged (with the runner as before). Pure.
+ */
+export function holderWithPlaybookRun(
+  verdict: SessionHolderVerdict,
+  own: HolderRunner | null,
+  run: HolderPlaybookRun | null
+): SessionHolderVerdict {
+  const executor: HolderExecutor | null = run
+    ? {
+        agentUserId: run.agentUserId,
+        name: run.agentName?.trim() || null,
+        status: run.status,
+      }
+    : null;
+  const ended = run ? playbookRunAsRunner(run) : null;
+  const runAt = run ? (iso(run.completedAt ?? run.startedAt) ?? "") : "";
+  const ownAt = own ? (own.stateSince ?? own.lastSeenAt ?? "") : "";
+  const newer =
+    !!run && !!executor && (!own || Date.parse(runAt) > Date.parse(ownAt));
+  if (!newer || !run || !executor) {
+    return { ...verdict, runner: own };
+  }
+  if (run.status === "queued" || run.status === "running") {
+    return {
+      ...verdict,
+      kind: "agent",
+      waitKind: "agent_work",
+      since: iso(run.startedAt),
+      runner: null,
+      executor,
+      // The run is the live work; `executor` names it and its status. No new
+      // source arm: the dependents read this union exhaustively.
+      source: { from: "live", working: true },
+    };
+  }
+  if (run.status === "waiting_on_you") {
+    return {
+      ...verdict,
+      kind: "person",
+      waitKind: "answer",
+      since: runAt || verdict.since,
+      runner: null,
+      executor,
+      source: { from: "waiting_on" },
+    };
+  }
+  // Ended: the run's own ending is the last run, and it ran last.
+  return {
+    ...verdict,
+    kind: "agent",
+    waitKind: "agent_stopped",
+    since: runAt || verdict.since,
+    runner: ended,
+    executor,
+    source: { from: "live", working: false },
+  };
+}
+
+/**
+ * The newer of the agent's runner and the session's newest playbook run, as
+ * the one "last run" a page tells: a run's turns under its own executor count
+ * as much as a worker's (a run last seen 5 days ago must not hide a run that
+ * ended an hour ago). The runner wins a tie and when the run has not ended.
+ */
+export function newestRun(
+  runner: HolderRunner | null,
+  run: HolderRunner | null
+): HolderRunner | null {
+  if (!run) return runner;
+  if (!runner) return run;
+  const when = (r: HolderRunner) =>
+    Date.parse(r.stateSince ?? r.lastSeenAt ?? "") || 0;
+  return when(run) > when(runner) ? run : runner;
+}
+
+/**
  * THE holder's word for a handed session NOBODY RUNS (0497): a verdict whose
  * agent is not at work (`agent_stopped`) moves to `agent_not_running` (ball:
  * the person) when THE rule (`listSessionsNobodyRuns`) says so, and names
@@ -618,22 +771,84 @@ export async function withNobodyRunning(
       })
     )
   );
+  // The newest playbook run of each session that is about to read "not
+  // running": its own turns under its executor are a run too.
+  const moving = reads.flatMap((r) => r.sessions.map((s) => s.id));
+  const newestRunBySession = new Map<string, HolderPlaybookRun>();
+  if (moving.length > 0) {
+    const database = ctx.database ?? db;
+    const rows = await database
+      .select({
+        sessionId: playbookRuns.sessionId,
+        status: playbookRuns.status,
+        startedAt: playbookRuns.startedAt,
+        completedAt: playbookRuns.completedAt,
+        error: playbookRuns.error,
+        summary: playbookRuns.summary,
+        runOn: playbookRuns.runOn,
+        agentUserId: playbookRuns.agentUserId,
+      })
+      .from(playbookRuns)
+      .where(inArray(playbookRuns.sessionId, moving))
+      .orderBy(desc(playbookRuns.startedAt));
+    for (const r of rows) {
+      if (r.sessionId && !newestRunBySession.has(r.sessionId)) {
+        newestRunBySession.set(r.sessionId, {
+          status: r.status,
+          startedAt: r.startedAt,
+          completedAt: r.completedAt,
+          error: r.error,
+          summary: r.summary,
+          agentUserId: r.runOn?.agentUserId ?? r.agentUserId ?? null,
+        });
+      }
+    }
+    const ids = [
+      ...new Set(
+        [...newestRunBySession.values()].flatMap((r) =>
+          r.agentUserId ? [r.agentUserId] : []
+        )
+      ),
+    ];
+    if (ids.length > 0) {
+      const named = await database
+        .select({ id: users.id, name: users.name })
+        .from(users)
+        .where(inArray(users.id, ids));
+      const names = new Map(named.map((u) => [u.id, u.name]));
+      for (const r of newestRunBySession.values()) {
+        if (r.agentUserId) r.agentName = names.get(r.agentUserId) ?? null;
+      }
+    }
+  }
   for (const { sessions } of reads) {
     for (const s of sessions) {
       const v = out.get(s.id);
       if (!v) continue;
-      out.set(s.id, {
+      const own =
+        v.agentUserId === s.agentUserId
+          ? v.runner
+          : agentRunnerOf(ctx.runners.get(s.id) ?? [], s.agentUserId);
+      const notRunning: SessionHolderVerdict = {
         ...v,
-        runner:
-          v.agentUserId === s.agentUserId
-            ? v.runner
-            : agentRunnerOf(ctx.runners.get(s.id) ?? [], s.agentUserId),
         kind: "person",
         waitKind: "agent_not_running",
         agentUserId: s.agentUserId,
         since: s.since.toISOString(),
         source: { from: "nobody_running" },
-      });
+      };
+      // A run's turns under its own executor, newer than the runner, are who
+      // runs it: the line then never says "not running" over them.
+      const run = newestRunBySession.get(s.id) ?? null;
+      const ranLast = holderWithPlaybookRun(
+        { ...v, agentUserId: s.agentUserId },
+        own,
+        run
+      );
+      out.set(
+        s.id,
+        ranLast.executor ? ranLast : { ...notRunning, runner: own }
+      );
     }
   }
   return out;
