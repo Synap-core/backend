@@ -24,7 +24,7 @@ import {
 import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates";
 
 import {
-  assertSkillCanOpen,
+  assertSkillsCanOpen,
   openSkillEverywhere,
 } from "../capabilities/open-skill-everywhere.js";
 import {
@@ -70,7 +70,7 @@ export function skillReachOf(
         skillId: skill.id,
         label:
           def.scope === "pod"
-            ? `Skill "${skill.name}" can be used in every space`
+            ? `Skill "${skill.name}" can be used in every space, and its capability's tools with it`
             : `Skill "${skill.name}" can be used by everyone in its space`,
         set: { scope: def.scope as SkillScope },
       });
@@ -199,15 +199,18 @@ export async function readTemplateSkillReach(
 const opensEverywhere = (r: SkillReach) =>
   "scope" in r.set && r.set.scope === "pod";
 
-/** Throws when a ticked line could not be written, naming why. */
+/** Throws when the ticked lines could not all be written, naming why. */
 export async function assertWidenable(
   userId: string,
   reach: readonly SkillReach[],
   ticked: ReadonlySet<string>
 ): Promise<void> {
-  for (const r of reach)
-    if (ticked.has(r.id) && opensEverywhere(r))
-      await assertSkillCanOpen({ skillId: r.skillId, userId });
+  await assertSkillsCanOpen({
+    skillIds: reach
+      .filter((r) => ticked.has(r.id) && opensEverywhere(r))
+      .map((r) => r.skillId),
+    userId,
+  });
 }
 
 /** `userId`: the person who ticked them. */

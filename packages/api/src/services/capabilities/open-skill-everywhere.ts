@@ -4,8 +4,8 @@
  * A skill's `scope` alone only shows it: a run finds its tools in the acting
  * space or pod-wide, and an update finds a capability's parts in the
  * capability's own space. So the capability moves whole to pod-wide: its
- * container, its tools (their ways to connect with them), its skills and the
- * record of its keys. Nobody else gets a key: whose it is stays (`user_id`,
+ * container, its tools (their ways to connect with them), its tool servers, its
+ * skills and the record of its keys. Nobody else gets a key: whose it is stays (`user_id`,
  * `is_pod_wide`), as does every approval and grant.
  *
  * Only the skill asked for is opened. The capability's other skills keep the
@@ -19,6 +19,7 @@ import {
   and,
   capabilities,
   db,
+  drizzleSql,
   eq,
   getWorkspaceMembership,
   grantSpaceAccess,
@@ -26,6 +27,7 @@ import {
   isNull,
   links,
   liveLinkWhere,
+  mcpServers,
   ne,
   or,
   secrets,
@@ -46,6 +48,11 @@ interface Opening {
   skillId: string;
   containers: string[];
   tools: string[];
+  /** Tool servers carry no link: the capability's key names them. */
+  servers: string[];
+  homes: string[];
+  /** What becomes pod-wide, by what must stay unique there. */
+  arriving: Array<{ as: string; id: string; name: string }>;
   /** The capability's other skills: kept to the space each is in. */
   siblings: Array<{ id: string; scope: string | null; home: string | null }>;
 }
@@ -93,7 +100,10 @@ async function planOpening(
           id: capabilities.id,
           name: capabilities.name,
           workspaceId: capabilities.workspaceId,
-          templateKey: capabilities.templateKey,
+          // The column, or the record of one installed before it.
+          templateKey: drizzleSql<
+            string | null
+          >`coalesce(${capabilities.templateKey}, ${capabilities.metadata}->>'templateKey')`,
         })
         .from(capabilities)
         .where(
@@ -163,6 +173,27 @@ async function planOpening(
         .where(or(inArray(tools.id, toolIds), inArray(tools.methodOf, toolIds)))
     : [];
   const moving = toolRows.filter((t) => t.workspaceId !== null);
+  const servers = inASpace.some((c) => c.templateKey)
+    ? await reader
+        .select({
+          id: mcpServers.id,
+          slug: mcpServers.slug,
+          name: mcpServers.name,
+        })
+        .from(mcpServers)
+        .where(
+          or(
+            ...inASpace.flatMap((c) =>
+              c.templateKey && c.workspaceId
+                ? and(
+                    eq(mcpServers.workspaceId, c.workspaceId),
+                    drizzleSql`${mcpServers.metadata}->>'sourceCapability' = ${c.templateKey}`
+                  )
+                : []
+            )
+          )
+        )
+    : [];
   const siblings = partIds("skill").length
     ? await reader
         .select({
@@ -251,7 +282,22 @@ async function planOpening(
         )
         .limit(1)
     : [];
-  const taken = tool ?? container ?? sameName;
+  const [server] = servers.length
+    ? await reader
+        .select({ name: mcpServers.name })
+        .from(mcpServers)
+        .where(
+          and(
+            isNull(mcpServers.workspaceId),
+            inArray(
+              mcpServers.slug,
+              servers.map((s) => s.slug)
+            )
+          )
+        )
+        .limit(1)
+    : [];
+  const taken = tool ?? container ?? server ?? sameName;
   if (taken)
     throw cannot(
       skill.name,
@@ -262,16 +308,58 @@ async function planOpening(
     skillId: skill.id,
     containers: containers.map((c) => c.id),
     tools: moving.map((t) => t.id),
+    servers: servers.map((s) => s.id),
+    homes: [...homes],
+    arriving: [
+      ...moving.flatMap((t) => [
+        { as: `tool:${t.name}`, id: t.id, name: t.name },
+        ...(t.credentialRef
+          ? [{ as: `key:${t.credentialRef}`, id: t.id, name: t.name }]
+          : []),
+      ]),
+      ...inASpace.flatMap((c) =>
+        c.templateKey
+          ? [{ as: `capability:${c.templateKey}`, id: c.id, name: c.name }]
+          : []
+      ),
+      ...servers.map((s) => ({
+        as: `server:${s.slug}`,
+        id: s.id,
+        name: s.name,
+      })),
+      ...(skill.workspaceId
+        ? [{ as: `skill:${skill.name}`, id: skill.id, name: skill.name }]
+        : []),
+      ...siblings.flatMap((s) =>
+        s.home ? [{ as: `skill:${s.name}`, id: s.id, name: s.name }] : []
+      ),
+    ],
     siblings: siblings.map(({ id, scope, home }) => ({ id, scope, home })),
   };
 }
 
-/** Throws what the opening would refuse, before anything else is written. */
-export async function assertSkillCanOpen(input: {
-  skillId: string;
+/**
+ * Throws what opening all of these would refuse, before anything is written:
+ * each on its own, and two that would take the same place in every space (one
+ * capability installed in two spaces).
+ */
+export async function assertSkillsCanOpen(input: {
+  skillIds: readonly string[];
   userId: string;
 }): Promise<void> {
-  await planOpening(db, input);
+  const places = new Map<string, string>();
+  for (const skillId of new Set(input.skillIds)) {
+    const plan = await planOpening(db, { skillId, userId: input.userId });
+    for (const { as, id, name } of plan.arriving) {
+      const other = places.get(as);
+      if (other && other !== id)
+        throw cannot(
+          name,
+          "it is installed in more than one space. Tick only one of them"
+        );
+      places.set(as, id);
+    }
+  }
 }
 
 /** Opens it, whole or not at all. */
@@ -279,7 +367,7 @@ export async function openSkillEverywhere(input: {
   skillId: string;
   userId: string;
 }): Promise<void> {
-  await db.transaction(async (tx) => {
+  const plan = await db.transaction(async (tx) => {
     const plan = await planOpening(tx, input);
     const everywhere = { workspaceId: null, updatedAt: new Date() };
     if (plan.containers.length > 0) {
@@ -297,6 +385,11 @@ export async function openSkillEverywhere(input: {
         .update(tools)
         .set(everywhere)
         .where(inArray(tools.id, plan.tools));
+    if (plan.servers.length > 0)
+      await tx
+        .update(mcpServers)
+        .set(everywhere)
+        .where(inArray(mcpServers.id, plan.servers));
     for (const sibling of plan.siblings) {
       if (sibling.home === null) continue;
       if (sibling.scope === "workspace")
@@ -312,5 +405,12 @@ export async function openSkillEverywhere(input: {
       .update(skills)
       .set({ ...everywhere, scope: "pod" })
       .where(eq(skills.id, plan.skillId));
+    return plan;
   });
+  if (plan.servers.length > 0) {
+    // Dynamic: the channels router pulls a large graph.
+    const { invalidateMcpCache } =
+      await import("../../routers/channels/helpers.js");
+    for (const space of [null, ...plan.homes]) invalidateMcpCache(space);
+  }
 }

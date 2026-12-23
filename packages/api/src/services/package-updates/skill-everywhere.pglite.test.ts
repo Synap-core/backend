@@ -115,7 +115,7 @@ beforeEach(async () => {
   h.reconciled = 0;
   h.sent = [];
   await h.client!.exec(
-    `delete from space_access; delete from links; delete from skills; delete from secrets; delete from tools; delete from capabilities; delete from cp_catalog_cache; delete from workspace_members; delete from workspaces; delete from users;`
+    `delete from space_access; delete from links; delete from skills; delete from secrets; delete from tools; delete from mcp_servers; delete from capabilities; delete from cp_catalog_cache; delete from workspace_members; delete from workspaces; delete from users;`
   );
   for (const [id, name] of [
     [ANN, "Ann"],
@@ -303,6 +303,65 @@ describe('the tick "can be used in every space"', () => {
   it("a tool that is not the capability's own is never opened with it", async () => {
     await q(`delete from links where from_type = 'tool'`);
     expect(await refused()).toContain("which is not part of it");
+  });
+
+  it("the capability's tool server moves with it, so no update adds a second one", async () => {
+    const server = randomUUID();
+    const other = randomUUID();
+    for (const [id, slug, key] of [
+      [server, "mail-server", "mail"],
+      [other, "other-server", "other"],
+    ])
+      await q(
+        `insert into mcp_servers (id, workspace_id, slug, name, transport, metadata) values ($1,$2,$3,$3,'http',$4::jsonb)`,
+        [id, HOME, slug, JSON.stringify({ sourceCapability: key })]
+      );
+    await update([await box("send_mail")]);
+    expect(
+      await q(`select slug, workspace_id from mcp_servers order by slug`)
+    ).toEqual([
+      { slug: "mail-server", workspace_id: null },
+      { slug: "other-server", workspace_id: HOME },
+    ]);
+  });
+
+  it("a tool server of that name is in every space already: said, and nothing moves", async () => {
+    for (const space of [HOME, null])
+      await q(
+        `insert into mcp_servers (id, workspace_id, slug, name, transport, metadata) values ($1,$2,'mail-server','Mail server','http','{"sourceCapability":"mail"}'::jsonb)`,
+        [randomUUID(), space]
+      );
+    expect(await refused()).toContain('already has another "Mail server"');
+  });
+
+  it("the same capability in two spaces, both ticked: said before anything is written", async () => {
+    const cap = randomUUID();
+    const skill = randomUUID();
+    const tool = randomUUID();
+    await q(
+      `insert into capabilities (id, name, workspace_id, created_by, template_key, metadata) select $1, name, $2, created_by, template_key, metadata from capabilities where id = $3`,
+      [cap, SECOND, CAP]
+    );
+    await q(
+      `insert into tools (id, name, kind, executor, workspace_id, created_by, approved, config) values ($1,'mail','external','is-agent',$2,$3,true,'{}'::jsonb)`,
+      [tool, SECOND, ANN]
+    );
+    await q(
+      `insert into skills (id, name, kind, scope, workspace_id, user_id, approved, status) values ($1,'send_mail','declarative','workspace',$2,$3,true,'active')`,
+      [skill, SECOND, ANN]
+    );
+    await link("skill", skill, "member_of", "capability", cap);
+    await link("tool", tool, "member_of", "capability", cap);
+    const both = (await getPackageUpdatePlan("mail"))
+      .choices!.filter((c) => c.label.includes('"send_mail"'))
+      .map((c) => c.id);
+    expect(both).toHaveLength(2);
+    await expect(update(both)).rejects.toThrow("more than one space");
+    expect(h.reconciled).toBe(0);
+    expect(await homes()).toEqual(ALL(HOME));
+    // One of them is fine.
+    await update([both.find((id) => id.includes(SEND))!]);
+    expect(await homes()).toEqual(ALL(null));
   });
 
   it("a capability with playbooks stays in its space", async () => {
