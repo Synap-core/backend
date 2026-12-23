@@ -254,6 +254,8 @@ export async function reconcileWorkspacePlaybooksToTemplate(args: {
     userId: args.userId,
     workspaceId: args.workspaceId,
     workspaceRole: "owner",
+    // Read by `playbooks.update`: its activator pass starts nothing.
+    atStart: true,
   } as unknown as Context;
 
   for (const el of args.templatePlaybooks) {

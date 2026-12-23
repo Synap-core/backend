@@ -1000,6 +1000,32 @@ export async function applyPackagePostWorkspace(
         });
       }
     }
+    // A link ("when a run of X ends") declared before X in this same package
+    // was refused when its playbook was written: X was not there yet. Compile
+    // it now that everything is, under this apply's yes; a pod start no longer
+    // creates it (`applyPlaybookActivators`, `atStart`).
+    const linking = body.playbooks.flatMap((p, i) => {
+      const id = (pbs[i] as { playbookId?: string } | undefined)?.playbookId;
+      const declared =
+        p.activators ??
+        (p.subjectProfile as { activators?: unknown } | null | undefined)
+          ?.activators;
+      const links =
+        Array.isArray(declared) &&
+        declared.some((a) => (a as { on?: unknown })?.on === "run_ended");
+      return id && links ? [id] : [];
+    });
+    if (linking.length > 0) {
+      const { convergePlaybookActivatorsSafely } =
+        await import("./playbooks/playbook-activators.js");
+      for (const playbookId of linking) {
+        await convergePlaybookActivatorsSafely({
+          playbookId,
+          userId,
+          ...(agentUserId ? { agentUserId } : {}),
+        });
+      }
+    }
     result.playbooks = pbs;
   }
 

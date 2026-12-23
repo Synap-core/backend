@@ -32,7 +32,6 @@ import {
   usableInSpace,
   usableInSpaceWhere,
   withSpaceGrants,
-  workspaces,
   type SQL,
 } from "@synap/database";
 import type { PlaybookActivator } from "@synap/playbooks";
@@ -139,47 +138,6 @@ export async function resolveLinkedPlaybooks(
     if (hit) out.set(ref, hit);
   }
   return out;
-}
-
-/**
- * The live playbooks that declare a link to this one, by its id or its name,
- * each with the person its rules are attributed to (as at a pod start: its
- * space's owner, else its creator). Only candidates: which playbook a name
- * means is {@link resolveLinkedPlaybooks}'s, when the link compiles.
- */
-export async function playbooksLinkingTo(
-  playbookId: string
-): Promise<Array<{ id: string; userId: string }>> {
-  const [target] = await db
-    .select({ name: playbooks.name })
-    .from(playbooks)
-    .where(and(eq(playbooks.id, playbookId), ne(playbooks.status, "archived")))
-    .limit(1);
-  if (!target) return [];
-  const rows = await db
-    .select({
-      id: playbooks.id,
-      createdBy: playbooks.createdBy,
-      ownerId: workspaces.ownerId,
-      subjectProfile: playbooks.subjectProfile,
-    })
-    .from(playbooks)
-    .leftJoin(workspaces, eq(workspaces.id, playbooks.workspaceId))
-    .where(
-      and(
-        eq(playbooks.status, "active"),
-        ne(playbooks.id, playbookId),
-        drizzleSql`${playbooks.subjectProfile}->'activators' @> '[{"on":"run_ended"}]'::jsonb`
-      )
-    );
-  const name = target.name.toLowerCase();
-  return rows
-    .filter((r) =>
-      linkRefsOf(readPlaybookProcess(r.subjectProfile).activators).some(
-        (ref) => ref === playbookId || ref.toLowerCase() === name
-      )
-    )
-    .map((r) => ({ id: r.id, userId: r.ownerId ?? r.createdBy }));
 }
 
 /** The playbooks a playbook's stages `use` (their pinned ids). */

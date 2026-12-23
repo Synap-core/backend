@@ -60,6 +60,15 @@ vi.mock("./cp-template-client.js", () => ({
   }),
 }));
 
+/** Each activator pass a playbook write asked for: as a pod start or not. */
+const passes = vi.hoisted(() => [] as boolean[]);
+vi.mock("../playbooks/playbook-activators.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  convergePlaybookActivatorsSafely: async (i: { atStart?: boolean }) => {
+    passes.push(i.atStart === true);
+  },
+}));
+
 import { pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
 import {
   containersWithChangedTemplates,
@@ -248,7 +257,7 @@ describe("what a new version starts by itself waits for a person", () => {
 
   beforeEach(async () => {
     await h.client!.exec(
-      `delete from automations; delete from capabilities; delete from workspaces; delete from workspace_members; delete from users; delete from skills; delete from links;`
+      `delete from automations; delete from playbooks; delete from capabilities; delete from workspaces; delete from workspace_members; delete from users; delete from skills; delete from links;`
     );
     await q(`insert into users (id, email) values ($1, 'o@x.test')`, [U]);
     await q(
@@ -302,8 +311,10 @@ describe("what a new version starts by itself waits for a person", () => {
   });
 
   it("the rest of a new version lands at a start; the automation a person deleted does not come back", async () => {
+    passes.length = 0;
     h.templates.set("pack", {
       ...h.templates.get("pack")!,
+      playbooks: [{ name: "By hand", goalTemplate: "Work", status: "active" }],
       skills: [
         {
           name: "Notes",
@@ -317,6 +328,8 @@ describe("what a new version starts by itself waits for a person", () => {
     const report = await reconcileCapabilitiesToTemplates();
     expect(report.conflicts).toEqual([]);
     expect(report.applied.map((a) => a.name)).toEqual(["pack"]);
+    // The trigger-less playbook it brought was created as a start's write.
+    expect(passes).toEqual([true]);
     expect((await q<{ name: string }>(`select name from skills`)).rows).toEqual(
       [{ name: "Notes" }]
     );

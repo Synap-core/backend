@@ -358,6 +358,8 @@ async function missingSelfStarters(
 function buildContainerCtx(container: {
   createdBy: string;
   workspaceId: string | null;
+  /** An automatic pass: a playbook it creates starts nothing by itself. */
+  atStart: boolean;
 }): Context {
   return {
     db,
@@ -365,6 +367,7 @@ function buildContainerCtx(container: {
     userId: container.createdBy,
     workspaceId: container.workspaceId,
     workspaceRole: "owner",
+    atStart: container.atStart,
   } as unknown as Context;
 }
 
@@ -848,6 +851,7 @@ export async function reconcileCapabilitiesToTemplates(
         buildContainerCtx({
           createdBy: container.createdBy,
           workspaceId: container.workspaceId,
+          atStart: opts.applyNotifyPolicy !== true,
         }),
         // An official template (the comparator's `expected` assumes the same).
         // A person's Apply approves the new version: what they turned on

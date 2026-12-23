@@ -453,4 +453,66 @@ describe("a template update reaches an existing space's playbooks", () => {
     expect(rows.get("Win a deal")).toHaveLength(1);
     expect(rows.get("Old review")).toHaveLength(1);
   });
+
+  it("a pod start that writes a playbook through `playbooks.update` still starts nothing", async () => {
+    const def = {
+      name: "No trigger",
+      goalTemplate: "Work",
+      subjectProfile: { profileSlug: "deal" },
+    };
+    const id = await insertInstalled(def);
+    h.converged = [];
+    h.atStart = [];
+    const report = await reconcileWorkspacePlaybooksToTemplate({
+      workspaceId: WS,
+      userId: OWNER,
+      templatePlaybooks: [
+        {
+          ...def,
+          subjectProfile: { profileSlug: "deal", statusProperty: "dealStage" },
+        },
+      ],
+      packageSlug: SLUG,
+      packageVersion: "h-v2",
+      installedAt: new Date().toISOString(),
+    });
+    expect(report.failed).toEqual([]);
+    expect(report.results[0]).toMatchObject({
+      kind: "updated",
+      applied: ["subjectProfile"],
+    });
+    expect(h.atStart).toEqual([id]);
+    expect(h.converged).toEqual([]);
+  });
+
+  it("a link declared before the playbook it follows is compiled once that one is installed", async () => {
+    h.converged = [];
+    const res = await buildApp().request("/packages/apply", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        _meta: { slug: SLUG, version: "h-v3" },
+        workspaceName: "CRM",
+        profiles: [{ slug: "deal", displayName: "Deal" }],
+        playbooks: [
+          {
+            name: "After the call",
+            goalTemplate: "Follow up",
+            subjectProfile: { profileSlug: "deal" },
+            activators: [
+              { on: "run_ended", playbook: "The call", mode: "run" },
+            ],
+          },
+          { name: "The call", goalTemplate: "Call" },
+        ],
+      }),
+    });
+    expect(res.status, await res.clone().text()).toBe(201);
+    const rows = await rowsByName();
+    const after = rows.get("After the call")![0]!.id as string;
+    const call = rows.get("The call")![0]!.id as string;
+    expect(h.converged.lastIndexOf(after)).toBeGreaterThan(
+      h.converged.indexOf(call)
+    );
+  });
 });
