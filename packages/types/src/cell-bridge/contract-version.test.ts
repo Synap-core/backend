@@ -208,8 +208,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   54: "363b76b585e3fb98a88686a2355ea0fb1809b1480a88da3cc1b0cacc5d5def8b",
   // 55: recorded from the devbox run (viewnarrow55; the Mac runs no tests).
   55: "35ffcbcd2b6a053e174a1293e0ac4b51fc92ca703ae6a2009326138b16c854b0",
-  // 57: recorded from the devbox run of this test (the Mac runs no tests).
-  57: "0000000000000000000000000000000000000000000000000000000000000000",
+  // 57: recorded from CI's run of this test on 7aaa61b2 (the Mac runs no tests).
+  57: "a0bc716625dd153b9c0b37ba74078664990c870b14e10025140556fbd8353438",
 };
 
 describe("the frame contract's version", () => {
