@@ -440,7 +440,8 @@ describe("one rule, every installed kind", () => {
       );
       await seedCache("template", subtype, "h-1");
       return (await listInstalledPackages()).filter(
-        (p) => p.kind === "workspace"
+        // Synap's defaults have their own row on every space.
+        (p) => p.kind === "workspace" && p.slug !== "base"
       );
     };
 
