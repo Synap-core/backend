@@ -32,6 +32,7 @@ import {
   CELL_BRIDGE_PROJECT_SPACE_OPS,
   CELL_BRIDGE_READ_OPS,
   CELL_BRIDGE_WRITE_OPS,
+  isCellBridgeSynapOnlyReadOp,
   FRAME_CONTEXT_RESULT_TYPE,
   FRAME_OPEN_KINDS,
   FRAME_OPEN_SLUG_KINDS,
@@ -153,6 +154,8 @@ import {
  * 57 adds a microphone for any module frame (`dictation`: the three
  * messages, the actions, states, reasons and the text's limit, and the live
  * op `dictate`, which `live` already carries).
+ * 58 adds the reads of the command bar at rest (`attention.needsYouCount`,
+ * `resources.recentOpened`, `launcher.get`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -210,6 +213,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   55: "35ffcbcd2b6a053e174a1293e0ac4b51fc92ca703ae6a2009326138b16c854b0",
   // 57: recorded from CI's run of this test on 7aaa61b2 (the Mac runs no tests).
   57: "a0bc716625dd153b9c0b37ba74078664990c870b14e10025140556fbd8353438",
+  // 58: the test's own shape code run with tsx on the merge (the Mac runs no tests).
+  58: "28b16290b6214e4ab7f48db8df6f818d3800cbc32c37e02bd2d05dfcad1f9b1e",
 };
 
 describe("the frame contract's version", () => {
@@ -558,5 +563,19 @@ describe("the frame contract at 57", () => {
       "synap:dictated",
     ]);
     expect(declaresFrameDictation([{ op: "dictate" }])).toBe(true);
+  });
+});
+
+describe("the frame contract at 58", () => {
+  it("is at least 58 from the command bar at rest on (the person's three reads; what they opened and pinned is Synap-only)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(58);
+    expect(CELL_BRIDGE_READ_OPS["attention.needsYouCount"]).toEqual([]);
+    expect(CELL_BRIDGE_READ_OPS["resources.recentOpened"]).toEqual([
+      "limit",
+      "kinds",
+    ]);
+    expect(CELL_BRIDGE_READ_OPS["launcher.get"]).toEqual([]);
+    expect(isCellBridgeSynapOnlyReadOp("resources.recentOpened")).toBe(true);
+    expect(isCellBridgeSynapOnlyReadOp("launcher.get")).toBe(true);
   });
 });

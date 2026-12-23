@@ -1301,3 +1301,64 @@ describe("a proposal filed before the door fixed its key still approves", () => 
     expect(m.applies[0].put[0].id.startsWith("shape:synap-placed-")).toBe(true);
   });
 });
+
+describe("a request names its board once: a viewId or a place, never both", () => {
+  const post = (path: string, body: unknown) =>
+    app().request(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const resources = [{ kind: "entity", entityId: ENTITY }];
+
+  it("the door by view id refuses a body place, and writes nothing", async () => {
+    const res = await post(`/whiteboards/${VIEW}/placements`, {
+      place: { kind: "pod" },
+      resources,
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "Name the board once: a viewId or a place, not both.",
+      reason: "bad_request",
+    });
+    expect(m.applies).toHaveLength(0);
+    expect(m.gateCalls).toHaveLength(0);
+  });
+
+  it("the door by place refuses a body viewId, and writes nothing", async () => {
+    const res = await post("/whiteboards/placements", {
+      place: { kind: "space", workspaceId: WS },
+      viewId: VIEW,
+      resources,
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ reason: "bad_request" });
+    expect(m.applies).toHaveLength(0);
+    expect(m.gateCalls).toHaveLength(0);
+  });
+
+  it("the door by place refuses a place that is not one", async () => {
+    const res = await post("/whiteboards/placements", {
+      place: { kind: "space" },
+      resources,
+    });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toMatch(/^place: /);
+  });
+
+  it("MCP refuses both, before any write", async () => {
+    const r = (await buildHandlers.synap_place_on_board!({
+      toolName: "synap_place_on_board",
+      args: { viewId: VIEW, place: { kind: "pod" }, resources },
+      userId: USER,
+      agentUserId: AGENT,
+      apiKeyScopes: ["mcp.write"],
+      keyWorkspaceId: null,
+    } as never)) as { isError?: boolean; content: Array<{ text?: string }> };
+    expect(r.isError).toBe(true);
+    expect(r.content.map((c) => c.text ?? "").join("")).toContain(
+      "Name the board once"
+    );
+    expect(m.applies).toHaveLength(0);
+  });
+});

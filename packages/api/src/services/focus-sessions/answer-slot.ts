@@ -370,11 +370,17 @@ export async function answerExpectedOutput(
       // never touched.
       const next =
         (param.status === "value"
-          ? retireSuppliedParamSlots(answered, [param.name], now)
+          ? retireSuppliedParamSlots(answered, Object.keys(param.values), now)
           : null) ?? answered;
       const metadata =
         param.status === "value"
-          ? withRunParam(locked.metadata, param.name, param.value)
+          ? Object.entries(param.values).reduce<
+              Record<string, unknown> | undefined
+            >(
+              (bag, [name, value]) =>
+                withRunParam(bag ?? locked.metadata, name, value),
+              undefined
+            )
           : undefined;
       await tx
         .update(focusSessions)
