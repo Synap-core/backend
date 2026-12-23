@@ -30,6 +30,8 @@ const START = "PR 4 (a start adds only types and fields)";
 const OWN = "PR 5 (a person's own playbook)";
 const AUTOMATION = "PR 6 (edited automations)";
 const ROLES = "#2540";
+/** An automation is made before the playbook it runs. */
+const INSTALL_ORDER = "#2545 (install order)";
 
 export const ROWS: EditRow[] = [
   // ── Clients ───────────────────────────────────────────────────────────────
@@ -54,6 +56,28 @@ export const ROWS: EditRow[] = [
       label: "Waiting for signature",
       category: "active",
       before: "won",
+    },
+    red: { start: START, update: STATES },
+  },
+  {
+    template: "crm",
+    edit: {
+      do: "editState",
+      kind: "deal",
+      field: "commercialStage",
+      state: "negotiating",
+      set: { category: "open" },
+    },
+    red: { start: START, update: STATES },
+  },
+  {
+    template: "crm",
+    edit: {
+      do: "editState",
+      kind: "deal",
+      field: "commercialStage",
+      state: "won",
+      set: { color: "green" },
     },
     red: { start: START, update: STATES },
   },
@@ -224,17 +248,23 @@ export const ROWS_APART: EditRow[] = [
  * One mark per template that breaks it, removed the same way.
  */
 export interface WholeSpaceRed {
+  /** The first install, before any edit, says it finished. */
+  installFinishes?: string;
   updateFinishes?: string;
   startAddsOnlyTypesAndFields?: string;
   accessNeverWider?: string;
 }
 export const WHOLE_SPACE_RED: Record<string, WholeSpaceRed> = {
   crm: { startAddsOnlyTypesAndFields: START, accessNeverWider: ROLES },
-  "content-os": { startAddsOnlyTypesAndFields: START },
+  "content-os": {
+    installFinishes: INSTALL_ORDER,
+    startAddsOnlyTypesAndFields: START,
+  },
 };
 
 export const WHOLE_SPACE_RED_APART: Record<string, WholeSpaceRed> = {
   "content-os": {
+    installFinishes: INSTALL_ORDER,
     updateFinishes: "#2544 (a board whose type was deleted)",
     startAddsOnlyTypesAndFields: START,
   },

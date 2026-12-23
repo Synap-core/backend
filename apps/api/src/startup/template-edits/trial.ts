@@ -149,6 +149,40 @@ function newFieldsOf(slug: string): string[] {
 }
 /** New fields the start did not bring: it did not do its work on the space. */
 const notBrought = new Map<string, string[]>();
+/** Templates whose first install said it did not finish, and why. */
+const unfinished = new Map<string, string>();
+/**
+ * The interrupted trial: the first yes stops half way (no playbook can be
+ * written), then a second yes. Whether each happened, per template.
+ */
+let stopFirstYes = false;
+const stopped = new Map<string, boolean>();
+const finishedAfterStop = new Map<string, boolean>();
+/** The new version's own playbooks that the space does not have. */
+async function newPlaybooksMissing(slug: string): Promise<string[]> {
+  const names = (which: "live" | "next") =>
+    (
+      (templateBody(slug, which).playbooks ?? []) as Array<{ name: string }>
+    ).map((p) => p.name);
+  const old = new Set(names("live"));
+  const have = new Set(
+    (
+      await q<{ name: string }>(
+        `select name from playbooks where workspace_id = $1`,
+        [spaces.get(slug)!.id]
+      )
+    ).map((p) => p.name)
+  );
+  return names("next").filter((n) => !old.has(n) && !have.has(n));
+}
+async function playbooksRefuse(on: boolean): Promise<void> {
+  await q(`drop trigger if exists trial_stop on playbooks`);
+  if (!on) return;
+  await q(`create or replace function trial_stop() returns trigger language plpgsql
+           as $$ begin raise exception 'the pod stopped here'; end $$`);
+  await q(`create trigger trial_stop before insert or update on playbooks
+           for each row execute function trial_stop()`);
+}
 /** Templates whose accepted update did not finish, and why. */
 const broken = new Map<string, string>();
 const notes: string[] = [];
@@ -195,6 +229,7 @@ async function play(): Promise<void> {
   for (const slug of needed) {
     let reply = await installTemplateFromCatalog({ userId: OWNER }, { slug });
     if (reply.warning) {
+      unfinished.set(slug, reply.warning);
       // What the reply tells the person to do.
       notes.push(`install ${slug}, first time: ${reply.warning}`);
       reply = await installTemplateFromCatalog({ userId: OWNER }, { slug });
@@ -246,10 +281,35 @@ async function play(): Promise<void> {
     authenticated: true,
     userId: OWNER,
   } as unknown as Context;
-  for (const slug of needed) {
-    const pkg = (await listInstalledPackages()).find(
+  const standing = async (slug: string) =>
+    (await listInstalledPackages()).find(
       (p) => p.kind === "workspace" && p.slug === slug
     );
+  if (stopFirstYes) {
+    await playbooksRefuse(true);
+    for (const slug of templates) {
+      const pkg = await standing(slug);
+      let said = "";
+      if (pkg?.hasUpdate === true)
+        try {
+          const reply = await applyPackageUpdate(ctx, {
+            slug,
+            expectedVersion: pkg.latestVersion!,
+          });
+          said = (reply as { warning?: string }).warning ?? "";
+        } catch (err) {
+          said = (err as Error).message;
+        }
+      stopped.set(
+        slug,
+        said !== "" && (await newPlaybooksMissing(slug)).length > 0
+      );
+      notes.push(`first yes ${slug}, stopped: ${said || "it finished"}`);
+    }
+    await playbooksRefuse(false);
+  }
+  for (const slug of needed) {
+    const pkg = await standing(slug);
     if (pkg?.hasUpdate !== true) {
       notes.push(
         `update ${slug}: none offered after the start (${pkg?.installedVersion} → ${pkg?.latestVersion}${pkg?.reason ? `, ${pkg.reason}` : ""})`
@@ -275,6 +335,12 @@ async function play(): Promise<void> {
       broken.set(slug, (err as Error).message);
     }
   }
+  if (stopFirstYes)
+    for (const slug of templates)
+      finishedAfterStop.set(
+        slug,
+        (await newPlaybooksMissing(slug)).length === 0
+      );
   await lookAt("update", wanted);
   const updated = await photos();
 
@@ -319,6 +385,15 @@ function report(): void {
         `${slug}: ${missing.length} of ${newFieldsOf(slug).length} ${missing.join(", ")}`
     ),
     "",
+    "## First installs that did not finish",
+    ...[...unfinished].map(([slug, why]) => `${slug}: ${why}`),
+    "",
+    "## Stopped, then finished by a second yes",
+    ...[...stopped].map(
+      ([slug, was]) =>
+        `${slug}: stopped ${was}, finished ${finishedAfterStop.get(slug)}`
+    ),
+    "",
     "## Updates that did not finish",
     ...[...broken].map(([slug, why]) => `${slug}: ${why}`),
     "",
@@ -352,8 +427,10 @@ function judge(ok: boolean, mark: string | undefined, detail: string): void {
  */
 export function trial(
   theRows: EditRow[],
-  wholeSpaceRed: Record<string, WholeSpaceRed>
+  wholeSpaceRed: Record<string, WholeSpaceRed>,
+  opts: { stopFirstYes?: boolean } = {}
 ): void {
+  stopFirstYes = opts.stopFirstYes ?? false;
   rows = theRows;
   templates = [...new Set(rows.map((r) => r.template))];
   needed = withRequired();
@@ -380,6 +457,19 @@ export function trial(
         );
       }
     );
+
+    it("the first install finishes", () => {
+      judge(
+        !unfinished.has(slug),
+        wholeSpaceRed[slug]?.installFinishes,
+        unfinished.get(slug) ?? ""
+      );
+    });
+
+    it.runIf(stopFirstYes)("a stopped yes is finished by a second one", () => {
+      expect(stopped.get(slug), "the first yes was not stopped").toBe(true);
+      expect(finishedAfterStop.get(slug)).toBe(true);
+    });
 
     it("a start still brings the new fields", () => {
       // Otherwise "nothing was lost" would only say that nothing ran.
