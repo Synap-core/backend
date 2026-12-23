@@ -72,7 +72,7 @@ export const fr: Catalog<typeof en> = {
   "change.named": "Changer : choisir une autre IA que {name}",
   "link.title": "Ouvrir {name}",
   "link.body":
-    "{name} s’ouvre avec votre espace prêt à être lié. Acceptez la demande dans l’app.",
+    "{name} s’ouvre avec votre espace prêt à être lié. Acceptez la demande qui s’affiche.",
   "link.open": "Ouvrir dans {name}",
   "link.copy": "Rien ne s’est ouvert ? Copier le lien",
   "command.title": "Collez ceci dans {name}",

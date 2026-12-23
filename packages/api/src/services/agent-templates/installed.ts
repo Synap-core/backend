@@ -20,7 +20,6 @@ import {
   readAgentAccepts,
   templateRunHash,
   type AgentAccept,
-  type AgentTemplateConnect,
   type AgentTemplateHome,
   type AgentTemplateLaunch,
   type AgentTemplateReopen,
