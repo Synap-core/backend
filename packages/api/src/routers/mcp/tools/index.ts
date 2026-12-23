@@ -5127,7 +5127,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "THE write door for everything worth remembering, never classify first, send the structure you have.\n" +
+        "THE write door for everything worth remembering. Never classify first: send the structure you have.\n" +
         "• `text` alone → free text, AI-structured into the right entities (kept as provenance).\n" +
         "• `entities[]` → you already know the kind + fields (discover slugs with synap_list_profiles). `ref` is optional for a single entity.\n" +
         "• `entities[]` + `relations[]` → a graph. Refs let you link things that don't exist yet; the whole graph is ONE reviewable proposal. To link something that already exists, give it a `ref` plus `existingEntityId`.\n" +
