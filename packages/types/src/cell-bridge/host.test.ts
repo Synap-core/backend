@@ -288,10 +288,12 @@ describe("the page bridge host — what it answers", () => {
     const { posted, send } = setup(async () => ({
       text: "x".repeat(CELL_BRIDGE_MAX_ANSWER_CHARS),
     }));
-    await send(query("documents.get", { documentId: "d" }));
+    // `documents.get` carries a whole page, so it has a cap of its own.
+    await send(query("entities.list", { profileSlug: "note" }));
     expect(posted[0]!.message).toMatchObject({
       type: "synap:query:result",
       id: "q1",
+      code: "ANSWER_TOO_LARGE",
     });
     expect(String(posted[0]!.message.error)).toContain("too large");
     expect(posted[0]!.message).not.toHaveProperty("data");

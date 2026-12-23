@@ -351,6 +351,8 @@ describe("the frame contract's version", () => {
       "FORBIDDEN",
       "BAD_REQUEST",
       "FRAME_READ_UNDECLARED",
+      // Frame contract 57.
+      "ANSWER_TOO_LARGE",
     ]);
   });
 

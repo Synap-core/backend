@@ -444,13 +444,18 @@ describe("a limited key", () => {
   });
 
   it("limited to a project: no cell, and no page outside the project", async () => {
-    const grant = grantOfScope({
-      permissions: ["*.read"],
-      workspaceIds: null,
-      projectIds: [randomUUID()],
-    } as never);
-    const as = (op: string, params: Record<string, unknown>) =>
-      runWithGrant(grant, () =>
+    const grant = (projectIds: string[] | null) =>
+      grantOfScope({
+        permissions: ["*"],
+        workspaceIds: null,
+        projectIds,
+      } as never);
+    const as = (
+      op: string,
+      params: Record<string, unknown>,
+      projectIds: string[] | null = [randomUUID()]
+    ) =>
+      runWithGrant(grant(projectIds), () =>
         frameRead(
           { userId: A, authenticated: true, keyWorkspaceId: null } as never,
           {
@@ -464,6 +469,11 @@ describe("a limited key", () => {
         (answer) => ({ answer }),
         (error: unknown) => ({ error })
       );
+    // The same key with no project limit reads it: only the limit refuses.
+    expect(await as("cellInstances.get", { id: CELL_A }, null)).toHaveProperty(
+      "answer.id",
+      CELL_A
+    );
     const cell = await as("cellInstances.get", { id: CELL_A });
     expect(cell).toHaveProperty("error");
     expect(JSON.stringify(cell)).not.toContain("mine");
