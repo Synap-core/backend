@@ -101,6 +101,12 @@ vi.mock("../capabilities/resolve-workspace-template.js", () => ({
     },
   }),
 }));
+// Synap's defaults have their own suite (`base-defaults.pglite.test.ts`): here
+// every space is current with them.
+vi.mock("../template-apply/base-defaults.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  latestBaseDefaultsVersion: async () => "h-base",
+}));
 vi.mock("../../routers/workspaces.js", () => ({
   installTemplateFromCatalog: async (
     _ctx: unknown,
@@ -225,7 +231,12 @@ async function seedWorkspace(
 ) {
   await q(
     `insert into workspaces (id, name, owner_id, settings) values ($1,$2,$3,$4::jsonb)`,
-    [id, name, OWNER, JSON.stringify({ template })]
+    [
+      id,
+      name,
+      OWNER,
+      JSON.stringify({ template, baseDefaults: { version: "h-base" } }),
+    ]
   );
 }
 
@@ -361,6 +372,7 @@ describe("one rule, every installed kind", () => {
     expect(verdict).toEqual({
       "capability:calendar": false,
       "capability:gmail": true,
+      "workspace:base": false,
       "workspace:brand-library": true,
       "workspace:business-model": true,
       "workspace:crm": null,
