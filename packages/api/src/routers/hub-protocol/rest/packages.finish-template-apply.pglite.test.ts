@@ -28,6 +28,8 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
   proposedName: "Qualify a lead",
+  /** What the data-change reader answers (a not-yet-agreed change). */
+  pending: [] as unknown[],
   filedProposalId: "",
   /** Spaces the layer-1 re-sync ran on. */
   resynced: [] as string[],
@@ -53,7 +55,7 @@ vi.mock("@synap/database", async (importOriginal) => {
     // only gates `unlisted`, not drift).
     getCatalogSyncStamps: async () => ({}),
     // An update re-hit reads pending data changes (Contract C): none here.
-    pendingTemplateDataChanges: async () => [],
+    pendingTemplateDataChanges: async () => h.pending,
     // The create/resume core, following its contract (pinned on the REAL core
     // by @synap/database `create-workspace-hands-back-stamp.pglite.test.ts`):
     // the space is left "pending", the version is handed back, never written.
@@ -449,5 +451,51 @@ describe("the ONE finisher writes the stamp and active only on convergence", () 
     });
     expect(landed.state).toBe("converged");
     expect(await ledger()).toMatchObject({ version: "h-g", installedAt: "t0" });
+  });
+
+  it("(3b) a pack's FIRST install is not held by a pending data change; its update is", async () => {
+    const { id } = await space();
+    h.pending = [
+      { opKey: "x.change", destructive: false, affected: 1, counts: {} },
+    ];
+    try {
+      const pendingPack = { slug: "grants2", version: "h-1" };
+      const ledger = async () =>
+        (
+          (await space()).settings.installedPacks as Array<{
+            slug: string;
+            version?: string;
+          }>
+        ).find((p) => p.slug === "grants2")!;
+      // As compose leaves it DURING the first install: recorded, no version.
+      await q(
+        `update workspaces set settings = (settings - 'template') || '{"installedPacks":[{"slug":"grants2","version":"","installedAt":"t0"}]}'::jsonb where id = $1`,
+        [id]
+      );
+      const first = await finishTemplateApply({
+        workspaceId: id,
+        userId: OWNER,
+        built: false,
+        pendingPack,
+        definition: {},
+        post: { playbooks: [{ name: "Grant", status: "created" }] },
+      });
+      expect(first.state).toBe("converged");
+      expect((await ledger()).version).toBe("h-1");
+
+      // The same pack, now carrying a version: this is an update, and waits.
+      const update = await finishTemplateApply({
+        workspaceId: id,
+        userId: OWNER,
+        built: false,
+        pendingPack: { slug: "grants2", version: "h-2" },
+        definition: {},
+        post: { playbooks: [{ name: "Grant", status: "created" }] },
+      });
+      expect((await ledger()).version).not.toBe("h-2");
+      expect(update.state).not.toBe("failed");
+    } finally {
+      h.pending = [];
+    }
   });
 });
