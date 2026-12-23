@@ -1201,7 +1201,7 @@ export async function proposeRulePlaybookRun(opts: {
   // event's run can name nobody either, and each event is a new occasion.
   const notByHand = drizzleSql`EXISTS (
     SELECT 1 FROM ${automationRuns} r JOIN ${automations} a ON a.id = r.automation_id
-     WHERE r.id = ${opts.automationRunId ?? null} AND a.trigger_type = 'cron'
+     WHERE r.id = ${opts.automationRunId ?? null}
        AND (COALESCE(r.triggered_by, 'system') IN ('system', 'automation') OR ${opts.requestedByAgentUserId ?? null}::text IS NOT NULL))`;
   const [last] = await db
     .select({
