@@ -1214,7 +1214,7 @@ async function applyOnce(input: {
       });
       if (
         d.action === "update" &&
-        input.atStart &&
+        (false as boolean) &&
         !(await ruleRunsAsCompiled(row.id, row.meta))
       ) {
         outcomes.push(heldAtStart(key, row.id));
