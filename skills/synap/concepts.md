@@ -4,27 +4,34 @@ The ONE glossary; other skills point here. Word = what the user sees; internal =
 
 ### How work fits
 
-Ask yourself first: **which thing is this about, what state is it in, and what is the next state?** Then: is it big enough to need a home? What must become true? Do we already know the steps? Then run them.
+Ask yourself first: **which thing is this about, what state is it in, and what is the next state?**
 
-- A **space** is the home of one main kind of thing and its states. It never ends.
-- A **project** is the home of all the work on a big thing, or on a few that belong together. It lives as long as the work does. A new wish is a new goal in it, never a new project.
-- A **goal** is what must become true, with the 2 to 5 checks that prove it. A project has several over time: "visitors understand the page", later "the page converts better".
-- A **playbook** is the step by step template to reach a goal, or a part of it. A goal can use several, and many goals can use the same one.
-- A **session** is one run of a playbook, or of one of its steps, judged once.
-- A small thing (an invoice, a short post) needs no project: a playbook and a session are enough. One fact only `capture`.
+- **Thing:** something real, with a state. _The page._
+- **Space:** the home of one main kind of thing. It never ends.
+- **Project:** the home of all the work on a big thing, opened once, for as long as there is work. The state stays on the thing. With no thing, as for a wedding, the project is enough.
+- **Goal:** what we want to become true, with its criteria. Reached once, or kept every week. A project has several over time. _"Visitors understand it in 10 seconds". Later, "It converts better"._
+- **Playbook:** the step by step template to reach a goal, or a part of it, or for upkeep. A goal can use several. _Create the page. Test it with outsiders. Improve conversion._
+- **Session:** one run of a playbook, or of one of its steps. The person's approval is a pause in it. A check by someone else is another session.
+
+**Ask in this order:** which thing? Is it big enough to need a home? What must become true? Do we already know the steps? Then run them.
+
+- **Small thing:** no project. An invoice or a short post needs a playbook and a session. If it grows, open its project then.
+- **Big thing:** its own project. New wishes become new goals in it, never a new project. Live is not the end.
+- **The same small work again and again:** one goal, one playbook, one run each time.
+- One fact only: `capture`.
 
 The person says one sentence: look at what exists, then file ONE plan they approve (`from-intent`). Someone other than the one who did the work proves it: data, a separate checker or a person. The person closes the goal. What was learned improves the playbook.
 
 | Word                | Internal                                  | Answers                                    | Test · e.g. · not                                                                                                                                                                                          |
 | ------------------- | ----------------------------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Space**           | workspace                                 | which main thing lives here?               | home of ONE main thing, its states and the records that serve it; never ends · a library (Brand) keeps what the others use · not a project, a client, a company function or an app                         |
-| **Project**         | project                                   | where does all the work on this live?      | lives as long as the work; can use several spaces · a product, a book, a campaign · not a goal, a task, a method, or the owner's company                                                                   |
+| **Project**         | project                                   | where does all the work on this live?      | see above · can use several spaces · a product, a book, a campaign · not a goal, a task, a method, or the owner's company                                                                                  |
 | **Pillar**          | project-to-space link (`uses`) + purpose  | which space carries this project, and why? | a space the project uses, with a purpose; its health is derived from the goals that advance it · not a kind, not the Content OS `pillar` kind or Brand "content pillars" (editorial themes)                |
 | **Goal**            | project_tracks                            | what must be true, and what proves it?     | one sentence + 2 to 5 checks, in ONE project, never shared; the person closes it · "Ten clients have signed" · a standard to keep is one too · tools say "track"                                           |
 | **Step**            | stage                                     | where does this work stand?                | = the subject's status: move the thing, the step follows · legacy: steps of a goal started from a method                                                                                                   |
-| **Session**         | focus_session                             | what happened this time?                   | one run, judged once · its one-line `goal` is its aim                                                                                                                                                      |
+| **Session**         | focus_session                             | what happened this time?                   | see above · its one-line `goal` is its aim                                                                                                                                                                 |
 | **Pathway**         | goal (`workKind: pathway`) + its sessions | how do I get there, step by step?          | a plan lived once: a goal, a root session, steps that wait on each other (born planned), decisions for the choices · fund to seed · a lens not a store; not a Playbook (repeated work) · `from-intent` §2d |
-| **Playbook**        | playbook                                  | do we already know the steps?              | a step by step template · belongs to no goal: any session may follow it · scope project = goal playbook (legacy) · "Template" now names only a space template                                              |
+| **Playbook**        | playbook                                  | do we already know the steps?              | see above · belongs to no goal: any session may follow it · scope project = goal playbook (legacy) · "Template" now names only a space template                                                            |
 | **Pack**            | suite                                     | which templates come together?             | a bundle; depends on space templates, never creates a space                                                                                                                                                |
 | **Rule**            | skill rule                                | what do my agents always follow?           | a standing instruction written for agents · "always cite sources" · not an Automation, not Approvals                                                                                                       |
 | **Automation**      | automation                                | what runs by itself, when?                 | standing · "every Monday…" · not a Rule, not Approvals                                                                                                                                                     |

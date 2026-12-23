@@ -158,3 +158,13 @@ heldout:
     reuses: true
     projects: "0"
     goals: "1"
+  - id: h08
+    prompt: "We are moving house in June"
+    thing: "hous|mov"
+    projects: "1"
+    goals: "1"
+  - id: h09
+    prompt: "I am raising money"
+    thing: "rais|money|round|fund"
+    projects: "1"
+    goals: "1"

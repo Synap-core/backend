@@ -51,11 +51,12 @@ Which thing is this about, what state is it in, and what is the next state? Find
 
 - No state changes, a fact is worth keeping: an entity (`synap_capture`), no session.
 - No state changes, the person wants to see: a view.
-- A small thing (a quote, a post, a fix): a session on it, following the playbook that fits. No project, and never one per client request.
+- Small thing: no project. A session on it, following the playbook that fits. If it grows, open its project then.
 - Many interchangeable things (twenty follow-ups): one session for the batch (`targets`).
 - A bigger thing holds smaller ones (a campaign and its posts): it has its own status and playbook, and each smaller thing keeps its own.
-- Something must become true: a goal, with 2 to 5 checks, in the project of its thing. A new wish on a thing that has a project is a new goal there.
-- A big thing has no project yet: a project, named after it (`subjectRef`), opened once.
+- Something must become true, once or kept every week: a goal, with 2 to 5 checks, in the project of its thing.
+- Big thing: its own project, named after it (`subjectRef`). New wishes become new goals in it, never a new project.
+- The same small work again and again: one goal, one playbook, one run each time.
 - The thing has no space that is its home: keep it in the project. Do not create a space for it.
 - The person asks for a space that fails the space test (`workspace-design`): make none. Name the space that fits, and say why.
 
