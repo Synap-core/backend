@@ -24,6 +24,10 @@
  *                    signed-in pod admin person only, never a key or an
  *                    agent; who and when land with the value
  *                    (`services/waits/hold-resume-evaluation.ts`).
+ *   needsYouProjection      — whether the needs-you projector is on (the pod
+ *                    setting `needsYouProjection`; absent = off).
+ *   setNeedsYouProjection   — turn it on or off: a signed-in pod admin person
+ *                    only, never a key or an agent.
  *   requestAction  — ask the host to trim the build cache, remove old release
  *                    images, or restart one service (never Postgres). Writes
  *                    a request file the host engine takes; never runs a host
@@ -38,7 +42,15 @@ import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
 import { router, podAdminProcedure } from "../trpc.js";
 import { requireUserId } from "../utils/user-scoped.js";
-import { writePodSettingsKey } from "../services/media-copy/backfill-media-copy.js";
+import {
+  readPodSettingsKey,
+  writePodSettingsKey,
+} from "../services/media-copy/backfill-media-copy.js";
+import { NEEDS_YOU_PROJECTION_SETTING } from "../services/signals/attention-projection/reactor.js";
+import {
+  NEEDS_YOU_SHADOW_SETTING,
+  type NeedsYouShadowState,
+} from "../services/signals/attention-projection/shadow.js";
 import {
   applyThresholdsPatch,
   HOST_ACTIONS,
@@ -154,6 +166,36 @@ export const podHealthRouter = router({
         userId: requireUserId(ctx.userId),
         choice: input.choice,
       });
+    }),
+
+  needsYouProjection: podAdminProcedure.query(async () => {
+    const [on, state] = await Promise.all([
+      readPodSettingsKey(NEEDS_YOU_PROJECTION_SETTING),
+      readPodSettingsKey(NEEDS_YOU_SHADOW_SETTING),
+    ]);
+    const shadow = (state as NeedsYouShadowState | null)?.shadow;
+    return {
+      enabled: on === true,
+      // The last comparison with today's read; null = none ran yet.
+      lastRun: shadow
+        ? { at: shadow.at, differences: shadow.onlyLive + shadow.onlyTable }
+        : null,
+    };
+  }),
+
+  setNeedsYouProjection: podAdminProcedure
+    .input(z.object({ enabled: z.boolean() }))
+    .mutation(async ({ ctx, input }) => {
+      assertSignedInPerson(
+        ctx,
+        "Only a pod admin signed in to pod admin can turn the needs-you projection on or off."
+      );
+      await writePodSettingsKey(NEEDS_YOU_PROJECTION_SETTING, input.enabled);
+      logger.info(
+        { userId: ctx.userId, enabled: input.enabled },
+        "needs-you projection: the pod setting was changed"
+      );
+      return { enabled: input.enabled };
     }),
 
   requestAction: podAdminProcedure

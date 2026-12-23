@@ -225,8 +225,8 @@ const READERS: Record<string, Reader> = {
     why: "a template that extends a space reads all of it",
   },
   "packages/api/src/services/workspace-retire-into.ts": {
-    reads: 1,
-    why: "moving a space off a template takes everything",
+    reads: 2,
+    why: "moving a space off a template takes everything; the other finds, by name, those the target has from its extension",
   },
   "packages/api/src/services/workspace-declared-home.ts": {
     reads: 1,
