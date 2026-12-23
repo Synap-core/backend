@@ -68,6 +68,7 @@ import {
   PERF_FORBIDDEN_MESSAGE,
   PERF_LIMITED_KEY_MESSAGE,
 } from "../perf-report.js";
+import { perfReportParams } from "../perf-report-params.js";
 
 const VERB = "perf.report";
 const OWNER = randomUUID();
@@ -167,9 +168,8 @@ describe("perf.report — arguments", () => {
         null
       )
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    expect(
-      BUILTIN_VERB_PARAM_SCHEMAS[VERB]!.safeParse({ window: "1h" }).success
-    ).toBe(false);
+    expect(BUILTIN_VERB_PARAM_SCHEMAS[VERB]).toBe(perfReportParams);
+    expect(perfReportParams.safeParse({ window: "1h" }).success).toBe(false);
   });
 
   it("an explicit window before the measurements reads nothing measured yet", async () => {
