@@ -41800,6 +41800,46 @@ export type StartStageSessionResult = ({
 	reviewUrl?: string;
 	stageKey: string | null;
 })) & StageSessionDomainOutcome;
+/**
+ * Why a playbook cannot start from this goal, or `null` when it can:
+ *   record     it works on a record this goal does not name;
+ *   no_space   nothing says which space it would run in (a pod-wide playbook,
+ *              a project in no space);
+ *   no_access  the reader may not write in the space it would run in.
+ */
+export type CriterionPlaybookBlock = "no_access" | "no_space" | "record";
+export interface CriterionPlaybook {
+	id: string;
+	name: string;
+	/** When to use it, in its author's words. */
+	description: string | null;
+	why: "declared" | "goal" | "suggested";
+	/** Its declared params: what a start must answer. */
+	params: unknown;
+	/** The space a start from here lands in. */
+	workspaceId: string | null;
+	/** The record a start from here is about: the goal's subject, where it fits. */
+	subjectId: string | null;
+	blocked: CriterionPlaybookBlock | null;
+	/**
+	 * The READER's own runs of it (sessions are owner-private): ended, and of
+	 * those the ones somebody or something graded, a goal's check included.
+	 */
+	runs: {
+		checked: number;
+		ended: number;
+	};
+}
+export interface CriterionPlaybooks {
+	criterionKey: string;
+	playbooks: CriterionPlaybook[];
+	/**
+	 * The goal's subject (its project's), for a session started with no
+	 * playbook. That start is always open to who can read the goal: a session is
+	 * their own, placed in the goal's space only where they may write.
+	 */
+	subjectId: string | null;
+}
 export type ChangeTrackParticipantsResult = {
 	participants: TrackParticipant[];
 	status: "updated";
@@ -79300,6 +79340,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: "exists" | "started";
 				track: TrackView;
 			};
+		}>;
+		criterionPlaybooks: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				criterionKey: string;
+				id: string;
+			};
+			meta: object;
+			output: CriterionPlaybooks;
 		}>;
 		get: import("@trpc/server").TRPCQueryProcedure<{
 			input: {

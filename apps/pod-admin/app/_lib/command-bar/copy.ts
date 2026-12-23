@@ -46,6 +46,7 @@ export const en = {
   "route.run.blocked": "{name} can’t run yet.",
   "route.run.notStarted": "{name} did not start.",
   "route.run.failed": "Couldn’t run the process.",
+  "route.session.alreadyOpen": "{name} is already open with the same words.",
   "route.session.failed": "Couldn’t start the session.",
   "route.keep.done": "Kept as a note in your pod.",
   "route.keep.already": "Already in your pod: it matched a note you kept.",
@@ -148,6 +149,7 @@ export const fr: Catalog<typeof en> = {
   "route.run.blocked": "{name} ne peut pas encore être lancé.",
   "route.run.notStarted": "{name} n’a pas démarré.",
   "route.run.failed": "Impossible de lancer le processus.",
+  "route.session.alreadyOpen": "{name} est déjà ouverte avec les mêmes mots.",
   "route.session.failed": "Impossible de démarrer la session.",
   "route.keep.done": "Gardée comme note dans votre pod.",
   "route.keep.already":
