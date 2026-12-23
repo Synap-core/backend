@@ -1406,7 +1406,10 @@ export const connectorsRouter = router({
    * intakes[{type, mode, state, lastArrivalAt}], state, href}`.
    * `whose: "mine"` (default) = the caller's own; `"everyone"` = pod admin only
    * (FORBIDDEN otherwise). A store whose read failed is named in `unavailable`:
-   * its rows are missing, not zero. Additive: the doors above are unchanged.
+   * its rows are missing, not zero. `services` is the same rows grouped, one
+   * entry per service (or per unattached address) with each way in as a
+   * `connections[{kind: account|key|webhook|feed, ...}]` entry. Additive: the
+   * doors above are unchanged.
    */
   sources: protectedProcedure
     .input(SourcesInputSchema)
