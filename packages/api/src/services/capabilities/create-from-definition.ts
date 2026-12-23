@@ -109,6 +109,7 @@ import {
   boxSkillMetadata,
   skillRequiresEdges,
 } from "../../routers/skills.js";
+import { skillEditNeedsApproval } from "../skills/skill-edit-approval.js";
 import {
   changedExecFieldNames,
   RE_APPROVAL_FIELDS,
@@ -480,6 +481,8 @@ export interface CreateCapabilityResult {
       status: "created" | "proposed";
       skillId: string | null;
       proposalId: string | null;
+      /** Present when an approved version stays in use meanwhile. */
+      note?: string;
     }[];
     playbooks: {
       name: string;
@@ -654,6 +657,21 @@ export function definitionSkillExecChanges(
     changed.push("metadata.proposeOnly");
   }
   return changed;
+}
+
+/** The columns a held re-apply would change: what its proposal shows. */
+function heldDefinitionEdit(
+  existing: object,
+  columns: Record<string, unknown>
+): Record<string, unknown> {
+  const live = existing as Record<string, unknown>;
+  return Object.fromEntries(
+    Object.entries(columns).filter(
+      ([k, v]) =>
+        v !== undefined &&
+        canonicalJson(v ?? null) !== canonicalJson(live[k] ?? null)
+    )
+  );
 }
 
 /** How far the applier trusts where a definition came from. */
@@ -1350,6 +1368,14 @@ export async function createCapabilityFromDefinition(
     const [existingSkill] = await db
       .select({
         id: skillsTable.id,
+        // Read for the agent hold below (`skillEditNeedsApproval`).
+        userId: skillsTable.userId,
+        workspaceId: skillsTable.workspaceId,
+        name: skillsTable.name,
+        description: skillsTable.description,
+        scope: skillsTable.scope,
+        category: skillsTable.category,
+        agentTypes: skillsTable.agentTypes,
         kind: skillsTable.kind,
         code: skillsTable.code,
         providerSpec: skillsTable.providerSpec,
@@ -1467,6 +1493,72 @@ export async function createCapabilityFromDefinition(
       // parameters/scope/category), even though its code never changed.
       if (codeContentChanged) {
         assertSkillCodeAllowed(s.kind ?? "code", s.code, s.executionMode);
+      }
+
+      // An AGENT applying a definition over an approved skill: an edit that
+      // needs a person's approval is proposed through the skill edit door, and
+      // the row is not written. An official definition is not held here: the
+      // catalog's updates (the boot reconcile, a person's Apply) keep applying
+      // as before, and an agent's `market.install` is a proposal of its own.
+      const applyingAgent =
+        getActingAgentUserId() ??
+        (ctx as { agentUserId?: string | null }).agentUserId;
+      if (
+        applyingAgent &&
+        existingSkill.approved &&
+        opts.officialSource !== true
+      ) {
+        const edit = heldDefinitionEdit(existingSkill, {
+          kind: s.kind ?? "code",
+          code: s.code ?? null,
+          providerSpec: s.providerSpec ?? undefined,
+          description: s.description,
+          parameters: s.parameters,
+          scope: s.scope ?? "pod",
+          category: s.category,
+          agentTypes: s.agentTypes,
+          executionMode: s.executionMode ?? "sync",
+          timeoutSeconds: s.timeoutSeconds ?? 30,
+          intent: resolveVerbIntent(s, knownIntents),
+          urlPatterns: projectUrlPatterns(s, readerTrust),
+          inputMap: projectInputMap(s, readerTrust),
+        });
+        const metadata = projectSkillMetadata(null, s.metadata) as
+          Record<string, unknown> | undefined;
+        const needsApproval =
+          execContentChanged ||
+          (await skillEditNeedsApproval({
+            edit: {
+              columns: edit,
+              metadata,
+              requiredToolsWidened: requiresWidened,
+            },
+            existing: existingSkill,
+            userId,
+            byAgent: true,
+          }));
+        if (needsApproval) {
+          const held = await skillsCaller.update({
+            id: existingSkill.id,
+            ...edit,
+            // The update door spells "no code" as an empty string.
+            ...("code" in edit ? { code: s.code ?? "" } : {}),
+            ...(metadata ? { metadata } : {}),
+            ...(requiredToolIds.length > 0 ? { requiredToolIds } : {}),
+            agentUserId: applyingAgent,
+          } as Parameters<typeof skillsCaller.update>[0]);
+          if (held.status === "proposed") {
+            proposals.push(held.proposalId);
+            createdSkills.push({
+              name: s.name,
+              status: "proposed",
+              skillId: existingSkill.id,
+              proposalId: held.proposalId,
+              ...(held.note ? { note: held.note } : {}),
+            });
+            continue;
+          }
+        }
       }
 
       // The demotion, unless the person applying this update approves the new

@@ -3680,6 +3680,8 @@ export function reasonToRung(reason: string): string {
       return "withdraws-persons-ask";
     case PROPOSE_REASON.RELEASES_BLOCKER_NOT_ITS_OWN:
       return "releases-blocker-not-its-own";
+    case PROPOSE_REASON.APPROVED_SKILL_EDIT:
+      return "approved-skill-edit";
     case PROPOSE_REASON.CRITERIA_CHANGE:
       return "criteria-change";
     case PROPOSE_REASON.POSSIBLE_DUPLICATE:

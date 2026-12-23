@@ -367,6 +367,8 @@ const ATTENTION_FLOOR_KEYS = [
   "WITHDRAWS_PERSONS_ASK",
   // An agent releasing a blocker it did not set (a person's or a PR's wait).
   "RELEASES_BLOCKER_NOT_ITS_OWN",
+  // An agent changing what an approved skill or rule says, runs or reaches.
+  "APPROVED_SKILL_EDIT",
   // An agent rewriting the criteria its own work is graded against.
   "CRITERIA_CHANGE",
   // A possible twin of a record or a pending proposal: a person decides.

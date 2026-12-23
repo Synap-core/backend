@@ -602,7 +602,7 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       kind: "builtin",
       scope: "pod",
       description:
-        "REVISE a standing rule via skills.updateRule, which delegates to updateRuleGoverned — gated at { rule, update } with the acting agent attributed, so an agent edit returns { status: 'proposed', proposalId }. THREE-STATE fields: `expiresAt` and `sentence` each distinguish absent (leave alone) from null (clear/remove) from a value (set/replace); `automationIds` REPLACES the bound list. `draft: true` keeps the rule in draft, false/absent activates it.",
+        "REVISE a standing rule via skills.updateRule, which delegates to updateRuleGoverned — gated at { rule, update } with the acting agent attributed, so an agent edit returns { status: 'proposed', proposalId } and the approved rule stays in use until a person approves it. THREE-STATE fields: `expiresAt` and `sentence` each distinguish absent (leave alone) from null (clear/remove) from a value (set/replace); `automationIds` REPLACES the bound list. `draft: true` keeps the rule in draft, false/absent activates it.",
       parameters: {
         type: "object",
         required: ["ruleId", "intent", "scope"],

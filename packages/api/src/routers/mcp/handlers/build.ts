@@ -2127,8 +2127,8 @@ export const buildHandlers = {
       agentUserId ?? null
     );
     // GOVERNED: the ONE skill-update door (skills.update) — gate, owner floor,
-    // and an agent body rewrite or any change to what the skill runs re-earns
-    // approval, so it never stays live.
+    // and an agent's edit of what an approved skill says, runs or reaches stays
+    // proposed while the approved version keeps serving.
     const result = await updateSkillGoverned({
       callerCtx,
       userId,
