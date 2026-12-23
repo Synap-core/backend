@@ -346,7 +346,7 @@
     ],
     "skillGroup": "core",
     "alwaysOn": false,
-    "summary": "The decision rule — is a concern a WORKSPACE (owns kinds + own team + native automations + stable) or a Facet (hat) / Project (initiative) / State (stage)? Plus the CRM corollary.",
+    "summary": "The decision rule — is it a space (home of one main thing, with states, never ends), or a role, a project, a goal, a status?",
     "delivery": {
       "autoSeed": true,
       "cliBundle": true,
@@ -521,7 +521,7 @@
     "teachesTools": [],
     "skillGroup": "core",
     "alwaysOn": true,
-    "summary": "The one glossary: workspace, project, track, step, work, template, pack, rule, approvals, tools, to review, role (one role per name, pod-wide), thing, status, pipeline, worker.",
+    "summary": "How work fits, in one paragraph, then the one glossary: project, goal, session, playbook, space, step, template, pack, rule, approvals, tools, to review, role (one role per name, pod-wide), thing, status, pipeline, worker.",
     "delivery": {
       "autoSeed": true,
       "cliBundle": true,
@@ -1165,6 +1165,28 @@
     "skillGroup": "build",
     "alwaysOn": false,
     "summary": "Cells: type vs instance, the cell block, list before generate, place / embed / attach / promote, a kind's dashboard.",
+    "delivery": {
+      "autoSeed": true,
+      "cliBundle": true,
+      "capability": null
+    }
+  },
+  "surfaces/make-a-board": {
+    "teachesTools": ["read_board", "place_on_board"],
+    "skillGroup": "build",
+    "alwaysOn": false,
+    "summary": "Before you make or change a whiteboard: is a board right, one message, layouts, what draws, spacing, colour, and looking before handing over.",
+    "delivery": {
+      "autoSeed": true,
+      "cliBundle": true,
+      "capability": null
+    }
+  },
+  "surfaces/explain-a-flow": {
+    "teachesTools": [],
+    "skillGroup": "build",
+    "alwaysOn": false,
+    "summary": "For \"show me how this works\": one page that plays the person's moments, with what works behind them underneath.",
     "delivery": {
       "autoSeed": true,
       "cliBundle": true,

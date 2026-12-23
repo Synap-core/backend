@@ -262,6 +262,16 @@ async function playbookDependants(
     if (!usableAt(a.workspaceId!))
       out.push(`automation ${quoted(a.name)} (runs it)`);
   const lower = playbook.name.toLowerCase();
+  // A link may name it by its template key (`playbook-links.ts`).
+  const [keyed] = await db
+    .select({
+      key: drizzleSql<
+        string | null
+      >`${playbooks.metadata} #>> '{marketSource,key}'`,
+    })
+    .from(playbooks)
+    .where(eq(playbooks.id, playbook.id));
+  const key = keyed?.key ?? null;
   const users = await db
     .select({
       name: playbooks.name,
@@ -275,7 +285,7 @@ async function playbookDependants(
         ne(playbooks.id, playbook.id),
         ne(playbooks.status, "archived"),
         isNotNull(playbooks.workspaceId),
-        drizzleSql`(${playbooks.stages}::text like ${mention} or lower(${playbooks.subjectProfile}::text) like ${`%${lower}%`} or ${playbooks.subjectProfile}::text like ${mention})`
+        drizzleSql`(${playbooks.stages}::text like ${mention} or lower(${playbooks.subjectProfile}::text) like ${`%${lower}%`} or ${playbooks.subjectProfile}::text like ${mention} or ${playbooks.subjectProfile}::text like ${key ? `%"${key}"%` : mention})`
       )
     );
   for (const p of users) {
@@ -289,7 +299,12 @@ async function playbookDependants(
       );
     const linksIt = linkRefsOf(
       readPlaybookProcess(p.subjectProfile).activators
-    ).some((r) => r === playbook.id || r.toLowerCase() === lower);
+    ).some(
+      (r) =>
+        r === playbook.id ||
+        r.toLowerCase() === lower ||
+        (key !== null && r === key)
+    );
     if (usesIt || linksIt)
       out.push(`playbook ${quoted(p.name)} (${usesIt ? "uses" : "links"} it)`);
   }

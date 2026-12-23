@@ -21,6 +21,7 @@ import {
 } from "../services/cells/install-cell-from-definition.js";
 import { assertOfficialDefinition } from "../services/capabilities/official-catalog-trust.js";
 import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
+import { TEMPLATE_LEVEL_HEADERS } from "@synap-core/core/template-level";
 
 function requireAdminRole(role: string | undefined | null) {
   if (!["owner", "admin"].includes(role ?? "")) {
@@ -87,7 +88,8 @@ export const cellsRouter = router({
 
       try {
         const resp = await fetch(
-          `${cpUrl}/api/marketplace/cells?q=${encodeURIComponent(cellKey)}`
+          `${cpUrl}/api/marketplace/cells?q=${encodeURIComponent(cellKey)}`,
+          { headers: TEMPLATE_LEVEL_HEADERS }
         );
         if (!resp.ok) {
           throw new TRPCError({
