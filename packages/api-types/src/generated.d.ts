@@ -5686,6 +5686,8 @@ export interface TemplatePackEntry {
 	installedAt: string;
 	/** Present = the extension is switched off on this space. Absent = on. */
 	off?: TemplatePackOff | TemplatePackOffUnreadable;
+	/** An apply of it began and has not finished: accepted again, it does. */
+	started?: true;
 }
 export interface TemplateState {
 	/**
@@ -17162,6 +17164,15 @@ export interface PackageUpdateSummary {
  * whose catalog version moved, and every one whose catalog could not be read
  * (named with the reason, never folded into "nothing waiting").
  */
+/** An old space several templates could have made: a person says which. */
+export interface SpaceToName {
+	workspaceId: string;
+	name: string;
+	templates: Array<{
+		name: string;
+		slug: string;
+	}>;
+}
 export interface PackageUpdateList {
 	updates: PackageUpdateSummary[];
 	unreadable: Array<{
@@ -17170,6 +17181,11 @@ export interface PackageUpdateList {
 		reason: string;
 		slug: string;
 	}>;
+	/**
+	 * Spaces the pod cannot name the template of, for the person who may say it
+	 * (`packageUpdates.nameTemplate`). Absent = none, or the pod's own read.
+	 */
+	spacesToName?: SpaceToName[];
 	/**
 	 * Every installed package with its verdict (`packageHasUpdate`), the ones
 	 * with no update included: what a reader lists as "up to date" or "can't
@@ -18354,6 +18370,8 @@ export interface TemplateItemsSeen {
 	added: Record<string, string>;
 	left: Record<string, {
 		label: string;
+		/** A state's part only (`statePart`): what it says here. */
+		now?: string;
 		why: TemplateItemLeft;
 	}>;
 	/** The template's views and the names it gave them before. */
@@ -18767,6 +18785,8 @@ export interface ReconcileReport {
 	 * names, one line each: a dry run's are shown to the person before their yes.
 	 */
 	alsoChanged: string[];
+	/** What the pass left out with no choice to make, and why, one line each. */
+	notAdded: string[];
 	/**
 	 * Relation defs seeded create-if-missing (keyed on `slug`), carrying full
 	 * metadata (description/isDirectional/uiHints). DISTINCT from `entityLinks`,
@@ -67376,6 +67396,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: PackageUpdateList;
+		}>;
+		nameTemplate: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				slug: string;
+				workspaceId: string;
+			};
+			meta: object;
+			output: {
+				ok: true;
+			};
 		}>;
 		pauseUpdates: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
