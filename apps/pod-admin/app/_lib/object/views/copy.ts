@@ -71,15 +71,15 @@ export const en = {
   "session.goal.choose":
     "Several goals have a check that names this playbook. File this work into one?",
   "session.goal.undo": "Undo",
-  "session.goal.undo.title": "Take this work out of “{goal}”?",
+  "session.goal.undo.title": "Take this work out of its goal?",
   "session.goal.undo.confirm": "Take it out",
   "session.goal.undo.cancel": "Cancel",
   "session.goal.undo.reopens":
-    "Open again in the goal, because only this work met them: {list}.",
+    "These checks open again, because only this work met them: {list}",
   "session.goal.undo.staysMet":
-    "Stay met, because they were accepted, but the work that met them is no longer in the goal: {list}.",
+    "These checks stay met, because they were accepted, but this work is no longer in the goal: {list}",
   "session.goal.undo.subSessions":
-    "Its sub-sessions leave the goal with it: {n}.",
+    "Sub-sessions that leave the goal with it: {n}",
   "session.goal.ended": "The goal has ended, so this work stays in it.",
   "session.goal.file": "File here",
   "session.goal.fileNamed": "File into {goal}",
@@ -413,15 +413,15 @@ export const fr: Catalog<typeof en> = {
   "session.goal.choose":
     "Plusieurs objectifs ont un critère qui nomme ce playbook. Classer ce travail dans l’un d’eux ?",
   "session.goal.undo": "Annuler",
-  "session.goal.undo.title": "Retirer ce travail de « {goal} » ?",
+  "session.goal.undo.title": "Retirer ce travail de son objectif ?",
   "session.goal.undo.confirm": "Retirer",
   "session.goal.undo.cancel": "Ne rien changer",
   "session.goal.undo.reopens":
-    "Se rouvrent dans l’objectif, car seul ce travail les remplissait : {list}.",
+    "Ces critères se rouvrent, car seul ce travail les remplissait : {list}",
   "session.goal.undo.staysMet":
-    "Restent remplis, car ils ont été acceptés, mais le travail qui les a remplis n’est plus dans l’objectif : {list}.",
+    "Ces critères restent remplis, car ils ont été acceptés, mais ce travail n’est plus dans l’objectif : {list}",
   "session.goal.undo.subSessions":
-    "Ses sous-sessions quittent l’objectif avec lui : {n}.",
+    "Sous-sessions qui quittent l’objectif avec lui : {n}",
   "session.goal.ended": "L’objectif est terminé, donc ce travail y reste.",
   "session.goal.file": "Classer ici",
   "session.goal.fileNamed": "Classer dans {goal}",

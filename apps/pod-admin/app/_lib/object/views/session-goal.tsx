@@ -86,7 +86,9 @@ export function SessionGoal({
   if (filing.status === "filed") {
     const { receiptId, undo } = filing;
     const list = (statements: string[]) =>
-      statements.map((s) => `“${s}”`).join(", ");
+      statements
+        .map((said) => `“${said.trim().replace(/\.$/, "")}”`)
+        .join(", ");
     /** What the Undo changes besides the run's own place. */
     const effects = [
       undo?.reopens.length &&
@@ -128,7 +130,7 @@ export function SessionGoal({
           isOpen={asking}
           onClose={() => setAsking(false)}
           onConfirm={() => void takeOut().then(() => setAsking(false))}
-          title={t("session.goal.undo.title", { goal: filing.goal.name })}
+          title={t("session.goal.undo.title")}
           consequence={
             <ul className="flex flex-col gap-1.5">
               {effects.map((line) => (
