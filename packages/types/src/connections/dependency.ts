@@ -224,13 +224,16 @@ export function isDependencyLinkType(
 }
 
 /**
- * `X --serves--> G`: the work X is done FOR goal G. X is a session or a
- * sub-goal (a track serving its parent goal). G is always a track. Which of
- * G's criteria a session works on is in the session's own criteria, not here.
+ * `X --serves--> G`: the work X is done FOR goal G. X is a session (optionally
+ * naming ONE of G's criteria in `links.metadata.criterionKey`) or a sub-goal
+ * (a track serving its parent goal). G is always a track.
  *
  * NOT a dependency: nothing waits on anything, so every blocker reader (they
  * read {@link DEPENDENCY_LINK_TYPES}) ignores it. Goal rollups follow it: a
  * goal's work counts the sessions filed in it OR serving it, each once.
+ *
+ * `criterionKey` is only on older links and no longer written: the session's
+ * own criteria say which of G's criteria it works on.
  */
 export const SERVES_LINK_TYPE = "serves" as const;
 

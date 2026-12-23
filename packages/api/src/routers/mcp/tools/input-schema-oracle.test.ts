@@ -142,21 +142,7 @@ const REPLY_CONVERSES =
 const PROJECT_HOSTED_ON =
   "a project can link to another pod, or to one project there (`hostedOn`, projects.metadata.hostedOn; plan team-pod-link); the `sample` description is tightened to pay for it, after the manifest was frozen";
 
-const GOAL_CRITERION =
-  "work under a goal names the goal criteria it is on (`goalCriterionKeys`), so a pass moves the goal; the texts beside it are tightened to pay for it, after the manifest was frozen";
-
 const ACCEPTED: Record<string, string> = {
-  ...Object.fromEntries(
-    [
-      "synap_start_session.properties.goalCriterionKeys",
-      "synap_start_session.properties.trackId.description",
-      "synap_start_session.properties.subjectEntityId.description",
-      "synap_start_session.properties.title.description",
-      "synap_update_session.properties.goalCriterionKeys",
-      "synap_update_session.properties.trackId.description",
-      "synap_update_session.properties.projectId.description",
-    ].map((p) => [p, GOAL_CRITERION])
-  ),
   "synap_update_project.properties.hostedOn": PROJECT_HOSTED_ON,
   "synap_update_project.properties.sample.description": PROJECT_HOSTED_ON,
   "synap_post_message.properties.cause.description": REPLY_CONVERSES,
@@ -226,6 +212,20 @@ const ACCEPTED: Record<string, string> = {
       "properties.templateId.description",
       "required",
     ].map((p) => [`synap_start_session.${p}`, LAUNCH])
+  ),
+  ...Object.fromEntries(
+    [
+      "synap_start_session.properties.goalCriterionKeys",
+      "synap_start_session.properties.trackId.description",
+      "synap_start_session.properties.subjectEntityId.description",
+      "synap_start_session.properties.title.description",
+      "synap_update_session.properties.goalCriterionKeys",
+      "synap_update_session.properties.trackId.description",
+      "synap_update_session.properties.projectId.description",
+    ].map((p) => [
+      p,
+      "work under a goal names the goal criteria it is on (`goalCriterionKeys`), so a pass moves the goal; the texts beside it are tightened to pay for it, after the manifest was frozen",
+    ])
   ),
   "synap_run_playbook.properties.playbookId.type": ALIAS_PLAYBOOK_ID,
   "synap_run_playbook.properties.parentSessionId.format": ALIAS_PARENT_FORMAT,
