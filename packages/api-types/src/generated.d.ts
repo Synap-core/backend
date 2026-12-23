@@ -34950,6 +34950,11 @@ export interface CapabilityReconcileReport {
 	/** Drift detected but re-apply could not safely resolve it (e.g. a required
 	 *  param the reconcile has no value for) — reported, never forced. */
 	conflicts: CapabilityReconcileEntry[];
+	/**
+	 * Pod-wide, switched off, beside the one a space uses: left as it is, for a
+	 * person to remove. Absent when there is none.
+	 */
+	secondCopies?: CapabilityReconcileEntry[];
 }
 /**
  * Enhance the pod at a limit (founder, 17 Dec 2026, phase session 59201ff4:
