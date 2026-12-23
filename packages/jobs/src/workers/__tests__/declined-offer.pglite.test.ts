@@ -8,8 +8,8 @@
  * still be offered: another playbook, another rule, a card nobody declined, an
  * event's rule, one fixed thing, a run with no thing.
  *
- * Stubbed: the session open/close, narration, realtime, and the output step
- * (its one write here is a plain SQL update, as the rule's own).
+ * Stubbed: the session open/close, narration, realtime, event delivery, and
+ * the ladder that judges the rule's own write (granted). The write is real.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -20,7 +20,6 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
   db: null as unknown,
-  writes: 0,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -61,26 +60,23 @@ vi.mock("../../utils/realtime-broadcast.js", () => ({
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: async () => undefined,
+  dispatchLifecycleTransition: async () => undefined,
 }));
-vi.mock("../steps/output.js", async (importOriginal) => ({
+// The write is let through: the ladder is tested where it lives.
+vi.mock("../../utils/automation-governance.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  executeOutputStep: async (
-    _data: unknown,
-    context: { loop?: { item: string } }
-  ) => {
-    h.writes += 1;
-    await h.client!.query(
-      `update entities set properties = properties || jsonb_build_object('lastSeen', $2::int), updated_at = now() where id = $1`,
-      [context.loop!.item, h.writes]
-    );
-    return { status: "updated" };
-  },
+  checkAutomationWriteOrPropose: async () => ({ granted: true }),
 }));
 
 import { is, SQL, eq } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
-import { declinedStateSet, transitionProposal } from "@synap/database";
+import {
+  buildStoredConstraints,
+  declareLifecycle,
+  declinedStateSet,
+  transitionProposal,
+} from "@synap/database";
 import { handleAutomationExecute } from "../automation-executor.js";
 import { registerPlaybookReadinessGate } from "../capability-dispatch.js";
 
@@ -127,19 +123,20 @@ const q = <T>(sql: string, params?: unknown[]) =>
 const OWNER = randomUUID();
 const WS = randomUUID();
 const LEAD_ROLE = randomUUID();
+const PERSON_KIND = randomUUID();
 
 /** Leads, each a person wearing the lead role at `new`. */
 async function leads(n: number): Promise<string[]> {
   const ids = Array.from({ length: n }, () => randomUUID());
   for (const id of ids) {
     await q(
-      `insert into entities (id, user_id, workspace_id, type, title, properties, created_at, updated_at)
-       values ($1, $2, $3, 'person', 'Lead', '{}'::jsonb, now(), now())`,
-      [id, OWNER, WS]
+      `insert into entities (id, user_id, workspace_id, type, title, profile_id, properties, created_at, updated_at)
+       values ($1, $2, $3, 'person', 'Lead', $4, '{}'::jsonb, now(), now())`,
+      [id, OWNER, WS, PERSON_KIND]
     );
     await q(
       `insert into entity_facets (id, entity_id, profile_id, user_id, status, properties, updated_at)
-       values (gen_random_uuid(), $1, $2, $3, 'new', '{"icpScore": 3}'::jsonb, now())`,
+       values (gen_random_uuid(), $1, $2, $3, 'new', '{"leadStage": "new", "icpScore": 3}'::jsonb, now())`,
       [id, LEAD_ROLE, OWNER]
     );
   }
@@ -155,11 +152,9 @@ const offer = (over: Offer = {}) => ({
 });
 
 /** loop over the items → (the rule's own write) → offer. */
-const sweep = (data: Offer, opts: { writes?: boolean } = {}) => {
+const sweep = (data: Offer, write?: Record<string, unknown>) => {
   const body = [
-    ...(opts.writes
-      ? [{ id: "mark", type: "output", data: { outputType: "entity_update" } }]
-      : []),
+    ...(write ? [{ id: "mark", type: "output", data: write }] : []),
     { id: "offer", type: "playbook_run", data },
   ];
   const chain = ["t", "loop", ...body.map((b) => b.id)];
@@ -195,14 +190,22 @@ async function rule(flow: unknown, triggerType = "cron"): Promise<string> {
 /** One tick. Answers the things a NEW card was filed about ("" = no thing). */
 async function tick(
   automationId: string,
-  items: string[] = []
+  items: string[] = [],
+  /** Who started it: nobody is the clock. */
+  by: { person?: string; agent?: string } = {}
 ): Promise<string[]> {
   const before = new Set((await cards(automationId)).map((c) => c.id));
   const runId = randomUUID();
   await q(
     `insert into automation_runs (id, automation_id, workspace_id, triggered_by, trigger_payload, status, ai_dispatch_count, started_at)
-     values ($1, $2, $3, 'system', $4::jsonb, 'running', 0, now())`,
-    [runId, automationId, WS, JSON.stringify({ items })]
+     values ($1, $2, $3, $5, $4::jsonb, 'running', 0, now())`,
+    [
+      runId,
+      automationId,
+      WS,
+      JSON.stringify({ items, at: runId }),
+      by.person ?? null,
+    ]
   );
   await handleAutomationExecute({
     data: {
@@ -213,6 +216,7 @@ async function tick(
         automationRunId: runId,
         automationId,
         chainDepth: 0,
+        ...(by.agent ? { requestedByAgentUserId: by.agent } : {}),
       },
     } as never,
   });
@@ -270,11 +274,37 @@ beforeAll(async () => {
     `insert into users (id, email, user_type) values ($1, 'o@example.test', 'human')`,
     [OWNER]
   );
+  await q(
+    `insert into profiles (id, slug, display_name, profile_kind, is_active)
+     values ($1, 'person', 'Person', 'kind', true), ($2, 'lead', 'Lead', 'role', true)`,
+    [PERSON_KIND, LEAD_ROLE]
+  );
+  const stage = randomUUID();
+  const db = h.db as Parameters<typeof declareLifecycle>[0];
+  await db.insert(schema.propertyDefs).values({
+    id: stage,
+    slug: "leadStage",
+    valueType: "string",
+    profileId: LEAD_ROLE,
+    constraints: buildStoredConstraints({
+      enumOptions: [
+        { key: "new", category: "open" },
+        { key: "researching", category: "active" },
+        { key: "outreach", category: "active" },
+      ] as never,
+    }),
+  });
+  await db
+    .insert(schema.profileProperties)
+    .values({ profileId: LEAD_ROLE, propertyDefId: stage });
+  await declareLifecycle(db, {
+    profileId: LEAD_ROLE,
+    propertySlug: "leadStage",
+  });
   registerPlaybookReadinessGate(async () => ({ ready: true }));
 }, 120_000);
 
 beforeEach(async () => {
-  h.writes = 0;
   await h.client!.exec("delete from proposals; delete from entity_facets;");
 });
 
@@ -286,12 +316,41 @@ describe("a declined thing is skipped, and the next one takes its place", () => 
     await end(r, all[0]!);
     await end(r, all[1]!);
     expect((await tick(r, all)).sort()).toEqual([all[5]!, all[6]!].sort());
-    // The step says why.
-    const { rows } = await q<{ output: unknown }>(
-      `select output from automation_step_runs where output::text like '%declined_and_unchanged%'`
+    // The run says how many it left out, and why.
+    const { rows } = await q<{ n: string }>(
+      `select output->>'declinedCount' as n from automation_step_runs
+        where output::text like '%declined_and_unchanged%'`
     );
-    expect(rows).toHaveLength(1);
+    expect(rows).toEqual([{ n: "2" }]);
   });
+});
+
+it("a thing picked through a bracket path is picked by the rule too", async () => {
+  const [lead] = await leads(1);
+  const r = await rule({
+    nodes: [
+      { id: "t", type: "trigger", data: {} },
+      {
+        id: "pick-lead",
+        type: "transform",
+        data: { expression: "{{trigger.payload.items[0]}}" },
+      },
+      {
+        id: "offer",
+        type: "playbook_run",
+        data: offer({
+          paramsMapping: { subjectId: '{{steps["pick-lead"].output.result}}' },
+        }),
+      },
+    ],
+    edges: [
+      { id: "e1", source: "t", target: "pick-lead" },
+      { id: "e2", source: "pick-lead", target: "offer" },
+    ],
+  });
+  expect(await tick(r, [lead!])).toEqual([lead]);
+  await end(r, lead!);
+  expect(await tick(r, [lead!])).toEqual([]);
 });
 
 describe("what counts as a change", () => {
@@ -343,20 +402,71 @@ describe("what counts as a change", () => {
     await end(r, lead);
     expect(await tick(r, [lead])).toEqual([]);
   });
-  it("the rule's own write, before its offer in the same run → still declined, run after run", async () => {
+  const MARK = {
+    outputType: "entity_update",
+    config: {
+      entityId: "{{loop.item}}",
+      properties: { lastSeen: "{{trigger.payload.at}}" },
+    },
+  };
+  const move = (status: string) => ({
+    outputType: "facet_update",
+    config: { entityId: "{{loop.item}}", facetSlug: "lead", status },
+  });
+  const seen = async (lead: string) =>
+    (
+      await q<{ v: string | null }>(
+        `select properties->>'lastSeen' as v from entities where id = $1`,
+        [lead]
+      )
+    ).rows[0]!.v;
+
+  it("the rule's own field write, before its offer → still declined, run after run", async () => {
     const [lead] = await leads(1);
-    const r = await rule(sweep(offer(), { writes: true }));
+    const r = await rule(sweep(offer(), MARK));
     expect(await tick(r, [lead!])).toEqual([lead]);
     await end(r, lead!);
+    const first = await seen(lead!);
     expect(await tick(r, [lead!])).toEqual([]);
     expect(await tick(r, [lead!])).toEqual([]);
-    expect(h.writes).toBe(3);
-    // A person's change still reopens it.
+    expect(await seen(lead!)).not.toBe(first);
+  });
+  it("the rule's own move of the role → still declined", async () => {
+    const [lead] = await leads(1);
+    const r = await rule(sweep(offer(), move("researching")));
+    expect(await tick(r, [lead!])).toEqual([lead]);
+    await end(r, lead!);
     await q(
-      `update entity_facets set status = 'researching' where entity_id = $1`,
+      `update automations set flow_definition = $2::jsonb where id = $1`,
+      [r, JSON.stringify(sweep(offer(), move("outreach")))]
+    );
+    expect(await tick(r, [lead!])).toEqual([]);
+    const { rows } = await q(
+      `select status from entity_facets where entity_id = $1`,
       [lead]
     );
-    expect(await tick(r, [lead!])).toEqual([lead]);
+    expect(rows).toEqual([{ status: "outreach" }]);
+  });
+  it("a person's change WHILE the rule writes is never swallowed → offered again", async () => {
+    const [lead] = await leads(1);
+    const r = await rule(sweep(offer(), MARK));
+    await tick(r, [lead!]);
+    await end(r, lead!);
+    // Lands with the rule's write, before its stamp could move on.
+    await h.client!.exec(`
+      create function person_edits() returns trigger language plpgsql as $$
+      begin
+        update entity_facets set properties = properties || '{"icpScore": 5}' where entity_id = new.id;
+        return new;
+      end $$;
+      create trigger person_edits after update on entities for each row execute function person_edits();`);
+    try {
+      expect(await tick(r, [lead!])).toEqual([lead]);
+    } finally {
+      await h.client!.exec(
+        "drop trigger person_edits on entities; drop function person_edits();"
+      );
+    }
   });
   it("a card declined before the stamp existed answers by the clock", async () => {
     const { r, lead } = await declined();
@@ -397,6 +507,14 @@ describe("what a no does not cover", () => {
     await tick(r, [lead!]);
     await end(r, lead!, to, { by });
     expect(await tick(r, [lead!])).toEqual([lead]);
+  });
+  it("a person's Run now is by hand; an agent's request is not", async () => {
+    const [lead] = await leads(1);
+    const r = await rule(sweep(offer()));
+    await tick(r, [lead!]);
+    await end(r, lead!);
+    expect(await tick(r, [lead!], { person: OWNER, agent: "a-1" })).toEqual([]);
+    expect(await tick(r, [lead!], { person: OWNER })).toEqual([lead]);
   });
   it("a rule an event starts: a new event is a new occasion", async () => {
     const [lead] = await leads(1);

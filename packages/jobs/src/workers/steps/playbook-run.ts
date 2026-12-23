@@ -39,6 +39,7 @@ import {
   type PlaybookRunMode,
 } from "@synap-core/types/automations";
 import { isTerminalSessionStatus } from "@synap-core/types/focus-sessions";
+import { parseContextPath } from "../context-path.js";
 import { resolveInputMapping, resolveTemplate } from "../template-resolve.js";
 import { findInFlightRunSession } from "../../utils/run-in-flight.js";
 import { linkWouldLoop } from "../../utils/link-lineage.js";
@@ -461,6 +462,7 @@ export async function executePlaybookRun(
       params: resolvedParams,
       subjectId: resolvedSubjectId ?? null,
       pickedByRule: subjectPickedByRule(data.paramsMapping, resolvedParams),
+      requestedByAgentUserId: automationContext.requestedByAgentUserId,
       // The rule's OWN goal and agent ride with the proposal, so the run a
       // person approves is the run the rule described — not the playbook's
       // defaults. The goal's {{mustache}} is resolved NOW, against this
@@ -775,7 +777,10 @@ function subjectPickedByRule(
 ): boolean {
   const from =
     resolved.entityId != null ? mapping?.entityId : mapping?.subjectId;
-  return typeof from === "string" && /\b(loop|steps)\./.test(from);
+  if (typeof from !== "string") return false;
+  return [...from.matchAll(/\{\{(.+?)\}\}/g)].some(([, path]) =>
+    ["loop", "steps"].includes(parseContextPath(path!)?.[0] ?? "")
+  );
 }
 
 /**

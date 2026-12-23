@@ -55,15 +55,14 @@ import {
   drizzleSql,
   callingKeyAttribution,
   automations,
+  automationRuns,
   desc,
   or,
   standsDeclinedSql,
-  declinedDataSql,
 } from "@synap/database";
 import { users } from "@synap/database/schema";
 import { resolveAgentGovernanceDecision } from "@synap/database/agent-governance";
 import { randomUUID } from "crypto";
-import { AsyncLocalStorage } from "node:async_hooks";
 import { emitSideEffects } from "@synap/events";
 import { broadcastNotification } from "./realtime-broadcast.js";
 import { createLogger } from "@synap-core/core";
@@ -1135,7 +1134,7 @@ async function proposeAutomationWrite(opts: {
  * thing came back every week and took a place from another. When the rule's
  * LAST card for this playbook and this thing is a person's no and the thing is
  * as it was at the no (`standsDeclinedSql`), nothing is filed (`declined`).
- * Never for a rule an event starts (a new event is a new occasion), nor for a
+ * Never for a run a person starts by hand, a rule an event starts (a new event is a new occasion), nor for a
  * run with no thing or one fixed thing (a weekly report, a safety check): those
  * repeat on purpose.
  */
@@ -1172,6 +1171,8 @@ export async function proposeRulePlaybookRun(opts: {
   batchSubjectKind?: string;
   /** The rule found the subject itself (a query, a loop), nothing named it. */
   pickedByRule?: boolean;
+  /** The agent that asked for this run, when one did. */
+  requestedByAgentUserId?: string | null;
 }): Promise<{
   proposalId: string;
   deduped: boolean;
@@ -1194,12 +1195,20 @@ export async function proposeRulePlaybookRun(opts: {
       : [])
   );
   const mindsDeclines = opts.pickedByRule === true && subjectId !== null;
+  // WHO STARTED THE RUN: a clock run names nobody. A person's "Run now" (or
+  // rerun) is by hand, so an earlier no does not hold it back; an agent that
+  // asks for the run is not that person. The rule must be on a clock too: an
+  // event's run can name nobody either, and each event is a new occasion.
+  const notByHand = drizzleSql`EXISTS (
+    SELECT 1 FROM ${automationRuns} r JOIN ${automations} a ON a.id = r.automation_id
+     WHERE r.id = ${opts.automationRunId ?? null} AND a.trigger_type = 'cron'
+       AND (COALESCE(r.triggered_by, 'system') IN ('system', 'automation') OR ${opts.requestedByAgentUserId ?? null}::text IS NOT NULL))`;
   const [last] = await db
     .select({
       id: proposals.id,
       status: proposals.status,
       declined: mindsDeclines
-        ? drizzleSql<boolean>`(${standsDeclinedSql()} AND EXISTS (SELECT 1 FROM ${automations} a WHERE a.id = ${automationId} AND a.trigger_type = 'cron'))`
+        ? drizzleSql<boolean>`(${standsDeclinedSql()} AND ${notByHand})`
         : drizzleSql<boolean>`false`,
     })
     .from(proposals)
@@ -1224,12 +1233,7 @@ export async function proposeRulePlaybookRun(opts: {
   if (last?.status === ProposalStatus.PENDING) {
     return { proposalId: last.id, deduped: true };
   }
-  // Declined, and only this run itself has touched the thing since.
-  if (
-    last &&
-    (last.declined ||
-      (mindsDeclines && standingDeclines.getStore()?.has(last.id)))
-  ) {
+  if (last?.declined) {
     return { proposalId: last.id, deduped: true, declined: true };
   }
 
@@ -1262,65 +1266,6 @@ export async function proposeRulePlaybookRun(opts: {
   const filed = await fileRulePlaybookRunProposal(opts, db);
   await filed.announce();
   return { proposalId: filed.proposalId, deduped: filed.deduped };
-}
-
-/** The declines that stood when the current run of a rule started. */
-const standingDeclines = new AsyncLocalStorage<ReadonlySet<string>>();
-
-/**
- * Run one pass of a rule so that ITS OWN writes never reopen a no: the declines
- * that stand when it starts still stand for its filing check, and are stamped
- * again with what the pass wrote. Only for a rule on a clock that asks before
- * it starts a playbook; any other runs untouched.
- */
-export async function keepDeclinesThroughRun<T>(
-  automation: { id: string; triggerType: string; flowDefinition: unknown },
-  run: () => Promise<T>
-): Promise<T> {
-  const nodes = (automation.flowDefinition as { nodes?: unknown } | null)
-    ?.nodes;
-  const asks =
-    automation.triggerType === "cron" &&
-    Array.isArray(nodes) &&
-    nodes.some(
-      (n: { type?: string; data?: { mode?: string } }) =>
-        n.type === "playbook_run" && n.data?.mode === "propose"
-    );
-  if (!asks) return run();
-  const standing = (
-    await db
-      .select({ id: proposals.id })
-      .from(proposals)
-      .where(
-        and(
-          eq(proposals.targetType, "playbook"),
-          eq(proposals.proposalType, "run"),
-          drizzleSql`${proposals.data}->>'automationId' = ${automation.id}`,
-          standsDeclinedSql()
-        )
-      )
-  ).map((row) => row.id);
-  if (standing.length === 0) return run();
-  try {
-    return await standingDeclines.run(new Set(standing), run);
-  } finally {
-    try {
-      await db
-        .update(proposals)
-        .set({ data: declinedDataSql() })
-        .where(
-          and(
-            inArray(proposals.id, standing),
-            eq(proposals.status, ProposalStatus.REJECTED)
-          )
-        );
-    } catch (err) {
-      logger.warn(
-        { err, automationId: automation.id },
-        "declined cards not re-stamped: a thing this run wrote on may be offered again"
-      );
-    }
-  }
 }
 
 /**

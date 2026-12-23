@@ -127,10 +127,8 @@ import {
   executeSelectStep,
   isWorkflowGuardBlocked,
 } from "./steps/control-flow.js";
-import {
-  isPolicyBlocked,
-  keepDeclinesThroughRun,
-} from "../utils/automation-governance.js";
+import { isPolicyBlocked } from "../utils/automation-governance.js";
+import { withDeclinesOfRule } from "../utils/own-write-on-declined.js";
 import { executeMessagesQueryStep } from "./steps/messages-query.js";
 import {
   executeRunsQueryStep,
@@ -1773,9 +1771,16 @@ async function executeAutomationFlow(params: {
                 );
               }
 
+              // Why a rule was quiet: things left out for an earlier no.
+              const declinedCount = iterationResults.filter(
+                (r) =>
+                  (r as { output?: { reason?: unknown } }).output?.reason ===
+                  AUTOMATION_SKIP_REASONS.declinedUnchanged
+              ).length;
               output = {
                 status: "completed",
                 itemCount: items.length,
+                ...(declinedCount > 0 ? { declinedCount } : {}),
                 bodyNodeCount: bodyNodeIds.size,
                 results: iterationResults,
               };
@@ -2792,7 +2797,7 @@ export async function handleAutomationExecute(job: {
     // as the owner can never stand for the owner's approval.
     // Its own writes on a thing a person declined are not news about it.
     await runInsideAutomationRun(() =>
-      keepDeclinesThroughRun(automation, () =>
+      withDeclinesOfRule(automation, () =>
         executeAutomationFlow({
           automationId,
           runId,

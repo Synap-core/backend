@@ -20,10 +20,34 @@ import { uuidFromTextSql } from "./uuid-from-text.js";
 
 export const DECLINED_STATE_KEY = "declinedState" as const;
 
-/** What a thing looks like now, as one text; NULL when it is gone. */
-function thingStateSql(subjectId: SQL): SQL {
-  return sql`(SELECT md5(jsonb_build_array(e.title, e.type, e.status, e.properties, (
-      SELECT jsonb_agg(jsonb_build_array(f.profile_id, f.context_entity_id, f.workspace_id, f.status, f.properties) ORDER BY f.id)
+/** Values a write sets on a thing, or on the role (`facetId`) it wears. */
+export interface ThingWrite {
+  title?: string;
+  status?: string;
+  properties?: Record<string, unknown>;
+  facetId?: string | null;
+}
+
+/**
+ * What a thing looks like now, as one text; NULL when it is gone. With `write`:
+ * what it will look like once exactly that is written.
+ */
+export function thingStateSql(subjectId: SQL, write: ThingWrite = {}): SQL {
+  const patch = sql`${JSON.stringify(write.properties ?? {})}::jsonb`;
+  const status = sql`${write.status ?? null}::text`;
+  const patched = (row: "e" | "f") =>
+    sql`COALESCE(${status}, ${sql.raw(row)}.status), COALESCE(${sql.raw(row)}.properties, '{}'::jsonb) || ${patch}`;
+  const kind = write.facetId
+    ? sql`e.status, COALESCE(e.properties, '{}'::jsonb)`
+    : patched("e");
+  const role = (values: SQL) =>
+    sql`jsonb_build_array(f.profile_id, f.context_entity_id, f.workspace_id, ${values})`;
+  const plain = role(sql`f.status, COALESCE(f.properties, '{}'::jsonb)`);
+  const roles = write.facetId
+    ? sql`CASE WHEN f.id::text = ${write.facetId}::text THEN ${role(patched("f"))} ELSE ${plain} END`
+    : plain;
+  return sql`(SELECT md5(jsonb_build_array(COALESCE(${write.title ?? null}::text, e.title), e.type, ${kind}, (
+      SELECT jsonb_agg(${roles} ORDER BY f.id)
         FROM ${entityFacets} f
        WHERE f.entity_id = e.id AND f.deleted_at IS NULL
     ))::text) FROM ${entities} e WHERE e.id = ${uuidFromTextSql(subjectId)})`;
