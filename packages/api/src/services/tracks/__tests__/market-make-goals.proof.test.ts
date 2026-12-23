@@ -13,7 +13,8 @@ const catalog = WORKSPACE_TEMPLATES as any;
 const CASES: Array<[string, string, Record<string, unknown>]> = [
   ["builder-workspace", "Create a landing page", { offer: "the bakery's box", outsiders: 4 }],
   ["builder-workspace", "Make a page convert better", { page: "the box page", unit: "orders per 100 visitors", source: "our analytics", today: 1, target: 3 }],
-  ["builder-workspace", "Ship an app or a feature", { feature: "booking" }],
+  ["builder-workspace", "Create an app", { app: "Bookings", who: "bakers" }],
+  ["builder-workspace", "Ship a feature", { feature: "booking" }],
   ["research-base", "Gather a book's sources", { book: "Bread", questions: 12 }],
   ["research-base", "Decide a question", { question: "the oven" }],
 ];
