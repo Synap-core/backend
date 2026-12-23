@@ -777,6 +777,7 @@ function subjectPickedByRule(
 ): boolean {
   const from =
     resolved.entityId != null ? mapping?.entityId : mapping?.subjectId;
+  if (typeof from === "string") return true;
   if (typeof from !== "string") return false;
   return [...from.matchAll(/\{\{(.+?)\}\}/g)].some(([, path]) =>
     ["loop", "steps"].includes(parseContextPath(path!)?.[0] ?? "")
