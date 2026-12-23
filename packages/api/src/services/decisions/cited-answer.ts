@@ -29,12 +29,13 @@ import {
 import type { SlotAsk } from "@synap/playbooks";
 import { AskSchema, ASK_LIMITS, readRoomPostMeta } from "@synap-core/types/ask";
 import { isUuid } from "@synap-core/types/property-render";
+import { DAY_MS, WEEK_MS } from "@synap-core/types/time";
 import { canUserSeeChannel } from "../../utils/channel-visibility.js";
 
 /** How old an answer may be when the agent cites it. */
-export const CITED_ANSWER_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+export const CITED_ANSWER_MAX_AGE_MS = WEEK_MS;
 /** Bounds the message read (a question answered late, a card posed late). */
-const READ_LOOKBACK_MS = 30 * 24 * 60 * 60 * 1000;
+const READ_LOOKBACK_MS = 30 * DAY_MS;
 const QUOTE_MAX = 5000;
 const WHY_MAX = 500;
 
