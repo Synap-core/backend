@@ -211,7 +211,7 @@ function rowsOf(res: unknown): Row[] {
  * child kind carries its parent's dates; the nearest declaration of a role
  * wins). Two small reads: the declarations, then the profile tree.
  */
-async function loadTemporalLinks(
+export async function loadTemporalLinks(
   db: Awaited<ReturnType<typeof getDb>>
 ): Promise<{ links: TemporalLink[]; podScopeKindIds: string[] }> {
   const declared = rowsOf(

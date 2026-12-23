@@ -53,8 +53,12 @@ vi.mock("../../../../lib/trpc", () => {
         },
         syncStatus: { useQuery: read([]) },
         allConnections: { useQuery: read(undefined) },
+        removeKeySource: {
+          useMutation: () => ({ mutate: vi.fn(), isPending: false }),
+        },
       },
       workspaces: { list: { useQuery: read([]) } },
+      useUtils: () => ({ connectors: { sources: { invalidate: vi.fn() } } }),
     },
   };
 });
@@ -88,5 +92,15 @@ describe("/sources/<id> of a key", () => {
     expect(text).toContain("Acme");
     expect(text).toContain("Nothing has arrived yet.");
     expect(text).toContain("data arrives only when Acme sends it");
+  });
+
+  it("offers a way to remove the key (it had none)", async () => {
+    await act(async () => {
+      root = createRoot(host);
+      root.render(<SourceRoute />);
+    });
+    expect(
+      host.querySelector('button[aria-label="More actions"]')
+    ).not.toBeNull();
   });
 });
