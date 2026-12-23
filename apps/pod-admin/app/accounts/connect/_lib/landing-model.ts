@@ -187,5 +187,5 @@ export function sourcesConnectPath(p: {
   if (p.proposalId) q.set("proposal", p.proposalId);
   const back = safeReturnPath(p.returnTo ?? null);
   if (back) q.set("return", back);
-  return `/sources/add?${q.toString()}`;
+  return `/accounts/connect?${q.toString()}`;
 }
