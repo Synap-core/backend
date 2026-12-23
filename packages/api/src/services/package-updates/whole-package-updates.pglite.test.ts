@@ -47,6 +47,8 @@ const h = vi.hoisted(() => ({
   template: {} as Record<string, unknown>,
   playbooks: undefined as undefined | Array<Record<string, unknown>>,
   installFails: false,
+  /** What the repositories announced on the event bus. */
+  announced: [] as string[],
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -57,6 +59,17 @@ vi.mock("@synap/database", async (importOriginal) => {
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
   const db = drizzle(client, { schema });
+  // The repositories hold the database package's own event store, bound to a
+  // real connection: without this a rename is announced to another database,
+  // or fails where there is none.
+  const { EventRepository } =
+    actual as unknown as typeof import("@synap/database");
+  vi.spyOn(EventRepository.prototype, "append").mockImplementation(
+    async (event) => {
+      h.announced.push(event.type);
+      return event as never;
+    }
+  );
   return {
     ...actual,
     db,
@@ -163,6 +176,10 @@ import { db } from "@synap/database";
 import type { Context } from "../../types/context.js";
 import { getPackageUpdatePlan, listPackageUpdates } from "./plan.js";
 import { listInstalledPackages } from "./standing.js";
+import {
+  applyItemChoices,
+  readTemplateItems,
+} from "../template-apply/template-items.js";
 import { applyPackageUpdate } from "./apply.js";
 import { refusalReasonOf } from "./refusals.js";
 import { proposalExecRegistry } from "../../routers/proposals/execution-registry.js";
@@ -657,10 +674,34 @@ describe("the names a person takes", () => {
     expect(h.installCalls).toEqual([]);
   });
 
-  it("two people update at once: both succeed, one rename each", async () => {
-    const ids = (await choices()).map((c) => c.id);
-    await Promise.all([update(ids), update(ids, SOMEONE)]);
+  it("two people take them at once: both succeed, one rename each, said once", async () => {
+    // The write itself, twice at once on ONE database. Two whole updates at
+    // once would prove less: vitest gives the second of two simultaneous
+    // `import()`s of a mocked module the real one.
+    const items = await readTemplateItems({
+      workspaceId: WS_BRAND,
+      packageSlug: "brand-library",
+      definition: h.template,
+      playbooks: h.playbooks,
+    });
+    const ids = items.names.map((n) => n.id);
+    expect(ids).toHaveLength(3);
+    await q(`delete from event_outbox`);
+    h.announced = [];
+    const take = (userId: string) =>
+      applyItemChoices({
+        userId,
+        ids,
+        spaces: [{ workspaceId: WS_BRAND, items }],
+      });
+    await Promise.all([take(OWNER), take(SOMEONE)]);
     expect(await names()).toEqual(NEW);
+    expect(h.announced).toEqual(["workspaces.update.completed"]);
+    const { rows } = await q(`select type from event_outbox order by type`);
+    expect(rows).toEqual([
+      { type: "view.update.completed" },
+      { type: "workspace.update.completed" },
+    ]);
   });
 
   it("an agent may not take them", async () => {

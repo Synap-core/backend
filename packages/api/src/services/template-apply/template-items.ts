@@ -13,7 +13,21 @@
  */
 
 import { TRPCError } from "@trpc/server";
-import type { TemplateNameChange, TemplateNamesSource } from "@synap/database";
+import {
+  applyTemplateNames,
+  db,
+  eq,
+  isUniqueViolation,
+  readTemplateNames,
+  readTemplateState,
+  rememberDeclinedItems,
+  TemplateNameMovedError,
+  WorkspaceIdentityConflictError,
+  workspaces,
+  type TemplateNameChange,
+  type TemplateNamesSource,
+} from "@synap/database";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates";
 
 export interface TemplateItems {
@@ -46,7 +60,6 @@ export async function readTemplateItems(input: {
     )
   )
     return { names: [], settled: [] };
-  const { db, readTemplateNames } = await import("@synap/database");
   const { changes, settled } = await readTemplateNames(db, {
     workspaceId: input.workspaceId,
     packageSlug: input.packageSlug,
@@ -69,8 +82,6 @@ export async function templateLayersFor(input: {
   layerOne: TemplateNamesSource & Record<string, unknown>;
   layerTwo: { playbooks?: unknown[] } & Record<string, unknown>;
 }> {
-  const { db, eq, workspaces, readTemplateState } =
-    await import("@synap/database");
   const { resolveWorkspaceTemplate } =
     await import("../capabilities/resolve-workspace-template.js");
   const { overlayDefinitionForIdentifiedBase } =
@@ -174,14 +185,6 @@ async function renameTicked(
   spaceOf: ReadonlyMap<string, string>
 ): Promise<void> {
   if (names.length === 0) return;
-  const {
-    db,
-    applyTemplateNames,
-    isUniqueViolation,
-    TemplateNameMovedError,
-    WorkspaceIdentityConflictError,
-  } = await import("@synap/database");
-  const { dispatchOwed, oweEvent } = await import("@synap/events");
   const { owed } = await applyTemplateNames(db, names, {
     userId,
     // The facts the space's and the view's own update doors owe. A kind's and
@@ -236,7 +239,6 @@ export async function applyItemChoices(input: {
     })
   );
   await renameTicked(input.userId, names, spaceOf);
-  const { db, rememberDeclinedItems } = await import("@synap/database");
   for (const { workspaceId, items } of input.spaces)
     await rememberDeclinedItems(db, workspaceId, {
       offered: items.names
