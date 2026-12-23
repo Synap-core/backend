@@ -168,3 +168,87 @@ describe("a vault import's review, one step at a time", () => {
     expect($('[data-vault-item="v-notes"]')?.dataset.vaultTicked).toBe("on");
   });
 });
+
+describe("an import's review: quality line, Approve count, why it changed", () => {
+  const withImportData = (dispositions?: Record<string, unknown>) => {
+    const p = vaultProposal(dispositions ? { dispositions } : {});
+    Object.assign(p.data, {
+      quality: {
+        score: 82,
+        summary: "Quality 82/100 — 1 warning(s); review homes.",
+        findings: [
+          { id: "hollow", severity: "warn", message: "26 hollow records" },
+        ],
+      },
+      changedBy: {
+        e0: [
+          { rule: "kind-corrected", why: "Made a Note instead of a Person." },
+        ],
+      },
+    });
+    return p;
+  };
+  const label = () => $("[data-decision-verbs]")?.textContent ?? "";
+  const counts = () => {
+    const m = /Approve (\d+) of (\d+)/.exec(label());
+    expect(m, `Approve says its count: "${label()}"`).not.toBeNull();
+    return { ticked: Number(m![1]), total: Number(m![2]) };
+  };
+  const toRecords = () => {
+    next();
+    next();
+  };
+
+  it("draws the pod's own quality line, its findings behind a disclosure", () => {
+    vaultState.proposal = withImportData();
+    mount();
+    expect($("[data-import-quality]")?.textContent).toContain("Quality 82/100");
+    // One rung away: the findings are drawn only once opened.
+    expect($("[data-import-findings]")).toBeNull();
+    press($("[data-import-quality] button"));
+    expect($("[data-import-findings]")?.textContent).toContain(
+      "26 hollow records"
+    );
+  });
+
+  it("Approve counts the items not left out, and follows an untick", () => {
+    vaultState.proposal = withImportData({});
+    mount();
+    toRecords();
+    const before = counts();
+    expect(before.total).toBeGreaterThan(before.ticked - 1);
+    // The pod answers an untick with a disposition; the page reads it again.
+    vaultState.proposal = withImportData({ e0: { status: "reject" } });
+    act(() =>
+      root!.render(
+        <ProposalReview
+          proposalId={VAULT_IDS.PROPOSAL}
+          identity="Grace"
+          details
+        />
+      )
+    );
+    const after = counts();
+    expect(after.total).toBe(before.total);
+    expect(after.ticked).toBe(before.ticked - 1);
+  });
+
+  it("a card the import changed carries its reason behind one disclosure", () => {
+    vaultState.proposal = withImportData();
+    mount();
+    toRecords();
+    const card = $('[data-proposed-record="e0"]');
+    const note = card?.querySelector("[data-import-changed-by]");
+    expect(note, "the changed card has the disclosure").not.toBeNull();
+    expect(note?.textContent).toContain("Why the import changed this");
+    expect(note?.textContent).not.toContain("instead of a Person");
+    press(note!.querySelector("button") as HTMLElement);
+    expect(note?.textContent).toContain("Made a Note instead of a Person.");
+    // A card no rule touched has none.
+    expect(
+      $('[data-proposed-record="e1"]')?.querySelector(
+        "[data-import-changed-by]"
+      )
+    ).toBeNull();
+  });
+});

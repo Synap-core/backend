@@ -279,6 +279,8 @@ export const DynamicFormFieldSchema = z.object({
     .optional(),
   required: z.boolean().optional(),
   help: z.string().optional(),
+  /** The value the field opens with: already known, the person may change it. */
+  initial: z.union([z.string().max(2_000), z.number(), z.boolean()]).optional(),
 });
 export type DynamicFormField = z.infer<typeof DynamicFormFieldSchema>;
 
@@ -1793,6 +1795,7 @@ export {
   PLAYBOOK_PARAM_FIELD_TYPE,
   playbookParamFieldType,
   playbookParamAsk,
+  playbookParamField,
   type PlaybookParamTypeName,
   type PlaybookParamLike,
 } from "./param.js";
