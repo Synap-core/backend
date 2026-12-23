@@ -477,6 +477,9 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // A proposal's move that leaves an import run with every proposal
       // declined closes that run at once (`import-run-declined-reactor.ts`).
       api.registerImportRunDeclinedReactor();
+      // A fact that changes a needs-you row: one projection job (off unless
+      // the pod setting `needsYouProjection` is true).
+      api.registerNeedsYouProjectionReactor();
       // A playbook run the pod ran has closed: one job grades its criteria.
       api.registerEndedRunGradeReactor();
       // An observation (`dev.*`, `ci.*`) owed by its door: its automation
@@ -841,6 +844,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/workers/prompt-quality-cron.js");
         const { registerSessionRecapRunner } =
           await import("@synap/jobs/workers/session-recap.js");
+        const { registerNeedsYouProjector } =
+          await import("@synap/jobs/workers/needs-you-projection.js");
         const { registerSignalRouter } =
           await import("@synap/jobs/utils/proactive-post.js");
         const { registerSessionCloser, registerStoppedSessionStaler } =
@@ -1164,6 +1169,7 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           api.NotificationService.create(input)
         );
         registerSessionRecapRunner((input) => api.runSessionRecap(input));
+        registerNeedsYouProjector((fact) => api.projectNeedsYouFact(fact));
         registerSignalRouter((input) => api.routeSignal(input));
         // The 2-minute IS health cron used to only log a degraded verdict.
         // It now nudges the operator through the SAME connector-health door
