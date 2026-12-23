@@ -28,6 +28,7 @@ import {
 } from "../errors/index.js";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "../schema/index.js";
+import { refusedOptionsOf } from "../services/property-validation-service.js";
 import { stampProvenance } from "../utils/stamp-provenance.js";
 import {
   notifyFacetAttached,
@@ -200,7 +201,12 @@ export class FacetRepository extends BaseRepository<
           field: `property_${idx}`,
           message: err,
         }));
-        throw new PropertyValidationError(errors, profile.id);
+        throw new PropertyValidationError(
+          errors,
+          profile.id,
+          refusedOptionsOf(validationResult.issues),
+          lensWorkspaceId
+        );
       }
       validatedProperties = validationResult.normalized;
     }
@@ -477,7 +483,9 @@ export class FacetRepository extends BaseRepository<
             field: `property_${idx}`,
             message: err,
           })),
-          existing.profileId
+          existing.profileId,
+          refusedOptionsOf(validationResult.issues),
+          lensWorkspaceId
         );
       }
       updatedProperties = validationResult.normalized;

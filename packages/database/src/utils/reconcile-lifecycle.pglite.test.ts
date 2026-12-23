@@ -533,3 +533,60 @@ describe("reconcile fills the template's initial status", () => {
     expect((await lifecycleOf("ui-design"))?.initialStatus).toBeNull();
   });
 });
+
+describe("an update says which states it adds to a field the space has", () => {
+  const deal = (states: Array<[string, string]>): CatalogProfile => ({
+    slug: "deal-stages",
+    displayName: "Deal",
+    properties: [
+      {
+        slug: "deal-stage",
+        label: "Stage",
+        valueType: "string",
+        inputType: "select",
+        enumValues: states.map(([k]) => k),
+        enumOptions: states.map(([key, label]) => ({
+          key,
+          label,
+          category: "open",
+        })),
+      },
+    ],
+  });
+  const first: Array<[string, string]> = [["lead", "Lead"]];
+  const more: Array<[string, string]> = [
+    ["lead", "Lead"],
+    ["booked", "Meeting booked"],
+  ];
+
+  it("names each added option in the report and in the waiting line", async () => {
+    await reconcile([deal(first)]);
+    const start = await reconcile([deal(more)], { accepted: undefined });
+    expect(start.waiting).toEqual([
+      'States of "Stage" (Deal): adds "Meeting booked"',
+    ]);
+    const update = await reconcile([deal(more)], { dryRun: true });
+    expect(update.properties.enumsUpdated).toEqual([
+      {
+        profile: "deal-stages",
+        slug: "deal-stage",
+        added: [{ key: "booked", label: "Meeting booked" }],
+      },
+    ]);
+  });
+
+  it("says at most three names, then how many more", async () => {
+    await reconcile([deal(first)]);
+    const many: Array<[string, string]> = [
+      ["lead", "Lead"],
+      ...["a", "b", "c", "d", "e"].map((k): [string, string] => [
+        k,
+        k.toUpperCase(),
+      ]),
+    ];
+    const start = await reconcile([deal(many)], { accepted: undefined });
+    expect(start.waiting).toEqual([
+      'States of "Stage" (Deal): adds "A", "B", "C" and 2 more',
+    ]);
+  });
+});

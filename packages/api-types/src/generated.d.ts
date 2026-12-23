@@ -18583,10 +18583,18 @@ export interface ReconcileReport {
 			slug: string;
 			templateType: string;
 		}>;
-		/** Existing property whose enum options were synced to the template (values added). */
+		/**
+		 * Existing property whose enum options were synced to the template (values
+		 * added). `added` names each option the update brings: its key (what a
+		 * write carries) and its label.
+		 */
 		enumsUpdated: Array<{
 			profile: string;
 			slug: string;
+			added: Array<{
+				key: string;
+				label: string;
+			}>;
 		}>;
 		/**
 		 * The profile already links a POD-WIDE GLOBAL def (profile_id + workspace_id
