@@ -238,6 +238,20 @@ export function openPathForResolved(resolved: ResolvedOpen): string | null {
 }
 
 /**
+ * `target` with the bare link's `?tab=` (a goal's `progress`), which the
+ * object's own page reads: the hop through the resolver must not lose it.
+ */
+export function withLinkTab(
+  target: string | null,
+  tab: string | string[] | undefined
+): string | null {
+  if (!target || typeof tab !== "string" || !/^[a-z-]{1,40}$/.test(tab)) {
+    return target;
+  }
+  return `${target}${target.includes("?") ? "&" : "?"}tab=${tab}`;
+}
+
+/**
  * Template updates' links: `/open/update/<slug>` (one update's Review page)
  * and `/open/updates` (Marketplace › Updates), the links `synap market
  * update` and `synap_template_health` print. Not object kinds: a package is

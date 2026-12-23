@@ -228,13 +228,26 @@ async function goal(
   return res.track.id;
 }
 
-/** A run filed into the goal, owned by OWNER, carrying `keys`. */
-async function fileRun(trackId: string, keys: string[]): Promise<string> {
+/**
+ * A run filed into the goal, owned by OWNER, carrying `keys`: a key alone is
+ * `crit(key)`; a criterion is carried as given (the goal's own check).
+ */
+async function fileRun(
+  trackId: string,
+  keys: Array<string | { key: string }>
+): Promise<string> {
   const id = randomUUID();
   await q(
     `insert into focus_sessions (id, user_id, workspace_id, track_id, project_id, status, goal, criteria, expected_outputs, agent_ids, metadata, created_at, updated_at)
      values ($1, $2, $3, $4, $5, 'active', 'work', $6::jsonb, '[]'::jsonb, '{}', '{}'::jsonb, now(), now())`,
-    [id, OWNER, WS, trackId, PROJECT, JSON.stringify(keys.map(crit))]
+    [
+      id,
+      OWNER,
+      WS,
+      trackId,
+      PROJECT,
+      JSON.stringify(keys.map((k) => (typeof k === "string" ? crit(k) : k))),
+    ]
   );
   return id;
 }
@@ -471,17 +484,15 @@ describe("a goal in review reaches its judge (W5)", () => {
   });
 
   it("F1 — a goal mixing a MET measured criterion and a claimed one is in review, and its judge told", async () => {
+    const pages = {
+      ...crit("pages"),
+      check: { kind: "evidence", evidenceKey: "pages_migrated" },
+      checkKind: "measured",
+    };
     const id = await goal("Mixed", PROJECT, person(OWNER), {
-      criteria: [
-        {
-          ...crit("pages"),
-          check: { kind: "evidence", evidenceKey: "pages_migrated" },
-          checkKind: "measured",
-        },
-        crit("tone"),
-      ],
+      criteria: [pages, crit("tone")],
     });
-    const run = await fileRun(id, ["pages", "tone"]);
+    const run = await fileRun(id, [pages, "tone"]);
     // A machine check that is not the run's author passes "pages": met.
     await q(
       `insert into session_evaluations (id, session_id, user_id, criterion_key, attempt, verdict, evaluator_kind, evaluator_id, evidence, created_at)

@@ -16,7 +16,7 @@
 
 import { describe, it, expect, beforeEach } from "vitest";
 import { vi } from "vitest";
-import { createHash } from "crypto";
+import { createHash } from "node:crypto";
 import type { FlowDefinition } from "../schema/automations.js";
 
 // ── Mutable mock state (mirrors persist-assistant-reply.test.ts pattern) ──────
@@ -95,7 +95,7 @@ vi.mock("../client-pg.js", () => {
   return { getDb: async () => db, sql: {} };
 });
 
-const { reconcileWorkspaceFromDefinition } =
+const { reconcileWorkspaceFromDefinition, automationSeedHash } =
   await import("./reconcile-workspace-from-definition.js");
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
@@ -124,18 +124,13 @@ const AUTO = {
   status: "active" as const,
 };
 
-/** Recompute the door's seed hash for assertion coupling (this IS the contract). */
-function seedHashOf(auto: typeof AUTO): string {
-  const flowDefinition = auto.flowDefinition ?? { nodes: [], edges: [] };
-  return createHash("sha256")
-    .update(
-      JSON.stringify({ flowDefinition, description: auto.description ?? null })
-    )
-    .digest("hex");
-}
+/** The door's seed hash (this IS the contract). */
+const seedHashOf = (auto: typeof AUTO): string =>
+  automationSeedHash(auto.flowDefinition, auto.description);
 
 async function runWith(definition: Record<string, unknown>, dryRun = false) {
   return reconcileWorkspaceFromDefinition({
+    seedAutomations: true,
     workspaceId: "ws-1",
     userId: "user-1",
     definition,
@@ -176,6 +171,7 @@ describe("reconcile: automations (version-aware)", () => {
   it("a created automation says which package installed it; an existing one is not re-stamped", async () => {
     const run = () =>
       reconcileWorkspaceFromDefinition({
+        seedAutomations: true,
         workspaceId: "ws-1",
         userId: "user-1",
         definition: { flowAutomations: [AUTO] },
@@ -565,6 +561,7 @@ describe("reconcile: injected flow validator (AI fan-out rule)", () => {
   it("a flow the validator refuses is neither inserted nor updated, and is reported", async () => {
     existingAutomation = undefined;
     const report = await reconcileWorkspaceFromDefinition({
+      seedAutomations: true,
       workspaceId: "ws-1",
       userId: "user-1",
       definition: { flowAutomations: [AUTO] },
@@ -579,6 +576,7 @@ describe("reconcile: injected flow validator (AI fan-out rule)", () => {
 
     existingAutomation = { id: "a", version: 1, metadata: { seedVersion: 1 } };
     await reconcileWorkspaceFromDefinition({
+      seedAutomations: true,
       workspaceId: "ws-1",
       userId: "user-1",
       definition: { flowAutomations: [AUTO] },
@@ -589,6 +587,7 @@ describe("reconcile: injected flow validator (AI fan-out rule)", () => {
 
   it("a passing validator changes nothing", async () => {
     const report = await reconcileWorkspaceFromDefinition({
+      seedAutomations: true,
       workspaceId: "ws-1",
       userId: "user-1",
       definition: { flowAutomations: [AUTO] },
@@ -596,5 +595,109 @@ describe("reconcile: injected flow validator (AI fan-out rule)", () => {
     });
     expect(report.automations.created).toEqual(["Generate report"]);
     expect(report.automations.rejected).toBeUndefined();
+  });
+});
+
+describe("a space template's automations are not this pass's to write", () => {
+  const run = () =>
+    reconcileWorkspaceFromDefinition({
+      workspaceId: "ws-1",
+      userId: "u-1",
+      definition: { flowAutomations: [AUTO] } as never,
+    });
+
+  it("a pod start creates none", async () => {
+    existingAutomation = undefined;
+    captured.inserts.length = 0;
+    const report = await run();
+    expect(captured.inserts).toEqual([]);
+    expect(report.automations.created).toEqual([]);
+  });
+
+  it("a pod start leaves the flow a person edited, also one with no stamp", async () => {
+    existingAutomation = {
+      id: "a-1",
+      metadata: { templateKey: "k" },
+      version: 3,
+      flowDefinition: { nodes: [{ id: "mine" }], edges: [] },
+    };
+    captured.updates.length = 0;
+    const report = await run();
+    expect(captured.updates.some((u) => "flowDefinition" in u)).toBe(false);
+    expect(report.automations.updated).toEqual([]);
+  });
+});
+
+describe("a pod start and the pod's own report automation", () => {
+  const V2 = { ...AUTO, description: "A better report automation" };
+  /** The row as Synap seeded it, read back from jsonb (keys reordered). */
+  const seeded = (over: Record<string, unknown> = {}) => ({
+    id: "a-1",
+    version: 1,
+    status: "active",
+    description: AUTO.description,
+    triggerType: "manual",
+    triggerConfig: {},
+    flowDefinition: { edges: FLOW.edges, nodes: FLOW.nodes },
+    metadata: { seedVersion: seedHashOf(AUTO), tags: ["keep"] },
+    ...over,
+  });
+  const start = (auto: typeof AUTO) =>
+    reconcileWorkspaceFromDefinition({
+      seedAutomations: "untouched",
+      workspaceId: "ws-1",
+      userId: "user-1",
+      definition: { flowAutomations: [auto] },
+    });
+
+  it("one that is not there (new, renamed or deleted) is not created", async () => {
+    existingAutomation = undefined;
+    const report = await start(AUTO);
+    expect(captured.inserts).toEqual([]);
+    expect(report.automations.created).toEqual([]);
+  });
+
+  it("one nobody touched still improves itself", async () => {
+    existingAutomation = seeded();
+    const report = await start(V2);
+    expect(report.automations.updated).toEqual([AUTO.name]);
+    expect(captured.updates[0]).toMatchObject({
+      description: V2.description,
+      metadata: { seedVersion: seedHashOf(V2), tags: ["keep"] },
+    });
+  });
+
+  it.each([
+    ["its flow", { flowDefinition: { nodes: [{ id: "mine" }], edges: [] } }],
+    ["its description", { description: "Mine" }],
+    [
+      "its trigger",
+      { triggerType: "cron", triggerConfig: { cron: "0 9 * * *" } },
+    ],
+    ["its status (paused)", { status: "paused" }],
+    ["a stamp that proves nothing", { metadata: { seedVersion: 5 } }],
+  ])("one where a person changed %s is left as it is", async (_what, over) => {
+    existingAutomation = seeded(over);
+    const report = await start(V2);
+    expect(captured.updates).toEqual([]);
+    expect(report.automations.skipped).toEqual([AUTO.name]);
+  });
+
+  it("a row stamped by the older hash is adopted while it holds the definition, then improves", async () => {
+    const older = createHash("sha256")
+      .update(
+        JSON.stringify({
+          flowDefinition: AUTO.flowDefinition,
+          description: AUTO.description,
+        })
+      )
+      .digest("hex");
+    existingAutomation = seeded({ metadata: { seedVersion: older } });
+    await start(AUTO);
+    expect(captured.updates).toEqual([
+      { metadata: { seedVersion: seedHashOf(AUTO) } },
+    ]);
+    existingAutomation = seeded({ metadata: captured.updates[0]!.metadata });
+    expect((await start(V2)).automations.updated).toEqual([AUTO.name]);
   });
 });

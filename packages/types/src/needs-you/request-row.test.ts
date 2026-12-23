@@ -194,4 +194,65 @@ describe("requestRow — what · what it holds · who and where", () => {
     }
     expect(view.door).toEqual({ kind: "session", id: S });
   });
+
+  describe("the question, its why and a confirm's answers", () => {
+    const confirm = {
+      mode: "confirm",
+      prompt: "Ship the delivery PR to production?",
+      yes: { label: "Yes, ship it", recommended: true },
+      no: { label: "No, hold it" },
+    };
+
+    it("leads with the ask's question and says the why under it", () => {
+      const row = rowOf(
+        owed({
+          title: "Ship approval",
+          ask: confirm,
+          why: "Staging has been green for two days.",
+        } as Partial<LensNeedsYouSignal>)
+      );
+      const view = requestRow(row);
+      expect(view.what[2]).toMatchObject({
+        role: "title",
+        text: "Ship the delivery PR to production?",
+      });
+      expect(view.detail).toBe("Staging has been green for two days.");
+    });
+
+    it("puts the confirm's own yes and no on the row", () => {
+      const view = requestRow(
+        rowOf(owed({ ask: confirm } as Partial<LensNeedsYouSignal>))
+      );
+      expect(view.answers.map((a) => [a.key, a.label])).toEqual([
+        ["yes", "Yes, ship it"],
+        ["no", "No, hold it"],
+      ]);
+      expect(view.answers[0]?.recommended).toBe(true);
+    });
+
+    it("falls back to the title and draws no answers without an ask", () => {
+      const view = requestRow(rowOf(owed()));
+      expect(view.what[2]).toMatchObject({ text: "GitHub merge token" });
+      expect(view.detail).toBeNull();
+      expect(view.answers).toEqual([]);
+    });
+
+    it("draws no yes / no for a choose ask", () => {
+      const view = requestRow(
+        rowOf(
+          owed({
+            ask: {
+              mode: "choose",
+              prompt: "Which region?",
+              options: [
+                { key: "eu", label: "EU" },
+                { key: "us", label: "US" },
+              ],
+            },
+          } as Partial<LensNeedsYouSignal>)
+        )
+      );
+      expect(view.answers).toEqual([]);
+    });
+  });
 });

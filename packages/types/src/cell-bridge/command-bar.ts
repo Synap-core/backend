@@ -53,7 +53,7 @@
  * words). The host stops the recording when the bar is hidden or dismissed.
  * Audio never leaves the host: only the transcript crosses to the cell.
  *
- * `items` (frame contract 58): the host's own places and actions beside its
+ * `items` (frame contract 59): the host's own places and actions beside its
  * pages (pod admin: the person's apps, "Switch to dark"), plain data the cell
  * matches by their words and lists at rest (`atRest`). The HOST runs them:
  *
@@ -67,6 +67,21 @@
  * and writes through `synap:mutate` (the existing write ops: an agent's or a
  * cell's write stays a proposal). Nothing here writes.
  */
+
+import {
+  FRAME_DICTATED_MAX,
+  FRAME_DICTATED_REASONS,
+  FRAME_DICTATED_STATES,
+  FRAME_DICTATE_ACTIONS,
+  FRAME_DICTATION_STATES,
+  dictateActionOf,
+  dictatedFields,
+  dictatedFieldsOf,
+  type FrameDictateAction,
+  type FrameDictatedReason,
+  type FrameDictatedState,
+  type FrameDictation,
+} from "./frame-dictation.js";
 
 /** The slot's key: the bundle default, the binding's subject kind and the cells' contentKind. */
 export const COMMAND_BAR_SLOT = "command-bar" as const;
@@ -84,7 +99,7 @@ export const FRAME_COMMAND_BAR_DICTATE_TYPE =
 export const FRAME_COMMAND_BAR_DICTATED_TYPE =
   "synap:command-bar:dictated" as const;
 
-/** Frame → host: run one of the host's items (frame contract 58). */
+/** Frame → host: run one of the host's items (frame contract 59). */
 export const FRAME_COMMAND_BAR_ITEM_TYPE = "synap:command-bar:item" as const;
 
 /** The command bar's messages, in the frame contract's shape. */
@@ -155,12 +170,12 @@ export const COMMAND_BAR_PAGE_LIMITS = {
   keywords: 12,
 } as const;
 
-/** What a host item is: a place opens, an action runs (frame contract 58). */
+/** What a host item is: a place opens, an action runs (frame contract 59). */
 export const COMMAND_BAR_HOST_ITEM_KINDS = ["place", "action"] as const;
 export type CommandBarHostItemKind =
   (typeof COMMAND_BAR_HOST_ITEM_KINDS)[number];
 
-/** One place or action the host offers (frame contract 58). */
+/** One place or action the host offers (frame contract 59). */
 export interface CommandBarHostItem {
   /** Stable within one host; sent back when the person picks it; never shown. */
   id: string;
@@ -183,7 +198,7 @@ export interface CommandBarHostItem {
   section?: string;
 }
 
-/** The fields of an item, in their order (part of the contract's shape from 58). */
+/** The fields of an item, in their order (part of the contract's shape from 59). */
 export const COMMAND_BAR_HOST_ITEM_FIELDS = [
   "id",
   "kind",
@@ -197,7 +212,7 @@ export const COMMAND_BAR_HOST_ITEM_FIELDS = [
   "section",
 ] as const satisfies readonly (keyof CommandBarHostItem)[];
 
-/** Most items one show carries (part of the contract's shape from 58). */
+/** Most items one show carries (part of the contract's shape from 59). */
 export const COMMAND_BAR_HOST_ITEMS_MAX = 100;
 
 /** Most items listed with nothing typed. */
@@ -216,39 +231,27 @@ export const COMMAND_BAR_HOST_ITEM_LIMITS = {
   section: 60,
 } as const;
 
+// The dictation's vocabulary is `frame-dictation.ts`'s (frame contract 57);
+// these are the same lists under the command bar's names.
+
 /** Most characters of dictated words one `dictated` carries. */
-export const COMMAND_BAR_DICTATED_MAX = 2000;
+export const COMMAND_BAR_DICTATED_MAX = FRAME_DICTATED_MAX;
 
 /** What the frame may ask of the host's dictation. */
-export const COMMAND_BAR_DICTATE_ACTIONS = ["start", "stop", "cancel"] as const;
-export type CommandBarDictateAction =
-  (typeof COMMAND_BAR_DICTATE_ACTIONS)[number];
+export const COMMAND_BAR_DICTATE_ACTIONS = FRAME_DICTATE_ACTIONS;
+export type CommandBarDictateAction = FrameDictateAction;
 
 /** Whether the host can take a dictate request (absent: an older host, no mic). */
-export const COMMAND_BAR_DICTATION_STATES = [
-  "available",
-  "unavailable",
-] as const;
-export type CommandBarDictation = (typeof COMMAND_BAR_DICTATION_STATES)[number];
+export const COMMAND_BAR_DICTATION_STATES = FRAME_DICTATION_STATES;
+export type CommandBarDictation = FrameDictation;
 
 /** Where the host's dictation is, as the cell is told. */
-export const COMMAND_BAR_DICTATED_STATES = [
-  "idle",
-  "listening",
-  "transcribing",
-  "error",
-] as const;
-export type CommandBarDictatedState =
-  (typeof COMMAND_BAR_DICTATED_STATES)[number];
+export const COMMAND_BAR_DICTATED_STATES = FRAME_DICTATED_STATES;
+export type CommandBarDictatedState = FrameDictatedState;
 
 /** Short reason codes of an `error` (the cell draws its own words). */
-export const COMMAND_BAR_DICTATED_REASONS = [
-  "denied",
-  "unavailable",
-  "failed",
-] as const;
-export type CommandBarDictatedReason =
-  (typeof COMMAND_BAR_DICTATED_REASONS)[number];
+export const COMMAND_BAR_DICTATED_REASONS = FRAME_DICTATED_REASONS;
+export type CommandBarDictatedReason = FrameDictatedReason;
 
 /** Host → frame. */
 export interface FrameCommandBarMessage {
@@ -261,7 +264,7 @@ export interface FrameCommandBarMessage {
   pages?: CommandBarPage[];
   /** Whether the host takes a dictate request (frame contract 52); absent: show no mic. */
   dictation?: CommandBarDictation;
-  /** The host's own places and actions (frame contract 58); only on a show, never empty. */
+  /** The host's own places and actions (frame contract 59); only on a show, never empty. */
   items?: CommandBarHostItem[];
 }
 
@@ -280,7 +283,7 @@ export interface FrameCommandBarDismissMessage {
   type: typeof FRAME_COMMAND_BAR_DISMISS_TYPE;
 }
 
-/** Frame → host (frame contract 58). */
+/** Frame → host (frame contract 59). */
 export interface FrameCommandBarItemMessage {
   type: typeof FRAME_COMMAND_BAR_ITEM_TYPE;
   id: string;
@@ -461,7 +464,7 @@ function itemsOf(raw: unknown): CommandBarHostItem[] {
  * host's own pages the viewer may open (frame contract 41), sent on a show
  * only; a page that is not one (`pageOf`) is left out and the list is cut at
  * `COMMAND_BAR_PAGES_MAX`; none (or empty) sends none. `items` (frame
- * contract 58): the host's places and actions, on a show only (`itemsOf`).
+ * contract 59): the host's places and actions, on a show only (`itemsOf`).
  */
 export function commandBarMessage(
   open: boolean,
@@ -574,7 +577,7 @@ export function parseCommandBarDictate(
   if (!data || typeof data !== "object" || Array.isArray(data)) return null;
   const m = data as Record<string, unknown>;
   if (m.type !== FRAME_COMMAND_BAR_DICTATE_TYPE) return null;
-  const action = COMMAND_BAR_DICTATE_ACTIONS.find((a) => a === m.action);
+  const action = dictateActionOf(m);
   return action ? { type: FRAME_COMMAND_BAR_DICTATE_TYPE, action } : null;
 }
 
@@ -587,16 +590,9 @@ export function commandBarDictatedMessage(
   state: CommandBarDictatedState,
   extra: { text?: string; reason?: CommandBarDictatedReason } = {}
 ): FrameCommandBarDictatedMessage {
-  const text =
-    state === "idle" && typeof extra.text === "string" && extra.text.length > 0
-      ? extra.text.slice(0, COMMAND_BAR_DICTATED_MAX)
-      : null;
-  const reason = state === "error" ? extra.reason : undefined;
   return {
     type: FRAME_COMMAND_BAR_DICTATED_TYPE,
-    state,
-    ...(text ? { text } : {}),
-    ...(reason ? { reason } : {}),
+    ...dictatedFields(state, extra),
   };
 }
 
@@ -611,22 +607,8 @@ export function parseCommandBarDictated(
   if (!data || typeof data !== "object" || Array.isArray(data)) return null;
   const m = data as Record<string, unknown>;
   if (m.type !== FRAME_COMMAND_BAR_DICTATED_TYPE) return null;
-  const state = COMMAND_BAR_DICTATED_STATES.find((s) => s === m.state);
-  if (!state) return null;
-  if (
-    m.text !== undefined &&
-    (state !== "idle" ||
-      typeof m.text !== "string" ||
-      m.text.length === 0 ||
-      m.text.length > COMMAND_BAR_DICTATED_MAX)
-  )
-    return null;
-  const reason = COMMAND_BAR_DICTATED_REASONS.find((r) => r === m.reason);
-  if (m.reason !== undefined && (state !== "error" || !reason)) return null;
-  return commandBarDictatedMessage(state, {
-    text: m.text as string | undefined,
-    reason,
-  });
+  const fields = dictatedFieldsOf(m);
+  return fields ? { type: FRAME_COMMAND_BAR_DICTATED_TYPE, ...fields } : null;
 }
 
 /**

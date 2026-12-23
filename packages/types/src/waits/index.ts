@@ -50,8 +50,10 @@ export {
 export {
   UNTIL_DATE_PREFIX,
   UNTIL_MOOT_PREFIX,
+  UNTIL_TEMPLATE_PREFIX,
   UNTIL_TO_ENDED,
   parseMootRef,
+  parseTemplateRef,
   classifyUntilMoves,
   parseUntilDate,
   repairHoldUntil,

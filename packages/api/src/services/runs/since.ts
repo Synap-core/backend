@@ -11,10 +11,9 @@ import { z } from "zod";
 import { DAY_MS } from "@synap-core/types/time";
 
 /** How far back `since` may reach. */
-export const RUNS_SINCE_MAX_BACK_MS = 365 * DAY_MS;
+const RUNS_SINCE_MAX_BACK_MS = 365 * DAY_MS;
 
-export const RUNS_SINCE_TOO_OLD_MESSAGE =
-  "since cannot be more than 365 days in the past";
+const RUNS_SINCE_TOO_OLD_MESSAGE = `since cannot be more than ${RUNS_SINCE_MAX_BACK_MS / DAY_MS} days in the past`;
 
 export const runsSinceSchema = z
   .string()

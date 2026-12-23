@@ -68,6 +68,10 @@ import {
   listWorkspaceTemplateHealth,
 } from "../template-health.js";
 import { queryCatalogCache } from "../capabilities/catalog-cache-query.js";
+import {
+  __resetLeftAtStartForTest,
+  leaveAsIsAtStart,
+} from "../template-apply/start-left-as-is.js";
 
 type ColumnLike = {
   name: string;
@@ -246,7 +250,13 @@ describe("template health — lifecycle", () => {
   it("absent after a COMPLETE sync is `unlisted`", async () => {
     const row = await healthOf(WS_GONE);
     expect(row.lifecycle).toBe("unlisted");
-    expect(row.warnings[0]).toMatch(/no longer in the catalog/);
+    // Also true of a template only taken off the public list, which a pod that
+    // has it cannot tell from a removed one.
+    expect(row.warnings[0]).toMatch(
+      /is no longer offered to new pods\. Yours keeps working; the catalog has no new versions of it\.$/
+    );
+    // A start can still apply the pod's bundled copy, so never "no updates".
+    expect(row.warnings[0]).not.toMatch(/no updates/);
   });
 
   it.each(["partial", "unreachable", "empty", "misconfigured"])(
@@ -282,6 +292,27 @@ describe("template health — lifecycle", () => {
     const row = await healthOf(WS_PLAIN);
     expect(row.attached).toBe(false);
     expect(row.lifecycle).toBeNull();
+  });
+});
+
+describe("a template the last start left as it is", () => {
+  it("is said on that space only", async () => {
+    try {
+      leaveAsIsAtStart({
+        workspaceId: WS_CURRENT,
+        slug: "ecosystem",
+        // Not told whether the catalog ever served the pod: the safe answer.
+        resolved: { source: "bundle" },
+        recordedVersion: null,
+      });
+      const { warnings, applyWarning } = await healthOf(WS_CURRENT);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toMatch(/last start left "ecosystem" as it is/);
+      expect(applyWarning).toBeNull();
+      expect((await healthOf(WS_PLAIN)).warnings).toEqual([]);
+    } finally {
+      __resetLeftAtStartForTest();
+    }
   });
 });
 

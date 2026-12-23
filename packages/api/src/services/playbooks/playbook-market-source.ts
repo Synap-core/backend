@@ -58,6 +58,15 @@ import { foldProcessIntoSubjectProfile } from "../../schemas/playbook-process.js
 import { foldScheduleInput } from "../../schemas/playbook-schedule.js";
 import { DEFAULT_PLAYBOOK_WORK } from "@synap-core/types/agents";
 
+/**
+ * `metadata.goal` (what a goal template says about its goal,
+ * `schemas/goal-template.ts`) is the template's, inside a bag that is the
+ * owner's: this ONE key of it merges like a managed field, so a template that
+ * adds or changes it reaches installed pods and an owner's edit is kept. It
+ * is written through the metadata bag, never as a row field.
+ */
+export const GOAL_TEMPLATE_KEY = "metadata.goal";
+
 /** Definition fields the applier writes from the template — reconciled. */
 export const PLAYBOOK_MANAGED_FIELDS = [
   "description",
@@ -100,7 +109,8 @@ export const PLAYBOOK_MANAGED_FIELDS = [
  *  - `name`     — the MATCH key (reuse-by-name); a rename is a new playbook.
  *  - `status`   — owner lifecycle (activate / pause / archive); a template
  *                 default must never re-activate a playbook the owner paused.
- *  - `metadata` — the owner's bag, and it CARRIES `marketSource` itself.
+ *  - `metadata` — the owner's bag, and it CARRIES `marketSource` itself. Its
+ *                 one template-owned key is {@link GOAL_TEMPLATE_KEY}.
  *  - `grants`   — link edges, not row fields; re-ensured idempotently on every
  *                 apply by `grantPlaybookLinks`. As run tools they are
  *                 folded into `tools` (managed).
@@ -202,9 +212,13 @@ export function stampPlaybookMarketSource(
     installedAt: string;
   }
 ): Record<string, unknown> {
+  const baseline =
+    metadata?.goal === undefined
+      ? projected
+      : { ...projected, [GOAL_TEMPLATE_KEY]: metadata.goal };
   return stampMarketSource(
     metadata,
-    buildMarketSource(withRowWork(projected, undefined), opts)
+    buildMarketSource(withRowWork(baseline, undefined), opts)
   );
 }
 
@@ -227,7 +241,10 @@ function withRowWork(
  * The DB column defaults a row carries for a field the create never set. A
  * live value equal to one of these is "never authored" — ADOPT may fill it.
  */
-function isEmptyDefault(k: PlaybookManagedField, v: unknown): boolean {
+function isEmptyDefault(
+  k: PlaybookManagedField | typeof GOAL_TEMPLATE_KEY,
+  v: unknown
+): boolean {
   if (v === undefined || v === null) return true;
   if (Array.isArray(v)) return v.length === 0;
   if (typeof v === "object") {
@@ -489,7 +506,21 @@ export function planPlaybookReconcile(args: {
     string,
     unknown
   >;
-  const liveFull: Record<string, unknown> = {};
+  const goalOf = (bag: unknown) =>
+    (bag as { goal?: unknown } | null | undefined)?.goal;
+  if (goalOf(parsed.metadata) !== undefined) {
+    desiredFull[GOAL_TEMPLATE_KEY] = goalOf(parsed.metadata);
+  }
+  const liveFull: Record<string, unknown> = {
+    [GOAL_TEMPLATE_KEY]: goalOf(metadata),
+  };
+  /** Take the goal key out of the row patch and into the metadata bag. */
+  const metadataWith = (patch: Record<string, unknown>) => {
+    if (!(GOAL_TEMPLATE_KEY in patch)) return metadata;
+    const goal = patch[GOAL_TEMPLATE_KEY];
+    delete patch[GOAL_TEMPLATE_KEY];
+    return { ...metadata, goal };
+  };
   for (const k of PLAYBOOK_MANAGED_FIELDS) liveFull[k] = row[k];
   // Learned lessons are the pod's, never an owner edit (see stagesWithoutLessons).
   liveFull.stages = stagesWithoutLessons(row.stages);
@@ -502,9 +533,12 @@ export function planPlaybookReconcile(args: {
   };
   const desired = withoutRunners(desiredFull);
   const live = withoutRunners(liveFull);
-  const managedForMerge = PLAYBOOK_MANAGED_FIELDS.filter(
-    (k) => k !== POD_OWNED_RUNNER
-  );
+  const managedForMerge: Array<
+    PlaybookManagedField | typeof GOAL_TEMPLATE_KEY
+  > = [
+    ...PLAYBOOK_MANAGED_FIELDS.filter((k) => k !== POD_OWNED_RUNNER),
+    GOAL_TEMPLATE_KEY,
+  ];
   /** The written stages keep the pod's runners (a new step takes the template's). */
   const runnersOnto = (
     stages: unknown,
@@ -563,8 +597,8 @@ export function planPlaybookReconcile(args: {
     );
     return {
       kind: "adopted",
+      metadata: stampMarketSource(metadataWith(patch), stamp),
       patch,
-      metadata: stampMarketSource(metadata, stamp),
       applied,
       ownerOwned,
       held: runners.held,
@@ -623,15 +657,15 @@ export function planPlaybookReconcile(args: {
   }
   return {
     kind: r.changed ? "updated" : "up-to-date",
-    patch,
     metadata: {
-      ...metadata,
+      ...metadataWith(patch),
       marketSource: {
         ...source,
         packageVersion: packageVersion ?? source.packageVersion,
         baseline: nextBaseline,
       },
     },
+    patch,
     applied: r.applied,
     ownerOwned: r.ownerOwned,
     held: runners.held,

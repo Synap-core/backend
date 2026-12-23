@@ -1,5 +1,5 @@
 /**
- * Pod admin's items for the bar (`host-items.ts`, frame contract 58): the
+ * Pod admin's items for the bar (`host-items.ts`, frame contract 59): the
  * light/dark switch, the person's apps and pins, and what a pick runs.
  */
 import { describe, expect, it, vi } from "vitest";

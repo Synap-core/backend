@@ -124,13 +124,10 @@ export function registerRendererBundlesRoutes(app: HubHono): void {
 
   app.post(
     "/renderer-bundles/lab-preview",
-    // The installer's own pack limit, judged before the body is parsed.
-    bodyLimit({
-      maxSize: RENDERER_BUNDLE_MAX_PACK_BYTES,
-      onError: (c) =>
-        c.json({ error: "The bundle definition is too large." }, 413),
-    }),
-    async (c) => {
+    // Who may preview, and on which pod, judged AHEAD of `bodyLimit` (which
+    // reads a body with no declared length to measure it): a refused call
+    // never reads its body.
+    async (c, next) => {
       if (!c.get("userId")) return c.json({ error: "Unauthorized" }, 401);
       if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
         return c.json(
@@ -177,7 +174,15 @@ export function registerRendererBundlesRoutes(app: HubHono): void {
           403
         );
       }
-
+      return next();
+    },
+    // The installer's own pack limit, judged before the body is parsed.
+    bodyLimit({
+      maxSize: RENDERER_BUNDLE_MAX_PACK_BYTES,
+      onError: (c) =>
+        c.json({ error: "The bundle definition is too large." }, 413),
+    }),
+    async (c) => {
       let definition: unknown;
       try {
         definition = await c.req.json();

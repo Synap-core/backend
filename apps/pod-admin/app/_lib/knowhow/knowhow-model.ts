@@ -371,6 +371,21 @@ export function personalityParts(
   return out;
 }
 
+/** A personality's thinking tier, as the key its words sit under. */
+export const TIER_KEY = {
+  free: "tier.free",
+  balanced: "tier.balanced",
+  advanced: "tier.advanced",
+  complex: "tier.complex",
+} as const;
+
+/** The words key of a stored tier, or null (none, or one this build lacks). */
+export function tierKeyOf(tier: string | null | undefined) {
+  return tier && Object.hasOwn(TIER_KEY, tier)
+    ? TIER_KEY[tier as keyof typeof TIER_KEY]
+    : null;
+}
+
 /** The personalities that load this skill. */
 export function personalitiesLoading<T extends Pick<PersonalityLike, "skills">>(
   personalities: readonly T[],

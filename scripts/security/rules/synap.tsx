@@ -63,3 +63,60 @@ export function Html({ body }) {
   );
   return [bad, good, clean];
 }
+
+export function dom(node, body) {
+  // ruleid: html-set-without-sanitizer
+  node.innerHTML = body;
+  // ruleid: html-set-without-sanitizer
+  node.innerHTML += `<li>${body}</li>`;
+  // ruleid: html-set-without-sanitizer
+  node.outerHTML = body;
+  // ruleid: html-set-without-sanitizer
+  node.insertAdjacentHTML("beforeend", body);
+  // ruleid: html-set-without-sanitizer
+  node.srcdoc = body;
+  // ruleid: html-set-without-sanitizer
+  node.setAttribute("srcdoc", body);
+  // ruleid: html-set-without-sanitizer
+  document.write(body);
+  // ruleid: html-set-without-sanitizer
+  const frame = <iframe title="x" srcDoc={body} />;
+  // ok: html-set-without-sanitizer
+  node.innerHTML = "<b>x</b>";
+  // ok: html-set-without-sanitizer
+  node.innerHTML = `<b>x</b>`;
+  // ok: html-set-without-sanitizer
+  node.outerHTML = DOMPurify.sanitize(body);
+  // ok: html-set-without-sanitizer
+  node.insertAdjacentHTML("beforeend", "<hr>");
+  // ok: html-set-without-sanitizer
+  node.srcdoc = DOMPurify.sanitize(body);
+  // ok: html-set-without-sanitizer
+  document.write("<p>x</p>");
+  // ok: html-set-without-sanitizer
+  const fixed = <iframe title="x" srcDoc="<p>x</p>" />;
+  // ok: html-set-without-sanitizer
+  const read = node.innerHTML;
+  return [frame, fixed, read];
+}
+
+export function trims(text) {
+  // ruleid: slow-trim-regex
+  text.replace(/[.\s]+$/, "");
+  // ruleid: slow-trim-regex
+  text.match(/\s*x\s*$/);
+  // ruleid: slow-trim-regex
+  /\s+$/.test(text);
+  // ruleid: slow-trim-regex
+  text.replace(/^-|\s+$/g, "");
+  // ok: slow-trim-regex
+  text.replace(/^[.\s]+$/, "");
+  // ok: slow-trim-regex
+  text.replace(/\s+/g, " ");
+  // ok: slow-trim-regex
+  text.replace(/x\s*$/, "");
+  // ok: slow-trim-regex
+  text.match(/[a-z]+\$/);
+  // ok: slow-trim-regex
+  return text.trimEnd();
+}

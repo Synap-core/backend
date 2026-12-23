@@ -856,7 +856,7 @@ describe("the real overlay frame", () => {
   });
 });
 
-describe("the bar runs pod admin's items (frame contract 58)", () => {
+describe("the bar runs pod admin's items (frame contract 59)", () => {
   it("tells the cell the items on a show, runs a pick of one of them (the theme switches), and drops an id it did not send", () => {
     h.cell = {
       data: {
@@ -1065,5 +1065,21 @@ describe("what closes the bar from inside its frame", () => {
       closesCommandBar(from(dismiss, frame, "https://evil.test"), frame)
     ).toBe(false);
     expect(closesCommandBar(from(dismiss), null)).toBe(false);
+  });
+});
+
+describe("the overlay is the prototype's (review 86f14e8d, K13)", () => {
+  it("scrims with the page's own background token and a blur, never a literal black, 9vh from the top", () => {
+    const classes = COMMAND_BAR_OVERLAY_CLASS.split(" ");
+    expect(classes).toContain(
+      "bg-[color:color-mix(in_srgb,var(--synap-background)_55%,transparent)]"
+    );
+    expect(classes).toContain("backdrop-blur-[2px]");
+    expect(classes).toContain("pt-[9vh]");
+    expect(COMMAND_BAR_OVERLAY_CLASS).not.toContain("bg-black");
+  });
+
+  it("is 640px wide, narrower only on a small window", () => {
+    expect(COMMAND_BAR_BOX_CLASS.split(" ")).toContain("w-[min(640px,92vw)]");
   });
 });

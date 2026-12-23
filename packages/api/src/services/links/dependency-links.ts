@@ -4,7 +4,10 @@
  * work edge, `X --serves--> G` (session | track → track): the work X is done
  * FOR goal G. `serves` is not a dependency (no blocker reader follows it); it
  * shares this door's floor, governance, store write and events, plus its own
- * checks ({@link validateServesEdge}).
+ * checks ({@link validateServesEdge}). A sub-project's edge to its parent
+ * (project → project) has its own rules and its own door
+ * (`services/projects/project-parent.ts`): this one refuses it
+ * ({@link PROJECT_PARENT_DOOR_ERROR}).
  *
  * ONE edge for "this waits on that": a task blocked by a task, an entity by a
  * session, a session by a track, a track by a track. Entity relations `blocks`
@@ -86,6 +89,7 @@ import {
   isAdvancesPair,
   isDependencyEndpointKind,
   isDependencyEnded,
+  isProjectParentPair,
   isServesPair,
   isWorkLinkType,
   normaliseDependencyRelation,
@@ -97,7 +101,6 @@ import {
   type OpenBlocker,
   type WorkLinkType,
 } from "@synap-core/types/connections";
-import { readCriteria } from "@synap/playbooks";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import {
@@ -119,6 +122,8 @@ import {
   insertLinks,
   releaseLinks,
   type LinkActor,
+  type LinkTransaction,
+  type LinkWrite,
 } from "./links-service.js";
 import {
   bindBlockedByWait,
@@ -162,28 +167,7 @@ export async function insertDependencyEdge(input: {
   // THE door: the row and its `link.create.completed` commit together, and
   // a `blocked_by` row's Wait with them (R3b: it releases itself when its
   // blocker delivers).
-  const written = await commitLinkWrite(async (tx) => {
-    const write = await insertLinks(
-      tx,
-      [
-        {
-          workspaceId: input.workspaceId,
-          fromType: edge.fromType as never,
-          fromId: edge.fromId,
-          toType: edge.toType as never,
-          toId: edge.toId,
-          linkType: edge.linkType,
-          metadata: input.metadata ?? {},
-          createdBy: input.createdBy,
-        },
-      ],
-      { ...input.attribution, userId: input.createdBy }
-    );
-    for (const row of write.rows) {
-      await bindBlockedByWait(tx, row, input.createdBy);
-    }
-    return write;
-  });
+  const written = await commitLinkWrite((tx) => insertEdgeIn(tx, input));
   const linkId = written.rows[0]?.id;
   if (!linkId) {
     await restampPrimaryMark(edge, input.metadata);
@@ -198,6 +182,34 @@ export async function insertDependencyEdge(input: {
     );
   }
   return { inserted: written.rows.length, ...(linkId ? { linkId } : {}) };
+}
+
+/** The insert of {@link insertDependencyEdge}, in the caller's transaction. */
+export async function insertEdgeIn(
+  tx: LinkTransaction,
+  input: Parameters<typeof insertDependencyEdge>[0]
+): Promise<LinkWrite> {
+  const { edge } = input;
+  const write = await insertLinks(
+    tx,
+    [
+      {
+        workspaceId: input.workspaceId,
+        fromType: edge.fromType as never,
+        fromId: edge.fromId,
+        toType: edge.toType as never,
+        toId: edge.toId,
+        linkType: edge.linkType,
+        metadata: input.metadata ?? {},
+        createdBy: input.createdBy,
+      },
+    ],
+    { ...input.attribution, userId: input.createdBy }
+  );
+  for (const row of write.rows) {
+    await bindBlockedByWait(tx, row, input.createdBy);
+  }
+  return write;
 }
 
 /** The edges whose `metadata.primary` names a goal's primary parent or pillar. */
@@ -375,27 +387,33 @@ export async function dropDependencyEdge(input: {
   reason: string;
   attribution?: LinkAttribution;
 }): Promise<{ removed: number }> {
-  const actor = { ...input.attribution, userId: input.userId };
-  const written = await commitLinkWrite(async (tx) => {
-    const write = RELEASED_LINK_TYPES.has(input.edge.linkType)
-      ? await releaseLinks(
-          tx,
-          { edge: input.edge },
-          { actor, reason: input.reason.trim() || DROPPED_WITHOUT_REASON }
-        )
-      : await deleteLinks(
-          tx,
-          { edge: input.edge },
-          { actor, reason: "expresses_change" }
-        );
-    // The dependent let it go first: its own release Wait (R3b) stops.
-    await endBlockedByWaits(
-      tx,
-      write.rows.map((r) => r.id)
-    );
-    return write;
-  });
+  const written = await commitLinkWrite((tx) => dropEdgeIn(tx, input));
   return { removed: written.rows.length };
+}
+
+/** The drop of {@link dropDependencyEdge}, in the caller's transaction. */
+export async function dropEdgeIn(
+  tx: LinkTransaction,
+  input: Parameters<typeof dropDependencyEdge>[0]
+): Promise<LinkWrite> {
+  const actor = { ...input.attribution, userId: input.userId };
+  const write = RELEASED_LINK_TYPES.has(input.edge.linkType)
+    ? await releaseLinks(
+        tx,
+        { edge: input.edge },
+        { actor, reason: input.reason.trim() || DROPPED_WITHOUT_REASON }
+      )
+    : await deleteLinks(
+        tx,
+        { edge: input.edge },
+        { actor, reason: "expresses_change" }
+      );
+  // The dependent let it go first: its own release Wait (R3b) stops.
+  await endBlockedByWaits(
+    tx,
+    write.rows.map((r) => r.id)
+  );
+  return write;
 }
 
 /**
@@ -541,13 +559,18 @@ export const DEPENDENCY_CYCLE_ERROR =
 export const SERVES_CYCLE_ERROR =
   "This goal cannot serve that one, because that goal already serves it, directly or through other goals.";
 
+/** The refusal for a `serves` edge that names a criterion. */
+export const SERVES_CRITERION_ERROR =
+  "A serves link names no criterion. Say which of its goal's criteria a session works on with goalCriterionKeys, on its start or update_session: a pass there counts for the goal.";
+
 /**
  * The `serves` checks the generic floor does not make, on CREATE, after the
  * endpoint floor (so nothing is read about a goal the caller cannot see):
  *
- *   - `metadata.criterionKey`, when given, is allowed only on a session →
- *     goal edge and must name one of the goal's criteria (`readCriteria`
- *     over `project_tracks.criteria`, the reader every goal surface uses);
+ *   - `metadata.criterionKey` is refused: which of its goal's criteria a
+ *     session works on is recorded ONCE, in the session's own criteria
+ *     (`goalCriterionKeys` on its start or update), where a pass moves the
+ *     goal. Named on the edge it moved nothing;
  *   - a goal → goal edge must not close a loop of `serves` edges.
  *
  * `null` = fine; otherwise the refusal.
@@ -556,34 +579,12 @@ async function validateServesEdge(
   edge: DependencyEdgeInput,
   metadata: Record<string, unknown> | undefined
 ): Promise<DependencyRefusal | null> {
-  const criterionKey = metadata?.criterionKey;
-  if (criterionKey !== undefined) {
-    if (edge.fromType !== "session") {
-      return {
-        reason: "invalid_pair",
-        httpStatus: 400,
-        error: "Only a session can name a criterion of the goal it serves.",
-      };
-    }
-    if (typeof criterionKey !== "string" || criterionKey.trim() === "") {
-      return {
-        reason: "invalid_pair",
-        httpStatus: 400,
-        error: "The criterion must be named by its key.",
-      };
-    }
-    const [goal] = await db
-      .select({ criteria: projectTracks.criteria })
-      .from(projectTracks)
-      .where(eq(projectTracks.id, edge.toId))
-      .limit(1);
-    if (!readCriteria(goal?.criteria).some((c) => c.key === criterionKey)) {
-      return {
-        reason: "invalid_pair",
-        httpStatus: 400,
-        error: `The goal has no criterion with the key "${criterionKey}".`,
-      };
-    }
+  if (metadata?.criterionKey !== undefined) {
+    return {
+      reason: "invalid_pair",
+      httpStatus: 400,
+      error: SERVES_CRITERION_ERROR,
+    };
   }
   const primary = metadata?.[LINK_PRIMARY_KEY];
   if (primary !== undefined) {
@@ -618,6 +619,14 @@ async function validateServesEdge(
   }
   return null;
 }
+
+/**
+ * A project's parent is a change of the PROJECT, governed as `project/update`
+ * or `project/create`. A second way in through `link/create` would let an
+ * agent's link rule place a project without the project's own review.
+ */
+export const PROJECT_PARENT_DOOR_ERROR =
+  "A project's parent is set on the project: pass parentProjectId when you create or update it (null clears it).";
 
 /** The refusal for a second primary parent goal. */
 export const PRIMARY_PARENT_TAKEN_ERROR =
@@ -719,6 +728,15 @@ export async function validateDependencyEdge(
 ): Promise<
   { ok: true; workspaceId: string | null } | ({ ok: false } & DependencyRefusal)
 > {
+  // Every generic door passes here, on create, removal and approval.
+  if (isProjectParentPair(edge.fromType, edge.toType)) {
+    return {
+      ok: false,
+      reason: "invalid_pair",
+      httpStatus: 400,
+      error: PROJECT_PARENT_DOOR_ERROR,
+    };
+  }
   if (edge.linkType === SERVES_LINK_TYPE) {
     if (!isServesPair(edge.fromType, edge.toType)) {
       return {

@@ -225,6 +225,7 @@ const coreProcedures = {
             id: workspaceId,
             name: input.name,
             ownerId: ctx.userId,
+            ...(input.description ? { description: input.description } : {}),
             settings,
           },
           ctx.userId
@@ -506,17 +507,18 @@ const coreProcedures = {
       // A read writes nothing. Default views are NOT auto-created — the
       // frontend renders views ephemerally.
       //
-      // The default WHITEBOARD is NOT auto-created here anymore. There is exactly
-      // ONE canonical whiteboard per pod, resolved lazily via the single door
-      // `views.resolveScopedSurface` ({ type: 'whiteboard' }, no scope) on first
-      // open. Per-workspace auto-created boards produced a graveyard of empty
-      // `isMain` boards the canonical door never reached.
+      // The default WHITEBOARD is NOT auto-created here anymore. Each place has
+      // ONE canonical board (the pod's is one per person), resolved lazily by
+      // the one resolver (`services/whiteboards/scoped-board.ts`, behind tRPC
+      // `views.resolveScopedSurface` and Hub `POST /boards/resolve`) on first
+      // open or first placement. Per-workspace auto-created boards produced a
+      // graveyard of empty `isMain` boards the canonical door never reached.
       // The universal `base` defaults are NOT reconciled here any more: a READ
       // wrote on every call (founder decision 2, 2026-10-13). They converge at
       // birth and at boot (`template-apply/base-defaults.ts`).
 
-      // Return workspace. The pod-canonical whiteboard is resolved lazily on
-      // first open (views.resolveScopedSurface), not eagerly stamped here.
+      // Return workspace. A place's board is resolved lazily on first use
+      // (the one resolver), not eagerly stamped here.
       return {
         ...projectWorkspaceSettings(workspace),
         role: membership.role,
@@ -775,6 +777,9 @@ const coreProcedures = {
     .mutation(async ({ input, ctx }) => {
       const gateOpts = {
         userId: ctx.userId,
+        // Named here too, not only by the request (`getActingAgentUserId`):
+        // an agent's start page is always judged as the agent's.
+        agentUserId: ctx.agentUserId ?? undefined,
         workspaceId: input.workspaceId,
         subjectType: "workspace" as const,
         action: "update" as const,

@@ -46,7 +46,7 @@ The ONE glossary; other skills point here. Word = what the user sees; internal =
 
 Doors: `start_track`, `start_session`, `create_rule`, `attach_facet`, `update_entity` + `expectedStatus` (a status). How they fit (sizes, workers, tenses): `work-model`.
 
-A goal is a TRACK in every tool and field name (`start_track`, `trackId`); say "goal" to the person. A goal on a project: `list_tracks` → none? `start_track` (`name`, `direction`, a `kpi` only if the person names one; no method needed); work in it = `start_session` + `trackId`, as many sessions as it takes. A session's one-line `goal` is its **Aim** to the person. Detail: `from-intent`.
+A goal is a TRACK in every tool and field name (`start_track`, `trackId`); say "goal" to the person. A goal on a project: `list_tracks` → none? `start_track` (`name`, `direction`, a `kpi` only if the person names one; no method needed); work in it = `start_session` + `trackId` (+ `goalCriterionKeys`, the goal's criteria it works on), as many sessions as it takes. A session's one-line `goal` is its **Aim** to the person. Detail: `from-intent`.
 
 Where a goal goes: `parentGoalId` (a goal of the same project; the first is its main parent) and `pillars: [{workspaceId, primary?}]` (the whole set; one primary: the one you mark, else the first) on `start_track` / `update_track`; a project's one main goal is `mainGoalId` on `update_project`. Rule: `goals/where-work-goes`.
 

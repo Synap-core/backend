@@ -672,8 +672,9 @@ export interface SecretDetailBundle {
 }
 /**
  * The event that answers a question without the person: EXACTLY a hold's
- * `until.moves` + `until.to` (`HoldUntil`, `../lifecycle/hold.ts`), plus one
- * form a hold spells as `until.date`: `date:<ISO>`.
+ * `until.moves` + `until.to` (`HoldUntil`, `../lifecycle/hold.ts`), plus
+ * `date:<ISO>` (a hold spells it `until.date`) and `template:<workspace id>`
+ * (that space is current with its template; no hold takes it).
  */
 export interface AskResolvesWhen {
 	moves: string;
@@ -2433,9 +2434,9 @@ export type TimelineWire = {
 	};
 	truncated: boolean;
 	/**
-	 * No fact key of the PR was found, so the read covered the last year
-	 * only: an empty list is then not "no such PR". Absent when the PR's own
-	 * first fact anchored the window.
+	 * The read covers the last year only (the PR's facts are not anchored to
+	 * a first fact), so an empty list is not "no such PR". Always true on
+	 * this branch of the union.
 	 */
 	windowLimited?: boolean;
 };
@@ -2874,6 +2875,18 @@ export interface GoalCriterionClaim {
 	/** The evaluation's evidence (links, files, numbers) — `null` when none. */
 	evidence: Record<string, unknown> | null;
 	note: string | null;
+	/**
+	 * `false` = the run passed another check than the one this criterion asks
+	 * now, so the pass waits on the judge. Absent from an older pod.
+	 */
+	sameCheck?: boolean;
+	/**
+	 * Where the two differ: what the run checked ("threshold 50"), and what this
+	 * criterion asks there ("threshold 90"). `null` = same check, not known, or
+	 * withheld.
+	 */
+	checkedAs?: string | null;
+	askedAs?: string | null;
 	/** ISO-8601. */
 	at: string;
 }
@@ -2925,9 +2938,9 @@ export interface GoalCriterionView {
 	 */
 	evidenceWithheld?: boolean;
 	/**
-	 * WHO WORKS IT: the open sessions that serve this criterion
-	 * (`session --serves--> goal` with `metadata.criterionKey`), only those the
-	 * reader may read, oldest first. Empty = nobody on it. Absent on a write's
+	 * WHO WORKS IT: the open sessions filed in the goal that carry this
+	 * criterion's key in their own criteria, only those the reader may read,
+	 * oldest first. Empty = nobody on it. Absent on a write's
 	 * fallback view, which read no goal facts.
 	 */
 	servedBy?: GoalCriterionServer[];
@@ -6577,6 +6590,551 @@ export interface WorkspaceSettings {
 }
 /** What an invite admits to: one space, the whole pod, or one project as a guest. */
 export type InviteType = "pod" | "project" | "workspace";
+declare const views: import("drizzle-orm/pg-core").PgTableWithColumns<{
+	columns: {
+		category: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "category";
+			notNull: true;
+			tableName: "views";
+		}, {}, {}>;
+		columns: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgJsonb";
+			data: unknown;
+			dataType: "json";
+			driverParam: unknown;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "columns";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		config: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgJsonb";
+			data: unknown;
+			dataType: "json";
+			driverParam: unknown;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "config";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		createdAt: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgTimestamp";
+			data: Date;
+			dataType: "date";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "created_at";
+			notNull: true;
+			tableName: "views";
+		}, {}, {}>;
+		description: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "description";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		documentId: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgUUID";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "document_id";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		embeddedViewIds: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: import("drizzle-orm").Column<{
+				baseColumn: never;
+				columnType: "PgUUID";
+				data: string;
+				dataType: "string";
+				driverParam: string;
+				enumValues: undefined;
+				generated: undefined;
+				hasDefault: false;
+				hasRuntimeDefault: false;
+				identity: undefined;
+				isAutoincrement: false;
+				isPrimaryKey: false;
+				name: "embedded_view_ids";
+				notNull: false;
+				tableName: "views";
+			}, {}, {}>;
+			columnType: "PgArray";
+			data: string[];
+			dataType: "array";
+			driverParam: string | string[];
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "embedded_view_ids";
+			notNull: false;
+			tableName: "views";
+		}, {}, {
+			baseBuilder: import("drizzle-orm/pg-core").PgColumnBuilder<{
+				columnType: "PgUUID";
+				data: string;
+				dataType: "string";
+				driverParam: string;
+				enumValues: undefined;
+				name: "embedded_view_ids";
+			}, {}, {}, import("drizzle-orm").ColumnBuilderExtraConfig>;
+			size: undefined;
+		}>;
+		exposedAt: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgTimestamp";
+			data: Date;
+			dataType: "date";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "exposed_at";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		exposedBy: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "exposed_by";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		filter: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgJsonb";
+			data: unknown;
+			dataType: "json";
+			driverParam: unknown;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "filter";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		id: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgUUID";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: true;
+			name: "id";
+			notNull: true;
+			tableName: "views";
+		}, {}, {}>;
+		layoutConfig: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgJsonb";
+			data: unknown;
+			dataType: "json";
+			driverParam: unknown;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "layout_config";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		metadata: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgJsonb";
+			data: unknown;
+			dataType: "json";
+			driverParam: unknown;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "metadata";
+			notNull: true;
+			tableName: "views";
+		}, {}, {}>;
+		name: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "name";
+			notNull: true;
+			tableName: "views";
+		}, {}, {}>;
+		projectId: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgUUID";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "project_id";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		query: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgJsonb";
+			data: unknown;
+			dataType: "json";
+			driverParam: unknown;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "query";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		schemaSnapshot: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgJsonb";
+			data: unknown;
+			dataType: "json";
+			driverParam: unknown;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "schema_snapshot";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		scopeMode: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "scope_mode";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		scopeProfileIds: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: import("drizzle-orm").Column<{
+				baseColumn: never;
+				columnType: "PgUUID";
+				data: string;
+				dataType: "string";
+				driverParam: string;
+				enumValues: undefined;
+				generated: undefined;
+				hasDefault: false;
+				hasRuntimeDefault: false;
+				identity: undefined;
+				isAutoincrement: false;
+				isPrimaryKey: false;
+				name: "scope_profile_ids";
+				notNull: false;
+				tableName: "views";
+			}, {}, {}>;
+			columnType: "PgArray";
+			data: string[];
+			dataType: "array";
+			driverParam: string | string[];
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "scope_profile_ids";
+			notNull: false;
+			tableName: "views";
+		}, {}, {
+			baseBuilder: import("drizzle-orm/pg-core").PgColumnBuilder<{
+				columnType: "PgUUID";
+				data: string;
+				dataType: "string";
+				driverParam: string;
+				enumValues: undefined;
+				name: "scope_profile_ids";
+			}, {}, {}, import("drizzle-orm").ColumnBuilderExtraConfig>;
+			size: undefined;
+		}>;
+		snapshotUpdatedAt: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgTimestamp";
+			data: Date;
+			dataType: "date";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "snapshot_updated_at";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		sort: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgJsonb";
+			data: unknown;
+			dataType: "json";
+			driverParam: unknown;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "sort";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		thumbnailUrl: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "thumbnail_url";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		type: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "type";
+			notNull: true;
+			tableName: "views";
+		}, {}, {}>;
+		updatedAt: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgTimestamp";
+			data: Date;
+			dataType: "date";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "updated_at";
+			notNull: true;
+			tableName: "views";
+		}, {}, {}>;
+		userId: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "user_id";
+			notNull: true;
+			tableName: "views";
+		}, {}, {}>;
+		workspaceId: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgUUID";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "workspace_id";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		yjsRoomId: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "yjs_room_id";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+	};
+	dialect: "pg";
+	name: "views";
+	schema: undefined;
+}>;
 declare const REVIEW_PACKAGES: readonly [
 	"questions",
 	"access",
@@ -8267,6 +8825,8 @@ declare const COMPOSITE_VIEW_TYPES: readonly [
 	"kanban",
 	"gallery",
 	"calendar",
+	"graph",
+	"timeline",
 	"pipeline",
 	"bento"
 ];
@@ -8320,6 +8880,11 @@ export interface AttachedLook {
 	cellKey?: string;
 	props?: Record<string, unknown>;
 	title?: string;
+	/**
+	 * A Home is set that the reader cannot open: `surface` null, body `hidden`,
+	 * and nothing that names it.
+	 */
+	hidden?: true;
 }
 /**
  * What `profiles.getEffectiveRenderers` answers as `attached` when the host
@@ -8344,6 +8909,13 @@ export type RendererSingleContentType = (typeof RENDERER_SINGLE_CONTENT_TYPES)[n
 export type RendererViewContentType = `${typeof RENDERER_VIEW_CONTENT_TYPE_PREFIX}${string}`;
 /** What a pack can draw: a single key of its defaults, or `views.<type>`. */
 export type RendererContentType = RendererSingleContentType | RendererViewContentType;
+declare const CELL_BRIDGE_LIVE_OPS: {
+	readonly "chat.markRead": {};
+	readonly "chat.send": {};
+	readonly dictate: {};
+	readonly "document.room": {};
+};
+export type CellBridgeLiveOp = keyof typeof CELL_BRIDGE_LIVE_OPS;
 declare const CELL_BRIDGE_READ_OPS: {
 	readonly "ask.answer": readonly [
 		"query",
@@ -8358,6 +8930,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"profileSlugs",
 		"trackId",
 		"limit"
+	];
+	readonly "attention.needsYouCount": readonly [
 	];
 	readonly "automations.get": readonly [
 		"id"
@@ -8520,6 +9094,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "kinds.map": readonly [
 	];
+	readonly "launcher.get": readonly [
+	];
 	readonly "lens.page": readonly [
 		"since"
 	];
@@ -8599,6 +9175,10 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"type",
 		"limit",
 		"offset"
+	];
+	readonly "resources.recentOpened": readonly [
+		"limit",
+		"kinds"
 	];
 	readonly "search.records": readonly [
 		"query",
@@ -8771,12 +9351,6 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 	};
 };
 export type CellBridgeWriteOp = keyof typeof CELL_BRIDGE_WRITE_OPS;
-declare const CELL_BRIDGE_LIVE_OPS: {
-	readonly "chat.markRead": {};
-	readonly "chat.send": {};
-	readonly "document.room": {};
-};
-export type CellBridgeLiveOp = keyof typeof CELL_BRIDGE_LIVE_OPS;
 declare const CELL_BRIDGE_ANY_VALUE: "*";
 /** One declared read: an op of the ceiling, optionally pinned params. */
 export interface CellBridgeDeclaredRead {
@@ -9829,6 +10403,23 @@ declare const sessionEvaluations: import("drizzle-orm/pg-core").PgTableWithColum
 			isPrimaryKey: false;
 			name: "created_at";
 			notNull: true;
+			tableName: "session_evaluations";
+		}, {}, {}>;
+		criterion: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgJsonb";
+			data: unknown;
+			dataType: "json";
+			driverParam: unknown;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "criterion";
+			notNull: false;
 			tableName: "session_evaluations";
 		}, {}, {}>;
 		criterionKey: import("drizzle-orm/pg-core").PgColumn<{
@@ -12557,10 +13148,12 @@ export type LinkType = "about" | "activates" | "concerns" | "documents" | "feeds
  | "assigned_to"
 /**
  * session|track --serves--> track. The work is done FOR that goal: a session
- * serving a goal (optionally naming ONE of the goal's criteria in
- * `metadata.criterionKey`), or a sub-goal serving its parent goal. Written
- * by THE dependency door (`services/links/dependency-links.ts`: pair, self,
- * criterion and track→track cycle floors). NOT a dependency — no blocker
+ * serving a goal, or a sub-goal serving its parent goal. Which of the goal's
+ * criteria a session works on is in the session's OWN criteria
+ * (`goalCriterionKeys`), never here: an older edge may still carry one in
+ * `metadata.criterionKey` (read, no longer written). Written
+ * by THE dependency door (`services/links/dependency-links.ts`: pair, self
+ * and track→track cycle floors). NOT a dependency — no blocker
  * reader follows it. Goal rollups do (`services/status/status-rollup.ts`):
  * a goal's work counts the sessions filed in it OR serving it, each once,
  * and its sub-goals are listed as `children`.
@@ -12568,6 +13161,10 @@ export type LinkType = "about" | "activates" | "concerns" | "documents" | "feeds
  * `metadata.primary: true` names the goal's PRIMARY parent: at most one per
  * goal, on a goal → goal edge only (`validateServesEdge`). A goal rolls up
  * fully to its primary parent; other parents only list it.
+ *
+ * project --serves--> project: a sub-project and its ONE parent, always
+ * `primary`. Written only by the governed project create and update
+ * (`services/projects/project-parent.ts`), never by a link door.
  */
  | "serves"
 /**
@@ -14159,8 +14756,10 @@ export interface ProposalReviewGraph {
 	 * name steps of this bundle (`workspaceRef`, `kindRef`).
 	 */
 	workspaces?: Array<{
+		description?: string;
 		name: string;
 		ref: string;
+		relationDefs?: CompositeWorkspaceRelationDef[];
 	}>;
 	kinds?: Array<{
 		displayName: string;
@@ -14631,10 +15230,28 @@ export interface CompositeCreatePlaybookOp {
  * approver, before every op that may name it. Per-op resilient: an op that
  * names one that failed is skipped, named.
  */
+/** A relation type a plan declares in the space it makes. */
+export interface CompositeWorkspaceRelationDef {
+	/** `^[a-z][a-z0-9_]*$`, the `relation_defs` slug rule. */
+	slug: string;
+	displayName: string;
+	/** The label read from the other end (stored as `uiHints.inverseLabel`). */
+	inverseLabel?: string;
+	description?: string;
+	/** Default true; false for a symmetric type ("same idea as"). */
+	isDirectional?: boolean;
+}
 export interface CompositeCreateWorkspaceOp {
 	op: "create_workspace";
 	ref: string;
 	name: string;
+	/** Stored on the space. */
+	description?: string;
+	/**
+	 * The space's own relation types, made with it and usable by `relations[]`
+	 * of the same plan.
+	 */
+	relationDefs?: CompositeWorkspaceRelationDef[];
 }
 export interface CompositeDefineKindOp {
 	op: "define_kind";
@@ -17966,7 +18583,8 @@ export interface ReconcileReport {
 	 *               hash, or a legacy int) differed from the definition's hash →
 	 *               `flowDefinition`+`description` overwritten, hash re-stamped,
 	 *               `automations.version` bumped.
-	 *   `skipped` = stored hash equals the definition hash → no-op.
+	 *   `skipped` = stored hash equals the definition hash → no-op; and, at a
+	 *               pod start, a row that is missing or that a person changed.
 	 * Values are automation names.
 	 */
 	automations: {
@@ -19184,6 +19802,13 @@ export interface SessionCriterion {
 	about?: CriterionAbout$1;
 	/** The key of the session output this criterion checks (absent = none named). */
 	outputKey?: string;
+	/**
+	 * Copied from this GOAL (its id; the start named the key). It counts for
+	 * that goal only: a session moved to another one still carries it, and the
+	 * other goal does not read it. Not the playbook's: its scorecard leaves it
+	 * out, and a playbook criterion under the same key wins (`mergeCriteria`).
+	 */
+	fromGoal?: string;
 }
 /**
  * The normalized shape the Phase-1 adapters produce from builtin IS tools,
@@ -28215,6 +28840,83 @@ export interface KeyHolder {
 	/** An app holder's `public_id` — what its console page is keyed by. */
 	appId?: string;
 }
+/** A pod-admin role: what makes a person a pod admin. */
+export type PodAdminRole = (typeof POD_ADMIN_ROLES)[number];
+/**
+ * Who holds each role (pod-wide roles, founder decision 11 Dec 2026): per
+ * role, the agents, computers, apps and people's keys whose LIVE grant came
+ * from it, and HOW each one holds it (T2 "honest holders", founder decision
+ * D1 of 22 Dec 2026: "record the built-in role on the grant"). The Roles
+ * page shows them; each holder opens through `access.forHolder({ kind, id })`,
+ * an agent's role chip and `access.list` read the same answer.
+ *
+ * Lineage first, per holder:
+ *  - `lineage`: one of its grants names the role it was given from, a stored
+ *    role (`grants.role_id`) or a built-in one (`grants.preset_id`, 0561).
+ *    A role is a template, so a holder keeps the copy it got, and the copy
+ *    may have moved since. Its `state` says how it compares with the role
+ *    NOW, over ALL its live grants:
+ *      `holds`      every grant equals the role: the same permissions, and
+ *                   the same place (spaces, projects, objects). A role that
+ *                   names no space is given with a `where` by the role door,
+ *                   so its holder's spaces are its own, never compared;
+ *      `narrowed`   it differs because its computer clipped it: every grant
+ *                   is within the role and within the computer's live
+ *                   grants, and the computer does not hold the whole role
+ *                   (the clip is cumulative: see `driftState`);
+ *      `customised` anything else (a level changed, a grant added, the
+ *                   place moved). It keeps the role's name: "Normal ·
+ *                   customised", never "Custom" for a known origin.
+ *  - `value` (legacy): a holder none of whose grants records lineage
+ *    (minted before 0561, or by hand) is matched grant by grant by its
+ *    PERMISSIONS against the built-in roles (`matchGrantRole`), as before
+ *    lineage existed; narrowing is not compared ("Normal, only in Sales"
+ *    still reads as Normal), so its state is `holds`.
+ *
+ * Only live grants on live keys count (not revoked, not expired, key on).
+ * A pod admin sees every holder of the pod; anyone else sees the holders
+ * acting on their own behalf (`grants.on_behalf_of`), so a member never reads
+ * another person's keys here. A failed read throws; an empty list is "no
+ * holder".
+ */
+/** A holder, in the `access.forHolder` vocabulary (a device reads as its computer). */
+export type RoleHolderKind = "agent" | "app" | "computer" | "key";
+/** How a holder holds its role now (see the module doc). */
+export type RoleHoldState = "customised" | "holds" | "narrowed";
+export interface RoleHolder {
+	readonly kind: RoleHolderKind;
+	/** agent / computer: the user id; app: its public id; key: the key id. */
+	readonly id: string;
+	/** Its name (agent, computer, app) or the key's name; null when unnamed. */
+	readonly name: string | null;
+	/** The person whose access bounds it. */
+	readonly onBehalfOf: string;
+	/** The live keys through which it holds the role. */
+	readonly keyIds: readonly string[];
+	/** `lineage` = given from the role; `value` = no lineage, same permissions as a built-in role. */
+	readonly match: "lineage" | "value";
+	readonly state: RoleHoldState;
+}
+export interface RoleHolders {
+	/** A stored role's uuid, or a preset's id (`GRANT_PRESETS`). */
+	readonly roleId: string;
+	readonly stored: boolean;
+	/**
+	 * `lineage` when every holder was given from the role (a stored role
+	 * always: it is never matched by value); `value` when a holder is only
+	 * matched by its permissions ("same access as").
+	 */
+	readonly match: "lineage" | "value";
+	readonly holders: readonly RoleHolder[];
+}
+export interface GrantRoleHoldersResult {
+	/** True when the viewer may create, edit and archive roles (a pod admin, signed in as themself). */
+	readonly canManage: boolean;
+	/** `pod`: every holder of the pod; `mine`: only those acting for the viewer. */
+	readonly scope: "mine" | "pod";
+	/** Presets first (built-in order), then the stored roles the viewer sees, by name. */
+	readonly roles: readonly RoleHolders[];
+}
 declare const HOLDER_KINDS: readonly [
 	"agent",
 	"computer",
@@ -28272,6 +28974,32 @@ export interface AccessReading {
 	readonly mayChange: boolean;
 	readonly changeDoor: AccessChangeDoor;
 }
+/**
+ * The role a holder holds, named beside it (T2 "honest holders"), so the
+ * console never joins two reads:
+ *  - `grant`: an agent, a computer (and its devices), an app or a person's
+ *    key, from the ONE derivation of who holds each role
+ *    (`grant-role-holders.ts`): the role's id, its name (a stored role's as
+ *    written; a built-in role is named by its id) and how it holds it;
+ *  - `pod`: a member's pod role, through THE pod-role reader (R3,
+ *    `podAdminRolesOf`): `owner`, `admin`, else `member`;
+ *  - `space`: with `space`, a member's role in that space (a pod owner or
+ *    admin with no seat there keeps their pod role; anyone else with no seat
+ *    there holds none).
+ * Null: it holds no role (custom access, or nothing).
+ */
+export type AccessListRole = {
+	readonly id: string;
+	readonly name: string;
+	readonly source: "grant";
+	readonly state: RoleHoldState;
+} | {
+	readonly role: PodAdminRole | "member";
+	readonly source: "pod";
+} | {
+	readonly role: string;
+	readonly source: "space";
+};
 /** One holder of the pod and what it can do, for the global page. */
 export interface AccessListHolder {
 	readonly kind: AccessHolderKind;
@@ -28282,6 +29010,7 @@ export interface AccessListHolder {
 	readonly areas: readonly AreaAccess[];
 	/** A hosted agent's computer, a device's machine user; else null. */
 	readonly computerId: string | null;
+	readonly role: AccessListRole | null;
 }
 export interface AccessList {
 	readonly holders: readonly AccessListHolder[];
@@ -28394,57 +29123,6 @@ export interface RefusedLatelyRow {
 	readonly door: string;
 	/** The key's open request, the row's Allow and its door; null = none open. */
 	readonly requestId: string | null;
-}
-/**
- * Who holds each role (pod-wide roles, founder decision 11 Dec 2026): per
- * role, the agents, computers, apps and people's keys whose LIVE grant came
- * from it. The Roles page shows them; each holder opens through
- * `access.forHolder({ kind, id })`.
- *
- * Two ways a grant is tied to a role, and the response says which:
- *  - `lineage` (a stored role): the grant's `role_id`, stamped when the key
- *    was minted from the role (`grantRoleLineage`). A role is a template, so
- *    a holder keeps the copy it got: editing the role changes no holder.
- *  - `value` (a built-in preset, `GRANT_PRESETS`): presets record no lineage,
- *    so a grant with no `role_id` is matched by its PERMISSIONS, the same
- *    rule the selector uses (`matchGrantRole`). Narrowing (spaces, projects,
- *    objects) is not compared: "Standard, only in Sales" still reads as
- *    Standard. The UI labels these as "same access as", not "made from".
- *
- * Only live grants on live keys count (not revoked, not expired, key on).
- * A pod admin sees every holder of the pod; anyone else sees the holders
- * acting on their own behalf (`grants.on_behalf_of`), so a member never reads
- * another person's keys here. A failed read throws; an empty list is "no
- * holder".
- */
-/** A holder, in the `access.forHolder` vocabulary (a device reads as its computer). */
-export type RoleHolderKind = "agent" | "app" | "computer" | "key";
-export interface RoleHolder {
-	readonly kind: RoleHolderKind;
-	/** agent / computer: the user id; app: its public id; key: the key id. */
-	readonly id: string;
-	/** Its name (agent, computer, app) or the key's name; null when unnamed. */
-	readonly name: string | null;
-	/** The person whose access bounds it. */
-	readonly onBehalfOf: string;
-	/** The live keys through which it holds the role. */
-	readonly keyIds: readonly string[];
-}
-export interface RoleHolders {
-	/** A stored role's uuid, or a preset's id (`GRANT_PRESETS`). */
-	readonly roleId: string;
-	readonly stored: boolean;
-	/** `lineage` = minted from the role; `value` = same permissions as the preset. */
-	readonly match: "lineage" | "value";
-	readonly holders: readonly RoleHolder[];
-}
-export interface GrantRoleHoldersResult {
-	/** True when the viewer may create, edit and archive roles (a pod admin, signed in as themself). */
-	readonly canManage: boolean;
-	/** `pod`: every holder of the pod; `mine`: only those acting for the viewer. */
-	readonly scope: "mine" | "pod";
-	/** Presets first (built-in order), then the stored roles the viewer sees, by name. */
-	readonly roles: readonly RoleHolders[];
 }
 /** An approval as the pod admin reads it. */
 export interface AdminPodApproval extends PodAppApproval {
@@ -29392,7 +30070,7 @@ export type ReadyToClose = {
 		title: string;
 	}>;
 } | Unavailable;
-export type SessionEvaluationRow = typeof sessionEvaluations.$inferSelect;
+export type SessionEvaluationRow = Omit<typeof sessionEvaluations.$inferSelect, "criterion">;
 export interface SessionEvaluationSummary {
 	criteria: SessionCriterion[];
 	/** The CURRENT row per criterion (human wins), for criteria still declared. */
@@ -29933,6 +30611,20 @@ export type HolderSource = {
 	from: "nobody_running";
 };
 /**
+ * WHO RUNS IT when the session's newest playbook run is newer than the roster
+ * agent's runner: the run's own executor (an agent it names, else Synap AI for
+ * this playbook) and where the run stands. The roster `agent` stays the one
+ * the work was handed to.
+ */
+export interface HolderExecutor {
+	/** The agent the run names; `null` = Synap AI (the playbook's `is-agent` executor). */
+	agentUserId: string | null;
+	/** Its name, when the run names an agent and the pod knows it. */
+	name: string | null;
+	/** The run's status (`playbook_runs.status`). */
+	status: string;
+}
+/**
  * The process the holder's agent runs in (`session_runners`, see the header):
  * which harness, which model, which computer, in what state. Each `null` =
  * its client named none (unknown), never a default.
@@ -29995,6 +30687,8 @@ export interface SessionHolder {
 	agent: HolderAgent | null;
 	/** Where that agent runs (see the header); `null` = no runner of it was ever seen. */
 	runner: HolderRunner | null;
+	/** The newer playbook run's executor, when it ran more recently than the runner. */
+	executor?: HolderExecutor;
 	source: HolderSource;
 	/** Nobody only: the session ended, or no agent is on it. */
 	reason?: "ended" | "no_agent";
@@ -35116,6 +35810,11 @@ export type PaginatedResponse<T> = {
 		total?: number;
 	};
 };
+export type ViewRow = typeof views.$inferSelect;
+export type ResolvedScopedSurface = {
+	status: "created" | "resolved";
+	view: ViewRow;
+};
 export interface RailPin {
 	/** `view:<viewId>`, `kind:<profileSlug>`, `track:<trackId>` or `doc:<documentId>` — one pin per surface. */
 	key: string;
@@ -35764,6 +36463,11 @@ export interface SurfacesForObject {
 	}[];
 	/** Views left out: the extension that brought them is switched off. */
 	hiddenByExtensions?: number;
+	/**
+	 * A space, project or goal HAS a Home, and this reader cannot open it: not
+	 * "no Home". Setting another one replaces it for everyone.
+	 */
+	homeHidden?: true;
 }
 declare const ATTACHABLE_SURFACE_TYPES: readonly [
 	"view",
@@ -35781,6 +36485,8 @@ export interface SurfaceWriteProposed {
 	proposalId: string;
 	reviewPath?: string;
 	reviewUrl?: string;
+	/** What to tell the person (a Home they cannot open is replaced). */
+	warnings?: string[];
 }
 export interface TokenFinding {
 	source: string;
@@ -40600,6 +41306,12 @@ export interface ProjectAutomation {
 	triggerType: string;
 	status: string | null;
 }
+/** A project as its parent or its sub-projects name it. */
+export interface ProjectRef {
+	id: string;
+	name: string;
+	status: string;
+}
 declare const PILLARS_UNAVAILABLE: {
 	readonly status: "unavailable";
 };
@@ -43081,6 +43793,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		list: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				kind?: "agent" | "app" | "computer" | "device" | "key" | "member" | undefined;
+				space?: string | undefined;
 			} | undefined;
 			meta: object;
 			output: AccessList;
@@ -56555,6 +57268,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				agentIds?: string[] | undefined;
 				blockedBySessionIds?: string[] | undefined;
 				channelId?: string | undefined;
+				draft?: boolean | undefined;
 				expectedOutputs?: {
 					answer?: {
 						answeredAt: string;
@@ -57186,6 +57900,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				forOutput?: string | undefined;
 				forceCreate?: boolean | undefined;
 				goal: string;
+				goalCriterionKeys?: string[] | undefined;
 				params?: Record<string, unknown> | undefined;
 				parentSessionId?: string | undefined;
 				projectId?: string | null | undefined;
@@ -57215,6 +57930,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				deduped: true;
 				expectedOutputs: unknown;
 				goal: string;
+				goalCriteria?: string | undefined;
 				id: string;
 				metadata: unknown;
 				oneLivePerSubject: boolean;
@@ -57248,6 +57964,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				dedupCandidates?: SessionTwinCandidate[] | undefined;
 				expectedOutputs: unknown;
 				goal: string;
+				goalCriteria?: string | undefined;
 				id: string;
 				metadata: unknown;
 				oneLivePerSubject: boolean;
@@ -57431,20 +58148,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				criteria: SessionCriterion[];
 				evaluations: SessionEvaluationRow[];
-				history: {
-					attempt: number;
-					createdAt: Date;
-					criterionKey: string;
-					evaluatorId: string | null;
-					evaluatorKind: "capability" | "evidence" | "human" | "judge";
-					evidence: unknown;
-					id: string;
-					rationale: string | null;
-					sessionId: string;
-					userId: string;
-					verdict: "fail" | "pass" | "unmeasured";
-					workspaceId: string | null;
-				}[];
+				history: SessionEvaluationRow[];
 				verdict: SessionVerdict;
 			};
 		}>;
@@ -57556,34 +58260,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				criteria?: SessionCriterion[] | undefined;
-				evaluation: {
-					attempt: number;
-					createdAt: Date;
-					criterionKey: string;
-					evaluatorId: string | null;
-					evaluatorKind: "capability" | "evidence" | "human" | "judge";
-					evidence: unknown;
-					id: string;
-					rationale: string | null;
-					sessionId: string;
-					userId: string;
-					verdict: "fail" | "pass" | "unmeasured";
-					workspaceId: string | null;
-				};
-				evaluations?: {
-					attempt: number;
-					createdAt: Date;
-					criterionKey: string;
-					evaluatorId: string | null;
-					evaluatorKind: "capability" | "evidence" | "human" | "judge";
-					evidence: unknown;
-					id: string;
-					rationale: string | null;
-					sessionId: string;
-					userId: string;
-					verdict: "fail" | "pass" | "unmeasured";
-					workspaceId: string | null;
-				}[] | undefined;
+				evaluation: SessionEvaluationRow;
+				evaluations?: SessionEvaluationRow[] | undefined;
 				resumed: boolean;
 				verdict?: SessionVerdict | undefined;
 			};
@@ -58064,6 +58742,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						params?: Record<string, unknown> | undefined;
 					};
 					checkKind?: "certified" | "decided_outside" | "handed_over" | "judged" | "learning" | "measured" | undefined;
+					fromGoal?: string | undefined;
 					key: string;
 					outputKey?: string | undefined;
 					required?: boolean | undefined;
@@ -58703,6 +59382,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				followPlaybookId?: string | null | undefined;
 				followStageKey?: string | null | undefined;
 				goal?: string | undefined;
+				goalCriterionKeys?: string[] | undefined;
 				hold?: {
 					on: "agent" | "date" | "decision" | "external" | "nobody" | "person" | "thing" | "unspecified";
 					reason?: string | null | undefined;
@@ -58943,6 +59623,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							params?: Record<string, unknown> | undefined;
 						};
 						checkKind?: "certified" | "decided_outside" | "handed_over" | "judged" | "learning" | "measured" | undefined;
+						fromGoal?: string | undefined;
 						key: string;
 						outputKey?: string | undefined;
 						required?: boolean | undefined;
@@ -66730,6 +67411,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						params?: Record<string, unknown> | undefined;
 					};
 					checkKind?: "certified" | "decided_outside" | "handed_over" | "judged" | "learning" | "measured" | undefined;
+					fromGoal?: string | undefined;
 					key: string;
 					outputKey?: string | undefined;
 					required?: boolean | undefined;
@@ -67185,6 +67867,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							params?: Record<string, unknown> | undefined;
 						};
 						checkKind?: "certified" | "decided_outside" | "handed_over" | "judged" | "learning" | "measured" | undefined;
+						fromGoal?: string | undefined;
 						key: string;
 						outputKey?: string | undefined;
 						required?: boolean | undefined;
@@ -67945,6 +68628,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				agentIds?: string[] | undefined;
 				agentType?: string | undefined;
 				agentUserId?: string | undefined;
+				draft?: boolean | undefined;
+				goalCriterionKeys?: string[] | undefined;
 				goalOverride?: string | undefined;
 				handToAgentId?: string | undefined;
 				onMissingRequired?: "owe" | "refuse" | undefined;
@@ -67977,6 +68662,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				enableProposals?: undefined;
 				generated?: undefined;
+				goalCriteria?: string | undefined;
 				message: string;
 				proposalId: string | null;
 				reason: AlreadyRunningReason;
@@ -68018,6 +68704,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				enableProposals?: undefined;
 				generated?: undefined;
+				goalCriteria?: string | undefined;
 				message: string;
 				proposalId: string;
 				run: null;
@@ -68067,6 +68754,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				enableProposals?: undefined;
 				generated?: undefined;
+				goalCriteria?: string | undefined;
 				handedTo?: RunHandedTo | undefined;
 				message: string;
 				parentLink?: {
@@ -68118,6 +68806,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				enableProposals?: undefined;
 				generated?: undefined;
+				goalCriteria?: string | undefined;
 				handedTo?: RunHandedTo | undefined;
 				message: string;
 				parentLink?: {
@@ -68255,6 +68944,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						params?: Record<string, unknown> | undefined;
 					};
 					checkKind?: "certified" | "decided_outside" | "handed_over" | "judged" | "learning" | "measured" | undefined;
+					fromGoal?: string | undefined;
 					key: string;
 					outputKey?: string | undefined;
 					required?: boolean | undefined;
@@ -68711,6 +69401,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							params?: Record<string, unknown> | undefined;
 						};
 						checkKind?: "certified" | "decided_outside" | "handed_over" | "judged" | "learning" | "measured" | undefined;
+						fromGoal?: string | undefined;
 						key: string;
 						outputKey?: string | undefined;
 						required?: boolean | undefined;
@@ -71018,7 +71709,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				subjectId?: string | undefined;
 				target?: {
 					id: string;
-					kind: "document";
+					kind: "document" | "track";
 				} | undefined;
 				workspaceId?: string | null | undefined;
 			};
@@ -71680,6 +72371,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				icon?: string | null | undefined;
 				metadata?: Record<string, unknown> | undefined;
 				name: string;
+				parentProjectId?: string | undefined;
 				phase?: string | undefined;
 				reasoning?: string | undefined;
 				settings?: Record<string, unknown> | undefined;
@@ -71767,9 +72459,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
+				children?: ProjectRef[] | undefined;
 				mainGoal?: ProjectMainGoal | {
 					readonly status: "unavailable";
 				} | null | undefined;
+				parent?: ProjectRef | null | undefined;
 				phaseCategory: PlaybookStageCategory;
 				pillars?: Pillar[] | {
 					readonly status: "unavailable";
@@ -71810,6 +72504,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				items: {
+					children?: ProjectRef[] | undefined;
 					colorSlot: number | null;
 					createdAt: Date;
 					description: string | null;
@@ -71818,6 +72513,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					mainGoalId: string | null;
 					metadata: unknown;
 					name: string;
+					parent?: ProjectRef | null | undefined;
 					phase: string | null;
 					phaseCategory: PlaybookStageCategory;
 					sample: boolean;
@@ -71838,6 +72534,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					total?: number;
 				};
 				projects: {
+					children?: ProjectRef[] | undefined;
 					colorSlot: number | null;
 					createdAt: Date;
 					description: string | null;
@@ -71846,6 +72543,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					mainGoalId: string | null;
 					metadata: unknown;
 					name: string;
+					parent?: ProjectRef | null | undefined;
 					phase: string | null;
 					phaseCategory: PlaybookStageCategory;
 					sample: boolean;
@@ -71926,6 +72624,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				mainGoalId?: string | null | undefined;
 				metadata?: Record<string, unknown> | undefined;
 				name?: string | undefined;
+				parentProjectId?: string | null | undefined;
 				phase?: string | null | undefined;
 				reasoning?: string | undefined;
 				sample?: boolean | undefined;
@@ -76740,6 +77439,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				linkId: string;
 				openUrl: string;
 				status: "attached" | "exists";
+				warnings?: string[];
 			} | SurfaceWriteProposed;
 		}>;
 		create: import("@trpc/server").TRPCMutationProcedure<{
@@ -78492,6 +79192,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						params?: Record<string, unknown> | undefined;
 					};
 					checkKind?: "certified" | "decided_outside" | "handed_over" | "judged" | "learning" | "measured" | undefined;
+					fromGoal?: string | undefined;
 					key: string;
 					outputKey?: string | undefined;
 					required?: boolean | undefined;
@@ -78581,6 +79282,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						params?: Record<string, unknown> | undefined;
 					};
 					checkKind?: "certified" | "decided_outside" | "handed_over" | "judged" | "learning" | "measured" | undefined;
+					fromGoal?: string | undefined;
 					key: string;
 					outputKey?: string | undefined;
 					required?: boolean | undefined;
@@ -79527,69 +80229,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				workspaceId?: string | undefined;
 			};
 			meta: object;
-			output: {
-				status: "resolved";
-				view: {
-					category: string;
-					columns: unknown;
-					config: unknown;
-					createdAt: Date;
-					description: string | null;
-					documentId: string | null;
-					embeddedViewIds: string[] | null;
-					exposedAt: Date | null;
-					exposedBy: string | null;
-					filter: unknown;
-					id: string;
-					layoutConfig: unknown;
-					metadata: unknown;
-					name: string;
-					projectId: string | null;
-					query: unknown;
-					schemaSnapshot: unknown;
-					scopeMode: string | null;
-					scopeProfileIds: string[] | null;
-					snapshotUpdatedAt: Date | null;
-					sort: unknown;
-					thumbnailUrl: string | null;
-					type: string;
-					updatedAt: Date;
-					userId: string;
-					workspaceId: string | null;
-					yjsRoomId: string | null;
-				};
-			} | {
-				status: "created";
-				view: {
-					category: string;
-					columns: unknown;
-					config: unknown;
-					createdAt: Date;
-					description: string | null;
-					documentId: string | null;
-					embeddedViewIds: string[] | null;
-					exposedAt: Date | null;
-					exposedBy: string | null;
-					filter: unknown;
-					id: string;
-					layoutConfig: unknown;
-					metadata: unknown;
-					name: string;
-					projectId: string | null;
-					query: unknown;
-					schemaSnapshot: unknown;
-					scopeMode: string | null;
-					scopeProfileIds: string[] | null;
-					snapshotUpdatedAt: Date | null;
-					sort: unknown;
-					thumbnailUrl: string | null;
-					type: string;
-					updatedAt: Date;
-					userId: string;
-					workspaceId: string | null;
-					yjsRoomId: string | null;
-				};
-			};
+			output: ResolvedScopedSurface;
 		}>;
 		save: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -80907,6 +81547,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								params?: Record<string, unknown> | undefined;
 							};
 							checkKind?: "certified" | "decided_outside" | "handed_over" | "judged" | "learning" | "measured" | undefined;
+							fromGoal?: string | undefined;
 							key: string;
 							outputKey?: string | undefined;
 							required?: boolean | undefined;
@@ -81363,6 +82004,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									params?: Record<string, unknown> | undefined;
 								};
 								checkKind?: "certified" | "decided_outside" | "handed_over" | "judged" | "learning" | "measured" | undefined;
+								fromGoal?: string | undefined;
 								key: string;
 								outputKey?: string | undefined;
 								required?: boolean | undefined;

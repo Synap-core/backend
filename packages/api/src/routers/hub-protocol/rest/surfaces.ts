@@ -93,6 +93,7 @@ const SurfaceRowSchema = z.object({
 const SurfacesResponseSchema = z.object({
   rows: z.array(SurfaceRowSchema),
   unavailable: z.array(z.object({ source: z.string(), error: z.string() })),
+  homeHidden: z.literal(true).optional(),
 });
 
 const InspectQuerySchema = z.object({
@@ -241,6 +242,7 @@ function answer(c: HubContext, result: { status: string }) {
         proposalId: outcome.proposalId as string,
         reviewPath: outcome.reviewPath as string | undefined,
         reviewUrl: outcome.reviewUrl as string | undefined,
+        ...(outcome.warnings ? { warnings: outcome.warnings } : {}),
       });
     default:
       return c.json(outcome);
