@@ -113,7 +113,7 @@ export async function gradeEndedRun({
     const outage = missed.some((r) => {
       if (!r.failureClass) return false;
       const failure = describeAiFailure(r.failureClass);
-      return failure.retryable || aiWaitOf([failure.code]) !== undefined;
+      return failure.retryable;
     });
     const recorded = results.length - missed.length;
     grade =
