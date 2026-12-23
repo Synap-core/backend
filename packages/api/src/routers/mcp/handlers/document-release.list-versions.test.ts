@@ -12,13 +12,19 @@ const h = vi.hoisted(() => ({
   refuse: null as unknown,
 }));
 
-vi.mock("../../../services/document-versions/list-versions.js", () => ({
-  listDocumentVersions: async (input: Record<string, unknown>) => {
-    h.calls.push(input);
-    if (h.refuse) throw h.refuse;
-    return h.answer;
-  },
-}));
+vi.mock(
+  "../../../services/document-versions/list-versions.js",
+  async (orig) => ({
+    ...(await orig<
+      typeof import("../../../services/document-versions/list-versions.js")
+    >()),
+    listDocumentVersions: async (input: Record<string, unknown>) => {
+      h.calls.push(input);
+      if (h.refuse) throw h.refuse;
+      return h.answer;
+    },
+  })
+);
 
 import { documentReleaseHandlers } from "./document-release.js";
 

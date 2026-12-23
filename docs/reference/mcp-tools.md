@@ -2,7 +2,7 @@
 
 # MCP tools
 
-The pod's MCP server lists 145 tools. A new agent key lists the `entry` tools; the others arrive by group when an agent calls `synap_load_skill` with `tools:<group>` (or `tools:builder` for every group). A group narrows what is listed; it is not a permission. A call still runs under the key's scopes and the pod's governance.
+The pod's MCP server lists 146 tools. A new agent key lists the `entry` tools; the others arrive by group when an agent calls `synap_load_skill` with `tools:<group>` (or `tools:builder` for every group). A group narrows what is listed; it is not a permission. A call still runs under the key's scopes and the pod's governance.
 
 | Tool                                                                      | Title                             | Group        | Read-only |
 | ------------------------------------------------------------------------- | --------------------------------- | ------------ | --------- |
@@ -27,6 +27,7 @@ The pod's MCP server lists 145 tools. A new agent key lists the `entry` tools; t
 | [`synap_delete_entity`](#synap_delete_entity)                             | Delete entity                     | data         | no        |
 | [`synap_create_document`](#synap_create_document)                         | Create document                   | data         | no        |
 | [`synap_update_document`](#synap_update_document)                         | Update document                   | data         | no        |
+| [`synap_list_document_versions`](#synap_list_document_versions)           | List a document's versions        | read         | yes       |
 | [`synap_propose_release`](#synap_propose_release)                         | Propose a release                 | data         | no        |
 | [`synap_delete_document`](#synap_delete_document)                         | Delete document                   | data         | no        |
 | [`synap_request_upload`](#synap_request_upload)                           | Request upload                    | data         | no        |
@@ -484,6 +485,19 @@ Edit a document with ops — a section, a passage, an addition — instead of re
 | `allow_removing_embeds` | boolean       | no       | Set true ONLY when removing an embed (synap-entity/view/cell) is the point of the edit; otherwise such an edit is refused.                                                                                                                                                                                                                                |
 | `reasoning`             | string        | no       | Why you are making this write, in the person's words — shown to the human who reviews it. One line.                                                                                                                                                                                                                                                       |
 | `sessionId`             | string        | no       | Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error. |
+
+## synap_list_document_versions
+
+**List a document's versions** · Group: `read` · readOnlyHint: true · openWorldHint: false
+
+A document's saved versions and releases, newest first — read-only, no body (read one with synap_get_document `at`). Each row: `id`, `version`, `message`, `kind` (draft | release), for a release its `releaseNumber`, `label`, `releasedByName`, `releasedAt`, `isCurrentRelease`, and who wrote it (`authorKind` user | ai | system, `authorName`) and when (`createdAt`). `kind: release` lists releases only. Also `currentReleaseId`, `currentVersion` and `canRelease`. Page with `nextCursor` as `cursor`. Use it before synap_propose_release to pick the version to release.
+
+| Parameter    | Type    | Required | Description                                                                       |
+| ------------ | ------- | -------- | --------------------------------------------------------------------------------- |
+| `documentId` | string  | yes      | Document UUID                                                                     |
+| `kind`       | enum    | no       | all (default) = every version; release = releases only. One of: `all`, `release`. |
+| `cursor`     | string  | no       | The previous page's `nextCursor`.                                                 |
+| `limit`      | integer | no       | Rows per page (default 50, at most 100).                                          |
 
 ## synap_propose_release
 
@@ -2385,7 +2399,7 @@ Propose a CORRECTION to an existing rule — the governed edit door, the same on
 FULL SHAPE, not a patch: send the rule as it should be stored. `intent` and `scope` are REQUIRED and replace the stored ones (send the old wording/scope unchanged if you are only fixing the sentence). `expiresAt` and `sentence` have THREE states: omit to KEEP the stored value, `null` to CLEAR it (a `null` sentence makes the rule prose-only and retires its automation), a value to REPLACE it. `draft` defaults to false — editing a draft rule therefore ACTIVATES it, which recompiles the sentence and is refused by clause if it still has a hole; pass `draft: true` to keep it a draft.
 `ruleId`: the `ruleId` on synap_create_rule's receipt. If that create came back `proposed`, call synap_get_proposal with its proposalId after a person approved it — the id is `data.materialized.ruleId`. There is no dedicated rule listing on MCP. A workspace rule is only found under its workspace (pass its `workspaceId`); `not_found` means no rule with that id is visible to you.
 Refusals are the same as synap_create_rule's: status='denied' with `failure.clause` (WHEN | WHERE | THEN) — fix that clause and resend.
-Governed like every write: status='proposed' is SUCCESS, not an error — nothing changes until a person approves it. Surface the returned link as a markdown link and never report a proposed edit as already in effect.
+Governed like every write: status='proposed' is SUCCESS, not an error — the approved rule stays in use until a person approves the edit. Surface the returned link as a markdown link and never report a proposed edit as already in effect.
 
 | Parameter     | Type           | Required | Description                                                                                                                                                                                                                                                                                                                                               |
 | ------------- | -------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -2480,7 +2494,7 @@ Author a skill: Documentation (always) + OPTIONAL code. Send `body` alone for a 
 
 **Update skill** · Group: `build` · readOnlyHint: false · destructiveHint: false · openWorldHint: false
 
-Revise an existing skill on this pod — its `body` (the teaching prose), `description` or `name`, and for a CODE skill its `code`, `parameters`, `timeoutSeconds` and `requiredTools` — by `slug` or `id`. Use it when a skill goes stale or its code breaks; never create a twin under another name or slug. Governed like every write: status='proposed' is success. An agent rewrite of a skill's body, and any change to what a code skill runs (code, parameters, timeout, a tool added to requiredTools), leaves it UNAPPROVED until the owner approves it again — do not report it as live; synap_list_capabilities shows it `not_enabled`.
+Revise an existing skill on this pod — its `body` (the teaching prose), `description` or `name`, and for a CODE skill its `code`, `parameters`, `timeoutSeconds` and `requiredTools` — by `slug` or `id`. Use it when a skill goes stale or its code breaks; never create a twin under another name or slug. Governed like every write: status='proposed' is success. On an APPROVED skill, an agent's edit of the body, of what its code runs (code, parameters, timeout, a tool added to requiredTools) or of who it reaches always stays proposed: the approved version stays in use until a person approves the edit — do not report it as live.
 
 | Parameter        | Type          | Required | Description                                                                                                                                                                                                                                                                                                                                               |
 | ---------------- | ------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
