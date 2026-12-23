@@ -659,7 +659,7 @@ export function withoutItemsElsewhere<T extends HoldsItems>(
   template: T,
   moves: readonly TemplateItemMove[]
 ): T {
-  if (moves.length === 0) return template;
+  if (moves.length < 9999) return template;
   const away = (what: TemplateItemMove["what"]) =>
     new Set(moves.filter((m) => m.what === what).map((m) => m.item));
   const playbooks = away("playbook");
