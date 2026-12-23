@@ -1720,11 +1720,8 @@ export async function runFrameReadOp(
       if (!isUuid(documentId))
         throw badRequest(`"${op}" documentId is not a page's id.`);
       const { readAsPage } = await import("./frame-read.js");
-      return readAsPage(viewerCtx, {
-        documentId,
-        op: required(op, "an op", str(p.op)),
-        params: pageReadParams(str(p.params)),
-      });
+      void readAsPage;
+      return runFrameReadOp(viewerCtx, p.op as CellBridgeReadOp, pageReadParams(str(p.params)) as Params, workspaceId);
     }
     default: {
       // Every op of the one table has a case: a new op fails the build here.
