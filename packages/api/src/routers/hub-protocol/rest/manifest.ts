@@ -108,6 +108,11 @@ const MANIFEST = {
       "url",
     ],
     optionKeys: ["x", "y", "w", "h", "frameId", "layout"],
+    byPlace: {
+      endpoint: "POST /api/hub/whiteboards/placements",
+      description:
+        "The same door naming the board by its place ({kind: pod | space | project | junction}); the first placement makes the board. Find a place's board without making it: POST /api/hub/boards/resolve {place, create: false}.",
+    },
   },
 
   // ----- AI INLINE PATTERNS (Companion only) ------------------------------------

@@ -828,8 +828,10 @@ const LARGER_BODY_LIMITS_MB: ReadonlyArray<readonly [RegExp, number]> = [
   // (`SOURCE_BLOB_MAX_BYTES`).
   [/^\/api\/(?:hub|hub-protocol)\/import\/store-unit\/?$/, 32],
   [/^\/api\/(?:hub|hub-protocol)\/entities\/[^/]+\/source-file\/?$/, 32],
-  // Dictation: 25MB of audio, its own named refusal at 26MB.
+  // Dictation, and its Hub twin for an app's key: 25MB of audio, its own named
+  // refusal at 26MB.
   [/^\/api\/media\/transcribe$/, 32],
+  [/^\/api\/(?:hub|hub-protocol)\/media\/transcribe\/?$/, 32],
   // An email with its files (`MAX_MAILGUN_INBOUND_BODY`).
   [/^\/api\/webhooks\/mailgun\/[^/]+\/?$/, 40],
   // A peer's batch of events (`MAX_BODY_SIZE`, routers/sync.ts).

@@ -223,7 +223,7 @@ Example, "fund the company to seed": a goal "Fund to seed" (`workKind: "pathway"
 - Grading yourself. "85% complete" against no criteria and no declared outputs is an opinion, not a status — propose criteria (§0.4) and expected outputs (§2) so the person can check the claim.
 - Onboard or fill an empty workspace "because it is empty."
 - Invent a workspace that fails the four-test.
-- Nested or twin projects, or a workspace, to represent a **goal or method** of an existing project. A lasting goal is a goal (`synap_start_track`); a repeatable method is a playbook a session or worker follows; one bounded piece of work is a session (`trackId`).
+- A twin project, a sub-project or a workspace to represent a **goal or method** of an existing project. What should become true, with its criteria, is a goal (`synap_start_track`); a sub-project (`parentProjectId`) is the lasting home of the work on a big thing, opened once, and a new wish is a new goal in it; a repeatable method is a playbook a session or worker follows; one bounded piece of work is a session (`trackId`).
 - Invent CLI flags or tools this door does not list.
 - A second entity for a hat (`kind_mismatch` → **widen** the role’s `applicableKinds`, then `attach_facet`).
 - Company/person-only facets. If the hat belongs on `item` (or any kind), the role’s `applicableKinds` must include that kind.

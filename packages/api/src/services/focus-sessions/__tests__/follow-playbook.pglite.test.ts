@@ -90,6 +90,7 @@ vi.mock("../block-guidelines.js", async (importOriginal) => ({
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { updateFocusSession } from "../update-session.js";
+import { followPlaybook } from "../follow-playbook.js";
 import { projectSessionKind } from "../session-kind.js";
 import { listRuns } from "../../runs/index.js";
 import { registerFocusSessionExecutors } from "../../../routers/proposals/executors/focus-session.js";
@@ -866,6 +867,84 @@ describe("params on the follow path (E3, decision a93a7086 Q4)", () => {
       label: "Answer: Audience",
     });
     expect(slots[0]!.retiredAt).toBeUndefined();
+  });
+
+  // Plan aad5dabc S7: inferred first, asked once.
+  const PLATFORM = {
+    name: "platform",
+    label: "Platform",
+    type: "text",
+    required: true,
+    from: "subject.platform",
+  };
+  const BUDGET = {
+    name: "budget",
+    label: "Budget",
+    type: "number",
+    required: true,
+  };
+  const about = async (sessionId: string) => {
+    const id = randomUUID();
+    await q(
+      `insert into entities (id, user_id, type, title, properties)
+       values ($1, $2, 'post', 'Video 01', '{"platform":"Instagram"}'::jsonb)`,
+      [id, USER]
+    );
+    await q(`update focus_sessions set subject_entity_id = $2 where id = $1`, [
+      sessionId,
+      id,
+    ]);
+  };
+  const follow = (sessionId: string, followPlaybookId: string) =>
+    followPlaybook({ sessionId, userId: USER, followPlaybookId });
+
+  it("a person's follow missing several asks ONE form, pre-filled; again asks nothing more", async () => {
+    const sessionId = await seedSession({ outputs: [] });
+    await about(sessionId);
+    const playbookId = await seedPlaybook({
+      params: [AUDIENCE, BUDGET, PLATFORM],
+    });
+    await follow(sessionId, playbookId);
+    await follow(sessionId, playbookId);
+    const slots = await paramSlotsOf(sessionId);
+    expect(slots).toHaveLength(1);
+    expect(slots[0]).toMatchObject({
+      label: "Inputs for Billing launch",
+      ask: {
+        mode: "form",
+        form: {
+          fields: [
+            { key: "audience" },
+            { key: "budget" },
+            { key: "platform", initial: "Instagram" },
+          ],
+        },
+      },
+    });
+    expect((await readRow(sessionId)).metadata.params).toEqual({
+      platform: "Instagram",
+    });
+  });
+
+  it("a follow whose subject answers every param asks nothing", async () => {
+    const sessionId = await seedSession({ outputs: [] });
+    await about(sessionId);
+    await follow(sessionId, await seedPlaybook({ params: [PLATFORM] }));
+    expect(await paramSlotsOf(sessionId)).toEqual([]);
+  });
+
+  it("an ENDED session asks nothing", async () => {
+    const sessionId = await seedSession({ outputs: [] });
+    await q(`update focus_sessions set status = 'closed' where id = $1`, [
+      sessionId,
+    ]);
+    const res = await follow(
+      sessionId,
+      await seedPlaybook({ params: [AUDIENCE] })
+    );
+    // It did follow: the silence is the rule, not a refusal.
+    expect(res.status).toBe("ok");
+    expect(await paramSlotsOf(sessionId)).toEqual([]);
   });
 
   it("finding 08c8dd19: the param given on a RE-FOLLOW retires the card still asking for it", async () => {

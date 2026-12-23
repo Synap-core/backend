@@ -213,6 +213,13 @@ describe("the Records tab", () => {
     act(() => void vi.advanceTimersByTime(SEARCH_DELAY_MS));
     expect(JSON.parse(narrowOf()!)).toEqual({ search: "acme" });
   });
+  it("never hands the frame a search longer than the pod reads (it would show every row)", () => {
+    vi.useFakeTimers();
+    mount();
+    type("a".repeat(250));
+    act(() => void vi.advanceTimersByTime(SEARCH_DELAY_MS));
+    expect(JSON.parse(narrowOf()!)).toEqual({ search: "a".repeat(200) });
+  });
   it("adds the chosen stage as `statuses`, and none on a board", () => {
     h.stage = "won";
     mount();

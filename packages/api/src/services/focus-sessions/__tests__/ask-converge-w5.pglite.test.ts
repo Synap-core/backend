@@ -232,8 +232,11 @@ const PARAMS: PlaybookParam[] = [
   { name: "budget", label: "Budget", type: "number", required: true },
   { name: "dryRun", label: "Dry run", type: "boolean", required: true },
 ];
+/** Each param asked alone: its own typed ask. */
 const paramSlots = () =>
-  paramOwedSlots(PARAMS, "Personalized Outreach", "2026-09-27T09:00:00.000Z");
+  PARAMS.flatMap((p) =>
+    paramOwedSlots([p], "Personalized Outreach", "2026-09-27T09:00:00.000Z")
+  );
 
 const SECRET = "sk_live_DO_NOT_STORE_123";
 
@@ -388,6 +391,36 @@ describe("param / criterion / provide / room question on the ONE answer door", (
     const row = await rowOf(sessionId);
     expect(row.metadata).toEqual({});
     expect((await slotOf(sessionId, "Answer: Budget")).owner).toBe("human");
+  });
+
+  it("one form for several params: the ONE answer writes every value, typed", async () => {
+    const slots = paramOwedSlots(
+      PARAMS,
+      "Personalized Outreach",
+      "2026-09-27T09:00:00.000Z"
+    );
+    expect(slots).toHaveLength(1);
+    const { sessionId } = await seed(slots, {
+      metadata: { params: { tone: "warm" } },
+    });
+    const res = await answerSessionSlot({
+      sessionId,
+      userId: OWNER,
+      expectedLabel: "Inputs for Personalized Outreach",
+      value: {
+        type: "form",
+        values: { channel: "linkedin", budget: "1200", dryRun: false },
+      },
+    });
+    expect(res.status).toBe("answered");
+    expect((await rowOf(sessionId)).metadata).toEqual({
+      params: {
+        tone: "warm",
+        channel: "linkedin",
+        budget: 1200,
+        dryRun: false,
+      },
+    });
   });
 
   it("a param slot filed before paramName existed is answered as words and writes no param", async () => {

@@ -33,7 +33,9 @@
 
 import { NextResponse, type NextRequest } from "next/server";
 import {
+  FRAME_ANCESTORS_ENV,
   FRAME_CSP_ENV,
+  frameAncestorsRule,
   frameCspHeaders,
   frameCspMode,
   isSheetRequest,
@@ -119,14 +121,16 @@ function publicCopyPage(req: NextRequest): NextResponse {
 
 /**
  * The console's frame policy on every response the proxy answers
- * (`lib/frame-csp.ts`: what it stops, the switch, the rollback). Read per
- * request, so `POD_ADMIN_FRAME_CSP` applies on a restart, never a rebuild.
+ * (`lib/frame-csp.ts`: what it stops, who may frame a page, the settings).
+ * Read per request, so `POD_ADMIN_FRAME_CSP` and `POD_ADMIN_FRAME_ANCESTORS`
+ * apply on a restart, never a rebuild.
  */
 function withFrameCsp(res: NextResponse, req: NextRequest): NextResponse {
   const sheet = isSheetRequest(req.nextUrl.pathname, req.nextUrl.searchParams);
   for (const header of frameCspHeaders(
     frameCspMode(process.env[FRAME_CSP_ENV]),
-    sheet
+    sheet,
+    frameAncestorsRule(process.env[FRAME_ANCESTORS_ENV])
   )) {
     res.headers.set(header.name, header.value);
   }

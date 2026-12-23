@@ -32,7 +32,7 @@ import {
 } from "../../../../../lib/agent-matrix/matrix-view-model";
 import { matrixT } from "./copy";
 import { VerdictIcon } from "../../../components/verdict-mark";
-import { GridFrame } from "./grid-frame";
+import { GridFrame } from "../../../components/access-grid/grid-frame";
 
 export interface MatrixGridProps {
   matrix: AgentMatrix;

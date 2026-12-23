@@ -42,7 +42,7 @@ import {
   whereText,
 } from "../../../_lib/access/access-view";
 import { AccessLevelMark, alarmsOnFull } from "../../../_lib/access/level-mark";
-import { WHO_CAN_CATALOGS } from "./copy";
+import { WHO_CAN_CATALOGS } from "../../components/access-grid/copy";
 import {
   ASK_PARAM,
   ASKED_LEVELS,
@@ -52,7 +52,7 @@ import {
   kindWord,
   whoCanRows,
   type WhoCanAsk,
-} from "./who-can-model";
+} from "../../components/access-grid/who-can-model";
 import { SourceDoor } from "../../../_lib/access/source-door";
 
 /** Holders that are things, not someone: their kind's glyph. */
@@ -179,7 +179,7 @@ export function WhoCanView({
                     </span>
                   )}
                   <span className="text-[11px] text-foreground/60">
-                    {kindWord(t, r.holder.kind)}
+                    {kindWord(t, r.holder.kind, locale)}
                   </span>
                 </span>
                 <span className="inline-flex items-center gap-1 text-[12.5px]">
@@ -228,6 +228,7 @@ export function HolderList({
   const t = useT(WHO_CAN_CATALOGS);
   const ta = useT(ACCESS_CATALOGS);
   const router = useRouter();
+  const locale = useConsoleLocale();
   const kinds = [...new Set(holders.map((h) => h.kind))];
   return (
     <div className="flex flex-col gap-4">
@@ -238,7 +239,7 @@ export function HolderList({
         return (
           <section key={kind} className="flex flex-col gap-1">
             <h3 className="px-1 text-[12px] font-medium text-foreground/80">
-              {kindWord(t, kind)}{" "}
+              {kindWord(t, kind, locale)}{" "}
               <span className="tabular text-foreground/60">{of.length}</span>
             </h3>
             <div className="-mx-2 divide-y divide-foreground/[0.05]">

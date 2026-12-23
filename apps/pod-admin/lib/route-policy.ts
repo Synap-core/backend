@@ -250,6 +250,14 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
   // (`podAdminProcedure`): its row and its step are absent for a member
   // (`showWebhookRow`, `readFlow`), and the procedure refuses one anyway.
   "/sources/add",
+  // Welcome: the invited member's setup (connect your accounts, the apps your
+  // admin trusts, keep your access). Reads: `tools.list` (`userVisibleWhere`),
+  // `connectors.providers` (the caller's own connections), `apps.podApproved`
+  // (what every member reads), `apps.list` (the caller's own apps),
+  // `presence.factors` (the caller's own). Each is floored on the caller and
+  // the page writes nothing itself (Connect opens `/accounts/connect`, a
+  // passkey `/settings/security/passkeys`, both self-service). No reach.
+  "/welcome",
 ]);
 
 /**

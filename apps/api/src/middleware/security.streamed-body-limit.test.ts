@@ -401,6 +401,7 @@ describe("a door with a larger budget of its own keeps it", () => {
   const DOORS: Array<[string, number]> = [
     ["/api/hub/import/store-unit", 32],
     ["/api/hub/import/enqueue-corpus", 48],
+    ["/api/hub/media/transcribe", 32],
     ["/api/webhooks/mailgun/token-1", 40],
     ["/api/sync/receive", 20],
     [

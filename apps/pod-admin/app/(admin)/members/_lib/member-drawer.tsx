@@ -2,7 +2,9 @@
 
 /**
  * One member's detail: role, every space membership (each with its own
- * exit to the app), and the admin actions — reset password, revoke
+ * exit to the app and, for a seat that is not an owner's, its removal — a
+ * space's members are managed here, not on the space page), and the admin
+ * actions — reset password, revoke
  * all keys, remove from the pod. Self-actions are blocked here AND by the
  * pod (`adminRevokeAllForUser` / `removeFromPod` refuse the caller).
  */
@@ -15,6 +17,7 @@ import {
   ShieldCheck,
   ShieldOff,
   Trash2,
+  UserMinus,
 } from "lucide-react";
 import { resolveMemberRoleLabel } from "@synap-core/types/vocabulary";
 import { useState, type ReactNode } from "react";
@@ -89,6 +92,9 @@ export function MemberDrawer({
   // One slot, so only one confirm can be open — a revoke in flight can never
   // render the remove dialog already spinning (see ConfirmModal `isPending`).
   const [confirm, setConfirm] = useState<null | "revoke" | "remove">(null);
+  const [leaving, setLeaving] = useState<
+    PodMember["workspaces"][number] | null
+  >(null);
 
   const isSelf = !!operatorEmail && operatorEmail === member?.email;
   const t = useT(CATALOGS);
@@ -186,6 +192,25 @@ export function MemberDrawer({
     },
   });
 
+  const leaveMutation = trpc.workspaces.removeMember.useMutation({
+    onSuccess: (_res, vars) => {
+      void utils.workspaces.listMembers.invalidate({
+        workspaceId: vars.workspaceId,
+      });
+      void utils.workspaces.listPodMembers.invalidate();
+      addToast({ title: t("seat.removed"), color: "default" });
+      setLeaving(null);
+    },
+    onError: (err) => {
+      if (redirectToLoginIfUnauthorized(err)) return;
+      addToast({
+        title: t("owner.failed"),
+        description: personError(err),
+        color: "danger",
+      });
+    },
+  });
+
   return (
     <DetailDrawer
       isOpen={isOpen}
@@ -222,20 +247,28 @@ export function MemberDrawer({
                   key={ws.id}
                   className="flex items-center justify-between gap-3 rounded-md border border-foreground/[0.06] bg-foreground/[0.02] px-3 py-2"
                 >
-                  <div className="flex min-w-0 flex-col">
-                    <span className="truncate text-[12.5px] font-medium text-foreground">
-                      {ws.name || ws.id.slice(0, 8)}
-                    </span>
-                    <span className="truncate font-mono text-[10.5px] text-foreground/65">
-                      {ws.id}
-                    </span>
-                  </div>
+                  <span className="min-w-0 truncate text-[12.5px] font-medium text-foreground">
+                    {ws.name}
+                  </span>
                   <div className="flex shrink-0 items-center gap-2">
-                    <RoleChip label={ws.role} />
+                    <RoleChip label={resolveMemberRoleLabel(ws.role, locale)} />
                     <span className="tabular text-[11px] text-foreground/65">
                       {formatRelative(ws.joinedAt)}
                     </span>
                     <WorkspaceExit workspaceId={ws.id} />
+                    {ws.role !== "owner" ? (
+                      <Button
+                        isIconOnly
+                        size="sm"
+                        radius="full"
+                        variant="light"
+                        aria-label={t("seat.remove", { space: ws.name })}
+                        className="h-10 w-10 min-w-10 text-foreground/65 hover:text-status-down"
+                        onPress={() => setLeaving(ws)}
+                      >
+                        <UserMinus className="h-3.5 w-3.5" />
+                      </Button>
+                    ) : null}
                   </div>
                 </div>
               ))}
@@ -325,6 +358,24 @@ export function MemberDrawer({
           </div>
         </div>
       ) : null}
+
+      <ConfirmModal
+        isOpen={Boolean(leaving && member)}
+        onClose={() => setLeaving(null)}
+        onConfirm={() => {
+          if (member && leaving)
+            leaveMutation.mutate({
+              workspaceId: leaving.id,
+              userId: member.id,
+            });
+        }}
+        title={t("seat.title", { space: leaving?.name ?? "" })}
+        consequence={t("seat.consequence", {
+          name: member?.name ?? member?.email ?? "",
+        })}
+        confirmLabel={t("seat.confirm")}
+        isPending={leaveMutation.isPending}
+      />
 
       <ConfirmModal
         isOpen={confirm === "revoke" && Boolean(member)}

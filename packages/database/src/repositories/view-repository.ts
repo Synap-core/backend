@@ -28,6 +28,9 @@ export interface CreateViewInput {
   yjsRoomId?: string;
   workspaceId?: string | null;
   projectId?: string | null;
+  /** Shared with `projectId`'s members (0276); needs `projectId`. */
+  exposedAt?: Date | null;
+  exposedBy?: string | null;
   userId: string;
   // NEW: Scope profiles (required for structured views)
   scopeProfileIds?: string[];
@@ -97,6 +100,8 @@ export class ViewRepository extends BaseRepository<
         yjsRoomId: data.yjsRoomId,
         workspaceId: data.workspaceId,
         projectId: data.projectId,
+        exposedAt: data.exposedAt,
+        exposedBy: data.exposedBy,
         userId,
         // NEW: Scope profiles
         scopeProfileIds: data.scopeProfileIds,

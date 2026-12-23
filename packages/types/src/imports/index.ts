@@ -89,3 +89,4 @@ export * from "./library.js";
 export * from "./library-actions.js";
 export * from "./vault-structure.js";
 export * from "./provenance.js";
+export * from "./import-changes.js";
