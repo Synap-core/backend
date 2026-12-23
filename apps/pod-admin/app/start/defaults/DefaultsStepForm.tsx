@@ -196,10 +196,10 @@ export function DefaultsStepForm() {
   return (
     <>
       <div className="flex flex-col gap-1.5">
-        <h1 className="font-heading text-[22px] font-semibold leading-tight tracking-tight text-foreground">
+        <h1 className="font-heading type-title font-semibold leading-tight tracking-tight text-foreground">
           {t("title")}
         </h1>
-        <p className="text-[13.5px] text-foreground/70">{t("lead")}</p>
+        <p className="type-caption text-foreground/70">{t("lead")}</p>
       </div>
 
       <ul className="-mx-2 divide-y divide-foreground/[0.06]">
@@ -299,12 +299,12 @@ function DefaultSwitchRow({
     <li className="flex flex-col gap-1.5 px-2 py-2.5">
       <div className="flex min-h-10 items-center gap-3">
         <span className="min-w-0 flex-1">
-          <span className="block text-[13.5px] font-medium text-foreground">
+          <span className="block type-caption font-medium text-foreground">
             {label}
           </span>
-          <span className="block text-[12.5px] text-foreground/65">{line}</span>
+          <span className="block type-meta text-foreground/65">{line}</span>
           {view.lockedBy && (
-            <span className="mt-0.5 block text-[12px] text-foreground/65">
+            <span className="mt-0.5 block type-meta text-foreground/65">
               {t(
                 view.lockedBy === "operator"
                   ? "locked.operator"
@@ -319,7 +319,7 @@ function DefaultSwitchRow({
           <div className="h-6 w-11 shrink-0 rounded-full bg-foreground/10 shimmer-pulse" />
         ) : (
           <>
-            <span className="hidden text-[12px] text-foreground/65 sm:inline">
+            <span className="hidden type-meta text-foreground/65 sm:inline">
               {row === "presence"
                 ? t(state.on ? "presence.on" : "presence.off")
                 : t(state.on ? "on" : "off")}
@@ -347,7 +347,7 @@ function DefaultSwitchRow({
         </div>
       )}
       {factors?.note === "none" && (
-        <p className="flex flex-wrap items-center gap-x-2 text-[12px] text-foreground/65">
+        <p className="flex flex-wrap items-center gap-x-2 type-meta text-foreground/65">
           {t("presence.factors.none")}
           <span aria-hidden>·</span>
           <Link
@@ -359,7 +359,7 @@ function DefaultSwitchRow({
         </p>
       )}
       {factors?.note === "one" && (
-        <p className="flex flex-wrap items-center gap-x-2 text-[12px] text-foreground/65">
+        <p className="flex flex-wrap items-center gap-x-2 type-meta text-foreground/65">
           {t("presence.twoWays")}
           <Link
             href={ACCESS_STEP_HREF}

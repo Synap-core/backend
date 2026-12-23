@@ -165,12 +165,12 @@ describe("securityNudge: this-device (Add this device, 9 Nov 2026)", () => {
     }
     // Past it (Continue, or "Skip for now"): the mark is back, as the access
     // step promised ("Security in the account menu keeps reminding you").
-    expect(nudgeMarks("first-way", "start:defaults")).toBe(true);
-    expect(nudgeMarks("codes", "start:defaults")).toBe(true);
+    expect(nudgeMarks("first-way", "start:done")).toBe(true);
+    expect(nudgeMarks("codes", "start:done")).toBe(true);
     // No setup line: unchanged.
     expect(nudgeMarks("second-way", null)).toBe(true);
     // The offer never lights it, at any step.
-    expect(nudgeMarks("this-device", "start:defaults")).toBe(false);
+    expect(nudgeMarks("this-device", "start:done")).toBe(false);
   });
 });
 

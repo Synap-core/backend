@@ -29,7 +29,7 @@ export function StartIsland({
   return (
     <ReceiverShell podHost={podHost} identity={identity} width="sm">
       <CardBody className="gap-4 p-5 sm:p-6">
-        <div className="flex items-center gap-3 text-[12px] text-foreground/65">
+        <div className="flex items-center gap-3 type-meta text-foreground/65">
           <StartStepTrail n={n} of={of} className="flex-1" />
           <span className="tabular">
             Step {n} of {of}
@@ -39,7 +39,7 @@ export function StartIsland({
         {children}
 
         {podHost && (
-          <p className="flex items-center gap-1.5 border-t border-foreground/10 pt-3 text-[12px] text-foreground/65">
+          <p className="flex items-center gap-1.5 border-t border-foreground/10 pt-3 type-meta text-foreground/65">
             <Lock aria-hidden className="h-3.5 w-3.5 shrink-0" />
             <span>Everything stays on your pod ·</span>
             <HostName host={podHost} />

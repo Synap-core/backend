@@ -22,7 +22,7 @@ export function FinishSetupLine() {
   const { facts } = useMemberSetupFacts();
   if (!finishSetupLineDue(memberSetupSteps(facts))) return null;
   return (
-    <p className="mb-5 text-[13px] text-foreground/65">
+    <p className="mb-5 type-caption text-foreground/65">
       {t("finishSetup.line")}{" "}
       <Link
         href="/welcome"

@@ -91,7 +91,7 @@ export function stepCountsOf(state: StartState): {
  * with its page: the guard in `start-shell.test.tsx` derives the existing
  * pages from `app/`.
  */
-export const STEPS_WITH_PAGE: readonly StepId[] = [
+export const STEPS_WITH_PAGE: readonly StartStepId[] = [
   "start:intent",
   "start:tools",
   "start:projects",
@@ -113,7 +113,7 @@ export function startStepHref(step: StepId): string {
 }
 
 /** Home's band reads `?start=<step>`: the step id, or null for anything else. */
-export function startBandStep(param: string | null): StepId | null {
+export function startBandStep(param: string | null): StartStepId | null {
   if (!param) return null;
   return START_STEP_IDS.find((id) => id === `start:${param}`) ?? null;
 }
@@ -126,7 +126,8 @@ export function startStepNumber(step: StepId): {
   // `done` is not a step the person takes: the trail counts the pages. The
   // defaults page is off the trail: it reads as the last step.
   const of = STEPS_WITH_PAGE.length;
-  const at = STEPS_WITH_PAGE.indexOf(step);
+  const pages: readonly StepId[] = STEPS_WITH_PAGE;
+  const at = pages.indexOf(step);
   return { n: at === -1 ? of : at + 1, of };
 }
 
@@ -205,7 +206,7 @@ const NO_SETUP_LINE_PATHS = ["/start", "/login"] as const;
 
 /** The console's "Continue setup" line: the step it names and where it leads. */
 export interface ContinueSetupLine {
-  step: StepId;
+  step: StartStepId;
   /** "Step n of of", the same count the `/start` trail shows. */
   n: number;
   of: number;

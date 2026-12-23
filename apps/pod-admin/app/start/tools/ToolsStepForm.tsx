@@ -54,17 +54,17 @@ export function ToolsStepForm({
   return (
     <>
       <div className="flex flex-col gap-1.5">
-        <h1 className="font-heading text-[22px] font-semibold leading-tight tracking-tight text-foreground">
+        <h1 className="font-heading type-title font-semibold leading-tight tracking-tight text-foreground">
           {t("title")}
         </h1>
-        <p className="text-[13.5px] text-foreground/70">{t("lead")}</p>
+        <p className="type-caption text-foreground/70">{t("lead")}</p>
       </div>
 
       {catalog.isLoading && (
         <p
           role="status"
           aria-busy="true"
-          className="text-[12.5px] text-foreground/60"
+          className="type-meta text-foreground/60"
         >
           {t("loading")}
         </p>

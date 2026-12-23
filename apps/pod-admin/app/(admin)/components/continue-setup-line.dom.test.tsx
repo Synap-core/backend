@@ -188,7 +188,7 @@ describe("the console shell's Continue setup line", () => {
     expect(drawn!.dataset.continueSetup).toBe("start:access");
     expect(drawn!.closest("main")).not.toBeNull();
     expect(drawn!.textContent).toContain(
-      "Setup isn’t finished. Step 2 of 3: Keep two ways to confirm it’s you"
+      "Setup isn’t finished. Step 5 of 5: Keep your access"
     );
     const doors = drawn!.querySelectorAll("a");
     expect(doors.length, "one action").toBe(1);
@@ -206,13 +206,13 @@ describe("the console shell's Continue setup line", () => {
     expect(h.startOptions.at(-1)?.refetchOnMount).toBe("always");
   });
 
-  it("at the defaults step it leads there, and the ⚠ is lit again", async () => {
-    h.start = answered({ due: true, next: "start:defaults" });
+  it("before the access step it leads there, and the ⚠ is lit again", async () => {
+    h.start = answered({ due: true, next: "start:tools" });
     await mount();
     expect(line()?.querySelector("a")?.getAttribute("href")).toBe(
-      "/start/defaults"
+      "/start/tools"
     );
-    expect(line()?.textContent).toContain("Step 3 of 3");
+    expect(line()?.textContent).toContain("Step 2 of 5");
     expect(warningMark()).toBe(true);
   });
 

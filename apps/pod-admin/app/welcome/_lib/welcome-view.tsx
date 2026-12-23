@@ -59,10 +59,10 @@ export function WelcomeView(props: WelcomeViewProps) {
     return (
       <div className="flex flex-col items-start gap-3" data-welcome="done">
         <CheckCircle2 aria-hidden className="h-8 w-8 text-success" />
-        <h1 className="font-heading text-[20px] font-medium text-foreground">
+        <h1 className="font-heading type-title font-medium text-foreground">
           {t("done.title")}
         </h1>
-        <p className="text-[13.5px] leading-relaxed text-foreground/65">
+        <p className="type-caption leading-relaxed text-foreground/65">
           {t("done.line")}
         </p>
         <Button
@@ -83,10 +83,10 @@ export function WelcomeView(props: WelcomeViewProps) {
   return (
     <div className="flex flex-col gap-4" data-welcome="steps">
       <div className="flex flex-col gap-1.5">
-        <h1 className="font-heading text-[20px] font-medium text-foreground">
+        <h1 className="font-heading type-title font-medium text-foreground">
           {t("page.title")}
         </h1>
-        <p className="text-[13.5px] leading-relaxed text-foreground/65">
+        <p className="type-caption leading-relaxed text-foreground/65">
           {t("page.lead")}
         </p>
       </div>
@@ -158,11 +158,11 @@ function QuietStep({
         ? t("step.skipped")
         : t("step.later");
   return (
-    <div className="flex flex-col gap-0.5 text-[13px] text-foreground/65">
+    <div className="flex flex-col gap-0.5 type-caption text-foreground/65">
       <div className="flex items-center gap-2">
         <Mark state={step.state} />
         <span className="flex-1">{t(TITLE[step.id])}</span>
-        <span className="text-[12px]">{word}</span>
+        <span className="type-meta">{word}</span>
         {step.state === "skipped" ? (
           <Button
             size="sm"
@@ -174,7 +174,7 @@ function QuietStep({
           </Button>
         ) : null}
       </div>
-      {why ? <p className="pl-6 text-[12px]">{why}</p> : null}
+      {why ? <p className="pl-6 type-meta">{why}</p> : null}
     </div>
   );
 }
@@ -196,14 +196,14 @@ function LiveStep(
       aria-labelledby={`welcome-${step.id}`}
     >
       <div className="flex flex-col gap-0.5">
-        <p className="text-[12px] text-foreground/65">
+        <p className="type-meta text-foreground/65">
           {props.isCurrent
             ? t("step.stepOf", { n: props.n, of: props.of })
             : t("step.next")}
         </p>
         <h2
           id={`welcome-${step.id}`}
-          className="text-[14px] font-medium text-foreground"
+          className="type-row-title font-medium text-foreground"
         >
           {t(TITLE[step.id])}
         </h2>
@@ -288,7 +288,7 @@ function AccountsBody({
         render={(o) => (
           <li
             key={o.providerId}
-            className="flex items-center gap-2 text-[13px]"
+            className="flex items-center gap-2 type-caption"
             data-account={o.providerId}
           >
             <ServiceMark service={o.providerId} size={18} decorative />
@@ -296,7 +296,7 @@ function AccountsBody({
               {o.name || resolveServiceName(o.providerId)}
             </span>
             {o.connected ? (
-              <span className="text-[12px] text-foreground/65">
+              <span className="type-meta text-foreground/65">
                 {o.waitsOnApproval
                   ? t("accounts.waits")
                   : t("accounts.connected")}
@@ -346,7 +346,7 @@ function AppsBody({ apps }: WelcomeViewProps) {
           return (
             <li
               key={app.clientId ?? app.href ?? app.name}
-              className="flex items-center gap-2 text-[13px]"
+              className="flex items-center gap-2 type-caption"
             >
               <span className="min-w-0 flex-1 break-words">
                 {app.verified || !app.domain ? (
@@ -372,6 +372,8 @@ function AppsBody({ apps }: WelcomeViewProps) {
 
 function Note({ children }: { children: ReactNode }) {
   return (
-    <p className="text-[13px] leading-relaxed text-foreground/70">{children}</p>
+    <p className="type-caption leading-relaxed text-foreground/70">
+      {children}
+    </p>
   );
 }

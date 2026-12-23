@@ -67,7 +67,7 @@ export function StepActions({
   return (
     <div className="flex flex-col gap-1.5">
       {failed && (
-        <p role="alert" className="text-[12.5px] text-status-down">
+        <p role="alert" className="type-meta text-status-down">
           {labels.recordFailed}
         </p>
       )}
@@ -95,7 +95,7 @@ export function StepActions({
         </Button>
       </div>
       {action === "skip" && hint && (
-        <p className="text-[12px] text-foreground/60">{hint}</p>
+        <p className="type-meta text-foreground/60">{hint}</p>
       )}
     </div>
   );

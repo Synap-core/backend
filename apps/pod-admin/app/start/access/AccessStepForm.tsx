@@ -59,16 +59,16 @@ export function AccessStepForm({ revisit }: { revisit: boolean }) {
   return (
     <>
       <div className="flex flex-col gap-1.5">
-        <h1 className="font-heading text-[22px] font-semibold leading-tight tracking-tight text-foreground">
+        <h1 className="font-heading type-title font-semibold leading-tight tracking-tight text-foreground">
           {t("title")}
         </h1>
-        <p className="text-[13.5px] text-foreground/70">{t("lead")}</p>
+        <p className="type-caption text-foreground/70">{t("lead")}</p>
       </div>
 
       <KeepYourAccess />
 
       {recordFailed && (
-        <p role="alert" className="text-[12.5px] text-status-down">
+        <p role="alert" className="type-meta text-status-down">
           {t("recordFailed")}
         </p>
       )}
@@ -109,7 +109,7 @@ export function AccessStepForm({ revisit }: { revisit: boolean }) {
             </Button>
           </div>
           {action === "skip" && (
-            <p className="text-[12px] text-foreground/60">{t("skipHint")}</p>
+            <p className="type-meta text-foreground/60">{t("skipHint")}</p>
           )}
         </div>
       )}

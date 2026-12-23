@@ -452,7 +452,7 @@ describe("S1 as rendered", () => {
 
 describe("/start/defaults opens only on a real answer", () => {
   it("renders while the journey is open past the work question", async () => {
-    answer("onboarding.startState", state({ next: "start:defaults" }));
+    answer("onboarding.startState", state({ next: "start:tools" }));
     expect(await landing(() => StartDefaultsPage())).toBe("(rendered)");
   });
 

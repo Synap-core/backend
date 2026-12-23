@@ -66,17 +66,17 @@ export function ProjectsStepForm({
   return (
     <>
       <div className="flex flex-col gap-1.5">
-        <h1 className="font-heading text-[22px] font-semibold leading-tight tracking-tight text-foreground">
+        <h1 className="font-heading type-title font-semibold leading-tight tracking-tight text-foreground">
           {t("title")}
         </h1>
-        <p className="text-[13.5px] text-foreground/70">{t("lead")}</p>
+        <p className="type-caption text-foreground/70">{t("lead")}</p>
       </div>
 
       {catalog.isLoading && (
         <p
           role="status"
           aria-busy="true"
-          className="text-[12.5px] text-foreground/60"
+          className="type-meta text-foreground/60"
         >
           {t("loading")}
         </p>
@@ -91,10 +91,10 @@ export function ProjectsStepForm({
 
       {catalog.data && cards.length === 0 && (
         <div className="flex flex-col items-start gap-2 rounded-lg border border-dashed border-foreground/15 px-4 py-4">
-          <p className="text-[13.5px] font-medium text-foreground">
+          <p className="type-caption font-medium text-foreground">
             {t("emptyTitle")}
           </p>
-          <p className="text-[12.5px] text-foreground/70">{t("empty")}</p>
+          <p className="type-meta text-foreground/70">{t("empty")}</p>
           {market ? (
             <Button size="sm" variant="flat" radius="md" onPress={browse}>
               {t("browse")}
@@ -131,7 +131,7 @@ export function ProjectsStepForm({
                     : undefined
                 }
               />
-              <p className="flex items-center gap-2 px-1 text-[12px] text-foreground/65">
+              <p className="flex items-center gap-2 px-1 type-meta text-foreground/65">
                 {added.has(keyOf(entry)) && (
                   <Chip
                     size="sm"

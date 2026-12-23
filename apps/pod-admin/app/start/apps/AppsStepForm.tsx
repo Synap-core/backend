@@ -37,10 +37,10 @@ export function AppsStepForm() {
   return (
     <>
       <div className="flex flex-col gap-1.5">
-        <h1 className="font-heading text-[22px] font-semibold leading-tight tracking-tight text-foreground">
+        <h1 className="font-heading type-title font-semibold leading-tight tracking-tight text-foreground">
           {t("title")}
         </h1>
-        <p className="text-[13.5px] text-foreground/70">{t("lead")}</p>
+        <p className="type-caption text-foreground/70">{t("lead")}</p>
       </div>
 
       {apps.isError ? (
@@ -53,16 +53,16 @@ export function AppsStepForm() {
         <p
           role="status"
           aria-busy="true"
-          className="text-[12.5px] text-foreground/60"
+          className="type-meta text-foreground/60"
         >
           {t("loading")}
         </p>
       ) : (apps.data ?? []).length === 0 ? (
         <div className="flex flex-col items-start gap-2 rounded-lg border border-dashed border-foreground/15 px-4 py-4">
-          <p className="text-[13.5px] font-medium text-foreground">
+          <p className="type-caption font-medium text-foreground">
             {t("emptyTitle")}
           </p>
-          <p className="text-[12.5px] text-foreground/70">{t("empty")}</p>
+          <p className="type-meta text-foreground/70">{t("empty")}</p>
           <Button
             as={Link}
             href={navHref("apps")}
@@ -93,13 +93,13 @@ export function AppsStepForm() {
                       {/* An app Synap has not checked goes by its domain: the
                           name it gives itself is its own words. */}
                       {app.verified || !app.domain ? (
-                        <p className="break-words text-[14px] font-medium">
+                        <p className="break-words type-row-title font-medium">
                           {app.name}
                         </p>
                       ) : (
                         <HostName
                           host={app.domain}
-                          className="min-w-0 text-[14px] font-medium text-foreground"
+                          className="min-w-0 type-row-title font-medium text-foreground"
                         />
                       )}
                       {app.verified && (
@@ -109,7 +109,7 @@ export function AppsStepForm() {
                       )}
                     </div>
                     {app.permissions.length > 0 && (
-                      <p className="mt-0.5 text-[12px] leading-5 text-foreground/65">
+                      <p className="mt-0.5 type-meta leading-5 text-foreground/65">
                         {app.permissions.map(permissionLabel).join(" · ")}
                       </p>
                     )}
