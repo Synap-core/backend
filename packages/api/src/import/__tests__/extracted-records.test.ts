@@ -14,6 +14,7 @@ import {
   sourceText,
   urlRecordKey,
 } from "../extracted-records.js";
+import { variantTitleKey as titleKey } from "../import-deep.js";
 
 const SLUGS = new Set([
   "note",
@@ -346,7 +347,10 @@ describe("drawn before: a note read again does not give its record twice", () =>
     body: { content: note.replace("===", "") },
   };
   const match = (title: string, excerpt: string) =>
-    drawnBeforeMatch({ title, excerpt }, [wholeNote, question], note);
+    drawnBeforeMatch({ title, excerpt }, [wholeNote, question], {
+      titleKey,
+      noteText: note,
+    });
 
   it.each([
     [
@@ -386,7 +390,7 @@ describe("drawn before: a note read again does not give its record twice", () =>
       drawnBeforeMatch(
         { title: "One force for everything", excerpt: passage },
         [older],
-        note
+        { titleKey, noteText: note }
       )
     ).toBe(older);
   });
@@ -397,7 +401,9 @@ describe("drawn before: a note read again does not give its record twice", () =>
       properties: { content: "Gravity quantum equation, and more." },
     };
     expect(
-      drawnBeforeMatch({ title: "Gravity quantum equation" }, [older])
+      drawnBeforeMatch({ title: "Gravity quantum equation" }, [older], {
+        titleKey,
+      })
     ).toBeUndefined();
   });
 });

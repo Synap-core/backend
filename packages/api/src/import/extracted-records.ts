@@ -105,8 +105,6 @@
  * Pure. No I/O.
  */
 
-import { variantTitleKey } from "./title-keys.js";
-
 /**
  * The link from a record drawn out of a note to that note: the record
  * `derived_from` the note (the default relation def). Before round 17 it was
@@ -1646,12 +1644,19 @@ const titleWords = (text: string): string[] =>
 export function drawnBeforeMatch<T extends DrawnBeforeRecord>(
   record: { title: string; excerpt?: string },
   candidates: ReadonlyArray<T>,
-  noteText?: string
+  {
+    titleKey,
+    noteText,
+  }: {
+    /** The key that makes two drawn records one (`variantTitleKey`). */
+    titleKey: (title: string) => string;
+    noteText?: string;
+  }
 ): T | undefined {
-  const key = variantTitleKey(record.title);
+  const key = titleKey(record.title);
   const words = [...new Set(titleWords(record.title))];
   return candidates.find((c) => {
-    if (c.title && variantTitleKey(c.title) === key) return true;
+    if (c.title && titleKey(c.title) === key) return true;
     const texts = [
       c.properties.content,
       c.properties.description,

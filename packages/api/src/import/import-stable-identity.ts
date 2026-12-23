@@ -920,7 +920,8 @@ export function matchedNoteIds(
  */
 export function settleAgainstPod(
   operations: ReadonlyArray<CompositeProposalOperation>,
-  { drawnBefore, edges }: MatchedRecordEdges
+  { drawnBefore, edges }: MatchedRecordEdges,
+  titleKey: (title: string) => string
 ): {
   operations: CompositeProposalOperation[];
   /** Refs of the drawn records now linked to an older one. */
@@ -959,7 +960,7 @@ export function settleAgainstPod(
           ...(typeof excerpt === "string" ? { excerpt } : {}),
         },
         drawnBefore.get(noteId)!,
-        noteText.get(noteId)
+        { titleKey, noteText: noteText.get(noteId) }
       );
       if (!older) continue;
       linked.set(op.ref, {

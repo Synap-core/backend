@@ -77,6 +77,7 @@ import { EXCERPT_INSTRUCTION } from "../import/extracted-records.js";
 import {
   deepStructureImportItems,
   makeGraphResolver,
+  variantTitleKey,
 } from "../import/import-deep.js";
 import {
   buildCorpusMap,
@@ -298,7 +299,8 @@ async function settleAgainstMatchedRecords(
   if (entityIds.length === 0) return { operations, stats: {} };
   const settled = settleAgainstPod(
     operations,
-    await readMatchedRecordEdges({ userId, entityIds })
+    await readMatchedRecordEdges({ userId, entityIds }),
+    variantTitleKey
   );
   for (const ref of settled.linkedRefs) {
     delete made.changedBy?.[ref];

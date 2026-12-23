@@ -269,7 +269,14 @@ beforeAll(async () => {
   await q(
     `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, workspace_id, is_active, ui_hints, applicable_kinds)
      values (gen_random_uuid(),'note','note','kind','system','pod',null,true,'{}'::jsonb,null),
-            (gen_random_uuid(),'knowledge','knowledge','kind','system','pod',null,true,'{}'::jsonb,null)`
+            (gen_random_uuid(),'question','question','kind','system','pod',null,true,'{}'::jsonb,null)`
+  );
+  // The two link types an import files (without them every edge is refused).
+  await q(
+    `insert into relation_defs (id, slug, display_name, user_id)
+     values (gen_random_uuid(),'references','References',$1),
+            (gen_random_uuid(),'derived_from','Derived from',$1)`,
+    [OWNER]
   );
 }, 120_000);
 
@@ -772,7 +779,7 @@ describe("a vault copied or moved on disk, imported under its new source id", ()
               ? [
                   {
                     tempId: "k",
-                    profileSlug: "knowledge",
+                    profileSlug: "question",
                     title,
                     confidence: 1,
                     properties: { excerpt: passage },
@@ -792,7 +799,7 @@ describe("a vault copied or moved on disk, imported under its new source id", ()
       const records = async () =>
         (
           await q<{ id: string }>(
-            `select id from entities where type = 'knowledge' and title like $1 and deleted_at is null`,
+            `select id from entities where type = 'question' and title like $1 and deleted_at is null`,
             [`%${name}%`]
           )
         ).rows;

@@ -31,6 +31,7 @@ import {
   type ImportSourceLinkRow,
   type KeyedImportFile,
 } from "./import-stable-identity.js";
+import { variantTitleKey } from "./import-deep.js";
 
 const PROVIDER = importSourceProvider("user-1", "vault-a");
 
@@ -729,7 +730,11 @@ describe("settling a run against what the pod holds around its notes", () => {
   ]);
 
   it("links the record drawn before and files no edge the pod has", () => {
-    const out = settleAgainstPod(operations, { drawnBefore, edges: held });
+    const out = settleAgainstPod(
+      operations,
+      { drawnBefore, edges: held },
+      variantTitleKey
+    );
     expect([...out.linkedRefs]).toEqual(["e0"]);
     expect(out.existingEdgesSkipped).toBe(2);
     expect(out.operations).toEqual([
@@ -752,7 +757,11 @@ describe("settling a run against what the pod holds around its notes", () => {
       op.op === "create_entity" ? { ...op, existingEntityId: undefined } : op
     );
     expect(
-      settleAgainstPod(first, { drawnBefore: new Map(), edges: [] }).operations
+      settleAgainstPod(
+        first,
+        { drawnBefore: new Map(), edges: [] },
+        variantTitleKey
+      ).operations
     ).toEqual(first);
     expect(matchedNoteIds(first, new Set(["src0", "src1"]))).toEqual([]);
     expect(matchedNoteIds(operations, new Set(["src0", "src1"]))).toEqual([
