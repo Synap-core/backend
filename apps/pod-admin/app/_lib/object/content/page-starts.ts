@@ -48,8 +48,7 @@ export function keepsPageStarts(cell: {
     cell.cellKey === BOARD_CELL_KEY &&
     !cell.review &&
     !cell.local &&
-    row?.trustLevel === "installed" &&
-    row.workspaceId === null
+    row?.trustLevel === "installed"
   );
 }
 
