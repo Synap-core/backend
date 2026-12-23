@@ -993,6 +993,10 @@ declare const AskSchema: z.ZodDiscriminatedUnion<[
 			}>;
 		}, z.core.$strip>>>;
 		mode: z.ZodLiteral<"act">;
+		nextTime: z.ZodOptional<z.ZodObject<{
+			line: z.ZodString;
+			proposalId: z.ZodOptional<z.ZodString>;
+		}, z.core.$strict>>;
 		reversible: z.ZodOptional<z.ZodBoolean>;
 		risk: z.ZodOptional<z.ZodEnum<{
 			high: "high";
@@ -6467,6 +6471,20 @@ export interface WorkspaceSettings {
 	 * `installedPacks`) until W6 folds them in. Server-owned.
 	 */
 	template?: TemplateState;
+	/**
+	 * Synap's defaults on this space (`template-apply/base-defaults.ts`, its one
+	 * writer): the version accepted (`null` = one waits, none was recorded) and
+	 * the names of what the space was given, so one a person removed is never
+	 * brought back. Server-owned.
+	 */
+	baseDefaults?: {
+		given: {
+			automations: string[];
+			commands: string[];
+			relationDefs: string[];
+		};
+		version: string | null;
+	};
 	/** Who/what created this workspace: user, control-plane provisioning, or plugin seed */
 	createdBy?: "plugin" | "provisioning" | "user";
 	/** ISO timestamp when provisioning started (set immediately on workspace creation) */
@@ -34395,6 +34413,22 @@ export interface CapabilityCredentialView {
 	 */
 	persisted: boolean;
 }
+export interface KeyRepointOutcome {
+	/** Tools now reading the new key. */
+	repointed: string[];
+	/** Tools whose re-point waits for a person's approval (an agent asked). */
+	proposed: {
+		proposalId: string;
+		toolId: string;
+	}[];
+	/** Tools still on their own live fixed key: nothing was replaced. */
+	keptFixedKey: string[];
+	/** Tools the re-point could not be written for, and why. */
+	failed: {
+		reason: string;
+		toolId: string;
+	}[];
+}
 export type AutomationCardStatus = "available" | "installed";
 export interface AutomationCard {
 	/** Discriminator — this is an AUTOMATION card, never a capability. */
@@ -34476,6 +34510,8 @@ export interface CreateCapabilityResult {
 		}[];
 		skills: {
 			name: string;
+			/** Present when an approved version stays in use meanwhile. */
+			note?: string;
 			proposalId: string | null;
 			skillId: string | null;
 			status: "created" | "proposed";
@@ -41875,8 +41911,10 @@ export interface StartFirstSessionResult {
 }
 declare const START_STEP_IDS: readonly [
 	"start:intent",
+	"start:tools",
+	"start:projects",
+	"start:apps",
 	"start:access",
-	"start:defaults",
 	"start:done"
 ];
 export type StartStepId = (typeof START_STEP_IDS)[number];
@@ -48636,7 +48674,20 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					value?: string | undefined;
 				};
 				meta: object;
-				output: CapabilityCredentialView;
+				output: {
+					accountHint: string | null;
+					contextId: string | null;
+					contextType: string | null;
+					health: "connected" | "needs_reauth";
+					id: string;
+					isDefault: boolean;
+					isPodWide: boolean;
+					keyUse: KeyRepointOutcome;
+					kind: "nango" | "source" | "vault";
+					label: string;
+					persisted: boolean;
+					provider: string | null;
+				};
 			}>;
 			disconnect: import("@trpc/server").TRPCMutationProcedure<{
 				input: {
@@ -57089,6 +57140,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						kind: "automation" | "document" | "entity" | "playbook" | "view";
 					}[] | undefined;
 					mode: "act";
+					nextTime?: {
+						line: string;
+						proposalId?: string | undefined;
+					} | undefined;
 					reversible?: boolean | undefined;
 					risk?: "high" | "low" | "medium" | undefined;
 					show?: {
@@ -57758,6 +57813,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							kind: "automation" | "document" | "entity" | "playbook" | "view";
 						}[] | undefined;
 						mode: "act";
+						nextTime?: {
+							line: string;
+							proposalId?: string | undefined;
+						} | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						show?: {
@@ -59240,6 +59299,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							kind: "automation" | "document" | "entity" | "playbook" | "view";
 						}[] | undefined;
 						mode: "act";
+						nextTime?: {
+							line: string;
+							proposalId?: string | undefined;
+						} | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						show?: {
@@ -59644,6 +59707,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
 							}[] | undefined;
 							mode: "act";
+							nextTime?: {
+								line: string;
+								proposalId?: string | undefined;
+							} | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							show?: {
@@ -59879,6 +59946,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
 							}[] | undefined;
 							mode: "act";
+							nextTime?: {
+								line: string;
+								proposalId?: string | undefined;
+							} | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							show?: {
@@ -66780,12 +66851,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: {
-				cloud: CloudState | null;
+				cloud: null;
 				counts: {
 					done: number;
-					total: number;
+					total: 6;
 				};
 				due: boolean;
+				facts: null;
 				journey: {
 					completedAt: string | null;
 					createdAt: string;
@@ -66815,7 +66887,51 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					updatedAt: string;
 					userId: string;
 				} | null;
-				next: "start:access" | "start:defaults" | "start:done" | "start:intent" | null;
+				next: null;
+				starts: undefined;
+				steps: never[];
+			} | {
+				cloud: CloudState | null;
+				counts: {
+					done: number;
+					total: number;
+				};
+				due: boolean;
+				facts: {
+					projectsCount: number | null;
+					toolsInstalled: number | null;
+					waysIn: number | null;
+				};
+				journey: {
+					completedAt: string | null;
+					createdAt: string;
+					dismissedAt: string | null;
+					evidence: OnboardingJourneyEvidenceRecord;
+					id: string;
+					lens: {
+						kind: "pod";
+					} | {
+						kind: "workspace";
+						workspaceId: string;
+					} | {
+						kind: "project";
+						projectId: string;
+					} | {
+						kind: "project_workspace";
+						projectId: string;
+						workspaceId: string;
+					};
+					lensKey: string;
+					offeredAt: string;
+					pausedAt: string | null;
+					progress: OnboardingJourneyProgressRecord;
+					startedAt: string | null;
+					status: OnboardingJourneyStatus;
+					templateVersion: string;
+					updatedAt: string;
+					userId: string;
+				} | null;
+				next: "start:access" | "start:apps" | "start:done" | "start:intent" | "start:projects" | "start:tools" | null;
 				starts: StartCard[] | undefined;
 				steps: StartStepState[];
 			};
@@ -67650,6 +67766,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							kind: "automation" | "document" | "entity" | "playbook" | "view";
 						}[] | undefined;
 						mode: "act";
+						nextTime?: {
+							line: string;
+							proposalId?: string | undefined;
+						} | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						show?: {
@@ -67892,6 +68012,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
 							}[] | undefined;
 							mode: "act";
+							nextTime?: {
+								line: string;
+								proposalId?: string | undefined;
+							} | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							show?: {
@@ -68127,6 +68251,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
 							}[] | undefined;
 							mode: "act";
+							nextTime?: {
+								line: string;
+								proposalId?: string | undefined;
+							} | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							show?: {
@@ -69186,6 +69314,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							kind: "automation" | "document" | "entity" | "playbook" | "view";
 						}[] | undefined;
 						mode: "act";
+						nextTime?: {
+							line: string;
+							proposalId?: string | undefined;
+						} | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						show?: {
@@ -69429,6 +69561,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
 							}[] | undefined;
 							mode: "act";
+							nextTime?: {
+								line: string;
+								proposalId?: string | undefined;
+							} | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							show?: {
@@ -69664,6 +69800,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
 							}[] | undefined;
 							mode: "act";
+							nextTime?: {
+								line: string;
+								proposalId?: string | undefined;
+							} | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							show?: {
@@ -70818,8 +70958,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: {
+				cloudLinked: boolean | null;
 				deviceKeys: number;
 				enforce: boolean;
+				hasPassword: boolean | null;
 				passkeys: number;
 				recoveryCodes: number;
 				totp: boolean;
@@ -76620,6 +76762,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				expiresAt: string | null;
 				id: string;
+				note: string;
+				proposalId: string;
+				status: "proposed";
+			} | {
+				expiresAt: string | null;
+				id: string;
+				note?: undefined;
+				proposalId?: undefined;
+				status: "updated";
 			};
 		}>;
 		setApproved: import("@trpc/server").TRPCMutationProcedure<{
@@ -76739,6 +76890,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				everyTurn?: boolean | undefined;
 				executionMode?: "async" | "sync" | undefined;
 				id: string;
+				inputMap?: Record<string, unknown> | null | undefined;
+				intent?: string | null | undefined;
 				kind?: "builtin" | "code" | "declarative" | "instruction" | undefined;
 				metadata?: Record<string, unknown> | undefined;
 				name?: string | undefined;
@@ -76748,13 +76901,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				requiredToolIds?: string[] | undefined;
 				scope?: "pod" | "user" | "workspace" | undefined;
 				timeoutSeconds?: number | undefined;
+				urlPatterns?: string[] | null | undefined;
 			};
 			meta: object;
 			output: {
+				note?: string | undefined;
 				proposalId: string;
 				status: "proposed";
 			} | {
-				proposalId?: undefined;
 				status: "updated";
 			};
 		}>;
@@ -76783,6 +76937,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				scopeNote?: string;
 				status: "updated";
 			} | {
+				note?: string;
 				proposalId: string;
 				scopeNote?: string;
 				status: "proposed";
@@ -81792,6 +81947,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									kind: "automation" | "document" | "entity" | "playbook" | "view";
 								}[] | undefined;
 								mode: "act";
+								nextTime?: {
+									line: string;
+									proposalId?: string | undefined;
+								} | undefined;
 								reversible?: boolean | undefined;
 								risk?: "high" | "low" | "medium" | undefined;
 								show?: {
@@ -82035,6 +82194,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 										kind: "automation" | "document" | "entity" | "playbook" | "view";
 									}[] | undefined;
 									mode: "act";
+									nextTime?: {
+										line: string;
+										proposalId?: string | undefined;
+									} | undefined;
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
 									show?: {
@@ -82270,6 +82433,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 										kind: "automation" | "document" | "entity" | "playbook" | "view";
 									}[] | undefined;
 									mode: "act";
+									nextTime?: {
+										line: string;
+										proposalId?: string | undefined;
+									} | undefined;
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
 									show?: {
