@@ -480,6 +480,13 @@ export {
   type TemplateNamesSource,
 } from "./utils/template-names.js";
 export {
+  nextTemplateGiven,
+  recordTemplateGiven,
+  templateItemKey,
+  type TemplateGiven,
+  type TemplateItemsSeen,
+} from "./utils/template-given.js";
+export {
   readRequiredLinkMark,
   withRequiredLinkMark,
   type RequiredLinkMark,

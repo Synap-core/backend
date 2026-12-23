@@ -647,8 +647,11 @@ export async function applyPackagePostWorkspace(
     const { automationsRouter } = await import("../routers/automations.js");
     const { findTemplateAutomationRow } =
       await import("./automations/template-automation-row.js");
-    const { withoutServerOwnedAutomationMetadata, stampInstalledByPackage } =
-      await import("./automations/server-metadata.js");
+    const {
+      withoutServerOwnedAutomationMetadata,
+      stampInstalledByPackage,
+      stampAsInstalled,
+    } = await import("./automations/server-metadata.js");
     const caller = automationsRouter.createCaller(ctx as never);
     const autos: unknown[] = [];
     // The package this apply installs (`_meta.slug`; an added source's is
@@ -711,6 +714,7 @@ export async function applyPackagePostWorkspace(
             (updated as { status?: string } | undefined)?.status !== "proposed"
           ) {
             await stampInstalledByPackage(existing.id, installedByPackage);
+            await stampAsInstalled(existing.id);
           }
           autos.push(
             (updated as { status?: string } | undefined)?.status === "proposed"
@@ -751,6 +755,7 @@ export async function applyPackagePostWorkspace(
         };
         if (installedByPackage && created.status !== "proposed" && created.id) {
           await stampInstalledByPackage(created.id, installedByPackage);
+          await stampAsInstalled(created.id);
         }
         autos.push(
           created.status === "proposed"

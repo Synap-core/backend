@@ -49,6 +49,11 @@
  */
 
 import { createHash } from "crypto";
+import {
+  recordTemplateGiven,
+  templateItemKey,
+  type TemplateItemsSeen,
+} from "./template-given.js";
 import { stableStringify } from "./stable-stringify.js";
 import { getDb, sql } from "../client-pg.js";
 import { eq, and, sql as drizzleSql } from "drizzle-orm";
@@ -458,6 +463,8 @@ export interface ReconcileReport {
    * (left untouched — a seeded command is owned by the user after first seed).
    */
   commands: { created: string[]; skipped: string[] };
+  /** What the space held of the template before this pass, and what it added. */
+  items: TemplateItemsSeen;
   /**
    * Relation defs seeded create-if-missing (keyed on `slug`), carrying full
    * metadata (description/isDirectional/uiHints). DISTINCT from `entityLinks`,
@@ -500,6 +507,13 @@ export function homeTileKey(b: Record<string, unknown>): string {
   return block?.kind === "cell"
     ? `${block.cellKey ?? block.instanceId}:${JSON.stringify(block.props ?? {})}`
     : `${String(b.widgetType ?? b.cellKey)}:${JSON.stringify(b.config ?? b.props ?? {})}`;
+}
+
+/** A Home block as the record of what a template gave lists it. */
+function homeItemKey(b: Record<string, unknown>): string {
+  return templateItemKey.home(
+    b.kind === "view" ? `view:${String(b.viewId)}` : homeTileKey(b)
+  );
 }
 
 /** A sidebar item's identity: what the additive sidebar union dedupes on. */
@@ -673,7 +687,12 @@ export async function reconcileWorkspaceFromDefinition(
     layout: { sidebarItemsAdded: [], primarySurfaceChanged: false },
     automations: { created: [], updated: [], skipped: [] },
     commands: { created: [], skipped: [] },
+    items: { held: {}, added: {} },
     relationDefs: { created: [], skipped: [] },
+  };
+
+  const see = (held: boolean, key: string, label = "") => {
+    report.items[held ? "held" : "added"][key] = label;
   };
 
   // ── 1. Settings merge (capabilities / subtype / visibility) ────────────────
@@ -866,6 +885,27 @@ export async function reconcileWorkspaceFromDefinition(
     if (resolution.scopeConflict)
       report.profiles.scopeConflicts.push(resolution.scopeConflict);
     let resolved = resolution.profile;
+    see(!!resolved, templateItemKey.kind(profile.slug));
+    /** Its states, against the ones the space's copy of the field has. */
+    const seeStates = (
+      prop: NonNullable<typeof resolvedProperties>[number],
+      live: Array<{ key: string; label?: string }>
+    ) => {
+      const options =
+        normalizeEnumOptions(prop.enumOptions) ??
+        (Array.isArray(prop.enumValues) ? prop.enumValues : []).map((key) => ({
+          key: String(key),
+          label: undefined,
+        }));
+      for (const { key, label } of options) {
+        const has = live.find((o) => o.key === key);
+        see(
+          !!has,
+          templateItemKey.state(profile.slug, prop.slug, key),
+          !has || has.label === label || opts.stampNames ? label : ""
+        );
+      }
+    };
     const profileIsReused = resolution.reused;
     if (resolution.reused) {
       report.profiles.reused.push(profile.slug);
@@ -931,10 +971,13 @@ export async function reconcileWorkspaceFromDefinition(
         // dry-run: we can't resolve an id; still report property diffs below as
         // "added" since the profile (and therefore all its props) would be new.
         for (let i = 0; i < (resolvedProperties ?? []).length; i++) {
+          const prop = resolvedProperties![i];
           report.properties.added.push({
             profile: profile.slug,
-            slug: resolvedProperties![i].slug,
+            slug: prop.slug,
           });
+          see(false, templateItemKey.field(profile.slug, prop.slug));
+          seeStates(prop, []);
         }
         continue;
       }
@@ -1029,6 +1072,19 @@ export async function reconcileWorkspaceFromDefinition(
           )
         : null;
       const live = declaredDef ?? liveOverlay ?? liveBase;
+      const fieldKey = templateItemKey.field(profile.slug, prop.slug);
+      if (live) {
+        see(true, fieldKey);
+        const stored = {
+          constraints: live.constraints as Record<string, unknown> | undefined,
+          uiHints: live.uiHints as Record<string, unknown> | undefined,
+        };
+        seeStates(
+          prop,
+          readStoredEnumOptions(stored) ??
+            (readStoredEnum(stored) ?? []).map((key) => ({ key }))
+        );
+      }
       // The kind's one lifecycle is declared on ANOTHER space's overlay: that
       // space owns its options. This space reuses it as is and never merges
       // its own template options in (two spaces would flip them on every sync).
@@ -1039,6 +1095,7 @@ export async function reconcileWorkspaceFromDefinition(
       )
         continue;
       if (!live && (await linksGlobal(prop.slug))) {
+        see(true, fieldKey);
         // The field already exists on this profile through the shared global
         // def. Never write the global; never add a same-slug twin beside it.
         (report.properties.globalsKept ??= []).push({
@@ -1148,6 +1205,8 @@ export async function reconcileWorkspaceFromDefinition(
         continue;
       }
       report.properties.added.push({ profile: profile.slug, slug: prop.slug });
+      see(false, fieldKey);
+      seeStates(prop, []);
       if (!dryRun) {
         // Fold the template's `enumValues` AUTHORING spelling into the stored
         // truth `constraints.enum` through the ONE mapper. Writing it to
@@ -1327,6 +1386,7 @@ export async function reconcileWorkspaceFromDefinition(
       { name: view.name, formerNames: formerViewNames[index]! },
       (v) => ({ name: v.name, stamp: viewNameStamp(v.metadata) })
     );
+    see(!!existing, templateItemKey.view(view.name));
     if (existing) {
       report.views.skipped.push(view.name);
       continue;
@@ -1595,6 +1655,7 @@ export async function reconcileWorkspaceFromDefinition(
       if (!home) {
         // No dashboard yet → create one from the overlay bento (mirror create).
         const blocks = [...overlayWidgetBlocks, ...overlayViewBlocks];
+        for (const b of blocks) see(false, homeItemKey(b));
         if (blocks.length > 0) {
           report.home.created = true;
           report.home.skipped = false;
@@ -1641,6 +1702,8 @@ export async function reconcileWorkspaceFromDefinition(
           (b) => !baseViewIds.has(b.viewId as string)
         );
         const toAppendRaw = [...dedupedWidgets, ...dedupedViews];
+        for (const b of [...overlayWidgetBlocks, ...overlayViewBlocks])
+          see(!toAppendRaw.includes(b), homeItemKey(b));
         if (toAppendRaw.length > 0) {
           const baseBottom = baseBlocks.reduce(
             (m, b) => Math.max(m, posBottom(b)),
@@ -1738,7 +1801,9 @@ export async function reconcileWorkspaceFromDefinition(
         )
           continue;
         const k = sidebarItemKey(item);
-        if (baseKeys.has(k)) continue;
+        const held = baseKeys.has(k);
+        see(held, templateItemKey.menu(k));
+        if (held) continue;
         baseKeys.add(k);
         appended.push(item);
         report.layout.sidebarItemsAdded.push(k);
@@ -2069,6 +2134,13 @@ export async function reconcileWorkspaceFromDefinition(
   });
   report.names = names.changes;
   if (opts.stampNames && !dryRun) await stampTemplateNames(dbConn, names);
+  if (installer && !dryRun)
+    await recordTemplateGiven(dbConn, {
+      workspaceId,
+      packageSlug: installer,
+      seen: report.items,
+      accepted: !!opts.stampNames,
+    });
 
   const lifecycles = report.properties.lifecycles;
   if (lifecycles && lifecycles.refused.length > 0) {
