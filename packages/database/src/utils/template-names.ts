@@ -508,7 +508,7 @@ export async function applyTemplateNames<T = undefined>(
       for (const c of [...changes].sort((a, b) => (a.id < b.id ? -1 : 1))) {
         const row = await lockedName(tx, c.what, c.rowId);
         if (row?.name === c.to) continue;
-        if (!row || row.name !== c.from) throw new TemplateNameMovedError(c);
+        if (!row || row.name !== c.from) continue;
         if (c.what === "space") {
           await new WorkspaceRepository(tx, eventRepository).update(
             c.rowId,
