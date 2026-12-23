@@ -119,6 +119,10 @@ const viewNames = async () =>
 beforeAll(async () => {
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
+  // The property link upsert's conflict target (the DDL carries no indexes).
+  await h.client!.exec(
+    `create unique index if not exists k_profile_properties_uniq on profile_properties (profile_id, property_def_id)`
+  );
 }, 120_000);
 
 beforeEach(async () => {
