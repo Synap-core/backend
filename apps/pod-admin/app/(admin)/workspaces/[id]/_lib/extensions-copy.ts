@@ -14,14 +14,14 @@ export const en = {
   "ext.noAccess":
     "You don’t have access to this space’s extensions. Ask one of its admins.",
   "ext.none":
-    "No extensions here yet. An extension is a template added onto a space: it brings more types, views and playbooks.",
+    "No extensions here yet. An extension is a template added onto a space: it brings more types, views and processes.",
   "ext.none.door": "Open the Marketplace",
   "state.on": "On",
   "state.off": "Off",
   "state.offSince": "Off since {date}",
   "adds.types": "{n, plural, one {# type} other {# types}}",
   "adds.views": "{n, plural, one {# view} other {# views}}",
-  "adds.processes": "{n, plural, one {# playbook} other {# playbooks}}",
+  "adds.processes": "{n, plural, one {# process} other {# processes}}",
   "adds.automations": "{n, plural, one {# automation} other {# automations}}",
   "adds.homeBlocks": "{n, plural, one {# home block} other {# home blocks}}",
   "adds.sidebarItems":
@@ -65,14 +65,14 @@ export const fr: Catalog<typeof en> = {
   "ext.noAccess":
     "Vous n’avez pas accès aux extensions de cet espace. Demandez à l’un de ses administrateurs.",
   "ext.none":
-    "Aucune extension ici pour le moment. Une extension est un modèle ajouté à un espace : elle apporte d’autres types, vues et playbooks.",
+    "Aucune extension ici pour le moment. Une extension est un modèle ajouté à un espace : elle apporte d’autres types, vues et processus.",
   "ext.none.door": "Ouvrir le Marketplace",
   "state.on": "Activée",
   "state.off": "Désactivée",
   "state.offSince": "Désactivée depuis le {date}",
   "adds.types": "{n, plural, one {# type} other {# types}}",
   "adds.views": "{n, plural, one {# vue} other {# vues}}",
-  "adds.processes": "{n, plural, one {# playbook} other {# playbooks}}",
+  "adds.processes": "{n, plural, one {# processus} other {# processus}}",
   "adds.automations":
     "{n, plural, one {# automatisation} other {# automatisations}}",
   "adds.homeBlocks":

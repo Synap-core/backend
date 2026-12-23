@@ -21,7 +21,7 @@ export const en = {
   "partial.description":
     "Part of what waits for you couldn’t be read, so this list may be missing some. What loaded is below.",
   "partial.retry": "Try again",
-  "empty.session": "Nothing from this session waits for you.",
+  "empty.session": "Nothing from this job waits for you.",
   "empty.all": "Nothing is waiting on you.",
   "empty.filtered": "Nothing waiting here.",
   "layout.note":
@@ -38,12 +38,12 @@ export const en = {
   "package.ask.access": "who may act or see · one at a time",
   "package.ask.releases": "go or no-go on a deploy",
   "package.ask.how-things-work":
-    "rules and playbooks your AIs follow · read each",
+    "rules and processes your AIs follow · read each",
   "package.ask.data-changes": "changes to your records",
   "package.ask.hand-offs": "work handed to an AI",
   "package.ask.knowledge":
     "what your AIs learned · skim, keep, reject the odd one",
-  "package.ask.bookkeeping": "your AIs’ notes on their own sessions",
+  "package.ask.bookkeeping": "your AIs’ notes on their own jobs",
   "package.ask.heads-up":
     "status news and notices from your automations · nothing to decide",
   // A set of decisions handed over as one link (`decision-set.tsx`).
@@ -84,7 +84,7 @@ export const fr: Catalog<typeof en> = {
   "partial.description":
     "Une partie de ce qui vous attend n’a pas pu être lue : cette liste peut être incomplète. Ce qui a été chargé est ci-dessous.",
   "partial.retry": "Réessayer",
-  "empty.session": "Rien de cette session ne vous attend.",
+  "empty.session": "Rien de ce travail ne vous attend.",
   "empty.all": "Rien ne vous attend.",
   "empty.filtered": "Rien n’attend ici.",
   "layout.note":
@@ -105,7 +105,7 @@ export const fr: Catalog<typeof en> = {
   "package.ask.hand-offs": "du travail confié à une IA",
   "package.ask.knowledge":
     "ce que vos IA ont appris · parcourez, gardez, rejetez l’intrus",
-  "package.ask.bookkeeping": "les notes de vos IA sur leurs propres sessions",
+  "package.ask.bookkeeping": "les notes de vos IA sur leurs propres travaux",
   "package.ask.heads-up":
     "des nouvelles d’état et des avis de vos automatisations · rien à décider",
   "decisions.title": "Décisions à accepter",

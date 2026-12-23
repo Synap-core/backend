@@ -171,7 +171,7 @@ describe("deriveScorecard: what a surface draws beside the verdict", () => {
     evaluations: [
       {
         ...evalRow("auto", "fail", "capability", "2026-09-19T10:00:00.000Z"),
-        evidence: { ci: { passed: false, detail: "3 sessions failed" } },
+        evidence: { ci: { passed: false, detail: "3 jobs failed" } },
       },
     ],
   });
@@ -186,7 +186,7 @@ describe("deriveScorecard: what a surface draws beside the verdict", () => {
 
   it("carries when the verdict was recorded and the evidence detail, one level deep", () => {
     expect(row("auto").gradedAt).toBe("2026-09-19T10:00:00.000Z");
-    expect(row("auto").evidenceDetail).toBe("3 sessions failed");
+    expect(row("auto").evidenceDetail).toBe("3 jobs failed");
     // Never graded ⇒ nothing to date, and no invented detail.
     expect(row("mine")).toMatchObject({ gradedAt: null, evidenceDetail: null });
   });

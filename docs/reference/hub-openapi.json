@@ -40846,8 +40846,8 @@
     "/playbooks/{id}/process": {
       "get": {
         "tags": ["Playbooks"],
-        "summary": "One playbook, whole",
-        "description": "The playbook seen whole: its definition and version, what starts it (its automations, from the one playbook → automation link, and its enabled workers), its steps, checks (criteria and gates), what it moves (the subject kind's lifecycle and the step owning each state), its needs (its `tools` and `requires` entries, each `filled`, `empty` or `unknown` against the space's tools), its skills, its runs (counts and recent sessions) and its health. A part the pod could not read is named in `unavailable`; its fields read null or `unknown`, never empty. Same read as tRPC playbooks.process and MCP synap_list_playbooks({playbookId}) → `process`.",
+        "summary": "One process, whole",
+        "description": "The playbook seen as a Process: its definition and version, what starts it (its automations, from the one playbook → automation link, and its enabled workers), its steps, checks (criteria and gates), what it moves (the subject kind's lifecycle and the step owning each state), its needs (its `tools` and `requires` entries, each `filled`, `empty` or `unknown` against the space's tools), its skills, its runs (counts and recent sessions) and its health. A part the pod could not read is named in `unavailable`; its fields read null or `unknown`, never empty. Same read as tRPC playbooks.process and MCP synap_list_playbooks({playbookId}) → `process`.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -40859,7 +40859,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The playbook",
+            "description": "The process",
             "content": {
               "application/json": {
                 "schema": {
@@ -40976,7 +40976,7 @@
     "/processes": {
       "get": {
         "tags": ["Playbooks"],
-        "summary": "List playbooks",
+        "summary": "List processes",
         "description": "A space's processes as cards (health, run counts, step and automation counts, needs), or every visible one when no space is named, plus the automations outside any process the caller can see. Archived playbooks are left out. Same read as tRPC playbooks.processes.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
@@ -42747,7 +42747,7 @@
     "/automations/convert-starters": {
       "post": {
         "tags": ["Automations"],
-        "summary": "Move one-step starts onto their playbooks",
+        "summary": "Move one-step starts onto their processes",
         "description": "Turns each live automation whose whole flow is `trigger → run one playbook` into an activator declared on that playbook (with its params), and archives the automation. Both writes go through the governed doors: an agent's call files proposals, a person's applies. `dryRun` (default true) reports what would move and writes nothing. A flow with steps of its own, and a start an activator cannot say exactly, are skipped with the reason.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {

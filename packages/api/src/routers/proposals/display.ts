@@ -3922,7 +3922,7 @@ export function summaryNamesTheObject(
     subtract(humanizeToken(kind));
     subtract(kind);
     // A durable summary filed before a kind was renamed spells its OLD noun
-    // ("Update Template" for a playbook, now a "Playbook"): still metadata.
+    // ("Update Template" for a playbook, now a "Process"): still metadata.
     for (const former of resolveFormerObjectNouns(kind)) subtract(former);
   }
 

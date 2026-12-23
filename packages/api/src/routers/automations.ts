@@ -2243,7 +2243,7 @@ async function assertNotCompiledStart(
   if (!owner) return;
   throw new TRPCError({
     code: "PRECONDITION_FAILED",
-    message: `This automation is how the playbook "${owner.playbookName}" (${owner.playbookId}) starts: its start is written on the playbook. Edit the playbook's activators (synap_update_playbook) instead; nothing was changed.`,
+    message: `This automation is how the process "${owner.playbookName}" (playbook ${owner.playbookId}) starts: its start is written on the process. Edit the process's activators (synap_update_playbook) instead; nothing was changed.`,
   });
 }
 

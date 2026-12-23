@@ -429,7 +429,7 @@ describe("an automation's page", () => {
     const html = renderAutomation();
     const page = text(html);
     expect(page).toContain(
-      "This is how Weekly review starts. Change it on the playbook."
+      "This is how Weekly review starts. Change it on the process."
     );
     expect(html).toContain(`/${PLAYBOOK}`);
     expect(text(headerOf(html))).toContain("Pause");

@@ -30095,7 +30095,7 @@ export interface PlaybookCandidate {
 	reason: string;
 	/** `project` = a method run as a TRACK; `session` = one sitting of work. */
 	scope: PlaybookScope;
-	/** The user noun for that scope ("Goal playbook" / "Playbook"). */
+	/** The user noun for that scope ("Goal process" / "Process"). */
 	templateKind: string;
 	/**
 	 * When to use it, in its author's words, cut at

@@ -7144,10 +7144,10 @@
     },
     {
       "name": "synap_propose_app_from_playbook",
-      "title": "Propose a playbook's UI",
+      "title": "Propose a process's UI",
       "group": "build",
       "annotations": {
-        "title": "Propose a playbook's UI",
+        "title": "Propose a process's UI",
         "readOnlyHint": false,
         "destructiveHint": false,
         "openWorldHint": false
@@ -7204,10 +7204,10 @@
     },
     {
       "name": "synap_promote_session_to_playbook",
-      "title": "Save session as playbook",
+      "title": "Save session as process",
       "group": "sessions",
       "annotations": {
-        "title": "Save session as playbook",
+        "title": "Save session as process",
         "readOnlyHint": false,
         "destructiveHint": false,
         "openWorldHint": false
@@ -7244,14 +7244,14 @@
     },
     {
       "name": "synap_list_playbooks",
-      "title": "List playbooks",
+      "title": "List processes",
       "group": "build",
       "annotations": {
-        "title": "List playbooks",
+        "title": "List processes",
         "readOnlyHint": true,
         "openWorldHint": false
       },
-      "description": "List playbooks (reusable process templates) visible to you: every member workspace plus pod-wide ones. Call this to discover what already exists BEFORE improvising a new process. Optional workspaceId only narrows (still includes pod-wide). Each row is a DIGEST: id, name, status, executor, version, workspaceId, description (capped), param names (requiredParams = the ones a run must answer), activator keys and how its runs went. Pass playbookId to read ONE playbook in full plus `process`, the playbook seen whole (load_skill system/synap/processes); or detail:'full' with a small limit for complete rows. Run one with synap_start_session (templateId, launch: true).",
+      "description": "List processes (reusable process templates) visible to you: every member workspace plus pod-wide ones. Call this to discover what already exists BEFORE improvising a new process. Optional workspaceId only narrows (still includes pod-wide). Each row is a DIGEST: id, name, status, executor, version, workspaceId, description (capped), param names (requiredParams = the ones a run must answer), activator keys and how its runs went. Pass playbookId to read ONE playbook in full plus `process`, the playbook seen whole (load_skill system/synap/processes); or detail:'full' with a small limit for complete rows. Run one with synap_start_session (templateId, launch: true).",
       "parameters": [
         {
           "name": "workspaceId",
@@ -7348,10 +7348,10 @@
     },
     {
       "name": "synap_match_playbooks",
-      "title": "Match playbooks",
+      "title": "Match processes",
       "group": "build",
       "annotations": {
-        "title": "Match playbooks",
+        "title": "Match processes",
         "readOnlyHint": true,
         "openWorldHint": false
       },
@@ -7427,10 +7427,10 @@
     },
     {
       "name": "synap_create_playbook",
-      "title": "Create playbook",
+      "title": "Create process",
       "group": "build",
       "annotations": {
-        "title": "Create playbook",
+        "title": "Create process",
         "readOnlyHint": false,
         "destructiveHint": false,
         "openWorldHint": false
@@ -8090,10 +8090,10 @@
     },
     {
       "name": "synap_update_playbook",
-      "title": "Update playbook",
+      "title": "Update process",
       "group": "build",
       "annotations": {
-        "title": "Update playbook",
+        "title": "Update process",
         "readOnlyHint": false,
         "destructiveHint": false,
         "openWorldHint": false

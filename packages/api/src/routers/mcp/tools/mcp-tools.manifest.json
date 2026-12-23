@@ -4193,7 +4193,7 @@
     {
       "name": "synap_propose_app_from_playbook",
       "annotations": {
-        "title": "Propose a playbook's UI",
+        "title": "Propose a process's UI",
         "readOnlyHint": false,
         "destructiveHint": false,
         "openWorldHint": false
@@ -4225,7 +4225,7 @@
     {
       "name": "synap_promote_session_to_playbook",
       "annotations": {
-        "title": "Save session as playbook",
+        "title": "Save session as process",
         "readOnlyHint": false,
         "destructiveHint": false,
         "openWorldHint": false
@@ -4249,11 +4249,11 @@
     {
       "name": "synap_list_playbooks",
       "annotations": {
-        "title": "List playbooks",
+        "title": "List processes",
         "readOnlyHint": true,
         "openWorldHint": false
       },
-      "description": "List playbooks (reusable process templates) visible to you: every member workspace plus pod-wide ones. Call this to discover what already exists BEFORE improvising a new process. Optional workspaceId only narrows (still includes pod-wide). Each row is a DIGEST: id, name, status, executor, version, workspaceId, description (capped), param names (requiredParams = the ones a run must answer), activator keys and how its runs went. Pass playbookId to read ONE playbook in full plus `process`, the playbook seen whole (load_skill system/synap/processes); or detail:'full' with a small limit for complete rows. Run one with synap_start_session (templateId, launch: true).",
+      "description": "List processes (reusable process templates) visible to you: every member workspace plus pod-wide ones. Call this to discover what already exists BEFORE improvising a new process. Optional workspaceId only narrows (still includes pod-wide). Each row is a DIGEST: id, name, status, executor, version, workspaceId, description (capped), param names (requiredParams = the ones a run must answer), activator keys and how its runs went. Pass playbookId to read ONE playbook in full plus `process`, the playbook seen whole (load_skill system/synap/processes); or detail:'full' with a small limit for complete rows. Run one with synap_start_session (templateId, launch: true).",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4298,7 +4298,7 @@
     {
       "name": "synap_match_playbooks",
       "annotations": {
-        "title": "Match playbooks",
+        "title": "Match processes",
         "readOnlyHint": true,
         "openWorldHint": false
       },
@@ -4337,7 +4337,7 @@
     {
       "name": "synap_create_playbook",
       "annotations": {
-        "title": "Create playbook",
+        "title": "Create process",
         "readOnlyHint": false,
         "destructiveHint": false,
         "openWorldHint": false
@@ -5029,7 +5029,7 @@
     {
       "name": "synap_update_playbook",
       "annotations": {
-        "title": "Update playbook",
+        "title": "Update process",
         "readOnlyHint": false,
         "destructiveHint": false,
         "openWorldHint": false

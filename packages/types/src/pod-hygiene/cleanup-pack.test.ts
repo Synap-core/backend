@@ -287,12 +287,8 @@ describe("readPackItems", () => {
 
 describe("describeCleanupAction (moved from api, same output)", () => {
   it("names each group through the vocabulary, singular and plural", () => {
-    expect(describeCleanupAction("close_session", 1)).toBe(
-      "Close 1 idle session"
-    );
-    expect(describeCleanupAction("close_session", 3)).toBe(
-      "Close 3 idle sessions"
-    );
+    expect(describeCleanupAction("close_session", 1)).toBe("Close 1 idle job");
+    expect(describeCleanupAction("close_session", 3)).toBe("Close 3 idle jobs");
     expect(describeCleanupAction("retire_profile", 12)).toBe(
       "Retire 12 unused kinds"
     );
@@ -652,7 +648,7 @@ describe("cleanup pack v3", () => {
       "Merge 2 duplicate entities"
     );
     expect(describeCleanupAction("merge_playbooks", 1)).toBe(
-      "Merge 1 overlapping playbook"
+      "Merge 1 overlapping process"
     );
     expect(describeCleanupAction("add_link", 4)).toBe("Add 4 missing links");
     // The act it really does: an idle agent is paused, never retired.

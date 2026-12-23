@@ -81,7 +81,7 @@ export function registerAutomationsRoutes(app: HubHono): void {
     method: "post",
     path: "/automations/convert-starters",
     tags: ["Automations"],
-    summary: "Move one-step starts onto their playbooks",
+    summary: "Move one-step starts onto their processes",
     description:
       "Turns each live automation whose whole flow is `trigger → run one playbook` into an activator declared on that playbook (with its params), and archives the automation. Both writes go through the governed doors: an agent's call files proposals, a person's applies. `dryRun` (default true) reports what would move and writes nothing. A flow with steps of its own, and a start an activator cannot say exactly, are skipped with the reason.",
     request: {

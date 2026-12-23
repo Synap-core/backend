@@ -132,7 +132,7 @@ const midSentence = (noun: string) =>
  * vocabulary door: `entity.post.create` → "Create posts", `document.update` →
  * "Edit documents", `entity.read` → "Read everything in it",
  * `proposal.approve` → "Approve changes waiting for your review",
- * `entity.post.archive` → "Archive posts", `playbook.run` → "Run playbooks",
+ * `entity.post.archive` → "Archive posts", `playbook.run` → "Run processes",
  * `entity.deal.transition` → "Move deals", `entity.*.delete` → "Delete
  * everything in it, with Undo" (the soft delete), `entity.*` → "Read, create, edit
  * and delete everything in it", `capability.publish_post.run` → "Publish

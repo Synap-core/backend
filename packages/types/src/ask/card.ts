@@ -81,9 +81,9 @@ import type { AskResolvesWhen } from "./slot-fields.js";
 
 /**
  * The person's words for the engine's units, through the vocabulary door
- * (founder, 23 Dec 2026): a session is a "session" (`JOB_NOUN`, defined once in
- * `../proposals/fate.ts`), a stage a "step", each in the copy's locale (plan
- * c727854c W1b).
+ * (founder G1, 2026-10-30): a session is a "job" (`JOB_NOUN`, defined once in
+ * `../proposals/fate.ts`), a stage a "step", each in the copy's locale. The
+ * card face never says "session" (plan c727854c W1b).
  */
 function unitNouns(locale: Locale): { job: string; step: string } {
   return {
@@ -210,7 +210,7 @@ function buildAskCopy(locale: Locale) {
       t("ask.provideGrantOnceNote", { agent, minutes, job }),
     /**
      * Provide, secret: the agent already holds a permanent grant on the picked
-     * secret, so nothing new is granted and nothing ends with the session.
+     * secret, so nothing new is granted and nothing ends with the job.
      */
     provideStandingGrantNote: (agent: string): string =>
       t("ask.provideStandingGrantNote", { agent }),

@@ -71,11 +71,10 @@ const ALIGNED: Record<string, string> = {
   Cell: "cell",
   View: "view",
   "Connected app": "application",
-  // Founder, 23 Dec 2026: a run of work is a Session (it replaced G1's "Job"),
-  // a method a Playbook (it replaced D1's "Process"); the kind tokens are the
-  // same words, so the glossary and the registry agree.
-  Session: "session",
-  Playbook: "playbook",
+  // The label a person's screen shows for a run of work and for a method. AIs
+  // say session and playbook, the tools' words.
+  Job: "session",
+  Process: "playbook",
 };
 /**
  * The word is the vocabulary's backend-only NOUN for a token no registry kind
@@ -212,7 +211,7 @@ describe("tripwire: concepts.md is classified against the vocabulary", () => {
     }
   });
 
-  it("the playbook nouns the glossary names are the vocabulary's", () => {
+  it("the process nouns the glossary names are the vocabulary's", () => {
     const text = readFileSync(CONCEPTS, "utf8").toLowerCase();
     for (const scope of ["session", "project"] as const) {
       expect(text).toContain(resolveTemplateNoun(scope).toLowerCase());

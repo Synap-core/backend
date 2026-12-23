@@ -19,9 +19,9 @@ export const en = {
     "If this change needs approval, it is sent for review and runs keep the current instruction until then.",
   "edit.reload": "Read it again",
   "edit.conflict":
-    "This playbook changed since you opened this step, so nothing was saved. What you typed is kept here: read the playbook again, then save.",
+    "This process changed since you opened this step, so nothing was saved. What you typed is kept here: read the process again, then save.",
   "edit.refused":
-    "You can’t change this playbook. Only an editor of its space can. What you typed is kept here.",
+    "You can’t change this process. Only an editor of its space can. What you typed is kept here.",
   "edit.signedOut":
     "You are signed out, so nothing was saved. What you typed is kept here.",
   "edit.failed":
@@ -47,9 +47,9 @@ export const fr: Catalog<typeof en> = {
     "Si cette modification demande une approbation, elle est envoyée en revue et les exécutions gardent la consigne actuelle d’ici là.",
   "edit.reload": "Relire",
   "edit.conflict":
-    "Ce playbook a changé depuis l’ouverture de cette étape : rien n’a été enregistré. Votre texte est conservé ici : relisez le playbook, puis enregistrez.",
+    "Ce processus a changé depuis l’ouverture de cette étape : rien n’a été enregistré. Votre texte est conservé ici : relisez le processus, puis enregistrez.",
   "edit.refused":
-    "Vous ne pouvez pas modifier ce playbook. Seul un éditeur de son espace le peut. Votre texte est conservé ici.",
+    "Vous ne pouvez pas modifier ce processus. Seul un éditeur de son espace le peut. Votre texte est conservé ici.",
   "edit.signedOut":
     "Vous êtes déconnecté : rien n’a été enregistré. Votre texte est conservé ici.",
   "edit.failed":

@@ -4723,7 +4723,7 @@ export function toolDefinitions() {
       access: fence.WRITE,
       teaches: ["propose_app_from_playbook"],
       annotations: {
-        title: "Propose a playbook's UI",
+        title: "Propose a process's UI",
         readOnlyHint: false,
         destructiveHint: false,
         openWorldHint: false,
@@ -4760,7 +4760,7 @@ export function toolDefinitions() {
         postureSlug: "playbook",
       },
       annotations: {
-        title: "Save session as playbook",
+        title: "Save session as process",
         readOnlyHint: false,
         destructiveHint: false,
         openWorldHint: false,
@@ -4787,12 +4787,12 @@ export function toolDefinitions() {
       narrow:
         "Lower `limit` and page with `cursor` (use `nextCursor`). With `playbookId`, read its stages in pages: `limit` and `offset` (use `nextOffset`).",
       annotations: {
-        title: "List playbooks",
+        title: "List processes",
         readOnlyHint: true,
         openWorldHint: false,
       },
       description:
-        "List playbooks (reusable process templates) visible to you: every member workspace plus pod-wide ones. Call this to discover what already exists BEFORE improvising a new process. Optional workspaceId only narrows (still includes pod-wide). Each row is a DIGEST: id, name, status, executor, version, workspaceId, description (capped), param names (requiredParams = the ones a run must answer), activator keys and how its runs went. Pass playbookId to read ONE playbook in full plus `process`, the playbook seen whole (load_skill system/synap/processes); or detail:'full' with a small limit for complete rows. Run one with synap_start_session (templateId, launch: true).",
+        "List processes (reusable process templates) visible to you: every member workspace plus pod-wide ones. Call this to discover what already exists BEFORE improvising a new process. Optional workspaceId only narrows (still includes pod-wide). Each row is a DIGEST: id, name, status, executor, version, workspaceId, description (capped), param names (requiredParams = the ones a run must answer), activator keys and how its runs went. Pass playbookId to read ONE playbook in full plus `process`, the playbook seen whole (load_skill system/synap/processes); or detail:'full' with a small limit for complete rows. Run one with synap_start_session (templateId, launch: true).",
       input: z.object({
         workspaceId: z
           .string()
@@ -4836,7 +4836,7 @@ export function toolDefinitions() {
       group: "build",
       access: fence.READS("playbook"),
       annotations: {
-        title: "Match playbooks",
+        title: "Match processes",
         readOnlyHint: true,
         openWorldHint: false,
       },
@@ -4892,7 +4892,7 @@ export function toolDefinitions() {
       },
       refusedArgs: { onEnd: ON_END_RETIRED_MESSAGE },
       annotations: {
-        title: "Create playbook",
+        title: "Create process",
         readOnlyHint: false,
         destructiveHint: false,
         openWorldHint: false,
@@ -4960,7 +4960,7 @@ export function toolDefinitions() {
       access: fence.WRITE,
       refusedArgs: { onEnd: ON_END_RETIRED_MESSAGE },
       annotations: {
-        title: "Update playbook",
+        title: "Update process",
         readOnlyHint: false,
         destructiveHint: false,
         openWorldHint: false,

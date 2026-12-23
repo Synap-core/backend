@@ -14,8 +14,9 @@ import { workClockIn } from "../work-clock/index.js";
 import { nounInSentence, resolveObjectNoun } from "../vocabulary/index.js";
 
 /**
- * A session in the person's words, "session", for a sentence (vocabulary
- * door): the ONE definition the ask card and the fate copy both say.
+ * A session in the person's words, "job", for a sentence (vocabulary door,
+ * founder G1, 2026-10-30): the ONE definition the ask card and the fate copy
+ * both say. The card face never says "session".
  */
 export const JOB_NOUN = nounInSentence(resolveObjectNoun("session"));
 
@@ -307,7 +308,7 @@ export const FATE_COPY = {
   endsOn: (date: string): string => `Ends ${date} if nobody decides`,
   /**
    * A session-bound draft, or an agent's own confirm / choose. The session is
-   * the person's "session" (vocabulary door).
+   * the person's "job" (vocabulary door): the card face never says "session".
    */
   endsWithSession: `Ends with the ${JOB_NOUN}`,
   reviewLater: "In Review later",

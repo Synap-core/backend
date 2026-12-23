@@ -146,7 +146,7 @@ const ROWS: Row[] = [
   [
     "focus_session.stage_changed.completed",
     { toStage: "review" },
-    'Moved session to "Review"',
+    'Moved job to "Review"',
   ],
   [
     "focus_session.slot_asked.completed",
@@ -176,7 +176,7 @@ const ROWS: Row[] = [
     'Handed back "Budget"',
   ],
   ["focus_session.slot_handed_back.completed", undefined, "Handed back"],
-  ["focus_session.closed.completed", undefined, "Closed session"],
+  ["focus_session.closed.completed", undefined, "Closed job"],
   [
     "track.stage_changed.completed",
     { toStage: "Launch prep" },

@@ -144,7 +144,7 @@ describe("a start a process compiled", () => {
     ).toHaveLength(0);
     const line = host.querySelector("[data-compiled-start]");
     expect(line?.textContent).toContain(
-      "This is how Weekly review starts. Change it on the playbook."
+      "This is how Weekly review starts. Change it on the process."
     );
     const door = line?.querySelector("a");
     expect(door?.getAttribute("href")).toContain(PROCESS_ID);
@@ -322,14 +322,14 @@ describe("the sentence, edited in place", () => {
   it("a process the pod cannot find, or a names read that failed, says so, never a bare Run", () => {
     draw(COLLECTER_SOIREES, false, { state: "ready", byId: new Map() });
     expect(host.textContent).toContain(
-      "Run a playbook that no longer exists or that you can’t open"
+      "Run a process that no longer exists or that you can’t open"
     );
     expect(host.querySelectorAll("a")).toHaveLength(0);
     act(() => root?.unmount());
     root = null;
     draw(COLLECTER_SOIREES, false, { state: "failed" });
     expect(host.textContent).toContain(
-      "Run a playbook (its name couldn’t be read)"
+      "Run a process (its name couldn’t be read)"
     );
   });
 });

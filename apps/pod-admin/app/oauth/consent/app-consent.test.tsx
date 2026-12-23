@@ -209,7 +209,7 @@ describe("first connect (design A)", () => {
     expect(button).toContain("disabled");
     expect(button).toMatch(/aria-describedby="[^"]+-blocked"/);
     expect(out).toContain(
-      "Pick where it can make changes, or set Sessions to See."
+      "Pick where it can make changes, or set Jobs to See."
     );
   });
 

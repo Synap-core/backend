@@ -321,7 +321,7 @@ describe("a NAMED statusProperty still wins", () => {
     expect(res.subjectMove).toMatchObject({ status: "failed" });
     expect(
       (res.subjectMove as { reason?: string } | undefined)?.reason
-    ).toContain('This playbook moves "phase"');
+    ).toContain('This process moves "phase"');
     expect(await statusOf(finding)).toBe("open");
   });
 });

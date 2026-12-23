@@ -57,7 +57,7 @@ export const en = {
   "refuse.reason.otherWay": "Do it another way",
   "refuse.reason.otherWay.hint": "For example, open the PR and I merge it",
   "refuse.reason.notThisWork": "Not for this work",
-  "refuse.reason.notThisWork.hint": "Stop this part of the session",
+  "refuse.reason.notThisWork.hint": "Stop this part of the job",
   "refuse.reasonLabel": "Tell the AI why (optional)",
   "refuse.cancel": "Keep it open",
   // Opened from "Not now…": the deferral is the picked reason.
@@ -71,7 +71,7 @@ export const en = {
     "If you reject it, nothing is applied and {who} sees your reason.",
   // ── The ask ────────────────────────────────────────────────────────────
   "ask.showCurrent": "Show the current question",
-  "ask.movedOnBody": "It was answered, handed back, or the session ended.",
+  "ask.movedOnBody": "It was answered, handed back, or the job ended.",
   "ask.claimedDone":
     "The AI says it did this after all. Check before you answer.",
   // What turning an ask down does, said in the Refuse sheet.
@@ -113,7 +113,7 @@ export const en = {
   "secret.change": "Change",
   "secret.howLong": "How long",
   // The grant option and its button name the session with the vocabulary's
-  // noun (`jobNoun`): founder G1, the person's word is "session" (founder, 23 Dec 2026), as in the
+  // noun (`jobNoun`): founder G1, the person's word is "job", as in the
   // shared note under it (`ASK_COPY.provideGrantNote`, UX review S11).
   "secret.usesSession": "This {obj} (up to {minutes} min)",
   "secret.usesOnce": "One read",
@@ -132,7 +132,7 @@ export const en = {
     "{n, plural, =0 {Not read yet} one {Read once} other {Read # times}}",
   "secret.lastAt": "last {at}",
   "secret.untilOnce": "One read",
-  "secret.untilSession": "This session only",
+  "secret.untilSession": "This job only",
   "secret.untilStanding": "Until you take it back",
   "secret.takeBack": "Take back",
   "secret.takenBack": "Taken back",
@@ -211,7 +211,7 @@ export const fr: Catalog<typeof en> = {
   "refuse.reason.otherWay": "Faites-le autrement",
   "refuse.reason.otherWay.hint": "Par exemple, ouvrez la PR et je la fusionne",
   "refuse.reason.notThisWork": "Pas pour ce travail",
-  "refuse.reason.notThisWork.hint": "Arrêtez cette partie de la session",
+  "refuse.reason.notThisWork.hint": "Arrêtez cette partie du travail",
   "refuse.reasonLabel": "Dites à l’IA pourquoi (facultatif)",
   "refuse.cancel": "Laisser ouvert",
   "refuse.confirmNotNow": "Pas maintenant, le dire à l’IA",
@@ -223,7 +223,7 @@ export const fr: Catalog<typeof en> = {
     "Si vous la rejetez, rien n’est appliqué et {who} voit votre raison.",
   "ask.showCurrent": "Voir la question actuelle",
   "ask.movedOnBody":
-    "Elle a reçu une réponse, a été rendue, ou la session s’est terminée.",
+    "Elle a reçu une réponse, a été rendue, ou le travail s’est terminé.",
   "ask.claimedDone":
     "L’IA dit l’avoir fait finalement. Vérifiez avant de répondre.",
   "ask.refuseConsequence":
@@ -279,7 +279,7 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, =0 {Pas encore lu} one {Lu une fois} other {Lu # fois}}",
   "secret.lastAt": "dernière fois {at}",
   "secret.untilOnce": "Une seule lecture",
-  "secret.untilSession": "Cette session seulement",
+  "secret.untilSession": "Ce travail seulement",
   "secret.untilStanding": "Jusqu’à ce que vous le repreniez",
   "secret.takeBack": "Reprendre",
   "secret.takenBack": "Repris",
@@ -320,7 +320,7 @@ export const REQUEST_CATALOGS = { en, fr };
 /**
  * The person's word for a session, as a noun bundle for the grant option and
  * its button (`secret.usesSession`, `secret.giveSession`): the vocabulary's
- * ("session"), so they agree with the shared grant note under them (founder G1).
+ * ("job"), so they agree with the shared grant note under them (founder G1).
  */
 export function jobNoun(locale?: Locale): NounParams {
   return nounParams(resolveNoun("session", locale));

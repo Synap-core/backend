@@ -151,7 +151,7 @@ describe("playbooks.matchForEntity", () => {
         id: "pb-1",
         name: "Produce content from this idea",
         scope: "session",
-        templateKind: "Playbook",
+        templateKind: "Process",
         // No description on the row: the key is there, null (never absent).
         description: null,
         goalTemplate: "Produce content for {{platform}} from {{subject}}",
@@ -233,7 +233,7 @@ describe("playbooks.matchForEntity", () => {
         id: "pb-lead",
         name: "Enrich this lead",
         scope: "session",
-        templateKind: "Playbook",
+        templateKind: "Process",
         description: null,
         goalTemplate: "Enrich {{subject}}",
         triggers: [],
@@ -387,7 +387,7 @@ describe("playbooks.matchForEntity", () => {
         id: "pb-2",
         name: "Legacy playbook",
         scope: "session",
-        templateKind: "Playbook",
+        templateKind: "Process",
         // The words must reach the name or the description (the relevance
         // floor, suggest-routes.ts): a goal-template-only match is not offered.
         description: "Do the thing",
@@ -566,8 +566,8 @@ describe("playbooks.matchForEntity", () => {
       projectId: "00000000-0000-4000-8000-0000000000aa",
     });
     expect(lensed.map((r) => [r.id, r.scope, r.templateKind])).toEqual([
-      ["pb-track", "project", "Goal playbook"],
-      ["pb-twin", "session", "Playbook"],
+      ["pb-track", "project", "Goal process"],
+      ["pb-twin", "session", "Process"],
     ]);
   });
 

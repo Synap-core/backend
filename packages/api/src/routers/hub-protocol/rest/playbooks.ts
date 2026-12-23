@@ -573,12 +573,12 @@ export function registerPlaybooksRoutes(app: HubHono): void {
     method: "get",
     path: "/playbooks/{id}/process",
     tags: ["Playbooks"],
-    summary: "One playbook, whole",
+    summary: "One process, whole",
     description:
-      "The playbook seen whole: its definition and version, what starts it (its automations, from the one playbook → automation link, and its enabled workers), its steps, checks (criteria and gates), what it moves (the subject kind's lifecycle and the step owning each state), its needs (its `tools` and `requires` entries, each `filled`, `empty` or `unknown` against the space's tools), its skills, its runs (counts and recent sessions) and its health. A part the pod could not read is named in `unavailable`; its fields read null or `unknown`, never empty. Same read as tRPC playbooks.process and MCP synap_list_playbooks({playbookId}) → `process`.",
+      "The playbook seen as a Process: its definition and version, what starts it (its automations, from the one playbook → automation link, and its enabled workers), its steps, checks (criteria and gates), what it moves (the subject kind's lifecycle and the step owning each state), its needs (its `tools` and `requires` entries, each `filled`, `empty` or `unknown` against the space's tools), its skills, its runs (counts and recent sessions) and its health. A part the pod could not read is named in `unavailable`; its fields read null or `unknown`, never empty. Same read as tRPC playbooks.process and MCP synap_list_playbooks({playbookId}) → `process`.",
     request: { params: z.object({ id: z.string().uuid() }) },
     responses: {
-      200: { description: "The playbook", schema: ProcessReadSchema },
+      200: { description: "The process", schema: ProcessReadSchema },
       403: { description: "Forbidden", schema: ErrorSchema },
       404: { description: "Playbook not found", schema: ErrorSchema },
       500: { description: "Internal error", schema: ErrorSchema },
@@ -589,7 +589,7 @@ export function registerPlaybooksRoutes(app: HubHono): void {
     method: "get",
     path: "/processes",
     tags: ["Playbooks"],
-    summary: "List playbooks",
+    summary: "List processes",
     description:
       "A space's processes as cards (health, run counts, step and automation counts, needs), or every visible one when no space is named, plus the automations outside any process the caller can see. Archived playbooks are left out. Same read as tRPC playbooks.processes.",
     request: { query: ListProcessesQuerySchema },

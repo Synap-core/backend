@@ -309,19 +309,20 @@ If you're creating a profile for something clearly pod-wide (a person, a podcast
 
 ## Custom relations
 
-If the user wants a typed edge that isn't in the convention list (see `../synap/linking.md`), you can define it in an EXISTING space with `synap_define_relation` (governed: `proposed` is success; slug-idempotent):
+If the user wants a typed edge that isn't in the convention list (see `../synap/linking.md`), you can define it:
 
 ```json
+POST /api/hub/relation-defs
 {
+  "userId":        "{userId}",
   "workspaceId":   "{workspaceId}",
   "slug":          "mentored_by",
   "displayName":   "Mentored by",
-  "inverseLabel":  "Mentor of",
-  "isDirectional": true
+  "sourceProfileSlug": "person",
+  "targetProfileSlug": "person",
+  "bidirectional": false
 }
 ```
-
-The same door over REST is `POST /api/hub/relation-defs` (`userId`, `workspaceId`, `slug`, `displayName`, `description?`, `isDirectional?`, `uiHints?` with `inverseLabel`). For a NEW space made by a capture plan, declare `relationDefs` on the plan's `workspaces[]` step instead: the space and its types ride one approval, and the plan's own `relations[]` may name them.
 
 Defining a relation def is rarely worth it — `relates_to` + a property usually suffices. Only create one when the relationship is semantic enough that UI should treat it specially (e.g., show "mentored by Jane" on a person's profile card).
 

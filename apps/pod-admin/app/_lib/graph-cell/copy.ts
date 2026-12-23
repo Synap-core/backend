@@ -14,7 +14,7 @@ export const en = {
     "It draws the things this pod holds and how they link, coloured by kind.",
   "engine-map.frame": "Map of the pod’s engine",
   "engine-map.plan.body":
-    "It draws the playbooks, automations and tools, and how they work together.",
+    "It draws the processes, automations and tools, and how they work together.",
   "kinds-map.frame": "Map of the pod’s kinds",
   "kinds-map.plan.body":
     "It draws the kinds this pod holds and the relations between them.",
@@ -33,7 +33,7 @@ export const fr: Catalog<typeof en> = {
     "Elle montre ce que ce pod contient et comment tout est relié, en couleur par type.",
   "engine-map.frame": "Carte du moteur du pod",
   "engine-map.plan.body":
-    "Elle montre les playbooks, les automatisations et les outils, et comment ils travaillent ensemble.",
+    "Elle montre les processus, les automatisations et les outils, et comment ils travaillent ensemble.",
   "kinds-map.frame": "Carte des types du pod",
   "kinds-map.plan.body":
     "Elle montre les types que ce pod contient et les relations entre eux.",

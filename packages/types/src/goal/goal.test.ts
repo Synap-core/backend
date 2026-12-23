@@ -227,7 +227,7 @@ describe("goal marks", () => {
     ).toBe("Review slot frees up · for 3h · resumes tomorrow");
     expect(
       holdLine({ since, until: { moves: "focus_session:s1", to: "done" } }, now)
-    ).toBe("for 3h · resumes when the session moves to done");
+    ).toBe("for 3h · resumes when the job moves to done");
     expect(holdLine(null, now)).toBeNull();
     expect(holdLine({ since: "not a date", reason: "  " }, now)).toBeNull();
   });
@@ -496,7 +496,7 @@ describe("Done when", () => {
       goalCriterionRows(goal({ criteria: [bare] }), person(JUDGE))[0]!.claim
     ).toMatchObject({
       by: "Claimed by someone",
-      session: { id: "s2", title: "Session" },
+      session: { id: "s2", title: "Job" },
       evidence: null,
     });
   });
@@ -537,7 +537,7 @@ describe("Done when", () => {
 
     it("an untitled first session reads the session noun, never a blank or an id", () => {
       const [row] = rowsOf([{ ...server(1), title: "  " }, server(2)]);
-      expect(row!.servedByLabel).toBe("Session +1");
+      expect(row!.servedByLabel).toBe("Job +1");
     });
 
     it("not read (a write's fallback view) says nothing: both fields null, never a guessed nobody", () => {

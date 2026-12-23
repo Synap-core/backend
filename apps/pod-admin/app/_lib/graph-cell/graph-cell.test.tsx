@@ -102,7 +102,7 @@ describe("the pod's maps are the bundle's cells", () => {
   it("no bundle, or a bundle without the cell: the plan note with what it draws, no Try again, no frame", () => {
     const bodies: Record<GraphMapId, string> = {
       "data-map": "the things this pod holds",
-      "engine-map": "playbooks, automations and tools",
+      "engine-map": "processes, automations and tools",
       "kinds-map": "the kinds this pod holds",
       "entity-graph": "every entity you can read",
     };

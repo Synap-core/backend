@@ -340,7 +340,7 @@ describe("It can: rows and levels", () => {
       level: "view",
       text: expect.stringMatching(/^records \(3 kinds\)/),
     });
-    expect(said.find((s) => s.level === "edit")!.text).toMatch(/sessions/i);
+    expect(said.find((s) => s.level === "edit")!.text).toMatch(/jobs/i);
     expect(said.some((s) => s.level === "on")).toBe(false);
   });
 
@@ -429,7 +429,7 @@ describe("why Allow waits", () => {
       "Turn on at least one thing it asks for."
     );
     expect(draftBlockedReason(firstDraft(offer), offer, rows)).toBe(
-      "Pick where it can make changes, or set Sessions to See."
+      "Pick where it can make changes, or set Jobs to See."
     );
     const placed = toggleWritePlace(firstDraft(offer), "space", "w-builder");
     expect(draftBlockedReason(placed, offer, rows)).toBeNull();
@@ -914,7 +914,7 @@ describe("review fixes (#1198 review, C3–C10, U2, U8)", () => {
     expect(headline).not.toMatch(/goals/i);
     // U8: folded like the "It can" line, and the write ask always said.
     expect(headline).toMatch(/^Sees records \(3 kinds\)/);
-    expect(headline).toContain("Wants to change sessions (pick where).");
+    expect(headline).toContain("Wants to change jobs (pick where).");
   });
 
   it("U2: a widened permission says every place now and before, in one line", () => {

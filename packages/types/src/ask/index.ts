@@ -607,7 +607,7 @@ export const AskProvideSchema = z.discriminatedUnion("kind", [
     purpose: AskSecretPurposeSchema.optional(),
     /**
      * How long the agent asks to read it: `once` (one read) or `session`
-     * (until the session closes; the default). The person may pick the other on
+     * (until the job closes; the default). The person may pick the other on
      * the answer (`secretUses`).
      */
     uses: z.enum(PROVIDE_SECRET_USES).optional(),

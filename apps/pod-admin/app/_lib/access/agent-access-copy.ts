@@ -49,7 +49,7 @@ export const en = {
     "{noun}: creating or changing how an agent behaves",
   "chooser.asks.every-change": "Every change it makes",
   "chooser.asks.structure":
-    "Kinds, automations, playbooks, rules and archiving (your pod is {mode})",
+    "Kinds, automations, processes, rules and archiving (your pod is {mode})",
   "chooser.asks.mode": "Your pod’s mode: {mode} · Change in Settings",
   "chooser.asks.modeUnread": "Your pod’s mode · Change in Settings",
 
@@ -140,7 +140,7 @@ export const fr: Catalog<typeof en> = {
     "{noun} : créer ou modifier la façon dont un agent se comporte",
   "chooser.asks.every-change": "Chaque modification qu’elle fait",
   "chooser.asks.structure":
-    "Types, automatisations, playbooks, règles et archivage (votre pod est en mode {mode})",
+    "Types, automatisations, processus, règles et archivage (votre pod est en mode {mode})",
   "chooser.asks.mode": "Mode de votre pod : {mode} · Modifier dans Réglages",
   "chooser.asks.modeUnread": "Mode de votre pod · Modifier dans Réglages",
 

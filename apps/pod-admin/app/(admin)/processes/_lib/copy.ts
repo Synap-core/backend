@@ -11,21 +11,21 @@ import type { Catalog } from "@synap-core/types/i18n";
 export const en = {
   "list.description":
     "Each line of work: its steps, what it needs, and how its runs go.",
-  "list.search": "Search playbooks",
+  "list.search": "Search processes",
   "list.filter.allSpaces": "All spaces",
   "list.filter.health": "Health",
   "list.filter.anyHealth": "Any health",
   "list.filter.attention": "Needs attention",
-  "list.hint": "Archived playbooks are left out.",
-  "list.empty": "No playbooks yet. A space template brings its playbooks.",
-  "list.noMatch": "No playbook matches these filters.",
-  "list.failed": "Couldn’t load playbooks.",
+  "list.hint": "Archived processes are left out.",
+  "list.empty": "No processes yet. A space template brings its processes.",
+  "list.noMatch": "No process matches these filters.",
+  "list.failed": "Couldn’t load processes.",
   "list.steps": "{n, plural, one {# step} other {# steps}}",
   "list.allAutomations": "All automations",
   "list.outside":
-    "{n, plural, one {# active automation runs outside any playbook.} other {# active automations run outside any playbook.}}",
+    "{n, plural, one {# active automation runs outside any process.} other {# active automations run outside any process.}}",
   "list.outsideDoor": "See them",
-  "list.outsideFailed": "The automations outside a playbook couldn’t be read.",
+  "list.outsideFailed": "The automations outside a process couldn’t be read.",
   "list.noSpace": "Not in a space",
   "list.aSpace": "A space",
   "list.spaceUnread": "Space couldn’t be read",
@@ -66,7 +66,7 @@ export const en = {
   "needs.coverageFailed":
     "Who can fill this space’s needs couldn’t be read, so they show read-only.",
   "needs.shared":
-    "Shared with every playbook in this space that needs the same thing.",
+    "Shared with every process in this space that needs the same thing.",
   "access.title": "Who may run it",
   "access.none": "Your agents ask you before each run.",
   "access.unavailable": "Who may run it couldn’t be read.",
@@ -80,32 +80,32 @@ export const en = {
   "archive.consequence":
     "It stops being offered and its schedule and starting rules stop firing. Runs already made, and what they produced, stay. If the pod needs someone to approve it, it is proposed instead and waits in Requests.",
   "archive.proposed": "Archiving was proposed for review.",
-  "archive.failed": "Couldn’t archive the playbook",
-  "ids.process": "Playbook id",
+  "archive.failed": "Couldn’t archive the process",
+  "ids.process": "Process id",
   "ids.space": "Space id",
-  loading: "Loading playbook…",
+  loading: "Loading process…",
 } as const;
 
 export const fr: Catalog<typeof en> = {
   "list.description":
     "Chaque ligne de travail : ses étapes, ce dont elle a besoin et comment se passent ses exécutions.",
-  "list.search": "Rechercher un playbook",
+  "list.search": "Rechercher un processus",
   "list.filter.allSpaces": "Tous les espaces",
   "list.filter.health": "État",
   "list.filter.anyHealth": "Tous les états",
   "list.filter.attention": "À regarder",
-  "list.hint": "Les playbooks archivés sont exclus.",
+  "list.hint": "Les processus archivés sont exclus.",
   "list.empty":
-    "Aucun playbook pour l’instant. Un modèle d’espace apporte ses playbooks.",
-  "list.noMatch": "Aucun playbook ne correspond à ces filtres.",
-  "list.failed": "Impossible de charger les playbooks.",
+    "Aucun processus pour l’instant. Un modèle d’espace apporte ses processus.",
+  "list.noMatch": "Aucun processus ne correspond à ces filtres.",
+  "list.failed": "Impossible de charger les processus.",
   "list.steps": "{n, plural, one {# étape} other {# étapes}}",
   "list.allAutomations": "Toutes les automatisations",
   "list.outside":
-    "{n, plural, one {# automatisation active tourne hors de tout playbook.} other {# automatisations actives tournent hors de tout playbook.}}",
+    "{n, plural, one {# automatisation active tourne hors de tout processus.} other {# automatisations actives tournent hors de tout processus.}}",
   "list.outsideDoor": "Les voir",
   "list.outsideFailed":
-    "Les automatisations hors playbook n’ont pas pu être lues.",
+    "Les automatisations hors processus n’ont pas pu être lues.",
   "list.noSpace": "Hors espace",
   "list.aSpace": "Un espace",
   "list.spaceUnread": "Espace illisible",
@@ -149,7 +149,7 @@ export const fr: Catalog<typeof en> = {
   "needs.coverageFailed":
     "Impossible de lire qui peut remplir les besoins de cet espace : ils restent en lecture seule.",
   "needs.shared":
-    "Partagé avec chaque playbook de cet espace qui a le même besoin.",
+    "Partagé avec chaque processus de cet espace qui a le même besoin.",
   "access.title": "Qui peut le lancer",
   "access.none": "Vos agents vous demandent avant chaque exécution.",
   "access.unavailable": "Impossible de lire qui peut le lancer.",
@@ -163,10 +163,10 @@ export const fr: Catalog<typeof en> = {
   "archive.consequence":
     "Il n’est plus proposé et ses horaires et règles de démarrage cessent de se déclencher. Les exécutions déjà faites, et ce qu’elles ont produit, restent. Si le pod demande une validation, l’archivage est proposé et attend dans Demandes.",
   "archive.proposed": "L’archivage a été proposé pour validation.",
-  "archive.failed": "Impossible d’archiver le playbook",
-  "ids.process": "Identifiant du playbook",
+  "archive.failed": "Impossible d’archiver le processus",
+  "ids.process": "Identifiant du processus",
   "ids.space": "Identifiant de l’espace",
-  loading: "Chargement du playbook…",
+  loading: "Chargement du processus…",
 };
 
 export const CATALOGS = { en, fr };

@@ -587,7 +587,7 @@ const ACTION_VERB_ROWS = {
   // the person agrees to a session entering a stage. Like the dev gates, not
   // bare "Approve"; titled as a LEAD (`ACTION_TITLE_LEADS`) whose name is the
   // stage and the thing ("Approve stage: Send proposal for EU deal"), never
-  // "Stage gate Session" (finding 8f2dee79).
+  // "Stage gate Job" (finding 8f2dee79).
   stage_gate: { imperative: "Approve stage", past: "Approved stage" },
   // Document-edit proposal types (`DOCUMENT_PATCH_PROPOSAL_TYPES` + the legacy
   // `ai_edit`), filed against an EXISTING document by the pod's patch door.
@@ -1747,7 +1747,7 @@ export const PROPOSAL_KIND_LABELS: Readonly<Record<string, string>> = {
   link: "Link",
   facet: "Role",
   composite: "Bundle",
-  session: "Session",
+  session: "Job",
   merge: "Merge",
   install: "Install",
   // Governance recommender kinds — reviewer never approved these before; the
@@ -1806,7 +1806,7 @@ export function resolveToolKindLabel(kind: string | null | undefined): string {
 
 /**
  * The plural of {@link TOOL_KIND_LABELS}, for a block that lists several of
- * one kind. A playbook's instruction skills ("What agents load",
+ * one kind. A process's instruction skills ("What agents load",
  * `ProcessRead.skills`) are "Skills": the noun for instructions an agent
  * follows, distinct from the umbrella "Tool" (founder D2), which stays the
  * noun of lists, counts and mentions.
@@ -2766,7 +2766,7 @@ export const WAIT_KIND_LABELS = {
 export type WaitKindLabelRows = typeof WAIT_KIND_LABELS;
 
 /**
- * Who moves a playbook step on, in a person's words (`PROCESS_STEP_RUNNER_KINDS`,
+ * Who moves a process step on, in a person's words (`PROCESS_STEP_RUNNER_KINDS`,
  * `classifyStepRunner`, `@synap-core/types/processes`): the step strip's and
  * pod admin's runner mark, beside the gate's words (`trackStepGateLabel`,
  * `@synap-core/types/units`), which it never repeats. `automatic` is declared and
@@ -2784,7 +2784,7 @@ export type StepRunnerKindLabelRows = typeof STEP_RUNNER_KIND_LABELS;
 
 /**
  * A STEP'S FIELDS as a person reads them on the step panel (pod admin's
- * playbook and automation pages; founder-approved mockup, 9 Dec 2026). Keyed
+ * process and automation pages; founder-approved mockup, 9 Dec 2026). Keyed
  * by the stored field: a playbook stage's `goal`, `runner`, `tools` (with its
  * `requires`), `expectedOutputs`, `subjectStatus` and `onApproved`; an
  * automation flow node's `expression`, `cases` and the fields that say what
@@ -2855,7 +2855,7 @@ export const DEVICE_STATUS_LABELS = {
 export type DeviceStatusLabelRows = typeof DEVICE_STATUS_LABELS;
 
 /**
- * A NEED's name (0426, `NEEDS` in `@synap-core/types/needs`): what a playbook
+ * A NEED's name (0426, `NEEDS` in `@synap-core/types/needs`): what a process
  * read, the need picker and a run's "missing" line call it. Keyed by EVERY
  * need slug; `needs-labels.test.ts` pins each English word to `NEEDS`' own
  * label, so the two never drift.
@@ -2880,7 +2880,7 @@ export const NEED_LABELS = {
 export type NeedLabelRows = typeof NEED_LABELS;
 
 /**
- * A capability INTENT's short name (`CAPABILITY_INTENTS`), for a playbook
+ * A capability INTENT's short name (`CAPABILITY_INTENTS`), for a process
  * read's need entry and a need ref's `/<intent>`: a noun phrase, never the
  * consent sentence (`intentRunLabel`). Keyed by EVERY intent
  * (`needs-labels.test.ts`).
@@ -3108,7 +3108,7 @@ export function resolveIntentLabel(
 }
 
 /**
- * The words a playbook read's need entry wears (`ProcessNeed`), never its raw
+ * The words a process read's need entry wears (`ProcessNeed`), never its raw
  * token: a `need:` entry → the need's name, and its `/<intent>` as
  * `intentLabel`; an intent entry → the intent's name; a capability entry →
  * the capability's name when the read found it, else null (the surface then
@@ -3144,7 +3144,7 @@ export function resolveProcessNeedLabels(
 }
 
 /**
- * A playbook health's LABEL (its pill / mark text), from its reason code, in
+ * A process health's LABEL (its pill / mark text), from its reason code, in
  * `opts.locale` (else the ambient catalog locale). `waiting_on_you` reads the
  * status label door (`resolveStatusLabel("waiting_on_you")`). An unknown code
  * (a newer pod) humanizes, never leaks.
@@ -3166,7 +3166,7 @@ export function resolveProcessHealthLabel(
 }
 
 /**
- * A playbook health's REASON sentence (the why under the label), from its code
+ * A process health's REASON sentence (the why under the label), from its code
  * and, for `latest_unresolved`, the status it names (through
  * `resolveStatusLabel`). An unknown code humanizes.
  */
@@ -3773,7 +3773,7 @@ export function resolveBlockedReasonLabel(
  */
 export const OUTPUT_RETIRED_REASON_LABELS: Readonly<Record<string, string>> = {
   /** The session was cancelled with the slot still owed. */
-  session_cancelled: "Session cancelled",
+  session_cancelled: "Job cancelled",
   /**
    * The decision this slot asked about was settled on the decision itself
    * (accepted / rejected / superseded), so the question is moot.
@@ -3782,7 +3782,7 @@ export const OUTPUT_RETIRED_REASON_LABELS: Readonly<Record<string, string>> = {
   /** The agent withdrew a deliverable it had declared (`retireOutput`). */
   withdrawn: "Withdrawn",
   /** The session ended with the agent's own question (confirm / choose) still open. */
-  session_ended: "Session ended",
+  session_ended: "Job ended",
   /** A proposed decision a person wrote asked them with no agent behind it. */
   not_asked: "Not asked by anyone",
   /** A playbook param's value arrived by another door, so its question is moot. */
@@ -4436,9 +4436,9 @@ export function resolveChildActRoomLine(
 }
 
 /**
- * A session's child sessions folded on its Activity line: "3 sessions started
- * from here" (plan 5207fbb6, `@synap-core/types/work-view` `jobBranches`
- * `descendants`). A child session is a Session, never a "branch" on screen.
+ * A job's child jobs folded on its Activity line: "3 jobs started from here"
+ * (plan 5207fbb6, `@synap-core/types/work-view` `jobBranches`
+ * `descendants`). A child job is a Job, never a "branch" on screen.
  */
 export function resolveJobsStartedHereLabel(
   n: number,
@@ -4997,10 +4997,10 @@ export const SYNAP_AI_LABEL = "Synap AI";
  */
 export const RUN_CHOICE_VIA_LABELS = {
   named: "Chosen for this run",
-  authored: "Set by the playbook",
+  authored: "Set by the process",
   stored: "Your choice",
   fallback: "Your agent couldn't take it",
-  default: "The playbook's default",
+  default: "The process's default",
 } as const;
 
 /** A run-choice via's words; an unknown one humanizes rather than leaks. */
@@ -5082,7 +5082,7 @@ export function resolveSessionPostIntentLabel(
 /**
  * WHO runs a playbook's work — its `executor` (`playbooks.executor`,
  * `playbook_runs.executor`: `is-agent` | `external-agent` | `hybrid`). The
- * Playbooks card, its service row and the playbook dashboard each kept a local
+ * Processes card, its service row and the playbook dashboard each kept a local
  * map, and two of them disagreed ("Agent" / "External" beside "Synap agent" /
  * "External agent"). The longer pair wins: "Agent" alone does not say whose.
  */

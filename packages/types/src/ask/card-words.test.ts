@@ -1,7 +1,7 @@
 /**
  * The ask card's face says no ENGINE word (plan c727854c W1b; founder G1,
- * 2026-10-30; "session" became the person word on 23 Dec 2026): a proposal is
- * a "request", a track a "goal", through the vocabulary door. Engine words belong on rung 3 only.
+ * 2026-10-30): a session is a "job", a proposal a "request", a track a
+ * "goal", through the vocabulary door. Engine words belong on rung 3 only.
  *
  * Behavioural, not a source scan: every `ASK_COPY` entry is EVALUATED (each
  * function called on every branch it has), plus the cause lines a card draws
@@ -16,7 +16,7 @@ import { ASK_COPY, effectiveSlotUnblocks, type AskCardSlot } from "./card.js";
 import { FATE_COPY } from "../proposals/fate.js";
 import { resolveObjectNoun } from "../vocabulary/index.js";
 
-const ENGINE_WORDS = /\b(proposals?|tracks?|slots?|stages?)\b/i;
+const ENGINE_WORDS = /\b(sessions?|proposals?|tracks?|slots?|stages?)\b/i;
 
 /** Every string a copy table yields, functions called on every branch. */
 function wordsOf(table: Record<string, unknown>): Array<[string, string]> {
@@ -73,8 +73,8 @@ describe("the ask card speaks the person's words, never the engine's", () => {
   it("scans what it claims (non-vacuity + a literal sample it must catch)", () => {
     expect(words.length).toBeGreaterThan(60);
     expect(words.some(([k]) => k === "closedSessionEnded")).toBe(true);
-    expect(ENGINE_WORDS.test("Closed · the track ended")).toBe(true);
-    expect(ENGINE_WORDS.test("From the proposal's checks")).toBe(true);
+    expect(ENGINE_WORDS.test("Closed · the session ended")).toBe(true);
+    expect(ENGINE_WORDS.test("From the session's checks")).toBe(true);
   });
 
   for (const [key, text] of words) {
@@ -83,9 +83,9 @@ describe("the ask card speaks the person's words, never the engine's", () => {
     });
   }
 
-  it("the session word comes from the vocabulary door, not a literal", () => {
-    const session = resolveObjectNoun("session").toLowerCase();
-    expect(ASK_COPY.closedSessionEnded).toBe(`Closed · the ${session} ended`);
-    expect(FATE_COPY.endsWithSession).toBe(`Ends with the ${session}`);
+  it("the job word comes from the vocabulary door, not a literal", () => {
+    const job = resolveObjectNoun("session").toLowerCase();
+    expect(ASK_COPY.closedSessionEnded).toBe(`Closed · the ${job} ended`);
+    expect(FATE_COPY.endsWithSession).toBe(`Ends with the ${job}`);
   });
 });

@@ -1059,15 +1059,15 @@ export function validatePlanOperations(
         // key would say it twice.
         const judged = new Set<string>(["status"]);
         if (typeof op.ref !== "string" || !op.ref)
-          push(i, "a playbook draft needs a `ref`");
+          push(i, "a process draft needs a `ref`");
         if (typeof op.name !== "string" || !op.name.trim()) {
-          push(i, "a playbook draft needs a `name`");
+          push(i, "a process draft needs a `name`");
           judged.add("name");
         }
         if (typeof op.goalTemplate !== "string" || !op.goalTemplate.trim()) {
           push(
             i,
-            "a playbook draft needs a `goalTemplate` (one line is enough)"
+            "a process draft needs a `goalTemplate` (one line is enough)"
           );
           judged.add("goalTemplate");
         }
@@ -1085,7 +1085,7 @@ export function validatePlanOperations(
         ) {
           push(
             i,
-            "a playbook needs `subjectProfile.profileSlug`, or `subjectProfileRef` naming a kind this plan defines — the kind it runs on"
+            "a process needs `subjectProfile.profileSlug`, or `subjectProfileRef` naming a kind this plan defines — the kind it runs on"
           );
           judged.add("subjectProfile");
         } else if (!subject?.profileSlug) {
@@ -1120,7 +1120,7 @@ export function validatePlanOperations(
           op.status !== "draft" &&
           op.status !== "active"
         ) {
-          push(i, 'a playbook\'s `status` is "draft" or "active"');
+          push(i, 'a process\'s `status` is "draft" or "active"');
         }
         expectSpace(i, op);
         // A process lives in a space: the playbook door refuses a pod-wide
@@ -1135,7 +1135,7 @@ export function validatePlanOperations(
         ) {
           push(
             i,
-            "a playbook draft needs a space — file this bundle into a space (workspaceId), name one (workspaceRef), or drop the playbook step"
+            "a process draft needs a space — file this bundle into a space (workspaceId), name one (workspaceRef), or drop the process step"
           );
         }
         return;

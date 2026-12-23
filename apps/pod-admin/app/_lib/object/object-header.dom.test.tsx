@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * Review 0d30741a: object pages were titled by their kind alone ("Entity",
- * "Session"), in the tab and the route announcer (WCAG 2.4.2). The header sets
+ * "Job"), in the tab and the route announcer (WCAG 2.4.2). The header sets
  * the tab's title to the object's name once it is read.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";

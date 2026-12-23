@@ -42,9 +42,9 @@ export const en = {
   "none.body":
     "Connect one from a computer. Each agent it sets up shows here with what it may do in every space.",
   "none.command": "synap init",
-  "noProcesses.title": "No playbooks yet",
+  "noProcesses.title": "No processes yet",
   "noProcesses.body":
-    "A playbook works a kind's lifecycle; each gets its own column here. Until then, Other work shows what each agent may do in each space.",
+    "A process is a playbook that works a kind's lifecycle; each gets its own column here. Until then, Other work shows what each agent may do in each space.",
   "noProcesses.browse": "Browse templates",
   "why.paused": "Paused — it takes no work until someone resumes it.",
   "why.floors": "Platform limits. No rule can widen them.",
@@ -91,9 +91,9 @@ export const fr: Catalog<typeof en> = {
   "none.body":
     "Connectez-en un depuis un ordinateur. Chaque agent qu’il configure apparaît ici avec ce qu’il peut faire dans chaque espace.",
   "none.command": "synap init",
-  "noProcesses.title": "Aucun playbook pour l’instant",
+  "noProcesses.title": "Aucun processus pour l’instant",
   "noProcesses.body":
-    "Un playbook fait vivre le cycle d’un type ; chacun a sa propre colonne ici. D’ici là, « Autre travail » montre ce que chaque agent peut faire dans chaque espace.",
+    "Un processus est un playbook qui fait vivre le cycle d’un type ; chacun a sa propre colonne ici. D’ici là, « Autre travail » montre ce que chaque agent peut faire dans chaque espace.",
   "noProcesses.browse": "Parcourir les modèles",
   "why.paused":
     "En pause — il n’accepte aucun travail tant que quelqu’un ne le relance pas.",

@@ -52,7 +52,7 @@ describe("ASK_COPY resolves at read, in the ambient locale", () => {
       askT("fr")("ask.provideGrantNote", {
         agent: "Claude Code",
         minutes: 60,
-        job: "session",
+        job: "travail",
       })
     );
     expect(ASK_COPY.provideStandingGrantNote("Scout")).toContain("Scout");
