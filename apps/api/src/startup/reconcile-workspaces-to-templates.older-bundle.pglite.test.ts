@@ -12,6 +12,7 @@
  */
 import {
   afterAll,
+  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -299,6 +300,55 @@ describe("a pod the catalog has served", () => {
 
     expect(await viewsOf(id)).toEqual(["Catalog view"]);
     expect(said(id)).toEqual([]);
+  });
+});
+
+/**
+ * A pod rolled back to an older image still lists the newest version ("h-new")
+ * and asks for it by name at start. The control plane answers with the last
+ * version of the pod's level, whole, never "not found"
+ * (control-plane-api `packages.pod-level.pglite.test.ts`, "a rolled-back pod").
+ */
+describe("a pod rolled back below the newest version's level", () => {
+  const answering = (answer: () => Response) =>
+    vi.mocked(fetch).mockImplementation(async (url) => {
+      expect(String(url)).toBe(`${CATALOG}/api/packages/crm/h-new`);
+      return answer();
+    });
+  afterEach(() => {
+    vi.mocked(fetch).mockImplementation(
+      async () => new Response("down", { status: 503 })
+    );
+  });
+
+  it("starts on its own level's version: neither the newest nor the built-in copy", async () => {
+    await listed("crm");
+    const id = await space("crm", "h-new");
+    answering(() =>
+      Response.json({
+        package: {
+          slug: "crm",
+          version: "h-1",
+          definition: { workspaceName: "crm", ...h.content("Kept view") },
+        },
+      })
+    );
+
+    await reconcileWorkspacesToTemplates();
+
+    expect(await viewsOf(id)).toEqual(["Kept view"]);
+    expect(said(id)).toEqual([]);
+  });
+
+  it("a refusal instead leaves the space as it is, and says so", async () => {
+    await listed("crm");
+    const id = await space("crm", "h-new");
+    answering(() => Response.json({ error: "x" }, { status: 404 }));
+
+    await reconcileWorkspacesToTemplates();
+
+    expect(await viewsOf(id)).toEqual([]);
+    expect(said(id)).toEqual(["crm"]);
   });
 });
 
