@@ -94,7 +94,7 @@ async function mapDbError(
       code: STATE_WAITS_FOR_UPDATE,
       ...(hint.reviewUrl ? { reviewUrl: hint.reviewUrl } : {}),
     });
-    return new TRPCError({ code: mapped.code, message, cause: error });
+    return new TRPCError({ code: mapped.code, message, cause: Object.assign(new Error(message), { reasonCode: STATE_WAITS_FOR_UPDATE }) });
   } catch (err) {
     logger.warn({ err }, "Could not say that an update adds the refused state");
     return mapped;
