@@ -27,12 +27,11 @@ import {
   or,
   eq,
   inArray,
-  isNull,
   drizzleSql,
   liveLinkWhere,
   userVisibleWhere,
 } from "@synap/database";
-import { capabilities, links, secrets, tools } from "@synap/database/schema";
+import { capabilities, links, tools } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
 import {
   INTAKE_ARRIVALS,
@@ -99,11 +98,7 @@ export interface IntakeOffer {
   arrival: IntakeArrival;
   /** Every intake type it brings, in the closed list's order. */
   intakes: IntakeTypeKey[];
-  /**
-   * The caller's connection (its page), when the broker names it: the
-   * REGISTRY row id (`secrets.id`) the `/sources/<id>` page matches, never the
-   * broker's own connection id.
-   */
+  /** The caller's connection (its page), when the broker names it. */
   connectionId?: string;
 }
 
@@ -348,32 +343,6 @@ function offersOfProviders(
   });
 }
 
-/**
- * The broker names a connection by ITS id (the registry row's `accountHint`);
- * a source page opens by the registry row id. Offers keep the second.
- * A broker id with no row of the caller's own drops the id (the offer then
- * opens the Sources list): never another person's row.
- */
-async function registryIdsOf(
-  userId: string,
-  brokerIds: string[]
-): Promise<Map<string, string>> {
-  if (brokerIds.length === 0) return new Map();
-  const rows = await db
-    .select({ id: secrets.id, hint: secrets.accountHint })
-    .from(secrets)
-    .where(
-      and(
-        eq(secrets.userId, userId),
-        inArray(secrets.accountHint, brokerIds),
-        isNull(secrets.deletedAt)
-      )
-    );
-  return new Map(
-    rows.flatMap((r) => (r.hint ? [[r.hint, r.id] as const] : []))
-  );
-}
-
 async function readCatalog(
   caller: CatalogCaller,
   intake: IntakeTypeKey | null
@@ -495,23 +464,13 @@ export async function listIntakeOffers(input: {
       ? { ...offer, state: here.state, capabilityId: here.capabilityId }
       : offer;
   });
-  const offers = dedupe([
-    ...(installed?.offers ?? []),
-    ...(providers ? offersOfProviders(providers, intake) : []),
-    ...fromCatalog,
-  ]);
-  const registry = await read("providers", () =>
-    registryIdsOf(
-      input.userId,
-      offers.flatMap((o) => (o.connectionId ? [o.connectionId] : []))
-    )
-  );
   return {
     intake,
-    offers: offers.map(({ connectionId, ...o }): IntakeOffer => {
-      const id = connectionId && registry?.get(connectionId);
-      return id ? { ...o, connectionId: id } : o;
-    }),
+    offers: dedupe([
+      ...(installed?.offers ?? []),
+      ...(providers ? offersOfProviders(providers, intake) : []),
+      ...fromCatalog,
+    ]),
     unavailable: INTAKE_OFFER_SOURCES.filter((s) => failed.has(s)),
   };
 }
