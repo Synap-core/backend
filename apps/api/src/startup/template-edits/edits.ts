@@ -80,7 +80,7 @@ export const ROWS: EditRow[] = [
   {
     template: "crm",
     edit: { do: "ownPlaybook", playbook: "Win a deal" },
-    red: { start: OWN, update: OWN },
+    red: { update: OWN },
   },
   {
     template: "crm",
@@ -190,7 +190,7 @@ export const ROWS: EditRow[] = [
   {
     template: "content-os",
     edit: { do: "ownPlaybook", playbook: "Plan Next Content" },
-    red: { start: OWN, update: OWN },
+    red: { update: OWN },
   },
   {
     template: "content-os",
@@ -234,5 +234,8 @@ export const WHOLE_SPACE_RED: Record<string, WholeSpaceRed> = {
 };
 
 export const WHOLE_SPACE_RED_APART: Record<string, WholeSpaceRed> = {
-  "content-os": { updateFinishes: "PR 7 (a board whose type was deleted)" },
+  "content-os": {
+    updateFinishes: "#2544 (a board whose type was deleted)",
+    startAddsOnlyTypesAndFields: START,
+  },
 };

@@ -107,7 +107,8 @@ async function catalogServes(which: "live" | "next"): Promise<void> {
         officialCatalogUrl(),
         slug,
         String(body.workspaceName),
-        which,
+        // A catalog version is a content hash; only its prefix matters here.
+        `h-${which}`,
         JSON.stringify(body),
       ]
     );
@@ -192,8 +193,13 @@ async function play(): Promise<void> {
   // 1. Install what is published today.
   await catalogServes("live");
   for (const slug of needed) {
-    const reply = await installTemplateFromCatalog({ userId: OWNER }, { slug });
-    if (reply.warning) notes.push(`install ${slug}: ${reply.warning}`);
+    let reply = await installTemplateFromCatalog({ userId: OWNER }, { slug });
+    if (reply.warning) {
+      // What the reply tells the person to do.
+      notes.push(`install ${slug}, first time: ${reply.warning}`);
+      reply = await installTemplateFromCatalog({ userId: OWNER }, { slug });
+      if (reply.warning) notes.push(`install ${slug}, again: ${reply.warning}`);
+    }
     const profiles = new ProfileRepository(db as never);
     spaces.set(slug, {
       q,
@@ -245,7 +251,9 @@ async function play(): Promise<void> {
       (p) => p.kind === "workspace" && p.slug === slug
     );
     if (pkg?.hasUpdate !== true) {
-      notes.push(`update ${slug}: none offered after the start`);
+      notes.push(
+        `update ${slug}: none offered after the start (${pkg?.installedVersion} → ${pkg?.latestVersion}${pkg?.reason ? `, ${pkg.reason}` : ""})`
+      );
       try {
         await installTemplateFromCatalog(
           { userId: OWNER },

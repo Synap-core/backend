@@ -8,7 +8,8 @@
  * `live` is what a pod installed, `next` is what the update brings. Each file
  * is the package body the catalog serves (`toPackageDefinition`), gzipped.
  * Left out, because no edit touches them and each needs its own catalog entry:
- * connectors, skills and cells, and the dependencies on them.
+ * connectors, skills and cells, the dependencies on them, and the one automation
+ * that calls a connector.
  */
 import { createRequire } from "node:module";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -25,6 +26,8 @@ const SLUGS = (
   arg("only") ??
   "foundation,business-model,marketing-campaign,brand-library,crm,content-os,operations,finance,ecosystem,life-os,meetings-knowledge"
 ).split(",");
+/** Its connector (Unipile) is not on the trial's pod. */
+const NEEDS_A_CONNECTOR = ["Publish due posts"];
 const out = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
 
 for (const which of ["live", "next"]) {
@@ -47,6 +50,9 @@ for (const which of ["live", "next"]) {
     delete body.capabilities;
     delete body.skills;
     delete body.cells;
+    body.automations = (body.automations ?? []).filter(
+      (a) => !NEEDS_A_CONNECTOR.includes(a.name)
+    );
     body.dependencies = (body.dependencies ?? []).filter(
       (d) => (d.kind ?? "workspace") === "workspace"
     );
