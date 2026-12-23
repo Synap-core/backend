@@ -585,6 +585,18 @@ export function decisionOf(
   };
 }
 
+/** The boxes ticked when the page opens: only what nobody changed. */
+export function initialAccepted(
+  plan: Pick<PackageUpdatePlan, "spaces">
+): ReadonlySet<string> {
+  return new Set(
+    (plan.spaces ?? [])
+      .flatMap((s) => s.choices ?? [])
+      .filter((c) => c.suggested)
+      .map((c) => c.id)
+  );
+}
+
 /**
  * The apply door's input for what the page shows chosen. Every both-changed
  * field carries its choice; the others take the pod's default (`updates` →
@@ -607,10 +619,7 @@ export function applyInput(
       choice === "edit" ? { value: edits[key] ?? editStart(field) } : choice;
   }
   const consentable = consentableDataChanges(plan);
-  const archived = (plan.spaces ?? [])
-    .flatMap((s) => s.archivable ?? [])
-    .map((i) => i.id)
-    .filter((id) => accepted.has(id));
+  const spaces = plan.spaces ?? [];
   return {
     slug: plan.slug,
     expectedVersion: plan.latestVersion ?? "",
@@ -623,8 +632,15 @@ export function applyInput(
             .map((c) => c.id),
         }
       : {}),
-    // Playbooks the template removed: archived only when ticked.
-    ...(archived.length > 0 ? { archiveItems: archived } : {}),
+    // Only when every space's boxes were shown: a list says the person chose.
+    ...(spaces.length > 0 && spaces.every((s) => s.choices)
+      ? {
+          acceptItems: spaces
+            .flatMap((s) => s.choices ?? [])
+            .map((c) => c.id)
+            .filter((id) => accepted.has(id)),
+        }
+      : {}),
   };
 }
 

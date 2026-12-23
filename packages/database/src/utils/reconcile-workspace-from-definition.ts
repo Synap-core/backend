@@ -60,7 +60,6 @@ import { WorkspaceRepository } from "../repositories/workspace-repository.js";
 import {
   ProfileRepository,
   declaredProfilePresentation,
-  renameProfileFromTemplate,
   setProfilePresentation,
 } from "../repositories/profile-repository.js";
 import { type ProfileScope } from "../schema/profiles.js";
@@ -118,17 +117,20 @@ import {
   type PropertyRelationResolutionReport,
 } from "./resolve-property-relation-defs.js";
 import { createLogger } from "@synap-core/core";
-import { readTemplateState, writeTemplateState } from "./template-state.js";
+import { writeTemplateState } from "./template-state.js";
 import {
-  KIND_NAME_STAMP_KEY,
   VIEW_NAME_STAMP_KEY,
-  decideTemplateName,
   pickTemplateItemRow,
   readFormerNames,
+  sureFormerNames,
   viewNameStamp,
   type TemplateNameChange,
 } from "./template-item-name.js";
-import { findWorkspaceIdentityConflict } from "./workspace-identity.js";
+import {
+  kindNameStamps,
+  readTemplateNames,
+  stampTemplateNames,
+} from "./template-names.js";
 import { projectTemplateIntent } from "./workspace-intent.js";
 import { insertAutomation } from "./insert-automation.js";
 import { syncPlaybookRunStarters } from "./playbook-run-starters.js";
@@ -185,11 +187,11 @@ export interface ReconcileOptions {
    */
   validateFlow?: (flow: unknown) => string | null;
   /**
-   * Write the renames the template asks for (`template-item-name.ts`). TRUE
-   * only on an apply a person accepted. A pass nobody accepted (the start-up
-   * sync) reports them `offered`, and its caller withholds the stamp.
+   * The caller took out of `definition` the views that still sit in another
+   * template (`withoutItemsElsewhere`, @synap/api), so a `movedFrom` view left
+   * in it is nowhere and may be made. Unset (the start-up passes), none is.
    */
-  applyNames?: boolean;
+  movedViewsChecked?: boolean;
 }
 
 /**
@@ -234,7 +236,10 @@ export interface ReconcileReport {
   workspaceId: string;
   dryRun: boolean;
   settings: { merged: string[] };
-  /** Names the template changed: see {@link TemplateNameChange}. */
+  /**
+   * Names the template changed, for the person to take (`template-names.ts`).
+   * This pass writes none of them, accepted or not.
+   */
   names?: TemplateNameChange[];
   /**
    * The space brief's three-way convergence (`settings.onboarding`). Absent
@@ -362,9 +367,8 @@ export interface ReconcileReport {
     skipped: string[];
     deferred: string[];
     /**
-     * Views that come from another template (`movedFrom`) and that a pass
-     * nobody accepted did not create: the accepted apply takes over the
-     * installed one, and a copy made here would be its double.
+     * Views that come from another template (`movedFrom`), not made because
+     * the caller did not say where they are (`movedViewsChecked`).
      */
     awaiting?: string[];
   };
@@ -771,49 +775,10 @@ export async function reconcileWorkspaceFromDefinition(
     }
   }
 
-  const applyNames = !!opts.applyNames && !dryRun;
-  const reportName = (change: TemplateNameChange) =>
-    (report.names ??= []).push(change);
-
-  // ── 1c. The space's NAME (utils/template-item-name.ts) ────────────────────
-  // Same owner as the brief: only the space's own template names it, never an
-  // overlay on it.
-  const formerSpaceNames = readFormerNames(definition.formerWorkspaceNames);
-  if (
-    definition.workspaceName &&
-    formerSpaceNames.length > 0 &&
-    (definition.workspaceSubtype !== undefined || opts.packageSlug)
-  ) {
-    const to = definition.workspaceName;
-    const decision = decideTemplateName({
-      live: ws.name,
-      declared: to,
-      formerNames: formerSpaceNames,
-      stamp: readTemplateState(ws.settings, ws)?.nameFromTemplate,
-    });
-    const change = { what: "space" as const, key: ws.id, from: ws.name, to };
-    if (decision === "yours") reportName({ ...change, outcome: "yours" });
-    if (decision === "rename") {
-      const taken = await findWorkspaceIdentityConflict(dbConn, {
-        name: to,
-        excludeId: ws.id,
-      });
-      if (taken) reportName({ ...change, outcome: "taken" });
-      else if (!applyNames) reportName({ ...change, outcome: "offered" });
-      else {
-        await workspaceRepo.update(workspaceId, { name: to }, userId);
-        await writeTemplateState(
-          dbConn,
-          workspaceId,
-          { nameFromTemplate: to },
-          { userId }
-        );
-        reportName({ ...change, outcome: "renamed" });
-      }
-    }
-  }
-
   // ── 2. Profiles + property-defs (mirrors the create-path additive pass) ─────
+  // Same key as the API's automation stamp (`automations/server-metadata.ts`).
+  // Not `marketSource`: the updates list would read each view as a package.
+  const installer = opts.installedByPackage ?? opts.packageSlug;
   const profileMap: Record<string, string> = {};
   const foreignProfileSlugs = new Set<string>();
   for (const profile of definition.profiles ?? []) {
@@ -910,6 +875,7 @@ export async function reconcileWorkspaceFromDefinition(
             icon: resolvedIcon,
             color: resolvedColor,
             description: resolvedDescription,
+            ...kindNameStamps(profile.displayName, installer),
           },
           // NOT the raw declared `scope` — the resolver downgrades it to
           // `workspace` on a deferred promotion, where a `shared` create would
@@ -966,39 +932,6 @@ export async function reconcileWorkspaceFromDefinition(
     if (presentation && !dryRun) {
       if (await setProfilePresentation(dbConn, resolved.id, presentation))
         (report.profiles.presentations ??= []).push(profile.slug);
-    }
-
-    // The kind's NAME. Its slug is its identity and never changes. A system
-    // kind is named by the pod itself, never by a template.
-    const formerKindNames = readFormerNames(profile.formerNames);
-    if (formerKindNames.length > 0 && resolved.scope !== "system") {
-      const from = resolved.displayName;
-      const decision = decideTemplateName({
-        live: from,
-        declared: profile.displayName,
-        formerNames: formerKindNames,
-        stamp: (resolved.uiHints as Record<string, unknown> | null)?.[
-          KIND_NAME_STAMP_KEY
-        ] as string | undefined,
-      });
-      const change = {
-        what: "kind" as const,
-        key: profile.slug,
-        from,
-        to: profile.displayName,
-      };
-      if (decision === "yours") reportName({ ...change, outcome: "yours" });
-      if (decision === "rename" && !applyNames)
-        reportName({ ...change, outcome: "offered" });
-      if (
-        decision === "rename" &&
-        applyNames &&
-        (await renameProfileFromTemplate(dbConn, resolved.id, {
-          from,
-          to: profile.displayName,
-        }))
-      )
-        reportName({ ...change, outcome: "renamed" });
     }
 
     // Property-defs. Reused pod-wide profile → add as WORKSPACE OVERLAY; freshly
@@ -1341,9 +1274,6 @@ export async function reconcileWorkspaceFromDefinition(
   const normalizedViews = (definition.views ?? [])
     .map((v) => ({ ...v, name: v.name ?? v.displayName ?? "" }))
     .filter((v) => v.name.length > 0);
-  // Same key as the API's automation stamp (`automations/server-metadata.ts`).
-  // Not `marketSource`: the updates list would read each view as a package.
-  const installer = opts.installedByPackage ?? opts.packageSlug;
   const installedBy = installer ? { installedByPackage: installer } : {};
   const spaceViews =
     normalizedViews.length > 0
@@ -1353,7 +1283,13 @@ export async function reconcileWorkspaceFromDefinition(
           orderBy: (v, { asc }) => [asc(v.createdAt), asc(v.id)],
         })
       : [];
-  for (const view of normalizedViews) {
+  const formerViewNames = sureFormerNames(
+    normalizedViews.map((v) => ({
+      name: v.name,
+      formerNames: readFormerNames(v.formerNames),
+    }))
+  );
+  for (const [index, view] of normalizedViews.entries()) {
     if (view.type === "bento" || view.type === "flow") {
       // Bento dashboards have their own idempotent path; flow views are special.
       report.views.deferred.push(view.name);
@@ -1361,52 +1297,18 @@ export async function reconcileWorkspaceFromDefinition(
     }
     // By its stamp, its name, then a former name: a view the template
     // renamed, or the person did, is never made a second time.
-    const formerViewNames = readFormerNames(
-      (view as { formerNames?: unknown }).formerNames
-    );
     const existing = pickTemplateItemRow(
       spaceViews,
-      { name: view.name, formerNames: formerViewNames },
+      { name: view.name, formerNames: formerViewNames[index]! },
       (v) => ({ name: v.name, stamp: viewNameStamp(v.metadata) })
     );
     if (existing) {
       report.views.skipped.push(view.name);
-      const decision = decideTemplateName({
-        live: existing.name,
-        declared: view.name,
-        formerNames: formerViewNames,
-        stamp: viewNameStamp(existing.metadata),
-      });
-      const change = {
-        what: "view" as const,
-        key: view.name,
-        from: existing.name,
-        to: view.name,
-      };
-      if (decision === "yours") reportName({ ...change, outcome: "yours" });
-      if (decision === "rename") {
-        if (applyNames) {
-          await viewRepo.update(
-            existing.id,
-            {
-              name: view.name,
-              metadata: {
-                ...((existing.metadata as Record<string, unknown> | null) ??
-                  {}),
-                [VIEW_NAME_STAMP_KEY]: view.name,
-              },
-            },
-            userId
-          );
-        }
-        reportName({ ...change, outcome: applyNames ? "renamed" : "offered" });
-      }
       continue;
     }
     if (
       (view as { movedFrom?: unknown }).movedFrom &&
-      !opts.applyNames &&
-      !dryRun
+      !opts.movedViewsChecked
     ) {
       (report.views.awaiting ??= []).push(view.name);
       continue;
@@ -2103,6 +2005,14 @@ export async function reconcileWorkspaceFromDefinition(
       "property relations refused — those properties link nothing"
     );
   }
+  const names = await readTemplateNames(dbConn, {
+    workspaceId,
+    packageSlug: installer,
+    template: definition,
+  });
+  report.names = names.changes;
+  if (!dryRun) await stampTemplateNames(dbConn, names);
+
   const lifecycles = report.properties.lifecycles;
   if (lifecycles && lifecycles.refused.length > 0) {
     logger.warn(

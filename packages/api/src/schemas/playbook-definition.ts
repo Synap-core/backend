@@ -462,6 +462,16 @@ export const packagePlaybookDefinitionSchema = playbookDefinitionSchema
     status: playbookStatusSchema.default("active"),
     executor: playbookExecutorSchema.default("is-agent"),
     /**
+     * What this playbook is known by in its template, whatever its name: an
+     * app finds the installed one by `metadata.marketSource` `{packageSlug,
+     * key}`. Never change or reuse one.
+     */
+    key: z
+      .string()
+      .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/)
+      .max(80)
+      .optional(),
+    /**
      * Names this template gave the playbook before: how a rename finds the
      * installed one (`template-item-name.ts`, @synap/database).
      */

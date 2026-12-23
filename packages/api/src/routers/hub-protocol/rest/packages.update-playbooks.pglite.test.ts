@@ -140,10 +140,13 @@ import {
   projectPlaybookDefinition,
   stampPlaybookMarketSource,
 } from "../../../services/playbooks/playbook-market-source.js";
+import { withLivePlaybookNames } from "../../../services/playbooks/template-playbook-names.js";
 import {
-  archiveRemovedItems,
-  planItemMoves,
-  planRemovedItems,
+  applyItemChoices,
+  archiveItemChoices,
+  assertItemChoices,
+  itemChoices,
+  readTemplateItems,
 } from "../../../services/template-apply/template-items.js";
 import {
   playbookReportConverged,
@@ -422,16 +425,26 @@ describe("a template update reaches an existing space's playbooks", () => {
     expect(rows.get("Old review")).toHaveLength(1);
   });
 
-  it("a playbook the template renamed is renamed on an accepted apply, never made twice; one the person renamed keeps their name", async () => {
+  it("a playbook the template renamed: no pass renames it or makes a second one, its new content and its key still land", async () => {
     // The person renames one the template named (its last pass recorded that).
     await q(`update playbooks set name = 'Mon tri' where id = $1`, [
       ids.qualify,
     ]);
     const V3 = V2_PLAYBOOKS.map((p) =>
       p.name === "Weekly pipeline"
-        ? { ...p, name: "Monday pipeline", formerNames: ["Weekly pipeline"] }
+        ? {
+            ...p,
+            name: "Monday pipeline",
+            formerNames: ["Weekly pipeline"],
+            goalTemplate: "Review the pipeline on Monday",
+          }
         : p.name === "Qualify a lead"
-          ? { ...p, name: "Sort a lead", formerNames: ["Qualify a lead"] }
+          ? {
+              ...p,
+              name: "Sort a lead",
+              formerNames: ["Qualify a lead"],
+              key: "qualify-lead",
+            }
           : p
     );
     const boot = await reconcileWorkspacePlaybooksToTemplate({
@@ -441,15 +454,14 @@ describe("a template update reaches an existing space's playbooks", () => {
       packageSlug: SLUG,
       packageVersion: "h-v3",
       installedAt: new Date().toISOString(),
+      dryRun: true,
     });
-    // Nobody accepted it: nothing renamed, nothing "missing", no stamp.
     expect(boot.missing).toEqual([]);
     expect(boot.names).toEqual([
       expect.objectContaining({ from: "Mon tri", outcome: "yours" }),
       expect.objectContaining({ from: "Weekly pipeline", outcome: "offered" }),
     ]);
     expect(playbookReportConverged(boot)).toBe(false);
-    expect((await rowsByName()).get("Weekly pipeline")).toHaveLength(1);
 
     const res = await buildApp().request("/packages/apply", {
       method: "POST",
@@ -463,10 +475,46 @@ describe("a template update reaches an existing space's playbooks", () => {
     });
     expect(res.status, await res.clone().text()).toBe(201);
     const rows = await rowsByName();
-    expect(rows.get("Monday pipeline")!.map((r) => r.id)).toEqual([ids.weekly]);
+    expect(rows.get("Weekly pipeline")!.map((r) => r.id)).toEqual([ids.weekly]);
     expect(rows.get("Mon tri")!.map((r) => r.id)).toEqual([ids.qualify]);
-    expect(rows.has("Weekly pipeline")).toBe(false);
+    expect(rows.has("Monday pipeline")).toBe(false);
     expect(rows.has("Sort a lead")).toBe(false);
+    const [weekly] = (
+      await q(`select goal_template from playbooks where id = $1`, [ids.weekly])
+    ).rows as Array<{ goal_template: string }>;
+    expect(weekly!.goal_template).toBe("Review the pipeline on Monday");
+    // What an app finds it by, whatever it is called.
+    expect(rows.get("Mon tri")![0]!.metadata).toMatchObject({
+      marketSource: { packageSlug: SLUG, key: "qualify-lead" },
+    });
+  });
+
+  it("what the template says about a playbook by name follows the name it has here", async () => {
+    const element = {
+      name: "Sort a lead",
+      formerNames: ["Qualify a lead"],
+      key: "qualify-lead",
+    };
+    const flow = (playbookName: string) => ({
+      nodes: [{ id: "n", type: "playbook_run", data: { playbookName } }],
+      edges: [],
+    });
+    const placement = { kind: "playbook", ref: "Sort a lead" };
+    expect(
+      await withLivePlaybookNames(
+        {
+          automations: [{ flowDefinition: flow("Sort a lead") }],
+          actionPlacements: [placement, { ...placement, ref: "Win a deal" }],
+        },
+        { workspaceId: WS, packageSlug: SLUG, playbooks: [element] }
+      )
+    ).toEqual({
+      automations: [{ flowDefinition: flow("Mon tri") }],
+      actionPlacements: [
+        { ...placement, ref: "Mon tri" },
+        { ...placement, ref: "Win a deal" },
+      ],
+    });
   });
 });
 
@@ -521,7 +569,29 @@ describe("a playbook that changes template, or leaves one", () => {
     );
   });
 
-  it("nobody accepted: it stays where it is, no second one, and the stamp waits", async () => {
+  const itemsOf = async (
+    playbooks: unknown[],
+    more: { userId?: string; removedItems?: unknown } = {}
+  ) => ({
+    workspaceId: WS,
+    items: await readTemplateItems({
+      workspaceId: WS,
+      packageSlug: SLUG,
+      definition: {},
+      playbooks,
+      userId: OWNER,
+      ...more,
+    }),
+  });
+  const take = (spaces: Array<Awaited<ReturnType<typeof itemsOf>>>) =>
+    applyItemChoices({
+      userId: OWNER,
+      packageSlug: SLUG,
+      ids: spaces.flatMap(({ items }) => itemChoices(items).map((c) => c.id)),
+      spaces,
+    });
+
+  it("no pass moves it, start-up or apply: it stays, no second one, and the stamp waits", async () => {
     const boot = await reconcileWorkspacePlaybooksToTemplate({
       workspaceId: WS,
       userId: OWNER,
@@ -530,12 +600,44 @@ describe("a playbook that changes template, or leaves one", () => {
       packageVersion: "h-v4",
       installedAt: new Date().toISOString(),
     });
-    expect(boot.moves).toEqual(["Run a campaign"]);
+    expect([boot.moves, boot.missing]).toEqual([["Run a campaign"], []]);
     expect(playbookReportConverged(boot)).toBe(false);
-    expect(await campaigns()).toMatchObject([{ workspace_id: MARKETING }]);
+    const res = await apply([TAKEN]);
+    expect(res.status, await res.clone().text()).toBe(201);
+    expect(await campaigns()).toMatchObject([
+      { id: campaign, workspace_id: MARKETING, description: "Run it" },
+    ]);
   });
 
-  it("an accepted update takes over the same playbook, with the person's edit, and keeps updating it", async () => {
+  it("the box says what the update then does: the move, the new name, what changes, what is kept", async () => {
+    const { items } = await itemsOf([
+      { ...TAKEN, name: "Launch it", formerNames: ["Run a campaign"] },
+    ]);
+    expect(itemChoices(items)).toEqual([
+      {
+        id: `move:playbook:${campaign}`,
+        label:
+          'Playbook "Run a campaign" comes here from Marketing, with its history, and becomes "Launch it"',
+        suggested: false,
+        note: expect.stringMatching(
+          /Also updated: .*description.*Your changes kept: .*goalTemplate/
+        ),
+      },
+    ]);
+  });
+
+  it("a move the pod would refuse is said with its reason, never offered, and a tick for it writes nothing", async () => {
+    const waits = await itemsOf([TAKEN], { userId: randomUUID() });
+    expect(waits.items.moves[0]!.refused).toEqual(expect.any(String));
+    expect(itemChoices(waits.items)).toEqual([]);
+    expect(() =>
+      assertItemChoices([`move:playbook:${campaign}`], [waits])
+    ).toThrow(/Nothing was written/);
+  });
+
+  it("ticked twice at once, the same playbook comes over once, with the person's edit, and keeps updating", async () => {
+    const waits = [await itemsOf([TAKEN])];
+    await Promise.all([take(waits), take(waits)]);
     const res = await apply([TAKEN]);
     expect(res.status, await res.clone().text()).toBe(201);
     expect(await campaigns()).toMatchObject([
@@ -547,39 +649,23 @@ describe("a playbook that changes template, or leaves one", () => {
         metadata: { marketSource: { packageSlug: SLUG } },
       },
     ]);
-    // Once taken over there is nothing left to move.
-    expect(
-      await planItemMoves({
-        workspaceId: WS,
-        packageSlug: SLUG,
-        playbooks: [TAKEN],
-      })
-    ).toEqual([]);
+    // Nothing left to move, and the same tick sent again passes.
+    const after = await itemsOf([TAKEN]);
+    expect(after.items.moves).toEqual([]);
+    assertItemChoices([`move:playbook:${campaign}`], [after]);
   });
 
-  it("a person's own playbook of that name, elsewhere, is never taken", async () => {
-    const OTHER = randomUUID();
-    await q(
-      `insert into workspaces (id, name, owner_id, settings) values ($1,'Mine',$2,'{}'::jsonb)`,
-      [OTHER, OWNER]
-    );
+  it("a playbook that does not say who made it is the person's, even in the other template's space", async () => {
     const id = await insertInstalled(
       { ...CAMPAIGN, name: "Mine" },
       {},
       "active",
-      {
-        workspaceId: OTHER,
-        packageSlug: "x",
-      }
+      from
     );
     await q(`update playbooks set metadata = '{}'::jsonb where id = $1`, [id]);
-    expect(
-      await planItemMoves({
-        workspaceId: WS,
-        packageSlug: SLUG,
-        playbooks: [{ ...TAKEN, name: "Mine" }],
-      })
-    ).toEqual([]);
+    expect((await itemsOf([{ ...TAKEN, name: "Mine" }])).items.moves).toEqual(
+      []
+    );
   });
 
   it("a removed playbook: unedited is offered, edited is kept, the person's own is not listed; only a ticked one is archived", async () => {
@@ -590,29 +676,31 @@ describe("a playbook that changes template, or leaves one", () => {
     );
     const own = await insertInstalled({ name: "Own", goalTemplate: "g" });
     await q(`update playbooks set metadata = '{}'::jsonb where id = $1`, [own]);
-    const items = await planRemovedItems({
-      workspaceId: WS,
-      packageSlug: SLUG,
-      template: {
+    const read = () =>
+      itemsOf([], {
         removedItems: { playbooks: ["Quiet", "Edited", "Own", "Never there"] },
-      },
-    });
-    expect(items.map((i) => [i.id, i.state])).toEqual([
+      });
+    const waits = await read();
+    expect(waits.items.removed.map((i) => [i.rowId, i.state])).toEqual([
       [quiet, "offer"],
       [edited, "edited"],
     ]);
-    const spaces = [{ workspaceId: WS, items }];
-    await expect(
-      archiveRemovedItems({ userId: OWNER, ids: [quiet, edited], spaces })
-    ).rejects.toThrow(/Nothing was archived/);
+    const tick = `archive:playbook:${quiet}`;
+    expect(itemChoices(waits.items).map((c) => c.id)).toEqual([tick]);
+    expect(() =>
+      assertItemChoices([tick, `archive:playbook:${edited}`], [waits])
+    ).toThrow(/Nothing was written/);
     const statusOf = async (id: string) =>
       (
         (await q(`select status from playbooks where id = $1`, [id]))
           .rows[0] as { status: string }
       ).status;
+    await archiveItemChoices({ userId: OWNER, ids: [], spaces: [waits] });
     expect(await statusOf(quiet)).toBe("active");
-    await archiveRemovedItems({ userId: OWNER, ids: [quiet], spaces });
+    await archiveItemChoices({ userId: OWNER, ids: [tick], spaces: [waits] });
     expect(await statusOf(quiet)).toBe("archived");
     expect(await statusOf(edited)).toBe("active");
+    // A retry after it is archived passes.
+    assertItemChoices([tick], [await read()]);
   });
 });

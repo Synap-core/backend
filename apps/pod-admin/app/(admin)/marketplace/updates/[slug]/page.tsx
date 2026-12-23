@@ -68,6 +68,7 @@ import {
   decisionOf,
   fieldMark,
   groupMark,
+  initialAccepted,
   initialChoices,
   isWholePackage,
   nextAfter,
@@ -201,8 +202,11 @@ function ReviewUpdate({
     initialChoices(plan)
   );
   const [edits, setEdits] = useState<Record<string, string>>({});
-  // The changes to records the person ticked, by id (`acceptDataChanges`).
-  const [accepted, setAccepted] = useState<ReadonlySet<string>>(new Set());
+  // What the person ticked, by id: changes to records (`acceptDataChanges`)
+  // and to what a space already holds (`acceptItems`).
+  const [accepted, setAccepted] = useState<ReadonlySet<string>>(() =>
+    initialAccepted(plan)
+  );
   const [outcome, setOutcome] = useState<Outcome>({ kind: "editing" });
   const [step, setStep] = useState<Exclude<UpdateStepKey, "updated">>("news");
   const [stopping, setStopping] = useState(false);
@@ -936,22 +940,30 @@ function SpaceChanges({
           </div>
         ))}
       </dl>
-      {space.archivable && (
+      {space.choices && space.choices.length > 0 && (
         <fieldset className="flex flex-col gap-1.5" disabled={disabled}>
           <legend className="pb-1 text-[12.5px] text-foreground/75">
-            {t("space.archive")}
+            {t("space.choices")}
           </legend>
-          {space.archivable.map((item) => (
+          {space.choices.map((choice) => (
             <label
-              key={item.id}
-              className="flex w-fit items-center gap-2 text-[13px] text-foreground"
+              key={choice.id}
+              className="flex w-fit items-start gap-2 text-[13px] text-foreground"
             >
               <input
                 type="checkbox"
-                checked={ticked.has(item.id)}
-                onChange={(e) => onTick(item.id, e.target.checked)}
+                className="mt-1"
+                checked={ticked.has(choice.id)}
+                onChange={(e) => onTick(choice.id, e.target.checked)}
               />
-              {item.name}
+              <span className="flex flex-col">
+                {choice.label}
+                {choice.note && (
+                  <span className="text-[12px] text-foreground/65">
+                    {choice.note}
+                  </span>
+                )}
+              </span>
             </label>
           ))}
         </fieldset>

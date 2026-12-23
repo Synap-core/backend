@@ -1,0 +1,522 @@
+/**
+ * An item that CHANGES TEMPLATE, or LEAVES one: what `template-items.ts` offers
+ * the person beside the names. Reads here, and the write of one ticked move.
+ *
+ *   movedFrom     on a playbook or view: the template it came from. Ticked, the
+ *                 installed one is TAKEN OVER (its id, runs and the person's
+ *                 edits stay), from this space or another active one, through
+ *                 the one move door (`applyMoveToSpace`).
+ *   removedItems  on a template: what it no longer ships. A playbook nobody
+ *                 edited may be archived; an edited one, and every view (a view
+ *                 has no archived state), stays. Absence alone proves nothing:
+ *                 a transport can drop a field.
+ *
+ * Only a row that SAYS the old template made it is moved or archived
+ * (`marketSource.packageSlug`, `installedByPackage`). One that says nothing is
+ * the person's, whatever its name and wherever it sits.
+ */
+
+import type { Playbook, View } from "@synap/database/schema";
+import {
+  MARKET_SOURCE_KEY,
+  readMarketSource,
+} from "../capabilities/market-source.js";
+import { applyMoveToSpace, moveRefusal } from "../move-to-space.js";
+import { planPlaybookReconcile } from "../playbooks/playbook-market-source.js";
+import {
+  findArchivedTemplatePlaybookRow,
+  findTemplatePlaybookRow,
+  playbookNameStamp,
+} from "../playbooks/template-playbook-names.js";
+
+type Bag = Record<string, unknown>;
+const bag = (v: unknown): Bag =>
+  v && typeof v === "object" && !Array.isArray(v) ? (v as Bag) : {};
+const str = (v: unknown): string | null =>
+  typeof v === "string" && v.trim() ? v : null;
+
+export interface TemplateItemMove {
+  /** `move:<what>:<row id>`: what the person ticks. */
+  id: string;
+  what: "playbook" | "view";
+  rowId: string;
+  /** Its name in the template: what is left out while it waits elsewhere. */
+  item: string;
+  /** Its key in the template (playbooks). */
+  key: string | null;
+  from: string;
+  /** The name it takes with the move; the same as `from` when it keeps it. */
+  to: string;
+  fromTemplate: string;
+  fromSpaceId: string;
+  fromSpaceName: string;
+  /** A playbook's fields the new template changes, and the person's it keeps. */
+  updates: string[];
+  keeps: string[];
+  /** Why the pod would refuse the move. It is then said, never offered. */
+  refused: string | null;
+}
+
+export interface MoveScope {
+  /** null: a space about to be made. */
+  workspaceId: string | null;
+  packageSlug: string | undefined;
+  /** The template's elements (untyped wire). */
+  playbooks?: readonly unknown[];
+  views?: readonly unknown[];
+}
+
+const itemOf = (element: unknown) => {
+  const e = bag(element);
+  const name = str(e.name) ?? str(e.displayName);
+  const movedFrom = str(e.movedFrom);
+  return name && movedFrom
+    ? {
+        name,
+        movedFrom,
+        key: str(e.key),
+        formerNames: e.formerNames,
+        element,
+      }
+    : null;
+};
+
+/**
+ * The items this template takes over from another one, and the ids of those it
+ * already took. `userId` asks the move door whether that person may; without
+ * it, only what waits is read.
+ */
+export async function planItemMoves(
+  scope: MoveScope,
+  userId?: string
+): Promise<{ moves: TemplateItemMove[]; settled: string[] }> {
+  const moves: TemplateItemMove[] = [];
+  const settled: string[] = [];
+  const { workspaceId, packageSlug } = scope;
+  const wanted = (elements: readonly unknown[] | undefined) =>
+    (elements ?? [])
+      .flatMap((e) => itemOf(e) ?? [])
+      .filter((i) => i.movedFrom !== packageSlug);
+  const movedPlaybooks = wanted(scope.playbooks);
+  const movedViews = wanted(scope.views);
+  if (!packageSlug || movedPlaybooks.length + movedViews.length === 0)
+    return { moves, settled };
+
+  const {
+    db,
+    and,
+    asc,
+    decideTemplateName,
+    drizzleSql,
+    eq,
+    inArray,
+    isNull,
+    ne,
+    or,
+    playbooks,
+    views,
+    workspaces,
+    pickTemplateItemRow,
+    readFormerNames,
+    viewNameStamp,
+  } = await import("@synap/database");
+  const space = { id: workspaces.id, name: workspaces.name };
+  type Held<R> = { row: R; space: { id: string; name: string } };
+  /** This space first: an extension takes over its host's own item. */
+  const here = <R>(rows: Held<R>[]) => [
+    ...rows.filter((r) => r.space.id === workspaceId),
+    ...rows.filter((r) => r.space.id !== workspaceId),
+  ];
+  const sources = (items: typeof movedViews) => [
+    ...new Set(items.map((i) => i.movedFrom)),
+  ];
+  const add = async (
+    what: TemplateItemMove["what"],
+    item: (typeof movedViews)[number],
+    hit: Held<{ id: string; name: string }>,
+    stamp: string | null,
+    fields: { updates: string[]; keeps: string[] }
+  ) => {
+    const named = decideTemplateName({
+      live: hit.row.name,
+      declared: item.name,
+      formerNames: readFormerNames(item.formerNames),
+      stamp,
+    });
+    moves.push({
+      id: `move:${what}:${hit.row.id}`,
+      what,
+      rowId: hit.row.id,
+      item: item.name,
+      key: item.key,
+      from: hit.row.name,
+      to: named === "rename" ? item.name : hit.row.name,
+      fromTemplate: item.movedFrom,
+      fromSpaceId: hit.space.id,
+      fromSpaceName: hit.space.name,
+      ...fields,
+      refused:
+        userId && workspaceId && hit.space.id !== workspaceId
+          ? await moveRefusal({
+              userId,
+              objectType: what,
+              objectId: hit.row.id,
+              workspaceId,
+            })
+          : null,
+    });
+  };
+
+  if (movedPlaybooks.length > 0) {
+    const rows = here(
+      (await db
+        .select({ row: playbooks, space })
+        .from(playbooks)
+        .innerJoin(workspaces, eq(workspaces.id, playbooks.workspaceId))
+        .where(
+          and(
+            ne(playbooks.status, "archived"),
+            isNull(workspaces.archivedAt),
+            inArray(
+              drizzleSql`${playbooks.metadata} #>> '{marketSource,packageSlug}'`,
+              sources(movedPlaybooks)
+            )
+          )
+        )
+        .orderBy(
+          asc(playbooks.createdAt),
+          asc(playbooks.id)
+        )) as Held<Playbook>[]
+    );
+    for (const item of movedPlaybooks) {
+      const mine = workspaceId
+        ? await findTemplatePlaybookRow({
+            workspaceId,
+            packageSlug,
+            element: item.element,
+          })
+        : undefined;
+      const owner = mine && readMarketSource(bag(mine.metadata))?.packageSlug;
+      if (mine && owner === packageSlug)
+        settled.push(`move:playbook:${mine.id}`);
+      // Already this template's, or the person's own playbook of that name.
+      if (mine && owner !== item.movedFrom) continue;
+      const hit = pickTemplateItemRow(
+        rows.filter(
+          (r) =>
+            readMarketSource(bag(r.row.metadata))?.packageSlug ===
+            item.movedFrom
+        ),
+        {
+          name: item.name,
+          formerNames: readFormerNames(item.formerNames),
+          key: item.key,
+        },
+        ({ row }) => ({
+          name: row.name,
+          stamp: playbookNameStamp(row, item.movedFrom),
+          key: readMarketSource(bag(row.metadata))?.key,
+        })
+      );
+      if (!hit) continue;
+      const source = readMarketSource(bag(hit.row.metadata))!;
+      // The merge the update runs once the playbook is this template's.
+      const plan = planPlaybookReconcile({
+        row: {
+          ...(hit.row as unknown as Bag),
+          metadata: {
+            ...bag(hit.row.metadata),
+            [MARKET_SOURCE_KEY]: { ...source, packageSlug },
+          },
+        },
+        templateElement: item.element,
+        packageSlug,
+        packageVersion: source.packageVersion,
+        installedAt: source.installedAt,
+      });
+      await add(
+        "playbook",
+        item,
+        hit,
+        playbookNameStamp(hit.row, item.movedFrom),
+        { updates: plan.applied, keeps: [...plan.ownerOwned, ...plan.held] }
+      );
+    }
+  }
+
+  if (movedViews.length > 0) {
+    const madeBy = (v: View) => str(bag(v.metadata).installedByPackage);
+    const rows = here(
+      (await db
+        .select({ row: views, space })
+        .from(views)
+        .innerJoin(workspaces, eq(workspaces.id, views.workspaceId))
+        .where(
+          and(
+            isNull(workspaces.archivedAt),
+            or(
+              ...(workspaceId ? [eq(workspaces.id, workspaceId)] : []),
+              inArray(
+                drizzleSql`${views.metadata} ->> 'installedByPackage'`,
+                sources(movedViews)
+              )
+            )
+          )
+        )
+        .orderBy(asc(views.createdAt), asc(views.id))) as Held<View>[]
+    );
+    const read = ({ row }: Held<View>) => ({
+      name: row.name,
+      stamp: viewNameStamp(row.metadata),
+    });
+    for (const item of movedViews) {
+      const like = {
+        name: item.name,
+        formerNames: readFormerNames(item.formerNames),
+      };
+      // Already here as this template's, or as the person's own.
+      const mine = pickTemplateItemRow(
+        rows.filter(
+          (r) => r.space.id === workspaceId && madeBy(r.row) !== item.movedFrom
+        ),
+        like,
+        read
+      );
+      if (mine) {
+        if (madeBy(mine.row) === packageSlug)
+          settled.push(`move:view:${mine.row.id}`);
+        continue;
+      }
+      const hit = pickTemplateItemRow(
+        rows.filter((r) => madeBy(r.row) === item.movedFrom),
+        like,
+        read
+      );
+      if (hit)
+        await add("view", item, hit, viewNameStamp(hit.row.metadata), {
+          updates: [],
+          keeps: [],
+        });
+    }
+  }
+  return { moves, settled };
+}
+
+/**
+ * Take one ticked item over, as the person who ticked it. The move first, then
+ * its new publisher and name in one write: stopped in between, it is here and
+ * still the old template's, so it is offered again and finishes.
+ */
+export async function takeOverItem(
+  move: TemplateItemMove,
+  to: { workspaceId: string; packageSlug: string; userId: string }
+): Promise<void> {
+  const { db, and, drizzleSql, eq, playbooks, views } =
+    await import("@synap/database");
+  const { workspaceId, packageSlug, userId } = to;
+  if (move.fromSpaceId !== workspaceId)
+    await applyMoveToSpace({
+      userId,
+      objectType: move.what,
+      objectId: move.rowId,
+      workspaceId,
+    });
+  // Renamed only while it has the name that was shown.
+  const named = move.to !== move.from;
+  if (move.what === "playbook") {
+    const source = {
+      packageSlug,
+      ...(move.key ? { key: move.key } : {}),
+    };
+    // The baseline stays: what the person edited is still known as theirs.
+    const taken = drizzleSql`jsonb_set(${playbooks.metadata}, '{marketSource}', (${playbooks.metadata} -> 'marketSource') || ${JSON.stringify(source)}::jsonb)`;
+    await db
+      .update(playbooks)
+      .set({
+        metadata: named
+          ? drizzleSql`CASE WHEN ${playbooks.name} = ${move.from} THEN jsonb_set(${taken}, '{marketSource,baseline,name}', to_jsonb(${move.to}::text), true) ELSE ${taken} END`
+          : taken,
+        ...(named
+          ? {
+              name: drizzleSql`CASE WHEN ${playbooks.name} = ${move.from} THEN ${move.to} ELSE ${playbooks.name} END`,
+            }
+          : {}),
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(playbooks.id, move.rowId),
+          drizzleSql`${playbooks.metadata} #>> '{marketSource,packageSlug}' = ${move.fromTemplate}`
+        )
+      );
+    return;
+  }
+  const taken = drizzleSql`${views.metadata} || jsonb_build_object('installedByPackage', ${packageSlug}::text)`;
+  await db
+    .update(views)
+    .set({
+      metadata: named
+        ? drizzleSql`CASE WHEN ${views.name} = ${move.from} THEN ${taken} || jsonb_build_object('nameFromTemplate', ${move.to}::text) ELSE ${taken} END`
+        : taken,
+      ...(named
+        ? {
+            name: drizzleSql`CASE WHEN ${views.name} = ${move.from} THEN ${move.to} ELSE ${views.name} END`,
+          }
+        : {}),
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(views.id, move.rowId),
+        drizzleSql`${views.metadata} ->> 'installedByPackage' = ${move.fromTemplate}`
+      )
+    );
+}
+
+export interface RemovedTemplateItem {
+  /** `archive:playbook:<row id>` when the person may archive it. */
+  id: string;
+  what: "playbook" | "view";
+  rowId: string;
+  name: string;
+  /**
+   * `offer`: nobody changed it, a person may archive it; `edited`: the person
+   * changed it, kept; `no-archive`: a view, kept.
+   */
+  state: "offer" | "edited" | "no-archive";
+}
+
+/** What this space still holds of the items its template removed. Reads only. */
+export async function planRemovedItems(input: {
+  workspaceId: string;
+  packageSlug: string;
+  /** The template's `removedItems` (untyped wire). */
+  removedItems: unknown;
+}): Promise<{ removed: RemovedTemplateItem[]; settled: string[] }> {
+  const { workspaceId, packageSlug } = input;
+  const declared = bag(input.removedItems);
+  const names = (v: unknown) =>
+    (Array.isArray(v) ? v : []).filter(
+      (n): n is string => typeof n === "string" && n.trim() !== ""
+    );
+  const removed: RemovedTemplateItem[] = [];
+  const settled: string[] = [];
+  const mine = (row: Playbook | undefined): row is Playbook =>
+    !!row && readMarketSource(bag(row.metadata))?.packageSlug === packageSlug;
+  for (const name of names(declared.playbooks)) {
+    const ref = { workspaceId, packageSlug, element: { name } };
+    const row = await findTemplatePlaybookRow(ref);
+    if (mine(row)) {
+      removed.push({
+        id: `archive:playbook:${row.id}`,
+        what: "playbook",
+        rowId: row.id,
+        name: row.name,
+        state: isPlaybookEdited(row, packageSlug) ? "edited" : "offer",
+      });
+      continue;
+    }
+    const archived = await findArchivedTemplatePlaybookRow(ref);
+    if (mine(archived)) settled.push(`archive:playbook:${archived.id}`);
+  }
+  const viewNames = names(declared.views);
+  if (viewNames.length > 0) {
+    const { db, eq, views, pickTemplateItemRow, viewNameStamp } =
+      await import("@synap/database");
+    const rows = (
+      (await db
+        .select()
+        .from(views)
+        .where(eq(views.workspaceId, workspaceId))) as View[]
+    ).filter((v) => bag(v.metadata).installedByPackage === packageSlug);
+    for (const name of viewNames) {
+      const row = pickTemplateItemRow(rows, { name, formerNames: [] }, (v) => ({
+        name: v.name,
+        stamp: viewNameStamp(v.metadata),
+      }));
+      if (row)
+        removed.push({
+          id: `archive:view:${row.id}`,
+          what: "view",
+          rowId: row.id,
+          name: row.name,
+          state: "no-archive",
+        });
+    }
+  }
+  return { removed, settled };
+}
+
+/**
+ * Did the person change this playbook since the template last wrote it? Read
+ * with the update's own merge, against the baseline: a field the merge calls
+ * the owner's, a runner they chose, or a name of their own.
+ */
+function isPlaybookEdited(row: Playbook, packageSlug: string): boolean {
+  const source = readMarketSource(bag(row.metadata));
+  if (!source) return true;
+  const { "metadata.goal": goal, name, ...fields } = source.baseline;
+  if (typeof name === "string" && name !== row.name) return true;
+  const plan = planPlaybookReconcile({
+    row: row as unknown as Bag,
+    templateElement: {
+      ...fields,
+      name: row.name,
+      ...(goal === undefined ? {} : { metadata: { goal } }),
+    },
+    packageSlug,
+    packageVersion: source.packageVersion,
+    installedAt: source.installedAt,
+  });
+  return plan.ownerOwned.length > 0 || plan.held.length > 0;
+}
+
+/** What names a playbook in a layer-2 body, beside the playbooks themselves. */
+interface HoldsItems {
+  views?: unknown;
+  playbooks?: unknown;
+  automations?: unknown;
+  actionPlacements?: unknown;
+}
+
+/**
+ * The template without the items that still sit in another one: a copy made
+ * here would be their double. What names such a playbook (an automation, a
+ * button) waits with it. Every pass applies the template so, and the person's
+ * tick is what brings the item.
+ */
+export function withoutItemsElsewhere<T extends HoldsItems>(
+  template: T,
+  moves: readonly TemplateItemMove[]
+): T {
+  if (moves.length === 0) return template;
+  const away = (what: TemplateItemMove["what"]) =>
+    new Set(moves.filter((m) => m.what === what).map((m) => m.item));
+  const playbooks = away("playbook");
+  const views = away("view");
+  const nameOf = (e: unknown) => str(bag(e).name) ?? str(bag(e).displayName);
+  const without = (key: keyof HoldsItems, waits: (e: Bag) => boolean) =>
+    Array.isArray(template[key])
+      ? {
+          [key]: (template[key] as unknown[]).filter((e) => !waits(bag(e))),
+        }
+      : {};
+  const flowNames = (e: Bag) => {
+    const nodes = bag(e.flowDefinition ?? e.flow).nodes;
+    return (Array.isArray(nodes) ? nodes : []).map(
+      (n) => bag(bag(n).data).playbookName
+    );
+  };
+  return {
+    ...template,
+    ...without("views", (e) => views.has(nameOf(e) ?? "")),
+    ...without("playbooks", (e) => playbooks.has(nameOf(e) ?? "")),
+    ...without("automations", (e) =>
+      flowNames(e).some((n) => typeof n === "string" && playbooks.has(n))
+    ),
+    ...without(
+      "actionPlacements",
+      (e) => e.kind === "playbook" && playbooks.has(String(e.ref))
+    ),
+  };
+}

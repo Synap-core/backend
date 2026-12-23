@@ -1,403 +1,365 @@
 /**
- * An item that CHANGES TEMPLATE, or LEAVES one. Both use the one identity of
- * a template's item (`template-item-name.ts`, @synap/database): the name its
- * template last gave it, plus the package that installed it.
+ * What a template changed about an item the pod already HOLDS, and the person
+ * decides: its names, an item it takes over from another template, one it no
+ * longer ships (`template-item-moves.ts`). One read, one apply:
  *
- *   movedFrom     on a playbook or view: the template it came from. An
- *                 accepted apply TAKES OVER the installed one (its id, runs
- *                 and the person's edits stay), from this space or another
- *                 active one, instead of installing a second. It moves
- *                 through the one move door (`applyMoveToSpace`).
- *   removedItems  on a template: what it no longer ships. A playbook nobody
- *                 edited is OFFERED for archiving; an edited one, and every
- *                 view (a view has no archived state), stays. Absence alone
- *                 proves nothing: a transport can drop a field.
- *
- * Nothing here deletes. Nothing writes unless a person accepted.
+ *   readSpaceTemplateItems  what waits on one space. The page's tick boxes, the
+ *                           preview lines and the apply all come from it.
+ *   assertItemChoices       every ticked id is still offered (or already done,
+ *                           so a retry passes), checked before the first write.
+ *   applyItemChoices        writes the ticked names and moves, before the
+ *                           template's own apply runs. Nothing else on the pod
+ *                           writes them. archiveItemChoices runs after it.
+ *   itemsWaiting            what an apply nobody made choices for leaves: the
+ *                           apply then stays unfinished, and the update offered.
  */
 
 import { TRPCError } from "@trpc/server";
-import type { Playbook, View } from "@synap/database/schema";
+import type { TemplateNameChange, TemplateNamesSource } from "@synap/database";
 import type { Context } from "../../types/context.js";
-import {
-  MARKET_SOURCE_KEY,
-  readMarketSource,
-} from "../capabilities/market-source.js";
-import { applyMoveToSpace } from "../move-to-space.js";
-import { planPlaybookReconcile } from "../playbooks/playbook-market-source.js";
-import {
-  findTemplatePlaybookRow,
-  playbookNameStamp,
-} from "../playbooks/template-playbook-names.js";
+import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates";
 
-type Bag = Record<string, unknown>;
-const bag = (v: unknown): Bag =>
-  v && typeof v === "object" && !Array.isArray(v) ? (v as Bag) : {};
-const str = (v: unknown): string | null =>
-  typeof v === "string" && v.trim() ? v : null;
+import {
+  planItemMoves,
+  planRemovedItems,
+  takeOverItem,
+  type RemovedTemplateItem,
+  type TemplateItemMove,
+} from "./template-item-moves.js";
 
-export interface TemplateItemMove {
-  what: "playbook" | "view";
-  id: string;
-  name: string;
-  fromTemplate: string;
-  fromSpaceId: string;
-  fromSpaceName: string;
+export interface TemplateItems {
+  names: TemplateNameChange[];
+  moves: TemplateItemMove[];
+  removed: RemovedTemplateItem[];
+  /** Ids of items that are already as the template says. */
+  settled: string[];
 }
 
-interface MoveScope {
+export interface SpaceTemplateItems {
+  workspaceId: string;
+  items: TemplateItems;
+}
+
+export async function readTemplateItems(input: {
   workspaceId: string;
   packageSlug: string | undefined;
-  /** The template's elements (untyped wire). */
-  playbooks?: readonly unknown[];
-  views?: readonly unknown[];
+  /** Layer 1's definition: the space's name, its kinds and views. */
+  definition: TemplateNamesSource;
+  /** Layer 2's playbooks. */
+  playbooks: readonly unknown[] | undefined;
+  /** The template's `removedItems`. */
+  removedItems?: unknown;
+  /** Who would take the changes: a move they may not make is said as such. */
+  userId?: string;
+}): Promise<TemplateItems> {
+  const template = { ...input.definition, playbooks: input.playbooks };
+  const { workspaceId, packageSlug } = input;
+  // The template changed no name: nothing to ask, nothing to read.
+  const renames = (v: unknown) =>
+    !!(v as { formerNames?: unknown } | null)?.formerNames;
+  const named =
+    !!template.formerWorkspaceNames ||
+    [template.profiles, template.views, template.playbooks].some((l) =>
+      l?.some(renames)
+    );
+  const names = {
+    changes: [] as TemplateNameChange[],
+    settled: [] as string[],
+  };
+  if (named) {
+    const { db, readTemplateNames } = await import("@synap/database");
+    Object.assign(
+      names,
+      await readTemplateNames(db, { workspaceId, packageSlug, template })
+    );
+  }
+  const moved = await planItemMoves(
+    {
+      workspaceId,
+      packageSlug,
+      playbooks: input.playbooks,
+      views: template.views,
+    },
+    input.userId
+  );
+  const gone =
+    input.removedItems && packageSlug
+      ? await planRemovedItems({
+          workspaceId,
+          packageSlug,
+          removedItems: input.removedItems,
+        })
+      : { removed: [], settled: [] };
+  return {
+    names: names.changes,
+    moves: moved.moves,
+    removed: gone.removed,
+    settled: [...names.settled, ...moved.settled, ...gone.settled],
+  };
 }
 
-const itemOf = (element: unknown) => {
-  const e = bag(element);
-  const name = str(e.name) ?? str(e.displayName);
-  const movedFrom = str(e.movedFrom);
-  return name && movedFrom
-    ? { name, movedFrom, formerNames: e.formerNames }
-    : null;
+/**
+ * The two layers an update of `slug` applies on one space, as the apply reads
+ * them: the catalog's definition (its shell removed when the space keeps its
+ * own template), else `body`.
+ */
+export async function templateLayersFor(input: {
+  slug: string;
+  workspaceId: string;
+  body?: Record<string, unknown>;
+}): Promise<{
+  overlay: boolean;
+  layerOne: TemplateNamesSource & Record<string, unknown>;
+  layerTwo: { playbooks?: unknown[]; removedItems?: unknown } & Record<
+    string,
+    unknown
+  >;
+}> {
+  const { db, eq, workspaces, readTemplateState } =
+    await import("@synap/database");
+  const { resolveWorkspaceTemplate } =
+    await import("../capabilities/resolve-workspace-template.js");
+  const { overlayDefinitionForIdentifiedBase } =
+    await import("../compose-overlay.js");
+  const [ws] = await db
+    .select({
+      settings: workspaces.settings,
+      packageSlug: workspaces.packageSlug,
+    })
+    .from(workspaces)
+    .where(eq(workspaces.id, input.workspaceId))
+    .limit(1);
+  const own = ws ? (readTemplateState(ws.settings, ws)?.slug ?? null) : null;
+  const overlay = own !== null && own !== input.slug;
+  const resolved = await resolveWorkspaceTemplate(input.slug);
+  const declared = resolved?.workspaceDefinition ?? input.body ?? {};
+  return {
+    overlay,
+    layerOne: (overlay
+      ? overlayDefinitionForIdentifiedBase(declared as never)
+      : declared) as never,
+    layerTwo: (resolved?.packageDefinition ?? input.body ?? {}) as never,
+  };
+}
+
+/** What waits on one space for the update of `slug`. */
+export async function readSpaceTemplateItems(
+  slug: string,
+  workspaceId: string,
+  userId: string
+): Promise<SpaceTemplateItems> {
+  const { layerOne, layerTwo } = await templateLayersFor({ slug, workspaceId });
+  return {
+    workspaceId,
+    items: await readTemplateItems({
+      workspaceId,
+      packageSlug: slug,
+      definition: layerOne,
+      playbooks: layerTwo.playbooks,
+      removedItems: layerTwo.removedItems,
+      userId,
+    }),
+  };
+}
+
+const NOUN: Record<TemplateNameChange["what"], string> = {
+  space: "Space",
+  kind: "Kind",
+  view: "View",
+  playbook: "Playbook",
 };
 
-/** The installed items this template takes over from another one. Reads only. */
-export async function planItemMoves(
-  scope: MoveScope
-): Promise<TemplateItemMove[]> {
-  const {
-    db,
-    and,
-    asc,
-    drizzleSql,
-    eq,
-    inArray,
-    isNull,
-    ne,
-    or,
-    playbooks,
-    views,
-    workspaces,
-    pickTemplateItemRow,
-    readFormerNames,
-    viewNameStamp,
-  } = await import("@synap/database");
-  const { workspaceId, packageSlug } = scope;
-  const moves: TemplateItemMove[] = [];
-  const space = {
-    id: workspaces.id,
-    name: workspaces.name,
-    packageSlug: workspaces.packageSlug,
-  };
-  type Space = { id: string; name: string; packageSlug: string | null };
-  /** This space first: an extension takes over its host's own item. */
-  const here = <R extends { space: Space }>(rows: R[]) => [
-    ...rows.filter((r) => r.space.id === workspaceId),
-    ...rows.filter((r) => r.space.id !== workspaceId),
+/** The choices the page draws, one per change the person may take. */
+export function itemChoices(items: TemplateItems): PackageUpdateItemChoice[] {
+  return [
+    ...items.names
+      .filter((n) => n.outcome === "offered")
+      .map((n) => ({
+        id: n.id,
+        label: `${NOUN[n.what]} "${n.from}" becomes "${n.to}"`,
+        suggested: n.suggested,
+        ...(n.otherSpaces
+          ? {
+              note: `${n.otherSpaces} other ${n.otherSpaces === 1 ? "space uses" : "spaces use"} this kind and will see the new name`,
+            }
+          : n.suggested
+            ? {}
+            : {
+                note: "This may be a name you chose: tick it only if you want the new one",
+              }),
+      })),
+    ...items.moves
+      .filter((m) => m.refused === null)
+      .map((m) => {
+        const note = [
+          m.updates.length > 0 ? `Also updated: ${m.updates.join(", ")}` : null,
+          m.keeps.length > 0
+            ? `Your changes kept: ${m.keeps.join(", ")}`
+            : null,
+        ]
+          .filter(Boolean)
+          .join(". ");
+        return {
+          id: m.id,
+          label: `${NOUN[m.what]} "${m.from}" comes here from ${m.fromSpaceName}, with its history${m.to === m.from ? "" : `, and becomes "${m.to}"`}`,
+          // It leaves a space the person may still use it in: their call.
+          suggested: false,
+          ...(note ? { note } : {}),
+        };
+      }),
+    ...items.removed
+      .filter((r) => r.state === "offer")
+      .map((r) => ({
+        id: r.id,
+        label: `Archive the playbook "${r.name}": the template no longer has it`,
+        suggested: false,
+      })),
   ];
-
-  for (const element of scope.playbooks ?? []) {
-    const item = itemOf(element);
-    if (!item || item.movedFrom === packageSlug) continue;
-    const mine = await findTemplatePlaybookRow({
-      workspaceId,
-      packageSlug,
-      element,
-    });
-    const owner = mine && readMarketSource(bag(mine.metadata))?.packageSlug;
-    // Already this template's, or the person's own playbook of that name.
-    if (mine && owner !== item.movedFrom) continue;
-    const rows = here(
-      (await db
-        .select({ row: playbooks, space })
-        .from(playbooks)
-        .innerJoin(workspaces, eq(workspaces.id, playbooks.workspaceId))
-        .where(
-          and(ne(playbooks.status, "archived"), isNull(workspaces.archivedAt))
-        )
-        .orderBy(asc(playbooks.createdAt), asc(playbooks.id))) as Array<{
-        row: Playbook;
-        space: Space;
-      }>
-    ).filter(({ row, space: home }) => {
-      const from = readMarketSource(bag(row.metadata))?.packageSlug ?? null;
-      return from
-        ? from === item.movedFrom
-        : home.packageSlug === item.movedFrom;
-    });
-    const hit = pickTemplateItemRow(
-      rows,
-      { name: item.name, formerNames: readFormerNames(item.formerNames) },
-      ({ row }) => ({
-        name: row.name,
-        stamp: playbookNameStamp(row, item.movedFrom),
-      })
-    );
-    if (hit)
-      moves.push({
-        what: "playbook",
-        id: hit.row.id,
-        name: hit.row.name,
-        fromTemplate: item.movedFrom,
-        fromSpaceId: hit.space.id,
-        fromSpaceName: hit.space.name,
-      });
-  }
-
-  const movedViews = (scope.views ?? []).flatMap((v) => itemOf(v) ?? []);
-  if (movedViews.length === 0) return moves;
-  const sources = [...new Set(movedViews.map((v) => v.movedFrom))];
-  const viewRows = here(
-    (await db
-      .select({ row: views, space })
-      .from(views)
-      .innerJoin(workspaces, eq(workspaces.id, views.workspaceId))
-      .where(
-        and(
-          isNull(workspaces.archivedAt),
-          or(
-            eq(workspaces.id, workspaceId),
-            inArray(workspaces.packageSlug, sources),
-            inArray(
-              drizzleSql`${views.metadata} ->> 'installedByPackage'`,
-              sources
-            )
-          )
-        )
-      )
-      .orderBy(asc(views.createdAt), asc(views.id))) as Array<{
-      row: View;
-      space: Space;
-    }>
-  );
-  for (const item of movedViews) {
-    if (item.movedFrom === packageSlug) continue;
-    const wanted = {
-      name: item.name,
-      formerNames: readFormerNames(item.formerNames),
-    };
-    const read = ({ row }: { row: View }) => ({
-      name: row.name,
-      stamp: viewNameStamp(row.metadata),
-    });
-    const from = (r: { row: View; space: Space }) =>
-      str(bag(r.row.metadata).installedByPackage) ?? r.space.packageSlug;
-    // Already here as this template's, or as the person's own.
-    if (
-      pickTemplateItemRow(
-        viewRows.filter(
-          (r) => r.space.id === workspaceId && from(r) !== item.movedFrom
-        ),
-        wanted,
-        read
-      )
-    )
-      continue;
-    const hit = pickTemplateItemRow(
-      viewRows.filter((r) => from(r) === item.movedFrom),
-      wanted,
-      read
-    );
-    if (hit)
-      moves.push({
-        what: "view",
-        id: hit.row.id,
-        name: hit.row.name,
-        fromTemplate: item.movedFrom,
-        fromSpaceId: hit.space.id,
-        fromSpaceName: hit.space.name,
-      });
-  }
-  return moves;
 }
 
-/**
- * Take over the items, as the person who accepted. A move the pod refuses (a
- * worker elsewhere would break, a space they cannot change) THROWS with its
- * reason: the update stays unfinished and offered. Installing a second copy
- * instead is exactly what `movedFrom` exists to prevent.
- */
-export async function applyItemMoves(
-  scope: MoveScope & { userId: string }
-): Promise<TemplateItemMove[]> {
-  const { workspaceId, packageSlug, userId } = scope;
-  if (!packageSlug) return [];
-  const moves = await planItemMoves(scope);
-  if (moves.length === 0) return moves;
-  const { db, drizzleSql, eq, playbooks, views } =
-    await import("@synap/database");
-  for (const move of moves) {
-    if (move.fromSpaceId !== workspaceId) {
-      await applyMoveToSpace({
-        userId,
-        objectType: move.what,
-        objectId: move.id,
-        workspaceId,
-      });
-    }
-    // Same row, new publisher. A playbook keeps its baseline, so what the
-    // person edited is still known as theirs.
-    if (move.what === "playbook") {
-      await db
-        .update(playbooks)
-        .set({
-          metadata: drizzleSql`CASE WHEN ${playbooks.metadata} ? ${MARKET_SOURCE_KEY}::text THEN jsonb_set(${playbooks.metadata}, '{marketSource,packageSlug}', ${JSON.stringify(packageSlug)}::jsonb) ELSE ${playbooks.metadata} END`,
-        })
-        .where(eq(playbooks.id, move.id));
-    } else {
-      await db
-        .update(views)
-        .set({
-          metadata: drizzleSql`coalesce(${views.metadata}, '{}'::jsonb) || jsonb_build_object('installedByPackage', ${packageSlug}::text)`,
-        })
-        .where(eq(views.id, move.id));
-    }
-  }
-  return moves;
+/** What an apply without choices leaves for the person, one line each. */
+export function itemsWaiting(items: TemplateItems): string[] {
+  // One it no longer ships stays as it is: nothing waits on that.
+  return [
+    ...itemChoices({ ...items, removed: [] }).map(
+      (c) => `Waits for your choice: ${c.label}`
+    ),
+    ...items.moves.flatMap((m) =>
+      m.refused === null
+        ? []
+        : [`"${m.from}" cannot come from ${m.fromSpaceName}: ${m.refused}`]
+    ),
+  ];
 }
 
-export interface RemovedTemplateItem {
-  what: "playbook" | "view";
-  id: string;
-  name: string;
-  /**
-   * `offer`: nobody changed it, a person may archive it; `edited`: the person
-   * changed it, kept; `no-archive`: a view, kept.
-   */
-  state: "offer" | "edited" | "no-archive";
-}
-
-/** What this space still holds of the items its template removed. Reads only. */
-export async function planRemovedItems(input: {
-  workspaceId: string;
-  packageSlug: string;
-  /** The template's package (untyped wire): `removedItems` is read off it. */
-  template: unknown;
-}): Promise<RemovedTemplateItem[]> {
-  const { workspaceId, packageSlug } = input;
-  const removed = bag(bag(input.template).removedItems);
-  const names = (v: unknown) =>
-    (Array.isArray(v) ? v : []).filter(
-      (n): n is string => typeof n === "string" && n.trim() !== ""
-    );
-  const out: RemovedTemplateItem[] = [];
-  for (const name of names(removed.playbooks)) {
-    const row = await findTemplatePlaybookRow({
-      workspaceId,
-      packageSlug,
-      element: { name },
-    });
-    const source = row && readMarketSource(bag(row.metadata));
-    // Only what this template installed: a playbook of that name the person
-    // made, or one whose origin is unknown, is not the template's to offer.
-    if (!row || source?.packageSlug !== packageSlug) continue;
-    out.push({
-      what: "playbook",
-      id: row.id,
-      name: row.name,
-      state: isPlaybookEdited(row, packageSlug) ? "edited" : "offer",
-    });
-  }
-  const viewNames = names(removed.views);
-  if (viewNames.length > 0) {
-    const { db, eq, views, pickTemplateItemRow, viewNameStamp } =
-      await import("@synap/database");
-    const rows = (await db
-      .select()
-      .from(views)
-      .where(eq(views.workspaceId, workspaceId))) as View[];
-    for (const name of viewNames) {
-      const row = pickTemplateItemRow(
-        rows.filter((v) => bag(v.metadata).installedByPackage === packageSlug),
-        { name, formerNames: [] },
-        (v) => ({ name: v.name, stamp: viewNameStamp(v.metadata) })
-      );
-      if (row)
-        out.push({
-          what: "view",
-          id: row.id,
-          name: row.name,
-          state: "no-archive",
-        });
-    }
-  }
-  return out;
-}
-
-/**
- * Did the person change this playbook since the template last wrote it? Read
- * with the update's own merge, against the baseline: a field the merge calls
- * the owner's, a runner they chose, or a name of their own.
- */
-function isPlaybookEdited(row: Playbook, packageSlug: string): boolean {
-  const source = readMarketSource(bag(row.metadata));
-  if (!source) return true;
-  const { "metadata.goal": goal, name, ...fields } = source.baseline;
-  if (typeof name === "string" && name !== row.name) return true;
-  const plan = planPlaybookReconcile({
-    row: row as unknown as Bag,
-    templateElement: {
-      ...fields,
-      name: row.name,
-      ...(goal === undefined ? {} : { metadata: { goal } }),
-    },
-    packageSlug,
-    packageVersion: source.packageVersion,
-    installedAt: source.installedAt,
-  });
-  return plan.ownerOwned.length > 0 || plan.held.length > 0;
-}
-
-export type RemovedBySpace = ReadonlyArray<{
-  workspaceId: string;
-  items: RemovedTemplateItem[];
-}>;
-
-/**
- * The ticked items, each with its space. Anything not offered (edited since,
- * another space's, unknown) is refused.
- */
-export function assertArchivable(
+/** Refuse, before anything is written, a ticked item that is not offered now. */
+export function assertItemChoices(
   ids: readonly string[],
-  spaces: RemovedBySpace
-): Map<string, string> {
-  const offered = new Map(
-    spaces.flatMap((s) =>
-      s.items
-        .filter((i) => i.state === "offer")
-        .map((i) => [i.id, s.workspaceId] as const)
-    )
+  spaces: readonly SpaceTemplateItems[]
+): void {
+  const known = new Set(
+    spaces.flatMap(({ items }) => [
+      ...itemChoices(items).map((c) => c.id),
+      // Done already (a retry, or another person's update): nothing to write.
+      ...items.settled,
+    ])
   );
-  const refused = ids.filter((id) => !offered.has(id));
-  if (refused.length > 0) {
+  const refused = ids.filter((id) => !known.has(id));
+  if (refused.length > 0)
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
-      message: `${refused.length} item(s) can no longer be archived by this update: they changed since it was shown. Review it again. Nothing was archived.`,
+      message: `${refused.length} of the changes you ticked can no longer be made: something changed since this update was shown. Review it again. Nothing was written.`,
     });
-  }
-  return offered;
 }
 
-/** Archive the removed playbooks the person ticked, through the governed door. */
-export async function archiveRemovedItems(input: {
+/**
+ * Write the ticked names and moves. Every rename lands, or none does; then
+ * each move, which stopped half way is offered again and finishes.
+ */
+export async function applyItemChoices(input: {
+  userId: string;
+  packageSlug: string;
+  ids: readonly string[];
+  spaces: readonly SpaceTemplateItems[];
+}): Promise<void> {
+  assertItemChoices(input.ids, input.spaces);
+  const ticked = new Set(input.ids);
+  const spaceOf = new Map<string, string>();
+  const names = input.spaces.flatMap(({ workspaceId, items }) =>
+    items.names.filter((n) => {
+      if (n.outcome !== "offered" || !ticked.has(n.id)) return false;
+      spaceOf.set(n.id, workspaceId);
+      return true;
+    })
+  );
+  const { db, applyTemplateNames, TemplateNameMovedError } =
+    await import("@synap/database");
+  let wrote: TemplateNameChange[];
+  try {
+    wrote = await applyTemplateNames(db, names);
+  } catch (err) {
+    // A unique name taken in between reads like a moved row: review again.
+    const taken = (err as { code?: string; cause?: { code?: string } }) ?? {};
+    if (
+      err instanceof TemplateNameMovedError ||
+      (taken.code ?? taken.cause?.code) === "23505"
+    )
+      throw new TRPCError({
+        code: "CONFLICT",
+        message:
+          err instanceof TemplateNameMovedError
+            ? err.message
+            : "One of the new names was just taken. Review the update again. Nothing was renamed.",
+        cause: err,
+      });
+    throw err;
+  }
+  const { recordDomainMutation } =
+    await import("../../utils/domain-mutation.js");
+  const SUBJECT = {
+    space: "workspace",
+    kind: "profile",
+    view: "view",
+    playbook: "playbook",
+  } as const;
+  for (const n of wrote)
+    await recordDomainMutation({
+      subjectType: SUBJECT[n.what],
+      action: "update",
+      subjectId: n.rowId,
+      userId: input.userId,
+      workspaceId: spaceOf.get(n.id) ?? null,
+      data: { id: n.rowId, name: n.to, previousName: n.from },
+    });
+  for (const { workspaceId, items } of input.spaces)
+    for (const move of items.moves) {
+      if (!ticked.has(move.id) || move.refused !== null) continue;
+      await takeOverItem(move, {
+        workspaceId,
+        packageSlug: input.packageSlug,
+        userId: input.userId,
+      });
+      await recordDomainMutation({
+        subjectType: move.what,
+        action: "update",
+        subjectId: move.rowId,
+        userId: input.userId,
+        workspaceId,
+        data: {
+          id: move.rowId,
+          name: move.to,
+          movedFromWorkspaceId: move.fromSpaceId,
+        },
+      });
+    }
+}
+
+/**
+ * Archive the ticked playbooks the template no longer has, through the
+ * governed door, once the template's own apply stopped naming them. One edited
+ * since is left.
+ */
+export async function archiveItemChoices(input: {
   userId: string;
   ids: readonly string[];
-  spaces: RemovedBySpace;
+  spaces: readonly SpaceTemplateItems[];
 }): Promise<void> {
-  if (input.ids.length === 0) return;
-  const offered = assertArchivable(input.ids, input.spaces);
+  const ticked = new Set(input.ids);
   const { db } = await import("@synap/database");
-  const { playbooksRouter } = await import("../../routers/playbooks.js");
-  for (const id of input.ids) {
-    const ctx = {
-      db,
-      authenticated: true,
-      userId: input.userId,
-      workspaceId: offered.get(id),
-    } as unknown as Context;
-    await playbooksRouter
-      .createCaller(ctx)
-      .archive({ id, reasoning: "The template no longer has it" });
-  }
+  for (const { workspaceId, items } of input.spaces)
+    for (const item of items.removed) {
+      if (item.state !== "offer" || !ticked.has(item.id)) continue;
+      const { playbooksRouter } = await import("../../routers/playbooks.js");
+      await playbooksRouter
+        .createCaller({
+          db,
+          authenticated: true,
+          userId: input.userId,
+          workspaceId,
+        } as unknown as Context)
+        .archive({
+          id: item.rowId,
+          reasoning: "The template no longer has it",
+        });
+    }
 }

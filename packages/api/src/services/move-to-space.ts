@@ -767,6 +767,18 @@ export async function applyMoveToSpace(
   return writeMove(await planMove(input, object));
 }
 
+/** Why this person's move would be refused, or null. Writes nothing. */
+export async function moveRefusal(input: MoveInput): Promise<string | null> {
+  try {
+    const object = await loadPlacedObject(input.objectType, input.objectId);
+    if (object.workspaceId !== input.workspaceId) await planMove(input, object);
+    return null;
+  } catch (err) {
+    if (err instanceof TRPCError) return err.message;
+    throw err;
+  }
+}
+
 export interface ShareWithSpaceResult {
   status: "shared" | "unshared";
   objectType: ShareableObjectType;

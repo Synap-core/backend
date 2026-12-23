@@ -107,8 +107,11 @@ export const PLAYBOOK_MANAGED_FIELDS = [
 /**
  * Definition fields deliberately NOT reconciled, each with its reason:
  *  - `name`     — the MATCH key. A rename the template declares
- *                 (`formerNames`) is written by `template-playbook-names.ts`,
- *                 which keeps the name it gave in the baseline.
+ *                 (`formerNames`) is the person's to take: `template-names.ts`
+ *                 (@synap/database) writes it, and keeps the name in the
+ *                 baseline.
+ *  - `key`      — what the item is known by whatever its name: kept in the
+ *                 source link (`marketSource.key`), never a row field.
  *  - `formerNames` — what that rename is matched by; never a row field.
  *  - `movedFrom` — the template it came from: the installed one is taken over
  *                 (`template-apply/template-items.ts`); never a row field.
@@ -133,6 +136,7 @@ export const PLAYBOOK_MANAGED_FIELDS = [
  */
 export const PLAYBOOK_UNMANAGED_FIELDS = [
   "name",
+  "key",
   "formerNames",
   "movedFrom",
   "status",
@@ -219,6 +223,8 @@ export function stampPlaybookMarketSource(
     installedAt: string;
     /** The name the template gives it, kept to recognise it once renamed. */
     name?: string;
+    /** Its key in the template (`packagePlaybookDefinitionSchema.key`). */
+    key?: string;
   }
 ): Record<string, unknown> {
   const baseline = {

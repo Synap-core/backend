@@ -464,11 +464,20 @@ export {
   decideTemplateName,
   pickTemplateItemRow,
   readFormerNames,
+  sureFormerNames,
   templateNameKey,
   templateNamesOffered,
   viewNameStamp,
   type TemplateNameChange,
 } from "./utils/template-item-name.js";
+export {
+  TemplateNameMovedError,
+  applyTemplateNames,
+  readTemplateNames,
+  stampTemplateNames,
+  type TemplateNames,
+  type TemplateNamesSource,
+} from "./utils/template-names.js";
 export {
   readRequiredLinkMark,
   withRequiredLinkMark,

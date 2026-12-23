@@ -33,9 +33,9 @@ import type { Context } from "../../types/context.js";
 import type { TemplateNameChange } from "@synap/database";
 import { planPlaybookReconcile } from "./playbook-market-source.js";
 import {
-  convergeTemplatePlaybookNames,
   findArchivedTemplatePlaybookRow,
   findTemplatePlaybookRow,
+  withSureFormerNames,
 } from "./template-playbook-names.js";
 
 export interface InstalledPlaybookReconcileResult {
@@ -120,7 +120,7 @@ export interface WorkspacePlaybooksReconcileReport {
   names?: TemplateNameChange[];
   /**
    * Playbooks this template takes over from another one, still there: they
-   * wait for an accepted update, so the stamp does too.
+   * wait for the person, so the stamp does too.
    */
   moves?: string[];
 }
@@ -181,27 +181,31 @@ export async function reconcileWorkspacePlaybooksToTemplate(args: {
     workspaceRole: "owner",
   } as unknown as Context;
 
-  if (args.workspaceId) {
-    const { planItemMoves } =
-      await import("../template-apply/template-items.js");
-    report.moves = (
-      await planItemMoves({
+  const { planItemMoves, withoutItemsElsewhere } =
+    await import("../template-apply/template-item-moves.js");
+  const { moves } = args.workspaceId
+    ? await planItemMoves({
         workspaceId: args.workspaceId,
         packageSlug: args.packageSlug,
         playbooks: args.templatePlaybooks,
       })
-    ).map((m) => m.name);
-  }
-  report.names = await convergeTemplatePlaybookNames({
-    ctx,
+    : { moves: [] };
+  report.moves = moves.map((m) => m.from);
+  const templatePlaybooks = await withSureFormerNames(
+    withoutItemsElsewhere({ playbooks: args.templatePlaybooks }, moves)
+      .playbooks
+  );
+  const { readTemplateNames, stampTemplateNames } =
+    await import("@synap/database");
+  const names = await readTemplateNames(db, {
     workspaceId: args.workspaceId,
     packageSlug: args.packageSlug,
-    playbooks: args.templatePlaybooks,
-    apply: false,
-    readOnly: args.dryRun,
+    template: { playbooks: templatePlaybooks },
   });
+  report.names = names.changes;
+  if (!args.dryRun) await stampTemplateNames(db, names);
 
-  for (const el of args.templatePlaybooks) {
+  for (const el of templatePlaybooks) {
     const name =
       el && typeof el === "object"
         ? ((el as { name?: unknown }).name as string | undefined)
