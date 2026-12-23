@@ -367,6 +367,11 @@ export interface ReimportChangedRow extends ReimportRow {
   reason?: string;
 }
 
+export interface ReimportMovedRow extends ReimportRow {
+  /** The path the file was imported from before. */
+  from: string;
+}
+
 /** What the reviewer is shown about a re-run (proposal `data.reimport`). */
 export interface ReimportSummary {
   provider: string;
@@ -386,7 +391,7 @@ export interface ReimportSummary {
   missing: number;
   rows: {
     changed: ReimportChangedRow[];
-    moved: Array<ReimportRow & { from: string }>;
+    moved: ReimportMovedRow[];
     deletedInPod: ReimportRow[];
     missing: ReimportRow[];
   };
@@ -604,7 +609,7 @@ export function planReimport(args: {
   const goneRefs = new Set<string>();
   const unchangedPaths = new Set<string>();
   const changedRows: ReimportChangedRow[] = [];
-  const movedRows: Array<ReimportRow & { from: string }> = [];
+  const movedRows: ReimportMovedRow[] = [];
   const deletedRows: ReimportRow[] = [];
   const moveLinks: CompositeProposalOperation[] = [];
   let created = 0;
@@ -799,6 +804,28 @@ export function planReimport(args: {
         deletedInPod: deletedRows.slice(0, REIMPORT_LIST_CAP),
         missing: missing.slice(0, REIMPORT_LIST_CAP),
       },
+    },
+  };
+}
+
+/**
+ * A file moved under ANOTHER source root is unknown to this root's keys, so
+ * the classification counts it `new`; the identity match then links it to the
+ * record it was (`planImportIdentities`, rule 4) and its row reads "moved
+ * from …". The summary counts it as what the row says: moved, not new.
+ */
+export function withIdentityMoves(
+  summary: ReimportSummary,
+  moves: readonly ReimportMovedRow[]
+): ReimportSummary {
+  if (moves.length === 0) return summary;
+  return {
+    ...summary,
+    new: summary.new - moves.length,
+    moved: summary.moved + moves.length,
+    rows: {
+      ...summary.rows,
+      moved: [...summary.rows.moved, ...moves].slice(0, REIMPORT_LIST_CAP),
     },
   };
 }

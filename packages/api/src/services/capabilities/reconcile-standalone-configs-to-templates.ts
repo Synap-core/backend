@@ -52,6 +52,7 @@
  */
 
 import { createLogger } from "@synap-core/core";
+import { TEMPLATE_LEVEL_HEADERS } from "@synap-core/core/template-level";
 import { db, inArray } from "@synap/database";
 import {
   views,
@@ -147,6 +148,7 @@ async function fetchPackageDefinition(
     : `${source}/api/packages/${encodeURIComponent(slug)}`;
   try {
     const res = await fetch(url, {
+      headers: TEMPLATE_LEVEL_HEADERS,
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
     if (!res.ok) return null;

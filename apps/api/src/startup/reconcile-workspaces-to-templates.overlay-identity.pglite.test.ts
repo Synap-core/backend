@@ -112,7 +112,11 @@ const template = (
   packageDefinition: { playbooks: [] },
 });
 
-async function space(packageSlug: string, subtype: string): Promise<string> {
+async function space(
+  packageSlug: string,
+  subtype: string,
+  visibility: string | null = "private"
+): Promise<string> {
   const id = randomUUID();
   await q(
     `insert into workspaces (id, name, owner_id, package_slug, settings) values ($1,$2,$3,$4,$5::jsonb)`,
@@ -124,7 +128,7 @@ async function space(packageSlug: string, subtype: string): Promise<string> {
       JSON.stringify({
         packageSlug,
         workspaceSubtype: subtype,
-        workspaceVisibility: "private",
+        ...(visibility ? { workspaceVisibility: visibility } : {}),
       }),
     ]
   );
@@ -145,9 +149,10 @@ const settingsOf = async (id: string) =>
 
 let attached: string;
 let normal: string;
-let research: string;
+let atlas: string;
 let library: string;
 const TAKEN_AWAY = randomUUID();
+let unset: string;
 
 beforeAll(async () => {
   await h.clientPgModule();
@@ -168,7 +173,7 @@ beforeAll(async () => {
     // Two templates that share kinds: one kind the pod already has and neither
     // space uses, one this start is the first to create.
     ...Object.fromEntries(
-      ["research", "library"].map((slug) => [
+      ["atlas", "library"].map((slug) => [
         slug,
         {
           ...template([], slug, `${slug} list`),
@@ -185,6 +190,15 @@ beforeAll(async () => {
         },
       ])
     ),
+    research: {
+      ...template([], "question", "Questions"),
+      workspaceDefinition: {
+        workspaceName: "Template",
+        workspaceSubtype: "research",
+        workspaceVisibility: "pod_visible",
+        profiles: [],
+      },
+    },
   };
   await q(
     `insert into profiles (id, slug, display_name, scope, profile_kind, entity_scope, is_active, ui_hints)
@@ -193,8 +207,9 @@ beforeAll(async () => {
   );
   attached = await space("networking", "my-network");
   normal = await space("crm", "old-crm");
-  research = await space("research", "research");
+  atlas = await space("atlas", "atlas");
   library = await space("library", "library");
+  unset = await space("research", "old-research", null);
   await reconcileWorkspacesToTemplates();
 }, 120_000);
 
@@ -216,11 +231,17 @@ describe("boot pass: a space whose own template is an overlay", () => {
     ).toEqual([{ name: "Circles" }]);
   });
 
-  it("a normal template still converges its subtype and visibility", async () => {
+  it("a normal template still converges its subtype, never who can see the space", async () => {
     expect(await settingsOf(normal)).toMatchObject({
       workspaceSubtype: "crm",
-      workspaceVisibility: "pod_visible",
+      workspaceVisibility: "private",
     });
+  });
+
+  it("a space with no stored visibility keeps none: a start does not choose one", async () => {
+    const settings = await settingsOf(unset);
+    expect(settings.workspaceSubtype).toBe("research");
+    expect(settings).not.toHaveProperty("workspaceVisibility");
   });
 });
 
@@ -242,12 +263,12 @@ describe("boot pass: a kind that exists is never shared further", () => {
 
   it("the version is not recorded for a space that something was left out of", () => {
     expect(h.stamped).toContain(normal);
-    expect(h.stamped).not.toContain(research);
+    expect(h.stamped).not.toContain(atlas);
     expect(h.stamped).not.toContain(library);
   });
 
   it("a kind this start creates reaches every space that declares it, once", async () => {
-    expect(await spacesWith("new_kind")).toEqual([research, library].sort());
+    expect(await spacesWith("new_kind")).toEqual([atlas, library].sort());
     expect(
       await q(`select id from profiles where slug = 'new_kind'`)
     ).toHaveLength(1);

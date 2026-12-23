@@ -34,6 +34,7 @@ import {
 import { capabilityTemplateCache } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
 import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
+import { TEMPLATE_LEVEL_HEADERS } from "@synap-core/core/template-level";
 
 const logger = createLogger({ module: "capability-template-sync" });
 
@@ -61,6 +62,7 @@ async function fetchFromCP(): Promise<CPCapabilityTemplate[] | null> {
   if (!base) return null;
   try {
     const res = await fetch(`${base}/api/marketplace/capabilities`, {
+      headers: TEMPLATE_LEVEL_HEADERS,
       signal: AbortSignal.timeout(8000),
     });
     if (!res.ok) return null;

@@ -206,12 +206,18 @@ export function KindsPage() {
   // Needs tidying sits BESIDE the kinds, never over them (founder, 22 Dec
   // 2026: it took too much room above the list). The side panel is OMITTED
   // when nothing needs tidying; loading and a failed read keep it, so a
-  // failure is never shown as "nothing to tidy".
-  const tidyShown = diagnose.isLoading || diagnose.isError || items.length > 0;
+  // failure is never shown as "nothing to tidy". Its list is the whole pod's
+  // and Retire hides a kind everywhere, so a space's page leaves it out.
+  const tidyShown =
+    spaceId === null &&
+    (diagnose.isLoading || diagnose.isError || items.length > 0);
 
   return (
     <PageShell width={tidyShown ? "wide" : undefined}>
-      <PageHeader title={KINDS_TITLE} description={KINDS_DESCRIPTION} />
+      <PageHeader
+        title={KINDS_TITLE}
+        description={spaceId ? t("header.inSpace") : KINDS_DESCRIPTION}
+      />
 
       <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:gap-8">
         <div className="flex min-w-0 flex-1 flex-col gap-4">
