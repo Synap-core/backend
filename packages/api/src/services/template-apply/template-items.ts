@@ -240,7 +240,7 @@ const LEFT_NOTE: Record<TemplateItemLeft, string> = {
   removed: "You removed it: tick it to bring it back",
   unsure: "New, or removed by you: tick it if you want it",
   access:
-    "This type exists elsewhere on your pod: tick it to let the people of this space use it",
+    "It is already on your pod, in another space: tick it to let the people of this space use it too",
   waits: "New in the template",
 };
 

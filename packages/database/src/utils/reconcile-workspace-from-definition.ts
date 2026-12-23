@@ -954,7 +954,7 @@ export async function reconcileWorkspaceFromDefinition(
         leave(
           accessKey(profile.slug),
           "access",
-          `Use the existing type "${profile.displayName}" in this space`
+          `"${profile.displayName}" can be used in this space`
         );
         // A row of another space is not ours to add to. A system role is
         // reachable here already: only the grant waits.
