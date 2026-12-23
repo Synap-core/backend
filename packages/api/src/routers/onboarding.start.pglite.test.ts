@@ -604,12 +604,16 @@ describe("onboarding start reads (real procedures, PGlite)", () => {
       expect(s.steps.find((x) => x.id === "start:ai")!.done).toBe(false);
     });
 
-    it("a failed keys read is null, never 0 and never done; the other facts still answer", async () => {
+    it("a failed keys read is null, never 0 and never done; the tools and projects reads share the table, so they read null with it", async () => {
       await addAgentKey();
       await withBrokenTable("api_keys", async () => {
         const s = await caller(ADMIN).startState();
         expect(s.facts!.agentsConnected).toBeNull();
-        expect(s.facts!.toolsInstalled).toBe(0);
+        // The access layer's own predicate for tools and projects joins
+        // `api_keys` (an agent acts through its keyholder), so a broken keys
+        // table fails those counts too: honest nulls, never a false 0.
+        expect(s.facts!.toolsInstalled).toBeNull();
+        expect(s.facts!.projectsCount).toBeNull();
         expect(s.steps.find((x) => x.id === "start:ai")!.done).toBe(false);
       });
     });

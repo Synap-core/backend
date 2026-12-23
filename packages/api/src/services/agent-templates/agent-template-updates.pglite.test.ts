@@ -898,9 +898,11 @@ describe("0574 — connect is copy text, mark is a name (decision: official appl
   });
 
   it("a catalog row another vendor publishes holds its connect for a person, on Synap's own template", async () => {
+    // `tried: false` is the stored value, so only `connect` differs: the
+    // held reason names the one field this test is about.
     h.catalogs.hermes = thirdParty(
       "h-2",
-      hermes({ wake: WAKE_HERMES, connect: CONNECT })
+      hermes({ wake: WAKE_HERMES, connect: CONNECT, tried: false })
     );
     const report = await reconcileHermes();
     expect(report.skipped.map((e) => e.reason)).toEqual([
