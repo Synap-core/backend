@@ -2136,7 +2136,6 @@
                       "enum": ["confirm", "choose", "form", "act", "provide"]
                     },
                     "prompt": {
-                      "description": "confirm: the question",
                       "type": "string"
                     },
                     "yes": {
@@ -2158,7 +2157,7 @@
                       "type": "boolean"
                     },
                     "presentation": {
-                      "description": "choose: 'recommendation' leads with the one recommended option",
+                      "description": "choose: lead with the recommended one",
                       "type": "string",
                       "enum": ["recommendation"]
                     },
@@ -2167,15 +2166,17 @@
                       "type": "object"
                     },
                     "url": {
-                      "description": "act: link",
                       "type": "string"
                     },
                     "steps": {
-                      "description": "act: up to 7",
                       "type": "array",
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "nextTime": {
+                      "description": "act: how to automate it: {line, proposalId?}",
+                      "type": "object"
                     },
                     "provide": {
                       "description": "provide: {kind:'connection',service} | {kind:'file',accept?} | {kind:'secret',name}",
@@ -2538,7 +2539,6 @@
                       "enum": ["confirm", "choose", "form", "act", "provide"]
                     },
                     "prompt": {
-                      "description": "confirm: the question",
                       "type": "string"
                     },
                     "yes": {
@@ -2560,7 +2560,7 @@
                       "type": "boolean"
                     },
                     "presentation": {
-                      "description": "choose: 'recommendation' leads with the one recommended option",
+                      "description": "choose: lead with the recommended one",
                       "type": "string",
                       "enum": ["recommendation"]
                     },
@@ -2569,15 +2569,17 @@
                       "type": "object"
                     },
                     "url": {
-                      "description": "act: link",
                       "type": "string"
                     },
                     "steps": {
-                      "description": "act: up to 7",
                       "type": "array",
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "nextTime": {
+                      "description": "act: how to automate it: {line, proposalId?}",
+                      "type": "object"
                     },
                     "provide": {
                       "description": "provide: {kind:'connection',service} | {kind:'file',accept?} | {kind:'secret',name}",
@@ -3198,7 +3200,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Put ONE thing in front of the PERSON: a question only they can answer, a choice, a form, something to do or to hand over. It lands in their Needs you (a `permission` ask your key's open access request already covers answers `merged`: that request is their one card). (synap_ask asks the POD, not the person.) Works with or without a session: it files on the session this conversation works in (or `sessionId`), else on your one standing \"Asks from <you>\" session. It is one door with `synap_update_session` (owner 'human' + `ask`): use either. Send `question` (one line) and `ask` (confirm / choose with ONE recommended / form / act / provide). Add `why`, `unblocks`, `consequence` (what the answer DOES) and `reversible` when you know them. PRIORITY is the pod's: it derives P0-P3 to RANK what the person sees. `urgency` is a hint that can only LOWER it. An ask due within the hour also breaks through the person's Focus, once a day per agent. An answerBy already in the past is refused. `dedupeKey`: asking again with the same key UPDATES your open ask instead of adding a second card. If an event answers it (a PR merged, a proposal decided), name it in `resolvesWhen`: it closes by itself (a routine one is parked: no card). Each reply says its `askCost`; past a soft cap a routine one is folded; 3 of yours declined or lapsed in a session stop your asking there, a commitment excepted (`system/synap/asks`). Then read their answer with `synap_get_session` on the returned sessionId; if they answer you in this chat instead, `synap_relay_answer` with their words.",
+      "description": "Put ONE thing in front of the PERSON: a question only they can answer, a choice, a form, something to do or to hand over. It lands in their Needs you (a `permission` ask your key's open access request already covers answers `merged`: that request is their one card). (synap_ask asks the POD, not the person.) It files on the session this conversation works in (or `sessionId`), else on your one standing \"Asks from <you>\" session. It is one door with `synap_update_session` (owner 'human' + `ask`): use either. Send `question` (one line) and `ask` (confirm / choose with ONE recommended / form / act / provide). Add `why`, `unblocks`, `consequence` (what the answer DOES) and `reversible` when you know them. PRIORITY is the pod's: it derives P0-P3 to RANK what the person sees. `urgency` is a hint that can only LOWER it. An ask due within the hour also breaks through the person's Focus, once a day per agent. An answerBy already in the past is refused. `dedupeKey`: asking again with the same key UPDATES your open ask instead of adding a second card. If an event answers it (a PR merged, a proposal decided), name it in `resolvesWhen`: it closes by itself (a routine one is parked: no card). Each reply says its `askCost`; past a soft cap a routine one is folded; 3 of yours declined or lapsed in a session stop your asking there, a commitment excepted (`system/synap/asks`). Then read their answer with `synap_get_session` on the returned sessionId; if they answer you in this chat instead, `synap_relay_answer` with their words.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3215,7 +3217,6 @@
                 "enum": ["confirm", "choose", "form", "act", "provide"]
               },
               "prompt": {
-                "description": "confirm: the question",
                 "type": "string"
               },
               "yes": {
@@ -3237,7 +3238,7 @@
                 "type": "boolean"
               },
               "presentation": {
-                "description": "choose: 'recommendation' leads with the one recommended option",
+                "description": "choose: lead with the recommended one",
                 "type": "string",
                 "enum": ["recommendation"]
               },
@@ -3246,15 +3247,17 @@
                 "type": "object"
               },
               "url": {
-                "description": "act: link",
                 "type": "string"
               },
               "steps": {
-                "description": "act: up to 7",
                 "type": "array",
                 "items": {
                   "type": "string"
                 }
+              },
+              "nextTime": {
+                "description": "act: how to automate it: {line, proposalId?}",
+                "type": "object"
               },
               "provide": {
                 "description": "provide: {kind:'connection',service} | {kind:'file',accept?} | {kind:'secret',name}",
@@ -4495,7 +4498,6 @@
                             ]
                           },
                           "prompt": {
-                            "description": "confirm: the question",
                             "type": "string"
                           },
                           "yes": {
@@ -4517,7 +4519,7 @@
                             "type": "boolean"
                           },
                           "presentation": {
-                            "description": "choose: 'recommendation' leads with the one recommended option",
+                            "description": "choose: lead with the recommended one",
                             "type": "string",
                             "enum": ["recommendation"]
                           },
@@ -4526,15 +4528,17 @@
                             "type": "object"
                           },
                           "url": {
-                            "description": "act: link",
                             "type": "string"
                           },
                           "steps": {
-                            "description": "act: up to 7",
                             "type": "array",
                             "items": {
                               "type": "string"
                             }
+                          },
+                          "nextTime": {
+                            "description": "act: how to automate it: {line, proposalId?}",
+                            "type": "object"
                           },
                           "provide": {
                             "description": "provide: {kind:'connection',service} | {kind:'file',accept?} | {kind:'secret',name}",
@@ -4831,7 +4835,6 @@
                       "enum": ["confirm", "choose", "form", "act", "provide"]
                     },
                     "prompt": {
-                      "description": "confirm: the question",
                       "type": "string"
                     },
                     "yes": {
@@ -4853,7 +4856,7 @@
                       "type": "boolean"
                     },
                     "presentation": {
-                      "description": "choose: 'recommendation' leads with the one recommended option",
+                      "description": "choose: lead with the recommended one",
                       "type": "string",
                       "enum": ["recommendation"]
                     },
@@ -4862,15 +4865,17 @@
                       "type": "object"
                     },
                     "url": {
-                      "description": "act: link",
                       "type": "string"
                     },
                     "steps": {
-                      "description": "act: up to 7",
                       "type": "array",
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "nextTime": {
+                      "description": "act: how to automate it: {line, proposalId?}",
+                      "type": "object"
                     },
                     "provide": {
                       "description": "provide: {kind:'connection',service} | {kind:'file',accept?} | {kind:'secret',name}",
@@ -5187,7 +5192,6 @@
                             ]
                           },
                           "prompt": {
-                            "description": "confirm: the question",
                             "type": "string"
                           },
                           "yes": {
@@ -5209,7 +5213,7 @@
                             "type": "boolean"
                           },
                           "presentation": {
-                            "description": "choose: 'recommendation' leads with the one recommended option",
+                            "description": "choose: lead with the recommended one",
                             "type": "string",
                             "enum": ["recommendation"]
                           },
@@ -5218,15 +5222,17 @@
                             "type": "object"
                           },
                           "url": {
-                            "description": "act: link",
                             "type": "string"
                           },
                           "steps": {
-                            "description": "act: up to 7",
                             "type": "array",
                             "items": {
                               "type": "string"
                             }
+                          },
+                          "nextTime": {
+                            "description": "act: how to automate it: {line, proposalId?}",
+                            "type": "object"
                           },
                           "provide": {
                             "description": "provide: {kind:'connection',service} | {kind:'file',accept?} | {kind:'secret',name}",
@@ -5601,7 +5607,6 @@
                       "enum": ["confirm", "choose", "form", "act", "provide"]
                     },
                     "prompt": {
-                      "description": "confirm: the question",
                       "type": "string"
                     },
                     "yes": {
@@ -5623,7 +5628,7 @@
                       "type": "boolean"
                     },
                     "presentation": {
-                      "description": "choose: 'recommendation' leads with the one recommended option",
+                      "description": "choose: lead with the recommended one",
                       "type": "string",
                       "enum": ["recommendation"]
                     },
@@ -5632,15 +5637,17 @@
                       "type": "object"
                     },
                     "url": {
-                      "description": "act: link",
                       "type": "string"
                     },
                     "steps": {
-                      "description": "act: up to 7",
                       "type": "array",
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "nextTime": {
+                      "description": "act: how to automate it: {line, proposalId?}",
+                      "type": "object"
                     },
                     "provide": {
                       "description": "provide: {kind:'connection',service} | {kind:'file',accept?} | {kind:'secret',name}",
@@ -8849,7 +8856,6 @@
                 "enum": ["confirm", "choose", "form", "act", "provide"]
               },
               "prompt": {
-                "description": "confirm: the question",
                 "type": "string"
               },
               "yes": {
@@ -8871,7 +8877,7 @@
                 "type": "boolean"
               },
               "presentation": {
-                "description": "choose: 'recommendation' leads with the one recommended option",
+                "description": "choose: lead with the recommended one",
                 "type": "string",
                 "enum": ["recommendation"]
               },
@@ -8880,15 +8886,17 @@
                 "type": "object"
               },
               "url": {
-                "description": "act: link",
                 "type": "string"
               },
               "steps": {
-                "description": "act: up to 7",
                 "type": "array",
                 "items": {
                   "type": "string"
                 }
+              },
+              "nextTime": {
+                "description": "act: how to automate it: {line, proposalId?}",
+                "type": "object"
               },
               "provide": {
                 "description": "provide: {kind:'connection',service} | {kind:'file',accept?} | {kind:'secret',name}",
@@ -10189,7 +10197,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Propose a CORRECTION to an existing rule — the governed edit door, the same one the app's rule editor uses. Reach for it when a rule you (or anyone) wrote no longer matches the facts: change its wording, its WHEN/WHERE/THEN, its scope or its review date. Never delete-and-recreate a rule to change it — that loses its id, its run history and its lineage.\nFULL SHAPE, not a patch: send the rule as it should be stored. `intent` and `scope` are REQUIRED and replace the stored ones (send the old wording/scope unchanged if you are only fixing the sentence). `expiresAt` and `sentence` have THREE states: omit to KEEP the stored value, `null` to CLEAR it (a `null` sentence makes the rule prose-only and retires its automation), a value to REPLACE it. `draft` defaults to false — editing a draft rule therefore ACTIVATES it, which recompiles the sentence and is refused by clause if it still has a hole; pass `draft: true` to keep it a draft.\n`ruleId`: the `ruleId` on synap_create_rule's receipt. If that create came back `proposed`, call synap_get_proposal with its proposalId after a person approved it — the id is `data.materialized.ruleId`. There is no dedicated rule listing on MCP. A workspace rule is only found under its workspace (pass its `workspaceId`); `not_found` means no rule with that id is visible to you.\nRefusals are the same as synap_create_rule's: status='denied' with `failure.clause` (WHEN | WHERE | THEN) — fix that clause and resend.\nGoverned like every write: status='proposed' is SUCCESS, not an error — nothing changes until a person approves it. Surface the returned link as a markdown link and never report a proposed edit as already in effect.",
+      "description": "Propose a CORRECTION to an existing rule — the governed edit door, the same one the app's rule editor uses. Reach for it when a rule you (or anyone) wrote no longer matches the facts: change its wording, its WHEN/WHERE/THEN, its scope or its review date. Never delete-and-recreate a rule to change it — that loses its id, its run history and its lineage.\nFULL SHAPE, not a patch: send the rule as it should be stored. `intent` and `scope` are REQUIRED and replace the stored ones (send the old wording/scope unchanged if you are only fixing the sentence). `expiresAt` and `sentence` have THREE states: omit to KEEP the stored value, `null` to CLEAR it (a `null` sentence makes the rule prose-only and retires its automation), a value to REPLACE it. `draft` defaults to false — editing a draft rule therefore ACTIVATES it, which recompiles the sentence and is refused by clause if it still has a hole; pass `draft: true` to keep it a draft.\n`ruleId`: the `ruleId` on synap_create_rule's receipt. If that create came back `proposed`, call synap_get_proposal with its proposalId after a person approved it — the id is `data.materialized.ruleId`. There is no dedicated rule listing on MCP. A workspace rule is only found under its workspace (pass its `workspaceId`); `not_found` means no rule with that id is visible to you.\nRefusals are the same as synap_create_rule's: status='denied' with `failure.clause` (WHEN | WHERE | THEN) — fix that clause and resend.\nGoverned like every write: status='proposed' is SUCCESS, not an error — the approved rule stays in use until a person approves the edit. Surface the returned link as a markdown link and never report a proposed edit as already in effect.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -10728,7 +10736,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Revise an existing skill on this pod — its `body` (the teaching prose), `description` or `name`, and for a CODE skill its `code`, `parameters`, `timeoutSeconds` and `requiredTools` — by `slug` or `id`. Use it when a skill goes stale or its code breaks; never create a twin under another name or slug. Governed like every write: status='proposed' is success. An agent rewrite of a skill's body, and any change to what a code skill runs (code, parameters, timeout, a tool added to requiredTools), leaves it UNAPPROVED until the owner approves it again — do not report it as live; synap_list_capabilities shows it `not_enabled`.",
+      "description": "Revise an existing skill on this pod — its `body` (the teaching prose), `description` or `name`, and for a CODE skill its `code`, `parameters`, `timeoutSeconds` and `requiredTools` — by `slug` or `id`. Use it when a skill goes stale or its code breaks; never create a twin under another name or slug. Governed like every write: status='proposed' is success. On an APPROVED skill, an agent's edit of the body, of what its code runs (code, parameters, timeout, a tool added to requiredTools) or of who it reaches always stays proposed: the approved version stays in use until a person approves the edit — do not report it as live.",
       "inputSchema": {
         "type": "object",
         "properties": {

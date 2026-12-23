@@ -224,24 +224,31 @@ describe("what a template gave a space", () => {
     ]);
   });
 
-  it("a kind of another space is never recorded as given, nor its fields, until a person accepts it", async () => {
+  it("a kind of another space stays unsure, start after start: it was never given here", async () => {
     const other = await space();
     const id = await space();
     await pass(other, template("hotel"), { accepted: true, by: "theirs" });
-    await pass(id, template("hotel"));
-    const first = await recordOf(id);
-    expect(first.unsure).toContain(key.kind("hotel"));
-    expect(
-      Object.keys(first.given).filter(
-        (k) => k.includes("hotel.") || k === key.kind("hotel")
-      )
-    ).toEqual([]);
+    for (const start of [1, 2, 3]) {
+      await pass(id, template("hotel"));
+      const { given, unsure } = await recordOf(id);
+      expect(unsure, `start ${start}`).toContain(key.kind("hotel"));
+      expect(
+        Object.keys(given).filter(
+          (k) => k.includes("hotel.") || k === key.kind("hotel")
+        ),
+        `start ${start}`
+      ).toEqual([]);
+    }
 
     // The same on a space the pod knows already.
     const known = await space();
     await pass(known, template("india"), { accepted: true });
-    await pass(known, template("hotel"));
-    expect((await recordOf(known)).unsure).toEqual([key.kind("hotel")]);
+    for (const start of [1, 2, 3]) {
+      await pass(known, template("hotel"));
+      expect((await recordOf(known)).unsure, `start ${start}`).toContain(
+        key.kind("hotel")
+      );
+    }
   });
 
   it("a removed view stays known when the template renames it, with its Home block and menu item", async () => {
@@ -286,6 +293,27 @@ describe("what a template gave a space", () => {
       []
     );
     expect(after.unsure).toEqual([]);
+  });
+
+  it("a removed view renamed twice stays known, whether or not a pass ran between the two", async () => {
+    const named = (name: string, formerNames?: string[]) => ({
+      views: [{ name, formerNames, type: "whiteboard" }],
+    });
+    for (const between of [true, false]) {
+      const id = await space();
+      await pass(id, named("Apps"), { accepted: true });
+      const drop = () => q(`delete from views where workspace_id = $1`, [id]);
+      await drop();
+      if (between) {
+        await pass(id, named("Software", ["Apps"]));
+        await drop();
+      }
+      await pass(id, named("All software", ["Software", "Apps"]));
+      expect(await recordOf(id)).toEqual({
+        given: { [key.view("All software")]: "" },
+        unsure: [],
+      });
+    }
   });
 
   it("a dry run records nothing", async () => {

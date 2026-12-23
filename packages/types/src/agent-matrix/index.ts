@@ -98,6 +98,7 @@ export const GOVERNANCE_RUNGS = [
   "agent-set-off-automation",
   "withdraws-persons-ask",
   "releases-blocker-not-its-own",
+  "approved-skill-edit",
   "criteria-change",
   "possible-duplicate",
   "pod-admin-schema-change",

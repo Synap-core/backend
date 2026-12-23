@@ -3898,7 +3898,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Put ONE thing in front of the PERSON: a question only they can answer, a choice, a form, something to do or to hand over. It lands in their Needs you (a `permission` ask your key's open access request already covers answers `merged`: that request is their one card). (synap_ask asks the POD, not the person.) Works with or without a session: it files on the session this conversation works in (or `sessionId`), else on your one standing \"Asks from <you>\" session. It is one door with `synap_update_session` (owner 'human' + `ask`): use either. " +
+        "Put ONE thing in front of the PERSON: a question only they can answer, a choice, a form, something to do or to hand over. It lands in their Needs you (a `permission` ask your key's open access request already covers answers `merged`: that request is their one card). (synap_ask asks the POD, not the person.) It files on the session this conversation works in (or `sessionId`), else on your one standing \"Asks from <you>\" session. It is one door with `synap_update_session` (owner 'human' + `ask`): use either. " +
         "Send `question` (one line) and `ask` (confirm / choose with ONE recommended / form / act / provide). Add `why`, `unblocks`, `consequence` (what the answer DOES) and `reversible` when you know them. " +
         "PRIORITY is the pod's: it derives P0-P3 to RANK what the person sees. `urgency` is a hint that can only LOWER it. An ask due within the hour also breaks through the person's Focus, once a day per agent. An answerBy already in the past is refused. " +
         "`dedupeKey`: asking again with the same key UPDATES your open ask instead of adding a second card. " +
@@ -8343,7 +8343,7 @@ export function toolDefinitions() {
         "FULL SHAPE, not a patch: send the rule as it should be stored. `intent` and `scope` are REQUIRED and replace the stored ones (send the old wording/scope unchanged if you are only fixing the sentence). `expiresAt` and `sentence` have THREE states: omit to KEEP the stored value, `null` to CLEAR it (a `null` sentence makes the rule prose-only and retires its automation), a value to REPLACE it. `draft` defaults to false — editing a draft rule therefore ACTIVATES it, which recompiles the sentence and is refused by clause if it still has a hole; pass `draft: true` to keep it a draft.\n" +
         "`ruleId`: the `ruleId` on synap_create_rule's receipt. If that create came back `proposed`, call synap_get_proposal with its proposalId after a person approved it — the id is `data.materialized.ruleId`. There is no dedicated rule listing on MCP. A workspace rule is only found under its workspace (pass its `workspaceId`); `not_found` means no rule with that id is visible to you.\n" +
         "Refusals are the same as synap_create_rule's: status='denied' with `failure.clause` (WHEN | WHERE | THEN) — fix that clause and resend.\n" +
-        "Governed like every write: status='proposed' is SUCCESS, not an error — nothing changes until a person approves it. Surface the returned link as a markdown link and never report a proposed edit as already in effect.",
+        "Governed like every write: status='proposed' is SUCCESS, not an error — the approved rule stays in use until a person approves the edit. Surface the returned link as a markdown link and never report a proposed edit as already in effect.",
       input: z.object({
         reasoning: z
           .string()
@@ -8685,7 +8685,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Revise an existing skill on this pod — its `body` (the teaching prose), `description` or `name`, and for a CODE skill its `code`, `parameters`, `timeoutSeconds` and `requiredTools` — by `slug` or `id`. Use it when a skill goes stale or its code breaks; never create a twin under another name or slug. Governed like every write: status='proposed' is success. An agent rewrite of a skill's body, and any change to what a code skill runs (code, parameters, timeout, a tool added to requiredTools), leaves it UNAPPROVED until the owner approves it again — do not report it as live; synap_list_capabilities shows it `not_enabled`.",
+        "Revise an existing skill on this pod — its `body` (the teaching prose), `description` or `name`, and for a CODE skill its `code`, `parameters`, `timeoutSeconds` and `requiredTools` — by `slug` or `id`. Use it when a skill goes stale or its code breaks; never create a twin under another name or slug. Governed like every write: status='proposed' is success. On an APPROVED skill, an agent's edit of the body, of what its code runs (code, parameters, timeout, a tool added to requiredTools) or of who it reaches always stays proposed: the approved version stays in use until a person approves the edit — do not report it as live.",
       input: z.object({
         reasoning: z
           .string()

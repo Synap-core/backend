@@ -87,6 +87,7 @@ import { WaysInHeader } from "../../_lib/presence/ways-in/ways-in-header";
 import { DeviceKeysCard } from "../../_lib/presence/ways-in/device-keys-card";
 import { DeviceLinkRequests } from "../../_lib/presence/device-link/DeviceLinkRequests";
 import { signInHref } from "../../../lib/sign-in-href";
+import { actionLook } from "../../_lib/keep-access/quiet-action";
 import { TWO_FACTOR_ANCHOR } from "./two-factor-path";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
 
@@ -171,11 +172,13 @@ export function SecurityView({
               <h2 className="text-[15px] font-semibold text-foreground">
                 Signing in
               </h2>
-              <PasswordCard
-                initialFlowId={initialFlowId}
-                onRecovered={onRecovered}
-                focus={recovered}
-              />
+              <div id="password" className="scroll-mt-6">
+                <PasswordCard
+                  initialFlowId={initialFlowId}
+                  onRecovered={onRecovered}
+                  focus={recovered}
+                />
+              </div>
               {s && s.cloud.available && s.cloud.trust !== "off" ? (
                 <LinkCloudCard />
               ) : null}
@@ -257,7 +260,12 @@ export function WaysInSection({
   status,
   onCodesChanged,
   email,
+  quiet,
+  headingLevel,
 }: {
+  /** Actions drawn flat, not filled (inside "Keep your access"). */
+  quiet?: boolean;
+  headingLevel?: "h2" | "h3";
   returnTo: string;
   status: Load<AccountRecoveryStatus>;
   onCodesChanged: () => Promise<void>;
@@ -265,15 +273,19 @@ export function WaysInSection({
 }) {
   return (
     <section className="flex flex-col gap-5">
-      <WaysInHeader />
-      <PasskeysCard returnTo={`${returnTo}#passkeys`} />
+      <WaysInHeader headingLevel={headingLevel} />
+      <PasskeysCard returnTo={`${returnTo}#passkeys`} quiet={quiet} />
       <DeviceKeysCard />
-      <TwoFactorCard returnTo={`${returnTo}#${TWO_FACTOR_ANCHOR}`} />
+      <TwoFactorCard
+        returnTo={`${returnTo}#${TWO_FACTOR_ANCHOR}`}
+        quiet={quiet}
+      />
       <RecoveryCodesCard
         returnTo={`${returnTo}#${RECOVERY_CODES_ANCHOR}`}
         status={status}
         onChanged={onCodesChanged}
         email={email}
+        quiet={quiet}
       />
     </section>
   );
@@ -376,7 +388,9 @@ function RecoveryCodesCard({
   status,
   onChanged,
   email,
+  quiet,
 }: {
+  quiet?: boolean;
   /** Where "Sign in again" brings the person back. */
   returnTo: string;
   status: Load<AccountRecoveryStatus>;
@@ -447,6 +461,7 @@ function RecoveryCodesCard({
           <CodesReveal
             codes={fresh}
             email={email}
+            quiet={quiet}
             onDone={() => {
               setFresh(null);
               void onChanged();
@@ -467,7 +482,7 @@ function RecoveryCodesCard({
               </Button>
             ) : (
               <Button
-                color="primary"
+                {...actionLook(quiet)}
                 radius="md"
                 size="md"
                 startContent={<KeyRound className="h-4 w-4" />}
@@ -502,7 +517,9 @@ function CodesReveal({
   codes,
   email,
   onDone,
+  quiet,
 }: {
+  quiet?: boolean;
   codes: GeneratedRecoveryCodes;
   email: string | null;
   onDone: () => void;
@@ -567,7 +584,7 @@ function CodesReveal({
         </Button>
         <Button
           size="sm"
-          color="primary"
+          {...actionLook(quiet)}
           radius="md"
           className="ml-auto"
           onPress={onDone}

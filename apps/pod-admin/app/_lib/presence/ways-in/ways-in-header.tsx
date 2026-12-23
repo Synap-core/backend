@@ -15,16 +15,21 @@ import { ResourceRowError } from "../../../(admin)/components/resource-row";
 
 const CATALOGS = { en, fr };
 
-export function WaysInHeader() {
+/** `headingLevel`: h2 on a page of its own, h3 inside a step that has its own h2. */
+export function WaysInHeader({
+  headingLevel: Heading = "h2",
+}: {
+  headingLevel?: "h2" | "h3";
+}) {
   const t = useT(CATALOGS);
   const { state, retry } = useWaysIn();
   const mark = waysInMark(state);
   return (
     <header id={WAYS_IN_ANCHOR} className="flex scroll-mt-6 flex-col gap-1">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-[15px] font-semibold text-foreground">
+        <Heading className="text-[15px] font-semibold text-foreground">
           {t("waysIn.title")}
-        </h2>
+        </Heading>
         {mark ? (
           <StatusPill
             kind={mark.tone}

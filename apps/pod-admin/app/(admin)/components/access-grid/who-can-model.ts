@@ -27,6 +27,7 @@ import {
   type WhoCanQuery,
   type WhoCanRow,
 } from "@synap-core/types/grants";
+import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import type { Locale, TFunction } from "@synap-core/types/i18n";
 import { agentHref, computerHref, navHref } from "../../../../lib/console-nav";
 import { appHref } from "../../applications/_lib/app-inventory";
@@ -46,8 +47,17 @@ export const SPACE_PARAM = "space";
 /** Groups that open folded (design 4A: Keys and Members start folded). */
 export const FOLDED_AT_START: readonly HolderKind[] = ["key", "member"];
 
-/** A holder's type, in the Type chip's words. */
-export function kindWord(t: WhoCanT, kind: HolderKind): string {
+/**
+ * A holder's type, in the Type chip's words. People and Connected apps are the
+ * vocabulary's nouns (founder, 22 Dec 2026), the rest the page's catalog.
+ */
+export function kindWord(
+  t: WhoCanT,
+  kind: HolderKind,
+  locale: Locale = "en"
+): string {
+  if (kind === "member") return resolveObjectNounPlural("person", locale);
+  if (kind === "app") return resolveObjectNounPlural("application", locale);
   return t(`kind.${kind}`);
 }
 
@@ -63,13 +73,14 @@ export function typeOf(raw: string | null): HolderKind | null {
 export function typeOptions(
   t: WhoCanT,
   holders: readonly AccessMatrixHolder[],
-  counted: readonly AccessMatrixHolder[] = holders
+  counted: readonly AccessMatrixHolder[] = holders,
+  locale?: Locale
 ): { id: HolderKind; label: string; count: number }[] {
   return MATRIX_HOLDER_ORDER.filter((kind) =>
     holders.some((h) => h.kind === kind)
   ).map((kind) => ({
     id: kind,
-    label: kindWord(t, kind),
+    label: kindWord(t, kind, locale),
     count: counted.filter((h) => h.kind === kind).length,
   }));
 }
@@ -176,7 +187,8 @@ export const groupKey = (kind: HolderKind) => `group:${kind}`;
 export function gridRows(
   t: WhoCanT,
   holders: readonly AccessMatrixHolder[],
-  folded: ReadonlySet<HolderKind>
+  folded: ReadonlySet<HolderKind>,
+  locale?: Locale
 ): AccessGridRow[] {
   const rows: AccessGridRow[] = [];
   for (const g of accessMatrix(holders).groups) {
@@ -187,7 +199,7 @@ export function gridRows(
       expanded: open,
       level: 1,
       kind: g.kind,
-      label: kindWord(t, g.kind),
+      label: kindWord(t, g.kind, locale),
       count: g.count,
       holder: null,
       cells: null,
