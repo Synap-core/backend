@@ -45,9 +45,9 @@ const h = vi.hoisted(() => ({
   notified: [] as Array<Record<string, unknown>>,
 }));
 
-vi.mock("../needs-you-raised.js", async () =>
-  (await import("../../../__tests__/needs-you-inline.js")).needsYouInline()
-);
+vi.mock("../needs-you-raised.js", async () => ({
+  ...(await import("../../../__tests__/needs-you-inline.js")).needsYouInline(),
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const { PGlite } = await import("@electric-sql/pglite");

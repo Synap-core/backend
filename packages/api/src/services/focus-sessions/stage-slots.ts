@@ -25,11 +25,7 @@
 import { db, focusSessions, eq } from "@synap/database";
 import type { ExpectedOutput } from "@synap/playbooks";
 import { normalizeExpectedLabel } from "./expected-label.js";
-import {
-  dispatchNeedsYou,
-  oweSessionNeedsYou,
-  raiseSessionNeedsYouAfterCommit,
-} from "./needs-you-raised.js";
+import { dispatchNeedsYou, oweSessionNeedsYou } from "./needs-you-raised.js";
 import { deriveSlotKeys } from "./slot-keys.js";
 import { declaredStageOutputs } from "./stage-outputs-approved.js";
 import {
@@ -135,15 +131,10 @@ export async function mergeEnteredStageSlots(input: {
   // GRADES DECLARED UP FRONT (W5): the stage's outputs are in, so its grade
   // slots are kept in step with them (never throws).
   const { fileDeclaredGradeSlots } = await import("./evaluations/record.js");
-  const grades = await fileDeclaredGradeSlots(input.sessionId);
+  const grades = await fileDeclaredGradeSlots(input.sessionId, {
+    handOff: { byAgent: input.byAgent },
+  });
   await dispatchNeedsYou(merged.needsYou);
-  // A grade card the reconcile just handed over.
-  if (grades.outputs) {
-    await raiseSessionNeedsYouAfterCommit({
-      sessionId: input.sessionId,
-      byAgent: input.byAgent,
-      reason: { kind: "slots", before: merged.after, after: grades.outputs },
-    });
-  }
+  await dispatchNeedsYou(grades.needsYou);
   return { added: merged.added };
 }

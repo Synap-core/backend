@@ -115,10 +115,10 @@ export async function dispatchNeedsYou(
 }
 
 /**
- * For a hand-off whose write already committed and hands out no transaction
- * (a room post; the grade cards filed after their write). The fact is durable
- * from here, but a crash between that commit and this call loses it. Never
- * throws.
+ * For a room question ONLY: its message is already written, and no message
+ * writer hands out its transaction. The fact is durable from here, but a crash
+ * between that commit and this call loses it (named in the owe-only ledger).
+ * Never throws.
  */
 export async function raiseSessionNeedsYouAfterCommit(
   p: SessionNeedsYouInput

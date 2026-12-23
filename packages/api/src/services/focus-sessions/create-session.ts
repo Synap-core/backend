@@ -133,11 +133,7 @@ import {
   paramOwedSlots,
 } from "./param-slots.js";
 import { fillRunParams } from "../playbooks/fill-run-params.js";
-import {
-  dispatchNeedsYou,
-  oweSessionNeedsYou,
-  raiseSessionNeedsYouAfterCommit,
-} from "./needs-you-raised.js";
+import { dispatchNeedsYou, oweSessionNeedsYou } from "./needs-you-raised.js";
 import { enqueueSessionRecall } from "./session-recall.js";
 import {
   gateAgentHandOff,
@@ -1852,19 +1848,11 @@ export async function createFocusSession(
   // failure is logged), and the reply shows the slots it filed.
   if (sessionCriteria.some((c) => c.check.kind === "human" && c.outputKey)) {
     const { fileDeclaredGradeSlots } = await import("./evaluations/record.js");
-    const grades = await fileDeclaredGradeSlots(sessionOut.id);
+    const grades = await fileDeclaredGradeSlots(sessionOut.id, {
+      handOff: { byAgent: !!agentUserId, agentUserId },
+    });
+    await dispatchNeedsYou(grades.needsYou);
     if (grades.outputs) {
-      // A grade card filed after the insert, past its transaction.
-      await raiseSessionNeedsYouAfterCommit({
-        sessionId: sessionOut.id,
-        byAgent: !!agentUserId,
-        agentUserId,
-        reason: {
-          kind: "slots",
-          before: sessionOut.expectedOutputs,
-          after: grades.outputs,
-        },
-      });
       sessionOut = { ...sessionOut, expectedOutputs: grades.outputs };
     }
     // Logged by the door with the session id; the reply says it too.

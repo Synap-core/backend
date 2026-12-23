@@ -42,9 +42,9 @@ const h = vi.hoisted(() => ({
   mentions: [] as Array<Record<string, unknown>>,
 }));
 
-vi.mock("../needs-you-raised.js", async () =>
-  (await import("../../../__tests__/needs-you-inline.js")).needsYouInline()
-);
+vi.mock("../needs-you-raised.js", async () => ({
+  ...(await import("../../../__tests__/needs-you-inline.js")).needsYouInline(),
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const schema = await import("@synap/database/schema");

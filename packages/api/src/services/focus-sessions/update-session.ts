@@ -18,11 +18,7 @@ import type { ClaimHeldByCriterion } from "./satisfy-expected-output.js";
 import type { PlaybookRunner } from "@synap/playbooks";
 import type { WorkProtocol } from "@synap-core/types/agents";
 import type { EnterStageResult } from "../playbooks/stage-runner.js";
-import {
-  dispatchNeedsYou,
-  oweSessionNeedsYou,
-  raiseSessionNeedsYouAfterCommit,
-} from "./needs-you-raised.js";
+import { dispatchNeedsYou, oweSessionNeedsYou } from "./needs-you-raised.js";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
@@ -4420,7 +4416,9 @@ const applySessionUpdate = async (
     const { fileDeclaredGradeSlots } = await import("./evaluations/record.js");
     const grades = await fileDeclaredGradeSlots(sessionId, {
       asked: { userId, agentUserId: agentUserId ?? null },
+      handOff: { byAgent: !!agentUserId, agentUserId },
     });
+    await dispatchNeedsYou(grades.needsYou);
     askedOwed = [...askedOwed, ...grades.askedOwed];
     if (grades.outputs) {
       if (!mutatesOutputs) {
@@ -4428,17 +4426,6 @@ const applySessionUpdate = async (
           ? (existing.expectedOutputs as OutputItem[])
           : [];
       }
-      // A grade card filed after the write, past its transaction.
-      await raiseSessionNeedsYouAfterCommit({
-        sessionId,
-        byAgent: !!agentUserId,
-        agentUserId,
-        reason: {
-          kind: "slots",
-          before: mutatesOutputs ? outputsAfter : existing.expectedOutputs,
-          after: grades.outputs,
-        },
-      });
       outputsAfter = grades.outputs;
     }
   }
