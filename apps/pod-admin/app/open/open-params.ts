@@ -116,15 +116,28 @@ export function parseOpenPrintParam(value: unknown): boolean {
 }
 
 /**
- * The kinds whose page can open on an attached surface here: the anchor
- * kinds the typed open route serves (`OPENABLE_ANCHOR_KINDS`, the one list)
- * that this page hosts. A served kind it bounces (a space) is not one of them.
+ * The kinds whose page can open on an attached surface here: every anchor
+ * kind the typed open route serves (`OPENABLE_ANCHOR_KINDS`, the one list).
+ * A space is one of them though its bare link is not drawn here: the link the
+ * pod hands back for its Home names a surface.
  */
-export type SurfaceAnchorHostType = Extract<OpenableAnchorKind, HostType>;
+export type SurfaceAnchorHostType = OpenableAnchorKind;
 export const SURFACE_ANCHOR_HOST_TYPES: readonly SurfaceAnchorHostType[] =
-  OPENABLE_ANCHOR_KINDS.filter((k): k is SurfaceAnchorHostType =>
-    isHostType(k)
-  );
+  OPENABLE_ANCHOR_KINDS;
+
+/**
+ * The object a `?surface=` link opens on one of its surfaces, or null: an
+ * object this page draws, or a space (whose bare link draws its map).
+ */
+export function surfaceAnchorOf(
+  parsed: ParsedOpen
+): { kind: SurfaceAnchorHostType; id: string } | null {
+  const kind = SURFACE_ANCHOR_HOST_TYPES.find((k) => k === parsed.type);
+  if (!kind || !isUuid(parsed.id)) return null;
+  return parsed.status === "host" || parsed.status === "bounce"
+    ? { kind, id: parsed.id }
+    : null;
+}
 
 export function parseOpenParams(type: string, id: string): ParsedOpen {
   const kind = type.trim().toLowerCase();
@@ -161,8 +174,8 @@ export function parseOpenParams(type: string, id: string): ParsedOpen {
  * `?layer=` map focus goes along to a space's and a project's page (plan
  * d6587451; `layer`, already checked by `parseMapLayer`), and a project's
  * `?tab=` (`home` or `map`) to its page. A project link that opens on one of
- * its surfaces (`?surface=`, the link an agent hands back) is never
- * redirected: the console page has no surface view, so `/open` draws it
+ * its surfaces (`?surface=`, the link an agent hands back), or a space's, is
+ * never redirected: the console page has no surface view, so `/open` draws it
  * (`AttachedSurfaceView`) for an admin too.
  */
 export function openRedirect(
@@ -198,6 +211,8 @@ export function openRedirect(
   if (parsed.status !== "bounce") return null;
   if (parsed.type === "proposal") return `/proposal/${parsed.id}`;
   if (parsed.type === "workspace" && viewerIsPodAdmin) {
+    // As a project's: the space's console page has no surface view.
+    if (link.surface) return null;
     return `/workspaces/${encodeURIComponent(parsed.id)}${focus}`;
   }
   return null;

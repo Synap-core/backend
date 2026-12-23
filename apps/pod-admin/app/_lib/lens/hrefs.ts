@@ -14,6 +14,25 @@ export function projectSpaceHref(projectId: string, spaceId: string): string {
   return `/projects/${enc(projectId)}/spaces/${enc(spaceId)}`;
 }
 
+/**
+ * Whether an address (a path or absolute) is `goalId`'s own page: its page in
+ * its project, or `/open/track/<id>` and the untyped `/open/<id>`. A link to
+ * ONE surface of the goal (`?surface=`) is that surface's page, not the goal's.
+ */
+export function isGoalPage(href: string, goalId: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(href, "http://console.invalid");
+  } catch {
+    return false;
+  }
+  if (url.searchParams.has("surface")) return false;
+  const m = /^\/(?:open(?:\/track)?|projects\/[^/]+\/goals)\/([^/]+)\/?$/.exec(
+    url.pathname
+  );
+  return m?.[1]?.toLowerCase() === goalId.toLowerCase();
+}
+
 /** A goal inside its project: a promise and its progress. */
 export function projectGoalHref(projectId: string, goalId: string): string {
   return `/projects/${enc(projectId)}/goals/${enc(goalId)}`;
