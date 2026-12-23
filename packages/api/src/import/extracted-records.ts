@@ -894,6 +894,24 @@ const MONTHS = new Map(
 );
 
 /**
+ * A month name of MONTHS, whole (security review B, 23 Dec 2026): a bare
+ * `[a-z]+` before "day, year" rescans every run of letters from each of its
+ * letters, so 200,000 letters in one note held the API for about a minute.
+ * Longest first, so "september" is tried before "sept".
+ */
+const MONTH_WORD = `(?<![a-z])(${[...MONTHS.keys()]
+  .sort((x, y) => y.length - x.length)
+  .join("|")})`;
+const DAY_MONTH_YEAR = new RegExp(
+  `(?<!\\d)(\\d{1,2})(?:er|st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH_WORD}\\.?,?\\s+(\\d{4})(?!\\d)`,
+  "g"
+);
+const MONTH_DAY_YEAR = new RegExp(
+  `${MONTH_WORD}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})(?!\\d)`,
+  "g"
+);
+
+/**
  * The days `text` states without doubt, as YYYY-MM-DD: an ISO date, a month
  * written as a word with its day and year, or a numeric date that reads one
  * way only (a part over 12, or both parts the same). Pure.
@@ -920,13 +938,9 @@ export function statedDates(text: string): string[] {
     if (first > 12 || first === second) add(y, second, first);
     else if (second > 12) add(y, first, second);
   }
-  for (const [, d, month, y] of said.matchAll(
-    /(?<!\d)(\d{1,2})(?:er|st|nd|rd|th)?\s+(?:of\s+)?([a-z]+)\.?,?\s+(\d{4})(?!\d)/g
-  ))
+  for (const [, d, month, y] of said.matchAll(DAY_MONTH_YEAR))
     add(y, MONTHS.get(month), Number(d));
-  for (const [, month, d, y] of said.matchAll(
-    /([a-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})(?!\d)/g
-  ))
+  for (const [, month, d, y] of said.matchAll(MONTH_DAY_YEAR))
     add(y, MONTHS.get(month), Number(d));
   return out;
 }
