@@ -45,7 +45,7 @@ export function parsePageStart(meta: unknown): PageStartNote | null {
 }
 
 /** Starts never answered, in a row, before a page is held. */
-export const PAGE_HELD_AFTER = 2;
+export const PAGE_HELD_AFTER = 1;
 /** How long a start that was never answered is remembered. */
 export const PAGE_STARTS_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 
