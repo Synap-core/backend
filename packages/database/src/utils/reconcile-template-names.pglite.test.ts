@@ -348,7 +348,8 @@ describe("a template renames what it named", () => {
       await q(`update views set metadata = metadata - 'nameFromTemplate'`);
     };
     const rows = async () => [
-      await q(`select name, settings from workspaces`),
+      // All but `at`, when a pass last bound the template: every start sets it.
+      await q(`select name, settings #- '{template,at}' as s from workspaces`),
       await q(`select slug, display_name, ui_hints from profiles`),
       await q(`select id, name, metadata from views`),
     ];

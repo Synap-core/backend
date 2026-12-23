@@ -394,6 +394,8 @@ describe("what a person is told before the review", () => {
 
 describe("what the page says about your edits", () => {
   const space = (path: string) => ({
+    workspaceId: "ws-1",
+    name: "Clients",
     changes: [
       {
         path: `updatePreview.${path}`,
