@@ -853,7 +853,9 @@ export async function createWorkspaceFromDefinition(
     settings.onboarding =
       definition.onboarding as WorkspaceSettings["onboarding"];
   }
-  if (definition.workspaceVisibility) {
+  // Only for the row this call inserts. A resume finds a space that exists: who
+  // can see it is no longer the template's to say.
+  if (definition.workspaceVisibility && !stepDone("workspace")) {
     settings.workspaceVisibility = definition.workspaceVisibility;
   }
   if (definition.workspaceCapabilities) {

@@ -114,7 +114,11 @@ const template = (
   packageDefinition: { playbooks: [] },
 });
 
-async function space(packageSlug: string, subtype: string): Promise<string> {
+async function space(
+  packageSlug: string,
+  subtype: string,
+  visibility: string | null = "private"
+): Promise<string> {
   const id = randomUUID();
   await q(
     `insert into workspaces (id, name, owner_id, package_slug, settings) values ($1,$2,$3,$4,$5::jsonb)`,
@@ -126,7 +130,7 @@ async function space(packageSlug: string, subtype: string): Promise<string> {
       JSON.stringify({
         packageSlug,
         workspaceSubtype: subtype,
-        workspaceVisibility: "private",
+        ...(visibility ? { workspaceVisibility: visibility } : {}),
         // Known to the pod: what its template adds from here on is new.
         templateGiven: { [packageSlug]: { given: {}, unsure: [] } },
       }),
@@ -153,6 +157,7 @@ let research: string;
 let library: string;
 let plain: string;
 const TAKEN_AWAY = randomUUID();
+let unset: string;
 
 beforeAll(async () => {
   await h.clientPgModule();
@@ -190,6 +195,15 @@ beforeAll(async () => {
         },
       ])
     ),
+    "open-research": {
+      ...template([], "question", "Questions"),
+      workspaceDefinition: {
+        workspaceName: "Template",
+        workspaceSubtype: "open-research",
+        workspaceVisibility: "pod_visible",
+        profiles: [],
+      },
+    },
   };
   // Brings a new kind and nothing else: nothing waits for its person.
   h.templates.plain = {
@@ -211,6 +225,7 @@ beforeAll(async () => {
   research = await space("research", "research");
   library = await space("library", "library");
   plain = await space("plain", "plain");
+  unset = await space("open-research", "old-research", null);
   await reconcileWorkspacesToTemplates();
 }, 120_000);
 
@@ -237,6 +252,13 @@ describe("boot pass: a space whose own template is an overlay", () => {
       workspaceSubtype: "old-crm",
       workspaceVisibility: "private",
     });
+  });
+
+  it("a space with no stored visibility keeps none: a start does not choose one", async () => {
+    const settings = await settingsOf(unset);
+    // Its subtype waits for a yes, like the rest of what it already has.
+    expect(settings.workspaceSubtype).toBe("old-research");
+    expect(settings).not.toHaveProperty("workspaceVisibility");
   });
 });
 

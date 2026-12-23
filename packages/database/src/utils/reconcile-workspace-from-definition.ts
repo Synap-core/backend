@@ -43,7 +43,8 @@
  *   • Views are find-or-create-by-name (the create path blind-inserts → would
  *     duplicate every run); bento/flow views are skipped here (a bento comes
  *     only from the create path, when the template declares one).
- *   • Settings (capabilities/subtype/visibility) are merged additively.
+ *   • Settings (capabilities/subtype) are merged additively. Who can see the
+ *     space (`workspaceVisibility`) is never written: only its creation sets it.
  *
  * `dryRun: true` computes the full diff without writing — use it to preview.
  */
@@ -777,12 +778,14 @@ export async function reconcileWorkspaceFromDefinition(
     return !!accepted;
   };
 
-  // ── 1. Settings merge (capabilities / subtype / visibility) ────────────────
+  // ── 1. Settings merge (capabilities / subtype) ─────────────────────────────
+  // `workspaceVisibility` is not here on purpose: a template chooses it for the
+  // space it CREATES (`createWorkspaceFromDefinition`). From then on it is the
+  // people's setting, and no pass over an existing space writes it, not even
+  // when none is stored (absent reads as "members").
   const settingsPatch: Partial<WorkspaceSettings> = {};
   if (definition.workspaceSubtype)
     settingsPatch.workspaceSubtype = definition.workspaceSubtype;
-  if (definition.workspaceVisibility)
-    settingsPatch.workspaceVisibility = definition.workspaceVisibility;
   const nextCapabilities = nextWorkspaceCapabilities(
     (ws.settings as WorkspaceSettings | null)?.workspaceCapabilities,
     definition.workspaceCapabilities,
