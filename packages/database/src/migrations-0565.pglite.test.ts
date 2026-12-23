@@ -33,6 +33,8 @@ import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { eq } from "drizzle-orm";
 import { alias, getTableConfig, PgDialect } from "drizzle-orm/pg-core";
+import { pgliteSchemaDdl } from "../../api/src/__tests__/pglite-ddl.js";
+import { entities } from "./schema/entities.js";
 import {
   relations,
   RELATION_STATES,
@@ -57,33 +59,22 @@ const NEW_COLUMNS = [
   "replaced_by_link_id",
 ] as const;
 
-/** `relations` as it stood before 0565 (the columns the schema had). */
+/**
+ * `relations` as it stood before 0565: the table derived from the schema (never
+ * a hand copy), then the six columns 0565 adds taken off, then the 0239 unique
+ * indexes the old table carried.
+ */
 const PRE_0565_RELATIONS = `
-CREATE TABLE relations (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_id text NOT NULL,
-  workspace_id uuid,
-  source_entity_id uuid,
-  target_entity_id uuid,
-  source_kind text NOT NULL DEFAULT 'entity',
-  target_kind text NOT NULL DEFAULT 'entity',
-  source_cell_id uuid,
-  target_cell_id uuid,
-  type text NOT NULL,
-  metadata jsonb DEFAULT '{}',
-  created_by_kind text,
-  created_by_user_id text,
-  agent_user_id text,
-  source_proposal_id uuid,
-  correlation_id uuid,
-  created_at timestamptz NOT NULL DEFAULT now()
-);
+${pgliteSchemaDdl([relations])}
+ALTER TABLE relations
+${NEW_COLUMNS.map((c) => `  DROP COLUMN ${c}`).join(",\n")};
 ${M0239.slice(M0239.indexOf("CREATE UNIQUE INDEX"))}
 `;
 
 /** The baseline's `relations` section, up to its first plain index. */
+const RELATIONS_AT = BASELINE.indexOf('IF NOT EXISTS "relations"');
 const BASELINE_RELATIONS = BASELINE.slice(
-  BASELINE.indexOf('CREATE TABLE IF NOT EXISTS "relations"'),
+  BASELINE.lastIndexOf("CREATE", RELATIONS_AT),
   BASELINE.indexOf(
     'CREATE INDEX IF NOT EXISTS "relations_source_entity_id_idx"'
   )
@@ -141,7 +132,7 @@ beforeAll(async () => {
   await pg.exec(M0565);
 
   fresh = new PGlite();
-  await fresh.exec(`CREATE TABLE entities (id uuid PRIMARY KEY)`);
+  await fresh.exec(pgliteSchemaDdl([entities]));
   await fresh.exec(BASELINE_RELATIONS);
   await fresh.exec(M0565);
 }, 60_000);
@@ -154,9 +145,8 @@ describe("migration 0565 — relations keep their history", () => {
   it("non-vacuity: the fixtures are the real DDL", () => {
     expect(PRE_0565_RELATIONS).toContain("relations_entity_edge_ws_unique");
     expect(PRE_0565_RELATIONS).toContain("relations_entity_edge_pod_unique");
-    expect(BASELINE_RELATIONS).toContain(
-      'CREATE TABLE IF NOT EXISTS "relations"'
-    );
+    expect(BASELINE_RELATIONS).toContain('IF NOT EXISTS "relations"');
+    expect(BASELINE_RELATIONS.startsWith("CREATE")).toBe(true);
     expect(BASELINE_RELATIONS).toContain('"relations_state_check"');
     expect(M0565).toContain('ADD COLUMN IF NOT EXISTS "state"');
   });
