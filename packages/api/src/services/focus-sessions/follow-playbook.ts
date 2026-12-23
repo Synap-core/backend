@@ -137,6 +137,7 @@ import {
   FOLLOWED_VIA_METADATA_KEY,
   UNFOLLOWED_AT_METADATA_KEY,
 } from "./follow-markers.js";
+import { postRoomAskCards } from "./room-ask-card.js";
 export {
   FOLLOWED_AT_METADATA_KEY,
   FOLLOWED_VIA_ATTACH,
@@ -712,6 +713,13 @@ export async function followPlaybook(
     userId,
     workspaceId: session.workspaceId ?? null,
     slots: blockedByThisAttach,
+  });
+
+  await postRoomAskCards({
+    sessionId,
+    before: outputsBefore,
+    after: outputsAfter,
+    agentUserId,
   });
 
   // An AGENT's follow that landed person-owned slots (a playbook step declared

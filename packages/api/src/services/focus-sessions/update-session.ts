@@ -248,6 +248,7 @@ import {
   resolveOccurredAt,
   type Hold,
 } from "@synap-core/types/lifecycle";
+import { postRoomAskCards } from "./room-ask-card.js";
 
 export interface UpdateFocusSessionParams {
   sessionId: string;
@@ -4804,6 +4805,14 @@ const applySessionUpdate = async (
     notAsked,
     context: askContext,
     onFile: onFile.filter((f) => f.skipped),
+  });
+
+  // Its question cards in the room (`outputsBefore` empty = nothing posed).
+  await postRoomAskCards({
+    sessionId,
+    before: outputsBefore,
+    after: outputsAfter,
+    agentUserId,
   });
 
   // An AGENT that handed the person a slot tells them — once per session
