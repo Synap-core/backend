@@ -106,7 +106,6 @@ function podEngineOn(answers: {
   transcribe?: () => Response;
   is?: () => Response;
 }) {
-  vi.stubEnv("SYNAP_TRANSCRIPTION_ENGINE", "1");
   vi.stubEnv("TRANSCRIPTION_URL", "http://speech.test");
   fetchMock.mockImplementation(async (url: string) => {
     const answer =
@@ -122,7 +121,7 @@ function podEngineOn(answers: {
 
 beforeEach(() => {
   // The engine is off unless a test turns it on, whatever the shell says.
-  vi.stubEnv("SYNAP_TRANSCRIPTION_ENGINE", "");
+  vi.stubEnv("TRANSCRIPTION_URL", "");
   vi.stubGlobal("fetch", fetchMock);
   sourcesMock.mockResolvedValue(NO_SOURCES);
   settingsMock.mockResolvedValue({ order: [], allowCloud: true });

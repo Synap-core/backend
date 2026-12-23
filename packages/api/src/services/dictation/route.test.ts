@@ -43,7 +43,6 @@ function podEngine(
   transcribe: () => Response | Promise<Response>,
   health: () => Response = () => json(200, { ok: true, model: "small" })
 ) {
-  vi.stubEnv("SYNAP_TRANSCRIPTION_ENGINE", "1");
   vi.stubEnv("TRANSCRIPTION_URL", "http://speech.test/");
   fetchMock.mockImplementation(async (url: string) =>
     url === "http://speech.test/health" ? health() : transcribe()
@@ -65,7 +64,6 @@ const run = (options?: { signal?: AbortSignal }) =>
 
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
-  vi.stubEnv("SYNAP_TRANSCRIPTION_ENGINE", "");
   vi.stubEnv("TRANSCRIPTION_URL", "");
   settings([]);
   h.status.mockResolvedValue({ available: true, model: "w", provider: "groq" });

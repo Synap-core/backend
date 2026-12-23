@@ -27,8 +27,10 @@
  *                                        within {@link PROBE_TIMEOUT_MS} even
  *                                        while a clip is being written down.
  *
- * ON only with `SYNAP_TRANSCRIPTION_ENGINE=1` AND `TRANSCRIPTION_URL` in the
- * backend's environment; otherwise the engine is not listed at all.
+ * ON only when `TRANSCRIPTION_URL` is in the backend's environment (compose
+ * sets it from the operator's `SYNAP_TRANSCRIPTION_ENGINE=1` switch, the way
+ * the PDF engine's URL follows its switch); otherwise the engine is not
+ * listed at all. The backend reads the endpoint, never the switch.
  *
  * WHY PLAIN `fetch`: the engine IS a private address, which the public-fetch
  * door refuses by design. Its URL comes only from the operator's environment.
@@ -45,7 +47,6 @@ export type PodEngineStatus =
 
 /** The engine's base URL without a trailing slash, or null when it is off. */
 function podEngineBaseUrl(): string | null {
-  if (process.env.SYNAP_TRANSCRIPTION_ENGINE?.trim() !== "1") return null;
   return process.env.TRANSCRIPTION_URL?.trim().replace(/\/+$/, "") || null;
 }
 
