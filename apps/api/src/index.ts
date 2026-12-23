@@ -36,6 +36,7 @@ import {
   toSynapError,
   validateConfig,
 } from "@synap-core/core";
+import { TEMPLATE_LEVEL } from "@synap-core/core/template-level";
 import {
   appRouter,
   createContext as createApiContext,
@@ -402,6 +403,11 @@ app.get("/health", async (c) => {
     // Feature marks a client reads before it uses a newer door (0395:
     // "agent-seats"). Contract: @synap-core/types/device POD_FEATURES.
     features: POD_FEATURES,
+    // The lowest-level rule of the template catalog, said to the marketplace
+    // site (@synap-core/core/template-level). Its presence also says this pod
+    // installs a template by name (`POST /api/hub/packages/apply`, body
+    // `{_meta:{slug}}`): a pod without it makes an empty space of that body.
+    templateLevel: TEMPLATE_LEVEL,
     // Git SHA the running image was built from (see deploy/Dockerfile ARG
     // GIT_SHA -> ENV SYNAP_GIT_SHA, already surfaced on /status/release as
     // `buildStamp`). Repeated here so a single `curl /health` answers "is this

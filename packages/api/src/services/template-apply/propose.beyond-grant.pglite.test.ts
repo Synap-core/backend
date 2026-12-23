@@ -209,6 +209,7 @@ import {
   expandCatalogReference,
   PACKAGE_INSTALL_PERMISSION,
   proposeTemplateApply,
+  resolveCatalogReference,
   routeNamedInstall,
   type PackageApplyBody,
 } from "./propose.js";
@@ -543,6 +544,38 @@ describe("an app holding package.install may install a package (Add to my pod)",
       () => route(reference())
     );
     expect(r).toEqual({ kind: "unchanged" });
+  });
+
+  it("a person's own request by name reads the catalog's definition, never an empty space", async () => {
+    const ask = (raw: Record<string, unknown>) =>
+      resolveCatalogReference({
+        raw,
+        body: raw as unknown as PackageApplyBody,
+      });
+    expect(await ask(reference())).toEqual({
+      kind: "catalog",
+      definition: body(PACK),
+      version: PACK_VERSION,
+    });
+    // Content is installed as sent.
+    expect(await ask(body(PACK) as unknown as Record<string, unknown>)).toBe(
+      null
+    );
+    expect(await ask({ _meta: { slug: "not-in-any-catalog" } })).toEqual({
+      kind: "missing",
+      slug: "not-in-any-catalog",
+    });
+    expect(await ask(reference("creator-pack-1"))).toMatchObject({
+      kind: "missing",
+    });
+    // The copy built into the image may be older than what the catalog gives.
+    const listed = h.catalog.get(PACK)!;
+    h.catalog.set(PACK, { ...listed, source: "bundle" });
+    try {
+      expect(await ask(reference())).toMatchObject({ kind: "missing" });
+    } finally {
+      h.catalog.set(PACK, listed);
+    }
   });
 
   it("the space pin still holds for an update of a space it does not name", async () => {
