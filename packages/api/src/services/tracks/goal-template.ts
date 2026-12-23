@@ -27,6 +27,7 @@ import {
   goalTemplateStartProblems,
   readGoalTemplate,
 } from "../../schemas/goal-template.js";
+import { playbookDefinitionSchema } from "../../schemas/playbook-definition.js";
 import {
   MEASURE_CHECK_VERB,
   type MeasureOp,
@@ -99,10 +100,28 @@ function fillArguments(value: unknown, answers: Answers): unknown {
   return value;
 }
 
-const fillText = (text: string, answers: Answers): string =>
-  parseCommandTemplate(text).substitute(
-    Object.fromEntries(Object.entries(answers).map(([k, v]) => [k, String(v)]))
-  );
+/**
+ * Write the answers into one text. What the TEMPLATE names and nothing fills
+ * is refused: it would stay blank on the goal for good. Read with blank
+ * answers, so braces inside a person's own answer are never taken for it.
+ */
+function fillText(text: string, answers: Answers): string {
+  const template = parseCommandTemplate(text);
+  const written = (value: (v: Answers[string]) => string) =>
+    Object.fromEntries(
+      Object.entries(answers).map(([k, v]) => [k, value(v)] as const)
+    );
+  const { misses } = template.substituteWithMisses(written(() => ""));
+  if (misses.length > 0) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `This goal template cannot start: nothing fills ${misses
+        .map((m) => m.name)
+        .join(", ")} in "${text}".`,
+    });
+  }
+  return template.substituteWithMisses(written(String)).text;
+}
 
 /**
  * What a goal started from `playbook` holds: its end state and checks, and
@@ -199,12 +218,14 @@ export function goalContentFromTemplate(
  * reads the template again: the goal starts as it was approved, or as the
  * closed version was, whatever the template became since.
  */
-const goalOriginSchema = z.object({
-  playbookId: z.string().min(1),
-  version: z.number().int(),
-  goalTemplate: z.string(),
-  params: z.array(z.unknown()),
-});
+const goalOriginSchema = playbookDefinitionSchema
+  .pick({ goalTemplate: true })
+  .extend({
+    playbookId: z.string().min(1),
+    version: z.number().int(),
+    // As pinned: `readPlaybookParams` reads them, whatever wrote them.
+    params: z.array(z.unknown()),
+  });
 export type GoalOrigin = z.infer<typeof goalOriginSchema>;
 
 /** The origin a value holds, or `null` when it holds none that can be read. */
