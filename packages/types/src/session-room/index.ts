@@ -527,11 +527,15 @@ export interface RoomPlanStep {
 export type RoomProposalState =
   "pending" | "approved" | "rejected" | "withdrawn" | "expired";
 
-/** What every card of a proposal carries, plan or not. */
+/**
+ * What every card of a proposal carries, plan or not. Optional so a reader
+ * built before decided cards existed still compiles: an absent `state` is
+ * pending (the read always sends it; older reads listed pending ones only).
+ */
 export interface RoomProposalStanding {
-  state: RoomProposalState;
-  /** ISO: when it was decided; `null` while pending, or unread. */
-  decidedAt: string | null;
+  state?: RoomProposalState;
+  /** ISO: when it was decided; `null` (or absent) while pending, or unread. */
+  decidedAt?: string | null;
 }
 
 /** A plan: a proposal that creates child sessions. */
