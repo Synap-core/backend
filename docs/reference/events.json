@@ -2650,10 +2650,7 @@
       "label": "Needs you",
       "domain": "Focus sessions",
       "description": "An agent handed a session's person something: slots, a question, a relayed answer or an ask back from Later.",
-      "subject": {
-        "type": "focus_session",
-        "id": "the session"
-      },
+      "subject": { "type": "focus_session", "id": "the session" },
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
@@ -2672,34 +2669,17 @@
       "payloadSchema": {
         "type": "object",
         "properties": {
-          "sessionId": {
-            "type": "string"
-          },
+          "sessionId": { "type": "string" },
           "reason": {
             "type": "string",
             "enum": ["slots", "question", "relay", "back"]
           },
-          "labels": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "byAgent": {
-            "type": "boolean"
-          },
-          "agentUserId": {
-            "type": ["string", "null"]
-          },
-          "recipientUserId": {
-            "type": "string"
-          },
-          "channelId": {
-            "type": "string"
-          },
-          "text": {
-            "type": "string"
-          }
+          "labels": { "type": "array", "items": { "type": "string" } },
+          "byAgent": { "type": "boolean" },
+          "agentUserId": { "type": ["string", "null"] },
+          "recipientUserId": { "type": "string" },
+          "channelId": { "type": "string" },
+          "text": { "type": "string" }
         },
         "required": [
           "sessionId",
