@@ -661,7 +661,8 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
     // logEvent 48, append 26): a moved door or a broken walk fails here.
     // Doors keep moving from `emitSideEffects` to the durable `oweEvent`
     // (W-d1/W-d2), so the fan-out floor falls and the owe floor rises.
-    expect(result.sites.get("emitSideEffects") ?? 0).toBeGreaterThan(30);
+    // `proposal.created` is owed by the insert door now: 9 emits went.
+    expect(result.sites.get("emitSideEffects") ?? 0).toBeGreaterThan(20);
     expect(result.sites.get("recordDomainMutation") ?? 0).toBeGreaterThan(15);
     expect(result.sites.get("auditLog") ?? 0).toBeGreaterThan(120);
     expect(result.sites.get("logEvent") ?? 0).toBeGreaterThan(30);

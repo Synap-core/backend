@@ -96,7 +96,6 @@ import {
   IMPORT_SOURCE_VALUES,
 } from "@synap-core/types";
 import { createLogger } from "@synap-core/core";
-import { emitSideEffects } from "@synap/events";
 
 const logger = createLogger({ module: "structure-guideline-scanner" });
 
@@ -597,23 +596,6 @@ const dbDeps: StructureGuidelineScanDeps = {
       // and its lookup can never be on two different connections.
       db
     );
-
-    void emitSideEffects({
-      subjectType: "proposal",
-      action: "created",
-      subjectId: proposal.id,
-      userId: data.userId,
-      data: {
-        proposalStatus: "created",
-        targetType: "governance",
-        changeType: STRUCTURE_GUIDELINE_PROPOSAL_TYPE,
-      },
-    }).catch((err) => {
-      logger.warn(
-        { err, proposalId: proposal.id },
-        "structure-guideline-scanner: emitSideEffects failed (non-fatal)"
-      );
-    });
 
     logger.info(
       {

@@ -52,6 +52,7 @@ import { createLogger } from "@synap-core/core";
 import { candidateSlugs } from "./skills/template-skills.js";
 import { isPodAdmin } from "../utils/workspace-role.js";
 import { officialCatalogCondition } from "./capabilities/catalog-cache-query.js";
+import { leftAsIsWarnings } from "./template-apply/start-left-as-is.js";
 import { SOURCE_ID_PATTERN } from "@synap-core/types/marketplace-source";
 import {
   requiredLinkDebtByWorkspace,
@@ -313,7 +314,9 @@ export function templateLifecycleWarning(
       : `The "${packageSlug}" template was retired.${why} It has no replacement; this space keeps working but gets no updates.`;
   }
   if (lifecycle === "unlisted") {
-    return `The "${packageSlug}" template is no longer in the catalog. This space keeps working but gets no updates.`;
+    // Hidden from the public list or removed: the pod reads only that list, so
+    // it cannot tell which. Say what is true of both.
+    return `The "${packageSlug}" template is no longer offered to new pods. Yours keeps working; the catalog has no new versions of it.`;
   }
   return null;
 }
@@ -1008,7 +1011,10 @@ export interface TemplateStepFields {
   pendingDataChanges: PendingDataChanges | null;
   /** An agent's pending update of this space. `null` = none. */
   updateProposal: TemplateUpdateProposal | null;
-  /** Row warnings about the step itself (a read that could not be checked). */
+  /**
+   * Row warnings about the step itself: a read that could not be checked, a
+   * template the last start left as it is (`leaveAsIsAtStart`).
+   */
   stepWarnings: string[];
 }
 
@@ -1044,10 +1050,12 @@ export async function templateStepsByWorkspace(
       awaitingApproval,
       pendingDataChanges,
       updateProposal: proposalByWs.get(r.id) ?? null,
-      stepWarnings:
-        dataChanges.unchecked && pendingDataChanges
+      stepWarnings: [
+        ...(dataChanges.unchecked && pendingDataChanges
           ? [DATA_CHANGES_UNCHECKED_WARNING]
-          : [],
+          : []),
+        ...leftAsIsWarnings(r.id),
+      ],
     });
   }
   return out;

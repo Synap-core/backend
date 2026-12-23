@@ -147,7 +147,9 @@ export async function loadReadableDocument(
   const owned = view
     ? await db.query.documents.findFirst({
         columns: { workingState: false },
-        where: eq(documents.id, documentId),
+        // A deleted document is no one's: the scoped read above hides it, and
+        // so does this widening.
+        where: and(eq(documents.id, documentId), isNull(documents.deletedAt)),
       })
     : undefined;
   if (!owned) {
@@ -192,7 +194,7 @@ export async function loadReadableDocumentTitles(
   const owned = await db
     .select({ id: documents.id, title: documents.title })
     .from(documents)
-    .where(inArray(documents.id, viaView));
+    .where(and(inArray(documents.id, viaView), isNull(documents.deletedAt)));
   for (const d of owned) out.set(d.id, d.title);
   return out;
 }
@@ -435,6 +437,7 @@ async function isPodSharedDocument(
     .where(
       and(
         eq(documents.id, documentId),
+        isNull(documents.deletedAt),
         podSharedDocumentWhere(documents.workspaceId, documents.id, userId)
       )
     )

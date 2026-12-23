@@ -76,6 +76,12 @@ export interface SeedAdminUserResult {
    */
   workspaceId: string | null;
   alreadyExisted: boolean;
+  /**
+   * `workspaceId` is the general space made by THIS call: its caller gives it
+   * the `base` defaults (`reconcileBaseDefaults`), which a pod start does not
+   * create.
+   */
+  generalSpaceCreated?: true;
 }
 
 /** The Pod already has a different human or locally provisioned owner. */
@@ -1100,6 +1106,7 @@ export async function seedAdminUser(
         return {
           workspaceId: general.workspaceId,
           alreadyExisted: !!existingUser,
+          generalSpaceCreated: true as const,
         };
     }
     return { workspaceId: null, alreadyExisted: !!existingUser };

@@ -1195,6 +1195,13 @@ describe("what a space runs: lean answers (the machinery reads)", () => {
       { source: "shares", error: "refused" },
     ]);
     expect(JSON.stringify(answer)).not.toContain("pod.example");
+    expect(answer).not.toHaveProperty("homeHidden");
+  });
+
+  it("surfaces.of says a Home is set that the reader cannot open, never no Home", () => {
+    expect(
+      surfacesOfAnswer({ rows: [], unavailable: [], homeHidden: true })
+    ).toEqual({ rows: [], unavailable: [], homeHidden: true });
   });
 
   it("an answer without its list was not that read: it throws, never an empty space", () => {

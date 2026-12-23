@@ -5459,6 +5459,7 @@ CREATE TABLE IF NOT EXISTS "session_evaluations" (
   "user_id"        text NOT NULL,
   "workspace_id"   text,
   "criterion_key"  text NOT NULL,
+  "criterion"      jsonb,
   "attempt"        integer NOT NULL DEFAULT 1,
   "verdict"        text NOT NULL CHECK ("verdict" IN ('pass', 'fail', 'unmeasured')),
   "evaluator_kind" text NOT NULL CHECK ("evaluator_kind" IN ('evidence', 'capability', 'judge', 'human')),
@@ -7637,3 +7638,11 @@ CREATE INDEX IF NOT EXISTS "idx_needs_you_items_session"
   ON "needs_you_items" ("session_id");
 CREATE INDEX IF NOT EXISTS "idx_needs_you_items_open_group"
   ON "needs_you_items" ("user_id", "group_key") WHERE "settled_at" IS NULL;
+
+-- 0569: the cross-session cause of an item. Mirrors
+-- 0569_needs_you_items_cause_key.sql.
+ALTER TABLE "needs_you_items" ADD COLUMN IF NOT EXISTS "cause_key" text;
+
+CREATE INDEX IF NOT EXISTS "idx_needs_you_items_open_cause"
+  ON "needs_you_items" ("user_id", "cause_key")
+  WHERE "settled_at" IS NULL AND "cause_key" IS NOT NULL;

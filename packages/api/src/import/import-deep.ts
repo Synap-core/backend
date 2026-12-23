@@ -39,6 +39,10 @@ import {
   type ImportItem,
 } from "./import-items.js";
 import {
+  addImportChange,
+  type ImportChangedBy,
+} from "@synap-core/types/imports";
+import {
   copiesSource,
   countsAgainstNoteCap,
   DRAWN_FROM_NOTE_RELATION,
@@ -195,6 +199,12 @@ export interface DeepStructureStats {
   inventedFieldsDropped: number;
   /** `model kind>kept kind` → count: a concept typed person, a link typed website. */
   kindCorrected: Record<string, number>;
+  /**
+   * What the import's rules changed on a record that is still made, by op
+   * ref, each with its reason (`ImportChangedBy`): filed on the proposal as
+   * `data.changedBy` for the review to show.
+   */
+  changedBy: ImportChangedBy;
   /** Source-note provenance entities created (one per processed note). */
   sourceDocCount: number;
   /** The workspace the model most often suggested these notes belong in. */
@@ -770,6 +780,7 @@ export async function deepStructureImportItems(
   let extractedExcerptRejected = 0;
   let inventedFieldsDropped = 0;
   const kindCorrected: Record<string, number> = {};
+  const changedBy: ImportChangedBy = {};
   const recordSourceFileByRef = new Map<string, string>();
   // A note's frontmatter `aliases` name the same subject: a record drawn out
   // under an alias takes the note's own name (so "Marie" and "Marie Dupont"
@@ -993,6 +1004,13 @@ export async function deepStructureImportItems(
           verdict.description
         )
           describeSourceNote(operations, srcRef, verdict.description);
+        // The note took the stand-in's description: said on the note's card.
+        if (
+          verdict.dropReason === "restates-note" &&
+          srcRef &&
+          verdict.description
+        )
+          addImportChange(changedBy, srcRef, "restatement-folded");
         continue;
       }
       if (verdict.copiedSection) sectionCopiesRemoved++;
@@ -1010,6 +1028,7 @@ export async function deepStructureImportItems(
       if (existing) {
         // First wins: do NOT re-home the original create_entity op.
         duplicatesMerged++;
+        addImportChange(changedBy, existing, "duplicate-merged");
         localToRef.set(e.tempId, existing);
         continue;
       }
@@ -1042,6 +1061,18 @@ export async function deepStructureImportItems(
         continue;
       }
       if (sourceFile) recordSourceFileByRef.set(ref, sourceFile);
+      // What the rules changed on this record, and why: shown on its card.
+      if (verdict.retypedFrom)
+        addImportChange(changedBy, ref, "kind-corrected", {
+          from: verdict.retypedFrom,
+          to: verdict.slug,
+        });
+      if (verdict.copiedSection)
+        addImportChange(changedBy, ref, "section-copy-removed");
+      if (verdict.inventedFields.length > 0)
+        addImportChange(changedBy, ref, "invented-fields-dropped", {
+          fields: verdict.inventedFields,
+        });
 
       // Body precedence: the model's own `content` field (prompt rule 12 — the
       // entity's long-form prose) FIRST; then a "whole note" fallback title;
@@ -1303,6 +1334,7 @@ export async function deepStructureImportItems(
       extractedExcerptRejected,
       inventedFieldsDropped,
       kindCorrected,
+      changedBy,
       sourceDocCount,
       suggestedWorkspaceId,
       byType,

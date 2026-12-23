@@ -47,6 +47,9 @@ import { resolveWaitKindState, type UnitTone } from "@synap-core/types/units";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 
 /** The holder's agent, as the holder names it (`HolderAgent`). */
+/** Who runs a playbook run that names no agent: Synap AI itself. */
+export const EXECUTOR_SYNAP_AI = "Synap AI, for this playbook";
+
 export interface HolderAgentLike {
   agentUserId: string;
   name: string | null;
@@ -86,6 +89,16 @@ export interface HolderLike {
   since: string | null;
   agent: HolderAgentLike | null;
   runner: HolderRunnerLike | null;
+  /**
+   * The session's newest playbook run, when it ran more recently than the
+   * agent's runner: who actually runs it. The `agent` stays the one it was
+   * handed to. Absent on an older pod.
+   */
+  executor?: {
+    agentUserId: string | null;
+    name: string | null;
+    status: string;
+  };
 }
 
 export type HolderSectionLike =
@@ -246,6 +259,18 @@ export function sessionRunView(
   if (!section || section.status !== "ok") return { kind: "failed" };
   const { holder } = section;
   const agent = holder.agent;
+  // A playbook run turning under its own executor: it is who runs it, by the
+  // name the run carries, else "Synap AI, for this playbook".
+  const executor = holder.executor;
+  const whoRuns = (a: HolderAgentLike): RunAgent =>
+    executor
+      ? {
+          id: executor.agentUserId ?? "synap-ai",
+          name:
+            executor.name?.trim() ||
+            (executor.agentUserId ? runAgent(a).name : EXECUTOR_SYNAP_AI),
+        }
+      : runAgent(a);
   if (!agent)
     return open && holder.kind === "nobody" && holder.reason === "no_agent"
       ? { kind: "unhanded" }
@@ -253,8 +278,8 @@ export function sessionRunView(
   if (holder.waitKind === "agent_not_running") {
     return {
       kind: "not_running",
-      agent: runAgent(agent),
-      computer: runComputer(agent),
+      agent: whoRuns(agent),
+      computer: executor ? null : runComputer(agent),
       tone: resolveWaitKindState(holder.waitKind).tone,
       label: resolveWaitKindLabel(holder.waitKind),
       since: holder.since,
@@ -271,13 +296,24 @@ export function sessionRunView(
     };
   }
   const runner = holder.runner;
+  // The run waits on the person's answer: its executor is live, asking.
+  if (executor && !runner && holder.waitKind === "answer") {
+    return {
+      kind: "live",
+      agent: whoRuns(agent),
+      computer: null,
+      tone: resolveWaitKindState(holder.waitKind).tone,
+      label: resolveWaitKindLabel(holder.waitKind),
+      since: holder.since,
+    };
+  }
   if (!runner) {
     // Working by the roster's live rule, with no runner row to name.
     if (holder.waitKind === "agent_work") {
       return {
         kind: "live",
-        agent: runAgent(agent),
-        computer: runComputer(agent),
+        agent: whoRuns(agent),
+        computer: executor ? null : runComputer(agent),
         tone: resolveWaitKindState(holder.waitKind).tone,
         label: resolveWaitKindLabel(holder.waitKind),
         since: holder.since,
@@ -288,19 +324,19 @@ export function sessionRunView(
     if (open && holder.waitKind === "agent_stopped") {
       return {
         kind: "starting",
-        agent: runAgent(agent),
-        computer: runComputer(agent),
+        agent: whoRuns(agent),
+        computer: executor ? null : runComputer(agent),
         tone: resolveWaitKindState("agent_work").tone,
       };
     }
     return { kind: "none" };
   }
   if (runner.live) {
-    const computer = runComputer(agent);
+    const computer = executor ? null : runComputer(agent);
     const took = runner.tookOver;
     return {
       kind: "live",
-      agent: runAgent(agent),
+      agent: whoRuns(agent),
       computer,
       tone: resolveWaitKindState(holder.waitKind).tone,
       label:
@@ -320,8 +356,8 @@ export function sessionRunView(
   }
   return {
     kind: "ended",
-    agent: runAgent(agent),
-    computer: runComputer(agent),
+    agent: whoRuns(agent),
+    computer: executor ? null : runComputer(agent),
     ...lastRunOf(runner),
   };
 }

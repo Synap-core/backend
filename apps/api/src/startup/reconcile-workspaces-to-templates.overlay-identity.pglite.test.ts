@@ -75,6 +75,7 @@ vi.mock("@synap/api", async () => ({
   applyTemplateRules: async () => [],
   templateRulesConverged: () => true,
   reconcileBaseDefaults: async () => "unchanged",
+  leaveAsIsAtStart: () => false,
   finishBootConvergence: async () => ({
     versionStamped: true,
     packsRecorded: 0,

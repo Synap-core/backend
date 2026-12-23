@@ -7,7 +7,7 @@
  *
  *   1. the WRITER calls `notifyPodWideProposal` directly, and
  *   2. the `pod-wide-proposal-notify` reactor lands in the SAME helper off the
- *      writer's `proposal.created` side effect (that reactor exists so a writer
+ *      writer's `proposal.created` fact (that reactor exists so a writer
  *      in `@synap/jobs`, which cannot import this package, is notified at all).
  *
  * `notifyPodWideProposal` carries a durable idempotency guard keyed on
@@ -18,24 +18,30 @@
  * `dev.plan_approval` and again on a peer's.
  *
  * The fix is sequencing, not a new guard: run the direct fan-out to COMPLETION
- * first, then emit — so the reactor has a row to find. The durable guard is
- * still what makes it safe; this only stops the two arms from racing.
+ * first, then deliver the owed fact, so the reactor has a row to find. The
+ * durable guard is still what makes it safe; this only stops the arms racing.
+ *
+ * The fact itself is OWED by `insertPendingProposal`, in the insert's
+ * transaction: nothing here emits it, so no writer can lose it. Delivering it
+ * here only keeps the order and the latency; the outbox listener delivers a
+ * fact this misses (a fan-out slower than its age floor is the one window in
+ * which the two arms can still meet).
  *
  * ── WHY A HELPER RATHER THAN THE SAME FIX FIVE TIMES ───────────────────────
  * Five writers file pod-wide proposals (`permission-check`'s
  * `notifyProposalCreated`, and the four governance recommenders/wardens). Each
- * had its own `void notifyPodWideProposal(...)` + `void emitSideEffects(...)`
- * pair, and an ordering rule copied five times is a rule that will be half-true
+ * had its own `void notifyPodWideProposal(...)` + emit pair, and an ordering rule copied five times is a rule that will be half-true
  * within a release. `notify-pod-wide-proposal-ordering.tripwire.test.ts` derives
  * the caller set by scanning source and fails if any file other than this one
  * calls `notifyPodWideProposal` directly.
- *
- * The emit stays FIRE-AND-FORGET, as it was at every call site: it feeds
- * automations, never the human's bell, and nothing may wait on it.
  */
 
-import { emitSideEffects } from "@synap/events";
+import { db, listUndeliveredOwedOf } from "@synap/database";
+import { dispatchOwed } from "@synap/events";
+import { createLogger } from "@synap-core/core";
 import { notifyPodWideProposal } from "./notify-pod-wide-proposal.js";
+
+const logger = createLogger({ module: "notify-proposal-created-ordered" });
 
 /** The pod-wide fan-out's arguments — see `notifyPodWideProposal`. */
 export interface PodWideProposalNotification {
@@ -48,18 +54,6 @@ export interface PodWideProposalNotification {
   sessionId?: string | null;
 }
 
-/**
- * The `proposal.created` side effect, minus the two constants this door owns.
- * Keeping `subjectType`/`action` here is what makes "the emit the reactor
- * listens for" a single spelling rather than five.
- */
-export interface ProposalCreatedSideEffect {
-  subjectId: string;
-  userId: string;
-  workspaceId?: string | null;
-  data?: Record<string, unknown>;
-}
-
 export async function notifyProposalCreatedOrdered(opts: {
   /**
    * The pod-wide fan-out, or `null` when there is nothing to fan out: a
@@ -68,28 +62,34 @@ export async function notifyProposalCreatedOrdered(opts: {
    * row already notified when it was first filed.
    */
   podWide: PodWideProposalNotification | null;
-  /** Emitted AFTER the fan-out. `null` ⇒ this writer emits nothing. */
-  sideEffect: ProposalCreatedSideEffect | null;
-  /** Reported rather than swallowed — the emit is best-effort, not invisible. */
-  onEmitError?: (err: unknown) => void;
+  /**
+   * The proposal whose owed `proposal.created` to deliver AFTER the fan-out
+   * (a dedup hit owed nothing: there is nothing left to deliver).
+   */
+  proposalId: string;
 }): Promise<void> {
   // AWAITED, and first. That is the whole ordering rule. `notifyPodWideProposal`
   // never throws (it logs its own failures non-fatally), so this cannot fail the
   // caller's write.
   if (opts.podWide) await notifyPodWideProposal(opts.podWide);
 
-  const sideEffect = opts.sideEffect;
-  if (!sideEffect) return;
-  // Promise.resolve(...) so a SYNCHRONOUS throw or a non-promise return from the
-  // emitter (a bare vi.fn() in tests, a future sync implementation) still reaches
-  // onEmitError instead of escaping the seam or throwing on `.catch`.
-  void Promise.resolve()
-    .then(() =>
-      emitSideEffects({
-        subjectType: "proposal",
-        action: "created",
-        ...sideEffect,
-      })
-    )
-    .catch((err) => opts.onEmitError?.(err));
+  // Not awaited: the fact is durable already, only its latency rides on this.
+  void deliverOwedCreated(opts.proposalId);
+}
+
+/** Deliver a proposal's owed `proposal.created` now. Never throws. */
+export async function deliverOwedCreated(proposalId: string): Promise<void> {
+  try {
+    const ids = await listUndeliveredOwedOf(
+      db,
+      `proposal:${proposalId}`,
+      "proposal.created.completed"
+    );
+    if (ids.length > 0) await dispatchOwed(ids);
+  } catch (err) {
+    logger.warn(
+      { err, proposalId },
+      "proposal.created not delivered inline — left owed for the outbox"
+    );
+  }
 }

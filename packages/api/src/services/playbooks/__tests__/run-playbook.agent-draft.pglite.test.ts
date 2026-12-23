@@ -31,6 +31,7 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
   dispatched: [] as Array<Record<string, unknown>>,
+  instantiated: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -79,6 +80,7 @@ vi.mock("../playbook-lifecycle.js", async (importOriginal) => {
         agentIds?: string[];
         metadata?: unknown;
       }) => {
+        h.instantiated.push(i as Record<string, unknown>);
         const id = randomUUID();
         await h.client!.query(
           `insert into focus_sessions (id, user_id, workspace_id, goal, status, playbook_id, origin, agent_ids, metadata, expected_outputs, started_at, updated_at, created_at)
@@ -98,6 +100,29 @@ vi.mock("../playbook-lifecycle.js", async (importOriginal) => {
     ),
   };
 });
+// The goal a run is filed into: its own suite reads it for real.
+vi.mock("../../tracks/tracks-service.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  resolveTrackFiling: async (p: { trackId: string }) => ({
+    trackId: p.trackId,
+    projectId: "55555555-5555-4555-8555-555555555555",
+    trackStage: null,
+    trackName: "Migrate the site",
+    methodParams: undefined,
+    goal: {
+      id: p.trackId,
+      name: "Migrate the site",
+      userId: PERSON,
+      criteria: [
+        {
+          key: "pages",
+          statement: "All 12 pages migrated",
+          check: { kind: "judge" },
+        },
+      ],
+    },
+  }),
+}));
 vi.mock("../executors/registry.js", () => ({
   resolveExecutor: () => ({
     run: async (ctx: Record<string, unknown>) => {
@@ -210,6 +235,49 @@ beforeEach(async () => {
   await h.client!.exec(
     "delete from focus_sessions; delete from channels; delete from playbook_runs;"
   );
+});
+
+describe("a run names the goal criterion it works on", () => {
+  const run = (extra: object) =>
+    runPlaybook({
+      playbookId: PLAYBOOK,
+      workspaceId: WS,
+      userId: PERSON,
+      agentUserId: AGENT,
+      ...extra,
+    });
+  const trackId = "66666666-6666-4666-8666-666666666666";
+
+  it("its session is born with the goal's criterion, never required", async () => {
+    h.instantiated.length = 0;
+    await run({ trackId, goalCriterionKeys: ["pages"] });
+    expect(h.instantiated[0]).toMatchObject({
+      trackId,
+      criteria: [
+        {
+          key: "pages",
+          statement: "All 12 pages migrated",
+          check: { kind: "judge" },
+          required: false,
+          fromGoal: trackId,
+        },
+      ],
+    });
+    // CONTROL: none named, the playbook's own list applies.
+    await run({ trackId });
+    expect(h.instantiated[1]).not.toHaveProperty("criteria");
+  });
+
+  it("an unknown key, or no goal to look in, starts nothing", async () => {
+    h.instantiated.length = 0;
+    await expect(
+      run({ trackId, goalCriterionKeys: ["speed"] })
+    ).rejects.toThrow(/Its criteria: pages\./);
+    await expect(run({ goalCriterionKeys: ["pages"] })).rejects.toThrow(
+      /trackId/
+    );
+    expect(h.instantiated).toEqual([]);
+  });
 });
 
 describe("B6 — an agent's direct run waits for the person's acceptance", () => {

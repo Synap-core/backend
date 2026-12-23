@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { KratosFlow, KratosUiNode } from "../../../lib/kratos-flow";
+import { cloudNotice } from "../../../lib/cloud-sign-in";
 import { PasskeyCancelled } from "../../../lib/passkey";
 import {
   JOIN_FAILED,
@@ -28,6 +29,14 @@ function flow(id: string, nodes: KratosUiNode[], messages: string[] = []) {
   } satisfies KratosFlow;
 }
 const stepOne = flow("f1", []);
+/** What a pod whose Kratos runs Synap Cloud lists: the `cp` provider button. */
+const cloudFlow = flow("f1", [
+  {
+    type: "input",
+    group: "oidc",
+    attributes: { name: "provider", type: "submit", value: "cp" },
+  },
+]);
 const stepTwo = flow("f1b", [input("passkey_create_data", '{"x":1}')]);
 
 function deps(over: Partial<JoinDeps> = {}): JoinDeps {
@@ -146,8 +155,11 @@ describe("joinWithPasskey", () => {
 });
 
 describe("joinWithSynapCloud", () => {
+  const withCloud = (over: Partial<JoinDeps> = {}) =>
+    deps({ createFlow: vi.fn(async () => ({ flow: cloudFlow })), ...over });
+
   it("submits the cp provider with the invite and follows the redirect", async () => {
-    const d = deps();
+    const d = withCloud();
     expect(
       await joinWithSynapCloud(
         { token: "tok-1", returnTo: PASSKEY.returnTo },
@@ -163,7 +175,7 @@ describe("joinWithSynapCloud", () => {
   });
 
   it("a failed submit is a refusal with a way out", async () => {
-    const d = deps({
+    const d = withCloud({
       submit: vi.fn(async () => ({
         kind: "error" as const,
         error: { message: "" },
@@ -172,6 +184,98 @@ describe("joinWithSynapCloud", () => {
     expect(
       await joinWithSynapCloud({ token: "t", returnTo: PASSKEY.returnTo }, d)
     ).toEqual({ kind: "refused", message: JOIN_FAILED });
+  });
+
+  it("a flow with no Cloud provider is cloud-off, and nothing is submitted", async () => {
+    // Kratos' oidc method is off: its flow lists no provider button.
+    const d = deps({ createFlow: vi.fn(async () => ({ flow: stepOne })) });
+    expect(
+      await joinWithSynapCloud({ token: "t", returnTo: PASSKEY.returnTo }, d)
+    ).toEqual({ kind: "cloud-off" });
+    expect(d.submit).not.toHaveBeenCalled();
+  });
+
+  it("a flow that lists other providers but not cp is cloud-off too", async () => {
+    const github = flow("f1", [
+      {
+        type: "input",
+        group: "oidc",
+        attributes: { name: "provider", type: "submit", value: "github" },
+      },
+    ]);
+    const d = deps({ createFlow: vi.fn(async () => ({ flow: github })) });
+    expect(
+      await joinWithSynapCloud({ token: "t", returnTo: PASSKEY.returnTo }, d)
+    ).toEqual({ kind: "cloud-off" });
+  });
+
+  it("Kratos' 404 'disabled by system administrator' on the submit is cloud-off, not a raw error", async () => {
+    const d = withCloud({
+      submit: vi.fn(async () => ({
+        kind: "error" as const,
+        error: {
+          code: 404,
+          message: "The requested resource could not be found",
+          reason:
+            "This endpoint was disabled by system administrator. Please check your url or contact the system administrator to enable it.",
+        },
+      })),
+    });
+    expect(
+      await joinWithSynapCloud({ token: "t", returnTo: PASSKEY.returnTo }, d)
+    ).toEqual({ kind: "cloud-off" });
+  });
+
+  it("any other 404 (an unknown flow) stays a refusal: only 'disabled' means the method is off", async () => {
+    const d = withCloud({
+      submit: vi.fn(async () => ({
+        kind: "error" as const,
+        error: { code: 404, message: "", reason: "Unknown flow." },
+      })),
+    });
+    expect(
+      (await joinWithSynapCloud({ token: "t", returnTo: PASSKEY.returnTo }, d))
+        .kind
+    ).toBe("refused");
+  });
+
+  it("an already-signed-in browser still re-reads who, before any Cloud check", async () => {
+    const d = deps({
+      createFlow: vi.fn(async () => ({
+        existingSession: {
+          id: "s",
+          active: true,
+          identity: { id: "i" },
+        },
+      })) as unknown as JoinDeps["createFlow"],
+    });
+    expect(
+      (await joinWithSynapCloud({ token: "t", returnTo: PASSKEY.returnTo }, d))
+        .kind
+    ).toBe("signed-in");
+  });
+});
+
+describe("cloudNotice: who is told why Cloud is not offered", () => {
+  const off = (reason: string | null) => ({
+    available: false,
+    issuerUrl: null,
+    reason: reason as never,
+  });
+
+  it("tells the invitee when the admin turned it off or it is broken", () => {
+    expect(cloudNotice(off("turned_off"))).toBe("turned_off");
+    expect(cloudNotice(off("sign_in_unavailable"))).toBe("sign_in_unavailable");
+  });
+
+  it("says nothing on a pod that never set Cloud up, when it is on, or when the read failed", () => {
+    expect(cloudNotice(off("not_configured"))).toBeNull();
+    expect(cloudNotice(off("issuer_not_approved"))).toBeNull();
+    expect(cloudNotice(off(null))).toBeNull();
+    expect(
+      cloudNotice({ available: true, issuerUrl: "https://x", reason: null })
+    ).toBeNull();
+    expect(cloudNotice(null)).toBeNull();
   });
 });
 

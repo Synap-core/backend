@@ -43,6 +43,7 @@ import {
   db,
   eq,
   and,
+  isNull,
   documents,
   focusSessions,
   users,
@@ -160,7 +161,8 @@ export async function loadPatchDocument(
       refreshAutomationId: documents.refreshAutomationId,
     })
     .from(documents)
-    .where(eq(documents.id, documentId))
+    // A deleted document takes no edit (its undo window keeps the row).
+    .where(and(eq(documents.id, documentId), isNull(documents.deletedAt)))
     .limit(1);
   if (!doc) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Document not found" });

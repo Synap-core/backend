@@ -81,7 +81,8 @@ export async function loadSignableDocument(
   }
 
   const doc = await db.query.documents.findFirst({
-    where: eq(documents.id, documentId),
+    // A deleted document serves no bytes (its blobs stay for the undo window).
+    where: and(eq(documents.id, documentId), isNull(documents.deletedAt)),
     columns: { id: true, userId: true, storageKey: true, mimeType: true },
   });
   if (!doc) return undefined;

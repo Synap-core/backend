@@ -79,6 +79,7 @@ vi.mock("@synap/database", () => {
     // doors at load.
     registerMessageFactDoor: () => undefined,
     registerWaitFactDoor: () => undefined,
+    registerProposalFactDoor: () => undefined,
   };
 });
 

@@ -6,10 +6,10 @@
  * real Postgres (PGlite). Before, `emitProposalReviewed` emitted it after
  * the commit, fire-and-forget, and a crash or a queue outage lost it.
  *
- *  - an approval / a rejection of a proposal in a space owes ONE fact, in
- *    the shape its delivery fans out (`delivery: "full"`);
- *  - a self-move, any other move, a pod-wide proposal, or a workspace id
- *    that is not a uuid owes none (and the move itself still happens);
+ *  - an approval / a rejection owes ONE fact, in the shape its delivery fans
+ *    out (`delivery: "full"`), pod-wide ones too (with no workspace, as for a
+ *    workspace id that is not a uuid);
+ *  - a self-move or any other move owes none (and still happens);
  *  - inside a caller's transaction, a rollback takes the move AND the fact.
  *
  * Negative control: drop the review CTE from `transitionProposal` and the
@@ -163,26 +163,24 @@ describe("a proposal's review owes its fact in the move's statement", () => {
     }
   );
 
-  it("a pod-wide proposal owes none (the emit never fired for one), and still moves", async () => {
-    const id = await proposal("pending", null);
+  it.each([
+    ["a pod-wide proposal", null],
+    ["a workspace id that is not a uuid", "not-a-uuid"],
+  ])("%s owes its fact with no workspace", async (_label, workspace) => {
+    const id = await proposal("pending", workspace);
     await transitionProposal(db, {
       to: "approved",
       set: { reviewedBy: REVIEWER },
       where: eq(schema.proposals.id, id),
     });
     expect(await statusOf(id)).toBe("approved");
-    expect(await owedFacts(id)).toEqual([]);
-  });
-
-  it("a workspace id that is not a uuid owes none and never breaks the move", async () => {
-    const id = await proposal("pending", "not-a-uuid");
-    await transitionProposal(db, {
-      to: "rejected",
-      set: { reviewedBy: REVIEWER },
-      where: eq(schema.proposals.id, id),
-    });
-    expect(await statusOf(id)).toBe("rejected");
-    expect(await owedFacts(id)).toEqual([]);
+    expect(await owedFacts(id)).toEqual([
+      expect.objectContaining({
+        type: "proposal.approved.completed",
+        user_id: REVIEWER,
+        workspace_id: null,
+      }),
+    ]);
   });
 
   it("inside a caller's transaction, the rollback takes the move AND the fact", async () => {

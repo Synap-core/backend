@@ -86,6 +86,18 @@ describe("validatePlanOperations", () => {
     );
   });
 
+  it("a planned session that names goal criteria is told it cannot, never stripped in silence", () => {
+    const step = { op: "create_session" as const, ref: "s3", goal: "x" };
+    // The capture tool takes loose steps: a field the type does not have.
+    const named = { ...step, goalCriterionKeys: ["cov"] };
+    expect(messages([named])).toEqual([
+      expect.stringMatching(
+        /cannot name its goal's criteria \(goalCriterionKeys\).*update_session/
+      ),
+    ]);
+    expect(messages([step])).toEqual([]);
+  });
+
   it("reports EVERY problem at once: unknown ref, both ref+id, over-long title, empty goal, bad UUID", () => {
     const out = messages([
       {
@@ -536,6 +548,61 @@ describe("validatePlanOperations — a wait on one arm of a decision", () => {
         option: "Fund A",
       }),
     ]);
+  });
+});
+
+describe("validatePlanOperations — a space step", () => {
+  const space = (extra: Record<string, unknown>): CompositeProposalOperation =>
+    ({
+      op: "create_workspace",
+      ref: "ws",
+      name: "Pensée",
+      ...extra,
+    }) as CompositeProposalOperation;
+
+  it("accepts a description and relation types the apply reads", () => {
+    expect(
+      messages([
+        space({
+          description: "Le point central",
+          relationDefs: [
+            {
+              slug: "supports",
+              displayName: "soutient",
+              inverseLabel: "soutenue par",
+            },
+            {
+              slug: "same_as",
+              displayName: "même idée que",
+              isDirectional: false,
+            },
+          ],
+        }),
+      ])
+    ).toEqual([]);
+  });
+
+  it("refuses a key the apply would drop, by name, instead of passing it", () => {
+    const out = messages([space({ purpose: "x", persona: "y" })]);
+    expect(out.some((m) => m.includes("no `purpose`"))).toBe(true);
+    expect(out.some((m) => m.includes("no `persona`"))).toBe(true);
+  });
+
+  it("refuses a malformed or repeated relation type", () => {
+    const out = messages([
+      space({
+        relationDefs: [
+          { slug: "Bad Slug", displayName: "x" },
+          { slug: "ok", displayName: "" },
+          { slug: "ok", displayName: "twice" },
+          { slug: "k", displayName: "k", colour: "red" },
+        ],
+      }),
+    ]);
+    expect(out.join("\n")).toMatch(/relationDefs\[0\]\.slug must match/);
+    expect(out.join("\n")).toMatch(/relationDefs\[1\] needs a `displayName`/);
+    expect(out.join("\n")).toMatch(/"ok" is declared twice/);
+    expect(out.join("\n")).toMatch(/relationDefs\[3\] has no `colour`/);
   });
 });
 
