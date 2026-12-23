@@ -169,7 +169,6 @@ function parsePacks(v: unknown): TemplatePackEntry[] | undefined {
       // Legacy wrote "" for "recorded without a version".
       version: str(e.version) ?? null,
       installedAt: typeof e.installedAt === "string" ? e.installedAt : "",
-      ...(e.firstInstall === true ? { firstInstall: true as const } : {}),
       ...(e.off !== undefined ? { off: parseOff(e.off) } : {}),
     });
   }
@@ -336,14 +335,6 @@ export function mergeTemplateState(
   return out;
 }
 
-function isFirstInstallRecord(
-  existing: TemplatePackEntry | undefined,
-  pack: { version?: string | null }
-): boolean {
-  if (existing) return existing.firstInstall === true && !pack.version;
-  return !pack.version;
-}
-
 /**
  * Upsert a pack into a pack list (by slug). `version: undefined` keeps the
  * entry's previous version (recorded, not earned); the first `installedAt`
@@ -363,12 +354,6 @@ export function withPack(
         ? (existing?.version ?? null)
         : (pack.version ?? null),
     installedAt: existing?.installedAt ?? now,
-    // A NEW entry recorded with no version is a first install in progress; it
-    // stays so until a version lands. An entry that already existed keeps what
-    // it had (an old pack recorded without a version is NOT a first install).
-    ...(isFirstInstallRecord(existing, pack)
-      ? { firstInstall: true as const }
-      : {}),
     ...(existing?.off !== undefined ? { off: existing.off } : {}),
   };
   return [...list.filter((p) => p.slug !== pack.slug), entry];
@@ -426,7 +411,6 @@ export function legacyMirror(t: TemplateState): {
       slug: p.slug,
       version: p.version ?? "",
       installedAt: p.installedAt,
-      ...(p.firstInstall ? { firstInstall: true } : {}),
     }));
   else remove.push("installedPacks");
   return { set, remove };

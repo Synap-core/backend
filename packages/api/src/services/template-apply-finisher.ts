@@ -357,7 +357,7 @@ async function finishTemplateApplyOutcome(
         !!hold &&
         !!pendingPack &&
         !!current?.packs?.some(
-          (p) => p.slug === pendingPack.slug && !p.firstInstall
+          (p) => p.slug === pendingPack.slug && !!p.version
         );
       const pack =
         pendingPack && packHeld
