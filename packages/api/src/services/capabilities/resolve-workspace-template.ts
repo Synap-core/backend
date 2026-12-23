@@ -45,6 +45,7 @@
  */
 
 import { db, and, eq } from "@synap/database";
+import { TEMPLATE_LEVEL_HEADERS } from "@synap-core/core/template-level";
 import { cpCatalogCache } from "@synap/database/schema";
 import {
   officialCatalogAtAnyAddress,
@@ -164,6 +165,7 @@ async function fetchFullDefinitionResilient(
     : `${source}/api/packages/${encodeURIComponent(slug)}`;
   try {
     const res = await fetch(url, {
+      headers: TEMPLATE_LEVEL_HEADERS,
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
     if (!res.ok) return null;
