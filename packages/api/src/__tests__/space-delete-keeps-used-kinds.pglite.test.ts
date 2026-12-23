@@ -80,7 +80,7 @@ async function kind(
   const id = randomUUID();
   await q(
     `insert into profiles (id, slug, display_name, scope, workspace_id, profile_kind, entity_scope, origin, owner_kind, owner_id, parent_profile_id)
-     values ($1, $2, $2, $3, $4, $5, $6, 'template', 'workspace', $4::text, $7)`,
+     values ($1, $2, $2, $3, $4, $5, $6, 'template', 'workspace', $8, $7)`,
     [
       id,
       slug,
@@ -89,6 +89,7 @@ async function kind(
       over.profileKind ?? "kind",
       over.profileKind === "role" ? "workspace" : "pod",
       over.parent ?? null,
+      home,
     ]
   );
   await q(
@@ -106,7 +107,7 @@ async function record(
   const id = randomUUID();
   await q(
     `insert into entities (id, user_id, workspace_id, type, title, profile_id)
-     select $1, $2, $3, slug, 'A record', id from profiles where id = $4`,
+     select $1::uuid, $2::text, $3::uuid, slug, 'A record', id from profiles where id = $4`,
     [id, userId, workspaceId, profileId]
   );
   return id;
