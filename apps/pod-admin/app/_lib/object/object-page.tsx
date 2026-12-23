@@ -42,6 +42,12 @@ export interface ObjectPageProps {
   rail?: ReactNode;
   /** The rail's accessible name. */
   railLabel?: string;
+  /**
+   * Draw wide with no rail (`consoleWidth`, `openWidth`): a tab of a page
+   * whose other tab has one (a goal's Home beside its Progress), so the page
+   * keeps its width when the tab changes.
+   */
+  wide?: boolean;
   advanced?: {
     ids: AdvancedId[];
     raw?: unknown;

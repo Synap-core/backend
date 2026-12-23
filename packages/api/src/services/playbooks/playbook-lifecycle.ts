@@ -1058,10 +1058,11 @@ export async function promoteSessionToPlaybook(
           // The session's criteria become the playbook's own — STRUCTURE only
           // (key/statement/required/check). Evaluations are this run's verdicts,
           // not the template's; `stageKey` is dropped because promote copies no
-          // stages, so a stage-bound criterion would point at nothing.
-          criteria: readCriteria(session.criteria).map(
-            ({ stageKey: _stageKey, ...structure }) => structure
-          ),
+          // stages, so a stage-bound criterion would point at nothing. A copy
+          // of the goal's criterion stays with the goal.
+          criteria: readCriteria(session.criteria)
+            .filter((c) => !c.fromGoal)
+            .map(({ stageKey: _stageKey, ...structure }) => structure),
           executor: "is-agent",
           status: "draft",
           subjectProfile,

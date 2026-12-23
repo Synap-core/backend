@@ -26,14 +26,15 @@
  * unchanged. The sweeper delivers the transition.
  *
  * THE REVIEW FACT (durable events W-d, E-β2): a move INTO `approved` or
- * `rejected` of a proposal in a space also owes `proposal.approved.completed`
+ * `rejected` also owes `proposal.approved.completed`
  * / `proposal.rejected.completed` in that same statement (an `event_outbox`
  * row, delivery `full`): the review and its fact commit together. Before, the
  * fact was a fire-and-forget emit in `emitProposalReviewed`, after the commit,
  * which a crash or a queue outage lost. `emitProposalReviewed` now only hands
  * the owed row to the delivery (`deliverOwedReview`); the outbox sweeper is
  * the floor. A self-move (`rejected → rejected`) owes nothing, as it moves
- * nothing; a pod-wide proposal owes none, as the emit never fired for one.
+ * nothing. A pod-wide proposal owes one too, with no workspace (the
+ * automation trigger hop takes only workspace events, so it skips it).
  */
 import { and, inArray, is, sql, SQL } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
@@ -448,7 +449,6 @@ export function transitionProposal(
               FROM ${sql.raw(LOCKED_CTE)} l
               JOIN ${proposals} p ON p.id = l.id
              WHERE l.prior_status <> ${args.to}::text
-               AND ${workspaceUuid} IS NOT NULL
             RETURNING id`
       )
     : null;

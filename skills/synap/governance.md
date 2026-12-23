@@ -66,7 +66,7 @@ Agents can perform these actions directly without a proposal:
 
 **Proposal-gated** (always require approval when done by agents):
 
-- `entity.delete`, `entity.archive`, `entity.purge`
+- `entity.delete`, `entity.archive`, `entity.purge`, `document.delete`
 - `view.update`, `view.delete`
 - `profile.create`, `profile.update`, `profile.delete` — META-MODEL. A kind/role
   is pod-wide (`entityScope` defaults to `'pod'`), so it changes what the pod IS

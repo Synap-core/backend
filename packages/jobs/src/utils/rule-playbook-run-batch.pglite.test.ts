@@ -41,7 +41,12 @@ vi.mock("@synap/events", async (importOriginal) => ({
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import { proposals, users, entities } from "@synap/database/schema";
+import {
+  proposals,
+  users,
+  entities,
+  eventOutbox,
+} from "@synap/database/schema";
 import {
   proposeRulePlaybookRun,
   readBatchSubjectIds,
@@ -108,6 +113,8 @@ beforeAll(async () => {
   await h.client!.exec(ddlFor(proposals as unknown as PgTable));
   await h.client!.exec(ddlFor(users as unknown as PgTable));
   await h.client!.exec(ddlFor(entities as unknown as PgTable));
+  // A filed proposal owes its fact here.
+  await h.client!.exec(ddlFor(eventOutbox as unknown as PgTable));
   await h.client!.query(
     `insert into users (id, email, user_type) values ($1, 'o@example.test', 'human')`,
     [OWNER]

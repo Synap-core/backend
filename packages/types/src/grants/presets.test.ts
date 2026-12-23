@@ -109,7 +109,8 @@ describe("Normal (the AI preset, called AI — read & propose until 19 Dec 2026)
     ];
     for (const subject of subjects) {
       expect(allows(perms, { subject, action: "delete" }), subject).toBe(
-        subject === "entity"
+        // The two soft deletes (`entity.*.delete`, `document.delete`).
+        subject === "entity" || subject === "document"
       );
       for (const action of GRANT_GATE_ACTIONS)
         expect(allows(perms, { subject, action }), `${subject}.${action}`).toBe(

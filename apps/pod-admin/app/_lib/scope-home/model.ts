@@ -14,6 +14,8 @@
  *               space or the project
  *   surface     a view (a page, a bento) or a document opens as the Home
  *   unbound     nothing is bound: the invitation
+ *   hidden      a Home is set that this reader cannot open: said, never the
+ *               invitation, and replacing it is asked first
  *   undrawable  a cell is the Home that pod admin cannot draw here
  *               (`isDrawableHomeCell`): EXPLAIN with "Choose another Home",
  *               never a dead block and never another surface in its place
@@ -39,7 +41,7 @@ import {
   type RenderersStatus,
 } from "../object/content/use-object-renderer";
 
-/** The Home subject of a space or a project. */
+/** The Home subject of a space, a project, a goal or a kind. */
 export function homeSubject(of: HomeOwnerKind, id: string): RendererSubject {
   return { kind: "home", of, id };
 }
@@ -59,6 +61,7 @@ export type HomeState =
       body: string;
       title: string | null;
     }
+  | { state: "hidden" }
   | { state: "unbound" };
 
 /**
@@ -127,6 +130,9 @@ export function homeState(read: ObjectRendererState): HomeState {
       ...(read.retry ? { retry: read.retry } : {}),
     };
   }
+  if (resolution.kind === "none" && resolution.hidden) {
+    return { state: "hidden" };
+  }
   return { state: "unbound" };
 }
 
@@ -161,7 +167,7 @@ export type HomeChoice =
   | { kind: "document"; documentId: string; title?: string }
   | { kind: "cell"; cellKey: string };
 
-/** The anchor a Home is attached to: the space or the project. */
+/** The anchor a Home is attached to: the space, the project or the goal. */
 /** The owners a surface can be attached to: a kind's Home is a binding, not an attachment. */
 export type SurfaceHomeOwner = Exclude<HomeOwnerKind, "profile">;
 type HomeAnchor = { kind: SurfaceHomeOwner; id: string };

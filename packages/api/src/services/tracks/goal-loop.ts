@@ -78,6 +78,7 @@ import {
   goalOwnerToAsk,
   loadGoalRuns,
   readEndState,
+  readAskedCriteria,
   readGoalCriteria,
   type GoalCriterion,
 } from "./goal-content.js";
@@ -85,6 +86,7 @@ import {
   loadGoalJudge,
   loadGoalWorkerAgent,
 } from "./track-participant-store.js";
+import { asRunCriterion } from "./goal-run-criteria.js";
 import {
   GOAL_LOOP_AUTHOR,
   createFocusSession,
@@ -143,17 +145,6 @@ export function goalNextRunBrief(input: {
 }
 
 /**
- * A goal criterion as a run carries it: the session shape, no judge's
- * decision, marked `about: "method"` — it checks the goal through this run,
- * not one of the run's outputs, so it hangs on none and any `outputKey` the
- * goal named is dropped (work-model W4; the schema refuses method + output).
- */
-export function asRunCriterion(c: GoalCriterion): SessionCriterion {
-  const { acceptance: _decided, outputKey: _output, ...criterion } = c;
-  return { ...criterion, about: "method" };
-}
-
-/**
  * The proposals a loop beside a goal filed (the goal loop, the pathway
  * re-plan): still pending, and in the budget window. Narrowed by the indexed
  * author column first (`idx_proposals_created_by`: only that loop's own
@@ -209,7 +200,10 @@ export async function runGoalLoop(goalId: string): Promise<GoalLoopRunResult> {
     loadGoalWorkerAgent(track),
   ]);
   const runs = runsOf.get(track.id) ?? [];
-  const states = deriveGoalCriteria(criteria, runs, { judgeId });
+  const states = deriveGoalCriteria(readAskedCriteria(track.criteria), runs, {
+    judgeId,
+    operation: track.workKind === "operation",
+  });
   const counts = await loopProposalCounts({
     author: GOAL_LOOP_AUTHOR,
     goalId: track.id,
@@ -257,7 +251,14 @@ export async function runGoalLoop(goalId: string): Promise<GoalLoopRunResult> {
       endState: readEndState(track.endState),
       unmet: carried,
     }),
-    criteria: carried.map(asRunCriterion),
+    // By the SAME key, as any start that names them, but required as the goal
+    // has them, with a playbook too: this run exists to pass them. Optional,
+    // it could close with one never checked, and the loop would never see it
+    // fail twice.
+    criteria: carried.map((c) => ({
+      ...asRunCriterion(c, track.id),
+      required: c.required !== false,
+    })),
     // WHO works it and HOW (plan v5 T2): the goal's agent delegate is on the
     // proposed run's roster, so approving the run hands it to that agent (the
     // devbox worker picks up what is handed to it); the goal's method

@@ -10,9 +10,10 @@
  *
  * Who holds a role: the pod's own answer, `grantRoles.holders` (pod-wide
  * roles, lane W5b): per role, the agents, computers, apps and people's keys
- * whose live grant came from it, by lineage for a custom role ("made from")
- * or by equal permissions for a built-in one ("same access as", never "made
- * from": a built-in role leaves no trace on what it was given to). Each
+ * whose live grant came from it, each by lineage ("made from": a custom
+ * role, or a built-in one since 0561) or, for a grant that records none, by
+ * equal permissions with a built-in role ("same access as"), and HOW it
+ * holds it now (T2: holds, customised, narrowed under its computer). Each
  * holder opens its own page. `roleOfAgent` / `heldRoles` read the same
  * answer for one agent (its role chip): the console never matches
  * permissions itself, so it cannot drift from the pod.
@@ -226,17 +227,27 @@ export function roleNever(
   return out;
 }
 
+/**
+ * How a holder holds its role now, as the pod derives it: `holds` (equal to
+ * the role), `customised` (changed since it was given), `narrowed` (cut down
+ * under its computer's limit).
+ */
+export type RoleHoldState = "holds" | "customised" | "narrowed";
+
 /** One holder of a role, as `grantRoles.holders` returns it. */
 export interface RoleHolderLike {
   readonly kind: "agent" | "computer" | "app" | "key";
   readonly id: string;
   readonly name: string | null;
+  /** `lineage`: given from the role; `value`: the same access as it. */
+  readonly match: "lineage" | "value";
+  readonly state: RoleHoldState;
 }
 
 /** One role's holders, as `grantRoles.holders` returns them. */
 export interface RoleHoldersLike<H extends RoleHolderLike = RoleHolderLike> {
   readonly roleId: string;
-  /** `lineage`: made from the role; `value`: the same access as it. */
+  /** `lineage`: every holder was given from the role; `value`: one has the same access as it. */
   readonly match: "lineage" | "value";
   readonly holders: readonly H[];
 }
@@ -244,16 +255,17 @@ export interface RoleHoldersLike<H extends RoleHolderLike = RoleHolderLike> {
 /** The role one holder holds, as the pod derives it. */
 export interface HeldRole {
   readonly roleId: string;
-  /** `lineage`: made from the role; `value`: the same access as it ("Same access as"). */
+  /** `lineage`: given from the role; `value`: the same access as it ("Same access as"). */
   readonly match: "lineage" | "value";
+  readonly state: RoleHoldState;
 }
 
 /**
  * Each holder's role, by `<kind>:<id>`, read from `grantRoles.holders`: the
- * ONE derivation, the pod's (a custom role by lineage first, then equal
- * access with a built-in one, else none). The console never matches
- * permissions itself. A holder the read lists under two roles keeps the
- * first (the read lists built-in roles first).
+ * ONE derivation, the pod's (lineage first, then equal access with a
+ * built-in one, else none), with how the holder holds it. The console never
+ * matches permissions itself. A holder the read lists under two roles keeps
+ * the first (the read lists built-in roles first).
  */
 export function heldRoles(
   roles: readonly RoleHoldersLike[]
@@ -262,7 +274,8 @@ export function heldRoles(
   for (const r of roles)
     for (const h of r.holders) {
       const key = `${h.kind}:${h.id}`;
-      if (!out.has(key)) out.set(key, { roleId: r.roleId, match: r.match });
+      if (!out.has(key))
+        out.set(key, { roleId: r.roleId, match: h.match, state: h.state });
     }
   return out;
 }
@@ -276,11 +289,12 @@ export function roleOfAgent(
 }
 
 /**
- * What a holder's role chip says. A built-in role is ALWAYS held by value (a
- * preset leaves no lineage), so a value match is simply holding it: its
- * name ("Standard"). A custom role says its name when the holder was made
- * from it, and "Same access as <role>" only when it merely has the same
- * access (never named as if it were made from it).
+ * What a holder's role chip says: the role's name ("Normal"), with how it
+ * holds it when it no longer equals it ("Normal · customised", "Normal ·
+ * narrowed"): a role it was given keeps its name, never "Custom". A
+ * built-in role held by value (a grant with no lineage) is simply holding
+ * it: its name. A custom role held only by the same access says "Same access
+ * as <role>" (never named as if it were made from it).
  */
 export function heldRoleLabel(
   t: RolesT,
@@ -288,9 +302,12 @@ export function heldRoleLabel(
   role: Pick<GrantRole, "id" | "name" | "stored">
 ): string {
   const name = roleName(t, role);
-  return held.match === "value" && !isBuiltInRole(role)
-    ? t("role.holders.sameAccess", { role: name })
-    : name;
+  if (held.match === "value" && !isBuiltInRole(role))
+    return t("role.holders.sameAccess", { role: name });
+  if (held.state === "customised")
+    return t("role.held.customised", { role: name });
+  if (held.state === "narrowed") return t("role.held.narrowed", { role: name });
+  return name;
 }
 
 /** The holders read, by role id; a role the read does not name holds none. */

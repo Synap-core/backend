@@ -49,6 +49,11 @@ vi.mock("../../../lib/trpc", () => ({
     playbooks: { process: read.answered(() => undefined) },
     projects: { get: read.answered(() => read.project) },
     documents: { get: read.answered(() => read.document) },
+    workspaces: {
+      list: read.answered(() => [
+        { id: "55555555-5555-4555-8555-555555555555", name: "Brand" },
+      ]),
+    },
   },
 }));
 
@@ -218,6 +223,53 @@ describe("AttachedSurfaceView: a project's surface (lane G2: a project is hosted
     );
     expect(html).toContain("Open Launch");
     expect(html).toContain(`href="/open/project/${P}"`);
+  });
+});
+
+describe("AttachedSurfaceView: the link setting a Home hands back", () => {
+  const home = (body: string) => ({
+    rows: [
+      {
+        id: S,
+        body,
+        relation: "home",
+        slot: "detail",
+        title: "Cockpit",
+        source: "attaches",
+      },
+    ],
+    unavailable: [],
+  });
+  it.each([
+    ["workspace", "55555555-5555-4555-8555-555555555555"],
+    ["project", "33333333-3333-4333-8333-333333333333"],
+    ["track", "66666666-6666-4666-8666-666666666666"],
+  ] as const)("a %s's Home opens, it is not missing", (kind, id) => {
+    read.surfaces = home("bento");
+    const html = renderToStaticMarkup(
+      <AttachedSurfaceView anchor={{ kind, id }} surfaceId={S} />
+    );
+    expect(html).toContain("the view body");
+    expect(html).not.toContain("This surface no longer exists here");
+  });
+
+  it("a Home that is a website opens as the link document it is", () => {
+    read.surfaces = home("app");
+    draw();
+    expect(read.bodies[0]).toMatchObject({ body: "document", id: S });
+  });
+
+  it("names the space by the reader's own list", () => {
+    const html = renderToStaticMarkup(
+      <AttachedSurfaceView
+        anchor={{
+          kind: "workspace",
+          id: "55555555-5555-4555-8555-555555555555",
+        }}
+        surfaceId={S}
+      />
+    );
+    expect(html).toContain("Open Brand");
   });
 });
 

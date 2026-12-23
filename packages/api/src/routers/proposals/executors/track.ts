@@ -62,6 +62,10 @@ import {
   loadGoalCloseCriteria,
 } from "../../../services/tracks/tracks-service.js";
 import {
+  readGoalOrigin,
+  type GoalOrigin,
+} from "../../../services/tracks/goal-template.js";
+import {
   hasTrackGoalInput,
   pickTrackGoalInput,
 } from "../../../services/tracks/goal-content.js";
@@ -107,6 +111,17 @@ export async function markApproved(proposalId: string, userId: string) {
   });
 }
 
+function approvedGoalOrigin(raw: unknown): GoalOrigin | null {
+  if (raw === undefined || raw === null) return null;
+  const origin = readGoalOrigin(raw);
+  if (origin) return origin;
+  throw new TRPCError({
+    code: "CONFLICT",
+    message:
+      "This proposal's record of its goal template cannot be read, so what you approved cannot be started as it was. Nothing was started. Reject it, then start the goal again.",
+  });
+}
+
 export function registerTrackExecutors(): void {
   // The goal hand-off (`track/assign_agent`, W3) — its own file.
   registerTrackParticipantExecutors();
@@ -136,6 +151,10 @@ export function registerTrackExecutors(): void {
       const result = await startTrack({
         projectId,
         playbookId,
+        // Copied from a goal template: the approved text starts, with the
+        // template's version as it was proposed. Unreadable is refused, never
+        // read as "no template".
+        goalOrigin: approvedGoalOrigin(data.goalOrigin),
         name: typeof data.name === "string" ? data.name : undefined,
         id: typeof data.id === "string" ? data.id : undefined,
         // Re-validated by the same door against the method at approval.

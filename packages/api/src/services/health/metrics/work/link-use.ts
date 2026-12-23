@@ -4,8 +4,10 @@
  * Measures: the `links` created in the window, per type
  *   (`database/src/schema/links.ts`): `blocked_by` (a wait), a decision arm
  *   (a `blocked_by` carrying `metadata.option`, counted apart from the
- *   plain waits, `types/src/connections/dependency.ts`), `serves`,
- *   `spawned_from`, and every other link type together (`otherLinks`); plus
+ *   plain waits, `types/src/connections/dependency.ts`), `serves` (work or
+ *   a goal for a goal; a sub-project's link to its parent project counts as
+ *   another link), `spawned_from`, and every other link type together
+ *   (`otherLinks`); plus
  *   the entity `relations` created in the window. Value = the total.
  * Population: the whole pod (both tables, every workspace).
  * Window: 7 days on `created_at`. Cadence: daily (neither table has a
@@ -67,9 +69,9 @@ export async function readLinkUse(ctx: MetricContext): Promise<MetricValue> {
       select
         count(*) filter (where ${links.linkType} = 'blocked_by' and not ${isArm})::int as "blockedBy",
         count(*) filter (where ${isArm})::int as "decisionArms",
-        count(*) filter (where ${links.linkType} = 'serves')::int as "serves",
+        count(*) filter (where ${links.linkType} = 'serves' and ${links.toType} <> 'project')::int as "serves",
         count(*) filter (where ${links.linkType} = 'spawned_from')::int as "spawnedFrom",
-        count(*) filter (where ${links.linkType} not in ('blocked_by', 'serves', 'spawned_from'))::int as "otherLinks"
+        count(*) filter (where ${links.linkType} not in ('blocked_by', 'serves', 'spawned_from') or (${links.linkType} = 'serves' and ${links.toType} = 'project'))::int as "otherLinks"
       from ${links}
       where ${links.createdAt} >= ${since}::timestamptz and ${links.createdAt} < ${until}::timestamptz`),
     db.execute(drizzleSql`
