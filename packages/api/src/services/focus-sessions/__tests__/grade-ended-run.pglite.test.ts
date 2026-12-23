@@ -605,6 +605,23 @@ describe("an old run stays quiet", () => {
     expect(claim).not.toHaveProperty("retryable");
   });
 
+  it("continued while the judge answered: a late grade is refused, a fresh one is written as before", async () => {
+    const gradesAfterContinue = async (backfill?: true) => {
+      const id = await run("completed");
+      await completeFocusSession({ sessionId: id, userId: USER });
+      h.judge = async (keys) => {
+        await q(`update focus_sessions set status = 'active' where id = $1`, [
+          id,
+        ]);
+        return ANSWER(keys);
+      };
+      await gradeEndedRun({ sessionId: id, backfill });
+      return grades(id);
+    };
+    expect(await gradesAfterContinue(true)).toEqual([]);
+    expect(await gradesAfterContinue()).toHaveLength(1);
+  });
+
   it("a late fail leaves both attempts; an ordinary fail uses one", async () => {
     const recordedAfter = async (backfill?: true) => {
       const id = await run("completed");
@@ -680,6 +697,24 @@ describe("a batch of old runs", () => {
       unfinished: 1,
     });
     expect(queue.sent).toEqual([]);
+  });
+
+  it("puts runs already asked behind the others, the longest unasked first", async () => {
+    // Asked runs are the most recently closed: newest-first would lead with them.
+    const [askedLast, askedFirst] = await oldRuns(2, 1, 2);
+    const [older] = await oldRuns(1, 1, 9);
+    const asked = (id: string, at: string) =>
+      q(
+        `update focus_sessions set metadata = jsonb_build_object('endedRunGrade', jsonb_build_object('at', $2::text, 'retryable', true)) where id = $1`,
+        [id, at]
+      );
+    await asked(askedLast!, "2026-12-22T10:00:00.000Z");
+    await asked(askedFirst!, "2026-12-20T10:00:00.000Z");
+    expect((await planOldRunBatch()).batch.sessionIds).toEqual([
+      older,
+      askedFirst,
+      askedLast,
+    ]);
   });
 
   it("leaves out a run closed today, one in a goal and one already graded; takes one an outage missed", async () => {
@@ -758,6 +793,28 @@ describe("a grading that could not be done says so on the session", () => {
 });
 
 describe("a judge that cannot run", () => {
+  it.each([
+    ["a 5xx", () => new Response("bad gateway", { status: 502 })],
+    [
+      "a timeout",
+      () => {
+        throw new DOMException("The operation timed out", "TimeoutError");
+      },
+    ],
+  ])("%s does not use the run up", async (_name, fail) => {
+    const id = await run("completed");
+    await completeFocusSession({ sessionId: id, userId: USER });
+    h.judge = fail;
+    expect(await gradeEndedRun({ sessionId: id })).toMatchObject({
+      status: "not_graded",
+      retryable: true,
+    });
+    h.judge = ANSWER;
+    expect(await gradeEndedRun({ sessionId: id })).toMatchObject({
+      status: "graded",
+    });
+  });
+
   it("leaves the criterion not judged, never failed, and does not use the run up", async () => {
     h.judge = QUOTA_429;
     const id = await run("completed");

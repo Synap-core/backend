@@ -55,6 +55,7 @@ import {
 import {
   CRITERION_SLOT_KIND,
   computeSessionVerdict,
+  isTerminalSessionStatus,
   latestEvaluationPerCriterion,
   resolveSessionTitle,
   type EvaluationVerdict,
@@ -282,14 +283,22 @@ export async function recordSessionEvaluation(
       )
       .for("update");
     if (!session) return { status: "not_found" as const };
-    // Read under the row lock, after the judge answered: the session may have
-    // joined a goal meanwhile, and a pass there asks the goal's judge.
-    if (session.trackId && isBackfillGrade(params)) {
-      return {
-        status: "refused" as const,
-        reason:
-          "This session is in a goal now: an old run is not graded there.",
-      };
+    // An old run's late grade is read again under the row lock, after the
+    // judge answered. Meanwhile the session may have joined a goal (a pass
+    // there asks the goal's judge) or been continued (a pass could advance its
+    // live step).
+    if (isBackfillGrade(params)) {
+      const moved = session.trackId
+        ? "is in a goal now"
+        : !isTerminalSessionStatus(session.status)
+          ? "was continued"
+          : null;
+      if (moved) {
+        return {
+          status: "refused" as const,
+          reason: `This session ${moved}: an old run is not graded there.`,
+        };
+      }
     }
 
     const criterion = readCriteria(session.criteria).find(

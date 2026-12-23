@@ -34,7 +34,8 @@ export interface EndedRunGrade {
   retryable?: true;
 }
 
-const claimOfRow = drizzleSql`coalesce(${focusSessions.metadata}, '{}'::jsonb) -> ${ENDED_RUN_GRADE_METADATA_KEY}::text`;
+/** The grading that claimed this run, if any: set = the judge was asked about it once. */
+export const claimOfRow = drizzleSql`coalesce(${focusSessions.metadata}, '{}'::jsonb) -> ${ENDED_RUN_GRADE_METADATA_KEY}::text`;
 
 /** No grading claimed this run, or the last one only met an AI outage. */
 export const claimableRun = drizzleSql`(${claimOfRow} IS NULL OR coalesce(${claimOfRow} ->> 'retryable', '') = 'true')`;

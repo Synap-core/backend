@@ -20,7 +20,7 @@ import {
   isNull,
 } from "@synap/database";
 import { backfillQueue } from "@synap/jobs/workers/ended-run-grade-worker.js";
-import { claimableRun, gradableRun } from "./gradable-run.js";
+import { claimOfRow, claimableRun, gradableRun } from "./gradable-run.js";
 import { sessionKindWhere } from "./session-kind.js";
 
 export const OLD_RUN_BATCH = { runs: 25, criteria: 100 } as const;
@@ -28,7 +28,7 @@ export const OLD_RUN_BATCH = { runs: 25, criteria: 100 } as const;
 export interface OldRunPlan {
   /** Everything that could be graded now. */
   total: { runs: number; criteria: number };
-  /** What one batch takes, the most recently closed first. */
+  /** What one batch takes, runs never asked first, the most recently closed first. */
   batch: { sessionIds: string[]; criteria: number };
 }
 
@@ -47,7 +47,14 @@ export async function planOldRunBatch(): Promise<OldRunPlan> {
         claimableRun
       )
     )
-    .orderBy(desc(focusSessions.closedAt));
+    // A run an outage missed already cost a request: it goes behind the runs
+    // never asked, the longest unasked first, so one that always times out
+    // does not come back in every batch.
+    .orderBy(
+      drizzleSql`${claimOfRow} IS NOT NULL`,
+      drizzleSql`${claimOfRow} ->> 'at'`,
+      desc(focusSessions.closedAt)
+    );
   const plan: OldRunPlan = {
     total: { runs: 0, criteria: 0 },
     batch: { sessionIds: [], criteria: 0 },
