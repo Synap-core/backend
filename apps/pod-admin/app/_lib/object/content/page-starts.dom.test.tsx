@@ -4,8 +4,8 @@
  * (`CellByKey`) to `localStorage`, with the real module frame and host. Rows,
  * each ruling out a wrong outcome:
  *  - Synap's installed board keeps its notes, under the reader's own id;
- *  - another bundle's cell, a board in review and a board changed after its
- *    install post the same note and keep nothing (rules out "any frame can
+ *  - another bundle's cell, a board in review, a board changed after its
+ *    install and a space's own cell under Synap's key post the same note and keep nothing (rules out "any frame can
  *    forge a note or clear one").
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -69,6 +69,7 @@ afterEach(() => {
 async function boardStartsAPage(o: {
   cellKey?: string;
   trustLevel?: string;
+  rowSpace?: string;
   review?: boolean;
 }) {
   const cellKey = o.cellKey ?? BOARD_CELL_KEY;
@@ -76,7 +77,7 @@ async function boardStartsAPage(o: {
     typeKey: cellKey,
     rendererType: "frame",
     rendererSource: "export default function Board() { return null; }",
-    workspaceId: "ws-1",
+    workspaceId: o.rowSpace ?? null,
     trustLevel: o.trustLevel ?? "installed",
   };
   await act(async () =>
@@ -120,6 +121,7 @@ describe("a frame's note of a page's start", () => {
     ["another bundle's cell", { cellKey: "cell:acme:whiteboard" }],
     ["a board in review", { review: true }],
     ["a board changed after its install", { trustLevel: "generated" }],
+    ["a space's own cell under Synap's key", { rowSpace: "ws-1" }],
   ])("%s: nothing is kept", async (_name, cell) => {
     await boardStartsAPage(cell);
     expect(Object.keys(localStorage)).toEqual([]);

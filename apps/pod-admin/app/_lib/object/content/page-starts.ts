@@ -31,7 +31,9 @@ export interface PageStarts {
 
 /**
  * Is this cell Synap's own board, as installed? Its stored row must still be
- * the install's (any other write demotes `trustLevel`, as for `cellMayAct`);
+ * the install's (any other write demotes `trustLevel`, as for `cellMayAct`)
+ * and the pod-wide one: a space's own row under this key wins over it, and a
+ * space admin can install another cell there. Also not it:
  * a cell in review, or a local pack's, runs code nobody approved.
  */
 export function keepsPageStarts(cell: {
@@ -40,12 +42,14 @@ export function keepsPageStarts(cell: {
   review: boolean;
   local: boolean;
 }): boolean {
+  const row = cell.row as
+    { trustLevel?: unknown; workspaceId?: unknown } | null | undefined;
   return (
     cell.cellKey === BOARD_CELL_KEY &&
     !cell.review &&
     !cell.local &&
-    (cell.row as { trustLevel?: unknown } | null | undefined)?.trustLevel ===
-      "installed"
+    row?.trustLevel === "installed" &&
+    row.workspaceId === null
   );
 }
 

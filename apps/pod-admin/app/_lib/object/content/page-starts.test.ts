@@ -34,7 +34,7 @@ const answered = { pageStart: { page: PAGE, state: "answered" } };
 describe("who keeps notes", () => {
   const board = {
     cellKey: BOARD_CELL_KEY,
-    row: { trustLevel: "installed" },
+    row: { trustLevel: "installed", workspaceId: null },
     review: false,
     local: false,
   };
@@ -45,7 +45,10 @@ describe("who keeps notes", () => {
     for (const other of [
       { ...board, cellKey: "cell:acme:whiteboard" },
       { ...board, cellKey: "cell:synap-renderers:document" },
-      { ...board, row: { trustLevel: "generated" } },
+      { ...board, row: { trustLevel: "generated", workspaceId: null } },
+      // A space's own row under Synap's key, and a row that does not say.
+      { ...board, row: { trustLevel: "installed", workspaceId: "ws-1" } },
+      { ...board, row: { trustLevel: "installed" } },
       { ...board, row: undefined },
       { ...board, review: true },
       { ...board, local: true },
