@@ -7700,3 +7700,25 @@ CREATE TABLE IF NOT EXISTS "perf_tool_buckets" (
   "max_ms"       integer     NOT NULL DEFAULT 0,
   CONSTRAINT "perf_tool_buckets_pk" PRIMARY KEY ("bucket_start", "tool")
 );
+
+-- 0572: what stopped a session. Mirrors 0572_session_blocks.sql.
+CREATE TABLE IF NOT EXISTS "session_blocks" (
+  "id"             uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+  "session_id"     uuid        NOT NULL,
+  "block_key"      text        NOT NULL,
+  "what"           text        NOT NULL,
+  "why"            jsonb       NOT NULL,
+  "fix"            jsonb,
+  "lifted_by"      text        NOT NULL,
+  "agent_user_id"  text,
+  "opened_at"      timestamptz NOT NULL DEFAULT now(),
+  "opened_fact_id" uuid,
+  "lifted_at"      timestamptz,
+  "lifted_cause"   text,
+  "lifted_fact_id" uuid
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "uq_session_blocks_open"
+  ON "session_blocks" ("session_id", "block_key") WHERE "lifted_at" IS NULL;
+CREATE INDEX IF NOT EXISTS "idx_session_blocks_session"
+  ON "session_blocks" ("session_id");

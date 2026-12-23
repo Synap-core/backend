@@ -224,6 +224,14 @@ const START_NOW_INPUT = z
  * (`@synap-core/types`, `document-heuristic.ts`) applies, in words. One copy
  * for both doors that take a body (`synap_create_entity`, `synap_capture`).
  */
+/** `fromAnswer` on the two doors an agent records a decision through (B5). */
+const FROM_ANSWER_INPUT = z
+  .object({ messageId: z.string().optional(), quote: z.string().optional() })
+  .optional()
+  .describe(
+    "Decision: their answer (message id, else their words). One tap confirms."
+  );
+
 const LONG_FORM_BODY_RULE =
   "A long-form body (600+ characters, or 2+ headings, a code fence, 3+ list items or 4+ paragraphs)";
 
@@ -1673,7 +1681,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Create a SINGLE typed entity — no relations parameter exists here. Use when you already know the exact profileSlug + fields: the structured, deterministic sibling of synap_capture (which parses free text). Discover slugs with synap_list_profiles; synap_ask first to avoid duplicates. A same-kind record, or one of your own pending proposals, with the same name or identity does not block: the create is filed as a proposal and the person decides (keep both, use the existing one, fill its empty fields), so reuse the existing id when it is the same thing, and say in `reasoning` why a twin is separate. Placeholder person/company titles (e.g. 'Not publicly disclosed', 'unknown') are rejected. To create an entity TOGETHER WITH its edge to another entity in one reviewable unit, use synap_capture instead, passing both `entities` and `relations` — synap_link_entities cannot target an entity this call just proposed (its id isn't live until approved). A `decision` you create is born `proposed`: the person's to accept or reject, on the decision itself. With real alternatives it ASKS them to choose: pass `decisionOptions` + `recommendedOption`, and `sourceSessionId`. Never create a decision for an answered confirm/choose — the pod already filed it (`slot.decisionId`).",
+        "Create a SINGLE typed entity — no relations parameter exists here. Use when you already know the exact profileSlug + fields: synap_capture parses free text. synap_ask first to avoid duplicates. A same-kind record, or one of your own pending proposals, with the same name or identity does not block: the create is filed as a proposal and the person decides (keep both, use the existing one, fill its empty fields), so reuse the existing id when it is the same thing, and say in `reasoning` why a twin is separate. Placeholder person/company titles (e.g. 'Not publicly disclosed', 'unknown') are rejected. To create an entity WITH an edge, use synap_capture (`entities` + `relations`): synap_link_entities cannot target one still proposed. A `decision` you create is born `proposed`: the person's to accept or reject, on the decision itself. With real alternatives it ASKS them to choose: pass `decisionOptions` + `recommendedOption`, and `sourceSessionId`. Never create a decision for an answered confirm/choose — the pod already filed it (`slot.decisionId`).",
       input: z.object({
         profileSlug: z
           .string()
@@ -1746,6 +1754,7 @@ export function toolDefinitions() {
           .describe(
             "Why you are making this write, in the person's words — shown to the human who reviews it. One line."
           ),
+        fromAnswer: FROM_ANSWER_INPUT,
       }),
     }),
     defineTool({
@@ -2821,9 +2830,9 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "The session BRIEFING — call first in every session. Leads with `startHere`: proposals you or your agents filed that await review (check them before you file a twin; the user's queue may hold more from others), open work sessions, the open goals they serve, each with where it stands (`openGoals`: file work into one with trackId), the most-used kinds, runnable actions, and the skill to load for concept depth. An agent key also gets `handedToYou`: the sessions the person handed to it (never one it started itself), then the ones that went stale in the last " +
+        "The session BRIEFING — call first in every session. Leads with `startHere`: proposals you or your agents filed that await review (check them before you file a twin; others may wait too), open work sessions, the open goals they serve, each with where it stands (`openGoals`: file work into one with trackId), the most-used kinds, runnable actions, and the skill to load for concept depth. An agent key also gets `handedToYou`: the sessions the person handed to it (never one it started itself), then the ones that went stale in the last " +
         workClockIn("stuck", "days") +
-        " days, marked `resume` with `quietSince` — continue that conversation, never start it fresh. `yourTools` says which tools this key lists, what synap_ask is for, and the exact synap_load_skill call that unlocks more. Then your identity, what is known about the user, projects (each the home of the work on a big thing) and the workspaces (operational domains) that hold data. Pass scope:['projects'] and/or workspaceId to narrow — and PIN a `workspaceId` and orient also returns that space's `brief`: what it is FOR (purpose, persona), the kinds it HOLDS, its rules, its SKILLS (the agent know-how this space activates — each `{ slug, mode, when? }`; `mode:'always'` is in effect now, `'on-demand'` when the task matches its `when`), plus its playbooks and anchors. An unpinned orient carries no brief. Light omits empty domains and the full type inventory; detail:'full' adds every workspace, descriptions, onboarding specs and per-workspace profiles. Every kind and role: synap_list_profiles.",
+        " days, marked `resume` with `quietSince` — continue that conversation, never start it fresh. `yourTools` says which tools this key lists, what synap_ask is for, and the exact synap_load_skill call that unlocks more. Then your identity, what is known about the user, projects and the workspaces (operational domains) that hold data. Pass scope:['projects'] and/or workspaceId to narrow — and PIN a `workspaceId` and orient also returns that space's `brief`: what it is FOR (purpose, persona), the kinds it HOLDS, its rules, its SKILLS (the agent know-how this space activates — each `{ slug, mode, when? }`; `mode:'always'` is in effect now, `'on-demand'` when the task matches its `when`), plus its playbooks and anchors. An unpinned orient carries no brief. Light omits empty domains and the full type inventory; detail:'full' adds every workspace, descriptions, onboarding specs and per-workspace profiles. Every kind and role: synap_list_profiles.",
       input: z.object({
         detail: z
           .enum(["light", "full"])
@@ -4842,7 +4851,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "List playbooks (reusable process templates) visible to you: every member workspace plus pod-wide ones. Call this to discover what already exists BEFORE improvising a new process. Optional workspaceId only narrows (still includes pod-wide). Each row is a DIGEST: id, name, status, executor, version, workspaceId, description (capped), param names (requiredParams = the ones a run must answer), activator keys and how its runs went. Pass playbookId to read ONE playbook in full plus `process`, the playbook seen whole (load_skill system/synap/processes); or detail:'full' with a small limit for complete rows. Run one with synap_start_session (templateId, launch: true).",
+        "List processes (reusable process templates) visible to you: every member workspace plus pod-wide ones. Call this to discover what already exists BEFORE improvising a new process. Optional workspaceId only narrows (still includes pod-wide). Each row is a DIGEST: id, name, status, executor, version, workspaceId, description (capped), param names (requiredParams = the ones a run must answer), activator keys and how its runs went. Pass playbookId to read ONE playbook in full plus `process`, the playbook seen whole (load_skill system/synap/processes); or detail:'full' with a small limit for complete rows. Run one with synap_start_session (templateId, launch: true).",
       input: z.object({
         workspaceId: z
           .string()
@@ -4891,7 +4900,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Suggest playbooks for what the user wants — text-first, suggest-and-confirm, NEVER auto-run the top hit. Pass intentText (what they said — that exact spelling) and/or profileSlug (the kind of thing, e.g. 'post') and/or entityId. At least ONE is required: a call with no signal is REFUSED (without one, every active playbook ties at the same score; to just see what exists, call synap_list_playbooks). Read-only. Returns ranked candidates best first ({ id, name, description, scope, templateKind, goalTemplate, subjectProfileSlug, params, executor, score, reason, signals }); [] when none. `scope: 'project'` is a method for a GOAL: start it with synap_start_track, with an endState and criteria; one with stages is legacy, use it as guidance only. `'session'` is one working session. Pass projectId (or name the project/track in intentText) and a track template ranks above its same-name session twin. Show the reason when you suggest; wait for confirmation before starting it: synap_start_session with templateId and the chosen entity as subjectEntityId (launch: true runs it by its executor). Each of your words is weighted by how rare it is among the candidates, so a specific word outranks one most playbooks share. A playbook is returned only with a reason about THIS request (one of your words, the entity's kind, or one of its roles): a playbook with no subject (e.g. Plan Next Content) comes back only when your words match it. When profileSlug is omitted, every active visible playbook is a candidate.",
+        "Suggest playbooks for what the user wants — text-first, suggest-and-confirm, NEVER auto-run the top hit. Pass intentText (what they said — that exact spelling) and/or profileSlug (the kind of thing, e.g. 'post') and/or entityId. At least ONE is required: a call with no signal is REFUSED (without one, every active playbook ties at the same score; to just see what exists, call synap_list_playbooks). Read-only. Returns ranked candidates best first ({ id, name, description, scope, templateKind, goalTemplate, subjectProfileSlug, params, executor, score, reason, signals }); [] when none. `scope: 'project'` is a method for a GOAL: start it with synap_start_track `playbookId`, which copies its end state and checks; one with stages is legacy, use it as guidance only. `'session'` is one working session. Pass projectId (or name the project/track in intentText) and a track template ranks above its same-name session twin. Show the reason when you suggest; wait for confirmation before starting it: synap_start_session with templateId and the chosen entity as subjectEntityId (launch: true runs it by its executor). Each of your words is weighted by how rare it is among the candidates, so a specific word outranks one most playbooks share. A playbook is returned only with a reason about THIS request (one of your words, the entity's kind, or one of its roles): a playbook with no subject (e.g. Plan Next Content) comes back only when your words match it. When profileSlug is omitted, every active visible playbook is a candidate.",
       input: z.object({
         profileSlug: z
           .string()
@@ -5207,16 +5216,16 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "THE write door for everything worth remembering, in whatever shape you have it: never classify first, send as much structure as you have.\n" +
-        "• `text` alone → free text, AI-structured into the right entities (the raw text is kept as provenance).\n" +
+        "THE write door for everything worth remembering. Never classify first: send the structure you have.\n" +
+        "• `text` alone → free text, AI-structured into the right entities (kept as provenance).\n" +
         "• `entities[]` → you already know the kind + fields (discover slugs with synap_list_profiles). `ref` is optional for a single entity.\n" +
-        "• `entities[]` + `relations[]` → a graph. Refs let you link things that don't exist yet; the whole graph is ONE reviewable proposal, so nothing half-lands. To link something that already exists, give it a `ref` plus `existingEntityId`.\n" +
+        "• `entities[]` + `relations[]` → a graph. Refs let you link things that don't exist yet; the whole graph is ONE reviewable proposal. To link something that already exists, give it a `ref` plus `existingEntityId`.\n" +
         '• + a whole DOMAIN (`kinds[]`, `lifecycles[]`, `playbooks[]`, `views[]`, `skills[]`, `automations[]`…: group `tools:build`) or a CONNECTED PLAN (`projects[]`, `tracks[]`, `sessions[]`, `documents[]`, `links[]`: group `tools:tracks`) in the SAME call: ONE proposal, refs across all of it, applied all-or-none. Objects that reference each other never go in separate `synap_create_*` calls. How: synap_load_skill("system/synap/from-intent").\n' +
         "Call it AFTER learning something durable, unasked. Placement uses EXISTING spaces only. A key limited to spaces files a plan too: a step outside them is refused at filing (class `permission`, the step named), nothing filed. `global:true` stores a pod-wide runbook (text only).\n" +
         "DEDUP signals: the property keys `email`, `phone`, `website`, `linkedinUrl`, `twitterHandle`, `githubUsername`, spelled exactly; a URL under another key (e.g. `url`) duplicates the entity.\n" +
         "\n" +
         'EXAMPLES: synap_load_skill("system/synap/multi-entity-capture").\n' +
-        'ALWAYS returns the same receipt: { status, scope: { workspaceId, projectId, sessionId }, writeReceipt }. `status: "proposed"` is SUCCESS, not an error — writeReceipt.reviewUrl is a clickable link you MUST surface as a markdown link in your reply, e.g. "Queued that for your review: [Review proposal](<reviewUrl>)" — never report a proposed write as simply done, and never withhold the link.\n`status: "partial"` means the entities landed but at least one `relations[]` edge did NOT — the failed edges are named in `relationsFailed[]` with a reason. Do not report a partial capture as done: say which edges did not land. Usual cause: a `type` naming no relation def; re-send those edges with a real slug.\n' +
+        'ALWAYS returns the same receipt: { status, scope: { workspaceId, projectId, sessionId }, writeReceipt }. `status: "proposed"` is SUCCESS: you MUST give writeReceipt.reviewUrl as a markdown link, and never report it as done.\n`status: "partial"` means the entities landed but at least one `relations[]` edge did NOT — the failed edges are named in `relationsFailed[]` with a reason. Do not report a partial capture as done: say which edges did not land. Usual cause: a `type` naming no relation def; re-send those edges with a real slug.\n' +
         'A REJECTION is a CORRECT outcome — do not retry it: `status: "rejected"` with reason "already-known" (a lone entity carrying nothing but identity signals that already resolve to an existing one — its id is returned; re-send with content / extra properties / relations to ENRICH it instead), "no-durable-content" (nothing storable was sent). When the AI structurer is DOWN the text lane no longer rejects — it saves your text as a plain unstructured note and returns `degraded: true` with a `degradedNotice`: the note LANDED, but it is NOT the person/task/decision it describes, so relay that notice to the user instead of reporting a normal capture.',
       input: z.object({
         text: z
@@ -5678,6 +5687,7 @@ export function toolDefinitions() {
           .describe(
             "Optional: the session this write belongs to. Left out, it is attributed automatically; send it only to choose between two or more open sessions of yours, or to join one another conversation started. A session that isn't yours is ignored, not an error."
           ),
+        fromAnswer: FROM_ANSWER_INPUT,
       }),
     }),
 
@@ -5698,7 +5708,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Escalation L3 (governed — may propose): create a workspace from a definition. Template-first: market.search(kind:template) + prefer install before freehand create. Check list_workspaces first: extend, never twin. Only after workspace-design four conditions hold and no template fits; declare the space core and `relation:` on linking properties there. Capture never invents a workspace. Pass stable proposalId for idempotency. Creates it on this pod only; an official template is written in the catalog (synap-app/packages/workspace-templates); landing it on app-bases main publishes it.",
+        "Escalation L3 (governed — may propose): create a workspace from a definition. Template-first: market.search(kind:template) + prefer install before freehand create. Check list_workspaces first: extend, never twin. Only when the space test holds (`workspace-design`) and no template fits; declare the space core and `relation:` on linking properties there. Capture never invents a workspace. Pass stable proposalId for idempotency. Creates it on this pod only; an official template is written in the catalog (synap-app/packages/workspace-templates); landing it on app-bases main publishes it.",
       input: z.object({
         name: z.string().describe("Workspace display name"),
         definition: z
@@ -5806,7 +5816,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        'Create a project: the home of all the work on a big thing (a product, a book, a campaign), opened once, for as long as there is work. New wishes become new goals in it (synap_start_track), never a new project. Small thing: no project, a session is enough; a fact is an entity. workspaceId = its HOME space. Look first (synap_list_projects): the same name is reused, a similar one is filed for review showing it. With its main thing, goal or first sessions, file ONE plan with synap_capture instead (`subjectRef` names the thing). Fewer than 5 evidenceEntityIds only marks it for the reviewer, never refuses it: a project the person asked for may have none. status="proposed" is SUCCESS: it awaits review, do not retry. The reply field `nextSurface` says how to open its home.',
+        'Create a project, after the person\'s yes: the home of all the work on a big thing (a product, a book, a campaign), opened once, for as long as there is work. New wishes become new goals in it (synap_start_track), never a new project. Small thing: no project, a session is enough; a fact is an entity. workspaceId = its HOME space. Look first (synap_list_projects): the same name is reused, a similar one is filed for review showing it. With its main thing, goal or first sessions, file ONE plan with synap_capture instead (`subjectRef` names the thing). Fewer than 5 evidenceEntityIds only marks it for the reviewer, never refuses it: a project the person asked for may have none. status="proposed" is SUCCESS: it awaits review, do not retry. The reply field `nextSurface` says how to open its home.',
       input: z.object({
         reasoning: z
           .string()
@@ -5862,7 +5872,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "List the projects (cross-cutting initiatives) you can see, pod-wide, newest first — call this to find a project id before reading, updating or linking it. Each row: id, name, description, status, phase, phaseCategory (legacy label; method position lives on tracks: synap_list_tracks), targetDate, homeWorkspaceId, usedWorkspaceIds (domains it runs through), parent, children (sub-projects) and its subject. Paginated: { items, pagination: { hasMore, limit, offset } }. Full read: synap_get_project.",
+        "List the projects you can see, pod-wide, newest first — call this to find a project id before reading, updating or linking it. Each row: id, name, description, status, phase, phaseCategory (legacy label; method position lives on tracks: synap_list_tracks), targetDate, homeWorkspaceId, usedWorkspaceIds (domains it runs through), parent, children (sub-projects) and its subject. Paginated: { items, pagination: { hasMore, limit, offset } }. Full read: synap_get_project.",
       input: z.object({
         status: z
           .enum(["active", "archived", "completed"])
@@ -5947,14 +5957,14 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Start a GOAL on a project (a TRACK in tool and field names: say 'goal' to the person). A goal is what we want to become true, reached once or kept every week: ONE sentence (`name`), what done looks like (`endState`) and what proves it, 2 to 5 `criteria`, each proved by someone other than the one who did the work. Leave them out only when nothing can be checked: it then steers by its `direction` and, only if the person names a number, a `kpi`. A goal lives in ONE project and is never shared: the same goal elsewhere is a new goal there. Propose `workKind` and `uncertainty`: the person confirms them. List the project's tracks first (synap_list_tracks) and resume a running one. Work in it = synap_start_session with its trackId. The person closes it with a verdict; a number never closes it. A goal grants no space access. Idempotent per track NAME: a live track of that name comes back with status='exists'; a live track of another method holding the name is refused. Governed: status='proposed' is SUCCESS — say it awaits review, pass on reviewUrl, do not retry; `pendingTrackId`: its id once approved, not before (hold on `proposal:<proposalId>`). Else status='started' with the track.",
+        "Start a GOAL on a project, after the person's yes (a TRACK in tool and field names: say 'goal' to the person). A goal is what we want to become true, reached once or kept every week: ONE sentence (`name`), what done looks like (`endState`) and what proves it, 2 to 5 `criteria`, each proved by someone other than the one who did the work. Leave them out only when nothing can be checked: it then steers by its `direction` and, only if the person names a number, a `kpi`. A goal lives in ONE project and is never shared: the same goal elsewhere is a new goal there. Propose `workKind` and `uncertainty`: the person confirms them. List the project's tracks first (synap_list_tracks) and resume a running one. Work in it = synap_start_session with its trackId. The person closes it with a verdict; a number never closes it. A goal grants no space access. Idempotent per track NAME: a live track of that name comes back with status='exists'; a live track of another method holding the name is refused. Governed: status='proposed' is SUCCESS — say it awaits review, pass on reviewUrl, do not retry; `pendingTrackId`: its id once approved, not before (hold on `proposal:<proposalId>`). Else status='started' with the track.",
       input: z.object({
         projectId: z.string().describe("Project UUID"),
         playbookId: z
           .string()
           .optional()
           .describe(
-            "OPTIONAL, legacy: UUID of a project-scoped playbook (a method with stages). Omit it — a track needs no method."
+            "OPTIONAL: UUID of a goal template (a project-scoped playbook with no stages); its end state and checks are copied."
           ),
         name: z
           .string()

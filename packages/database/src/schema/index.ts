@@ -351,3 +351,6 @@ export * from "./session-agent-clock.js";
 export * from "./agent-standing-served.js";
 // Needs-you as one table (0568): one row per attention item.
 export * from "./needs-you-items.js";
+
+// What stopped a session (0572).
+export * from "./session-blocks.js";
