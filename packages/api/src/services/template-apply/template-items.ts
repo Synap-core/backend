@@ -69,7 +69,7 @@ export interface LeftItem {
   label: string;
   /** An automation the space holds: a yes lets the template replace it. */
   rowId?: string;
-  /** A state's label: what it is called here. */
+  /** One thing a state says: what it says here. */
   now?: string;
   /** They were asked before and left it. */
   declined: boolean;

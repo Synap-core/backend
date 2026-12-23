@@ -43,9 +43,12 @@ export const templateItemKey = {
   field: (kind: string, field: string) => `field:${kind}.${field}`,
   state: (kind: string, field: string, state: string) =>
     `state:${kind}.${field}.${state}`,
-  /** The template's new label of a state the person called otherwise. */
-  label: (kind: string, field: string, state: string) =>
-    `label:${kind}.${field}.${state}`,
+  /**
+   * One thing a state says: its category, its colour. Its label is kept on
+   * `state:` itself, and has this key only as a choice the person is offered.
+   */
+  statePart: (part: string, kind: string, field: string, state: string) =>
+    `${part}:${kind}.${field}.${state}`,
   view: (name: string) => `view:${name}`,
   document: (slug: string) => `document:${slug}`,
   link: (link: string) => `link:${link}`,
@@ -88,7 +91,7 @@ export interface TemplateItemsSeen {
     {
       why: TemplateItemLeft;
       label: string;
-      /** A label only (`label:`): what the state is called here. */
+      /** A state's part only (`statePart`): what it says here. */
       now?: string;
     }
   >;
@@ -196,9 +199,8 @@ export async function answerTemplateItems(
       given[AUTOMATIONS_LISTED] = "";
     for (const [key, { why, now }] of Object.entries(input.left)) {
       const yes = input.ticked(key);
-      // From here on the label reads as the template's own: the pass takes it.
-      if (yes && now && key.startsWith("label:"))
-        given[key.replace("label:", "state:")] = now;
+      // From here on it reads as what the template gave: the pass takes the new.
+      if (yes && now) given[key.replace(/^label:/, "state:")] = now;
       if (why === "access" && yes) given[accessKey(key)] = "";
       if (why === "removed" && yes) delete given[key];
       if (why === "unsure") {

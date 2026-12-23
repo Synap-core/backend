@@ -828,7 +828,7 @@ describe("a pod start asks first", () => {
       ];
       expect(await statesOf("xray")).toEqual(after);
       expect(report.items.left).toEqual({
-        [key.label("xray", "stage", "sent")]: {
+        [key.statePart("label", "xray", "stage", "sent")]: {
           why: "edited",
           label: 'State "Quote sent" (Deal) becomes "Offer sent"',
           now: "Quote sent",
@@ -876,6 +876,82 @@ describe("a pod start asks first", () => {
         'State "Lost" (Deal)',
         'State "Quote sent" (Deal) becomes "Proposal sent"',
       ]);
+    });
+
+    it("a category or a colour the person changed stays; one they did not touch follows; with no record it is asked", async () => {
+      const option = (category: string, tone: string) => ({
+        key: "won",
+        label: "Won",
+        category,
+        tone,
+      });
+      const def = (kind: string, o: ReturnType<typeof option>) => ({
+        profiles: [
+          {
+            slug: kind,
+            displayName: "Deal",
+            properties: [
+              { ...field("stage"), enumValues: ["won"], enumOptions: [o] },
+            ],
+          },
+        ],
+      });
+      const stored = async (kind: string) =>
+        (
+          await q<{ o: unknown }>(
+            `select constraints->'enumOptions'->0 as o from property_defs d join profiles p on p.id = d.profile_id where p.slug = $1 and d.slug = 'stage'`,
+            [kind]
+          )
+        )[0]!.o;
+      const changes = (kind: string, o: object) =>
+        q(
+          `update property_defs d set constraints = jsonb_set(constraints, '{enumOptions,0}', $2::jsonb) from profiles p
+           where p.id = d.profile_id and p.slug = $1 and d.slug = 'stage'`,
+          [kind, JSON.stringify(o)]
+        );
+      for (const known of [true, false]) {
+        const kind = known ? "ab-known" : "ab-older";
+        const id = await space();
+        await pass(id, def(kind, option("done", "green")), {
+          accepted: "install",
+        });
+        // The person's category; the colour is still the template's.
+        await changes(kind, option("active", "green"));
+        if (!known)
+          await q(
+            `update workspaces set settings = settings - 'templateGiven' where id = $1`,
+            [id]
+          );
+        const V2 = def(kind, option("dropped", "blue"));
+        const report = await pass(id, V2, { accepted: "update" });
+        expect(await stored(kind), kind).toEqual(
+          option("active", known ? "blue" : "green")
+        );
+        const lines = [
+          'State "Won" (Deal), Category: "active" becomes "dropped"',
+          ...(known
+            ? []
+            : ['State "Won" (Deal), Color: "green" becomes "blue"']),
+        ];
+        expect(
+          Object.values(report.items.left)
+            .map((l) => l.label)
+            .sort(),
+          kind
+        ).toEqual(lines);
+        // Theirs for sure waits for nobody; one nobody can tell is asked.
+        expect(templateWaits(report).sort(), kind).toEqual(known ? [] : lines);
+        await answerTemplateItems(h.db, {
+          workspaceId: id,
+          packageSlug: "tpl",
+          left: report.items.left,
+          ticked: (k) => k.startsWith("category:"),
+        });
+        await pass(id, V2, { accepted: "update" });
+        expect(await stored(kind), kind).toEqual(
+          option("dropped", known ? "blue" : "green")
+        );
+      }
     });
 
     it("the first status is not one the person removed, and the update still finishes", async () => {

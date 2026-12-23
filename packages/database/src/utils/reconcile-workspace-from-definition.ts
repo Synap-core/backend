@@ -155,7 +155,12 @@ import {
   readWebhookSourceDeclaration,
   WebhookSourceDeclarationError,
 } from "./webhook-source-declaration.js";
-import { mergeTemplateStates } from "./merge-template-states.js";
+import {
+  mergeTemplateStates,
+  statePartValue,
+  statePartsOf,
+  type StatePart,
+} from "./merge-template-states.js";
 import { readLegacyBlock } from "@synap-core/types/blocks";
 import {
   humanizeToken,
@@ -1108,14 +1113,27 @@ export async function reconcileWorkspaceFromDefinition(
       (Array.isArray(prop.enumValues) ? prop.enumValues : []).map((key) => ({
         key: String(key),
       }));
-    const stateKey = (field: string, state: string) =>
-      templateItemKey.state(profile.slug, field, state);
+    /** Where the record keeps a state, or one thing it says. */
+    const stateKey = (
+      field: string,
+      state: string,
+      part: StatePart = "label"
+    ) =>
+      part === "label"
+        ? templateItemKey.state(profile.slug, field, state)
+        : templateItemKey.statePart(part, profile.slug, field, state);
+    const addState = (field: string, state: StoredEnumOption) => {
+      report.items.added[stateKey(field, state.key)] = "";
+      for (const part of statePartsOf(state))
+        report.items.added[stateKey(field, state.key, part)] = statePartValue(
+          state[part]
+        );
+    };
     /** A field this pass brings arrives with all its states. */
     const addStates = (
       prop: NonNullable<typeof resolvedProperties>[number]
     ) => {
-      for (const { key, label } of statesOf(prop))
-        report.items.added[stateKey(prop.slug, key)] = label ?? "";
+      for (const state of statesOf(prop)) addState(prop.slug, state);
     };
     const liveStatesOf = (def: PropertyDef): StoredEnumOption[] => {
       const stored = {
@@ -1132,13 +1150,17 @@ export async function reconcileWorkspaceFromDefinition(
       prop: NonNullable<typeof resolvedProperties>[number],
       live: readonly StoredEnumOption[]
     ) => {
-      for (const { key, label } of statesOf(prop)) {
-        const has = live.find((o) => o.key === key);
-        if (has)
+      for (const state of statesOf(prop)) {
+        const has = live.find((o) => o.key === state.key);
+        if (!has) continue;
+        hold(stateKey(prop.slug, state.key));
+        for (const part of statePartsOf(state)) {
+          const says = statePartValue(state[part]);
           hold(
-            stateKey(prop.slug, key),
-            has.label === label || takesAll ? label : ""
+            stateKey(prop.slug, state.key, part),
+            takesAll || statePartValue(has[part]) === says ? says : ""
           );
+        }
       }
     };
     /** States the space does not have after this pass, by `field.state`. */
@@ -1390,25 +1412,32 @@ export async function reconcileWorkspaceFromDefinition(
             : mergeTemplateStates({
                 live: liveStatesOf(live),
                 template: statesOf(prop),
-                givenLabel: (key) => record?.given[stateKey(prop.slug, key)],
+                given: (key, part) =>
+                  record?.given[stateKey(prop.slug, key, part)],
                 mayAdd: (o) => {
                   const itemKey = stateKey(prop.slug, o.key);
                   const line = `State "${o.label ?? o.key}" (${profile.displayName})`;
                   if (mayAdd(itemKey, "other", line)) {
-                    report.items.added[itemKey] = o.label ?? "";
+                    addState(prop.slug, o);
                     return true;
                   }
                   absentStates.add(`${prop.slug}.${o.key}`);
                   return false;
                 },
               });
-          for (const k of weighed?.kept ?? [])
+          for (const k of weighed?.kept ?? []) {
+            const label =
+              weighed!.states.find((o) => o.key === k.key)?.label ?? k.key;
+            const state = `State "${label}" (${profile.displayName})`;
             leave(
-              templateItemKey.label(profile.slug, prop.slug, k.key),
+              templateItemKey.statePart(k.part, profile.slug, prop.slug, k.key),
               k.proven ? "edited" : "maybe-edited",
-              `State "${k.now}" (${profile.displayName}) becomes "${k.next}"`,
+              k.part === "label"
+                ? `${state} becomes "${k.next}"`
+                : `${state}, ${resolvePackageFieldLabel(k.part)}: "${k.now}" becomes "${k.next}"`,
               k.now
             );
+          }
           const mergedOptions = weighed
             ? tplOptions || liveOptions
               ? weighed.states

@@ -2,50 +2,67 @@
  * The states of one field after a template's update, when the field is already
  * on the space. The person's list is the base: its order stays, their own
  * states included, and
- *   - a state the template names keeps its label unless that label is still the
- *     one the template gave;
- *   - a new one goes just after the state it follows in the template;
+ *   - what a state says (its label, its category, its colour, …) follows the
+ *     template only while it is still what the template gave;
+ *   - a new state goes just after the one it follows in the template;
  *   - one the space no longer has comes back only when `mayAdd` says so.
- * Everything else a template says of a state (its category, its tone) follows
- * the template. Pure.
+ * Pure.
  */
 import type { StoredEnumOption } from "./property-enum.js";
+import { stableStringify } from "./stable-stringify.js";
 
-export interface KeptLabel {
+/** One thing a state says, by its key on the stored option. */
+export type StatePart = Exclude<keyof StoredEnumOption, "key">;
+
+export interface KeptPart {
   key: string;
-  /** The label here, and the template's. */
+  part: StatePart;
+  /** What it says here, and in the template (`statePartValue`). */
   now: string;
   next: string;
   /** Does the record prove the person chose it? */
   proven: boolean;
 }
 
+/** A part as the record keeps it and a line shows it. */
+export const statePartValue = (v: unknown): string =>
+  typeof v === "string" ? v : stableStringify(v);
+
+export const statePartsOf = (o: StoredEnumOption): StatePart[] =>
+  (Object.keys(o) as Array<keyof StoredEnumOption>).filter(
+    (k): k is StatePart => k !== "key" && o[k] !== undefined
+  );
+
 export function mergeTemplateStates(input: {
   live: readonly StoredEnumOption[];
   template: readonly StoredEnumOption[];
-  /** The label the template gave a state; "" or absent = not known. */
-  givenLabel: (key: string) => string | undefined;
+  /** What the template gave; "" or absent = not known. */
+  given: (key: string, part: StatePart) => string | undefined;
   mayAdd: (option: StoredEnumOption) => boolean;
-}): { states: StoredEnumOption[]; kept: KeptLabel[] } {
+}): { states: StoredEnumOption[]; kept: KeptPart[] } {
   const { template } = input;
   const declared = new Map(template.map((t) => [t.key, t]));
-  const kept: KeptLabel[] = [];
+  const kept: KeptPart[] = [];
   const states = input.live.map((live) => {
     const t = declared.get(live.key);
     if (!t) return live;
-    const next = { ...live, ...t };
-    if (!live.label || !t.label || live.label === t.label) return next;
-    const given = input.givenLabel(live.key);
-    if (given === live.label) return next;
-    // The template says what it said before: the person's label simply stays.
-    if (given !== t.label)
-      kept.push({
-        key: live.key,
-        now: live.label,
-        next: t.label,
-        proven: !!given,
-      });
-    return { ...next, label: live.label };
+    const next: Record<string, unknown> = { ...live, ...t };
+    for (const part of statePartsOf(live)) {
+      const now = statePartValue(live[part]);
+      const given = input.given(live.key, part);
+      if (t[part] === undefined) {
+        // The template took back what it gave.
+        if (given === now && part !== "label") delete next[part];
+        continue;
+      }
+      const theirs = statePartValue(t[part]);
+      if (now === theirs || given === now) continue;
+      next[part] = live[part];
+      // The template says what it said before: the person's simply stays.
+      if (given !== theirs)
+        kept.push({ key: live.key, part, now, next: theirs, proven: !!given });
+    }
+    return next as unknown as StoredEnumOption;
   });
   template.forEach((t, i) => {
     if (states.some((s) => s.key === t.key) || !input.mayAdd(t)) return;
