@@ -38,6 +38,8 @@ import { applyDeclaredStartPage } from "../workspace-start-page.js";
 import { reconcileBaseDefaults } from "./base-defaults.js";
 import {
   planTemplateApply,
+  FIRST_INSTALL_FAILED_STEP,
+  isFirstInstall,
   RESYNC_FAILED_STEP,
   type TemplateApplyAction,
 } from "./plan.js";
@@ -429,6 +431,8 @@ export async function applyLayerOne(
         // An adopted space keeps the capabilities it had before it was this
         // template's; a later update converges them to the template.
         ...(action.reason === "adopt" ? { mergeCapabilities: true } : {}),
+        // An update of a built space shares nothing new with it.
+        shareExisting: isFirstInstall(action),
       });
     } catch (err) {
       // The space exists: record the layer-1 failure honestly, then surface
@@ -441,7 +445,9 @@ export async function applyLayerOne(
         {
           state: "failed",
           failedLayer: 1,
-          failedStep: RESYNC_FAILED_STEP,
+          failedStep: isFirstInstall(action)
+            ? FIRST_INSTALL_FAILED_STEP
+            : RESYNC_FAILED_STEP,
           completedSteps: null,
           error: (err instanceof Error ? err.message : String(err)).slice(
             0,
