@@ -84,14 +84,15 @@ vi.mock("@synap/events", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
-    dispatchOwed: async (owed: { id: string }) => {
-      await holder.pg!.query(
-        `insert into events (id, timestamp, type, subject_id, subject_type, user_id, workspace_id, session_id, source, data, metadata)
+    dispatchOwed: async (owed: { id: string } | { id: string }[]) => {
+      for (const one of [owed].flat())
+        await holder.pg!.query(
+          `insert into events (id, timestamp, type, subject_id, subject_type, user_id, workspace_id, session_id, source, data, metadata)
          select id, created_at, type, payload->>'subjectId', payload->>'subjectType', user_id, workspace_id::text,
                 (payload->>'sessionId')::uuid, payload->>'source', payload->'data', '{}'::jsonb
            from event_outbox where id = $1`,
-        [owed.id]
-      );
+          [one.id]
+        );
       return 1;
     },
   };
@@ -220,6 +221,8 @@ beforeAll(async () => {
     "0537_session_runners_verdict_reason.sql",
     "0538_session_runners_fence_actor.sql",
     "0557_session_runners_reason_code.sql",
+    // The open-block index the pass and grant doors upsert on.
+    "0572_session_blocks.sql",
   ])
     await client.exec(migration(f));
   await client.exec(
