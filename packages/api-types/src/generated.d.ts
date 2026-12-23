@@ -18319,6 +18319,16 @@ export interface PropertyRelationResolutionReport {
 export interface TemplateItemsSeen {
 	held: Record<string, string>;
 	added: Record<string, string>;
+	/**
+	 * Declared, not here, and not brought: a kind that lives in another space
+	 * (reaching it is not having been given it), a block whose view is gone.
+	 */
+	absent: string[];
+	/** The template's views and the names it gave them before. */
+	views: ReadonlyArray<{
+		formerNames: readonly string[];
+		name: string;
+	}>;
 }
 export interface TemplatePropertyRolesReport {
 	declared: Array<{
@@ -18504,6 +18514,15 @@ export interface ReconcileReport {
 		 * keystone knowingly fails to dedup — surfaced, never silent.
 		 */
 		deferred: string[];
+		/**
+		 * Declared kinds and roles that exist on the pod and this space cannot
+		 * use, left that way (see `ReconcileOptions.shareExisting`). Absent = none.
+		 */
+		leftOut?: Array<{
+			name: string;
+			reason: "limited-to-a-space" | "not-in-this-space";
+			slug: string;
+		}>;
 		/**
 		 * Profiles whose `uiHints.presentation` this run wrote (new or changed),
 		 * through `setProfilePresentation`. Absent when none moved.
@@ -21258,6 +21277,67 @@ declare const OperationalEventTypes: {
 			readonly type: "focus_session";
 		};
 		readonly type: "focus_session.agent_handed.completed";
+		readonly waitable: true;
+	};
+	readonly FOCUS_SESSION_BLOCKED: {
+		readonly class: "fact";
+		readonly description: "Something stopped a session: what, why, the fix and who can lift it.";
+		readonly domain: "Focus sessions";
+		readonly label: "Session blocked";
+		readonly payload: import("zod").ZodObject<{
+			agentUserId: import("zod").ZodNullable<import("zod").ZodString>;
+			blockId: import("zod").ZodString;
+			fix: import("zod").ZodNullable<import("zod").ZodObject<{
+				door: import("zod").ZodString;
+				label: import("zod").ZodString;
+			}, import("zod/v4/core").$strip>>;
+			liftedBy: import("zod").ZodString;
+			openedAt: import("zod").ZodString;
+			sessionId: import("zod").ZodString;
+			what: import("zod").ZodString;
+			why: import("zod").ZodUnion<readonly [
+				import("zod").ZodObject<{
+					code: import("zod").ZodString;
+				}, import("zod/v4/core").$strip>,
+				import("zod").ZodObject<{
+					reason: import("zod").ZodString;
+				}, import("zod/v4/core").$strip>
+			]>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "focus_session.blocked.completed";
+		readonly waitable: true;
+	};
+	readonly FOCUS_SESSION_BLOCK_LIFTED: {
+		readonly class: "fact";
+		readonly description: "What stopped a session no longer holds, and how it ended.";
+		readonly domain: "Focus sessions";
+		readonly label: "Block lifted";
+		readonly payload: import("zod").ZodObject<{
+			blockId: import("zod").ZodString;
+			cause: import("zod").ZodEnum<{
+				cleared_by_fact: "cleared_by_fact";
+				door_used: "door_used";
+				handed_elsewhere: "handed_elsewhere";
+				run_done: "run_done";
+				run_started: "run_started";
+				session_ended: "session_ended";
+			}>;
+			liftedAt: import("zod").ZodString;
+			sessionId: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "focus_session.block_lifted.completed";
 		readonly waitable: true;
 	};
 	readonly FOCUS_SESSION_CAPABILITY_GRANTED: {
@@ -29360,6 +29440,24 @@ export interface InboundWebhookSource {
 	inboundPath: string;
 	/** The full payload URL, or null when the pod has no `PUBLIC_URL`. */
 	inboundUrl: string | null;
+}
+export type InboundDeliveryState = "delivered" | "failed" | "nothing_reacted" | "retrying";
+/** The keyset of the last row read: its arrival (full precision) and id. */
+export interface InboundDeliveriesCursor {
+	at: string;
+	id: string;
+}
+export interface InboundDeliveryItem {
+	id: string;
+	/** The sender's event type (`push`), or null when it sent none. */
+	event: string | null;
+	deliveryId: string | null;
+	receivedAt: Date;
+	state: InboundDeliveryState;
+	attempts: number;
+	lastError: string | null;
+	/** When the sweeper tries again; only while `retrying`. */
+	nextTryAt: Date | null;
 }
 export interface PromoteDocumentVersionResult {
 	documentId: string;
@@ -41892,6 +41990,46 @@ export type StartStageSessionResult = ({
 	reviewUrl?: string;
 	stageKey: string | null;
 })) & StageSessionDomainOutcome;
+/**
+ * Why a playbook cannot start from this goal, or `null` when it can:
+ *   record     it works on a record this goal does not name;
+ *   no_space   nothing says which space it would run in (a pod-wide playbook,
+ *              a project in no space);
+ *   no_access  the reader may not write in the space it would run in.
+ */
+export type CriterionPlaybookBlock = "no_access" | "no_space" | "record";
+export interface CriterionPlaybook {
+	id: string;
+	name: string;
+	/** When to use it, in its author's words. */
+	description: string | null;
+	why: "declared" | "goal" | "suggested";
+	/** Its declared params: what a start must answer. */
+	params: unknown;
+	/** The space a start from here lands in. */
+	workspaceId: string | null;
+	/** The record a start from here is about: the goal's subject, where it fits. */
+	subjectId: string | null;
+	blocked: CriterionPlaybookBlock | null;
+	/**
+	 * The READER's own runs of it (sessions are owner-private): ended, and of
+	 * those the ones somebody or something graded, a goal's check included.
+	 */
+	runs: {
+		checked: number;
+		ended: number;
+	};
+}
+export interface CriterionPlaybooks {
+	criterionKey: string;
+	playbooks: CriterionPlaybook[];
+	/**
+	 * The goal's subject (its project's), for a session started with no
+	 * playbook. That start is always open to who can read the goal: a session is
+	 * their own, placed in the goal's space only where they may write.
+	 */
+	subjectId: string | null;
+}
 export type ChangeTrackParticipantsResult = {
 	participants: TrackParticipant[];
 	status: "updated";
@@ -62547,6 +62685,22 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				workspaceId: string | null;
 			}, "secret" | "secretRef">[];
 		}>;
+		adminListInboundDeliveries: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				cursor?: {
+					at: string;
+					id: string;
+				} | undefined;
+				id: string;
+				limit?: number | undefined;
+				workspaceId: string;
+			};
+			meta: object;
+			output: {
+				nextCursor: InboundDeliveriesCursor | null;
+				rows: InboundDeliveryItem[];
+			};
+		}>;
 		adminListInboundSources: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				workspaceId: string;
@@ -79393,6 +79547,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: "exists" | "started";
 				track: TrackView;
 			};
+		}>;
+		criterionPlaybooks: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				criterionKey: string;
+				id: string;
+			};
+			meta: object;
+			output: CriterionPlaybooks;
 		}>;
 		get: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
