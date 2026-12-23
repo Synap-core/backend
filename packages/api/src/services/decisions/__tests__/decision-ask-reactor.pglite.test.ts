@@ -348,9 +348,13 @@ describe("a proposed decision asks the person (W3)", () => {
     await fire(id, "create");
     await tap(sessionId, false);
     expect(h.updates[0]!.properties.decisionStatus).toBe("rejected");
-    expect(h.roomLines).toEqual([
-      "Not what I said. The decision “Pricing model” is rejected.",
-    ]);
+    // The ask's own card comes first (the room is its session's full record:
+    // room-ask-card), then the rejection said once.
+    expect(h.roomLines).toHaveLength(2);
+    expect(h.roomLines[0]).toContain("Pricing model");
+    expect(h.roomLines[1]).toBe(
+      "Not what I said. The decision “Pricing model” is rejected."
+    );
   });
 
   it("a message id written by hand that holds no words of theirs is shown as relayed", async () => {
