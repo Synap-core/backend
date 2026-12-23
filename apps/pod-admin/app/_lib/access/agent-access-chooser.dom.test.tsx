@@ -7,7 +7,7 @@
  *  - a first connect pre-selects Normal, offers no Full access, and Connect
  *    sends Normal BY ID and no posture (rules out "an AI is offered Full
  *    access" and "the client builds the grant");
- *  - a custom role with spaces locks Where ("Only in Brand") and is sent
+ *  - a custom role with spaces locks Where ("Brand only") and is sent
  *    with no `where`; a customised agent reads "· customised";
  *  - the kind-by-kind grid never shows by default: only under Customise
  *    (rules out the founder's "click every box" dialog as the first screen);
@@ -334,7 +334,7 @@ describe("a connected AI", () => {
     const locked = document.querySelector(
       '[data-testid="chooser-where-locked"]'
     )!;
-    expect(locked.textContent).toContain("Only in Brand");
+    expect(locked.textContent).toContain("Brand only");
     expect(document.querySelector('[data-testid="chooser-where"]')).toBeNull();
     await press(button(/^Save$/));
     expect(h.sent).toEqual([roleSent({ roleId: BRAND_ROLE })]);

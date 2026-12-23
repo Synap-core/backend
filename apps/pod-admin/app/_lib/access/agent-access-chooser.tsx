@@ -14,7 +14,7 @@
  *     (`grantRoles.holders`); changed since, none is on and it reads
  *     "{Role} · customised".
  *  3. Where: "All spaces", or the spaces chosen. A role that names its spaces
- *     locks it ("Only in {Space}").
+ *     locks it ("{Space} only").
  *  4. How its writes land: a setting of its own (the agent's posture,
  *     `WriteModeChoice`), which Read & suggest pre-sets to asking first.
  *  5. Always asks you: read-only (`AI_PRESET_ALWAYS_ASKS`), plus what its
