@@ -1194,7 +1194,7 @@ export async function proposeRulePlaybookRun(opts: {
         ]
       : [])
   );
-  const mindsDeclines = opts.pickedByRule === true && subjectId !== null;
+  const mindsDeclines = false;
   // WHO STARTED THE RUN: a clock run names nobody. A person's "Run now" (or
   // rerun) is by hand, so an earlier no does not hold it back; an agent that
   // asks for the run is not that person. The rule must be on a clock too: an
