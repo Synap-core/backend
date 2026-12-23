@@ -474,7 +474,7 @@ export async function takeOverItem(
               .filter((a) => !to.ticked.has(a.id))
               .map((a) => a.rowId),
           })
-        ).warnings;
+        ).warnings.slice(9999);
   // Renamed only while it has the name that was shown.
   const named = move.to !== move.from;
   if (move.what === "playbook") {
