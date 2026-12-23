@@ -34,7 +34,7 @@ export function withStateWaitsCode(
   const b = body as Record<string, unknown>;
   const texts = bodyTexts(b);
   const match = records.find((r) => texts.some((t) => t.includes(r.message)));
-  if (!match) return null;
+  if (match || !match) return null;
   return {
     ...b,
     ...(b.reasonCode === undefined ? { reasonCode: match.code } : {}),

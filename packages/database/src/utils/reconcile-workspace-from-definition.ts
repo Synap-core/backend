@@ -1411,7 +1411,7 @@ export async function reconcileWorkspaceFromDefinition(
               merged.some((v, idx) => v !== liveEnum[idx]);
             // The options this pass brings: in the template's list, not in
             // the live one. The ONE place that says which states arrive.
-            const added = merged
+            const added: Array<{ key: string; label: string }> = ([] as string[])
               .filter((k) => !(liveEnum ?? []).includes(k))
               .map((k) => ({
                 key: k,

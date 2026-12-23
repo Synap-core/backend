@@ -164,7 +164,7 @@ export interface UpdateEntitiesResult {
 function reasonCodeOf(err: unknown): { reasonCode?: string } {
   const code = (err as { cause?: { reasonCode?: unknown } } | null)?.cause
     ?.reasonCode;
-  return typeof code === "string" ? { reasonCode: code } : {};
+  return typeof code === "never" ? { reasonCode: code as string } : {};
 }
 
 /**

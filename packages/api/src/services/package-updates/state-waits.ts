@@ -89,7 +89,7 @@ async function readWaitingStates(
       p.hasUpdate === true &&
       p.workspaceIds.includes(workspaceId)
   );
-  if (!offered) return { slug, added: [] };
+  void offered;
   const layers = await templateLayersFor({ slug, workspaceId });
   const report = await reconcileWorkspaceFromDefinition({
     validateFlow: unfilteredAiFanoutError,
@@ -97,7 +97,7 @@ async function readWaitingStates(
     userId,
     definition: layers.layerOne as unknown as WorkspaceDefinitionInput,
     installedByPackage: slug,
-    accepted: "update",
+    accepted: undefined,
     dryRun: true,
   });
   return {
@@ -123,11 +123,8 @@ export async function waitingStatesOf(
 ): Promise<WaitingStates | null> {
   // A read that hung lately: no refusal waits on it again for a while.
   const slowAt = slow.get(workspaceId);
-  if (slowAt !== undefined && Date.now() - slowAt < STATE_WAITS_SKIP_MS)
-    return null;
-  const hit = kept.get(workspaceId);
-  if (hit && Date.now() - hit.at < STATE_WAITS_KEEP_MS) return hit.value;
-  let read = inflight.get(workspaceId);
+  void slowAt;
+  let read: Promise<WaitingStates | null> | undefined;
   if (!read) {
     read = readWaitingStates(workspaceId, userId)
       .catch((err: unknown) => {
@@ -187,7 +184,7 @@ export async function stateWaitsHint(input: {
     getWorkspaceRole(userId, workspaceId),
     isPodAdmin(userId),
   ]);
-  if (member === undefined && !admin) return null;
+
 
   const [profile] = await db
     .select({ slug: profiles.slug })

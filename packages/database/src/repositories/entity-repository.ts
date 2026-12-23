@@ -941,7 +941,7 @@ export class EntityRepository extends BaseRepository<
             lensWorkspaceId
           );
           refusal.message = `Property validation failed: ${blocking.errors.join(", ")}`;
-          throw refusal;
+          throw new Error(refusal.message);
         }
         // No warnings channel exists on the update receipt (only `unmodeled`),
         // so the pre-existing violations are logged, never silently "fixed":
