@@ -102,15 +102,15 @@ export const en = {
     "Your sign-in has expired. Sign in again, then retry.",
   "voice.refused.type": "Your browser’s recording format isn’t supported.",
   "voice.refused.budget":
-    "The AI budget is used up: nothing was turned into text.",
+    "The AI budget is used up. Nothing was turned into text.",
   "voice.refused.notConfigured":
-    "Dictation isn’t set up yet: nothing was turned into text.",
+    "Dictation isn’t set up yet. Nothing was turned into text.",
   "voice.refused.cloudOff":
-    "Online services are off, and dictation isn’t installed on your Synap: nothing was turned into text.",
+    "Online services are off and dictation isn’t installed here. Nothing was turned into text.",
   "voice.refused.engineBusy":
-    "Dictation is busy with another recording: nothing was turned into text. Try again in a moment.",
+    "Dictation is busy with another recording. Nothing was turned into text. Try again in a moment.",
   "voice.refused.engineDown":
-    "Dictation isn’t answering right now: nothing was turned into text. Try again in a few minutes.",
+    "Dictation isn’t answering right now. Nothing was turned into text. Try again in a few minutes.",
   "voice.refused.other": "Couldn’t turn what you said into text. Try again.",
   "voice.empty": "The pod heard no words in the recording.",
 } as const;
@@ -215,15 +215,15 @@ export const fr: Catalog<typeof en> = {
     "Votre session a expiré. Reconnectez-vous, puis réessayez.",
   "voice.refused.type":
     "Le format d’enregistrement de votre navigateur n’est pas pris en charge.",
-  "voice.refused.budget": "Le budget IA est épuisé : rien n’a été transcrit.",
+  "voice.refused.budget": "Le budget IA est épuisé. Rien n’a été transcrit.",
   "voice.refused.notConfigured":
-    "La dictée n’est pas encore configurée : rien n’a été transcrit.",
+    "La dictée n’est pas encore activée. Rien n’a été transcrit.",
   "voice.refused.cloudOff":
-    "Les services en ligne sont désactivés, et la dictée n’est pas installée sur votre espace Synap : rien n’a été transcrit.",
+    "Les services en ligne sont désactivés et la dictée n’est pas installée ici. Rien n’a été transcrit.",
   "voice.refused.engineBusy":
-    "La dictée traite un autre enregistrement : rien n’a été transcrit. Réessayez dans un instant.",
+    "La dictée traite un autre enregistrement. Rien n’a été transcrit. Réessayez dans un instant.",
   "voice.refused.engineDown":
-    "La dictée ne répond pas pour le moment : rien n’a été transcrit. Réessayez dans quelques minutes.",
+    "La dictée ne répond pas pour le moment. Rien n’a été transcrit. Réessayez dans quelques minutes.",
   "voice.refused.other":
     "Impossible de transcrire ce que vous avez dit. Réessayez.",
   "voice.empty": "Le pod n’a entendu aucun mot dans l’enregistrement.",

@@ -12,12 +12,12 @@ export const en = {
   "setup.door": "Set up dictation",
   "setup.title": "Set up dictation",
   "setup.lead": "Choose how your voice becomes text.",
-  "setup.loading": "Checking what your Synap can use…",
-  "setup.failed": "Couldn’t check what your Synap can use.",
+  "setup.loading": "Checking what we can use…",
+  "setup.failed": "Couldn’t check what we can use.",
   "setup.none":
-    "Dictation isn’t available on your Synap yet. An admin can set it up in AI providers.",
+    "Dictation isn’t set up yet. An admin can set it up in AI providers.",
   "setup.podEngineOff":
-    "Your Synap can also turn your voice into text by itself, without sending anything outside. Its admin has to switch that on.",
+    "Your voice can also be turned into text here, without sending anything outside. An admin has to switch it on.",
   "option.use": "Use {name}",
   "option.use.turnOn": "Your key is saved but the provider is off: turn it on.",
   "option.use.addKey": "Add your {name} key on its page.",
@@ -28,11 +28,10 @@ export const en = {
     "{name} turns your voice into text as soon as its key is saved.",
   "option.allowCloud": "Allow online services",
   "option.allowCloud.next":
-    "They are off for your Synap: turn them on under Dictation, in AI providers.",
+    "They are off: turn them on under Dictation, in AI providers.",
   "privacy.cloud":
-    "Your voice is sent through the AI service to {name}. Neither keeps it; {name} keeps it only as long as its terms for your key say.",
-  "privacy.pod":
-    "Your voice stays here: nobody outside hears it, and it isn’t kept.",
+    "Your voice is sent to {name} through the AI service. The AI service doesn’t keep it. {name} keeps it only as long as its terms for your key allow.",
+  "privacy.pod": "Your voice is not shared with anyone else.",
   "card.title": "Dictation",
   "card.hint": "Speaking into the input instead of typing",
   "card.ready": "Ready",
@@ -43,7 +42,7 @@ export const en = {
   "card.failed": "Couldn’t check whether dictation is available.",
   "engines.label": "Dictation services, in order",
   "engines.failed": "Couldn’t read your dictation services.",
-  "engines.pod": "Dictation built into your Synap",
+  "engines.pod": "Built-in dictation",
   "engines.inUse": "In use",
   "engines.state.ready": "Ready",
   "engines.state.not-ready": "Not ready",
@@ -52,15 +51,14 @@ export const en = {
   "engines.reason.turned_off": "Turned off.",
   "engines.reason.service_not_using": "The AI service has not taken it up.",
   "engines.reason.engine_down":
-    "It isn’t answering. Whoever runs your Synap’s server can restart it.",
+    "It isn’t answering. Whoever runs this server can restart it.",
   "engines.reason.engine_busy": "It’s busy with another recording.",
   "engines.cloudOff": "Online services are off.",
   "engines.up": "Move {name} up",
   "engines.down": "Move {name} down",
   "engines.saveFailed": "Couldn’t save the order",
   "cloud.label": "Allow online services",
-  "cloud.hint":
-    "Off: your voice never leaves your Synap for an online service.",
+  "cloud.hint": "Off: your voice never leaves for an online service.",
   "cloud.saveFailed": "Couldn’t change this setting",
   "cloud.failed": "Couldn’t read this setting.",
   "engines.order":
@@ -73,13 +71,12 @@ export const fr: Catalog<typeof en> = {
   "setup.door": "Configurer la dictée",
   "setup.title": "Configurer la dictée",
   "setup.lead": "Choisissez comment votre voix devient du texte.",
-  "setup.loading": "Vérification de ce que votre espace Synap peut utiliser…",
-  "setup.failed":
-    "Impossible de vérifier ce que votre espace Synap peut utiliser.",
+  "setup.loading": "Vérification de ce que nous pouvons utiliser…",
+  "setup.failed": "Impossible de vérifier ce que nous pouvons utiliser.",
   "setup.none":
-    "La dictée n’est pas encore disponible sur votre espace Synap. Un administrateur peut la mettre en place dans les fournisseurs d’IA.",
+    "La dictée n’est pas encore activée. Un administrateur peut l’activer dans les fournisseurs d’IA.",
   "setup.podEngineOff":
-    "Votre espace Synap peut aussi transformer la voix en texte lui-même, sans rien envoyer à l’extérieur. Son administrateur doit l’activer.",
+    "Votre voix peut aussi être transformée en texte ici, sans rien envoyer à l’extérieur. Un administrateur doit l’activer.",
   "option.use": "Utiliser {name}",
   "option.use.turnOn":
     "Votre clé est enregistrée, mais le fournisseur est désactivé : activez-le.",
@@ -91,11 +88,10 @@ export const fr: Catalog<typeof en> = {
     "{name} transforme votre voix en texte dès que sa clé est enregistrée.",
   "option.allowCloud": "Autoriser les services en ligne",
   "option.allowCloud.next":
-    "Ils sont désactivés pour votre espace Synap : activez-les sous Dictée, dans les fournisseurs d’IA.",
+    "Ils sont désactivés : activez-les sous Dictée, dans les fournisseurs d’IA.",
   "privacy.cloud":
-    "Votre voix passe par le service d’IA jusqu’à {name}. Aucun des deux ne la garde ; {name} la garde seulement aussi longtemps que ses conditions pour votre clé le prévoient.",
-  "privacy.pod":
-    "Votre voix reste chez vous : personne d’extérieur ne l’écoute, et elle n’est pas conservée.",
+    "Votre voix est envoyée à {name} via le service d’IA. Le service d’IA ne la garde pas. {name} la garde seulement selon ses conditions pour votre clé.",
+  "privacy.pod": "Votre voix n’est partagée avec personne d’autre.",
   "card.title": "Dictée",
   "card.hint": "Parler dans le champ au lieu de taper",
   "card.ready": "Prête",
@@ -107,7 +103,7 @@ export const fr: Catalog<typeof en> = {
   "card.failed": "Impossible de vérifier si la dictée est disponible.",
   "engines.label": "Services de dictée, dans l’ordre",
   "engines.failed": "Impossible de lire vos services de dictée.",
-  "engines.pod": "Dictée intégrée à votre espace Synap",
+  "engines.pod": "Dictée intégrée",
   "engines.inUse": "Utilisé",
   "engines.state.ready": "Prêt",
   "engines.state.not-ready": "Pas prêt",
@@ -117,7 +113,7 @@ export const fr: Catalog<typeof en> = {
   "engines.reason.service_not_using":
     "Le service d’IA ne l’a pas encore pris en compte.",
   "engines.reason.engine_down":
-    "Il ne répond pas. La personne qui gère le serveur de votre espace Synap peut le redémarrer.",
+    "Il ne répond pas. La personne qui gère ce serveur peut le redémarrer.",
   "engines.reason.engine_busy": "Il traite un autre enregistrement.",
   "engines.cloudOff": "Les services en ligne sont désactivés.",
   "engines.up": "Monter {name}",
