@@ -77,6 +77,13 @@ export interface TemplatePackEntry {
   /** The pack version that CONVERGED; `null` = recorded, not yet earned. */
   version: string | null;
   installedAt: string;
+  /**
+   * The version being installed for the FIRST time, set when the pack is first
+   * recorded and cleared when a version is earned. Only an apply of that same
+   * version passes as a first install; any other (or an old pack recorded
+   * without a version) is an update and is held for consent.
+   */
+  firstInstall?: string;
   /** Present = the extension is switched off on this space. Absent = on. */
   off?: TemplatePackOff | TemplatePackOffUnreadable;
   /** An apply of it began and has not finished: accepted again, it does. */
