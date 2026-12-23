@@ -14,7 +14,8 @@
  *
  * Stubbed: the gate (what is not forced to review is granted) and the worker
  * rebuild (`applyPlaybookActivators`, its suites prove it): what is asserted
- * is what it is given and what is done with its answer. Cannot see: two
+ * is what it is given and what is done with its answer. So is the count of a
+ * worker's pending approvals, which nothing here reads. Cannot see: two
  * connections racing on the move's lock.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -34,6 +35,9 @@ vi.mock("@synap/database", async (importOriginal) => {
   const mocked = {
     ...(await importOriginal<Record<string, unknown>>()),
     getDb: async () => h.db,
+    // Reads through the package's own connection, which a test cannot swap.
+    countWorkerPendingApprovalsBulk: async (ids: string[]) =>
+      new Map(ids.map((id) => [id, 0])),
     EventRepository: class {
       async append() {}
     },
