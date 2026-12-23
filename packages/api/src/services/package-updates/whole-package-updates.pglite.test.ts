@@ -1322,6 +1322,23 @@ describe("a skill the new version lets more people or agents use", () => {
     expect((await plan()).choices!.map((c) => c.label)).toEqual([LABELS[1]]);
   });
 
+  it("an automation of its own that is missing is asked about; a no is remembered, a yes brings it", async () => {
+    h.capability = { automations: [{ name: "Weekly sync" }] };
+    const boxes = async () =>
+      ((await plan()).choices ?? []).map((c) => [c.label, c.note]);
+    const LINE = 'Automation "Weekly sync"';
+    expect(await boxes()).toEqual([
+      [LINE, expect.stringMatching(/^New, or removed by you/)],
+    ]);
+    await take([]);
+    expect(await boxes()).toEqual([
+      [LINE, expect.stringMatching(/^You removed it/)],
+    ]);
+    await take([(await plan()).choices![0]!.id]);
+    // From here on it counts as new: the apply makes it.
+    expect(await boxes()).toEqual([]);
+  });
+
   it("a line that is no longer offered refuses the whole update", async () => {
     const [box] = (await plan()).choices!;
     h.capability = { skills: [{ name: "send_mail", scope: "user" }] };

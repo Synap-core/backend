@@ -493,6 +493,7 @@ export {
   recordTemplateGiven,
   templateItemChoiceId,
   templateItemKey,
+  templateTextPrint,
   templateWaits,
   type TemplateGiven,
   type TemplateItemLeft,

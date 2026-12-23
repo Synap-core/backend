@@ -118,6 +118,11 @@ vi.mock("@synap/events", async (importOriginal) => ({
 vi.mock("../../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 
 import { createCapabilityFromDefinition } from "./create-from-definition.js";
+import { changeAutomationsGiven } from "./automations-given.js";
+import {
+  AUTOMATION_DOORS,
+  removeAutomations,
+} from "../../__tests__/remove-as-a-person.js";
 import { reconcileCapabilitiesToTemplates } from "./reconcile-capabilities-to-templates.js";
 import { DRIFT_COMPARATOR_VERSION } from "./capability-drift.js";
 
@@ -606,6 +611,85 @@ describe("a catalog update never switches off an approved capability on its own"
         )
       ).rows[0]
     ).toEqual({ description: "Generates images via fal.ai.", approved: true });
+  });
+});
+
+describe("a capability's own automation a person took away", () => {
+  const CONTAINER = "33333333-3333-3333-3333-333333333333";
+  const apply = (...names: string[]) =>
+    createCapabilityFromDefinition(
+      {
+        ...falDefinition(),
+        automations: names.map((name) => ({
+          name,
+          triggerType: "manual",
+          triggerConfig: {},
+          flowDefinition: { nodes: [], edges: [] },
+          status: "active",
+        })),
+      } as never,
+      { falApiKey: "k" },
+      {
+        authenticated: true,
+        userId: OWNER,
+        workspaceId: null,
+        workspaceRole: "owner",
+      } as never,
+      { officialSource: true }
+    );
+  const names = async () =>
+    (
+      await h.client!.query<{ name: string }>(
+        `select name from automations where status <> 'archived' order by name`
+      )
+    ).rows.map((r) => r.name);
+  const container = (metadata = "{}") =>
+    h.client!.query(
+      `insert into capabilities (id, name, template_key, created_by, metadata) values ($1,'fal.ai Image Generation','fal-ai',$2,$3::jsonb)`,
+      [CONTAINER, OWNER, metadata]
+    );
+  beforeEach(async () => {
+    await h.client!.exec(`delete from automations;`);
+  });
+
+  it.each(AUTOMATION_DOORS)(
+    "(%s) stays away on a yes; a new one arrives; one they ticked comes back",
+    async (door) => {
+      await container();
+      await h.client!.exec(`update capabilities set metadata = '{}'::jsonb`);
+      await changeAutomationsGiven(CONTAINER, () => ({}));
+      await apply("Weekly sync");
+      expect(await names()).toEqual(["Weekly sync"]);
+      await removeAutomations(OWNER, door);
+
+      const { created } = await apply("Weekly sync", "Daily sync");
+      expect(await names()).toEqual(["Daily sync"]);
+      if (door === "delete")
+        expect(created.automations[0]).toMatchObject({ status: "kept" });
+
+      if (door === "delete") {
+        await changeAutomationsGiven(CONTAINER, (before) => {
+          const { "Weekly sync": _was, ...rest } = before!;
+          return rest;
+        });
+        await apply("Weekly sync", "Daily sync");
+        expect(await names()).toEqual(["Daily sync", "Weekly sync"]);
+      }
+    }
+  );
+
+  it("on a container older than the record, a missing one is not made unasked", async () => {
+    await container();
+    const { created } = await apply("Weekly sync");
+    expect(created.automations).toEqual([
+      expect.objectContaining({ status: "kept" }),
+    ]);
+    expect(await names()).toEqual([]);
+  });
+
+  it("a first install makes them all", async () => {
+    await apply("Weekly sync");
+    expect(await names()).toEqual(["Weekly sync"]);
   });
 });
 

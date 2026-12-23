@@ -43,6 +43,8 @@ import { dispatchOwed, oweEvent } from "@synap/events";
 import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates";
 
 import {
+  answerMissingAutomations,
+  isSettledReach,
   readTemplateSkillReach,
   skillReachChoice,
   widenSkills,
@@ -316,7 +318,7 @@ export function itemsWaiting(items: TemplateItems): string[] {
       ...items.left.filter(
         (l) => l.why === "removed" || l.why === "edited" || l.declined
       ),
-      ...items.reach.filter((r) => r.declined),
+      ...items.reach.filter((r) => r.declined || isSettledReach(r)),
     ].map((l) => l.id)
   );
   return itemChoices(items)
@@ -421,6 +423,7 @@ export async function applyItemChoices(input: {
         left: Object.fromEntries(items.left.map((l) => [l.key, l])),
         ticked: (key) => ticked.has(templateItemChoiceId(workspaceId, key)),
       });
+    await answerMissingAutomations(items.reach, ticked);
     await widenSkills(items.reach, ticked);
     await rememberDeclinedItems(db, workspaceId, {
       offered: [

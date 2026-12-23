@@ -60,6 +60,9 @@ vi.mock("@synap/storage", async (importOriginal) => ({
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "../schema/index.js";
 import { ProfileRepository } from "../repositories/profile-repository.js";
+import { eventRepository } from "../repositories/event-repository.js";
+import { ViewRepository } from "../repositories/view-repository.js";
+import { WorkspaceRepository } from "../repositories/workspace-repository.js";
 import { pgliteTableDdl } from "../testing/pglite-table-ddl.js";
 import { reconcileWorkspaceFromDefinition } from "./reconcile-workspace-from-definition.js";
 import {
@@ -124,6 +127,24 @@ const template = (
   ],
   layoutConfig: { sidebarItems: [{ kind: "profile", profileSlug: kind }] },
 });
+
+/** The Home and the menu, emptied as the app saves them. */
+async function emptyHomeAndMenu(id: string): Promise<void> {
+  const [home] = await q<{ id: string }>(
+    `select id from views where workspace_id = $1 and metadata->>'homeScope' = 'workspace'`,
+    [id]
+  );
+  await new ViewRepository(h.db as never, eventRepository).update(
+    home!.id,
+    { config: { layout: "bento", blocks: [] } } as never,
+    USER
+  );
+  await new WorkspaceRepository(h.db as never, eventRepository).mergeSettings(
+    id,
+    { layout: { sidebarItems: [] } },
+    USER
+  );
+}
 
 let n = 0;
 async function space(): Promise<string> {
@@ -654,14 +675,7 @@ describe("a pod start asks first", () => {
     await q(`delete from views where workspace_id = $1 and type = 'table'`, [
       id,
     ]);
-    await q(
-      `update views set config = '{"layout":"bento","blocks":[]}'::jsonb where workspace_id = $1`,
-      [id]
-    );
-    await q(
-      `update workspaces set settings = jsonb_set(settings, '{layout,sidebarItems}', '[]') where id = $1`,
-      [id]
-    );
+    await emptyHomeAndMenu(id);
     await pass(id, t);
     const report = await pass(id, t, { accepted: "update" });
     expect(await fields("oscar")).toEqual(["name", "stage"]);
