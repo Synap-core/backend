@@ -403,7 +403,6 @@ export function createModuleFrameHost(options: {
         }),
     on: {
       status: options.onStatus,
-      contextUpdate: options.pageStarts?.note,
       resize: options.onResize,
     },
   });
