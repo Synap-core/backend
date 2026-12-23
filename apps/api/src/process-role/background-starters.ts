@@ -691,8 +691,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           // skip them.
           await installOfficialAgentTemplates();
           await selfHealAgentTemplateLinks();
-          // An update of a space's template may have just arrived: its owner
-          // is told. Never throws.
+          // An update of a space's template may have just arrived: the pod's
+          // admins are told. Never throws.
           await syncSpaceUpdateNotices();
           // Synap's renderer bundle: installed on a plan pod's first sync,
           // updated under the pod's ONE update setting after its soak. Its

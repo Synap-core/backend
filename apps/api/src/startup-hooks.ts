@@ -1150,7 +1150,7 @@ async function runStartupHooksInner(): Promise<void> {
     );
   }
 
-  // What still waits for a space's owner after the pass above. Never throws.
+  // What still waits after the pass above: the pod's admins are told. Never throws.
   await syncSpaceUpdateNotices();
 
   // Converge every installed capability CONTAINER to its Control-Plane template

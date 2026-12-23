@@ -1,6 +1,6 @@
 /**
- * The owner of a space is told ONCE per version that its template's update
- * waits, and the notice closes itself. Driven through the real standing
+ * The pod's admins are told, in ONE notice for the whole pod, that updates of
+ * spaces wait; it is refreshed while unread and closes itself. Driven through the real standing
  * (`listSpacePackages`) and the real `NotificationService.create` over PGlite
  * tables; only the delivery beyond the row (facts, push, socket) is stubbed.
  *
@@ -60,6 +60,7 @@ process.env.CONTROL_PLANE_URL = CP;
 
 const OWNER = randomUUID();
 const OTHER = randomUUID();
+const ADMIN = randomUUID();
 const SPACE = randomUUID();
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -118,48 +119,28 @@ beforeEach(async () => {
   await catalog("crm", "h-1");
 });
 
-describe("an update of a space's template", () => {
-  it("tells the owner once, and opens its review page", async () => {
-    expect(await syncSpaceUpdateNotices()).toEqual({ sent: 0, closed: 0 });
-    await catalog("crm", "h-2");
-    expect(await syncSpaceUpdateNotices()).toEqual({ sent: 1, closed: 0 });
-    expect(await notices()).toEqual([
-      {
-        user_id: OWNER,
-        title: "An update waits for Clients",
-        status: "unread",
-        workspace_url: expect.stringMatching(/\/open\/update\/crm$/),
-      },
-    ]);
-    // The next start, the next sync: nothing more.
-    expect(await syncSpaceUpdateNotices()).toEqual({ sent: 0, closed: 0 });
-    // Nor once the person read or deleted it.
-    await q(`delete from notifications`);
-    expect(await syncSpaceUpdateNotices()).toEqual({ sent: 0, closed: 0 });
-    // The space's other settings are as they were.
-    const [row] = (
-      await q<{ settings: Record<string, unknown> }>(
-        `select settings from workspaces`
-      )
-    ).rows;
-    expect(row!.settings).toMatchObject({
-      keep: "me",
-      updateNotices: { crm: "h-2" },
-    });
-  });
+/** The pod's admins: the seats of its Pod Admin space. */
+const admins = async (...ids: string[]) => {
+  await q(`delete from workspace_members`);
+  await q(`delete from workspaces where system_slug = 'pod-admin'`);
+  const id = randomUUID();
+  await q(
+    `insert into workspaces (id, name, owner_id, system_slug, settings) values ($1,'Pod Admin',$2,'pod-admin','{"systemSlug":"pod-admin"}'::jsonb)`,
+    [id, ids[0]]
+  );
+  for (const user of ids)
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'admin')`,
+      [randomUUID(), id, user]
+    );
+};
+const NOTHING = { sent: 0, refreshed: 0, closed: 0 };
 
-  it("a newer version replaces the notice; accepting closes it", async () => {
-    await catalog("crm", "h-2");
-    await syncSpaceUpdateNotices();
-    await catalog("crm", "h-3");
-    expect(await syncSpaceUpdateNotices()).toEqual({ sent: 1, closed: 1 });
-    expect(await open()).toHaveLength(1);
-    await accept("h-3");
-    expect(await syncSpaceUpdateNotices()).toEqual({ sent: 0, closed: 1 });
-    expect(await open()).toEqual([]);
-  });
+describe("updates that wait on spaces", () => {
+  beforeEach(() => admins(ADMIN));
 
-  it("each owner hears about their own spaces only, and an extension counts too", async () => {
+  it("tells the pod's admins, once, with a number and no name; never the space's owner", async () => {
+    expect(await syncSpaceUpdateNotices()).toEqual(NOTHING);
     await space(randomUUID(), OTHER, "Brand", {
       slug: "brand-library",
       version: "h-1",
@@ -167,18 +148,108 @@ describe("an update of a space's template", () => {
       at,
       packs: [{ slug: "business-model", version: "h-1" }],
     });
-    await catalog("brand-library", "h-1");
+    await catalog("crm", "h-2");
+    await catalog("brand-library", "h-2");
     await catalog("business-model", "h-2");
-    await syncSpaceUpdateNotices();
-    expect((await notices()).map((n) => [n.user_id, n.title])).toEqual([
-      [OTHER, "An update waits for business-model"],
+    expect(await syncSpaceUpdateNotices()).toEqual({ ...NOTHING, sent: 1 });
+    // Three updates, two spaces.
+    expect(await notices()).toEqual([
+      {
+        user_id: ADMIN,
+        title: "2 spaces have an update waiting",
+        status: "unread",
+        workspace_url: expect.stringMatching(/\/open\/updates$/),
+      },
     ]);
+    // The next start, the next sync: nothing more, read or deleted included.
+    expect(await syncSpaceUpdateNotices()).toEqual(NOTHING);
+    await q(`delete from notifications`);
+    expect(await syncSpaceUpdateNotices()).toEqual(NOTHING);
+    const { rows } = await q<{ settings: Record<string, unknown> }>(
+      `select settings from workspaces where id = $1`,
+      [SPACE]
+    );
+    expect(rows[0]!.settings).toMatchObject({
+      keep: "me",
+      updateNotices: { crm: { version: "h-2", to: [ADMIN] } },
+    });
   });
 
-  it("an archived space tells nobody, and closes what was open", async () => {
+  it("a newer version refreshes the notice nobody read; once read, it is new news", async () => {
     await catalog("crm", "h-2");
     await syncSpaceUpdateNotices();
-    await q(`update workspaces set archived_at = now()`);
-    expect(await syncSpaceUpdateNotices()).toEqual({ sent: 0, closed: 1 });
+    await catalog("crm", "h-3");
+    expect(await syncSpaceUpdateNotices()).toEqual({
+      ...NOTHING,
+      refreshed: 1,
+    });
+    expect(await notices()).toHaveLength(1);
+    await q(`update notifications set status = 'read'`);
+    await catalog("crm", "h-4");
+    expect(await syncSpaceUpdateNotices()).toEqual({ ...NOTHING, sent: 1 });
+    expect(await open()).toEqual(["1 space has an update waiting"]);
+  });
+
+  it("closes once nothing waits: accepted, or the space archived", async () => {
+    for (const settle of [
+      () => accept("h-2"),
+      () =>
+        q(`update workspaces set archived_at = now() where id = $1`, [SPACE]),
+    ]) {
+      await q(
+        `update workspaces set archived_at = null, settings = settings - 'updateNotices'`
+      );
+      await accept("h-1");
+      await catalog("crm", "h-2");
+      expect(await syncSpaceUpdateNotices()).toEqual({ ...NOTHING, sent: 1 });
+      await settle();
+      expect(await syncSpaceUpdateNotices()).toEqual({ ...NOTHING, closed: 1 });
+      expect(await open()).toEqual([]);
+    }
+  });
+
+  it("the number follows what waits, with no new notice", async () => {
+    const second = randomUUID();
+    await space(second, OTHER, "Second", {
+      slug: "brand-library",
+      version: "h-1",
+      state: "active",
+      at,
+    });
+    await catalog("crm", "h-2");
+    await catalog("brand-library", "h-2");
+    await syncSpaceUpdateNotices();
+    await accept("h-2");
+    expect(await syncSpaceUpdateNotices()).toEqual({
+      ...NOTHING,
+      refreshed: 1,
+    });
+    expect(await open()).toEqual(["1 space has an update waiting"]);
+  });
+
+  it("an admin who leaves is told no more, and a new one is told", async () => {
+    await catalog("crm", "h-2");
+    await syncSpaceUpdateNotices();
+    await admins(OTHER);
+    expect(await syncSpaceUpdateNotices()).toEqual({
+      ...NOTHING,
+      sent: 1,
+      closed: 1,
+    });
+    expect(
+      (await notices())
+        .filter((n) => n.status === "unread")
+        .map((n) => n.user_id)
+    ).toEqual([OTHER]);
+  });
+
+  it("a start and a sync at the same moment leave one notice", async () => {
+    // The rule the real table has (migration 0281).
+    await h.client!.exec(
+      `create unique index if not exists one_open on notifications (user_id, dedupe_key) where dedupe_key is not null and status in ('unread','snoozed')`
+    );
+    await catalog("crm", "h-2");
+    await Promise.all([syncSpaceUpdateNotices(), syncSpaceUpdateNotices()]);
+    expect(await open()).toHaveLength(1);
   });
 });

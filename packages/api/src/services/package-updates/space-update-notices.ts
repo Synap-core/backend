@@ -1,17 +1,21 @@
 /**
- * "An update waits for this space", said to the space's owner: one notice per
- * template and version, which opens the update's review page and closes itself
- * once the update no longer waits (accepted, retired, the space archived).
+ * "3 spaces have an update waiting", said to the people who can act on it: the
+ * pod's admins (only they read and apply updates, `routers/package-updates.ts`).
+ * ONE open notice per admin for the whole pod. It opens the Updates page, is
+ * brought up to date while nobody has read it, and closes once nothing waits.
+ *
+ * It says a number and no name: an admin is not in every space, and a space
+ * they cannot read still counts.
  *
  * Reads the ONE standing (`listSpacePackages`), so it never says an update
  * waits where the Updates page says none does. Runs after a start's passes,
  * after each catalog sync (an update can arrive between two starts) and after
  * a person's apply.
  *
- * WHO HAS BEEN TOLD WHAT is kept on the space (`settings.updateNotices`,
- * `{ <template slug>: <version> }`), not read off the notice: a person can
- * delete a notice, and the next sync, ten minutes later, would tell them
- * again.
+ * WHO WAS TOLD WHAT is kept on the space (`settings.updateNotices`: template
+ * slug to its version and the admins told), not read off the notice: a person
+ * can delete a notice, and the next sync, ten minutes later, would tell them
+ * again. A new admin is on no list, and is told.
  */
 
 import { createLogger } from "@synap-core/core";
@@ -24,9 +28,15 @@ import {
   notifications,
   NotificationStatus,
   workspaces,
+  type WorkspaceSettings,
 } from "@synap/database";
-import { NotificationService } from "../../notifications/NotificationService.js";
-import { packageUpdateLink } from "../template-health.js";
+import { getNotificationDef } from "../../notifications/registry.js";
+import {
+  NotificationService,
+  renderNotificationText,
+} from "../../notifications/NotificationService.js";
+import { resolvePodAdminUserIds } from "../capabilities/pod-owner.js";
+import { packageUpdatesLink } from "../template-health.js";
 import { listSpacePackages } from "./standing.js";
 
 const logger = createLogger({ module: "space-update-notices" });
@@ -34,122 +44,125 @@ const logger = createLogger({ module: "space-update-notices" });
 /** Spelled as `type:` so the producer tripwire sees this file produce it. */
 const waiting = { type: "space.update_waiting" } as const;
 export const SPACE_UPDATE_WAITING_TYPE = waiting.type;
+/** One for the pod: a start and a sync at once cannot make two of it. */
+const GROUP_KEY = "space-updates";
 
-const groupKeyOf = (slug: string, version: string) =>
-  `space-update:${slug}:${version}`;
-
-interface WaitingUpdate {
-  userId: string;
+/** One update waiting on one space. */
+interface Wait {
+  workspaceId: string;
   slug: string;
   version: string;
-  name: string;
-  /** The person's spaces nobody told them about yet, at this version. */
-  untold: string[];
+  /** The admins told of this version on this space. */
+  told: readonly string[];
 }
 
 /**
- * Tell each owner what waits and close what no longer does. Never throws: a
+ * Tell each admin what waits, and close what no longer does. Never throws: a
  * notice must not stop a start, a sync or an update that already applied.
  */
 export async function syncSpaceUpdateNotices(): Promise<{
   sent: number;
+  refreshed: number;
   closed: number;
 }> {
-  let sent = 0;
-  let closed = 0;
+  const done = { sent: 0, refreshed: 0, closed: 0 };
   try {
     const waits = await waitingUpdates();
-    closed = await closeSettled(waits);
-    for (const w of waits) {
-      if (w.untold.length === 0) continue;
-      const id = await NotificationService.create({
-        type: SPACE_UPDATE_WAITING_TYPE,
-        userId: w.userId,
-        workspaceId: null,
-        sourceType: "system",
-        sourceId: w.slug,
-        workspaceUrl: packageUpdateLink(w.slug),
-        groupKey: groupKeyOf(w.slug, w.version),
-        data: { name: w.name },
-      });
-      // Not stored (the person muted it, or it failed): nobody was told.
-      if (!id) continue;
-      sent++;
-      await markTold(w);
+    const open = await openNotices();
+    if (waits.length === 0) {
+      done.closed = await close(open.map((n) => n.id));
+      return done;
+    }
+    const count = new Set(waits.map((w) => w.workspaceId)).size;
+    const data = {
+      what: count === 1 ? "1 space has" : `${count} spaces have`,
+    };
+    const { title, body } = renderNotificationText(
+      getNotificationDef(SPACE_UPDATE_WAITING_TYPE)!,
+      data
+    );
+    const admins = await resolvePodAdminUserIds();
+    // Somebody who is no longer an admin cannot act on it any more.
+    done.closed = await close(
+      open.filter((n) => !admins.includes(n.userId)).map((n) => n.id)
+    );
+    for (const userId of admins) {
+      const news = waits.filter((w) => !w.told.includes(userId));
+      const unread = open.find((n) => n.userId === userId);
+      if (unread) {
+        if (news.length === 0 && unread.title === title) continue;
+        await db
+          .update(notifications)
+          .set({
+            title,
+            body,
+            ...(news.length > 0 ? { createdAt: drizzleSql`now()` } : {}),
+          })
+          .where(eq(notifications.id, unread.id));
+        done.refreshed++;
+      } else {
+        if (news.length === 0) continue; // read or deleted: they know
+        const id = await NotificationService.create({
+          type: SPACE_UPDATE_WAITING_TYPE,
+          userId,
+          workspaceId: null,
+          sourceType: "system",
+          workspaceUrl: packageUpdatesLink(),
+          groupKey: GROUP_KEY,
+          data,
+        });
+        // Not stored: they muted it, it failed, or a pass at the same moment
+        // stored it and marks them told itself.
+        if (!id) continue;
+        done.sent++;
+      }
+      await markTold(news, userId);
     }
   } catch (err) {
     logger.warn({ err }, "Space update notices not synced (tried again later)");
   }
-  return { sent, closed };
+  return done;
 }
 
-async function waitingUpdates(): Promise<WaitingUpdate[]> {
+async function waitingUpdates(): Promise<Wait[]> {
   const waits = (await listSpacePackages()).filter(
     (p) => p.hasUpdate === true && p.latestVersion
   );
   const ids = [...new Set(waits.flatMap((p) => p.workspaceIds))];
   if (ids.length === 0) return [];
-  const spaces = new Map(
+  const told = new Map(
     (
       await db
-        .select({
-          id: workspaces.id,
-          ownerId: workspaces.ownerId,
-          settings: workspaces.settings,
-        })
+        .select({ id: workspaces.id, settings: workspaces.settings })
         .from(workspaces)
         .where(inArray(workspaces.id, ids))
-    ).map((s) => [s.id, s])
+    ).map((w) => [
+      w.id,
+      (w.settings as WorkspaceSettings | null)?.updateNotices ?? {},
+    ])
   );
-  const out = new Map<string, WaitingUpdate>();
-  for (const p of waits)
-    for (const id of p.workspaceIds) {
-      const space = spaces.get(id);
-      if (!space) continue;
-      const version = p.latestVersion!;
-      const key = `${space.ownerId}:${p.slug}`;
-      const entry = out.get(key) ?? {
-        userId: space.ownerId,
-        slug: p.slug,
-        version,
-        name: p.name,
-        untold: [],
-      };
-      const told = (
-        space.settings as { updateNotices?: Record<string, unknown> } | null
-      )?.updateNotices;
-      if (told?.[p.slug] !== version) entry.untold.push(id);
-      out.set(key, entry);
-    }
-  return [...out.values()];
+  return waits.flatMap((p) =>
+    p.workspaceIds
+      .filter((id) => told.has(id))
+      .map((workspaceId) => {
+        const version = p.latestVersion!;
+        const before = told.get(workspaceId)![p.slug];
+        return {
+          workspaceId,
+          slug: p.slug,
+          version,
+          told: before?.version === version ? before.to : [],
+        };
+      })
+  );
 }
 
-/** One statement per space, on its own key: a concurrent write is kept. */
-async function markTold(w: WaitingUpdate): Promise<void> {
-  await db
-    .update(workspaces)
-    .set({
-      settings: drizzleSql`jsonb_set(
-        coalesce(${workspaces.settings}, '{}'::jsonb),
-        '{updateNotices}',
-        coalesce(${workspaces.settings} -> 'updateNotices', '{}'::jsonb)
-          || jsonb_build_object(${w.slug}::text, ${w.version}::text),
-        true
-      )`,
-    })
-    .where(inArray(workspaces.id, w.untold));
-}
-
-/** Dismiss the open notices of updates that no longer wait at that version. */
-async function closeSettled(waits: readonly WaitingUpdate[]): Promise<number> {
-  const live = new Set(
-    waits.map((w) => `${w.userId}:${groupKeyOf(w.slug, w.version)}`)
-  );
-  const open = await db
+const openNotices = () =>
+  db
     .select({
       id: notifications.id,
       userId: notifications.userId,
-      groupKey: notifications.groupKey,
+      title: notifications.title,
     })
     .from(notifications)
     .where(
@@ -161,13 +174,36 @@ async function closeSettled(waits: readonly WaitingUpdate[]): Promise<number> {
         ])
       )
     );
-  const settled = open
-    .filter((n) => !live.has(`${n.userId}:${n.groupKey}`))
-    .map((n) => n.id);
-  if (settled.length > 0)
+
+async function close(ids: string[]): Promise<number> {
+  if (ids.length > 0)
     await db
       .update(notifications)
       .set({ status: NotificationStatus.DISMISSED })
-      .where(inArray(notifications.id, settled));
-  return settled.length;
+      .where(inArray(notifications.id, ids));
+  return ids.length;
+}
+
+/** One statement per update, on its own key: a concurrent write is kept. */
+async function markTold(waits: readonly Wait[], userId: string): Promise<void> {
+  for (const w of waits) {
+    const key = drizzleSql`${workspaces.settings} #> array['updateNotices', ${w.slug}::text]`;
+    await db
+      .update(workspaces)
+      .set({
+        settings: drizzleSql`jsonb_set(
+          coalesce(${workspaces.settings}, '{}'::jsonb),
+          '{updateNotices}',
+          coalesce(${workspaces.settings} -> 'updateNotices', '{}'::jsonb)
+            || jsonb_build_object(${w.slug}::text, jsonb_build_object(
+              'version', ${w.version}::text,
+              'to', (case when ${key} ->> 'version' = ${w.version}::text
+                       then ${key} -> 'to' else '[]'::jsonb end)
+                    || to_jsonb(${userId}::text)
+            )),
+          true
+        )`,
+      })
+      .where(eq(workspaces.id, w.workspaceId));
+  }
 }

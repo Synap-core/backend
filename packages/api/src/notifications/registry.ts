@@ -1470,18 +1470,19 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     ],
   },
   {
-    // An update of a space's template waits for its owner
-    // (`services/package-updates/space-update-notices.ts`): one per template
-    // and version, opened on its review page (`workspaceUrl`), dismissed once
-    // it no longer waits. A heads-up, not a headline ask: nothing is blocked.
+    // Updates of spaces wait for the people who can apply them, the pod's
+    // admins (`services/package-updates/space-update-notices.ts`): ONE open
+    // notice per admin for the whole pod, refreshed while unread, dismissed
+    // once nothing waits. A heads-up, not a headline ask: nothing is blocked.
     type: "space.update_waiting",
     category: "system",
-    label: "Space update waiting",
+    label: "Space updates waiting",
     icon: "package",
     priority: "normal",
-    titleTemplate: "An update waits for {{name}}",
+    titleTemplate: "{{what}} an update waiting",
     bodyTemplate:
-      "See what the new version brings, and update when you are ready.",
+      "See what each new version brings, and update when you are ready.",
+    dedupeWindowMs: 60 * 60 * 1000,
     defaultChannels: ["in_app"],
     ttl: 0,
   },
