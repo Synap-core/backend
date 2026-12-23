@@ -708,6 +708,7 @@ describe("POST /api/code-host/events", () => {
       const { capabilityContainersRouter } =
         await import("./capability-containers.js");
       const caller = capabilityContainersRouter.createCaller({
+        authenticated: true,
         userId: SECOND,
       } as never);
       await expect(
@@ -721,29 +722,22 @@ describe("POST /api/code-host/events", () => {
   });
 
   describe("the token is checked before the body is read", () => {
-    it("a bad token is refused without pulling the body", async () => {
-      let pulled = false;
-      const stream = new ReadableStream<Uint8Array>(
-        {
-          pull(controller) {
-            pulled = true;
-            controller.enqueue(new TextEncoder().encode("{}"));
-            controller.close();
-          },
-        },
-        { highWaterMark: 0 }
-      );
-      const res = await codeHostEventsRouter.request("/events", {
-        method: "POST",
-        headers: {
-          authorization: "Bearer not-a-token",
-          "content-type": "application/json",
-        },
-        body: stream,
-        duplex: "half",
-      } as RequestInit);
-      expect(res.status).toBe(401);
-      expect(pulled).toBe(false);
+    it("a bad token is refused without buffering the body", async () => {
+      // The handler reads the exact bytes with `arrayBuffer` (after the
+      // size limit middleware): a refused token must never reach it.
+      const read = vi.spyOn(Request.prototype, "arrayBuffer");
+      try {
+        const body = delivery();
+        const res = await post(body, "not-a-token");
+        expect(res.status).toBe(401);
+        expect(read).not.toHaveBeenCalled();
+        // The control: a good token does read it.
+        const ok = delivery({ payload: prPayload(160) });
+        expect((await post(ok, sign(ok))).status).toBe(200);
+        expect(read).toHaveBeenCalled();
+      } finally {
+        read.mockRestore();
+      }
     });
   });
 });
