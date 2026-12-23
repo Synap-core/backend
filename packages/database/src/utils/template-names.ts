@@ -230,7 +230,7 @@ export async function readTemplateNames(
         id: space.id,
         name: space.name,
         stamp: state?.nameFromTemplate ?? null,
-        made: state?.builtByTemplate === true,
+        made: true,
         owned: true,
       },
       spaceNameTo,
@@ -416,7 +416,7 @@ export async function readTemplateNames(
           id: r.id,
           name: r.name,
           stamp: mine ? str(bag(source.baseline).name) : null,
-          made: mine && source.created === true,
+          made: mine,
           owned: mine,
           key: mine ? str(source.key) : null,
         };
