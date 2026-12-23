@@ -5,6 +5,11 @@
  */
 import type { AppRouter } from "@synap-core/api-types";
 import type { inferRouterOutputs } from "@trpc/server";
+import { kindHref } from "../../../(admin)/kinds/_lib/kind-cards-model";
+import {
+  SCOPE_PARAM,
+  scopeParam,
+} from "../../../(admin)/components/scope-nav/scope";
 import type { HomeState } from "../model";
 
 export type DefaultHomeRead =
@@ -50,6 +55,12 @@ export function openExtension(
     on[0] ??
     null
   );
+}
+
+/** A type's page, opened inside the space: the sidebar stays the space's. */
+export function typeHref(spaceId: string, slug: string): string {
+  const scope = scopeParam({ kind: "workspace", id: spaceId });
+  return `${kindHref(slug)}?${SCOPE_PARAM}=${encodeURIComponent(scope)}`;
 }
 
 /** Most records first: a type nobody uses never hides one that is used. */

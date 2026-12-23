@@ -7,12 +7,17 @@ import { Button } from "@heroui/react";
 import { Box } from "lucide-react";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { ResourceRow } from "../../../(admin)/components/resource-row";
-import { kindHref } from "../../../(admin)/kinds/_lib/kind-cards-model";
 import { glyphIcon } from "../../object/kind-icon";
 import { DEFAULT_HOME_CATALOGS } from "./copy";
-import { byCount, HOME_ROWS, type HomeType } from "./model";
+import { byCount, HOME_ROWS, typeHref, type HomeType } from "./model";
 
-export function TypeRows({ types }: { types: HomeType[] }) {
+export function TypeRows({
+  types,
+  spaceId,
+}: {
+  types: HomeType[];
+  spaceId: string;
+}) {
   const t = useT(DEFAULT_HOME_CATALOGS);
   const router = useRouter();
   const { rows, more } = useCapped(byCount(types));
@@ -26,7 +31,7 @@ export function TypeRows({ types }: { types: HomeType[] }) {
           secondary={
             x.count > 0 ? t("type.records", { n: x.count }) : t("type.empty")
           }
-          onSelect={() => router.push(kindHref(x.slug))}
+          onSelect={() => router.push(typeHref(spaceId, x.slug))}
         />
       ))}
       {more}

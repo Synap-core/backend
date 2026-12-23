@@ -16,7 +16,6 @@ import { ResourceRow } from "../../../(admin)/components/resource-row";
 import { SectionCard } from "../../../(admin)/components/section-card";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import { statusPillFor } from "../../../(admin)/components/status-tone";
-import { kindHref } from "../../../(admin)/kinds/_lib/kind-cards-model";
 import { useMarketplaceModal } from "../../../(admin)/marketplace/_lib/marketplace-modal";
 import { spaceTabHref } from "../../../(admin)/workspaces/[id]/_lib/space-tabs";
 import { openPath } from "../../../open/open-shell";
@@ -24,6 +23,7 @@ import { AddRecordButton } from "./add-record";
 import { DEFAULT_HOME_CATALOGS } from "./copy";
 import {
   justAdded,
+  typeHref,
   upcoming,
   usedTypes,
   type DefaultHomeRead,
@@ -147,6 +147,7 @@ export function ExtensionLead({
         <InUse recent={recent} />
       )}
       <Holds
+        spaceId={space.id}
         types={ext.types}
         stepType={recent.length > 0 ? step?.type : null}
         shown={recent.length}
@@ -199,10 +200,12 @@ function InUse({ recent }: { recent: HomeRecord[] }) {
 
 /** Its types: with records, each a door; before the first one, what it adds. */
 function Holds({
+  spaceId,
   types,
   stepType,
   shown,
 }: {
+  spaceId: string;
   types: HomeType[];
   /** The type whose records are listed above. */
   stepType: string | null | undefined;
@@ -222,7 +225,11 @@ function Holds({
       {words
         ? types.map((x) => <span key={x.slug}>{x.name}</span>)
         : used.map((x) => (
-            <Link key={x.slug} href={kindHref(x.slug)} className={DOOR}>
+            <Link
+              key={x.slug}
+              href={typeHref(spaceId, x.slug)}
+              className={DOOR}
+            >
               {t("type.count", { name: x.name, count: x.count })}
             </Link>
           ))}
@@ -280,7 +287,7 @@ export function OwnLead({
           )}
         </Move>
       )}
-      <TypeRows types={types} />
+      <TypeRows types={types} spaceId={space.id} />
     </SectionCard>
   );
 }

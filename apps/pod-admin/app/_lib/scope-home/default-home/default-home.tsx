@@ -138,7 +138,7 @@ export function DefaultHome({
                 onSelect={() => setOpened(e.slug)}
               />
             ))}
-            {lead && <TypeRows types={home.own.types} />}
+            {lead && <TypeRows types={home.own.types} spaceId={space.id} />}
             {mapRow && (
               <ResourceRow
                 Icon={MapIcon}

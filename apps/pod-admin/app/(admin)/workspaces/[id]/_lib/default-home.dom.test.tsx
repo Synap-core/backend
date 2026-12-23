@@ -369,7 +369,7 @@ describe("the open extension", () => {
       `/open/entity/${MIX}`
     );
     expect(named("Transition 14").getAttribute("href")).toBe(
-      "/kinds/transition"
+      `/kinds/transition?scope=workspace%3A${SPACE}`
     );
     const map = [...host.querySelectorAll("a")].filter((a) =>
       a.textContent?.includes("Open the map")
@@ -436,6 +436,8 @@ describe("a space with no extension on", () => {
     expect(text()).toContain("Keep adding to Music");
     expect(text()).not.toContain("Add your first track");
     expect(text()).toContain("214 records");
+    press("Track");
+    expect(h.pushed).toEqual([`/kinds/track?scope=workspace%3A${SPACE}`]);
     expect(filled()).toEqual(["Add a track"]);
   });
 
