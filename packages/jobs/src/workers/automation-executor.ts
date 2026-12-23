@@ -2793,11 +2793,11 @@ export async function handleAutomationExecute(job: {
   // never throws, so a suspended run should never reach here — the guard is
   // belt-and-suspenders and keeps this write idempotent under pg-boss retry).
   try {
-    // No person is present in a run (0466): a step that reaches a router door
-    // as the owner can never stand for the owner's approval.
     // Its own writes on a thing a person declined are not news about it.
-    await runInsideAutomationRun(() =>
-      withDeclinesOfRule(automation, () =>
+    await withDeclinesOfRule(automation, () =>
+      // No person is present in a run (0466): a step that reaches a router door
+      // as the owner can never stand for the owner's approval.
+      runInsideAutomationRun(() =>
         executeAutomationFlow({
           automationId,
           runId,
