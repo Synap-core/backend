@@ -188,6 +188,7 @@ import {
   isOfficialAgentTemplate,
 } from "../agent-templates/install.js";
 import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
+import { TEMPLATE_LEVEL_HEADERS } from "@synap-core/core/template-level";
 import { RENDERER_BUNDLE_KIND } from "@synap-core/types/renderables";
 import {
   deriveCapabilityAuth,
@@ -310,7 +311,10 @@ async function fetchFullPackageDefinition(
 
   let res: Response;
   try {
-    res = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    res = await fetch(url, {
+      headers: TEMPLATE_LEVEL_HEADERS,
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
   } catch {
     throw new TRPCError({
       code: "INTERNAL_SERVER_ERROR",
@@ -476,7 +480,10 @@ async function resolveCellDefinitionByKey(slug: string): Promise<{
   try {
     res = await fetch(
       `${source}/api/marketplace/cells?q=${encodeURIComponent(cellKey!)}`,
-      { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) }
+      {
+        headers: TEMPLATE_LEVEL_HEADERS,
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      }
     );
   } catch {
     throw new TRPCError({
