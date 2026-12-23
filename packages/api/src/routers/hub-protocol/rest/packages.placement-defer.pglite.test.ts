@@ -325,7 +325,6 @@ describe("an action placement waiting on a proposed playbook is deferred", () =>
   });
 
   it("(3a) a button on a playbook the person archived is left out and named; the rest arrives, and it is offered again once the playbook is back", async () => {
-    h.filedProposalId = null;
     const { playbooksRouter } = await import("../../playbooks.js");
     const { db } = await import("@synap/database");
     const person = playbooksRouter.createCaller({
