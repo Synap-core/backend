@@ -433,7 +433,8 @@ describe("connectors.sources — the GitHub account (code_host)", () => {
           },
         ],
         state: "live",
-        href: null,
+        // The GitHub account page (slice BE5).
+        href: `/sources/${encodeURIComponent(GH_MEMBER)}`,
       },
     ]);
   });

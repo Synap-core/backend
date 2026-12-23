@@ -483,7 +483,14 @@ describe("a template re-apply keeps an existing automation's status", () => {
   });
 
   it("the space update preview announces no status change", async () => {
-    await apply(automation(1), "created");
+    await applyPackagePostWorkspace({
+      workspaceId: WS,
+      userId: PERSON,
+      body: {
+        automations: [automation(1)],
+        _meta: { slug: "acme/pack" },
+      } as never,
+    });
     await q(`update automations set status = 'paused'`);
 
     const preview = await previewSpaceTemplateUpdate({

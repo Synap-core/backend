@@ -108,6 +108,19 @@ export async function readSkillReach(
   const out: SkillReach[] = [];
   for (const ref of refs) {
     if (ref.containerIds.length === 0) continue;
+    // Two reads: a link keeps its ids as text, a skill's is a uuid.
+    const edges = await db
+      .select({ id: links.fromId })
+      .from(links)
+      .where(
+        and(
+          eq(links.fromType, "skill"),
+          eq(links.toType, "capability"),
+          eq(links.linkType, "member_of"),
+          inArray(links.toId, [...ref.containerIds])
+        )
+      );
+    if (edges.length === 0) continue;
     const members = await db
       .select({
         id: skills.id,
@@ -115,14 +128,11 @@ export async function readSkillReach(
         scope: skills.scope,
         agentTypes: skills.agentTypes,
       })
-      .from(links)
-      .innerJoin(skills, eq(skills.id, links.fromId))
+      .from(skills)
       .where(
-        and(
-          eq(links.fromType, "skill"),
-          eq(links.toType, "capability"),
-          eq(links.linkType, "member_of"),
-          inArray(links.toId, [...ref.containerIds])
+        inArray(
+          skills.id,
+          edges.map((e) => e.id)
         )
       );
     // One everybody can use already has nothing to widen: no catalog read.

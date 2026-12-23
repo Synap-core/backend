@@ -1025,18 +1025,6 @@ export interface WorkspaceSettings {
   template?: TemplateState;
 
   /**
-   * What each template or extension gave the space, by package slug
-   * (`utils/template-given.ts`, @synap/database, its one writer). `given`: item
-   * key to a state's label, "" for anything else. `unsure`: declared by the
-   * template and not on a space older than the record, so nobody can tell new
-   * from removed. Server-owned.
-   */
-  templateGiven?: Record<
-    string,
-    { given: Record<string, string>; unsure: string[] }
-  >;
-
-  /**
    * Synap's defaults on this space (`template-apply/base-defaults.ts`, its one
    * writer): the version accepted (`null` = one waits, none was recorded) and
    * the names of what the space was given, so one a person removed is never
@@ -1052,6 +1040,18 @@ export interface WorkspaceSettings {
       relationDefs: string[];
     };
   };
+
+  /**
+   * What each template or extension gave the space, by package slug
+   * (`utils/template-given.ts`, @synap/database, its one writer). `given`: item
+   * key to a state's label, "" for anything else. `unsure`: declared by the
+   * template and not on a space older than the record, so nobody can tell new
+   * from removed. Server-owned.
+   */
+  templateGiven?: Record<
+    string,
+    { given: Record<string, string>; unsure: string[] }
+  >;
 
   // ─── Provenance & provisioning status ────────────────────────────────────────
   /** Who/what created this workspace: user, control-plane provisioning, or plugin seed */

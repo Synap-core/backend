@@ -105,7 +105,8 @@ describe("composeOntoBaseWorkspace — overlay identity", () => {
     ).toBeUndefined();
     // Additive layers still travel.
     expect(def.profiles).toEqual([{ slug: "convention" }]);
-    expect(upsertPackMock).toHaveBeenCalledTimes(1);
+    // Once as it starts, once when its layer landed.
+    expect(upsertPackMock).toHaveBeenCalledTimes(2);
     expect(recorded.packs.map((p) => p.slug).sort()).toEqual([
       "business-model",
       "other",

@@ -6472,17 +6472,6 @@ export interface WorkspaceSettings {
 	 */
 	template?: TemplateState;
 	/**
-	 * What each template or extension gave the space, by package slug
-	 * (`utils/template-given.ts`, @synap/database, its one writer). `given`: item
-	 * key to a state's label, "" for anything else. `unsure`: declared by the
-	 * template and not on a space older than the record, so nobody can tell new
-	 * from removed. Server-owned.
-	 */
-	templateGiven?: Record<string, {
-		given: Record<string, string>;
-		unsure: string[];
-	}>;
-	/**
 	 * Synap's defaults on this space (`template-apply/base-defaults.ts`, its one
 	 * writer): the version accepted (`null` = one waits, none was recorded) and
 	 * the names of what the space was given, so one a person removed is never
@@ -6498,6 +6487,17 @@ export interface WorkspaceSettings {
 		superseded?: string[];
 		version: string | null;
 	};
+	/**
+	 * What each template or extension gave the space, by package slug
+	 * (`utils/template-given.ts`, @synap/database, its one writer). `given`: item
+	 * key to a state's label, "" for anything else. `unsure`: declared by the
+	 * template and not on a space older than the record, so nobody can tell new
+	 * from removed. Server-owned.
+	 */
+	templateGiven?: Record<string, {
+		given: Record<string, string>;
+		unsure: string[];
+	}>;
 	/** Who/what created this workspace: user, control-plane provisioning, or plugin seed */
 	createdBy?: "plugin" | "provisioning" | "user";
 	/** ISO timestamp when provisioning started (set immediately on workspace creation) */
@@ -41359,6 +41359,69 @@ export interface GeneratedRunAnswer {
 	/** An earlier run's still-pending proposal was returned (`idempotentBySubject`). */
 	reused?: true;
 }
+/** What an Undo changes in the goal, for the person to read before it. */
+export interface GoalFilingUndoEffects {
+	/** The goal has ended: the Undo is refused. */
+	goalEnded: boolean;
+	/** Checks that open again: their pass was this run's, and nobody accepted it. */
+	reopens: string[];
+	/** Checks that stay met because the judge accepted them, without their run. */
+	staysMet: string[];
+	/** Sub-sessions that leave with it. */
+	subSessions: number;
+}
+export interface GoalNamingPlaybook {
+	trackId: string;
+	name: string;
+	projectId: string;
+	projectName: string;
+	/** Its open checks that name the playbook. */
+	criterionKeys: string[];
+}
+/** The goal of a run that named none. */
+export type RunGoalChoice = {
+	goal: GoalNamingPlaybook;
+	status: "filed";
+} | GoalsToChoose
+/** The one goal ended between the read and the start. */
+ | {
+	goal: {
+		name: string;
+		trackId: string;
+	};
+	status: "closed";
+} | {
+	status: "unread";
+};
+export interface GoalsToChoose {
+	status: "choose";
+	/** Empty when the caller's key cannot see all of them (`unnamed`). */
+	goals: GoalNamingPlaybook[];
+	unnamed?: true;
+}
+/** What the start's reply says of it (`goalFiling`). */
+export type RunGoalFiling = {
+	goal: GoalNamingPlaybook;
+	/** The receipt its Undo reverts; `null` = it could not be recorded. */
+	receiptId: string | null;
+	status: "filed";
+} | Exclude<RunGoalChoice, {
+	status: "filed";
+}>;
+/** What the session's page draws of its goal. */
+export type SessionGoalFiling = {
+	status: "none";
+} | {
+	goal: {
+		name: string;
+		trackId: string;
+	};
+	/** The receipt whose Undo takes it out, while the filing was the pod's. */
+	receiptId: string | null;
+	status: "filed";
+	/** What that Undo would change, read now. Present with `receiptId`. */
+	undo?: GoalFilingUndoEffects;
+} | GoalsToChoose;
 /** Who a run was handed to, as the run reply names it. */
 export interface RunHandedTo {
 	agentUserId: string;
@@ -69173,6 +69236,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				enableProposals?: undefined;
 				generated?: undefined;
 				goalCriteria?: string | undefined;
+				goalFiling?: RunGoalFiling | undefined;
 				handedTo?: RunHandedTo | undefined;
 				message: string;
 				parentLink?: {
@@ -69225,6 +69289,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				enableProposals?: undefined;
 				generated?: undefined;
 				goalCriteria?: string | undefined;
+				goalFiling?: RunGoalFiling | undefined;
 				handedTo?: RunHandedTo | undefined;
 				message: string;
 				parentLink?: {
@@ -70250,6 +70315,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: HoldResumeEvaluationState;
 		}>;
+		needsYouProjection: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				enabled: boolean;
+				lastRun: {
+					at: string;
+					differences: number;
+				} | null;
+			};
+		}>;
 		requestAction: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				action: "prune-build-cache" | "prune-old-images" | "restart-service" | "update-now";
@@ -70267,6 +70343,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: HoldResumeEvaluationState & {
 				changed: boolean;
+			};
+		}>;
+		setNeedsYouProjection: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				enabled: boolean;
+			};
+			meta: object;
+			output: {
+				enabled: boolean;
 			};
 		}>;
 		setThresholds: import("@trpc/server").TRPCMutationProcedure<{
@@ -70538,6 +70623,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				grant: AgentGithubPushGrant | null;
+			};
+		}>;
+		setCodeHostSpace: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				installationId: string;
+				workspaceId: string;
+			};
+			meta: object;
+			output: {
+				installationId: string;
+				workspaceId: string;
 			};
 		}>;
 		setCompanionMode: import("@trpc/server").TRPCMutationProcedure<{
@@ -79618,6 +79714,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				})[];
 				nextCursor: string | null;
 			};
+		}>;
+		ofSession: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				sessionId: string;
+			};
+			meta: object;
+			output: SessionGoalFiling;
 		}>;
 		reopen: import("@trpc/server").TRPCMutationProcedure<{
 			input: {

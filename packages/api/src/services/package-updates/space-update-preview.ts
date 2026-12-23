@@ -168,7 +168,6 @@ async function playbookChanges(
       templateElement: p,
       packageSlug,
       packageVersion,
-      installedAt: new Date().toISOString(),
     });
     if (plan.kind === "foreign" || plan.kind === "yours") {
       yours.push(p.name);

@@ -63,7 +63,6 @@ const plan = (r: Record<string, unknown>, tpl: unknown = TEMPLATE) =>
     templateElement: tpl,
     packageSlug: "grants",
     packageVersion: "h-2",
-    installedAt: "2026-09-25T00:00:00.000Z",
   });
 const baselineOf = (tpl: unknown) =>
   projectPlaybookDefinition(packagePlaybookDefinitionSchema.parse(tpl));
@@ -322,15 +321,6 @@ describe("planPlaybookReconcile", () => {
     expect(p.applied).toContain("inputStrategy");
     expect(p.patch.inputStrategy).toMatchObject({ kind: "pinned" });
     expect(p.metadata).toMatchObject({ pinnedEntityIds: [PIN] });
-  });
-
-  it("an unstamped row that already chose a strategy keeps it", () => {
-    const p = plan(row({ inputStrategy: { kind: "static", items: [1] } }), {
-      ...TEMPLATE,
-      inputStrategy: PINNED,
-    });
-    expect(p.ownerOwned).toContain("inputStrategy");
-    expect(p.patch.inputStrategy).toBeUndefined();
   });
 });
 
