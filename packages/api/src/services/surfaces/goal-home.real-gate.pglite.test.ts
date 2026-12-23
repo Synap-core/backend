@@ -103,6 +103,7 @@ import {
 import { surfacesRouter } from "../../routers/surfaces.js";
 import { profilesRouter } from "../../routers/profiles.js";
 import { setProjectHome } from "./project-home.js";
+import { runWithActingAgent } from "@synap/database";
 import { surfacesOfAnswer } from "@synap-core/types/cell-bridge";
 import {
   applyApprovedSurfaceLink,
@@ -481,28 +482,55 @@ describe("a Home the reader cannot open is said, never read as no Home", () => {
     });
   });
 
-  it("a space's start page door says it too", async () => {
-    await replaceSlot({
-      anchor: { kind: "workspace", id: W2 },
-      slot: "detail",
-      surface: { type: "view", id: GUEST_VIEW },
-      workspaceId: W2,
-      userId: GUEST,
-    });
-    const { setStartPageDoor } = await import("../workspace-ops-doors.js");
-    expect(
-      await setStartPageDoor(
+  describe("a space's start page door (synap_set_start_page), by who calls it", () => {
+    const spaceHome = async () =>
+      (
+        await q<{ to_id: string }>(
+          `select to_id from links where from_type = 'workspace' and from_id = $1
+             and link_type = 'attaches' and metadata->>'slot' = 'detail'`,
+          [W2]
+        )
+      ).rows.map((r) => r.to_id);
+    const setSpaceHome = async (agentUserId: string | null) => {
+      const { setStartPageDoor } = await import("../workspace-ops-doors.js");
+      return setStartPageDoor(
         {
           userId: OWNER,
-          agentUserId: AGENT,
+          agentUserId,
           scopes: ["hub-protocol.read", "hub-protocol.write"],
         },
-        {
-          workspaceId: W2,
-          primarySurface: { kind: "view", viewId: ELSEWHERE },
-        }
-      )
-    ).toMatchObject({ status: "proposed", warnings: [HIDDEN_HOME_WARNING] });
+        { workspaceId: W2, primarySurface: { kind: "view", viewId: ELSEWHERE } }
+      );
+    };
+    beforeAll(async () => {
+      await replaceSlot({
+        anchor: { kind: "workspace", id: W2 },
+        slot: "detail",
+        surface: { type: "view", id: GUEST_VIEW },
+        workspaceId: W2,
+        userId: GUEST,
+      });
+    });
+
+    it("an AGENT with its key (the request names it, as every key door does): a proposal, the Home untouched, warned", async () => {
+      expect(
+        await runWithActingAgent(AGENT, () => setSpaceHome(AGENT))
+      ).toMatchObject({ status: "proposed", warnings: [HIDDEN_HOME_WARNING] });
+      expect(await spaceHome()).toEqual([GUEST_VIEW]);
+    });
+
+    it("an AGENT named by the caller alone, outside any request: still a proposal", async () => {
+      expect(await setSpaceHome(AGENT)).toMatchObject({ status: "proposed" });
+      expect(await spaceHome()).toEqual([GUEST_VIEW]);
+    });
+
+    it("the PERSON who owns the space: applied at once, warned", async () => {
+      expect(await setSpaceHome(null)).toMatchObject({
+        status: "updated",
+        warnings: [HIDDEN_HOME_WARNING],
+      });
+      expect(await spaceHome()).toEqual([ELSEWHERE]);
+    });
   });
 
   it("asked within one space, a Home the reader CAN open elsewhere is not called hidden", async () => {
