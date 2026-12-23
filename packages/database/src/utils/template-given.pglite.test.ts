@@ -49,7 +49,9 @@ import * as schema from "../schema/index.js";
 import { pgliteTableDdl } from "../testing/pglite-table-ddl.js";
 import { reconcileWorkspaceFromDefinition } from "./reconcile-workspace-from-definition.js";
 import {
+  answerTemplateItems,
   templateItemKey as key,
+  templateWaits,
   type TemplateGiven,
 } from "./template-given.js";
 
@@ -390,7 +392,7 @@ describe("a pod start asks first", () => {
         properties: [field("name")],
       },
     ],
-    views: [...V1.views, { name: "Second list", type: "table" }],
+    views: [...V1.views, { name: "Second list", type: "whiteboard" }],
     bentoLayout: [
       ...V1.bentoLayout,
       { widgetType: "notes", pos: { x: 2, y: 0, w: 2, h: 2 }, config: {} },

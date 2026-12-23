@@ -1403,22 +1403,29 @@ export async function reconcileWorkspaceFromDefinition(
     // (and a system kind like `deal` on a first one), so it is declared too —
     // but never replaces a lifecycle it already has (`keepExisting`: a reused
     // one keeps its own; appending to it is the overlay path, deferred C9).
-    if (lifecycleFolded && profile.lifecycle && dryRun) {
+    // On a type the space has, its path and its first status are a change a
+    // person sees: a start lists them, an accepted update brings them.
+    const mayDeclare = !!accepted || isNew;
+    if (lifecycleFolded && profile.lifecycle && !mayDeclare) {
       const links = await profilePropRepo.getByProfile(resolved.id);
-      if (
-        !links.some((l) => l.isLifecycle) &&
-        (isNew || mayChange(`The path of "${profile.displayName}"`))
+      const path = links.find((l) => l.isLifecycle);
+      if (!path) mayChange(`The path of "${profile.displayName}"`);
+      else if (
+        profile.lifecycle.initialStatus &&
+        path.defaultValue == null &&
+        (await propDefRepo.getManyByIds([path.propertyDefId])).get(
+          path.propertyDefId
+        )?.slug === profile.lifecycle.property
       )
+        mayChange(`The first status of "${profile.displayName}"`);
+    }
+    if (lifecycleFolded && profile.lifecycle && dryRun && mayDeclare) {
+      const links = await profilePropRepo.getByProfile(resolved.id);
+      if (!links.some((l) => l.isLifecycle))
         report.properties.lifecycles!.declared.push({
           profile: profile.slug,
           property: profile.lifecycle.property,
         });
-    }
-    let mayDeclare = !!accepted || isNew;
-    if (lifecycleFolded && !dryRun && !mayDeclare) {
-      const links = await profilePropRepo.getByProfile(resolved.id);
-      if (!links.some((l) => l.isLifecycle))
-        mayDeclare = mayChange(`The path of "${profile.displayName}"`);
     }
     if (lifecycleFolded && profile.lifecycle && !dryRun && mayDeclare) {
       const declared = await declareLifecycle(dbConn, {

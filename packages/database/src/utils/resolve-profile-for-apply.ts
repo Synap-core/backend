@@ -264,8 +264,6 @@ export async function resolveProfileForApply(
     };
   };
 
-  const granted = (p: Profile) => profileRepo.hasAccess(p.id, opts.workspaceId);
-
   /**
    * A tombstoned holder: RESOLVE to `mergedInto` when that canonical is usable
    * here, else a `conflict` carrying `retired` (callers skip — never create,
