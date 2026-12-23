@@ -1,7 +1,7 @@
 /**
  * What a session creates is said in its room, once: through the REAL ledger
  * door (`recordSessionArtifact`), the REAL update door (`updateFocusSession`,
- * a PR recorded on an output) and the REAL post door, on PGlite.
+ * a link recorded on an output) and the REAL post door, on PGlite.
  *
  * Stubbed: the `update-session-expected-status` harness (the session's own
  * permission ladder, side effects with their own suites) and who hears about a
@@ -275,8 +275,8 @@ describe("what a session creates is one line in its room", () => {
   });
 });
 
-describe("a PR recorded on an output", () => {
-  const pr = (sessionId: string) =>
+describe("a link recorded on an output", () => {
+  const link = (sessionId: string) =>
     updateFocusSession({
       sessionId,
       userId: USER,
@@ -293,17 +293,17 @@ describe("a PR recorded on an output", () => {
 
   it("writes one line, and a second write of it none", async () => {
     const s = await session();
-    await pr(s);
-    await pr(s);
+    await link(s);
+    await link(s);
     const [line, ...rest] = await lines(s);
     expect(rest).toEqual([]);
-    expect(line!.content).toBe("Opened PR Acme/app#12");
+    expect(line!.content).toBe("Added link github.com/Acme/app/pull/12");
     expect(line!.metadata.roomPost!.record).toEqual({
       action: "created",
       object: {
-        kind: "pull_request",
-        id: "Acme/app#12",
-        title: "Acme/app#12",
+        kind: "link",
+        id: "https://github.com/Acme/app/pull/12",
+        title: "github.com/Acme/app/pull/12",
         url: "https://github.com/Acme/app/pull/12",
       },
     });

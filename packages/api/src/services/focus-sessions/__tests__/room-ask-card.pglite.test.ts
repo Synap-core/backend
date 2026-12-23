@@ -98,9 +98,7 @@ vi.mock("../session-nudges.js", () => ({
   loadSessionNudges: async () => undefined,
 }));
 
-import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
-import * as schema from "@synap/database/schema";
-import { pgliteWaitsDdl } from "../../../__tests__/pglite-ddl.js";
+import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import type { ExpectedOutput } from "@synap/playbooks";
 
 // `update-session` FIRST (as `ask-person.pglite.test.ts`).
@@ -115,45 +113,6 @@ const { completeFocusSession } = await import("../complete-session.js");
 const { openRoomQuestionIn, db, drizzleSql } = await import("@synap/database");
 const { askPersonHandlers } =
   await import("../../../routers/mcp/handlers/ask-person.js");
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-type ColumnLike = {
-  name: string;
-  primary: boolean;
-  hasDefault: boolean;
-  default: unknown;
-  getSQLType(): string;
-};
-
-function defaultFor(c: ColumnLike, type: string): string {
-  if (!c.hasDefault) return "";
-  const d = c.default;
-  if (type.endsWith("[]")) return " default '{}'";
-  if (typeof d === "number" || typeof d === "boolean") return ` default ${d}`;
-  if (typeof d === "string") return ` default '${d.replace(/'/g, "''")}'`;
-  if (d && typeof d === "object" && !("queryChunks" in d)) {
-    return ` default '${JSON.stringify(d).replace(/'/g, "''")}'::jsonb`;
-  }
-  if (type === "uuid") return " default gen_random_uuid()";
-  if (type.startsWith("timestamp")) return " default now()";
-  return "";
-}
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = (cfg.columns as unknown as ColumnLike[]).map((c) => {
-    const t = c.getSQLType();
-    const type = t.endsWith("[]")
-      ? t
-      : BASIC.test(t)
-        ? t.replace(/\(.*\)/, "")
-        : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}${defaultFor(c, type)}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -203,16 +162,7 @@ async function expectOneCard(channelId: string, label = LABEL) {
 
 beforeAll(async () => {
   await h.init();
-  for (const value of Object.values(schema)) {
-    if (value instanceof PgTable) {
-      try {
-        await h.client!.exec(ddlFor(value));
-      } catch {
-        // A table the generator cannot express is not read by these doors.
-      }
-    }
-  }
-  await h.client!.exec(pgliteWaitsDdl()).catch(() => undefined);
+  await h.client!.exec(pgliteAllTablesDdl());
   await q(
     `insert into users (id, email, name, user_type) values ($1, 'a@x.test', 'Antoine', 'human'), ($2, 'bot@x.test', 'Claude', 'agent')`,
     [OWNER, BOT]

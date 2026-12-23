@@ -45,14 +45,14 @@ export const ROOM_POST_META_KEY = "roomPost" as const;
 export const ROOM_POST_SLOT_LABEL_MAX = 500;
 
 /**
- * The pod's own record line in a session room ("Created task …", "Opened PR
+ * The pod's own record line in a session room ("Created task …", "Added link
  * …"): what was made, so a surface can draw the line as a door to it.
- * `id` of a `pull_request` is `owner/name#n`; only it carries a `url`.
+ * `id` of a `link` is its url; only a `link` carries a `url`.
  */
 export interface RoomPostRecord {
   action: "created";
   object: {
-    kind: "entity" | "document" | "view" | "pull_request";
+    kind: "entity" | "document" | "view" | "link";
     id: string;
     title: string;
     url?: string;

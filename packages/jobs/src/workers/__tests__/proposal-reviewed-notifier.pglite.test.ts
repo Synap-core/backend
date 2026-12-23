@@ -24,23 +24,11 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db: drizzle(client, { schema }) };
 });
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { pgliteTableDdl } from "@synap/database/testing/pglite-table-ddl";
 import * as schema from "@synap/database/schema";
 
 const { handleProposalReviewedNotify } =
   await import("../proposal-reviewed-notifier.js");
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const emit = vi.fn(async () => new Response());
 
@@ -88,7 +76,7 @@ beforeAll(async () => {
     schema.messages,
     schema.focusSessions,
   ]) {
-    await h.client!.exec(ddlFor(table));
+    await h.client!.exec(pgliteTableDdl(table));
   }
   await h.client!.query(
     `insert into focus_sessions (id, user_id, goal, status, channel_id) values ($1, 'user-owner', 'Ship', 'active', $2)`,

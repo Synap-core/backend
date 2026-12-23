@@ -1,7 +1,7 @@
 /**
  * What a session creates, said in its room: one quiet system line per object
- * ("Created task Ship it") and per pull request ("Opened PR acme/app#12"),
- * through `roomLine`, stamped `metadata.roomPost.record`. Keyed by session and
+ * ("Created task Ship it") and per web link recorded on an output ("Added
+ * link example.com/a"), through `roomLine`, stamped `metadata.roomPost.record`. Keyed by session and
  * object, so it is written once; a session with no room writes nothing.
  *
  * Creates only: an object older than its session (attached, or its content
@@ -9,7 +9,6 @@
  */
 
 import {
-  and,
   db,
   documents,
   entities,
@@ -18,17 +17,13 @@ import {
   views,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
-import {
-  pullRequestUrl,
-  samePullRequest,
-  type PullRequestRef,
-} from "@synap-core/types";
+import type { ExpectedOutput } from "@synap/playbooks";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { roomLine } from "../playbooks/stage-child.js";
 
 const logger = createLogger({ module: "session-record-line" });
 
-async function roomOfSession(sessionId: string, userId?: string) {
+async function roomOfSession(sessionId: string) {
   const [row] = await db
     .select({
       id: focusSessions.id,
@@ -37,12 +32,7 @@ async function roomOfSession(sessionId: string, userId?: string) {
       createdAt: focusSessions.createdAt,
     })
     .from(focusSessions)
-    .where(
-      and(
-        eq(focusSessions.id, sessionId),
-        ...(userId ? [eq(focusSessions.userId, userId)] : [])
-      )
-    )
+    .where(eq(focusSessions.id, sessionId))
     .limit(1);
   return row?.channelId ? row : null;
 }
@@ -103,44 +93,41 @@ export async function recordCreatedLine(input: {
   }
 }
 
-/**
- * A line per PR in `after` that `before` did not hold. Owner-floored on
- * `userId` when the session id came from outside (a dev-loop fact).
- */
-export async function recordPullRequestLines(input: {
+/** The web links a session's outputs point at (`ref.url`), each once. */
+export function linksOfSlots(slots: readonly ExpectedOutput[]): string[] {
+  const out = new Set<string>();
+  for (const slot of slots) {
+    const ref = slot?.ref;
+    if (!ref || !("url" in ref) || typeof ref.url !== "string") continue;
+    if (/^https?:\/\//i.test(ref.url)) out.add(ref.url.replace(/\/+$/, ""));
+  }
+  return [...out];
+}
+
+/** A line per link the outputs in `after` hold and those in `before` did not. */
+export async function recordLinkLines(input: {
   sessionId: string;
-  userId?: string;
-  after: readonly PullRequestRef[];
-  before?: readonly PullRequestRef[];
+  before: readonly ExpectedOutput[];
+  after: readonly ExpectedOutput[];
 }): Promise<void> {
-  const added = input.after.filter(
-    (pr) => !input.before?.some((b) => samePullRequest(b, pr))
+  const known = new Set(linksOfSlots(input.before).map((u) => u.toLowerCase()));
+  const added = linksOfSlots(input.after).filter(
+    (u) => !known.has(u.toLowerCase())
   );
   if (added.length === 0) return;
   try {
-    const session = await roomOfSession(input.sessionId, input.userId);
+    const session = await roomOfSession(input.sessionId);
     if (!session) return;
-    for (const pr of added) {
-      const id = `${pr.repo}#${pr.number}`;
+    for (const url of added) {
+      const title = url.replace(/^https?:\/\//i, "");
       await roomLine(
         session,
-        `Opened PR ${id}`,
-        `room-record:${input.sessionId}:pr:${id.toLowerCase()}`,
-        {
-          action: "created",
-          object: {
-            kind: "pull_request",
-            id,
-            title: id,
-            url: pullRequestUrl(pr),
-          },
-        }
+        `Added link ${title}`,
+        `room-record:${input.sessionId}:link:${title.toLowerCase()}`,
+        { action: "created", object: { kind: "link", id: url, title, url } }
       );
     }
   } catch (err) {
-    logger.warn(
-      { err, sessionId: input.sessionId },
-      "pull request record line failed"
-    );
+    logger.warn({ err, sessionId: input.sessionId }, "link record line failed");
   }
 }

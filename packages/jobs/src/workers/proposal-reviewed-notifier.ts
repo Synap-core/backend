@@ -89,7 +89,9 @@ function emitRealtimeEvent(payload: {
     },
     body: JSON.stringify(payload),
     signal: AbortSignal.timeout(5_000),
-  }).catch(() => {});
+  })
+    // empty-ok: only the live push is lost; the line is stored and the next read of the room shows it
+    .catch(() => {});
 }
 
 export async function handleProposalReviewedNotify(
