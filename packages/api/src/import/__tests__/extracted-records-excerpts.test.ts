@@ -164,13 +164,16 @@ describe("rule 6, widened: a record that restates a short file note is folded", 
   });
 
   it("an atomic note IS the idea: a record of part of it folds, an act stays", () => {
-    const review = (slug: string, body: string) =>
+    const review = (
+      slug: string,
+      body: string,
+      excerpt = "It acts at a range of about one femtometre and is carried by gluons."
+    ) =>
       reviewExtractedRecord(
         {
           slug,
           title: "Gluons carry the strong force",
-          excerpt:
-            "It acts at a range of about one femtometre and is carried by gluons.",
+          excerpt,
         },
         sourceText(body),
         SLUGS,
@@ -180,9 +183,12 @@ describe("rule 6, widened: a record that restates a short file note is folded", 
       keep: false,
       dropReason: "restates-note",
     });
-    expect(review("task", short).keep).toBe(true);
+    // An act is one by its passage too (rule 9).
+    const todo = "- [ ] Measure the range of the force";
+    const choice = "We decided to measure it with gluons.";
+    expect(review("task", `${short}\n${todo}`, todo).keep).toBe(true);
     expect(review("event", short).keep).toBe(true);
-    expect(review("decision", short).keep).toBe(true);
+    expect(review("decision", `${short}\n${choice}`, choice).keep).toBe(true);
     // Past the atomic size, an idea covering a part of the note stays.
     const longer = `${short}\n${"Another line of the note. ".repeat(30)}`;
     expect(review("knowledge", longer).keep).toBe(true);
