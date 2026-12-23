@@ -788,6 +788,38 @@ export const ROWS_APART: EditRow[] = [
   },
 ];
 
+/** Things that run by themselves, and a new version that changes their hour. */
+export const ROWS_HOURS: EditRow[] = [
+  {
+    template: "operations",
+    edit: { do: "pauseAutomation", automation: "Daily client briefing" },
+  },
+  {
+    template: "operations",
+    edit: { do: "archiveAutomation", automation: "Pick up handed-off clients" },
+  },
+  {
+    template: "content-os",
+    edit: { do: "deleteAutomation", automation: "Weekly content production" },
+  },
+  {
+    template: "content-os",
+    edit: { do: "pauseSchedule", playbook: "Plan Next Content" },
+  },
+  {
+    template: "finance",
+    edit: { do: "pauseSchedule", playbook: "Bill a recurring fee" },
+  },
+  { template: "crm", edit: { do: "pauseSchedule", playbook: "CRM Hygiene" } },
+  {
+    template: "crm",
+    edit: {
+      do: "pauseAutomation",
+      automation: "A lead signs: it becomes a client",
+    },
+  },
+];
+
 /**
  * The whole space, beyond the rows: what a start may add, and who may read.
  * One mark per template that breaks it, removed the same way.

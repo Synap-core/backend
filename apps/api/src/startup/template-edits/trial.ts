@@ -21,7 +21,7 @@
  *
  * Stubbed: the network, the job queue, realtime and side-effect fan-out.
  * NOT covered: connectors, skills and cells a template needs (left out of the
- * fixtures), the doors that make the edits (written on the rows), a
+ * fixtures), a
  * concurrent start.
  *
  * AN OLD POD (`makeOldPod`, then `trial(..., { oldPod })`): the software of 21
@@ -41,7 +41,6 @@ import {
   CONVERSION_MANIFEST,
   db,
   ensureSystemProfiles,
-  ProfileRepository,
   runConversions,
   sql as podSql,
 } from "@synap/database";
@@ -53,6 +52,7 @@ import { getPackageUpdatePlan } from "../../../../../packages/api/src/services/p
 import { applyPackageUpdate } from "../../../../../packages/api/src/services/package-updates/apply.js";
 import { listInstalledPackages } from "../../../../../packages/api/src/services/package-updates/standing.js";
 import type { Context } from "../../../../../packages/api/src/types/context.js";
+import { appOf } from "./doors.js";
 import { redOf, type EditRow, type WholeSpaceRed } from "./edits.js";
 import {
   openPod,
@@ -68,6 +68,7 @@ import {
   make,
   notRefreshed,
   photograph,
+  runLater,
   say,
   see,
   stable,
@@ -296,13 +297,7 @@ async function installAll(
   }
 }
 function holdSpace(slug: string, id: string): void {
-  const profiles = new ProfileRepository(db as never);
-  spaces.set(slug, {
-    q,
-    id,
-    owner: OWNER,
-    retireType: (typeId) => profiles.delete(typeId),
-  });
+  spaces.set(slug, { q, id, owner: OWNER, app: appOf(OWNER, id) });
 }
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
@@ -708,12 +703,15 @@ export function trial(
     madeBefore?: boolean;
     /** Start from `fixtures/pods/<name>.json.gz`, saved by `makeOldPod`. */
     oldPod?: string;
+    /** The new version runs every schedule three hours later. */
+    laterHours?: boolean;
   } = {}
 ): void {
   boxes = opts.boxes ?? "page";
   stopFirstYes = opts.stopFirstYes ?? false;
   madeBefore = opts.madeBefore ?? false;
   oldPod = opts.oldPod;
+  runLater(opts.laterHours ?? false);
   rows = theRows;
   templates = [...new Set(rows.map((r) => r.template))];
   needed = withRequired();
