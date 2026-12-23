@@ -51,9 +51,9 @@ Extend the substrate so the need becomes expressible. Always governed — expect
 | Domain missing                          | **Template**                | `market.search(kind:template)` → install/propose **before** freehand `create_workspace`                                |
 | Capability missing                      | Marketplace                 | `market.install` (always proposes for agents)                                                                          |
 
-**Template-before-workspace (hard rule in teaching):** new operational domains start as marketplace templates when one fits. Freehand workspace creation is last resort after the four workspace-design conditions hold (`workspace-design.md`). Capture never invents a workspace — placement only routes into existing lenses.
+**Template-before-workspace (hard rule in teaching):** new operational domains start as marketplace templates when one fits. Freehand workspace creation is last resort after the space test holds (`workspace-design`). Capture never invents a workspace — placement only routes into existing lenses.
 
-**One space per domain:** A space is a domain, installed once (Content, Brand, CRM…). A project is a filter across spaces. To make something “for project X”: file it into X inside the domain's space (`file_into_project`), and link X to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client.
+**One space per main thing:** A space is the home of ONE main thing and moves it from state to state (posts, clients, software). It never ends, and there is one per main thing. A project pushes its things through the spaces it uses: file each thing into the project (`file_into_project`) and link the project to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client.
 
 ### L4 — CRYSTALLIZE after proof
 

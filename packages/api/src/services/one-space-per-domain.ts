@@ -1,8 +1,8 @@
 /**
  * ONE SPACE PER DOMAIN — the lens rule, worded ONCE.
  *
- * A space (workspace) is a DOMAIN installed once from its template; a project
- * is a FILTER across spaces (`project --uses--> workspace` index + each
+ * A space (workspace) is the home of ONE main thing, installed once from its
+ * template; a project pushes things through spaces (`project --uses--> workspace` index + each
  * entity's `belongs_to_project`). "Brand for Architech" is the Brand space
  * filtered by the Architech project — never a second Brand space.
  *
@@ -19,15 +19,15 @@
  */
 
 export const ONE_SPACE_PER_DOMAIN_RULE =
-  "A space is a domain, installed once (Content, Brand, CRM…). A project is a filter across spaces. To make something “for project X”: file it into X inside the domain's space (`file_into_project`), and link X to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client.";
+  "A space is the home of ONE main thing and moves it from state to state (posts, clients, software). It never ends, and there is one per main thing. A project pushes its things through the spaces it uses: file each thing into the project (`file_into_project`) and link the project to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client.";
 
 export const ONE_SPACE_PER_DOMAIN_REFLEX =
-  "**One space per domain**; projects filter it (`file_into_project`, `project_use_workspace`).";
+  "**One space per main thing**; projects push things through it (`file_into_project`, `project_use_workspace`).";
 
 /** The guidance a create that would mint a second domain space carries. */
 export function oneSpacePerDomainGuidance(existing: {
   workspaceId: string;
   name: string;
 }): string {
-  return `The "${existing.name}" space (${existing.workspaceId}) already holds this domain — use it, and scope by project: \`project_use_workspace\` links the project to it, \`file_into_project\` (or a write's \`projectId\`, which files it \`belongs_to_project\`) puts each item in the project. ${ONE_SPACE_PER_DOMAIN_RULE}`;
+  return `The "${existing.name}" space (${existing.workspaceId}) is already the home of these things — use it, and scope by project: \`project_use_workspace\` links the project to it, \`file_into_project\` (or a write's \`projectId\`, which files it \`belongs_to_project\`) puts each item in the project. ${ONE_SPACE_PER_DOMAIN_RULE}`;
 }

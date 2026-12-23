@@ -31,9 +31,9 @@ forms. The same process works anywhere because the **domain-specific part is
 data on the space** — its **brief** (`settings.onboarding`) — and this skill is
 the **reusable interview intelligence** that reads it and adapts.
 
-Onboarding is keyed to the **active lens**, not to a workspace. A workspace is a
-domain (it owns kinds and tools); a project is a commitment that spans several
-domains; both are lenses you focus through, and they compose (words: `concepts`
+Onboarding is keyed to the **active lens**, not to a workspace. A workspace is the
+home of one main thing; a project pushes things through several
+spaces; both are lenses you focus through, and they compose (words: `concepts`
 in the `synap` skill). You onboard when **the active lens has little/no data** —
 whatever that lens is.
 

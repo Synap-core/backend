@@ -5566,7 +5566,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Escalation L3 (governed — may propose): create a workspace from a definition. Template-first: market.search(kind:template) + prefer install before freehand create. Check list_workspaces first: extend, never twin. Only after workspace-design four conditions hold and no template fits; declare the space core and `relation:` on linking properties there. Capture never invents a workspace. Pass stable proposalId for idempotency. Creates it on this pod only; an official template is written in the catalog (synap-app/packages/workspace-templates); landing it on app-bases main publishes it.",
+        "Escalation L3 (governed — may propose): create a workspace from a definition. Template-first: market.search(kind:template) + prefer install before freehand create. Check list_workspaces first: extend, never twin. Only when the space test holds (`workspace-design`) and no template fits; declare the space core and `relation:` on linking properties there. Capture never invents a workspace. Pass stable proposalId for idempotency. Creates it on this pod only; an official template is written in the catalog (synap-app/packages/workspace-templates); landing it on app-bases main publishes it.",
       input: z.object({
         name: z.string().describe("Workspace display name"),
         definition: z
