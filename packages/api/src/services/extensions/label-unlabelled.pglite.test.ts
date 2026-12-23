@@ -320,6 +320,45 @@ describe("an old row that can be proved to be the extension's", () => {
   });
 });
 
+describe("an install that stamped its rows leaves proof, and then a bare row is the person's", () => {
+  it("a stamped view of the pack in the window: the person's same-name view is not labelled, and off leaves it visible", async () => {
+    const stamped = await view(
+      "Grants kit",
+      at(0),
+      JSON.stringify({ installedByPackage: "grants" })
+    );
+    const mine = await view("Grants board", at(-MIN));
+
+    const out = await labelUnlabelledRows(WS);
+
+    expect(out.labelled).toEqual([]);
+    expect(await metaOf("views", mine)).toEqual({});
+    await turn(false);
+    expect((await offOf()).hidden.views).toEqual([stamped]);
+    expect((await q(`select id from views where id = $1`, [mine])).length).toBe(
+      1
+    );
+  });
+
+  it("the proof is per kind: a stamped automation does not stop an old view", async () => {
+    await q(`delete from automations`);
+    const stampedAuto = await automation("Nightly digest", at(0));
+    await q(
+      `update automations set metadata = '{"installedByPackage":"grants"}'::jsonb where id = $1`,
+      [stampedAuto]
+    );
+    const mineAuto = await automation("Nightly scan", at(MIN));
+    const board = await view("Grants board", at(MIN));
+
+    const out = await labelUnlabelledRows(WS);
+
+    expect(out.labelled).toEqual([
+      { slug: "grants", views: [board], automations: [] },
+    ]);
+    expect(await metaOf("automations", mineAuto)).toEqual({});
+  });
+});
+
 describe("a name that is not proved stays the person's", () => {
   it("a same-name view made days later is not labelled, is listed, and off leaves it visible", async () => {
     const mine = await view("Grants board", at(3 * DAY));
@@ -362,6 +401,27 @@ describe("a name that is not proved stays the person's", () => {
 
     expect((await labelUnlabelledRows(WS)).labelled).toEqual([]);
     expect(await metaOf("views", board)).toEqual({});
+  });
+
+  it("base that cannot be read labels nothing", async () => {
+    const board = await view("Grants board", at(0));
+    h.templates.delete("base");
+
+    const out = await labelUnlabelledRows(WS);
+
+    expect(out.labelled).toEqual([]);
+    expect(out.skipped).toContain("base");
+    expect(await metaOf("views", board)).toEqual({});
+  });
+
+  it("a space with nothing unlabelled near an install reads no template", async () => {
+    await view("Grants board", at(3 * DAY));
+    const resolve = vi.fn(async () => null);
+
+    const out = await labelUnlabelledRows(WS, { resolve });
+
+    expect(out).toEqual({ labelled: [], doubtful: 0 });
+    expect(resolve).not.toHaveBeenCalled();
   });
 
   it("a template on the space that cannot be read labels nothing", async () => {

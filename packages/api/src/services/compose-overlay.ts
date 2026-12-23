@@ -26,7 +26,6 @@
  *     layering, never a destructive overwrite, never a second workspace.
  */
 
-import { createLogger } from "@synap-core/core";
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 import {
   db,
@@ -54,8 +53,6 @@ import {
   type DefinitionSeedRelation,
   type DefinitionSeedResult,
 } from "./definition-seeds.js";
-
-const logger = createLogger({ module: "compose-overlay" });
 
 /**
  * The compose report: the schema reconcile plus the overlay's SEEDS, adopted
@@ -273,21 +270,6 @@ export async function composeOntoBaseWorkspace(
         );
         // One switched off while this compose was running.
         if (anotherIsOff(written?.packs)) await handBack();
-      }
-    }
-    // The ledger now holds this extension's install time: label the old rows
-    // of it that can be proved its own (`extensions/label-unlabelled.ts`).
-    // Never fails the compose.
-    if (overlaySlug && recordPack) {
-      try {
-        const { labelUnlabelledRows } =
-          await import("./extensions/label-unlabelled.js");
-        await labelUnlabelledRows(composeTargetWorkspaceId);
-      } catch (err) {
-        logger.warn(
-          { err, workspaceId: composeTargetWorkspaceId },
-          "Labelling old extension rows failed (non-fatal)"
-        );
       }
     }
     // Seeds — adopt what the base already holds, create only what is missing.

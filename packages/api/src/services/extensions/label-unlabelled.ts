@@ -16,6 +16,18 @@
  * Anything else stays as it is: doubtful, listed under "Matched by name",
  * never hidden or paused. A same-name row made days later is the person's.
  *
+ * A build that stamps every row it creates leaves proof of it: if a VIEW made
+ * in the install window already carries this extension's label, that install
+ * stamped its views, so an unlabelled one beside it is the person's (they made
+ * "Grants board" a minute before installing). No view of that install is
+ * labelled; the same rule holds apart for automations. One extension's rows
+ * are written in ONE transaction, so a crash cannot leave half of them
+ * unlabelled for good.
+ *
+ * Runs at every boot for every space, so it first reads whether the space has
+ * ANY unlabelled view or automation made inside some extension's window, and
+ * returns if not: the usual boot costs one small read.
+ *
  * Fails closed: an empty or unreadable `installedAt` labels nothing for that
  * extension; a template on the space that cannot be resolved labels nothing in
  * the space (it may declare the same name, and its definition is unknown).
@@ -32,9 +44,11 @@ import {
   db,
   drizzleSql,
   eq,
+  gte,
   inArray,
+  lte,
+  or,
   readTemplateState,
-  stampTemplateNames,
   VIEW_NAME_STAMP_KEY,
   views,
   workspaces,
@@ -43,10 +57,7 @@ import {
   resolveWorkspaceTemplate,
   type ResolvedWorkspaceTemplate,
 } from "../capabilities/resolve-workspace-template.js";
-import {
-  INSTALLED_BY_PACKAGE_KEY,
-  stampInstalledByPackage,
-} from "../automations/server-metadata.js";
+import { INSTALLED_BY_PACKAGE_KEY } from "../automations/server-metadata.js";
 import { baseOperationalDefinition } from "../template-apply/base-defaults.js";
 import {
   declaredBy,
@@ -95,8 +106,60 @@ export async function labelUnlabelledRows(
   const packs = (state?.packs ?? []).filter((p) => p.slug !== identity);
   if (packs.length === 0) return none();
 
+  const windows = packs.flatMap((p) => {
+    const t =
+      typeof p.installedAt === "string" && p.installedAt
+        ? Date.parse(p.installedAt)
+        : Number.NaN;
+    return Number.isFinite(t) ? [t] : [];
+  });
+  // The usual boot: nothing unlabelled was made near any install. One read.
+  if (windows.length > 0) {
+    const within = (
+      col: typeof views.createdAt | typeof automations.createdAt
+    ) =>
+      or(
+        ...windows.map((t) =>
+          and(
+            gte(col, new Date(t - LABEL_WINDOW_MS)),
+            lte(col, new Date(t + LABEL_WINDOW_MS))
+          )
+        )
+      );
+    const unlabelled = (
+      meta: typeof views.metadata | typeof automations.metadata
+    ) =>
+      drizzleSql`NOT (COALESCE(${meta}, '{}'::jsonb) ? ${INSTALLED_BY_PACKAGE_KEY})`;
+    const [anyView] = await db
+      .select({ id: views.id })
+      .from(views)
+      .where(
+        and(
+          eq(views.workspaceId, workspaceId),
+          unlabelled(views.metadata),
+          within(views.createdAt)
+        )
+      )
+      .limit(1);
+    const [anyAutomation] = anyView
+      ? [undefined]
+      : await db
+          .select({ id: automations.id })
+          .from(automations)
+          .where(
+            and(
+              eq(automations.workspaceId, workspaceId),
+              unlabelled(automations.metadata),
+              within(automations.createdAt)
+            )
+          )
+          .limit(1);
+    if (!anyView && !anyAutomation) return none();
+  } else return none();
+
   // Every template on the space, extensions switched off included: a name an
-  // OFF extension also declares is not proved to be this one's.
+  // OFF extension also declares is not proved to be this one's. A template
+  // that cannot be read may declare the same name: nothing is labelled.
   const declared = new Map<string, Declared>();
   for (const slug of [
     ...(identity ? [identity] : []),
@@ -107,20 +170,19 @@ export async function labelUnlabelledRows(
     declared.set(slug, declaredBy(t));
   }
   const base = await resolve("base");
-  const baseDeclared = base
-    ? declaredBy({
-        ...base,
-        workspaceDefinition: baseOperationalDefinition(
-          base
-        ) as unknown as ResolvedWorkspaceTemplate["workspaceDefinition"],
-      })
-    : null;
+  if (!base) return none(`"base" cannot be read`);
+  const baseDeclared = declaredBy({
+    ...base,
+    workspaceDefinition: baseOperationalDefinition(
+      base
+    ) as unknown as ResolvedWorkspaceTemplate["workspaceDefinition"],
+  });
 
   const out = none();
   for (const pack of packs) {
     const extension = declared.get(pack.slug)!;
     const others = [
-      ...(baseDeclared ? [baseDeclared] : []),
+      baseDeclared,
       ...[...declared].filter(([s]) => s !== pack.slug).map(([, d]) => d),
     ];
     const { byName } = await readExtensionContents({
@@ -146,72 +208,108 @@ export async function labelUnlabelledRows(
     }
     const near = (at: Date | null) =>
       !!at && Math.abs(at.getTime() - installed) <= LABEL_WINDOW_MS;
+    const inWindow = (
+      col: typeof views.createdAt | typeof automations.createdAt
+    ) =>
+      and(
+        gte(col, new Date(installed - LABEL_WINDOW_MS)),
+        lte(col, new Date(installed + LABEL_WINDOW_MS))
+      );
+    // Evidence that this install stamped its rows: one of its own, made in the
+    // window, already carries the label. Then an unlabelled one is not its.
+    const stampedHere = async (kind: "views" | "automations") => {
+      const table = kind === "views" ? views : automations;
+      const [row] = await db
+        .select({ id: table.id })
+        .from(table)
+        .where(
+          and(
+            eq(table.workspaceId, workspaceId),
+            inWindow(table.createdAt),
+            drizzleSql`${table.metadata}->>${INSTALLED_BY_PACKAGE_KEY}::text = ${pack.slug}::text`
+          )
+        )
+        .limit(1);
+      return !!row;
+    };
+    const [viewsStamped, automationsStamped] = await Promise.all([
+      candidates.views.length ? stampedHere("views") : false,
+      candidates.automations.length ? stampedHere("automations") : false,
+    ]);
 
-    const viewRows = candidates.views.length
-      ? await db
-          .select({
-            id: views.id,
-            name: views.name,
-            createdAt: views.createdAt,
-            metadata: views.metadata,
-          })
-          .from(views)
-          .where(
-            and(
-              eq(views.workspaceId, workspaceId),
-              inArray(views.id, candidates.views)
+    const viewRows =
+      candidates.views.length && !viewsStamped
+        ? await db
+            .select({
+              id: views.id,
+              name: views.name,
+              createdAt: views.createdAt,
+            })
+            .from(views)
+            .where(
+              and(
+                eq(views.workspaceId, workspaceId),
+                inArray(views.id, candidates.views)
+              )
             )
-          )
-      : [];
-    const autoRows = candidates.automations.length
-      ? await db
-          .select({ id: automations.id, createdAt: automations.createdAt })
-          .from(automations)
-          .where(
-            and(
-              eq(automations.workspaceId, workspaceId),
-              inArray(automations.id, candidates.automations)
+        : [];
+    const autoRows =
+      candidates.automations.length && !automationsStamped
+        ? await db
+            .select({ id: automations.id, createdAt: automations.createdAt })
+            .from(automations)
+            .where(
+              and(
+                eq(automations.workspaceId, workspaceId),
+                inArray(automations.id, candidates.automations)
+              )
             )
-          )
-      : [];
+        : [];
 
     const entry = {
       slug: pack.slug,
-      views: [] as string[],
-      automations: [] as string[],
+      views: viewRows.filter((v) => near(v.createdAt)),
+      automations: autoRows.filter((a) => near(a.createdAt)),
     };
-    for (const v of viewRows) {
-      if (!near(v.createdAt)) continue;
-      // Never over a stamp: the guard is in the write, not only in the read.
-      const written = await db
-        .update(views)
-        .set({
-          metadata: drizzleSql`COALESCE(${views.metadata}, '{}'::jsonb) || jsonb_build_object(${INSTALLED_BY_PACKAGE_KEY}::text, ${pack.slug}::text)`,
-        })
-        .where(
-          and(
-            eq(views.id, v.id),
-            drizzleSql`NOT (COALESCE(${views.metadata}, '{}'::jsonb) ? ${INSTALLED_BY_PACKAGE_KEY})`
-          )
-        )
-        .returning({ id: views.id });
-      if (written.length === 0) continue;
-      entry.views.push(v.id);
-      const meta = (v.metadata ?? {}) as Record<string, unknown>;
-      if (!meta[VIEW_NAME_STAMP_KEY])
-        await stampTemplateNames(db, {
-          unstamped: [{ what: "view", rowId: v.id, name: v.name }],
-          unkeyed: [],
-        });
-    }
-    for (const a of autoRows) {
-      if (!near(a.createdAt)) continue;
-      await stampInstalledByPackage(a.id, pack.slug);
-      entry.automations.push(a.id);
-    }
-    out.doubtful += total - entry.views.length - entry.automations.length;
+    // One extension's rows, one transaction. Each write refuses a row that
+    // holds a label by then, so an existing one is never overwritten.
+    const written = { views: [] as string[], automations: [] as string[] };
     if (entry.views.length + entry.automations.length > 0)
-      out.labelled.push(entry);
+      await db.transaction(async (tx) => {
+        for (const v of entry.views) {
+          const done = await tx
+            .update(views)
+            .set({
+              metadata: drizzleSql`COALESCE(${views.metadata}, '{}'::jsonb) || jsonb_build_object(${INSTALLED_BY_PACKAGE_KEY}::text, ${pack.slug}::text) || CASE WHEN COALESCE(${views.metadata}, '{}'::jsonb) ? ${VIEW_NAME_STAMP_KEY} THEN '{}'::jsonb ELSE jsonb_build_object(${VIEW_NAME_STAMP_KEY}::text, ${views.name}) END`,
+            })
+            .where(
+              and(
+                eq(views.id, v.id),
+                drizzleSql`NOT (COALESCE(${views.metadata}, '{}'::jsonb) ? ${INSTALLED_BY_PACKAGE_KEY})`
+              )
+            )
+            .returning({ id: views.id });
+          if (done.length > 0) written.views.push(v.id);
+        }
+        for (const a of entry.automations) {
+          const done = await tx
+            .update(automations)
+            .set({
+              metadata: drizzleSql`COALESCE(${automations.metadata}, '{}'::jsonb) || jsonb_build_object(${INSTALLED_BY_PACKAGE_KEY}::text, ${pack.slug}::text)`,
+            })
+            .where(
+              and(
+                eq(automations.id, a.id),
+                drizzleSql`NOT (COALESCE(${automations.metadata}, '{}'::jsonb) ? ${INSTALLED_BY_PACKAGE_KEY})`
+              )
+            )
+            .returning({ id: automations.id });
+          if (done.length > 0) written.automations.push(a.id);
+        }
+      });
+    out.doubtful += total - written.views.length - written.automations.length;
+    if (written.views.length + written.automations.length > 0)
+      out.labelled.push({ slug: pack.slug, ...written });
   }
   return out;
 }

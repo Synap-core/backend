@@ -47,7 +47,7 @@ export const en = {
     "{n, plural, one {# open session continues.} other {# open sessions continue.}}",
   "requiredBy.item": "{name} (in {space})",
   "byName.why":
-    "These items share a name with ones this extension brings, but may be your own, so they stay on:",
+    "These items share a name with ones this extension brings, but may be your own. They stay as they are:",
   "off.title": "Switch off {name}?",
   "off.undo": "You can switch it back on at any time.",
   "off.nothing": "It has nothing to hide or pause here.",
@@ -101,7 +101,7 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {# session ouverte continue.} other {# sessions ouvertes continuent.}}",
   "requiredBy.item": "{name} (dans {space})",
   "byName.why":
-    "Ces éléments portent le même nom que ceux de cette extension, mais ils sont peut-être à vous : ils restent actifs :",
+    "Ces éléments portent le même nom que ceux de cette extension, mais sont peut-être à vous. Ils ne changent pas :",
   "off.title": "Désactiver {name} ?",
   "off.undo": "Vous pourrez la réactiver à tout moment.",
   "off.nothing": "Elle n’a rien à masquer ni à mettre en pause ici.",
