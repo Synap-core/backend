@@ -81,8 +81,6 @@ import {
   MAX_STORED_SESSION_CRITERIA,
   LONG_RUN_WRITES,
   readToolsList,
-  fillParamsFromSubject,
-  needsSubjectKinds,
   readCriteria,
   readPlaybookParams,
   validatePlaybookParams,
@@ -105,7 +103,7 @@ import {
   playbookAtVersion,
   recordPlaybookVersion,
 } from "./playbook-versions.js";
-import { subjectKindSlugs } from "./assert-subject-kind.js";
+import { fillRunParams } from "./fill-run-params.js";
 import { sanitizeDeclaredOutputs } from "../focus-sessions/update-session.js";
 import {
   withBirthStageSlots,
@@ -681,34 +679,14 @@ export async function instantiateSessionRow(
   // visibility was enforced by the caller; this reads it to fill, never to
   // widen what the run may see.
   const declaredParams = readPlaybookParams(playbook.params);
-  const subjectRow = input.subjectId
-    ? await db.query.entities.findFirst({
-        columns: { title: true, preview: true, properties: true },
-        where: eq(entities.id, input.subjectId),
-      })
-    : undefined;
-  const subjectKinds =
-    input.subjectId && subjectRow && needsSubjectKinds(declaredParams)
-      ? ((await subjectKindSlugs({
-          subjectId: input.subjectId,
-          userId: input.userId,
-          workspaceId: input.workspaceId,
-        })) ?? [])
-      : [];
-  const subjectFill = fillParamsFromSubject(
-    declaredParams,
-    input.params,
-    input.subjectId
-      ? {
-          id: input.subjectId,
-          title: subjectRow?.title ?? null,
-          preview: subjectRow?.preview ?? null,
-          properties:
-            (subjectRow?.properties as Record<string, unknown> | null) ?? null,
-          kinds: subjectKinds,
-        }
-      : null
-  );
+  const subjectFill = await fillRunParams({
+    declared: declaredParams,
+    supplied: input.params,
+    subjectId: input.subjectId,
+    userId: input.userId,
+    workspaceId: input.workspaceId,
+    database: db,
+  });
   const paramResolution = validatePlaybookParams(
     declaredParams,
     subjectFill.values
@@ -752,7 +730,7 @@ export async function instantiateSessionRow(
   // above (the param fill's), never a caller-passed name: `instantiateSession` has three
   // callers and only one of them resolves the subject. The same title is what
   // an entity param holding the subject renders as in the prompt.
-  const subjectTitle: string | null = subjectRow?.title ?? null;
+  const subjectTitle: string | null = subjectFill.subjectTitle;
   const prompt =
     input.goalOverride ??
     resolveGoal(
@@ -795,8 +773,8 @@ export async function instantiateSessionRow(
       ? (playbook.expectedOutputs as ExpectedOutput[])
       : []
   );
-  // On the `owe` path, every unanswered required param becomes an owed slot the
-  // run carries from birth. `owedSince` is stamped here because the invariant
+  // On the `owe` path, the unanswered required params become ONE owed question
+  // the run carries from birth. `owedSince` is stamped here because the invariant
   // is exact — it is present IFF `owner === 'human'` — and the needs-you feed
   // has nothing to order or age the row by without it.
   const owedAt = new Date().toISOString();
@@ -806,7 +784,8 @@ export async function instantiateSessionRow(
           paramResolution.missingRequired,
           playbook.name,
           owedAt,
-          PARAM_SLOT_CIRCUMSTANCE.run
+          PARAM_SLOT_CIRCUMSTANCE.run,
+          subjectFill.inferred
         )
       : [];
   // The run is born INTO its first stage, so it owes that stage's declared

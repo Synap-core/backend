@@ -72,7 +72,7 @@ describe("a refusal writes no run param", () => {
       paramValueFromAnswer(param("topic"), { type: "text" }, "AI")
     ).toMatchObject({
       status: "value",
-      value: "AI",
+      values: { topic: "AI" },
     });
     expect(paramValueFromAnswer(param("topic"), DECLINED, "Refused")).toEqual({
       status: "none",

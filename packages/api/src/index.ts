@@ -184,6 +184,9 @@ export { healthRouter } from "./routers/health.js";
 export { projectsRouter } from "./routers/projects.js";
 export { sourceConfigsRouter } from "./routers/source-configs.js";
 export { adminSourceConfigsRouter } from "./routers/admin-source-configs.js";
+// The code-host events the Control Plane forwards (POST /api/code-host/events).
+export { codeHostEventsRouter } from "./routers/code-host-events.js";
+export { registerCodeHostDeliveryHandler } from "./services/github/code-host-delivery.js";
 export {
   DeliveryService,
   type DeliveryRequest,
@@ -691,6 +694,8 @@ export {
   askReactionEffect,
   routeAnswerReactionEffect,
 } from "./services/reactions/answer-router.js";
+// S4: an ask that ends settles, or frees, the ones merged into it.
+export { settleMergedAsksReactionEffect } from "./services/reactions/settle-merged-asks-effect.js";
 export { relationReactionSource } from "./services/reactions/relation-reactions.js";
 export { reactionEnabledStates } from "./services/reactions/reaction-rule-rows.js";
 export {
