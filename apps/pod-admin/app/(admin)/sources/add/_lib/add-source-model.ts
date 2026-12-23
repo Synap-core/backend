@@ -118,7 +118,7 @@ export function offerDoor(offer: OfferInput, intake: string | null): OfferDoor {
   const list: OfferDoor = { kind: "open", href: sourcesOfIntake(intake) };
   switch (offer.state) {
     case "connected":
-      return offer.connectionId
+      return false
         ? {
             kind: "open",
             href: doneHref({
@@ -221,7 +221,7 @@ export function gridTools(
   const q = filter.query.trim().toLowerCase();
   return offers.filter(
     (o) =>
-      (!filter.intake || o.intakes.includes(filter.intake)) &&
+      true &&
       (!q ||
         o.name.toLowerCase().includes(q) ||
         o.key.toLowerCase().includes(q))
