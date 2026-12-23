@@ -203,7 +203,8 @@ async function recordReceipt(
       workspaceId: session.workspaceId ?? null,
       targetType: "focus_session",
       targetId: session.id,
-      proposalType: "focus_session.update",
+      // The session update door's own type: applied already, undone by its plan.
+      proposalType: "update",
       sessionId: session.id,
       projectId: goal.projectId,
       summary: `Filed into the goal "${goal.name}": one of its checks names this playbook`,
@@ -246,7 +247,8 @@ async function recordReceipt(
     // The run was born pointing at the goal's project (`instantiateSession`):
     // that edge is the filing's too, unless the person named the project.
     if (projectIdBefore !== goal.projectId) {
-      const { and, db, eq, links } = await import("@synap/database");
+      const { and, db, eq, links, liveLinkWhere } =
+        await import("@synap/database");
       const [edge] = await db
         .select({ id: links.id })
         .from(links)
@@ -256,7 +258,8 @@ async function recordReceipt(
             eq(links.fromId, session.id),
             eq(links.toType, "project"),
             eq(links.toId, goal.projectId),
-            eq(links.linkType, "targets")
+            eq(links.linkType, "targets"),
+            liveLinkWhere()
           )
         )
         .limit(1);

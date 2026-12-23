@@ -23,6 +23,7 @@ import {
   gte,
   inArray,
   links,
+  liveLinkWhere,
   projectTracks,
 } from "@synap/database";
 import type { FocusSession, ProjectTrack } from "@synap/database/schema";
@@ -145,7 +146,8 @@ export async function withGoalFilingUndo(
             ),
             eq(links.toType, "project"),
             eq(links.toId, projectId),
-            eq(links.linkType, "targets")
+            eq(links.linkType, "targets"),
+            liveLinkWhere()
           )
         );
       linkIds.push(...edges.map((e) => e.id));

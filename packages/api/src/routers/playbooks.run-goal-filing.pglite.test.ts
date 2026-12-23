@@ -126,7 +126,7 @@ import {
   linksUniqueEdgeDdl,
   pgliteAllTablesDdl,
 } from "../__tests__/pglite-ddl.js";
-import { grantOfScope, runWithGrant } from "@synap/database";
+import { runWithGrant } from "@synap/database";
 import { runPlaybook } from "../services/playbooks/run-playbook.js";
 import { revertProposalCreations } from "../services/proposals/revert-creations.js";
 import type { Context } from "../types/context.js";
@@ -474,7 +474,7 @@ describe("a run that names no goal", () => {
   });
 });
 
-describe("a run started with a key that reaches one space only", () => {
+describe("a run started with a key that reaches less than the person", () => {
   // Such a key runs what lives in its space, never a pod-wide playbook.
   beforeAll(async () => {
     await q(`update playbooks set workspace_id = $1`, [HOME]);
@@ -482,18 +482,27 @@ describe("a run started with a key that reaches one space only", () => {
   afterAll(async () => {
     await q(`update playbooks set workspace_id = null`);
   });
-  /** The same person, their key fenced to HOME. */
-  const withKey = <T>(fn: () => Promise<T>) =>
+  /** The same person, their key limited to HOME, and to what is in `projects`. */
+  const withKey = <T>(fn: () => Promise<T>, projects: string[] = []) =>
     runWithGrant(
-      grantOfScope({ permissions: ["*"], workspaceIds: [HOME] }),
+      {
+        clientId: null,
+        scopes: [
+          { permissions: ["*"], workspaceIds: [HOME] },
+          ...(projects.length > 0
+            ? [{ permissions: ["*"], projectIds: projects }]
+            : []),
+        ],
+      },
       fn
     );
 
   it("two goals fit the person and the key sees one: filed in none, no name, no number", async () => {
-    await goal(await project(HOME), { name: "Near" });
+    const near = await project(HOME);
+    await goal(near, { name: "Near" });
     await goal(await project(ELSEWHERE), { name: "Far" });
 
-    const answer = await withKey(() => run());
+    const answer = await withKey(() => run(), [near]);
 
     expect(filingOf(answer)).toEqual({
       status: "choose",
@@ -515,9 +524,10 @@ describe("a run started with a key that reaches one space only", () => {
   });
 
   it("the key sees every goal that fits: they are named", async () => {
-    await goal(await project(HOME), { name: "Near" });
-    await goal(await project(HOME), { name: "Beside" });
-    const filing = filingOf(await withKey(() => run()));
+    const [near, beside] = [await project(HOME), await project(HOME)];
+    await goal(near, { name: "Near" });
+    await goal(beside, { name: "Beside" });
+    const filing = filingOf(await withKey(() => run(), [near, beside]));
     expect(filing).toMatchObject({ status: "choose" });
     expect(filing).not.toHaveProperty("unnamed");
     expect(
@@ -528,8 +538,9 @@ describe("a run started with a key that reaches one space only", () => {
   });
 
   it("one goal fits and the key sees it: filed", async () => {
-    const trackId = await goal(await project(HOME), { name: "Near" });
-    expect(filingOf(await withKey(() => run()))).toMatchObject({
+    const near = await project(HOME);
+    const trackId = await goal(near, { name: "Near" });
+    expect(filingOf(await withKey(() => run(), [near]))).toMatchObject({
       status: "filed",
       goal: { trackId },
     });

@@ -57,6 +57,7 @@ import {
   playbookRuns,
   projects,
   links,
+  liveLinkWhere,
   views,
   documents,
   widgetDefinitions,
@@ -797,7 +798,10 @@ async function usesEdgeStillNeeded(
   linkId: string,
   ctx: InspectContext
 ): Promise<boolean> {
-  const [edge] = await tx.select().from(links).where(eq(links.id, linkId));
+  const [edge] = await tx
+    .select()
+    .from(links)
+    .where(and(eq(links.id, linkId), liveLinkWhere()));
   if (
     edge?.linkType !== "uses" ||
     edge.fromType !== "project" ||
