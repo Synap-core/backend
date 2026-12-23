@@ -84,6 +84,20 @@ describe("an explanation is kept only when the note states it", () => {
   });
 });
 
+describe("a description beside a body", () => {
+  const description = "A reference video saved for later viewing.";
+
+  it("is dropped when the note does not state it", () => {
+    const v = review({ content: "Twelve of them.", description });
+    expect(v.properties).not.toHaveProperty("description");
+    expect(v.inventedFields).toEqual(["description"]);
+  });
+
+  it("stays when it is all the record says", () => {
+    expect(review({ description }).properties).toEqual({ description });
+  });
+});
+
 describe("a corrected kind keeps none of the old kind's choices", () => {
   it("drops knowledgeForm from a record made a note", () => {
     const made: KindShape = {

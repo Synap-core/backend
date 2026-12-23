@@ -588,7 +588,8 @@ const isClassificationKey = (k: string): boolean =>
  * string that is a catch-all is dropped whatever the field; an empty string
  * is dropped. With `note` (the whole note's text, the kind's fields and the
  * note's declared tags), an option or classification value needs its words in
- * the note, an explanation most of its words (`STATED_EXPLANATION_SHARE`), a
+ * the note, an explanation most of its words (`STATED_EXPLANATION_SHARE`; a
+ * `description` only when the record has a body of its own), a
  * date field a day the note states unambiguously, and tags are only those the
  * note declares, in its spelling. Pure.
  */
@@ -599,6 +600,8 @@ export function withoutInvention(
     text: string;
     fields: ReadonlyArray<KindField>;
     tags?: ReadonlyArray<string>;
+    /** The record has a body of its own: a `description` is then extra. */
+    hasBody?: boolean;
   }
 ): { properties: Record<string, unknown>; dropped: string[] } {
   const stated = new Set(foldedWords(excerpt ?? ""));
@@ -647,7 +650,14 @@ export function withoutInvention(
       if (own.length > 0) kept[k] = own;
       continue;
     }
-    if (note && isExplanationKey(k) && !mostlyStated(v, noteWords)) {
+    // A `description` that is all a record says is its paraphrase of the
+    // note, as a summary is; beside a body it is padding unless stated.
+    if (
+      note &&
+      isExplanationKey(k) &&
+      (k.toLowerCase() !== "description" || note.hasBody) &&
+      !mostlyStated(v, noteWords)
+    ) {
       dropped.push(k);
       continue;
     }
@@ -1445,7 +1455,6 @@ export function reviewExtractedRecord(
   }
   // Rule 8 reads the whole note, what it says outside its body included.
   const noteText = `${context.noteHeader ?? ""}\n${source.collapsed}`;
-  const unstated: string[] = [];
   // A retyped record keeps what its new kind declares.
   const target = retypedFrom ? context.kinds?.get(slug) : undefined;
   if (target) {
@@ -1455,12 +1464,7 @@ export function reviewExtractedRecord(
       context.kinds?.get(record.slug)
     );
     properties = fitted.properties;
-    if (fitted.description) {
-      const words = new Set(foldedWords(noteText).map(singular));
-      if (!mostlyStated(fitted.description, words))
-        unstated.push("description");
-      else description = description ?? fitted.description;
-    }
+    description = description ?? fitted.description;
   }
   let urlKey: string | undefined;
   if (URL_KINDS.has(slug)) {
@@ -1482,9 +1486,10 @@ export function reviewExtractedRecord(
     text: noteText,
     fields: context.kinds?.get(slug)?.fields ?? [],
     tags: context.noteTags ?? [],
+    hasBody: Boolean(content),
   });
   properties = invention.properties;
-  const inventedFields = [...unstated, ...invention.dropped];
+  const inventedFields = invention.dropped;
 
   const ownFields = Object.entries(properties).some(
     ([k, v]) => !isBookkeepingKey(k) && !isEmptyValue(v)
