@@ -12,7 +12,8 @@
  *    `workspace`, applied as a whole (`comparedBy: package`); so is an overlay
  *    pack on it, and a capability container whose content hash moved;
  *  - an up-to-date one is `hasUpdate: false` in `installed`, not an update;
- *  - an unstamped one is "can't check" with why, never "up to date";
+ *  - a space with no recorded version is offered its update, with why; a
+ *    capability without one is "can't check", never "up to date";
  *  - a space's changes to existing records make it `consent`, and the apply
  *    runs only the agreed ones, then the ONE template apply per space;
  *  - a moved catalog answers CONFLICT, for a person and an agent;
@@ -86,6 +87,23 @@ vi.mock("@synap/database", async (importOriginal) => {
         results: [],
       };
     },
+  };
+});
+// Two invented templates that make the same subtype: no two real ones do today.
+vi.mock("@synap-core/workspace-templates", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@synap-core/workspace-templates")>();
+  const twin = (slug: string) => ({
+    meta: { slug },
+    workspace: { subtype: "shared-look" },
+  });
+  return {
+    ...actual,
+    listWorkspaceTemplates: () => [
+      ...actual.listWorkspaceTemplates(),
+      twin("shared-look"),
+      twin("its-twin"),
+    ],
   };
 });
 vi.mock("../capabilities/resolve-workspace-template.js", () => ({
@@ -349,11 +367,14 @@ describe("one rule, every installed kind", () => {
     expect(Object.keys(bySlug).sort()).toEqual([
       "brand-library",
       "business-model",
+      "crm",
       "gmail",
     ]);
   });
 
-  it("carries every package's verdict: up to date is false, unstamped is not compared", async () => {
+  it("carries every package's verdict: up to date is false, a space with no version is offered, a capability without one is not compared", async () => {
+    await seedCapability(randomUUID(), "maps", "");
+    await seedCache("capability", "maps", `h-${"d".repeat(12)}`);
     const { installed, unreadable } = await listPackageUpdates();
     const verdict = Object.fromEntries(
       installed.map((s) => [`${s.kind}:${s.slug}`, s.hasUpdate])
@@ -361,18 +382,97 @@ describe("one rule, every installed kind", () => {
     expect(verdict).toEqual({
       "capability:calendar": false,
       "capability:gmail": true,
+      "capability:maps": null,
       "workspace:brand-library": true,
       "workspace:business-model": true,
-      "workspace:crm": null,
+      "workspace:crm": true,
       "workspace:operations": false,
     });
     expect(unreadable).toEqual([
       expect.objectContaining({
-        slug: "crm",
-        kind: "workspace",
+        slug: "maps",
+        kind: "capability",
         reason: expect.stringContaining("version stamp"),
       }),
     ]);
+  });
+
+  it("a space with no version: offered with why, applied, and offered no more once it is recorded", async () => {
+    const crm = async () =>
+      (await listInstalledPackages()).find((p) => p.slug === "crm");
+    expect(await crm()).toMatchObject({
+      hasUpdate: true,
+      installedVersion: null,
+      reason: expect.stringContaining("never recorded"),
+    });
+    await applyPackageUpdate(person(), {
+      slug: "crm",
+      expectedVersion: "h-crm",
+      choices: {},
+    });
+    expect(h.installCalls).toEqual([
+      expect.objectContaining({ slug: "crm", workspaceId: WS_CRM }),
+    ]);
+    // What the apply's finisher records (its own suite).
+    await q(
+      `update workspaces set settings = jsonb_set(settings, '{template,version}', '"h-crm"') where id = $1`,
+      [WS_CRM]
+    );
+    expect(await crm()).toMatchObject({ hasUpdate: false });
+  });
+
+  it("an extension with no version is offered too", async () => {
+    await q(
+      `update workspaces set settings = jsonb_set(settings, '{template,packs}', '[{"slug":"business-model","version":null}]') where id = $1`,
+      [WS_BRAND]
+    );
+    expect(
+      (await listInstalledPackages()).find((p) => p.slug === "business-model")
+    ).toMatchObject({ hasUpdate: true, workspaceIds: [WS_BRAND] });
+  });
+
+  describe("a space known only by its old subtype", () => {
+    const legacy = async (subtype: string) => {
+      await h.client!.exec(`delete from workspaces;`);
+      await q(
+        `insert into workspaces (id, name, owner_id, settings) values ($1,'Old one',$2,$3::jsonb)`,
+        [WS_OPS, OWNER, JSON.stringify({ workspaceSubtype: subtype })]
+      );
+      await seedCache("template", subtype, "h-1");
+      return (await listInstalledPackages()).filter(
+        (p) => p.kind === "workspace"
+      );
+    };
+
+    it("is offered its update when one template makes that subtype", async () => {
+      expect(await legacy("content-os")).toMatchObject([
+        { slug: "content-os", hasUpdate: true, workspaceIds: [WS_OPS] },
+      ]);
+    });
+
+    it("is offered nothing, with why, when several do", async () => {
+      expect(await legacy("shared-look")).toMatchObject([
+        {
+          slug: "shared-look",
+          hasUpdate: null,
+          reason: expect.stringContaining("More than one template"),
+          workspaceIds: [],
+        },
+      ]);
+    });
+
+    it("is offered nothing when another space already uses that template", async () => {
+      await legacy("content-os");
+      await seedWorkspace(WS_CRM, "Content", {
+        slug: "content-os",
+        version: "h-1",
+        state: "active",
+        at: "2026-10-20T00:00:00.000Z",
+      });
+      expect(
+        (await listInstalledPackages()).find((p) => p.slug === "content-os")
+      ).toMatchObject({ hasUpdate: false, workspaceIds: [WS_CRM] });
+    });
   });
 
   it("an extension switched off is offered no update, and only where it is off", async () => {
