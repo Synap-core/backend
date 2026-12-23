@@ -9,8 +9,9 @@
  *
  *   - {@link resolveLinkedPlaybooks}: a declared ref → the playbook it names,
  *     in the declaring playbook's space or pod-wide, archived out. A catalog
- *     names a link by NAME; the compile resolves it, and the activator memory
- *     pins the id it compiled to.
+ *     names a link by the playbook's KEY (it survives a rename) or by its
+ *     NAME; the compile resolves it, and the activator memory pins the id it
+ *     compiled to.
  *   - {@link findPlaybookLinkCycle}: the write-time loop guard over links AND
  *     steps that `use` a playbook, in one walk. A loop that slips past it is
  *     stopped where a link starts a run (`@synap/jobs` `utils/link-lineage.ts`).
@@ -60,7 +61,14 @@ interface PlaybookNode {
   subjectProfile: unknown;
   stages: unknown;
   sharedWith: readonly string[];
+  /** Its key in its template (`marketSource.key`), when it has one. */
+  key?: string | null;
 }
+
+/** The key a playbook has in its template, in SQL. */
+const playbookKey = drizzleSql<
+  string | null
+>`${playbooks.metadata} #>> '{marketSource,key}'`;
 
 /** The playbooks a playbook in `workspaceId` may link to (usable there), oldest first. */
 async function linkablePlaybooks(
@@ -74,6 +82,7 @@ async function linkablePlaybooks(
       workspaceId: playbooks.workspaceId,
       subjectProfile: playbooks.subjectProfile,
       stages: playbooks.stages,
+      key: playbookKey,
     })
     .from(playbooks)
     .where(
@@ -91,17 +100,26 @@ async function linkablePlaybooks(
 }
 
 /**
- * The ONE name rule: an id names itself; a name matches case-insensitively,
- * the space's own playbook first, then one shared with it, then a pod-wide
+ * The ONE name rule: an id names itself; a template key its playbook,
+ * whatever that is called; else a name matches case-insensitively. The
+ * space's own playbook first, then one shared with it, then a pod-wide
  * one, then the oldest.
  */
 function pick<
-  T extends { id: string; name: string; workspaceId: string | null },
+  T extends {
+    id: string;
+    name: string;
+    workspaceId: string | null;
+    key?: string | null;
+  },
 >(ref: string, rows: readonly T[], workspaceId: string | null): T | undefined {
   const name = ref.toLowerCase();
+  const keyed = rows.filter((r) => r.key === ref);
   const hits = isUuid(ref)
     ? rows.filter((r) => r.id === ref)
-    : rows.filter((r) => r.name.toLowerCase() === name);
+    : keyed.length > 0
+      ? keyed
+      : rows.filter((r) => r.name.toLowerCase() === name);
   return (
     hits.find((r) => r.workspaceId === workspaceId) ??
     hits.find((r) => r.workspaceId !== null) ??
@@ -130,7 +148,8 @@ export async function resolveLinkedPlaybooks(
       ids.length > 0 ? inArray(playbooks.id, ids) : undefined,
       names.length > 0
         ? inArray(drizzleSql<string>`lower(${playbooks.name})`, names)
-        : undefined
+        : undefined,
+      names.length > 0 ? inArray(playbookKey, names) : undefined
     )
   );
   for (const ref of refs) {

@@ -141,10 +141,7 @@ import {
   type SessionFilingDecision,
   type SessionFilingPatch,
 } from "./session-filing-gate.js";
-import {
-  isUndoableSessionPatch,
-  trackFilingStampsUses,
-} from "./session-undo.js";
+import { isUndoableSessionPatch } from "./session-undo.js";
 import {
   fileFollowingSubSessions,
   findFollowingSubSessions,
@@ -215,6 +212,8 @@ import {
   foldedBeforeFiling,
   mergedIntoAccessRequestBeforeFiling,
   mergedIntoAccessRequestMessage,
+  mergedIntoOpenAskBeforeFiling,
+  mergedIntoOpenAskMessage,
   foldedMessage,
   fieldsOnFileMessage,
   formFieldsOnFile,
@@ -229,6 +228,7 @@ import {
   readFileAskContext,
   tellRoomNotAskedAgain,
 } from "./file-ask-context.js";
+import { recheckMergedAsks } from "./merged-asks.js";
 import type { FollowOutcome } from "./follow-playbook.js";
 // Type only: the writer behind it (move-status, the permission gate) is
 // imported lazily where the advance reports it.
@@ -3893,17 +3893,6 @@ const applySessionUpdate = async (
       },
       criteriaChange
     );
-  // A goal filing's Undo restores its columns only when it stamps no
-  // `project --uses--> space` (`session-undo.ts`). The session's space is
-  // decided by this patch's move when it has one (a move is never undoable).
-  const trackFilingWithoutUses =
-    !!trackFiling &&
-    !trackFilingStampsUses(
-      trackFiling,
-      params.workspaceId !== undefined
-        ? params.workspaceId
-        : (existing.workspaceId ?? null)
-    );
   // A GRANTED filing beside other fields is applied NOW, on its own receipt,
   // and leaves the patch: the gate already minted that receipt as applied, so
   // the rest's own verdict (a criteria change that proposes, a session that
@@ -4027,8 +4016,7 @@ const applySessionUpdate = async (
   // An UNCHANGED criteria list (an MCP `outcomes` attach re-sends it) changes
   // nothing and is not written, so it must not cost the write its Undo.
   const undoable = isUndoableSessionPatch(
-    criteriaChange ? params : { ...params, criteria: undefined },
-    { trackFilingWithoutUses }
+    criteriaChange ? params : { ...params, criteria: undefined }
   );
   // The patch files the session into or out of a project (or a goal of one).
   const filesIntoProject = params.projectId !== undefined || !!trackFiling;
@@ -4706,6 +4694,12 @@ const applySessionUpdate = async (
       sessionWorkspaceId: updated.workspaceId ?? null,
       projectId: updated.projectId ?? null,
       userId,
+      // The receipt that holds this filing's Undo.
+      receiptId: appliedTrackFiling
+        ? filingReceiptId
+        : undoable
+          ? receiptId
+          : undefined,
     });
     trackFilingOutcome = {
       trackId: trackFiling.set.trackId,
@@ -4740,6 +4734,9 @@ const applySessionUpdate = async (
   ].filter((o) => !dedupedLabels.has(normalizeExpectedLabel(o?.label)));
   // The questions the checks answered before filing (A4): said, never silent.
   const notAsked = notAskedBeforeFiling(outputsBefore, outputsAfter);
+  // The ones merged into another session's ask (check 1d).
+  const joinedAsks = mergedIntoOpenAskBeforeFiling(outputsBefore, outputsAfter);
+  await recheckMergedAsks(joinedAsks.map((j) => j.into));
   const notAskedLabels = new Set(
     notAsked.map((q) => normalizeExpectedLabel(q.label))
   );
@@ -4783,6 +4780,7 @@ const applySessionUpdate = async (
         ...mergedIntoAccessRequestBeforeFiling(outputsBefore, outputsAfter).map(
           mergedIntoAccessRequestMessage
         ),
+        ...joinedAsks.map(mergedIntoOpenAskMessage),
         ...envelopeAdvisedMessage(
           envelopeShort.filter(
             (s) =>

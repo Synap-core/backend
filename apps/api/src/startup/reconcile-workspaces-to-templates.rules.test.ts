@@ -38,6 +38,11 @@ vi.mock("@synap-core/core", () => ({
 }));
 
 vi.mock("@synap/database", async () => ({
+  templateNamesOffered: (
+    await vi.importActual<
+      typeof import("../../../../packages/database/src/utils/template-item-name.js")
+    >("../../../../packages/database/src/utils/template-item-name.js")
+  ).templateNamesOffered,
   lifecycleRefusalLines: (
     await vi.importActual<
       typeof import("../../../../packages/database/src/utils/lifecycle-convergence.js")
@@ -82,6 +87,7 @@ vi.mock("@synap/api", () => ({
     },
   }),
   leaveAsIsAtStart: () => false,
+  templateGuessOf: () => null,
   orderWorkspacesByTemplateDependencies: <T>(items: T[]) => items,
   reconcileWorkspacePlaybooksToTemplate:
     h.reconcileWorkspacePlaybooksToTemplate,
