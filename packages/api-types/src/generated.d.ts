@@ -18589,12 +18589,12 @@ export interface ReconcileReport {
 		 * write carries) and its label.
 		 */
 		enumsUpdated: Array<{
-			profile: string;
-			slug: string;
 			added: Array<{
 				key: string;
 				label: string;
 			}>;
+			profile: string;
+			slug: string;
 		}>;
 		/**
 		 * The profile already links a POD-WIDE GLOBAL def (profile_id + workspace_id
