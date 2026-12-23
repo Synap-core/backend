@@ -59,6 +59,14 @@ const body = [
   "Each user holds a wallet; a storage contract is deployed per address.",
   "Keys are split in two halves before encryption, one kept by the owner.",
   "Account abstraction lets a paymaster cover fees for bundled transactions.",
+  // A third section keeps the note over ATOMIC_NOTE_MAX_CHARS: a shorter
+  // note's knowledge records all fold into it (rule 6), not only a stand-in.
+  "# III - Roadmap",
+  "The first release ships the storage contract and the wallet on one network.",
+  "A second release adds recovery of a lost half through trusted guardians.",
+  "A third release opens the paymaster to other applications built on it.",
+  "Each release is audited by an outside firm before it reaches the main network.",
+  "Fees collected by the paymaster fund the audits and the guardian rewards.",
 ].join("\n");
 
 const run = (answer: Answer) =>
