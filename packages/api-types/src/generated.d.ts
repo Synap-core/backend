@@ -42265,6 +42265,79 @@ export interface CriterionPlaybooks {
 	 */
 	subjectId: string | null;
 }
+/** How many there are, and how many of those the reader cannot open. */
+export interface GoalMoveCount {
+	total: number;
+	notVisible: number;
+}
+export interface Named {
+	id: string;
+	name: string;
+}
+/** Why the move cannot happen as things are. */
+export type GoalMoveBlocker = 
+/** A live goal of the new project holds the name: rename one first. */
+{
+	goal: Named;
+	kind: "name_taken";
+}
+/** People with a seat on a moved goal who cannot see the new project. */
+ | {
+	kind: "seats_without_access";
+	people: number;
+};
+export interface GoalMovePreview {
+	goal: Named;
+	from: Named;
+	to: Named;
+	/** Its sub-goals, at any depth, that move with it. */
+	subGoals: Named[];
+	sessions: {
+		/** Of `total`: those the reader cannot open. */
+		notVisible: number;
+		open: number;
+		/** Of `total`: those of other people and their agents. */
+		others: number;
+		/** The people they belong to who cannot see the new project. */
+		ownersWithoutAccess: number;
+		total: number;
+	};
+	cut: {
+		/** A moved goal is the main goal of the old project: it will have none. */
+		mainGoal: boolean;
+		/** Goals that stay in the old project and that a moved goal serves. */
+		parentGoals: Named[];
+		/** Spaces a moved goal advances and the new project does not use. */
+		spaces: {
+			named: Named[];
+			total: number;
+		};
+	};
+	/** Checks that name the old project: they keep counting there. */
+	checksOnOldProject: Array<{
+		goalId: string;
+		key: string;
+		statement: string;
+	}>;
+	/** Workers enabled on a moved goal. */
+	workers: GoalMoveCount;
+	/** Requests waiting for a yes that a moved goal or its sessions carry. */
+	pendingRequests: GoalMoveCount;
+	/** Records those sessions made that are filed in the old project. */
+	recordsFiled: GoalMoveCount;
+	/** Surfaces attached to a moved goal. */
+	homeSurfaces: number;
+	people: {
+		/** They see the new project and not the old one. */
+		gain: number;
+		/** They see the old project and not the new one. */
+		lose: number;
+	};
+	/** Empty = nothing known stands in the way. */
+	blockers: GoalMoveBlocker[];
+	/** What this answer does not cover, in words. */
+	leftOut: string[];
+}
 export type ChangeTrackParticipantsResult = {
 	participants: TrackParticipant[];
 	status: "updated";
@@ -79874,6 +79947,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				})[];
 				nextCursor: string | null;
 			};
+		}>;
+		movePreview: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				id: string;
+				toProjectId: string;
+			};
+			meta: object;
+			output: GoalMovePreview;
 		}>;
 		ofSession: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
