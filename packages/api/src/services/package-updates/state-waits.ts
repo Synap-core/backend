@@ -34,7 +34,6 @@ import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 import { packageUpdateReviewPath } from "@synap-core/types/package-updates";
 
 import { getWorkspaceRole, isPodAdmin } from "../../utils/workspace-role.js";
-import { listInstalledPackages } from "./standing.js";
 import { templateLayersFor } from "../template-apply/template-items.js";
 import { BASE_DEFAULTS_SLUG } from "../template-apply/base-defaults.js";
 
@@ -80,6 +79,9 @@ async function readWaitingStates(
   // there: one read of that page's list (`listInstalledPackages`, the rule
   // every surface reads). A space that is up to date, where somebody removed
   // the state, has nothing to accept: the plain refusal stands.
+  // Imported here: `standing.ts` reaches the routers, which import `trpc.ts`,
+  // which imports this file (a static import is a cycle at load).
+  const { listInstalledPackages } = await import("./standing.js");
   const offered = (await listInstalledPackages()).some(
     (p) =>
       p.kind === "workspace" &&
