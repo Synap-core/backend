@@ -111,6 +111,8 @@ const { updateExpectedOutputsLocked } = await import("../delegate-output.js");
 const { fileAskList } = await import("../file-ask-list.js");
 const { withEscalationSlot } = await import("../evaluations/record.js");
 const { postChannelMessage } = await import("../../messaging/post-message.js");
+const { completeFocusSession } = await import("../complete-session.js");
+const { openRoomQuestionIn, db, drizzleSql } = await import("@synap/database");
 const { askPersonHandlers } =
   await import("../../../routers/mcp/handlers/ask-person.js");
 
@@ -353,5 +355,27 @@ describe("every ask lands in the room", () => {
     });
     const card = await expectOneCard(channelId);
     expect(card.content).toBe("EU or US account?");
+  });
+
+  it("the card is a copy: it holds no session and no close needs a word on it", async () => {
+    const { sessionId, channelId } = await seed(agentSlot());
+    await blockExpectedOutput({
+      sessionId,
+      userId: OWNER,
+      expectedLabel: LABEL,
+      blockedReason: "decision",
+      why: "EU or US?",
+      agentUserId: BOT,
+    });
+    await expectOneCard(channelId);
+    const held = await db.execute(
+      drizzleSql`select ${openRoomQuestionIn(drizzleSql`${channelId}::uuid`)} as w`
+    );
+    expect(
+      (held as unknown as { rows: Array<{ w: boolean }> }).rows[0]!.w
+    ).toBe(false);
+    await expect(
+      completeFocusSession({ sessionId, userId: OWNER, agentUserId: BOT })
+    ).resolves.toBeTruthy();
   });
 });
