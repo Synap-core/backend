@@ -80,7 +80,8 @@ vi.mock("../../utils/tier-check.js", () => ({
 }));
 // The person installing here is a pod admin: a member's install is a request
 // (decision 8ec6b558), covered in marketplace-install.renderer-bundle.test.ts.
-vi.mock("../../utils/workspace-role.js", () => ({
+vi.mock("../../utils/workspace-role.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   isPodAdmin: async () => true,
   getWorkspaceRole: async () => "owner",
 }));
