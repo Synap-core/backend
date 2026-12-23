@@ -131,11 +131,13 @@ describe("entities.named", () => {
     const found = await named("Ada Lovelace");
     expect(found.status).toBe("possible");
     expect(
-      Object.fromEntries(found.records.map((r) => [r.id, [r.kind, r.fit]]))
+      Object.fromEntries(
+        found.records.map((r) => [r.id, [r.kind, r.fit, r.near]])
+      )
     ).toEqual({
-      [person]: ["person", "needs_role"],
-      [company]: ["company", "needs_role"],
-      [lead]: ["person", "ready"],
+      [person]: ["person", "needs_role", false],
+      [company]: ["company", "needs_role", false],
+      [lead]: ["person", "ready", false],
     });
   });
 
