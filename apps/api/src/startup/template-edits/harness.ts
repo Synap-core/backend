@@ -69,7 +69,10 @@ export interface Space {
   retireType: (profileId: string) => Promise<void>;
 }
 
-export function templateBody(slug: string, which: "live" | "next"): Json {
+/** `october` and `december`: versions an old pod went through before `live`. */
+export type Which = "october" | "december" | "live" | "next";
+
+export function templateBody(slug: string, which: Which): Json {
   const here = dirname(fileURLToPath(import.meta.url));
   return JSON.parse(
     gunzipSync(

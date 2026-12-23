@@ -4,9 +4,11 @@
  *   node apps/api/src/startup/template-edits/make-fixtures.mjs \
  *     --live <synap-app tree of what is published> \
  *     --next <synap-app tree of the new version> [--only crm,content-os]
+ *     [--october <an older tree>] [--december <an older tree>]
  *
  * `live` is what a pod installed, `next` is what the update brings. Each file
- * is the package body the catalog serves (`toPackageDefinition`), gzipped.
+ * (`october` and `december` are what an old pod went through before it, where the
+ * template existed.) A file is the package body the catalog serves (`toPackageDefinition`), gzipped.
  * Left out, because no edit touches them and each needs its own catalog entry:
  * connectors, skills and cells, the dependencies on them, and the one automation
  * that calls a connector.
@@ -30,7 +32,7 @@ const SLUGS = (
 const NEEDS_A_CONNECTOR = ["Publish due posts"];
 const out = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
 
-for (const which of ["live", "next"]) {
+for (const which of ["october", "december", "live", "next"]) {
   const tree = arg(which);
   if (!tree) continue;
   const pkg = resolve(tree, "packages/workspace-templates");
@@ -46,7 +48,15 @@ for (const which of ["live", "next"]) {
   });
   const { toPackageDefinition } = await import(pathToFileURL(file).href);
   for (const slug of SLUGS) {
-    const body = toPackageDefinition(slug);
+    let body;
+    try {
+      body = toPackageDefinition(slug);
+    } catch (err) {
+      if (which === "live" || which === "next") throw err;
+      console.log(`${which}: no ${slug} (${err.message})`);
+      continue;
+    }
+    if (!body) continue;
     delete body.capabilities;
     delete body.skills;
     delete body.cells;

@@ -22,13 +22,21 @@
  * Stubbed: the network, the job queue, realtime and side-effect fan-out.
  * NOT covered: connectors, skills and cells a template needs (left out of the
  * fixtures), the doors that make the edits (written on the rows), a
- * concurrent start, and an older pod's data.
+ * concurrent start.
+ *
+ * AN OLD POD (`makeOldPod`, then `trial(..., { oldPod })`): the software of 21
+ * December 2026 installs the templates of October, takes the edits, restarts on
+ * the versions of December and of today, and the pod is saved. The new
+ * software opens it, migrations included. What the old software had already put
+ * back is told apart from what the new version loses.
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { gunzipSync, gzipSync } from "node:zlib";
 import {
   CONVERSION_MANIFEST,
   db,
@@ -46,7 +54,13 @@ import { applyPackageUpdate } from "../../../../../packages/api/src/services/pac
 import { listInstalledPackages } from "../../../../../packages/api/src/services/package-updates/standing.js";
 import type { Context } from "../../../../../packages/api/src/types/context.js";
 import { redOf, type EditRow, type WholeSpaceRed } from "./edits.js";
-import { openPod, q } from "./pod-database.js";
+import {
+  openPod,
+  openSavedPod,
+  q,
+  savePod,
+  type SavedPod,
+} from "./pod-database.js";
 import {
   beyondTypesAndFields,
   changes,
@@ -60,9 +74,10 @@ import {
   templateBody,
   wider,
   type Space,
+  type Which,
 } from "./harness.js";
 
-const OWNER = randomUUID();
+let OWNER: string = randomUUID();
 /** Set by the test file: the rows this pod carries. */
 let rows: EditRow[] = [];
 let templates: string[] = [];
@@ -98,8 +113,8 @@ async function start(): Promise<void> {
   await runStartupHooks();
 }
 
-async function catalogServes(which: "live" | "next"): Promise<void> {
-  for (const slug of needed) {
+async function catalogServes(which: Which): Promise<void> {
+  for (const slug of needed.filter((x) => hasBody(x, which))) {
     const body = templateBody(slug, which);
     await q(
       `delete from cp_catalog_cache where kind = 'template' and slug = $1`,
@@ -264,11 +279,12 @@ async function photos(): Promise<Map<string, Map<string, string>>> {
 
 /** Install every template the rows need, as a person told to retry does. */
 async function installAll(
-  which: "live" | "next",
-  said: Map<string, string>
+  which: Which,
+  said: Map<string, string>,
+  slugs: string[] = needed
 ): Promise<void> {
   await catalogServes(which);
-  for (const slug of needed) {
+  for (const slug of slugs) {
     let reply = await installTemplateFromCatalog({ userId: OWNER }, { slug });
     if (reply.warning) {
       said.set(slug, reply.warning);
@@ -276,14 +292,130 @@ async function installAll(
       if (reply.warning)
         notes.push(`install ${which} ${slug}, again: ${reply.warning}`);
     }
-    const profiles = new ProfileRepository(db as never);
-    spaces.set(slug, {
-      q,
-      id: reply.workspaceId,
-      owner: OWNER,
-      retireType: (id) => profiles.delete(id),
-    });
+    holdSpace(slug, reply.workspaceId);
   }
+}
+function holdSpace(slug: string, id: string): void {
+  const profiles = new ProfileRepository(db as never);
+  spaces.set(slug, {
+    q,
+    id,
+    owner: OWNER,
+    retireType: (typeId) => profiles.delete(typeId),
+  });
+}
+
+const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
+const hasBody = (slug: string, which: Which) =>
+  existsSync(join(FIXTURES, `${slug}.${which}.json.gz`));
+const rowKey = (row: EditRow) => `${row.template} ${stable(row.edit)}`;
+
+interface OldPod {
+  owner: string;
+  spaces: Record<string, string>;
+  /** Row → what it read right after the person made it. */
+  made: Record<string, string>;
+  /** Row → why it could not be made. */
+  refused: Record<string, string>;
+  notes: string[];
+  data: SavedPod;
+}
+
+/**
+ * The old software's part, run on ITS checkout. The pod is printed, gzipped, in
+ * base64 lines: `fixtures/pods/<name>.json.gz` is what comes out.
+ */
+export function makeOldPod(theRows: EditRow[], name: string): void {
+  rows = theRows;
+  templates = [...new Set(rows.map((r) => r.template))];
+  needed = withRequired();
+  it("lives through October, December and today", async () => {
+    vi.stubGlobal("fetch", async () => {
+      throw new Error("no network in this test");
+    });
+    await birth();
+    const made: Record<string, string> = {};
+    const why: Record<string, string> = {};
+    const lost = async (when: string) => {
+      for (const row of rows) {
+        const was = made[rowKey(row)];
+        if (was === undefined) continue;
+        const now = stable(await see(spaces.get(row.template)!, row.edit));
+        if (now !== was) notes.push(`${when}: put back ${say(row.edit)}`);
+      }
+    };
+    for (const which of ["october", "december", "live"] as const) {
+      const fresh = needed.filter((s) => !spaces.has(s) && hasBody(s, which));
+      await installAll(which, new Map(), fresh);
+      await start();
+      await start();
+      await lost(which);
+      for (const row of rows) {
+        const key = rowKey(row);
+        const space = spaces.get(row.template);
+        if (!space || key in made) continue;
+        try {
+          await make(space, row.edit);
+          made[key] = stable(await see(space, row.edit));
+          notes.push(`${which}: made ${row.template} ${say(row.edit)}`);
+          delete why[key];
+        } catch (err) {
+          why[key] = (err as Error).message;
+        }
+      }
+      await start();
+      await start();
+      await lost(`${which}, after two more starts`);
+    }
+    const saved: OldPod = {
+      owner: OWNER,
+      spaces: Object.fromEntries([...spaces].map(([s, x]) => [s, x.id])),
+      made,
+      refused: why,
+      notes,
+      data: await savePod(),
+    };
+    const text = gzipSync(JSON.stringify(saved), { level: 9 }).toString(
+      "base64"
+    );
+    const lines = text.match(/.{1,4000}/g)!;
+    console.log(
+      [
+        `OLD-POD ${name} ${lines.length}`,
+        ...lines.map((l, i) => `OLD-POD-LINE ${name} ${i} ${l}`),
+        ...notes.map((n) => `OLD-POD-NOTE ${name} ${n}`),
+        `END-OLD-POD ${name}`,
+      ].join("\n")
+    );
+    expect(Object.keys(made).length).toBeGreaterThan(0);
+  }, 900_000);
+}
+
+let oldPod: string | undefined;
+/** Rows the old software had put back before the new one came. */
+const putBack = new Map<EditRow, string>();
+async function openOldPod(): Promise<Map<EditRow, string>> {
+  const saved = JSON.parse(
+    gunzipSync(
+      readFileSync(join(FIXTURES, "pods", `${oldPod}.json.gz`))
+    ).toString("utf8")
+  ) as OldPod;
+  OWNER = saved.owner;
+  await openSavedPod(saved.data);
+  for (const [slug, id] of Object.entries(saved.spaces)) holdSpace(slug, id);
+  notes.push(...saved.notes.map((n) => `old software, ${n}`));
+  const wanted = new Map<EditRow, string>();
+  for (const row of rows) {
+    const was = saved.made[rowKey(row)];
+    if (was === undefined) {
+      refused.set(row, saved.refused[rowKey(row)] ?? "not in the saved pod");
+      continue;
+    }
+    const now = stable(await see(spaces.get(row.template)!, row.edit));
+    if (now === was) wanted.set(row, was);
+    else putBack.set(row, `${was} → ${now}`);
+  }
+  return wanted;
 }
 
 /**
@@ -326,15 +458,18 @@ async function play(): Promise<void> {
   vi.stubGlobal("fetch", async () => {
     throw new Error("no network in this test");
   });
-  await birth();
-
-  // 1. Install what is published today.
-  await installAll("live", unfinished);
-  const installed = await photos();
+  let installed = new Map<string, Map<string, string>>();
+  let wanted = new Map<EditRow, string>();
+  if (oldPod) wanted = await openOldPod();
+  else {
+    await birth();
+    // 1. Install what is published today.
+    await installAll("live", unfinished);
+    installed = await photos();
+  }
 
   // 2. The person's edits, all on the same used pod.
-  const wanted = new Map<EditRow, string>();
-  for (const row of rows) {
+  for (const row of oldPod ? [] : rows) {
     const space = spaces.get(row.template)!;
     try {
       await make(space, row.edit);
@@ -442,6 +577,11 @@ async function play(): Promise<void> {
         writtenAnyway.push(`${slug}: "${from}" became "${to}"`);
     }
 
+  if (oldPod) {
+    await birth();
+    await installAll("live", unfinished);
+    installed = await photos();
+  }
   // 5. Another pod installs the new version new: what an update owes a space.
   await birth();
   await installAll("next", newUnfinished);
@@ -483,6 +623,8 @@ function report(): void {
     "|---|---|---|---|",
     ...rows.map((row) => {
       const s = seen.get(row);
+      if (putBack.has(row))
+        return `| ${row.template} | ${say(row.edit)} | PUT BACK BY THE OLD SOFTWARE: ${putBack.get(row)} | |`;
       return refused.has(row)
         ? `| ${row.template} | ${say(row.edit)} | NOT MADE: ${refused.get(row)} | |`
         : `| ${row.template} | ${say(row.edit)} | ${word(s?.start, redOf(row).start)} | ${word(s?.update, redOf(row).update)} |`;
@@ -564,11 +706,14 @@ export function trial(
     stopFirstYes?: boolean;
     boxes?: "page" | "none";
     madeBefore?: boolean;
+    /** Start from `fixtures/pods/<name>.json.gz`, saved by `makeOldPod`. */
+    oldPod?: string;
   } = {}
 ): void {
   boxes = opts.boxes ?? "page";
   stopFirstYes = opts.stopFirstYes ?? false;
   madeBefore = opts.madeBefore ?? false;
+  oldPod = opts.oldPod;
   rows = theRows;
   templates = [...new Set(rows.map((r) => r.template))];
   needed = withRequired();
@@ -581,9 +726,11 @@ export function trial(
         it("was made", () => {
           expect(refused.get(row)).toBeUndefined();
         });
-        it.each(["start", "update"] as const)(
+        it.for(["start", "update"] as const)(
           "is kept after the %s",
-          (moment) => {
+          (moment, ctx) => {
+            // Lost before the new version came: not its doing.
+            if (putBack.has(row)) ctx.skip();
             const s = seen.get(row)?.[moment];
             expect(s, "the edit was not made").toBeDefined();
             judge(
