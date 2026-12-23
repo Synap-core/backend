@@ -32,7 +32,7 @@ const SLUGS = new Set([
 
 const NOTE = [
   "# Store SFTs rather than NFTs",
-  "Idea: store files as SFTs.",
+  "Decision: store files as SFTs.",
   "Pros: fungible per file, cheap to mint.",
   "Cons: fewer marketplaces.",
   "",
@@ -259,8 +259,9 @@ describe("through deepStructureImportItems", () => {
           tempId: "a",
           profileSlug: "decision",
           title: "Store SFTs rather than NFTs",
+          // A decision states its choice (rule 9).
           excerpt:
-            "Pros: fungible per file, cheap to mint.\nCons: fewer marketplaces.",
+            "Decision: store files as SFTs.\nPros: fungible per file, cheap to mint.\nCons: fewer marketplaces.",
           properties: { decisionStatus: "accepted" },
           confidence: 1,
         },
