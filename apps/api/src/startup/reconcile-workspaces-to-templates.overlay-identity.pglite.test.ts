@@ -23,6 +23,8 @@ const h = vi.hoisted(() => {
     },
     db: null as unknown,
     templates: {} as Record<string, unknown>,
+    /** Spaces whose version this start asked to record. */
+    stamped: [] as string[],
     async clientPgModule() {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -76,11 +78,10 @@ vi.mock("@synap/api", async () => ({
   templateRulesConverged: () => true,
   reconcileBaseDefaults: async () => "unchanged",
   leaveAsIsAtStart: () => false,
-  finishBootConvergence: async () => ({
-    versionStamped: true,
-    packsRecorded: 0,
-    uncovered: [],
-  }),
+  finishBootConvergence: async (input: { workspaceId: string }) => {
+    h.stamped.push(input.workspaceId);
+    return { versionStamped: true, packsRecorded: 0, uncovered: [] };
+  },
 }));
 
 import { pgliteAllTablesDdl } from "../../../../packages/api/src/__tests__/pglite-ddl.js";
@@ -237,6 +238,12 @@ describe("boot pass: a kind that exists is never shared further", () => {
 
   it("a kind the space does not have (or no longer has) is left that way", async () => {
     expect(await spacesWith("taken_away")).toEqual([]);
+  });
+
+  it("the version is not recorded for a space that something was left out of", () => {
+    expect(h.stamped).toContain(normal);
+    expect(h.stamped).not.toContain(research);
+    expect(h.stamped).not.toContain(library);
   });
 
   it("a kind this start creates reaches every space that declares it, once", async () => {

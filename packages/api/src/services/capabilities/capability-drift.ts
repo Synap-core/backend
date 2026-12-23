@@ -788,6 +788,30 @@ export function skillScopeAfterApply(
 }
 
 /**
+ * Does this patch give the skill to an agent type it did not reach? Null or an
+ * empty list reaches every agent; dropping a type only narrows it.
+ */
+export function agentTypesWidened(
+  patch: readonly string[] | null | undefined,
+  existing: readonly string[] | null | undefined
+): boolean {
+  if (patch === undefined || !existing?.length) return false;
+  return !patch?.length || patch.some((type) => !existing.includes(type));
+}
+
+/**
+ * The agent types a re-apply writes on a skill that EXISTS: the declared ones,
+ * or `undefined` (nothing written) when they would reach an agent the live
+ * skill does not. The same rule as `skillScopeAfterApply`.
+ */
+export function skillAgentTypesToApply(
+  declared: string[] | undefined,
+  live: string[] | null | undefined
+): string[] | undefined {
+  return agentTypesWidened(declared, live) ? undefined : declared;
+}
+
+/**
  * ONE table naming every definition-owned field the applier writes onto a live
  * `skills` row, and how to read each side of the comparison.
  *
@@ -860,7 +884,11 @@ export const PROJECTED_SKILL_FIELDS: Record<
   category: { expected: (d) => d.category, actual: (i) => i.category ?? null },
   agentTypes: {
     expected: (d) => d.agentTypes,
-    actual: (i) => i.agentTypes ?? null,
+    // Not written when it would widen (`skillAgentTypesToApply`): no drift.
+    actual: (i, d) =>
+      agentTypesWidened(d.agentTypes, i.agentTypes)
+        ? d.agentTypes
+        : (i.agentTypes ?? null),
   },
   /**
    * THE ROUTING INTENT, as its own COLUMN entry rather than a metadata key.

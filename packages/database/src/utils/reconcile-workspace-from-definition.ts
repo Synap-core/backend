@@ -282,6 +282,7 @@ export interface ReconcileReport {
      */
     leftOut?: Array<{
       slug: string;
+      name: string;
       reason: "not-in-this-space" | "limited-to-a-space";
     }>;
     /**
@@ -859,6 +860,7 @@ export async function reconcileWorkspaceFromDefinition(
       leftOutSlugs.add(profile.slug);
       (report.profiles.leftOut ??= []).push({
         slug: profile.slug,
+        name: profile.displayName ?? profile.slug,
         reason: resolution.leftOut,
       });
       continue;
@@ -890,7 +892,7 @@ export async function reconcileWorkspaceFromDefinition(
       if (resolution.promotionDeferred)
         report.profiles.deferred.push(profile.slug);
       if (!dryRun) {
-        resolved = await profileRepo.create({
+        const created: Parameters<ProfileRepository["create"]>[0] = {
           slug: profile.slug,
           // Installed by a workspace definition; the workspace is the owner
           // whose removal should retire it.
@@ -929,12 +931,18 @@ export async function reconcileWorkspaceFromDefinition(
           // above) — a category change on an existing profile is a definition
           // edit that reconcile does not retro-apply.
           roleCategory: profile.roleCategory,
+        };
+        // Created and shared with its space in ONE transaction: a kind stored
+        // without its share would read as "exists, not used here" to the next
+        // pass, and be left out of the very space that made it.
+        resolved = await dbConn.transaction(async (tx) => {
+          const repo = new ProfileRepository(tx as unknown as typeof dbConn);
+          const row = await repo.create(created);
+          if (resolution.createScope === "shared")
+            await repo.grantAccess(row.id, workspaceId, userId);
+          return row;
         });
         createdInPass.add(resolved.id);
-        if (resolution.createScope === "shared")
-          await profileRepo
-            .grantAccess(resolved.id, workspaceId, userId)
-            .catch(() => {});
       } else {
         // dry-run: we can't resolve an id; still report property diffs below as
         // "added" since the profile (and therefore all its props) would be new.

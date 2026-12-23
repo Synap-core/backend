@@ -42,6 +42,7 @@ import {
   reconcileWorkspaceFromDefinition,
   type ReconcileOptions,
 } from "./reconcile-workspace-from-definition.js";
+import { ProfileRepository } from "../repositories/profile-repository.js";
 import { podSharedEntityIdsForSpaces } from "./facet-visibility.js";
 import { pgliteAllTablesDdl } from "../../../api/src/__tests__/pglite-ddl.js";
 
@@ -172,6 +173,7 @@ describe("a template re-applied to a space that exists", () => {
     expect(await readableInHome()).toEqual([]);
     expect(report.profiles.leftOut).toContainEqual({
       slug: "guest",
+      name: "Guest",
       reason: "not-in-this-space",
     });
   });
@@ -184,6 +186,7 @@ describe("a template re-applied to a space that exists", () => {
     expect(report.profiles.promoted).toEqual([]);
     expect(report.profiles.leftOut).toContainEqual({
       slug: "recipe",
+      name: "Recipe",
       reason: "limited-to-a-space",
     });
     // Nor a second kind of the same name.
@@ -233,6 +236,29 @@ describe("a template re-applied to a space that exists", () => {
       `select id from profiles where slug = 'dish'`
     );
     expect(await spacesOf(dish!.id)).toEqual([HOME, OTHER].sort());
+  });
+});
+
+describe("a kind this pass creates", () => {
+  const definition = {
+    profiles: [{ slug: "dish", displayName: "Dish", scope: "shared" }],
+  } as never;
+
+  it("is stored with its space's use of it, or not at all", async () => {
+    const share = vi
+      .spyOn(ProfileRepository.prototype, "grantAccess")
+      .mockRejectedValueOnce(new Error("connection reset"));
+    await apply({ definition }).catch(() => undefined);
+    share.mockRestore();
+
+    const again = await apply({ definition });
+
+    expect(again.profiles.leftOut).toBeUndefined();
+    const dishes = await q<{ id: string }>(
+      `select id from profiles where slug = 'dish'`
+    );
+    expect(dishes).toHaveLength(1);
+    expect(await spacesOf(dishes[0]!.id)).toEqual([HOME]);
   });
 });
 

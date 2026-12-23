@@ -4,7 +4,9 @@
  * `applyLayerOne` and `composeOntoBaseWorkspace`, the real create and the real
  * reconcile on PGlite. The rule itself is pinned beside the reconcile
  * (`reconcile-leaves-existing-access.pglite.test.ts`, @synap/database).
- * Stubbed: the catalog read (the caller's own body is applied), the job queue.
+ * The result a person reads goes through the real `applyTemplate` and finisher.
+ * Stubbed: the catalog read (the caller's own body is applied), the dependency
+ * lookup, the job queue and the event delivery.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -58,14 +60,35 @@ vi.mock("@synap/database", async (importOriginal) => ({
 vi.mock("../capabilities/resolve-workspace-template.js", () => ({
   resolveWorkspaceTemplate: async () => null,
 }));
+vi.mock("../package-dependency-resolver.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  resolvePackageDependencies: async () => ({
+    installed: [],
+    composeRequested: false,
+    composeTargetWorkspaceId: undefined,
+  }),
+}));
+vi.mock("../../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
+vi.mock("../../utils/split-brain-service.js", () => ({
+  isPodReadOnly: vi.fn().mockResolvedValue(false),
+}));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitSideEffects: async () => undefined,
+}));
 vi.mock("@synap/jobs", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getBoss: () => ({ send: async () => undefined }),
 }));
 
-import { upsertPack, writeTemplateState } from "@synap/database";
+import {
+  readTemplateState,
+  upsertPack,
+  writeTemplateState,
+} from "@synap/database";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { composeOntoBaseWorkspace } from "../compose-overlay.js";
+import { applyTemplate } from "./index.js";
 import { applyLayerOne } from "./layer-one.js";
 
 const OWNER = randomUUID();
@@ -128,7 +151,7 @@ describe("which applies share an existing kind with a space", () => {
     const again = await apply("updated", "v-2", withRecipe);
     expect(again).toMatchObject({ workspaceId, outcome: "reconciled" });
     expect(again.reconciled?.profiles.leftOut).toEqual([
-      { slug: "recipe", reason: "not-in-this-space" },
+      { slug: "recipe", name: "Recipe", reason: "not-in-this-space" },
     ]);
     expect(await usedIn()).toEqual([]);
   });
@@ -150,6 +173,100 @@ describe("which applies share an existing kind with a space", () => {
     await upsertPack(h.db, workspaceId, { slug: "cooking", version: "p-1" });
     await q(`delete from space_access`);
     await compose();
+    expect(await usedIn()).toEqual([]);
+  });
+});
+
+const stateOf = async (id: string) =>
+  readTemplateState(
+    (
+      await q<{ settings: Record<string, unknown> }>(
+        `select settings from workspaces where id = $1`,
+        [id]
+      )
+    )[0]!.settings
+  );
+const shareRecipe = (workspaceId: string) =>
+  q(
+    `insert into space_access (object_type, object_id, workspace_id) values ('profile', $1, $2)`,
+    [RECIPE, workspaceId]
+  );
+
+describe("an update that left something out", () => {
+  const update = (slug: string, version: string, onto?: string) =>
+    applyTemplate({
+      definition: {
+        workspaceName: `Space ${slug}`,
+        _meta: { slug, version },
+        ...withRecipe,
+      } as never,
+      actor: { userId: OWNER },
+      source: "test",
+      ...(onto ? { targetWorkspaceId: onto } : {}),
+      identity: {
+        packageSlug: slug,
+        packageVersion: version,
+        ...(onto ? {} : { proposalId: slug, workspaceName: `Space ${slug}` }),
+      },
+    });
+
+  it("names it in the result, and records the version once nothing is left out", async () => {
+    const { workspaceId } = await apply("waits", "v-1", {});
+    await settle(workspaceId, "v-1");
+
+    const first = await update("waits", "v-2");
+    expect(first.warning).toContain('"Recipe"');
+    expect(await stateOf(workspaceId)).toMatchObject({
+      version: "v-1",
+      state: "partial",
+    });
+
+    await shareRecipe(workspaceId);
+    const second = await update("waits", "v-2");
+    expect(second.warning).toBeNull();
+    expect(await stateOf(workspaceId)).toMatchObject({
+      version: "v-2",
+      state: "active",
+    });
+  });
+
+  it("does the same for a pack: its name in the result, its version as before", async () => {
+    const { workspaceId } = await apply("host", "v-1", {});
+    await settle(workspaceId, "v-1");
+    await upsertPack(h.db, workspaceId, { slug: "cooking", version: "p-1" });
+
+    const result = await update("cooking", "p-2", workspaceId);
+
+    expect(result.warning).toContain('"Recipe"');
+    const packs = (await stateOf(workspaceId))?.packs;
+    expect(packs).toMatchObject([{ slug: "cooking", version: "p-1" }]);
+  });
+});
+
+describe("a first install that failed", () => {
+  it("is a first install again when it is retried, then an update", async () => {
+    const { workspaceId } = await apply("mine", "m-1", {});
+    await settle(workspaceId, "m-1");
+    const adopt = (version: string) =>
+      applyLayerOne({
+        definition: { workspaceName: "Adopted", ...withRecipe } as never,
+        userId: OWNER,
+        packageSlug: "adopted",
+        packageVersion: version,
+        createdBy: "provisioning",
+        adoptWorkspaceId: workspaceId,
+      });
+    await q(`alter table space_access rename to space_access_away`);
+    await expect(adopt("a-1")).rejects.toThrow();
+    await q(`alter table space_access_away rename to space_access`);
+    expect(await usedIn()).toEqual([]);
+
+    await adopt("a-1");
+    expect(await usedIn()).toEqual([workspaceId]);
+
+    await settle(workspaceId, "a-1");
+    await q(`delete from space_access`);
+    await adopt("a-2");
     expect(await usedIn()).toEqual([]);
   });
 });

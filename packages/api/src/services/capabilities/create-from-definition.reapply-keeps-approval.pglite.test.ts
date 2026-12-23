@@ -678,4 +678,32 @@ describe("who can use an existing skill is not a package's to widen", () => {
 
     expect((await scopeOf()).scope).toBe("user");
   });
+
+  const agentTypesOf = async () =>
+    (
+      await h.client!.query<{ agent_types: string[] | null }>(
+        `select agent_types from skills where name = 'fal_generate_image'`
+      )
+    ).rows[0]!.agent_types;
+  const forAgents = (agentTypes: string[]) => {
+    const def = reworded("pod");
+    return { ...def, skills: [{ ...def.skills[0]!, agentTypes }] };
+  };
+
+  it.each([
+    ["more agents: the live ones stay", ["writer"], ["writer", "coder"]],
+    ["fewer agents: applied", ["writer", "coder"], ["writer"]],
+  ])("a new version for %s", async (_label, live, declared) => {
+    await installAsContainer();
+    await h.client!.query(
+      `update skills set agent_types = $1 where name = 'fal_generate_image'`,
+      [live]
+    );
+    catalogPublishes(forAgents(declared));
+
+    const report = await reconcileCapabilitiesToTemplates();
+
+    expect(report.applied.map((a) => a.containerId)).toEqual([CONTAINER]);
+    expect(await agentTypesOf()).toEqual(["writer"]);
+  });
 });

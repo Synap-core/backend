@@ -35,7 +35,7 @@
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 import {
   isPackOff,
-  lifecycleRefusalLines,
+  layerOneUnconvergedLines,
   readTemplateState,
   reconcileWorkspaceFromDefinition,
   type WorkspaceDefinitionInput,
@@ -176,7 +176,7 @@ export async function reconcileInstalledPacks(opts: {
       }
       // A lifecycle the pack declares that layer 1 could not declare did not
       // converge either: same hold, said with its reasons.
-      const lifecycleRefusals = lifecycleRefusalLines(report);
+      const lifecycleRefusals = layerOneUnconvergedLines(report);
       if (lifecycleRefusals.length > 0) {
         out.push({
           slug,

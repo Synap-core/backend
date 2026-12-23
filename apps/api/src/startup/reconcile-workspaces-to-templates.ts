@@ -57,7 +57,7 @@ import {
   workspaces,
   reconcileWorkspaceFromDefinition,
   readTemplateState,
-  lifecycleRefusalLines,
+  layerOneUnconvergedLines,
   type WorkspaceDefinitionInput,
 } from "@synap/database";
 import {
@@ -344,25 +344,17 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
         packageSlug: templateKey,
         createdInPass,
       });
-      if (report.profiles.leftOut?.length)
-        logger.info(
-          {
-            workspaceId: ws.id,
-            templateKey,
-            leftOut: report.profiles.leftOut,
-          },
-          "Template kinds this space does not use: left as they are"
-        );
       // A template lifecycle layer 1 could not declare (the `campaign` kind
       // two spaces reuse, 2026-12-07: no lifecycle on the pod while health
       // read "current") did not converge: it withholds the stamp exactly like
       // playbooks and rules do, and the next boot tries again.
-      const lifecycleRefusals = lifecycleRefusalLines(report);
-      const lifecyclesConverged = lifecycleRefusals.length === 0;
-      if (!lifecyclesConverged) {
+      // So does a kind it declares that this space does not use.
+      const layerOneLines = layerOneUnconvergedLines(report);
+      const layerOneConverged = layerOneLines.length === 0;
+      if (!layerOneConverged) {
         logger.warn(
-          { workspaceId: ws.id, templateKey, lifecycles: lifecycleRefusals },
-          "Template lifecycles did not converge — packageVersion stamp withheld"
+          { workspaceId: ws.id, templateKey, notConverged: layerOneLines },
+          "Template layer 1 did not converge — packageVersion stamp withheld"
         );
       }
 
@@ -382,7 +374,7 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
       if (
         playbooksConverged &&
         rulesConverged &&
-        lifecyclesConverged &&
+        layerOneConverged &&
         resolved.version &&
         resolved.version !== current?.version
       ) {
