@@ -40,6 +40,7 @@ import {
   ensureDocumentRefresherRule,
   convergeActivatorsAtBoot,
   convergeReactionRulesSafely,
+  reconcileBaseDefaults,
   reconcileCapabilitiesToTemplates,
   backfillSpaceNeedBindings,
   reconcileStandaloneConfigsToTemplates,
@@ -629,6 +630,12 @@ async function ensureLocalUser(): Promise<void> {
       name: "Local Operator",
       emailVerified: true,
     });
+    if (result.generalSpaceCreated && result.workspaceId) {
+      await reconcileBaseDefaults({
+        workspaceId: result.workspaceId,
+        userId: LOCAL_USER_ID,
+      });
+    }
     logger.info(
       {
         userId: LOCAL_USER_ID,
@@ -685,6 +692,23 @@ async function runStartupHooksInner(): Promise<void> {
   await loadCorsOrigins();
   await configureN8NWebhook();
   await configureLangFlow();
+
+  // Inbound webhook secrets still in plain text (made before 0561) move into
+  // their owner's vault, same value. Bounded per boot, one transaction per
+  // row, safe beside a second process. A pod with no vault key moves nothing
+  // and pod health says so. Non-fatal; retried at the next boot.
+  try {
+    const { moveLegacyInboundSecrets } = await import("@synap/api");
+    const result = await moveLegacyInboundSecrets();
+    if (result.moved > 0 || result.failed > 0) {
+      logger.info(result, "Moved inbound webhook secrets into the vault");
+    }
+  } catch (err) {
+    logger.warn(
+      { err },
+      "Failed to move inbound webhook secrets into the vault (non-fatal; retried at the next boot)"
+    );
+  }
 
   // Seed system profiles and property definitions on every startup.
   // This is idempotent — it only creates what's missing.

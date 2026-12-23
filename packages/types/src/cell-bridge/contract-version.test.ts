@@ -41,6 +41,13 @@ import {
   FRAME_MODULE_BASE_KIT,
   FRAME_MODULE_MESSAGE_TYPES,
   FRAME_ROOM_MESSAGE_TYPES,
+  FRAME_DICTATION_MESSAGE_TYPES,
+  FRAME_DICTATE_ACTIONS,
+  FRAME_DICTATION_STATES,
+  FRAME_DICTATED_STATES,
+  FRAME_DICTATED_REASONS,
+  FRAME_DICTATED_MAX,
+  declaresFrameDictation,
   FRAME_ROOM_PROTOCOL_VERSION,
   FRAME_TURN_MESSAGE_TYPES,
   FRAME_TURN_PROTOCOL_VERSION,
@@ -142,8 +149,12 @@ import {
  * a frame's new conversation).
  * 54 adds the input `proposed-edit` (`inputs`) and, from 54, the decision
  * words an edit's frame posts (`proposedDecisions`).
+ * 55 is the view narrow (its params live in the read ops already hashed).
  * 56 is held for the command bar's reads at rest (backend#2471).
- * 57 adds what a board places: the reads `cellInstances.get` and `page.read`,
+ * 57 adds a microphone for any module frame (`dictation`: the three
+ * messages, the actions, states, reasons and the text's limit, and the live
+ * op `dictate`, which `live` already carries).
+ * 58 adds what a board places: the reads `cellInstances.get` and `page.read`,
  * and the error code `ANSWER_TOO_LARGE`.
  */
 const RECORDED_SHAPES: Record<number, string> = {
@@ -200,7 +211,10 @@ const RECORDED_SHAPES: Record<number, string> = {
   54: "363b76b585e3fb98a88686a2355ea0fb1809b1480a88da3cc1b0cacc5d5def8b",
   // 55: recorded from the devbox run (viewnarrow55; the Mac runs no tests).
   55: "35ffcbcd2b6a053e174a1293e0ac4b51fc92ca703ae6a2009326138b16c854b0",
-  57: "8b6ce4ec2c1ba47420ce3064c970daccfa24abb09c2829b3634a84ad48d8387b",
+  // 57: recorded from CI's run of this test on 7aaa61b2 (the Mac runs no tests).
+  57: "a0bc716625dd153b9c0b37ba74078664990c870b14e10025140556fbd8353438",
+  // 58: computed from this file's own shape on the Mac; the devbox run checks it.
+  58: "d675028015fa8b5c329c2f791e8516dac169ce709d96e53a364fe6c89be88d01",
 };
 
 describe("the frame contract's version", () => {
@@ -257,6 +271,14 @@ describe("the frame contract's version", () => {
             "hostContract",
           ],
           turnSend: FRAME_TURN_SEND_FIELDS,
+          dictation: [
+            ...FRAME_DICTATION_MESSAGE_TYPES,
+            ...FRAME_DICTATE_ACTIONS,
+            ...FRAME_DICTATION_STATES,
+            ...FRAME_DICTATED_STATES,
+            ...FRAME_DICTATED_REASONS,
+            FRAME_DICTATED_MAX,
+          ],
         })
       )
       .digest("hex");
@@ -351,7 +373,7 @@ describe("the frame contract's version", () => {
       "FORBIDDEN",
       "BAD_REQUEST",
       "FRAME_READ_UNDECLARED",
-      // Frame contract 57.
+      // Frame contract 58.
       "ANSWER_TOO_LARGE",
     ]);
   });
@@ -539,5 +561,19 @@ describe("the frame contract at 55", () => {
     ]);
     expect(CELL_BRIDGE_READ_OPS["lifecycle.board"]).toContain("search");
     expect(CELL_BRIDGE_LIST_PARAMS.has("statuses")).toBe(true);
+  });
+});
+
+describe("the frame contract at 57", () => {
+  it("is at least 57 from the frame dictation on (the live op dictate, three messages)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(57);
+    expect(Object.keys(CELL_BRIDGE_LIVE_OPS)).toContain("dictate");
+    expect(FRAME_DICTATION_MESSAGE_TYPES).toEqual([
+      "synap:dictation",
+      "synap:dictation:ask",
+      "synap:dictate",
+      "synap:dictated",
+    ]);
+    expect(declaresFrameDictation([{ op: "dictate" }])).toBe(true);
   });
 });

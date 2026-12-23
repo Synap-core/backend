@@ -190,7 +190,25 @@ describe("sessionStarter", () => {
     });
   });
 
-  it("says what accepting a draft does", () => {
+  it("an agent's session is born open (founder 6207d8da): no Drafted mark, no Accept, only the agent named as its starter", () => {
+    // The pod stamps its acceptance at birth, so its projection is not pending.
+    const bornOpen = { pending: false };
+    const mark = sessionStatusMark({ status: "active", triage: bornOpen })!;
+    expect(mark.draft).toBe(false);
+    expect(mark.glyph).not.toBe("draft");
+    const moves = shape(
+      sessionMoves({ status: "active", triage: bornOpen, viewerRole: "owner" })
+    );
+    expect(moves).not.toContain("accept");
+    expect(moves).not.toContain("discard");
+    expect(sessionStarter({ origin: "agent", agentIds: ["a1"] })).toEqual({
+      by: "agent",
+      id: "a1",
+      name: null,
+    });
+  });
+
+  it("says what accepting a draft does (a draft now exists only when the agent asked for one, or its run is held)", () => {
     const agent = { by: "agent" as const, id: "a1", name: "Claude Code" };
     expect(draftSummary(agent, true)).toBe(
       "Claude Code started this as a draft. Its run waits until you accept it."

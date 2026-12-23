@@ -1072,6 +1072,9 @@ export const documentsRouter = router({
           sessionRoster: rosterReadFor(ctx),
         }),
       ];
+      // A deleted document is out of every list (recoverable 30 days: the
+      // trash, never here).
+      conditions.push(isNull(documents.deletedAt));
       // Only a FILED document: not staged intake, a Library item, a raw
       // capture, an entity's picture, or another row's body (an entity, a
       // whiteboard, a skill). One rule, `filedDocumentWhere`.

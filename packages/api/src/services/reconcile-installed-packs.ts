@@ -50,6 +50,7 @@ import {
   reconcileWorkspacePlaybooksToTemplate,
 } from "./playbooks/reconcile-installed-playbooks.js";
 import type { ResolvedWorkspaceTemplate } from "./capabilities/resolve-workspace-template.js";
+import { leaveAsIsAtStart } from "./template-apply/start-left-as-is.js";
 import {
   classifyTemplateLifecycle,
   type TemplateCatalogView,
@@ -124,6 +125,17 @@ export async function reconcileInstalledPacks(opts: {
     try {
       const resolved = await opts.resolve(slug);
       if (!resolved) {
+        out.push(unresolvedOverlay(slug, opts.catalog));
+        continue;
+      }
+      if (
+        leaveAsIsAtStart({
+          workspaceId: opts.workspaceId,
+          slug,
+          resolved,
+          recordedVersion: entry.version,
+        })
+      ) {
         out.push(unresolvedOverlay(slug, opts.catalog));
         continue;
       }

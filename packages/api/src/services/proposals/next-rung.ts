@@ -895,15 +895,7 @@ export async function fileRuleGrant(params: {
           description: nextRungRequestLine(rule),
           agentUserId: rule.agentUserId!,
         },
-    sideEffect: {
-      subjectId: proposal.id,
-      userId: owner,
-      data: {
-        proposalStatus: "created",
-        targetType: "settings",
-        changeType: "settings.update",
-      },
-    },
+    proposalId: proposal.id,
   });
   return callerIsOwner
     ? { outcome: "needs_admin", proposalId: proposal.id }

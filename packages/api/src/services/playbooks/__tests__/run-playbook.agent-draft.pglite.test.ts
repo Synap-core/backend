@@ -1,7 +1,11 @@
 /**
  * B6 (founder default, FB1020 wave-2 fix round): a run an agent starts
  * DIRECTLY waits as the person's draft and does NOT execute until they accept
- * it — through the existing triage-accept door (`acceptFromTriage`).
+ * it — through the existing triage-accept door (`acceptFromTriage`) — unless
+ * it is SAFE (founder decision 6207d8da, 22 Dec 2026: the pod's own data and
+ * AI, no outside tool, hand-off or nested playbook): the run door then says
+ * so (`safeRun`) and the run starts at once, with nothing to accept. A run the
+ * door did not find safe, or asked to stay a draft (`draft: true`), waits.
  *
  * Before: the draft was only a triage DISPLAY. `runPlaybook` dispatched the
  * run at once, so the agent's run was already working while it "waited".
@@ -27,6 +31,7 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
   dispatched: [] as Array<Record<string, unknown>>,
+  instantiated: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -62,6 +67,10 @@ vi.mock("../playbook-lifecycle.js", async (importOriginal) => {
       goalTemplate: "Research it",
       stages: [],
       params: [],
+      // What a safe run reads (`isSafeAgentRun`): the pod's own AI, no tools.
+      version: 3,
+      runner: null,
+      tools: [],
     })),
     instantiateSession: vi.fn(
       async (i: {
@@ -71,6 +80,7 @@ vi.mock("../playbook-lifecycle.js", async (importOriginal) => {
         agentIds?: string[];
         metadata?: unknown;
       }) => {
+        h.instantiated.push(i as Record<string, unknown>);
         const id = randomUUID();
         await h.client!.query(
           `insert into focus_sessions (id, user_id, workspace_id, goal, status, playbook_id, origin, agent_ids, metadata, expected_outputs, started_at, updated_at, created_at)
@@ -90,6 +100,29 @@ vi.mock("../playbook-lifecycle.js", async (importOriginal) => {
     ),
   };
 });
+// The goal a run is filed into: its own suite reads it for real.
+vi.mock("../../tracks/tracks-service.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  resolveTrackFiling: async (p: { trackId: string }) => ({
+    trackId: p.trackId,
+    projectId: "55555555-5555-4555-8555-555555555555",
+    trackStage: null,
+    trackName: "Migrate the site",
+    methodParams: undefined,
+    goal: {
+      id: p.trackId,
+      name: "Migrate the site",
+      userId: PERSON,
+      criteria: [
+        {
+          key: "pages",
+          statement: "All 12 pages migrated",
+          check: { kind: "judge" },
+        },
+      ],
+    },
+  }),
+}));
 vi.mock("../executors/registry.js", () => ({
   resolveExecutor: () => ({
     run: async (ctx: Record<string, unknown>) => {
@@ -126,6 +159,7 @@ import {
   entities,
   links,
   users,
+  governanceRules,
 } from "@synap/database";
 import { runPlaybook, startHeldRun } from "../run-playbook.js";
 import { acceptFromTriage } from "../../focus-sessions/triage.js";
@@ -186,6 +220,8 @@ beforeAll(async () => {
     // agent (`resolveRunHandOff`): no assignment here, so nothing changes.
     links,
     users,
+    // A safe run reads the person's rule for an earlier version.
+    governanceRules,
     lifecycleTransitionOutbox,
     // The triage acceptance OWES its event (durable-events E2, FULL).
     eventOutbox,
@@ -201,8 +237,51 @@ beforeEach(async () => {
   );
 });
 
+describe("a run names the goal criterion it works on", () => {
+  const run = (extra: object) =>
+    runPlaybook({
+      playbookId: PLAYBOOK,
+      workspaceId: WS,
+      userId: PERSON,
+      agentUserId: AGENT,
+      ...extra,
+    });
+  const trackId = "66666666-6666-4666-8666-666666666666";
+
+  it("its session is born with the goal's criterion, never required", async () => {
+    h.instantiated.length = 0;
+    await run({ trackId, goalCriterionKeys: ["pages"] });
+    expect(h.instantiated[0]).toMatchObject({
+      trackId,
+      criteria: [
+        {
+          key: "pages",
+          statement: "All 12 pages migrated",
+          check: { kind: "judge" },
+          required: false,
+          fromGoal: trackId,
+        },
+      ],
+    });
+    // CONTROL: none named, the playbook's own list applies.
+    await run({ trackId });
+    expect(h.instantiated[1]).not.toHaveProperty("criteria");
+  });
+
+  it("an unknown key, or no goal to look in, starts nothing", async () => {
+    h.instantiated.length = 0;
+    await expect(
+      run({ trackId, goalCriterionKeys: ["speed"] })
+    ).rejects.toThrow(/Its criteria: pages\./);
+    await expect(run({ goalCriterionKeys: ["pages"] })).rejects.toThrow(
+      /trackId/
+    );
+    expect(h.instantiated).toEqual([]);
+  });
+});
+
 describe("B6 — an agent's direct run waits for the person's acceptance", () => {
-  it("is HELD: a draft session and its room exist, but no run row and nothing dispatched", async () => {
+  it("is HELD when the door did not find it safe: a draft session and its room exist, but no run row and nothing dispatched", async () => {
     const r = await runPlaybook({
       playbookId: PLAYBOOK,
       workspaceId: WS,
@@ -260,6 +339,32 @@ describe("B6 — an agent's direct run waits for the person's acceptance", () =>
     expect(await startHeldRun(sessionId)).toEqual({ status: "nothing_held" });
     expect(h.dispatched).toHaveLength(1);
     expect(await runsOf(sessionId)).toHaveLength(1);
+  });
+
+  it("a SAFE run never waits: dispatched once, born accepted, nothing held to accept", async () => {
+    const r = await runPlaybook({
+      playbookId: PLAYBOOK,
+      workspaceId: WS,
+      userId: PERSON,
+      agentUserId: AGENT,
+      params: { question: "Who sells to bakeries?" },
+      safeRun: true,
+    });
+    expect(r.held).toBeUndefined();
+    expect(r.run?.status).toBe("running");
+    expect(r.session?.origin).toBe("agent");
+    expect(h.dispatched).toHaveLength(1);
+    const metadata = await metadataOf(r.session!.id);
+    expect(metadata.heldRun).toBeUndefined();
+    expect(metadata.triage).toMatchObject({
+      acceptedBy: PERSON,
+      via: "safe_run",
+    });
+    // Not a draft: the accept door has nothing to take.
+    expect(
+      await acceptFromTriage({ sessionId: r.session!.id, userId: PERSON })
+    ).toEqual({ ok: false, reason: "not_pending" });
+    expect(h.dispatched).toHaveLength(1);
   });
 
   it("CONTROL — a run nobody's agent started dispatches at once, as before", async () => {

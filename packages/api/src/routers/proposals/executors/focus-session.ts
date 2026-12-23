@@ -32,6 +32,7 @@ import {
   getRequestGrant,
   usableInSpaceWhere,
 } from "@synap/database";
+import { bornOpenReceipt } from "../../../services/focus-sessions/born-open.js";
 import { ProposalStatus } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
 import {
@@ -309,7 +310,9 @@ export function registerFocusSessionExecutors(): void {
       const ownCriteria = parseProposedCriteria(
         innerData.criteria,
         proposal.targetId,
-        criteriaRefusals
+        criteriaRefusals,
+        // Its own list plus the goal's copies: more than one declared list.
+        storedSessionCriteriaSchema
       );
 
       // TRACK PARAMS (0274) — the answers the proposer's door resolved, re-
@@ -404,6 +407,13 @@ export function registerFocusSessionExecutors(): void {
           ),
           // The step's window and deadline (B5), as the direct start stores them.
           ...approvedStepBirth(innerData).time,
+          // An agent's session is born open (`born-open.ts`): the approval is
+          // the person's yes. A start that asked to stay a draft stays one.
+          ...bornOpenReceipt({
+            acceptedBy: userId,
+            agentStarted: true,
+            draft: innerData.draft === true,
+          }),
         };
         // THE ONE row writer (`insert-focus-session.ts`). The fixed id is
         // conflict-safe: a row already at it writes nothing (zero rows).

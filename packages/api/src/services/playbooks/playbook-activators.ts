@@ -130,6 +130,7 @@ import { updateRuleGoverned } from "../rules/update.js";
 import { readRuleAutomationIds } from "../rules/lineage.js";
 import {
   decideTemplateRule,
+  ruleRunsAsCompiled,
   templateRuleHash,
   type TemplateRuleDecl,
 } from "../rules/template-rules.js";
@@ -311,6 +312,8 @@ export type ActivatorOutcomeStatus =
   | "retired"
   /** The owner paused or deleted this rule; it is left as they left it. */
   | "owner_choice"
+  /** A pod start would have created it or switched it on: it waits for a person. */
+  | "held"
   | "denied"
   | "failed";
 
@@ -726,6 +729,12 @@ export async function applyPlaybookActivators(input: {
   playbookId: string;
   userId: string;
   agentUserId?: string | null;
+  /**
+   * A pod start, nobody accepting anything: a rule that is not there is not
+   * created, one we retired is not switched back on, and one whose automation
+   * a person changed or deleted is not recompiled ({@link ruleRunsAsCompiled}).
+   */
+  atStart?: boolean;
 }): Promise<ApplyPlaybookActivatorsResult> {
   const prev = inFlight.get(input.playbookId) ?? Promise.resolve();
   const run = prev.catch(() => undefined).then(() => applyOnce(input));
@@ -742,6 +751,7 @@ async function applyOnce(input: {
   playbookId: string;
   userId: string;
   agentUserId?: string | null;
+  atStart?: boolean;
 }): Promise<ApplyPlaybookActivatorsResult> {
   const [pb] = await db
     .select({
@@ -913,6 +923,10 @@ async function applyOnce(input: {
             });
             continue;
           }
+          if (input.atStart) {
+            outcomes.push(heldAtStart(decl.key, found.id));
+            continue;
+          }
           // Retired by this module and declared again, or switched on by its
           // schedule (`enabled: true`) → re-activate (recompiles).
           const r = await updateRuleGoverned({
@@ -957,7 +971,13 @@ async function applyOnce(input: {
           ref: null,
           refRowExists: false,
         });
-        if (d.action === "update") {
+        if (
+          d.action === "update" &&
+          input.atStart &&
+          !(await ruleRunsAsCompiled(found.id, found.meta))
+        ) {
+          outcomes.push(heldAtStart(decl.key, found.id));
+        } else if (d.action === "update") {
           const r = await updateRuleGoverned({
             userId: input.userId,
             ...agent,
@@ -990,6 +1010,11 @@ async function applyOnce(input: {
           ruleId: remembered.ruleId,
           reason: "deleted by its owner — not recreated",
         });
+        continue;
+      }
+
+      if (input.atStart) {
+        outcomes.push(heldAtStart(decl.key));
         continue;
       }
 
@@ -1158,6 +1183,10 @@ async function applyOnce(input: {
           });
           continue;
         }
+        if (input.atStart) {
+          outcomes.push(heldAtStart(key, row.id));
+          continue;
+        }
         const r = await updateRuleGoverned({
           userId: input.userId,
           ...agent,
@@ -1183,7 +1212,13 @@ async function applyOnce(input: {
         ref: null,
         refRowExists: false,
       });
-      if (d.action === "update") {
+      if (
+        d.action === "update" &&
+        input.atStart &&
+        !(await ruleRunsAsCompiled(row.id, row.meta))
+      ) {
+        outcomes.push(heldAtStart(key, row.id));
+      } else if (d.action === "update") {
         const r = await updateRuleGoverned({
           userId: input.userId,
           ...agent,
@@ -1269,6 +1304,7 @@ export async function convergePlaybookActivatorsSafely(input: {
   playbookId: string;
   userId: string;
   agentUserId?: string | null;
+  atStart?: boolean;
 }): Promise<void> {
   try {
     await applyPlaybookActivators(input);
@@ -1292,7 +1328,9 @@ export async function convergePlaybookActivatorsSafely(input: {
  * Not a conversion op: the recompile IS the activator convergence above —
  * the governed rule door, the three-way seed stamp (an owner-edited rule is
  * KEPT, never rewritten), the owner's pause and delete respected. A raw SQL
- * rewrite of `trigger_config` would bypass all three. Template-installed
+ * rewrite of `trigger_config` would bypass all three. It never starts anything
+ * (`atStart`): a rule that is not there yet, or that was switched off, waits
+ * for a person's save or accepted update. Template-installed
  * playbooks already reach this pass on every boot (the installed-playbook
  * reconcile); this covers pod-local ones (`synap_create_playbook`), which
  * otherwise converge only on their next write. Idempotent: an unchanged decl
@@ -1331,7 +1369,11 @@ export async function convergeActivatorsAtBoot(): Promise<{
   for (const row of rows) {
     const userId = row.ownerId ?? row.createdBy;
     try {
-      await applyPlaybookActivators({ playbookId: row.id, userId });
+      await applyPlaybookActivators({
+        playbookId: row.id,
+        userId,
+        atStart: true,
+      });
     } catch (err) {
       failed++;
       logger.error(
@@ -1495,6 +1537,15 @@ async function followPlaybookLiveness(
       },
     });
   }
+}
+
+function heldAtStart(key: string, ruleId?: string): ActivatorOutcome {
+  return {
+    key,
+    status: "held",
+    ...(ruleId ? { ruleId } : {}),
+    reason: "a pod start never starts or takes back an automation",
+  };
 }
 
 function toOutcomeStatus(s: string): ActivatorOutcomeStatus {

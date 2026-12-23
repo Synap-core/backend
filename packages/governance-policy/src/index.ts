@@ -1830,6 +1830,9 @@ export interface AgentPolicyInput {
    * (`runPlaybook`, `metadata.heldRun`) and only the person's accept starts it.
    * That accept IS the ask, so the plain default (rung 9) yields to it instead
    * of filing a second one; every floor and rule above still decides first.
+   * An agent's SAFE run carries it too (the run door's `safeRun`): the default
+   * yields, and the run starts at once instead of waiting (founder decision
+   * 6207d8da, 22 Dec 2026).
    * Honoured only for {@link HELD_DRAFT_EVENT_KEYS}; set server-side by the
    * door that holds the draft, never from a request.
    */
@@ -1840,7 +1843,10 @@ export interface AgentPolicyInput {
    * agent's "writes need approval" switch (rung 5) yield to the held draft
    * too: the accept is the ask it wants. A one-shot run (`executor:
    * "generate"`) is NOT held — `runPlaybook` makes its model call at once —
-   * so the door leaves this unset and rung 5 still proposes it. Every floor
+   * so the door leaves this unset and rung 5 still proposes it. Nor is a SAFE
+   * run (founder decision 6207d8da, 22 Dec 2026: the pod's own data and AI,
+   * no outside tool, hand-off or nested playbook), which starts at once:
+   * under the plain default it executes, and rung 5 still proposes it. Every floor
    * and rule above 5 still decides first, and the channel (7) still tightens.
    * Server-set by the door, never from a request; absent = not held whole.
    */
@@ -2814,6 +2820,9 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "installation/request": "disruptive", // effect: install steps run on a person's computer
   "context/link": "reversible",
   "document/create": "reversible",
+  // A document's delete (soft: `deleted_at`, recoverable for 30 days): an
+  // agent only ever PROPOSES it, as it does `entity/delete`.
+  "document/delete": "disruptive", // destroy
   "document/section_update": "reversible", // version history restores it
   "document/session_narrative_update": "reversible",
   "document/refresher_section_update": "reversible", // version history restores it
@@ -3041,6 +3050,7 @@ export const GATE_DOOR_REACH = {
   "installation/request": "outward", // install steps run on a person's computer
   "context/link": "internal",
   "document/create": "internal",
+  "document/delete": "destroy-soft", // soft delete (`deleted_at`), restorable for 30 days
   "document/section_update": "internal",
   "document/session_narrative_update": "internal",
   "document/refresher_section_update": "internal",
@@ -3512,6 +3522,13 @@ export const GATE_WRITE_DOORS = {
   "installation/request": "gate",
   "context/link": "gate",
   "document/create": "gate",
+  // A document's delete: soft (`documents.deleted_at`, recoverable for 30
+  // days). An agent's is always a proposal (`requestDocumentDelete`, MCP
+  // `synap_delete_document`); approving it runs the same soft delete as the
+  // approver (an owner or space admin). Refused up front for another
+  // object's body and for a document with a live publication. Executor:
+  // `document/delete`.
+  "document/delete": "gate",
   // The session-document section write door (services/session-document). Two
   // keys for one door, chosen server-side: `session_narrative_update` is an
   // agent writing its OWN session's document (the D10 auto rule names it);

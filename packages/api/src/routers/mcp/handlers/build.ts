@@ -158,7 +158,7 @@ async function promoteOntoAttachment(
   ctx: McpToolContext,
   input: {
     anchor: {
-      kind: "playbook" | "workspace" | "project" | "document";
+      kind: "playbook" | "workspace" | "project" | "document" | "track";
       id: string;
     };
     target: { kind: string; id: string };
@@ -212,8 +212,10 @@ async function promoteOntoAttachment(
     );
   }
   // Clear: every look the playbook carries in that slot comes off.
-  const { attachmentsInSlot, detachSurface } =
+  const { attachmentsInSlot, detachSurface, hiddenHomeClearRefusal } =
     await import("../../../services/surfaces/attach.js");
+  const hidden = await hiddenHomeClearRefusal(anchor, input.slot, userId);
+  if (hidden) return surfaceAnswer(toolName, hidden);
   const inSlot = await attachmentsInSlot(anchor, input.slot);
   const outcomes = [];
   for (const row of inSlot) {
@@ -350,6 +352,7 @@ export async function launchPlaybook(
     projectId: trimmed(args.projectId),
     trackId: trimmed(args.trackId),
     trackStage: trimmed(args.trackStage),
+    goalCriterionKeys: args.goalCriterionKeys,
     handToAgentId: trimmed(args.handToAgentId),
     // Checked by `playbooks.run` (`hand-role.ts`), never dropped.
     role: trimmed(args.role),
@@ -361,6 +364,8 @@ export async function launchPlaybook(
     parentSessionId,
     suspendedIntent,
     ...(args.startAnother === true ? { startAnother: true } : {}),
+    // Held as the person's draft even when the run would start at once.
+    ...(args.draft === true ? { draft: true } : {}),
     source: "mcp",
   });
   return renderPlaybookDoorOutcome(outcome, userId);
@@ -569,13 +574,13 @@ export const buildHandlers = {
       });
     }
     // ONE document's look (Look picker slice 3, `RENDERER_TARGETS.document`,
-    // store `attaches`): the same alias, the cell attached in the document's
-    // `detail` slot (made in the document's space unless `workspaceId` names
+    // store `attaches`), or ONE goal's Home (`RENDERER_TARGETS.track`): the same alias, the cell attached in the document's
+    // `detail` slot (made in the object's own space unless `workspaceId` names
     // another), the slot's earlier look taken off.
-    if (target.kind === "document") {
+    if (target.kind === "document" || target.kind === "track") {
       return promoteOntoAttachment(ctx, {
-        anchor: { kind: "document", id: target.id },
-        target: { kind: "document", id: target.id },
+        anchor: { kind: target.kind, id: target.id },
+        target: { kind: target.kind, id: target.id },
         slot,
         cellKey: clear ? null : cellKey!,
         props,

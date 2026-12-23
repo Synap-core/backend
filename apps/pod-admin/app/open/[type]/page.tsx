@@ -28,6 +28,7 @@ import { redirect } from "next/navigation";
 import {
   openPathForResolved,
   packageUpdateOpenPath,
+  withLinkTab,
   type ResolvedOpen,
 } from "../open-model";
 import { callPodQuery } from "../../../lib/pod-trpc";
@@ -41,8 +42,10 @@ export const metadata: Metadata = { title: "Opening…" };
 
 export default async function OpenBareIdPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ type: string }>;
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { type: id } = await params;
   // `/open/updates` is a keyword, not an id: Marketplace › Updates.
@@ -58,7 +61,10 @@ export default async function OpenBareIdPage({
       )
     : null;
   const resolved = read?.ok ? read.data : undefined;
-  const target = resolved ? openPathForResolved(resolved) : null;
+  const target = withLinkTab(
+    resolved ? openPathForResolved(resolved) : null,
+    (await searchParams)?.tab
+  );
   if (target) redirect(target);
   return (
     <ReceiverIdentityProvider

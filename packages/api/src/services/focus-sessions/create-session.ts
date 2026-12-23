@@ -51,6 +51,7 @@ import {
 } from "../agent-identity-service.js";
 import type { ExpectedOutput, SessionCriterion } from "@synap/playbooks";
 import {
+  readCriteria,
   collectPlaybookCriteria,
   criteriaOverflow,
   describeParamTypeError,
@@ -58,7 +59,18 @@ import {
   readPlaybookParams,
   validatePlaybookParams,
 } from "@synap/playbooks";
-import { sessionCriteriaSchema } from "../../schemas/session-criteria.js";
+import {
+  sessionCriteriaSchema,
+  storedSessionCriteriaSchema,
+} from "../../schemas/session-criteria.js";
+import {
+  goalChecksDifferLine,
+  goalCriteriaNotCarriedLine,
+  openGoalCriteriaLine,
+  pickGoalCriteria,
+  withNamedGoalCriteria,
+  type GoalOfRun,
+} from "../tracks/goal-run-criteria.js";
 import { RUN_PARAMS_METADATA_KEY } from "../playbooks/playbook-lifecycle.js";
 import { buildDefinitionSnapshot } from "../playbooks/run-playbook.js";
 import {
@@ -124,6 +136,7 @@ import {
   type AgentHandOffDecision,
 } from "./agent-hand-off.js";
 import { attachSessionAgent } from "./attach-session-agent.js";
+import { bornOpenReceipt } from "./born-open.js";
 import {
   assertHandRole,
   ROLE_WITHOUT_HAND_SENTENCE,
@@ -160,7 +173,11 @@ async function inheritParentTrack(p: {
   userId: string;
   parentSessionId: string;
   projectId: string;
-}): Promise<{ trackId: string; trackStage: string | null } | null> {
+}): Promise<{
+  trackId: string;
+  trackStage: string | null;
+  goal: GoalOfRun;
+} | null> {
   // A uuid only: comparing the uuid column to other text throws in Postgres.
   if (!isUuid(p.parentSessionId)) return null;
   const [parent] = await db
@@ -184,7 +201,11 @@ async function inheritParentTrack(p: {
       trackStage: parent.trackStage ?? null,
       actor: { userId: p.userId },
     });
-    return { trackId: filing.trackId, trackStage: filing.trackStage };
+    return {
+      trackId: filing.trackId,
+      trackStage: filing.trackStage,
+      goal: filing.goal,
+    };
   } catch (err) {
     logger.warn(
       { err, parentSessionId: p.parentSessionId },
@@ -409,6 +430,14 @@ export interface CreateFocusSessionParams {
    */
   forceCreate?: boolean;
   /**
+   * Keep an agent's start a DRAFT: hidden from the person's default lists and
+   * needs-you until they accept it (`triage.ts`). Without it an agent's
+   * session is born OPEN, its acceptance stamped at birth (founder decision
+   * 6207d8da, 22 Dec 2026: the draft guarded nothing, every write still goes
+   * through governance). A person's start is never a draft.
+   */
+  draft?: boolean;
+  /**
    * An AGENT's own start (MCP `synap_start_session`, Hub `POST
    * /focus-sessions` with an agent key): a NEW session must declare at least
    * one criterion, an outcome with `verify` (which becomes one), or bind a
@@ -440,6 +469,14 @@ export interface CreateFocusSessionParams {
    * most `MAX_SESSION_CRITERIA`. A template's own criteria are added after.
    */
   criteria?: SessionCriterion[];
+  /**
+   * WHICH of its goal's criteria this session works on, by key
+   * (`goal-run-criteria.ts`): copied onto the session under the same key, so a
+   * pass counts for the goal, and never required here. The goal is `trackId`'s, or
+   * the parent's when inherited; without one, or for a key the goal does not
+   * declare, the start is refused.
+   */
+  goalCriterionKeys?: string[];
   /**
    * The CALLING CLIENT (`key:<apiKeyId>`, see `clientKeyForApiKey`). Stamped
    * on the new row as `metadata.clientKey`, which binds the session to that
@@ -599,6 +636,13 @@ export type CreateFocusSessionResult =
        * failed: unknown, never "no offers".
        */
       offers?: StartOffersRead;
+      /**
+       * One line about the goal's criteria: a key this session checks
+       * differently than the goal (`goalChecksDifferLine`), or named on a
+       * retry and not carried; for an AI start door (`offerStartContext`), the
+       * open ones when it carries none (`openGoalCriteriaLine`).
+       */
+      goalCriteria?: string;
       /** Present iff a `subjectRef` was given: what it resolved to. */
       subjectRef?: SubjectRefResolution;
       /** Present iff `targets` were given: which were added, which already were. */
@@ -620,6 +664,8 @@ export type CreateFocusSessionResult =
       status: "deduped";
       session: typeof focusSessions.$inferSelect;
       candidates: SessionTwinCandidate[];
+      /** The named goal criteria the open session does not carry, in one line. */
+      goalCriteria?: string;
     }
   | {
       status: "proposed";
@@ -643,6 +689,8 @@ export type CreateFocusSessionResult =
       deferred?: true;
       /** The kept write's ref on the join (`data.deferredOutcomes[ref]`). */
       ref?: string;
+      /** The goal's open criteria, when the proposed session carries none. */
+      goalCriteria?: string;
     };
 
 export async function createFocusSession(
@@ -872,7 +920,13 @@ export async function createFocusSession(
   // capped), refused in words rather than stored half-right.
   let criteria: SessionCriterion[] = [];
   if (params.criteria !== undefined) {
-    const parsed = sessionCriteriaSchema.safeParse(params.criteria);
+    // A replayed start (a kept write, a goal's loop) brings the goal's copies
+    // in its list, beside its own.
+    const parsed = (
+      params.criteria.some((c) => c?.fromGoal)
+        ? storedSessionCriteriaSchema
+        : sessionCriteriaSchema
+    ).safeParse(params.criteria);
     if (!parsed.success) {
       throw Object.assign(
         new Error(
@@ -898,7 +952,18 @@ export async function createFocusSession(
           : [])
       ),
     });
-    if (existing) return { status: "created", session: existing };
+    // A retry changes nothing: the named goal criteria it lacks are said.
+    const ignored = goalCriteriaNotCarriedLine(
+      params.goalCriterionKeys,
+      existing?.criteria
+    );
+    if (existing) {
+      return {
+        status: "created",
+        session: existing,
+        ...(ignored ? { goalCriteria: ignored } : {}),
+      };
+    }
   }
 
   // If `templateId` is a real Playbook id, this session IS a playbook run: wire
@@ -930,18 +995,24 @@ export async function createFocusSession(
       { code: "BAD_REQUEST" }
     );
   }
+  // What the caller itself declared as done: a goal's copy never holds the
+  // close, so it does not say it (NO_CRITERIA below).
+  const declaresCriteria = criteria.some((c) => !c.fromGoal);
   // The playbook's criteria join the caller's below (`mergeCriteria`): a list
   // past what a session stores is refused here, before anything is written,
   // never stored long and cut by a reader (which dropped the playbook's LAST
   // criteria, its merge, deploy and dogfood checks, without a word).
-  const criteriaTooMany = playbook
-    ? criteriaOverflow(criteria, collectPlaybookCriteria(playbook))
-    : null;
-  if (criteriaTooMany) {
-    throw Object.assign(new Error(`Invalid criteria: ${criteriaTooMany}`), {
-      code: "BAD_REQUEST",
-    });
-  }
+  const refuseTooManyCriteria = (): void => {
+    const tooMany = playbook
+      ? criteriaOverflow(criteria, collectPlaybookCriteria(playbook))
+      : null;
+    if (tooMany) {
+      throw Object.assign(new Error(`Invalid criteria: ${tooMany}`), {
+        code: "BAD_REQUEST",
+      });
+    }
+  };
+  refuseTooManyCriteria();
   // A PERSON's start that names an agent hands the run to it through the one
   // launch path (`resolveRunChoice` → `dispatchRunOnSession`), refused by name
   // before anything is written when the agent cannot take it. The starter's
@@ -1031,6 +1102,22 @@ export async function createFocusSession(
   // an inherited goal keeps the parent's stage.
   const trackStage =
     trackFiling?.trackStage ?? inheritedTrack?.trackStage ?? null;
+  // THE GOAL'S CRITERIA it works on, named by key: refused here, before the
+  // twin question and the membrane, so nothing is filed for a wrong key.
+  const goalOfRun = trackFiling?.goal ?? inheritedTrack?.goal ?? null;
+  if (params.goalCriterionKeys?.length) {
+    criteria = withNamedGoalCriteria(
+      criteria,
+      pickGoalCriteria(goalOfRun, params.goalCriterionKeys)
+    );
+    refuseTooManyCriteria();
+  }
+
+  // A twin comes back untouched: the named keys it lacks are said, not added.
+  const notCarried = (stored: unknown): { goalCriteria?: string } => {
+    const line = goalCriteriaNotCarriedLine(params.goalCriterionKeys, stored);
+    return line ? { goalCriteria: line } : {};
+  };
 
   // DEDUP — the SAME question the approve executor asks before its insert
   // (`findOpenSessionTwin`). Live, every duplicate pair was an approved
@@ -1054,20 +1141,25 @@ export async function createFocusSession(
       status: "deduped",
       session: twinMatch.exact,
       candidates: twinMatch.candidates,
+      ...notCarried(twinMatch.exact.criteria),
     };
   }
 
   // DONE IS DECLARED (F11): an agent's new session says what done means.
   if (
     params.requireCriteria &&
-    criteria.length === 0 &&
+    !declaresCriteria &&
     !params.declaredVerify &&
     (!playbook || collectPlaybookCriteria(playbook).length === 0)
   ) {
-    throw Object.assign(new Error(NO_CRITERIA_MESSAGE), {
-      code: "BAD_REQUEST",
-      reasonCode: NO_CRITERIA,
-    });
+    throw Object.assign(
+      new Error(
+        params.goalCriterionKeys?.length
+          ? `${NO_CRITERIA_MESSAGE} A goal criterion named in goalCriterionKeys does not count: it never holds this session's close.`
+          : NO_CRITERIA_MESSAGE
+      ),
+      { code: "BAD_REQUEST", reasonCode: NO_CRITERIA }
+    );
   }
 
   // PLAYBOOKS — only when the AI door asked and the caller named none
@@ -1272,6 +1364,8 @@ export async function createFocusSession(
       // approved row is born planned exactly as a direct start would be.
       ...(params.startNow === true ? { startNow: true } : {}),
       ...(params.awaitsBlockers === true ? { awaitsBlockers: true } : {}),
+      // A start asked to stay a draft stays one once approved (`born-open.ts`).
+      ...(params.draft === true ? { draft: true } : {}),
       ...stepTimeMeta,
       ...(criteria.length > 0 ? { criteria } : {}),
       // The track rides the proposal so the approved row is born inside it
@@ -1288,9 +1382,24 @@ export async function createFocusSession(
   if ("denied" in perm && perm.denied) {
     throw Object.assign(new Error(perm.reason), { code: "FORBIDDEN" });
   }
+  // A template's criteria join the caller's (keys unique, caller's first).
+  const sessionCriteria = playbook
+    ? mergeCriteria(criteria, collectPlaybookCriteria(playbook))
+    : criteria;
+  // What the start says about its goal's criteria: a key it checks differently
+  // than the goal does; to an AI start that carries none, the open ones.
+  const goalCriteriaSaid = async (carried: unknown) => {
+    const line =
+      goalChecksDifferLine(goalOfRun, readCriteria(carried)) ??
+      (params.offerStartContext
+        ? await openGoalCriteriaLine(goalOfRun, carried)
+        : undefined);
+    return line ? { goalCriteria: line } : {};
+  };
   if ("proposalId" in perm) {
     return {
       status: "proposed",
+      ...(await goalCriteriaSaid(sessionCriteria)),
       proposalId: perm.proposalId,
       proposalType: perm.proposalType,
       message: proposedMessageFor(
@@ -1306,11 +1415,6 @@ export async function createFocusSession(
         : {}),
     };
   }
-
-  // A template's criteria join the caller's (keys unique, caller's first).
-  const sessionCriteria = playbook
-    ? mergeCriteria(criteria, collectPlaybookCriteria(playbook))
-    : criteria;
 
   // PARAMS — the same pure validator the run funnel uses, so this door and
   // `instantiateSessionRow` can never disagree about what an answer is. A
@@ -1507,6 +1611,14 @@ export async function createFocusSession(
                 : adoptKeepsTitle
                   ? {}
                   : titleSourcePatch("derived")),
+              // Adopted, the receipt stops being one: born open unless a draft.
+              // A playbook start is `origin: "playbook"`, never a draft.
+              ...bornOpenReceipt({
+                acceptedBy: userId,
+                agentStarted: !!agentUserId && !playbook,
+                draft: params.draft,
+                existing: adoptee?.metadata,
+              }),
             }
           )}::jsonb`,
           updatedAt: new Date(),
@@ -1575,6 +1687,13 @@ export async function createFocusSession(
           ...(paramResolution
             ? { [RUN_PARAMS_METADATA_KEY]: paramResolution.declaredValues }
             : {}),
+          // An agent's session is born open, unless it asked to be a draft.
+          // (`born-open.ts`; a playbook start is never a draft).
+          ...bornOpenReceipt({
+            acceptedBy: userId,
+            agentStarted: !!agentUserId && !playbook,
+            draft: params.draft,
+          }),
         },
         // Typed origin (migration 0240) — stamped from what this door already
         // resolved, never re-sniffed from metadata. A session created here is
@@ -1617,7 +1736,12 @@ export async function createFocusSession(
     return { session: session!, adopted, deduped: undefined };
   });
   if (outcome.deduped) {
-    return { status: "deduped", session: outcome.deduped, candidates: [] };
+    return {
+      status: "deduped",
+      session: outcome.deduped,
+      candidates: [],
+      ...notCarried(outcome.deduped.criteria),
+    };
   }
   const created = outcome.session!;
 
@@ -1978,6 +2102,7 @@ export async function createFocusSession(
     status: "created",
     session: sessionOut,
     ...(offers ? { offers } : {}),
+    ...(await goalCriteriaSaid(sessionOut.criteria)),
     ...(handOffs.length > 0 ? { handOffs } : {}),
     ...(warnings.length > 0 ? { warnings } : {}),
     ...(blockGuidelines ? { blockGuidelines } : {}),

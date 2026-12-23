@@ -63,6 +63,7 @@ import {
   focusSessions,
   sessionEvaluations,
   proposals,
+  eventOutbox,
   playbooks,
   events,
   channels,
@@ -77,6 +78,8 @@ import {
   WINDOW_DAYS,
   type PlaybookLessonsScanDeps,
 } from "./playbook-lessons-scanner.js";
+
+import { BACKFILL_GRADE_EVIDENCE } from "../utils/playbook-scorecard.js";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -168,6 +171,7 @@ async function run(opts: {
   userId?: string;
   closedDaysAgo?: number;
   status?: string;
+  evidence?: Record<string, unknown>;
 }): Promise<string> {
   const id = randomUUID();
   await q(
@@ -188,9 +192,9 @@ async function run(opts: {
   );
   await q(
     `insert into session_evaluations (id, session_id, criterion_key, verdict,
-        evaluator_kind, attempt, created_at)
-     values ($1, $2, 'tsc', $3, 'ai', 1, now() - interval '2 days')`,
-    [randomUUID(), id, opts.verdict]
+        evaluator_kind, attempt, evidence, created_at)
+     values ($1, $2, 'tsc', $3, 'ai', 1, $4::jsonb, now() - interval '2 days')`,
+    [randomUUID(), id, opts.verdict, JSON.stringify(opts.evidence ?? {})]
   );
   return id;
 }
@@ -251,6 +255,7 @@ beforeAll(async () => {
       focusSessions,
       sessionEvaluations,
       proposals,
+      eventOutbox,
       playbooks,
       events,
       channels,
@@ -310,6 +315,28 @@ describe("lessons scanner — the real DB tier", () => {
     expect(data.sourceSessionIds).toHaveLength(3);
     expect(data.rationale).toContain("Verified Wave");
     expect(data.lessonsRevision).toBe(true);
+  });
+
+  it("BACKFILL: grades given late to old runs file nothing, alone or beside real ones", async () => {
+    const evidence = { ...BACKFILL_GRADE_EVIDENCE };
+    const alone = await playbook({ name: "Only old runs" });
+    for (let i = 0; i < 3; i++) {
+      await run({ playbookId: alone, verdict: "fail", evidence });
+    }
+    // Two real failures are one run short of the floor; a third, backfilled,
+    // must not lift them over it.
+    const mixed = await playbook({ name: "Old and new runs" });
+    await run({ playbookId: mixed, verdict: "fail" });
+    await run({ playbookId: mixed, verdict: "fail" });
+    await run({ playbookId: mixed, verdict: "fail", evidence });
+
+    expect(await scan()).toEqual([]);
+    expect(await proposalRows()).toEqual([]);
+
+    // Non-vacuity: one more real failure and the same playbook is taught.
+    await run({ playbookId: mixed, verdict: "fail" });
+    expect(await scan()).toHaveLength(1);
+    expect((await proposalRows())[0]!.target_id).toBe(mixed);
   });
 
   it("OWNER FLOOR: another user's runs of the same playbook are a separate history", async () => {

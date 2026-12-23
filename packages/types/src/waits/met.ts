@@ -6,6 +6,8 @@
  *  - a fact a producer posts (`pr:` / `main:` / `job:`): `holdSettled`, over
  *    the owner's recorded facts; `ai:available`: `aiHoldMet`, over the pod's
  *    own availability reading;
+ *  - `template:<space>`: the pod's own reading, now, of whether that space is
+ *    current with its template;
  *  - another thing's move: {@link subjectWaitMet} (the hold-resume rule: a
  *    move after the wait began that `holdWokenBy` accepts, or the thing
  *    already stands where the wait wants it);
@@ -195,6 +197,8 @@ export interface WaitFacts {
    * code), or null while it has.
    */
   moot?: string | null;
+  /** Is the space a `template:` names current with its template, now? */
+  templateCurrent?: boolean;
 }
 
 /** A Wait as the evaluator reads it (a `WaitRecord` is one). */
@@ -217,7 +221,8 @@ export type WaitMet =
   | { by: "moved" | "stands"; move: WaitSubjectMove }
   | { by: "answered" | "ended" }
   | { by: "decided" }
-  | { by: "moot"; reason: string };
+  | { by: "moot"; reason: string }
+  | { by: "template" };
 
 function read<T>(value: T | undefined, name: keyof WaitFacts): T {
   if (value === undefined) {
@@ -283,6 +288,10 @@ export function waitMet(wait: WaitToJudge, facts: WaitFacts): WaitMet | null {
       const reason = read(facts.moot, "moot");
       return reason ? { by: "moot", reason } : null;
     }
+    case "template":
+      return read(facts.templateCurrent, "templateCurrent")
+        ? { by: "template" }
+        : null;
     case "wait": {
       if (target.ref.kind === "answer") {
         const by = answerWaitMet(

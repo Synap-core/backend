@@ -43,9 +43,15 @@ import OpenBareIdPage from "./page";
 
 const ID = "8316bdc5-9b4a-4fa8-a1be-fccacc1a6c1f";
 
-async function landing(id: string): Promise<string> {
+async function landing(
+  id: string,
+  query: Record<string, string> = {}
+): Promise<string> {
   try {
-    await OpenBareIdPage({ params: Promise.resolve({ type: id }) });
+    await OpenBareIdPage({
+      params: Promise.resolve({ type: id }),
+      searchParams: Promise.resolve(query),
+    });
   } catch (err) {
     if (err instanceof Redirect) return err.href;
     throw err;
@@ -75,6 +81,24 @@ describe("/open/<id> resolves on the server", () => {
     expect(pod.calls).toEqual([
       { procedure: "diagnose.resolveOpen", input: { id: ID } },
     ]);
+  });
+
+  it("keeps the tab the link names (a goal's Progress), and only a tab", async () => {
+    pod.answer = {
+      ok: true,
+      data: {
+        type: "track",
+        id: ID,
+        displayName: "Landing page",
+        workspaceId: null,
+        updatedAt: null,
+        openable: true,
+      },
+    };
+    expect(await landing(ID, { tab: "progress" })).toBe(
+      `/open/track/${ID}?tab=progress`
+    );
+    expect(await landing(ID, { tab: "x&y=1" })).toBe(`/open/track/${ID}`);
   });
 
   it("nothing openable, or a failed lookup, is the client page's to say", async () => {
