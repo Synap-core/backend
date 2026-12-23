@@ -94,7 +94,8 @@ export function queueRunProblem(run, sha, required) {
   const bad = [];
   for (const name of required) {
     const c = (run.checks ?? [])
-      .filter((x) => x?.name === name)
+      // Only GitHub Actions' own runs count: another app could post one.
+      .filter((x) => x?.name === name && x.app?.slug === "github-actions")
       .reduce((a, b) => (!a || Number(b.id) > Number(a.id) ? b : a), null);
     if (!c) bad.push(`${name}: missing`);
     else if (c.status !== "completed" || c.conclusion !== "success")
