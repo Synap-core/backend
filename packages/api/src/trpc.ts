@@ -70,6 +70,9 @@ async function mapDbError(
   const mapped = mapDbErrorToTRPC(error);
   if (!(error instanceof PropertyValidationError)) return mapped;
   if (error.refusedOptions.length === 0) return mapped;
+  // Already said (a nested door mapped it first): never say it twice.
+  if ((error as { reasonCode?: unknown }).reasonCode === STATE_WAITS_FOR_UPDATE)
+    return mapped;
   try {
     const hint = await stateWaitsHint({
       userId: ctx.userId,
@@ -78,21 +81,20 @@ async function mapDbError(
       refused: error.refusedOptions,
     });
     if (!hint) return mapped;
+    // The ORIGINAL error stays the cause (capture and the Hub doors check its
+    // type): the sentence, the code and the link are added to it.
     const message = `${mapped.message}. ${hint.sentence}`;
+    error.message = message;
+    Object.assign(error, {
+      reasonCode: STATE_WAITS_FOR_UPDATE,
+      ...(hint.reviewUrl ? { reviewUrl: hint.reviewUrl } : {}),
+    });
     recordStateWaits({
       message,
       code: STATE_WAITS_FOR_UPDATE,
       ...(hint.reviewUrl ? { reviewUrl: hint.reviewUrl } : {}),
     });
-    return new TRPCError({
-      code: mapped.code,
-      message,
-      cause: Object.assign(new Error(message), {
-        name: error.name,
-        reasonCode: STATE_WAITS_FOR_UPDATE,
-        ...(hint.reviewUrl ? { reviewUrl: hint.reviewUrl } : {}),
-      }),
-    });
+    return new TRPCError({ code: mapped.code, message, cause: error });
   } catch (err) {
     logger.warn({ err }, "Could not say that an update adds the refused state");
     return mapped;
