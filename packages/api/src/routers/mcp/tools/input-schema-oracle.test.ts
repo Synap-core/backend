@@ -142,19 +142,7 @@ const REPLY_CONVERSES =
 const PROJECT_HOSTED_ON =
   "a project can link to another pod, or to one project there (`hostedOn`, projects.metadata.hostedOn; plan team-pod-link); the `sample` description is tightened to pay for it, after the manifest was frozen";
 
-const PROJECT_AND_GOAL_WORDS =
-  "the object model's words (founder, 23 Dec 2026): a goal carries 2 to 5 criteria, too few evidence entities only marks a project, and with no home space the create is refused, after the manifest was frozen";
-
 const ACCEPTED: Record<string, string> = {
-  ...Object.fromEntries(
-    [
-      "synap_capture.properties.projects.description",
-      "synap_create_project.properties.evidenceEntityIds.description",
-      "synap_create_project.properties.workspaceId.description",
-      "synap_start_track.properties.criteria.description",
-      "synap_update_track.properties.criteria.description",
-    ].map((p) => [p, PROJECT_AND_GOAL_WORDS])
-  ),
   "synap_update_project.properties.hostedOn": PROJECT_HOSTED_ON,
   "synap_update_project.properties.sample.description": PROJECT_HOSTED_ON,
   "synap_post_message.properties.cause.description": REPLY_CONVERSES,
@@ -312,6 +300,18 @@ const ACCEPTED: Record<string, string> = {
     ].map((p) => [
       `synap_capture.${p}`,
       "plan lanes carry their door's whole body (stages, activators, metadata…), after the manifest was frozen",
+    ])
+  ),
+  ...Object.fromEntries(
+    [
+      "synap_capture.properties.projects.description",
+      "synap_create_project.properties.evidenceEntityIds.description",
+      "synap_create_project.properties.workspaceId.description",
+      "synap_start_track.properties.criteria.description",
+      "synap_update_track.properties.criteria.description",
+    ].map((p) => [
+      p,
+      "the object model's words (founder, 23 Dec 2026): a goal carries 2 to 5 criteria, too few evidence entities only marks a project, and with no home space the create is refused, after the manifest was frozen",
     ])
   ),
   "synap_create_view.properties.initialContent.description":
