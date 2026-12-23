@@ -168,6 +168,8 @@ export interface CreateAutoApprovedProposalInput extends CreateEventBackedPropos
    * Omitted → the DB default assigns one, exactly as before.
    */
   id?: string;
+  /** The pod's rule decided it, not the person: no reviewer is named. */
+  decidedByRule?: boolean;
 }
 
 /**
@@ -225,7 +227,7 @@ export async function createAutoApprovedProposal(
       // person here made every agent receipt and each of its failures read as
       // the person's decision (plan 8032a127 D4, finding d4d20c02, e.g.
       // 7ad8bdde). `reviewedAt` stays: when it settled.
-      reviewedBy: byAgent ? null : input.userId,
+      reviewedBy: byAgent || input.decidedByRule ? null : input.userId,
       reviewedAt,
       // C2 lifecycle-hygiene fix: no default TTL — this row is already
       // terminal (auto_approved), so a synthetic expiry never did anything

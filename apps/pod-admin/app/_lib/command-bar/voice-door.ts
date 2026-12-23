@@ -3,8 +3,8 @@
 /**
  * Whether dictation can work here: the pod's transcription door says it is
  * configured (`GET /api/media/transcribe`) and this browser can record. Read
- * once per page and kept: a pod's transcription provider does not change
- * while a page is open. The same answer carries the dictation engines, in
+ * once per page and kept: a pod's engines rarely change while a page is
+ * open, and what changes them there asks again. The same answer carries the dictation engines, in
  * the pod's order: the setup list and the Dictation section read them here,
  * never through a second read.
  *
@@ -45,7 +45,7 @@ export function useVoiceDoor({
   status: VoiceDoorStatus;
   /** A read is in flight (the first, or one asked again). */
   fetching: boolean;
-  /** Ask again now (the setup list, as it opens: a tool installed since shows). */
+  /** Ask again now (the setup list, as it opens: a change since shows). */
   refetch: () => void;
 } {
   // Known only in the browser, after the first draw (the server has none).

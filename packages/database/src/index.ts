@@ -462,6 +462,25 @@ export {
 } from "./utils/reconcile-workspace-from-definition.js";
 export { lifecycleRefusalLines } from "./utils/lifecycle-convergence.js";
 export {
+  FORMER_NAMES_MAX,
+  decideTemplateName,
+  pickTemplateItemRow,
+  readFormerNames,
+  sureFormerNames,
+  templateNameKey,
+  templateNamesOffered,
+  type TemplateNameChange,
+} from "./utils/template-item-name.js";
+export {
+  TemplateNameMovedError,
+  applyTemplateNames,
+  readTemplateNames,
+  rememberDeclinedItems,
+  stampTemplateNames,
+  type TemplateNames,
+  type TemplateNamesSource,
+} from "./utils/template-names.js";
+export {
   readRequiredLinkMark,
   withRequiredLinkMark,
   type RequiredLinkMark,
@@ -671,6 +690,7 @@ export {
   type SetRunStatusResult,
 } from "./services/lifecycle/run-status.js";
 export {
+  PAUSED_WITH_PLAYBOOK,
   setAutomationStatus,
   type AutomationColumnsPatch,
   type AutomationStatusWriter,

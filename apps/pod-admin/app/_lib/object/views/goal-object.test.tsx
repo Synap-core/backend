@@ -36,6 +36,8 @@ const h = vi.hoisted(() => ({
   home: null as unknown,
   homeError: null as unknown,
   homeAsked: [] as unknown[],
+  /** `tracks.criterionPlaybooks`: what can move an open criterion. */
+  playbooks: [] as unknown[],
 }));
 
 vi.mock("../../../../lib/trpc", () => {
@@ -60,7 +62,12 @@ vi.mock("../../../../lib/trpc", () => {
         acceptCriterion: mutation,
         setStatus: mutation,
         reopen: mutation,
+        criterionPlaybooks: query(() => ({
+          playbooks: h.playbooks,
+          subjectId: null,
+        })),
       },
+      playbooks: { run: mutation },
       users: { me: query(() => ({ id: h.viewerId })) },
       projects: {
         get: query(() => ({
@@ -327,6 +334,7 @@ beforeEach(() => {
   h.outputs = [];
   h.sessionsAsked = [];
   h.search = "";
+  h.playbooks = [];
   h.home = null;
   h.homeError = null;
   h.homeAsked = [];
@@ -586,11 +594,22 @@ describe("GoalObject — the page follows the goal's status (one derivation)", (
     unitFacts: { owedFromYou: 0, pendingDecisions: 1 },
     holder: { status: "ok", holder: { waitKind: "answer" } },
   };
+  const LANDING = {
+    id: "9c0d1e2f-0000-4000-8000-000000000007",
+    name: "Landing page",
+    description: null,
+    why: "declared",
+    params: [],
+    workspaceId: SPACE,
+    subjectId: null,
+    blocked: null,
+    runs: { ended: 0, checked: 0 },
+  };
   const ASK2 = { ...ASK, id: "s-ask2", title: "Name the plan" };
   const idx = (out: string, id: string) => out.indexOf(`data-testid="${id}"`);
 
-  it("just created: Done when and ONE invitation with the one filled Start work; nothing else", () => {
-    h.goal = goalWith(OPEN_CRITERIA);
+  it("just created, no criterion: Done when and ONE invitation with the one filled Start work; nothing else", () => {
+    h.goal = goalWith([]);
     h.sessions = [];
     const out = render();
     expect(out).toContain(GOAL_WORK_EN["goal.invite.title"]);
@@ -602,6 +621,71 @@ describe("GoalObject — the page follows the goal's status (one derivation)", (
     expect(filled(out)).toBe(1);
   });
 
+  it("just created with criteria: the first one's Start is the one filled button, no second invitation", () => {
+    h.goal = goalWith(OPEN_CRITERIA);
+    h.sessions = [];
+    h.playbooks = [LANDING];
+    const out = render();
+    expect(idx(out, "goal-invite")).toBe(-1);
+    expect(out.match(/aria-label="Start Landing page"/g)).toHaveLength(1);
+    expect(filled(out)).toBe(1);
+    // The other open criterion is one quiet press away.
+    expect(out.split(`>${GOAL_WORK_EN["goal.next.how"]}<`).length - 1).toBe(1);
+  });
+
+  it("a criterion a session works on shows that session, and the next one leads", () => {
+    h.goal = goalWith([
+      criterion("live", "It is live.", {
+        mark: "under_way",
+        servedBy: [
+          { sessionId: "s-9", title: "Publish the page", status: "active" },
+        ],
+      }),
+      OPEN_CRITERIA[1],
+    ]);
+    h.playbooks = [LANDING];
+    const out = render();
+    const worked = out.slice(
+      out.indexOf("It is live."),
+      out.indexOf("At least one real goal")
+    );
+    expect(worked).toMatch(/Worked on in <button[^>]*>Publish the page</);
+    expect(worked).not.toContain("criterion-next");
+    expect(out.match(/aria-label="Start Landing page"/g)).toHaveLength(1);
+    expect(filled(out)).toBe(1);
+  });
+
+  it("claimed with another check: Accept is the one filled button, beside what was checked", () => {
+    h.goal = goalWith([
+      OPEN_CRITERIA[0],
+      {
+        ...CLAIMED,
+        claim: {
+          ...(CLAIMED as unknown as { claim: object }).claim,
+          sameCheck: false,
+          checkedAs: "Half the fixes",
+          askedAs: "Every must-fix",
+        },
+      },
+    ]);
+    h.playbooks = [LANDING];
+    const out = render();
+    expect(filled(out)).toBe(1);
+    expect(out).toMatch(
+      /<button[^>]*bg-primary text-primary-foreground[^>]*>Accept</
+    );
+    expect(out).toContain("Half the fixes");
+    expect(out).not.toContain(GOAL_WORK_EN["goal.nothingWaits"]);
+  });
+
+  it("claimed, seen by someone who is not its judge: says who it waits on", () => {
+    h.viewerId = STRANGER;
+    h.goal = goalWith([CLAIMED]);
+    const out = render();
+    expect(out).toContain("Waits on Antoine Servant to accept it.");
+    expect(out).not.toMatch(/<button[^>]*>Accept</);
+  });
+
   it("waiting on you: the first ask carries the one filled verb, the others a quiet verb", () => {
     h.goal = goalWith(OPEN_CRITERIA);
     h.sessions = [ASK, ASK2];
@@ -611,12 +695,17 @@ describe("GoalObject — the page follows the goal's status (one derivation)", (
     );
     expect(out.match(/<button[^>]*>Decide</g)).toHaveLength(1); // the button
     expect(out.match(/<span[^>]*>Decide</g)).toHaveLength(1); // a quiet verb
+    // One focus: while an ask leads, every criterion's move is a press away.
+    expect(out).not.toContain("criterion-next");
+    expect(out.split(`>${GOAL_WORK_EN["goal.next.how"]}<`).length - 1).toBe(2);
     expect(filled(out)).toBe(1);
     expect(out).not.toContain(GOAL_WORK_EN["goal.start"]);
   });
 
-  it("moving, nothing waits: no filled button, and it says nothing waits on you", () => {
-    h.goal = goalWith(OPEN_CRITERIA);
+  it("moving, nothing waits and nothing to start: no filled button, and it says nothing waits on you", () => {
+    h.goal = goalWith(
+      OPEN_CRITERIA.map((c) => ({ ...c, mark: "under_way", servedBy: [] }))
+    );
     const out = render();
     expect(filled(out)).toBe(0);
     expect(out).toContain(GOAL_WORK_EN["goal.nothingWaits"]);
@@ -812,7 +901,9 @@ describe("GoalObject — a goal with a Home (founder, 22 Dec 2026)", () => {
     expect(out).not.toContain("Done when");
     expect(filled(out)).toBe(1);
     // The button is above the tabs, and names what it opens.
-    expect(out).toContain('aria-label="Decide: Pick the pricing"');
+    expect(out).toContain(">Decide: Pick the pricing<");
+    // The goal's sentence is above both tabs: switching never moves them.
+    expect(out).toContain("Find the universal shape of intended work.");
     expect(out.indexOf("Decide")).toBeLessThan(out.indexOf('role="radio"'));
     // ⋯, the filled button and the two tabs: all the host draws.
     expect(controls(out)).toBe(4);
@@ -836,8 +927,24 @@ describe("GoalObject — a goal with a Home (founder, 22 Dec 2026)", () => {
     expect(controls(out)).toBeLessThanOrEqual(15);
   });
 
-  it("just created: Start work sits above both tabs, once", () => {
+  it("a criterion leads: from the Home the filled button goes to Progress, where Start is", () => {
     h.goal = goalWith(OPEN_CRITERIA);
+    h.home = PAGE;
+    h.sessions = [];
+    const home = render();
+    expect(filled(home)).toBe(1);
+    expect(home).toContain(
+      ">Next: The goal pages are in the apps the founder runs.<"
+    );
+    h.search = "tab=progress";
+    const progress = render();
+    expect(filled(progress)).toBe(1);
+    expect(progress).not.toContain(">Next: ");
+    expect(progress).toContain(GOAL_WORK_EN["goal.next.startPlain"]);
+  });
+
+  it("just created, no criterion: Start work sits above both tabs, once", () => {
+    h.goal = goalWith([]);
     h.home = PAGE;
     h.sessions = [];
     for (const search of ["", "tab=progress"]) {

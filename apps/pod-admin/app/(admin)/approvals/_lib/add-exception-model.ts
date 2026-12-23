@@ -1,20 +1,51 @@
 /**
- * "Add exception" — the pure half: who (every agent, or one), what (one
- * tool), where (everywhere, or one space) and how (Asks first · Goes ahead ·
- * Never), as the `governanceRules.create` input the page sends through its
+ * "Add exception" — the pure half: who (every agent, or one), what (document
+ * edits, or one tool), where (everywhere, or one space) and how (Asks first ·
+ * Goes ahead · Never), as the `governanceRules.create` input the page sends through its
  * proof of presence (`useCreateGovernanceRule`). The pod still decides: who
  * may, and whether the tool may ever go ahead (a public post always asks);
  * its refusal is shown as it said it.
+ *
+ * An AI's document edit is not a tool run: it is the action
+ * `document.update`, so it is written as an action rule, not a tool rule.
  */
 
 import type { ActionRunMode } from "@synap-core/types/governance-rules";
 import { isUuid } from "@synap-core/types/property-render";
 
+/** What an exception is about. */
+export type ExceptionTarget =
+  | { kind: "documentEdits" }
+  /** `toolId`: the tool's container id (the catalog card's `id`). */
+  | { kind: "tool"; toolId: string };
+
+/** The event key the pod gates an AI's document edit on. */
+const DOCUMENT_EDIT_ACTION = "document.update";
+
+/**
+ * The What select's keys (the form only, never sent). A tool's is prefixed,
+ * so no tool id can be read as document edits.
+ */
+export const DOCUMENT_EDITS_KEY = "document-edits";
+const TOOL_KEY_PREFIX = "tool:";
+
+export function targetKey(what: ExceptionTarget): string {
+  return what.kind === "tool"
+    ? `${TOOL_KEY_PREFIX}${what.toolId}`
+    : DOCUMENT_EDITS_KEY;
+}
+
+export function targetFromKey(key: string | undefined): ExceptionTarget | null {
+  if (key === DOCUMENT_EDITS_KEY) return { kind: "documentEdits" };
+  return key?.startsWith(TOOL_KEY_PREFIX)
+    ? { kind: "tool", toolId: key.slice(TOOL_KEY_PREFIX.length) }
+    : null;
+}
+
 export interface ExceptionDraft {
   who: "any" | "agent";
   agentUserId: string | null;
-  /** The tool's container id (the catalog card's `id`). */
-  toolId: string | null;
+  what: ExceptionTarget | null;
   where: "pod" | "space";
   workspaceId: string | null;
   mode: ActionRunMode | null;
@@ -23,7 +54,7 @@ export interface ExceptionDraft {
 export const EMPTY_EXCEPTION_DRAFT: ExceptionDraft = {
   who: "any",
   agentUserId: null,
-  toolId: null,
+  what: null,
   where: "pod",
   workspaceId: null,
   // No default: the person picks how (a default only when one is declared).
@@ -41,7 +72,7 @@ export interface CreateExceptionInput {
   agentUserId?: string;
   scopeKind: "pod" | "workspace";
   workspaceId?: string;
-  targetKind: "capability";
+  targetKind: "capability" | "action";
   targetPattern: string;
   verdict: "auto" | "propose" | "deny";
 }
@@ -50,7 +81,7 @@ export interface CreateExceptionInput {
 export function createExceptionInput(
   d: ExceptionDraft
 ): CreateExceptionInput | null {
-  if (!d.toolId || !d.mode) return null;
+  if (!d.what || !d.mode) return null;
   if (d.who === "agent" && !d.agentUserId) return null;
   if (d.where === "space" && !d.workspaceId) return null;
   return {
@@ -62,8 +93,9 @@ export function createExceptionInput(
     ...(d.where === "space" && d.workspaceId
       ? { workspaceId: d.workspaceId }
       : {}),
-    targetKind: "capability",
-    targetPattern: d.toolId,
+    ...(d.what.kind === "tool"
+      ? { targetKind: "capability", targetPattern: d.what.toolId }
+      : { targetKind: "action", targetPattern: DOCUMENT_EDIT_ACTION }),
     verdict: VERDICT[d.mode],
   };
 }
@@ -77,8 +109,8 @@ export const SPACE_PARAM = "space";
  * What the address asks of Add exception (Know-how's "Turn into an
  * exception" on a Must rule, lane W4: `?space=<id>&add=1&fromRule=<id>`):
  * open the form at once, its space preset, the rule named as the reason.
- * The person still picks the tool; how it holds starts at Asks first (the
- * caller's declared default), and they can change it. A malformed id is
+ * The person still picks what it is about; how it holds starts at Asks first
+ * (the caller's declared default), and they can change it. A malformed id is
  * dropped, never sent: the form opens without it.
  */
 export function addFromAddress(params: { get(key: string): string | null }): {

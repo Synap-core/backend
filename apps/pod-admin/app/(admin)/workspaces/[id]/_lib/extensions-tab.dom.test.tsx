@@ -191,6 +191,12 @@ describe("the tab at rest", () => {
     expect(text()).toContain("Off since 5 Mar 2025");
   });
 
+  it("with an extension already there, the door to add another stays", () => {
+    mount(LIVE);
+    const door = document.querySelector('a[href="/marketplace"]');
+    expect(door?.textContent).toBe(en["ext.add"]);
+  });
+
   it("one the pod cannot switch: its reason and its state, no switch", () => {
     mount({
       ...LIVE,

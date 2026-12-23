@@ -31,7 +31,6 @@ import {
   stampPlaybookMarketSource,
 } from "./playbooks/playbook-market-source.js";
 import {
-  findOwnerArchivedPlaybook,
   reconcileInstalledPlaybook,
   type InstalledPlaybookReconcileResult,
 } from "./playbooks/reconcile-installed-playbooks.js";
@@ -405,6 +404,9 @@ export interface PackagePostWorkspaceBody {
   }>;
   playbooks?: Array<{
     name: string;
+    /** What the playbook is known by whatever its name (`marketSource.key`). */
+    key?: string;
+    formerNames?: string[];
     description?: string;
     goalTemplate?: string;
     params?: unknown;
@@ -543,7 +545,24 @@ export interface ApplyPackagePostWorkspaceInput {
 export async function applyPackagePostWorkspace(
   input: ApplyPackagePostWorkspaceInput
 ): Promise<Record<string, unknown>> {
-  const { workspaceId, body, userId, agentUserId } = input;
+  const { workspaceId, userId, agentUserId } = input;
+  const { withLivePlaybookNames, withSureFormerNames } =
+    await import("./playbooks/template-playbook-names.js");
+  const declaredPlaybooks = await withSureFormerNames(
+    input.body.playbooks ?? []
+  );
+  // A playbook the person calls otherwise is still the one the template's
+  // automations and buttons name.
+  const body: PackagePostWorkspaceBody = {
+    ...(workspaceId
+      ? await withLivePlaybookNames(input.body, {
+          workspaceId,
+          packageSlug: input.body._meta?.slug,
+          playbooks: declaredPlaybooks,
+        })
+      : input.body),
+    ...(input.body.playbooks ? { playbooks: declaredPlaybooks } : {}),
+  };
   const scopes = input.scopes ?? [];
   const result: Record<string, unknown> = {};
 
@@ -776,9 +795,10 @@ export async function applyPackagePostWorkspace(
   // ── Playbooks ───────────────────────────────────────────────────────────
   if (body.playbooks?.length) {
     const { playbooksRouter } = await import("../routers/playbooks.js");
+    const { findTemplatePlaybookRow, findArchivedTemplatePlaybookRow } =
+      await import("./playbooks/template-playbook-names.js");
     const {
       db,
-      and,
       eq,
       playbooks: playbooksTable,
     } = await import("@synap/database");
@@ -845,21 +865,11 @@ export async function applyPackagePostWorkspace(
     for (const p of body.playbooks) {
       try {
         if (workspaceId) {
-          // Match playbooks_workspace_name_active_uq (0227): case-insensitive,
-          // non-archived, oldest-wins. create's 23505 recovery closes the race.
-          const { ne, asc, drizzleSql } = await import("@synap/database");
-          const [existing] = await db
-            .select({ id: playbooksTable.id })
-            .from(playbooksTable)
-            .where(
-              and(
-                drizzleSql`lower(${playbooksTable.name}) = lower(${p.name})`,
-                eq(playbooksTable.workspaceId, workspaceId),
-                ne(playbooksTable.status, "archived")
-              )
-            )
-            .orderBy(asc(playbooksTable.createdAt), asc(playbooksTable.id))
-            .limit(1);
+          // By the ONE lookup (`template-playbook-names.ts`): what it is
+          // called now, or was by this template. create's 23505 recovery
+          // closes the race.
+          const ref = { workspaceId, packageSlug, element: p };
+          const existing = await findTemplatePlaybookRow(ref);
           if (existing) {
             // Reuse still ensures grants idempotently — a re-applied package
             // must not leave a pre-existing playbook's grants unwired.
@@ -902,7 +912,7 @@ export async function applyPackagePostWorkspace(
           // The owner archived this template playbook: a re-apply / update
           // never brings it back (the same predicate boot uses to keep it out
           // of `missing`).
-          const archived = await findOwnerArchivedPlaybook(workspaceId, p.name);
+          const archived = await findArchivedTemplatePlaybookRow(ref);
           if (archived) {
             pbs.push({
               name: p.name,
@@ -949,6 +959,8 @@ export async function applyPackagePostWorkspace(
                 packageSlug,
                 packageVersion,
                 installedAt: new Date().toISOString(),
+                name: p.name,
+                key: p.key,
               })
             : p.metadata,
           status: p.status as PlaybookCreateInput["status"],
@@ -1027,6 +1039,22 @@ export async function applyPackagePostWorkspace(
       }
     }
     result.playbooks = pbs;
+    // The template's name and key, on the rows it found here (one it just
+    // created was born with them): no rename.
+    const { readTemplateNames, stampTemplateNames } =
+      await import("@synap/database");
+    if (
+      packageSlug &&
+      pbs.some((p) => (p as { status?: string }).status === "reused")
+    )
+      await stampTemplateNames(
+        db,
+        await readTemplateNames(db, {
+          workspaceId,
+          packageSlug,
+          template: { playbooks: body.playbooks },
+        })
+      );
   }
 
   // ── Loops ───────────────────────────────────────────────────────────────

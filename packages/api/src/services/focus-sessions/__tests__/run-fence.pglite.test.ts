@@ -229,6 +229,8 @@ beforeAll(async () => {
     "0537_session_runners_verdict_reason.sql",
     "0538_session_runners_fence_actor.sql",
     "0557_session_runners_reason_code.sql",
+    // The open-block index a run's end upserts on.
+    "0572_session_blocks.sql",
     // The outbox as shipped (its dedupe index): a run's end owes its fact.
     "0502_event_outbox.sql",
   ])

@@ -3584,6 +3584,10 @@ const PACKAGE_FIELD_LABELS: Readonly<Record<string, string>> = {
   code: "Code",
   flowDefinition: "Steps",
   triggerConfig: "Trigger",
+  // A playbook's.
+  goalTemplate: "Goal",
+  subjectProfile: "What it works on, and when it starts",
+  "metadata.goal": "Goal settings",
   providerSpec: "Provider",
   config: "Settings",
   query: "Query",

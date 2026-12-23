@@ -138,6 +138,10 @@ export * from "./secrets-vault.js";
 // per connection x kind, off the shared provider tool row (finding b2c546a4).
 export * from "./connection-sync-state.js";
 
+// Code-host landings (0574): the space each of a person's GitHub installations
+// brings its facts into, chosen on the GitHub account page.
+export * from "./code-host-landings.js";
+
 // NEW: Session-Scoped Memory System
 // Sessions group messages into bounded interaction periods.
 // CompactedStates are offline-produced structured memory snapshots.
@@ -348,3 +352,6 @@ export * from "./session-agent-clock.js";
 
 // Needs-you as one table (0568): one row per attention item.
 export * from "./needs-you-items.js";
+
+// What stopped a session (0572).
+export * from "./session-blocks.js";

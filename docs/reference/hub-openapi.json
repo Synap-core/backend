@@ -1443,6 +1443,19 @@
                     },
                     "maxItems": 7
                   },
+                  "nextTime": {
+                    "type": "object",
+                    "properties": {
+                      "line": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "proposalId": { "type": "string", "format": "uuid" }
+                    },
+                    "required": ["line"],
+                    "additionalProperties": false
+                  },
                   "lookedAt": {
                     "type": "array",
                     "items": {
@@ -8062,6 +8075,19 @@
                     },
                     "maxItems": 7
                   },
+                  "nextTime": {
+                    "type": "object",
+                    "properties": {
+                      "line": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "proposalId": { "type": "string", "format": "uuid" }
+                    },
+                    "required": ["line"],
+                    "additionalProperties": false
+                  },
                   "lookedAt": {
                     "type": "array",
                     "items": {
@@ -8925,6 +8951,19 @@
                       "maxLength": 200
                     },
                     "maxItems": 7
+                  },
+                  "nextTime": {
+                    "type": "object",
+                    "properties": {
+                      "line": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "proposalId": { "type": "string", "format": "uuid" }
+                    },
+                    "required": ["line"],
+                    "additionalProperties": false
                   },
                   "lookedAt": {
                     "type": "array",
@@ -12875,6 +12914,15 @@
                   "acceptDataChanges": {
                     "type": "array",
                     "items": { "type": "string" }
+                  },
+                  "acceptItems": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "maxItems": 500
                   }
                 },
                 "required": ["expectedVersion"]
@@ -19199,7 +19247,8 @@
                     "language": { "type": "string" },
                     "durationMs": { "type": "number" },
                     "model": { "type": "string" },
-                    "provider": { "type": "string" }
+                    "provider": { "type": ["string", "null"] },
+                    "engineId": { "type": "string" }
                   },
                   "required": ["text", "model", "provider"]
                 }
@@ -22078,6 +22127,22 @@
                                             },
                                             "maxItems": 7
                                           },
+                                          "nextTime": {
+                                            "type": "object",
+                                            "properties": {
+                                              "line": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 200
+                                              },
+                                              "proposalId": {
+                                                "type": "string",
+                                                "format": "uuid"
+                                              }
+                                            },
+                                            "required": ["line"],
+                                            "additionalProperties": false
+                                          },
                                           "lookedAt": {
                                             "type": "array",
                                             "items": {
@@ -23190,6 +23255,22 @@
                                                     "maxLength": 200
                                                   },
                                                   "maxItems": 7
+                                                },
+                                                "nextTime": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "line": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 200
+                                                    },
+                                                    "proposalId": {
+                                                      "type": "string",
+                                                      "format": "uuid"
+                                                    }
+                                                  },
+                                                  "required": ["line"],
+                                                  "additionalProperties": false
                                                 },
                                                 "lookedAt": {
                                                   "type": "array",
@@ -24664,6 +24745,22 @@
                                                   "maxLength": 200
                                                 },
                                                 "maxItems": 7
+                                              },
+                                              "nextTime": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "line": {
+                                                    "type": "string",
+                                                    "minLength": 1,
+                                                    "maxLength": 200
+                                                  },
+                                                  "proposalId": {
+                                                    "type": "string",
+                                                    "format": "uuid"
+                                                  }
+                                                },
+                                                "required": ["line"],
+                                                "additionalProperties": false
                                               },
                                               "lookedAt": {
                                                 "type": "array",
@@ -28092,6 +28189,22 @@
                                             },
                                             "maxItems": 7
                                           },
+                                          "nextTime": {
+                                            "type": "object",
+                                            "properties": {
+                                              "line": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 200
+                                              },
+                                              "proposalId": {
+                                                "type": "string",
+                                                "format": "uuid"
+                                              }
+                                            },
+                                            "required": ["line"],
+                                            "additionalProperties": false
+                                          },
                                           "lookedAt": {
                                             "type": "array",
                                             "items": {
@@ -29204,6 +29317,22 @@
                                                     "maxLength": 200
                                                   },
                                                   "maxItems": 7
+                                                },
+                                                "nextTime": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "line": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 200
+                                                    },
+                                                    "proposalId": {
+                                                      "type": "string",
+                                                      "format": "uuid"
+                                                    }
+                                                  },
+                                                  "required": ["line"],
+                                                  "additionalProperties": false
                                                 },
                                                 "lookedAt": {
                                                   "type": "array",
@@ -30678,6 +30807,22 @@
                                                   "maxLength": 200
                                                 },
                                                 "maxItems": 7
+                                              },
+                                              "nextTime": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "line": {
+                                                    "type": "string",
+                                                    "minLength": 1,
+                                                    "maxLength": 200
+                                                  },
+                                                  "proposalId": {
+                                                    "type": "string",
+                                                    "format": "uuid"
+                                                  }
+                                                },
+                                                "required": ["line"],
+                                                "additionalProperties": false
                                               },
                                               "lookedAt": {
                                                 "type": "array",
@@ -37541,6 +37686,22 @@
                                         },
                                         "maxItems": 7
                                       },
+                                      "nextTime": {
+                                        "type": "object",
+                                        "properties": {
+                                          "line": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 200
+                                          },
+                                          "proposalId": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                          }
+                                        },
+                                        "required": ["line"],
+                                        "additionalProperties": false
+                                      },
                                       "lookedAt": {
                                         "type": "array",
                                         "items": {
@@ -38891,6 +39052,22 @@
                                         "maxLength": 200
                                       },
                                       "maxItems": 7
+                                    },
+                                    "nextTime": {
+                                      "type": "object",
+                                      "properties": {
+                                        "line": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "proposalId": {
+                                          "type": "string",
+                                          "format": "uuid"
+                                        }
+                                      },
+                                      "required": ["line"],
+                                      "additionalProperties": false
                                     },
                                     "lookedAt": {
                                       "type": "array",
@@ -40364,7 +40541,7 @@
       "post": {
         "tags": ["Playbooks"],
         "summary": "Run a playbook",
-        "description": "Launches a playbook via its executor. Governed: an agent launch gets 202 `status: 'proposed'`. A playbook that depends on skills not enabled yet returns `status: 'blocked'` with `unenabledSkills` and `enableProposals` — nothing ran. While you already have a live run of the playbook on `subjectId` (or an agent's draft of it waiting for you), it returns `status: 'already_running'` with that run's `session`, its `run` (null for a draft) and a `reason` (`live_run` | `draft_awaiting_acceptance`) — nothing started; pass `startAnother: true` to start a second run. Same door as MCP synap_start_session with launch: true.",
+        "description": "Launches a playbook via its executor. Governed: an agent launch gets 202 `status: 'proposed'`. A playbook that depends on skills not enabled yet returns `status: 'blocked'` with `unenabledSkills` and `enableProposals` — nothing ran. While you already have a live run of the playbook on `subjectId`, or with no subject on the goal criteria `goalCriterionKeys` names (or an agent's draft of it waiting for you), it returns `status: 'already_running'` with that run's `session`, its `run` (null for a draft) and a `reason` (`live_run` | `draft_awaiting_acceptance`) — nothing started; pass `startAnother: true` to start a second run. Same door as MCP synap_start_session with launch: true.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -40784,7 +40961,7 @@
                   },
                   "startAnother": {
                     "type": "boolean",
-                    "description": "Start a second run even though one of this playbook is live on the subject. Without it, a live run (or an agent's draft of it waiting for you) comes back as status already_running with its session, and nothing starts."
+                    "description": "Start a second run even though one of this playbook is live on the subject, or with no subject on the same goal criteria. Without it, a live run (or an agent's draft of it waiting for you) comes back as status already_running with its session, and nothing starts."
                   }
                 }
               }
@@ -50232,6 +50409,22 @@
                                   },
                                   "maxItems": 7
                                 },
+                                "nextTime": {
+                                  "type": "object",
+                                  "properties": {
+                                    "line": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "proposalId": {
+                                      "type": "string",
+                                      "format": "uuid"
+                                    }
+                                  },
+                                  "required": ["line"],
+                                  "additionalProperties": false
+                                },
                                 "lookedAt": {
                                   "type": "array",
                                   "items": {
@@ -52894,6 +53087,22 @@
                                     "maxLength": 200
                                   },
                                   "maxItems": 7
+                                },
+                                "nextTime": {
+                                  "type": "object",
+                                  "properties": {
+                                    "line": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "proposalId": {
+                                      "type": "string",
+                                      "format": "uuid"
+                                    }
+                                  },
+                                  "required": ["line"],
+                                  "additionalProperties": false
                                 },
                                 "lookedAt": {
                                   "type": "array",
@@ -55160,6 +55369,22 @@
                                   },
                                   "maxItems": 7
                                 },
+                                "nextTime": {
+                                  "type": "object",
+                                  "properties": {
+                                    "line": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "proposalId": {
+                                      "type": "string",
+                                      "format": "uuid"
+                                    }
+                                  },
+                                  "required": ["line"],
+                                  "additionalProperties": false
+                                },
                                 "lookedAt": {
                                   "type": "array",
                                   "items": {
@@ -57823,6 +58048,22 @@
                                   },
                                   "maxItems": 7
                                 },
+                                "nextTime": {
+                                  "type": "object",
+                                  "properties": {
+                                    "line": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "proposalId": {
+                                      "type": "string",
+                                      "format": "uuid"
+                                    }
+                                  },
+                                  "required": ["line"],
+                                  "additionalProperties": false
+                                },
                                 "lookedAt": {
                                   "type": "array",
                                   "items": {
@@ -59472,6 +59713,22 @@
                               "maxLength": 200
                             },
                             "maxItems": 7
+                          },
+                          "nextTime": {
+                            "type": "object",
+                            "properties": {
+                              "line": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "proposalId": {
+                                "type": "string",
+                                "format": "uuid"
+                              }
+                            },
+                            "required": ["line"],
+                            "additionalProperties": false
                           },
                           "lookedAt": {
                             "type": "array",
