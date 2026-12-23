@@ -52,6 +52,7 @@ import { eventOutbox } from "../schema/event-outbox.js";
 import { writeReceipts } from "../schema/write-receipts.js";
 import { connectionSyncState } from "../schema/connection-sync-state.js";
 import { views } from "../schema/views.js";
+import { codeHostLandings } from "../schema/code-host-landings.js";
 
 /**
  * A single column the runtime requires to exist.
@@ -2790,6 +2791,14 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "intake",
     addedBy: "0547_connection_sync_state.sql",
   },
+  // Code-host landings (0574): the space each of a person's GitHub
+  // installations brings its facts into. Absence means `connectors.sources`
+  // names its GitHub accounts unavailable and choosing a space fails (42P01).
+  {
+    table: "code_host_landings",
+    column: "workspace_id",
+    addedBy: "0574_code_host_landings.sql",
+  },
 
   // session_runners — who holds a session's change-feed wait (0342). Absence
   // means every wait named by a conversation would fail its runner stamp
@@ -4071,6 +4080,9 @@ const REQUIRED_INDEX_TABLES = [
   // per person"; the resolver converges a racing second create on it, and
   // without it two opens of an empty place mint twin boards.
   views,
+  // Code-host landings (0574): `connectors.sources` and a deleted space's
+  // cascade look rows up by `code_host_landings_workspace_idx`.
+  codeHostLandings,
 ] as const;
 
 /** Every index declared in the drizzle schema but absent from the live DB. */
