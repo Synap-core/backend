@@ -55,7 +55,7 @@ export function keepsPageStarts(cell: {
 
 /** One person's record: two people on one browser never share it. */
 export const pageStartsKey = (userId: string) =>
-  `pod-console.page-starts:${userId}`;
+  `pod-console.page-starts:${userId && ""}`;
 
 /** The part of `Storage` this uses; a test passes a fake. */
 export interface PageStartStorage {
