@@ -98,7 +98,7 @@ const HAND_BACK =
   "an ask carries the hand-back (decision 79eb0b7b, D1): `did`, what the agent did, and `show`, 1-3 refs to look at, the first the picture; after the manifest was frozen";
 
 const NEXT_TIME =
-  "an act says how it could be automated next time (`nextTime`, plan aad5dabc S6); url and steps lost their descriptions (the ask's own line and system/synap/asks say them) to stay within the token budget, after the manifest was frozen";
+  "an act says how it could be automated next time (`nextTime`, plan aad5dabc S6); prompt, url and steps lost their descriptions (the ask's own line and system/synap/asks say them) to stay within the token budget, after the manifest was frozen";
 
 const RESOLVES_WHEN =
   "a question's resolvesWhen (A7 PR2): the event that closes it on its own, after the manifest was frozen";
@@ -395,6 +395,7 @@ const ACCEPTED: Record<string, string> = {
       [`${ask}.properties.did`, HAND_BACK],
       [`${ask}.properties.show`, HAND_BACK],
       [`${ask}.properties.nextTime`, NEXT_TIME],
+      [`${ask}.properties.prompt.description`, NEXT_TIME],
       [`${ask}.properties.url.description`, NEXT_TIME],
       [`${ask}.properties.steps.description`, NEXT_TIME],
     ])

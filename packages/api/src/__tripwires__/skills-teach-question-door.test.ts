@@ -109,7 +109,7 @@ describe("tripwire: the teaching says what the one question door does", () => {
       properties: Record<string, { description?: string }>;
     };
     expect(properties.nextTime?.description).toMatch(
-      /^act: .*how to automate it next time/
+      /^act: how to automate it: \{line, proposalId\?\}/
     );
   });
 

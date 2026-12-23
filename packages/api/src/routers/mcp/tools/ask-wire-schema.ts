@@ -35,12 +35,14 @@ export const ASK_WIRE_DESCRIPTION =
 
 /** An act's `nextTime`, taught where every ask door advertises it. */
 export const ASK_NEXT_TIME_WIRE =
-  "act: {line, proposalId?}, how to automate it next time";
+  "act: how to automate it: {line, proposalId?}";
 
 export const ASK_INPUT = z
   .looseObject({
     mode: z.enum(["confirm", "choose", "form", "act", "provide"]),
-    prompt: z.string().optional().describe("confirm: the question"),
+    // `prompt`, `url`, `steps`: ASK_WIRE_DESCRIPTION says which mode takes
+    // them (the token ratchet: a tool definition never grows).
+    prompt: z.string().optional(),
     yes: OBJ.optional().describe(
       "confirm: {label?, description?, recommended?}"
     ),
@@ -61,7 +63,6 @@ export const ASK_INPUT = z
     form: OBJ.optional().describe(
       "form: {fields:[{key,label,type}], title?, note?}"
     ),
-    // Which mode takes them is in ASK_WIRE_DESCRIPTION (the token ratchet).
     url: z.string().optional(),
     steps: z.array(z.string()).optional(),
     nextTime: OBJ.optional().describe(ASK_NEXT_TIME_WIRE),
