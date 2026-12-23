@@ -37,6 +37,11 @@ export const en = {
   "group.unreadable": "Can’t check",
   "group.unreadable.meta":
     "The pod could not compare these packages with the catalog: each says why",
+  "toName.title": "Which template is this space from?",
+  "toName.meta":
+    "The pod cannot tell, so it offers no update. Your answer changes nothing in the space",
+  "toName.ask": "{name} comes from",
+  "toName.failed": "Your answer was not saved.",
   "mark.choice": "Your edit and a catalog change",
   "mark.consent": "Changes your records",
   "mark.review": "Ready",
@@ -273,6 +278,11 @@ export const fr: Catalog<typeof en> = {
   "mark.consent": "Modifie vos fiches",
   "mark.review": "Prête",
   "mark.nothing": "À vous",
+  "toName.title": "De quel modèle vient cet espace ?",
+  "toName.meta":
+    "Le pod ne peut pas le savoir, il ne propose donc aucune mise à jour. Votre réponse ne change rien dans l’espace",
+  "toName.ask": "{name} vient de",
+  "toName.failed": "Votre réponse n’a pas été enregistrée.",
   "mark.unreadable": "Vérification impossible",
   "mark.current": "À jour",
   "count.both": "{n, plural, one {# à choisir} other {# à choisir}}",

@@ -47,6 +47,7 @@ import {
 import { resolvePackageFieldLabel } from "@synap-core/types/vocabulary";
 
 import { readSkillReach, skillReachChoice } from "./skill-reach.js";
+import { spacesToName } from "./space-template-choice.js";
 
 import {
   threeWayMergeFields,
@@ -549,5 +550,12 @@ export async function listPackageUpdates(
       });
     }
   }
-  return { updates, unreadable, installed: packages.map(toStanding) };
+  // A person is asked; the pod's own read has nobody to ask.
+  const toName = viewer ? await spacesToName(readable) : [];
+  return {
+    updates,
+    unreadable,
+    ...(toName.length > 0 ? { spacesToName: toName } : {}),
+    installed: packages.map(toStanding),
+  };
 }

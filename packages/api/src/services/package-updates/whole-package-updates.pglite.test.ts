@@ -204,6 +204,7 @@ import { listWorkspaceTemplates } from "@synap-core/workspace-templates";
 import type { Context } from "../../types/context.js";
 import { getPackageUpdatePlan, listPackageUpdates } from "./plan.js";
 import { listInstalledPackages } from "./standing.js";
+import { nameSpaceTemplate } from "./space-template-choice.js";
 import {
   applyItemChoices,
   itemChoices,
@@ -533,6 +534,48 @@ describe("one rule, every installed kind", () => {
         expect(await saved(extra, key)).toMatchObject([
           { hasUpdate: true, workspaceIds: [WS_OPS] },
         ]);
+    });
+
+    it("a person says which template it has: nothing is applied, and its update is offered from then on", async () => {
+      await legacy("crm");
+      const readable = () => true;
+      const list = () => listPackageUpdates({ userId: OWNER });
+      const [space] = (await list()).spacesToName!;
+      expect(space).toMatchObject({ workspaceId: WS_OPS, name: "Old one" });
+      const slugs = space!.templates.map((t) => t.slug);
+      expect(slugs).toContain("crm");
+      expect(slugs.length).toBeGreaterThan(1);
+
+      const pick = (slug: string, sees: () => boolean = readable) =>
+        nameSpaceTemplate({
+          userId: OWNER,
+          workspaceId: WS_OPS,
+          slug,
+          readable: sees,
+        });
+      // Not one of them, or a space the person is not in: nothing is written.
+      await expect(pick("operations")).rejects.toThrow(/no longer waits/);
+      await expect(pick("crm", () => false)).rejects.toThrow(/No such space/);
+      expect((await list()).spacesToName).toHaveLength(1);
+
+      await pick("crm");
+      const after = await list();
+      expect(after.spacesToName).toBeUndefined();
+      expect(after.updates).toContainEqual(
+        expect.objectContaining({ slug: "crm", kind: "workspace" })
+      );
+      expect(h.installCalls).toEqual([]);
+    });
+
+    it("one the person is not in is not named to them", async () => {
+      await legacy("crm");
+      await q(`update workspaces set owner_id = $2 where id = $1`, [
+        WS_OPS,
+        randomUUID(),
+      ]);
+      const list = await listPackageUpdates({ userId: OWNER });
+      expect(list.spacesToName).toBeUndefined();
+      expect(JSON.stringify(list)).not.toContain("Old one");
     });
 
     it("is offered nothing when a second space looks the same", async () => {
