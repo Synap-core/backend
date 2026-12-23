@@ -75,8 +75,6 @@ const DOCUMENT_ANCHOR =
 const DOCUMENT_DOORS_HONEST =
   "the document doors say what they do (reports 32033cb8, 3f9b6eec): get_document's limit/offset name the reply's real room and `slice.nextOffset`, and create_document's `reads` says where \"*\" stands, after the manifest was frozen";
 
-const BOARD_OF_A_PLACE =
-  "the board of a place (backend#2474, founder 22 Dec 2026): synap_place_on_board names its board by viewId OR place, so viewId is no longer required, after the manifest was frozen";
 const BOARD_TOOLS_HONEST =
   "the board tools say what they do (whiteboard report 42c47956, #4 #17): place takes image and document pieces and says x/y are the centre; update_view_content's version is the format (always 1) and a required baseContentVersion refuses a board changed since it was read, after the manifest was frozen";
 const LAUNCH =
@@ -313,9 +311,6 @@ const ACCEPTED: Record<string, string> = {
   "synap_create_view.properties.initialContent.description":
     "no default kind bento (7 Dec 2026): the text named no content-update door; synap_place_on_board and synap_update_view_content both change a board",
   "synap_place_on_board.properties.resources.description": BOARD_TOOLS_HONEST,
-  "synap_place_on_board.properties.viewId.description": BOARD_OF_A_PLACE,
-  "synap_place_on_board.properties.place": BOARD_OF_A_PLACE,
-  "synap_place_on_board.required": BOARD_OF_A_PLACE,
   "synap_place_on_board.properties.options.description": BOARD_TOOLS_HONEST,
   "synap_update_view_content.properties.version.description":
     BOARD_TOOLS_HONEST,
