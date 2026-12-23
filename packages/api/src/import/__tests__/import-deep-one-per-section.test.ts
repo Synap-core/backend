@@ -72,7 +72,8 @@ describe("a section of a note gives at most one record", () => {
     const out = await run(body, [
       record("Strong", FORCES[0]!),
       record("Weak", FORCES[1]!),
-      record("Filler", FILLER.trim()),
+      // One sentence: a longer quote covers most of this short note.
+      record("Filler", "Another line of the same note, on the same subject."),
     ]);
     expect(out).toEqual({ made: ["Weak", "Filler"], folded: 1 });
   });
