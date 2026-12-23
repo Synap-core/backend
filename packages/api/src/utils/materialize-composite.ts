@@ -27,6 +27,7 @@ import {
   type CompositeCreateEntityOp,
   type CompositeProposalOperation,
   type CompositeUpdateOperation,
+  type CompositeWorkspaceRelationDef,
   type CompositeViewType,
   type PlanBlockerKind,
 } from "@synap-core/types/proposals";
@@ -774,6 +775,8 @@ export type WorkspaceCreateCaller = {
   create: (input: {
     ref: string;
     name: string;
+    description?: string;
+    relationDefs?: CompositeWorkspaceRelationDef[];
   }) => Promise<{ id: string; linked: boolean }>;
 };
 
@@ -1606,6 +1609,8 @@ export async function materializeCompositeGraph(
         const made = await workspaceCaller.create({
           ref: op.ref,
           name: op.name,
+          ...(op.description ? { description: op.description } : {}),
+          ...(op.relationDefs?.length ? { relationDefs: op.relationDefs } : {}),
         });
         registerEntityRef(refToRealId, i, op.ref, made.id, false);
         workspaceResults.push({

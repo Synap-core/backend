@@ -1253,6 +1253,34 @@
       }
     },
     {
+      "name": "synap_delete_document",
+      "annotations": {
+        "title": "Delete document",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "description": "Propose deleting a document. For you, this is ALWAYS a proposal the person reviews: 'proposed' is success, never retry it. Nothing is removed until they approve; then the document is hidden (soft delete) and kept 30 days, and they can undo it. Refused (`status: refused`, `code`, `error`): the body of a record, a view or a skill (delete that object instead: synap_delete_entity), a published document (unpublish it first), a Library item, or a document you may not edit. To change a document, synap_update_document. On an error, do not retry the same id: the error says why.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "documentId": {
+            "type": "string",
+            "description": "UUID of the document to delete (from synap_find or synap_get_document)."
+          },
+          "reasoning": {
+            "description": "Why it should go, in the person's words, shown to the reviewer. One line.",
+            "type": "string"
+          },
+          "sessionId": {
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "type": "string"
+          }
+        },
+        "required": ["documentId"]
+      }
+    },
+    {
       "name": "synap_request_upload",
       "annotations": {
         "title": "Request upload",
@@ -10940,6 +10968,9 @@
       "group": "data"
     },
     "synap_propose_release": {
+      "group": "data"
+    },
+    "synap_delete_document": {
       "group": "data"
     },
     "synap_request_upload": {

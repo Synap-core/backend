@@ -2,7 +2,7 @@
 
 # MCP tools
 
-The pod's MCP server lists 143 tools. A new agent key lists the `entry` tools; the others arrive by group when an agent calls `synap_load_skill` with `tools:<group>` (or `tools:builder` for every group). A group narrows what is listed; it is not a permission. A call still runs under the key's scopes and the pod's governance.
+The pod's MCP server lists 144 tools. A new agent key lists the `entry` tools; the others arrive by group when an agent calls `synap_load_skill` with `tools:<group>` (or `tools:builder` for every group). A group narrows what is listed; it is not a permission. A call still runs under the key's scopes and the pod's governance.
 
 | Tool                                                                      | Title                             | Group        | Read-only |
 | ------------------------------------------------------------------------- | --------------------------------- | ------------ | --------- |
@@ -28,6 +28,7 @@ The pod's MCP server lists 143 tools. A new agent key lists the `entry` tools; t
 | [`synap_create_document`](#synap_create_document)                         | Create document                   | data         | no        |
 | [`synap_update_document`](#synap_update_document)                         | Update document                   | data         | no        |
 | [`synap_propose_release`](#synap_propose_release)                         | Propose a release                 | data         | no        |
+| [`synap_delete_document`](#synap_delete_document)                         | Delete document                   | data         | no        |
 | [`synap_request_upload`](#synap_request_upload)                           | Request upload                    | data         | no        |
 | [`synap_store_file`](#synap_store_file)                                   | Store file                        | data         | no        |
 | [`synap_remember_fact`](#synap_remember_fact)                             | Remember fact                     | data         | no        |
@@ -495,6 +496,18 @@ Ask the person to make a saved version of a document its next RELEASE: the agree
 | `versionId`  | string | no       | A saved version of it (UUID). Default: the last saved.                                                                                                                                                                                                                                                                                                    |
 | `label`      | string | no       | Shown beside the number, e.g. 'Pricing agreed'.                                                                                                                                                                                                                                                                                                           |
 | `reasoning`  | string | no       | Why it is ready, shown to the reviewer. One line.                                                                                                                                                                                                                                                                                                         |
+| `sessionId`  | string | no       | Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error. |
+
+## synap_delete_document
+
+**Delete document** · Group: `data` · readOnlyHint: false · destructiveHint: true · openWorldHint: false
+
+Propose deleting a document. For you, this is ALWAYS a proposal the person reviews: 'proposed' is success, never retry it. Nothing is removed until they approve; then the document is hidden (soft delete) and kept 30 days, and they can undo it. Refused (`status: refused`, `code`, `error`): the body of a record, a view or a skill (delete that object instead: synap_delete_entity), a published document (unpublish it first), a Library item, or a document you may not edit. To change a document, synap_update_document. On an error, do not retry the same id: the error says why.
+
+| Parameter    | Type   | Required | Description                                                                                                                                                                                                                                                                                                                                               |
+| ------------ | ------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `documentId` | string | yes      | UUID of the document to delete (from synap_find or synap_get_document).                                                                                                                                                                                                                                                                                   |
+| `reasoning`  | string | no       | Why it should go, in the person's words, shown to the reviewer. One line.                                                                                                                                                                                                                                                                                 |
 | `sessionId`  | string | no       | Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error. |
 
 ## synap_request_upload

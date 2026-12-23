@@ -425,7 +425,9 @@ describe("a template update reaches an existing space's playbooks", () => {
     expect(rows.get("Win a deal")).toHaveLength(1);
     expect(rows.get("Old review")).toHaveLength(1);
   });
+});
 
+describe("a template rename reaches an existing space's playbooks (after the updates above)", () => {
   it("a playbook the template renamed: no pass renames it or makes a second one, its new content and its key still land", async () => {
     // The person renames one the template named (its last pass recorded that).
     await q(`update playbooks set name = 'Mon tri' where id = $1`, [

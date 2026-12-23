@@ -12,6 +12,7 @@
  * draws no control: never a dead one.
  */
 
+import type { FrameDictatedReason } from "@synap-core/types/cell-bridge";
 import type { DictationEngine } from "@synap-core/types/dictation";
 
 import type { Words } from "./attach-model";
@@ -139,4 +140,20 @@ export function withDictation(words: string, said: string): string {
 export function recordingFileName(mimeType: string): string {
   const sub = mimeType.split(";")[0]?.split("/")[1]?.trim();
   return `dictation.${sub && /^[a-z0-9]+$/.test(sub) ? sub : "webm"}`;
+}
+
+/**
+ * The short code a cell is told when dictation fails (it draws its own
+ * words): the command bar's cell and any module frame that declares `dictate`.
+ */
+export function dictationReason(
+  problem: { key: string } | null
+): FrameDictatedReason {
+  if (problem?.key === "voice.denied") return "denied";
+  if (
+    problem?.key === "voice.noMicrophone" ||
+    problem?.key === "voice.refused.notConfigured"
+  )
+    return "unavailable";
+  return "failed";
 }

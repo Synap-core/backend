@@ -19,7 +19,28 @@
  * the person's, whatever its name and wherever it sits.
  */
 
+import {
+  and,
+  asc,
+  automations,
+  db,
+  decideTemplateName,
+  drizzleSql,
+  eq,
+  inArray,
+  isNull,
+  ne,
+  or,
+  pickTemplateItemRow,
+  playbookAutomations,
+  playbooks,
+  readFormerNames,
+  viewNameStamp,
+  views,
+  workspaces,
+} from "@synap/database";
 import type { Playbook, View } from "@synap/database/schema";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import {
   MARKET_SOURCE_KEY,
   readMarketSource,
@@ -137,24 +158,6 @@ export async function planItemMoves(
   if (!packageSlug || movedPlaybooks.length + movedViews.length === 0)
     return { moves, settled, doubles };
 
-  const {
-    db,
-    and,
-    asc,
-    decideTemplateName,
-    drizzleSql,
-    eq,
-    inArray,
-    isNull,
-    ne,
-    or,
-    playbooks,
-    views,
-    workspaces,
-    pickTemplateItemRow,
-    readFormerNames,
-    viewNameStamp,
-  } = await import("@synap/database");
   const space = {
     id: workspaces.id,
     name: workspaces.name,
@@ -403,8 +406,6 @@ const carryId = (automationId: string) => `carry:automation:${automationId}`;
  * trigger it declares) or its template's; any other is the person's.
  */
 async function linkedAutomations(playbookId: string, spaceId: string) {
-  const { db, and, automations, eq, playbookAutomations } =
-    await import("@synap/database");
   const { STARTER_AUTOMATION_ROLE } =
     await import("@synap-core/types/processes");
   const rows = await db
@@ -454,8 +455,6 @@ export async function takeOverItem(
     ticked: ReadonlySet<string>;
   }
 ): Promise<string[]> {
-  const { db, and, drizzleSql, eq, playbooks, views } =
-    await import("@synap/database");
   const { workspaceId, packageSlug, userId } = to;
   // The move door's own sentences: an approval that lapses is said.
   const warnings =
@@ -505,7 +504,6 @@ export async function takeOverItem(
     return warnings;
   }
   const taken = drizzleSql`${views.metadata} || jsonb_build_object('installedByPackage', ${packageSlug}::text)`;
-  const { dispatchOwed, oweEvent } = await import("@synap/events");
   const owed = await db.transaction(async (tx) => {
     const [view] = await tx
       .update(views)
@@ -591,8 +589,6 @@ export async function planRemovedItems(input: {
   }
   const viewNames = names(declared.views);
   if (viewNames.length > 0) {
-    const { db, eq, views, pickTemplateItemRow, viewNameStamp } =
-      await import("@synap/database");
     const rows = (
       (await db
         .select()

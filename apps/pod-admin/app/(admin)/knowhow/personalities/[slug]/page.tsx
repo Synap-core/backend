@@ -47,6 +47,7 @@ import { KNOWHOW_CATALOGS } from "../../../../_lib/knowhow/copy";
 import {
   knowhowHref,
   personalityParts,
+  tierKeyOf,
   type KnowhowSkillSource,
   type PersonalityPart,
 } from "../../../../_lib/knowhow/knowhow-model";
@@ -55,14 +56,6 @@ const FRAME = consoleFrame({
   label: navLabel("personalities"),
   href: navHref("personalities"),
 });
-
-/** The tier words, by the pod's model-tier hint (`PERSONALITY_MODEL_TIERS`). */
-const TIER_KEY = {
-  free: "tier.free",
-  balanced: "tier.balanced",
-  advanced: "tier.advanced",
-  complex: "tier.complex",
-} as const;
 
 const CHIP =
   "inline-flex items-center rounded-md px-2 py-0.5 text-[12.5px] ring-1 ring-inset ring-foreground/10";
@@ -173,10 +166,7 @@ export default function PersonalityPage() {
       </a>
     )
   );
-  const tierKey =
-    p.modelTier && Object.hasOwn(TIER_KEY, p.modelTier)
-      ? TIER_KEY[p.modelTier as keyof typeof TIER_KEY]
-      : null;
+  const tierKey = tierKeyOf(p.modelTier);
 
   // A fact with no value is noise (facts-grid): each is drawn only when set.
   const chips = (nodes: ReactNode[]) => (

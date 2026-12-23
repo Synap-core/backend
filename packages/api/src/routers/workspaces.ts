@@ -225,6 +225,7 @@ const coreProcedures = {
             id: workspaceId,
             name: input.name,
             ownerId: ctx.userId,
+            ...(input.description ? { description: input.description } : {}),
             settings,
           },
           ctx.userId

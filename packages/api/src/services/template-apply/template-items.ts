@@ -15,7 +15,21 @@
  */
 
 import { TRPCError } from "@trpc/server";
-import type { TemplateNameChange, TemplateNamesSource } from "@synap/database";
+import {
+  applyTemplateNames,
+  db,
+  eq,
+  isUniqueViolation,
+  readTemplateNames,
+  readTemplateState,
+  rememberDeclinedItems,
+  TemplateNameMovedError,
+  WorkspaceIdentityConflictError,
+  workspaces,
+  type TemplateNameChange,
+  type TemplateNamesSource,
+} from "@synap/database";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import type { Context } from "../../types/context.js";
 import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates";
 
@@ -71,7 +85,6 @@ export async function readTemplateItems(input: {
     settled: [] as string[],
   };
   if (named) {
-    const { db, readTemplateNames } = await import("@synap/database");
     Object.assign(
       names,
       await readTemplateNames(db, { workspaceId, packageSlug, template })
@@ -120,8 +133,6 @@ export async function templateLayersFor(input: {
     unknown
   >;
 }> {
-  const { db, eq, workspaces, readTemplateState } =
-    await import("@synap/database");
   const { resolveWorkspaceTemplate } =
     await import("../capabilities/resolve-workspace-template.js");
   const { overlayDefinitionForIdentifiedBase } =
@@ -298,14 +309,6 @@ async function renameTicked(
   spaceOf: ReadonlyMap<string, string>
 ): Promise<void> {
   if (names.length === 0) return;
-  const {
-    db,
-    applyTemplateNames,
-    isUniqueViolation,
-    TemplateNameMovedError,
-    WorkspaceIdentityConflictError,
-  } = await import("@synap/database");
-  const { dispatchOwed, oweEvent } = await import("@synap/events");
   const { owed } = await applyTemplateNames(db, names, {
     userId,
     // The facts the space's and the view's own update doors owe. A kind's and
@@ -366,7 +369,6 @@ export async function applyItemChoices(input: {
     })
   );
   await renameTicked(input.userId, names, spaceOf);
-  const { db, rememberDeclinedItems } = await import("@synap/database");
   for (const { workspaceId, items } of input.spaces)
     await rememberDeclinedItems(db, workspaceId, {
       offered: items.names
@@ -401,7 +403,6 @@ export async function archiveItemChoices(input: {
   spaces: readonly SpaceTemplateItems[];
 }): Promise<void> {
   const ticked = new Set(input.ids);
-  const { db } = await import("@synap/database");
   for (const { workspaceId, items } of input.spaces)
     for (const item of items.removed) {
       if (item.state !== "offer" || !ticked.has(item.id)) continue;

@@ -49,6 +49,7 @@ export interface CreateWorkspaceInput {
   id?: string;
   name: string;
   ownerId: string;
+  description?: string;
   settings?: Record<string, unknown>;
 }
 
@@ -114,6 +115,7 @@ export class WorkspaceRepository extends BaseRepository<
         id: data.id,
         name: data.name,
         ownerId: data.ownerId,
+        ...(data.description ? { description: data.description } : {}),
         // `exposurePolicy` is server-owned: a template / client blob never
         // seeds it (see utils/exposure-policy-settings.ts).
         settings: withoutExposurePolicy(

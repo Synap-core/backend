@@ -30,13 +30,13 @@
  */
 
 import type { Context } from "../../types/context.js";
-import type { TemplateNameChange } from "@synap/database";
 import { planPlaybookReconcile } from "./playbook-market-source.js";
 import {
   findArchivedTemplatePlaybookRow,
   findTemplatePlaybookRow,
   withSureFormerNames,
 } from "./template-playbook-names.js";
+import type { TemplateNameChange } from "@synap/database";
 
 export interface InstalledPlaybookReconcileResult {
   playbookId: string;
