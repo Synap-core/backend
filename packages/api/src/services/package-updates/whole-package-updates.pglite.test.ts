@@ -495,7 +495,7 @@ describe("one rule, every installed kind", () => {
           ]
         );
         return (await listInstalledPackages()).filter(
-          (p) => p.kind === "workspace"
+          (p) => p.kind === "workspace" && p.slug !== "base"
         );
       };
       for (const [extra, key] of [
