@@ -202,7 +202,20 @@ export const ROWS: EditRow[] = [
   },
   {
     template: "content-os",
+    edit: { do: "deleteType", kind: "idea" },
+  },
+];
+
+/** Each stops the update of its whole space, so it plays on another pod. */
+export const ROWS_APART: EditRow[] = [
+  {
+    template: "content-os",
+    // A board of the template shows this type, and was deleted with it.
     edit: { do: "deleteType", kind: "render-job" },
+  },
+  {
+    template: "content-os",
+    edit: { do: "removeBoard", board: "Render Jobs" },
   },
 ];
 
@@ -210,10 +223,16 @@ export const ROWS: EditRow[] = [
  * The whole space, beyond the rows: what a start may add, and who may read.
  * One mark per template that breaks it, removed the same way.
  */
-export const WHOLE_SPACE_RED: Record<
-  string,
-  { startAddsOnlyTypesAndFields?: string; accessNeverWider?: string }
-> = {
+export interface WholeSpaceRed {
+  updateFinishes?: string;
+  startAddsOnlyTypesAndFields?: string;
+  accessNeverWider?: string;
+}
+export const WHOLE_SPACE_RED: Record<string, WholeSpaceRed> = {
   crm: { startAddsOnlyTypesAndFields: START, accessNeverWider: ROLES },
   "content-os": { startAddsOnlyTypesAndFields: START },
+};
+
+export const WHOLE_SPACE_RED_APART: Record<string, WholeSpaceRed> = {
+  "content-os": { updateFinishes: "PR 7 (a board whose type was deleted)" },
 };
