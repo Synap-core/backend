@@ -901,6 +901,11 @@ declare const AskSchema: z.ZodDiscriminatedUnion<[
 					pattern: z.ZodOptional<z.ZodString>;
 				}, z.core.$strip>>;
 				help: z.ZodOptional<z.ZodString>;
+				initial: z.ZodOptional<z.ZodUnion<readonly [
+					z.ZodString,
+					z.ZodNumber,
+					z.ZodBoolean
+				]>>;
 				key: z.ZodString;
 				label: z.ZodString;
 				required: z.ZodOptional<z.ZodBoolean>;
@@ -913,6 +918,7 @@ declare const AskSchema: z.ZodDiscriminatedUnion<[
 					pattern?: string | undefined;
 				} | undefined;
 				help?: string | undefined;
+				initial?: string | number | boolean | undefined;
 				key: string;
 				label: string;
 				required?: boolean | undefined;
@@ -925,6 +931,7 @@ declare const AskSchema: z.ZodDiscriminatedUnion<[
 					pattern?: string | undefined;
 				} | undefined;
 				help?: string | undefined;
+				initial?: string | number | boolean | undefined;
 				key: string;
 				label: string;
 				required?: boolean | undefined;
@@ -56980,6 +56987,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								pattern?: string | undefined;
 							} | undefined;
 							help?: string | undefined;
+							initial?: string | number | boolean | undefined;
 							key: string;
 							label: string;
 							required?: boolean | undefined;
@@ -57648,6 +57656,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									pattern?: string | undefined;
 								} | undefined;
 								help?: string | undefined;
+								initial?: string | number | boolean | undefined;
 								key: string;
 								label: string;
 								required?: boolean | undefined;
@@ -59129,6 +59138,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									pattern?: string | undefined;
 								} | undefined;
 								help?: string | undefined;
+								initial?: string | number | boolean | undefined;
 								key: string;
 								label: string;
 								required?: boolean | undefined;
@@ -59532,6 +59542,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 										pattern?: string | undefined;
 									} | undefined;
 									help?: string | undefined;
+									initial?: string | number | boolean | undefined;
 									key: string;
 									label: string;
 									required?: boolean | undefined;
@@ -59766,6 +59777,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 										pattern?: string | undefined;
 									} | undefined;
 									help?: string | undefined;
+									initial?: string | number | boolean | undefined;
 									key: string;
 									label: string;
 									required?: boolean | undefined;
@@ -67535,6 +67547,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									pattern?: string | undefined;
 								} | undefined;
 								help?: string | undefined;
+								initial?: string | number | boolean | undefined;
 								key: string;
 								label: string;
 								required?: boolean | undefined;
@@ -67776,6 +67789,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 										pattern?: string | undefined;
 									} | undefined;
 									help?: string | undefined;
+									initial?: string | number | boolean | undefined;
 									key: string;
 									label: string;
 									required?: boolean | undefined;
@@ -68010,6 +68024,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 										pattern?: string | undefined;
 									} | undefined;
 									help?: string | undefined;
+									initial?: string | number | boolean | undefined;
 									key: string;
 									label: string;
 									required?: boolean | undefined;
@@ -69068,6 +69083,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									pattern?: string | undefined;
 								} | undefined;
 								help?: string | undefined;
+								initial?: string | number | boolean | undefined;
 								key: string;
 								label: string;
 								required?: boolean | undefined;
@@ -69310,6 +69326,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 										pattern?: string | undefined;
 									} | undefined;
 									help?: string | undefined;
+									initial?: string | number | boolean | undefined;
 									key: string;
 									label: string;
 									required?: boolean | undefined;
@@ -69544,6 +69561,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 										pattern?: string | undefined;
 									} | undefined;
 									help?: string | undefined;
+									initial?: string | number | boolean | undefined;
 									key: string;
 									label: string;
 									required?: boolean | undefined;
@@ -81671,6 +81689,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 											pattern?: string | undefined;
 										} | undefined;
 										help?: string | undefined;
+										initial?: string | number | boolean | undefined;
 										key: string;
 										label: string;
 										required?: boolean | undefined;
@@ -81913,6 +81932,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 												pattern?: string | undefined;
 											} | undefined;
 											help?: string | undefined;
+											initial?: string | number | boolean | undefined;
 											key: string;
 											label: string;
 											required?: boolean | undefined;
@@ -82147,6 +82167,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 												pattern?: string | undefined;
 											} | undefined;
 											help?: string | undefined;
+											initial?: string | number | boolean | undefined;
 											key: string;
 											label: string;
 											required?: boolean | undefined;

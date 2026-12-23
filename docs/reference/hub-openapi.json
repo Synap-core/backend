@@ -1323,7 +1323,14 @@
                               }
                             },
                             "required": { "type": "boolean" },
-                            "help": { "type": "string" }
+                            "help": { "type": "string" },
+                            "initial": {
+                              "anyOf": [
+                                { "type": "string", "maxLength": 2000 },
+                                { "type": "number" },
+                                { "type": "boolean" }
+                              ]
+                            }
                           },
                           "required": ["key", "label", "type"]
                         },
@@ -7905,7 +7912,14 @@
                               }
                             },
                             "required": { "type": "boolean" },
-                            "help": { "type": "string" }
+                            "help": { "type": "string" },
+                            "initial": {
+                              "anyOf": [
+                                { "type": "string", "maxLength": 2000 },
+                                { "type": "number" },
+                                { "type": "boolean" }
+                              ]
+                            }
                           },
                           "required": ["key", "label", "type"]
                         },
@@ -8762,7 +8776,14 @@
                               }
                             },
                             "required": { "type": "boolean" },
-                            "help": { "type": "string" }
+                            "help": { "type": "string" },
+                            "initial": {
+                              "anyOf": [
+                                { "type": "string", "maxLength": 2000 },
+                                { "type": "number" },
+                                { "type": "boolean" }
+                              ]
+                            }
                           },
                           "required": ["key", "label", "type"]
                         },
@@ -21876,7 +21897,19 @@
                                                     "required": {
                                                       "type": "boolean"
                                                     },
-                                                    "help": { "type": "string" }
+                                                    "help": {
+                                                      "type": "string"
+                                                    },
+                                                    "initial": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "string",
+                                                          "maxLength": 2000
+                                                        },
+                                                        { "type": "number" },
+                                                        { "type": "boolean" }
+                                                      ]
+                                                    }
                                                   },
                                                   "required": [
                                                     "key",
@@ -22968,6 +23001,20 @@
                                                           },
                                                           "help": {
                                                             "type": "string"
+                                                          },
+                                                          "initial": {
+                                                            "anyOf": [
+                                                              {
+                                                                "type": "string",
+                                                                "maxLength": 2000
+                                                              },
+                                                              {
+                                                                "type": "number"
+                                                              },
+                                                              {
+                                                                "type": "boolean"
+                                                              }
+                                                            ]
                                                           }
                                                         },
                                                         "required": [
@@ -24428,6 +24475,20 @@
                                                         },
                                                         "help": {
                                                           "type": "string"
+                                                        },
+                                                        "initial": {
+                                                          "anyOf": [
+                                                            {
+                                                              "type": "string",
+                                                              "maxLength": 2000
+                                                            },
+                                                            {
+                                                              "type": "number"
+                                                            },
+                                                            {
+                                                              "type": "boolean"
+                                                            }
+                                                          ]
                                                         }
                                                       },
                                                       "required": [
@@ -27850,7 +27911,19 @@
                                                     "required": {
                                                       "type": "boolean"
                                                     },
-                                                    "help": { "type": "string" }
+                                                    "help": {
+                                                      "type": "string"
+                                                    },
+                                                    "initial": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "string",
+                                                          "maxLength": 2000
+                                                        },
+                                                        { "type": "number" },
+                                                        { "type": "boolean" }
+                                                      ]
+                                                    }
                                                   },
                                                   "required": [
                                                     "key",
@@ -28942,6 +29015,20 @@
                                                           },
                                                           "help": {
                                                             "type": "string"
+                                                          },
+                                                          "initial": {
+                                                            "anyOf": [
+                                                              {
+                                                                "type": "string",
+                                                                "maxLength": 2000
+                                                              },
+                                                              {
+                                                                "type": "number"
+                                                              },
+                                                              {
+                                                                "type": "boolean"
+                                                              }
+                                                            ]
                                                           }
                                                         },
                                                         "required": [
@@ -30402,6 +30489,20 @@
                                                         },
                                                         "help": {
                                                           "type": "string"
+                                                        },
+                                                        "initial": {
+                                                          "anyOf": [
+                                                            {
+                                                              "type": "string",
+                                                              "maxLength": 2000
+                                                            },
+                                                            {
+                                                              "type": "number"
+                                                            },
+                                                            {
+                                                              "type": "boolean"
+                                                            }
+                                                          ]
                                                         }
                                                       },
                                                       "required": [
@@ -37265,7 +37366,17 @@
                                                 "required": {
                                                   "type": "boolean"
                                                 },
-                                                "help": { "type": "string" }
+                                                "help": { "type": "string" },
+                                                "initial": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string",
+                                                      "maxLength": 2000
+                                                    },
+                                                    { "type": "number" },
+                                                    { "type": "boolean" }
+                                                  ]
+                                                }
                                               },
                                               "required": [
                                                 "key",
@@ -38610,7 +38721,17 @@
                                                 }
                                               },
                                               "required": { "type": "boolean" },
-                                              "help": { "type": "string" }
+                                              "help": { "type": "string" },
+                                              "initial": {
+                                                "anyOf": [
+                                                  {
+                                                    "type": "string",
+                                                    "maxLength": 2000
+                                                  },
+                                                  { "type": "number" },
+                                                  { "type": "boolean" }
+                                                ]
+                                              }
                                             },
                                             "required": ["key", "label", "type"]
                                           },
@@ -49854,7 +49975,17 @@
                                             }
                                           },
                                           "required": { "type": "boolean" },
-                                          "help": { "type": "string" }
+                                          "help": { "type": "string" },
+                                          "initial": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "maxLength": 2000
+                                              },
+                                              { "type": "number" },
+                                              { "type": "boolean" }
+                                            ]
+                                          }
                                         },
                                         "required": ["key", "label", "type"]
                                       },
@@ -52507,7 +52638,17 @@
                                             }
                                           },
                                           "required": { "type": "boolean" },
-                                          "help": { "type": "string" }
+                                          "help": { "type": "string" },
+                                          "initial": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "maxLength": 2000
+                                              },
+                                              { "type": "number" },
+                                              { "type": "boolean" }
+                                            ]
+                                          }
                                         },
                                         "required": ["key", "label", "type"]
                                       },
@@ -54762,7 +54903,17 @@
                                             }
                                           },
                                           "required": { "type": "boolean" },
-                                          "help": { "type": "string" }
+                                          "help": { "type": "string" },
+                                          "initial": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "maxLength": 2000
+                                              },
+                                              { "type": "number" },
+                                              { "type": "boolean" }
+                                            ]
+                                          }
                                         },
                                         "required": ["key", "label", "type"]
                                       },
@@ -57415,7 +57566,17 @@
                                             }
                                           },
                                           "required": { "type": "boolean" },
-                                          "help": { "type": "string" }
+                                          "help": { "type": "string" },
+                                          "initial": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "maxLength": 2000
+                                              },
+                                              { "type": "number" },
+                                              { "type": "boolean" }
+                                            ]
+                                          }
                                         },
                                         "required": ["key", "label", "type"]
                                       },
@@ -59058,7 +59219,14 @@
                                       }
                                     },
                                     "required": { "type": "boolean" },
-                                    "help": { "type": "string" }
+                                    "help": { "type": "string" },
+                                    "initial": {
+                                      "anyOf": [
+                                        { "type": "string", "maxLength": 2000 },
+                                        { "type": "number" },
+                                        { "type": "boolean" }
+                                      ]
+                                    }
                                   },
                                   "required": ["key", "label", "type"]
                                 },
