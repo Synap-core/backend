@@ -233,7 +233,8 @@ export async function reconcileWorkspacePlaybooksToTemplate(args: {
   const names = await readTemplateNames(db, {
     workspaceId: args.workspaceId,
     packageSlug: args.packageSlug,
-    template: { playbooks: templatePlaybooks },
+    // As the template wrote them: names it cannot read are said there.
+    template: { playbooks: args.templatePlaybooks },
   });
   report.names = names.changes;
   if (!args.dryRun) await stampTemplateNames(db, names);

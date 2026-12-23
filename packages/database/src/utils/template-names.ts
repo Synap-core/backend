@@ -16,6 +16,7 @@
  * row is which item, and whose name it holds: `template-item-name.ts`.
  */
 
+import { createLogger } from "@synap-core/core";
 import {
   and,
   asc,
@@ -43,6 +44,7 @@ import {
   readFormerNames,
   sureFormerNames,
   templateNameKey,
+  unreadFormerNames,
   type TemplateNameChange,
 } from "./template-item-name.js";
 import { readTemplateState, writeTemplateState } from "./template-state.js";
@@ -56,6 +58,8 @@ const bag = (v: unknown): Bag =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Bag) : {};
 const str = (v: unknown): string | null =>
   typeof v === "string" && v.trim() ? v : null;
+
+const logger = createLogger({ module: "template-names" });
 
 /** The elements of a definition that carry a name (untyped wire). */
 export interface TemplateNamesSource {
@@ -92,6 +96,8 @@ export interface TemplateNames {
   unstamped: TemplateNameStamp[];
   /** Playbooks whose template gives them a key the row does not hold yet. */
   unkeyed: Array<{ rowId: string; key: string }>;
+  /** Items whose former names were not all read (`unreadFormerNames`). */
+  unread: string | null;
 }
 
 export const templateNameId = (
@@ -120,10 +126,28 @@ export async function readTemplateNames(
     settled: [],
     unstamped: [],
     unkeyed: [],
+    unread: null,
   };
   const { workspaceId, packageSlug, template } = input;
   // No package: nothing says whose the items are.
   if (!packageSlug) return out;
+  out.unread = unreadFormerNames([
+    [
+      {
+        name: template.workspaceName,
+        formerNames: template.formerWorkspaceNames,
+      },
+    ],
+    // Every kind is read: only the names themselves can be too long.
+    ...(template.profiles ?? []).map((kind) => [kind]),
+    template.views,
+    template.playbooks,
+  ]);
+  if (out.unread)
+    logger.warn(
+      { workspaceId, packageSlug, items: out.unread },
+      "A template's renames were not all read: too many items, or former names too many or too long"
+    );
 
   const [space] = workspaceId
     ? await db

@@ -34,6 +34,8 @@ export interface TemplateItems {
   names: TemplateNameChange[];
   /** Ids of items that are already as the template says. */
   settled: string[];
+  /** Items whose former names were not all read: their rename is not offered. */
+  unread: string | null;
 }
 
 export interface SpaceTemplateItems {
@@ -59,13 +61,13 @@ export async function readTemplateItems(input: {
       l?.some(renames)
     )
   )
-    return { names: [], settled: [] };
-  const { changes, settled } = await readTemplateNames(db, {
+    return { names: [], settled: [], unread: null };
+  const { changes, settled, unread } = await readTemplateNames(db, {
     workspaceId: input.workspaceId,
     packageSlug: input.packageSlug,
     template,
   });
-  return { names: changes, settled };
+  return { names: changes, settled, unread };
 }
 
 /**

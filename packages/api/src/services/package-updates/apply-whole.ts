@@ -211,7 +211,13 @@ export async function applyWholeUpdateAsPerson(
       Promise.all(
         pkg.workspaceIds.map((id) => readSpaceTemplateItems(pkg.slug, id))
       );
-    assertItemChoices(ids, await readItems());
+    const waiting = await readItems();
+    assertItemChoices(ids, waiting);
+    for (const unread of new Set(waiting.map((s) => s.items.unread)))
+      if (unread)
+        warnings.push(
+          `Not renamed: ${unread}. The template lists too many items, or former names that are too many or too long, so these renames were not read.`
+        );
     await runAgreedDataChanges(pkg.slug, input.acceptDataChanges);
     // Before the template: its automations then find what they name.
     // A list, even an empty one, is the person's answer; no list is none.

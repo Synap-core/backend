@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createT } from "@synap-core/types/i18n";
 import type {
   PackageUpdateField,
   PackageUpdatePlan,
@@ -21,6 +22,7 @@ import {
   queuePosition,
   readableVersion,
   recommendedChoice,
+  replacesAutomations,
   resultOf,
   stateCounts,
   catalogDefinitionRefusalOf,
@@ -30,6 +32,7 @@ import {
   updatesNeedingNothing,
   waitingUpdates,
 } from "./updates-model";
+import { en, fr } from "./copy";
 
 const ZERO = { updates: 0, yours: 0, both: 0, same: 0 };
 const NONE: ReadonlySet<string> = new Set();
@@ -386,6 +389,53 @@ describe("what a person is told before the review", () => {
     expect(readableVersion("1.4.0")).toBe("1.4.0");
     expect(readableVersion("h-a1b2c3")).toBeNull();
     expect(readableVersion(null)).toBeNull();
+  });
+});
+
+describe("what the page says about your edits", () => {
+  const space = (path: string) => ({
+    changes: [
+      {
+        path: `updatePreview.${path}`,
+        label: path,
+        operation: "update" as const,
+        after: ["Weekly digest"],
+      },
+    ],
+  });
+  const SAYS = [
+    "review.summary.package",
+    "after.package.add",
+    "after.package.noUndo",
+    "bar.package",
+    "bar.ticked",
+    "receipt.package",
+  ] as const;
+
+  it("an update that replaces automations never says it keeps every edit, in either language", () => {
+    const some = replacesAutomations(
+      plan([], { spaces: [space("viewsAdded"), space("automationsReplaced")] })
+    );
+    const none = replacesAutomations(
+      plan([], { spaces: [space("viewsAdded")] })
+    );
+    expect([some, none]).toEqual(["yes", "no"]);
+    expect(replacesAutomations(plan([], { spaces: [space("unread")] }))).toBe(
+      "yes"
+    );
+    expect(replacesAutomations(plan([], {}))).toBe("no");
+    for (const [locale, words] of [
+      ["en", /automations (that were )?listed as replaced/],
+      ["fr", /automatisations (qui étaient )?indiquées comme remplacées/],
+    ] as const) {
+      const t = createT(locale, { en, fr });
+      for (const key of SAYS) {
+        expect(t(key, { kind: "space", replaced: some }), key).toMatch(words);
+        expect(t(key, { kind: "space", replaced: none }), key).not.toMatch(
+          words
+        );
+      }
+    }
   });
 });
 

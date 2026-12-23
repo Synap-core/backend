@@ -608,6 +608,26 @@ export function hasNews(
   );
 }
 
+/**
+ * Does this update overwrite automations the space holds? The pod lists them
+ * ("Automations replaced by the template's copy") and keeps no edit made in
+ * them, so the page may not say it keeps every edit. A space the pod could not
+ * read counts too: what it would overwrite is unknown.
+ */
+export function replacesAutomations(
+  plan: Pick<PackageUpdatePlan, "spaces">
+): "yes" | "no" {
+  return (plan.spaces ?? []).some((s) =>
+    s.changes.some(
+      (c) =>
+        c.path === "updatePreview.automationsReplaced" ||
+        c.path === "updatePreview.unread"
+    )
+  )
+    ? "yes"
+    : "no";
+}
+
 /** The boxes ticked when the page opens: only what nobody changed. */
 export function initialAccepted(
   plan: Pick<PackageUpdatePlan, "spaces">
