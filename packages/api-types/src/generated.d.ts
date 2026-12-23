@@ -8335,6 +8335,11 @@ export interface AttachedLook {
 	cellKey?: string;
 	props?: Record<string, unknown>;
 	title?: string;
+	/**
+	 * A Home is set that the reader cannot open: `surface` null, body `hidden`,
+	 * and nothing that names it.
+	 */
+	hidden?: true;
 }
 /**
  * What `profiles.getEffectiveRenderers` answers as `attached` when the host
@@ -18060,7 +18065,8 @@ export interface ReconcileReport {
 	 *               hash, or a legacy int) differed from the definition's hash →
 	 *               `flowDefinition`+`description` overwritten, hash re-stamped,
 	 *               `automations.version` bumped.
-	 *   `skipped` = stored hash equals the definition hash → no-op.
+	 *   `skipped` = stored hash equals the definition hash → no-op; and, at a
+	 *               pod start, a row that is missing or that a person changed.
 	 * Values are automation names.
 	 */
 	automations: {
@@ -35927,6 +35933,11 @@ export interface SurfacesForObject {
 	}[];
 	/** Views left out: the extension that brought them is switched off. */
 	hiddenByExtensions?: number;
+	/**
+	 * A space, project or goal HAS a Home, and this reader cannot open it: not
+	 * "no Home". Setting another one replaces it for everyone.
+	 */
+	homeHidden?: true;
 }
 declare const ATTACHABLE_SURFACE_TYPES: readonly [
 	"view",
@@ -35944,6 +35955,8 @@ export interface SurfaceWriteProposed {
 	proposalId: string;
 	reviewPath?: string;
 	reviewUrl?: string;
+	/** What to tell the person (a Home they cannot open is replaced). */
+	warnings?: string[];
 }
 export interface TokenFinding {
 	source: string;
@@ -71185,7 +71198,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				subjectId?: string | undefined;
 				target?: {
 					id: string;
-					kind: "document";
+					kind: "document" | "track";
 				} | undefined;
 				workspaceId?: string | null | undefined;
 			};
@@ -76907,6 +76920,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				linkId: string;
 				openUrl: string;
 				status: "attached" | "exists";
+				warnings?: string[];
 			} | SurfaceWriteProposed;
 		}>;
 		create: import("@trpc/server").TRPCMutationProcedure<{

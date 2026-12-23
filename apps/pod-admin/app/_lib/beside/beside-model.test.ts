@@ -110,6 +110,8 @@ describe("?beside= in the address", () => {
   it("closing removes only the panel's parameter", () => {
     const open = withBeside("/home?tab=a", { kind: "track", id: ID });
     expect(withBeside(open, null)).toBe("/home?tab=a");
+    // The panel's own tab goes with its object; the page's stays.
+    expect(withBeside(`${open}&besideTab=progress`, null)).toBe("/home?tab=a");
   });
 
   it("an absolute address stays absolute", () => {

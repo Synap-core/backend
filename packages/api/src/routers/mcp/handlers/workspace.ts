@@ -951,12 +951,12 @@ export const workspaceHandlers = {
     );
   },
   /**
-   * Set what a space or a project opens on, its Home: a view (`viewId`), a
+   * Set what a space, a project or a goal opens on, its Home: a view (`viewId`), a
    * document (`documentId`: a markdown or HTML page), a stored cell
    * (`cellKey`, a space only), a website (`url`, optionally a pod app's
    * `podAppClientId`, a space only), or `clear` for none. A space: one door,
    * `workspacesRouter.setPrimarySurface` (the browser's tRPC route), which
-   * checks the surface opens in the space before its gate. A project:
+   * checks the surface opens in the space before its gate. A project or a goal:
    * `setProjectHome`, the surface door's own attach in the `detail` slot.
    */
   synap_set_start_page: async (ctx) => {
@@ -966,11 +966,14 @@ export const workspaceHandlers = {
     const str = (v: string | undefined) => v?.trim() || undefined;
     const workspaceId = str(args.workspaceId);
     const projectId = str(args.projectId);
-    if (!workspaceId === !projectId) {
+    const trackId = str(args.trackId);
+    const owners = [workspaceId, projectId, trackId].filter(Boolean).length;
+    if (owners !== 1) {
       return ok({
-        error: workspaceId
-          ? "Name the space (workspaceId) or the project (projectId), not both."
-          : "workspaceId or projectId is required: the space or the project that opens on this page.",
+        error:
+          owners > 1
+            ? "Name the space (workspaceId), the project (projectId) or the goal (trackId), not both."
+            : "workspaceId or projectId or trackId is required: the space, the project or the goal that opens on this page.",
       });
     }
     const viewId = str(args.viewId);
@@ -998,13 +1001,13 @@ export const workspaceHandlers = {
         error: "podAppClientId goes with url: the site it signs in to.",
       });
     }
-    if (projectId) {
+    if (projectId || trackId) {
       if (cellKey || url) {
         return ok({
-          error:
-            "A project's Home is a view (viewId), a document (documentId) or none (clear). For a cell use synap_promote_cell_to_renderer with target {kind: 'home'}; a website is a space's start page (workspaceId).",
+          error: `A ${trackId ? "goal" : "project"}'s Home is a view (viewId), a document (documentId) or none (clear). For a cell use synap_promote_cell_to_renderer with target {kind: '${trackId ? "track" : "home"}'}; a website is a space's start page (workspaceId).`,
         });
       }
+      const owner = trackId ? { trackId } : { projectId: projectId! };
       const { setProjectHome } =
         await import("../../../services/surfaces/project-home.js");
       const outcome = await setProjectHome(
@@ -1016,7 +1019,7 @@ export const workspaceHandlers = {
           door: toolName,
         },
         {
-          projectId,
+          ...owner,
           keyWorkspaceId: ctx.keyWorkspaceId ?? null,
           choice: viewId
             ? { kind: "view", viewId, ...(title ? { title } : {}) }
@@ -1031,7 +1034,7 @@ export const workspaceHandlers = {
       if (outcome.status === "denied") {
         return toolError(`Tool '${toolName}': ${outcome.reason}`);
       }
-      return ok({ ...outcome, projectId });
+      return ok({ ...outcome, ...owner });
     }
     const primarySurface = clear
       ? null
