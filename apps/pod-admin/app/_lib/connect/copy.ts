@@ -47,7 +47,7 @@ export const en = {
   "codeHost.notConnected.why":
     "Your {service} account is not connected. You sign in to {service} on its own page, then come back here.",
   "start.refused.codeHostNotConfigured":
-    "Connecting {service} is not configured on this control plane. A pod admin sets it up.",
+    "Connecting {service} isn’t set up on this pod yet. A pod admin sets it up.",
   "notOffered.mark": "Not offered",
   "notOffered.line": "{service} can’t be connected on this pod yet.",
   "notOffered.member": "Ask a pod admin to add it.",
@@ -106,7 +106,7 @@ export const fr: Catalog<typeof en> = {
   "codeHost.notConnected.why":
     "Votre compte {service} n’est pas connecté. Vous vous connectez à {service} sur sa propre page, puis vous revenez ici.",
   "start.refused.codeHostNotConfigured":
-    "La connexion de {service} n’est pas configurée sur ce plan de contrôle. Un admin du pod la configure.",
+    "{service} n’est pas encore configuré sur ce pod. Un admin du pod le configure.",
   "notOffered.mark": "Non proposé",
   "notOffered.line": "{service} ne peut pas encore être connecté sur ce pod.",
   "notOffered.member": "Demandez à un admin du pod de l’ajouter.",
