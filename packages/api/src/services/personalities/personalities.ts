@@ -21,12 +21,13 @@
  * personality is NOT an error: it may be free text the IS still renders
  * through its legacy catalog for one release, so the turn wears none here.
  *
- * WRITES are a prompt surface: in slice 1 only a person writes them, on the
- * Kratos-session doors (`routers/personalities.ts`); this file is the ONE
- * writer of the table (tripwire `personality-writes-person-only`). Who may
- * write which: a person their own; a pod admin the pod-wide ones. The write
- * payload (`PersonalityWritePayload`) is already the shape a later proposal
- * would store and replay, when an AI write door arrives.
+ * WRITES are a prompt surface: a person writes directly on the Kratos-session
+ * doors (`routers/personalities.ts`); an agent only PROPOSES
+ * (`propose-personality.ts`, decision 689e87e9), and a person's approval
+ * replays the same write (`routers/proposals/executors/personality.ts`).
+ * This file is the ONE writer of the table (tripwire
+ * `personality-writes-person-only`). Who may write which: a person their own;
+ * a pod admin the pod-wide ones.
  *
  * ONE OBJECT (0506): agent duties merged in. A duty is a pod-wide personality
  * (same slug, its `writeMode` and `worker` kept); the duty doors
@@ -471,8 +472,12 @@ export async function resolveTurnPersonalityForDoor(
 
 // ── Writes ──────────────────────────────────────────────────────────────────
 
-/** The row a write targets, archived or not; null when none yet. */
-async function targetRow(target: {
+/**
+ * The row a write targets, archived or not; null when none yet. Also read by
+ * an agent's proposal door and its approval (`propose-personality.ts`,
+ * `executors/personality.ts`).
+ */
+export async function targetRow(target: {
   slug: string;
   scope: "pod" | "person";
   ownerUserId: string | null;
@@ -504,15 +509,23 @@ export class PersonalityWriteRefused extends Error {
 
 /**
  * Who may write a personality of this scope: a person their own, a pod admin
- * a pod-wide one. Refuses with the sentence the door shows.
+ * a pod-wide one. Refuses with the sentence the door shows. `ownerUserId`, when
+ * given, is the `person` row's owner: anyone else is refused (an approval of an
+ * agent's proposal is its person's, never another person's or the agent's).
  */
 export async function assertMayWritePersonality(
   userId: string,
-  scope: "pod" | "person"
+  scope: "pod" | "person",
+  ownerUserId?: string | null
 ): Promise<void> {
   if (scope === "pod" && !(await isPodAdmin(userId)))
     throw new PersonalityWriteRefused(
       "Only a pod admin can change a personality every person on the pod wears.",
+      "FORBIDDEN"
+    );
+  if (scope === "person" && ownerUserId !== undefined && ownerUserId !== userId)
+    throw new PersonalityWriteRefused(
+      "Only its owner changes a personal personality.",
       "FORBIDDEN"
     );
 }

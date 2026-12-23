@@ -80,6 +80,10 @@ const HEADLINES: Record<string, Record<Level, string>> = {
     warning: "A background job on your pod keeps failing",
     critical: "A background job on your pod keeps failing",
   },
+  vaultKey: {
+    warning: "Your pod keeps webhook signing secrets in plain text",
+    critical: "Your pod keeps webhook signing secrets in plain text",
+  },
   extension: {
     warning: "Your pod’s database extension is behind its image",
     critical: "Your pod’s database extension is behind its image",

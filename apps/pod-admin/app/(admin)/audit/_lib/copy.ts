@@ -13,6 +13,20 @@ export const en = {
   "lens.empty": "Nothing went through without a proof in these dates.",
   showAll: "{n, plural, one {Show # event} other {Show all # events}}",
   podWide: "Pod-wide",
+  "event.title": "Event",
+  "event.someone": "Someone",
+  "event.when": "When",
+  "event.action": "Action",
+  "event.subject": "What",
+  "event.actor": "Who",
+  "event.space": "Space",
+  "event.source": "Came from",
+  "event.type": "Event type",
+  "event.phase": "Phase",
+  "event.subjectId": "Subject ID",
+  "event.actorId": "Actor ID",
+  "event.spaceId": "Space ID",
+  "event.correlation": "Correlation",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -25,6 +39,20 @@ export const fr: Catalog<typeof en> = {
   showAll:
     "{n, plural, one {Afficher l’événement} other {Afficher les # événements}}",
   podWide: "Tout le pod",
+  "event.title": "Événement",
+  "event.someone": "Quelqu’un",
+  "event.when": "Quand",
+  "event.action": "Action",
+  "event.subject": "Quoi",
+  "event.actor": "Qui",
+  "event.space": "Espace",
+  "event.source": "Origine",
+  "event.type": "Type d’événement",
+  "event.phase": "Phase",
+  "event.subjectId": "Identifiant de l’objet",
+  "event.actorId": "Identifiant de la personne",
+  "event.spaceId": "Identifiant de l’espace",
+  "event.correlation": "Corrélation",
 };
 
 export const CATALOGS = { en, fr };

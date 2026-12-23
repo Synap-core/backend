@@ -23,7 +23,9 @@ import {
  *    yields to the hold ONLY when the door holds the whole write
  *    (`heldBeforeAnyEffect`): the person's accept IS the ask (founder,
  *    4 Dec 2026, decision 70205778 "fix the engine order"). A one-shot run
- *    the door marks held but runs at once still proposes. Rung 7 tightens.
+ *    the door marks held but runs at once still proposes, and so does a
+ *    SAFE run, which starts at once with no hold (founder decision
+ *    6207d8da, 22 Dec 2026). Rung 7 tightens.
  */
 const RUN = { subjectType: "playbook", action: "run" } as const;
 
@@ -132,6 +134,28 @@ describe("held draft — rung 5 (writes need approval) yields to the hold", () =
           heldBeforeAnyEffect: true,
         })
       ).toEqual(WRITES_REQUIRE_PROPOSAL);
+    }
+  });
+
+  it("a SAFE agent run (founder 6207d8da: starts at once, not held whole): the default executes it, and every ask above the default still asks", () => {
+    // What the run door sends for a safe run: marked, never held whole.
+    const SAFE = { ...RUN, heldAsDraft: true } as const;
+    expect(decideAgentPolicy(SAFE)).toEqual({ verdict: "execute" });
+    // "This agent asks before every change": the run is a proposal, never a
+    // start nobody asked for.
+    expect(decideAgentPolicy({ ...SAFE, writesRequireProposal: true })).toEqual(
+      WRITES_REQUIRE_PROPOSAL
+    );
+    for (const extra of [
+      { governanceRuleVerdict: "propose" as const },
+      { originTrust: "untrusted" as const },
+      { ceilingVerdict: "propose" as const },
+      { forcePropose: true },
+    ]) {
+      expect(
+        decideAgentPolicy({ ...SAFE, ...extra }).verdict,
+        JSON.stringify(extra)
+      ).toBe("propose");
     }
   });
 

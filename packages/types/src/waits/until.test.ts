@@ -171,7 +171,7 @@ describe("THE one problem rule, in each one's words", () => {
 
   it("a Wait's (and a question's) words, with the date: form", () => {
     expect(waitUntilProblem({ moves: "nothing" })).toMatch(
-      /^wait\.until\.moves must be .* Or 'date:<ISO>'\.$/
+      /^wait\.until\.moves must be .* Or 'template:<space id>' .*, or 'date:<ISO>'\.$/
     );
     expect(
       untilProblem(
@@ -276,6 +276,7 @@ describe("the look-back table: every form classified", () => {
     expect(lb("job:j")).toBe("edge");
     expect(lb("job:j", "failed")).toBe("edge");
     expect(lb("ai:available")).toBe("edge");
+    expect(lb(`template:${SID}`)).toBe("state");
   });
 
   it("names nothing it does not classify (non-vacuity: every value is one of three)", () => {

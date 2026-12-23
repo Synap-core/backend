@@ -68,6 +68,7 @@ const CREATABLE_VIEW_TYPE_KEYS = AGENT_CREATABLE_VIEW_DEFINITIONS.map(
   (d) => d.key
 );
 import {
+  PERSONALITY_MODEL_TIERS,
   PROJECT_TRACK_STATUSES,
   PROJECT_TRACK_UNCERTAINTY_LEVELS,
   PROJECT_TRACK_VERDICTS,
@@ -1485,7 +1486,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Get all relations for an entity — inbound and outbound. Returns typed edges with sourceEntityId, targetEntityId, and relation type. Dependencies ('blocks' / 'depends_on') are included: they are stored as one dependency link, so their row carries storedAs:'link' and a link id. Check before synap_link_entities to avoid duplicates. Use to understand an entity's connections.",
+        "Get all relations for an entity — inbound and outbound. `relations` = typed edges (type, sourceEntityId, targetEntityId); `entities` = the neighbours. Dependencies ('blocks' / 'depends_on') are included: they are stored as one dependency link, so their row carries storedAs:'link' and a link id. Check before synap_link_entities to avoid duplicates.",
       input: z.object({
         entityId: z.string().describe("Entity UUID to get relations for"),
         workspaceId: z.string().optional().describe("Workspace ID (optional)"),
@@ -2161,6 +2162,34 @@ export function toolDefinitions() {
       }),
     }),
     defineTool({
+      name: "synap_delete_document",
+      group: "data",
+      // Files the person's `document/delete` proposal: an agent never deletes
+      // (the pod floors every agent delete), it asks.
+      access: fence.WRITE,
+      annotations: {
+        title: "Delete document",
+        readOnlyHint: false,
+        destructiveHint: true,
+        openWorldHint: false,
+      },
+      description:
+        "Propose deleting a document. For you, this is ALWAYS a proposal the person reviews: 'proposed' is success, never retry it. Nothing is removed until they approve; then the document is hidden (soft delete) and kept 30 days, and they can undo it. Refused (`status: refused`, `code`, `error`): the body of a record, a view or a skill (delete that object instead: synap_delete_entity), a published document (unpublish it first), a Library item, or a document you may not edit. To change a document, synap_update_document. On an error, do not retry the same id: the error says why.",
+      input: z.object({
+        documentId: z
+          .string()
+          .describe(
+            "UUID of the document to delete (from synap_find or synap_get_document)."
+          ),
+        reasoning: z
+          .string()
+          .optional()
+          .describe(
+            "Why it should go, in the person's words, shown to the reviewer. One line."
+          ),
+      }),
+    }),
+    defineTool({
       name: "synap_request_upload",
       repeatable: "each upload of a same-named file needs its own URL",
       group: "data",
@@ -2806,7 +2835,7 @@ export function toolDefinitions() {
       // its Hub twin POST /playbooks/:id/run; a plain start is timed.
       untimed: (args) => (args.launch === true ? "model" : null),
       description:
-        'Start a focus session: goal-bound work. File it in a project (projectId) or a goal (trackId); unless you pin workspaceId, its space comes from its playbook, subject, parent session, project or your focus. Decompose with parentSessionId (children) and blockedBy*Ids (ordering), never a chain in the goal; a blocking prerequisite is a child with suspendedIntent. An open session with the same goal here comes back \'deduped\': continue it. DEFAULTS: your writes are grouped into this conversation\'s session (one per project; `attribution.filed` names it); calling this names it (an auto-opened one is ADOPTED, `adopted: true`); another conversation\'s session is joined only by passing its id as `sessionId`. PLAYBOOKS BIND ON FACTS, never on words: templateId; else the one active playbook for the subject\'s kind; else the parent\'s; else the main-red playbook for a `main red:` title (`binding` says which). Without templateId, `playbooks` ranks candidates (suggestions); follow or release one later with synap_update_session followPlaybookId; templateId: null skips the ranking and the parent\'s. `offers` (suggestions) lists open goals, close sessions to continue, or homes. With a subject, the session\'s step IS the subject\'s status: move the thing (synap_update_entity + expectedStatus). DECLARE at least one criterion, or an outcome with `verify`, else the start is refused (NO_CRITERIA, nothing created): 2-5 binary, observable statements; `outcomes` for what it will produce. LAUNCH (`launch: true`): RUN the playbook (templateId or playbookName) by its runner, executor or the agent you hand it to; only the playbook inputs count, its goal and criteria are the playbook\'s. Outcomes, none to retry: "draft" (the person\'s draft until they accept; tell them), "proposed" (SUCCESS, pass on reviewUrl), "blocked" (nothing ran: `unenabledSkills`; again once `enableProposals` are approved), "running", "already_running" (`session` is the live run; startAnother only if asked), "generated" (pass on generated.reviewUrl), "skipped" (read `message`).',
+        'Start a focus session: goal-bound work. File it in a project (projectId) or a goal (trackId); unless you pin workspaceId, its space comes from its playbook, subject, parent, project or your focus. Decompose with parentSessionId (children) and blockedBy*Ids (ordering), never a chain in the goal; a blocking prerequisite is a child with suspendedIntent. An open session with the same goal here comes back \'deduped\': continue it. DEFAULTS: born open (`draft: true`: the person\'s draft until accepted); your writes are grouped into this conversation\'s session (one per project; `attribution.filed` names it); calling this names it (an auto-opened one is ADOPTED); another conversation\'s session is joined only by its id as `sessionId`. PLAYBOOKS BIND ON FACTS, never on words: templateId; else the one active playbook for the subject\'s kind; else the parent\'s; else the main-red playbook for a `main red:` title (`binding` says which). Without templateId, `playbooks` ranks candidates; follow or release one later with synap_update_session followPlaybookId; templateId: null skips the ranking and the parent\'s. `offers` (suggestions): open goals, close sessions, homes. With a subject, the session\'s step IS the subject\'s status: move the thing (synap_update_entity + expectedStatus). DECLARE at least one criterion, or an outcome with `verify`, else the start is refused (NO_CRITERIA, nothing created): 2-5 binary, observable statements; `outcomes`: what it will produce. LAUNCH (`launch: true`): RUN the playbook (templateId or playbookName) by its runner, executor or the agent you hand it to; only playbook inputs. Outcomes, none to retry: "draft" (waits for the person to accept; tell them), "proposed" (SUCCESS, pass on reviewUrl), "blocked" (nothing ran: `unenabledSkills`; again once `enableProposals` are approved), "running", "already_running" (`session` is the live run; startAnother only if asked), "generated" (pass on generated.reviewUrl), "skipped" (read `message`).',
       input: z.object({
         launch: groupedInput(
           "sessions",
@@ -2826,6 +2855,13 @@ export function toolDefinitions() {
             .describe(
               "Create a new session even if an open one with the same goal already exists in this scope. Default false."
             )
+        ),
+        draft: groupedInput(
+          "sessions",
+          launchInput(
+            "launch",
+            z.boolean().optional().describe("true: stays the person's draft.")
+          )
         ),
         title: z
           .string()
@@ -8296,6 +8332,162 @@ export function toolDefinitions() {
           .enum(RULE_STRENGTHS)
           .optional()
           .describe("guidance or must. Omit to keep it."),
+      }),
+    }),
+    defineTool({
+      name: "synap_create_personality",
+      group: "governance",
+      // Files `personality/create`: always a person's approval (a
+      // personality's instructions are prompt text agents wear).
+      access: fence.WRITE,
+      annotations: {
+        title: "Propose a personality",
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+      description:
+        "Propose a new PERSONALITY: a stored way of working an agent wears on a turn (its instructions, the skills it loads, the tools it prefers). It is never made by you: this files ONE proposal and a person approves or refuses it, always; until then nothing wears it. `proposed` is success, never retry. A personality never grants access. Read the existing ones first (GET /api/hub/personalities); to change one, use synap_update_personality. Refused (`status: refused`, `code`, `error`): a slug already taken (live or archived), a pod-wide one your person may not change, or a key with no agent.",
+      input: z.object({
+        slug: z
+          .string()
+          .describe(
+            "The personality's handle: lowercase letters, digits and dashes (e.g. 'release-editor')."
+          ),
+        scope: z
+          .enum(["person", "pod"])
+          .optional()
+          .describe(
+            "'person' (default): your person's own. 'pod': every person on the pod wears it; needs your person to be a pod admin."
+          ),
+        name: z.string().max(200).describe("Its name, as the picker shows it."),
+        icon: z
+          .string()
+          .max(40)
+          .optional()
+          .describe("One short generic word for its icon."),
+        description: z
+          .string()
+          .max(300)
+          .optional()
+          .describe("One line shown under its name in the picker."),
+        instructions: z
+          .string()
+          .max(20000)
+          .optional()
+          .describe(
+            "How an agent wearing it works, in plain words: the text the person reviews and every agent wearing it follows."
+          ),
+        skills: z
+          .array(z.string())
+          .max(20)
+          .optional()
+          .describe("Skill slugs a turn wearing it loads."),
+        toolEmphasis: z
+          .array(z.string())
+          .max(20)
+          .optional()
+          .describe("Tools it prefers when they fit. Never a grant."),
+        modelTier: z
+          .enum(PERSONALITY_MODEL_TIERS)
+          .optional()
+          .describe("A model-tier hint, never a model."),
+        reasoning: z
+          .string()
+          .optional()
+          .describe("Why, shown to the person who reviews it. One line."),
+      }),
+    }),
+    defineTool({
+      name: "synap_update_personality",
+      group: "governance",
+      access: fence.WRITE,
+      annotations: {
+        title: "Propose a personality edit",
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+      description:
+        "Propose an EDIT of a live personality (one you or your person can wear). Send only the fields that change; the rest is kept. It files ONE proposal: a person sees the text before and after and approves or refuses it, always. If the personality changes before they approve, the approval is refused and nothing is written: propose again on the current version. `proposed` is success, never retry. Refused (`status: refused`): no live personality of that slug, an edit that changes nothing, or a pod-wide one your person may not change.",
+      input: z.object({
+        slug: z
+          .string()
+          .describe(
+            "The personality's handle: lowercase letters, digits and dashes (e.g. 'release-editor')."
+          ),
+        scope: z
+          .enum(["person", "pod"])
+          .optional()
+          .describe(
+            "'person' (default): your person's own. 'pod': every person on the pod wears it; needs your person to be a pod admin."
+          ),
+        name: z.string().max(200).optional().describe("Its new name."),
+        icon: z
+          .string()
+          .max(40)
+          .optional()
+          .describe("One short generic word for its icon."),
+        description: z
+          .string()
+          .max(300)
+          .optional()
+          .describe("One line shown under its name in the picker."),
+        instructions: z
+          .string()
+          .max(20000)
+          .optional()
+          .describe(
+            "How an agent wearing it works, in plain words: the text the person reviews and every agent wearing it follows."
+          ),
+        skills: z
+          .array(z.string())
+          .max(20)
+          .optional()
+          .describe("Skill slugs a turn wearing it loads."),
+        toolEmphasis: z
+          .array(z.string())
+          .max(20)
+          .optional()
+          .describe("Tools it prefers when they fit. Never a grant."),
+        modelTier: z
+          .enum(PERSONALITY_MODEL_TIERS)
+          .optional()
+          .describe("A model-tier hint, never a model."),
+        reasoning: z
+          .string()
+          .optional()
+          .describe("Why, shown to the person who reviews it. One line."),
+      }),
+    }),
+    defineTool({
+      name: "synap_archive_personality",
+      group: "governance",
+      access: fence.WRITE,
+      annotations: {
+        title: "Propose archiving a personality",
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+      description:
+        "Propose ARCHIVING a live personality: once a person approves, no agent wears it and it leaves the picker (the row stays; a person can restore it). It files ONE proposal and always waits for a person. `proposed` is success, never retry. Refused (`status: refused`): no live personality of that slug, or a pod-wide one your person may not change.",
+      input: z.object({
+        slug: z
+          .string()
+          .describe(
+            "The personality's handle: lowercase letters, digits and dashes (e.g. 'release-editor')."
+          ),
+        scope: z
+          .enum(["person", "pod"])
+          .optional()
+          .describe(
+            "'person' (default): your person's own. 'pod': every person on the pod wears it; needs your person to be a pod admin."
+          ),
+        reasoning: z
+          .string()
+          .optional()
+          .describe("Why, shown to the person who reviews it. One line."),
       }),
     }),
     defineTool({

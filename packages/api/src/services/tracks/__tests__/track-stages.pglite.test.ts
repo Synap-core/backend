@@ -808,10 +808,10 @@ describe("M5 stage history", () => {
     const counts = Object.fromEntries(
       view.stages.map((s) => [s.key, s.sessionCount])
     );
-    // One human session at build. The agent-started session at discover is
-    // still an undecided agent DRAFT (origin agent, no triage receipt): the
-    // project path's default lens hides it, so its stage does not count it.
-    expect(counts).toEqual({ discover: 0, build: 1, ship: 0 });
+    // One human session at build, and one at discover: the agent-started one,
+    // born open (decision 6207d8da, `born-open.ts`), so the project path's
+    // default lens lists it and its stage counts it.
+    expect(counts).toEqual({ discover: 1, build: 1, ship: 0 });
   });
 
   it("counts the PROJECT PATH's set: my session counts; another member's session and an undecided agent draft are not listed there, so not counted", async () => {
@@ -833,7 +833,9 @@ describe("M5 stage history", () => {
       (await getTrack(stageTrack, human))!,
       human
     );
-    expect(view.stages.find((s) => s.key === "discover")!.sessionCount).toBe(1);
+    // Mine, plus the born-open agent session above; not theirs, and not the
+    // raw row with no triage receipt (an agent's draft).
+    expect(view.stages.find((s) => s.key === "discover")!.sessionCount).toBe(2);
   });
 });
 

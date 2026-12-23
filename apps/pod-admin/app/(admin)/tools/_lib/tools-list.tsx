@@ -303,9 +303,7 @@ function ToolCard({ item, where }: { item: ToolItem; where: string }) {
       Icon={item.type === "capability" ? CapabilityIcon : SkillIcon}
       title={item.name}
       chip={chip}
-      description={
-        readableDescription(item.description) ?? t("card.noDescription")
-      }
+      description={readableDescription(item.description) ?? undefined}
       foot={
         <>
           <StatusPill {...item.status} />

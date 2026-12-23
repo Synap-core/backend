@@ -902,9 +902,7 @@ export function serializeEmbed(input: EmbedInput): string {
       );
     }
   }
-  const fallback = (input.fallback ?? "")
-    .replace(/^\s*\n/, "")
-    .replace(/\s+$/, "");
+  const fallback = (input.fallback ?? "").replace(/^\s*\n/, "").trimEnd();
   if (fallback) assertSelfContainedBody(fallback, "An embed fallback");
 
   const hasProps = !!input.props && Object.keys(input.props).length > 0;
@@ -969,7 +967,7 @@ export function serializeColumns(input: ColumnsInput): string {
     throw new EmbedSerializeError("A columns block needs at least one column.");
   }
   const columns = input.columns.map((column, i) => {
-    const body = column.body.replace(/^\s*\n/, "").replace(/\s+$/, "");
+    const body = column.body.replace(/^\s*\n/, "").trimEnd();
     if (body) assertSelfContainedBody(body, `Column ${i + 1}`);
     const colons = Math.max(
       column.colons ?? 0,

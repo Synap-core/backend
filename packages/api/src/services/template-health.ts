@@ -765,6 +765,40 @@ export async function templateApplyWarningFor(
   });
 }
 
+/**
+ * Is this space CURRENT: up to date with its own template and with every pack
+ * switched on over it? What a question's `resolvesWhen: template:<space>` and
+ * its Wait read. Proven only: `false` when the space is gone, follows no
+ * template, or its catalog version is not known (nothing to compare is not
+ * "current"). A pack the template catalog does not know is skipped, since the
+ * ledger also records packs that were never templates.
+ */
+export async function isSpaceTemplateCurrent(
+  workspaceId: string
+): Promise<boolean> {
+  const [row] = await db
+    .select({ settings: workspaces.settings })
+    .from(workspaces)
+    .where(eq(workspaces.id, workspaceId))
+    .limit(1);
+  const state = readTemplateState(row?.settings);
+  if (!row || !state?.slug) return false;
+  const catalog = await resolveTemplateCatalog(templateSlugsOf(row.settings));
+  const upToDate = (h: {
+    installedVersion: string | null;
+    latestVersion: string | null;
+    drifted: boolean;
+  }) => !!h.installedVersion && !!h.latestVersion && !h.drifted;
+  return (
+    upToDate(
+      templateHealthFor(state.slug, state.version, catalog, row.settings)
+    ) &&
+    overlayHealthFor(row.settings, catalog)
+      .filter((o) => !o.off && o.latestVersion)
+      .every(upToDate)
+  );
+}
+
 // ─── Data changes an update is held for ─────────────────────────────────────
 
 /**

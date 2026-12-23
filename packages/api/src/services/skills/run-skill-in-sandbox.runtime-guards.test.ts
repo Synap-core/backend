@@ -369,6 +369,14 @@ describe("callProvider's baseUrlOverride is a host the skill may reach", () => {
     expect(h.trigger).toHaveBeenCalledTimes(1);
   });
 
+  it("a path over 2048 characters is refused before the provider is called", async () => {
+    await bridgesFor().callProvider("google", "GET", "/" + "a".repeat(2047));
+    await expect(
+      bridgesFor().callProvider("google", "GET", "/" + "a".repeat(2048))
+    ).rejects.toThrow(/path is longer than 2048 characters/);
+    expect(h.trigger).toHaveBeenCalledTimes(1);
+  });
+
   it("no override: no host read, the call goes as before", async () => {
     await bridgesFor().callProvider("google", "GET", "/x");
     expect(h.verbReads).toBe(0);

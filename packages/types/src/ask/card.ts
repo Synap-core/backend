@@ -460,6 +460,9 @@ export function describeResolvesWhen(
   }
   const name = opts.name?.trim() ?? "";
   const named = name ? "yes" : "no";
+  if (target.kind === "template") {
+    return t("ask.resolvesWhen.spaceCurrent", { named, name });
+  }
   if (target.kind === "wait") {
     // The stored slot is a KEY or a label: never shown, only a resolved name.
     return target.ref.kind === "answer"
@@ -594,6 +597,8 @@ export function describeAskClosed(
   switch (target.kind) {
     case "date":
       return t("ask.closedBy.date", { time });
+    case "template":
+      return t("ask.closedBy.spaceCurrent", { named, name, time });
     case "wait":
       return target.ref.kind === "answer"
         ? t("ask.closedBy.answered", { named, name, to, time })

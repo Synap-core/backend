@@ -41,12 +41,69 @@ describe("readSheetParams", () => {
       clientId: "app_x",
       returnTo: "u",
       expectedRevision: null,
+      state: null,
     });
     expect(readSheetParams({ sheet: "1" })).toEqual({
       clientId: null,
       returnTo: null,
       expectedRevision: null,
+      state: null,
     });
+  });
+
+  it("keeps a well-formed state, drops any other", () => {
+    const st = "aB3_-aB3_-aB3_-aB3_";
+    expect(readSheetParams({ sheet: "1", state: st })?.state).toBe(st);
+    for (const bad of [
+      "short",
+      "has space in it 1234",
+      "x".repeat(129),
+      "<script>alert(1)</script>",
+    ])
+      expect(readSheetParams({ sheet: "1", state: bad })?.state).toBeNull();
+  });
+});
+
+describe("state: the app's one-time value comes back as is", () => {
+  const ST = "s".repeat(24);
+  it("rides the message and the redirect of a trusted app", () => {
+    const h = handoffFor({
+      id: ID,
+      status: "approved",
+      target: trusted,
+      returnTo: URIS[0]!,
+      state: ST,
+    });
+    expect(h.post?.message).toEqual({
+      type: "synap:proposal-decided",
+      id: ID,
+      status: "approved",
+      state: ST,
+    });
+    expect(h.redirect).toBe(
+      `${URIS[0]}?synap_proposal=${ID}&status=approved&state=${ST}`
+    );
+  });
+  it("is absent when the link carried none", () => {
+    const h = handoffFor({
+      id: ID,
+      status: "rejected",
+      target: trusted,
+      returnTo: URIS[0]!,
+    });
+    expect(h.post?.message).not.toHaveProperty("state");
+    expect(h.redirect).not.toContain("state=");
+  });
+  it("never makes an untrusted app hear anything", () => {
+    expect(
+      handoffFor({
+        id: ID,
+        status: "approved",
+        target: { trusted: false },
+        returnTo: URIS[0]!,
+        state: ST,
+      })
+    ).toEqual({ post: null, redirect: null });
   });
 });
 

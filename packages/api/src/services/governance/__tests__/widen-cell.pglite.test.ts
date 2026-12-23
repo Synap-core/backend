@@ -107,6 +107,7 @@ const TABLES = [
   "projects",
   "projectMembers",
   "proposals",
+  "eventOutbox",
 ] as const;
 
 beforeEach(async () => {

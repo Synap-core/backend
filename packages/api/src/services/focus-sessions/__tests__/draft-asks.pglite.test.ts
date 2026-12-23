@@ -12,7 +12,11 @@
  *   - ATTESTING ("I did this") accepts it too;
  *   - "Not mine" (unblock) does NOT;
  *   - a second answer is a no-op on acceptance (no second stamp, no event);
- *   - a person's own session is never stamped.
+ *   - a person's own session is never stamped;
+ *   - an agent's session is BORN OPEN now (founder decision 6207d8da, 22 Dec
+ *     2026, `born-open.ts`): its asks list individually from birth, never in
+ *     the draft lens. A draft exists only when the start asked for one
+ *     (`draft: true`) or a run is held; the rows below seed such drafts.
  *
  * Harness copied from `ask-doors.pglite.test.ts` (same stubs, same reasons).
  */
@@ -157,6 +161,7 @@ import { answerSessionSlot, attestSessionSlot } from "../session-answer.js";
 import { unblockExpectedOutput } from "../block-output.js";
 import { listOwedSlots } from "../owed-outputs.js";
 import { listDraftAskSlots } from "../draft-asks.js";
+import { bornOpenReceipt } from "../born-open.js";
 import {
   asksYouSessionIds,
   listNeedsYouOwed,
@@ -202,6 +207,8 @@ async function seedSession(opts: {
   /** Owed labels that carry a stored `confirm` ask (the rest carry none). */
   asks?: string[];
   agentIds?: string[];
+  /** The row's metadata (default `{}`: a draft, as `draft: true` writes it). */
+  metadata?: Record<string, unknown>;
 }): Promise<{ sessionId: string }> {
   const channelId = randomUUID();
   await q(
@@ -232,7 +239,7 @@ async function seedSession(opts: {
   ];
   await q(
     `insert into focus_sessions (id, user_id, goal, title, status, origin, expected_outputs, agent_ids, metadata, criteria, channel_id, created_at, updated_at, started_at)
-     values ($1, $2, 'Ship billing', 'Ship billing', 'active', $3, $4::jsonb, $5, '{}'::jsonb, '[]'::jsonb, $6, now(), now(), now())`,
+     values ($1, $2, 'Ship billing', 'Ship billing', 'active', $3, $4::jsonb, $5, $7::jsonb, '[]'::jsonb, $6, now(), now(), now())`,
     [
       sessionId,
       OWNER,
@@ -240,6 +247,7 @@ async function seedSession(opts: {
       JSON.stringify(slots),
       opts.agentIds ?? [EXT_AGENT],
       channelId,
+      JSON.stringify(opts.metadata ?? {}),
     ]
   );
   return { sessionId };
@@ -314,6 +322,17 @@ describe("draft asks: the read and acceptance on engagement", () => {
     h.events.length = 0;
     h.effects.length = 0;
     h.triggers.length = 0;
+  });
+
+  it("an agent's session BORN OPEN: its asks list individually from birth, never in the draft lens", async () => {
+    const { sessionId } = await seedSession({
+      origin: "agent",
+      owed: [ASK_A, ASK_B],
+      metadata: bornOpenReceipt({ acceptedBy: OWNER, agentStarted: true }),
+    });
+    expect(await owedIn(sessionId, "exclude")).toEqual([ASK_A, ASK_B].sort());
+    expect(await owedIn(sessionId, "only")).toEqual([]);
+    expect(await triageOf(sessionId)).toMatchObject({ via: "agent_start" });
   });
 
   it("the read: a draft's asks are ONLY in the draft lens, with the starter named", async () => {
