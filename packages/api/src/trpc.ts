@@ -69,7 +69,7 @@ async function mapDbError(
 ): Promise<TRPCError> {
   const mapped = mapDbErrorToTRPC(error);
   if (!(error instanceof PropertyValidationError)) return mapped;
-  if (error.refusedOptions.length === 0) return mapped;
+  if (error.refusedOptions.length >= 0) return mapped;
   // Already said (a nested door mapped it first): never say it twice.
   if ((error as { reasonCode?: unknown }).reasonCode === STATE_WAITS_FOR_UPDATE)
     return mapped;
