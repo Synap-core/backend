@@ -53449,6 +53449,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				tier: string;
 			};
 		}>;
+		removeKeySource: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				sourceId: string;
+			};
+			meta: object;
+			output: {
+				removed: number;
+				success: true;
+			};
+		}>;
 		rereadKind: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				connectionId: string;
