@@ -146,6 +146,8 @@ export interface UpdateEntitiesResult {
   skipped: Array<{
     id: string;
     reason: string;
+    /** The stable code of a typed refusal (`STATE_WAITS_FOR_UPDATE`). */
+    reasonCode?: string;
     proposalId?: string;
     deferred?: true;
   }>;
@@ -156,6 +158,13 @@ export interface UpdateEntitiesResult {
    * what it wrote OUTSIDE the kind's schema.
    */
   unmodeledProperties?: Array<{ id: string; unmodeled: UnmodeledProperty[] }>;
+}
+
+/** The stable code a door's typed refusal carries on its cause, if any. */
+function reasonCodeOf(err: unknown): { reasonCode?: string } {
+  const code = (err as { cause?: { reasonCode?: unknown } } | null)?.cause
+    ?.reasonCode;
+  return typeof code === "string" ? { reasonCode: code } : {};
 }
 
 /**
@@ -286,7 +295,7 @@ export async function updateEntities(
       if (err instanceof TRPCError && err.code === "FORBIDDEN") {
         result.denied.push({ id: item.id, reason });
       } else {
-        result.skipped.push({ id: item.id, reason });
+        result.skipped.push({ id: item.id, reason, ...reasonCodeOf(err) });
       }
     }
   }
@@ -673,7 +682,7 @@ async function fileAlone(params: {
     if (err instanceof TRPCError && err.code === "FORBIDDEN") {
       result.denied.push({ id: item.id, reason });
     } else {
-      result.skipped.push({ id: item.id, reason });
+      result.skipped.push({ id: item.id, reason, ...reasonCodeOf(err) });
     }
   }
 }

@@ -40,6 +40,7 @@ import {
   statusCodeToTRPCCode,
 } from "./utils/error-mappers.js";
 import { isSetupRequiredLike } from "./services/proposals/setup-required-error.js";
+import { recordStateWaits } from "./services/package-updates/state-waits-record.js";
 import {
   STATE_WAITS_FOR_UPDATE,
   stateWaitsHint,
@@ -78,6 +79,11 @@ async function mapDbError(
     });
     if (!hint) return mapped;
     const message = `${mapped.message}. ${hint.sentence}`;
+    recordStateWaits({
+      message,
+      code: STATE_WAITS_FOR_UPDATE,
+      ...(hint.reviewUrl ? { reviewUrl: hint.reviewUrl } : {}),
+    });
     return new TRPCError({
       code: mapped.code,
       message,
