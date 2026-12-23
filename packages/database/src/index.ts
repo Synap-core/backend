@@ -71,6 +71,7 @@ export * from "./utils/profile-slug-precedence.js";
 export * from "./utils/request-write-context.js";
 export * from "./utils/api-usage.js";
 export * from "./utils/server-faults.js";
+export * from "./utils/perf-report.js";
 export * from "./utils/listable-entity.js";
 export * from "./utils/grant-read-hook.js";
 export * from "./utils/exposure-policy-settings.js";
@@ -454,12 +455,14 @@ export {
   reconcileWorkspaceFromDefinition,
   homeTileKey,
   nextWorkspaceCapabilities,
+  templateLinkKey,
+  templateLinkWords,
   sidebarItemKey,
   type ReconcileOptions,
   type ReconcileReport,
   type InstallLayerReport,
 } from "./utils/reconcile-workspace-from-definition.js";
-export { lifecycleRefusalLines } from "./utils/lifecycle-convergence.js";
+export { layerOneUnconvergedLines } from "./utils/lifecycle-convergence.js";
 export {
   FORMER_NAMES_MAX,
   decideTemplateName,
@@ -484,6 +487,7 @@ export {
   addTemplateGiven,
   AUTOMATIONS_LISTED,
   answerTemplateItems,
+  carryFormerNames,
   hasTemplateRecord,
   nextTemplateGiven,
   recordTemplateGiven,
@@ -704,6 +708,7 @@ export {
   type SetRunStatusResult,
 } from "./services/lifecycle/run-status.js";
 export {
+  PAUSED_WITH_PLAYBOOK,
   setAutomationStatus,
   type AutomationColumnsPatch,
   type AutomationStatusWriter,

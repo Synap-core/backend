@@ -40,6 +40,8 @@ import { applyDeclaredStartPage } from "../workspace-start-page.js";
 import { reconcileBaseDefaults } from "./base-defaults.js";
 import {
   planTemplateApply,
+  FIRST_INSTALL_FAILED_STEP,
+  isFirstInstall,
   RESYNC_FAILED_STEP,
   type TemplateApplyAction,
 } from "./plan.js";
@@ -263,8 +265,10 @@ export async function applyLayerOne(
     adoptWorkspaceId,
   } = input;
 
-  // The template gave a space being born everything it declares. Read by the
-  // re-sync itself (dry), so birth and update name an item the same way. A
+  // What the template gave a space being born: what is THERE once it is built,
+  // read by the re-sync itself (dry), so birth and update name an item the same
+  // way. An item the build did not make is left off: listed, it would read as
+  // removed and stay hidden; left off, the next pass brings it as new. A
   // failure costs only the record: the next pass writes it, as on an older space.
   const recordBirth = async (workspaceId: string): Promise<void> => {
     if (!packageSlug) return;
@@ -281,7 +285,7 @@ export async function applyLayerOne(
       await recordTemplateGiven(db, {
         workspaceId,
         packageSlug,
-        seen: items,
+        seen: { ...items, added: {}, left: {} },
         install: true,
       });
     } catch (err) {
@@ -458,14 +462,15 @@ export async function applyLayerOne(
         userId,
         definition: resyncDefinition,
         installedByPackage: packageSlug,
-        // Adopting a space the template never touched is its first install.
-        accepted:
-          adopting && !hasTemplateRecord(target.settings, packageSlug)
-            ? "install"
-            : "update",
         // An adopted space keeps the capabilities it had before it was this
         // template's; a later update converges them to the template.
         ...(action.reason === "adopt" ? { mergeCapabilities: true } : {}),
+        // An update of a built space shares nothing new with it.
+        accepted:
+          isFirstInstall(action) &&
+          !hasTemplateRecord(target.settings, packageSlug)
+            ? "install"
+            : "update",
       });
     } catch (err) {
       // The space exists: record the layer-1 failure honestly, then surface
@@ -478,7 +483,9 @@ export async function applyLayerOne(
         {
           state: "failed",
           failedLayer: 1,
-          failedStep: RESYNC_FAILED_STEP,
+          failedStep: isFirstInstall(action)
+            ? FIRST_INSTALL_FAILED_STEP
+            : RESYNC_FAILED_STEP,
           completedSteps: null,
           error: (err instanceof Error ? err.message : String(err)).slice(
             0,

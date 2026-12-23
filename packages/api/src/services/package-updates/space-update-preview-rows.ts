@@ -47,6 +47,8 @@ export interface SpaceUpdateChanges {
   playbooksUpdated: Array<{ name: string; fields: string[] }>;
   /** Fields edited on this space: kept, never overwritten. */
   playbooksKept: Array<{ name: string; fields: string[] }>;
+  /** The template's playbooks whose name one here already has: left as it is. */
+  playbooksYours?: string[];
   /** Names the template changed. Absent on a preview stored before it was read. */
   names?: TemplateNameChange[];
   /** Removed here, or widening who reaches a type: only a person's own tick. */
@@ -55,6 +57,10 @@ export interface SpaceUpdateChanges {
   choicesChanged?: string[];
   /** Kinds that get their path (the field that says where a record stands). */
   pathsAdded?: Array<{ kind: string; field: string }>;
+  /** The rest of what the update writes on the space, one line each. */
+  alsoChanged?: string[];
+  /** Tools, skills, rules, loops, cells and actions (`layer-two-lines.ts`). */
+  layerTwo?: { applied: string[]; replaced: string[] };
 }
 
 export interface SpaceUpdatePreview {
@@ -219,6 +225,22 @@ export function spaceUpdatePreviewRows(
       c.choicesChanged
     );
   }
+  if (c.alsoChanged?.length) {
+    changed = true;
+    row("alsoChanged", "Also added or changed", c.alsoChanged);
+  }
+  if (c.layerTwo?.applied.length) {
+    changed = true;
+    row("layerTwo", "Also set up from the template", c.layerTwo.applied);
+  }
+  if (c.layerTwo?.replaced.length) {
+    changed = true;
+    row(
+      "layerTwoReplaced",
+      "Replaced by the template's copy (this space's differs)",
+      c.layerTwo.replaced
+    );
+  }
   if (c.fieldsLeft.length > 0) {
     changed = true;
     row(
@@ -270,6 +292,14 @@ export function spaceUpdatePreviewRows(
       "playbooksKept",
       "Playbook edits kept",
       c.playbooksKept.map((p) => `${p.name} (${fieldList(p.fields)})`)
+    );
+  }
+  if (c.playbooksYours?.length) {
+    changed = true;
+    row(
+      "playbooksYours",
+      "Playbooks not added: you already have one of this name",
+      c.playbooksYours
     );
   }
   if (!changed)

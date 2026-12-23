@@ -43,7 +43,8 @@
  *   • Views are find-or-create-by-name (the create path blind-inserts → would
  *     duplicate every run); bento/flow views are skipped here (a bento comes
  *     only from the create path, when the template declares one).
- *   • Settings (capabilities/subtype/visibility) are merged additively.
+ *   • Settings (capabilities/subtype) are merged additively. Who can see the
+ *     space (`workspaceVisibility`) is never written: only its creation sets it.
  *
  * `dryRun: true` computes the full diff without writing — use it to preview.
  */
@@ -51,6 +52,7 @@
 import { createHash } from "crypto";
 import {
   accessKey,
+  carryFormerNames,
   recordTemplateGiven,
   templateItemKey,
   type TemplateItemLeft,
@@ -153,6 +155,10 @@ import {
   WebhookSourceDeclarationError,
 } from "./webhook-source-declaration.js";
 import { readLegacyBlock } from "@synap-core/types/blocks";
+import {
+  humanizeToken,
+  resolvePackageFieldLabel,
+} from "@synap-core/types/vocabulary";
 
 const logger = createLogger({ module: "reconcile-workspace-from-definition" });
 
@@ -183,6 +189,12 @@ export interface ReconcileOptions {
    */
   mergeCapabilities?: boolean;
   /**
+   * The profiles created so far by one pass over several spaces (a pod start).
+   * This call adds what it creates; what is in it is shared with every space
+   * of the pass that declares it.
+   */
+  createdInPass?: Set<string>;
+  /**
    * The template IDENTITY to bind to the reconciled space (an explicit
    * install-onto-existing, the boot pass). Never the version: the stamp says
    * "converged", which this layer-1 pass alone cannot earn — it is written
@@ -206,9 +218,12 @@ export interface ReconcileOptions {
    *               `waiting`) and left as it is.
    *   "update"  — an update of what the space has. It brings the rest, except
    *               an item a person removed, one nobody can tell about, and a
-   *               type that would widen who reaches it: each needs its own yes
-   *               (`answerTemplateItems`).
-   *   "install" — the first time the template lands here: everything.
+   *               type of another space, which this one cannot use: each
+   *               needs its own yes (`answerTemplateItems`). Such a type is
+   *               left out with the views and the menu items on it, and said in
+   *               `profiles.leftOut` too.
+   *   "install" — the first time the template lands here: everything, and the
+   *               types it declares are shared with this space.
    *
    * Absent unless a caller says so: a new start path cannot apply by accident.
    */
@@ -301,6 +316,15 @@ export interface ReconcileReport {
     reused: string[];
     /** Existing workspace-scoped profiles promoted to shared to resolve-and-share. */
     promoted: string[];
+    /**
+     * Declared kinds and roles that exist on the pod and this space cannot
+     * use, left that way (see `ReconcileOptions.accepted`). Absent = none.
+     */
+    leftOut?: Array<{
+      slug: string;
+      name: string;
+      reason: "not-in-this-space" | "limited-to-a-space";
+    }>;
     /**
      * Slugs where an existing same-slug profile was found but could NOT be
      * safely promoted (another user's private row, or the pod-wide slug seat is
@@ -479,6 +503,11 @@ export interface ReconcileReport {
   /** Changes to what the space holds that wait for a yes, one line each. */
   waiting: string[];
   /**
+   * What an accepted pass brings or changes that no other list of this report
+   * names, one line each: a dry run's are shown to the person before their yes.
+   */
+  alsoChanged: string[];
+  /**
    * Relation defs seeded create-if-missing (keyed on `slug`), carrying full
    * metadata (description/isDirectional/uiHints). DISTINCT from `entityLinks`,
    * which reuses the def that resolves for a slug and creates one only when
@@ -496,6 +525,34 @@ export interface ReconcileReport {
    */
   layers?: InstallLayerReport[];
 }
+
+type TemplateLink = NonNullable<
+  WorkspaceDefinitionInput["entityLinks"]
+>[number];
+type TemplateNamesOf = Pick<
+  WorkspaceDefinitionInput,
+  "profiles" | "relationDefs"
+>;
+const templateKindName = (definition: TemplateNamesOf, slug: string): string =>
+  definition.profiles?.find((p) => p.slug === slug)?.displayName ??
+  humanizeToken(slug);
+const templateRelationName = (
+  definition: TemplateNamesOf,
+  slug: string
+): string =>
+  definition.relationDefs?.find((d) => d.slug === slug)?.displayName ??
+  humanizeToken(slug);
+
+/** The key of a link on a report (`entityLinks`). */
+export const templateLinkKey = (link: TemplateLink): string =>
+  `${link.sourceProfileSlug}->${link.targetProfileSlug}:${link.type}`;
+
+/** A link between two types, by the names the template gives them. */
+export const templateLinkWords = (
+  definition: TemplateNamesOf,
+  link: TemplateLink
+): string =>
+  `"${templateKindName(definition, link.sourceProfileSlug)}" to "${templateKindName(definition, link.targetProfileSlug)}" (${templateRelationName(definition, link.type)})`;
 
 /** A live view row, narrowed to what definition view-reference resolution reads. */
 export interface ViewRefCandidate {
@@ -520,13 +577,6 @@ export function homeTileKey(b: Record<string, unknown>): string {
   return block?.kind === "cell"
     ? `${block.cellKey ?? block.instanceId}:${JSON.stringify(block.props ?? {})}`
     : `${String(b.widgetType ?? b.cellKey)}:${JSON.stringify(b.config ?? b.props ?? {})}`;
-}
-
-/** A Home block as the record of what a template gave lists it. */
-function homeItemKey(b: Record<string, unknown>): string {
-  return templateItemKey.home(
-    b.kind === "view" ? `view:${String(b.viewId)}` : homeTileKey(b)
-  );
 }
 
 /** A sidebar item's identity: what the additive sidebar union dedupes on. */
@@ -673,6 +723,28 @@ export async function reconcileWorkspaceFromDefinition(
     );
   }
 
+  const normalizedViews = (definition.views ?? [])
+    .map((v) => ({ ...v, name: v.name ?? v.displayName ?? "" }))
+    .filter((v) => v.name.length > 0);
+  const formerViewNames = sureFormerNames(
+    normalizedViews.map((v) => ({
+      name: v.name,
+      formerNames: readFormerNames(v.formerNames),
+    }))
+  );
+  const templateViews = normalizedViews.flatMap((v, i) =>
+    formerViewNames[i]!.length > 0
+      ? [{ name: v.name, formerNames: formerViewNames[i]! }]
+      : []
+  );
+  /** What the template calls the view a block or a menu item shows. */
+  const viewNameOf = (ref: { viewSlug?: string; viewName?: string }): string =>
+    normalizedViews.find((v) => !!ref.viewSlug && v.slug === ref.viewSlug)
+      ?.name ??
+    ref.viewName ??
+    ref.viewSlug ??
+    "";
+
   const report: ReconcileReport = {
     workspaceId,
     dryRun,
@@ -700,16 +772,18 @@ export async function reconcileWorkspaceFromDefinition(
     layout: { sidebarItemsAdded: [], primarySurfaceChanged: false },
     automations: { created: [], updated: [], skipped: [] },
     commands: { created: [], skipped: [] },
-    items: { held: {}, added: {}, left: {} },
+    items: { held: {}, added: {}, left: {}, views: templateViews },
     waiting: [],
+    alsoChanged: [],
     relationDefs: { created: [], skipped: [] },
   };
 
   const { accepted } = opts;
   const installer = opts.installedByPackage ?? opts.packageSlug;
-  const record = installer
+  const stored = installer
     ? (ws.settings as WorkspaceSettings | null)?.templateGiven?.[installer]
     : undefined;
+  const record = stored && carryFormerNames(stored, templateViews);
   const hold = (key: string, label = "") => {
     report.items.held[key] = label;
   };
@@ -717,34 +791,57 @@ export async function reconcileWorkspaceFromDefinition(
     report.items.left[key] = { why, label };
     return false;
   };
+  /** Only a person's own yes brings such an item back; null = it is new. */
+  const whyLeft = (key: string): "removed" | "unsure" | null => {
+    if (accepted === "install" || !installer) return null;
+    if (!record || record.unsure.includes(key)) return "unsure";
+    return key in record.given ? "removed" : null;
+  };
+  const declaredKind = (slug: string) =>
+    (definition.profiles ?? []).find((p) => p.slug === slug);
+  const kindName = (slug: string) => templateKindName(definition, slug);
+  /** `"Field" (Type)`, by the names the template gives them. */
+  const fieldName = (kind: string, slug: string): string =>
+    `"${
+      declaredKind(kind)?.properties?.find((p) => p.slug === slug)?.label ??
+      declaredKind(kind)?.propertyDefs?.find((p) => p.slug === slug)?.uiHints
+        ?.label ??
+      humanizeToken(slug)
+    }" (${kindName(kind)})`;
+  const relationName = (slug: string) => templateRelationName(definition, slug);
   /** May this pass add an item the space lacks? Lists it either way. */
   const mayAdd = (
     key: string,
     what: "type" | "other",
     label: string,
-    value = ""
+    /** No other list of the report names it: `alsoChanged` does. */
+    unlisted = false
   ): boolean => {
-    if (accepted !== "install" && installer) {
-      if (!record || record.unsure.includes(key))
-        return leave(key, "unsure", label);
-      if (key in record.given) return leave(key, "removed", label);
-    }
+    const why = whyLeft(key);
+    if (why) return leave(key, why, label);
     if (!accepted && what === "other") return leave(key, "waits", label);
-    report.items.added[key] = value;
+    report.items.added[key] = "";
+    if (accepted && unlisted) report.alsoChanged.push(label);
     return true;
   };
-  /** May this pass change what the space holds? Lists the change if not. */
-  const mayChange = (line: string): boolean => {
+  /**
+   * May this pass change what the space holds? Lists the change either way:
+   * before a yes as waiting, with one as what the yes changes.
+   */
+  const mayChange = (line: string, listed = false): boolean => {
     if (!accepted) report.waiting.push(line);
+    else if (!listed) report.alsoChanged.push(line);
     return !!accepted;
   };
 
-  // ── 1. Settings merge (capabilities / subtype / visibility) ────────────────
+  // ── 1. Settings merge (capabilities / subtype) ─────────────────────────────
+  // `workspaceVisibility` is not here on purpose: a template chooses it for the
+  // space it CREATES (`createWorkspaceFromDefinition`). From then on it is the
+  // people's setting, and no pass over an existing space writes it, not even
+  // when none is stored (absent reads as "members").
   const settingsPatch: Partial<WorkspaceSettings> = {};
   if (definition.workspaceSubtype)
     settingsPatch.workspaceSubtype = definition.workspaceSubtype;
-  if (definition.workspaceVisibility)
-    settingsPatch.workspaceVisibility = definition.workspaceVisibility;
   const nextCapabilities = nextWorkspaceCapabilities(
     (ws.settings as WorkspaceSettings | null)?.workspaceCapabilities,
     definition.workspaceCapabilities,
@@ -772,14 +869,14 @@ export async function reconcileWorkspaceFromDefinition(
   // `source: "template"`), never a durable lie; the version stamp below is
   // unchanged by this field.
   const intent = projectTemplateIntent(definition.intent);
-  const stored = ws.settings as WorkspaceSettings | null;
+  const storedSettings = ws.settings as WorkspaceSettings | null;
   if (intent) {
     settingsPatch.intent = intent;
   } else if (
-    stored?.intent?.source === "template" &&
+    storedSettings?.intent?.source === "template" &&
     opts.packageSlug &&
-    typeof stored.packageSlug === "string" &&
-    stored.packageSlug !== opts.packageSlug
+    typeof storedSettings.packageSlug === "string" &&
+    storedSettings.packageSlug !== opts.packageSlug
   ) {
     settingsPatch.intent = null;
   }
@@ -788,13 +885,21 @@ export async function reconcileWorkspaceFromDefinition(
   // The version stamp is NOT this pass's to write (see `packageSlug`).
   const identityKeys = opts.packageSlug ? ["packageSlug"] : [];
   const live = (ws.settings ?? {}) as Record<string, unknown>;
-  const settingsDiffer = Object.entries(settingsPatch).some(
+  const settingsMoved = Object.entries(settingsPatch).filter(
     ([key, value]) =>
       stableStringify(live[key] ?? null) !== stableStringify(value ?? null)
   );
-  if (settingsDiffer && !mayChange("The space's settings"))
-    for (const key of Object.keys(settingsPatch))
-      delete (settingsPatch as Record<string, unknown>)[key];
+  for (const [key, value] of settingsMoved) {
+    const label = `Space setting "${resolvePackageFieldLabel(key)}"`;
+    const to = Array.isArray(value)
+      ? value.join(", ")
+      : typeof value === "string"
+        ? value
+        : (value as WorkspaceSettings["intent"])?.label;
+    if (!mayChange(`${label}: ${to || "none"}`))
+      for (const k of Object.keys(settingsPatch))
+        delete (settingsPatch as Record<string, unknown>)[k];
+  }
   if (Object.keys(settingsPatch).length > 0 || identityKeys.length > 0) {
     report.settings.merged = [...Object.keys(settingsPatch), ...identityKeys];
     if (!dryRun && Object.keys(settingsPatch).length > 0)
@@ -851,9 +956,14 @@ export async function reconcileWorkspaceFromDefinition(
         "reconcile: space brief fields the user owns differ from the template — left alone"
       );
     }
+    const briefMoved = Object.entries(convergence.outcomes)
+      .filter(([, o]) => o === "written" || o === "updated" || o === "removed")
+      .map(([field]) => resolvePackageFieldLabel(field));
     if (
       (convergence.next || convergence.nextSeed) &&
-      mayChange("The space's brief") &&
+      // Only a stamp moves: nobody would see a change.
+      (!convergence.next ||
+        mayChange(`The space's brief: ${briefMoved.join(", ")}`)) &&
       !dryRun
     ) {
       const wrote = await workspaceRepo.replaceSpaceBrief(
@@ -874,6 +984,8 @@ export async function reconcileWorkspaceFromDefinition(
   // Not `marketSource`: the updates list would read each view as a package.
   const profileMap: Record<string, string> = {};
   const foreignProfileSlugs = new Set<string>();
+  const leftOutSlugs = new Set<string>();
+  const createdInPass = opts.createdInPass ?? new Set<string>();
   for (const profile of definition.profiles ?? []) {
     // Same normalization as the create door — through the ONE shared, typed,
     // case-insensitive door. A local uppercase-keyed map here is what silently
@@ -919,6 +1031,7 @@ export async function reconcileWorkspaceFromDefinition(
     // create-from-definition): resolve-and-share an existing profile (grant, or
     // promote a same-user workspace profile to shared) rather than mint a
     // duplicate; a profileKind mismatch is a CONFLICT that skips the merge.
+    const kindKey = templateItemKey.kind(profile.slug);
     const lookup = {
       slug: profile.slug,
       declaredScope: scope,
@@ -927,14 +1040,38 @@ export async function reconcileWorkspaceFromDefinition(
       declaredKind: profile.profileKind,
       workspaceId,
       actorUserId: userId,
+      createdInPass,
+      existing:
+        accepted === "install" ||
+        (accepted && accessKey(kindKey) in (record?.given ?? {}))
+          ? ("share" as const)
+          : ("leave" as const),
     };
-    // Read first: reusing a row can widen who reaches it, or revive one.
+    // Read first: a row somebody deleted here is not revived unasked.
     let resolution = await resolveProfileForApply(profileRepo, {
       ...lookup,
       dryRun: true,
     });
+    if (resolution.leftOut) {
+      leftOutSlugs.add(profile.slug);
+      // It lives in another space: this one was never given it, whatever the
+      // number of starts. Its fields are that space's, and are not recorded.
+      leave(
+        kindKey,
+        "access",
+        `"${profile.displayName ?? profile.slug}" can be used in this space`
+      );
+      (report.profiles.leftOut ??= []).push({
+        slug: profile.slug,
+        name: profile.displayName ?? profile.slug,
+        reason: resolution.leftOut,
+      });
+      continue;
+    }
     if (resolution.conflict) {
       report.profiles.conflicts.push(resolution.conflict);
+      // A type somebody deleted: nothing is made to show it.
+      if (resolution.conflict.retired) leftOutSlugs.add(profile.slug);
       // Never overlay onto (or mutate) a different-kind profile — skip entirely.
       continue;
     }
@@ -943,33 +1080,12 @@ export async function reconcileWorkspaceFromDefinition(
     // applied to the live row.
     if (resolution.scopeConflict)
       report.profiles.scopeConflicts.push(resolution.scopeConflict);
-    const kindKey = templateItemKey.kind(profile.slug);
-    const { needs } = resolution;
-    if (resolution.profile && needs !== "revival") {
-      if (
-        needs === "access" &&
-        accepted !== "install" &&
-        !(accepted && accessKey(profile.slug) in (record?.given ?? {}))
-      ) {
-        leave(
-          accessKey(profile.slug),
-          "access",
-          `Use the existing type "${profile.displayName}" in this space`
-        );
-        // A row of another space is not ours to add to. A system role is
-        // reachable here already: only the grant waits.
-        if (resolution.profile.scope !== "system") continue;
-        hold(kindKey);
-      } else {
-        hold(kindKey);
-        if (!dryRun)
-          resolution = await resolveProfileForApply(profileRepo, lookup);
-      }
-    } else {
-      if (!mayAdd(kindKey, "type", `Type "${profile.displayName}"`)) continue;
-      if (!dryRun)
-        resolution = await resolveProfileForApply(profileRepo, lookup);
+    if (resolution.profile && !resolution.revived) hold(kindKey);
+    else if (!mayAdd(kindKey, "type", `Type "${profile.displayName}"`)) {
+      leftOutSlugs.add(profile.slug);
+      continue;
     }
+    if (!dryRun) resolution = await resolveProfileForApply(profileRepo, lookup);
     let resolved = resolution.profile;
     /** This pass brings the type: it arrives whole. */
     const isNew = !resolved;
@@ -1016,7 +1132,7 @@ export async function reconcileWorkspaceFromDefinition(
       if (resolution.promotionDeferred)
         report.profiles.deferred.push(profile.slug);
       if (!dryRun) {
-        resolved = await profileRepo.create({
+        const created: Parameters<ProfileRepository["create"]>[0] = {
           slug: profile.slug,
           // Installed by a workspace definition; the workspace is the owner
           // whose removal should retire it.
@@ -1056,11 +1172,18 @@ export async function reconcileWorkspaceFromDefinition(
           // above) — a category change on an existing profile is a definition
           // edit that reconcile does not retro-apply.
           roleCategory: profile.roleCategory,
+        };
+        // Created and shared with its space in ONE transaction: a kind stored
+        // without its share would read as "exists, not used here" to the next
+        // pass, and be left out of the very space that made it.
+        resolved = await dbConn.transaction(async (tx) => {
+          const repo = new ProfileRepository(tx as unknown as typeof dbConn);
+          const row = await repo.create(created);
+          if (resolution.createScope === "shared")
+            await repo.grantAccess(row.id, workspaceId, userId);
+          return row;
         });
-        if (resolution.createScope === "shared")
-          await profileRepo
-            .grantAccess(resolved.id, workspaceId, userId)
-            .catch(() => {});
+        createdInPass.add(resolved.id);
       } else {
         // dry-run: we can't resolve an id; still report property diffs below as
         // "added" since the profile (and therefore all its props) would be new.
@@ -1086,10 +1209,14 @@ export async function reconcileWorkspaceFromDefinition(
     // gates it — this pass runs every boot and the comparator is the stored
     // value itself (IS DISTINCT FROM), so there is no stamp to outrun.
     const presentation = declaredProfilePresentation(profile);
-    if (presentation && !dryRun && (accepted || isNew)) {
-      if (await setProfilePresentation(dbConn, resolved.id, presentation))
-        (report.profiles.presentations ??= []).push(profile.slug);
-    }
+    if (
+      presentation &&
+      (await setProfilePresentation(dbConn, resolved.id, presentation, {
+        dryRun: dryRun || !(accepted || isNew),
+      })) &&
+      (isNew || mayChange(`How "${profile.displayName}" looks`))
+    )
+      (report.profiles.presentations ??= []).push(profile.slug);
 
     // Property-defs. Reused pod-wide profile → add as WORKSPACE OVERLAY; freshly
     // created profile → base def (workspace_id null; profile row carries scope).
@@ -1268,7 +1395,10 @@ export async function reconcileWorkspaceFromDefinition(
               merged.some((v, idx) => v !== liveEnum[idx]);
             if (
               changed &&
-              mayChange(`States of "${prop.label}" (${profile.displayName})`)
+              mayChange(
+                `States of "${prop.label}" (${profile.displayName})`,
+                true
+              )
             ) {
               if (!dryRun) {
                 // Write the STORED TRUTH. This is the key
@@ -1354,22 +1484,42 @@ export async function reconcileWorkspaceFromDefinition(
     // (and a system kind like `deal` on a first one), so it is declared too —
     // but never replaces a lifecycle it already has (`keepExisting`: a reused
     // one keeps its own; appending to it is the overlay path, deferred C9).
-    if (lifecycleFolded && profile.lifecycle && dryRun) {
+    // On a type the space has, its path and its first status are a change a
+    // person sees: a start lists them, an accepted update brings them.
+    const mayDeclare = !!accepted || isNew;
+    if (
+      lifecycleFolded &&
+      profile.lifecycle &&
+      !isNew &&
+      (dryRun || !accepted)
+    ) {
+      const { property, initialStatus } = profile.lifecycle;
       const links = await profilePropRepo.getByProfile(resolved.id);
+      const path = links.find((l) => l.isLifecycle);
+      if (!path) mayChange(`The path of "${profile.displayName}"`, true);
       if (
-        !links.some((l) => l.isLifecycle) &&
-        (isNew || mayChange(`The path of "${profile.displayName}"`))
+        initialStatus &&
+        (!path ||
+          (path.defaultValue == null &&
+            (await propDefRepo.getManyByIds([path.propertyDefId])).get(
+              path.propertyDefId
+            )?.slug === property))
       )
+        mayChange(
+          `The first status of "${profile.displayName}": ${
+            normalizeEnumOptions(
+              resolvedProperties?.find((p) => p.slug === property)?.enumOptions
+            )?.find((o) => o.key === initialStatus)?.label ?? initialStatus
+          }`
+        );
+    }
+    if (lifecycleFolded && profile.lifecycle && dryRun && mayDeclare) {
+      const links = await profilePropRepo.getByProfile(resolved.id);
+      if (!links.some((l) => l.isLifecycle))
         report.properties.lifecycles!.declared.push({
           profile: profile.slug,
           property: profile.lifecycle.property,
         });
-    }
-    let mayDeclare = !!accepted || isNew;
-    if (lifecycleFolded && !dryRun && !mayDeclare) {
-      const links = await profilePropRepo.getByProfile(resolved.id);
-      if (!links.some((l) => l.isLifecycle))
-        mayDeclare = mayChange(`The path of "${profile.displayName}"`);
     }
     if (lifecycleFolded && profile.lifecycle && !dryRun && mayDeclare) {
       const declared = await declareLifecycle(dbConn, {
@@ -1430,22 +1580,45 @@ export async function reconcileWorkspaceFromDefinition(
     // person gave another field is kept and said. Reported, never fatal, and
     // never a reason to withhold the template stamp (a refusal is an
     // authoring error the next template version fixes).
-    if (
-      !dryRun &&
-      (accepted || isNew) &&
-      (resolvedProperties ?? []).some((p) => p.role)
-    ) {
-      await applyTemplatePropertyRoles(
+    // A start gives a role to the fields it just added, and lists the others.
+    const withRole = (resolvedProperties ?? []).filter((p) => p.role);
+    const justAdded = (p: { slug: string }) =>
+      report.properties.added.some(
+        (a) => a.profile === profile.slug && a.slug === p.slug
+      );
+    const giveRoles = (
+      properties: typeof withRole,
+      into: TemplatePropertyRolesReport,
+      dry: boolean
+    ) =>
+      applyTemplatePropertyRoles(
         dbConn,
         {
           profileId: resolved.id,
           profileSlug: profile.slug,
-          properties: resolvedProperties ?? [],
+          properties,
           lifecycleProperty: profile.lifecycle?.property ?? null,
           keepExisting: profileIsReused,
+          dryRun: dry,
         },
-        (report.properties.roles ??= emptyTemplatePropertyRolesReport())
+        into
       );
+    const now =
+      accepted || isNew ? withRole : withRole.filter((p) => justAdded(p));
+    if (!dryRun && now.length > 0)
+      await giveRoles(
+        now,
+        (report.properties.roles ??= emptyTemplatePropertyRolesReport()),
+        false
+      );
+    const existing = withRole.filter((p) => !justAdded(p));
+    if ((dryRun || !accepted) && !isNew && existing.length > 0) {
+      const would = emptyTemplatePropertyRolesReport();
+      await giveRoles(existing, would, true);
+      for (const { property, role } of would.declared)
+        mayChange(
+          `${fieldName(profile.slug, property)} is its ${humanizeToken(role).toLowerCase()}`
+        );
     }
   }
 
@@ -1477,19 +1650,43 @@ export async function reconcileWorkspaceFromDefinition(
   // Non-fatal + idempotent — see `resolve-property-target-profiles.ts`.
   // Under `dryRun` a profile this run WOULD create is absent from `profileMap`,
   // so its targets preview as `owner-profile-unresolved` rather than `set`.
-  report.properties.targets = await resolvePropertyTargetProfiles({
-    definition: reachable,
-    workspaceId,
-    profileMap,
-    profileRepo,
-    propDefRepo,
-    dryRun,
-  });
+  const setTargets = (of: WorkspaceDefinitionInput, dry: boolean) =>
+    resolvePropertyTargetProfiles({
+      definition: of,
+      workspaceId,
+      profileMap,
+      profileRepo,
+      propDefRepo,
+      dryRun: dry,
+    });
+  report.properties.targets = await setTargets(reachable, dryRun);
+  if (dryRun || !accepted) {
+    const { set, unresolved } = accepted
+      ? report.properties.targets
+      : await setTargets(definition, true);
+    for (const t of [
+      ...set,
+      // A type this dry run would create has no row to point to yet.
+      ...unresolved.filter(
+        (u) =>
+          u.reason === "target-profile-unresolved" &&
+          report.profiles.added.includes(u.targetProfileSlug)
+      ),
+    ])
+      if (!ofAdded(t.profile)(t))
+        mayChange(
+          `${fieldName(t.profile, t.slug)} points to "${kindName(t.targetProfileSlug)}"`
+        );
+  }
+
+  const resolveProfileId = async (slug: string): Promise<string | null> => {
+    if (profileMap[slug]) return profileMap[slug];
+    const p = await profileRepo.getBySlugForWorkspace(slug, workspaceId);
+    if (p) profileMap[slug] = p.id;
+    return p?.id ?? null;
+  };
 
   // ── 3. Views — find-or-create by name (bento/flow deferred) ─────────────────
-  const normalizedViews = (definition.views ?? [])
-    .map((v) => ({ ...v, name: v.name ?? v.displayName ?? "" }))
-    .filter((v) => v.name.length > 0);
   const installedBy = installer ? { installedByPackage: installer } : {};
   const viewNameStamp = (metadata: unknown): string | null => {
     const s = (metadata as Record<string, unknown> | null)?.[
@@ -1505,13 +1702,16 @@ export async function reconcileWorkspaceFromDefinition(
           orderBy: (v, { asc }) => [asc(v.createdAt), asc(v.id)],
         })
       : [];
-  const formerViewNames = sureFormerNames(
-    normalizedViews.map((v) => ({
-      name: v.name,
-      formerNames: readFormerNames(v.formerNames),
-    }))
-  );
   for (const [index, view] of normalizedViews.entries()) {
+    // A view on a kind left out has no kind to show here: creating it is
+    // refused (`ViewRepository.create`), and would stop the whole pass.
+    const viewKinds =
+      view.scopeProfileSlugs ??
+      (view.scopeProfileSlug ? [view.scopeProfileSlug] : []);
+    if (viewKinds.some((slug) => leftOutSlugs.has(slug))) {
+      report.views.deferred.push(view.name);
+      continue;
+    }
     if (view.type === "bento" || view.type === "flow") {
       // Bento dashboards have their own idempotent path; flow views are special.
       report.views.deferred.push(view.name);
@@ -1528,6 +1728,19 @@ export async function reconcileWorkspaceFromDefinition(
     if (existing) {
       hold(viewKey);
       report.views.skipped.push(view.name);
+      continue;
+    }
+    // No type of the view is on this space: there is nothing for it to show,
+    // and creating it would stop the pass half way.
+    const kindsHere = await Promise.all(viewKinds.map(resolveProfileId));
+    if (
+      viewKinds.length > 0 &&
+      !viewKinds.some(
+        (slug, i) =>
+          kindsHere[i] || (dryRun && report.profiles.added.includes(slug))
+      )
+    ) {
+      report.views.deferred.push(view.name);
       continue;
     }
     if (!mayAdd(viewKey, "other", `View "${view.name}"`)) continue;
@@ -1610,21 +1823,44 @@ export async function reconcileWorkspaceFromDefinition(
   // not restated in definition.profiles (e.g. pod-wide system profiles).
   const relDefRepo = new RelationDefRepository(dbConn);
   const profileRelRepo = new ProfileRelationRepository(dbConn);
-  const resolveProfileId = async (slug: string): Promise<string | null> => {
-    if (profileMap[slug]) return profileMap[slug];
-    const p = await profileRepo.getBySlugForWorkspace(slug, workspaceId);
-    if (p) profileMap[slug] = p.id;
-    return p?.id ?? null;
-  };
   // Who asks for a required link: the template this pass binds, else the one
   // the space is already stamped with.
   const requiredByTemplate = opts.packageSlug ?? ws.packageSlug ?? null;
+  const isNewType = (slug: string, id: string) =>
+    report.profiles.added.includes(slug) || createdInPass.has(id);
+  const addedFieldRelations = new Set(
+    (reachable.profiles ?? []).flatMap((p) =>
+      (p.properties ?? [])
+        .filter((f) => f.relation && ofAdded(p.slug)(f))
+        .map((f) => `${p.slug}:${f.relation}`)
+    )
+  );
+  /** Kinds of link this pass brings with a link. */
+  const addedLinkTypes = new Set<string>();
   for (const link of definition.entityLinks ?? []) {
-    const key = `${link.sourceProfileSlug}->${link.targetProfileSlug}:${link.type}`;
+    const key = templateLinkKey(link);
     const sourceId = await resolveProfileId(link.sourceProfileSlug);
     const targetId = await resolveProfileId(link.targetProfileSlug);
     if (!sourceId || !targetId) {
-      report.entityLinks.unresolved.push(key);
+      // A type this dry run would create has no row yet; its links come with it.
+      if (
+        dryRun &&
+        [
+          [link.sourceProfileSlug, sourceId],
+          [link.targetProfileSlug, targetId],
+        ].every(([slug, id]) => id || report.profiles.added.includes(slug!))
+      ) {
+        if (
+          mayAdd(
+            templateItemKey.link(key),
+            "type",
+            `Link ${templateLinkWords(definition, link)}`
+          )
+        ) {
+          report.entityLinks.added.push(key);
+          addedLinkTypes.add(link.type);
+        }
+      } else report.entityLinks.unresolved.push(key);
       continue;
     }
 
@@ -1654,7 +1890,10 @@ export async function reconcileWorkspaceFromDefinition(
     );
     if (existingEdge) {
       hold(templateItemKey.link(key));
-      if (!mark.changed || !mayChange(`The required link ${key}`)) {
+      if (
+        !mark.changed ||
+        !mayChange(`Required link ${templateLinkWords(definition, link)}`)
+      ) {
         report.entityLinks.skipped.push(key);
         continue;
       }
@@ -1674,8 +1913,22 @@ export async function reconcileWorkspaceFromDefinition(
       continue;
     }
 
-    if (!mayAdd(templateItemKey.link(key), "type", `Link ${key}`)) continue;
+    // Between two types the space has, a link is a change: it waits, unless it
+    // comes with a new type or is what a new field writes.
+    const comesWithNew =
+      isNewType(link.sourceProfileSlug, sourceId) ||
+      isNewType(link.targetProfileSlug, targetId) ||
+      addedFieldRelations.has(`${link.sourceProfileSlug}:${link.type}`);
+    if (
+      !mayAdd(
+        templateItemKey.link(key),
+        comesWithNew ? "type" : "other",
+        `Link ${templateLinkWords(definition, link)}`
+      )
+    )
+      continue;
     report.entityLinks.added.push(key);
+    addedLinkTypes.add(link.type);
     if (!dryRun) {
       // REUSE the def that already resolves in this lens — never mint a
       // workspace copy that shadows a pod-wide slug (the one rule,
@@ -1785,15 +2038,43 @@ export async function reconcileWorkspaceFromDefinition(
         })
         .filter(Boolean) as Array<Record<string, unknown>>;
 
-      const mayAddTile = (b: Record<string, unknown>): boolean => {
-        const view =
-          b.kind === "view" && wsViews.find((v) => v.id === b.viewId)?.name;
-        return mayAdd(
-          homeItemKey(b),
-          "other",
-          `Home block "${view || String(b.widgetType ?? "view")}"`
-        );
+      /** What the template calls a block. */
+      const tileOf = (b: Record<string, unknown>) => {
+        const declared =
+          b.kind === "view" &&
+          definition.bentoViewBlocks?.[Number(String(b.id).split("-").pop())];
+        const name = declared ? viewNameOf(declared) : String(b.widgetType);
+        return {
+          key: declared
+            ? templateItemKey.homeView(name)
+            : templateItemKey.home(homeTileKey(b)),
+          label: `Home block "${name}"`,
+        };
       };
+      const mayAddTile = (b: Record<string, unknown>): boolean =>
+        mayAdd(tileOf(b).key, "other", tileOf(b).label, true);
+      // A block whose view is not here: said, unless this pass brought all it
+      // may (then the view's own line says it).
+      (definition.bentoViewBlocks ?? []).forEach((vb, idx) => {
+        if (overlayViewBlocks.some((o) => o.id === `overlay-view-${idx}`))
+          return;
+        const name = viewNameOf(vb);
+        const why = whyLeft(templateItemKey.homeView(name));
+        if (why || !accepted)
+          leave(
+            templateItemKey.homeView(name),
+            why ?? "waits",
+            `Home block "${name}"`
+          );
+        // A dry run did not create the view the block shows.
+        else if (dryRun && report.views.added.includes(name))
+          mayAdd(
+            templateItemKey.homeView(name),
+            "other",
+            `Home block "${name}"`,
+            true
+          );
+      });
 
       const posBottom = (b: Record<string, unknown>): number => {
         const pos = b.pos as { y?: number; h?: number } | undefined;
@@ -1864,7 +2145,7 @@ export async function reconcileWorkspaceFromDefinition(
         );
         const missing = [...dedupedWidgets, ...dedupedViews];
         for (const b of [...overlayWidgetBlocks, ...overlayViewBlocks])
-          if (!missing.includes(b)) hold(homeItemKey(b));
+          if (!missing.includes(b)) hold(tileOf(b).key);
         const toAppendRaw = missing.filter(mayAddTile);
         if (toAppendRaw.length > 0) {
           const baseBottom = baseBlocks.reduce(
@@ -1925,6 +2206,8 @@ export async function reconcileWorkspaceFromDefinition(
       const baseKeys = new Set(baseItems.map(sidebarItemKey));
       const appended: SidebarItem[] = [];
       for (const raw of overlaySidebar) {
+        if (raw.kind === "profile" && leftOutSlugs.has(raw.profileSlug ?? ""))
+          continue;
         // Resolve viewName → viewId (create-path parity) before keying/appending.
         // Same resolver as the bento pass: a name shared by several views picks
         // the declared/non-bento one, or stays unresolved rather than guessing.
@@ -1963,7 +2246,10 @@ export async function reconcileWorkspaceFromDefinition(
         )
           continue;
         const k = sidebarItemKey(item);
-        const menuKey = templateItemKey.menu(k);
+        const menuKey =
+          raw.kind === "view" && raw.viewName
+            ? templateItemKey.menuView(raw.viewName)
+            : templateItemKey.menu(sidebarItemKey(raw));
         if (baseKeys.has(k)) {
           hold(menuKey);
           continue;
@@ -1972,7 +2258,8 @@ export async function reconcileWorkspaceFromDefinition(
           !mayAdd(
             menuKey,
             "other",
-            `Menu item "${item.label ?? item.viewName ?? item.profileSlug ?? k}"`
+            `Menu item "${item.label ?? item.viewName ?? item.profileSlug ?? k}"`,
+            true
           )
         )
           continue;
@@ -2256,7 +2543,17 @@ export async function reconcileWorkspaceFromDefinition(
         report.relationDefs.skipped.push(rd.slug);
         continue;
       }
-      if (!mayAdd(relationKey, "type", `Kind of link "${rd.displayName}"`))
+      const comesWithNew =
+        addedLinkTypes.has(rd.slug) ||
+        [...addedFieldRelations].some((r) => r.endsWith(`:${rd.slug}`));
+      if (
+        !mayAdd(
+          relationKey,
+          comesWithNew ? "type" : "other",
+          `Kind of link "${rd.displayName}"`,
+          true
+        )
+      )
         continue;
       report.relationDefs.created.push(rd.slug);
       existingRelSlugs.add(rd.slug); // guard against duplicate slugs in one def
@@ -2278,15 +2575,36 @@ export async function reconcileWorkspaceFromDefinition(
   // A property's declared `relation` becomes its `relation_def_id`, so the
   // property sync links each new value. A slug nothing resolves is refused
   // (reported, never set). Idempotent. See `resolve-property-relation-defs.ts`.
-  report.properties.relations = await resolvePropertyRelationDefs({
-    definition: reachable,
-    workspaceId,
-    profileMap,
-    foreignProfileSlugs,
-    propDefRepo,
-    relDefRepo,
-    dryRun,
-  });
+  const setRelations = (of: WorkspaceDefinitionInput, dry: boolean) =>
+    resolvePropertyRelationDefs({
+      definition: of,
+      workspaceId,
+      profileMap,
+      foreignProfileSlugs,
+      propDefRepo,
+      relDefRepo,
+      dryRun: dry,
+    });
+  report.properties.relations = await setRelations(reachable, dryRun);
+  if (dryRun || !accepted) {
+    const { set, refused } = accepted
+      ? report.properties.relations
+      : await setRelations(definition, true);
+    for (const f of [
+      ...set,
+      // A kind of link this dry run would create is not there to use yet.
+      ...refused.filter(
+        (e) =>
+          e.reason === "relation-def-not-found" &&
+          (report.relationDefs.created.includes(e.relation) ||
+            addedLinkTypes.has(e.relation))
+      ),
+    ])
+      if (!ofAdded(f.profile)(f))
+        mayChange(
+          `${fieldName(f.profile, f.slug)} links records ("${relationName(f.relation)}")`
+        );
+  }
   if (report.properties.relations.set.length > 0) {
     logger.info(
       {

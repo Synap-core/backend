@@ -265,6 +265,7 @@ describe("a template re-apply keeps an existing automation's status", () => {
         packageSlug: "acme/pack",
         definition: {},
         playbooks: [],
+        capabilities: undefined,
         automations: automations as never,
       });
     const answer = async (tick: boolean) => {
@@ -333,6 +334,45 @@ describe("a template re-apply keeps an existing automation's status", () => {
       );
       expect(rows[0]!.metadata).toEqual({});
     });
+
+    it.each([
+      // Written, and stopped before the pod recorded what it wrote.
+      [
+        "after it was written",
+        async () => {
+          const [before] = (
+            await q<{ mark: string }>(
+              `select metadata->>'asInstalled' as mark from automations`
+            )
+          ).rows;
+          await install(2);
+          await q(
+            `update automations set metadata = jsonb_set(metadata, '{asInstalled}', to_jsonb($1::text))`,
+            [before!.mark]
+          );
+        },
+      ],
+      // Ticked, and stopped before the template's own apply ran.
+      [
+        "after its box was ticked",
+        async () => {
+          await q(
+            `update automations set trigger_config = '{"eventPattern":"first edit"}'::jsonb`
+          );
+          expect(await answer(true)).toEqual(["edited"]);
+        },
+      ],
+    ])(
+      "an update stopped %s: what the person changes before the second yes stays",
+      async (_when, stop) => {
+        await install(1);
+        await stop();
+        await q(EDIT);
+        await install(2);
+        expect((await row()).trigger_config.eventPattern).toBe("mine");
+        expect((await choices()).left.map((l) => l.why)).toEqual(["edited"]);
+      }
+    );
 
     it("one missing on a space older than the record is asked about", async () => {
       await q(

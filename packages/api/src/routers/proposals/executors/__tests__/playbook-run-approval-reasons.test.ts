@@ -218,6 +218,12 @@ describe("approving an agent's run proposal", () => {
   });
 
   it("only a re-proposal on the approver's own check blames the role", () => {
+    const live = { status: "already_running", message: "x" } as const;
+    expect(notStartedReason(live)).toMatch(/already running on this record/);
+    // A run with no subject is its goal check's one live run.
+    expect(notStartedReason(live, "check")).toMatch(
+      /already running on this check/
+    );
     expect(notStartedReason({ status: "proposed", message: "x" })).toMatch(
       /^your workspace role cannot run this playbook/
     );

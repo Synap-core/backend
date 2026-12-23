@@ -57,7 +57,7 @@ import {
   workspaces,
   reconcileWorkspaceFromDefinition,
   readTemplateState,
-  lifecycleRefusalLines,
+  layerOneUnconvergedLines,
   templateNamesOffered,
   templateWaits,
   type WorkspaceDefinitionInput,
@@ -72,6 +72,8 @@ import {
   readOverlayLedger,
   applyTemplateRules,
   templateRulesConverged,
+  baseDefaultsVersion,
+  isSuperseded,
   noteBaseDefaultsAtStart,
   leaveAsIsAtStart,
   finishBootConvergence,
@@ -116,12 +118,14 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
   const baseTemplate = await resolveWorkspaceTemplate("base");
   if (baseTemplate) {
     const stands = { current: 0, waiting: 0, failed: 0 };
+    const older = isSuperseded(baseDefaultsVersion(baseTemplate), rows);
     for (const ws of rows) {
       stands[
         await noteBaseDefaultsAtStart({
           workspaceId: ws.id,
           userId: ws.ownerId,
           base: baseTemplate,
+          older,
         })
       ]++;
     }
@@ -210,6 +214,9 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
   let versionHeld = 0;
   let leftAsIs = 0;
 
+  // What this start creates is new to every space: any of them that declares it
+  // gets it. What existed before is never shared further by a start.
+  const createdInPass = new Set<string>();
   for (const { ws, subtype: templateKey } of ordered) {
     // No subtype (e.g. a bare "personal" workspace) or no template resolves for
     // it (cache miss AND not in the frozen bundle) → nothing to converge to.
@@ -242,12 +249,10 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
       // narrow it; this pass used to stamp it after a layer-1 reconcile that
       // explicitly did NOT look at playbooks, so template_health reported
       // "in sync" while a template's playbook stages / scope never arrived.
-      // Fix chosen: WIDEN the comparator to what the stamp claims — converge the
-      // template's playbooks (source-linked 3-way merge; unstamped rows are
-      // adopted; owner edits reported, never overwritten) and stamp the version
-      // ONLY when that converged. No comparator version is needed because this
-      // pass is not stamp-gated: it runs every boot, so a stamp an older, blinder
-      // pass wrote is re-checked on the next boot.
+      // The comparator covers what the stamp claims: the template's playbooks
+      // are COMPARED here (what it changed waits for a person's yes, a person's
+      // own playbook is left alone), and the version is stamped only when
+      // nothing waits. This pass is not stamp-gated: it runs every boot.
       const playbookReport = await reconcileWorkspacePlaybooksToTemplate({
         workspaceId: ws.id,
         userId: ws.ownerId,
@@ -276,14 +281,10 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
         );
       }
 
-      // TEMPLATE RULES — same door as the install path
-      // (`applyPackagePostWorkspace` → `applyTemplateRules`), three-way
-      // stamped per rule (`metadata.rule.seed`): untouched rows take template
-      // updates, owner edits are kept (conflicts reported), owner deletions
-      // are never reinstalled. This is how a pod installed BEFORE its template
-      // shipped rules receives them — on the next boot, not only on install.
-      // Rules are part of the whole-template hash, so a pass that did not
-      // converge them withholds the version stamp exactly like playbooks do.
+      // TEMPLATE RULES — the install path's door, read only at a start: a rule
+      // the template added or changed is `held` for the update a person
+      // accepts. Rules are part of the whole-template hash, so one that waits
+      // withholds the version stamp exactly like a playbook does.
       // Its own try: a failed rules read must not cost the space its
       // profile/brief reconcile below — it only withholds the stamp.
       let ruleOutcomes: Awaited<ReturnType<typeof applyTemplateRules>>;
@@ -335,17 +336,19 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
           ? overlayDefinitionForIdentifiedBase(definition)
           : definition,
         packageSlug: templateKey,
+        createdInPass,
       });
       // A template lifecycle layer 1 could not declare (the `campaign` kind
       // two spaces reuse, 2026-12-07: no lifecycle on the pod while health
       // read "current") did not converge: it withholds the stamp exactly like
       // playbooks and rules do, and the next boot tries again.
-      const lifecycleRefusals = lifecycleRefusalLines(report);
-      const lifecyclesConverged = lifecycleRefusals.length === 0;
-      if (!lifecyclesConverged) {
+      // So does a kind it declares that this space does not use.
+      const layerOneLines = layerOneUnconvergedLines(report);
+      const layerOneConverged = layerOneLines.length === 0;
+      if (!layerOneConverged) {
         logger.warn(
-          { workspaceId: ws.id, templateKey, lifecycles: lifecycleRefusals },
-          "Template lifecycles did not converge — packageVersion stamp withheld"
+          { workspaceId: ws.id, templateKey, notConverged: layerOneLines },
+          "Template layer 1 did not converge — packageVersion stamp withheld"
         );
       }
 
@@ -365,7 +368,7 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
       if (
         playbooksConverged &&
         rulesConverged &&
-        lifecyclesConverged &&
+        layerOneConverged &&
         // What waits for an update a person accepts: stamping the version
         // would hide that update.
         templateNamesOffered(report).length === 0 &&
@@ -475,6 +478,7 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
         ownerId: ws.ownerId,
         settings: ws.settings as Record<string, unknown> | null,
         resolve: resolvePack,
+        createdInPass,
         catalog: overlayCatalog,
       });
       const notable = outcomes.filter(

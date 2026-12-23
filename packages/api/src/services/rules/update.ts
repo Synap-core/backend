@@ -63,6 +63,7 @@ import {
   automations,
   eq,
   and,
+  getActingAgentUserId,
   inArray,
   setAutomationStatus,
   withCronTimezone,
@@ -77,6 +78,17 @@ import type { Context } from "../../context.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import type { NamedGrantPermission } from "../../utils/grant-write-check.js";
 import { classifyRuleIntent } from "../knowledge/classify-intent.js";
+import {
+  assertUnchangedSinceBase,
+  editBaseOf,
+  type EditBase,
+} from "../proposals/edit-base.js";
+import {
+  APPROVED_VERSION_IN_USE_NOTE,
+  agentEditHold,
+  skillEditNeedsApproval,
+  type SkillEditToJudge,
+} from "../skills/skill-edit-approval.js";
 import { visibleSkillsWhere } from "../skills/visibility.js";
 import {
   PROSE_RULE_EDIT_MESSAGE,
@@ -88,6 +100,7 @@ import {
   readRuleMetadata,
   ruleNameFromIntent,
   unlinkRuleBehaviours,
+  type RuleMetadata,
   type RuleRouting,
   type RuleScope,
   type RuleSeed,
@@ -145,6 +158,12 @@ export interface UpdateRuleGovernedInput {
    * (`automationStatusAtCreate`).
    */
   approval?: { authorAgentUserId: string | null; personApproved: boolean };
+  /**
+   * The approval replay only: the base this edit was proposed on
+   * (`services/proposals/edit-base`, stamped below). The rule is rebuilt whole,
+   * so a rule that changed since is refused, never overwritten.
+   */
+  editBase?: EditBase;
   /** The rule (`skills`) row being edited. */
   ruleId: string;
   /** The caller's workspace lens — used for the VISIBILITY floor, not the write. */
@@ -209,7 +228,13 @@ export type UpdateRuleGovernedResult =
       /** Present when the edited behaviour is LIMITED to its project (`./scope.ts`). */
       scopeNote?: string;
     }
-  | { status: "proposed"; proposalId: string; scopeNote?: string }
+  | {
+      status: "proposed";
+      proposalId: string;
+      scopeNote?: string;
+      /** Present when an approved version stays in use meanwhile. */
+      note?: string;
+    }
   | { status: "not_found" }
   | {
       status: "denied";
@@ -229,6 +254,36 @@ export type UpdateRuleGovernedResult =
 function isRuleOwned(metadata: unknown, ruleId: string): boolean {
   if (!metadata || typeof metadata !== "object") return false;
   return (metadata as Record<string, unknown>).ruleId === ruleId;
+}
+
+type RuleRow = typeof skills.$inferSelect;
+
+/** What a rule edit rewrites on its row: the base its approval is checked on. */
+const RULE_EDIT_PATHS = [
+  "name",
+  "description",
+  "body",
+  "scope",
+  "workspaceId",
+  "metadata.rule",
+  "metadata.strength",
+] as const;
+
+/** The gate options for this edit: an agent's, on an approved rule, is held. */
+async function ruleEditHold(
+  row: RuleRow,
+  input: UpdateRuleGovernedInput,
+  edit: SkillEditToJudge
+) {
+  const byAgent = !!(getActingAgentUserId() ?? input.agentUserId);
+  if (!byAgent || !row.approved) return {};
+  const needsApproval = await skillEditNeedsApproval({
+    edit,
+    existing: row,
+    userId: input.userId,
+    byAgent,
+  });
+  return agentEditHold({ needsApproval, byAgent, approved: row.approved });
 }
 
 export async function updateRuleGoverned(
@@ -253,6 +308,13 @@ export async function updateRuleGoverned(
     ),
   });
   if (!row) return { status: "not_found" };
+  if (input.editBase) {
+    assertUnchangedSinceBase(
+      "rule",
+      row as unknown as Record<string, unknown>,
+      input.editBase
+    );
+  }
 
   const existing = readRuleMetadata(
     row.metadata as Record<string, unknown> | null
@@ -363,12 +425,70 @@ export async function updateRuleGoverned(
     cues: route.shapes[0]?.cues ?? [],
   };
 
+  /** The rule block this edit stores, around what only the write can know. */
+  const nextRuleBlock = (
+    derived: Pick<RuleMetadata, "behaviours" | "routing">
+  ) => ({
+    ...buildRuleMetadata({
+      intent,
+      scope: input.scope,
+      ...(expiresAt ? { expiresAt } : {}),
+      ...(draft ? { draft: true } : {}),
+      ...(input.factSkillId
+        ? { factSkillId: input.factSkillId }
+        : existing.factSkillId
+          ? { factSkillId: existing.factSkillId }
+          : {}),
+      behaviours: derived.behaviours,
+      ...(derived.routing ? { routing: derived.routing } : {}),
+      ...(sentenceInput !== undefined && sentenceInput !== null
+        ? { sentence: sentenceInput }
+        : {}),
+      // Template provenance survives every edit — dropping it would make the
+      // next template reconcile miss the rule and install it a second time.
+      ...((input.seed ?? existing.seed)
+        ? { seed: (input.seed ?? existing.seed)! }
+        : {}),
+      // A reaction's rule stays one through every edit (its pause included):
+      // dropping it would orphan the reaction's pause from its row.
+      ...(existing.reaction ? { reaction: existing.reaction } : {}),
+    }),
+    // `createdAt` is the RULE's birthday, not this edit's. `buildRuleMetadata`
+    // stamps `now`, which would silently reset it on every save.
+    createdAt: existing.createdAt,
+  });
+
   const perm = await checkPermissionOrPropose({
     userId: input.userId,
     agentUserId: input.agentUserId,
     workspaceId: workspaceId ?? undefined,
     subjectType: "rule",
     action: "update",
+    // An agent's edit that needs approval stays in its proposal, under an auto
+    // rule too. Judged on what the edit CHANGES: this door always sends the
+    // whole rule, so unchanged words are left out, and the parts the write
+    // derives (the flow snapshot, the routing) or keeps as bookkeeping (the
+    // template stamp) are held as stored.
+    ...(await ruleEditHold(
+      { ...row, metadata: { ...row.metadata, [RULE_METADATA_KEY]: existing } },
+      input,
+      {
+        columns: {
+          scope: input.scope.kind,
+          workspaceId: input.scope.kind === "workspace" ? workspaceId : null,
+          ...(intent !== (row.body?.trim() || existing.intent)
+            ? { body: intent }
+            : {}),
+        },
+        metadata: {
+          [RULE_METADATA_KEY]: {
+            ...nextRuleBlock(existing),
+            seed: existing.seed,
+          },
+          ...(input.strength ? { strength: input.strength } : {}),
+        },
+      }
+    )),
     ...(input.grantNamedPermission
       ? { grantNamedPermission: input.grantNamedPermission }
       : {}),
@@ -402,6 +522,8 @@ export async function updateRuleGoverned(
       ...(input.seed ? { seed: input.seed } : {}),
       // Absent stays absent across the approval hop ("leave it alone").
       ...(input.strength ? { strength: input.strength } : {}),
+      // The base the approval is checked against, as `skill/update` carries.
+      __editBase: editBaseOf(row, RULE_EDIT_PATHS),
     },
   });
 
@@ -412,6 +534,7 @@ export async function updateRuleGoverned(
     return {
       status: "proposed",
       proposalId: perm.proposalId,
+      ...(row.approved ? { note: APPROVED_VERSION_IN_USE_NOTE } : {}),
       ...(scopeNote ? { scopeNote } : {}),
     };
   }
@@ -577,33 +700,7 @@ export async function updateRuleGoverned(
   // the rule's own sentence. Earned, not stamped.
   const behaviours = await snapshotBehaviours(automationIdsAfter);
 
-  const metadata = buildRuleMetadata({
-    intent,
-    scope: input.scope,
-    ...(expiresAt ? { expiresAt } : {}),
-    ...(draft ? { draft: true } : {}),
-    ...(input.factSkillId
-      ? { factSkillId: input.factSkillId }
-      : existing.factSkillId
-        ? { factSkillId: existing.factSkillId }
-        : {}),
-    behaviours,
-    routing,
-    ...(sentenceInput !== undefined && sentenceInput !== null
-      ? { sentence: sentenceInput }
-      : {}),
-    // Template provenance survives every edit — dropping it would make the
-    // next template reconcile miss the rule and install it a second time.
-    ...((input.seed ?? existing.seed)
-      ? { seed: (input.seed ?? existing.seed)! }
-      : {}),
-    // A reaction's rule stays one through every edit (its pause included):
-    // dropping it would orphan the reaction's pause from its row.
-    ...(existing.reaction ? { reaction: existing.reaction } : {}),
-  });
-  // `createdAt` is the RULE's birthday, not this edit's. `buildRuleMetadata`
-  // stamps `now`, which would silently reset it on every save.
-  metadata.createdAt = existing.createdAt;
+  const metadata = nextRuleBlock({ behaviours, routing });
 
   await db
     .update(skills)
@@ -706,7 +803,7 @@ export function proseStrengthOnlyProblem(
  * {@link updateRuleGoverned} with the same fields, landing here again.
  */
 async function updateProseRuleStrength(
-  row: typeof skills.$inferSelect,
+  row: RuleRow,
   input: UpdateRuleGovernedInput,
   strength: RuleStrength
 ): Promise<UpdateRuleGovernedResult> {
@@ -717,6 +814,10 @@ async function updateProseRuleStrength(
     workspaceId: workspaceId ?? undefined,
     subjectType: "rule",
     action: "update",
+    ...(await ruleEditHold(row, input, {
+      columns: {},
+      metadata: { strength },
+    })),
     ...(input.reasoning ? { reasoning: input.reasoning } : {}),
     // The payload the replay needs to land here again: the words and scope
     // unchanged, and the strength.
@@ -727,13 +828,18 @@ async function updateProseRuleStrength(
       automationIds: [],
       strength,
       ...(input.auditSource ? { auditSource: input.auditSource } : {}),
+      __editBase: editBaseOf(row, RULE_EDIT_PATHS),
     },
   });
   if ("denied" in perm && perm.denied) {
     return { status: "denied", reason: perm.reason };
   }
   if ("proposalId" in perm) {
-    return { status: "proposed", proposalId: perm.proposalId };
+    return {
+      status: "proposed",
+      proposalId: perm.proposalId,
+      ...(row.approved ? { note: APPROVED_VERSION_IN_USE_NOTE } : {}),
+    };
   }
   await db
     .update(skills)

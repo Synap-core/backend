@@ -213,6 +213,7 @@ import {
 } from "../services/playbooks/run-playbook.js";
 import {
   alreadyRunningMessage,
+  findLiveRunOfGoalCriteria,
   findLiveRunOfSubject,
   type AlreadyRunningReason,
 } from "../services/playbooks/live-run-of-subject.js";
@@ -398,7 +399,8 @@ function alreadyRunningFields(
     reason: AlreadyRunningReason;
   },
   /** The goal criteria this call named: those the live run lacks are said. */
-  goalCriterionKeys?: string[]
+  goalCriterionKeys?: string[],
+  on?: "record" | "check"
 ) {
   const goalCriteria = goalCriteriaNotCarriedLine(
     goalCriterionKeys,
@@ -409,7 +411,7 @@ function alreadyRunningFields(
     run: live.run,
     session: live.session as FocusSession | null,
     reason: live.reason,
-    message: alreadyRunningMessage(playbookName, live.reason),
+    message: alreadyRunningMessage(playbookName, live.reason, on),
     proposalId: null as string | null,
   };
 }
@@ -3532,7 +3534,9 @@ export const playbooksRouter = router({
          * ONE LIVE RUN PER OBJECT (founder, 2026-11-16): while the caller's
          * person already has a live run of this playbook on `subjectId`, a
          * run answers `status: "already_running"` with that run and starts
-         * nothing. `true` starts a second run anyway (the person's explicit
+         * nothing. With no subject, the goal criteria the run names
+         * (`trackId` + `goalCriterionKeys`) are what it is the one live run
+         * of. `true` starts a second run anyway (the person's explicit
          * "start another"); that run does not hold the object's live slot.
          * Carried on the proposal `data` so an approved run keeps it.
          */
@@ -3714,12 +3718,27 @@ export const playbooksRouter = router({
       // here) and the 0427 index floors the race. Never for a trial.
       const oneLivePerSubject =
         !input.startAnother && !input.trial && !!subjectId;
-      if (oneLivePerSubject) {
-        const live = await findLiveRunOfSubject({
-          playbookId: playbook.id,
-          subjectId: subjectId!,
-          userId: ctx.userId,
-        });
+      // A run with no object, started from a goal's check, is the one run of
+      // that check instead: a second tab gets it back, never a twin.
+      const oneLivePerCheck =
+        !input.startAnother &&
+        !input.trial &&
+        !subjectId &&
+        !!input.trackId &&
+        !!input.goalCriterionKeys?.length;
+      if (oneLivePerSubject || oneLivePerCheck) {
+        const live = oneLivePerSubject
+          ? await findLiveRunOfSubject({
+              playbookId: playbook.id,
+              subjectId: subjectId!,
+              userId: ctx.userId,
+            })
+          : await findLiveRunOfGoalCriteria({
+              playbookId: playbook.id,
+              userId: ctx.userId,
+              trackId: input.trackId!,
+              criterionKeys: input.goalCriterionKeys!,
+            });
         if (live) {
           // "Run it this way and remember" is the person's choice for the
           // playbook, not for this click: it is kept although nothing starts
@@ -3742,7 +3761,8 @@ export const playbooksRouter = router({
             ...alreadyRunningFields(
               playbook.name,
               live,
-              input.goalCriterionKeys
+              input.goalCriterionKeys,
+              oneLivePerSubject ? "record" : "check"
             ),
             status: "already_running" as const,
             ...(runnerOffer ? { runnerOffer } : {}),

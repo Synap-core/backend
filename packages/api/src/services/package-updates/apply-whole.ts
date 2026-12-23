@@ -57,16 +57,18 @@ import { createPendingProposal } from "../../utils/permission-check.js";
 import type { Context } from "../../types/context.js";
 import type { InstalledPackage } from "./standing.js";
 import {
-  acceptBaseDefaults,
+  acceptBaseDefaultsOn,
   BASE_DEFAULTS_NAME,
   BASE_DEFAULTS_SLUG,
 } from "../template-apply/base-defaults.js";
 import {
   applyItemChoices,
   assertItemChoices,
+  choicesMoved,
   readSpaceTemplateItems,
 } from "../template-apply/template-items.js";
-import { pendingSpaceDataChanges } from "./plan.js";
+import { pendingSpaceDataChanges, readableBy } from "./plan.js";
+import { readSkillReach, widenSkills } from "./skill-reach.js";
 import { askThatClosesOnUpdate, packageUpdateRefusal } from "./refusals.js";
 import { previewSpaceTemplateUpdate } from "./space-update-preview.js";
 
@@ -209,23 +211,34 @@ export async function applyWholeUpdateAsPerson(
   }
 
   if (pkg.slug === BASE_DEFAULTS_SLUG && pkg.kind === "workspace") {
-    for (const workspaceId of pkg.workspaceIds)
-      await acceptBaseDefaults({
-        workspaceId,
-        userId,
-        version: input.expectedVersion,
-      });
-    return { status: "applied", receipt: null };
+    const { failed } = await acceptBaseDefaultsOn({
+      workspaceIds: pkg.workspaceIds,
+      version: input.expectedVersion,
+    });
+    return {
+      status: "applied",
+      receipt: null,
+      ...(failed > 0
+        ? {
+            warning: `${failed} of ${pkg.workspaceIds.length} spaces did not take the defaults. Nothing of theirs is lost: apply again to finish them.`,
+          }
+        : {}),
+    };
   }
 
   if (pkg.kind === "workspace") {
     // Read before the first write: what the person ticked must still be
     // offered, or nothing runs.
     const ids = input.acceptItems ?? [];
-    const readItems = () =>
-      Promise.all(
-        pkg.workspaceIds.map((id) => readSpaceTemplateItems(pkg.slug, id))
-      );
+    // Only the spaces this person was shown (`spaceChanges`): the others had
+    // no box to tick, so nothing there is a no.
+    const shown = await readableBy({ userId });
+    const readItems = async () => {
+      const read = [];
+      for (const id of pkg.workspaceIds)
+        if (shown(id)) read.push(await readSpaceTemplateItems(pkg.slug, id));
+      return read;
+    };
     const waiting = await readItems();
     assertItemChoices(ids, waiting);
     for (const unread of new Set(waiting.map((s) => s.items.unread)))
@@ -248,18 +261,30 @@ export async function applyWholeUpdateAsPerson(
         {
           slug: pkg.slug,
           workspaceId,
-          itemChoicesMade: input.acceptItems !== undefined,
+          itemChoicesMade:
+            input.acceptItems !== undefined && shown(workspaceId),
         }
       );
       if (reply.warning) warnings.push(reply.warning);
     }
   } else if (pkg.kind === "capability") {
+    // Compared before the first write: a ticked line must still be offered.
+    const ticked = new Set(input.acceptItems);
+    const reach =
+      ticked.size > 0
+        ? await readSkillReach([
+            { slug: pkg.slug, containerIds: pkg.containerIds },
+          ])
+        : [];
+    const gone = [...ticked].filter((id) => !reach.some((r) => r.id === id));
+    if (gone.length > 0) throw choicesMoved(gone.length);
     const report = await reconcileCapabilitiesToTemplates({
       dryRun: false,
       containerIds: pkg.containerIds,
       // The person applying IS the consent a `notify` policy waits for.
       applyNotifyPolicy: true,
     });
+    await widenSkills(reach, ticked);
     for (const c of [...report.conflicts, ...report.updatesAvailable]) {
       warnings.push(`${c.name}: ${c.reason}`);
     }
@@ -319,6 +344,17 @@ async function fileWholePackageUpdate(
       : { status: "applied", receipt: null };
   }
   if (pkg.kind === "capability") {
+    if (input.acceptItems?.length) {
+      throw packageUpdateRefusal(
+        "FORBIDDEN",
+        "NEEDS_PERSON",
+        `Only a person lets more people or agents use a skill of "${pkg.slug}", on pod admin: ${packageUpdateReviewPath(pkg.slug)}. Nothing was filed.`,
+        { reviewUrl: packageUpdateReviewPath(pkg.slug) }
+      );
+    }
+    const reach = await readSkillReach([
+      { slug: pkg.slug, containerIds: pkg.containerIds },
+    ]);
     const from = pkg.installedVersion ?? "an unstamped version";
     const proposal = await createPendingProposal({
       userId,
@@ -336,6 +372,10 @@ async function fileWholePackageUpdate(
         // refused when the catalog moved since (asked again).
         toVersion: input.expectedVersion,
         containerIds: pkg.containerIds,
+        // Drawn on the card: approving leaves these as they are.
+        ...(reach.length > 0
+          ? { notBroughtByThisUpdate: reach.map((r) => r.label) }
+          : {}),
       },
       notificationDescription: `Update the capability "${pkg.name}" from ${from} to ${input.expectedVersion}`,
     });

@@ -993,6 +993,10 @@ declare const AskSchema: z.ZodDiscriminatedUnion<[
 			}>;
 		}, z.core.$strip>>>;
 		mode: z.ZodLiteral<"act">;
+		nextTime: z.ZodOptional<z.ZodObject<{
+			line: z.ZodString;
+			proposalId: z.ZodOptional<z.ZodString>;
+		}, z.core.$strict>>;
 		reversible: z.ZodOptional<z.ZodBoolean>;
 		risk: z.ZodOptional<z.ZodEnum<{
 			high: "high";
@@ -6467,6 +6471,33 @@ export interface WorkspaceSettings {
 	 * `installedPacks`) until W6 folds them in. Server-owned.
 	 */
 	template?: TemplateState;
+	/**
+	 * What each template or extension gave the space, by package slug
+	 * (`utils/template-given.ts`, @synap/database, its one writer). `given`: item
+	 * key to a state's label, "" for anything else. `unsure`: declared by the
+	 * template and not on a space older than the record, so nobody can tell new
+	 * from removed. Server-owned.
+	 */
+	templateGiven?: Record<string, {
+		given: Record<string, string>;
+		unsure: string[];
+	}>;
+	/**
+	 * Synap's defaults on this space (`template-apply/base-defaults.ts`, its one
+	 * writer): the version accepted (`null` = one waits, none was recorded) and
+	 * the names of what the space was given, so one a person removed is never
+	 * brought back. Server-owned.
+	 */
+	baseDefaults?: {
+		given: {
+			automations: string[];
+			commands: string[];
+			relationDefs: string[];
+		};
+		/** Versions the pod moved past: never offered again after a rollback. */
+		superseded?: string[];
+		version: string | null;
+	};
 	/** Who/what created this workspace: user, control-plane provisioning, or plugin seed */
 	createdBy?: "plugin" | "provisioning" | "user";
 	/** ISO timestamp when provisioning started (set immediately on workspace creation) */
@@ -18296,6 +18327,33 @@ export interface PropertyRelationResolutionReport {
 		reason: PropertyRelationRefusedReason;
 	}>;
 }
+/**
+ * Why a pass left an item the template declares and the space does not hold:
+ *   removed — the template gave it, so a person removed it;
+ *   unsure  — the space is older than the record: new or removed, not known;
+ *   waits   — new, and only an update a person accepts brings it;
+ *   access  — it exists elsewhere on the pod, and using it here would widen
+ *             who reaches it.
+ */
+export type TemplateItemLeft = "access" | "removed" | "unsure" | "waits";
+/**
+ * One pass's reading: what the space held before it, what the pass added
+ * (would add, in a dry run) and what it left. The value is a state's label, ""
+ * for anything else and for a label that is not the template's.
+ */
+export interface TemplateItemsSeen {
+	held: Record<string, string>;
+	added: Record<string, string>;
+	left: Record<string, {
+		label: string;
+		why: TemplateItemLeft;
+	}>;
+	/** The template's views and the names it gave them before. */
+	views: ReadonlyArray<{
+		formerNames: readonly string[];
+		name: string;
+	}>;
+}
 export interface TemplatePropertyRolesReport {
 	declared: Array<{
 		profile: string;
@@ -18480,6 +18538,15 @@ export interface ReconcileReport {
 		 * keystone knowingly fails to dedup — surfaced, never silent.
 		 */
 		deferred: string[];
+		/**
+		 * Declared kinds and roles that exist on the pod and this space cannot
+		 * use, left that way (see `ReconcileOptions.accepted`). Absent = none.
+		 */
+		leftOut?: Array<{
+			name: string;
+			reason: "limited-to-a-space" | "not-in-this-space";
+			slug: string;
+		}>;
 		/**
 		 * Profiles whose `uiHints.presentation` this run wrote (new or changed),
 		 * through `setProfilePresentation`. Absent when none moved.
@@ -18683,6 +18750,15 @@ export interface ReconcileReport {
 		created: string[];
 		skipped: string[];
 	};
+	/** Held before this pass, added by it, and left with why. */
+	items: TemplateItemsSeen;
+	/** Changes to what the space holds that wait for a yes, one line each. */
+	waiting: string[];
+	/**
+	 * What an accepted pass brings or changes that no other list of this report
+	 * names, one line each: a dry run's are shown to the person before their yes.
+	 */
+	alsoChanged: string[];
 	/**
 	 * Relation defs seeded create-if-missing (keyed on `slug`), carrying full
 	 * metadata (description/isDirectional/uiHints). DISTINCT from `entityLinks`,
@@ -21232,6 +21308,67 @@ declare const OperationalEventTypes: {
 			readonly type: "focus_session";
 		};
 		readonly type: "focus_session.agent_handed.completed";
+		readonly waitable: true;
+	};
+	readonly FOCUS_SESSION_BLOCKED: {
+		readonly class: "fact";
+		readonly description: "Something stopped a session: what, why, the fix and who can lift it.";
+		readonly domain: "Focus sessions";
+		readonly label: "Session blocked";
+		readonly payload: import("zod").ZodObject<{
+			agentUserId: import("zod").ZodNullable<import("zod").ZodString>;
+			blockId: import("zod").ZodString;
+			fix: import("zod").ZodNullable<import("zod").ZodObject<{
+				door: import("zod").ZodString;
+				label: import("zod").ZodString;
+			}, import("zod/v4/core").$strip>>;
+			liftedBy: import("zod").ZodString;
+			openedAt: import("zod").ZodString;
+			sessionId: import("zod").ZodString;
+			what: import("zod").ZodString;
+			why: import("zod").ZodUnion<readonly [
+				import("zod").ZodObject<{
+					code: import("zod").ZodString;
+				}, import("zod/v4/core").$strip>,
+				import("zod").ZodObject<{
+					reason: import("zod").ZodString;
+				}, import("zod/v4/core").$strip>
+			]>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "focus_session.blocked.completed";
+		readonly waitable: true;
+	};
+	readonly FOCUS_SESSION_BLOCK_LIFTED: {
+		readonly class: "fact";
+		readonly description: "What stopped a session no longer holds, and how it ended.";
+		readonly domain: "Focus sessions";
+		readonly label: "Block lifted";
+		readonly payload: import("zod").ZodObject<{
+			blockId: import("zod").ZodString;
+			cause: import("zod").ZodEnum<{
+				cleared_by_fact: "cleared_by_fact";
+				door_used: "door_used";
+				handed_elsewhere: "handed_elsewhere";
+				run_done: "run_done";
+				run_started: "run_started";
+				session_ended: "session_ended";
+			}>;
+			liftedAt: import("zod").ZodString;
+			sessionId: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "focus_session.block_lifted.completed";
 		readonly waitable: true;
 	};
 	readonly FOCUS_SESSION_CAPABILITY_GRANTED: {
@@ -29335,6 +29472,24 @@ export interface InboundWebhookSource {
 	/** The full payload URL, or null when the pod has no `PUBLIC_URL`. */
 	inboundUrl: string | null;
 }
+export type InboundDeliveryState = "delivered" | "failed" | "nothing_reacted" | "retrying";
+/** The keyset of the last row read: its arrival (full precision) and id. */
+export interface InboundDeliveriesCursor {
+	at: string;
+	id: string;
+}
+export interface InboundDeliveryItem {
+	id: string;
+	/** The sender's event type (`push`), or null when it sent none. */
+	event: string | null;
+	deliveryId: string | null;
+	receivedAt: Date;
+	state: InboundDeliveryState;
+	attempts: number;
+	lastError: string | null;
+	/** When the sweeper tries again; only while `retrying`. */
+	nextTryAt: Date | null;
+}
 export interface PromoteDocumentVersionResult {
 	documentId: string;
 	versionId: string;
@@ -34395,6 +34550,22 @@ export interface CapabilityCredentialView {
 	 */
 	persisted: boolean;
 }
+export interface KeyRepointOutcome {
+	/** Tools now reading the new key. */
+	repointed: string[];
+	/** Tools whose re-point waits for a person's approval (an agent asked). */
+	proposed: {
+		proposalId: string;
+		toolId: string;
+	}[];
+	/** Tools still on their own live fixed key: nothing was replaced. */
+	keptFixedKey: string[];
+	/** Tools the re-point could not be written for, and why. */
+	failed: {
+		reason: string;
+		toolId: string;
+	}[];
+}
 export type AutomationCardStatus = "available" | "installed";
 export interface AutomationCard {
 	/** Discriminator — this is an AUTOMATION card, never a capability. */
@@ -34476,6 +34647,8 @@ export interface CreateCapabilityResult {
 		}[];
 		skills: {
 			name: string;
+			/** Present when an approved version stays in use meanwhile. */
+			note?: string;
 			proposalId: string | null;
 			skillId: string | null;
 			status: "created" | "proposed";
@@ -37749,6 +37922,10 @@ export interface ReimportChangedRow extends ReimportRow {
 	/** Why some or all of it is not written. */
 	reason?: string;
 }
+export interface ReimportMovedRow extends ReimportRow {
+	/** The path the file was imported from before. */
+	from: string;
+}
 /** What the reviewer is shown about a re-run (proposal `data.reimport`). */
 export interface ReimportSummary {
 	provider: string;
@@ -37770,9 +37947,7 @@ export interface ReimportSummary {
 		changed: ReimportChangedRow[];
 		deletedInPod: ReimportRow[];
 		missing: ReimportRow[];
-		moved: Array<ReimportRow & {
-			from: string;
-		}>;
+		moved: ReimportMovedRow[];
 	};
 }
 export interface ImportIdentityDecision {
@@ -41848,6 +42023,46 @@ export type StartStageSessionResult = ({
 	reviewUrl?: string;
 	stageKey: string | null;
 })) & StageSessionDomainOutcome;
+/**
+ * Why a playbook cannot start from this goal, or `null` when it can:
+ *   record     it works on a record this goal does not name;
+ *   no_space   nothing says which space it would run in (a pod-wide playbook,
+ *              a project in no space);
+ *   no_access  the reader may not write in the space it would run in.
+ */
+export type CriterionPlaybookBlock = "no_access" | "no_space" | "record";
+export interface CriterionPlaybook {
+	id: string;
+	name: string;
+	/** When to use it, in its author's words. */
+	description: string | null;
+	why: "declared" | "goal" | "suggested";
+	/** Its declared params: what a start must answer. */
+	params: unknown;
+	/** The space a start from here lands in. */
+	workspaceId: string | null;
+	/** The record a start from here is about: the goal's subject, where it fits. */
+	subjectId: string | null;
+	blocked: CriterionPlaybookBlock | null;
+	/**
+	 * The READER's own runs of it (sessions are owner-private): ended, and of
+	 * those the ones somebody or something graded, a goal's check included.
+	 */
+	runs: {
+		checked: number;
+		ended: number;
+	};
+}
+export interface CriterionPlaybooks {
+	criterionKey: string;
+	playbooks: CriterionPlaybook[];
+	/**
+	 * The goal's subject (its project's), for a session started with no
+	 * playbook. That start is always open to who can read the goal: a session is
+	 * their own, placed in the goal's space only where they may write.
+	 */
+	subjectId: string | null;
+}
 export type ChangeTrackParticipantsResult = {
 	participants: TrackParticipant[];
 	status: "updated";
@@ -41875,8 +42090,10 @@ export interface StartFirstSessionResult {
 }
 declare const START_STEP_IDS: readonly [
 	"start:intent",
+	"start:tools",
+	"start:projects",
+	"start:apps",
 	"start:access",
-	"start:defaults",
 	"start:done"
 ];
 export type StartStepId = (typeof START_STEP_IDS)[number];
@@ -48636,7 +48853,20 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					value?: string | undefined;
 				};
 				meta: object;
-				output: CapabilityCredentialView;
+				output: {
+					accountHint: string | null;
+					contextId: string | null;
+					contextType: string | null;
+					health: "connected" | "needs_reauth";
+					id: string;
+					isDefault: boolean;
+					isPodWide: boolean;
+					keyUse: KeyRepointOutcome;
+					kind: "nango" | "source" | "vault";
+					label: string;
+					persisted: boolean;
+					provider: string | null;
+				};
 			}>;
 			disconnect: import("@trpc/server").TRPCMutationProcedure<{
 				input: {
@@ -57089,6 +57319,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						kind: "automation" | "document" | "entity" | "playbook" | "view";
 					}[] | undefined;
 					mode: "act";
+					nextTime?: {
+						line: string;
+						proposalId?: string | undefined;
+					} | undefined;
 					reversible?: boolean | undefined;
 					risk?: "high" | "low" | "medium" | undefined;
 					show?: {
@@ -57758,6 +57992,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							kind: "automation" | "document" | "entity" | "playbook" | "view";
 						}[] | undefined;
 						mode: "act";
+						nextTime?: {
+							line: string;
+							proposalId?: string | undefined;
+						} | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						show?: {
@@ -59240,6 +59478,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							kind: "automation" | "document" | "entity" | "playbook" | "view";
 						}[] | undefined;
 						mode: "act";
+						nextTime?: {
+							line: string;
+							proposalId?: string | undefined;
+						} | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						show?: {
@@ -59644,6 +59886,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
 							}[] | undefined;
 							mode: "act";
+							nextTime?: {
+								line: string;
+								proposalId?: string | undefined;
+							} | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							show?: {
@@ -59879,6 +60125,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
 							}[] | undefined;
 							mode: "act";
+							nextTime?: {
+								line: string;
+								proposalId?: string | undefined;
+							} | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							show?: {
@@ -62467,6 +62717,22 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				userId: string;
 				workspaceId: string | null;
 			}, "secret" | "secretRef">[];
+		}>;
+		adminListInboundDeliveries: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				cursor?: {
+					at: string;
+					id: string;
+				} | undefined;
+				id: string;
+				limit?: number | undefined;
+				workspaceId: string;
+			};
+			meta: object;
+			output: {
+				nextCursor: InboundDeliveriesCursor | null;
+				rows: InboundDeliveryItem[];
+			};
 		}>;
 		adminListInboundSources: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
@@ -66780,12 +67046,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: {
-				cloud: CloudState | null;
+				cloud: null;
 				counts: {
 					done: number;
-					total: number;
+					total: 6;
 				};
 				due: boolean;
+				facts: null;
 				journey: {
 					completedAt: string | null;
 					createdAt: string;
@@ -66815,7 +67082,51 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					updatedAt: string;
 					userId: string;
 				} | null;
-				next: "start:access" | "start:defaults" | "start:done" | "start:intent" | null;
+				next: null;
+				starts: undefined;
+				steps: never[];
+			} | {
+				cloud: CloudState | null;
+				counts: {
+					done: number;
+					total: number;
+				};
+				due: boolean;
+				facts: {
+					projectsCount: number | null;
+					toolsInstalled: number | null;
+					waysIn: number | null;
+				};
+				journey: {
+					completedAt: string | null;
+					createdAt: string;
+					dismissedAt: string | null;
+					evidence: OnboardingJourneyEvidenceRecord;
+					id: string;
+					lens: {
+						kind: "pod";
+					} | {
+						kind: "workspace";
+						workspaceId: string;
+					} | {
+						kind: "project";
+						projectId: string;
+					} | {
+						kind: "project_workspace";
+						projectId: string;
+						workspaceId: string;
+					};
+					lensKey: string;
+					offeredAt: string;
+					pausedAt: string | null;
+					progress: OnboardingJourneyProgressRecord;
+					startedAt: string | null;
+					status: OnboardingJourneyStatus;
+					templateVersion: string;
+					updatedAt: string;
+					userId: string;
+				} | null;
+				next: "start:access" | "start:apps" | "start:done" | "start:intent" | "start:projects" | "start:tools" | null;
 				starts: StartCard[] | undefined;
 				steps: StartStepState[];
 			};
@@ -67650,6 +67961,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							kind: "automation" | "document" | "entity" | "playbook" | "view";
 						}[] | undefined;
 						mode: "act";
+						nextTime?: {
+							line: string;
+							proposalId?: string | undefined;
+						} | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						show?: {
@@ -67892,6 +68207,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
 							}[] | undefined;
 							mode: "act";
+							nextTime?: {
+								line: string;
+								proposalId?: string | undefined;
+							} | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							show?: {
@@ -68127,6 +68446,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
 							}[] | undefined;
 							mode: "act";
+							nextTime?: {
+								line: string;
+								proposalId?: string | undefined;
+							} | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							show?: {
@@ -69186,6 +69509,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							kind: "automation" | "document" | "entity" | "playbook" | "view";
 						}[] | undefined;
 						mode: "act";
+						nextTime?: {
+							line: string;
+							proposalId?: string | undefined;
+						} | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						show?: {
@@ -69429,6 +69756,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
 							}[] | undefined;
 							mode: "act";
+							nextTime?: {
+								line: string;
+								proposalId?: string | undefined;
+							} | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							show?: {
@@ -69664,6 +69995,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
 							}[] | undefined;
 							mode: "act";
+							nextTime?: {
+								line: string;
+								proposalId?: string | undefined;
+							} | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							show?: {
@@ -70818,8 +71153,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: {
+				cloudLinked: boolean | null;
 				deviceKeys: number;
 				enforce: boolean;
+				hasPassword: boolean | null;
 				passkeys: number;
 				recoveryCodes: number;
 				totp: boolean;
@@ -76620,6 +76957,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				expiresAt: string | null;
 				id: string;
+				note: string;
+				proposalId: string;
+				status: "proposed";
+			} | {
+				expiresAt: string | null;
+				id: string;
+				note?: undefined;
+				proposalId?: undefined;
+				status: "updated";
 			};
 		}>;
 		setApproved: import("@trpc/server").TRPCMutationProcedure<{
@@ -76739,6 +77085,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				everyTurn?: boolean | undefined;
 				executionMode?: "async" | "sync" | undefined;
 				id: string;
+				inputMap?: Record<string, unknown> | null | undefined;
+				intent?: string | null | undefined;
 				kind?: "builtin" | "code" | "declarative" | "instruction" | undefined;
 				metadata?: Record<string, unknown> | undefined;
 				name?: string | undefined;
@@ -76748,13 +77096,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				requiredToolIds?: string[] | undefined;
 				scope?: "pod" | "user" | "workspace" | undefined;
 				timeoutSeconds?: number | undefined;
+				urlPatterns?: string[] | null | undefined;
 			};
 			meta: object;
 			output: {
+				note?: string | undefined;
 				proposalId: string;
 				status: "proposed";
 			} | {
-				proposalId?: undefined;
 				status: "updated";
 			};
 		}>;
@@ -76783,6 +77132,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				scopeNote?: string;
 				status: "updated";
 			} | {
+				note?: string;
 				proposalId: string;
 				scopeNote?: string;
 				status: "proposed";
@@ -79230,6 +79580,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: "exists" | "started";
 				track: TrackView;
 			};
+		}>;
+		criterionPlaybooks: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				criterionKey: string;
+				id: string;
+			};
+			meta: object;
+			output: CriterionPlaybooks;
 		}>;
 		get: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
@@ -81792,6 +82150,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									kind: "automation" | "document" | "entity" | "playbook" | "view";
 								}[] | undefined;
 								mode: "act";
+								nextTime?: {
+									line: string;
+									proposalId?: string | undefined;
+								} | undefined;
 								reversible?: boolean | undefined;
 								risk?: "high" | "low" | "medium" | undefined;
 								show?: {
@@ -82035,6 +82397,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 										kind: "automation" | "document" | "entity" | "playbook" | "view";
 									}[] | undefined;
 									mode: "act";
+									nextTime?: {
+										line: string;
+										proposalId?: string | undefined;
+									} | undefined;
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
 									show?: {
@@ -82270,6 +82636,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 										kind: "automation" | "document" | "entity" | "playbook" | "view";
 									}[] | undefined;
 									mode: "act";
+									nextTime?: {
+										line: string;
+										proposalId?: string | undefined;
+									} | undefined;
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
 									show?: {

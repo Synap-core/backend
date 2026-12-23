@@ -35,6 +35,8 @@ import {
   workspaces,
   nextWorkspaceCapabilities,
   reconcileWorkspaceFromDefinition,
+  templateLinkKey,
+  templateLinkWords,
   type WorkspaceDefinitionInput,
   type WorkspaceSettings,
 } from "@synap/database";
@@ -61,6 +63,7 @@ import {
   readBaseDefaultsChanges,
 } from "../template-apply/base-defaults.js";
 import { resolveWorkspaceTemplate } from "../capabilities/resolve-workspace-template.js";
+import { layerTwoLines } from "./layer-two-lines.js";
 import { templateWords } from "./space-update-preview-rows.js";
 import type {
   ReplacedAutomation,
@@ -134,9 +137,10 @@ async function playbookChanges(
 ): Promise<
   Pick<
     SpaceUpdateChanges,
-    "playbooksAdded" | "playbooksUpdated" | "playbooksKept"
+    "playbooksAdded" | "playbooksUpdated" | "playbooksKept" | "playbooksYours"
   >
 > {
+  const yours: string[] = [];
   const out: Pick<
     SpaceUpdateChanges,
     "playbooksAdded" | "playbooksUpdated" | "playbooksKept"
@@ -158,13 +162,16 @@ async function playbookChanges(
       packageVersion,
       installedAt: new Date().toISOString(),
     });
-    if (plan.kind === "foreign") continue;
+    if (plan.kind === "foreign" || plan.kind === "yours") {
+      yours.push(p.name);
+      continue;
+    }
     if (plan.applied.length > 0)
       out.playbooksUpdated.push({ name: p.name, fields: plan.applied });
     if (plan.ownerOwned.length > 0)
       out.playbooksKept.push({ name: p.name, fields: plan.ownerOwned });
   }
-  return out;
+  return { ...out, playbooksYours: yours };
 }
 
 /** Synap's defaults, by the same read the accept runs. */
@@ -244,6 +251,7 @@ export async function previewSpaceTemplateUpdate(input: {
       packageSlug: input.slug,
       definition: layerOne,
       playbooks: layerTwo.playbooks,
+      capabilities: layers.layerTwo.capabilities,
       automations: layerTwo.automations,
     });
     const playbooks = await withSureFormerNames(layerTwo.playbooks ?? []);
@@ -258,7 +266,9 @@ export async function previewSpaceTemplateUpdate(input: {
       fieldsAdded: report.properties.added.map(name.field),
       fieldsLeft: report.properties.conflicts.map(name.field),
       viewsAdded: report.views.added,
-      linksAdded: report.entityLinks.added,
+      linksAdded: (layerOne.entityLinks ?? [])
+        .filter((l) => report.entityLinks.added.includes(templateLinkKey(l)))
+        .map((l) => templateLinkWords(layerOne, l)),
       documentsAdded: report.documents.added,
       ...(await automationChanges(
         input.workspaceId,
@@ -267,12 +277,14 @@ export async function previewSpaceTemplateUpdate(input: {
       )),
       capabilitiesRemoved: capabilities?.removed ?? [],
       names: items.names,
-      leftForThem: items.left.map((l) => l.label),
+      leftForThem: [...items.left, ...items.reach].map((l) => l.label),
       choicesChanged: report.properties.enumsUpdated.map(name.field),
       pathsAdded: (report.properties.lifecycles?.declared ?? []).map((l) => ({
         kind: name.kind(l.profile),
         field: name.property(l.profile, l.property),
       })),
+      alsoChanged: report.alsoChanged,
+      layerTwo: await layerTwoLines(layers.layerTwo, input),
       ...(await playbookChanges(
         input.workspaceId,
         playbooks,

@@ -612,6 +612,7 @@ export function hasNews(
 const REPLACED_ROWS = [
   "updatePreview.automationsReplaced",
   "updatePreview.choicesChanged",
+  "updatePreview.layerTwoReplaced",
 ];
 
 /**
@@ -631,10 +632,10 @@ export function editsOf(
 
 /** The boxes ticked when the page opens: only what nobody changed. */
 export function initialAccepted(
-  plan: Pick<PackageUpdatePlan, "spaces">
+  plan: Pick<PackageUpdatePlan, "spaces" | "choices">
 ): ReadonlySet<string> {
   return new Set(
-    (plan.spaces ?? [])
+    [plan, ...(plan.spaces ?? [])]
       .flatMap((s) => s.choices ?? [])
       .filter((c) => c.suggested)
       .map((c) => c.id)
@@ -649,7 +650,7 @@ export function initialAccepted(
 export function applyInput(
   plan: Pick<
     PackageUpdatePlan,
-    "slug" | "latestVersion" | "rows" | "dataChanges" | "spaces"
+    "slug" | "latestVersion" | "rows" | "dataChanges" | "spaces" | "choices"
   >,
   chosen: Readonly<Record<string, ChoiceId>>,
   edits: Readonly<Record<string, string>>,
@@ -663,7 +664,7 @@ export function applyInput(
       choice === "edit" ? { value: edits[key] ?? editStart(field) } : choice;
   }
   const consentable = consentableDataChanges(plan);
-  const spaces = plan.spaces ?? [];
+  const withBoxes = plan.choices ? [plan] : (plan.spaces ?? []);
   return {
     slug: plan.slug,
     expectedVersion: plan.latestVersion ?? "",
@@ -677,9 +678,9 @@ export function applyInput(
         }
       : {}),
     // Only when every space's boxes were shown: a list says the person chose.
-    ...(spaces.length > 0 && spaces.every((s) => s.choices)
+    ...(withBoxes.length > 0 && withBoxes.every((s) => s.choices)
       ? {
-          acceptItems: spaces
+          acceptItems: withBoxes
             .flatMap((s) => s.choices ?? [])
             .map((c) => c.id)
             .filter((id) => accepted.has(id)),

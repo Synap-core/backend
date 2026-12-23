@@ -79,6 +79,9 @@ export const en = {
   // A workspace template's install request (`./readings/market-install.ts`):
   // the space it makes, by the template's name ("Install the Finance space").
   "proposals.reading.install.space": "Install the {name} space",
+  // An extension is added to its base space; a suite makes no space of its own.
+  "proposals.reading.install.extension": "Add {name} to {base}",
+  "proposals.reading.install.suite": "Install {name}",
   // A document release an agent asks for (`document/release`): the version
   // becomes the document's next release once a person approves.
   "proposals.reading.release.heading": 'Release a version of "{name}"',
@@ -242,6 +245,8 @@ export const fr: Catalog<typeof en> = {
   "proposals.reading.setProperty.heading":
     "{verb} {properties} sur «\u00a0{name}\u00a0»",
   "proposals.reading.install.space": "Installer l’espace {name}",
+  "proposals.reading.install.extension": "Ajouter {name} à {base}",
+  "proposals.reading.install.suite": "Installer {name}",
   // "release" is "version validée" in French (founder decision).
   "proposals.reading.release.heading":
     "Valider une version de «\u00a0{name}\u00a0»",

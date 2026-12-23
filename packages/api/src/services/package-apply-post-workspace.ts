@@ -254,6 +254,55 @@ async function findPendingRefProposal(
 }
 
 /**
+ * The row a playbook or automation placement launches, by its NAME in the
+ * space. `undefined` = none yet; `null` = the kind launches no row.
+ */
+export async function resolvePlacementRow(
+  p: ActionPlacement,
+  workspaceId: string
+): Promise<{ id: string } | undefined | null> {
+  const {
+    db,
+    and,
+    eq,
+    ne,
+    asc,
+    drizzleSql,
+    playbooks: playbooksTable,
+    automations: automationsTable,
+  } = await import("@synap/database");
+  let row: { id: string } | undefined;
+  if (p.kind === "playbook") {
+    [row] = await db
+      .select({ id: playbooksTable.id })
+      .from(playbooksTable)
+      .where(
+        and(
+          drizzleSql`lower(${playbooksTable.name}) = lower(${p.ref})`,
+          eq(playbooksTable.workspaceId, workspaceId),
+          ne(playbooksTable.status, "archived")
+        )
+      )
+      .orderBy(asc(playbooksTable.createdAt), asc(playbooksTable.id))
+      .limit(1);
+  } else if (p.kind === "automation") {
+    [row] = await db
+      .select({ id: automationsTable.id })
+      .from(automationsTable)
+      .where(
+        and(
+          eq(automationsTable.name, p.ref),
+          eq(automationsTable.workspaceId, workspaceId)
+        )
+      )
+      .limit(1);
+  } else {
+    return null;
+  }
+  return row;
+}
+
+/**
  * Resolve each placement's `ref` for the browser: playbook/automation NAMES →
  * row ids (workspace-scoped, the same NAME-in-scope lookup the playbooks/
  * automations reuse-checks above use); capability refs (verb keys) pass through.
@@ -274,50 +323,14 @@ async function resolveActionPlacementRefs(
   const resolved: ActionPlacement[] = [];
   const deferred: DeferredActionPlacement[] = [];
   if (placements.length === 0) return { resolved, deferred };
-  const {
-    db,
-    and,
-    eq,
-    ne,
-    asc,
-    drizzleSql,
-    playbooks: playbooksTable,
-    automations: automationsTable,
-  } = await import("@synap/database");
   for (const p of placements) {
     if (p.kind === "capability") {
       // Verb key — stable, resolved by executeCapability at click time.
       resolved.push(p);
       continue;
     }
-    let row: { id: string } | undefined;
-    if (p.kind === "playbook") {
-      [row] = await db
-        .select({ id: playbooksTable.id })
-        .from(playbooksTable)
-        .where(
-          and(
-            drizzleSql`lower(${playbooksTable.name}) = lower(${p.ref})`,
-            eq(playbooksTable.workspaceId, workspaceId),
-            ne(playbooksTable.status, "archived")
-          )
-        )
-        .orderBy(asc(playbooksTable.createdAt), asc(playbooksTable.id))
-        .limit(1);
-    } else if (p.kind === "automation") {
-      [row] = await db
-        .select({ id: automationsTable.id })
-        .from(automationsTable)
-        .where(
-          and(
-            eq(automationsTable.name, p.ref),
-            eq(automationsTable.workspaceId, workspaceId)
-          )
-        )
-        .limit(1);
-    } else {
-      continue;
-    }
+    const row = await resolvePlacementRow(p, workspaceId);
+    if (row === null) continue;
     if (row) {
       resolved.push({ ...p, ref: row.id });
       continue;
@@ -348,7 +361,7 @@ async function resolveActionPlacementRefs(
 }
 
 /** Stable identity of a placement — the idempotency key for the settings merge. */
-function placementKey(p: ActionPlacement): string {
+export function placementKey(p: ActionPlacement): string {
   // Ref is the durable action identity. Applicability/copy are mutable
   // presentation policy and should be refreshed on reconcile, not duplicated.
   return `${p.profileSlug}::${p.surface}::${p.kind}::${p.ref}`;
@@ -847,8 +860,11 @@ export async function applyPackagePostWorkspace(
   // ── Playbooks ───────────────────────────────────────────────────────────
   if (body.playbooks?.length) {
     const { playbooksRouter } = await import("../routers/playbooks.js");
-    const { findTemplatePlaybookRow, findArchivedTemplatePlaybookRow } =
-      await import("./playbooks/template-playbook-names.js");
+    const {
+      findTemplatePlaybookRow,
+      findArchivedTemplatePlaybookRow,
+      isPackagesPlaybook,
+    } = await import("./playbooks/template-playbook-names.js");
     const {
       db,
       eq,
@@ -922,6 +938,17 @@ export async function applyPackagePostWorkspace(
           // closes the race.
           const ref = { workspaceId, packageSlug, element: p };
           const existing = await findTemplatePlaybookRow(ref);
+          if (
+            existing &&
+            packageSlug &&
+            !isPackagesPlaybook(existing, packageSlug)
+          ) {
+            // Not this template's: not filled, not marked, given no
+            // permission, and no second one beside it. Its id is not reported:
+            // the steps below would work on it as the template's.
+            pbs.push({ name: p.name, status: "yours" });
+            continue;
+          }
           if (existing) {
             // Reuse still ensures grants idempotently — a re-applied package
             // must not leave a pre-existing playbook's grants unwired.
@@ -932,8 +959,7 @@ export async function applyPackagePostWorkspace(
             );
             // A re-install / version update REACHES the reused row: converge its
             // managed fields to this definition (3-way merge; owner edits are
-            // reported, never overwritten; an unstamped row is adopted). Before
-            // this, reuse-by-name meant a fixed template never reached a pod.
+            // reported, never overwritten). Before this, reuse-by-name meant a fixed template never reached a pod.
             const reused = await reconcileReusedPlaybook(existing.id, p);
             // A reconcile that only FILED a proposal, or threw, did not
             // converge the row: say so at the item's top level, the one field
@@ -1119,7 +1145,8 @@ export async function applyPackagePostWorkspace(
             key: loop.templateKey,
           }) as unknown as Parameters<typeof createLoopFromDefinition>[0],
           loop.params ?? {},
-          ctx
+          ctx,
+          body._meta?.slug
         );
         loops.push({
           key: r.loopKey,

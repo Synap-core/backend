@@ -45,11 +45,16 @@ vi.mock("@synap/database", async () => ({
       typeof import("../../../../packages/database/src/utils/template-item-name.js")
     >("../../../../packages/database/src/utils/template-item-name.js")
   ).templateNamesOffered,
-  lifecycleRefusalLines: (
+  templateWaits: (
+    await vi.importActual<
+      typeof import("../../../../packages/database/src/utils/template-given.js")
+    >("../../../../packages/database/src/utils/template-given.js")
+  ).templateWaits,
+  layerOneUnconvergedLines: (
     await vi.importActual<
       typeof import("../../../../packages/database/src/utils/lifecycle-convergence.js")
     >("../../../../packages/database/src/utils/lifecycle-convergence.js")
-  ).lifecycleRefusalLines,
+  ).layerOneUnconvergedLines,
   // The ONE template-state reader is pure — the real one (its own module, not
   // the whole package), so the template key is read as the boot pass reads it.
   readTemplateState: (
@@ -102,6 +107,8 @@ vi.mock("@synap/api", () => ({
   readOverlayLedger: () => [],
   applyTemplateRules: h.applyTemplateRules,
   templateRulesConverged: () => h.rulesConverged,
+  baseDefaultsVersion: () => "h-base",
+  isSuperseded: () => false,
   noteBaseDefaultsAtStart: h.noteBaseDefaultsAtStart,
   finishBootConvergence: h.finishBootConvergence,
 }));
