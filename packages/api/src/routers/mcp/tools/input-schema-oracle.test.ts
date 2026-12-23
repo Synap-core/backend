@@ -304,6 +304,18 @@ const ACCEPTED: Record<string, string> = {
       "plan lanes carry their door's whole body (stages, activators, metadata…), after the manifest was frozen",
     ])
   ),
+  ...Object.fromEntries(
+    [
+      "synap_capture.properties.projects.description",
+      "synap_create_project.properties.evidenceEntityIds.description",
+      "synap_create_project.properties.workspaceId.description",
+      "synap_start_track.properties.criteria.description",
+      "synap_update_track.properties.criteria.description",
+    ].map((p) => [
+      p,
+      "the object model's words (founder, 23 Dec 2026): a goal carries 2 to 5 criteria, too few evidence entities only marks a project, and with no home space the create is refused, after the manifest was frozen",
+    ])
+  ),
   "synap_create_view.properties.initialContent.description":
     "no default kind bento (7 Dec 2026): the text named no content-update door; synap_place_on_board and synap_update_view_content both change a board",
   "synap_get_session.properties.detail.enum": BRIEF_READ,
