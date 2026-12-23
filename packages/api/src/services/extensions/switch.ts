@@ -655,12 +655,19 @@ export async function readSpaceExtensions(
       adds: {
         types: c.kinds.map(({ slug, name }) => ({ slug, name })),
         ...(await named(userId, {
-          views: c.views,
-          playbooks: c.playbooks,
+          // What a name alone matched is listed, never touched: `willPause`
+          // is false for it, and `matchedByName` says why.
+          views: [...c.views, ...c.byName.views],
+          playbooks: [...c.playbooks, ...c.byName.playbooks],
           // A playbook's own triggers are part of that process.
-          automations: c.automations.filter((a) => !a.ofPlaybook),
+          automations: [...c.automations, ...c.byName.automations].filter(
+            (a) => !a.ofPlaybook
+          ),
           item,
-          process: (p) => ({ ...item(p), willPause: p.status === "active" }),
+          process: (p) => ({
+            ...item(p),
+            willPause: p.matchedBy === "stamp" && p.status === "active",
+          }),
         })),
         homeBlocks: list(bag(home?.config).blocks).filter(c.owns.homeBlock)
           .length,

@@ -382,8 +382,9 @@ async function seed() {
   for (const [key, name, status, meta] of [
     ["trigger", "When a grant opens", "active", "{}"],
     ["pausedTrigger", "Every morning", "paused", "{}"],
-    // Older than the stamp: matched by its name.
-    ["scan", "Nightly scan", "active", "{}"],
+    // Stamped: off acts on it. (A row with no stamp is only listed; see
+    // `label-unlabelled.pglite.test.ts`.)
+    ["scan", "Nightly scan", "active", stamp("grants")],
     ["broken", "Broken scan", "error", stamp("grants")],
     ["digest", "Weekly digest", "active", "{}"],
   ])
@@ -736,7 +737,7 @@ describe("the read", () => {
         adds!.automations.map((a) => [a.name, [a.willPause, a.matchedByName]])
       )
     ).toEqual({
-      "Nightly scan": [true, true],
+      "Nightly scan": [true, undefined],
       "Broken scan": [false, undefined],
     });
     // The warning is said by the switch too, and does not block it.
