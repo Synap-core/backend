@@ -1016,8 +1016,8 @@ describe("a pod start asks first", () => {
           lifecycle: {
             property: "phase",
             options: [
-              { key: "todo", label: "To do", category: "unstarted" },
-              { key: "done", label: "Done", category: "completed" },
+              { key: "todo", label: "To do", category: "open" },
+              { key: "done", label: "Done", category: "done" },
             ],
             initialStatus: "todo",
           },
