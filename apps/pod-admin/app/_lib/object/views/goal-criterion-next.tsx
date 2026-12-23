@@ -91,7 +91,7 @@ export function CriterionNext({
   const t = useT(GOAL_WORK_CATALOGS);
   const read = trpc.tracks.criterionPlaybooks.useQuery(
     { id: goalId, criterionKey: row.key },
-    { retry: false, staleTime: 60_000, refetchInterval: 20 }
+    { staleTime: 60_000 }
   );
   const run = trpc.playbooks.run.useMutation();
   const create = trpc.focusSessions.create.useMutation();

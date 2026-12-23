@@ -81,7 +81,7 @@ export function notStartedReason(
       typeof result.session?.id === "string"
         ? ` (session ${result.session.id})`
         : "";
-    return `this playbook is already running on this ${on}${id}, so approving did not start a second run — open that run, or approve again once it has ended`;
+    return `this playbook is already running on this record${id}, so approving did not start a second run — open that run, or approve again once it has ended`;
   }
   if (result.status === "proposed") {
     // The approver's OWN check refused (the agent's policy is not consulted on
