@@ -19027,6 +19027,147 @@
         }
       }
     },
+    "/media/transcribe": {
+      "get": {
+        "tags": ["Media"],
+        "summary": "Can speech be written down (dictation status)",
+        "description": "Requires hub-protocol.read and chat.stream. Not charged to the AI limit.",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "available": { "type": "boolean" },
+                    "model": { "type": ["string", "null"] },
+                    "provider": { "type": ["string", "null"] },
+                    "reason": { "type": "string" }
+                  },
+                  "required": ["available", "model", "provider"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing scope, or the grant lacks chat.stream (`code: GRANT_PERMISSION_MISSING`)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "Synap AI is not connected, or paused",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "502": {
+            "description": "The Intelligence Service or the provider failed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": ["Media"],
+        "summary": "Transcribe one recording (dictation)",
+        "description": "multipart/form-data: `file` (audio/*, at most 25 MB), `language?` (ISO-639-1). Stores nothing. Requires hub-protocol.read and chat.stream; takes one unit of the person's AI limit.",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Transcript",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "text": { "type": "string" },
+                    "language": { "type": "string" },
+                    "durationMs": { "type": "number" },
+                    "model": { "type": "string" },
+                    "provider": { "type": "string" }
+                  },
+                  "required": ["text", "model", "provider"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No `file` part",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing scope, or the grant lacks chat.stream (`code: GRANT_PERMISSION_MISSING`)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "Synap AI is not connected, or paused",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "413": {
+            "description": "Audio too large",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "415": {
+            "description": "Not audio",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "429": {
+            "description": "AI limit or budget reached",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "502": {
+            "description": "The Intelligence Service or the provider failed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "503": {
+            "description": "Transcription not configured",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/skills": {
       "post": {
         "tags": ["Skills"],

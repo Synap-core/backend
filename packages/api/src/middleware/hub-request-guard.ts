@@ -266,6 +266,7 @@ export const HUB_REST_EXEMPT_ROUTES: readonly ExemptRoute[] = [
   // model — a model or an outbound call per request
   exempt("POST", "/knowledge/answer", "model"),
   exempt("POST", "/files/:entityId/transcribe", "model"),
+  exempt("POST", "/media/transcribe", "model"),
   exempt("POST", "/discord/agent-turn", "model"),
   exempt("POST", "/discord/mail-feed/run", "model"),
   exempt("POST", "/discord/event-sync/run", "model"),
