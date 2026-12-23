@@ -258,15 +258,15 @@ describe("the pod's own engine", () => {
 
 describe("the words", () => {
   it("every privacy sentence says where the audio goes and whether it is kept", () => {
-    expect(en["privacy.cloud"]).toMatch(/goes from your pod/);
+    expect(en["privacy.cloud"]).toMatch(/sent through the AI service to/);
     expect(en["privacy.cloud"]).toMatch(/keeps/);
-    expect(en["privacy.pod"]).toMatch(/stays on this pod/);
-    expect(en["privacy.pod"]).toMatch(/does not keep/);
+    expect(en["privacy.pod"]).toMatch(/stays here/);
+    expect(en["privacy.pod"]).toMatch(/isn’t kept/);
   });
 
   it("the engine list says dictation follows its order, and cloud off holds", () => {
     expect(en["engines.order"]).toMatch(/follows this order/);
-    expect(en["cloud.hint"]).toMatch(/never uses the cloud/);
+    expect(en["cloud.hint"]).toMatch(/never leaves your Synap/);
   });
 
   it("no sentence sends the person to a computer tool or the Marketplace", () => {
