@@ -37,6 +37,7 @@ import {
   buildObjectActionTitle,
   cannotRunDoor,
   resolveAccessWidenTitle,
+  resolveActionLabel,
   heldCannotRunCode,
   resolveCannotRunLine,
   resolveObjectNoun,
@@ -49,9 +50,12 @@ import { permissionLabel } from "@synap-core/types/grants";
 import { releaseOnWords } from "@synap-core/types/connections";
 import {
   ASK_COPY,
+  askCardSlotOf,
+  askCardView,
   isAskReviewLater,
   type AskCause,
 } from "@synap-core/types/ask";
+import { blockOfCannotRun } from "@synap-core/types/blocked";
 import { needsYouTotal } from "@synap-core/types/units";
 import { REVIEW_LATER_AFTER_MS } from "@synap-core/types/proposals/fate";
 import type { ClusterFoldCounts } from "../proposals/proposal-needs-you.js";
@@ -71,6 +75,11 @@ import {
   type NeedsYouConvertibleGoals,
   type NeedsYouInvite,
   needsYouPriority,
+  needsYouCard,
+  type NeedsYouAction,
+  type NeedsYouCard,
+  type NeedsYouDoor,
+  type NeedsYouStatus,
   type NeedsYouPriority,
   isSetAside,
   type NeedsYouBlocks,
@@ -248,6 +257,12 @@ void _signalKindsListed;
 export interface Signal {
   id: string;
   kind: SignalKind;
+  /**
+   * WHAT the person can do (decision ff90e1a7). Set on EVERY needs-you row
+   * ({@link unionNeedsYou} returns cards only). A row built without one is a
+   * status ({@link statusesOf}), never a card. Absent on the history lens.
+   */
+  action?: NeedsYouAction;
   /** Human title, taken from data on the row — never composed ad hoc. */
   title: string;
   /** How many underlying things this row stands for (1 unless a cluster). */
@@ -640,6 +655,7 @@ const UNIVERSAL_SIGNAL_FIELDS = [
 ] as const satisfies ReadonlyArray<keyof Signal>;
 
 const _KIND_SPECIFIC_SIGNAL_FIELDS = [
+  "action",
   "blockedReason",
   "why",
   "claimedDone",
@@ -781,6 +797,247 @@ export function ageBucketOf(occurredAt: Date, now: Date): SignalAgeBucket {
   return now.getTime() - occurredAt.getTime() > OLDER_AFTER_MS
     ? "older"
     : "recent";
+}
+
+// ─── What a row can do ─────────────────────────────────────────────────────
+
+/**
+ * What each kind may be in needs-you. A new {@link SignalKind} without a rule
+ * is a BUILD error here (test files are not typechecked);
+ * `__tripwires__/needs-you-action.tripwire.test.ts` runs one row of each.
+ *  - `card`: always carries an action.
+ *  - `card-or-status`: a row with nothing to do is a status.
+ *  - `not-needs-you`: a history / proposed row, never in {@link unionNeedsYou}.
+ */
+export const NEEDS_YOU_ACTION_RULES = {
+  "proposal-cluster": "card",
+  notification: "card-or-status",
+  event: "not-needs-you",
+  activity: "not-needs-you",
+  "live-session": "not-needs-you",
+  "rule-run": "not-needs-you",
+  output: "not-needs-you",
+  "owed-slot": "card",
+  "draft-asks": "not-needs-you",
+  "session-review": "card",
+  "session-permission": "card-or-status",
+  capture: "card",
+  "access-request": "card",
+  "space-invite": "card",
+  "convertible-goals": "card",
+} as const satisfies Record<
+  SignalKind,
+  "card" | "card-or-status" | "not-needs-you"
+>;
+
+/**
+ * THE ONE exit of every row builder below: a card when there is something to
+ * do ({@link needsYouCard}, which refuses an unknown door), else the bare row,
+ * which {@link unionNeedsYou} never lists ({@link statusesOf} does).
+ */
+function built(base: Signal, action: NeedsYouAction | null): Signal {
+  return action ? needsYouCard(base, action) : base;
+}
+
+function isCard(signal: Signal): signal is NeedsYouCard<Signal> {
+  return signal.action !== undefined;
+}
+
+function doorTo(
+  door: NeedsYouDoor,
+  label: string,
+  secondary?: NeedsYouDoor
+): NeedsYouAction {
+  return {
+    kind: "door",
+    door,
+    label,
+    ...(secondary ? { secondary: [secondary] } : {}),
+  };
+}
+
+const HAND_OFF_LABEL = "Hand to another agent";
+
+/**
+ * Where a notification of one type leads:
+ *  - `source`: its `sourceType` names the object (`NOTIFICATION_TARGET_KIND`);
+ *  - `opens`: its `sourceId` is that object though its `sourceType` does not say
+ *    so (the registry's own `navigate-object` kind);
+ *  - `account`: the account it names, else the connections page;
+ *  - `door`: a fixed page;
+ *  - `status`: no fixed page, with why: a status when the row names no object,
+ *    else a card on that object like any other.
+ */
+export type NotificationDoorRule =
+  | "source"
+  | "account"
+  | { opens: string }
+  | { door: NeedsYouDoor }
+  | { status: string };
+
+const NO_PRODUCER = { status: "No producer on the pod; nothing to open." };
+const UPDATES = { door: "pod-admin:settings/updates" } as const;
+
+/**
+ * EVERY registry type that can reach needs-you (role item, from_system or
+ * session-pointer), held exhaustive by
+ * `__tripwires__/needs-you-action.tripwire.test.ts`: a real alert is never
+ * dropped for want of an object to open.
+ */
+export const NOTIFICATION_DOOR_RULES: Readonly<
+  Record<string, NotificationDoorRule>
+> = {
+  "entity.signal": "source",
+  "track.signal": "source",
+  "session.signal": "source",
+  "track.kpi_reached": "source",
+  "track.review_ready": "source",
+  "track.criterion_claimed": "source",
+  "track.close_proposed": "source",
+  "track.report_unacknowledged": "source",
+  "track.commitment_countered": "source",
+  "track.commitment_asked": "source",
+  "track.blocker_ended": { opens: "track" },
+  "track.loop_stopped": "source",
+  "proposal.created": "source",
+  "proposal.approval_failed": "source",
+  "governance.proposal_stale": "source",
+  "ai_request.vault_access": "source",
+  "ai_request.terminal_exec": NO_PRODUCER,
+  "connector.sync.failed": "account",
+  "connector.auth.expired": "account",
+  "agent.task_failed": "source",
+  "automation.notification": "source",
+  "automation.broken": "source",
+  "pod.update_available": UPDATES,
+  "pod.update_rollback_failed": UPDATES,
+  "pod.service_heal_exhausted": { door: "pod-admin:health" },
+  "system.capability_update_available": { door: "capabilities:updates" },
+  "ai.unavailable": { opens: "credits" },
+  "workspace.invite": {
+    status: "An invite is its own `space-invite` row, read from the table.",
+  },
+  "inbox.email": NO_PRODUCER,
+  "inbox.mention": NO_PRODUCER,
+  "inbox.priority_item": NO_PRODUCER,
+  "chat.mention": { opens: "channel" },
+  "comment.reply": { opens: "channel" },
+  "session.unblocked": { opens: "session" },
+  "session.answer_not_acted": "source",
+  "session.blocker_goal_ended": { opens: "session" },
+  "session.arm_unmatched": { opens: "session" },
+  "session.criterion_escalated": "source",
+  "session.needs_you": "source",
+  "decision.decided_by_timeout": { opens: "entity" },
+  "decision.overdue": { opens: "entity" },
+  "handoff.continue": "source",
+  "handoff.to_phone": "source",
+};
+
+/** The account key a notification names: a connection id's third part. */
+function accountKeyOf(row: NotificationSignalInput): string | null {
+  if (!row.sourceId) return null;
+  const parts = row.sourceId.split(":");
+  return parts.length > 1 ? (parts[2] ?? null) : row.sourceId;
+}
+
+/** What a notification points at, and what that lets the person do. */
+function notificationDoor(
+  row: NotificationSignalInput,
+  sessionId: string | null
+): { target: SignalTarget | null; action: NeedsYouAction | null } {
+  const rule = NOTIFICATION_DOOR_RULES[row.type ?? ""] ?? "source";
+  const named =
+    targetFromNotification(row.sourceType, row.sourceId, row.actions) ??
+    (typeof rule === "object" && "opens" in rule && row.sourceId
+      ? { kind: rule.opens, id: row.sourceId }
+      : null) ??
+    (sessionId ? { kind: "session", id: sessionId } : null);
+  if (rule === "account") {
+    const key = accountKeyOf(row);
+    const target = key ? { kind: "account", id: key } : named;
+    return {
+      target,
+      action:
+        targetAction(target) ??
+        doorTo("connections:open", resolveActionLabel("open")),
+    };
+  }
+  if (typeof rule === "object" && "door" in rule) {
+    return {
+      target: named,
+      action: doorTo(rule.door, resolveActionLabel("open")),
+    };
+  }
+  return { target: named, action: targetAction(named) };
+}
+
+/** The door to the object a row points at; no object, nothing to do. */
+function targetAction(target: SignalTarget | null): NeedsYouAction | null {
+  if (!target) return null;
+  if (target.kind === "proposal") {
+    return doorTo("proposal:review", resolveActionLabel("review"));
+  }
+  return doorTo(
+    target.kind === "session" ? "session:open" : "target:open",
+    resolveActionLabel("open")
+  );
+}
+
+/** The access targets a person ALLOWS; any other is opened where it is done. */
+const ALLOWED_TARGET_KINDS: ReadonlySet<string> = new Set([
+  "issuer",
+  "connection-request",
+  "key-request",
+  "access-request",
+]);
+
+/** `verb` is what the row's title says ("turn_on", "decide", "reconnect"). */
+function accessAction(targetKind: string, verb: string): NeedsYouAction {
+  return ALLOWED_TARGET_KINDS.has(targetKind)
+    ? doorTo("access-request:allow", resolveActionLabel("allow"))
+    : doorTo("target:open", resolveActionLabel(verb));
+}
+
+/**
+ * An ask's own answers (the card's one derivation, `askCardView`) when it is a
+ * typed confirm or choose; else the door to the session where it is answered.
+ */
+function owedSlotAction(signal: Signal, now: Date): NeedsYouAction {
+  const view = askCardView(
+    askCardSlotOf(signal as Parameters<typeof askCardSlotOf>[0]),
+    { now }
+  );
+  return view.answers.length > 0
+    ? {
+        kind: "answer",
+        question: view.heading,
+        answers: view.answers.map((a) => ({
+          key: a.key,
+          label: a.label,
+          recommended: a.recommended,
+          tone: a.tone === "positive" ? "success" : "textSecondary",
+        })),
+      }
+    : doorTo("session:open", resolveActionLabel("open"));
+}
+
+/**
+ * A session nobody runs: the door of why it cannot start (a held cannot-run
+ * code, else an open block's fix), with hand-off beside it. No known reason:
+ * hand off or cancel (founder, decision ff90e1a7).
+ */
+function notRunningAction(
+  code: ReturnType<typeof heldCannotRunCode>,
+  blockFix: { door: NeedsYouDoor; label: string } | undefined
+): NeedsYouAction {
+  const fix = (code && blockOfCannotRun(code, "run_refused")?.fix) || blockFix;
+  if (!fix) return doorTo("session:hand-off", HAND_OFF_LABEL, "session:cancel");
+  return doorTo(
+    fix.door,
+    fix.label,
+    fix.door === "session:hand-off" ? "session:cancel" : "session:hand-off"
+  );
 }
 
 /** The block key every row a session owes shares. */
@@ -964,76 +1221,81 @@ export function signalFromCluster(
   // its own row in the fold; the session stays its provenance door.
   const inSession = cluster.reviewLater ? null : readableSession;
   const sampleId = cluster.sampleProposalIds[0] ?? null;
-  return {
-    // A session PART of a split cluster (`splitBySession`) shares its
-    // fingerprint with the other parts, so its newest member makes the id
-    // unique. Never the session id: a session the viewer cannot read must not
-    // leak through a row id (cluster-sessions.pglite.test.ts pins it). The
-    // Review later part of a sessionless cluster shares it with the fresh part
-    // the same way, and is told apart by its fold.
-    id:
-      cluster.sessionId && sampleId
-        ? `cluster:${cluster.fingerprint}@${sampleId}`
-        : `cluster:${cluster.fingerprint}${reviewLaterSuffix(cluster)}`,
-    kind: "proposal-cluster",
-    waitKind: waitKindOf({ kind: "pending_proposal" }),
-    title: clusterTitle(cluster),
-    count: cluster.count,
-    occurredAt: cluster.latestAt,
-    target: sampleId ? { kind: "proposal", id: sampleId } : null,
-    // Clusters are always a governance decision — that is what a pending
-    // proposal IS. Same category vocabulary the notifications table uses.
-    category: "governance",
-    // Forwarded, never re-derived: the cluster already carries the pair from
-    // `proposalClassFields`, and every member shares it by construction
-    // (proposalType + targetType are both fingerprint inputs).
-    class: cluster.class,
-    lifetimeHours: cluster.lifetimeHours,
-    proposalIds: cluster.sampleProposalIds,
-    package: cluster.package,
-    ...(cluster.agent?.label
-      ? {
-          by: {
-            kind: "agent" as const,
-            id: cluster.agent.id,
-            label: cluster.agent.label,
-          },
-        }
-      : {}),
-    // A cluster filed ENTIRELY under one session the viewer can read belongs
-    // to that session's block, so a needs-you page shows the session ONCE (its card counts the
-    // decision beside its owed slots). A cluster spanning sessions, or with a
-    // member filed under none, stays its own row. Grouping only — `count` and
-    // `signals.count` are untouched.
-    ...(inSession && session?.title ? { sessionTitle: session.title } : {}),
-    ...(inSession && session?.projectId
-      ? { sessionProjectId: session.projectId }
-      : {}),
-    ...(readableSession ? sessionSource(readableSession, session?.title) : {}),
-    groupKey: inSession
-      ? sessionGroupKey(inSession)
-      : `proposal-cluster:${cluster.fingerprint}${reviewLaterSuffix(cluster)}`,
-    // Review later is 7+ days old by its own rule, so `older` — stamped, not
-    // measured: the pod's SQL clock and this one may straddle the line, and a
-    // client that predates `reviewLater` must fold it under Older, never Recent.
-    ageBucket: cluster.reviewLater
-      ? "older"
-      : ageBucketOf(cluster.latestAt, now),
-    ...(cluster.reviewLater ? { reviewLater: true as const } : {}),
-    ...(cluster.targetType?.trim()
-      ? { subjectKind: cluster.targetType.trim() }
-      : {}),
-    ...(cluster.needsYouClass
-      ? {
-          needsYouClass: cluster.needsYouClass,
-          priority: needsYouPriority(
-            { needsYouClass: cluster.needsYouClass },
-            now
-          ),
-        }
-      : {}),
-    repeatCount: 1,
-  };
+  return built(
+    {
+      // A session PART of a split cluster (`splitBySession`) shares its
+      // fingerprint with the other parts, so its newest member makes the id
+      // unique. Never the session id: a session the viewer cannot read must not
+      // leak through a row id (cluster-sessions.pglite.test.ts pins it). The
+      // Review later part of a sessionless cluster shares it with the fresh part
+      // the same way, and is told apart by its fold.
+      id:
+        cluster.sessionId && sampleId
+          ? `cluster:${cluster.fingerprint}@${sampleId}`
+          : `cluster:${cluster.fingerprint}${reviewLaterSuffix(cluster)}`,
+      kind: "proposal-cluster",
+      waitKind: waitKindOf({ kind: "pending_proposal" }),
+      title: clusterTitle(cluster),
+      count: cluster.count,
+      occurredAt: cluster.latestAt,
+      target: sampleId ? { kind: "proposal", id: sampleId } : null,
+      // Clusters are always a governance decision — that is what a pending
+      // proposal IS. Same category vocabulary the notifications table uses.
+      category: "governance",
+      // Forwarded, never re-derived: the cluster already carries the pair from
+      // `proposalClassFields`, and every member shares it by construction
+      // (proposalType + targetType are both fingerprint inputs).
+      class: cluster.class,
+      lifetimeHours: cluster.lifetimeHours,
+      proposalIds: cluster.sampleProposalIds,
+      package: cluster.package,
+      ...(cluster.agent?.label
+        ? {
+            by: {
+              kind: "agent" as const,
+              id: cluster.agent.id,
+              label: cluster.agent.label,
+            },
+          }
+        : {}),
+      // A cluster filed ENTIRELY under one session the viewer can read belongs
+      // to that session's block, so a needs-you page shows the session ONCE (its card counts the
+      // decision beside its owed slots). A cluster spanning sessions, or with a
+      // member filed under none, stays its own row. Grouping only — `count` and
+      // `signals.count` are untouched.
+      ...(inSession && session?.title ? { sessionTitle: session.title } : {}),
+      ...(inSession && session?.projectId
+        ? { sessionProjectId: session.projectId }
+        : {}),
+      ...(readableSession
+        ? sessionSource(readableSession, session?.title)
+        : {}),
+      groupKey: inSession
+        ? sessionGroupKey(inSession)
+        : `proposal-cluster:${cluster.fingerprint}${reviewLaterSuffix(cluster)}`,
+      // Review later is 7+ days old by its own rule, so `older` — stamped, not
+      // measured: the pod's SQL clock and this one may straddle the line, and a
+      // client that predates `reviewLater` must fold it under Older, never Recent.
+      ageBucket: cluster.reviewLater
+        ? "older"
+        : ageBucketOf(cluster.latestAt, now),
+      ...(cluster.reviewLater ? { reviewLater: true as const } : {}),
+      ...(cluster.targetType?.trim()
+        ? { subjectKind: cluster.targetType.trim() }
+        : {}),
+      ...(cluster.needsYouClass
+        ? {
+            needsYouClass: cluster.needsYouClass,
+            priority: needsYouPriority(
+              { needsYouClass: cluster.needsYouClass },
+              now
+            ),
+          }
+        : {}),
+      repeatCount: 1,
+    },
+    doorTo("proposal:review", resolveActionLabel("review"))
+  );
 }
 
 /**
@@ -1051,13 +1313,14 @@ export function signalFromNotification(
   // block, like every other row the session owes — so a session never shows
   // as its card AND a loose notification row (needs-you duplicate cause 1).
   const sessionId = container?.sessionId ?? null;
-  return {
+  const { target, action } = notificationDoor(row, sessionId);
+  const signal: Signal = {
     id: `notification:${row.id}`,
     kind: "notification",
     title: row.title,
     count: repeatCount,
     occurredAt: row.createdAt,
-    target: targetFromNotification(row.sourceType, row.sourceId, row.actions),
+    target,
     category: row.category,
     ...(row.type ? { notificationType: row.type } : {}),
     ...(sessionId && container?.sessionTitle
@@ -1071,6 +1334,7 @@ export function signalFromNotification(
     ageBucket: ageBucketOf(row.createdAt, now),
     repeatCount,
   };
+  return built(signal, action);
 }
 
 /**
@@ -1495,7 +1759,7 @@ export function signalsFromDraftAsks(
     const goal = slots.find((s) => s.sessionGoal)?.sessionGoal ?? null;
     const name = slots.find((s) => s.sessionTitle)?.sessionTitle ?? null;
     const projectId = slots.find((s) => s.projectId)?.projectId ?? null;
-    return {
+    const signal: Signal = {
       id: `draft:${sessionId}`,
       kind: "draft-asks" as const,
       waitKind: waitKindOf({ kind: "owed_slot" }),
@@ -1516,6 +1780,10 @@ export function signalsFromDraftAsks(
       ageBucket: ageBucketOf(newest, now),
       repeatCount: 1,
     };
+    return built(
+      signal,
+      doorTo("session:review", resolveActionLabel("review"))
+    );
   });
 }
 
@@ -1563,7 +1831,7 @@ export function signalFromOwedSlot(
 ): Signal {
   const occurredAt = owedInstant(row.owedSince);
   const slotClass = owedSlotClassOf(row, now);
-  return {
+  const signal: Signal = {
     id: `slot:${row.sessionId}:${normalizeExpectedLabel(row.label) ?? ""}`,
     kind: "owed-slot",
     waitKind: waitKindOf({
@@ -1636,6 +1904,7 @@ export function signalFromOwedSlot(
     ...(row.blocksOpenPr ? { blocksOpenPr: true as const } : {}),
     repeatCount: 1,
   };
+  return built(signal, owedSlotAction(signal, now));
 }
 
 /**
@@ -1695,23 +1964,26 @@ export function signalFromReviewSession(
   now: Date = new Date()
 ): Signal {
   const title = resolveSessionTitle(row);
-  return {
-    id: `review:${row.id}`,
-    kind: "session-review",
-    // A person grades it: the judgement a try-it is.
-    waitKind: "try_it",
-    title,
-    count: 1,
-    occurredAt: row.updatedAt,
-    target: { kind: "session", id: row.id },
-    category: "ai",
-    ...(row.goal ? { sessionGoal: row.goal } : {}),
-    ...(title ? { sessionTitle: title } : {}),
-    ...(row.projectId ? { sessionProjectId: row.projectId } : {}),
-    groupKey: sessionGroupKey(row.id),
-    ageBucket: ageBucketOf(row.updatedAt, now),
-    repeatCount: 1,
-  };
+  return built(
+    {
+      id: `review:${row.id}`,
+      kind: "session-review",
+      // A person grades it: the judgement a try-it is.
+      waitKind: "try_it",
+      title,
+      count: 1,
+      occurredAt: row.updatedAt,
+      target: { kind: "session", id: row.id },
+      category: "ai",
+      ...(row.goal ? { sessionGoal: row.goal } : {}),
+      ...(title ? { sessionTitle: title } : {}),
+      ...(row.projectId ? { sessionProjectId: row.projectId } : {}),
+      groupKey: sessionGroupKey(row.id),
+      ageBucket: ageBucketOf(row.updatedAt, now),
+      repeatCount: 1,
+    },
+    doorTo("session:review", resolveActionLabel("review"))
+  );
 }
 
 /**
@@ -1736,6 +2008,8 @@ export interface PermissionSessionSignalInput {
     agentName: string | null;
     /** A held code of `CANNOT_RUN_REASONS`; read back through `heldCannotRunCode`. */
     cannotRun?: string;
+    /** The fix of its newest open block that has one (`readOpenBlocks`). */
+    blockFix?: { door: NeedsYouDoor; label: string };
   };
   /**
    * That agent's run FINISHED since it was handed (`finishedSinceHanded`):
@@ -1781,7 +2055,17 @@ export function signalFromPermissionSession(
       : null;
   const door = held ? cannotRunDoor(held) : null;
   const cannotRun = held && door ? { code: held, door } : null;
-  return {
+  // A terminal wait is answered in the session; a dropped dependency has the
+  // session's next move `blocker_dropped` (re-plan, on the session). A
+  // finished run carries no next move here: a status. Else nobody runs it.
+  const action = row.runnerState
+    ? doorTo("session:open", resolveActionLabel("open"))
+    : dropped
+      ? doorTo("session:open", "Re-plan")
+      : finished
+        ? null
+        : notRunningAction(held, row.notRunning?.blockFix);
+  const signal: Signal = {
     id: `permission:${row.id}`,
     kind: "session-permission",
     waitKind: row.runnerState
@@ -1822,6 +2106,7 @@ export function signalFromPermissionSession(
     ageBucket: ageBucketOf(row.since, now),
     repeatCount: 1,
   };
+  return built(signal, action);
 }
 
 /** One unfinished capture, as `listUnfinishedCaptures` reads it. */
@@ -1855,21 +2140,24 @@ export function signalFromUnfinishedCapture(
   now: Date = new Date()
 ): Signal {
   const title = resolveSessionTitle(row);
-  return {
-    id: `capture:${row.sessionId}`,
-    kind: "capture",
-    title,
-    count: 1,
-    occurredAt: row.updatedAt,
-    target: { kind: "session", id: row.sessionId, view: "room" },
-    category: "ai",
-    captureStatus: row.status,
-    ...(title ? { sessionTitle: title } : {}),
-    ...(row.projectId ? { sessionProjectId: row.projectId } : {}),
-    groupKey: sessionGroupKey(row.sessionId),
-    ageBucket: ageBucketOf(row.updatedAt, now),
-    repeatCount: 1,
-  };
+  return built(
+    {
+      id: `capture:${row.sessionId}`,
+      kind: "capture",
+      title,
+      count: 1,
+      occurredAt: row.updatedAt,
+      target: { kind: "session", id: row.sessionId, view: "room" },
+      category: "ai",
+      captureStatus: row.status,
+      ...(title ? { sessionTitle: title } : {}),
+      ...(row.projectId ? { sessionProjectId: row.projectId } : {}),
+      groupKey: sessionGroupKey(row.sessionId),
+      ageBucket: ageBucketOf(row.updatedAt, now),
+      repeatCount: 1,
+    },
+    doorTo("session:open", resolveActionLabel("open"))
+  );
 }
 
 /** A pending trusted issuer, as `listPendingIssuers` reads it. */
@@ -2001,7 +2289,7 @@ function accessRequestSignal(args: {
   /** What approving it does (default `connect`; a key request CREATES a key). */
   action?: string;
 }): Signal {
-  return {
+  const signal: Signal = {
     id: args.id,
     kind: "access-request",
     title: buildObjectActionTitle({
@@ -2025,6 +2313,10 @@ function accessRequestSignal(args: {
     ageBucket: ageBucketOf(args.occurredAt, args.now),
     repeatCount: 1,
   };
+  return built(
+    signal,
+    accessAction(args.target.kind, args.action ?? "connect")
+  );
 }
 
 /** A pending issuer → one row; it waits until someone decides (no lifetime). */
@@ -2275,32 +2567,35 @@ export function signalFromSpaceInvite(
   now: Date = new Date()
 ): Signal {
   const spaceName = row.spaceName?.trim() || null;
-  return {
-    id: `invite:${row.id}`,
-    kind: "space-invite",
-    title:
-      row.type === "pod"
-        ? POD_WIDE_INVITE_TITLE
-        : (spaceName ?? resolveObjectNoun("workspace")),
-    count: 1,
-    occurredAt: row.createdAt,
-    target: null,
-    category: "governance",
-    lifetimeHours: Math.max(
-      0,
-      (row.expiresAt.getTime() - row.createdAt.getTime()) / 3_600_000
-    ),
-    invite: {
-      id: row.id,
-      token: row.token,
-      role: row.role,
-      scope: row.type,
-      spaceName,
+  return built(
+    {
+      id: `invite:${row.id}`,
+      kind: "space-invite",
+      title:
+        row.type === "pod"
+          ? POD_WIDE_INVITE_TITLE
+          : (spaceName ?? resolveObjectNoun("workspace")),
+      count: 1,
+      occurredAt: row.createdAt,
+      target: null,
+      category: "governance",
+      lifetimeHours: Math.max(
+        0,
+        (row.expiresAt.getTime() - row.createdAt.getTime()) / 3_600_000
+      ),
+      invite: {
+        id: row.id,
+        token: row.token,
+        role: row.role,
+        scope: row.type,
+        spaceName,
+      },
+      groupKey: null,
+      ageBucket: ageBucketOf(row.createdAt, now),
+      repeatCount: 1,
     },
-    groupKey: null,
-    ageBucket: ageBucketOf(row.createdAt, now),
-    repeatCount: 1,
-  };
+    doorTo("invite:accept", resolveActionLabel("accept"))
+  );
 }
 
 /** Every open invite as a row; an expired one is none (the pod refuses it). */
@@ -2340,7 +2635,7 @@ export function signalsFromConvertibleGoals(
     entities: [...input.rows],
     truncated: input.truncated,
   };
-  return [
+  const card = built(
     {
       id: "convertible-goals",
       kind: "convertible-goals",
@@ -2355,7 +2650,9 @@ export function signalsFromConvertibleGoals(
       ageBucket: "recent",
       repeatCount: 1,
     },
-  ];
+    doorTo("goals:convert", resolveActionLabel("review"))
+  );
+  return [card];
 }
 
 /** The session ids behind an owed page. */
@@ -2515,35 +2812,8 @@ export function unionProposed(args: {
   ].sort(newestFirst);
 }
 
-/**
- * The `needs-you` union — BLOCKING: owed slots, sessions awaiting review,
- * captures, access requests (pod admins), pending proposal clusters and
- * deduped, folded unread notifications — ONE
- * list in ONE order ({@link orderNeedsYou}). Pure — feed it the doors' rows
- * and it decides membership and order.
- *
- * Agent DRAFTS are not here (founder, lens grammar 2026-10-04: drafts are
- * PROPOSED — {@link unionProposed}), but a draft's ASKS are: since the founder
- * decision of 2026-10-22 they arrive in `owedSlots` (`listNeedsYouOwed`) like
- * any owed slot. `draftAsks` is still read, for one thing only: a draft's `session.needs_you` pointer folds into the draft (its
- * session has an owed slot), so the pointer never resurfaces as a loose
- * needs-you row.
- *
- * ── OWED SLOTS FOLD ONLY A SESSION POINTER, NEVER "ANY ROW ABOUT THE SESSION" ─
- * Every door that hands a slot to the person writes `session.needs_you`
- * (`notify-needs-you.ts`), and that row announced the SAME need the owed-slot
- * row already shows. So the fold is keyed on the registry's
- * `needsYou: "session-pointer"` role, never on `sourceId` alone.
- * `session.unblocked` (`sourceType: "system"`, `sourceId` = the session
- * id) is separate news no one asked: registry role `"from_system"`, so it sits
- * in the rule's `from_system` fold, stamped `needsYouClass`, never in the
- * headline. See {@link dedupeNotifications}.
- *
- * ── ORDERING: NEWEST FIRST ACROSS EVERY KIND (W2 "calm", 2026-09-28) ─────────
- * One newest-first order across kinds, a session's rows kept together, and
- * anything older than a week folded under "Older" — see {@link orderNeedsYou}.
- */
-export function unionNeedsYou(args: {
+/** The sources' rows {@link unionNeedsYou} and {@link statusesOf} read. */
+export interface NeedsYouUnionInput {
   clusters: ProposalCluster[];
   /**
    * sessionId → its name, for the clusters' sessions the VIEWER may read
@@ -2596,7 +2866,63 @@ export function unionNeedsYou(args: {
   convertibleGoals?: ConvertibleGoalsSignalInput;
   /** The clock `ageBucket` is measured against. Absent ⇒ now. */
   now?: Date;
-}): Signal[] {
+}
+
+/**
+ * The `needs-you` union — BLOCKING: owed slots, sessions awaiting review,
+ * captures, access requests (pod admins), pending proposal clusters and
+ * deduped, folded unread notifications — ONE
+ * list in ONE order ({@link orderNeedsYou}). Pure — feed it the doors' rows
+ * and it decides membership and order.
+ *
+ * Agent DRAFTS are not here (founder, lens grammar 2026-10-04: drafts are
+ * PROPOSED — {@link unionProposed}), but a draft's ASKS are: since the founder
+ * decision of 2026-10-22 they arrive in `owedSlots` (`listNeedsYouOwed`) like
+ * any owed slot. `draftAsks` is still read, for one thing only: a draft's `session.needs_you` pointer folds into the draft (its
+ * session has an owed slot), so the pointer never resurfaces as a loose
+ * needs-you row.
+ *
+ * ── OWED SLOTS FOLD ONLY A SESSION POINTER, NEVER "ANY ROW ABOUT THE SESSION" ─
+ * Every door that hands a slot to the person writes `session.needs_you`
+ * (`notify-needs-you.ts`), and that row announced the SAME need the owed-slot
+ * row already shows. So the fold is keyed on the registry's
+ * `needsYou: "session-pointer"` role, never on `sourceId` alone.
+ * `session.unblocked` (`sourceType: "system"`, `sourceId` = the session
+ * id) is separate news no one asked: registry role `"from_system"`, so it sits
+ * in the rule's `from_system` fold, stamped `needsYouClass`, never in the
+ * headline. See {@link dedupeNotifications}.
+ *
+ * ── ORDERING: NEWEST FIRST ACROSS EVERY KIND (W2 "calm", 2026-09-28) ─────────
+ * One newest-first order across kinds, a session's rows kept together, and
+ * anything older than a week folded under "Older" — see {@link orderNeedsYou}.
+ */
+export function unionNeedsYou(
+  args: NeedsYouUnionInput
+): NeedsYouCard<Signal>[] {
+  // Statuses leave BEFORE the order: they hold and lift no card.
+  const cards = needsYouRowsOf(args).filter(isCard);
+  return orderNeedsYou(holdAsksWithTheirSession(cards))
+    .map(withReviewPackage)
+    .filter(isCard);
+}
+
+/**
+ * The rows {@link unionNeedsYou} leaves out because nothing can be done about
+ * them here: a session or board status, never a card, never counted.
+ */
+export function statusesOf(args: NeedsYouUnionInput): NeedsYouStatus[] {
+  return needsYouRowsOf(args)
+    .filter((s) => !isCard(s))
+    .map((s) => ({
+      id: s.id,
+      kind: s.kind,
+      title: s.title,
+      why: s.why ?? "",
+    }));
+}
+
+/** Every row the sources make, unordered, card or not. */
+function needsYouRowsOf(args: NeedsYouUnionInput): Signal[] {
   const now = args.now ?? new Date();
   const buckets = partitionNotifications(
     args.notifications,
@@ -2605,52 +2931,48 @@ export function unionNeedsYou(args: {
   );
   const notifications = foldNotifications(buckets.needsYou);
   const fromSystem = foldNotifications(buckets.fromSystem);
-  return orderNeedsYou(
-    holdAsksWithTheirSession([
-      ...args.owedSlots.map((r) => signalFromOwedSlot(r, now)),
-      ...(args.reviewSessions ?? []).map((r) =>
-        signalFromReviewSession(r, now)
+  return [
+    ...args.owedSlots.map((r) => signalFromOwedSlot(r, now)),
+    ...(args.reviewSessions ?? []).map((r) => signalFromReviewSession(r, now)),
+    ...(args.permissionSessions ?? []).map((r) =>
+      signalFromPermissionSession(r, now)
+    ),
+    ...liveCaptureRows(args).map((r) => signalFromUnfinishedCapture(r, now)),
+    ...signalsFromAccessRequests(args.accessRequests, now),
+    ...signalsFromSpaceInvites(args.spaceInvites, now),
+    ...signalsFromConvertibleGoals(args.convertibleGoals, now),
+    ...args.clusters.map((c) => {
+      const signal = signalFromCluster(
+        c,
+        now,
+        c.sessionId ? args.clusterSessions?.get(c.sessionId) : undefined
+      );
+      return c.sessionId &&
+        !signal.reviewLater &&
+        args.openPrSessionIds?.has(c.sessionId)
+        ? { ...signal, blocksOpenPr: true as const }
+        : signal;
+    }),
+    ...notifications.map((f) => {
+      const container = args.notificationContainers?.get(f.row.id);
+      return withOpenQuestion(
+        signalFromNotification(f.row, now, f.repeatCount, container),
+        f.row,
+        container,
+        args.openQuestions
+      );
+    }),
+    // No real asker: drawn in the rule's From the system fold.
+    ...fromSystem.map((f) => ({
+      ...signalFromNotification(
+        f.row,
+        now,
+        f.repeatCount,
+        args.notificationContainers?.get(f.row.id)
       ),
-      ...(args.permissionSessions ?? []).map((r) =>
-        signalFromPermissionSession(r, now)
-      ),
-      ...liveCaptureRows(args).map((r) => signalFromUnfinishedCapture(r, now)),
-      ...signalsFromAccessRequests(args.accessRequests, now),
-      ...signalsFromSpaceInvites(args.spaceInvites, now),
-      ...signalsFromConvertibleGoals(args.convertibleGoals, now),
-      ...args.clusters.map((c) => {
-        const signal = signalFromCluster(
-          c,
-          now,
-          c.sessionId ? args.clusterSessions?.get(c.sessionId) : undefined
-        );
-        return c.sessionId &&
-          !signal.reviewLater &&
-          args.openPrSessionIds?.has(c.sessionId)
-          ? { ...signal, blocksOpenPr: true as const }
-          : signal;
-      }),
-      ...notifications.map((f) => {
-        const container = args.notificationContainers?.get(f.row.id);
-        return withOpenQuestion(
-          signalFromNotification(f.row, now, f.repeatCount, container),
-          f.row,
-          container,
-          args.openQuestions
-        );
-      }),
-      // No real asker: drawn in the rule's From the system fold.
-      ...fromSystem.map((f) => ({
-        ...signalFromNotification(
-          f.row,
-          now,
-          f.repeatCount,
-          args.notificationContainers?.get(f.row.id)
-        ),
-        ...outOfHeadline("from_system", true),
-      })),
-    ]).map(withReviewPackage)
-  );
+      ...outOfHeadline("from_system", true),
+    })),
+  ];
 }
 
 /**
@@ -3117,18 +3439,13 @@ export function countNeedsYou(args: {
     args.clusters,
     liveNeedsOf(args)
   );
-  // Folded, like the list: the same news raised N times is ONE row there, so
-  // it is one here — the badge must equal the number of rows it stands for.
-  const notifications = foldNotifications(buckets.needsYou).length;
-  // No real asker: the From the system fold, the rows the list stamps.
-  const notificationsFromSystem = foldNotifications(buckets.fromSystem).length;
   // THE rows the list draws, classified and counted: the session grouping is
   // the list's own (`unionNeedsYou`, which holds an unclassed week-old ask in
   // its session's card), never re-derived here. A row the rule classed counts
   // in its class (decision E: the class is authoritative); an unclassed row
   // (an older read) counts in Review later when the list folds it there.
   const now = args.now ?? new Date();
-  const owedRows = unionNeedsYou({
+  const drawn = unionNeedsYou({
     clusters: args.clusters,
     clusterSessions: args.clusterSessions,
     notifications: args.notifications,
@@ -3144,9 +3461,19 @@ export function countNeedsYou(args: {
       goal: null,
       updatedAt: now,
     })),
+    permissionSessions: args.permissionSessions,
     unfinishedCaptures: args.unfinishedCaptures,
     now,
-  }).filter((s) => s.kind === "owed-slot");
+  });
+  const owedRows = drawn.filter((s) => s.kind === "owed-slot");
+  // Counted as CARDS, the list's own predicate: a row with nothing to do is a
+  // status, in neither. Folded like the list (N of one news is one row).
+  const notificationRows = drawn.filter((s) => s.kind === "notification");
+  // No real asker: the From the system fold, the rows the list stamps.
+  const notificationsFromSystem = notificationRows.filter(
+    (s) => s.needsYouClass === "from_system"
+  ).length;
+  const notifications = notificationRows.length - notificationsFromSystem;
   // Every owed row the list draws is classed by the read (`needsYouLens`),
   // so counting its rows by class IS counting its slots by class: the SQL
   // count (`owedCounts`) is that same tally over every owed ask, uncut.
@@ -3172,9 +3499,9 @@ export function countNeedsYou(args: {
     changesToReview: 0,
   };
   const review = args.reviewSessions ?? 0;
-  // The SAME rows the list renders: `signalFromPermissionSession` makes one
-  // row per session, so the count is the input's length.
-  const permission = args.permissionSessions?.length ?? 0;
+  const permission = drawn.filter(
+    (s) => s.kind === "session-permission"
+  ).length;
   const captures = liveCaptureRows({
     unfinishedCaptures: args.unfinishedCaptures,
     owedSlots: args.owedSlots,

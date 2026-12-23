@@ -259,14 +259,15 @@ describe("a pack, as the catalog serves it, never gets its own space (D8)", () =
     expect(await liveSpaces("own-space")).toEqual([core.workspaceId]);
   });
 
-  it("the row's tags change neither the template's version nor its content hash", async () => {
+  it("the row's name and tags change neither the template's version nor its content hash", async () => {
     const body = await publish("the-pack", ["suite", "company"], ON_BASE);
 
     const resolved = await resolveWorkspaceTemplate("the-pack");
 
-    // Reachability first: the tags did arrive.
+    // Reachability first: they did arrive (`publish` names a row by its slug).
     expect(resolved?.packageDefinition._meta).toEqual({
       slug: "the-pack",
+      name: "the-pack",
       tags: ["suite", "company"],
     });
     expect(resolved?.version).toBe("h-row");

@@ -467,8 +467,26 @@ export const askPersonHandlers = {
     }
     // ONE CARD PER MISSING PERMISSION (check 0): folded into the key's open
     // access request, the person's one card for it; never "wait for it".
-    const { accessRequestFoldedInto, mergedIntoAccessRequestMessage } =
-      await import("../../../services/focus-sessions/file-ask-list.js");
+    const {
+      accessRequestFoldedInto,
+      mergedIntoAccessRequestMessage,
+      mergedIntoOpenAskMessage,
+    } = await import("../../../services/focus-sessions/file-ask-list.js");
+    // ONE CARD PER CAUSE (check 1d): merged into another session's open ask.
+    if (stored?.retiredReason === "merged" && stored.mergedInto) {
+      return ok({
+        status: "merged",
+        sessionId,
+        filedOn,
+        question,
+        into: stored.mergedInto,
+        ...cost,
+        next: mergedIntoOpenAskMessage({
+          label: question,
+          into: stored.mergedInto,
+        }),
+      });
+    }
     const requestId = accessRequestFoldedInto(stored);
     if (requestId) {
       const { refusalRequestOf } =

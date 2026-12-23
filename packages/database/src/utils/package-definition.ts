@@ -220,6 +220,8 @@ export interface PackageDefinition {
 
   // ── Core: workspace (existing WorkspaceDefinitionInput) ──────────────────
   workspaceName?: string;
+  /** Names this template gave its space before (`template-item-name.ts`). */
+  formerWorkspaceNames?: string[];
   description?: string;
   // workspacePurpose removed — redundant with workspace_type, fixed enums are bad engineering
   workspaceSubtype?: string;

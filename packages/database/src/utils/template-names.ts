@@ -1,0 +1,639 @@
+/**
+ * The names a template changed, read and written in ONE place each.
+ *
+ *   readTemplateNames   every item of a template against its row on a space,
+ *                       from one snapshot: what the person is offered, what is
+ *                       theirs, what is already so. The preview, the apply and
+ *                       the start-up pass all read this.
+ *   applyTemplateNames  the renames the person TICKED, in one transaction:
+ *                       every one lands, or none does.
+ *   stampTemplateNames  records the template's name on the rows that hold it,
+ *                       so a name the person gives later is known as theirs,
+ *                       and a playbook's key (what an app finds it by).
+ *
+ * Only the package that made an item renames it, and only on its own space:
+ * an extension never renames its host, nor a kind another space owns. Which
+ * row is which item, and whose name it holds: `template-item-name.ts`.
+ */
+
+import { createLogger } from "@synap-core/core";
+import {
+  and,
+  asc,
+  count,
+  eq,
+  inArray,
+  isNull,
+  ne,
+  sql as drizzleSql,
+} from "drizzle-orm";
+import { eventRepository } from "../repositories/event-repository.js";
+import { ProfileRepository } from "../repositories/profile-repository.js";
+import { WorkspaceRepository } from "../repositories/workspace-repository.js";
+import { playbooks } from "../schema/playbooks.js";
+import { ProfileScope, profiles, spaceAccess } from "../schema/profiles.js";
+import { views } from "../schema/views.js";
+import { workspaces } from "../schema/workspaces.js";
+import {
+  KIND_NAME_STAMP_KEY,
+  KIND_PACKAGE_STAMP_KEY,
+  TEMPLATE_ITEMS_MAX,
+  VIEW_NAME_STAMP_KEY,
+  decideTemplateName,
+  pickTemplateItemRow,
+  readFormerNames,
+  sureFormerNames,
+  sureKeys,
+  templateNameKey,
+  unreadFormerNames,
+  type TemplateNameChange,
+} from "./template-item-name.js";
+import { readTemplateState, writeTemplateState } from "./template-state.js";
+import { holdNoticesUntilCommit } from "./request-write-context.js";
+import { findWorkspaceIdentityConflict } from "./workspace-identity.js";
+
+// Either the pod's client or a transaction of it.
+type Executor = any;
+type Bag = Record<string, unknown>;
+const bag = (v: unknown): Bag =>
+  v && typeof v === "object" && !Array.isArray(v) ? (v as Bag) : {};
+const str = (v: unknown): string | null =>
+  typeof v === "string" && v.trim() ? v : null;
+
+const logger = createLogger({ module: "template-names" });
+
+/** The elements of a definition that carry a name (untyped wire). */
+export interface TemplateNamesSource {
+  workspaceName?: unknown;
+  formerWorkspaceNames?: unknown;
+  profiles?: readonly unknown[];
+  views?: readonly unknown[];
+  playbooks?: readonly unknown[];
+}
+
+interface NamedRow {
+  id: string;
+  name: string;
+  stamp: string | null;
+  /** This package CREATED it (adopting one is not): the row says so itself. */
+  made: boolean;
+  /** This package may rename it. */
+  owned: boolean;
+  /** A playbook's key in its template. */
+  key?: string | null;
+}
+
+/** A row that holds the template's name without the stamp that says so. */
+export interface TemplateNameStamp {
+  what: TemplateNameChange["what"];
+  rowId: string;
+  name: string;
+}
+
+export interface TemplateNames {
+  changes: TemplateNameChange[];
+  /** Ids of the items that already hold the template's name. */
+  settled: string[];
+  unstamped: TemplateNameStamp[];
+  /** Playbooks whose template gives them a key the row does not hold yet. */
+  unkeyed: Array<{ rowId: string; key: string }>;
+  /** Items whose former names were not all read (`unreadFormerNames`). */
+  unread: string | null;
+}
+
+export const templateNameId = (
+  what: TemplateNameChange["what"],
+  rowId: string
+): string => `name:${what}:${rowId}`;
+
+/** The stamps a kind a template creates is born with. */
+export function kindNameStamps(name: string, packageSlug: string | undefined) {
+  return packageSlug
+    ? { [KIND_NAME_STAMP_KEY]: name, [KIND_PACKAGE_STAMP_KEY]: packageSlug }
+    : {};
+}
+
+export async function readTemplateNames(
+  db: Executor,
+  input: {
+    /** null: the pod-wide playbooks of a pack. */
+    workspaceId: string | null;
+    packageSlug: string | undefined;
+    template: TemplateNamesSource;
+  }
+): Promise<TemplateNames> {
+  const out: TemplateNames = {
+    changes: [],
+    settled: [],
+    unstamped: [],
+    unkeyed: [],
+    unread: null,
+  };
+  const { workspaceId, packageSlug, template } = input;
+  // No package: nothing says whose the items are.
+  if (!packageSlug) return out;
+  out.unread = unreadFormerNames([
+    [
+      {
+        name: template.workspaceName,
+        formerNames: template.formerWorkspaceNames,
+      },
+    ],
+    // Every kind is read: only the names themselves can be too long.
+    ...(template.profiles ?? []).map((kind) => [kind]),
+    template.views,
+    template.playbooks,
+  ]);
+  if (out.unread)
+    logger.warn(
+      { workspaceId, packageSlug, items: out.unread },
+      "A template's renames were not all read: too many items, or former names too many or too long"
+    );
+
+  const [space] = workspaceId
+    ? await db
+        .select({
+          id: workspaces.id,
+          name: workspaces.name,
+          settings: workspaces.settings,
+          packageSlug: workspaces.packageSlug,
+          provisioningStatus: workspaces.provisioningStatus,
+        })
+        .from(workspaces)
+        .where(eq(workspaces.id, workspaceId))
+        .limit(1)
+    : [];
+  const state = space ? readTemplateState(space.settings, space) : null;
+  /** The space's own template, not an extension on it. */
+  const own = state?.slug === packageSlug;
+  const declined = new Set(state?.declinedItems ?? []);
+
+  const decide = async (
+    what: TemplateNameChange["what"],
+    key: string,
+    row: NamedRow | undefined,
+    to: string,
+    formerNames: readonly string[],
+    more: {
+      taken?: () => Promise<boolean>;
+      otherSpaces?: () => Promise<number>;
+    } = {}
+  ) => {
+    if (!row?.owned) return;
+    const id = templateNameId(what, row.id);
+    const decision = decideTemplateName({
+      live: row.name,
+      declared: to,
+      formerNames,
+      stamp: row.stamp,
+    });
+    if (decision === "unasked") return;
+    if (decision === "same") {
+      out.settled.push(id);
+      if (row.stamp !== to)
+        out.unstamped.push({ what, rowId: row.id, name: to });
+      return;
+    }
+    const outcome =
+      decision === "yours"
+        ? "yours"
+        : (await more.taken?.())
+          ? "taken"
+          : "offered";
+    const otherSpaces =
+      outcome === "offered" ? ((await more.otherSpaces?.()) ?? 0) : 0;
+    out.changes.push({
+      id,
+      rowId: row.id,
+      what,
+      key,
+      from: row.name,
+      to,
+      outcome,
+      suggested:
+        outcome === "offered" &&
+        row.made &&
+        row.stamp !== null &&
+        !declined.has(id) &&
+        otherSpaces === 0,
+      ...(outcome === "offered" && declined.has(id) ? { declined: true } : {}),
+      ...(otherSpaces > 0 ? { otherSpaces } : {}),
+    });
+  };
+
+  // ── The space ────────────────────────────────────────────────────────────
+  const spaceNameTo = str(template.workspaceName);
+  if (space && own && spaceNameTo) {
+    await decide(
+      "space",
+      space.id,
+      {
+        id: space.id,
+        name: space.name,
+        stamp: state?.nameFromTemplate ?? null,
+        made: state?.builtByTemplate === true,
+        owned: true,
+      },
+      spaceNameTo,
+      readFormerNames(template.formerWorkspaceNames),
+      {
+        taken: async () =>
+          !!(await findWorkspaceIdentityConflict(db, {
+            name: spaceNameTo,
+            excludeId: space.id,
+          })),
+      }
+    );
+  }
+
+  // ── Its kinds: known by their slug, which never changes ──────────────────
+  const kinds = (template.profiles ?? []).flatMap((p) => {
+    const e = bag(p);
+    const slug = str(e.slug);
+    const name = str(e.displayName);
+    return slug && name
+      ? [{ slug, name, formerNames: readFormerNames(e.formerNames) }]
+      : [];
+  });
+  if (space && kinds.length > 0) {
+    const rows = await db
+      .select()
+      .from(profiles)
+      .where(
+        and(
+          inArray(
+            profiles.slug,
+            kinds.map((k) => k.slug)
+          ),
+          eq(profiles.isActive, true),
+          // A system kind is named by the pod itself.
+          ne(profiles.scope, ProfileScope.SYSTEM)
+        )
+      );
+    for (const kind of kinds) {
+      const row = rows.find(
+        (r: typeof profiles.$inferSelect) =>
+          r.slug === kind.slug &&
+          (r.workspaceId === space.id ||
+            (r.ownerKind === "workspace" && r.ownerId === space.id))
+      );
+      if (!row) continue;
+      const hints = bag(row.uiHints);
+      const madeBy = str(hints[KIND_PACKAGE_STAMP_KEY]);
+      await decide(
+        "kind",
+        kind.slug,
+        {
+          id: row.id,
+          name: row.displayName,
+          stamp: str(hints[KIND_NAME_STAMP_KEY]),
+          made: madeBy === packageSlug,
+          owned: madeBy ? madeBy === packageSlug : own,
+        },
+        kind.name,
+        kind.formerNames,
+        {
+          otherSpaces: async () => {
+            const [shared] = await db
+              .select({ n: count() })
+              .from(spaceAccess)
+              .where(
+                and(
+                  eq(spaceAccess.objectType, "profile"),
+                  eq(spaceAccess.objectId, row.id),
+                  ne(spaceAccess.workspaceId, space.id)
+                )
+              );
+            return Number(shared?.n ?? 0);
+          },
+        }
+      );
+    }
+  }
+
+  // ── Its views and playbooks: known by their stamp, then their names ──────
+  const named = (elements: readonly unknown[] | undefined) => {
+    // Bounded: each item is compared with every row of the space.
+    const read = (elements ?? []).slice(0, TEMPLATE_ITEMS_MAX);
+    const items = read.flatMap((el) => {
+      const e = bag(el);
+      const name = str(e.name) ?? str(e.displayName);
+      return name
+        ? [
+            {
+              name,
+              formerNames: readFormerNames(e.formerNames),
+              key: str(e.key),
+            },
+          ]
+        : [];
+    });
+    const sure = sureFormerNames(items);
+    // An item past the limit could claim the same name or key.
+    const keys = read.length === (elements?.length ?? 0) ? sureKeys(items) : [];
+    return items.map((i, n) => ({
+      ...i,
+      formerNames: sure[n]!,
+      sureKey: keys[n] ?? null,
+    }));
+  };
+  const each = async (
+    what: "view" | "playbook",
+    items: ReturnType<typeof named>,
+    rows: NamedRow[],
+    unique: boolean
+  ) => {
+    const claimed = new Set<string>();
+    for (const item of items) {
+      const row = pickTemplateItemRow(
+        rows.filter((r) => !claimed.has(r.id)),
+        item,
+        // A view is only recognised here, never adopted: an old one that does
+        // not say who made it still matches, so it gets no double.
+        (r) =>
+          what === "playbook"
+            ? { ...r, made: r.owned }
+            : { ...r, made: undefined }
+      );
+      if (!row) continue;
+      claimed.add(row.id);
+      // Another row still called what the item was: that one may be the item,
+      // and this one an old playbook the template dropped. A key is for good.
+      const former = new Set(item.formerNames.map(templateNameKey));
+      const rival = rows.some(
+        (r) =>
+          r.id !== row.id &&
+          r.owned &&
+          [r.name, r.stamp].some((n) => n && former.has(templateNameKey(n)))
+      );
+      if (
+        what === "playbook" &&
+        row.owned &&
+        item.sureKey &&
+        !row.key &&
+        !rival
+      )
+        out.unkeyed.push({ rowId: row.id, key: item.sureKey });
+      await decide(what, item.name, row, item.name, item.formerNames, {
+        taken: async () =>
+          unique &&
+          rows.some(
+            (r) =>
+              r.id !== row.id &&
+              templateNameKey(r.name) === templateNameKey(item.name)
+          ),
+      });
+    }
+  };
+
+  const viewItems = named(template.views);
+  if (space && viewItems.length > 0) {
+    const rows = await db
+      .select({ id: views.id, name: views.name, metadata: views.metadata })
+      .from(views)
+      .where(eq(views.workspaceId, space.id))
+      .orderBy(asc(views.createdAt), asc(views.id));
+    await each(
+      "view",
+      viewItems,
+      rows.map((r: { id: string; name: string; metadata: unknown }) => {
+        const madeBy = str(bag(r.metadata).installedByPackage);
+        return {
+          id: r.id,
+          name: r.name,
+          stamp: str(bag(r.metadata)[VIEW_NAME_STAMP_KEY]),
+          made: madeBy === packageSlug,
+          owned: madeBy ? madeBy === packageSlug : own,
+        };
+      }),
+      false
+    );
+  }
+
+  const playbookItems = named(template.playbooks);
+  if (playbookItems.length > 0) {
+    const rows = await db
+      .select({
+        id: playbooks.id,
+        name: playbooks.name,
+        metadata: playbooks.metadata,
+      })
+      .from(playbooks)
+      .where(
+        and(
+          workspaceId
+            ? eq(playbooks.workspaceId, workspaceId)
+            : isNull(playbooks.workspaceId),
+          ne(playbooks.status, "archived")
+        )
+      )
+      .orderBy(asc(playbooks.createdAt), asc(playbooks.id));
+    await each(
+      "playbook",
+      playbookItems,
+      rows.map((r: { id: string; name: string; metadata: unknown }) => {
+        const source = bag(bag(r.metadata).marketSource);
+        const mine = source.packageSlug === packageSlug;
+        return {
+          id: r.id,
+          name: r.name,
+          stamp: mine ? str(bag(source.baseline).name) : null,
+          made: mine && source.created === true,
+          owned: mine,
+          key: mine ? str(source.key) : null,
+        };
+      }),
+      true
+    );
+  }
+  return out;
+}
+
+/** The row changed since the person was shown the rename. Nothing was renamed. */
+export class TemplateNameMovedError extends Error {
+  constructor(change: TemplateNameChange) {
+    super(
+      `"${change.from}" was renamed since this update was shown. Review it again. Nothing was renamed.`
+    );
+    this.name = "TemplateNameMovedError";
+  }
+}
+
+/**
+ * Lock the row and read its name: from here to the commit it cannot change, so
+ * comparing it and then writing through a repository is one step.
+ */
+async function lockedName(
+  tx: Executor,
+  what: TemplateNameChange["what"],
+  rowId: string
+): Promise<{ name: string; uiHints?: unknown } | undefined> {
+  const [row] =
+    what === "space"
+      ? await tx
+          .select({ name: workspaces.name })
+          .from(workspaces)
+          .where(eq(workspaces.id, rowId))
+          .for("update")
+      : what === "kind"
+        ? await tx
+            .select({ name: profiles.displayName, uiHints: profiles.uiHints })
+            .from(profiles)
+            .where(eq(profiles.id, rowId))
+            .for("update")
+        : what === "view"
+          ? await tx
+              .select({ name: views.name })
+              .from(views)
+              .where(eq(views.id, rowId))
+              .for("update")
+          : await tx
+              .select({ name: playbooks.name })
+              .from(playbooks)
+              .where(eq(playbooks.id, rowId))
+              .for("update");
+  return row;
+}
+
+/** Record on a row that `name` is the template's. The row is locked. */
+async function writeStamp(
+  tx: Executor,
+  s: TemplateNameStamp,
+  row: { uiHints?: unknown }
+): Promise<void> {
+  if (s.what === "space") {
+    await writeTemplateState(tx, s.rowId, { nameFromTemplate: s.name });
+    return;
+  }
+  if (s.what === "kind") {
+    await new ProfileRepository(tx).update(s.rowId, {
+      uiHints: { ...bag(row.uiHints), [KIND_NAME_STAMP_KEY]: s.name },
+    });
+    return;
+  }
+  if (s.what === "view") {
+    await tx
+      .update(views)
+      .set({
+        metadata: drizzleSql`coalesce(${views.metadata}, '{}'::jsonb) || jsonb_build_object(${VIEW_NAME_STAMP_KEY}::text, ${s.name}::text)`,
+      })
+      .where(eq(views.id, s.rowId));
+    return;
+  }
+  await tx
+    .update(playbooks)
+    .set({
+      metadata: drizzleSql`jsonb_set(${playbooks.metadata}, '{marketSource,baseline,name}', to_jsonb(${s.name}::text), true)`,
+    })
+    .where(eq(playbooks.id, s.rowId));
+}
+
+/**
+ * Rename what the person ticked. One transaction, each row locked before it
+ * is compared: a row that no longer has the name that was shown (and not the
+ * new one, which another update of the same template just gave it) undoes
+ * them all. A space and a kind are written by their repositories, on this
+ * transaction.
+ *
+ * `owe` runs in the same transaction with what was renamed, so the facts are
+ * recorded with the names or not at all. What a repository announces waits for
+ * the commit (`holdNoticesUntilCommit`): a rename undone announces nothing.
+ */
+export async function applyTemplateNames<T = undefined>(
+  db: Executor,
+  changes: readonly TemplateNameChange[],
+  opts: {
+    userId: string;
+    owe?: (tx: Executor, wrote: readonly TemplateNameChange[]) => Promise<T>;
+  }
+): Promise<{ wrote: TemplateNameChange[]; owed?: T }> {
+  if (changes.length === 0) return { wrote: [] };
+  const { result, release } = await holdNoticesUntilCommit(() =>
+    (
+      db as { transaction: <R>(fn: (tx: Executor) => Promise<R>) => Promise<R> }
+    ).transaction(async (tx) => {
+      const wrote: TemplateNameChange[] = [];
+      // One order for every update, so two at once wait instead of deadlocking.
+      for (const c of [...changes].sort((a, b) => (a.id < b.id ? -1 : 1))) {
+        const row = await lockedName(tx, c.what, c.rowId);
+        if (row?.name === c.to) continue;
+        if (!row || row.name !== c.from) throw new TemplateNameMovedError(c);
+        if (c.what === "space") {
+          await new WorkspaceRepository(tx, eventRepository).update(
+            c.rowId,
+            { name: c.to },
+            opts.userId
+          );
+        } else if (c.what === "kind") {
+          await new ProfileRepository(tx).update(c.rowId, {
+            displayName: c.to,
+          });
+        } else if (c.what === "view") {
+          // By id alone: whoever made the view, the update is the space's
+          // (`ViewRepository.update` writes only its creator's).
+          await tx
+            .update(views)
+            .set({ name: c.to, updatedAt: new Date() })
+            .where(eq(views.id, c.rowId));
+        } else {
+          await tx
+            .update(playbooks)
+            .set({ name: c.to, updatedAt: new Date() })
+            .where(eq(playbooks.id, c.rowId));
+        }
+        await writeStamp(tx, { what: c.what, rowId: c.rowId, name: c.to }, row);
+        wrote.push(c);
+      }
+      const owed = await opts.owe?.(tx, wrote);
+      return { wrote, owed };
+    })
+  );
+  await release();
+  return result;
+}
+
+/**
+ * Remember what the person left unticked, and forget a no they took back: an
+ * offered item is ticked for them only while they never declined it.
+ */
+export async function rememberDeclinedItems(
+  db: Executor,
+  workspaceId: string,
+  choices: { offered: readonly string[]; ticked: ReadonlySet<string> }
+): Promise<void> {
+  if (choices.offered.length === 0) return;
+  await writeTemplateState(db, workspaceId, (current) => {
+    if (!current) return null;
+    const next = new Set(current.declinedItems ?? []);
+    for (const id of choices.offered)
+      if (choices.ticked.has(id)) next.delete(id);
+      else next.add(id);
+    return { declinedItems: next.size > 0 ? [...next] : null };
+  });
+}
+
+/** Record the template's name on rows that hold it. Changes no name. */
+export async function stampTemplateNames(
+  db: Executor,
+  names: Pick<TemplateNames, "unstamped" | "unkeyed">
+): Promise<void> {
+  for (const s of names.unstamped)
+    await db.transaction(async (tx: Executor) => {
+      const row = await lockedName(tx, s.what, s.rowId);
+      // Renamed since it was read: the name is no longer the template's.
+      if (row?.name === s.name) await writeStamp(tx, s, row);
+    });
+  for (const { rowId, key } of names.unkeyed)
+    await db
+      .update(playbooks)
+      .set({
+        metadata: drizzleSql`jsonb_set(${playbooks.metadata}, '{marketSource,key}', to_jsonb(${key}::text), true)`,
+      })
+      // Never over a key it got since: a key is for good.
+      .where(
+        and(
+          eq(playbooks.id, rowId),
+          drizzleSql`${playbooks.metadata} #>> '{marketSource,key}' IS NULL`
+        )
+      );
+}

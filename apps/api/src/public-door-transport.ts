@@ -28,7 +28,7 @@
  *   - `Set-Cookie` is stripped: a public response never sets ambient state.
  *   - Body ceiling 16 KB on anything with a body, enforced on the STREAM
  *     (`hono/body-limit`), so a chunked upload with no Content-Length is cut
- *     too (the global `requestSizeLimit` only reads Content-Length).
+ *     too, far under the global `requestSizeLimit`.
  *
  * An `Authorization` or `Cookie` header on the request changes nothing: this
  * middleware never reads them, hub auth skips the prefix before reading any

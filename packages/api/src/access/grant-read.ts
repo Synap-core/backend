@@ -106,6 +106,7 @@ import {
   sessionRunners,
   sourceConfigs,
   sourceSubscriptions,
+  codeHostLandings,
   tools,
   userPreferences,
   userResourceState,
@@ -423,6 +424,14 @@ export const GRANT_READ_SPECS = new Map<object, GrantReadSpec>([
   // the owner floor (registry.ts); a space grant reads the deliveries of the
   // sources that fire into its spaces.
   [inboundDeliveries, spec("source", inboundDeliveries)],
+  // Where a person's GitHub installation brings its facts (0574): read under
+  // SOURCES like the sources it serves. No id column (the key is the person and
+  // the installation): an id-restricted grant reads none; a space grant reads
+  // the landings in its spaces.
+  [
+    codeHostLandings,
+    spec("source", { workspaceId: codeHostLandings.workspaceId }),
+  ],
   [userPreferences, spec("preference", {})], // no id / workspace column
   [userResourceState, spec("preference", {})], // no id / workspace column
   [agentConfigs, spec("agent", agentConfigs)],

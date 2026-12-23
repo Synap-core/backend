@@ -41,6 +41,10 @@ import {
   removeCodeHostConnection,
   startCodeHostConnect,
 } from "../services/github/code-host.js";
+import {
+  forgetCodeHostLandings,
+  setCodeHostLanding,
+} from "../services/github/code-host-landing.js";
 import { workspacesRouter } from "./workspaces.js";
 import { entitiesRouter } from "./entities.js";
 
@@ -428,10 +432,51 @@ export const preferencesRouter = router({
         ctx,
         "Only the person, signed in, can disconnect GitHub."
       );
+      let removed: Awaited<ReturnType<typeof removeCodeHostConnection>>;
       try {
-        return await removeCodeHostConnection({
+        removed = await removeCodeHostConnection({
           podUserId: ctx.userId,
           installationId: input.installationId,
+        });
+      } catch (err) {
+        throw codeHostTrpcError(err);
+      }
+      // The space it brought facts into goes with it.
+      await forgetCodeHostLandings({
+        userId: ctx.userId,
+        ...(input.installationId
+          ? { installationId: input.installationId }
+          : {}),
+      });
+      return removed;
+    }),
+
+  /**
+   * Choose the space one of the person's GitHub installations brings its
+   * facts into (Sources, slice BE5): the GitHub account page's "Choose a
+   * space". The installation must be the caller's (read from the Control
+   * Plane, never the request: NOT_FOUND otherwise) and the caller must be
+   * able to write in the space (`assertWorkspaceWrite`: FORBIDDEN).
+   * `connectors.sources` then reports it as the row's `workspaceId`.
+   * Person-only: every key is refused, an agent's included.
+   */
+  setCodeHostSpace: protectedProcedure
+    .input(
+      z.object({
+        installationId: z.string().regex(/^[1-9][0-9]{0,19}$/),
+        workspaceId: z.string().uuid(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      assertSignedInPerson(
+        ctx,
+        "Only the person, signed in, can choose where their GitHub account brings its facts."
+      );
+      try {
+        return await setCodeHostLanding({
+          userId: ctx.userId,
+          installationId: input.installationId,
+          workspaceId: input.workspaceId,
         });
       } catch (err) {
         throw codeHostTrpcError(err);

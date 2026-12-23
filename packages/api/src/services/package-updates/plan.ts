@@ -23,6 +23,7 @@
  */
 
 import { TRPCError } from "@trpc/server";
+import { createLogger } from "@synap-core/core";
 import { mergeText3 } from "@synap-core/markdown-core";
 import {
   sql,
@@ -61,12 +62,19 @@ import {
   toStanding,
   type InstalledPackage,
 } from "./standing.js";
+import {
+  itemChoices,
+  readSpaceTemplateItems,
+} from "../template-apply/template-items.js";
+import { spaceUpdatePreviewRows } from "./space-update-preview-rows.js";
 import { readRendererBundleUpdateNotes } from "../renderers/renderer-bundle-updates.js";
 import {
   lookupCatalogEntry,
   resolveCatalogDefinition,
 } from "../capabilities/marketplace-install.js";
 import { capabilityUpdateActions } from "./capability-actions.js";
+
+const logger = createLogger({ module: "package-update-plan" });
 
 /** One resolved row, compared. */
 export interface PlannedRow {
@@ -242,7 +250,72 @@ export async function spaceDataChanges(
   }));
 }
 
-/** A whole-package update: its versions, and a space's data changes. */
+/**
+ * What the update changes on each space holding it, read as the space's owner
+ * by the preview an agent's request carries (`previewSpaceTemplateUpdate`),
+ * so a person and an agent's reviewer read the same lines.
+ */
+async function spaceChanges(
+  p: InstalledPackage,
+  hasDataChanges: boolean
+): Promise<NonNullable<PackageUpdatePlan["spaces"]>> {
+  if (p.workspaceIds.length === 0 || !p.latestVersion) return [];
+  const { db, inArray, workspaces } = await import("@synap/database");
+  const { previewSpaceTemplateUpdate } =
+    await import("./space-update-preview.js");
+  const resolved = await resolveWorkspaceTemplate(p.slug);
+  const spaces = await db
+    .select({
+      id: workspaces.id,
+      name: workspaces.name,
+      ownerId: workspaces.ownerId,
+    })
+    .from(workspaces)
+    .where(inArray(workspaces.id, p.workspaceIds));
+  const out: NonNullable<PackageUpdatePlan["spaces"]> = [];
+  for (const ws of spaces) {
+    const rows = spaceUpdatePreviewRows(
+      await previewSpaceTemplateUpdate({
+        userId: ws.ownerId,
+        workspaceId: ws.id,
+        slug: p.slug,
+        installedVersion: p.installedVersion,
+        targetVersion: p.latestVersion,
+        body: (resolved?.packageDefinition ?? {}) as unknown as Record<
+          string,
+          unknown
+        >,
+      })
+    );
+    // Not read is not "none": then the page has no boxes, sends no list, and
+    // the update stays offered.
+    const choices = await readSpaceTemplateItems(p.slug, ws.id)
+      .then(({ items }) => itemChoices(items))
+      .catch((err: unknown) => {
+        logger.warn(
+          { err, slug: p.slug, workspaceId: ws.id },
+          "package updates: what the person may rename could not be read"
+        );
+        return undefined;
+      });
+    out.push({
+      workspaceId: ws.id,
+      name: ws.name,
+      ...(choices ? { choices } : {}),
+      changes: (rows ?? []).filter(
+        (r) =>
+          // Drawn as tick boxes (`choices`).
+          !(choices && r.path === "updatePreview.names") &&
+          // The page shows the versions, and the changes to records, itself.
+          r.path !== "updatePreview.version" &&
+          !(hasDataChanges && r.path === "updatePreview.records")
+      ),
+    });
+  }
+  return out;
+}
+
+/** A whole-package update: its versions, what it changes, its data changes. */
 async function wholePackagePlan(
   p: InstalledPackage
 ): Promise<PackageUpdatePlan> {
@@ -258,6 +331,8 @@ async function wholePackagePlan(
     });
   }
   const items = p.kind === "workspace" ? await spaceDataChanges(p.slug) : [];
+  const spaces =
+    p.kind === "workspace" ? await spaceChanges(p, items.length > 0) : [];
   // A renderer bundle's release notes: what the newest version brings.
   const notes =
     p.kind === "renderer-bundle"
@@ -275,6 +350,7 @@ async function wholePackagePlan(
     latestVersion: p.latestVersion,
     ...(notes.length > 0 ? { notes } : {}),
     ...(actions ? { actions } : {}),
+    ...(p.kind === "workspace" ? { spaces } : {}),
     rows: [],
     ...(items.length > 0
       ? {

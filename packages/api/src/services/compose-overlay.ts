@@ -146,9 +146,9 @@ export interface ComposeOntoBaseInput {
 /**
  * The overlay definition with the base workspace's SHELL removed — what a pack
  * may layer onto a workspace that has its own template identity. The settings
- * step of `reconcileWorkspaceFromDefinition` overwrites `workspaceSubtype` /
- * `workspaceVisibility` unconditionally and a `layoutConfig.primarySurface`
- * REPLACES the live one; from an overlay each would rewrite the base's identity.
+ * step of `reconcileWorkspaceFromDefinition` overwrites `workspaceSubtype`
+ * unconditionally (never `workspaceVisibility`: only a creation sets it) and a
+ * `layoutConfig.primarySurface` REPLACES the live one; from an overlay each would rewrite the base's identity.
  * Profiles, views, links, sidebar items, capabilities stay additive. Pure.
  */
 export function overlayDefinitionForIdentifiedBase(
@@ -211,6 +211,11 @@ export async function composeOntoBaseWorkspace(
   const overlaySlug = input.overlay?.slug ?? input.packageSlug;
   const recordPack = !!overlaySlug && overlaySlug !== baseIdentity;
 
+  // Composed before, at a version: this is an update, not a first install.
+  const landedBefore = stampIdentity
+    ? baseIdentity !== null && !!baseState?.version
+    : !!baseState?.packs?.some((p) => p.slug === overlaySlug && !!p.version);
+
   try {
     await assertWorkspaceWrite(db, userId, {
       workspaceId: baseWs.id,
@@ -230,8 +235,10 @@ export async function composeOntoBaseWorkspace(
           ? overlayDefinitionForIdentifiedBase(definition)
           : definition,
       mergeCapabilities: true,
+      shareExisting: !landedBefore,
       ...(stampIdentity ? { packageSlug: input.packageSlug } : {}),
       installedByPackage: overlaySlug,
+      stampNames: true,
     });
     if (overlaySlug) {
       // The VERSION is not recorded here: layer 2 has not run. The entry
