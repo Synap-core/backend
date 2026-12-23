@@ -1866,6 +1866,27 @@ describe("a run's end is an owed fact (focus_session.run_ended)", () => {
     ),
   });
 
+  it("a FAILED end with no reason is a named state: stored, served and owed as no_reason_reported with its exit code, holding nothing", async () => {
+    const { sessionId } = await seed();
+    await run(report(OWNER), {
+      state: "ended",
+      headers: {
+        "x-synap-session": sessionId,
+        "x-synap-run-exit": "1",
+        "x-synap-run-verdict": "failed",
+      },
+    });
+    const [served] = await loadSessionRunners(sessionId);
+    expect(served!.verdictReason).toMatch(/^no_reason_reported: .*exit code 1/);
+    expect(served!.reasonCode).toBeNull();
+    const owed = await facts(sessionId);
+    expect(owed).toHaveLength(1);
+    expect(owed[0]!.payload.data.reason).toMatch(
+      /^no_reason_reported: .*exit code 1/
+    );
+    expect(owed[0]!.payload.data.verdict).toBe("failed");
+  });
+
   it("an end that says how it ended owes ONE fact: its verdict, exit, launcher and a redacted reason, never a key or a process", async () => {
     const { sessionId } = await seed();
     await run(report(OWNER), {
