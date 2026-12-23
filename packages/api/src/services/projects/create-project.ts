@@ -70,6 +70,7 @@ import { setProjectWorkspaceMembershipGoverned } from "./project-workspace-membe
 import {
   assertNameFreeUnderParent,
   checkProjectParent,
+  lockProjectTree,
   setProjectParentIn,
 } from "./project-parent.js";
 
@@ -505,6 +506,7 @@ export async function writeGovernedProject(
   const fact = { id: randomUUID(), at: new Date() };
   const echoes = holdEchoes(new EventRepository(sql));
   const { row, owed, parentMove } = await db.transaction(async (tx) => {
+    if (input.parentProjectId) await lockProjectTree(tx);
     const created = await new ProjectRepository(tx, echoes.repo).create(
       {
         name: input.name,

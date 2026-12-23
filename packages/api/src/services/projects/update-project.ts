@@ -57,6 +57,7 @@ import {
 import {
   checkProjectParent,
   editableParentOf,
+  lockProjectTree,
   setProjectParentIn,
 } from "./project-parent.js";
 import { hostedOnSchema, mergeHostedOn, type HostedOn } from "./hosted-on.js";
@@ -272,6 +273,9 @@ export async function updateProjectGoverned(
   try {
     const echoes = holdEchoes(new EventRepository(sql));
     ({ row, owed, parentMove } = await db.transaction(async (tx) => {
+      // The tree before the row, as every door that may move a project; a
+      // plain update never waits for it.
+      if (input.parentProjectId !== undefined) await lockProjectTree(tx);
       const updated = await new ProjectRepository(tx, echoes.repo).update(
         id,
         {

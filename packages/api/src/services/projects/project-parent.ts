@@ -362,10 +362,15 @@ export async function assertNameFreeUnderParent(p: {
  * One lock for every change of where a project sits, held to the end of the
  * transaction. Pod-wide, not per tree: a move joins two trees, and two moves
  * in opposite directions would each hold a different tree's lock.
+ *
+ * TAKEN FIRST. A door whose transaction also writes a project's row (create,
+ * update, delete, purge) calls {@link lockProjectTree} before its first write,
+ * so every door takes the tree, then the row: two of them never wait on each
+ * other. An update takes it only when the parent is in the patch.
  */
 export const PROJECT_TREE_LOCK_KEY = "projects:tree";
 
-const lockProjectTree = (tx: TreeTransaction) =>
+export const lockProjectTree = (tx: TreeTransaction) =>
   tx.execute(
     drizzleSql`select pg_advisory_xact_lock(hashtext(${PROJECT_TREE_LOCK_KEY}))`
   );

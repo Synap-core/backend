@@ -50,6 +50,7 @@ import {
 } from "../../../services/projects/create-project.js";
 import { updateProjectGoverned } from "../../../services/projects/update-project.js";
 import {
+  lockProjectTree,
   readProjectFamilies,
   removeProjectParentLinks,
 } from "../../../services/projects/project-parent.js";
@@ -559,6 +560,8 @@ export function registerProjectsRoutes(app: HubHono): void {
 
     try {
       const result = await db.transaction(async (tx) => {
+        // 0) The project tree, before any row (the order every door takes).
+        await lockProjectTree(tx);
         // 1) belongs_to_project edges for THIS project → member entity ids.
         //    target_entity_id holds the PROJECT id; source_entity_id is the member.
         const memberRows = await tx
