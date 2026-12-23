@@ -15,7 +15,9 @@
  * approved CP issuer with the Control Plane scopes, ES256, audience, purpose,
  * durable jti), then the body is bound to it: its hash and its delivery and
  * installation ids must be the signed ones. Any failure is 401 and nothing is
- * stored.
+ * stored. No byte of the body is read before the token is good: the door
+ * needs no sign-in, so a body read first would let anyone outside make the
+ * pod hold up to 26 MB a request (security review 23 Dec, finding E).
  *
  * The delivery is stored in `inbound_deliveries` (`source = 'github-app'`,
  * one row per delivery id) BEFORE the answer, then acted on FROM the row by
@@ -36,7 +38,6 @@
 
 import { createHash, timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
-import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { config, createLogger } from "@synap-core/core";
 import { db, recordInboundDelivery } from "@synap/database";
@@ -58,8 +59,36 @@ const logger = createLogger({ module: "code-host-events" });
 /** The token purpose the CP signs for this door. */
 export const CODE_HOST_EVENT_TOKEN_TYPE = "code_host_event";
 
-/** GitHub caps a webhook payload at 25 MB; the CP forwards it whole. */
+/**
+ * GitHub caps a webhook payload at 25 MB; the CP forwards it whole. The same
+ * 26 MB is this door's line in `LARGER_BODY_LIMITS_MB`
+ * (apps/api/src/middleware/security.ts), so the pod-wide 10 MB does not refuse
+ * a large delivery first.
+ */
 const MAX_BODY_BYTES = 26 * 1024 * 1024;
+
+/**
+ * The body's bytes, counted as they arrive: null once more than `max` of them
+ * arrived or were declared. Hono's `bodyLimit` is not used here: it reads a
+ * body that declares no length whole before the handler runs, which is
+ * before the token is checked.
+ */
+async function readCapped(req: Request, max: number): Promise<Buffer | null> {
+  const declared = Number(req.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > max) return null;
+  if (!req.body) return Buffer.alloc(0);
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) return null;
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks, size);
+}
 
 const ClaimsSchema = z.object({
   deliveryId: z.string().min(1),
@@ -77,10 +106,6 @@ export const codeHostEventsRouter = new Hono();
 
 codeHostEventsRouter.post(
   "/events",
-  bodyLimit({
-    maxSize: MAX_BODY_BYTES,
-    onError: (c) => c.json({ error: "Payload too large" }, 413),
-  }),
   async (c) => {
     const token = c.req
       .header("authorization")
@@ -97,9 +122,6 @@ codeHostEventsRouter.post(
       );
     }
 
-    // The exact bytes the CP hashed, before any parse.
-    const bytes = Buffer.from(await c.req.arrayBuffer());
-
     const payload = await verifyCpJwtWithTrust<Record<string, unknown>>(token, {
       pinnedIssuer: config.server.controlPlaneUrl,
       audience,
@@ -110,6 +132,9 @@ codeHostEventsRouter.post(
     if (!payload || !claims.success) {
       return c.json({ error: "Invalid or expired token" }, 401);
     }
+    // The exact bytes the CP hashed, before any parse: read only now.
+    const bytes = await readCapped(c.req.raw, MAX_BODY_BYTES);
+    if (!bytes) return c.json({ error: "Payload too large" }, 413);
     const bodySha256 = createHash("sha256").update(bytes).digest("hex");
     if (!sameHex(bodySha256, claims.data.bodySha256)) {
       logger.warn(
