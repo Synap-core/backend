@@ -47,7 +47,6 @@ import {
   readMarketSource,
   stampMarketSource,
   threeWayMergeFields,
-  type MarketSource,
 } from "../capabilities/market-source.js";
 import {
   foldPlaybookTools,
@@ -473,9 +472,8 @@ export function planPlaybookReconcile(args: {
   templateElement: unknown;
   packageSlug: string;
   packageVersion: string | null;
-  installedAt: string;
 }): PlaybookReconcilePlan {
-  const { row, packageSlug, packageVersion, installedAt } = args;
+  const { row, packageSlug, packageVersion } = args;
   const metadata = (row.metadata as Record<string, unknown> | null) ?? {};
   const source = readMarketSource(metadata);
   const none: PlaybookReconcilePlan = {

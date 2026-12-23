@@ -150,6 +150,10 @@ beforeAll(async () => {
   );
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
   for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  // The key an automation's link to its playbook conflicts on.
+  await h.client!.exec(
+    `create unique index "idx_playbook_automations_unique" on "playbook_automations" ("playbook_id", "automation_id");`
+  );
   await q(`insert into users (id, email) values ($1, 'o@x.test')`, [OWNER]);
   await q(
     `insert into workspaces (id, name, owner_id, settings) values ($1,'Ops',$2,'{}'::jsonb)`,
