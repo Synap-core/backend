@@ -51,6 +51,9 @@ import {
 import type { GoalConvertibleKind } from "../units/goal-entry.js";
 import { NEEDS_YOU_FOLDS, type NeedsYouFold } from "./rule.js";
 
+/** What a card must carry to exist: an answer to give or a door to open. */
+export * from "./action.js";
+
 /** `older` = occurred more than 7 days ago — stamped by the pod, never measured here. */
 export type NeedsYouAgeBucket = "recent" | "older";
 
@@ -781,3 +784,4 @@ export {
   type RequestRowView,
 } from "./request-row.js";
 export { needsYouCopy, needsYouT } from "./copy.js";
+export { distinctKeyOf } from "./attention-key.js";

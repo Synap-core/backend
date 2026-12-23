@@ -431,8 +431,8 @@ function applyOp(
       return content.slice(0, i) + op.new + content.slice(i + op.old.length);
     }
     case "append": {
-      const head = content.replace(/\s+$/, "");
-      const body = op.body.replace(/^\s*\n/, "").replace(/\s+$/, "");
+      const head = content.trimEnd();
+      const body = op.body.replace(/^\s*\n/, "").trimEnd();
       return head ? `${head}\n\n${body}\n` : `${body}\n`;
     }
     case "replace_all":
@@ -500,7 +500,7 @@ function insertEmbed(content: string, op: InsertEmbedOp): string {
       });
     }
     // Before the section's closing fence, after its last line of content.
-    const head = lines.slice(0, section.endLine).join("\n").replace(/\s+$/, "");
+    const head = lines.slice(0, section.endLine).join("\n").trimEnd();
     const tail = lines.slice(section.endLine).join("\n");
     return `${head}\n\n${block}\n${tail}`;
   }
@@ -520,7 +520,7 @@ function insertEmbed(content: string, op: InsertEmbedOp): string {
     const rest = content.slice(cut).replace(/^\n+/, "");
     return `${content.slice(0, cut)}\n\n${block}\n${rest ? `\n${rest}` : ""}`;
   }
-  const head = content.replace(/\s+$/, "");
+  const head = content.trimEnd();
   return head ? `${head}\n\n${block}\n` : `${block}\n`;
 }
 

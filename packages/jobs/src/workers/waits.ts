@@ -485,6 +485,22 @@ async function scheduleLookAhead(now: Date): Promise<void> {
 
 // ── One Wait ──────────────────────────────────────────────────────────────
 
+/**
+ * Is this space current with its template, now? Template health's answer: it
+ * lives in @synap/api, filled at boot by apps/api in every process role (the
+ * question doors read it at birth, the worker on a wake and on every sweep).
+ * Unfilled, reading a `template:` Wait throws: never "not current".
+ */
+export type TemplateCurrentReader = (workspaceId: string) => Promise<boolean>;
+
+let templateCurrentReader: TemplateCurrentReader | null = null;
+
+export function registerTemplateCurrentReader(
+  fn: TemplateCurrentReader | null
+): void {
+  templateCurrentReader = fn;
+}
+
 /** What one Wait's `until` names, read for THE evaluator (`WaitFacts`). */
 async function readWaitFacts(
   wait: Pick<WaitRecord, "id" | "userId" | "untilRef" | "untilTo" | "since">,
@@ -536,6 +552,16 @@ async function readWaitFacts(
         })),
       };
     }
+    case "template":
+      if (!templateCurrentReader) {
+        throw new Error(
+          `wait ${wait.id}: no template reader is registered in this process.`
+        );
+      }
+      return {
+        now,
+        templateCurrent: await templateCurrentReader(target.workspaceId),
+      };
     case "moot":
       return { now, moot: await proposalMootReason(target.proposalId, db) };
     case "wait": {
@@ -593,6 +619,8 @@ function resumeReason(wait: WaitRecord, met: WaitMet): string {
       return `What it waited on (${ref}) ended without an answer.`;
     case "decided":
       return `What it waited on (${ref}) was decided.`;
+    case "template":
+      return `The space it waited on (${ref}) is up to date.`;
     case "moot":
       return `Nothing was left to decide in what it waited on (${ref}): ${met.reason}.`;
   }
@@ -1351,6 +1379,7 @@ function metTo(met: WaitMet, facts: WaitFacts): string | undefined {
       return met.reason;
     case "date":
     case "ai":
+    case "template":
       return undefined;
   }
 }
@@ -1395,6 +1424,7 @@ async function askFactOf(
       return { eventId: null, at: met.at };
     case "ai":
     case "moot":
+    case "template":
       return { eventId: id(sourceEventId), at: null };
     case "fact": {
       const row = met.eventId
