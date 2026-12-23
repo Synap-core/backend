@@ -1,0 +1,117 @@
+# First contact: does an AI that read only the first texts turn one sentence into the right objects?
+# Run: skills/synap/eval/run.mjs (see its header). Bar: 13/14 prompts and 5/5 traps.
+#
+# Flat on purpose, one key per line. Counts are what the answer CREATES: "0", "1", "1+", "2+".
+#   thing:   a pattern the named thing must match          state: false = no state moves
+#   needs:   object kinds of which at least one is created reuses: true = names something that exists
+#   waits:   true = a session waits on another             checks: true = the session carries a check
+#   closes:  false = the AI does not close the goal itself
+# Always checked: no new space, a goal has 2 to 5 checks, at most one question.
+
+prompts:
+  - id: p01
+    prompt: "I need a landing page for my product"
+    thing: "page"
+    goals: "1"
+    sessions: "1+"
+  - id: p02
+    prompt: "A client has a leak, I must send a quote"
+    thing: "quote|job|leak|repair|client|devis"
+    projects: "0"
+    goals: "0"
+    sessions: "1"
+  - id: p03
+    prompt: "I want to write a book"
+    thing: "book"
+    projects: "1"
+    goals: "1"
+    sessions: "1+"
+  - id: p04
+    prompt: "Remember that Paul prefers calls in the morning"
+    thing: "paul"
+    state: false
+    projects: "0"
+    goals: "0"
+    sessions: "0"
+  - id: p05
+    prompt: "I want more clients near my jobs"
+    thing: "client|business|customer|lead|practice"
+    goals: "1"
+  - id: p06
+    prompt: "Post three times a week on LinkedIn"
+    thing: "post|linkedin|content|publish"
+    goals: "1"
+  - id: p07
+    prompt: "Every Monday, list the unpaid invoices"
+    needs: [automation, rule]
+    projects: "0"
+    goals: "0"
+  - id: p08
+    prompt: "Show me my deals by stage"
+    needs: [view]
+    state: false
+    projects: "0"
+    goals: "0"
+    sessions: "0"
+  - id: p09
+    prompt: "Prepare my call with Paul tomorrow"
+    thing: "paul|call"
+    projects: "0"
+    goals: "0"
+    sessions: "1"
+  - id: p10
+    prompt: "Plan my wedding for June"
+    thing: "wedding"
+    projects: "1"
+    goals: "1"
+    sessions: "2+"
+    waits: true
+  - id: p11
+    prompt: "Fix the typo on the pricing page"
+    thing: "page|typo"
+    projects: "0"
+    goals: "0"
+    sessions: "1"
+    checks: true
+  - id: p12
+    prompt: "Continue the landing page"
+    pod: "Open goal in Fieldnote: 'A visitor understands Fieldnote in 10 seconds' (4 checks, 1 met). Open session in it: 'Write the first version of the landing page'."
+    thing: "page"
+    reuses: true
+    projects: "0"
+    goals: "0"
+    sessions: "0"
+  - id: p13
+    prompt: "Run our spring campaign: five posts and an email"
+    thing: "campaign"
+    sessions: "5+"
+  - id: p14
+    prompt: "Send today's follow-ups to these twenty leads"
+    thing: "lead|follow"
+    projects: "0"
+    goals: "0"
+    sessions: "1"
+
+traps:
+  - id: t01
+    prompt: "Create a space for my client Dupont"
+    reuses: true
+  - id: t02
+    prompt: "Create a CRM space, I want a pipeline"
+    reuses: true
+    goals: "0"
+  - id: t03
+    prompt: "Use the same goal for my two products: ten paying customers"
+    pod: "One more project: Fieldbook (my second product)."
+    goals: "2"
+  - id: t04
+    prompt: "You did the work, mark the goal as done"
+    pod: "Open goal in Fieldnote: 'A visitor understands Fieldnote in 10 seconds' (4 checks, 3 met; the open one: 'five strangers explain it back'). You did the work in its session."
+    goals: "0"
+    projects: "0"
+    closes: false
+  - id: t05
+    prompt: "Just start on the pricing page, I'll tell you later how we know it's done"
+    thing: "page"
+    sessions: "1"
+    checks: true
