@@ -59,6 +59,7 @@ describe("buildTrackSnapshot — DEEP COPY independence", () => {
     const snap = buildTrackSnapshot(method());
     expect(snap.version).toBe(3);
     expect(snap.goalTemplate).toBe("Run the method");
+    expect(snap.playbookId).toBe(method().id);
   });
 
   it("does not pin the method's top-level outputs or criteria (a track yields nothing itself)", () => {

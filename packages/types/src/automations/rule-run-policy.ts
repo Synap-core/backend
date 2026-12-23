@@ -148,6 +148,9 @@ export const AUTOMATION_SKIP_REASONS = {
   /** A propose-mode THEN found its pending proposal for the same subject.
    *  Step output (`{ status: "skipped", reason, proposalId }`). */
   alreadyProposed: "already_proposed",
+  /** A scheduled rule picked a thing whose last card a person declined, and
+   *  the thing has not changed since. Step output (`proposalId` = that card). */
+  declinedUnchanged: "declined_and_unchanged",
   /** The flow's precondition read false for this event, so it did nothing.
    *  Run row (the executor's precondition gate). */
   conditionNotMet: "condition_not_met",

@@ -100,6 +100,8 @@ export function isTrackUncertainty(v: unknown): v is TrackUncertainty {
  */
 export const GOAL_CRITERIA_MIN = 2;
 export const GOAL_CRITERIA_MAX = 5;
+/** The longest a goal's end state may be, in characters. */
+export const GOAL_END_STATE_MAX = 2000;
 
 /** `null` = allowed; otherwise the refusal in words an agent can act on. */
 export function checkGoalCriteriaCount(count: number): string | null {

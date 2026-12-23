@@ -111,10 +111,8 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
   // relation defs. The subtype pass only reaches workspaces WITH a canonical
   // template (bare "personal" workspaces `continue` past it), so universal
   // operational defaults must ride their OWN subtype-independent pass. The
-  // automation step is version-aware (a content-hash over base's flow), so this
-  // converges a workspace frozen at an old seed version to base's CURRENT prompts
-  // on the next boot, and is a cheap no-op once converged. This is what fixes the
-  // seed-version freeze at deploy time (every boot syncs every workspace).
+  // automation step refreshes the report automation only where nobody changed it
+  // (`atStart`): one that is missing, edited or paused stays as it is.
   const baseTemplate = await resolveWorkspaceTemplate("base");
   if (baseTemplate) {
     // The one base-defaults door (`template-apply/base-defaults.ts`), shared
@@ -125,6 +123,7 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
         workspaceId: ws.id,
         userId: ws.ownerId,
         base: baseTemplate,
+        atStart: true,
       });
       if (outcome === "reconciled") baseReconciled++;
     }
@@ -250,8 +249,11 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
             proposed: playbookReport.results
               .filter((r) => r.kind === "proposed")
               .map((r) => r.name),
+            held: playbookReport.results
+              .filter((r) => r.kind === "held")
+              .map((r) => r.name),
           },
-          "Template playbooks did not converge (failed or only proposed) — packageVersion stamp withheld"
+          "Template playbooks did not converge (failed, only proposed, or held for an accepted update) — packageVersion stamp withheld"
         );
       }
 
@@ -272,6 +274,7 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
           userId: ws.ownerId,
           templateSlug: templateKey,
           rules: (resolved.packageDefinition as { rules?: unknown }).rules,
+          atStart: true,
         });
       } catch (err) {
         ruleOutcomes = [

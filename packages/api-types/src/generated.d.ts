@@ -8364,6 +8364,13 @@ export type RendererSingleContentType = (typeof RENDERER_SINGLE_CONTENT_TYPES)[n
 export type RendererViewContentType = `${typeof RENDERER_VIEW_CONTENT_TYPE_PREFIX}${string}`;
 /** What a pack can draw: a single key of its defaults, or `views.<type>`. */
 export type RendererContentType = RendererSingleContentType | RendererViewContentType;
+declare const CELL_BRIDGE_LIVE_OPS: {
+	readonly "chat.markRead": {};
+	readonly "chat.send": {};
+	readonly dictate: {};
+	readonly "document.room": {};
+};
+export type CellBridgeLiveOp = keyof typeof CELL_BRIDGE_LIVE_OPS;
 declare const CELL_BRIDGE_READ_OPS: {
 	readonly "ask.answer": readonly [
 		"query",
@@ -8791,12 +8798,6 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 	};
 };
 export type CellBridgeWriteOp = keyof typeof CELL_BRIDGE_WRITE_OPS;
-declare const CELL_BRIDGE_LIVE_OPS: {
-	readonly "chat.markRead": {};
-	readonly "chat.send": {};
-	readonly "document.room": {};
-};
-export type CellBridgeLiveOp = keyof typeof CELL_BRIDGE_LIVE_OPS;
 declare const CELL_BRIDGE_ANY_VALUE: "*";
 /** One declared read: an op of the ceiling, optionally pinned params. */
 export interface CellBridgeDeclaredRead {
@@ -18025,7 +18026,8 @@ export interface ReconcileReport {
 	 *               hash, or a legacy int) differed from the definition's hash →
 	 *               `flowDefinition`+`description` overwritten, hash re-stamped,
 	 *               `automations.version` bumped.
-	 *   `skipped` = stored hash equals the definition hash → no-op.
+	 *   `skipped` = stored hash equals the definition hash → no-op; and, at a
+	 *               pod start, a row that is missing or that a person changed.
 	 * Values are automation names.
 	 */
 	automations: {

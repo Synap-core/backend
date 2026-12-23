@@ -44,6 +44,7 @@ import {
 } from "@synap/database/schema";
 import { readCriteria, type SessionCriterion } from "@synap/playbooks";
 import {
+  GOAL_END_STATE_MAX,
   checkGoalCriteriaCount,
   deriveGoalCriteria,
   sameCriterionCheck,
@@ -88,7 +89,7 @@ import {
 // ── input ───────────────────────────────────────────────────────────────────
 
 /** An end state is a short paragraph, not a document. */
-export const TRACK_END_STATE_MAX = 2000;
+export const TRACK_END_STATE_MAX = GOAL_END_STATE_MAX;
 /** A drop condition is one line; a goal names at most a handful. */
 export const TRACK_DROP_CONDITION_MAX = 280;
 export const TRACK_DROP_CONDITIONS_MAX = 5;

@@ -9,6 +9,7 @@
  */
 import { db, ensureGeneralSpace } from "@synap/database";
 import { resolvePodOwnerUserId } from "./capabilities/pod-owner.js";
+import { reconcileBaseDefaults } from "./template-apply/base-defaults.js";
 import { materializePodAdminsIntoWorkspace } from "../utils/workspace-role.js";
 
 export async function ensurePodGeneralSpace(): Promise<{
@@ -21,7 +22,14 @@ export async function ensurePodGeneralSpace(): Promise<{
   const result = await db.transaction((tx) =>
     ensureGeneralSpace(tx, { ownerId })
   );
-  if (result.workspaceId)
+  if (result.workspaceId) {
     await materializePodAdminsIntoWorkspace(result.workspaceId);
+    // Born here, so it gets its defaults here: a later start creates no
+    // automation.
+    await reconcileBaseDefaults({
+      workspaceId: result.workspaceId,
+      userId: ownerId,
+    });
+  }
   return result;
 }

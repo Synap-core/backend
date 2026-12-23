@@ -736,6 +736,24 @@ describe("the run names WHO works it and HOW (plan v5 T2)", () => {
     expect(lastData().templateId).toBeNull();
   });
 
+  it("a goal copied from a template never runs the template", async () => {
+    const template = randomUUID();
+    await q(
+      `insert into playbooks (id, workspace_id, name, goal_template, status, executor, scope, version, stages, params, expected_outputs, criteria, metadata, created_by)
+       values ($1, null, 'Landing page goal', 'It is live', 'active', 'is-agent', 'project', 1, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb, $2::jsonb, '{}'::jsonb, $3)`,
+      [template, JSON.stringify(CRITERIA.slice(0, 2)), OWNER]
+    );
+    const res = await startTrack({
+      projectId: PROJECT,
+      playbookId: template,
+      loop: { on: true },
+      actor: { userId: OWNER },
+    });
+    if (res.status === "proposed") throw new Error("unreachable");
+    expect((await runGoalLoop(res.track.id)).status).toBe("proposed");
+    expect(lastData().templateId).toBeNull();
+  });
+
   it("a goal with no method runs its PRIMARY worker's playbook (R11): a running one first", async () => {
     // Rules out: a method-less goal (the goals-that-run model) proposing runs
     // that name no playbook while it has a worker, and a paused worker's
