@@ -1459,6 +1459,21 @@ describe("a GOAL TEMPLATE (project scope, no stages) is copied, never run", () =
     await setTemplate({});
   });
 
+  it("refuses a template that names something nothing fills, and never mistakes braces in an answer for it", async () => {
+    await setTemplate({ goal: "Launch {offer} for {selection}" });
+    await expect(start({ name: "Blank" })).rejects.toThrow(
+      /nothing fills selection/
+    );
+    await setTemplate({ goal: "Launch @{arg:offer}" });
+    const res = await start({
+      name: "Braces",
+      params: { offer: "the {Beta} plan" },
+    });
+    if (res.status === "proposed") throw new Error("unreachable");
+    expect(res.track.endState).toBe("Launch the {Beta} plan");
+    await setTemplate({});
+  });
+
   it("a proposal with no record of the template is refused, not filled with checks nobody saw", async () => {
     const data = {
       id: randomUUID(),

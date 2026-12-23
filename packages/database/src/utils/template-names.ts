@@ -27,7 +27,7 @@ import {
   sql as drizzleSql,
 } from "drizzle-orm";
 import { playbooks } from "../schema/playbooks.js";
-import { profiles, spaceAccess } from "../schema/profiles.js";
+import { ProfileScope, profiles, spaceAccess } from "../schema/profiles.js";
 import { views } from "../schema/views.js";
 import { workspaces } from "../schema/workspaces.js";
 import {
@@ -65,7 +65,7 @@ interface NamedRow {
   id: string;
   name: string;
   stamp: string | null;
-  /** This package made it: said by the row, never guessed from its name. */
+  /** This package CREATED it (adopting one is not): the row says so itself. */
   made: boolean;
   /** This package may rename it. */
   owned: boolean;
@@ -136,6 +136,7 @@ export async function readTemplateNames(
   const state = space ? readTemplateState(space.settings, space) : null;
   /** The space's own template, not an extension on it. */
   const own = state?.slug === packageSlug;
+  const declined = new Set(state?.declinedItems ?? []);
 
   const decide = async (
     what: TemplateNameChange["what"],
@@ -183,7 +184,9 @@ export async function readTemplateNames(
         outcome === "offered" &&
         row.made &&
         row.stamp !== null &&
+        !declined.has(id) &&
         otherSpaces === 0,
+      ...(outcome === "offered" && declined.has(id) ? { declined: true } : {}),
       ...(otherSpaces > 0 ? { otherSpaces } : {}),
     });
   };
@@ -198,7 +201,7 @@ export async function readTemplateNames(
         id: space.id,
         name: space.name,
         stamp: state?.nameFromTemplate ?? null,
-        made: true,
+        made: state?.builtByTemplate === true,
         owned: true,
       },
       spaceNameTo,
@@ -234,7 +237,7 @@ export async function readTemplateNames(
           ),
           eq(profiles.isActive, true),
           // A system kind is named by the pod itself.
-          ne(profiles.scope, "system")
+          ne(profiles.scope, ProfileScope.SYSTEM)
         )
       );
     for (const kind of kinds) {
@@ -254,7 +257,7 @@ export async function readTemplateNames(
           id: row.id,
           name: row.displayName,
           stamp: str(hints[KIND_NAME_STAMP_KEY]),
-          made: madeBy ? madeBy === packageSlug : row.origin === "template",
+          made: madeBy === packageSlug,
           owned: madeBy ? madeBy === packageSlug : own,
         },
         kind.name,
@@ -307,7 +310,12 @@ export async function readTemplateNames(
       const row = pickTemplateItemRow(
         rows.filter((r) => !claimed.has(r.id)),
         item,
-        (r) => r
+        // A view is only recognised here, never adopted: an old one that does
+        // not say who made it still matches, so it gets no double.
+        (r) =>
+          what === "playbook"
+            ? { ...r, made: r.owned }
+            : { ...r, made: undefined }
       );
       if (!row) continue;
       claimed.add(row.id);
@@ -377,7 +385,7 @@ export async function readTemplateNames(
           id: r.id,
           name: r.name,
           stamp: mine ? str(bag(source.baseline).name) : null,
-          made: mine,
+          made: mine && source.created === true,
           owned: mine,
           key: mine ? str(source.key) : null,
         };
@@ -487,6 +495,26 @@ export async function applyTemplateNames(
       if (row?.name !== c.to) throw new TemplateNameMovedError(c);
     }
     return wrote;
+  });
+}
+
+/**
+ * Remember what the person left unticked, and forget a no they took back: an
+ * offered item is ticked for them only while they never declined it.
+ */
+export async function rememberDeclinedItems(
+  db: Executor,
+  workspaceId: string,
+  choices: { offered: readonly string[]; ticked: ReadonlySet<string> }
+): Promise<void> {
+  if (choices.offered.length === 0) return;
+  await writeTemplateState(db, workspaceId, (current) => {
+    if (!current) return null;
+    const next = new Set(current.declinedItems ?? []);
+    for (const id of choices.offered)
+      if (choices.ticked.has(id)) next.delete(id);
+      else next.add(id);
+    return { declinedItems: next.size > 0 ? [...next] : null };
   });
 }
 

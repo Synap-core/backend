@@ -144,6 +144,17 @@ describe("resolveLinkedPlaybooks — the playbook a link names", () => {
     expect(r.get("twin")?.id).toBe(ids.twinOld);
   });
 
+  it("a template key names its playbook whatever it is called, before one that merely has that name", async () => {
+    const keyed = await playbook({ name: "Mes ventes", workspaceId: WS });
+    await h.client!.query(
+      `update playbooks set metadata = '{"marketSource":{"packageSlug":"crm","key":"win-deal"}}'::jsonb where id = $1`,
+      [keyed]
+    );
+    await playbook({ name: "win-deal", workspaceId: WS });
+    const r = await resolveLinkedPlaybooks(["win-deal"], WS);
+    expect(r.get("win-deal")?.id).toBe(keyed);
+  });
+
   it("never resolves into another space, an archived playbook, or (from a pod-wide one) a space", async () => {
     const r = await resolveLinkedPlaybooks(
       [ids.other!, "Old announce", "Announce"],

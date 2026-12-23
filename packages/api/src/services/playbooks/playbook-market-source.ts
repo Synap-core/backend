@@ -236,7 +236,10 @@ export function stampPlaybookMarketSource(
   };
   return stampMarketSource(
     metadata,
-    buildMarketSource(withRowWork(baseline, undefined), opts)
+    buildMarketSource(withRowWork(baseline, undefined), {
+      ...opts,
+      created: true,
+    })
   );
 }
 

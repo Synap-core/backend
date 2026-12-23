@@ -231,6 +231,10 @@ export async function previewSpaceTemplateUpdate(input: {
         from: m.fromSpaceName,
         ...(m.refused ? { refused: m.refused } : {}),
       })),
+      secondCopies: items.doubles.map((d) => ({
+        name: d.name,
+        from: d.spaceName,
+      })),
       itemsRemoved: items.removed.map(({ what, name, state }) => ({
         what,
         name,

@@ -932,7 +932,10 @@ export async function createWorkspaceFromDefinition(
               definition.workspaceName &&
               (workspaceName ?? definition.workspaceName) ===
                 definition.workspaceName
-                ? { nameFromTemplate: definition.workspaceName }
+                ? {
+                    nameFromTemplate: definition.workspaceName,
+                    builtByTemplate: true as const,
+                  }
                 : {}),
             },
             provisioningStartedAt

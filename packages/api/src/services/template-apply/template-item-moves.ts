@@ -3,9 +3,12 @@
  * the person beside the names. Reads here, and the write of one ticked move.
  *
  *   movedFrom     on a playbook or view: the template it came from. Ticked, the
- *                 installed one is TAKEN OVER (its id, runs and the person's
- *                 edits stay), from this space or another active one, through
- *                 the one move door (`applyMoveToSpace`).
+ *                 installed one is TAKEN OVER (same row, the person's edits
+ *                 kept; its past runs stay in the space they ran in), from
+ *                 this space or another active one, through the one move door
+ *                 (`applyMoveToSpace`). The automations that are the
+ *                 playbook's or its template's come with it; the person's own
+ *                 stay, unless ticked too.
  *   removedItems  on a template: what it no longer ships. A playbook nobody
  *                 edited may be archived; an edited one, and every view (a view
  *                 has no archived state), stays. Absence alone proves nothing:
@@ -21,7 +24,9 @@ import {
   MARKET_SOURCE_KEY,
   readMarketSource,
 } from "../capabilities/market-source.js";
-import { applyMoveToSpace, moveRefusal } from "../move-to-space.js";
+import { INSTALLED_BY_PACKAGE_KEY } from "../automations/server-metadata.js";
+import { applyMoveToSpace, moveOutlook } from "../move-to-space.js";
+import { LINK_ROLE } from "../playbooks/playbook-automation-links.js";
 import { planPlaybookReconcile } from "../playbooks/playbook-market-source.js";
 import {
   findArchivedTemplatePlaybookRow,
@@ -55,6 +60,26 @@ export interface TemplateItemMove {
   keeps: string[];
   /** Why the pod would refuse the move. It is then said, never offered. */
   refused: string | null;
+  /** The automations that come with a playbook, by name. */
+  brings: string[];
+  /** The person's own automations that run it: each its own choice. */
+  own: Array<{
+    /** `carry:automation:<row id>`. */
+    id: string;
+    rowId: string;
+    name: string;
+    refused: string | null;
+    warnings: string[];
+  }>;
+  /** What the move lets lapse (an automation's approval). */
+  warnings: string[];
+}
+
+/** A view the new template makes again, because the old one cannot be moved. */
+export interface TemplateItemDouble {
+  name: string;
+  /** The space where the first one stays. */
+  spaceName: string;
 }
 
 export interface MoveScope {
@@ -82,15 +107,20 @@ const itemOf = (element: unknown) => {
 };
 
 /**
- * The items this template takes over from another one, and the ids of those it
- * already took. `userId` asks the move door whether that person may; without
+ * The items this template takes over from another one, the ids of those it
+ * already took, and the views it can only make a second time. `userId` asks the move door whether that person may; without
  * it, only what waits is read.
  */
 export async function planItemMoves(
   scope: MoveScope,
   userId?: string
-): Promise<{ moves: TemplateItemMove[]; settled: string[] }> {
+): Promise<{
+  moves: TemplateItemMove[];
+  settled: string[];
+  doubles: TemplateItemDouble[];
+}> {
   const moves: TemplateItemMove[] = [];
+  const doubles: TemplateItemDouble[] = [];
   const settled: string[] = [];
   const { workspaceId, packageSlug } = scope;
   const wanted = (elements: readonly unknown[] | undefined) =>
@@ -100,7 +130,7 @@ export async function planItemMoves(
   const movedPlaybooks = wanted(scope.playbooks);
   const movedViews = wanted(scope.views);
   if (!packageSlug || movedPlaybooks.length + movedViews.length === 0)
-    return { moves, settled };
+    return { moves, settled, doubles };
 
   const {
     db,
@@ -120,8 +150,15 @@ export async function planItemMoves(
     readFormerNames,
     viewNameStamp,
   } = await import("@synap/database");
-  const space = { id: workspaces.id, name: workspaces.name };
-  type Held<R> = { row: R; space: { id: string; name: string } };
+  const space = {
+    id: workspaces.id,
+    name: workspaces.name,
+    packageSlug: workspaces.packageSlug,
+  };
+  type Held<R> = {
+    row: R;
+    space: { id: string; name: string; packageSlug: string | null };
+  };
   /** This space first: an extension takes over its host's own item. */
   const here = <R>(rows: Held<R>[]) => [
     ...rows.filter((r) => r.space.id === workspaceId),
@@ -143,6 +180,37 @@ export async function planItemMoves(
       formerNames: readFormerNames(item.formerNames),
       stamp,
     });
+    const stays = hit.space.id === workspaceId;
+    const linked =
+      what === "playbook"
+        ? await linkedAutomations(hit.row.id, hit.space.id)
+        : [];
+    if (stays) settled.push(...linked.map((a) => carryId(a.id)));
+    const mine = stays ? [] : linked.filter((a) => !a.comes(item.movedFrom));
+    // Asked as the person: what they may do, and what it would cost.
+    const outlook = (leave: string[]) =>
+      userId && workspaceId && !stays
+        ? moveOutlook({
+            userId,
+            objectType: what,
+            objectId: hit.row.id,
+            workspaceId,
+            leave,
+          })
+        : Promise.resolve({ refused: null, warnings: [] as string[] });
+    const all = mine.map((a) => a.id);
+    const base = await outlook(all);
+    const own: TemplateItemMove["own"] = [];
+    for (const a of mine) {
+      const withIt = await outlook(all.filter((id) => id !== a.id));
+      own.push({
+        id: carryId(a.id),
+        rowId: a.id,
+        name: a.name,
+        refused: base.refused === null ? withIt.refused : null,
+        warnings: withIt.warnings.filter((w) => !base.warnings.includes(w)),
+      });
+    }
     moves.push({
       id: `move:${what}:${hit.row.id}`,
       what,
@@ -155,15 +223,12 @@ export async function planItemMoves(
       fromSpaceId: hit.space.id,
       fromSpaceName: hit.space.name,
       ...fields,
-      refused:
-        userId && workspaceId && hit.space.id !== workspaceId
-          ? await moveRefusal({
-              userId,
-              objectType: what,
-              objectId: hit.row.id,
-              workspaceId,
-            })
-          : null,
+      refused: base.refused,
+      brings: stays
+        ? []
+        : linked.filter((a) => a.comes(item.movedFrom)).map((a) => a.name),
+      own,
+      warnings: base.warnings,
     });
   };
 
@@ -197,8 +262,13 @@ export async function planItemMoves(
           })
         : undefined;
       const owner = mine && readMarketSource(bag(mine.metadata))?.packageSlug;
-      if (mine && owner === packageSlug)
-        settled.push(`move:playbook:${mine.id}`);
+      if (mine && owner === packageSlug && workspaceId)
+        settled.push(
+          `move:playbook:${mine.id}`,
+          ...(await linkedAutomations(mine.id, workspaceId)).map((a) =>
+            carryId(a.id)
+          )
+        );
       // Already this template's, or the person's own playbook of that name.
       if (mine && owner !== item.movedFrom) continue;
       const hit = pickTemplateItemRow(
@@ -259,7 +329,8 @@ export async function planItemMoves(
               inArray(
                 drizzleSql`${views.metadata} ->> 'installedByPackage'`,
                 sources(movedViews)
-              )
+              ),
+              inArray(workspaces.packageSlug, sources(movedViews))
             )
           )
         )
@@ -297,9 +368,65 @@ export async function planItemMoves(
           updates: [],
           keeps: [],
         });
+      if (hit) continue;
+      // It may be the old template's, but it does not say so: it stays.
+      const unsaid = pickTemplateItemRow(
+        rows.filter(
+          (r) =>
+            r.space.id !== workspaceId &&
+            r.space.packageSlug === item.movedFrom &&
+            madeBy(r.row) === null
+        ),
+        like,
+        read
+      );
+      if (unsaid)
+        doubles.push({ name: item.name, spaceName: unsaid.space.name });
     }
   }
-  return { moves, settled };
+  return { moves, settled, doubles };
+}
+
+const carryId = (automationId: string) => `carry:automation:${automationId}`;
+
+/**
+ * The automations of `spaceId` a playbook would take with it (the move door's
+ * rule: every linked one but a starter). `comes`: it is the playbook's own (a
+ * trigger it declares) or its template's; any other is the person's.
+ */
+async function linkedAutomations(playbookId: string, spaceId: string) {
+  const { db, and, automations, eq, playbookAutomations } =
+    await import("@synap/database");
+  const { STARTER_AUTOMATION_ROLE } =
+    await import("@synap-core/types/processes");
+  const rows = await db
+    .select({
+      id: automations.id,
+      name: automations.name,
+      metadata: automations.metadata,
+      role: playbookAutomations.role,
+    })
+    .from(playbookAutomations)
+    .innerJoin(
+      automations,
+      eq(automations.id, playbookAutomations.automationId)
+    )
+    .where(
+      and(
+        eq(playbookAutomations.playbookId, playbookId),
+        eq(automations.workspaceId, spaceId)
+      )
+    );
+  return rows
+    .filter((r) => r.role !== STARTER_AUTOMATION_ROLE)
+    .map((r) => ({
+      id: r.id,
+      name: r.name,
+      comes: (template: string) =>
+        r.role === "activator" ||
+        r.role === LINK_ROLE ||
+        bag(r.metadata)[INSTALLED_BY_PACKAGE_KEY] === template,
+    }));
 }
 
 /**
@@ -309,18 +436,32 @@ export async function planItemMoves(
  */
 export async function takeOverItem(
   move: TemplateItemMove,
-  to: { workspaceId: string; packageSlug: string; userId: string }
-): Promise<void> {
+  to: {
+    workspaceId: string;
+    packageSlug: string;
+    userId: string;
+    /** Every ticked id: the person's own automations it names come too. */
+    ticked: ReadonlySet<string>;
+  }
+): Promise<string[]> {
   const { db, and, drizzleSql, eq, playbooks, views } =
     await import("@synap/database");
   const { workspaceId, packageSlug, userId } = to;
-  if (move.fromSpaceId !== workspaceId)
-    await applyMoveToSpace({
-      userId,
-      objectType: move.what,
-      objectId: move.rowId,
-      workspaceId,
-    });
+  // The move door's own sentences: an approval that lapses is said.
+  const warnings =
+    move.fromSpaceId === workspaceId
+      ? []
+      : (
+          await applyMoveToSpace({
+            userId,
+            objectType: move.what,
+            objectId: move.rowId,
+            workspaceId,
+            leave: move.own
+              .filter((a) => !to.ticked.has(a.id))
+              .map((a) => a.rowId),
+          })
+        ).warnings;
   // Renamed only while it has the name that was shown.
   const named = move.to !== move.from;
   if (move.what === "playbook") {
@@ -349,7 +490,7 @@ export async function takeOverItem(
           drizzleSql`${playbooks.metadata} #>> '{marketSource,packageSlug}' = ${move.fromTemplate}`
         )
       );
-    return;
+    return warnings;
   }
   const taken = drizzleSql`${views.metadata} || jsonb_build_object('installedByPackage', ${packageSlug}::text)`;
   await db
@@ -371,6 +512,7 @@ export async function takeOverItem(
         drizzleSql`${views.metadata} ->> 'installedByPackage' = ${move.fromTemplate}`
       )
     );
+  return warnings;
 }
 
 export interface RemovedTemplateItem {

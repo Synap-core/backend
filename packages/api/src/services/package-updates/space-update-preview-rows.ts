@@ -44,6 +44,8 @@ export interface SpaceUpdateChanges {
     /** Why the pod would refuse it: said, never offered. */
     refused?: string;
   }>;
+  /** Views the update makes again here: the first cannot be moved. */
+  secondCopies?: Array<{ name: string; from: string }>;
   /** Items the template removed, all kept unless the person archives one. */
   itemsRemoved?: Array<{
     what: "playbook" | "view";
@@ -172,6 +174,14 @@ export function spaceUpdatePreviewRows(
     "Now part of this template, but cannot come here",
     (c.itemsMoved ?? []).flatMap((m) =>
       m.refused ? [`${item(m)}, from ${m.from}: ${m.refused}`] : []
+    )
+  );
+  some(
+    "secondCopies",
+    "A second copy will be added here",
+    (c.secondCopies ?? []).map(
+      (d) =>
+        `View "${d.name}": the one in ${d.from} does not say who made it, so it stays there`
     )
   );
   some(

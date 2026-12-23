@@ -54,6 +54,17 @@ describe("pickTemplateItemRow", () => {
     expect(pick([{ id: "a", name: "My plan", stamp: "Old" }])).toBe("a");
   });
 
+  it("a former name alone never takes a row the package did not make", () => {
+    const made = (made?: boolean) =>
+      pickTemplateItemRow(
+        [{ name: "Old" }],
+        { name: "New", formerNames: ["Old"] },
+        (r) => ({ ...r, made })
+      );
+    expect(made(false)).toBe(undefined);
+    expect(made(true)).toBeDefined();
+  });
+
   it("never takes another item's row for a former name", () => {
     expect(pick([{ id: "a", name: "Old", stamp: "Something else" }])).toBe(
       undefined

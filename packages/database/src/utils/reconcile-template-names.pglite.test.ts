@@ -41,7 +41,11 @@ vi.mock("../client-pg.js", async () => {
 
 import { reconcileWorkspaceFromDefinition } from "./reconcile-workspace-from-definition.js";
 import { templateNamesOffered } from "./template-item-name.js";
-import { applyTemplateNames, readTemplateNames } from "./template-names.js";
+import {
+  applyTemplateNames,
+  readTemplateNames,
+  rememberDeclinedItems,
+} from "./template-names.js";
 import { pgliteAllTablesDdl } from "../../../api/src/__tests__/pglite-ddl.js";
 
 const q = async <T = any>(sql: string, params?: unknown[]) =>
@@ -165,8 +169,47 @@ describe("a template renames what it named", () => {
       "kind: App → Software",
       "view: Apps → All software",
     ]);
-    // The template named them and nobody touched them: offered ticked.
-    expect(report.names!.map((n) => n.suggested)).toEqual([true, true, true]);
+    // The template created the kind and the view, and nobody touched them:
+    // ticked. This space it only adopted: the person's call.
+    expect(report.names!.map((n) => n.suggested)).toEqual([false, true, true]);
+    await q(
+      `update workspaces set settings = jsonb_set(settings, '{template,builtByTemplate}', 'true')`
+    );
+    expect((await read(AFTER)).changes[0]!.suggested).toBe(true);
+  });
+
+  it("a no is remembered: offered again, never ticked for them, until they say yes", async () => {
+    const before = (await read(AFTER)).changes;
+    const view = before.find((c) => c.what === "view")!;
+    expect(view.suggested).toBe(true);
+    const offered = before.map((c) => c.id);
+    await rememberDeclinedItems(h.db, WS, { offered, ticked: new Set() });
+    // Every later pass leaves the memory alone.
+    await run(AFTER);
+    const next = {
+      ...AFTER,
+      views: [
+        {
+          name: "Everything",
+          formerNames: ["Apps", "All software"],
+          type: "whiteboard",
+        },
+      ],
+    };
+    expect(
+      (await read(next)).changes.map((c) => [c.suggested, c.declined])
+    ).toEqual([
+      [false, true],
+      [false, true],
+      [false, true],
+    ]);
+    await rememberDeclinedItems(h.db, WS, {
+      offered,
+      ticked: new Set([view.id]),
+    });
+    expect(
+      (await read(next)).changes.find((c) => c.what === "view")
+    ).not.toHaveProperty("declined");
   });
 
   it("ticked, the space, the kind and the view are renamed, once", async () => {

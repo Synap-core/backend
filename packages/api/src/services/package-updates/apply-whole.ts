@@ -217,12 +217,16 @@ export async function applyWholeUpdateAsPerson(
     assertItemChoices(ids, await readItems());
     await runAgreedDataChanges(pkg.slug, input.acceptDataChanges);
     // Before the template: its automations then find what they name.
-    await applyItemChoices({
-      userId,
-      packageSlug: pkg.slug,
-      ids,
-      spaces: await readItems(),
-    });
+    // A list, even an empty one, is the person's answer; no list is none.
+    if (input.acceptItems)
+      warnings.push(
+        ...(await applyItemChoices({
+          userId,
+          packageSlug: pkg.slug,
+          ids,
+          spaces: await readItems(),
+        }))
+      );
     // Dynamic import: the workspaces router pulls a large graph, and it
     // imports services that import this module's neighbours.
     const { installTemplateFromCatalog } =

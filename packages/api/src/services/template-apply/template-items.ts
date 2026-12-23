@@ -24,6 +24,7 @@ import {
   planRemovedItems,
   takeOverItem,
   type RemovedTemplateItem,
+  type TemplateItemDouble,
   type TemplateItemMove,
 } from "./template-item-moves.js";
 
@@ -31,6 +32,8 @@ export interface TemplateItems {
   names: TemplateNameChange[];
   moves: TemplateItemMove[];
   removed: RemovedTemplateItem[];
+  /** Views that cannot be moved: a second copy is made here. */
+  doubles: TemplateItemDouble[];
   /** Ids of items that are already as the template says. */
   settled: string[];
 }
@@ -94,6 +97,7 @@ export async function readTemplateItems(input: {
     names: names.changes,
     moves: moved.moves,
     removed: gone.removed,
+    doubles: moved.doubles,
     settled: [...names.settled, ...moved.settled, ...gone.settled],
   };
 }
@@ -169,6 +173,33 @@ const NOUN: Record<TemplateNameChange["what"], string> = {
   playbook: "Playbook",
 };
 
+const noteOf = (sentences: string[]): { note?: string } =>
+  sentences.length > 0
+    ? { note: sentences.map((s) => s.replace(/\.$/, "")).join(". ") }
+    : {};
+
+/** What a move does beside moving the item, in the order it matters. */
+function moveNotes(m: TemplateItemMove): string[] {
+  const names = (list: string[]) => list.map((n) => `"${n}"`).join(", ");
+  return [
+    ...(m.brings.length > 0
+      ? [`Its automations come too: ${names(m.brings)}`]
+      : []),
+    ...m.own
+      .filter((a) => a.refused !== null)
+      .map(
+        (a) =>
+          `Your automation "${a.name}" stays in ${m.fromSpaceName}: ${a.refused}`
+      ),
+    ...m.warnings,
+    ...(m.what === "playbook" && m.fromSpaceName
+      ? [`Its past runs stay in ${m.fromSpaceName}`]
+      : []),
+    ...(m.updates.length > 0 ? [`Also updated: ${m.updates.join(", ")}`] : []),
+    ...(m.keeps.length > 0 ? [`Your changes kept: ${m.keeps.join(", ")}`] : []),
+  ];
+}
+
 /** The choices the page draws, one per change the person may take. */
 export function itemChoices(items: TemplateItems): PackageUpdateItemChoice[] {
   return [
@@ -185,28 +216,33 @@ export function itemChoices(items: TemplateItems): PackageUpdateItemChoice[] {
           : n.suggested
             ? {}
             : {
-                note: "This may be a name you chose: tick it only if you want the new one",
+                note: n.declined
+                  ? "You kept the current name before"
+                  : "This may be a name you chose: tick it only if you want the new one",
               }),
       })),
     ...items.moves
       .filter((m) => m.refused === null)
-      .map((m) => {
-        const note = [
-          m.updates.length > 0 ? `Also updated: ${m.updates.join(", ")}` : null,
-          m.keeps.length > 0
-            ? `Your changes kept: ${m.keeps.join(", ")}`
-            : null,
-        ]
-          .filter(Boolean)
-          .join(". ");
-        return {
+      .flatMap((m) => [
+        {
           id: m.id,
-          label: `${NOUN[m.what]} "${m.from}" comes here from ${m.fromSpaceName}, with its history${m.to === m.from ? "" : `, and becomes "${m.to}"`}`,
+          label: `${NOUN[m.what]} "${m.from}" comes here from ${m.fromSpaceName}${m.to === m.from ? "" : `, and becomes "${m.to}"`}`,
           // It leaves a space the person may still use it in: their call.
           suggested: false,
-          ...(note ? { note } : {}),
-        };
-      }),
+          ...noteOf(moveNotes(m)),
+        },
+        ...m.own
+          .filter((a) => a.refused === null)
+          .map((a) => ({
+            id: a.id,
+            label: `Your automation "${a.name}" comes with "${m.from}"`,
+            suggested: false,
+            ...noteOf([
+              `Not ticked, it stays in ${m.fromSpaceName} and keeps running the playbook from there`,
+              ...a.warnings,
+            ]),
+          })),
+      ]),
     ...items.removed
       .filter((r) => r.state === "offer")
       .map((r) => ({
@@ -221,9 +257,11 @@ export function itemChoices(items: TemplateItems): PackageUpdateItemChoice[] {
 export function itemsWaiting(items: TemplateItems): string[] {
   // One it no longer ships stays as it is: nothing waits on that.
   return [
-    ...itemChoices({ ...items, removed: [] }).map(
-      (c) => `Waits for your choice: ${c.label}`
-    ),
+    ...itemChoices({
+      ...items,
+      moves: items.moves.map((m) => ({ ...m, own: [] })),
+      removed: [],
+    }).map((c) => `Waits for your choice: ${c.label}`),
     ...items.moves.flatMap((m) =>
       m.refused === null
         ? []
@@ -253,15 +291,17 @@ export function assertItemChoices(
 }
 
 /**
- * Write the ticked names and moves. Every rename lands, or none does; then
- * each move, which stopped half way is offered again and finishes.
+ * Write the ticked names and moves. Every rename lands, or none does. The
+ * moves then run one by one: one that stops leaves the earlier ones done, and
+ * the same ticks sent again finish the rest. Returns what the person must
+ * know after it (an approval that lapsed).
  */
 export async function applyItemChoices(input: {
   userId: string;
   packageSlug: string;
   ids: readonly string[];
   spaces: readonly SpaceTemplateItems[];
-}): Promise<void> {
+}): Promise<string[]> {
   assertItemChoices(input.ids, input.spaces);
   const ticked = new Set(input.ids);
   const spaceOf = new Map<string, string>();
@@ -272,8 +312,12 @@ export async function applyItemChoices(input: {
       return true;
     })
   );
-  const { db, applyTemplateNames, TemplateNameMovedError } =
-    await import("@synap/database");
+  const {
+    db,
+    applyTemplateNames,
+    rememberDeclinedItems,
+    TemplateNameMovedError,
+  } = await import("@synap/database");
   let wrote: TemplateNameChange[];
   try {
     wrote = await applyTemplateNames(db, names);
@@ -294,6 +338,13 @@ export async function applyItemChoices(input: {
       });
     throw err;
   }
+  for (const { workspaceId, items } of input.spaces)
+    await rememberDeclinedItems(db, workspaceId, {
+      offered: items.names
+        .filter((n) => n.outcome === "offered")
+        .map((n) => n.id),
+      ticked,
+    });
   const { recordDomainMutation } =
     await import("../../utils/domain-mutation.js");
   const SUBJECT = {
@@ -311,14 +362,18 @@ export async function applyItemChoices(input: {
       workspaceId: spaceOf.get(n.id) ?? null,
       data: { id: n.rowId, name: n.to, previousName: n.from },
     });
+  const warnings: string[] = [];
   for (const { workspaceId, items } of input.spaces)
     for (const move of items.moves) {
       if (!ticked.has(move.id) || move.refused !== null) continue;
-      await takeOverItem(move, {
-        workspaceId,
-        packageSlug: input.packageSlug,
-        userId: input.userId,
-      });
+      warnings.push(
+        ...(await takeOverItem(move, {
+          workspaceId,
+          packageSlug: input.packageSlug,
+          userId: input.userId,
+          ticked,
+        }))
+      );
       await recordDomainMutation({
         subjectType: move.what,
         action: "update",
@@ -332,6 +387,7 @@ export async function applyItemChoices(input: {
         },
       });
     }
+  return warnings;
 }
 
 /**
