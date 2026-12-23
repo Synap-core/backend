@@ -463,6 +463,7 @@ export {
 export { lifecycleRefusalLines } from "./utils/lifecycle-convergence.js";
 export {
   FORMER_NAMES_MAX,
+  VIEW_NAME_STAMP_KEY,
   decideTemplateName,
   pickTemplateItemRow,
   readFormerNames,
