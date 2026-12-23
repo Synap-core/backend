@@ -43,8 +43,8 @@ import {
   workspaces,
   type SessionWorkspaceRung,
   type SQL,
-  type SQLWrapper,
 } from "@synap/database";
+import type { SQLWrapper } from "drizzle-orm";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import { SESSION_ROOM_CONTEXT_TYPE } from "../../utils/channel-visibility.js";
 

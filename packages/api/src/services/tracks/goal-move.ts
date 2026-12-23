@@ -350,8 +350,8 @@ export async function goalMoveLeftEmpty(
     .select({ status: projects.status, metadata: projects.metadata })
     .from(projects)
     .where(eq(projects.id, projectId));
-  if (project?.status !== "active" || !project.metadata?.[GOAL_HOME_KEY])
-    return null;
+  const metadata = project?.metadata as Record<string, unknown> | null;
+  if (project?.status !== "active" || !metadata?.[GOAL_HOME_KEY]) return null;
   const [goal] = await db
     .select({ id: projectTracks.id })
     .from(projectTracks)

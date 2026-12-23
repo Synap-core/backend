@@ -50,6 +50,7 @@ import {
   projectTracks,
   proposals,
   setAutomationStatus,
+  setSkillVersionContext,
   skills,
   uniqueViolationConstraint,
 } from "@synap/database";
@@ -294,6 +295,14 @@ async function applyPlan(
 
   // Each worker now names the new project, and nothing runs it until it is
   // rebuilt from that key.
+  if (plan.workers.length > 0) {
+    await setSkillVersionContext(tx, {
+      authorId: p.userId,
+      ...(p.agentUserId ? { actorAgentId: p.agentUserId } : {}),
+      ...(p.proposalId ? { proposalId: p.proposalId } : {}),
+      reason: "Its goal moved to another project",
+    });
+  }
   for (const worker of plan.workers) {
     const parsed = parseWorkerEnablementKey(worker.key)!;
     const key = workerEnablementKey({ ...parsed, projectId: toId });
