@@ -189,7 +189,6 @@ export async function readTemplateNames(
         outcome === "offered" &&
         row.made &&
         row.stamp !== null &&
-        !declined.has(id) &&
         otherSpaces === 0,
       ...(outcome === "offered" && declined.has(id) ? { declined: true } : {}),
       ...(otherSpaces > 0 ? { otherSpaces } : {}),
