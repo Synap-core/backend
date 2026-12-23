@@ -38,10 +38,7 @@ import { join, relative } from "path";
  *  - `database/src/repositories/conversation-repository.ts` — a SEPARATE tamper
  *    scheme backed by its own `verify_hash_chain()` verifier (deliberately not
  *    the channel-message chain; owner decision to leave it).
- *  - `jobs/src/workers/proposal-reviewed-notifier.ts` — the `hash` here is an
- *    idempotency/dedup key READ BACK via `WHERE messages.hash = …` to skip
- *    duplicate notifications on pg-boss retry, NOT a tamper hash.
- *  - `api/src/services/connectors/inbound-recorder.ts` — same: the `hash` is a
+ *  - `api/src/services/connectors/inbound-recorder.ts` — the `hash` is a
  *    dedup key (`provider:idempotencySeed`) READ BACK via `WHERE messages.hash`
  *    to drop already-recorded inbound messages.
  */
@@ -50,7 +47,6 @@ import { join, relative } from "path";
 const ALLOWLIST = new Set<string>([
   "database/src/utils/message-hash.ts",
   "database/src/repositories/conversation-repository.ts",
-  "jobs/src/workers/proposal-reviewed-notifier.ts",
   "api/src/services/connectors/inbound-recorder.ts",
 ]);
 

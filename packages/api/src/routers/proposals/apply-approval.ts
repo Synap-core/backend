@@ -253,6 +253,8 @@ export function emitProposalReviewed(
   if (status === "reopened") return;
   if (status === "withdrawn") {
     markProposalNotificationsActioned([proposalId]);
+    // The room records it too (no agent waits on it).
+    enqueueProposalReviewedNotify(proposalId, status);
     return;
   }
   // The review's fact (`proposal.approved` / `.rejected.completed`, the
@@ -300,8 +302,8 @@ export async function deliverOwedReview(
 
 /**
  * Fire-and-forget: enqueue a pg-boss job that posts a status message back to
- * the channel where the proposal originated, so agents waiting for approval
- * can resume work.
+ * the channel where the proposal originated (else its session's room), so
+ * agents waiting for approval can resume work.
  */
 function enqueueProposalReviewedNotify(
   proposalId: string,
