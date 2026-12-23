@@ -19,10 +19,13 @@
  *               (`sourceConfigs.create`, type `rss-direct`).
  *      api      A JSON API: its address, a key if it needs one, a space
  *               (`http-api`; the key goes in `secrets`, to the vault).
- *               Both test the connection before saying done ({@link
- *               testOutcomeOf}).
+ *               Both are tested, then followed and their first fetch queued,
+ *               in ONE call (`sourceConfigs.createAndFollow`, {@link
+ *               followOutcomeOf}); a failed test keeps the form.
  *      webhook  The webhook form, then its secret shown once.
  *      done     What comes in, and Done (the connection's page).
+      synced   A feed or API, followed: whether its first sync ran, is
+               running, or failed and why ({@link firstSyncView}).
  *
  * The page only draws: ordering, the door of each row, who may take which
  * answer and the address are decided here. Words are `add-source-copy.ts`;
@@ -334,7 +337,8 @@ export type FlowStep =
   | "webhook"
   | "feed"
   | "api"
-  | "done";
+  | "done"
+  | "synced";
 
 export interface FlowState {
   step: FlowStep;
@@ -353,8 +357,15 @@ const WRITTEN_STEPS: readonly FlowStep[] = [
   "feed",
   "api",
   "done",
+  "synced",
 ];
-const NEEDS_SERVICE: readonly FlowStep[] = ["service", "vault", "done"];
+// `synced` carries the followed source's id in `service`.
+const NEEDS_SERVICE: readonly FlowStep[] = [
+  "service",
+  "vault",
+  "done",
+  "synced",
+];
 const ADMIN_ONLY: readonly FlowStep[] = ["webhook", "feed", "api"];
 
 /**
@@ -431,6 +442,9 @@ export function backHref(flow: FlowState): string {
         step: flow.intent ? "offers" : "intent",
         intent: flow.intent,
       });
+    // The source is made: Back would add it twice, so it goes to the list.
+    case "synced":
+      return "/sources";
   }
 }
 
@@ -462,6 +476,7 @@ export function stepPosition(
     case "api":
       return { n: viaOffers ? 4 : 3, total: viaOffers ? 5 : 4 };
     case "minted":
+    case "synced":
       return { n: viaOffers ? 5 : 4, total: viaOffers ? 5 : 4 };
   }
 }
@@ -678,18 +693,94 @@ export function scratchCall(
 }
 
 /**
- * What the connection test says: ready lands on the source's page; failed
- * keeps the form with the pod's reason as the detail (the page shows it only
- * when it reads as a sentence, `readableError`).
+ * What `sourceConfigs.createAndFollow` answered: followed lands on the
+ * "first sync" step of the new source; unreachable keeps the form with the
+ * pod's reason as the detail (the page shows it only when it reads as a
+ * sentence, `readableError`). The pod removed the source in that case.
  */
-export type TestOutcome =
-  { state: "ready"; href: string } | { state: "failed"; detail: string | null };
+export type FollowOutcome =
+  | { state: "followed"; href: string }
+  | { state: "unreachable"; detail: string | null };
 
-export function testOutcomeOf(
-  sourceId: string,
-  result: { ok: boolean; error?: string | null }
-): TestOutcome {
-  return result.ok
-    ? { state: "ready", href: doneHref({ kind: "source", sourceId }) }
-    : { state: "failed", detail: result.error?.trim() || null };
+export function followOutcomeOf(
+  intent: string | null,
+  result:
+    | { status: "followed"; sourceConfigId: string }
+    | { status: "unreachable"; error?: string | null }
+): FollowOutcome {
+  return result.status === "followed"
+    ? {
+        state: "followed",
+        href: flowHref({
+          step: "synced",
+          intent,
+          service: result.sourceConfigId,
+        }),
+      }
+    : { state: "unreachable", detail: result.error?.trim() || null };
+}
+
+// ─── The first sync, as the done step says it ───────────────────────
+
+/** One subscription, as `sourceSubscriptions.listBySourceConfig` serves it. */
+export interface SubscriptionInput {
+  status: string;
+  lastFetchedAt: string | Date | null;
+  errorMessage: string | null;
+  createdAt: string | Date;
+}
+
+/** A first sync with no answer after this long is "late", not "running". */
+export const FIRST_SYNC_LATE_MS = 2 * 60 * 1000;
+
+/**
+ * What the "first sync" step draws. A failed read is `readFailed`, never
+ * "nothing yet"; a sync that failed carries the pod's reason.
+ *   running     followed, no check recorded yet (the page keeps asking)
+ *   late        still no check after {@link FIRST_SYNC_LATE_MS}: the first
+ *               fetch did not start; the scheduled one will run it
+ *   synced      a check ran; `at` is when
+ *   failed      the check failed (`detail` is the pod's reason, or null)
+ *   paused      followed but paused: no check will run
+ *   notFollowed the source has no subscription (removed since, or never made)
+ */
+export type FirstSyncView =
+  | { state: "loading" }
+  | { state: "readFailed" }
+  | { state: "running" }
+  | { state: "late" }
+  | { state: "synced"; at: Date }
+  | { state: "failed"; detail: string | null }
+  | { state: "paused" }
+  | { state: "notFollowed" };
+
+export function firstSyncView(
+  read: {
+    isLoading: boolean;
+    isError: boolean;
+    data?: readonly SubscriptionInput[];
+  },
+  now: Date
+): FirstSyncView {
+  if (read.isError) return { state: "readFailed" };
+  if (read.isLoading || !read.data) return { state: "loading" };
+  const sub = read.data[0];
+  if (!sub) return { state: "notFollowed" };
+  if (sub.status === "error") {
+    return { state: "failed", detail: sub.errorMessage?.trim() || null };
+  }
+  if (sub.status === "paused") return { state: "paused" };
+  if (sub.lastFetchedAt) {
+    return { state: "synced", at: new Date(sub.lastFetchedAt) };
+  }
+  const age = now.getTime() - new Date(sub.createdAt).getTime();
+  return { state: age > FIRST_SYNC_LATE_MS ? "late" : "running" };
+}
+
+/** How often the step asks again while the first sync has not answered. */
+export const FIRST_SYNC_POLL_MS = 2000;
+
+/** The refetch interval for a read: only while the first sync is running. */
+export function firstSyncPollMs(view: FirstSyncView): number | false {
+  return view.state === "running" ? FIRST_SYNC_POLL_MS : false;
 }

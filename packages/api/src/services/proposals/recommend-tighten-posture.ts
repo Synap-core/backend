@@ -301,22 +301,7 @@ export async function recommendTightenPostureForAllChannels(): Promise<{
                 rejectRate * 100
               )}%)`,
             },
-        sideEffect: podOwnerUserId
-          ? {
-              subjectId: proposal.id,
-              userId: podOwnerUserId,
-              data: {
-                proposalStatus: "created",
-                targetType: "governance",
-                changeType: "governance.tighten_posture",
-              },
-            }
-          : null,
-        onEmitError: (err) =>
-          logger.warn(
-            { err, proposalId: proposal.id, channelId },
-            "recommend-tighten-posture: emitSideEffects failed (non-fatal)"
-          ),
+        proposalId: proposal.id,
       });
 
       proposalIds.push(proposal.id);

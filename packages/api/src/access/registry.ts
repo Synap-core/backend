@@ -386,25 +386,32 @@ registerVisibility({
   query: () => db.query.documents,
   rule: {
     kind: "custom",
+    // A DELETED document (`deleted_at`, the governed `document/delete` and the
+    // Library's trash) is on no scoped read: the ONE floor every `scopedDb`
+    // documents read, `loadReadableDocument` first, inherits. A restore reads
+    // it straight from the database, not through this floor.
     predicate: (access) =>
-      accessScopeWhere({
-        workspaceIdColumn: documents.workspaceId,
-        entityIdColumn: documents.id,
-        ownerColumn: documents.userId,
-        userId: access.userId,
-        workspaceLens: access.workspaceLens,
-        projectLens: access.projectLens,
-        exposureRelationTypes: access.exposureRelationTypes,
-        // A document follows its entity: the body of a pod-shared entity is
-        // pod-shared too (`podSharedDocumentWhere`), and the body of an EXPOSED
-        // entity is exposed too (`exposureDocumentWhere`, Sites W2). The
-        // exposure branch used to test `documents.id` against exposure edges,
-        // which only ever carry ENTITY ids — it matched nothing.
-        documentFollowsEntity: true,
-        // A session's document follows its session (decision D1) — the same
-        // door rule as the `focusSessions` rule below.
-        sessionRoster: access.actor === "operator",
-      }),
+      and(
+        isNull(documents.deletedAt),
+        accessScopeWhere({
+          workspaceIdColumn: documents.workspaceId,
+          entityIdColumn: documents.id,
+          ownerColumn: documents.userId,
+          userId: access.userId,
+          workspaceLens: access.workspaceLens,
+          projectLens: access.projectLens,
+          exposureRelationTypes: access.exposureRelationTypes,
+          // A document follows its entity: the body of a pod-shared entity is
+          // pod-shared too (`podSharedDocumentWhere`), and the body of an EXPOSED
+          // entity is exposed too (`exposureDocumentWhere`, Sites W2). The
+          // exposure branch used to test `documents.id` against exposure edges,
+          // which only ever carry ENTITY ids — it matched nothing.
+          documentFollowsEntity: true,
+          // A session's document follows its session (decision D1) — the same
+          // door rule as the `focusSessions` rule below.
+          sessionRoster: access.actor === "operator",
+        })
+      ),
     nullWorkspaceMeans: "ownerPrivate",
   },
 });

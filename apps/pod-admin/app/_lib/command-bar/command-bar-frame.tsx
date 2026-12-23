@@ -84,11 +84,13 @@ import { useDictation } from "./input-extras";
 /**
  * Where the bar sits, open: the overlay over the page and the box the cell
  * draws in. Shared with the field drawn while the cell starts
- * (`CommandBarStarting`), so the hand-over to the cell does not move.
+ * (`CommandBarStarting`), so the hand-over to the cell does not move. The
+ * approved prototype's scrim (the page's own background at 55%, a 2px blur),
+ * 9vh from the top, 640px wide.
  */
 export const COMMAND_BAR_OVERLAY_CLASS =
-  "fixed inset-0 z-[60] flex items-start justify-center bg-black/40 pt-[12vh]";
-export const COMMAND_BAR_BOX_CLASS = "relative w-[min(760px,92vw)]";
+  "fixed inset-0 z-[60] flex items-start justify-center bg-[color:color-mix(in_srgb,var(--synap-background)_55%,transparent)] backdrop-blur-[2px] pt-[9vh]";
+export const COMMAND_BAR_BOX_CLASS = "relative w-[min(640px,92vw)]";
 
 /** The bar's height until the cell says its own, and the most it takes. */
 export const COMMAND_BAR_INITIAL_HEIGHT = 440;

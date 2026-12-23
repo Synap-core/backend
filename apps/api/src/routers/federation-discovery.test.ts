@@ -9,6 +9,13 @@ const mocks = vi.hoisted(() => ({
   getByUrl: vi.fn(),
   getDb: vi.fn(),
   loggerError: vi.fn(),
+  probe: vi.fn(),
+}));
+
+// Kratos' own answer (`kratos-cloud-method.ts` has its own tests): "live" unless
+// a case says otherwise, so the settings-only cases below stay about settings.
+vi.mock("./kratos-cloud-method.js", () => ({
+  probeKratosCloudMethod: mocks.probe,
 }));
 
 vi.mock("@synap/auth", () => ({
@@ -115,6 +122,7 @@ async function discover() {
 describe("GET /discovery", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.probe.mockResolvedValue("live");
   });
 
   it("available when the pushed issuer is an approved trusted issuer", async () => {
@@ -251,5 +259,50 @@ describe("GET /discovery", () => {
 
     expect(status).toBe(503);
     expect(body).not.toHaveProperty("cloudSignIn");
+  });
+  describe("Kratos has the last word", () => {
+    const approved = () => {
+      podSettingsRows(settingsWith({ issuer: ISSUER, clientId: "c" }));
+      mocks.getByUrl.mockResolvedValue({ id: "i1", status: "approved" });
+    };
+
+    it("unavailable (sign_in_unavailable) when the settings say yes but Kratos does not run the Cloud method", async () => {
+      approved();
+      mocks.probe.mockResolvedValue("off");
+
+      const { status, body } = await discover();
+
+      expect(status).toBe(200);
+      expect(body).toEqual({
+        cloudSignIn: {
+          available: false,
+          provider: "cp",
+          issuerUrl: ISSUER,
+          reason: "sign_in_unavailable",
+        },
+      });
+    });
+
+    it("stays available when Kratos did not answer: an outage is not a switch", async () => {
+      approved();
+      mocks.probe.mockResolvedValue("unknown");
+
+      const { body } = await discover();
+
+      expect(body.cloudSignIn.available).toBe(true);
+    });
+
+    it("is not asked when the settings already say no (not_configured, not approved, turned off)", async () => {
+      podSettingsRows([{ settings: {} }]);
+      expect((await discover()).body.cloudSignIn.reason).toBe("not_configured");
+
+      podSettingsRows(settingsWith({ issuer: ISSUER, clientId: "c" }));
+      mocks.getByUrl.mockResolvedValue({ id: "i1", status: "pending" });
+      expect((await discover()).body.cloudSignIn.reason).toBe(
+        "issuer_not_approved"
+      );
+
+      expect(mocks.probe).not.toHaveBeenCalled();
+    });
   });
 });

@@ -29,6 +29,7 @@ import { sourceSubscriptions, sourceConfigs } from "@synap/database/schema";
 import { router, protectedProcedure } from "../trpc.js";
 import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
+import { followSource } from "../services/sources/follow-source.js";
 
 const logger = createLogger({ module: "source-subs-router" });
 
@@ -178,48 +179,13 @@ export const sourceSubscriptionsRouter = router({
   create: protectedProcedure
     .input(createInputSchema)
     .mutation(async ({ input, ctx }) => {
-      // Verify source_config exists and is accessible (owned by caller or pod-wide)
-      const sourceConfig = await db.query.sourceConfigs.findFirst({
-        where: and(
-          eq(sourceConfigs.id, input.sourceConfigId),
-          or(
-            eq(sourceConfigs.userId, ctx.userId),
-            isNull(sourceConfigs.workspaceId) // pod-wide, but still needs an owner
-          )
-        ),
+      return followSource({
+        userId: ctx.userId,
+        sourceConfigId: input.sourceConfigId,
+        feedId: input.feedId,
+        params: input.params,
+        workspaceId: input.workspaceId,
       });
-
-      if (!sourceConfig) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "Source config not found or not accessible",
-        });
-      }
-
-      // Reject if the source_config is disabled
-      if (!sourceConfig.enabled) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "Source config is disabled — enable it first",
-        });
-      }
-
-      const [row] = await db
-        .insert(sourceSubscriptions)
-        .values({
-          userId: ctx.userId,
-          workspaceId: input.workspaceId ?? null,
-          feedId: input.feedId,
-          sourceConfigId: input.sourceConfigId,
-          params: input.params,
-        })
-        .returning();
-
-      logger.info(
-        { subscriptionId: row.id, feedId: input.feedId },
-        "Subscription created"
-      );
-      return row;
     }),
 
   /**

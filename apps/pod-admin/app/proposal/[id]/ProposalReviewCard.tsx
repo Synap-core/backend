@@ -189,6 +189,8 @@ import {
 } from "./import-review-model";
 import { ChangedByNote, ImportQualityLine } from "./ImportReviewNotes";
 import { dutyRequestRecord } from "./duty-request-model";
+import { PersonalityRequest } from "./PersonalityRequest";
+import { personalityRequestRecord } from "./personality-request-model";
 import {
   ReleaseAsk,
   useReleaseAskVerbs,
@@ -977,6 +979,9 @@ export function ProposalReviewBody({
   const move = reading.body.kind === "statusMove" ? reading.body.move : null;
   // An agent's ask to add a duty: the duty it creates, from the reading.
   const dutyAsk = reading.body.kind === "duty" ? reading.body.duty : null;
+  // An agent's ask to make, edit or archive a personality, from the reading.
+  const personality =
+    reading.body.kind === "personality" ? reading.body.personality : null;
   // An action on the outside world: drawn as a flow, from the reading.
   const outbound = reading.body.kind === "outbound" ? reading.body.flow : null;
   const drafted: ProposedRecord[] =
@@ -986,7 +991,8 @@ export function ProposalReviewBody({
     toolRun ||
     move ||
     outbound ||
-    releaseAsk
+    releaseAsk ||
+    personality
       ? []
       : dutyAsk
         ? [dutyRequestRecord(dutyAsk)]
@@ -1270,7 +1276,10 @@ export function ProposalReviewBody({
       : { op: "update", changes: docChanges.length }
     : docText
       ? recordTextLayer(docText)
-      : null;
+      : // A personality's words are its text too (none on an archive).
+        personality && personality.act !== "archive"
+        ? recordTextLayer(personalityRequestRecord(personality))
+        : null;
   const frame = frameStateOf(status, actionable);
   const landedDocument = docLayer
     ? landedDocumentOf({
@@ -1540,10 +1549,15 @@ export function ProposalReviewBody({
     !!toolRun ||
     !!outbound ||
     !!releaseAsk ||
+    !!personality ||
     records.length > 0;
   const changeView = (
     <>
       {releaseAsk && <ReleaseAsk release={releaseAsk} />}
+      {personality &&
+        inFrame(
+          <PersonalityRequest request={personality} framed={!!docLayer} />
+        )}
       {sessionUpdate &&
         (sessionLayerId ? (
           <ProposedSession

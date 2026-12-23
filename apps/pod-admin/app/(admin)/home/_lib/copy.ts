@@ -1,9 +1,11 @@
 /**
  * Home's words, as catalogs (`@synap-core/types/i18n`): English is the
  * source and the type. Client words (audit 110dd4ab G1): requests, never
- * proposals. The rows of the "Needs you" band are the health checks' own
- * sentences (`needs-you.ts`) and stay English for now; "Pod at a glance" is
- * the operator's (every admin sees it). DRAFT French ("vous"), awaiting the
+ * proposals. The "Needs you" rows (`needs-you.ts`) say each health check in
+ * these words, never in the server's. A member reads this catalog, so the
+ * operator's own lines (the pod's machine, sync, "Pod at a glance") live in
+ * `app/_lib/pod-health/copy.ts`.
+ * DRAFT French ("vous"), awaiting the
  * founder's review.
  */
 import {
@@ -65,6 +67,56 @@ export const en = {
     "Nothing yet. What AIs do in your spaces is listed here once it is decided.",
   "receipts.failed": "Couldn’t load what your AIs did.",
   "receipts.all": "See all in History",
+  "check.unknown": "A check needs a look",
+  "check.passed": "One check passed",
+  "status.ok": "All good — nothing needs you right now.",
+  "status.count":
+    "{n, plural, one {# thing needs you.} other {# things need you.}}",
+  "age.underHour": "under an hour",
+  "age.hours": "{n}h",
+  "age.days": "{n} days",
+  "open.page": "Open {page}",
+  "backlog.headline":
+    "{n, plural, one {# change waiting for review} other {# changes waiting for review}}",
+  "backlog.headlineOldest":
+    "{n, plural, one {# change waiting for review} other {# changes waiting for review}} · oldest {age}",
+  "backlog.outside": "{n} more of yours sit outside your spaces",
+  "backlog.action": "Review",
+  "tools.headline":
+    "{n, plural, one {# installed tool is off} other {# installed tools are off}}",
+  "tools.secondary": "Nothing can use them until you turn them on.",
+  "tools.action": "Turn on in Tools",
+  "flows.headline": "{n, plural, one {# flow failing} other {# flows failing}}",
+  "flows.headlineWindow":
+    "{n, plural, one {# flow failing} other {# flows failing}} in the last {days} days",
+  "flows.worst": "“{name}” failed {n, plural, one {# time} other {# times}}",
+  "flows.failedRuns": "{n, plural, one {# failed run} other {# failed runs}}",
+  "flows.itemFailed": "failed {n, plural, one {# time} other {# times}}",
+  "flows.action": "Show flows",
+  "runs.aged":
+    "{n, plural, one {# run still going} other {# runs still going}}",
+  "runs.agedAfter":
+    "{n, plural, one {# run still going} other {# runs still going}} after {hours}h",
+  "runs.agedIdle":
+    "{n, plural, one {# run still going} other {# runs still going}}, {idle} more idle",
+  "runs.agedAfterIdle":
+    "{n, plural, one {# run still going} other {# runs still going}} after {hours}h, {idle} more idle",
+  "runs.idle":
+    "{n, plural, one {# run running but idle} other {# runs running but idle}}",
+  "runs.oldest": "Oldest: “{name}”, {age}",
+  "runs.running": "running",
+  "runs.runningFor": "running {age}",
+  "runs.idleItem": "idle",
+  "runs.idleFor": "idle {n} min",
+  "runs.action": "Show runs",
+  "twice.headline":
+    "{n, plural, one {# change was asked more than once} other {# changes were asked more than once}}",
+  "approve.headline": "You approve almost everything you are asked",
+  "approve.secondary":
+    "{pct}% of {n} answered. The review rules may be asking too much.",
+  "approve.action": "Tune rules",
+  "types.headline": "Some built-in record types need a look",
+  "console.headline": "Some pages of this console are failing to show",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -122,6 +174,59 @@ export const fr: Catalog<typeof en> = {
     "Rien pour l’instant. Ce que les IA font dans vos espaces s’affiche ici une fois décidé.",
   "receipts.failed": "Impossible de charger ce que vos IA ont fait.",
   "receipts.all": "Tout voir dans l’Historique",
+  "check.unknown": "Une vérification demande votre attention",
+  "check.passed": "Une vérification réussie",
+  "status.ok": "Tout va bien : rien ne demande votre attention.",
+  "status.count":
+    "{n, plural, one {# point demande votre attention.} other {# points demandent votre attention.}}",
+  "age.underHour": "moins d’une heure",
+  "age.hours": "{n} h",
+  "age.days": "{n} jours",
+  "open.page": "Ouvrir {page}",
+  "backlog.headline":
+    "{n, plural, one {# changement à examiner} other {# changements à examiner}}",
+  "backlog.headlineOldest":
+    "{n, plural, one {# changement à examiner} other {# changements à examiner}} · le plus ancien : {age}",
+  "backlog.outside": "{n} autres des vôtres sont hors de vos espaces",
+  "backlog.action": "Examiner",
+  "tools.headline":
+    "{n, plural, one {# outil installé est désactivé} other {# outils installés sont désactivés}}",
+  "tools.secondary":
+    "Rien ne peut les utiliser tant que vous ne les activez pas.",
+  "tools.action": "Activer dans Outils",
+  "flows.headline":
+    "{n, plural, one {# flux en échec} other {# flux en échec}}",
+  "flows.headlineWindow":
+    "{n, plural, one {# flux en échec} other {# flux en échec}} sur les {days} derniers jours",
+  "flows.worst": "« {name} » a échoué {n, plural, one {# fois} other {# fois}}",
+  "flows.failedRuns":
+    "{n, plural, one {# exécution en échec} other {# exécutions en échec}}",
+  "flows.itemFailed": "{n, plural, one {# échec} other {# échecs}}",
+  "flows.action": "Voir les flux",
+  "runs.aged":
+    "{n, plural, one {# exécution toujours en cours} other {# exécutions toujours en cours}}",
+  "runs.agedAfter":
+    "{n, plural, one {# exécution toujours en cours} other {# exécutions toujours en cours}} après {hours} h",
+  "runs.agedIdle":
+    "{n, plural, one {# exécution toujours en cours} other {# exécutions toujours en cours}}, {idle} autres inactives",
+  "runs.agedAfterIdle":
+    "{n, plural, one {# exécution toujours en cours} other {# exécutions toujours en cours}} après {hours} h, {idle} autres inactives",
+  "runs.idle":
+    "{n, plural, one {# exécution en cours mais inactive} other {# exécutions en cours mais inactives}}",
+  "runs.oldest": "La plus ancienne : « {name} », {age}",
+  "runs.running": "en cours",
+  "runs.runningFor": "en cours depuis {age}",
+  "runs.idleItem": "inactive",
+  "runs.idleFor": "inactive depuis {n} min",
+  "runs.action": "Voir les exécutions",
+  "twice.headline":
+    "{n, plural, one {# changement a été demandé plusieurs fois} other {# changements ont été demandés plusieurs fois}}",
+  "approve.headline": "Vous acceptez presque tout ce qu’on vous demande",
+  "approve.secondary":
+    "{pct} % de {n} réponses. Les règles de validation demandent peut-être trop souvent.",
+  "approve.action": "Ajuster les règles",
+  "types.headline": "Certains types de fiche intégrés sont à vérifier",
+  "console.headline": "Certaines pages de cette console ne s’affichent pas",
 };
 
 /** The words' translator, in the ambient catalog locale. */

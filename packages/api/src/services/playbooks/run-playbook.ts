@@ -281,6 +281,15 @@ export interface RunPlaybookInput {
    */
   preApprovedByRuleId?: string;
   /**
+   * SAFE RUN (founder decision 6207d8da, 22 Dec 2026): the run door found this
+   * agent run safe (`isSafeAgentRun`: the pod's own data and AI, no outside
+   * tool, no hand-off, no nested playbook) and asked governance without the
+   * hold. With `agentUserId` and no rule, it starts at once, born accepted,
+   * when it is still safe here; otherwise it is held as before. Set only by
+   * the run door, never for a run asked to stay a draft.
+   */
+  safeRun?: boolean;
+  /**
    * Idempotency by subject: when true AND `subjectId` is set, reuse the existing
    * active session for this playbook+subject instead of starting a new run. Makes
    * a scheduled playbook_run safe (start-if-missing, no-op-if-present), and
@@ -1970,9 +1979,12 @@ async function executeSingleRun(
         preApprovedByRuleId: input.preApprovedByRuleId,
         handedOff: !!handOff,
         userId: input.userId,
+        ...(input.safeRun ? { safeRun: true } : {}),
       })
     : null;
   const startedByAgent = !!input.agentUserId;
+  // Starts at once: on the person's rule (`ruleId`) or as a safe run (null).
+  const startsAtOnce = preApproval?.runs === true;
   const preApprovedRuleId =
     preApproval?.runs === true ? preApproval.ruleId : null;
   const startRoster = startRosterOf(input);
@@ -2124,12 +2136,15 @@ async function executeSingleRun(
     ...(input.trial ? trialSessionMetadata(input.trial) : {}),
     // Pre-approved: the person's rule is the acceptance, so the agent's run is
     // born accepted (`triage.ts` receipt) and names the rule that let it start.
-    ...(preApprovedRuleId
+    // A safe run (no rule) is born accepted too, and says so (`via`).
+    ...(startsAtOnce
       ? {
           triage: {
             acceptedAt: new Date().toISOString(),
             acceptedBy: input.userId,
-            preApprovedByRuleId: preApprovedRuleId,
+            ...(preApprovedRuleId
+              ? { preApprovedByRuleId: preApprovedRuleId }
+              : { via: "safe_run" }),
           },
         }
       : preApproval && !preApproval.runs && preApproval.reason
@@ -2389,7 +2404,7 @@ async function executeSingleRun(
   // session (`metadata.heldRun`, server-owned), and the ONE acceptance door
   // (`acceptFromTriage`) starts it through {@link startHeldRun}. Discarding
   // the draft cancels the session, so a held run never runs.
-  if (startedByAgent && !preApprovedRuleId) {
+  if (startedByAgent && !startsAtOnce) {
     const held: HeldRun = {
       params,
       agentType: input.agentType ?? null,

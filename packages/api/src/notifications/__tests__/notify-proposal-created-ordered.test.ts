@@ -8,9 +8,10 @@
  * gives the write a deliberate 5 ms cost — the same order as the two rows
  * observed live on 2026-09-12.
  *
- * `emitSideEffects` is stubbed to RUN the pod-wide reactor's own handler, which
- * is what the real one does in-process; the real one bails when pg-boss is
- * unavailable, which would hide the second arm entirely.
+ * `dispatchOwed` is stubbed, for the proposal's owed `proposal.created`, to RUN
+ * the pod-wide reactor's own handler, which is what the real delivery does
+ * in-process; the real one bails when pg-boss is unavailable, which would hide
+ * the second arm entirely.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -62,6 +63,7 @@ vi.mock("@synap/database", async (importOriginal) => {
   return {
     ...actual,
     db: fakeDb,
+    listUndeliveredOwedOf: async () => ["owed-proposal-created"],
     eventRepository: { append: async () => undefined },
   };
 });
@@ -76,11 +78,19 @@ vi.mock("@synap/events", async (importOriginal) => ({
     type: "notification.created.completed",
     duplicate: false,
   }),
-  dispatchOwed: async () => 0,
-  emitSideEffects: async (payload: any) => {
+  dispatchOwed: async (owed: unknown) => {
+    // The notification's own fact: nothing to run.
+    if (!Array.isArray(owed)) return 0;
     const { podWideProposalNotifyReactor: reactor } =
       await import("../pod-wide-proposal-reactor.js");
+    const payload = {
+      subjectType: "proposal",
+      action: "created",
+      subjectId: PROPOSAL,
+      userId: ADMIN,
+    };
     if (reactor.match?.(payload)) await reactor.handler(payload, {} as never);
+    return 1;
   },
   registerReactor: () => {},
 }));
@@ -116,14 +126,14 @@ beforeEach(() => {
 });
 
 describe("notifyProposalCreatedOrdered", () => {
-  it("tells the admin ONCE even though the emit's reactor lands in the same fan-out", async () => {
+  it("tells the admin ONCE even though the fact's reactor lands in the same fan-out", async () => {
     await notifyProposalCreatedOrdered({
       podWide: {
         proposalId: PROPOSAL,
         proposalType: "governance.tighten",
         description: "Pin something to review",
       },
-      sideEffect: { subjectId: PROPOSAL, userId: ADMIN, data: {} },
+      proposalId: PROPOSAL,
     });
     await flush();
 
@@ -137,54 +147,15 @@ describe("notifyProposalCreatedOrdered", () => {
 
   it("a WORKSPACE-scoped caller (podWide: null) writes no pod-wide row", async () => {
     // The reactor re-reads the row and bails on a workspace proposal, so the
-    // emit alone must not mint a bell item.
+    // fact alone must not mint a bell item.
     state.proposal = { ...state.proposal!, workspaceId: "ws-1" };
 
     await notifyProposalCreatedOrdered({
       podWide: null,
-      sideEffect: { subjectId: PROPOSAL, userId: ADMIN, workspaceId: "ws-1" },
+      proposalId: PROPOSAL,
     });
     await flush();
 
     expect(state.rows).toHaveLength(0);
-  });
-
-  it("reports an emit failure instead of swallowing it", async () => {
-    const onEmitError = vi.fn();
-    const events = await import("@synap/events");
-    vi.spyOn(events, "emitSideEffects").mockRejectedValueOnce(
-      new Error("queue down")
-    );
-
-    await notifyProposalCreatedOrdered({
-      podWide: null,
-      sideEffect: { subjectId: PROPOSAL, userId: ADMIN },
-      onEmitError,
-    });
-    await flush();
-
-    expect(onEmitError).toHaveBeenCalledOnce();
-  });
-
-  it("a SYNCHRONOUS throw (or a non-promise emitter) still reaches onEmitError", async () => {
-    // A bare vi.fn() in a test, or a future sync implementation, must not escape
-    // the seam: the old `void emit().catch(...)` shape threw on `.catch` of
-    // undefined and let a sync throw propagate out of the helper.
-    const onEmitError = vi.fn();
-    const events = await import("@synap/events");
-    vi.spyOn(events, "emitSideEffects").mockImplementationOnce((() => {
-      throw new Error("sync explode");
-    }) as any);
-
-    await expect(
-      notifyProposalCreatedOrdered({
-        podWide: null,
-        sideEffect: { subjectId: PROPOSAL, userId: ADMIN },
-        onEmitError,
-      })
-    ).resolves.toBeUndefined();
-    await flush();
-
-    expect(onEmitError).toHaveBeenCalledOnce();
   });
 });

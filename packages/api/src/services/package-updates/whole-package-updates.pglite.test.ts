@@ -560,6 +560,16 @@ describe("an agent key's whole-package update is filed for the person", () => {
       message: expect.stringContaining("/open/update/brand-library"),
     });
     expect(refusalReasonOf(err)).toBe("NEEDS_PERSON");
+    // It says how to ask so that the ask closes by itself, naming each space.
+    const refs = [
+      ...(err as Error).message.matchAll(/template:([0-9a-f-]{36})/g),
+    ].map((m) => m[1]);
+    const pkg = (await listInstalledPackages()).find(
+      (p) => p.slug === "brand-library"
+    );
+    expect(refs.length).toBeGreaterThan(0);
+    expect(refs).toEqual(pkg?.workspaceIds);
+    expect((err as Error).message).toContain("resolvesWhen");
     expect(h.filed).toEqual([]);
     expect(h.ranOps).toEqual([]);
   });

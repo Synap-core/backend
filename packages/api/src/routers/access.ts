@@ -96,16 +96,28 @@ export const accessRouter = router({
   /**
    * Every holder of the pod (agents, computers, devices through their
    * computer, people's keys, apps, members) with every area at None / See /
-   * Change / Full and its source: the rows of "Who can do what". `kind`
-   * narrows to one type. The owner or a pod admin only (FORBIDDEN otherwise);
-   * signed in, never a key or an agent.
+   * Change / Full and its source, and the role each one holds (`role`: a
+   * grant role and how it is held, a member's pod role, or with `space` their
+   * role in that space): the rows of "Who can do what". `kind` narrows to
+   * one type. The owner or a pod admin only (FORBIDDEN otherwise); signed
+   * in, never a key or an agent.
    */
   list: podAdminProcedure
-    .input(z.object({ kind: z.enum(HOLDER_KINDS).optional() }).optional())
+    .input(
+      z
+        .object({
+          kind: z.enum(HOLDER_KINDS).optional(),
+          space: z.string().uuid().optional(),
+        })
+        .optional()
+    )
     .query(async ({ ctx, input }) => {
       assertSignedIn(ctx);
       const locale = await viewerLocale(ctx.userId);
-      return listHolderAccess({ kind: input?.kind }, locale);
+      return listHolderAccess(
+        { viewerId: ctx.userId, kind: input?.kind, space: input?.space },
+        locale
+      );
     }),
 
   /**
