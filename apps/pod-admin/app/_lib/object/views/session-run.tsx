@@ -53,6 +53,7 @@ import {
   addToast,
   closeToast,
 } from "@heroui/react";
+import { useEffect } from "react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import {
@@ -98,6 +99,8 @@ import {
   type RunComputer,
   type SessionRunView,
 } from "../agent-runs";
+import { sessionRunAnchor } from "../../needs-you/door-route";
+import { focusAnchor } from "../fix-anchor";
 import { objectViewsT } from "./copy";
 
 const DOOR =
@@ -117,8 +120,8 @@ export function runLineRefetchMs(view: SessionRunView): number | false {
     : false;
 }
 
-/** The section's focus target (after a hand-over the reader lands here). */
-const sectionId = (sessionId: string) => `run-${sessionId}`;
+/** The section's focus target (a hand-over, and the hand-off door, land here). */
+const sectionId = sessionRunAnchor;
 
 export function SessionRunSection({
   sessionId,
@@ -144,6 +147,11 @@ export function SessionRunSection({
 }) {
   const t = objectViewsT();
   const locale = useConsoleLocale();
+  // Arriving by the `session:hand-off` door: the reader is put on this panel.
+  useEffect(() => {
+    if (window.location.hash === `#${sectionId(sessionId)}`)
+      focusAnchor(sectionId(sessionId));
+  }, [sessionId, view.kind]);
   if (view.kind === "none") return null;
   if (view.kind === "ended") return <EndedRun view={view} locale={locale} />;
   if (view.kind === "unhanded")
