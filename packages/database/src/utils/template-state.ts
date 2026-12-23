@@ -169,6 +169,7 @@ function parsePacks(v: unknown): TemplatePackEntry[] | undefined {
       // Legacy wrote "" for "recorded without a version".
       version: str(e.version) ?? null,
       installedAt: typeof e.installedAt === "string" ? e.installedAt : "",
+      ...(str(e.firstInstall) ? { firstInstall: str(e.firstInstall)! } : {}),
       ...(e.off !== undefined ? { off: parseOff(e.off) } : {}),
       ...(e.started === true ? { started: true as const } : {}),
     });
@@ -344,7 +345,12 @@ export function mergeTemplateState(
 export function withPack(
   packs: TemplatePackEntry[] | undefined,
   /** `started`: set at the start of an apply; a version, or `false`, ends it. */
-  pack: { slug: string; version?: string | null; started?: boolean },
+  pack: {
+    slug: string;
+    version?: string | null;
+    started?: boolean;
+    firstInstall?: string;
+  },
   now: string
 ): TemplatePackEntry[] {
   const list = packs ?? [];
@@ -356,6 +362,14 @@ export function withPack(
         ? (existing?.version ?? null)
         : (pack.version ?? null),
     installedAt: existing?.installedAt ?? now,
+    // Only a NEW entry takes the mark (the version being installed for the first
+    // time); an existing one keeps what it had, so an abandoned first install
+    // never lets a newer version pass as one. A version earned clears it.
+    ...(!pack.version && (existing ? existing.firstInstall : pack.firstInstall)
+      ? {
+          firstInstall: (existing ? existing.firstInstall : pack.firstInstall)!,
+        }
+      : {}),
     ...(existing?.off !== undefined ? { off: existing.off } : {}),
     ...((pack.started ??
     (pack.version === undefined && existing?.started === true))
@@ -417,6 +431,7 @@ export function legacyMirror(t: TemplateState): {
       slug: p.slug,
       version: p.version ?? "",
       installedAt: p.installedAt,
+      ...(p.firstInstall ? { firstInstall: p.firstInstall } : {}),
     }));
   else remove.push("installedPacks");
   return { set, remove };
@@ -560,7 +575,12 @@ export async function writeTemplateState(
 export function upsertPack(
   db: any,
   workspaceId: string,
-  pack: { slug: string; version?: string | null; started?: boolean },
+  pack: {
+    slug: string;
+    version?: string | null;
+    started?: boolean;
+    firstInstall?: string;
+  },
   opts: WriteTemplateStateOptions = {}
 ): Promise<TemplateState | null> {
   return writeTemplateState(
