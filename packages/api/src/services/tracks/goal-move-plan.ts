@@ -51,6 +51,7 @@ export interface MovedGoal {
 
 /** A link the move cuts, with what putting it back needs. */
 export interface CutLink {
+  fromType: "track";
   fromId: string;
   toType: "track" | "workspace";
   toId: string;
@@ -250,6 +251,7 @@ async function cutLinks(
     .filter((r) => r.linkType === "serves" || !keeps.has(r.toId))
     .map((r) => ({
       ...r,
+      fromType: "track" as const,
       toType: r.toType as CutLink["toType"],
       linkType: r.linkType as CutLink["linkType"],
       workspaceId: r.workspaceId ?? null,

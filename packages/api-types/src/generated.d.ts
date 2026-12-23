@@ -1915,6 +1915,170 @@ declare const GOAL_CONVERTIBLE_KINDS: readonly [
 	"okr"
 ];
 export type GoalConvertibleKind = (typeof GOAL_CONVERTIBLE_KINDS)[number];
+declare const CANNOT_RUN_REASONS: {
+	readonly CODE_HOST_NOT_CONNECTED: {
+		readonly door: "pod-admin:code-host/connect";
+		readonly en: "Connect your code host, so agents can push for you.";
+		readonly fr: "Connectez votre h\u00E9bergeur de code, pour que les agents puissent pousser \u00E0 votre place.";
+		readonly kind: "held";
+		readonly source: "control-plane";
+	};
+	readonly CODE_HOST_NOT_VERIFIED: {
+		readonly door: "pod-admin:code-host/connect";
+		readonly en: "Confirm that the code host you connected is yours, so agents can push for you.";
+		readonly fr: "Confirmez que l\u2019h\u00E9bergeur de code connect\u00E9 est bien le v\u00F4tre, pour que les agents puissent pousser \u00E0 votre place.";
+		readonly kind: "held";
+		readonly source: "control-plane";
+	};
+	readonly CODE_HOST_VERIFY_UNAVAILABLE: {
+		readonly door: null;
+		readonly en: "Your code host could not be checked just now; it will be asked again.";
+		readonly fr: "Votre h\u00E9bergeur de code n\u2019a pas pu \u00EAtre v\u00E9rifi\u00E9 pour l\u2019instant ; il sera redemand\u00E9.";
+		readonly kind: "transient";
+		readonly source: "control-plane";
+	};
+	readonly GITHUB_MINT_DISABLED: {
+		readonly door: "cp:mint-enabled";
+		readonly en: "Switch GitHub token minting on, on the Control Plane.";
+		readonly fr: "Activez l\u2019\u00E9mission des jetons GitHub, sur le Control Plane.";
+		readonly kind: "held";
+		readonly source: "control-plane";
+	};
+	readonly GITHUB_MINT_FAILED: {
+		readonly door: null;
+		readonly en: "The Control Plane could not be reached for a GitHub token; it will be asked again.";
+		readonly fr: "Le Control Plane est injoignable pour un jeton GitHub ; il sera redemand\u00E9.";
+		readonly kind: "transient";
+		readonly source: "pod";
+	};
+	readonly GITHUB_MINT_REFUSED: {
+		readonly door: null;
+		readonly en: "The Control Plane did not hand out a GitHub token; it will be asked again.";
+		readonly fr: "Le Control Plane n\u2019a pas d\u00E9livr\u00E9 de jeton GitHub ; il sera redemand\u00E9.";
+		readonly kind: "transient";
+		readonly source: "pod";
+	};
+	readonly GITHUB_NO_CONTROL_PLANE: {
+		readonly door: "pod-admin:settings/control-plane";
+		readonly en: "Connect this pod to a Control Plane, which mints the GitHub tokens.";
+		readonly fr: "Connectez ce pod \u00E0 un Control Plane, qui \u00E9met les jetons GitHub.";
+		readonly kind: "held";
+		readonly source: "pod";
+	};
+	readonly GITHUB_PASS_RATE_LIMITED: {
+		readonly door: null;
+		readonly en: "This run asked for too many GitHub passes; it will be asked again shortly.";
+		readonly fr: "Ce travail a demand\u00E9 trop de passes GitHub ; il sera redemand\u00E9 dans un instant.";
+		readonly kind: "transient";
+		readonly source: "pod";
+	};
+	readonly GITHUB_PASS_UNSUPPORTED: {
+		readonly door: "pod-admin:settings/updates";
+		readonly en: "Update the pod: it does not hand agents GitHub passes yet.";
+		readonly fr: "Mettez le pod \u00E0 jour : il ne remet pas encore de passes GitHub aux agents.";
+		readonly kind: "held";
+		readonly source: "cli";
+	};
+	readonly GITHUB_POD_NOT_ENROLLED: {
+		readonly door: "pod-admin:settings/control-plane";
+		readonly en: "Enrol this pod with its Control Plane, which mints the GitHub tokens.";
+		readonly fr: "Inscrivez ce pod aupr\u00E8s de son Control Plane, qui \u00E9met les jetons GitHub.";
+		readonly kind: "held";
+		readonly source: "pod";
+	};
+	readonly GITHUB_PUSH_NOT_GRANTED: {
+		readonly door: "pod-admin:settings/review#github-push";
+		readonly en: "Allow agents to push to your GitHub repositories, in pod admin.";
+		readonly fr: "Autorisez les agents \u00E0 pousser sur vos d\u00E9p\u00F4ts GitHub, dans l\u2019administration du pod.";
+		readonly kind: "held";
+		readonly source: "pod";
+	};
+	readonly GITHUB_REPOS_NOT_GRANTED: {
+		readonly door: "pod-admin:settings/review#github-push";
+		readonly en: "Name the repositories agents may push to, in pod admin.";
+		readonly fr: "Nommez les d\u00E9p\u00F4ts sur lesquels les agents peuvent pousser, dans l\u2019administration du pod.";
+		readonly kind: "held";
+		readonly source: "pod";
+	};
+	readonly GITHUB_REPOS_ONE_OWNER: {
+		readonly door: "pod-admin:settings/review#github-push";
+		readonly en: "Keep the repositories agents may push to under one GitHub owner, in pod admin.";
+		readonly fr: "Gardez les d\u00E9p\u00F4ts sur lesquels les agents peuvent pousser sous un seul propri\u00E9taire GitHub, dans l\u2019administration du pod.";
+		readonly kind: "held";
+		readonly source: "pod";
+	};
+	readonly RUN_NOT_CLAIMED: {
+		readonly door: null;
+		readonly en: "This run is not claimed yet.";
+		readonly fr: "Ce travail n\u2019est pas encore pris en charge.";
+		readonly kind: "transient";
+		readonly source: "pod";
+	};
+	readonly RUN_NOT_LIVE: {
+		readonly door: null;
+		readonly en: "This run is no longer live.";
+		readonly fr: "Ce travail n\u2019est plus en cours.";
+		readonly kind: "transient";
+		readonly source: "pod";
+	};
+	readonly RUN_SUPERSEDED: {
+		readonly door: null;
+		readonly en: "A newer run replaced this one.";
+		readonly fr: "Un travail plus r\u00E9cent a remplac\u00E9 celui-ci.";
+		readonly kind: "transient";
+		readonly source: "pod";
+	};
+	readonly SESSION_NOT_YOURS: {
+		readonly door: null;
+		readonly en: "This session belongs to another agent.";
+		readonly fr: "Cette session appartient \u00E0 un autre agent.";
+		readonly kind: "transient";
+		readonly source: "pod";
+	};
+	readonly WORKER_PROTOCOL_NOT_TAKEN: {
+		readonly door: "session:hand-off";
+		readonly en: "This agent\u2019s worker does not take this kind of work. Hand it to another agent.";
+		readonly fr: "Le programme de cet agent ne prend pas ce genre de travail. Confiez-le \u00E0 un autre agent.";
+		readonly kind: "held";
+		readonly source: "cli";
+	};
+};
+export type CannotRunCode = keyof typeof CANNOT_RUN_REASONS;
+/** The doors that clear a held cannot-run reason, as the reasons name them. */
+export type CannotRunReasonDoor = Exclude<(typeof CANNOT_RUN_REASONS)[CannotRunCode]["door"], null>;
+declare const CARD_DOORS: readonly [
+	"session:hand-off",
+	"session:cancel",
+	"session:open",
+	"session:review",
+	"proposal:review",
+	"access-request:allow",
+	"invite:accept",
+	"goals:convert",
+	"target:open",
+	"pod-admin:health",
+	"connections:open",
+	"capabilities:updates"
+];
+export type NeedsYouDoor = CannotRunReasonDoor | (typeof CARD_DOORS)[number];
+/** One answer a person can give on the card itself. */
+export interface NeedsYouAnswer {
+	/** What the answer is matched by (`askOptionKey` for an ask's option). */
+	key: string;
+	label: string;
+	recommended: boolean;
+	tone: UnitTone;
+}
+export type NeedsYouAction = {
+	answers: NeedsYouAnswer[];
+	kind: "answer";
+	question: string;
+} | {
+	door: NeedsYouDoor;
+	kind: "door";
+	label: string;
+	secondary?: NeedsYouDoor[];
+};
 declare const NEEDS_YOU_PRIORITIES: readonly [
 	"P0",
 	"P1",
@@ -35906,6 +36070,53 @@ export interface SpaceExtension {
 	/** Why the switch cannot be used now, or null. `adds` is then null. */
 	refusal: string | null;
 }
+export interface HomeFirstStep {
+	type: string;
+	typeName: string;
+	title: string;
+	body: string;
+	button: string;
+}
+export interface HomeType {
+	slug: string;
+	name: string;
+	icon: string | null;
+	count: number;
+}
+export interface HomeRecord {
+	id: string;
+	title: string;
+	type: string;
+	status: string | null;
+	date: string | null;
+}
+export interface HomeExtension {
+	slug: string;
+	name: string;
+	icon: string | null;
+	state: "off" | "on";
+	installedAt: string | null;
+	firstStep: HomeFirstStep | null;
+	types: HomeType[];
+	recent: HomeRecord[];
+}
+export interface DefaultHome {
+	extensions: HomeExtension[];
+	own: {
+		firstStep: HomeFirstStep | null;
+		types: HomeType[];
+	};
+	available: {
+		items: Array<{
+			description: string | null;
+			name: string;
+			slug: string;
+		}>;
+		status: "ok";
+	} | {
+		status: "unavailable";
+	};
+}
 export type UpdateSpaceBriefResult = {
 	changes: SpaceBriefFieldChange[];
 	status: "updated";
@@ -42938,6 +43149,12 @@ export type SignalKind =
 export interface Signal {
 	id: string;
 	kind: SignalKind;
+	/**
+	 * WHAT the person can do (decision ff90e1a7). Set on EVERY needs-you row
+	 * ({@link unionNeedsYou} returns cards only). A row built without one is a
+	 * status ({@link statusesOf}), never a card. Absent on the history lens.
+	 */
+	action?: NeedsYouAction;
 	/** Human title, taken from data on the row — never composed ad hoc. */
 	title: string;
 	/** How many underlying things this row stands for (1 unless a cluster). */
@@ -43480,6 +43697,11 @@ export interface PermissionSessionSignalInput {
 	notRunning?: {
 		agentName: string | null;
 		agentUserId: string;
+		/** The fix of its newest open block that has one (`readOpenBlocks`). */
+		blockFix?: {
+			door: NeedsYouDoor;
+			label: string;
+		};
 		/** A held code of `CANNOT_RUN_REASONS`; read back through `heldCannotRunCode`. */
 		cannotRun?: string;
 	};
@@ -53778,6 +54000,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					} | null;
 				})[];
 				tier: string;
+			};
+		}>;
+		removeKeySource: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				sourceId: string;
+			};
+			meta: object;
+			output: {
+				removed: number;
+				success: true;
 			};
 		}>;
 		rereadKind: import("@trpc/server").TRPCMutationProcedure<{
@@ -70626,6 +70858,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				grant: AgentGithubPushGrant | null;
 			};
 		}>;
+		setCodeHostSpace: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				installationId: string;
+				workspaceId: string;
+			};
+			meta: object;
+			output: {
+				installationId: string;
+				workspaceId: string;
+			};
+		}>;
 		setCompanionMode: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				mode: "builtin" | "headless" | "terminal" | null;
@@ -82936,6 +83179,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				id: string;
 				token: string;
 			};
+		}>;
+		defaultHome: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				workspaceId: string;
+			};
+			meta: object;
+			output: DefaultHome;
 		}>;
 		delete: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
