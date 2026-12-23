@@ -55,6 +55,7 @@ import {
 import { NEEDS_YOU_FOLD_KEYS } from "../needs-you-page.js";
 import { listNeedsYouOwed } from "../needs-you-owed.js";
 import type { Signal } from "../needs-you-union.js";
+import { storedId } from "./diff.js";
 import {
   PERSON_FAMILIES,
   PERSON_KINDS,
@@ -366,12 +367,18 @@ export async function compareNeedsYouShadow(
       ? { ...r, attentionKey: signalIdOfPersonKey(r.attentionKey) }
       : r
   );
-  const liveIds = new Set(live.signals.map((s) => s.id));
+  // The table holds ids in their stored form: put today's read in it too.
+  const signals = live.signals.map((s) => ({
+    ...s,
+    id: storedId(s.id),
+    groupKey: s.groupKey && storedId(s.groupKey),
+  }));
+  const liveIds = new Set(signals.map((s) => s.id));
   const tableIds = new Set(table.map((r) => r.attentionKey));
   const byKind: Record<string, KindShadow> = {};
   for (const kind of PROJECTED_KINDS) {
     const inLive = new Set(
-      live.signals.filter((s) => s.kind === kind).map((s) => s.id)
+      signals.filter((s) => s.kind === kind).map((s) => s.id)
     );
     const inTable = new Set(
       table.filter((r) => r.kind === kind).map((r) => r.attentionKey)
@@ -385,7 +392,7 @@ export async function compareNeedsYouShadow(
     };
   }
   const liveKeys = new Set(
-    live.signals.map((s) =>
+    signals.map((s) =>
       distinctKeyOf({ attentionKey: s.id, groupKey: s.groupKey })
     )
   );

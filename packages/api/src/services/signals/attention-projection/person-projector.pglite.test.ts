@@ -25,8 +25,10 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { FOCUS_SESSION_CLOSED_EVENT_TYPE } from "../../focus-sessions/close-event.js";
 import { projectFact } from "./project-subject.js";
-import { projectPerson } from "./person-projector.js";
+import { signalIdOfStored } from "./diff.js";
+import { projectPerson, signalIdOfPersonKey } from "./person-projector.js";
 
 const ME = "user-me";
 
@@ -104,6 +106,10 @@ describe("needs-you projector: a person's kinds", { timeout: 60_000 }, () => {
     await projectFact(fact("proposal.created.completed", id));
     const [filed] = await rowsOf("proposal-cluster");
     expect(filed).toMatchObject({ user_id: ME, settled_at: null });
+    // The cluster's id joins with U+0000, stored escaped and read back.
+    expect(
+      signalIdOfStored(signalIdOfPersonKey(filed!.attention_key))
+    ).toContain("\u0000");
     await q(`update proposals set status = 'rejected' where id = $1`, [id]);
     await projectFact(fact("proposal.transition.completed", id));
     const [settled, ...rest] = await rowsOf("proposal-cluster");
@@ -198,11 +204,10 @@ describe("needs-you projector: a person's kinds", { timeout: 60_000 }, () => {
       `capture:${session}`,
       () => projectFact(fact("capture.complete.completed", randomUUID())),
       async () => {
-        await q(
-          `update focus_sessions set status = 'completed' where id = $1`,
-          [session]
-        );
-        await projectFact(fact("focus_session.transition.completed", session));
+        await q(`update focus_sessions set status = 'closed' where id = $1`, [
+          session,
+        ]);
+        await projectFact(fact(FOCUS_SESSION_CLOSED_EVENT_TYPE, session));
       }
     );
   });

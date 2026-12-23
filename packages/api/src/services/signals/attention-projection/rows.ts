@@ -6,7 +6,11 @@ import { db, eq, inArray, needsYouItems } from "@synap/database";
 import { NEEDS_YOU_PRIORITIES } from "@synap-core/types/needs-you";
 import { isUuid } from "@synap-core/types/property-render";
 import type { Signal } from "../needs-you-union.js";
-import { diffAttentionRows, type ComputedAttentionRow } from "./diff.js";
+import {
+  diffAttentionRows,
+  storedId,
+  type ComputedAttentionRow,
+} from "./diff.js";
 
 /** The columns a signal does not carry itself. */
 export interface RowPlacement {
@@ -24,16 +28,21 @@ export function toAttentionRow(
   signal: Signal,
   placement: RowPlacement
 ): ComputedAttentionRow {
+  const groupKey = signal.groupKey && storedId(signal.groupKey);
   return {
     ...placement,
+    attentionKey: storedId(placement.attentionKey),
     kind: signal.kind,
-    groupKey: signal.groupKey,
+    groupKey,
     causeKey: null,
     title: signal.title,
     why: signal.why ?? null,
     action: null,
     // As jsonb gives it back: dates as strings, no undefined.
-    signal: JSON.parse(JSON.stringify(signal)) as Record<string, unknown>,
+    // `id` and `groupKey` are in their stored form (`signalIdOfStored`).
+    signal: JSON.parse(
+      JSON.stringify({ ...signal, id: storedId(signal.id), groupKey })
+    ) as Record<string, unknown>,
     needsYouClass:
       signal.needsYouClass ??
       (signal.reviewLater ? "review_later" : "needs_you"),
