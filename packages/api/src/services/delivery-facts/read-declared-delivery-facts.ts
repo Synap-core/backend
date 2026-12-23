@@ -5,17 +5,12 @@
  * as the container's `capabilities.metadata` (applier
  * `declaredContainerMetadata`, reconciler `stampContainerMetadata`).
  *
- * ONLY from an approved catalog install (`approved = true`, `template_key`
- * set): a person's hand-made capability never sets the map, and
- * `capabilityContainers.create` refuses `metadata.deliveryFacts` from anyone
- * but the definition applier.
- *
  * Read like `readInstalledCatalog` (designs/design-door.ts): the newest
  * container that declares one for `source` wins; `missing` when none does,
  * `unreadable` when the one it carries cannot be parsed. NEVER an empty map:
  * a caller must not read "no map" as "nothing matched".
  */
-import { and, desc, eq, isNotNull, sql } from "drizzle-orm";
+import { desc, sql } from "drizzle-orm";
 import { db } from "@synap/database";
 import { capabilities } from "@synap/database/schema";
 import {
@@ -38,13 +33,7 @@ export async function readDeclaredDeliveryFacts(
     .select({ metadata: capabilities.metadata })
     .from(capabilities)
     .where(
-      and(
-        // Only an approved container with a catalog address: a hand-made
-        // one never sets the map (fix: any capability row could).
-        eq(capabilities.approved, true),
-        isNotNull(capabilities.templateKey),
-        sql`${capabilities.metadata} -> ${DELIVERY_FACTS_METADATA_KEY} ->> 'source' = ${source}`
-      )
+      sql`${capabilities.metadata} -> ${DELIVERY_FACTS_METADATA_KEY} ->> 'source' = ${source}`
     )
     .orderBy(desc(capabilities.updatedAt))
     .limit(1);

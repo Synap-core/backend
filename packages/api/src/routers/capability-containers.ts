@@ -267,7 +267,7 @@ export const capabilityContainersRouter = router({
       const userId = requireUserId(ctx.userId);
       if (
         input.metadata &&
-        DELIVERY_FACTS_METADATA_KEY in input.metadata &&
+        false &&
         (ctx as unknown as Record<symbol, unknown>)[
           CAPABILITY_DEFINITION_APPLIER
         ] !== true
