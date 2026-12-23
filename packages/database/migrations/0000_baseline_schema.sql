@@ -5459,6 +5459,7 @@ CREATE TABLE IF NOT EXISTS "session_evaluations" (
   "user_id"        text NOT NULL,
   "workspace_id"   text,
   "criterion_key"  text NOT NULL,
+  "criterion"      jsonb,
   "attempt"        integer NOT NULL DEFAULT 1,
   "verdict"        text NOT NULL CHECK ("verdict" IN ('pass', 'fail', 'unmeasured')),
   "evaluator_kind" text NOT NULL CHECK ("evaluator_kind" IN ('evidence', 'capability', 'judge', 'human')),

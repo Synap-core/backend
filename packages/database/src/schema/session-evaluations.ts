@@ -35,6 +35,14 @@ export const sessionEvaluations = pgTable(
     /** Copied from the session (text, like `focus_sessions.workspace_id`). */
     workspaceId: text("workspace_id"),
     criterionKey: text("criterion_key").notNull(),
+    /**
+     * What was graded: the criterion's `{ statement, check }` as the session
+     * carried it at that moment (0571). A criterion can be edited after its
+     * grade; a goal counts a pass only against the check it asks now
+     * (`sameCriterionCheck`). NULL on rows older than the column: those read
+     * as the criterion the session carries today.
+     */
+    criterion: jsonb("criterion"),
     /** 1-based attempt number for this criterion within the session. */
     attempt: integer("attempt").notNull().default(1),
     verdict: text("verdict", {

@@ -166,7 +166,8 @@ import {
   spaceAccess,
   trackParticipants,
 } from "@synap/database";
-import { asRunCriterion, runGoalLoop, sweepGoalLoops } from "../goal-loop.js";
+import { runGoalLoop, sweepGoalLoops } from "../goal-loop.js";
+import { asRunCriterion } from "../goal-run-criteria.js";
 import { goalLoopReactor } from "../goal-loop-reactor.js";
 import { setTrackDirection, startTrack } from "../tracks-service.js";
 
@@ -362,20 +363,30 @@ describe("runGoalLoop — proposes the next run", () => {
     );
     // W4: carried, they check the goal through this run, not a run output.
     expect(
-      asRunCriterion({
-        key: "k",
-        statement: "S",
-        check: { kind: "judge" },
-        outputKey: "deck",
-        about: "result",
-        acceptance: null,
-      })
+      asRunCriterion(
+        {
+          key: "k",
+          statement: "S",
+          check: { kind: "judge" },
+          outputKey: "deck",
+          about: "result",
+          acceptance: null,
+        },
+        id
+      )
     ).toEqual({
       key: "k",
       statement: "S",
       check: { kind: "judge" },
       about: "method",
+      required: false,
+      fromGoal: id,
     });
+    // The loop's run exists to pass them: what the goal requires stays
+    // required (with a playbook too, below).
+    expect(
+      (data.criteria as Array<{ required?: boolean }>).map((c) => c.required)
+    ).toEqual([true, true, false]);
     expect(
       (data.criteria as Array<{ about?: string }>).map((c) => c.about)
     ).toEqual(["method", "method", "method"]);

@@ -630,6 +630,14 @@ export function validatePlanOperations(
         ) {
           push(i, "expectedOutputs must be an array");
         }
+        // Said, never dropped in silence: a plan files its sessions into the
+        // goal, and each names the goal's criteria itself once it exists.
+        if ("goalCriterionKeys" in op) {
+          push(
+            i,
+            "a planned session cannot name its goal's criteria (goalCriterionKeys): leave it out, and name them with update_session once the session exists"
+          );
+        }
         // Criteria are the session's definition of done, PROPOSED here for the
         // person to validate. Shape only at this layer — the create door runs
         // the real `sessionCriteriaSchema`, and duplicating that here would be

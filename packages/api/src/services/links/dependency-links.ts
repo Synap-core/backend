@@ -97,7 +97,6 @@ import {
   type OpenBlocker,
   type WorkLinkType,
 } from "@synap-core/types/connections";
-import { readCriteria } from "@synap/playbooks";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import {
@@ -541,13 +540,18 @@ export const DEPENDENCY_CYCLE_ERROR =
 export const SERVES_CYCLE_ERROR =
   "This goal cannot serve that one, because that goal already serves it, directly or through other goals.";
 
+/** The refusal for a `serves` edge that names a criterion. */
+export const SERVES_CRITERION_ERROR =
+  "A serves link names no criterion. Say which of its goal's criteria a session works on with goalCriterionKeys, on its start or update_session: a pass there counts for the goal.";
+
 /**
  * The `serves` checks the generic floor does not make, on CREATE, after the
  * endpoint floor (so nothing is read about a goal the caller cannot see):
  *
- *   - `metadata.criterionKey`, when given, is allowed only on a session →
- *     goal edge and must name one of the goal's criteria (`readCriteria`
- *     over `project_tracks.criteria`, the reader every goal surface uses);
+ *   - `metadata.criterionKey` is refused: which of its goal's criteria a
+ *     session works on is recorded ONCE, in the session's own criteria
+ *     (`goalCriterionKeys` on its start or update), where a pass moves the
+ *     goal. Named on the edge it moved nothing;
  *   - a goal → goal edge must not close a loop of `serves` edges.
  *
  * `null` = fine; otherwise the refusal.
@@ -556,34 +560,12 @@ async function validateServesEdge(
   edge: DependencyEdgeInput,
   metadata: Record<string, unknown> | undefined
 ): Promise<DependencyRefusal | null> {
-  const criterionKey = metadata?.criterionKey;
-  if (criterionKey !== undefined) {
-    if (edge.fromType !== "session") {
-      return {
-        reason: "invalid_pair",
-        httpStatus: 400,
-        error: "Only a session can name a criterion of the goal it serves.",
-      };
-    }
-    if (typeof criterionKey !== "string" || criterionKey.trim() === "") {
-      return {
-        reason: "invalid_pair",
-        httpStatus: 400,
-        error: "The criterion must be named by its key.",
-      };
-    }
-    const [goal] = await db
-      .select({ criteria: projectTracks.criteria })
-      .from(projectTracks)
-      .where(eq(projectTracks.id, edge.toId))
-      .limit(1);
-    if (!readCriteria(goal?.criteria).some((c) => c.key === criterionKey)) {
-      return {
-        reason: "invalid_pair",
-        httpStatus: 400,
-        error: `The goal has no criterion with the key "${criterionKey}".`,
-      };
-    }
+  if (metadata?.criterionKey !== undefined) {
+    return {
+      reason: "invalid_pair",
+      httpStatus: 400,
+      error: SERVES_CRITERION_ERROR,
+    };
   }
   const primary = metadata?.[LINK_PRIMARY_KEY];
   if (primary !== undefined) {
