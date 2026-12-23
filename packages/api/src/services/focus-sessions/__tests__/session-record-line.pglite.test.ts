@@ -172,7 +172,7 @@ async function session(withRoom = true): Promise<string> {
 async function entity(title: string, age = "0 seconds"): Promise<string> {
   const id = randomUUID();
   await q(
-    `insert into entities (id, user_id, profile_slug, title, created_at)
+    `insert into entities (id, user_id, type, title, created_at)
      values ($1, $2, 'task', $3, now() - $4::interval)`,
     [id, USER, title, age]
   );
