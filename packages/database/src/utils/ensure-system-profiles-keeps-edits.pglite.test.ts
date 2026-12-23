@@ -24,7 +24,16 @@ vi.mock("../client-pg.js", async (importOriginal) => {
   return { ...actual, getDb: async () => h.db };
 });
 
-import { ensureSystemProfiles } from "./ensure-system-profiles.js";
+import {
+  ensureSystemProfiles as startOnce,
+  SYSTEM_PROFILE_PROPERTY_LINKS,
+} from "./ensure-system-profiles.js";
+
+/** A start, twice: what the first judged the second must not undo. */
+async function ensureSystemProfiles() {
+  await startOnce();
+  return startOnce();
+}
 
 let pglite: Awaited<ReturnType<typeof makeLifecyclePglite>>;
 let db: any;
@@ -196,8 +205,12 @@ describe("a start keeps what a person did to a built-in type", () => {
     await ensureSystemProfiles();
     expect(await has("decision", "rationale")).toBe(false);
     expect(await has("decision", "title")).toBe(true);
-    expect(await given("decision")).not.toBeNull();
-    expect(await given("decision")).not.toContain("rationale");
+    // The start recorded EVERY declared field, the missing one too: the second
+    // start (inside the helper) did not take it for new.
+    const declared = SYSTEM_PROFILE_PROPERTY_LINKS.filter(
+      (l) => l.profileSlug === "decision"
+    ).flatMap((l) => l.propertySlugs.map((p) => p.slug));
+    expect(await given("decision")).toEqual(expect.arrayContaining(declared));
   }, 120_000);
 
   it("a field new to the pod (not on its record, not linked) arrives alone", async () => {
@@ -207,5 +220,73 @@ describe("a start keeps what a person did to a built-in type", () => {
     await ensureSystemProfiles();
     expect(await has("decision", "summary")).toBe(true);
     expect(await given("decision")).toContain("summary");
+  }, 120_000);
+
+  it("a state Synap's own code needs comes back at a start, its label stays the person's", async () => {
+    const d = await states("decision", "decisionStatus");
+    await setStates(
+      "decision",
+      "decisionStatus",
+      d
+        .filter((o) => o.key !== "accepted")
+        .map((o) => (o.key === "proposed" ? { ...o, label: "To decide" } : o))
+    );
+    await ensureSystemProfiles();
+    const after = await states("decision", "decisionStatus");
+    expect(after.map((o) => o.key)).toContain("accepted");
+    expect(after.find((o) => o.key === "proposed")!.label).toBe("To decide");
+  }, 120_000);
+
+  it("a start does not rewrite the label or the choices of a Snippet or App field", async () => {
+    for (const [slug, field] of [
+      ["snippet", "use"],
+      ["app", "madeBy"],
+    ] as const) {
+      const p = await profile(slug);
+      const d = await linked(p.id, field);
+      if (!d) continue;
+      await db
+        .update(schema.propertyDefs)
+        .set({
+          constraints: { ...d.constraints, enum: ["mine-a", "mine-b"] },
+          uiHints: { label: "My own words", inputType: "select" },
+        })
+        .where(eq(schema.propertyDefs.id, d.id));
+      await ensureSystemProfiles();
+      const [after] = await db
+        .select()
+        .from(schema.propertyDefs)
+        .where(eq(schema.propertyDefs.id, d.id));
+      expect(after.uiHints.label).toBe("My own words");
+      expect(after.constraints.enum).toEqual(["mine-a", "mine-b"]);
+    }
+  }, 120_000);
+
+  it("a change to a link's required, default or order waits: logged, never applied", async () => {
+    const p = await profile("decision");
+    const d = await linked(p.id, "summary");
+    await db
+      .update(schema.profileProperties)
+      .set({ displayOrder: 99, required: true })
+      .where(
+        and(
+          eq(schema.profileProperties.profileId, p.id),
+          eq(schema.profileProperties.propertyDefId, d!.id)
+        )
+      );
+    const r = await ensureSystemProfiles();
+    expect(r.linksWaiting).toContainEqual(
+      expect.objectContaining({ profileSlug: "decision", field: "summary" })
+    );
+    const [row] = await db
+      .select()
+      .from(schema.profileProperties)
+      .where(
+        and(
+          eq(schema.profileProperties.profileId, p.id),
+          eq(schema.profileProperties.propertyDefId, d!.id)
+        )
+      );
+    expect([row.displayOrder, row.required]).toEqual([99, true]);
   }, 120_000);
 });
