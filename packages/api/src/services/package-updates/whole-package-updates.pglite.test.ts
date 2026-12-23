@@ -461,6 +461,40 @@ describe("one rule, every installed kind", () => {
       ]);
     });
 
+    it("a subtype a start saved as the template is still a guess; an install's is not", async () => {
+      const saved = async (extra: object, key: string | null) => {
+        await legacy("shared-look");
+        await q(
+          `update workspaces set package_slug = 'shared-look', provisioning_proposal_id = $2, settings = $1::jsonb`,
+          [
+            JSON.stringify({
+              workspaceSubtype: "shared-look",
+              template: {
+                slug: "shared-look",
+                version: "h-0",
+                state: "active",
+              },
+              ...extra,
+            }),
+            key,
+          ]
+        );
+        return (await listInstalledPackages()).filter(
+          (p) => p.kind === "workspace"
+        );
+      };
+      expect(await saved({}, null)).toMatchObject([
+        { hasUpdate: null, workspaceIds: [] },
+      ]);
+      for (const [extra, key] of [
+        [{}, "shared-look"],
+        [{ templateId: "shared-look" }, null],
+      ] as const)
+        expect(await saved(extra, key)).toMatchObject([
+          { hasUpdate: true, workspaceIds: [WS_OPS] },
+        ]);
+    });
+
     it("is offered nothing when a second space looks the same", async () => {
       await legacy("content-os");
       await q(

@@ -28,7 +28,6 @@ import {
   capabilities,
   readTemplateState,
 } from "@synap/database";
-import { listWorkspaceTemplates } from "@synap-core/workspace-templates";
 import { OFFICIAL_SOURCE_ID } from "@synap-core/types/marketplace-source";
 import { rendererBundles } from "@synap/database/schema";
 import {
@@ -46,6 +45,7 @@ import {
 } from "../capabilities/reconcile-standalone-configs-to-templates.js";
 import { readRendererBundleLatest } from "../renderers/renderer-bundle-updates.js";
 import { rendererBundleName } from "../renderers/official-renderer-bundle.js";
+import { templateGuessOf } from "../template-apply/template-guess.js";
 import {
   readOverlayLedger,
   resolveTemplateCatalog,
@@ -153,25 +153,6 @@ function spaceVerdict(
     : verdict(installedVersion, latestVersion, whyNoLatest);
 }
 
-/**
- * The template of a space that records none: its old `workspaceSubtype`, the
- * name a pod start still serves it by. Not an identity (several templates may
- * declare one), so it counts only when ONE does.
- */
-function legacyTemplateOf(settings: unknown): string | null {
-  const subtype = (settings as { workspaceSubtype?: unknown } | null)
-    ?.workspaceSubtype;
-  return typeof subtype === "string" && subtype ? subtype : null;
-}
-
-/** How many templates make a space of this subtype (an extension makes none). */
-const templatesNamed = (subtype: string): number =>
-  listWorkspaceTemplates().filter(
-    (t) =>
-      t.workspace.subtype === subtype &&
-      !t.dependencies?.some((d) => d.relation === "compose")
-  ).length;
-
 /** Spaces: each one's template and the overlay packs composed onto it. */
 async function workspacePackages(): Promise<InstalledPackage[]> {
   const rows = await db
@@ -180,6 +161,7 @@ async function workspacePackages(): Promise<InstalledPackage[]> {
       name: workspaces.name,
       settings: workspaces.settings,
       packageSlug: workspaces.packageSlug,
+      provisioningProposalId: workspaces.provisioningProposalId,
       archivedAt: workspaces.archivedAt,
     })
     .from(workspaces);
@@ -187,7 +169,7 @@ async function workspacePackages(): Promise<InstalledPackage[]> {
   const active = rows.filter((w) => w.archivedAt == null);
   const slugs = active.flatMap((w) =>
     templateSlugsOf(w.settings).concat(
-      w.packageSlug ?? legacyTemplateOf(w.settings) ?? []
+      w.packageSlug ?? templateGuessOf(w)?.slug ?? []
     )
   );
   if (slugs.length === 0) return [];
@@ -203,20 +185,20 @@ async function workspacePackages(): Promise<InstalledPackage[]> {
     readTemplateState(w.settings, { packageSlug: w.packageSlug });
   // One template, one space: every space that has it or looks like it.
   const claims = active.map(
-    (w) => stateOf(w)?.slug ?? legacyTemplateOf(w.settings)
+    (w) => stateOf(w)?.slug ?? templateGuessOf(w)?.slug
   );
   const out: InstalledPackage[] = [];
   for (const w of active) {
     const state = stateOf(w);
-    const legacy = state?.slug ? null : legacyTemplateOf(w.settings);
-    const latestLegacy = legacy ? catalog.latestBySlug.get(legacy) : undefined;
-    if (legacy && latestLegacy) {
-      const reason =
-        templatesNamed(legacy) > 1
-          ? SEVERAL_TEMPLATES
-          : claims.filter((c) => c === legacy).length > 1
-            ? TEMPLATE_ELSEWHERE
-            : null;
+    const guess = templateGuessOf(w);
+    const latestLegacy = guess && catalog.latestBySlug.get(guess.slug);
+    if (guess && latestLegacy) {
+      const legacy = guess.slug;
+      const reason = guess.several
+        ? SEVERAL_TEMPLATES
+        : claims.filter((c) => c === legacy).length > 1
+          ? TEMPLATE_ELSEWHERE
+          : null;
       out.push({
         slug: legacy,
         kind: "workspace",
@@ -232,7 +214,7 @@ async function workspacePackages(): Promise<InstalledPackage[]> {
         rows: [],
       });
     }
-    const slug = state?.slug ?? null;
+    const slug = guess ? null : (state?.slug ?? null);
     if (slug) {
       const health = templateHealthFor(
         slug,

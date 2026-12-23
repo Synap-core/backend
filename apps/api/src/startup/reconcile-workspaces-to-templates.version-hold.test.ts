@@ -106,6 +106,7 @@ vi.mock("@synap/api", () => ({
   templateRulesConverged: () => true,
   reconcileBaseDefaults: async () => "reconciled",
   leaveAsIsAtStart: () => false,
+  templateGuessOf: () => null,
   finishBootConvergence: h.finishBootConvergence,
 }));
 

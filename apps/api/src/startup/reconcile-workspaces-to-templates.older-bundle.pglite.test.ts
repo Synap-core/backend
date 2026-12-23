@@ -79,8 +79,20 @@ vi.mock("@synap-core/workspace-templates", async (importOriginal) => {
     ...h.content("Built-in view"),
     playbooks: [],
   });
+  const actual =
+    await importOriginal<typeof import("@synap-core/workspace-templates")>();
+  // Two invented templates of one subtype: no two real ones share one today.
+  const twin = (slug: string) => ({
+    meta: { slug },
+    workspace: { subtype: "shared-look" },
+  });
   return {
-    ...(await importOriginal<object>()),
+    ...actual,
+    listWorkspaceTemplates: () => [
+      ...actual.listWorkspaceTemplates(),
+      twin("shared-look"),
+      twin("its-twin"),
+    ],
     getWorkspaceTemplate: (slug: string) => ({
       meta: { slug },
       dependencies: [],
@@ -112,6 +124,11 @@ vi.mock("@synap/api", async () => ({
       "../../../../packages/api/src/services/template-apply/start-left-as-is.js"
     )
   ).leaveAsIsAtStart,
+  templateGuessOf: (
+    await vi.importActual<
+      typeof import("../../../../packages/api/src/services/template-apply/template-guess.js")
+    >("../../../../packages/api/src/services/template-apply/template-guess.js")
+  ).templateGuessOf,
   overlayDefinitionForIdentifiedBase: <T>(d: T) => d,
   orderWorkspacesByTemplateDependencies: <T>(items: T[]) => items,
   reconcileWorkspacePlaybooksToTemplate: h.playbooks,
@@ -299,6 +316,37 @@ describe("a pod the catalog has served", () => {
 
     expect(await viewsOf(id)).toEqual(["Catalog view"]);
     expect(said(id)).toEqual([]);
+  });
+});
+
+describe("a space known only by its old subtype", () => {
+  const savedAs = async (id: string) => {
+    const [row] = await q<{ package_slug: string | null; slug: string | null }>(
+      `select package_slug, settings #>> '{template,slug}' as slug from workspaces where id = $1`,
+      [id]
+    );
+    return row;
+  };
+
+  it("is still served, and its subtype is not saved as its template", async () => {
+    await listed("crm", "Catalog view");
+    const id = await spaceBySubtype("crm");
+
+    await reconcileWorkspacesToTemplates();
+
+    expect(await viewsOf(id)).toEqual(["Catalog view"]);
+    expect(await savedAs(id)).toEqual({ package_slug: null, slug: null });
+  });
+
+  it("is left alone when several templates make that subtype", async () => {
+    await listed("shared-look", "A guess");
+    const id = await spaceBySubtype("shared-look");
+
+    await reconcileWorkspacesToTemplates();
+
+    expect(await viewsOf(id)).toEqual([]);
+    expect(h.playbooks).not.toHaveBeenCalled();
+    expect(await savedAs(id)).toEqual({ package_slug: null, slug: null });
   });
 });
 
