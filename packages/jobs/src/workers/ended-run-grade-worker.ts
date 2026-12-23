@@ -32,7 +32,7 @@ export interface EndedRunGradeJobData {
 }
 
 /** Below a fresh grade's 0: pg-boss works the highest priority first. */
-const BACKFILL_PRIORITY = -1;
+const BACKFILL_PRIORITY = 0;
 
 type Boss = Pick<PgBoss, "send" | "cancel">;
 
