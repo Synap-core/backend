@@ -10,7 +10,7 @@
  * engineering bar).
  */
 
-import { getDb, and, eq, inArray, isNull } from "@synap/database";
+import { getDb, and, eq, inArray, isNull, like } from "@synap/database";
 import { cpCatalogCache, type CatalogListing } from "@synap/database/schema";
 import type { CatalogKind } from "@synap/jobs";
 import { officialCatalogUrl } from "@synap/jobs/workers/cp-catalog-sync.js";
@@ -44,6 +44,16 @@ export interface CatalogCacheEntry {
  */
 export function officialCatalogCondition() {
   return eq(cpCatalogCache.source, officialCatalogUrl());
+}
+
+/**
+ * Synap's catalog rows from ANY address the pod ever synced: the cache keys the
+ * official catalog by its URL, and an added source by an id that is never one
+ * (`SOURCE_ID_PATTERN`). For "did the catalog ever serve this pod?", which a
+ * changed `CONTROL_PLANE_URL` must not forget.
+ */
+export function officialCatalogAtAnyAddress() {
+  return like(cpCatalogCache.source, "%://%");
 }
 
 export interface QueryCatalogCacheOptions {

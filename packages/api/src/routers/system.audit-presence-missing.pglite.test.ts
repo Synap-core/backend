@@ -51,7 +51,13 @@ vi.mock("../utils/split-brain-service.js", async (importOriginal) => ({
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import { workspaces, workspaceMembers, users } from "@synap/database/schema";
+import {
+  projects,
+  projectMembers,
+  workspaces,
+  workspaceMembers,
+  users,
+} from "@synap/database/schema";
 import { systemRouter } from "./system.js";
 
 const ADMIN = "pod-admin-1";
@@ -81,7 +87,13 @@ const FROM = "2026-11-01T00:00:00.000Z";
 const TO = "2026-11-06T00:00:00.000Z";
 
 beforeAll(async () => {
-  for (const t of [workspaces, workspaceMembers, users])
+  for (const t of [
+    workspaces,
+    workspaceMembers,
+    users,
+    projects,
+    projectMembers,
+  ])
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   await h.client!.exec(`create table events (
     id text primary key,

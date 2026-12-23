@@ -57,7 +57,9 @@ import {
   MAP_HOST_SELECTS,
   cellDeclaresInput,
   cellMayAct,
+  cellMayDictate,
   cellPresentation,
+  declaresFrameDictation,
   pageCellInitFields,
   type CellFrameProposed,
   type CellFrameReview,
@@ -232,6 +234,7 @@ export function ModuleCell({
   failedContent,
   room,
   turn,
+  dictate,
   acts,
   proposed,
   review,
@@ -273,6 +276,8 @@ export function ModuleCell({
   room?: FrameRoomTarget | null;
   /** The page's channel, when the cell may send in it (`turnTargetFor`). */
   turn?: FrameTurnTarget | null;
+  /** The frame may be lent the microphone: its cell declares `dictate` (`cellMayDictate`). */
+  dictate?: boolean;
   /** The frame may send a block's action: its installed cell declares `act` (`cellMayAct`). */
   acts?: boolean;
   /** A proposed state, for a cell that declared it (`CellByKey` checks). */
@@ -360,6 +365,7 @@ export function ModuleCell({
           failedContent={failedContent}
           room={room}
           turn={turn}
+          dictate={dictate}
           acts={acts}
           proposed={proposed}
           review={review}
@@ -507,6 +513,13 @@ export function CellByKey({
         : turnTargetFor(query.data, roomKey, roomChannelId, !!query.local),
     [query.data, roomKey, roomChannelId, query.local, review]
   );
+  // The microphone is lent only to a cell that declares `dictate` (installed
+  // as a person did; a local pack's while its writes are on), never in review.
+  const dictate = review
+    ? false
+    : query.local
+      ? declaresFrameDictation((query.data as { writes?: unknown })?.writes)
+      : cellMayDictate(query.data);
   if (query.error) {
     const code = query.error.data?.code;
     if (code && HIDDEN_CODES.has(code)) return <>{fallback}</>;
@@ -606,6 +619,8 @@ export function CellByKey({
         room={proposed ? (room ? { ...room, readOnly: true } : null) : room}
         // A proposed state sends nothing.
         turn={proposed ? null : turn}
+        // The microphone is lent to a declared cell only; a proposed state records nothing.
+        dictate={!proposed && dictate}
         // A block's action only from a cell whose installed row declares it
         // (only a bundle from Synap may); a proposed state never acts.
         // A local pack's cell never acts: its code is not the pod's verified

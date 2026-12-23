@@ -36,6 +36,7 @@
 import {
   db,
   focusSessions,
+  getTableColumns,
   sessionEvaluations,
   and,
   asc,
@@ -172,7 +173,20 @@ export function criterionEscalationGroupKey(sessionId: string): string {
 /** Longest criterion statement quoted in the escalation `why` (500-char cap). */
 export const CRITERION_WHY_STATEMENT_MAX = 400;
 
-export type SessionEvaluationRow = typeof sessionEvaluations.$inferSelect;
+export type SessionEvaluationRow = Omit<
+  typeof sessionEvaluations.$inferSelect,
+  "criterion"
+>;
+
+/**
+ * An evaluation as every door returns it. What it graded (`criterion`, 0571)
+ * stays out: only the goal's own reads compare it (`goal-content.ts`).
+ */
+function evaluationColumns() {
+  const { criterion: _criterion, ...columns } =
+    getTableColumns(sessionEvaluations);
+  return columns;
+}
 
 export interface RecordSessionEvaluationParams {
   sessionId: string;
@@ -316,6 +330,8 @@ export async function recordSessionEvaluation(
         userId: session.userId,
         workspaceId: session.workspaceId,
         criterionKey,
+        // What this grade is about, as the session carries it now.
+        criterion: { statement: criterion.statement, check: criterion.check },
         attempt: prior.length + 1,
         verdict: params.verdict,
         evaluatorKind,
@@ -323,7 +339,7 @@ export async function recordSessionEvaluation(
         evidence: params.evidence ?? {},
         rationale: params.rationale ?? null,
       })
-      .returning();
+      .returning(evaluationColumns());
 
     const spentBy =
       evaluatorKind !== "human" &&
@@ -809,7 +825,7 @@ export async function listSessionEvaluations(params: {
   userId: string;
 }): Promise<SessionEvaluationRow[]> {
   return db
-    .select()
+    .select(evaluationColumns())
     .from(sessionEvaluations)
     .where(
       and(
@@ -878,7 +894,7 @@ export async function attachSessionVerdicts<
   const graded = rows.filter((r) => readCriteria(r.criteria).length > 0);
   if (graded.length === 0) return rows;
   const evals = await database
-    .select()
+    .select(evaluationColumns())
     .from(sessionEvaluations)
     .where(
       inArray(

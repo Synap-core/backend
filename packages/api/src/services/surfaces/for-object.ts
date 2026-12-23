@@ -91,7 +91,12 @@ import { readBoundRenderer } from "../renderers/renderer-target-checks.js";
 import { RENDERER_TARGETS } from "../renderers/renderer-targets.js";
 import { NOT_AN_EMPTY_AUTO_BOARD } from "../../utils/view-visibility.js";
 import { countHiddenViews, viewsShownWhere } from "../extensions/hidden.js";
-import { readAttachedSurfaces, SURFACE_SOURCE_LIMIT } from "./attach.js";
+import {
+  readAttachedSurfaces,
+  SURFACE_SOURCE_LIMIT,
+  hasHome,
+  homeStanding,
+} from "./attach.js";
 
 export interface SurfacesForObjectContext {
   userId: string;
@@ -179,10 +184,22 @@ export async function surfacesForObject(
             : String(result.reason),
       });
   });
+  // No Home in the answer: none, one the reader cannot open, or one they can
+  // that the space asked for leaves out. The last two are never "no Home".
+  const unlisted = rows.some((r) => r.relation === "home")
+    ? null
+    : await homeStanding(access, loaded.anchor);
+  if (unlisted === "open") {
+    unavailable.push({
+      source: "attaches",
+      error: "It has a Home that is outside the space asked for.",
+    });
+  }
   return {
     rows: dedupe(rows),
     unavailable,
     ...(hidden > 0 ? { hiddenByExtensions: hidden } : {}),
+    ...(unlisted === "hidden" ? { homeHidden: true as const } : {}),
   };
 }
 
@@ -313,7 +330,7 @@ function sourcesFor(
 ): Source[] {
   const { anchor } = loaded;
   // Read FIRST: `dedupe` keeps the first row naming a surface.
-  const isScope = anchor.kind === "workspace" || anchor.kind === "project";
+  const isScope = hasHome(anchor);
   const out: Source[] = [
     {
       source: "attaches",
@@ -324,7 +341,7 @@ function sourcesFor(
           SURFACE_SOURCE_LIMIT,
           truncated
         );
-        // A space's or a project's Home is the surface attached in its
+        // A space's, a project's or a goal's Home is the surface attached in its
         // `detail` slot: the ONE Home store (lane H3, design "Home: one
         // door"). It is listed as the `home` row; nothing else is.
         return isScope

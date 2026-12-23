@@ -31,6 +31,7 @@ import {
 } from "./html-frame-links";
 import { frameT } from "./frame-copy";
 import { useBeside } from "../../beside/beside-host";
+import { useFrameOwnGoal } from "../../lens/frame-own-goal";
 import { useFrameProject } from "../../lens/frame-project";
 import { handleFrameSelection, useFrameSelection } from "./frame-selection";
 import { handleFrameDecisions, useFrameDecisions } from "./frame-decisions";
@@ -56,10 +57,13 @@ export function useFrameLinkDoor(
   const decisions = useFrameDecisions();
   // Inside a project, a goal the cell opens opens in the project.
   const project = useFrameProject();
+  // Drawn as a goal's Home, that goal's own link goes to its Progress.
+  const ownGoal = useFrameOwnGoal();
   const env = useMemo(
     () => ({
       ...browserFrameLinkEnv(setAsking),
       ...(project ? { project } : {}),
+      ...(ownGoal ? { ownGoal } : {}),
       // Beside a map with its own panel, nothing opens beside too: one
       // side panel per screen (an object the map opens changes the page).
       // An object page with a step panel keeps its opens as they were
@@ -68,7 +72,7 @@ export function useFrameLinkDoor(
         ? { beside: besideOpen }
         : {}),
     }),
-    [besideOpen, selection, project]
+    [besideOpen, selection, project, ownGoal]
   );
 
   useEffect(() => {

@@ -127,9 +127,12 @@ function ShowAll({
 export function GoalNeedsYou({
   sessions,
   onOpen,
+  quiet = false,
 }: {
   sessions: GoalSessions;
   onOpen: (sessionId: string) => void;
+  /** The page's header carries the first ask's filled button: none here. */
+  quiet?: boolean;
 }) {
   const t = useT(GOAL_WORK_CATALOGS);
   const [all, setAll] = useState(false);
@@ -159,7 +162,7 @@ export function GoalNeedsYou({
               wrap
               actions={
                 verb ? (
-                  i === 0 ? (
+                  i === 0 && !quiet ? (
                     <Button
                       size="sm"
                       radius="md"

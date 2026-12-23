@@ -60,9 +60,19 @@ vi.mock("./cp-template-client.js", () => ({
   }),
 }));
 
+/** Each activator pass a playbook write asked for: as a pod start or not. */
+const passes = vi.hoisted(() => [] as boolean[]);
+vi.mock("../playbooks/playbook-activators.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  convergePlaybookActivatorsSafely: async (i: { atStart?: boolean }) => {
+    passes.push(i.atStart === true);
+  },
+}));
+
 import { pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
 import {
   containersWithChangedTemplates,
+  reconcileCapabilitiesToTemplates,
   reconcileChangedCapabilityTemplates,
   resetChangedTemplateAttempts,
 } from "./reconcile-capabilities-to-templates.js";
@@ -217,5 +227,113 @@ describe("after a catalog publish, installed templates converge", () => {
       process.env = env;
       h.officialSignature = null;
     }
+  });
+});
+
+describe("what a new version starts by itself waits for a person", () => {
+  const WS = "33333333-3333-4333-8333-333333333333";
+  const PACK = "aaaaaaaa-0000-4000-8000-000000000005";
+  const automation = (name: string) => ({
+    name,
+    triggerType: "manual",
+    triggerConfig: {},
+    flowDefinition: {
+      nodes: [
+        {
+          id: "trigger",
+          type: "trigger",
+          position: { x: 0, y: 0 },
+          data: { triggerType: "manual", label: "Start", config: {} },
+        },
+      ],
+      edges: [],
+    },
+    status: "active",
+  });
+  const names = async () =>
+    (
+      await q<{ name: string }>(`select name from automations order by name`)
+    ).rows.map((r) => r.name);
+
+  beforeEach(async () => {
+    await h.client!.exec(
+      `delete from automations; delete from playbooks; delete from capabilities; delete from workspaces; delete from workspace_members; delete from users; delete from skills; delete from links;`
+    );
+    await q(`insert into users (id, email) values ($1, 'o@x.test')`, [U]);
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1,'W',$2,'{}'::jsonb)`,
+      [WS, U]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(),$1,$2,'owner')`,
+      [WS, U]
+    );
+    await cached("pack", "h-new");
+    await q(
+      `insert into capabilities (id, name, created_by, workspace_id, template_key, metadata) values ($1,'pack',$2,$3,'pack',$4::jsonb)`,
+      [
+        PACK,
+        U,
+        WS,
+        JSON.stringify({
+          templateKey: "pack",
+          contentHash: "h-old",
+          comparatorVersion: DRIFT_COMPARATOR_VERSION,
+        }),
+      ]
+    );
+    h.templates.set("pack", {
+      ...h.templates.get("pack")!,
+      automations: [automation("Nightly sync")],
+    });
+  });
+
+  it("the timer and a start create nothing and keep the update offered; the person's Apply creates it", async () => {
+    const timer = await reconcileChangedCapabilityTemplates();
+    expect(timer?.updatesAvailable[0]?.reason).toContain("Nightly sync");
+    expect(await names()).toEqual([]);
+    expect(await stampOf(PACK)).toMatchObject({ contentHash: "h-old" });
+
+    const start = await reconcileCapabilitiesToTemplates();
+    expect(start.updatesAvailable[0]?.reason).toContain("Nightly sync");
+    expect(await names()).toEqual([]);
+
+    const accepted = await reconcileCapabilitiesToTemplates({
+      containerIds: [PACK],
+      applyNotifyPolicy: true,
+    });
+    expect(accepted.conflicts).toEqual([]);
+    expect(await names()).toEqual(["Nightly sync"]);
+    expect(await stampOf(PACK)).toMatchObject({ contentHash: "h-new" });
+    expect((await reconcileCapabilitiesToTemplates()).updatesAvailable).toEqual(
+      []
+    );
+  });
+
+  it("the rest of a new version lands at a start; the automation a person deleted does not come back", async () => {
+    passes.length = 0;
+    h.templates.set("pack", {
+      ...h.templates.get("pack")!,
+      playbooks: [{ name: "By hand", goalTemplate: "Work", status: "active" }],
+      skills: [
+        {
+          name: "Notes",
+          kind: "instruction",
+          scope: "workspace",
+          description: "d",
+          code: "Read the notes.",
+        },
+      ],
+    });
+    const report = await reconcileCapabilitiesToTemplates();
+    expect(report.conflicts).toEqual([]);
+    expect(report.applied.map((a) => a.name)).toEqual(["pack"]);
+    // The trigger-less playbook it brought was created as a start's write.
+    expect(passes).toEqual([true]);
+    expect((await q<{ name: string }>(`select name from skills`)).rows).toEqual(
+      [{ name: "Notes" }]
+    );
+    expect(await names()).toEqual([]);
+    expect(await stampOf(PACK)).toMatchObject({ contentHash: "h-old" });
   });
 });

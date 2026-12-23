@@ -1,14 +1,16 @@
 /**
- * A PROJECT's Home through `synap_set_start_page {projectId}`: a view or a
+ * A PROJECT's or a GOAL's Home through `synap_set_start_page {projectId}` or
+ * `{trackId}`: a view or a
  * document, or none. It is the surface door's own write (`attachSurface` with
  * slot `detail`, which replaces the slot's one look; `detachSurface` for
  * "none"), so the floor, the `surface/attach` gate, the proposal an agent
  * files and the approval of it are the ones `synap_attach_surface` has: this
  * is an alias that names the Home, never a second write path. The store is
- * `setScopeHome`'s (the project's `detail` slot).
+ * `setScopeHome`'s (the object's `detail` slot).
  *
- * A cell or a website on a project is not made here: a cell needs an instance
- * made with it (`synap_promote_cell_to_renderer {target: {kind: "home"}}`).
+ * A cell or a website on either is not made here: a cell needs an instance
+ * made with it (`synap_promote_cell_to_renderer {target: {kind: "home"}}`, a goal's
+ * `{kind: "track"}`).
  */
 import type { SurfaceAnchor, SurfaceRef } from "@synap-core/types/surfaces";
 
@@ -17,6 +19,7 @@ import {
   attachSurface,
   attachmentsInSlot,
   detachSurface,
+  hiddenHomeClearRefusal,
   type AttachOutcome,
   type DetachOutcome,
   type SurfaceActor,
@@ -29,8 +32,10 @@ export type ProjectHomeChoice =
 
 export async function setProjectHome(
   actor: SurfaceActor,
-  input: {
-    projectId: string;
+  input: (
+    | { projectId: string; trackId?: undefined }
+    | { trackId: string; projectId?: undefined }
+  ) & {
     choice: ProjectHomeChoice;
     /** The calling key's space binding: a bound key reaches its own space only. */
     keyWorkspaceId?: string | null;
@@ -40,7 +45,10 @@ export async function setProjectHome(
   | DetachOutcome
   | { status: "cleared" | "absent"; outcomes: DetachOutcome[] }
 > {
-  const anchor: SurfaceAnchor = { kind: "project", id: input.projectId };
+  const anchor: SurfaceAnchor =
+    input.trackId !== undefined
+      ? { kind: "track", id: input.trackId }
+      : { kind: "project", id: input.projectId };
   const { choice } = input;
   if (choice) {
     const surface: SurfaceRef =
@@ -68,6 +76,8 @@ export async function setProjectHome(
     anchor,
   });
   if (offKey) return offKey;
+  const hidden = await hiddenHomeClearRefusal(anchor, "detail", actor.userId);
+  if (hidden) return hidden;
   const outcomes: DetachOutcome[] = [];
   for (const surface of await attachmentsInSlot(anchor, "detail")) {
     const outcome = await detachSurface(actor, { anchor, surface });

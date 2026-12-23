@@ -709,6 +709,10 @@ export { sweepGoalLoops } from "./services/tracks/goal-loop.js";
 // its structured Outcome / Definition of done / Produced / Decisions sections.
 export { registerClosingReportReactor } from "./services/session-document/closing-report-reactor.js";
 export { registerDocumentDiagnosticsReactor } from "./services/document-patch/diagnostics-reactor.js";
+// The needs-you projection: facts that change a row queue a job; apps/api
+// fills the @synap/jobs `registerNeedsYouProjector` slot with `projectFact`.
+export { registerNeedsYouProjectionReactor } from "./services/signals/attention-projection/reactor.js";
+export { projectFact as projectNeedsYouFact } from "./services/signals/attention-projection/project-subject.js";
 export { scanBrokenAutomations } from "./services/automations/scan-broken-automations.js";
 export {
   runEventEnd,
@@ -824,6 +828,7 @@ export {
 export { overlayDefinitionForIdentifiedBase } from "./services/compose-overlay.js";
 // W4 — the boot pass's base defaults and its stamp channel (one finisher).
 export { reconcileBaseDefaults } from "./services/template-apply/base-defaults.js";
+export { leaveAsIsAtStart } from "./services/template-apply/start-left-as-is.js";
 export { ensureImportPlaybookSafely } from "./services/import/import-playbook.js";
 export { finishBootConvergence } from "./services/template-apply-finisher.js";
 export {

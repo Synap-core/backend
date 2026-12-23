@@ -111,6 +111,7 @@ export * from "./utils/resolve-or-create-agent-proposal-session.js";
 export * from "./utils/agent-proposal-session-memo.js";
 export * from "./utils/insert-pending-proposal.js";
 export * from "./utils/proposal-transition.js";
+export * from "./utils/declined-offer.js";
 export * from "./utils/proposal-moot.js";
 export {
   entityUpdateAlreadyHeld,
@@ -685,6 +686,11 @@ export {
   type ReactionLogRow,
   type ReactionOutcome,
 } from "./services/lifecycle/reaction-log.js";
+export {
+  registerProposalFactDoor,
+  type ProposalCreatedFact,
+  type ProposalFactDoor,
+} from "./utils/proposal-fact-door.js";
 // THE one write door of `waits` (Waits plan W1, tripwire `wait-one-door`).
 export {
   cancelWait,

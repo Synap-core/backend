@@ -5,6 +5,7 @@ import {
   openDocumentTitle,
   openRedirect,
   parseOpenParams,
+  surfaceAnchorOf,
   parseOpenSurfaceParam,
 } from "./open-params";
 
@@ -174,6 +175,14 @@ describe("openRedirect", () => {
     ).toBe(`/projects/${UUID}`);
   });
 
+  it("a space's link that names a surface stays on /open, as a project's does", () => {
+    expect(
+      openRedirect(parseOpenParams("workspace", UUID), true, null, {
+        surface: UUID,
+      })
+    ).toBeNull();
+  });
+
   it("keeps the link's map focus (?layer=) on a space's and a project's page", () => {
     expect(
       openRedirect(parseOpenParams("workspace", UUID), true, "machinery")
@@ -265,5 +274,22 @@ describe("parseOpenSurfaceParam (?surface=, Surfaces P3)", () => {
     expect(parseOpenSurfaceParam("")).toBeNull();
     expect(parseOpenSurfaceParam("view-1")).toBeNull();
     expect(parseOpenSurfaceParam([SURFACE, "x"])).toBe(SURFACE);
+  });
+});
+
+describe("surfaceAnchorOf: a link that names a surface opens on it", () => {
+  it("for a space, a project and a goal alike (the link setting a Home hands back)", () => {
+    for (const kind of ["workspace", "project", "track"]) {
+      expect(surfaceAnchorOf(parseOpenParams(kind, UUID))).toEqual({
+        kind,
+        id: UUID,
+      });
+    }
+  });
+
+  it("never for a kind that carries no surface, or a malformed id", () => {
+    expect(surfaceAnchorOf(parseOpenParams("proposal", UUID))).toBeNull();
+    expect(surfaceAnchorOf(parseOpenParams("view", UUID))).toBeNull();
+    expect(surfaceAnchorOf(parseOpenParams("track", "nope"))).toBeNull();
   });
 });

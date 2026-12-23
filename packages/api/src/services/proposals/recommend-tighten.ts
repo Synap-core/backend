@@ -587,20 +587,7 @@ async function recommendTightenForAgent(
             // payload.
             agentUserId: agent.id,
           },
-      sideEffect: {
-        subjectId: proposal.id,
-        userId: agent.createdByUserId,
-        data: {
-          proposalStatus: "created",
-          targetType: "governance",
-          changeType: proposalType,
-        },
-      },
-      onEmitError: (err) =>
-        logger.warn(
-          { err, proposalId: proposal.id, agentId: agent.id },
-          "recommend-tighten: emitSideEffects failed (non-fatal)"
-        ),
+      proposalId: proposal.id,
     });
 
     filed.push(proposal.id);
