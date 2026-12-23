@@ -34,6 +34,7 @@ import {
   type TemplateNamesSource,
 } from "@synap/database";
 import { dispatchOwed, oweEvent } from "@synap/events";
+import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates";
 
 export interface TemplateItems {
@@ -82,6 +83,7 @@ async function readLeftItems(
     installedByPackage: packageSlug,
     accepted: "update",
     dryRun: true,
+    validateFlow: unfilteredAiFanoutError,
   });
   // A stub's report may carry none; the real one always does.
   const items = report.items ?? { held: {}, added: {}, left: {}, views: [] };
