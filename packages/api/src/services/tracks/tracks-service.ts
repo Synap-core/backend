@@ -967,6 +967,8 @@ export interface StartTrackInput {
   home?: GoalHomeChoice;
   /** The home an approved request opens: ONLY the approval replay passes it. */
   approvedHome?: GoalHomeOpening | null;
+  /** The project had ended and opens again: ONLY the approval replay says so. */
+  approvedReopen?: boolean;
   /**
    * "MAKE IT A GOAL" (D2): the `goal` / `objective` / `okr` entity this goal
    * is made from (`convertEntityToGoal` maps its fields onto the input above).
@@ -1094,14 +1096,20 @@ export async function startTrack(
   // or its home opens with it. Settled before anything is filed or written.
   let home: GoalHomePlan | null = null;
   if (input.approvedHome) {
-    await (
+    home = await (
       await goalHomes()
     ).recheckGoalHome({
       opening: input.approvedHome,
       project: chosen,
       userId: actor.userId,
     });
-    home = { kind: "open", opening: input.approvedHome };
+  } else if (input.approvedReopen) {
+    home = {
+      kind: "existing",
+      projectId: chosen.id,
+      name: chosen.name,
+      reopen: true,
+    };
   } else if (template) {
     home = await (
       await goalHomes()
@@ -1356,9 +1364,7 @@ export async function startTrack(
       // Its parent goal and pillars — re-checked by the door at approval.
       ...pickGoalPlacementInput(placement),
       // The sub-project, in words and as it will be written.
-      ...(home
-        ? { home: (await goalHomes()).goalHomePayload(home, chosen) }
-        : {}),
+      ...(home ? { home: (await goalHomes()).goalHomePayload(home) } : {}),
     },
   });
   if ("denied" in perm && perm.denied) {
@@ -1408,10 +1414,10 @@ export async function startTrack(
     ...(goalPatch ? { goal: goalPatch } : {}),
   };
   if (opening) {
-    const born = await (
-      await goalHomes()
-    ).openHomeWithGoal({
+    const { HomeJustOpenedError, openHomeWithGoal } = await goalHomes();
+    const born = await openHomeWithGoal({
       opening,
+      known: home?.kind === "open" ? home.known : [],
       parent: chosen,
       track: row,
       playbookId: playbookRef?.id ?? null,
@@ -1427,7 +1433,31 @@ export async function startTrack(
           : actor.isHubProtocol
             ? "hub-rest"
             : "trpc",
+    }).catch((err: unknown) => {
+      if (err instanceof HomeJustOpenedError) return err;
+      throw err;
     });
+    if (born instanceof HomeJustOpenedError) {
+      // Someone opened this very home at the same moment: the goal goes in
+      // it, through this same door, if this person may see it.
+      const first = await loadVisibleProject(db, born.projectId, actor.userId);
+      if (!first) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message:
+            "Someone else was starting this at the same moment. Nothing was started. Look again, then start the goal.",
+        });
+      }
+      return {
+        ...(await startTrack({
+          ...input,
+          projectId: first.id,
+          home: undefined,
+          approvedHome: null,
+        })),
+        home: { projectId: first.id, name: first.name, opened: false },
+      };
+    }
     return {
       status: "started",
       track: born.track,
@@ -1464,6 +1494,9 @@ export async function startTrack(
         endedAs,
         placement,
       });
+      if (home?.kind === "existing" && home.reopen) {
+        await (await goalHomes()).reopenHome(project.id, actor.userId);
+      }
     } catch (err) {
       await undoTrackBirth(track.id, actor.userId);
       throw err;

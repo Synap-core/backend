@@ -26,6 +26,8 @@ const h = vi.hoisted(() => ({
   filed: [] as Array<{ data: Record<string, unknown> }>,
   owed: [] as Array<Record<string, unknown>>,
   projectCreate: "execute" as "execute" | "propose",
+  /** Runs once, after every check and before the first transaction opens. */
+  meanwhile: undefined as undefined | (() => Promise<unknown>),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -72,6 +74,7 @@ vi.mock("@synap/events", async (importOriginal) => {
 
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
+import { eq } from "drizzle-orm";
 import * as schema from "@synap/database/schema";
 import {
   linksUniqueEdgeDdl,
@@ -80,16 +83,23 @@ import {
 import { proposalExecRegistry } from "../../../routers/proposals/execution-registry.js";
 import { registerTrackExecutors } from "../../../routers/proposals/executors/track.js";
 import { tracksRouter } from "../../../routers/tracks.js";
+import { enrichProposalsForDisplay } from "../../../routers/proposals/display.js";
+import { mergeProposalRevision } from "../../proposals/proposals-service.js";
+import { GOAL_HOME_TAKE_BACK } from "../goal-home-words.js";
 import { PROJECT_DEPTH_ERROR } from "../../projects/project-parent.js";
 
 /** Edits every space but Content. */
 const U = randomUUID();
-/** Edits the project's space, not Brand. */
+/** Edits the project's space, sees Brand. */
 const V = randomUUID();
+/** Edits the project's space and Brand; cannot see Content. */
+const X = randomUUID();
 const AGENT = randomUUID();
 const W = randomUUID();
 const BRAND = randomUUID();
 const CONTENT = randomUUID();
+/** Edited by U; nobody else sees it. */
+const HIDDEN = randomUUID();
 const TEMPLATE = randomUUID();
 
 let client: PGlite;
@@ -151,25 +161,32 @@ const spacesOf = async (projectId: string) =>
     .map((r) => r.to_id)
     .sort();
 
-/** Approve what was filed last, through the real executor. */
-async function approve(as = U) {
+/** The request filed last, as the pod stores it. */
+async function stored(): Promise<string> {
   const { data } = h.filed.at(-1)!;
-  const proposalId = randomUUID();
+  const id = randomUUID();
   await q(
-    `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, status, data, created_by) values ($1,$2,'track',$3,'create','pending',$4::jsonb,$5)`,
-    [proposalId, W, data.id, JSON.stringify({ data }), AGENT]
+    `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, status, data, created_by, agent_user_id, subject_user_id) values ($1,$2,'track',$3,'create','pending',$4::jsonb,$5,$5,$6)`,
+    [id, W, data.id, JSON.stringify({ changeType: "create", data }), AGENT, U]
   );
+  return id;
+}
+const rowOf = async (id: string) =>
+  (
+    await (h.db as ReturnType<typeof drizzle>)
+      .select()
+      .from(schema.proposals)
+      .where(eq(schema.proposals.id, id))
+  )[0]!;
+
+/** Approve a request (the one filed last), through the real executor. */
+async function approve(as = U, proposalId?: string) {
+  const id = proposalId ?? (await stored());
+  const row = await rowOf(id);
   return proposalExecRegistry.resolveExact("track/create")!.execute({
-    proposal: {
-      id: proposalId,
-      workspaceId: W,
-      targetId: data.id,
-      agentUserId: AGENT,
-      // JSONB round trip, as the stored row.
-      data: JSON.parse(JSON.stringify({ data })),
-    },
+    proposal: row,
     userId: as,
-    input: { proposalId },
+    input: { proposalId: id },
     deps: {
       db: h.db,
       reportProposalOutcome: () => {},
@@ -189,8 +206,16 @@ beforeAll(async () => {
   client = new PGlite();
   await client.exec(pgliteAllTablesDdl());
   await client.exec(linksUniqueEdgeDdl());
-  h.db = drizzle(client, { schema });
-  for (const id of [U, V]) {
+  const db = drizzle(client, { schema });
+  const open = db.transaction.bind(db);
+  db.transaction = (async (...args: Parameters<typeof open>) => {
+    const act = h.meanwhile;
+    h.meanwhile = undefined;
+    await act?.();
+    return open(...args);
+  }) as typeof db.transaction;
+  h.db = db;
+  for (const id of [U, V, X]) {
     await q(
       `insert into users (id, email, name, user_type) values ($1,$2,'n','human')`,
       [id, `${id}@example.test`]
@@ -205,9 +230,15 @@ beforeAll(async () => {
     [AGENT, `${AGENT}@example.test`, U]
   );
   for (const [id, name, slug, members] of [
-    [W, "Builder", "builder", { [U]: "admin", [V]: "admin" }],
-    [BRAND, "Brand", "brand-library", { [U]: "admin", [V]: "viewer" }],
+    [W, "Builder", "builder", { [U]: "admin", [V]: "admin", [X]: "admin" }],
+    [
+      BRAND,
+      "Brand",
+      "brand-library",
+      { [U]: "admin", [V]: "viewer", [X]: "admin" },
+    ],
     [CONTENT, "Content", "content-os", { [U]: "viewer" }],
+    [HIDDEN, "Finance", "finance-os", { [U]: "admin" }],
   ] as const) {
     await q(
       `insert into workspaces (id, name, owner_id, workspace_type, package_slug, settings) values ($1,$2,$3,'team',$4,'{}'::jsonb)`,
@@ -276,6 +307,7 @@ describe("opening the home", () => {
       isHome: false,
       spaces: [{ id: BRAND, name: "Brand" }],
       unusableSpaces: [],
+      takeBack: GOAL_HOME_TAKE_BACK,
     });
     expect(await homesIn(synap)).toEqual([]);
 
@@ -448,14 +480,19 @@ describe("an agent's start", () => {
       status: "proposed",
     });
     expect(await homesIn(synap)).toEqual([]);
-    expect(h.filed.at(-1)!.data).toMatchObject({
-      name: "Create a landing page",
-      endState: "A visitor of the Pricing page can act on it.",
-      home: {
-        says: 'Opens the sub-project "Asked: Pricing page" in "Asked", and the goal goes in it. It uses Brand.',
-      },
-    });
-    await approve();
+    const request = await stored();
+    const [shown] = await enrichProposalsForDisplay([await rowOf(request)], U);
+    expect(shown!.review.summary).toBe(
+      'Start "Create a landing page" and open the sub-project "Asked: Pricing page"'
+    );
+    const text = JSON.stringify(shown);
+    expect(text).toContain(
+      'Opens the sub-project \\"Asked: Pricing page\\" in \\"Asked\\", and the goal goes in it. It uses Brand.'
+    );
+    expect(text).toContain(GOAL_HOME_TAKE_BACK);
+    expect(text).toContain("A visitor of the Pricing page can act on it.");
+    expect(text).not.toContain('"home"');
+    await approve(U, request);
     const [home] = await homesIn(synap);
     expect(home!.name).toBe("Asked: Pricing page");
     expect(await goalsIn(home!.id)).toHaveLength(1);
@@ -474,10 +511,12 @@ describe("an agent's start", () => {
         caller(U, true)
       )
     ).toMatchObject({ status: "proposed" });
-    expect(h.filed.at(-1)!.data.home).toMatchObject({
-      says: 'Goes into the existing home "Asked again: Pricing page".',
-    });
-    await approve();
+    const request = await stored();
+    const [shown] = await enrichProposalsForDisplay([await rowOf(request)], U);
+    expect(shown!.review.summary).toBe(
+      'Start "Second goal" in "Asked again: Pricing page"'
+    );
+    await approve(U, request);
     expect(await goalsIn(home!.id)).toHaveLength(2);
     expect(await homesIn(synap)).toHaveLength(1);
   });
@@ -498,8 +537,189 @@ describe("an agent's start", () => {
   it("an approver who cannot edit a space it uses: nothing is written", async () => {
     const synap = await project("Approver");
     await start(synap, "Pricing", {}, caller(U, true));
-    await expect(approve(V)).rejects.toThrow('You cannot edit "Brand"');
+    await expect(approve(V)).rejects.toThrow(
+      'This home uses spaces you cannot edit: "Brand".'
+    );
     expect(await homesIn(synap)).toEqual([]);
+  });
+});
+
+describe("two people at the same moment", () => {
+  it("one home: the second goal goes into the first one's", async () => {
+    const synap = await project("Race");
+    h.meanwhile = () => start(synap, "Pricing");
+    const second = await start(
+      synap,
+      "Pricing",
+      { name: "The second goal" },
+      caller(X)
+    );
+    const [home, ...others] = await homesIn(synap);
+    expect(others).toEqual([]);
+    expect(second).toMatchObject({
+      status: "started",
+      home: { projectId: home!.id, opened: false },
+    });
+    expect((await goalsIn(home!.id)).map((g) => g.name)).toEqual([
+      "Create a landing page",
+      "The second goal",
+    ]);
+  });
+
+  it("two approvals: one home, both requests closed", async () => {
+    const synap = await project("Race of yes");
+    await start(synap, "Pricing", {}, caller(U, true));
+    const one = await stored();
+    await start(synap, "Pricing", { name: "Second" }, caller(U, true));
+    const two = await stored();
+    h.meanwhile = () => approve(X, one);
+    await approve(U, two);
+    const homes = await homesIn(synap);
+    expect(homes).toHaveLength(1);
+    expect(await goalsIn(homes[0]!.id)).toHaveLength(2);
+    for (const id of [one, two])
+      expect((await rowOf(id)).status).toBe("approved");
+  });
+
+  it("the first one's home is out of sight: nothing is started, nothing is named", async () => {
+    const synap = await project("Race unseen");
+    h.meanwhile = async () => {
+      await start(synap, "Pricing");
+      await q(
+        `update projects set workspace_id = null, name = 'Private page' where name = 'Race unseen: Pricing page'`
+      );
+    };
+    const err = await start(synap, "Pricing", {}, caller(X)).then(
+      () => null,
+      (e: Error) => e
+    );
+    expect(err!.message).toContain("at the same moment");
+    expect(err!.message).not.toContain("Private");
+    expect(await homesIn(synap)).toHaveLength(1);
+  });
+});
+
+describe("what a reader of the request may be told", () => {
+  it("spaces out of their sight are a number, in the request and in the refusal", async () => {
+    const synap = await project("Reader");
+    await setUses(["brand-library", "finance-os"]);
+    await start(synap, "Pricing", {}, caller(U, true));
+    const id = await stored();
+    const row = await rowOf(id);
+    // Stored: ids only.
+    expect(JSON.stringify(row.data)).not.toContain("Finance");
+    const read = async (userId: string) =>
+      JSON.stringify(await enrichProposalsForDisplay([row], userId));
+    expect(await read(U)).toContain("It uses Brand and Finance.");
+    expect(await read(X)).toContain("It uses Brand and 1 you cannot see.");
+    expect(await read(X)).not.toContain("Finance");
+    const err = await approve(X, id).then(
+      () => null,
+      (e: Error) => e
+    );
+    expect(err!.message).toContain("spaces you cannot edit: 1 you cannot see.");
+    expect(await homesIn(synap)).toEqual([]);
+  });
+
+  it("a reviewer's edit never drops the sub-project they read in words", async () => {
+    const synap = await project("Revised");
+    await start(synap, "Pricing", {}, caller(U, true));
+    const id = await stored();
+    const [shown] = await enrichProposalsForDisplay([await rowOf(id)], U);
+    const { home } = h.filed.at(-1)!.data;
+    const read = (shown!.request as { data: Record<string, unknown> }).data;
+    expect(read.home).toBeUndefined();
+    await mergeProposalRevision({
+      proposalId: id,
+      actorId: U,
+      actingAgentUserId: AGENT,
+      patch: {
+        kind: "envelope",
+        fields: { data: { ...read, name: "A better name" } },
+      },
+    } as never);
+    const { data } = (await rowOf(id)).data as {
+      data: Record<string, unknown>;
+    };
+    expect(data).toMatchObject({ name: "A better name", home });
+    expect(data.subProject).toBeUndefined();
+  });
+});
+
+describe("a home that has ended", () => {
+  it("is said, and opens again with the goal or gives way to a new one", async () => {
+    const synap = await project("Ended");
+    await start(synap, "Pricing");
+    const [home] = await homesIn(synap);
+    await q(`update projects set status = 'archived' where id = $1`, [
+      home!.id,
+    ]);
+    await expect(start(synap, "Pricing")).rejects.toThrow(
+      /"Ended: Pricing page" \([^)]*, archived\).*opens an ended one again/
+    );
+    // An agent is given the same choice, and files nothing by itself.
+    await expect(start(synap, "Pricing", {}, caller(U, true))).rejects.toThrow(
+      "Ask the person"
+    );
+    expect(h.filed).toEqual([]);
+
+    // A new one, which may take the ended one's name.
+    await start(synap, "Pricing", { home: { open: true } });
+    expect(await homesIn(synap)).toHaveLength(2);
+    // Or that one, open again.
+    const status = async () =>
+      (
+        await q<{ status: string }>(
+          `select status from projects where id = $1`,
+          [home!.id]
+        )
+      )[0]!.status;
+    await start(synap, "Pricing", {
+      name: "Second goal",
+      home: { projectId: home!.id },
+    });
+    expect(await status()).toBe("active");
+
+    // The same through an agent's request.
+    await q(`update projects set status = 'completed' where id = $1`, [
+      home!.id,
+    ]);
+    await start(
+      synap,
+      "Pricing",
+      { name: "Third goal", home: { projectId: home!.id } },
+      caller(U, true)
+    );
+    expect(await status()).toBe("completed");
+    await approve();
+    expect(await status()).toBe("active");
+    expect(await goalsIn(home!.id)).toHaveLength(3);
+  });
+});
+
+describe("an approval that could not be closed", () => {
+  it("is closed by the next try, which writes nothing twice", async () => {
+    const synap = await project("Retry");
+    await start(synap, "Pricing", {}, caller(U, true));
+    const id = await stored();
+    await client.exec(`
+      create function refuse_close() returns trigger language plpgsql as
+        $$ begin raise exception 'close failed'; end $$;
+      create trigger refuse_close before update on proposals
+        for each row execute function refuse_close();`);
+    try {
+      await expect(approve(U, id)).rejects.toThrow();
+    } finally {
+      await client.exec(
+        `drop trigger refuse_close on proposals; drop function refuse_close();`
+      );
+    }
+    expect((await rowOf(id)).status).toBe("pending");
+    await approve(U, id);
+    expect((await rowOf(id)).status).toBe("approved");
+    const homes = await homesIn(synap);
+    expect(homes).toHaveLength(1);
+    expect(await goalsIn(homes[0]!.id)).toHaveLength(1);
   });
 });
 

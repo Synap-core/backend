@@ -15,6 +15,10 @@
  * choices, and starts once the caller passes one (`GoalHomeChoice`).
  * {@link readGoalHome} is the same reading, for a page to show first.
  *
+ * TWO PEOPLE AT ONCE: the check is made again inside the project tree's lock
+ * ({@link HomeJustOpenedError}); the second start goes into the first one's
+ * home when that person may see it.
+ *
  * ONE WRITE: the home (through the project door's own write: its lock, its
  * parent rules), the spaces it uses and the goal commit together, or nothing
  * does.
@@ -22,15 +26,21 @@
 
 import { TRPCError } from "@trpc/server";
 import {
+  and,
+  drizzleSql,
+  eq,
   EventRepository,
   getDb,
   holdEchoes,
   inArray,
+  links,
+  liveLinkWhere,
   normalizeProjectName,
   projects,
   sql,
   TrackRepository,
   trackParticipants,
+  uuidFromTextSql,
   type CreateTrackInput,
 } from "@synap/database";
 import type { Playbook, ProjectTrack } from "@synap/database/schema";
@@ -55,6 +65,7 @@ import {
   type GoalHomeOpening,
   type GoalHomeRecord,
 } from "./goal-home-input.js";
+import { GOAL_HOME_TAKE_BACK, spacesInWords } from "./goal-home-words.js";
 import { goalHomeName } from "./goal-template.js";
 import { resolveStageDomainWorkspace } from "./stage-domain.js";
 import { resolveGoalOwnerPerson } from "./track-participant-store.js";
@@ -73,6 +84,8 @@ export interface GoalHomeReading {
     name: string;
     /** Opened by this template for the same answers, or only the same name. */
     why: "same_home" | "same_name";
+    /** `archived` or `completed`: putting the goal in it opens it again. */
+    status: string;
   }>;
   /** The chosen project IS this home: the goal goes in it. */
   isHome: boolean;
@@ -80,6 +93,8 @@ export interface GoalHomeReading {
   spaces: Array<{ id: string; name: string }>;
   /** Spaces the goal needs and this person cannot use, in words. */
   unusableSpaces: string[];
+  /** No one-step undo: what to do instead. */
+  takeBack: string;
 }
 
 interface ChosenProject {
@@ -112,7 +127,10 @@ function sameHome(a: GoalHomeRecord | null, b: GoalHomeRecord): boolean {
   );
 }
 
-/** The active sub-projects of `parentId` that are, or may be, this home. */
+/**
+ * The sub-projects of `parentId` that are, or may be, this home, as this
+ * person sees them: open ones first, then the ended ones.
+ */
 async function existingHomes(
   db: Db,
   parentId: string,
@@ -120,10 +138,9 @@ async function existingHomes(
   record: GoalHomeRecord,
   userId: string
 ): Promise<GoalHomeReading["existing"]> {
-  const children = (
+  const children =
     (await readProjectFamilies([parentId], userId)).get(parentId)?.children ??
-    []
-  ).filter((c) => c.status === "active");
+    [];
   if (children.length === 0) return [];
   const rows = await db
     .select({ id: projects.id, metadata: projects.metadata })
@@ -136,14 +153,54 @@ async function existingHomes(
     );
   const stored = new Map(rows.map((r) => [r.id, r.metadata]));
   const found: GoalHomeReading["existing"] = [];
-  for (const { id, name: childName } of children) {
+  for (const { id, name: childName, status } of children) {
     if (sameHome(recordOf(stored.get(id)), record)) {
-      found.push({ id, name: childName, why: "same_home" });
+      found.push({ id, name: childName, why: "same_home", status });
     } else if (normalizeProjectName(childName) === normalizeProjectName(name)) {
-      found.push({ id, name: childName, why: "same_name" });
+      found.push({ id, name: childName, why: "same_name", status });
     }
   }
-  return found.sort((a, b) => a.why.localeCompare(b.why));
+  const rank = (h: (typeof found)[number]) =>
+    (h.status === "active" ? 0 : 2) + (h.why === "same_home" ? 0 : 1);
+  return found.sort((a, b) => rank(a) - rank(b));
+}
+
+/**
+ * Every home this record opened in the project, seen or not: what is looked
+ * at again under the lock. Its ids never leave the start.
+ */
+async function openedHomes(
+  reader: Pick<Db, "select">,
+  parentId: string,
+  record: GoalHomeRecord
+): Promise<string[]> {
+  const rows = await reader
+    .select({ id: projects.id, metadata: projects.metadata })
+    .from(links)
+    .innerJoin(
+      projects,
+      eq(projects.id, uuidFromTextSql(drizzleSql`${links.fromId}`))
+    )
+    .where(
+      and(
+        liveLinkWhere(),
+        eq(links.linkType, "serves"),
+        eq(links.fromType, "project"),
+        eq(links.toType, "project"),
+        eq(links.toId, parentId)
+      )
+    );
+  return rows
+    .filter((p) => sameHome(recordOf(p.metadata), record))
+    .map((p) => p.id);
+}
+
+/** Someone opened this very home between the check and the lock. */
+export class HomeJustOpenedError extends Error {
+  constructor(readonly projectId: string) {
+    super("this home was opened meanwhile");
+    this.name = "HomeJustOpenedError";
+  }
 }
 
 const UNUSABLE_WHY = {
@@ -193,13 +250,25 @@ export async function readGoalHome(p: {
       await hydrateUsedWorkspaces(db, [...new Set(spaceIds)], userId)
     ).map((s) => ({ id: s.id, name: s.name })),
     unusableSpaces,
+    takeBack: GOAL_HOME_TAKE_BACK,
   };
 }
 
 /** Where the goal goes: a project that exists, or a home to open with it. */
 export type GoalHomePlan =
-  | { kind: "existing"; projectId: string; name: string }
-  | { kind: "open"; opening: GoalHomeOpening };
+  | {
+      kind: "existing";
+      projectId: string;
+      name: string;
+      /** It had ended: it opens again with the goal. */
+      reopen: boolean;
+    }
+  | {
+      kind: "open";
+      opening: GoalHomeOpening;
+      /** The homes there were when this was settled ({@link openedHomes}). */
+      known: string[];
+    };
 
 /**
  * Settle the home of a start: the caller's choice, or a refusal that names
@@ -235,23 +304,34 @@ export async function planGoalHome(p: {
         `That project is not a home of "${home.opens.name}" in "${project.name}". Leave out home.projectId to see the choices.`
       );
     }
-    return { kind: "existing", projectId: chosen.id, name: chosen.name };
+    return {
+      kind: "existing",
+      projectId: chosen.id,
+      name: chosen.name,
+      reopen: chosen.status !== "active",
+    };
   }
   if (home.isHome && !choice?.open) return null;
   if (home.existing.length > 0 && !choice?.open) {
     const list = home.existing
       .map(
         (h) =>
-          `"${h.name}" (${h.id}${h.why === "same_name" ? ", only the same name" : ""})`
+          `"${h.name}" (${[
+            h.id,
+            ...(h.why === "same_name" ? ["only the same name"] : []),
+            ...(h.status === "active" ? [] : [h.status]),
+          ].join(", ")})`
       )
       .join(", ");
     throw conflict(
-      `A home may already be there: ${list}. Nothing was started. Ask the person: put the goal in it (home.projectId), or open a new one (home.open: true, with a home.name of its own).`
+      `A home may already be there: ${list}. Nothing was started. Ask the person: put the goal in it (home.projectId${home.existing.some((h) => h.status !== "active") ? ", which opens an ended one again" : ""}), or open a new one (home.open: true, with a home.name of its own).`
     );
   }
   const name = choice?.name ?? home.opens.name;
   const taken = home.existing.find(
-    (h) => normalizeProjectName(h.name) === normalizeProjectName(name)
+    (h) =>
+      h.status === "active" &&
+      normalizeProjectName(h.name) === normalizeProjectName(name)
   );
   if (taken) {
     throw conflict(
@@ -268,32 +348,18 @@ export async function planGoalHome(p: {
     opening: {
       name,
       record: home.record,
-      spaces: home.spaces,
+      spaceIds: home.spaces.map((s) => s.id),
       besides: home.existing.map((h) => h.id),
     },
+    known: await openedHomes(await getDb(), project.id, home.record),
   };
 }
 
-/** The home a goal's request carries: what its reviewer reads and approves. */
-export function goalHomePayload(
-  plan: GoalHomePlan,
-  inside: { name: string }
-): Record<string, unknown> {
-  if (plan.kind === "existing") {
-    return {
-      says: `Goes into the existing home "${plan.name}".`,
-      existing: { projectId: plan.projectId, name: plan.name },
-    };
-  }
-  const { name, spaces } = plan.opening;
-  return {
-    says: `Opens the sub-project "${name}" in "${inside.name}", and the goal goes in it.${
-      spaces.length > 0
-        ? ` It uses ${spaces.map((s) => s.name).join(", ")}.`
-        : ""
-    }`,
-    opens: plan.opening,
-  };
+/** The home a goal's request carries: ids, put in words for each reader. */
+export function goalHomePayload(plan: GoalHomePlan): Record<string, unknown> {
+  return plan.kind === "existing"
+    ? { existing: { projectId: plan.projectId, reopen: plan.reopen } }
+    : { opens: plan.opening };
 }
 
 /**
@@ -305,7 +371,7 @@ export async function recheckGoalHome(p: {
   opening: GoalHomeOpening;
   project: ChosenProject;
   userId: string;
-}): Promise<void> {
+}): Promise<GoalHomePlan> {
   const { opening, project, userId } = p;
   const db = await getDb();
   const parent = await checkProjectParent({
@@ -321,15 +387,50 @@ export async function recheckGoalHome(p: {
     );
   }
   await assertNameFreeUnderParent({ name: opening.name, parent, userId });
-  for (const space of opening.spaces) {
+  const locked: string[] = [];
+  for (const id of opening.spaceIds) {
     try {
-      await assertWorkspaceWrite(db, userId, { workspaceId: space.id });
+      await assertWorkspaceWrite(db, userId, { workspaceId: id });
     } catch (err) {
       if (!(err instanceof TRPCError && err.code === "FORBIDDEN")) throw err;
-      throw conflict(
-        `You cannot edit "${space.name}", a space this home uses. Nothing was started. Someone who can has to approve it.`
-      );
+      locked.push(id);
     }
+  }
+  if (locked.length > 0) {
+    const seen = await hydrateUsedWorkspaces(db, locked, userId);
+    throw conflict(
+      `This home uses spaces you cannot edit: ${spacesInWords(
+        seen.map((s) => `"${s.name}"`),
+        locked.length - seen.length
+      )}. Nothing was started. Someone who can has to approve it.`
+    );
+  }
+  return {
+    kind: "open",
+    opening,
+    known: await openedHomes(db, project.id, opening.record),
+  };
+}
+
+/**
+ * Open an ended home again, through the project's own governed door, as
+ * whoever starts the goal: they must be allowed to.
+ */
+export async function reopenHome(
+  projectId: string,
+  userId: string
+): Promise<void> {
+  const { updateProjectGoverned } =
+    await import("../projects/update-project.js");
+  const done = await updateProjectGoverned({
+    id: projectId,
+    userId,
+    status: "active",
+  });
+  if (done.status !== "updated") {
+    throw conflict(
+      "Opening this home again waits for a yes of its own. Nothing was started. Open it first, then start the goal in it."
+    );
   }
 }
 
@@ -340,6 +441,8 @@ export async function recheckGoalHome(p: {
  */
 export async function openHomeWithGoal(p: {
   opening: GoalHomeOpening;
+  /** The homes there were when the start was settled. */
+  known: readonly string[];
   parent: ChosenProject;
   track: Omit<CreateTrackInput, "projectId">;
   /** The template, for the home's `instantiated_from` edge. */
@@ -360,7 +463,7 @@ export async function openHomeWithGoal(p: {
   const echoes = holdEchoes(new EventRepository(sql));
   const spaces = new Set([
     ...(parent.workspaceId ? [parent.workspaceId] : []),
-    ...opening.spaces.map((s) => s.id),
+    ...opening.spaceIds,
   ]);
 
   const written = await writeGovernedProject(db, {
@@ -372,6 +475,14 @@ export async function openHomeWithGoal(p: {
     metadata: { [GOAL_HOME_KEY]: opening.record },
     parentProjectId: parent.id,
     sessionId: p.sessionId,
+    // The checks above ran before the lock: look once more, now that nobody
+    // else can open one. Two people starting together make ONE home.
+    underLock: async (tx) => {
+      const since = (await openedHomes(tx, parent.id, opening.record)).find(
+        (id) => !p.known.includes(id)
+      );
+      if (since) throw new HomeJustOpenedError(since);
+    },
     within: async (tx, home) => {
       const edge = (
         linkType: "uses" | "instantiated_from",

@@ -32,6 +32,7 @@
 import { TRPCError } from "@trpc/server";
 import {
   db,
+  projectTracks,
   proposals,
   eq,
   transitionProposal,
@@ -74,7 +75,10 @@ import {
   pickGoalPlacementInput,
 } from "../../../services/tracks/goal-placement.js";
 import { trackRepository } from "../../../services/tracks/track-repo.js";
-import { approvedGoalHome } from "../../../services/tracks/goal-home-input.js";
+import {
+  approvedGoalHome,
+  approvedReopen,
+} from "../../../services/tracks/goal-home-input.js";
 import { readTrackFromEntity } from "../../../services/tracks/goal-source-entity.js";
 import { loadVisibleProject } from "../../../services/projects/load-visible-project.js";
 import { assertWorkspaceWrite } from "../../../utils/workspace-write-access.js";
@@ -145,6 +149,27 @@ export function registerTrackExecutors(): void {
         return { success: true, alreadyApproved: true };
       }
 
+      // Written by an approval that could not close this request: the goal's id
+      // was minted for it, so its row says it is done. Only close it.
+      const written =
+        typeof data.id === "string"
+          ? await db.query.projectTracks.findFirst({
+              where: eq(projectTracks.id, data.id),
+              columns: { id: true },
+            })
+          : undefined;
+      if (written) {
+        await markApproved(input.proposalId, userId);
+        reportApproved(deps, proposal, input.proposalId);
+        deps.emitProposalReviewed(
+          input.proposalId,
+          proposal.workspaceId,
+          "approved",
+          userId
+        );
+        return { success: true };
+      }
+
       // The SAME door the direct path runs: both visibility floors, the scope
       // check and the write floor are re-evaluated at approval time, and the
       // method is pinned as it stands NOW. The replay must APPLY, never
@@ -192,6 +217,7 @@ export function registerTrackExecutors(): void {
         // The sub-project it opens, as the person read it: checked again as
         // the approver, then written with the goal.
         approvedHome: approvedGoalHome(data.home),
+        approvedReopen: approvedReopen(data.home),
         // The agent the proposal's COLUMN names, for the attribution.
         approval: {
           proposalId: input.proposalId,

@@ -498,6 +498,11 @@ export async function writeGovernedProject<T = undefined>(
      * home it opens): both commit or neither. Not run for a deduped name.
      */
     within?: (tx: ProjectWriteTx, project: CreatedRow) => Promise<T>;
+    /**
+     * A last look once the project tree is locked, before anything is
+     * written: throw to write nothing.
+     */
+    underLock?: (tx: ProjectWriteTx) => Promise<void>;
   }
 ): Promise<
   | { status: "deduped"; projectId: string; row: CreatedRow }
@@ -518,6 +523,7 @@ export async function writeGovernedProject<T = undefined>(
   const echoes = holdEchoes(new EventRepository(sql));
   const { row, owed, parentMove, within } = await db.transaction(async (tx) => {
     if (input.parentProjectId) await lockProjectTree(tx);
+    await input.underLock?.(tx);
     const created = await new ProjectRepository(tx, echoes.repo).create(
       {
         name: input.name,
