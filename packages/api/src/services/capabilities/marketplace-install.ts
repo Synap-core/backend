@@ -2549,7 +2549,7 @@ const CARD_DESCRIPTION_MAX = 280;
  * `data`: every existing key keeps its meaning (`slug`, `kind`, …).
  */
 export function marketInstallCardWords(
-  entry: Pick<CatalogCacheRowFull, "name" | "description"> | null
+  entry: { name: string | null; description: string | null } | null
 ): { name?: string; description?: string } {
   const name = entry?.name?.trim();
   const description = entry?.description?.replace(/\s+/g, " ").trim();
