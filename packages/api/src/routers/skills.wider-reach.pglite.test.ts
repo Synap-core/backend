@@ -802,6 +802,16 @@ describe("re-applying a capability definition over an approved skill", () => {
     if (more.agentTypes) expect(after.agent_types).toEqual(more.agentTypes);
   });
 
+  it("by an agent, over a scope the person narrowed: held, then approved", async () => {
+    const { id, name } = await install();
+    await q(`update skills set scope = 'user' where id = $1`, [id]);
+    const before = await snapshot(id);
+    await asAgent(() => apply(name));
+    const pid = await expectHeld(id, before);
+    await approve(pid);
+    expect(await skillRow(id)).toMatchObject({ scope: "pod", approved: true });
+  });
+
   it("by an agent, the same definition or a reworded description: applied", async () => {
     const { id, name } = await install();
     await asAgent(() => apply(name));

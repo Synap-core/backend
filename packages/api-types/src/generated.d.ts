@@ -18649,6 +18649,15 @@ export interface ReconcileReport {
 		 */
 		deferred: string[];
 		/**
+		 * Declared kinds and roles that exist on the pod and this space cannot
+		 * use, left that way (see `ReconcileOptions.shareExisting`). Absent = none.
+		 */
+		leftOut?: Array<{
+			name: string;
+			reason: "limited-to-a-space" | "not-in-this-space";
+			slug: string;
+		}>;
+		/**
 		 * Profiles whose `uiHints.presentation` this run wrote (new or changed),
 		 * through `setProfilePresentation`. Absent when none moved.
 		 */
