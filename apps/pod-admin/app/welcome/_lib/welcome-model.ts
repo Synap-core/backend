@@ -29,7 +29,7 @@
 import {
   accountsView,
   type AccountsRead,
-} from "../../accounts/_lib/accounts-model";
+} from "./accounts-model";
 import { findProviderRow } from "../../_lib/connect/provider-connect-model";
 
 export const WELCOME_STEP_IDS = ["accounts", "apps", "access"] as const;
@@ -49,7 +49,7 @@ export interface ToolLike {
 
 /** One account the member is offered to connect. */
 export interface OfferedAccount {
-  /** The provider row's id: what `/accounts/connect?service=` takes. */
+  /** The provider row's id: what `/sources/add?step=service&service=` takes. */
   providerId: string;
   /** The tool's own name, the words the admin chose. */
   name: string;
