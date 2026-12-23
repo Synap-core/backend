@@ -186,6 +186,46 @@ interface PlaybookRow {
   createdBy: string;
 }
 
+/**
+ * A playbook with workers: declared ones, or (no subject) a clock a person
+ * chose when enabling it (`chosenClockActivator`).
+ */
+const hasWorkersWhere = () =>
+  or(
+    drizzleSql`jsonb_array_length(coalesce(${playbooks.subjectProfile}->'activators', '[]'::jsonb)) > 0`,
+    drizzleSql`coalesce(${playbooks.subjectProfile}->>'profileSlug', '') = ''`
+  );
+
+/**
+ * HOW MANY workers are enabled on these goals, of any playbook, seen or not:
+ * the total {@link listEnabledWorkers} is read against, so a reader can be
+ * told how many are not listed for them. A number only, never which.
+ */
+export async function countGoalWorkers(
+  trackIds: readonly string[]
+): Promise<number> {
+  if (trackIds.length === 0) return 0;
+  const seed = drizzleSql`${skills.metadata}->'rule'->'seed'`;
+  const [row] = await db
+    .select({ n: drizzleSql<number>`count(*)::int` })
+    .from(skills)
+    .innerJoin(
+      playbooks,
+      drizzleSql`${seed}->>'template' = ${workerSeedTemplate("")} || ${playbooks.id}::text`
+    )
+    .where(
+      and(
+        eq(skills.category, RULE_CATEGORY),
+        hasWorkersWhere(),
+        // The key's goal, as `parseWorkerEnablementKey` reads it.
+        inArray(drizzleSql`substring(${seed}->>'key' from '@track:([^@]+)')`, [
+          ...trackIds,
+        ])
+      )
+    );
+  return row!.n;
+}
+
 async function visiblePlaybooks(input: {
   userId: string;
   playbookId?: string;
@@ -217,12 +257,7 @@ async function visiblePlaybooks(input: {
               drizzleSql`${playbooks.subjectProfile}->>'profileSlug' = ${input.profileSlug}`,
             ]
           : []),
-        // A playbook with workers: declared ones, or (no subject) a clock a
-        // person chose when enabling it (`chosenClockActivator`).
-        or(
-          drizzleSql`jsonb_array_length(coalesce(${playbooks.subjectProfile}->'activators', '[]'::jsonb)) > 0`,
-          drizzleSql`coalesce(${playbooks.subjectProfile}->>'profileSlug', '') = ''`
-        )
+        hasWorkersWhere()
       )
     );
 }

@@ -7,12 +7,13 @@
  *
  * WHO: a person who can edit both projects, the rule of a project's parent.
  *
- * It states FACTS, never a policy the founder has not decided:
+ * DECIDED (founder, 23 December 2026): every session of the goal moves with
+ * it, other people's included; the records those sessions made stay in the old
+ * project; the reader is told how many items they cannot open, never which.
  *   - `sessions.others` counts other people's sessions (an agent's are its
  *     person's), and `sessions.ownersWithoutAccess` their owners who cannot
- *     see the new project. Neither is a refusal here;
- *   - `recordsFiled` counts the records those sessions made that are filed in
- *     the old project. Whether they follow is not said.
+ *     see the new project;
+ *   - `recordsFiled` counts the records that stay behind.
  *
  * It names only what the reader can see. The totals count the rest too, and
  * say how many: `notVisible`. What it does not look at is in `leftOut`.
@@ -21,6 +22,7 @@
 import { TRPCError } from "@trpc/server";
 import {
   and,
+  artifacts,
   db,
   drizzleSql,
   entities,
@@ -45,18 +47,19 @@ import {
   type ProjectTrack,
 } from "@synap/database/schema";
 import { OPEN_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
-import { isUuid } from "@synap-core/types/property-render";
 import { AccessContext, scopedDb } from "../../access/index.js";
+import { canRead } from "../../access/door.js";
 import { projectVisibleWhere } from "../../access/project-visibility.js";
 import {
   rosterReadFor,
   sessionReadableWhere,
 } from "../../access/session-visibility.js";
 import { BELONGS_TO_PROJECT } from "../../utils/project-scope.js";
-import { listOutputsForSessions } from "../focus-sessions/session-outputs.js";
 import { pillarStillUsedSql } from "../links/dependency-links.js";
 import { hydrateUsedWorkspaces } from "../../utils/project-workspace.js";
-import { listEnabledWorkers } from "../playbooks/workers.js";
+import { countGoalWorkers, listEnabledWorkers } from "../playbooks/workers.js";
+import { visibleProposalIds } from "../../utils/proposal-visibility.js";
+import { callerPrincipal } from "../surfaces/frame-read.js";
 import { mayEditProject } from "../projects/project-parent.js";
 import { readGoalCriteria } from "./goal-content.js";
 import { loadTrackForWrite, type TrackActor } from "./tracks-service.js";
@@ -69,10 +72,35 @@ export const GOAL_MOVE_PROJECT_NOT_FOUND_ERROR =
 export const GOAL_MOVE_VIEW_ONLY_ERROR =
   "You can view that project but not edit it, so you cannot move a goal into it.";
 
-/** What the preview does not look at, in words, so its reader is told. */
-export const GOAL_MOVE_LEFT_OUT = [
-  "Blocks that read the old project, on this goal's Home, the old project's Home or in a document, are not listed: check them after the move.",
-] as const;
+/** What the preview never looks at, in words, so its reader is told. */
+export const GOAL_MOVE_BLOCKS_LEFT_OUT =
+  "Blocks that read the old project, on this goal's Home, the old project's Home or in a document, are not listed: check them after the move.";
+
+/** What this reader is not shown, in words: always the blocks, then counts. */
+export function goalMoveLeftOut(unseen: {
+  requests: number;
+  workers: number;
+}): string[] {
+  const line = (n: number, one: string, many: string) =>
+    n === 0
+      ? []
+      : [
+          n === 1
+            ? `1 ${one} moves with the goal and you cannot open it.`
+            : `${n} ${many} move with the goal and you cannot open them.`,
+        ];
+  return [
+    GOAL_MOVE_BLOCKS_LEFT_OUT,
+    ...line(unseen.requests, "waiting request", "waiting requests"),
+    ...line(unseen.workers, "worker", "workers"),
+  ];
+}
+
+/** How many there are, and how many of those the reader cannot open. */
+export interface GoalMoveCount {
+  total: number;
+  notVisible: number;
+}
 
 interface Named {
   id: string;
@@ -112,16 +140,12 @@ export interface GoalMovePreview {
   };
   /** Checks that name the old project: they keep counting there. */
   checksOnOldProject: Array<{ goalId: string; key: string; statement: string }>;
-  /** Workers enabled on a moved goal, of playbooks the reader can see. */
-  workers: number;
+  /** Workers enabled on a moved goal. */
+  workers: GoalMoveCount;
   /** Requests waiting for a yes that a moved goal or its sessions carry. */
-  pendingRequests: number;
+  pendingRequests: GoalMoveCount;
   /** Records those sessions made that are filed in the old project. */
-  recordsFiled: {
-    total: number;
-    /** Of `total`: those the reader cannot open. */
-    notVisible: number;
-  };
+  recordsFiled: GoalMoveCount;
   /** Surfaces attached to a moved goal. */
   homeSurfaces: number;
   people: {
@@ -133,7 +157,7 @@ export interface GoalMovePreview {
   /** Empty = nothing known stands in the way. */
   blockers: GoalMoveBlocker[];
   /** What this answer does not cover, in words. */
-  leftOut: readonly string[];
+  leftOut: string[];
 }
 
 const count = drizzleSql<number>`count(*)::int`;
@@ -203,6 +227,8 @@ export async function previewGoalMove(input: {
   trackId: string;
   toProjectId: string;
   actor: TrackActor;
+  /** The one space the calling key is bound to, when it is bound. */
+  keyWorkspaceId?: string | null;
 }): Promise<GoalMovePreview> {
   const { actor, toProjectId } = input;
   const { track } = await loadTrackForWrite(input.trackId, actor);
@@ -246,16 +272,19 @@ export async function previewGoalMove(input: {
   const ids = moved.map((g) => g.id);
   const named = (g: Named): Named => ({ id: g.id, name: g.name });
 
-  // Every session of the goals: only their number leaves this function.
+  // Every session of the goals, counted per owner: never loaded.
   const sessions = await db
     .select({
-      id: focusSessions.id,
       userId: focusSessions.userId,
-      status: focusSessions.status,
-      expectedOutputs: focusSessions.expectedOutputs,
+      total: count,
+      open: drizzleSql<number>`(count(*) filter (where ${inArray(focusSessions.status, [...OPEN_SESSION_STATUSES])}))::int`,
     })
     .from(focusSessions)
-    .where(inArray(focusSessions.trackId, ids));
+    .where(inArray(focusSessions.trackId, ids))
+    .groupBy(focusSessions.userId);
+  const sum = (rows: typeof sessions, key: "total" | "open") =>
+    rows.reduce((n, r) => n + r[key], 0);
+  const sessionTotal = sum(sessions, "total");
   const [readableSessions] = await db
     .select({ n: count })
     .from(focusSessions)
@@ -331,9 +360,19 @@ export async function previewGoalMove(input: {
     );
   const used = new Set((await usedByTarget).map((r) => r.id));
   const cutSpaces = advanced.map((r) => r.id).filter((id) => !used.has(id));
-  // Named by the project pages' own reader: only the spaces this person sees.
+  // Named by the project pages' own reader (the spaces this person sees), for
+  // the spaces the calling key reaches: that reader does not know the key.
+  const principal = callerPrincipal({
+    userId: actor.userId,
+    agentUserId: actor.agentUserId,
+    keyWorkspaceId: input.keyWorkspaceId,
+  });
+  const reached: string[] = [];
+  for (const id of cutSpaces) {
+    if (await canRead(principal, { workspace: id })) reached.push(id);
+  }
   const cutSpaceNames = (
-    await hydrateUsedWorkspaces(db, cutSpaces, actor.userId)
+    await hydrateUsedWorkspaces(db, reached, actor.userId)
   ).map(named);
 
   const liveNames = moved.filter((g) =>
@@ -378,35 +417,70 @@ export async function previewGoalMove(input: {
     people.filter((id) => !reach.get(id)!.has(toProjectId)).length;
   const humanReach = humans.map((u) => reach.get(u.id)!);
 
+  const theirSessions = db
+    .select({ id: focusSessions.id })
+    .from(focusSessions)
+    .where(inArray(focusSessions.trackId, ids));
+  const waiting = and(
+    eq(proposals.status, ProposalStatus.PENDING),
+    or(
+      inArray(proposals.sessionId, theirSessions),
+      and(eq(proposals.targetType, "track"), inArray(proposals.targetId, ids)),
+      inArray(drizzleSql`${proposals.data}->'data'->>'trackId'`, ids)
+    )
+  );
   const [requests] = await db
     .select({ n: count })
     .from(proposals)
-    .where(
-      and(
-        eq(proposals.status, ProposalStatus.PENDING),
-        or(
-          inArray(
-            proposals.sessionId,
-            sessions.map((s) => s.id)
-          ),
-          and(
-            eq(proposals.targetType, "track"),
-            inArray(proposals.targetId, ids)
-          ),
-          inArray(drizzleSql`${proposals.data}->'data'->>'trackId'`, ids)
-        )
-      )
-    );
-  // THE reader of what a session made (its `produced` links, its artifacts and
-  // its delivered slots). It answers by session id: again, only numbers leave.
-  const made = new Set(
-    [...(await listOutputsForSessions(db, sessions)).values()]
-      .flatMap((o) => o.outputs)
-      .filter((o) => o.kind === "entity" && isUuid(o.refId))
-      .map((o) => o.refId)
+    .where(waiting);
+  // The key's reach in SQL, then THE rule of who may see a request.
+  const reachedRequests = await db
+    .select({ id: proposals.id })
+    .from(proposals)
+    .where(and(waiting, scoped.predicate(proposals)));
+  const visibleRequests = await visibleProposalIds(
+    reachedRequests.map((r) => r.id),
+    actor.userId
   );
+  // What the sessions made, as the shared reader of a session's outputs
+  // (`joinSessionOutputs`) has it: the artifacts and the `produced` links. A
+  // delivered slot only names one of those. Counted in the database: a goal's
+  // records have no bound.
   const filedHere = and(
-    inArray(entities.id, [...made]),
+    or(
+      inArray(
+        drizzleSql`${entities.id}::text`,
+        db
+          .select({ id: artifacts.refId })
+          .from(artifacts)
+          .where(
+            and(
+              eq(artifacts.kind, "entity"),
+              inArray(artifacts.sessionId, theirSessions)
+            )
+          )
+      ),
+      inArray(
+        drizzleSql`${entities.id}::text`,
+        db
+          .select({ id: links.toId })
+          .from(links)
+          .where(
+            and(
+              eq(links.fromType, "session"),
+              eq(links.linkType, "produced"),
+              eq(links.toType, "entity"),
+              inArray(
+                links.fromId,
+                db
+                  .select({ id: drizzleSql<string>`${focusSessions.id}::text` })
+                  .from(focusSessions)
+                  .where(inArray(focusSessions.trackId, ids))
+              )
+            )
+          )
+      )
+    ),
     isNull(entities.deletedAt),
     inArray(
       entities.id,
@@ -440,10 +514,15 @@ export async function previewGoalMove(input: {
         inArray(links.fromId, ids)
       )
     );
-  const workers = await listEnabledWorkers({
+  const workers = await countGoalWorkers(ids);
+  const visibleWorkers = await listEnabledWorkers({
     userId: actor.userId,
     trackIds: ids,
   });
+  const unseen = {
+    requests: requests!.n - visibleRequests.size,
+    workers: workers - visibleWorkers.length,
+  };
 
   const seatsWithout = without(seats.map((s) => s.id));
   return {
@@ -452,12 +531,10 @@ export async function previewGoalMove(input: {
     to: named(to),
     subGoals: moved.filter((g) => g.id !== track.id).map(named),
     sessions: {
-      total: sessions.length,
-      open: sessions.filter((s) =>
-        OPEN_SESSION_STATUSES.some((open) => open === s.status)
-      ).length,
-      notVisible: sessions.length - readableSessions!.n,
-      others: othersSessions.length,
+      total: sessionTotal,
+      open: sum(sessions, "open"),
+      notVisible: sessionTotal - readableSessions!.n,
+      others: sum(othersSessions, "total"),
       ownersWithoutAccess: without(sessionOwners),
     },
     cut: {
@@ -470,8 +547,8 @@ export async function previewGoalMove(input: {
         .filter((c) => names(c.check.params, fromId))
         .map((c) => ({ goalId: g.id, key: c.key, statement: c.statement }))
     ),
-    workers: workers.length,
-    pendingRequests: requests!.n,
+    workers: { total: workers, notVisible: unseen.workers },
+    pendingRequests: { total: requests!.n, notVisible: unseen.requests },
     recordsFiled: {
       total: records!.n,
       notVisible: records!.n - readableRecords!.n,
@@ -491,6 +568,6 @@ export async function previewGoalMove(input: {
         ? [{ kind: "seats_without_access" as const, people: seatsWithout }]
         : []),
     ],
-    leftOut: GOAL_MOVE_LEFT_OUT,
+    leftOut: goalMoveLeftOut(unseen),
   };
 }

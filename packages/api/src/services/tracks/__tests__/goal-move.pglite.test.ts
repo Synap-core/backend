@@ -9,19 +9,16 @@
  *   - a preview for someone who cannot edit both projects, or that says
  *     whether a project out of sight exists;
  *   - a preview that writes.
- *
- * Stubbed: the worker list (its own suites prove it); what is asserted is the
- * goals it is asked about.
+ *   - a request or a worker out of sight told as seen, or left out silently;
+ *   - a space named to a key that does not reach it;
+ *   - a goal too big to count.
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
 vi.setConfig({ testTimeout: 60_000 });
 
-const h = vi.hoisted(() => ({
-  db: undefined as unknown,
-  workersAskedFor: [] as string[][],
-}));
+const h = vi.hoisted(() => ({ db: undefined as unknown }));
 
 vi.mock("@synap/database", async (importOriginal) => {
   const mocked = {
@@ -31,21 +28,20 @@ vi.mock("@synap/database", async (importOriginal) => {
   Object.defineProperty(mocked, "db", { get: () => h.db, enumerable: true });
   return mocked;
 });
-vi.mock("../../playbooks/workers.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  listEnabledWorkers: async (input: { trackIds: string[] }) => {
-    h.workersAskedFor.push(input.trackIds);
-    return [{ ruleId: "worker" }];
-  },
-}));
 
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import * as schema from "@synap/database/schema";
+import { grantOfScope, runWithGrant } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { tracksRouter } from "../../../routers/tracks.js";
 import {
-  GOAL_MOVE_LEFT_OUT,
+  workerEnablementKey,
+  workerSeedTemplate,
+} from "../../playbooks/playbook-activators.js";
+import { RULE_CATEGORY } from "../../rules/index.js";
+import {
+  GOAL_MOVE_BLOCKS_LEFT_OUT,
   GOAL_MOVE_PROJECT_NOT_FOUND_ERROR,
   GOAL_MOVE_SAME_PROJECT_ERROR,
   GOAL_MOVE_VIEW_ONLY_ERROR,
@@ -133,6 +129,58 @@ const seat = (trackId: string, principalId: string, role: string) =>
   q(
     `insert into track_participants (id, track_id, principal_kind, principal_id, role, decided_by) values ($1,$2,'person',$3,$4,$5)`,
     [randomUUID(), trackId, principalId, role, U]
+  );
+
+/** A worker of a playbook of `space`, enabled on the goal. */
+async function worker(trackId: string, space: string) {
+  const playbookId = randomUUID();
+  await q(
+    `insert into playbooks (id, name, status, workspace_id, subject_profile, created_by) values ($1,'Weekly','active',$2,'{}'::jsonb,$3)`,
+    [playbookId, space, OLD_ONLY]
+  );
+  const seed = {
+    template: workerSeedTemplate(playbookId),
+    key: workerEnablementKey({
+      activatorKey: "schedule:0 9 * * 1",
+      projectId: FROM,
+      trackId,
+    }),
+    hash: "h",
+  };
+  await q(
+    `insert into skills (id, user_id, workspace_id, name, category, metadata) values ($1,$2,$3,'Weekly',$4,$5::jsonb)`,
+    [
+      randomUUID(),
+      OLD_ONLY,
+      space,
+      RULE_CATEGORY,
+      JSON.stringify({ rule: { intent: "Weekly", seed } }),
+    ]
+  );
+}
+
+/** A request, waiting unless said otherwise, filed for `asker`. */
+const request = (
+  targetType: string,
+  targetId: string,
+  opts: {
+    status?: string;
+    sessionId?: string;
+    data?: Record<string, unknown>;
+    asker?: string;
+  } = {}
+) =>
+  q(
+    `insert into proposals (id, target_type, target_id, proposal_type, status, session_id, data, created_by) values ($1,$2,$3,'x',$4,$5,$6::jsonb,$7)`,
+    [
+      randomUUID(),
+      targetType,
+      targetId,
+      opts.status ?? "pending",
+      opts.sessionId ?? null,
+      JSON.stringify({ sourceId: opts.asker ?? U, data: opts.data ?? {} }),
+      opts.asker ?? U,
+    ]
   );
 
 beforeAll(async () => {
@@ -295,32 +343,13 @@ describe("what a move would change", () => {
       { link: true },
       { workspaceId: HIDDEN_SPACE, owner: OLD_ONLY }
     );
-    const request = (
-      status: string,
-      targetType: string,
-      targetId: string,
-      sessionId: string | null,
-      data: unknown = {}
-    ) =>
-      q(
-        `insert into proposals (id, target_type, target_id, proposal_type, status, session_id, data, created_by) values ($1,$2,$3,'x',$4,$5,$6::jsonb,$7)`,
-        [
-          randomUUID(),
-          targetType,
-          targetId,
-          status,
-          sessionId,
-          JSON.stringify(data),
-          U,
-        ]
-      );
-    await request("pending", "track", leaf, null);
-    await request("pending", "entity", randomUUID(), mine);
-    await request("pending", "focus_session", randomUUID(), null, {
-      data: { trackId: child },
-    });
-    await request("approved", "track", root, null);
-    await request("pending", "track", aside, null);
+    await request("track", leaf);
+    await request("entity", randomUUID(), { sessionId: mine });
+    await request("focus_session", randomUUID(), { data: { trackId: child } });
+    await request("track", root, { status: "approved" });
+    await request("track", aside);
+    await worker(child, OLD_SPACE);
+    await worker(aside, OLD_SPACE);
 
     const everything = async () =>
       JSON.stringify(
@@ -356,18 +385,15 @@ describe("what a move would change", () => {
       checksOnOldProject: [
         { goalId: root, key: "ten", statement: "Ten notes" },
       ],
-      workers: 1,
-      pendingRequests: 3,
+      workers: { total: 1, notVisible: 0 },
+      pendingRequests: { total: 3, notVisible: 0 },
       recordsFiled: { total: 4, notVisible: 1 },
       homeSurfaces: 1,
       people: { lose: 1, gain: 1 },
       blockers: [],
-      leftOut: GOAL_MOVE_LEFT_OUT,
+      leftOut: [GOAL_MOVE_BLOCKS_LEFT_OUT],
     });
     expect(seen.subGoals.map((g) => g.id).sort()).toEqual([child, leaf].sort());
-    expect([...h.workersAskedFor.at(-1)!].sort()).toEqual(
-      [root, child, leaf].sort()
-    );
     // Two spaces are cut; the one out of sight is a number, never a name.
     expect(seen.cut.spaces).toEqual({
       total: 2,
@@ -401,9 +427,91 @@ describe("what a move would change", () => {
         spaces: { total: 0, named: [] },
         mainGoal: false,
       },
-      pendingRequests: 0,
+      pendingRequests: { total: 0, notVisible: 0 },
+      workers: { total: 0, notVisible: 0 },
       recordsFiled: { total: 0, notVisible: 0 },
       blockers: [],
+    });
+  });
+});
+
+describe("what this reader cannot open", () => {
+  it("waiting requests: in the total, and told in words", async () => {
+    const root = await goal("Requests");
+    await request("track", root);
+    await request("track", root, { asker: OLD_ONLY });
+    await request("entity", randomUUID(), {
+      sessionId: await session(root, "closed", OLD_ONLY),
+      asker: OLD_ONLY,
+    });
+    const seen = await preview(root);
+    expect(seen.pendingRequests).toEqual({ total: 3, notVisible: 2 });
+    expect(seen.leftOut).toEqual([
+      GOAL_MOVE_BLOCKS_LEFT_OUT,
+      "2 waiting requests move with the goal and you cannot open them.",
+    ]);
+  });
+
+  it("workers: in the total, and told in words", async () => {
+    const root = await goal("Workers");
+    await worker(root, OLD_SPACE);
+    await worker(root, HIDDEN_SPACE);
+    await worker(await goal("Another"), HIDDEN_SPACE);
+    const seen = await preview(root);
+    expect(seen.workers).toEqual({ total: 2, notVisible: 1 });
+    expect(seen.leftOut).toEqual([
+      GOAL_MOVE_BLOCKS_LEFT_OUT,
+      "1 worker moves with the goal and you cannot open it.",
+    ]);
+  });
+
+  it("a space the key does not reach: counted, never named", async () => {
+    const root = await goal("Key");
+    await link(["track", root], "advances", ["workspace", CUT_SPACE]);
+    const limitedTo = (workspaceIds: string[]) =>
+      runWithGrant(grantOfScope({ permissions: ["*"], workspaceIds }), () =>
+        preview(root)
+      );
+    const named = [{ id: CUT_SPACE, name: "Cut" }];
+    expect(
+      (await limitedTo([OLD_SPACE, NEW_SPACE, CUT_SPACE])).cut.spaces
+    ).toEqual({ total: 1, named });
+    expect((await limitedTo([OLD_SPACE, NEW_SPACE])).cut.spaces).toEqual({
+      total: 1,
+      named: [],
+    });
+    // A key bound to one space, with no grant.
+    const bound = tracksRouter.createCaller({
+      authenticated: true,
+      userId: U,
+      keyWorkspaceId: OLD_SPACE,
+    } as never);
+    expect(
+      (await bound.movePreview({ id: root, toProjectId: TO })).cut.spaces
+    ).toEqual({ total: 1, named: [] });
+  });
+});
+
+describe("a big goal", () => {
+  it("counts more records than one query can name", async () => {
+    const MANY = 66_000;
+    const root = await goal("Big");
+    const by = await session(root);
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title) select gen_random_uuid(), $1, $2, 'note', 'bulk' from generate_series(1, ${MANY})`,
+      [U, OLD_SPACE]
+    );
+    await q(
+      `insert into links (id, from_type, from_id, link_type, to_type, to_id, state) select gen_random_uuid(), 'session', $1, 'produced', 'entity', id::text, 'active' from entities where title = 'bulk'`,
+      [by]
+    );
+    await q(
+      `insert into relations (id, user_id, source_entity_id, target_entity_id, type) select gen_random_uuid(), $1, id, $2, 'belongs_to_project' from entities where title = 'bulk'`,
+      [U, FROM]
+    );
+    expect((await preview(root)).recordsFiled).toEqual({
+      total: MANY,
+      notVisible: 0,
     });
   });
 });

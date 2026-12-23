@@ -198,6 +198,7 @@ export const tracksRouter = router({
         trackId: input.id,
         toProjectId: input.toProjectId,
         actor: actorOf(ctx),
+        keyWorkspaceId: ctx.keyWorkspaceId,
       })
     ),
 
