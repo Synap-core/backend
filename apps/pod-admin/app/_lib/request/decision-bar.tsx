@@ -105,7 +105,8 @@ export function DecisionBar({
    */
   verbs?: {
     approve: string;
-    reject: string;
+    /** Absent: Reject keeps its own word (an import words only Approve). */
+    reject?: string;
     /** Why the reader cannot approve (the verb waits, Refuse stays). */
     blocked?: string | null;
   } | null;
