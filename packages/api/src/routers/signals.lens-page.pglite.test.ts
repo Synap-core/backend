@@ -348,8 +348,8 @@ beforeAll(async () => {
   await notify(
     "connector.sync.failed",
     "data",
-    "connector",
-    null,
+    "entity",
+    randomUUID(),
     "Gmail sync failed"
   );
   // System health, twice (status banner, never Blocking).

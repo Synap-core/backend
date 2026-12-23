@@ -181,13 +181,14 @@ describe("a failed rollback asks; a rolled-back update is news", () => {
       openQuestionSessionIds: new Set(),
     }).needsYou;
 
-  it("rollback_failed → its own type: counted, never expires", async () => {
+  it("rollback_failed → its own type: never expires; no target, so a status", async () => {
     const type = await sentFor("rollback_failed");
     expect(type).toBe(POD_UPDATE_ROLLBACK_FAILED_NOTIFICATION_TYPE);
     expect(getNotificationDef(type)).toBeTruthy(); // create() would skip it
     expect(needsYouRole(type)).toBe("item");
     expect(getNotificationDef(type)!.expiresAfterMs).toBeUndefined();
-    expect(counted(type)).toBe(1);
+    // Nothing on the pod to open for it (decision ff90e1a7): not a card.
+    expect(counted(type)).toBe(0);
   });
 
   it("rolled_back and failed stay news: not counted, they expire", async () => {

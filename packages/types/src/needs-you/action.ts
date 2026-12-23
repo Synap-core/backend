@@ -35,6 +35,8 @@ const CARD_DOORS = [
   "access-request:allow",
   "invite:accept",
   "goals:convert",
+  /** The row's own `target` (an object-nav address), opened as it is. */
+  "target:open",
 ] as const;
 
 export type NeedsYouDoor = CannotRunReasonDoor | (typeof CARD_DOORS)[number];
