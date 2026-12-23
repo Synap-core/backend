@@ -552,7 +552,12 @@ export async function applyTemplateNames<T = undefined>(
           await tx
             .update(views)
             .set({ name: c.to, updatedAt: new Date() })
-            .where(eq(views.id, c.rowId));
+            .where(
+              and(
+                eq(views.id, c.rowId),
+                eq(views.userId, opts.userId)
+              )
+            );
         } else {
           await tx
             .update(playbooks)
