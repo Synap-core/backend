@@ -513,8 +513,6 @@ export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
     // Frame contract 57: a placed cell's config is the space's, and only a
     // frame of ours may ask as a page it draws. A page or a third-party cell
     // that could ask as another page would read past its own declaration.
-    "cellInstances.get",
-    "page.read",
   ]);
 
 /** True only for a read a Synap bundle alone may make. */
