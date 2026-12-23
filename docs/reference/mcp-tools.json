@@ -8,7 +8,7 @@
     "group": "Which listing group the tool belongs to: 'entry' tools are listed to every key; other groups are listed to an entry-profile key once unlocked with synap_load_skill('tools:<group>'). A group narrows listing only and is not a permission.",
     "scopes": "Tool definitions declare no required API key scopes. Scope checks (mcp.read / mcp.write) run inside the handlers when a tool is called."
   },
-  "toolCount": 144,
+  "toolCount": 145,
   "entryTools": [
     "synap_ask",
     "synap_orient",
@@ -82,6 +82,7 @@
     ],
     "schema": [
       "synap_define_role",
+      "synap_define_relation",
       "synap_define_kind",
       "synap_retire_field",
       "synap_change_lifecycle_options",
@@ -3125,6 +3126,93 @@
           }
         },
         "required": ["slug", "displayName", "workspaceId"]
+      }
+    },
+    {
+      "name": "synap_define_relation",
+      "title": "Define relation type",
+      "group": "schema",
+      "annotations": {
+        "title": "Define relation type",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "description": "Add a RELATION TYPE to a space that already exists (a link's meaning, e.g. supports / contradicts), so link_entities and capture relations[] can name it. Read the space's types first (synap_list_profiles relationTypes). Slug-idempotent: an existing slug in that space has its label, description and direction updated; nothing else is touched. Governed like any schema change: 'proposed' is success. For a NEW space, declare relationDefs on the plan's `workspaces[]` step instead. isDirectional false = symmetric (A same_as B = B same_as A); `inverseLabel` is how the link reads from the other end.",
+      "parameters": [
+        {
+          "name": "workspaceId",
+          "type": "string",
+          "required": true,
+          "description": "The space that owns the type."
+        },
+        {
+          "name": "slug",
+          "type": "string",
+          "required": true,
+          "description": "Lowercase letters, digits and underscores, starting with a letter: supports, same_as."
+        },
+        {
+          "name": "displayName",
+          "type": "string",
+          "required": true,
+          "description": "How the link reads from its source: 'supports'."
+        },
+        {
+          "name": "inverseLabel",
+          "type": "string",
+          "required": false,
+          "description": "How it reads from its target: 'supported by'. Omit for a symmetric type."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "required": false,
+          "description": "When to use it."
+        },
+        {
+          "name": "isDirectional",
+          "type": "boolean",
+          "required": false,
+          "description": "Default true; false when A→B means the same as B→A."
+        },
+        {
+          "name": "sessionId",
+          "type": "string",
+          "required": false,
+          "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error."
+        }
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "The space that owns the type."
+          },
+          "slug": {
+            "type": "string",
+            "description": "Lowercase letters, digits and underscores, starting with a letter: supports, same_as."
+          },
+          "displayName": {
+            "type": "string",
+            "description": "How the link reads from its source: 'supports'."
+          },
+          "inverseLabel": {
+            "description": "How it reads from its target: 'supported by'. Omit for a symmetric type.",
+            "type": "string"
+          },
+          "description": { "description": "When to use it.", "type": "string" },
+          "isDirectional": {
+            "description": "Default true; false when A→B means the same as B→A.",
+            "type": "boolean"
+          },
+          "sessionId": {
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "type": "string"
+          }
+        },
+        "required": ["workspaceId", "slug", "displayName"]
       }
     },
     {
@@ -15674,7 +15762,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Propose a CORRECTION to an existing rule — the governed edit door, the same one the app's rule editor uses. Reach for it when a rule you (or anyone) wrote no longer matches the facts: change its wording, its WHEN/WHERE/THEN, its scope or its review date. Never delete-and-recreate a rule to change it — that loses its id, its run history and its lineage.\nFULL SHAPE, not a patch: send the rule as it should be stored. `intent` and `scope` are REQUIRED and replace the stored ones (send the old wording/scope unchanged if you are only fixing the sentence). `expiresAt` and `sentence` have THREE states: omit to KEEP the stored value, `null` to CLEAR it (a `null` sentence makes the rule prose-only and retires its automation), a value to REPLACE it. `draft` defaults to false — editing a draft rule therefore ACTIVATES it, which recompiles the sentence and is refused by clause if it still has a hole; pass `draft: true` to keep it a draft.\n`ruleId`: the `ruleId` on synap_create_rule's receipt. If that create came back `proposed`, call synap_get_proposal with its proposalId after a person approved it — the id is `data.materialized.ruleId`. There is no dedicated rule listing on MCP. A workspace rule is only found under its workspace (pass its `workspaceId`); `not_found` means no rule with that id is visible to you.\nRefusals are the same as synap_create_rule's: status='denied' with `failure.clause` (WHEN | WHERE | THEN) — fix that clause and resend.\nGoverned like every write: status='proposed' is SUCCESS, not an error — nothing changes until a person approves it. Surface the returned link as a markdown link and never report a proposed edit as already in effect.",
+      "description": "Propose a CORRECTION to an existing rule — the governed edit door, the same one the app's rule editor uses. Reach for it when a rule you (or anyone) wrote no longer matches the facts: change its wording, its WHEN/WHERE/THEN, its scope or its review date. Never delete-and-recreate a rule to change it — that loses its id, its run history and its lineage.\nFULL SHAPE, not a patch: send the rule as it should be stored. `intent` and `scope` are REQUIRED and replace the stored ones (send the old wording/scope unchanged if you are only fixing the sentence). `expiresAt` and `sentence` have THREE states: omit to KEEP the stored value, `null` to CLEAR it (a `null` sentence makes the rule prose-only and retires its automation), a value to REPLACE it. `draft` defaults to false — editing a draft rule therefore ACTIVATES it, which recompiles the sentence and is refused by clause if it still has a hole; pass `draft: true` to keep it a draft.\n`ruleId`: the `ruleId` on synap_create_rule's receipt. If that create came back `proposed`, call synap_get_proposal with its proposalId after a person approved it — the id is `data.materialized.ruleId`. There is no dedicated rule listing on MCP. A workspace rule is only found under its workspace (pass its `workspaceId`); `not_found` means no rule with that id is visible to you.\nRefusals are the same as synap_create_rule's: status='denied' with `failure.clause` (WHEN | WHERE | THEN) — fix that clause and resend.\nGoverned like every write: status='proposed' is SUCCESS, not an error — the approved rule stays in use until a person approves the edit. Surface the returned link as a markdown link and never report a proposed edit as already in effect.",
       "parameters": [
         {
           "name": "reasoning",
@@ -16497,7 +16585,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Revise an existing skill on this pod — its `body` (the teaching prose), `description` or `name`, and for a CODE skill its `code`, `parameters`, `timeoutSeconds` and `requiredTools` — by `slug` or `id`. Use it when a skill goes stale or its code breaks; never create a twin under another name or slug. Governed like every write: status='proposed' is success. An agent rewrite of a skill's body, and any change to what a code skill runs (code, parameters, timeout, a tool added to requiredTools), leaves it UNAPPROVED until the owner approves it again — do not report it as live; synap_list_capabilities shows it `not_enabled`.",
+      "description": "Revise an existing skill on this pod — its `body` (the teaching prose), `description` or `name`, and for a CODE skill its `code`, `parameters`, `timeoutSeconds` and `requiredTools` — by `slug` or `id`. Use it when a skill goes stale or its code breaks; never create a twin under another name or slug. Governed like every write: status='proposed' is success. On an APPROVED skill, an agent's edit of the body, of what its code runs (code, parameters, timeout, a tool added to requiredTools) or of who it reaches always stays proposed: the approved version stays in use until a person approves the edit — do not report it as live.",
       "parameters": [
         {
           "name": "reasoning",

@@ -26,7 +26,7 @@ import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { ACCESS_CATALOGS } from "../../../_lib/access/copy";
 import { areaWord } from "../../../_lib/access/access-view";
 import { AccessLevelMark, alarmsOnFull } from "../../../_lib/access/level-mark";
-import { GridFrame } from "../../approvals/_lib/matrix/grid-frame";
+import { GridFrame } from "./grid-frame";
 import { WHO_CAN_CATALOGS } from "./copy";
 import {
   cellView,
@@ -114,7 +114,7 @@ function RowLabel({ row }: { row: AccessGridRow }) {
         <span className="truncate font-medium text-foreground/80">
           {row.label}
         </span>
-        <span className="tabular shrink-0 text-[11px] text-foreground/65">
+        <span className="tabular shrink-0 type-label text-foreground/65">
           {row.count}
         </span>
       </span>
@@ -140,7 +140,7 @@ function RowLabel({ row }: { row: AccessGridRow }) {
         <span className="truncate text-foreground">{row.label}</span>
       )}
       {row.holder?.state === "ended" ? (
-        <span className="shrink-0 rounded-full bg-foreground/[0.06] px-1.5 text-[10.5px] text-foreground/65">
+        <span className="shrink-0 rounded-full bg-foreground/[0.06] px-1.5 type-label text-foreground/65">
           {t("grid.ended")}
         </span>
       ) : null}
@@ -187,7 +187,7 @@ function CellMark({
       />
       {view.partial ? (
         <span
-          className="text-[11px] text-foreground/55"
+          className="type-label text-foreground/55"
           title={ta("access.level.partial")}
         >
           ~

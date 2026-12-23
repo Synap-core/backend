@@ -13,11 +13,6 @@ import type { AppRouter } from "@synap-core/api-types";
 export {
   humanizePrincipal,
   humanizeScope,
-  humanizeTarget,
-  provenanceLabel,
-  ruleProvenance,
-  type HumanizeTargetOptions,
-  type RuleProvenance,
 } from "@synap-core/types/governance-rules";
 
 /** One `governanceRules.list` row, as the router returns it (never a hand mirror). */
@@ -45,7 +40,7 @@ export function connectionName(
 }
 
 /**
- * Build the `connectionLabel` lookup `humanizeTarget` needs, from
+ * Build the `connectionLabel` lookup the shared `humanizeTarget` needs, from
  * `connectors.allConnections`. Keyed by `registryConnectionId` — the id a
  * "connection" rule's `targetPattern` actually holds (the registry row id,
  * not the broker's own `connectionId`/accountHint on the same row).

@@ -1,22 +1,14 @@
 "use client";
 
 /**
- * Governance tab — workspace AI governance settings.
- *
- * Form: driven by useConfigForm + ConfigForm (headless + HeroUI renderer).
- * Saves the non-auto-approve dials via
+ * The space's approval settings, on its Overview: who may approve, self-service
+ * twins, and whether the AI opens panels without asking. Saved through
  * trpc.workspaces.update → { settings: { aiGovernance: … } }.
  *
- * Three dials that no rung ever read were removed (17 Dec 2026, one path):
- * `allowAgentCreation`, `maxAgentsPerUser` and a space-level
- * `writesRequireProposal` (an agent's own switch lives on the agent). How
- * agents act is the pod's mode (Settings › Approvals) and the rules below.
- *
- * The workspace auto-approve grant (`autoApproveFor`) is NOT edited here — it
- * lives in `governance_rules` and is managed by <GovernanceRulesPanel/> below.
- * It was deliberately removed from this JSONB form: round-tripping the frozen
- * `settings.aiGovernance.autoApproveFor` back through `workspaces.update`
- * re-asserted (REPLACE semantics) stale grants over rules edited via the panel.
+ * What AI work runs without asking is not here: it is the standing rules, on
+ * Exceptions (the space's door). `autoApproveFor` is never round-tripped
+ * through this form: REPLACE semantics would re-assert stale grants over rules
+ * edited there.
  */
 
 import { addToast } from "@heroui/react";
@@ -26,7 +18,6 @@ import { SectionCard } from "../../../components/section-card";
 import type { ConfigFieldSpec } from "../../../../../lib/config-form/types";
 import { useConfigForm } from "../../../../../lib/config-form/useConfigForm";
 import { ConfigForm } from "../../../components/config-form/ConfigForm";
-import { GovernanceRulesPanel } from "./governance-rules-panel";
 import { personError } from "../../../../_lib/person-error";
 
 // ─── Field specs ──────────────────────────────────────────────────────────────
@@ -58,7 +49,7 @@ const GOVERNANCE_FIELDS: ConfigFieldSpec[] = [
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
-interface GovernanceTabProps {
+interface ApprovalSettingsProps {
   ws: {
     id: string;
     name?: string;
@@ -66,7 +57,7 @@ interface GovernanceTabProps {
   };
 }
 
-export function GovernanceTab({ ws }: GovernanceTabProps) {
+export function ApprovalSettings({ ws }: ApprovalSettingsProps) {
   const utils = trpc.useUtils();
 
   const updateMutation = trpc.workspaces.update.useMutation({
@@ -127,19 +118,13 @@ export function GovernanceTab({ ws }: GovernanceTabProps) {
   });
 
   return (
-    <div className="flex flex-col gap-5">
-      {/* Governance form */}
-      <SectionCard
-        title="AI governance"
-        hint="Controls how AI agents operate in this space."
-      >
-        <div className="pt-1">
-          <ConfigForm fields={GOVERNANCE_FIELDS} form={form} />
-        </div>
-      </SectionCard>
-
-      {/* Standing rules — the revocable "always approve for X" ledger */}
-      <GovernanceRulesPanel workspaceId={ws.id} workspaceName={ws.name} />
-    </div>
+    <SectionCard
+      title="AI governance"
+      hint="Controls how AI agents operate in this space."
+    >
+      <div className="pt-1">
+        <ConfigForm fields={GOVERNANCE_FIELDS} form={form} />
+      </div>
+    </SectionCard>
   );
 }

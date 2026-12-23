@@ -170,6 +170,8 @@ const UpdateRuleResponseSchema = z.union([
     status: z.literal("proposed"),
     proposalId: z.string(),
     scopeNote: z.string().optional(),
+    /** Present when an approved version stays in use meanwhile. */
+    note: z.string().optional(),
   }),
 ]);
 
@@ -299,7 +301,7 @@ export function registerRulesRoutes(app: HubHono): void {
     tags: ["Rules"],
     summary: "Edit a rule (governed)",
     description:
-      'Governed full-shape edit — the same door `skills.updateRule` calls. Send the rule as it should be stored: `intent` and `scope` are required and REPLACE the stored ones; `expiresAt` / `sentence` are three-state (a value sets, `null` clears, absent keeps the stored one); `draft: false` (the default) activates a draft by recompiling it. A `{status:"proposed", proposalId}` body is a SUCCESS (HTTP 200) — an agent\'s edit is queued for review and nothing changes until a person approves it. A rule the caller cannot see is a 404. `{status:"denied"}` (with `failure.clause` when the compiler refused) is a 403.',
+      'Governed full-shape edit — the same door `skills.updateRule` calls. Send the rule as it should be stored: `intent` and `scope` are required and REPLACE the stored ones; `expiresAt` / `sentence` are three-state (a value sets, `null` clears, absent keeps the stored one); `draft: false` (the default) activates a draft by recompiling it. A `{status:"proposed", proposalId}` body is a SUCCESS (HTTP 200) — an agent\'s edit is queued for review and the approved version stays in use until a person approves it. A rule the caller cannot see is a 404. `{status:"denied"}` (with `failure.clause` when the compiler refused) is a 403.',
     request: {
       params: z.object({ id: z.string().uuid() }),
       body: UpdateRuleBodySchema,

@@ -137,7 +137,7 @@ beforeEach(() => {
 });
 
 describe("PATCH /agent-skills/:slug — governed through skills.update", () => {
-  it("an AGENT rewrite of an approved skill's body lands UNAPPROVED, never silently live", async () => {
+  it("an AGENT rewrite of an approved skill's body asks the gate to hold it, and never lands approved", async () => {
     const app = buildApp({ userId: USER, agentUserId: AGENT });
     const res = await app.request(
       "/agent-skills/house-style",
@@ -149,6 +149,7 @@ describe("PATCH /agent-skills/:slug — governed through skills.update", () => {
     expect(h.permCalls[0]).toMatchObject({
       subjectType: "skill",
       action: "update",
+      forcePropose: true,
     });
     expect(h.sets).toHaveLength(1);
     expect(h.sets[0]).toMatchObject({
@@ -169,6 +170,7 @@ describe("PATCH /agent-skills/:slug — governed through skills.update", () => {
     expect(await res.json()).toMatchObject({
       status: "proposed",
       proposalId: "prop-1",
+      note: expect.stringContaining("the approved version stays in use"),
     });
     expect(h.sets).toHaveLength(0);
   });

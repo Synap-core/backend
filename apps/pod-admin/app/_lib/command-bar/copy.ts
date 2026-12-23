@@ -7,6 +7,14 @@
 import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
+  // Pod admin's own items in the ⌘K bar (frame contract 59, `host-items.ts`).
+  "item.theme.light": "Switch to light mode",
+  "item.theme.dark": "Switch to dark mode",
+  "item.theme.system": "Use the device’s light or dark mode",
+  "item.theme.group": "Appearance",
+  "item.theme.keywords": "theme,appearance,mode,light,dark",
+  "item.apps": "Your apps",
+  "item.pinned": "Pinned",
   "group.open": "Open",
   "group.startWork": "Start work",
   "group.keep": "Keep",
@@ -101,6 +109,13 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
+  "item.theme.light": "Passer en mode clair",
+  "item.theme.dark": "Passer en mode sombre",
+  "item.theme.system": "Suivre le mode clair ou sombre de l’appareil",
+  "item.theme.group": "Apparence",
+  "item.theme.keywords": "thème,apparence,mode,clair,sombre",
+  "item.apps": "Vos applications",
+  "item.pinned": "Épinglé",
   "group.open": "Ouvrir",
   "group.startWork": "Démarrer un travail",
   "group.keep": "Garder",

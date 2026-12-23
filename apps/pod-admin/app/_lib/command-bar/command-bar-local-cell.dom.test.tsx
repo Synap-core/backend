@@ -304,6 +304,7 @@ const resolved = (isOpen: boolean) => (
       usePageContextSeam={() => CONTEXT}
       useScopeSeam={(page) => page}
       usePagesSeam={() => []}
+      useItemsSeam={() => ({ items: [], run: () => undefined })}
     />
   </LocalPackProvider>
 );

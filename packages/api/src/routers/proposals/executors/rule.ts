@@ -4,6 +4,7 @@ import { db, proposals, eq, transitionProposal } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { registerProposalExecutor } from "../execution-registry.js";
 import { assertApplied, reportApproved } from "./shared.js";
+import { isEditBase } from "../../../services/proposals/edit-base.js";
 import { personIsApproving } from "../../../services/capabilities/skill-born-approved.js";
 
 /**
@@ -280,6 +281,9 @@ export function registerRuleExecutors(): void {
                 personApproved: await personIsApproving(ctx, userId),
               },
             }
+          : {}),
+        ...(isEditBase(innerData.__editBase)
+          ? { editBase: innerData.__editBase }
           : {}),
         ruleId,
         workspaceId: proposal.workspaceId ?? null,

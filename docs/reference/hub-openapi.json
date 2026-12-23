@@ -7458,6 +7458,36 @@
         },
         "required": ["sources", "unavailable"]
       },
+      "ConnectorSourceItems": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "entityId": { "type": "string" },
+                "title": { "type": "string" },
+                "url": { "type": ["string", "null"] },
+                "profileSlug": { "type": ["string", "null"] },
+                "relevanceScore": { "type": ["number", "null"] },
+                "at": { "type": "string" }
+              },
+              "required": [
+                "entityId",
+                "title",
+                "url",
+                "profileSlug",
+                "relevanceScore",
+                "at"
+              ]
+            }
+          },
+          "nextCursor": { "type": ["string", "null"] },
+          "readThrough": { "type": ["string", "null"] }
+        },
+        "required": ["items", "nextCursor", "readThrough"]
+      },
       "ConnectorConnectResult": {
         "type": "object",
         "properties": {
@@ -21051,7 +21081,7 @@
       "post": {
         "tags": ["Capabilities"],
         "summary": "Apply a capability template",
-        "description": "Instantiates a set of {vault secrets · tools · skills} from a config descriptor (inline `definition` or a seed `templateKey`) + `params`. `{{param}}` placeholders are interpolated; each tool/skill is created through the governed routers (proposal-gated — proposal ids are surfaced in `proposals`). Requires hub-protocol.write scope.",
+        "description": "Instantiates a set of {vault secrets · tools · skills} from a config descriptor (inline `definition` or a seed `templateKey`) + `params`. `{{param}}` placeholders are interpolated; each tool/skill is created through the governed routers (proposal-gated — proposal ids are surfaced in `proposals`). An agent's re-apply that changes what an approved skill says, runs or reaches is proposed (`status: \"proposed\"` and a `note` on that skill): the approved version stays in use until a person approves it. Requires hub-protocol.write scope.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -47282,6 +47312,98 @@
         }
       }
     },
+    "/connectors/sources/{sourceConfigId}/items": {
+      "get": {
+        "tags": ["Connectors"],
+        "summary": "What a source brought since you last read it (stateless: pass readThrough back as since)",
+        "parameters": [
+          {
+            "schema": { "type": "string" },
+            "required": true,
+            "name": "sourceConfigId",
+            "in": "path"
+          },
+          {
+            "schema": { "type": "string", "format": "date-time" },
+            "required": false,
+            "name": "since",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string", "minLength": 1, "maxLength": 200 },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "integer", "minimum": 1, "maximum": 100 },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Items newest first, a cursor and what was read through",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorSourceItems"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid cursor",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "Source not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict — a refusal the caller can act on",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "412": {
+            "description": "Precondition failed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Failed to read the source's items",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/connectors/connect": {
       "post": {
         "tags": ["Connectors"],
@@ -66659,7 +66781,7 @@
       "patch": {
         "tags": ["Rules"],
         "summary": "Edit a rule (governed)",
-        "description": "Governed full-shape edit — the same door `skills.updateRule` calls. Send the rule as it should be stored: `intent` and `scope` are required and REPLACE the stored ones; `expiresAt` / `sentence` are three-state (a value sets, `null` clears, absent keeps the stored one); `draft: false` (the default) activates a draft by recompiling it. A `{status:\"proposed\", proposalId}` body is a SUCCESS (HTTP 200) — an agent's edit is queued for review and nothing changes until a person approves it. A rule the caller cannot see is a 404. `{status:\"denied\"}` (with `failure.clause` when the compiler refused) is a 403.",
+        "description": "Governed full-shape edit — the same door `skills.updateRule` calls. Send the rule as it should be stored: `intent` and `scope` are required and REPLACE the stored ones; `expiresAt` / `sentence` are three-state (a value sets, `null` clears, absent keeps the stored one); `draft: false` (the default) activates a draft by recompiling it. A `{status:\"proposed\", proposalId}` body is a SUCCESS (HTTP 200) — an agent's edit is queued for review and the approved version stays in use until a person approves it. A rule the caller cannot see is a 404. `{status:\"denied\"}` (with `failure.clause` when the compiler refused) is a 403.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -66901,7 +67023,8 @@
                       "properties": {
                         "status": { "type": "string", "enum": ["proposed"] },
                         "proposalId": { "type": "string" },
-                        "scopeNote": { "type": "string" }
+                        "scopeNote": { "type": "string" },
+                        "note": { "type": "string" }
                       },
                       "required": ["status", "proposalId"]
                     }
