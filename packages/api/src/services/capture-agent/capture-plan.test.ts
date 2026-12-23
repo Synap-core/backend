@@ -538,3 +538,25 @@ describe("validatePlanOperations — a wait on one arm of a decision", () => {
     ]);
   });
 });
+
+describe("validatePlanOperations — list view types", () => {
+  const list = (viewType: string): CompositeProposalOperation =>
+    ({
+      op: "create_view",
+      ref: "v",
+      name: "Carte de la pensée",
+      viewType,
+      scopeProfileSlugs: ["idea"],
+    }) as unknown as CompositeProposalOperation;
+
+  it("accepts graph and timeline, the types synap_create_view takes", () => {
+    expect(messages([list("graph")])).toEqual([]);
+    expect(messages([list("timeline")])).toEqual([]);
+  });
+
+  it("still refuses a type nobody can create, naming the valid ones", () => {
+    const out = messages([list("hologram")]);
+    expect(out.join("\n")).toMatch(/viewType "hologram" is not valid/);
+    expect(out.join("\n")).toMatch(/graph, timeline/);
+  });
+});
