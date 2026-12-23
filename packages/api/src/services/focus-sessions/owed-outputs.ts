@@ -655,12 +655,13 @@ function uuidArrayParam(ids: readonly string[]): SQL {
  * use): the read the page and the count make when the caller shares none.
  * One loader for both, so this generic file names the dev module once.
  */
-function readBlockingOpenPr(
+export function readBlockingOpenPr(
   userId: string,
-  ids: readonly string[]
+  ids: readonly string[],
+  roster?: boolean
 ): Promise<Set<string>> {
   return import("../dev-loop/open-pr-blocking.js").then((m) =>
-    m.sessionIdsBlockingOpenPr({ userId }, ids)
+    m.sessionIdsBlockingOpenPr({ userId, roster }, ids)
   );
 }
 

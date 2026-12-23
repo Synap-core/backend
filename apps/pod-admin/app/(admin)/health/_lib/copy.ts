@@ -210,6 +210,15 @@ export const en = {
   "holdResume.switchedOff": "Asked to switch the old check off",
   "holdResume.switchedOn": "The old check stays on",
   "holdResume.notChanged": "Couldn’t change this setting",
+  "needsYou.title": "Needs-you projection",
+  "needsYou.hint":
+    "Keeps needs-you in one table and compares it with today’s read; nothing reads the table yet.",
+  "needsYou.failed": "Couldn’t read this setting.",
+  "needsYou.on": "On",
+  "needsYou.off": "Off",
+  "needsYou.lastRun":
+    "Last comparison {time}: {count, plural, =0 {no differences} one {# difference} other {# differences}}.",
+  "needsYou.notChanged": "Couldn’t change this setting",
   "thresholds.show": "Change thresholds",
   "thresholds.hide": "Hide thresholds",
   "thresholds.hint":
@@ -449,6 +458,15 @@ export const fr: Catalog<typeof en> = {
   "holdResume.switchedOff": "Arrêt de l’ancienne vérification demandé",
   "holdResume.switchedOn": "L’ancienne vérification reste active",
   "holdResume.notChanged": "Impossible de modifier ce réglage",
+  "needsYou.title": "Projection de « Pour vous »",
+  "needsYou.hint":
+    "Garde ce qui vous attend dans une seule table et la compare à la lecture actuelle ; rien ne lit encore la table.",
+  "needsYou.failed": "Impossible de lire ce réglage.",
+  "needsYou.on": "Activée",
+  "needsYou.off": "Arrêtée",
+  "needsYou.lastRun":
+    "Dernière comparaison {time} : {count, plural, =0 {aucune différence} one {# différence} other {# différences}}.",
+  "needsYou.notChanged": "Impossible de modifier ce réglage",
   "thresholds.show": "Modifier les seuils",
   "thresholds.hide": "Masquer les seuils",
   "thresholds.hint":

@@ -226,13 +226,18 @@ export function planProposalRevert(
         ?.rowPatches;
       const patches = (stamped ?? []).filter((p) => p.kind === "focus_session");
       if (patches.length > 0) {
-        return creationsPlanFromRecord({ rowPatches: patches });
+        // With it, the edge a goal filing wrote (`recordFilingLink`).
+        const linkIds = (materialized as CompleteMaterializedRecord).linkIds;
+        return creationsPlanFromRecord({
+          rowPatches: patches,
+          ...(linkIds?.length ? { linkIds } : {}),
+        });
       }
       return {
         kind: "unsupported",
         reason: stamped
           ? "Revert of this session update is not supported: it changed nothing, so there is nothing to undo."
-          : "Revert of this session update is not supported: undo restores a session's title, goal, progress, project and goal filing only (a goal filing that also listed its space on the project cannot be undone), and this change also touched something else (or was applied before undo records were kept).",
+          : "Revert of this session update is not supported: undo restores a session's title, goal, progress, project and goal filing only, and this change also touched something else (or was applied before undo records were kept).",
       };
     }
     if (
