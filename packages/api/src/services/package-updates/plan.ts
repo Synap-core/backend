@@ -180,16 +180,39 @@ function summaryHead(planned: PlannedRow[]) {
   };
 }
 
+/**
+ * The person the plan is drawn for. A pod admin updates every space, and is not
+ * in every one: of a space they cannot read, no name and no content is told.
+ * Absent = the pod's own read, shown to nobody.
+ */
+export interface UpdateViewer {
+  userId: string;
+}
+type Readable = (workspaceId: string) => boolean;
+const PRIVATE_SPACE = "A space you are not in";
+
+async function readableBy(viewer: UpdateViewer | undefined): Promise<Readable> {
+  if (!viewer) return () => true;
+  const { getUserWorkspaceIds } =
+    await import("../../utils/workspace-membership.js");
+  const ids = new Set(await getUserWorkspaceIds(viewer.userId));
+  return (id) => ids.has(id);
+}
+
+const nameFor = (p: InstalledPackage, readable: Readable): string =>
+  p.namedBy && !readable(p.namedBy.workspaceId) ? p.namedBy.otherwise : p.name;
+
 /** The full plan of one package: every row, every field, with values. */
 export async function getPackageUpdatePlan(
-  slug: string
+  slug: string,
+  viewer?: UpdateViewer
 ): Promise<PackageUpdatePlan> {
   const installed = await loadInstalledStandaloneRows({ packageSlugs: [slug] });
   if (installed.length === 0) {
     const whole = (await listInstalledPackages()).find(
       (p) => p.slug === slug && packageUpdateComparedBy(p.kind) === "package"
     );
-    if (whole) return wholePackagePlan(whole);
+    if (whole) return wholePackagePlan(whole, await readableBy(viewer));
   }
   const planned = await planPackageRows(slug);
   const fields = planned.flatMap((p) => p.fields);
@@ -258,7 +281,8 @@ export async function spaceDataChanges(
  */
 async function spaceChanges(
   p: InstalledPackage,
-  hasDataChanges: boolean
+  hasDataChanges: boolean,
+  readable: Readable
 ): Promise<NonNullable<PackageUpdatePlan["spaces"]>> {
   if (p.workspaceIds.length === 0 || !p.latestVersion) return [];
   const { db, inArray, workspaces } = await import("@synap/database");
@@ -275,6 +299,23 @@ async function spaceChanges(
     .where(inArray(workspaces.id, p.workspaceIds));
   const out: NonNullable<PackageUpdatePlan["spaces"]> = [];
   for (const ws of spaces) {
+    if (!readable(ws.id)) {
+      out.push({
+        workspaceId: ws.id,
+        name: PRIVATE_SPACE,
+        changes: [
+          {
+            path: "updatePreview.private",
+            label: "What changes here",
+            operation: "update",
+            after:
+              "Not shown: you are not in this space. What its people changed or removed is kept.",
+            valueType: "string",
+          },
+        ],
+      });
+      continue;
+    }
     const rows = spaceUpdatePreviewRows(
       await previewSpaceTemplateUpdate({
         userId: ws.ownerId,
@@ -322,7 +363,8 @@ async function spaceChanges(
 
 /** A whole-package update: its versions, what it changes, its data changes. */
 async function wholePackagePlan(
-  p: InstalledPackage
+  p: InstalledPackage,
+  readable: Readable
 ): Promise<PackageUpdatePlan> {
   if (p.hasUpdate !== true) {
     throw new TRPCError({
@@ -337,7 +379,9 @@ async function wholePackagePlan(
   }
   const items = p.kind === "workspace" ? await spaceDataChanges(p.slug) : [];
   const spaces =
-    p.kind === "workspace" ? await spaceChanges(p, items.length > 0) : [];
+    p.kind === "workspace"
+      ? await spaceChanges(p, items.length > 0, readable)
+      : [];
   // A renderer bundle's release notes: what the newest version brings.
   const notes =
     p.kind === "renderer-bundle"
@@ -350,7 +394,7 @@ async function wholePackagePlan(
     slug: p.slug,
     kind: p.kind,
     comparedBy: "package",
-    name: p.name,
+    name: nameFor(p, readable),
     installedVersion: p.installedVersion,
     latestVersion: p.latestVersion,
     ...(notes.length > 0 ? { notes } : {}),
@@ -416,8 +460,14 @@ async function capabilityActions(
  * `installed` carries every package's verdict, for readers that list the
  * up-to-date ones too (the CLI). A failed read of what is installed throws.
  */
-export async function listPackageUpdates(): Promise<PackageUpdateList> {
-  const packages = await listInstalledPackages();
+export async function listPackageUpdates(
+  viewer?: UpdateViewer
+): Promise<PackageUpdateList> {
+  const readable = await readableBy(viewer);
+  const packages = (await listInstalledPackages()).map((p) => ({
+    ...p,
+    name: nameFor(p, readable),
+  }));
   const updates: PackageUpdateSummary[] = [];
   const unreadable: PackageUpdateList["unreadable"] = [];
 

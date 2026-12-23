@@ -71,6 +71,8 @@ import {
   readOverlayLedger,
   applyTemplateRules,
   templateRulesConverged,
+  baseDefaultsVersion,
+  isSuperseded,
   noteBaseDefaultsAtStart,
   leaveAsIsAtStart,
   finishBootConvergence,
@@ -115,12 +117,14 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
   const baseTemplate = await resolveWorkspaceTemplate("base");
   if (baseTemplate) {
     const stands = { current: 0, waiting: 0, failed: 0 };
+    const older = isSuperseded(baseDefaultsVersion(baseTemplate), rows);
     for (const ws of rows) {
       stands[
         await noteBaseDefaultsAtStart({
           workspaceId: ws.id,
           userId: ws.ownerId,
           base: baseTemplate,
+          older,
         })
       ]++;
     }

@@ -92,6 +92,8 @@ vi.mock("@synap/api", () => ({
   playbookReportConverged: () => true,
   applyTemplateRules: async () => [],
   templateRulesConverged: () => true,
+  baseDefaultsVersion: () => "h-base",
+  isSuperseded: () => false,
   noteBaseDefaultsAtStart: h.noteBaseDefaultsAtStart,
   leaveAsIsAtStart: () => false,
   finishBootConvergence: async () => ({

@@ -1030,6 +1030,8 @@ export interface WorkspaceSettings {
    */
   baseDefaults?: {
     version: string | null;
+    /** Versions the pod moved past: never offered again after a rollback. */
+    superseded?: string[];
     given: {
       automations: string[];
       commands: string[];

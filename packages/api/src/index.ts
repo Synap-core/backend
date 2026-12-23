@@ -832,6 +832,8 @@ export {
 export { overlayDefinitionForIdentifiedBase } from "./services/compose-overlay.js";
 // W4 — the boot pass's base defaults and its stamp channel (one finisher).
 export {
+  baseDefaultsVersion,
+  isSuperseded,
   noteBaseDefaultsAtStart,
   reconcileBaseDefaults,
 } from "./services/template-apply/base-defaults.js";

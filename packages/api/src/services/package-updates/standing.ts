@@ -48,6 +48,7 @@ import { rendererBundleName } from "../renderers/official-renderer-bundle.js";
 import {
   BASE_DEFAULTS_NAME,
   BASE_DEFAULTS_SLUG,
+  isSuperseded,
   latestBaseDefaultsVersion,
   readBaseDefaults,
 } from "../template-apply/base-defaults.js";
@@ -67,6 +68,8 @@ export interface InstalledPackage extends PackageStanding {
   containerIds: string[];
   /** view/skill/automation: the installed rows (the plan compares them). */
   rows: InstalledStandaloneRow[];
+  /** workspace: the space `name` is the name of, and the template's own name. */
+  namedBy?: { workspaceId: string; otherwise: string };
   /** workspace: the space's last template apply did not finish. */
   unfinished?: boolean;
 }
@@ -145,9 +148,11 @@ function baseDefaultsPackages(
   active: Array<{ id: string; settings: unknown }>,
   latestVersion: string | null
 ): InstalledPackage[] {
+  const older = isSuperseded(latestVersion, active);
   return active.map((w) => {
     const installedVersion = readBaseDefaults(w.settings)?.version ?? null;
-    const behind = latestVersion !== null && installedVersion !== latestVersion;
+    const behind =
+      latestVersion !== null && !older && installedVersion !== latestVersion;
     return {
       slug: BASE_DEFAULTS_SLUG,
       kind: "workspace" as const,
@@ -222,6 +227,7 @@ async function workspacePackages(): Promise<InstalledPackage[]> {
         slug,
         kind: "workspace",
         name: w.name,
+        namedBy: { workspaceId: w.id, otherwise: names.get(slug) ?? slug },
         installedVersion: health.installedVersion,
         latestVersion: health.latestVersion,
         ...v,
