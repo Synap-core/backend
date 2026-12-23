@@ -4185,7 +4185,7 @@ export const playbooksRouter = router({
             "Playbook run created as a draft. It belongs to the person and does not start until they accept it in their sessions." +
             (heldBecause ? ` ${PRE_APPROVAL_HELD_LINE[heldBecause]}` : "") +
             handedToLine(handedTo) +
-            runGoalFilingLine(goalFiling),
+            runGoalFilingLine(goalFiling, session.id),
           proposalId: null as string | null,
           ...(goalCriteriaLine ? { goalCriteria: goalCriteriaLine } : {}),
           ...(parentLink ? { parentLink } : {}),
@@ -4203,7 +4203,7 @@ export const playbooksRouter = router({
           "Playbook run started" +
           handedToLine(handedTo) +
           (goalFiling
-            ? `${handedTo ? "" : "."}${runGoalFilingLine(goalFiling)}`
+            ? `${handedTo ? "" : "."}${runGoalFilingLine(goalFiling, session.id)}`
             : ""),
         proposalId: null as string | null,
         ...(goalCriteriaLine ? { goalCriteria: goalCriteriaLine } : {}),

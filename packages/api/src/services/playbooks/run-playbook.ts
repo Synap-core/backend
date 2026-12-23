@@ -166,6 +166,7 @@ import {
 } from "./live-run-of-subject.js";
 import {
   goalForRun,
+  goalRefusedRun,
   recordRunGoalFiling,
   type RunGoalFiling,
 } from "./run-goal-filing.js";
@@ -1868,9 +1869,9 @@ export async function runPlaybook(
         goalCriterionKeys: goalChoice.goal.criterionKeys,
       });
     } catch (err) {
-      // The goal closed or changed since it was read: the run goes on, in none.
+      // The goal ended or changed since it was read: the run goes on, in none.
       logger.warn({ err, playbookId: playbook.id }, "goal of the run refused");
-      goalChoice = { status: "unread" };
+      goalChoice = await goalRefusedRun(goalChoice.goal, input.userId);
     }
   }
   /** A session this call started: its filing recorded and said. */

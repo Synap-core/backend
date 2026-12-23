@@ -226,7 +226,7 @@ export function planProposalRevert(
         ?.rowPatches;
       const patches = (stamped ?? []).filter((p) => p.kind === "focus_session");
       if (patches.length > 0) {
-        // With it, the edge a goal filing wrote (`recordTrackFilingLink`).
+        // With it, the edge a goal filing wrote (`recordFilingLink`).
         const linkIds = (materialized as CompleteMaterializedRecord).linkIds;
         return creationsPlanFromRecord({
           rowPatches: patches,

@@ -1496,11 +1496,12 @@ export async function stampSessionUpdate(args: {
 }
 
 /**
- * The `project --uses--> space` edge a goal filing wrote, on the receipt that
- * already holds the session's columns: one Undo takes both back. Best effort,
+ * An edge a goal filing wrote (`project --uses--> space`, or the session's own
+ * to the goal's project), on the receipt that already holds the session's
+ * columns: one Undo takes both back. Best effort,
  * like {@link stampSessionUpdate}: unrecorded, the edge outlives an Undo.
  */
-export async function recordTrackFilingLink(
+export async function recordFilingLink(
   proposalId: string,
   linkId: string
 ): Promise<void> {
@@ -1509,7 +1510,7 @@ export async function recordTrackFilingLink(
   } catch (err) {
     logger.error(
       { err, proposalId, linkId },
-      "goal filing: the project's space edge was NOT recorded for its undo"
+      "goal filing: an edge it wrote was NOT recorded for its undo"
     );
   }
 }

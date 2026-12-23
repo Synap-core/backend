@@ -52,6 +52,30 @@ vi.mock("@synap/database", async (importOriginal) => ({
   getDb: async () => h.init(),
 }));
 
+/** Runs between the read of the goals and the start that uses it. */
+const meanwhile = vi.hoisted(() => ({
+  act: null as null | (() => Promise<unknown>),
+}));
+vi.mock(
+  "../services/tracks/goals-naming-playbook.js",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("../services/tracks/goals-naming-playbook.js")
+      >();
+    return {
+      ...actual,
+      goalsNamingPlaybook: async (
+        input: Parameters<typeof actual.goalsNamingPlaybook>[0]
+      ) => {
+        const found = await actual.goalsNamingPlaybook(input);
+        await meanwhile.act?.();
+        meanwhile.act = null;
+        return found;
+      },
+    };
+  }
+);
 vi.mock("../services/playbooks/executors/registry.js", () => ({
   resolveExecutor: (ref: string) => ({
     ref,
@@ -94,6 +118,7 @@ import {
   linksUniqueEdgeDdl,
   pgliteAllTablesDdl,
 } from "../__tests__/pglite-ddl.js";
+import { grantOfScope, runWithGrant } from "@synap/database";
 import { runPlaybook } from "../services/playbooks/run-playbook.js";
 import { revertProposalCreations } from "../services/proposals/revert-creations.js";
 import type { Context } from "../types/context.js";
@@ -212,6 +237,9 @@ beforeAll(async () => {
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
   await h.client!.exec(linksUniqueEdgeDdl());
+  await h.client!.exec(
+    `create unique index on channel_members (channel_id, member_id)`
+  );
   await q(
     `insert into users (id, email, name, user_type) values ($1, 'a@x.test', 'Ana', 'human'), ($2, 'b@x.test', 'Ben', 'human')`,
     [PERSON, SOMEONE]
@@ -374,8 +402,23 @@ describe("a run that names no goal", () => {
     expect(filingOf(answer)).toBeUndefined();
   });
 
-  it("a closed goal, or one about another record, is not used", async () => {
-    await goal(await project(HOME), { status: "closed" });
+  it.each(["proposed", "paused", "completed", "archived"])(
+    "a goal that is %s takes no work by itself",
+    async (status) => {
+      await goal(await project(HOME), { status });
+      expect(filingOf(await run())).toBeUndefined();
+    }
+  );
+
+  it.each(["agreed", "ready"])("a goal that is %s does", async (status) => {
+    const trackId = await goal(await project(HOME), { status });
+    expect(filingOf(await run())).toMatchObject({
+      status: "filed",
+      goal: { trackId },
+    });
+  });
+
+  it("a goal about another record is not used", async () => {
     await goal(await project(HOME, PERSON, BOB), { name: "About Bob" });
     const answer = await run({ subjectId: ADA });
     expect(filingOf(answer)).toBeUndefined();
@@ -421,4 +464,187 @@ describe("a run that names no goal", () => {
     expect((await sessionRow(answer.session!.id)).track_id).toBe(trackId);
     expect(await q(`select id from proposals`)).toEqual([]);
   });
+});
+
+describe("a run started with a key that reaches one space only", () => {
+  /** The same person, their key fenced to HOME. */
+  const withKey = <T>(fn: () => Promise<T>) =>
+    runWithGrant(
+      grantOfScope({ permissions: ["*"], workspaceIds: [HOME] }),
+      fn
+    );
+
+  it("two goals fit the person and the key sees one: filed in none, no name, no number", async () => {
+    await goal(await project(HOME), { name: "Near" });
+    await goal(await project(ELSEWHERE), { name: "Far" });
+
+    const answer = await withKey(() => run());
+
+    expect(filingOf(answer)).toEqual({
+      status: "choose",
+      goals: [],
+      unnamed: true,
+    });
+    expect((await sessionRow(answer.session!.id)).track_id).toBeNull();
+    expect(answer.message).toMatch(/More than one goal/);
+    expect(JSON.stringify(answer)).not.toMatch(/Near|Far|"Launch"/);
+    // The person, on the session's page, sees both.
+    const theirs = await tracksRouter
+      .createCaller(ctx)
+      .ofSession({ sessionId: answer.session!.id });
+    expect(
+      (theirs as { goals: Array<{ name: string }> }).goals
+        .map((g) => g.name)
+        .sort()
+    ).toEqual(["Far", "Near"]);
+  });
+
+  it("the one goal is out of the key's reach: not used, not hinted at", async () => {
+    await goal(await project(ELSEWHERE), { name: "Far" });
+    const answer = await withKey(() => run());
+    expect(filingOf(answer)).toBeUndefined();
+    expect(answer.message).toBe("Playbook run started");
+  });
+});
+
+describe("what the Undo changes, said before it", () => {
+  const caller = () => tracksRouter.createCaller(ctx);
+
+  /** A run filed by the pod, with a pass on the check that names it. */
+  async function filedWithPass() {
+    const projectId = await project(HOME);
+    const trackId = await goal(projectId);
+    const answer = await run();
+    const sessionId = answer.session!.id;
+    const [row] = await q<{ criteria: Array<Record<string, unknown>> }>(
+      `select criteria from project_tracks where id = $1`,
+      [trackId]
+    );
+    const held = row!.criteria[0]!;
+    await q(
+      `insert into session_evaluations (id, session_id, user_id, criterion_key, criterion, verdict, evaluator_kind, evaluator_id, attempt, created_at)
+       values ($1, $2, $3, 'held', $4::jsonb, 'pass', 'human', $5, 1, now() - interval '1 minute')`,
+      [
+        randomUUID(),
+        sessionId,
+        PERSON,
+        JSON.stringify({ statement: held.statement, check: held.check }),
+        PERSON,
+      ]
+    );
+    return {
+      projectId,
+      trackId,
+      sessionId,
+      receiptId: filingOf(answer)!.receiptId as string,
+    };
+  }
+  const mark = async (trackId: string) =>
+    (await caller().get({ id: trackId })).criteria.find(
+      (c: { key: string }) => c.key === "held"
+    )!.mark;
+
+  it("a pass nobody accepted: the check opens again", async () => {
+    const { trackId, sessionId, receiptId } = await filedWithPass();
+    // The person is the goal's judge: their pass on the run meets it.
+    expect(await mark(trackId)).toBe("met");
+    expect(await caller().ofSession({ sessionId })).toMatchObject({
+      undo: { reopens: ["Ten were held"], staysMet: [], goalEnded: false },
+    });
+    await undo(receiptId);
+    expect(await mark(trackId)).toBe("not_started");
+  });
+
+  it("an accepted one stays met, without its run", async () => {
+    const { trackId, sessionId, receiptId } = await filedWithPass();
+    await q(
+      `update project_tracks set criteria = jsonb_set(criteria, '{0,acceptance}', $2::jsonb) where id = $1`,
+      [
+        trackId,
+        JSON.stringify({
+          decision: "accepted",
+          by: PERSON,
+          at: new Date().toISOString(),
+        }),
+      ]
+    );
+    expect(await caller().ofSession({ sessionId })).toMatchObject({
+      undo: { reopens: [], staysMet: ["Ten were held"] },
+    });
+    await undo(receiptId);
+    expect(await mark(trackId)).toBe("met");
+  });
+
+  it("the sub-sessions it opened leave with it, and the edges this filing made", async () => {
+    const { projectId, trackId, sessionId, receiptId } = await filedWithPass();
+    const child = async (status: string, track: string | null) => {
+      const id = randomUUID();
+      await q(
+        `insert into focus_sessions (id, user_id, workspace_id, goal, status, project_id, track_id, created_at, updated_at) values ($1, $2, $3, 'Part', $4, $5, $6, now(), now())`,
+        [id, PERSON, HOME, status, projectId, track]
+      );
+      await q(
+        `insert into links (id, from_type, from_id, to_type, to_id, link_type, created_by, created_at) values ($1, 'session', $2, 'session', $3, 'spawned_from', $4, now()), ($5, 'session', $2, 'project', $6, 'targets', $4, now())`,
+        [randomUUID(), id, sessionId, PERSON, randomUUID(), projectId]
+      );
+      return id;
+    };
+    const open = await child("active", trackId);
+    const ended = await child("closed", trackId);
+    const other = await goal(projectId, { name: "Other", template: null });
+    const moved = await child("active", other);
+    const edges = async (id: string) =>
+      (
+        await q(
+          `select id from links where from_id = $1 and to_id = $2 and link_type = 'targets'`,
+          [id, projectId]
+        )
+      ).length;
+    expect(await edges(sessionId)).toBe(1);
+    expect(await caller().ofSession({ sessionId })).toMatchObject({
+      undo: { subSessions: 2 },
+    });
+
+    await undo(receiptId);
+
+    for (const id of [sessionId, open, ended]) {
+      expect(await sessionRow(id)).toMatchObject({
+        track_id: null,
+        project_id: null,
+      });
+      expect(await edges(id)).toBe(0);
+    }
+    expect(await sessionRow(moved)).toMatchObject({
+      track_id: other,
+      project_id: projectId,
+    });
+    expect(await edges(moved)).toBe(1);
+  });
+
+  it("a goal that has ended keeps it: refused, with the reason", async () => {
+    const { trackId, sessionId, receiptId } = await filedWithPass();
+    await q(`update project_tracks set status = 'completed' where id = $1`, [
+      trackId,
+    ]);
+    expect(await caller().ofSession({ sessionId })).toMatchObject({
+      undo: { goalEnded: true },
+    });
+    await expect(undo(receiptId)).rejects.toThrow(/stays there/);
+    expect((await sessionRow(sessionId)).track_id).toBe(trackId);
+  });
+});
+
+it("the one goal ends while the run starts: said so, and the run goes on", async () => {
+  const trackId = await goal(await project(HOME));
+  meanwhile.act = () =>
+    q(`update project_tracks set status = 'completed' where id = $1`, [
+      trackId,
+    ]);
+  const answer = await run();
+  expect(filingOf(answer)).toMatchObject({
+    status: "closed",
+    goal: { trackId },
+  });
+  expect(answer.message).toMatch(/ended while this was starting/);
+  expect((await sessionRow(answer.session!.id)).track_id).toBeNull();
 });

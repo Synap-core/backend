@@ -15,7 +15,7 @@
  * the row patch restores. Filing a session that sits in a space other than the
  * goal's project home also stamps `project --uses--> space`
  * (`stampTrackFilingUses`): when THIS filing wrote that edge, the door records
- * its id on the same receipt ({@link recordTrackFilingLink},
+ * its id on the same receipt ({@link recordFilingLink},
  * `stamp-materialized.ts`) and the Undo takes it back, unless something else
  * needs it since (`safe-revert.ts`).
  *

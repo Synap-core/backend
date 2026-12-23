@@ -6,7 +6,10 @@
  * playbook; or, when several goals do, one press per goal. Nothing to say, or
  * a session that is not the reader's: nothing drawn.
  *
- * Undo is the receipt's own (`proposals.revert`); choosing is the session's
+ * Undo is the receipt's own (`proposals.revert`). When it changes more than
+ * where the run sits (a check that opens again, one that stays met without its
+ * run, sub-sessions), it says so first and asks; a goal that has ended offers
+ * none, and says why. Choosing is the session's
  * update door, with the checks the goal names.
  */
 
@@ -16,6 +19,7 @@ import { trpc } from "../../../../lib/trpc";
 import { objectPage } from "../content/markdown-model";
 import { ObjectPageLink } from "../../beside/beside-door";
 import { ErrorNote, errorDetail } from "../../copy-button";
+import { ConfirmModal } from "../../../(admin)/components/confirm-modal";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
 import { objectViewsT } from "./copy";
 
@@ -35,6 +39,7 @@ export function SessionGoal({
     message: string;
     detail?: string;
   } | null>(null);
+  const [asking, setAsking] = useState(false);
   const taking = useRef(false);
   const pending = revert.isPending || update.isPending;
 
@@ -79,28 +84,39 @@ export function SessionGoal({
   );
 
   if (filing.status === "filed") {
-    const { receiptId } = filing;
+    const { receiptId, undo } = filing;
+    const list = (statements: string[]) =>
+      statements.map((s) => `“${s}”`).join(", ");
+    /** What the Undo changes besides the run's own place. */
+    const effects = [
+      undo?.reopens.length &&
+        t("session.goal.undo.reopens", { list: list(undo.reopens) }),
+      undo?.staysMet.length &&
+        t("session.goal.undo.staysMet", { list: list(undo.staysMet) }),
+      undo?.subSessions &&
+        t("session.goal.undo.subSessions", { n: undo.subSessions }),
+    ].filter((line): line is string => typeof line === "string");
+    const takeOut = () =>
+      take(async () => {
+        const answer = await revert.mutateAsync({ proposalId: receiptId! });
+        if (!answer.success) setFailed({ message: t("session.goal.moved") });
+      });
     return (
       <div className="flex flex-col gap-1.5" data-testid="session-goal">
         <div className="flex flex-wrap items-center gap-2 type-meta text-foreground/75">
           <span className="min-w-0 flex-1">
             {t("session.goal.in")} {goalLink(filing.goal)}
             {receiptId && <>. {t("session.goal.because")}</>}
+            {undo?.goalEnded && <> {t("session.goal.ended")}</>}
           </span>
-          {receiptId && (
+          {receiptId && !undo?.goalEnded && (
             <Button
               size="sm"
               radius="md"
               variant="flat"
               isLoading={pending}
               onPress={() =>
-                void take(async () => {
-                  const answer = await revert.mutateAsync({
-                    proposalId: receiptId,
-                  });
-                  if (!answer.success)
-                    setFailed({ message: t("session.goal.moved") });
-                })
+                effects.length > 0 ? setAsking(true) : void takeOut()
               }
             >
               {t("session.goal.undo")}
@@ -108,9 +124,27 @@ export function SessionGoal({
           )}
         </div>
         {failed && <ErrorNote {...failed} />}
+        <ConfirmModal
+          isOpen={asking}
+          onClose={() => setAsking(false)}
+          onConfirm={() => void takeOut().then(() => setAsking(false))}
+          title={t("session.goal.undo.title", { goal: filing.goal.name })}
+          consequence={
+            <ul className="flex flex-col gap-1.5">
+              {effects.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          }
+          confirmLabel={t("session.goal.undo.confirm")}
+          cancelLabel={t("session.goal.undo.cancel")}
+          confirmColor="primary"
+          isPending={pending}
+        />
       </div>
     );
   }
+  if (filing.goals.length === 0) return null;
 
   return (
     <div className="flex flex-col gap-1.5" data-testid="session-goal">

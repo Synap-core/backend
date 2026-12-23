@@ -3,7 +3,8 @@
  * of it that names no goal could be filed.
  *
  * Nothing is guessed. A goal is listed only when all of this holds:
- *   - it is live, in an active project, and the person may WORK in it (a goal
+ *   - it is agreed, ready or active (a goal still only proposed, or paused,
+ *     takes no work by itself), in an active project, and the person may WORK in it (a goal
  *     they cannot see, or only read, is never listed nor hinted at);
  *   - its template names this playbook for one of its checks (`movedByOf`), and
  *     at least one of those checks is still open;
@@ -25,11 +26,8 @@ import {
   projects,
   projectTracks,
 } from "@synap/database";
-import {
-  LIVE_PROJECT_TRACK_STATUSES,
-  type Playbook,
-  type ProjectTrack,
-} from "@synap/database/schema";
+import type { Playbook, ProjectTrack } from "@synap/database/schema";
+import type { TrackStatus } from "@synap-core/types/units";
 import { AccessContext } from "../../access/context.js";
 import { scopedDb } from "../../access/scoped-db.js";
 import { loadProjectSubjects } from "../../utils/project-subject.js";
@@ -37,6 +35,13 @@ import { openGoalCriteria } from "./goal-run-criteria.js";
 import { movedByOf, playbookNamed } from "./goal-moved-by.js";
 import { goalStartedFrom } from "./goal-template.js";
 import { loadTrackForWrite } from "./tracks-service.js";
+
+/** The statuses in which a goal takes work nobody filed by hand. */
+const TAKES_WORK = [
+  "agreed",
+  "ready",
+  "active",
+] as const satisfies readonly TrackStatus[];
 
 export interface GoalNamingPlaybook {
   trackId: string;
@@ -59,7 +64,7 @@ export async function goalsNamingPlaybook(input: {
   const scoped = scopedDb(AccessContext.from({ userId }));
   const goals = await scoped.findMany<ProjectTrack>(projectTracks, {
     where: and(
-      inArray(projectTracks.status, [...LIVE_PROJECT_TRACK_STATUSES]),
+      inArray(projectTracks.status, [...TAKES_WORK]),
       or(
         isNotNull(projectTracks.playbookId),
         isNotNull(

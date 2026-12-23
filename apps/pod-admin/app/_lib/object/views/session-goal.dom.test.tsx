@@ -62,6 +62,22 @@ vi.mock("@heroui/react", async (importOriginal) => ({
     </button>
   ),
 }));
+vi.mock("../../../(admin)/components/confirm-modal", () => ({
+  ConfirmModal: (p: {
+    isOpen: boolean;
+    consequence: ReactNode;
+    confirmLabel: string;
+    onConfirm: () => void;
+  }) =>
+    p.isOpen ? (
+      <div role="dialog">
+        {p.consequence}
+        <button type="button" onClick={p.onConfirm}>
+          {p.confirmLabel}
+        </button>
+      </div>
+    ) : null,
+}));
 vi.mock("../../beside/beside-door", () => ({
   ObjectPageLink: (p: { href: string; children?: ReactNode }) => (
     <a href={p.href}>{p.children}</a>
@@ -128,6 +144,41 @@ describe("a run's goal on its page", () => {
     };
     show();
     expect(host.textContent).not.toContain(en["session.goal.because"]);
+    expect(host.querySelectorAll("button")).toHaveLength(0);
+  });
+
+  it("an Undo that changes the goal says so first, and sends nothing until confirmed", async () => {
+    h.read = {
+      status: "filed",
+      goal: { trackId: GOAL, name: "Ten interviews" },
+      receiptId: "receipt-1",
+      undo: {
+        goalEnded: false,
+        reopens: ["Ten were held"],
+        staysMet: ["The page is live"],
+        subSessions: 2,
+      },
+    };
+    show();
+    await press(0);
+    const dialog = host.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).toContain("Ten were held");
+    expect(dialog.textContent).toContain("The page is live");
+    expect(dialog.textContent).toContain("2");
+    expect(h.reverted).toEqual([]);
+    await press(1);
+    expect(h.reverted).toEqual([{ proposalId: "receipt-1" }]);
+  });
+
+  it("a goal that has ended offers no Undo, and says why", () => {
+    h.read = {
+      status: "filed",
+      goal: { trackId: GOAL, name: "Ten interviews" },
+      receiptId: "receipt-1",
+      undo: { goalEnded: true, reopens: [], staysMet: [], subSessions: 0 },
+    };
+    show();
+    expect(host.textContent).toContain(en["session.goal.ended"]);
     expect(host.querySelectorAll("button")).toHaveLength(0);
   });
 

@@ -211,9 +211,9 @@ export async function stampTrackFilingUses(args: {
       userId: args.userId,
     });
     if (res.linked && res.linkId && args.receiptId) {
-      const { recordTrackFilingLink } =
+      const { recordFilingLink } =
         await import("../proposals/stamp-materialized.js");
-      await recordTrackFilingLink(args.receiptId, res.linkId);
+      await recordFilingLink(args.receiptId, res.linkId);
     }
     return res.linked;
   } catch (err) {
