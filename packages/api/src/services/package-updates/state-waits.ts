@@ -34,6 +34,7 @@ import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 import { packageUpdateReviewPath } from "@synap-core/types/package-updates";
 
 import { getWorkspaceRole, isPodAdmin } from "../../utils/workspace-role.js";
+import { listInstalledPackages } from "./standing.js";
 import { templateLayersFor } from "../template-apply/template-items.js";
 import { BASE_DEFAULTS_SLUG } from "../template-apply/base-defaults.js";
 
@@ -46,6 +47,8 @@ export const STATE_WAITS_FOR_UPDATE = "STATE_WAITS_FOR_UPDATE";
 export const STATE_WAITS_LIMIT_MS = 5_000;
 /** How long a space's answer (or its failure) is reused by the next refusals. */
 export const STATE_WAITS_KEEP_MS = 30_000;
+/** After one read ran past its limit, a space's lookups are skipped this long. */
+export const STATE_WAITS_SKIP_MS = 60_000;
 
 /** The options a space's waiting update adds, per kind and field. */
 export interface WaitingStates {
@@ -56,6 +59,7 @@ export interface WaitingStates {
 
 const inflight = new Map<string, Promise<WaitingStates | null>>();
 const kept = new Map<string, { at: number; value: WaitingStates | null }>();
+const slow = new Map<string, number>();
 
 async function readWaitingStates(
   workspaceId: string,
@@ -72,6 +76,18 @@ async function readWaitingStates(
   const slug = ws ? (readTemplateState(ws.settings, ws)?.slug ?? null) : null;
   // No template, or Synap's defaults (they add no options): nothing waits.
   if (!slug || slug === BASE_DEFAULTS_SLUG) return { slug: "", added: [] };
+  // Only an update the update page OFFERS for this space can be accepted
+  // there: one read of that page's list (`listInstalledPackages`, the rule
+  // every surface reads). A space that is up to date, where somebody removed
+  // the state, has nothing to accept: the plain refusal stands.
+  const offered = (await listInstalledPackages()).some(
+    (p) =>
+      p.kind === "workspace" &&
+      p.slug === slug &&
+      p.hasUpdate === true &&
+      p.workspaceIds.includes(workspaceId)
+  );
+  if (!offered) return { slug, added: [] };
   const layers = await templateLayersFor({ slug, workspaceId });
   const report = await reconcileWorkspaceFromDefinition({
     validateFlow: unfilteredAiFanoutError,
@@ -103,6 +119,10 @@ export async function waitingStatesOf(
   workspaceId: string,
   userId: string
 ): Promise<WaitingStates | null> {
+  // A read that hung lately: no refusal waits on it again for a while.
+  const slowAt = slow.get(workspaceId);
+  if (slowAt !== undefined && Date.now() - slowAt < STATE_WAITS_SKIP_MS)
+    return null;
   const hit = kept.get(workspaceId);
   if (hit && Date.now() - hit.at < STATE_WAITS_KEEP_MS) return hit.value;
   let read = inflight.get(workspaceId);
@@ -125,6 +145,7 @@ export async function waitingStatesOf(
   let timer: ReturnType<typeof setTimeout> | undefined;
   const limit = new Promise<null>((resolve) => {
     timer = setTimeout(() => {
+      slow.set(workspaceId, Date.now());
       logger.warn(
         { workspaceId, limitMs: STATE_WAITS_LIMIT_MS },
         "Reading the update waiting on a space took too long: the plain refusal stands"

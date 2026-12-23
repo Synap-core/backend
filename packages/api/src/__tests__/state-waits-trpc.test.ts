@@ -33,7 +33,11 @@ const refusal = (refused = true) =>
     "ws-1"
   );
 
+const thrown = { error: null as unknown };
 const router = t.router({
+  viaCaller: t.procedure.use(errorCatchingMiddleware).mutation(() => {
+    throw thrown.error;
+  }),
   write: t.procedure.use(errorCatchingMiddleware).mutation(() => {
     throw refusal();
   }),
@@ -84,6 +88,25 @@ describe("a refused option when an update adds it", () => {
       profileId: "p1",
       refused: [{ field: "stage", rejected: ["booked"] }],
     });
+  });
+
+  it("keeps the ORIGINAL error as the cause, so capture still sees its type", async () => {
+    h.hint.mockResolvedValue({ sentence: "An update adds this state." });
+    const original = refusal();
+    thrown.error = original;
+    const caught = await router
+      .createCaller({ userId: "u1" } as unknown as Context)
+      .viaCaller()
+      .catch((e: unknown) => e);
+    const cause = (caught as { cause?: unknown }).cause;
+    expect(cause).toBe(original);
+    expect(cause).toBeInstanceOf(PropertyValidationError);
+    expect((cause as PropertyValidationError).refusedOptions).toEqual([
+      { field: "stage", rejected: ["booked"] },
+    ]);
+    expect((cause as { reasonCode?: string }).reasonCode).toBe(
+      "STATE_WAITS_FOR_UPDATE"
+    );
   });
 
   it("is today's message when no update adds it", async () => {

@@ -23,6 +23,9 @@ const h = vi.hoisted(() => ({
   role: "editor" as string | undefined,
   admin: false,
   rows: [] as unknown[][],
+  /** What the update page lists for the space under test. */
+  offered: true as boolean,
+  ws: "",
   added: [{ key: "booked", label: "Meeting booked" }] as Array<{
     key: string;
     label: string;
@@ -57,6 +60,16 @@ vi.mock("../../../utils/workspace-role.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getWorkspaceRole: async () => h.role,
   isPodAdmin: async () => h.admin,
+}));
+vi.mock("../../../services/package-updates/standing.js", () => ({
+  listInstalledPackages: async () => [
+    {
+      kind: "workspace",
+      slug: "crm",
+      hasUpdate: h.offered,
+      workspaceIds: [h.ws],
+    },
+  ],
 }));
 vi.mock("../../../services/template-apply/template-items.js", async (io) => ({
   ...(await io<Record<string, unknown>>()),
@@ -103,6 +116,7 @@ function makeApp() {
 }
 
 async function patch(value: string) {
+  h.ws = randomUUID();
   typed.refusal = (() => {
     const e = new PropertyValidationError(
       [
@@ -113,7 +127,7 @@ async function patch(value: string) {
       ],
       "p-lead",
       [{ field: "stage", rejected: [value] }],
-      randomUUID()
+      h.ws
     );
     e.message = `Property validation failed: Property 'stage': Value '${value}' not in enum: lead, won`;
     return e;
@@ -140,6 +154,7 @@ beforeEach(() => {
   h.admin = false;
   h.rows = reads();
   h.added = [{ key: "booked", label: "Meeting booked" }];
+  h.offered = true;
   typed.refusal = null;
 });
 
@@ -179,6 +194,13 @@ describe("PATCH /entities/:id to a state a waiting update adds", () => {
 
   it("someone who cannot see the space learns nothing more", async () => {
     h.role = undefined;
+    const { body } = await patch("booked");
+    expect(body).toEqual({ error: PLAIN });
+  });
+
+  it("an update the page does not offer is not promised", async () => {
+    h.admin = true;
+    h.offered = false;
     const { body } = await patch("booked");
     expect(body).toEqual({ error: PLAIN });
   });

@@ -41,6 +41,16 @@ vi.mock("@synap/database", async (importOriginal) => ({
   reconcileWorkspaceFromDefinition: h.reconcile,
   nextWorkspaceCapabilities: () => null,
 }));
+vi.mock("./standing.js", () => ({
+  listInstalledPackages: async () => [
+    {
+      kind: "workspace",
+      slug: "crm",
+      hasUpdate: true,
+      workspaceIds: ["0bbbbbbb-0000-4000-8000-0000000000aa"],
+    },
+  ],
+}));
 vi.mock("../template-apply/template-items.js", () => ({
   templateLayersFor: async () => ({
     overlay: false,

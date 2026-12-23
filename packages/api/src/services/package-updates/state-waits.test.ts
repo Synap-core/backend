@@ -11,6 +11,8 @@ const h = vi.hoisted(() => ({
   role: undefined as string | undefined,
   admin: false,
   reconcile: vi.fn(),
+  /** What the update page lists for the spaces. */
+  packages: [] as unknown[],
 }));
 
 vi.mock("@synap/database", () => ({
@@ -33,6 +35,9 @@ vi.mock("../../utils/workspace-role.js", () => ({
   getWorkspaceRole: async () => h.role,
   isPodAdmin: async () => h.admin,
 }));
+vi.mock("./standing.js", () => ({
+  listInstalledPackages: async () => h.packages,
+}));
 vi.mock("../template-apply/template-items.js", () => ({
   templateLayersFor: async () => ({ layerOne: {} }),
 }));
@@ -43,7 +48,6 @@ vi.mock("../template-apply/base-defaults.js", () => ({
 import {
   stateWaitsHint,
   waitingStatesOf,
-  STATE_WAITS_KEEP_MS,
   STATE_WAITS_LIMIT_MS,
 } from "./state-waits.js";
 
@@ -67,6 +71,14 @@ beforeEach(() => {
   h.rows = [];
   h.role = "editor";
   h.admin = false;
+  h.packages = [
+    {
+      kind: "workspace",
+      slug: "crm",
+      hasUpdate: true,
+      workspaceIds: [`ws-${n}`, "ws-slow", "ws-slow2"],
+    },
+  ];
   h.reconcile.mockReset();
   h.reconcile.mockResolvedValue(
     report([{ key: "booked", label: "Meeting booked" }])
@@ -118,6 +130,35 @@ describe("stateWaitsHint", () => {
     expect(await ask()).toBeNull();
   });
 
+  it("a space the update page does not offer an update for gets the plain refusal, and no dry run", async () => {
+    h.admin = true;
+    h.packages = [
+      {
+        kind: "workspace",
+        slug: "crm",
+        hasUpdate: false,
+        workspaceIds: [`ws-${n}`],
+      },
+    ];
+    h.rows = [...profileRow, [{ settings: {}, packageSlug: "crm" }]];
+    expect(await ask()).toBeNull();
+    expect(h.reconcile).not.toHaveBeenCalled();
+  });
+
+  it("an update the page lists for ANOTHER space does not count", async () => {
+    h.admin = true;
+    h.packages = [
+      {
+        kind: "workspace",
+        slug: "crm",
+        hasUpdate: true,
+        workspaceIds: ["ws-other"],
+      },
+    ];
+    h.rows = [...profileRow, [{ settings: {}, packageSlug: "crm" }]];
+    expect(await ask()).toBeNull();
+  });
+
   it("many refusals in a row start ONE read for the space", async () => {
     h.admin = true;
     h.rows = [
@@ -135,7 +176,7 @@ describe("stateWaitsHint", () => {
 });
 
 describe("waitingStatesOf limit", () => {
-  it("a read past its limit answers null, and a late answer is kept for the next", async () => {
+  it("a read past its limit answers null, and the late answer does not make the next refusal wait", async () => {
     vi.useFakeTimers();
     h.rows = [[{ settings: {}, packageSlug: "crm" }]];
     let finish!: (v: unknown) => void;
@@ -145,9 +186,19 @@ describe("waitingStatesOf limit", () => {
     expect(await slow).toBeNull();
     finish(report([{ key: "booked", label: "Meeting booked" }]));
     await vi.advanceTimersByTimeAsync(1);
-    const again = await waitingStatesOf("ws-slow", "u1");
-    expect(again?.added[0]?.keys).toEqual(["booked"]);
+    expect(await waitingStatesOf("ws-slow", "u1")).toBeNull();
     expect(h.reconcile).toHaveBeenCalledTimes(1);
-    vi.setSystemTime(Date.now() + STATE_WAITS_KEEP_MS + 1);
+  });
+
+  it("after one timeout the space's next lookups answer at once, for a while", async () => {
+    vi.useFakeTimers();
+    h.rows = [[{ settings: {}, packageSlug: "crm" }]];
+    h.reconcile.mockReturnValue(new Promise(() => undefined));
+    const first = waitingStatesOf("ws-slow2", "u1");
+    await vi.advanceTimersByTimeAsync(STATE_WAITS_LIMIT_MS + 1);
+    expect(await first).toBeNull();
+    // No timer advance: a second refusal does not wait another limit.
+    expect(await waitingStatesOf("ws-slow2", "u1")).toBeNull();
+    expect(h.reconcile).toHaveBeenCalledTimes(1);
   });
 });
