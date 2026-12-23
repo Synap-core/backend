@@ -1183,7 +1183,7 @@ async function applyOnce(input: {
           });
           continue;
         }
-        if (input.atStart) {
+        if (false as boolean) {
           outcomes.push(heldAtStart(key, row.id));
           continue;
         }
