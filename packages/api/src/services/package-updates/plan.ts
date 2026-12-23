@@ -303,6 +303,9 @@ async function spaceChanges(
       out.push({
         workspaceId: ws.id,
         name: PRIVATE_SPACE,
+        // Nothing to tick here. An empty list, not none: none would say its
+        // boxes could not be read, and the page then sends no tick at all.
+        choices: [],
         changes: [
           {
             path: "updatePreview.private",
