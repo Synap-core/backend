@@ -672,8 +672,9 @@ export interface SecretDetailBundle {
 }
 /**
  * The event that answers a question without the person: EXACTLY a hold's
- * `until.moves` + `until.to` (`HoldUntil`, `../lifecycle/hold.ts`), plus one
- * form a hold spells as `until.date`: `date:<ISO>`.
+ * `until.moves` + `until.to` (`HoldUntil`, `../lifecycle/hold.ts`), plus
+ * `date:<ISO>` (a hold spells it `until.date`) and `template:<workspace id>`
+ * (that space is current with its template; no hold takes it).
  */
 export interface AskResolvesWhen {
 	moves: string;
@@ -2433,9 +2434,9 @@ export type TimelineWire = {
 	};
 	truncated: boolean;
 	/**
-	 * No fact key of the PR was found, so the read covered the last year
-	 * only: an empty list is then not "no such PR". Absent when the PR's own
-	 * first fact anchored the window.
+	 * The read covers the last year only (the PR's facts are not anchored to
+	 * a first fact), so an empty list is not "no such PR". Always true on
+	 * this branch of the union.
 	 */
 	windowLimited?: boolean;
 };

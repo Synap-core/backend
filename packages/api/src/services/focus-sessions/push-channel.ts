@@ -33,6 +33,7 @@
  *   - a computer's waker: it only offers sessions no run is on.
  */
 
+import { windowMs } from "@synap-core/types/time";
 import {
   WAKING_SESSION_CHANGE_KINDS,
   type SessionChangeKind,
@@ -41,7 +42,7 @@ import {
 export type PushChannel = "bridge";
 
 /** After a feed wait returns: the bridge's next one starts at once. */
-export const FEED_GAP_GRACE_MS = 5_000;
+export const FEED_GAP_GRACE_MS = windowMs("feedGapGrace");
 
 interface FeedMark {
   held: number;

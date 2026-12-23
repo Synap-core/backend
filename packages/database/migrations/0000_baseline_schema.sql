@@ -7605,3 +7605,35 @@ CREATE TABLE IF NOT EXISTS "agent_standing_served" (
   "served_at"     timestamp with time zone NOT NULL DEFAULT now(),
   PRIMARY KEY ("agent_user_id", "channel")
 );
+
+-- 0568: needs-you as one table (lane C). Mirrors 0568_needs_you_items.sql.
+CREATE TABLE IF NOT EXISTS "needs_you_items" (
+  "attention_key"   text        PRIMARY KEY,
+  "user_id"         text        NOT NULL,
+  "kind"            text        NOT NULL,
+  "group_key"       text,
+  "session_id"      uuid,
+  "workspace_id"    text,
+  "project_id"      uuid,
+  "track_id"        uuid,
+  "subject_type"    text,
+  "subject_id"      text,
+  "title"           text        NOT NULL,
+  "why"             text,
+  "action"          jsonb,
+  "signal"          jsonb       NOT NULL,
+  "needs_you_class" text        NOT NULL,
+  "priority"        integer,
+  "occurred_at"     timestamptz NOT NULL,
+  "opened_fact_id"  uuid,
+  "settled_at"      timestamptz,
+  "settled_fact_id" uuid,
+  "projected_at"    timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS "idx_needs_you_items_open_user"
+  ON "needs_you_items" ("user_id") WHERE "settled_at" IS NULL;
+CREATE INDEX IF NOT EXISTS "idx_needs_you_items_session"
+  ON "needs_you_items" ("session_id");
+CREATE INDEX IF NOT EXISTS "idx_needs_you_items_open_group"
+  ON "needs_you_items" ("user_id", "group_key") WHERE "settled_at" IS NULL;

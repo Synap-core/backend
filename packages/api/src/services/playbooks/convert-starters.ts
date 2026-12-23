@@ -56,6 +56,7 @@ import {
   playbookActivatorSchema,
   readPlaybookProcess,
 } from "../../schemas/playbook-process.js";
+import { userVisibleWhere } from "../../utils/user-visible-where.js";
 import { activatorRuleDecl } from "./playbook-activators.js";
 
 /** What one starter came to. */
@@ -330,11 +331,14 @@ export interface StarterConversionDeps {
 }
 
 /**
- * Convert every live `starter` automation that an activator says exactly.
+ * Convert every live `starter` automation of the caller's spaces that an
+ * activator says exactly.
  * One outcome per starter; a failure on one never stops the others.
  */
 export async function convertStartersToActivators(input: {
   deps: StarterConversionDeps;
+  /** The person asking: only starters and playbooks they can see are read. */
+  userId: string;
   workspaceId?: string | null;
   /** Report what would be filed; write nothing. */
   dryRun?: boolean;
@@ -359,6 +363,8 @@ export async function convertStartersToActivators(input: {
     .where(
       and(
         eq(playbookAutomations.role, STARTER_AUTOMATION_ROLE),
+        userVisibleWhere(automations.workspaceId, input.userId),
+        userVisibleWhere(playbooks.workspaceId, input.userId),
         ...(input.workspaceId
           ? [eq(automations.workspaceId, input.workspaceId)]
           : [])
