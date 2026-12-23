@@ -662,6 +662,12 @@ describe("a template rename reaches an existing space's playbooks (after the upd
       { ...def("Step nine"), key: "same" },
     ]);
     expect(await keys()).toEqual([null, null]);
+    // "Step nine" becomes "Step two", and the old "Step two" is dropped: the
+    // playbook called so is the old one.
+    await start([
+      { ...def("Step two"), key: "two", formerNames: ["Step nine"] },
+    ]);
+    expect(await keys()).toEqual([null, null]);
     await start([{ ...def("Step two"), key: "two" }]);
     expect(await keys()).toEqual(["two", null]);
     await q(`delete from playbooks where id = any($1)`, [ids]);

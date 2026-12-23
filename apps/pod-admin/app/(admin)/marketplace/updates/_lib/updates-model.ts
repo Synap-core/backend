@@ -608,24 +608,25 @@ export function hasNews(
   );
 }
 
+/** The rows whose content the update writes over a person's edit. */
+const REPLACED_ROWS = [
+  "updatePreview.automationsReplaced",
+  "updatePreview.choicesChanged",
+];
+
 /**
- * Does this update overwrite automations the space holds? The pod lists them
- * ("Automations replaced by the template's copy") and keeps no edit made in
- * them, so the page may not say it keeps every edit. A space the pod could not
- * read counts too: what it would overwrite is unknown.
+ * What the page may promise about a person's edits. The pod lists what the
+ * update writes over: automations, and the labels of a field's choices. A
+ * space it could not read has no list to point to.
  */
-export function replacesAutomations(
+export function editsOf(
   plan: Pick<PackageUpdatePlan, "spaces">
-): "yes" | "no" {
-  return (plan.spaces ?? []).some((s) =>
-    s.changes.some(
-      (c) =>
-        c.path === "updatePreview.automationsReplaced" ||
-        c.path === "updatePreview.unread"
-    )
-  )
-    ? "yes"
-    : "no";
+): "kept" | "replaced" | "unread" {
+  const paths = (plan.spaces ?? []).flatMap((s) =>
+    s.changes.map((c) => c.path)
+  );
+  if (paths.includes("updatePreview.unread")) return "unread";
+  return paths.some((p) => REPLACED_ROWS.includes(p)) ? "replaced" : "kept";
 }
 
 /** The boxes ticked when the page opens: only what nobody changed. */
