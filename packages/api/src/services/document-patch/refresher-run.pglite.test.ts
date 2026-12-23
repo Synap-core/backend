@@ -94,7 +94,10 @@ vi.mock("@synap/storage", () => ({
   },
 }));
 
-vi.mock("@synap/events", () => ({ emitSideEffects: async () => undefined }));
+vi.mock("@synap/events", async () => {
+  const { stubOwedFacts } = await import("../../__tests__/owed-facts.js");
+  return { emitSideEffects: async () => undefined, ...stubOwedFacts() };
+});
 
 vi.mock("../../utils/permission-check.js", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();

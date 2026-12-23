@@ -55,6 +55,8 @@ const h = vi.hoisted(() => ({
   /** The agent is at its pending-proposal cap. */
   atCap: false,
   previews: 0,
+  /** The facts a patch OWED (`oweEvent`), in order. */
+  owed: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -113,7 +115,19 @@ vi.mock("@synap/storage", () => ({
   },
 }));
 
-vi.mock("@synap/events", () => ({ emitSideEffects: async () => undefined }));
+vi.mock("@synap/events", () => ({
+  emitSideEffects: async () => undefined,
+  oweEvent: async (_tx: unknown, fact: Record<string, unknown>) => {
+    h.owed.push(fact);
+    return {
+      id: randomUUID(),
+      at: new Date(),
+      type: `${String(fact.subjectType)}.${String(fact.action)}.completed`,
+      duplicate: false,
+    };
+  },
+  dispatchOwed: async () => 0,
+}));
 
 vi.mock("../../utils/permission-check.js", () => ({
   previewPermissionDecision: async (opts: { agentUserId?: string }) => {
@@ -355,6 +369,7 @@ beforeEach(() => {
   h.denyGateOnly = false;
   h.atCap = false;
   h.previews = 0;
+  h.owed = [];
 });
 
 describe("applyDocumentPatch — a person's patch applies", () => {
@@ -550,6 +565,23 @@ describe("applyApprovedDocumentPatch — the approval half", () => {
     expect(applied.revision).toBe(2);
     expect((await row(id)).content).toContain("on Monday");
     expect(h.replaced).toEqual([{ documentId: id, revision: 2 }]);
+  });
+
+  it("owes document.update.completed naming the agent that wrote it, so the timeline reads the edit", async () => {
+    const id = await newDocument();
+    const proposal = await proposalFor(id, [
+      { op: "replace_text", old: "on Friday", new: "on Monday" },
+    ]);
+    h.owed = [];
+    await applyApprovedDocumentPatch(proposal, USER);
+    expect(h.owed).toHaveLength(1);
+    expect(h.owed[0]).toMatchObject({
+      subjectType: "document",
+      action: "update",
+      subjectId: id,
+      agentUserId: AGENT,
+      delivery: "full",
+    });
   });
 
   it("a person's save elsewhere after filing no longer fails it: both land, merged line by line", async () => {

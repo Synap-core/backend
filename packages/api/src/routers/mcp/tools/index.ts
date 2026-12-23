@@ -2131,6 +2131,38 @@ export function toolDefinitions() {
       }),
     }),
     defineTool({
+      name: "synap_list_document_versions",
+      group: "read",
+      // The service pod-admin's history panel reads
+      // (`documents.versions.list`), behind the document read floor.
+      access: fence.SEAMED,
+      annotations: {
+        title: "List a document's versions",
+        readOnlyHint: true,
+        openWorldHint: false,
+      },
+      description:
+        "A document's saved versions and releases, newest first — read-only, no body (read one with synap_get_document `at`). Each row: `id`, `version`, `message`, `kind` (draft | release), for a release its `releaseNumber`, `label`, `releasedByName`, `releasedAt`, `isCurrentRelease`, and who wrote it (`authorKind` user | ai | system, `authorName`) and when (`createdAt`). `kind: release` lists releases only. Also `currentReleaseId`, `currentVersion` and `canRelease`. Page with `nextCursor` as `cursor`. Use it before synap_propose_release to pick the version to release.",
+      input: z.object({
+        documentId: z.string().describe("Document UUID"),
+        kind: z
+          .enum(["all", "release"])
+          .optional()
+          .describe("all (default) = every version; release = releases only."),
+        cursor: z
+          .string()
+          .optional()
+          .describe("The previous page's `nextCursor`."),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(100)
+          .optional()
+          .describe("Rows per page (default 50, at most 100)."),
+      }),
+    }),
+    defineTool({
       name: "synap_propose_release",
       group: "data",
       // Files the person's `document/release` proposal: an agent never

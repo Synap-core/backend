@@ -56,7 +56,7 @@ import {
   assertNoUnfiledAskDefinition,
 } from "@synap/database";
 import { storage } from "@synap/storage";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, emitSideEffects, oweEvent } from "@synap/events";
 import { createLogger } from "@synap-core/core";
 import { buildObjectActionTitle } from "@synap-core/types/vocabulary";
 import { unchangedAskBlocks } from "@synap-core/markdown-core/embeds";
@@ -435,7 +435,20 @@ export async function writePatch(args: {
     if (hasFields) {
       await tx.update(documents).set(fields).where(eq(documents.id, doc.id));
     }
-    return claimDocumentRevision(
+    // THE FACT: `document.update.completed`, owed in the write's own
+    // transaction (before the claim, whose upload is the last step) so the
+    // timeline reads this edit, and names the agent that wrote it.
+    const owedUpdate = await oweEvent(tx, {
+      subjectType: "document",
+      action: "update",
+      subjectId: doc.id,
+      userId: doc.userId,
+      workspaceId: doc.workspaceId,
+      ...(author.kind === "ai" ? { agentUserId: author.id } : {}),
+      data: { id: doc.id, title: rename?.after ?? doc.title },
+      delivery: "full",
+    });
+    const revision = await claimDocumentRevision(
       tx,
       doc.id,
       base.revision,
@@ -448,6 +461,7 @@ export async function writePatch(args: {
         checkpoint: { message },
       }
     );
+    return { ...revision, owedUpdate };
   });
   // A checkpointed claim always cuts (or reuses) the pre-image and cuts the
   // new row; their absence would be a broken door, not an empty result.
@@ -482,15 +496,16 @@ export async function writePatch(args: {
       );
     }
   }
-  // Re-index the new text (search reads the stored body) and re-diagnose.
-  void emitSideEffects({
-    subjectType: "document",
-    action: "update",
-    subjectId: doc.id,
-    userId: doc.userId,
-    workspaceId: claimed.workspaceId,
-    data: { id: doc.id, title: rename?.after ?? doc.title },
-  });
+  // Re-index the new text (search reads the stored body) and re-diagnose:
+  // the owed fact's delivery (a throw leaves it owed for the sweeper).
+  try {
+    await dispatchOwed(claimed.owedUpdate);
+  } catch (error) {
+    logger.warn(
+      { documentId: doc.id, err: error },
+      "document.update delivery failed after a document patch (left owed)"
+    );
+  }
   return {
     revision: claimed.revision,
     version: claimed.currentVersion,

@@ -1901,6 +1901,10 @@ async function applyProposalApprovalInner(
           subjectId: revision.documentId,
           userId,
           workspaceId: revision.workspaceId,
+          // The agent drafted it; the approver is on the proposal.
+          ...(proposal.agentUserId
+            ? { agentUserId: proposal.agentUserId }
+            : {}),
           data: { id: revision.documentId, title: document.title },
           delivery: "full",
         }),
