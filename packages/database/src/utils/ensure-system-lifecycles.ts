@@ -38,11 +38,8 @@ import {
   buildStoredConstraints,
   normalizeEnumOptions,
   readStoredEnumOptions,
-  type StoredEnumOption,
 } from "./property-enum.js";
 import type { LifecycleOption } from "./lifecycle-model.js";
-import { mergeTemplateStates } from "./merge-template-states.js";
-import { neededSystemStateKeys } from "./system-needs.js";
 import { declareLifecycle } from "../services/lifecycle/declare-lifecycle.js";
 
 type Db = PostgresJsDatabase<typeof schema>;
@@ -175,13 +172,7 @@ export interface EnsureSystemLifecyclesResult {
    * start does not add a state a person may have removed (Synap's defaults
    * offers them). Written in the start's log, never recorded as done.
    */
-  waiting: Array<{
-    profileSlug: string;
-    propertySlug: string;
-    keys: string[];
-    /** Parts of a state (`key.part`) where the pod's value differs and stays. */
-    parts?: string[];
-  }>;
+  waiting: Array<{ profileSlug: string; propertySlug: string; keys: string[] }>;
   refused: Array<{ profileSlug: string; reason: string }>;
 }
 
@@ -239,49 +230,40 @@ export async function ensureSystemLifecycles(
       continue;
     }
 
-    // Nothing of a person's is lost at a start. Their list is the base and
-    // the ONE merge rule is the template update's (`mergeTemplateStates`):
-    // their order, labels, colours, own states and removals stay; a part they
-    // never set is filled from Synap's; a part that differs stays theirs (it
-    // waits, logged). No record of what Synap gave is kept for states, so no
-    // difference is ever taken for Synap's own. The only state a start adds
-    // back is one Synap's own code needs (`neededSystemStateKeys`); any other
-    // state Synap declares and the list lacks waits. A def with no list at all
-    // gets Synap's.
+    // Nothing of a person's is lost at a start. Their list is the base: its
+    // order, labels, colours, own states and removals all stay. A start fills
+    // only what is ABSENT: the first time a def's options are declared, every
+    // part Synap declares on a state the list holds; afterwards a state's
+    // missing category. A declared state the list does not hold waits (it may
+    // have been removed on purpose); a def with no list at all gets Synap's.
     const stored = (def.constraints ?? {}) as Record<string, unknown>;
     const live =
       readStoredEnumOptions({
         constraints: stored,
         uiHints: def.uiHints as Record<string, unknown> | null,
       }) ?? [];
-    const needed = new Set(
-      neededSystemStateKeys(decl.profileSlug, decl.propertySlug)
-    );
-    const template = decl.options as unknown as StoredEnumOption[];
-    const { states, kept } =
+    const declaredBefore = normalizeEnumOptions(stored.enumOptions) != null;
+    const merged =
       live.length === 0
-        ? { states: template as StoredEnumOption[], kept: [] }
-        : mergeTemplateStates({
-            live,
-            template,
-            given: () => undefined,
-            mayAdd: (o) => needed.has(o.key),
+        ? decl.options
+        : live.map((o) => {
+            const d = decl.options.find((x) => x.key === o.key);
+            if (!d) return o;
+            return declaredBefore
+              ? o.category === undefined && d.category !== undefined
+                ? { ...o, category: d.category }
+                : o
+              : { ...d, ...o, category: o.category ?? d.category };
           });
-    const merged = states;
     if (live.length > 0) {
-      const missing = template
-        .filter(
-          (d) => !states.some((o) => o.key === d.key) && !needed.has(d.key)
-        )
+      const missing = decl.options
+        .filter((d) => !live.some((o) => o.key === d.key))
         .map((d) => d.key);
-      if (missing.length > 0 || kept.length > 0)
+      if (missing.length > 0)
         out.waiting.push({
           profileSlug: decl.profileSlug,
           propertySlug: decl.propertySlug,
           keys: missing,
-          ...(kept.length > 0
-            ? { parts: kept.map((k) => `${k.key}.${k.part}`) }
-            : {}),
         });
     }
     const current = normalizeEnumOptions(stored.enumOptions) ?? null;
