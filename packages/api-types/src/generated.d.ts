@@ -6587,6 +6587,12 @@ export interface WorkspaceSettings {
 		/** Who can approve AI proposals. Default: "owner_and_admins" */
 		proposalApprovalPolicy?: "admins_only" | "any_editor" | "owner_and_admins";
 	};
+	/**
+	 * The template updates the space's owner was told about: template slug →
+	 * version (`services/package-updates/space-update-notices.ts`, @synap/api).
+	 * Server-owned.
+	 */
+	updateNotices?: Record<string, string>;
 	/** Settings for the DevPlane app embedded in this workspace */
 	devplane?: {
 		/**
