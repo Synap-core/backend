@@ -96,7 +96,9 @@ export function SessionGoal({
       undo?.staysMet.length &&
         t("session.goal.undo.staysMet", { list: list(undo.staysMet) }),
       undo?.subSessions &&
-        t("session.goal.undo.subSessions", { n: undo.subSessions }),
+        (undo.subSessions === 1
+          ? t("session.goal.undo.jobs.one")
+          : t("session.goal.undo.jobs.many", { n: undo.subSessions })),
     ].filter((line): line is string => typeof line === "string");
     const takeOut = () =>
       take(async () => {

@@ -7,7 +7,15 @@
  * notifications, realtime.
  */
 import { randomUUID } from "node:crypto";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 180_000 });
 
@@ -467,6 +475,13 @@ describe("a run that names no goal", () => {
 });
 
 describe("a run started with a key that reaches one space only", () => {
+  // Such a key runs what lives in its space, never a pod-wide playbook.
+  beforeAll(async () => {
+    await q(`update playbooks set workspace_id = $1`, [HOME]);
+  });
+  afterAll(async () => {
+    await q(`update playbooks set workspace_id = null`);
+  });
   /** The same person, their key fenced to HOME. */
   const withKey = <T>(fn: () => Promise<T>) =>
     runWithGrant(
@@ -497,6 +512,27 @@ describe("a run started with a key that reaches one space only", () => {
         .map((g) => g.name)
         .sort()
     ).toEqual(["Far", "Near"]);
+  });
+
+  it("the key sees every goal that fits: they are named", async () => {
+    await goal(await project(HOME), { name: "Near" });
+    await goal(await project(HOME), { name: "Beside" });
+    const filing = filingOf(await withKey(() => run()));
+    expect(filing).toMatchObject({ status: "choose" });
+    expect(filing).not.toHaveProperty("unnamed");
+    expect(
+      (filing as { goals: Array<{ name: string }> }).goals
+        .map((g) => g.name)
+        .sort()
+    ).toEqual(["Beside", "Near"]);
+  });
+
+  it("one goal fits and the key sees it: filed", async () => {
+    const trackId = await goal(await project(HOME), { name: "Near" });
+    expect(filingOf(await withKey(() => run()))).toMatchObject({
+      status: "filed",
+      goal: { trackId },
+    });
   });
 
   it("the one goal is out of the key's reach: not used, not hinted at", async () => {

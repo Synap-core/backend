@@ -164,7 +164,9 @@ describe("a run's goal on its page", () => {
     const dialog = host.querySelector('[role="dialog"]')!;
     expect(dialog.textContent).toContain("Ten were held");
     expect(dialog.textContent).toContain("The page is live");
-    expect(dialog.textContent).toContain("2");
+    expect(dialog.textContent).toContain(
+      "2 smaller jobs leave the goal with it"
+    );
     expect(h.reverted).toEqual([]);
     await press(1);
     expect(h.reverted).toEqual([{ proposalId: "receipt-1" }]);

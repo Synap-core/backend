@@ -78,8 +78,8 @@ export const en = {
     "These checks open again, because only this work met them: {list}",
   "session.goal.undo.staysMet":
     "These checks stay met, because they were accepted, but this work is no longer in the goal: {list}",
-  "session.goal.undo.subSessions":
-    "Sub-sessions that leave the goal with it: {n}",
+  "session.goal.undo.jobs.one": "1 smaller job leaves the goal with it",
+  "session.goal.undo.jobs.many": "{n} smaller jobs leave the goal with it",
   "session.goal.ended": "The goal has ended, so this work stays in it.",
   "session.goal.file": "File here",
   "session.goal.fileNamed": "File into {goal}",
@@ -420,8 +420,10 @@ export const fr: Catalog<typeof en> = {
     "Ces critères se rouvrent, car seul ce travail les remplissait : {list}",
   "session.goal.undo.staysMet":
     "Ces critères restent remplis, car ils ont été acceptés, mais ce travail n’est plus dans l’objectif : {list}",
-  "session.goal.undo.subSessions":
-    "Sous-sessions qui quittent l’objectif avec lui : {n}",
+  "session.goal.undo.jobs.one":
+    "1 plus petit travail quitte l’objectif avec lui",
+  "session.goal.undo.jobs.many":
+    "{n} plus petits travaux quittent l’objectif avec lui",
   "session.goal.ended": "L’objectif est terminé, donc ce travail y reste.",
   "session.goal.file": "Classer ici",
   "session.goal.fileNamed": "Classer dans {goal}",

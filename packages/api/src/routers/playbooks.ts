@@ -4173,6 +4173,8 @@ export const playbooksRouter = router({
         };
       }
 
+      const goalLine = runGoalFilingLine(goalFiling, session.id);
+
       // B6: an agent's direct run is the PERSON's draft and does NOT start
       // until they accept it (`runPlaybook` holds it); say so, so the agent
       // tells them — and never reports a run that is not running.
@@ -4185,7 +4187,7 @@ export const playbooksRouter = router({
             "Playbook run created as a draft. It belongs to the person and does not start until they accept it in their sessions." +
             (heldBecause ? ` ${PRE_APPROVAL_HELD_LINE[heldBecause]}` : "") +
             handedToLine(handedTo) +
-            runGoalFilingLine(goalFiling, session.id),
+            goalLine,
           proposalId: null as string | null,
           ...(goalCriteriaLine ? { goalCriteria: goalCriteriaLine } : {}),
           ...(parentLink ? { parentLink } : {}),
@@ -4202,9 +4204,7 @@ export const playbooksRouter = router({
         message:
           "Playbook run started" +
           handedToLine(handedTo) +
-          (goalFiling
-            ? `${handedTo ? "" : "."}${runGoalFilingLine(goalFiling, session.id)}`
-            : ""),
+          (goalLine ? `${handedTo ? "" : "."}${goalLine}` : ""),
         proposalId: null as string | null,
         ...(goalCriteriaLine ? { goalCriteria: goalCriteriaLine } : {}),
         ...(parentLink ? { parentLink } : {}),

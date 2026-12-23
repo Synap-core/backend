@@ -138,12 +138,14 @@ export function runGoalFilingLine(
       );
     case "choose":
       if (filing.unnamed)
-        return " More than one goal has a check that names this playbook, so it is filed in none: the person chooses on the session's page.";
-      return ` ${filing.goals.length} goals have a check that names this playbook: ${quoted(filing.goals.map((g) => g.name))}. It is filed in none of them: choose one on the session's page.`;
+        return " More than one goal has a check that names this playbook, so it is filed in none: the person chooses on its page.";
+      return ` ${filing.goals.length} goals have a check that names this playbook: ${quoted(filing.goals.map((g) => g.name))}. It is filed in none of them: choose one on its page.`;
     case "closed":
       return ` The goal "${filing.goal.name}" ended while this was starting, so it is filed in none.`;
+    // Nothing to tell: the run is as it always was. The read's failure is
+    // logged and in `goalFiling`, and the session's page asks again.
     case "unread":
-      return " Whether a goal names this playbook could not be read, so it is filed in none.";
+      return "";
   }
 }
 
@@ -164,13 +166,14 @@ export async function recordRunGoalFiling(input: {
     choice.status === "filed"
       ? { ...choice, receiptId: await recordReceipt(input, choice.goal) }
       : choice;
-  if (filing.status !== "unread") {
+  const line = runGoalFilingLine(filing, session.id).trim();
+  if (line) {
     try {
       const { postSessionNotice } =
         await import("../agent-dispatch/binding-call.js");
       await postSessionNotice(
         session.id,
-        runGoalFilingLine(filing, session.id).trim(),
+        line,
         `run-goal-filing:${session.id}`
       );
     } catch (err) {

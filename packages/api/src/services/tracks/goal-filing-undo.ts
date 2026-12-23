@@ -26,11 +26,8 @@ import {
   projectTracks,
 } from "@synap/database";
 import type { FocusSession, ProjectTrack } from "@synap/database/schema";
-import {
-  deriveGoalCriteria,
-  isTrackClosed,
-  resolveTrackStatusLabel,
-} from "@synap-core/types/units";
+import { deriveGoalCriteria, isTrackClosed } from "@synap-core/types/units";
+import { resolveTrackStatusLabel } from "@synap-core/types/vocabulary";
 import { findFollowingSubSessions } from "../focus-sessions/session-tree-filing.js";
 import type { CreationsRevertPlan } from "../proposals/revert-creations.js";
 import type { RowPatchRecord } from "../proposals/stamp-materialized.js";

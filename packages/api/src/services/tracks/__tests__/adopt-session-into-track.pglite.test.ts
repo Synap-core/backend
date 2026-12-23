@@ -536,7 +536,7 @@ describe("Undo of a filing from a space the project did not list", () => {
     const proposalId = randomUUID();
     await q(
       `insert into proposals (id, target_type, target_id, proposal_type, data, status, created_by, subject_user_id, created_at, updated_at)
-       values ($1, 'focus_session', $2, 'update', $3::jsonb, 'approved', $4, $5, now(), now())`,
+       values ($1, 'focus_session', $2, 'update', $3::jsonb, 'pending', $4, $5, now(), now())`,
       [proposalId, sessionId, JSON.stringify({ data: gate }), AGENT, USER]
     );
     await approve(sessionId, gate, proposalId);
