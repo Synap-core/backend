@@ -1039,6 +1039,18 @@ export interface WorkspaceSettings {
     };
   };
 
+  /**
+   * What each template or extension gave the space, by package slug
+   * (`utils/template-given.ts`, @synap/database, its one writer). `given`: item
+   * key to a state's label, "" for anything else. `unsure`: declared by the
+   * template and not on a space older than the record, so nobody can tell new
+   * from removed. Server-owned.
+   */
+  templateGiven?: Record<
+    string,
+    { given: Record<string, string>; unsure: string[] }
+  >;
+
   // ─── Provenance & provisioning status ────────────────────────────────────────
   /** Who/what created this workspace: user, control-plane provisioning, or plugin seed */
   createdBy?: "user" | "provisioning" | "plugin";

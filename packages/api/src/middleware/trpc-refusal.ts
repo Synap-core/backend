@@ -72,6 +72,11 @@ export function markTrpcAnswer(c: Context): void {
   c.set(TRPC_ANSWERED as never, true as never);
 }
 
+/** For a middleware that replaces the adapter's answer with its own refusal. */
+export function unmarkTrpcAnswer(c: Context): void {
+  c.set(TRPC_ANSWERED as never, false as never);
+}
+
 /** The refusal's own words: `message`, else `details`, else `error`. */
 async function refusalMessage(refusal: Response): Promise<string> {
   const text = await refusal

@@ -11,8 +11,9 @@
  *   cards    needs-you first; each a door to the connection's page
  *
  * It reads `connectors.sources` (one list over the five stores, both lenses;
- * slice U2), `sourceConfigs.list` (only for the older pollers' drawer) and
- * `workspaces.list` (space names). A failed read says so with Retry, never an
+ * slice U2), `sourceConfigs.list` (only for the older pollers' drawer),
+ * `workspaces.list` (space names) and, when a GitHub account is listed,
+ * `preferences.codeHostConnections` (its repositories, for its card). A failed read says so with Retry, never an
  * empty list; a store that could not be read is named above the list.
  */
 
@@ -60,6 +61,10 @@ import { ServiceMark } from "../../../_lib/object/service-mark";
 import { SourceConfigDrawer } from "./source-config-drawer";
 import type { SourceConfigRow } from "./source-config-model";
 import { SOURCE_LIST_CATALOGS } from "./source-list-copy";
+import {
+  codeHostBindingMessage,
+  repositoryCount,
+} from "./github-account-model";
 import {
   CARD_STATES,
   RAW_KIND,
@@ -138,6 +143,29 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
         spaceNames,
       }),
     [read.data, mine.data, spaceNames]
+  );
+  // A GitHub account's card counts its repositories: the person's own
+  // installations (the same read and cache as its page and Settings ›
+  // Review), read only when such a card exists. Not read or failed: the
+  // card says "GitHub account" and no number.
+  const hasCodeHost = cards.some((c) => c.store === "code_host");
+  const codeHost = trpc.preferences.codeHostConnections.useQuery(undefined, {
+    staleTime: 30_000,
+    retry: false,
+    enabled: hasCodeHost,
+  });
+  const repoCounts = useMemo(
+    () =>
+      new Map<string, ReturnType<typeof repositoryCount>>(
+        (codeHost.data?.connections ?? []).map(
+          (c) =>
+            [
+              `code_host:${c.installationId}`,
+              repositoryCount(c.repositories),
+            ] as const
+        )
+      ),
+    [codeHost.data]
   );
   const unavailable = read.data?.unavailable ?? [];
   const unavailableLine = t("unavailable", {
@@ -342,6 +370,7 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
             <li key={card.id}>
               <SourceCardView
                 card={card}
+                repositories={repoCounts.get(card.id) ?? null}
                 onOpen={
                   card.href
                     ? () => router.push(card.href!)
@@ -404,14 +433,22 @@ function Invitation() {
 /** One connection: its mark, name and binding, what comes in, ONE state, its last arrival. */
 function SourceCardView({
   card,
+  repositories,
   onOpen,
 }: {
   card: SourceCard;
+  /** A GitHub account's repositories (`repositoryCount`); null = not known. */
+  repositories: number | "all" | null;
   onOpen: () => void;
 }) {
   const t = useT(SOURCE_LIST_CATALOGS);
-  const binding =
-    card.state === "needs_moving"
+  const codeHostBinding =
+    card.store === "code_host" ? codeHostBindingMessage(repositories) : null;
+  const binding = codeHostBinding
+    ? codeHostBinding.key === "card.codeHostRepos"
+      ? t(codeHostBinding.key, { n: codeHostBinding.n })
+      : t(codeHostBinding.key)
+    : card.state === "needs_moving"
       ? t("card.poller")
       : (card.workspaceName ?? (card.mine ? null : t("card.notMine")));
   const arrival = card.lastArrival
@@ -468,7 +505,7 @@ function SourceCardView({
 }
 
 /** What comes in: the kind's name, one colour per kind from the tokens. */
-function IntakeChip({ kind }: { kind: string }) {
+export function IntakeChip({ kind }: { kind: string }) {
   const t = useT(SOURCE_LIST_CATALOGS);
   const identity =
     kind === RAW_KIND

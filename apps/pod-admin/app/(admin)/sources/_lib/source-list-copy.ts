@@ -31,6 +31,10 @@ export const en = {
   "card.noArrival": "Nothing has arrived yet",
   "card.notMine": "Another member’s",
   "card.poller": "Older pod-level feed",
+  "card.codeHost": "GitHub account",
+  "card.codeHostRepos":
+    "GitHub account · {n, plural, one {# repository} other {# repositories}}",
+  "card.codeHostAll": "GitHub account · every repository",
   "kind.raw": "Anything sent",
   "store.connection": "connected accounts",
   "store.webhook_subscription": "webhook sources",
@@ -75,6 +79,10 @@ export const fr: Catalog<typeof en> = {
   "card.noArrival": "Rien n’est encore arrivé",
   "card.notMine": "D’un autre membre",
   "card.poller": "Ancien flux du pod",
+  "card.codeHost": "Compte GitHub",
+  "card.codeHostRepos":
+    "Compte GitHub · {n, plural, one {# dépôt} other {# dépôts}}",
+  "card.codeHostAll": "Compte GitHub · tous les dépôts",
   "kind.raw": "Tout ce qui est envoyé",
   "store.connection": "comptes connectés",
   "store.webhook_subscription": "sources par webhook",

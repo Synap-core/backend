@@ -40,11 +40,11 @@ vi.mock("@synap/database", async () => ({
       typeof import("../../../../packages/database/src/utils/template-item-name.js")
     >("../../../../packages/database/src/utils/template-item-name.js")
   ).templateNamesOffered,
-  lifecycleRefusalLines: (
+  layerOneUnconvergedLines: (
     await vi.importActual<
       typeof import("../../../../packages/database/src/utils/lifecycle-convergence.js")
     >("../../../../packages/database/src/utils/lifecycle-convergence.js")
-  ).lifecycleRefusalLines,
+  ).layerOneUnconvergedLines,
   readTemplateState: (
     await vi.importActual<
       typeof import("../../../../packages/database/src/utils/template-state.js")
@@ -108,6 +108,7 @@ vi.mock("@synap/api", () => ({
   isSuperseded: () => false,
   noteBaseDefaultsAtStart: async () => "current",
   leaveAsIsAtStart: () => false,
+  templateGuessOf: () => null,
   finishBootConvergence: h.finishBootConvergence,
 }));
 

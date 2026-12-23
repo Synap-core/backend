@@ -95,6 +95,12 @@ vi.mock("../client-pg.js", () => {
   return { getDb: async () => db, sql: {} };
 });
 
+// The record of what a package gave a space has its own suite, on a database.
+vi.mock("./template-given.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./template-given.js")>()),
+  recordTemplateGiven: async () => undefined,
+}));
+
 const { reconcileWorkspaceFromDefinition, automationSeedHash } =
   await import("./reconcile-workspace-from-definition.js");
 

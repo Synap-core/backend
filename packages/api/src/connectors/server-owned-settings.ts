@@ -55,6 +55,9 @@ export const SERVER_OWNED_WORKSPACE_SETTINGS_KEYS = [
   "proposalId",
   "installedPacks",
   "actionPlacements",
+  // What each template gave the space: without it an update would bring back
+  // what a person removed (`utils/template-given.ts`, @synap/database).
+  "templateGiven",
   // Which of Synap's defaults the space accepted and was given: without it an
   // update would bring back what a person removed (`base-defaults.ts`).
   "baseDefaults",

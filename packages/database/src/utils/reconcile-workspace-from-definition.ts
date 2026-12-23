@@ -50,6 +50,11 @@
  */
 
 import { createHash } from "crypto";
+import {
+  recordTemplateGiven,
+  templateItemKey,
+  type TemplateItemsSeen,
+} from "./template-given.js";
 import { stableStringify } from "./stable-stringify.js";
 import { getDb, sql } from "../client-pg.js";
 import { eq, and, sql as drizzleSql } from "drizzle-orm";
@@ -177,6 +182,21 @@ export interface ReconcileOptions {
    */
   mergeCapabilities?: boolean;
   /**
+   * Share with this space the kinds and roles the definition declares that
+   * already exist elsewhere on the pod. TRUE only when a person is installing
+   * the definition onto the space for the first time. Absent, the pass is a
+   * re-apply (a pod start, an accepted update): it never widens who can use
+   * something that exists. Such a kind is left out, with the views and the
+   * sidebar items on it, and reported in `profiles.leftOut`.
+   */
+  shareExisting?: boolean;
+  /**
+   * The profiles created so far by one pass over several spaces (a pod start).
+   * This call adds what it creates; what is in it is shared with every space
+   * of the pass that declares it.
+   */
+  createdInPass?: Set<string>;
+  /**
    * The template IDENTITY to bind to the reconciled space (an explicit
    * install-onto-existing, the boot pass). Never the version: the stamp says
    * "converged", which this layer-1 pass alone cannot earn — it is written
@@ -286,6 +306,15 @@ export interface ReconcileReport {
     reused: string[];
     /** Existing workspace-scoped profiles promoted to shared to resolve-and-share. */
     promoted: string[];
+    /**
+     * Declared kinds and roles that exist on the pod and this space cannot
+     * use, left that way (see `ReconcileOptions.shareExisting`). Absent = none.
+     */
+    leftOut?: Array<{
+      slug: string;
+      name: string;
+      reason: "not-in-this-space" | "limited-to-a-space";
+    }>;
     /**
      * Slugs where an existing same-slug profile was found but could NOT be
      * safely promoted (another user's private row, or the pod-wide slug seat is
@@ -459,6 +488,8 @@ export interface ReconcileReport {
    * (left untouched — a seeded command is owned by the user after first seed).
    */
   commands: { created: string[]; skipped: string[] };
+  /** What the space held of the template before this pass, and what it added. */
+  items: TemplateItemsSeen;
   /**
    * Relation defs seeded create-if-missing (keyed on `slug`), carrying full
    * metadata (description/isDirectional/uiHints). DISTINCT from `entityLinks`,
@@ -674,7 +705,12 @@ export async function reconcileWorkspaceFromDefinition(
     layout: { sidebarItemsAdded: [], primarySurfaceChanged: false },
     automations: { created: [], updated: [], skipped: [] },
     commands: { created: [], skipped: [] },
+    items: { held: {}, added: {}, absent: [], views: [] },
     relationDefs: { created: [], skipped: [] },
+  };
+
+  const see = (held: boolean, key: string, label = "") => {
+    report.items[held ? "held" : "added"][key] = label;
   };
 
   // ── 1. Settings merge (capabilities / subtype) ─────────────────────────────
@@ -803,6 +839,8 @@ export async function reconcileWorkspaceFromDefinition(
   const installer = opts.installedByPackage ?? opts.packageSlug;
   const profileMap: Record<string, string> = {};
   const foreignProfileSlugs = new Set<string>();
+  const leftOutSlugs = new Set<string>();
+  const createdInPass = opts.createdInPass ?? new Set<string>();
   for (const profile of definition.profiles ?? []) {
     // Same normalization as the create door — through the ONE shared, typed,
     // case-insensitive door. A local uppercase-keyed map here is what silently
@@ -857,7 +895,21 @@ export async function reconcileWorkspaceFromDefinition(
       workspaceId,
       actorUserId: userId,
       dryRun,
+      existing: opts.shareExisting ? "share" : "leave",
+      createdInPass,
     });
+    if (resolution.leftOut) {
+      leftOutSlugs.add(profile.slug);
+      // It lives in another space: this one was never given it, whatever the
+      // number of starts. Its fields are that space's, and are not recorded.
+      report.items.absent.push(templateItemKey.kind(profile.slug));
+      (report.profiles.leftOut ??= []).push({
+        slug: profile.slug,
+        name: profile.displayName ?? profile.slug,
+        reason: resolution.leftOut,
+      });
+      continue;
+    }
     if (resolution.conflict) {
       report.profiles.conflicts.push(resolution.conflict);
       // Never overlay onto (or mutate) a different-kind profile — skip entirely.
@@ -869,6 +921,27 @@ export async function reconcileWorkspaceFromDefinition(
     if (resolution.scopeConflict)
       report.profiles.scopeConflicts.push(resolution.scopeConflict);
     let resolved = resolution.profile;
+    see(!!resolved && !resolution.revived, templateItemKey.kind(profile.slug));
+    /** Its states, against the ones the space's copy of the field has. */
+    const seeStates = (
+      prop: NonNullable<typeof resolvedProperties>[number],
+      live: Array<{ key: string; label?: string }>
+    ) => {
+      const options =
+        normalizeEnumOptions(prop.enumOptions) ??
+        (Array.isArray(prop.enumValues) ? prop.enumValues : []).map((key) => ({
+          key: String(key),
+          label: undefined,
+        }));
+      for (const { key, label } of options) {
+        const has = live.find((o) => o.key === key);
+        see(
+          !!has,
+          templateItemKey.state(profile.slug, prop.slug, key),
+          !has || has.label === label || opts.stampNames ? label : ""
+        );
+      }
+    };
     const profileIsReused = resolution.reused;
     if (resolution.reused) {
       report.profiles.reused.push(profile.slug);
@@ -885,7 +958,7 @@ export async function reconcileWorkspaceFromDefinition(
       if (resolution.promotionDeferred)
         report.profiles.deferred.push(profile.slug);
       if (!dryRun) {
-        resolved = await profileRepo.create({
+        const created: Parameters<ProfileRepository["create"]>[0] = {
           slug: profile.slug,
           // Installed by a workspace definition; the workspace is the owner
           // whose removal should retire it.
@@ -925,19 +998,29 @@ export async function reconcileWorkspaceFromDefinition(
           // above) — a category change on an existing profile is a definition
           // edit that reconcile does not retro-apply.
           roleCategory: profile.roleCategory,
+        };
+        // Created and shared with its space in ONE transaction: a kind stored
+        // without its share would read as "exists, not used here" to the next
+        // pass, and be left out of the very space that made it.
+        resolved = await dbConn.transaction(async (tx) => {
+          const repo = new ProfileRepository(tx as unknown as typeof dbConn);
+          const row = await repo.create(created);
+          if (resolution.createScope === "shared")
+            await repo.grantAccess(row.id, workspaceId, userId);
+          return row;
         });
-        if (resolution.createScope === "shared")
-          await profileRepo
-            .grantAccess(resolved.id, workspaceId, userId)
-            .catch(() => {});
+        createdInPass.add(resolved.id);
       } else {
         // dry-run: we can't resolve an id; still report property diffs below as
         // "added" since the profile (and therefore all its props) would be new.
         for (let i = 0; i < (resolvedProperties ?? []).length; i++) {
+          const prop = resolvedProperties![i];
           report.properties.added.push({
             profile: profile.slug,
-            slug: resolvedProperties![i].slug,
+            slug: prop.slug,
           });
+          see(false, templateItemKey.field(profile.slug, prop.slug));
+          seeStates(prop, []);
         }
         continue;
       }
@@ -1032,6 +1115,19 @@ export async function reconcileWorkspaceFromDefinition(
           )
         : null;
       const live = declaredDef ?? liveOverlay ?? liveBase;
+      const fieldKey = templateItemKey.field(profile.slug, prop.slug);
+      if (live) {
+        see(true, fieldKey);
+        const stored = {
+          constraints: live.constraints as Record<string, unknown> | undefined,
+          uiHints: live.uiHints as Record<string, unknown> | undefined,
+        };
+        seeStates(
+          prop,
+          readStoredEnumOptions(stored) ??
+            (readStoredEnum(stored) ?? []).map((key) => ({ key }))
+        );
+      }
       // The kind's one lifecycle is declared on ANOTHER space's overlay: that
       // space owns its options. This space reuses it as is and never merges
       // its own template options in (two spaces would flip them on every sync).
@@ -1042,6 +1138,7 @@ export async function reconcileWorkspaceFromDefinition(
       )
         continue;
       if (!live && (await linksGlobal(prop.slug))) {
+        see(true, fieldKey);
         // The field already exists on this profile through the shared global
         // def. Never write the global; never add a same-slug twin beside it.
         (report.properties.globalsKept ??= []).push({
@@ -1151,6 +1248,8 @@ export async function reconcileWorkspaceFromDefinition(
         continue;
       }
       report.properties.added.push({ profile: profile.slug, slug: prop.slug });
+      see(false, fieldKey);
+      seeStates(prop, []);
       if (!dryRun) {
         // Fold the template's `enumValues` AUTHORING spelling into the stored
         // truth `constraints.enum` through the ONE mapper. Writing it to
@@ -1317,7 +1416,28 @@ export async function reconcileWorkspaceFromDefinition(
       formerNames: readFormerNames(v.formerNames),
     }))
   );
+  report.items.views = normalizedViews.flatMap((v, i) =>
+    formerViewNames[i]!.length > 0
+      ? [{ name: v.name, formerNames: formerViewNames[i]! }]
+      : []
+  );
+  /** What the template calls the view a block or a menu item shows. */
+  const viewNameOf = (ref: { viewSlug?: string; viewName?: string }): string =>
+    normalizedViews.find((v) => !!ref.viewSlug && v.slug === ref.viewSlug)
+      ?.name ??
+    ref.viewName ??
+    ref.viewSlug ??
+    "";
   for (const [index, view] of normalizedViews.entries()) {
+    // A view on a kind left out has no kind to show here: creating it is
+    // refused (`ViewRepository.create`), and would stop the whole pass.
+    const viewKinds =
+      view.scopeProfileSlugs ??
+      (view.scopeProfileSlug ? [view.scopeProfileSlug] : []);
+    if (viewKinds.some((slug) => leftOutSlugs.has(slug))) {
+      report.views.deferred.push(view.name);
+      continue;
+    }
     if (view.type === "bento" || view.type === "flow") {
       // Bento dashboards have their own idempotent path; flow views are special.
       report.views.deferred.push(view.name);
@@ -1330,6 +1450,7 @@ export async function reconcileWorkspaceFromDefinition(
       { name: view.name, formerNames: formerViewNames[index]! },
       (v) => ({ name: v.name, stamp: viewNameStamp(v.metadata) })
     );
+    see(!!existing, templateItemKey.view(view.name));
     if (existing) {
       report.views.skipped.push(view.name);
       continue;
@@ -1578,6 +1699,20 @@ export async function reconcileWorkspaceFromDefinition(
         })
         .filter(Boolean) as Array<Record<string, unknown>>;
 
+      /** Each block the template declares, whether or not its view is here. */
+      const seeTiles = (held: (b: Record<string, unknown>) => boolean) => {
+        for (const b of overlayWidgetBlocks)
+          see(held(b), templateItemKey.home(homeTileKey(b)));
+        (definition.bentoViewBlocks ?? []).forEach((vb, idx) => {
+          const key = templateItemKey.homeView(viewNameOf(vb));
+          const b = overlayViewBlocks.find(
+            (o) => o.id === `overlay-view-${idx}`
+          );
+          if (b) see(held(b), key);
+          else report.items.absent.push(key);
+        });
+      };
+
       const posBottom = (b: Record<string, unknown>): number => {
         const pos = b.pos as { y?: number; h?: number } | undefined;
         return (pos?.y ?? 0) + (pos?.h ?? 0);
@@ -1598,6 +1733,7 @@ export async function reconcileWorkspaceFromDefinition(
       if (!home) {
         // No dashboard yet → create one from the overlay bento (mirror create).
         const blocks = [...overlayWidgetBlocks, ...overlayViewBlocks];
+        seeTiles(() => false);
         if (blocks.length > 0) {
           report.home.created = true;
           report.home.skipped = false;
@@ -1644,6 +1780,7 @@ export async function reconcileWorkspaceFromDefinition(
           (b) => !baseViewIds.has(b.viewId as string)
         );
         const toAppendRaw = [...dedupedWidgets, ...dedupedViews];
+        seeTiles((b) => !toAppendRaw.includes(b));
         if (toAppendRaw.length > 0) {
           const baseBottom = baseBlocks.reduce(
             (m, b) => Math.max(m, posBottom(b)),
@@ -1703,6 +1840,8 @@ export async function reconcileWorkspaceFromDefinition(
       const baseKeys = new Set(baseItems.map(sidebarItemKey));
       const appended: SidebarItem[] = [];
       for (const raw of overlaySidebar) {
+        if (raw.kind === "profile" && leftOutSlugs.has(raw.profileSlug ?? ""))
+          continue;
         // Resolve viewName → viewId (create-path parity) before keying/appending.
         // Same resolver as the bento pass: a name shared by several views picks
         // the declared/non-bento one, or stays unresolved rather than guessing.
@@ -1741,7 +1880,14 @@ export async function reconcileWorkspaceFromDefinition(
         )
           continue;
         const k = sidebarItemKey(item);
-        if (baseKeys.has(k)) continue;
+        const held = baseKeys.has(k);
+        see(
+          held,
+          raw.kind === "view" && raw.viewName
+            ? templateItemKey.menuView(raw.viewName)
+            : templateItemKey.menu(sidebarItemKey(raw))
+        );
+        if (held) continue;
         baseKeys.add(k);
         appended.push(item);
         report.layout.sidebarItemsAdded.push(k);
@@ -2072,6 +2218,13 @@ export async function reconcileWorkspaceFromDefinition(
   });
   report.names = names.changes;
   if (opts.stampNames && !dryRun) await stampTemplateNames(dbConn, names);
+  if (installer && !dryRun)
+    await recordTemplateGiven(dbConn, {
+      workspaceId,
+      packageSlug: installer,
+      seen: report.items,
+      accepted: !!opts.stampNames,
+    });
 
   const lifecycles = report.properties.lifecycles;
   if (lifecycles && lifecycles.refused.length > 0) {

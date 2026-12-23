@@ -27,6 +27,12 @@
  *                 project ladder refuses to guess, `resolve-session-project.ts`),
  *                 so a home is offered, never applied.
  *
+ * THE ONE EXCEPTION to that decision (founder, 23 December 2026, decision
+ * b1bb3cbb) is not here: a PLAYBOOK RUN is filed by itself when exactly one
+ * open goal has a check that names its playbook (`run-goal-filing.ts`). It is
+ * told and can be undone. Every clue this file reads (shared words, folder,
+ * past filings, a subject's projects) stays an offer.
+ *
  * SUGGEST-ONLY, like the playbook offer: nothing is joined, adopted or filed.
  * Each part is its own section; a failed read is `unavailable`, never an empty
  * offer, and never fails the start it rides on. Nothing to offer in either
