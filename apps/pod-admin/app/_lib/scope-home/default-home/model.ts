@@ -1,7 +1,7 @@
 /**
  * What a space's default Home draws, from what `workspaces.defaultHome`
- * answers. Pure: which extension is open, whether it is in use, and what the
- * map's picture shows.
+ * answers. Pure: whether the space or an extension leads, which types are
+ * shown, and what the map's picture holds.
  */
 import type { AppRouter } from "@synap-core/api-types";
 import type { inferRouterOutputs } from "@trpc/server";
@@ -21,6 +21,8 @@ export type HomeFirstStep = NonNullable<HomeExtension["firstStep"]>;
 
 /** Rows a list of the default Home shows at rest. */
 export const HOME_ROWS = 3;
+/** Type tiles the default Home shows at rest. */
+export const HOME_TILES = 8;
 /** Types the map's picture draws in one line. */
 export const PICTURE_TYPES = 6;
 const JUST_ADDED_DAYS = 7;
@@ -41,20 +43,25 @@ export const onExtensions = (home: DefaultHomeRead): HomeExtension[] =>
   home.extensions.filter((e) => e.state === "on");
 
 /**
- * The ONE open extension: the one the person opened, else the newest that has
- * a next move, else the newest. Null: none is on, the space leads itself.
+ * The extension that leads a space with no type of its own: the newest that
+ * has a next move, else the newest. Null: the space leads itself.
  */
-export function openExtension(
-  home: DefaultHomeRead,
-  opened: string | null
-): HomeExtension | null {
+export function leadExtension(home: DefaultHomeRead): HomeExtension | null {
+  if (home.own.types.some((x) => !x.role)) return null;
   const on = onExtensions(home);
-  return (
-    on.find((e) => e.slug === opened) ??
-    on.find((e) => e.firstStep) ??
-    on[0] ??
-    null
-  );
+  return on.find((e) => e.firstStep) ?? on[0] ?? null;
+}
+
+/**
+ * The types of the space, its own then its extensions', each once, the used
+ * ones first. A role is worn by a record, so it is not one of them.
+ */
+export function spaceTypes(home: DefaultHomeRead): HomeType[] {
+  const all = [
+    ...home.own.types,
+    ...onExtensions(home).flatMap((e) => e.types),
+  ].filter((x) => !x.role);
+  return byCount([...new Map(all.map((x) => [x.slug, x])).values()]);
 }
 
 /** A type's page, opened inside the space: the sidebar stays the space's. */
