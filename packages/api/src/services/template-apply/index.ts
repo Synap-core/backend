@@ -508,8 +508,10 @@ export async function applyTemplate(
     layerOne?.reconciled ??
       (core.status === "composed" ? core.reconcile : undefined)
   );
+  /** What this apply left for the person to choose, one line each. */
+  let waiting: string[] = [];
   const finish = async (rest: FinishInput) => {
-    const waiting =
+    waiting =
       input.itemChoicesMade ||
       outcome === "unchanged" ||
       // Just made: it has everything, and nothing of a person's.
@@ -621,7 +623,7 @@ export async function applyTemplate(
           finished,
           identity.packageSlug,
           overlay,
-          layerOneFailures
+          [...layerOneFailures, ...waiting]
         )
       : finished?.held
         ? dataChangesHeldSentence(identity.packageSlug)
