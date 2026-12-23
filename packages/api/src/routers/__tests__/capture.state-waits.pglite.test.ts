@@ -125,33 +125,13 @@ vi.mock("../entities.js", async () => {
   };
 });
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import * as schema from "@synap/database/schema";
+import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 
 const { captureRouter } = await import("../capture.js");
 
 const USER = randomUUID();
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const key = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    return `"${c.name}" ${type}${key}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
-
 beforeAll(async () => {
-  const tables = (Object.values(schema) as unknown[]).filter(
-    (v): v is PgTable =>
-      !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
-  );
-  for (const t of tables) await h.client!.exec(ddlFor(t));
+  await h.client!.exec(pgliteAllTablesDdl());
   await h.client!.query(
     `insert into users (id, email, user_type) values ($1,'me@x','human')`,
     [USER]

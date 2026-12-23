@@ -5,6 +5,7 @@
  * fall-backs (a failed or slow read keeps the plain refusal).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const h = vi.hoisted(() => ({
   rows: [] as unknown[][],
@@ -15,19 +16,21 @@ const h = vi.hoisted(() => ({
   packages: [] as unknown[],
 }));
 
-vi.mock("@synap/database", () => ({
-  db: {
-    select: () => ({
-      from: () => ({
-        where: () => ({ limit: async () => h.rows.shift() ?? [] }),
+vi.mock("@synap/database", async (importOriginal) => {
+  return databaseMock(importOriginal, {
+    db: {
+      select: () => ({
+        from: () => ({
+          where: () => ({ limit: async () => h.rows.shift() ?? [] }),
+        }),
       }),
-    }),
-  },
-  eq: () => null,
-  workspaces: { settings: "s", packageSlug: "p", id: "i" },
-  readTemplateState: () => ({ slug: "crm" }),
-  reconcileWorkspaceFromDefinition: h.reconcile,
-}));
+    },
+    eq: () => null,
+    workspaces: { settings: "s", packageSlug: "p", id: "i" },
+    readTemplateState: () => ({ slug: "crm" }),
+    reconcileWorkspaceFromDefinition: h.reconcile,
+  });
+});
 vi.mock("@synap/database/schema", () => ({
   profiles: { slug: "slug", id: "id" },
 }));
