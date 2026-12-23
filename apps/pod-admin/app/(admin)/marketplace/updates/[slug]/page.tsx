@@ -587,12 +587,11 @@ function ReviewUpdate({
               <li>{t("after.package.stamp")}</li>
               {/* A renderer bundle keeps the version it replaces on the pod. */}
               <li>
-                {t(
-                  plan.kind === "renderer-bundle"
-                    ? "after.undo"
-                    : "after.package.noUndo",
-                  { replaced: replacesAutomations(plan) }
-                )}
+                {plan.kind === "renderer-bundle"
+                  ? t("after.undo")
+                  : t("after.package.noUndo", {
+                      replaced: replacesAutomations(plan),
+                    })}
               </li>
             </>
           ) : (
