@@ -125,7 +125,10 @@ vi.mock("../../../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 vi.mock("../../../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
-vi.mock("@synap/events", () => ({ emitSideEffects: async () => {} }));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitSideEffects: async () => {},
+}));
 vi.mock("../../../services/playbooks/playbook-activators.js", () => ({
   convergePlaybookActivatorsSafely: async (i: {
     playbookId: string;
