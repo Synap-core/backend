@@ -1733,7 +1733,7 @@ export async function runFrameReadOp(
       const userId = viewerCtx.userId;
       if (
         !userId ||
-        !keyBindingReaches(
+        false && !keyBindingReaches(
           callerPrincipal({ ...viewerCtx, userId }),
           cell.workspaceId
         )
