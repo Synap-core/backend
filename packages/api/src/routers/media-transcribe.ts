@@ -3,31 +3,35 @@
  * dictation (desktop composer, relay).
  *
  * REST because tRPC doesn't carry multipart/form-data (same reason as
- * `file-upload.ts`). The client talks to the POD; the pod talks to the IS over
- * Hub Protocol (`IntelligenceHubClient.transcribe` → IS `POST /api/transcribe`).
- * Clients never reach the IS directly.
+ * `file-upload.ts`). The client talks to the POD, which has the clip written
+ * down by the first ready and allowed engine in its order
+ * (`services/dictation/route.ts`): its own speech engine, or the AI service
+ * (IS) over Hub Protocol. Clients never reach either directly.
  *
  *   GET  /api/media/transcribe
  *     200 { available: boolean, model: string|null, provider: string|null,
- *           reason?: "is_route_missing",
+ *           reason?: "is_route_missing" | "cloud_off" | "engine_down",
  *           engines: DictationEngine[] | null, defaultEngineId: string|null }
  *     502 { code: "intelligence_unreachable" | "is_auth_error", error }
- *   `engines` (WP6 S1, `@synap-core/types/dictation`): what can write down
- *   speech for this viewer, in the pod's order (`services/dictation`); null
- *   when it could not be read (never "none"), the status still answered.
- *   `defaultEngineId`: the engine dictation uses now (the AI service's
- *   provider); null when it cannot transcribe. The first four fields are
- *   unchanged: clients that read only them keep working.
+ *   `defaultEngineId`: the engine the next clip goes to; `available` is
+ *   whether there is one; `model` and `provider` are that engine's (the pod's
+ *   own engine has no provider). `reason` says why there is none, when known.
+ *   `engines` (`@synap-core/types/dictation`): every engine, in the pod's
+ *   order; null when it could not be read (never "none").
+ *   502 only when the AI service's answer is what decides: it does not
+ *   answer, cloud is allowed, and the pod's own engine is not ready.
  *
  *   POST /api/media/transcribe   multipart: file (audio/*), language? (ISO-639-1)
- *     200 { text, language?, durationMs?, model, provider }
+ *     200 { text, language?, durationMs?, model, provider, engineId }
+ *         engineId: the engine that wrote it down (not always the default:
+ *         the next one serves when it fails)
  *     400 { code: "invalid_request" }          — no `file` part
  *     413 { code: "audio_too_large", maxBytes } — above MAX_TRANSCRIBE_BYTES
  *     415 { code: "unsupported_audio_type" }  — not audio/*, or undecodable
  *     429 { code: "llm_budget_exceeded" }
  *     502 { code: "transcription_provider_failed" | "intelligence_unreachable"
- *                 | "is_auth_error" | "is_invalid_response" }
- *     503 { code: "transcription_not_configured" }
+ *                 | "is_auth_error" | "is_invalid_response" | "engine_down" }
+ *     503 { code: "transcription_not_configured" | "cloud_off" | "engine_busy" }
  *
  * The answers themselves live in `services/dictation/transcribe-request.ts`,
  * shared with the Hub API key twin `/api/hub/media/transcribe`.
@@ -36,8 +40,8 @@
  * `/api/chat/*` and `/api/files/*`; guests are refused.
  *
  * Stores nothing: dictation is ephemeral input. A voice memo meant to be KEPT
- * goes through capture (`file` → IS `/api/structure`), which transcribes with
- * the same IS provider resolution.
+ * goes through capture (`file` → IS `/api/structure`), which transcribes in the
+ * AI service: the pod's order and cloud switch do not reach it yet.
  */
 
 import { Hono } from "hono";

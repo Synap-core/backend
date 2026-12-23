@@ -1,23 +1,16 @@
 /**
- * The dictation engines one viewer sees (WP6 S1): `GET /api/media/transcribe`
- * answers them in `engines`, in the pod's order, beside its existing fields.
+ * The dictation engines of the pod, in its order: `GET /api/media/transcribe`
+ * answers them in `engines`, and `route.ts` picks from the SAME list, so what
+ * is shown and what is used cannot differ.
  *
  * Read from what the pod already has, nothing copied:
+ *   - service: the pod's own engine (`pod-engine-client.ts`), listed only
+ *     when the operator turned it on;
  *   - provider: an `ai_providers` row that writes down speech (a default id,
  *     or a `transcription_model`), plus the AI service's own provider when it
- *     transcribes with one the pod has no row for (its registry key);
- *   - tool: a catalog capability that DECLARES `transcribe_media`
- *     (`selectIntentProviders`, the one reader of `provides`), installed on
- *     one of the viewer's computers (`listInstallations`). A tool not
- *     installed is not an engine: finding one is discovery (`findByIntent`,
- *     `knowledge.find`), not this list;
- *   - service, device: reserved, none yet.
+ *     transcribes with one the pod has no row for (its registry key).
+ * A tool on a computer is not one: it cannot take a microphone clip.
  * The order and the cloud switch: `pod_settings.settings.transcription`.
- *
- * Dictation does not route yet (S2): the POST goes through the AI service,
- * which picks its provider by its own priority. So `defaultEngineId` is the
- * engine dictation uses NOW (the service's provider), never the order's
- * first, and an installed tool is `not-used-yet`.
  */
 
 import {
@@ -25,13 +18,14 @@ import {
   DEFAULT_TRANSCRIBING_PROVIDERS,
   providerEngineId,
   providerTranscribes,
-  toolEngineId,
+  serviceEngineId,
   type DictationEngine,
   type TranscriptionSettings,
 } from "@synap-core/types/dictation";
+import type { PodEngineStatus } from "./pod-engine-client.js";
 
-/** The intent a transcription engine declares (`0413_media_intents.sql`). */
-export const TRANSCRIBE_INTENT = "transcribe_media";
+/** The pod's own engine, as the stored order names it. */
+export const POD_ENGINE_ID = serviceEngineId("transcription");
 
 /** `ai_providers`, the fields this reads. */
 export interface ProviderSource {
@@ -43,19 +37,8 @@ export interface ProviderSource {
   transcriptionModel: string | null;
 }
 
-/** One installation on the viewer's computers, the fields this reads. */
-export interface InstallSource {
-  computerId: string;
-  computerName: string;
-  capabilityKey: string;
-  status: string;
-}
-
 export interface DictationSources {
   providers: readonly ProviderSource[];
-  /** Catalog capabilities that declare the transcription intent. */
-  transcribingTools: ReadonlyArray<{ slug: string; name: string }>;
-  installs: readonly InstallSource[];
   settings: TranscriptionSettings;
 }
 
@@ -66,19 +49,18 @@ export interface ServiceStatus {
 }
 
 // Pod admin (console) paths, as `apps/pod-admin/lib/console-nav.ts` spells
-// them (`aiProviderHref`, `intelligenceHref("service")`, `myComputerHref`).
+// them (`aiProviderHref`, `intelligenceHref("service")`).
 const providerHref = (id: string) =>
   `/intelligence/providers/${encodeURIComponent(id)}`;
 const SERVICE_HREF = "/intelligence?section=service";
-const computerHref = (id: string) => `/my-devices/${encodeURIComponent(id)}`;
 
 const CLOUD = {
   leavesPod: true,
   reachesThirdParty: true,
   allowedByPolicy: true,
 } as const;
-const OWN_COMPUTER = {
-  leavesPod: true,
+const ON_POD = {
+  leavesPod: false,
   reachesThirdParty: false,
   allowedByPolicy: true,
 } as const;
@@ -94,6 +76,10 @@ function providerEngine(
     where: "cloud",
     privacy: { ...CLOUD },
   } as const;
+  // The service transcribes with it now (an operator key, say): ready, whatever
+  // the pod's row says.
+  if (base.id === engineInUse(status))
+    return { ...base, state: "ready", setupHref: providerHref(p.providerId) };
   if (!p.hasApiKey)
     return {
       ...base,
@@ -120,70 +106,47 @@ function providerEngine(
   return { ...base, state: "ready", setupHref: providerHref(p.providerId) };
 }
 
-/** Where a tool stands on the viewer's computers: most usable first. */
-const TOOL_STANDING: Readonly<
-  Record<string, Pick<DictationEngine, "state" | "reason">>
-> = {
-  installed: { state: "not-used-yet", reason: "no_dictation_recipe" },
-  planned: { state: "not-ready", reason: "installing" },
-  installing: { state: "not-ready", reason: "installing" },
-  updating: { state: "not-ready", reason: "installing" },
-  failed: { state: "not-ready", reason: "install_failed" },
-};
-const STANDING_ORDER = [
-  "installed",
-  "planned",
-  "installing",
-  "updating",
-  "failed",
-];
-
-function toolEngine(
-  tool: { slug: string; name: string },
-  installs: readonly InstallSource[]
-): DictationEngine | null {
-  let best: InstallSource | null = null;
-  for (const row of installs) {
-    if (row.capabilityKey !== tool.slug || !TOOL_STANDING[row.status]) continue;
-    if (
-      !best ||
-      STANDING_ORDER.indexOf(row.status) < STANDING_ORDER.indexOf(best.status)
-    )
-      best = row;
-  }
-  if (!best) return null;
+function podEngine(status: PodEngineStatus): DictationEngine {
   return {
-    id: toolEngineId(tool.slug),
-    kind: "tool",
-    label: tool.name,
-    where: "computer",
-    privacy: { ...OWN_COMPUTER },
-    ...TOOL_STANDING[best.status]!,
-    setupHref: computerHref(best.computerId),
-    computer: { id: best.computerId, name: best.computerName },
+    id: POD_ENGINE_ID,
+    kind: "service",
+    label: "Speech engine on this pod",
+    where: "pod",
+    privacy: { ...ON_POD },
+    ...(status.state === "ready"
+      ? { state: "ready" }
+      : { state: "not-ready", reason: "engine_down" }),
   };
 }
 
-/** The engine dictation uses now: the AI service's provider, when it transcribes. */
-export function engineInUse(status: ServiceStatus): string | null {
+/** The cloud engine a clip would reach: the AI service's provider, when it transcribes. */
+function engineInUse(status: ServiceStatus): string | null {
   return status.available && status.provider
     ? providerEngineId(status.provider)
     : null;
 }
 
 /**
- * The engines in the pod's order, and the one dictation uses now. Derived
- * order (before the stored one): the pod's providers by priority (the AI
- * service's cascade), the service's own provider, then the tools.
+ * The engines in the pod's order, and those a clip can take, first choice
+ * first (`route`): ready, allowed by the switch, and reachable. Of the ready
+ * providers only the AI service's own is reachable: it picks its provider.
+ *
+ * Derived order (before the stored one): the pod's own engine, the providers
+ * by priority (the AI service's cascade), the service's own provider. An
+ * engine a stored order does not name comes after the ones it does.
  */
 export function deriveDictationEngines(
   status: ServiceStatus,
-  sources: DictationSources
-): { engines: DictationEngine[]; defaultEngineId: string | null } {
-  const engines: DictationEngine[] = [...sources.providers]
-    .filter(providerTranscribes)
-    .sort((a, b) => a.priority - b.priority)
-    .map((p) => providerEngine(p, status));
+  sources: DictationSources,
+  pod: PodEngineStatus | null
+): { engines: DictationEngine[]; route: DictationEngine[] } {
+  const engines: DictationEngine[] = [
+    ...(pod ? [podEngine(pod)] : []),
+    ...[...sources.providers]
+      .filter(providerTranscribes)
+      .sort((a, b) => a.priority - b.priority)
+      .map((p) => providerEngine(p, status)),
+  ];
 
   const inUse = engineInUse(status);
   // The service transcribes with a provider the pod has no row for (its own
@@ -199,50 +162,27 @@ export function deriveDictationEngines(
       setupHref: SERVICE_HREF,
     });
 
-  const seen = new Set<string>();
-  for (const tool of sources.transcribingTools) {
-    if (seen.has(tool.slug)) continue;
-    seen.add(tool.slug);
-    const engine = toolEngine(tool, sources.installs);
-    if (engine) engines.push(engine);
-  }
-
+  const ordered = applyTranscriptionSettings(engines, sources.settings);
   return {
-    engines: applyTranscriptionSettings(engines, sources.settings),
-    defaultEngineId: inUse,
+    engines: ordered,
+    route: ordered.filter(
+      (e) =>
+        e.state === "ready" &&
+        e.privacy.allowedByPolicy &&
+        (e.kind === "service" || e.id === inUse)
+    ),
   };
 }
 
-/**
- * Read the sources for `userId` (the tools are those on THEIR computers).
- * Any failed read THROWS: the caller says "could not read", never "none".
- */
-export async function readDictationSources(
-  userId: string
-): Promise<DictationSources> {
-  // Imported here, not at the top: the dictation door stays light to load
-  // (and to test) without the installation and catalog services.
-  const [
-    { db },
-    { readTranscriptionSettingsState },
-    { AccessContext },
-    installations,
-    catalog,
-    gap,
-  ] = await Promise.all([
+/** Read the sources. Any failed read THROWS: the caller says "could not read", never "none". */
+export async function readDictationSources(): Promise<DictationSources> {
+  // Imported here, not at the top: the dictation door stays light to load.
+  const [{ db }, { readTranscriptionSettingsState }] = await Promise.all([
     import("@synap/database"),
     import("./settings.js"),
-    import("../../access/index.js"),
-    import("../installations/installations.js"),
-    import("../capabilities/catalog-cache-query.js"),
-    import("../capabilities/propose-intent-gap-install.js"),
   ]);
-  const [rows, installs, entries, settings] = await Promise.all([
+  const [rows, settings] = await Promise.all([
     db.query.aiProviders.findMany(),
-    installations.listInstallations(
-      AccessContext.agent({ userId, agentUserId: null })
-    ),
-    catalog.queryCatalogCache({ kind: "capability" }),
     readTranscriptionSettingsState(),
   ]);
   return {
@@ -253,15 +193,6 @@ export async function readDictationSources(
       hasApiKey: !!r.encryptedApiKey,
       priority: r.priority,
       transcriptionModel: r.transcriptionModel ?? null,
-    })),
-    transcribingTools: gap
-      .selectIntentProviders({ entries, intent: TRANSCRIBE_INTENT })
-      .candidates.map((c) => ({ slug: c.slug, name: c.name })),
-    installs: installs.map((i) => ({
-      computerId: i.computerId,
-      computerName: i.computerName,
-      capabilityKey: i.capabilityKey,
-      status: i.status,
     })),
     settings: { order: settings.order, allowCloud: settings.allowCloud },
   };

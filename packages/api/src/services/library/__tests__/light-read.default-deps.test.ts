@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 const calls = vi.hoisted(() => ({
   read: [] as unknown[],
   list: [] as unknown[],
+  transcribe: vi.fn(),
 }));
 
 vi.mock("../../capabilities/url-readers.js", () => ({
@@ -20,6 +21,10 @@ vi.mock("../../capabilities/url-readers.js", () => ({
     calls.list.push(ctx);
     return [];
   },
+}));
+
+vi.mock("../../dictation/route.js", () => ({
+  transcribeSpeech: calls.transcribe,
 }));
 
 import { defaultLightReadDeps } from "../light-read-deps.js";
@@ -36,5 +41,26 @@ describe("defaultLightReadDeps — the reader door context", () => {
     const want = { userId: "u1", workspaceId: "ws-kept", allSpaces: true };
     expect(calls.read).toEqual([want]);
     expect(calls.list).toEqual([want]);
+  });
+});
+
+describe("defaultLightReadDeps — speech", () => {
+  it("goes through the pod's engine routing, a server failure retried, a refusal final", async () => {
+    const deps = defaultLightReadDeps({
+      database: {} as never,
+      userId: "u1",
+      workspaceId: null,
+    });
+    const clip = { content: "YQ==", mimeType: "audio/mpeg" };
+    calls.transcribe.mockResolvedValueOnce({ ok: true, text: "hi" });
+    expect(await deps.transcribe(clip)).toEqual({ ok: true, text: "hi" });
+    expect(calls.transcribe).toHaveBeenCalledWith(
+      { userId: "u1", workspaceId: undefined, capability: "default" },
+      clip
+    );
+    calls.transcribe.mockResolvedValueOnce({ ok: false, status: 503 });
+    expect(await deps.transcribe(clip)).toBeNull();
+    calls.transcribe.mockResolvedValueOnce({ ok: false, status: 415 });
+    expect(await deps.transcribe(clip)).toEqual({ ok: false });
   });
 });
