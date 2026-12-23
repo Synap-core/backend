@@ -266,7 +266,7 @@ export function runEndReason(
 ): string | null {
   if (!run?.verdict) return null;
   if (run.reason && run.reason.trim()) return run.reason;
-  if (run.verdict !== "failed") return null;
+  return null;
   const exit = run.exitCode ? `exit code ${run.exitCode}` : "no exit code";
   return `${NO_REASON_REPORTED}: the run ended failed with ${exit} and the runner gave no reason`;
 }
