@@ -84,6 +84,7 @@ import {
   automationFingerprint,
 } from "./automations/server-metadata.js";
 import { previewSpaceTemplateUpdate } from "./package-updates/space-update-preview.js";
+import { failedItemLines } from "./capabilities/install-layers.js";
 
 const PERSON = randomUUID();
 const WS = randomUUID();
@@ -382,6 +383,50 @@ describe("a template re-apply keeps an existing automation's status", () => {
       expect(await names()).toEqual([]);
       expect(await answer(false)).toEqual(["unsure"]);
       expect((await choices()).left.map((l) => l.why)).toEqual(["removed"]);
+    });
+  });
+
+  describe("an automation that runs a playbook of the same template", () => {
+    const runs = (playbookName: string) => ({
+      ...automation(1),
+      flowDefinition: {
+        nodes: [
+          {
+            id: "run",
+            type: "playbook_run",
+            position: { x: 0, y: 0 },
+            data: { playbookName },
+          },
+        ],
+        edges: [],
+      },
+    });
+    const install = (playbookName: string) =>
+      applyPackagePostWorkspace({
+        workspaceId: WS,
+        userId: PERSON,
+        body: {
+          playbooks: [{ name: "Produce", goalTemplate: "Produce it" }],
+          automations: [runs(playbookName)],
+          _meta: { slug: "acme/pack" },
+        } as never,
+      });
+
+    it("is created with it, on the first install", async () => {
+      const bag = await install("Produce");
+      expect(bag.playbooks).toMatchObject([{ status: "created" }]);
+      expect(bag.automations, JSON.stringify(bag.automations)).toMatchObject([
+        { status: "created" },
+      ]);
+      expect(failedItemLines(bag)).toEqual([]);
+    });
+
+    it("one that cannot be created is named in the result, with why", async () => {
+      const bag = await install("Nowhere");
+      expect(failedItemLines(bag)).toEqual([
+        expect.stringMatching(/^automations:Digest: .*Nowhere/s),
+      ]);
+      expect((await q(`select id from automations`)).rows).toEqual([]);
     });
   });
 

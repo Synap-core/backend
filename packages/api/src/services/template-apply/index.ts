@@ -45,6 +45,7 @@ import {
 import { appliedPackageVersion } from "../applied-package-version.js";
 import { applyLayerOne, type LayerOneResult } from "./layer-one.js";
 import { declaresLayerTwo } from "./layer-two-keys.js";
+import { failedItemLines } from "../capabilities/install-layers.js";
 import { planTemplateApply, type TemplateApplyAction } from "./plan.js";
 import { resolveTarget } from "./resolve-target.js";
 import type { DeclaredAutomation } from "../automations/template-automation-row.js";
@@ -627,7 +628,13 @@ export async function applyTemplate(
           finished,
           identity.packageSlug,
           overlay,
-          [...layerOneFailures, ...waiting]
+          [
+            ...layerOneFailures,
+            ...waiting,
+            ...failedItemLines(
+              layer2.status === "applied" ? layer2.post : undefined
+            ),
+          ]
         )
       : finished?.held
         ? dataChangesHeldSentence(identity.packageSlug)
