@@ -261,6 +261,7 @@ export async function previewSpaceTemplateUpdate(input: {
         kind: name.kind(l.profile),
         field: name.property(l.profile, l.property),
       })),
+      alsoChanged: report.alsoChanged,
       ...(await playbookChanges(
         input.workspaceId,
         playbooks,

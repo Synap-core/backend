@@ -508,7 +508,7 @@ describe("reconcile fills the template's initial status", () => {
 
     await reconcile([design()]);
     const next = await reconcile([design("draft")], { accepted: undefined });
-    expect(next.waiting).toEqual(['The first status of "Design"']);
+    expect(next.waiting).toEqual(['The first status of "Design": draft']);
     expect((await lifecycleOf("ui-design"))?.initialStatus).toBeNull();
   });
 

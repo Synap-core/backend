@@ -445,7 +445,7 @@ describe("a pod start asks first", () => {
     // And says what waits, so its version is not recorded as reached.
     const waits = templateWaits(report).join("\n");
     for (const line of [
-      "settings",
+      "Space setting",
       "States of",
       "Won",
       "Second list",
@@ -468,6 +468,179 @@ describe("a pod start asks first", () => {
     expect(report.home.blocksAdded).toHaveLength(1);
     expect(report.layout.sidebarItemsAdded).toHaveLength(1);
     expect((await pass(id, V2)).waiting).toEqual([]);
+  });
+
+  /** `V2` changes what is said about fields and links the space already has. */
+  const said = (kind: string) => {
+    const person = { slug: "owner", label: "Owner", valueType: "entity_id" };
+    const amount = { slug: "amount", label: "Amount", valueType: "number" };
+    const type = (extra: unknown[], more = {}) => ({
+      slug: kind,
+      displayName: kind,
+      properties: extra,
+      ...more,
+    });
+    const link = {
+      sourceProfileSlug: kind,
+      targetProfileSlug: kind,
+      type: "follows",
+    };
+    const relationDefs = [{ slug: "follows", displayName: "Follows" }];
+    return {
+      V1: { profiles: [type([person, amount])] },
+      V2: {
+        profiles: [
+          type(
+            [
+              { ...person, targetProfileSlug: kind, relation: "follows" },
+              { ...amount, role: "amount" },
+            ],
+            { presentation: { family: "record" } }
+          ),
+        ],
+        relationDefs,
+        entityLinks: [link],
+      },
+    };
+  };
+
+  it("a look, a role, a target and a link on what the space has are said and wait, and one yes brings them", async () => {
+    const { V1, V2 } = said("quebec");
+    const id = await space();
+    await pass(id, V1, { accepted: "install" });
+    const before = await wholeDatabase();
+    const start = await pass(id, V2);
+    expect([...(await wholeDatabase()).keys()].sort()).toEqual(
+      [...before.keys()].sort()
+    );
+    const changes = [
+      'How "quebec" looks',
+      '"Amount" (quebec) is its amount',
+      '"Owner" (quebec) points to "quebec"',
+    ];
+    expect(templateWaits(start).sort()).toEqual(
+      [
+        ...changes,
+        "Link quebec->quebec:follows",
+        'Kind of link "Follows"',
+      ].sort()
+    );
+
+    // Everything the yes writes is on the page before it.
+    const shown = await reconcileWorkspaceFromDefinition({
+      workspaceId: id,
+      userId: USER,
+      definition: V2 as never,
+      installedByPackage: "tpl",
+      accepted: "update",
+      dryRun: true,
+    });
+    expect(shown.entityLinks.added).toEqual(["quebec->quebec:follows"]);
+    expect(shown.alsoChanged.sort()).toEqual(
+      [
+        ...changes,
+        '"Owner" (quebec) links records ("Follows")',
+        'Kind of link "Follows"',
+      ].sort()
+    );
+
+    await pass(id, V2, { accepted: "update" });
+    expect(
+      await q(
+        `select d.slug, d.target_profile_id = p.id as aimed, d.relation_def_id is not null as linked, pp.semantic_role as role
+         from property_defs d join profiles p on p.id = d.profile_id
+         join profile_properties pp on pp.property_def_id = d.id
+         where p.slug = 'quebec' order by 1`
+      )
+    ).toEqual([
+      { slug: "amount", aimed: null, linked: false, role: "amount" },
+      { slug: "owner", aimed: true, linked: true, role: null },
+    ]);
+    expect(templateWaits(await pass(id, V2))).toEqual([]);
+  });
+
+  it("a link comes alone only with a new type or a new field", async () => {
+    const link = (
+      sourceProfileSlug: string,
+      targetProfileSlug: string,
+      type: string
+    ) => ({ sourceProfileSlug, targetProfileSlug, type });
+    const type = (slug: string, properties: unknown[] = [field("name")]) => ({
+      slug,
+      displayName: slug,
+      properties,
+    });
+    const id = await space();
+    await pass(
+      id,
+      { profiles: [type("romeo"), type("sierra")] },
+      { accepted: "install" }
+    );
+    const start = await pass(id, {
+      profiles: [
+        type("romeo", [
+          field("name"),
+          {
+            slug: "lead",
+            label: "Lead",
+            valueType: "entity_id",
+            relation: "led_by",
+          },
+        ]),
+        type("sierra"),
+        type("tango"),
+      ],
+      relationDefs: ["near", "led_by", "about"].map((slug) => ({
+        slug,
+        displayName: slug,
+      })),
+      entityLinks: [
+        link("romeo", "sierra", "near"),
+        link("romeo", "sierra", "led_by"),
+        link("tango", "romeo", "about"),
+      ],
+    });
+    expect(start.entityLinks.added.sort()).toEqual([
+      "romeo->sierra:led_by",
+      "tango->romeo:about",
+    ]);
+    expect(templateWaits(start).sort()).toEqual([
+      'Kind of link "near"',
+      "Link romeo->sierra:near",
+    ]);
+  });
+
+  it("a dry run says every Home block, menu item, setting and brief change the yes writes", async () => {
+    const { V1, V2 } = versions("uniform");
+    const id = await space();
+    await pass(id, V1, { accepted: "install" });
+    const whole = {
+      ...V2,
+      onboarding: { purpose: "Sell more" },
+      workspaceSubtype: "sales",
+      bentoViewBlocks: [
+        { viewName: "Second list", pos: { x: 0, y: 2, w: 2, h: 2 } },
+      ],
+    };
+    const shown = await reconcileWorkspaceFromDefinition({
+      workspaceId: id,
+      userId: USER,
+      definition: whole as never,
+      installedByPackage: "tpl",
+      accepted: "update",
+      dryRun: true,
+    });
+    expect(shown.alsoChanged.sort()).toEqual([
+      'Home block "Second list"',
+      'Home block "notes"',
+      'Menu item "uniform"',
+      'Space setting "Workspace capabilities": two',
+      'Space setting "Workspace subtype": sales',
+      "The space's brief: Purpose",
+    ]);
+    const done = await pass(id, whole, { accepted: "update" });
+    expect(done.home.blocksAdded).toHaveLength(2);
+    expect(done.alsoChanged.sort()).toEqual(shown.alsoChanged.sort());
   });
 
   it("a type, a view, a Home block and a menu item the person removed stay removed, and a tick brings one back", async () => {

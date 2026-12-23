@@ -53,6 +53,8 @@ export interface SpaceUpdateChanges {
   choicesChanged?: string[];
   /** Kinds that get their path (the field that says where a record stands). */
   pathsAdded?: Array<{ kind: string; field: string }>;
+  /** The rest of what the update writes on the space, one line each. */
+  alsoChanged?: string[];
 }
 
 export interface SpaceUpdatePreview {
@@ -216,6 +218,10 @@ export function spaceUpdatePreviewRows(
       "Lists of choices updated (yours are kept, labels follow the template)",
       c.choicesChanged
     );
+  }
+  if (c.alsoChanged?.length) {
+    changed = true;
+    row("alsoChanged", "Also added or changed", c.alsoChanged);
   }
   if (c.fieldsLeft.length > 0) {
     changed = true;

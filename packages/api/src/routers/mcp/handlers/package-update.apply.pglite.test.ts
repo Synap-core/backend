@@ -452,6 +452,7 @@ describe("an agent updates an installed space through synap_apply_package_update
         added: [{ profile: "change", slug: "state" }],
       },
       views: { added: ["Changes by state"], skipped: [], deferred: [] },
+      alsoChanged: ['Home block "clock"'],
     };
 
     const out = await reply(callTool({ slug, expectedVersion: "h-v2" }));
@@ -500,6 +501,7 @@ describe("an agent updates an installed space through synap_apply_package_update
     expect(byLabel["Kinds added"]).toEqual(["Change"]);
     expect(byLabel["Fields added"]).toEqual(["State (Change)"]);
     expect(byLabel["Views added"]).toEqual(["Changes by state"]);
+    expect(byLabel["Also added or changed"]).toEqual(['Home block "clock"']);
     expect(byLabel["Automations replaced by the template's copy"]).toEqual([
       "Triage inbox: this space's copy differs from the template (description) and is overwritten; it stays paused",
     ]);
