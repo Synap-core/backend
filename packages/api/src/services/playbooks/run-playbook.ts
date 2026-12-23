@@ -74,13 +74,17 @@ import {
   HELD_RUN_META_KEY,
   mergeSessionMetadata,
 } from "../focus-sessions/session-metadata.js";
-import type {
-  ChannelSpec,
-  RunResult,
-  InputStrategy,
-  PlaybookRunner,
-  PlaybookStage,
+import {
+  collectPlaybookCriteria,
+  mergeCriteria,
+  type ChannelSpec,
+  type RunResult,
+  type InputStrategy,
+  type PlaybookRunner,
+  type PlaybookStage,
+  type SessionCriterion,
 } from "@synap/playbooks";
+import { pickGoalCriteria } from "../tracks/goal-run-criteria.js";
 import { requiresOf } from "./requires-of.js";
 import {
   instantiateSession,
@@ -281,6 +285,15 @@ export interface RunPlaybookInput {
    */
   preApprovedByRuleId?: string;
   /**
+   * SAFE RUN (founder decision 6207d8da, 22 Dec 2026): the run door found this
+   * agent run safe (`isSafeAgentRun`: the pod's own data and AI, no outside
+   * tool, no hand-off, no nested playbook) and asked governance without the
+   * hold. With `agentUserId` and no rule, it starts at once, born accepted,
+   * when it is still safe here; otherwise it is held as before. Set only by
+   * the run door, never for a run asked to stay a draft.
+   */
+  safeRun?: boolean;
+  /**
    * Idempotency by subject: when true AND `subjectId` is set, reuse the existing
    * active session for this playbook+subject instead of starting a new run. Makes
    * a scheduled playbook_run safe (start-if-missing, no-op-if-present), and
@@ -397,6 +410,13 @@ export interface RunPlaybookInput {
    * current stage; an explicit one must be pinned by the track (refused).
    */
   trackStage?: string | null;
+  /**
+   * WHICH of that goal's criteria the run works on, by key
+   * (`CreateFocusSessionParams.goalCriterionKeys`): copied onto the run's
+   * session beside the playbook's own, never required there. An unknown key,
+   * or none to look in (no `trackId`), is refused before anything exists.
+   */
+  goalCriterionKeys?: string[];
   /** The entity this run is about (e.g. a contact, deal, or document).
    * Stored as focus_sessions.subjectEntityId and forwarded in RunContext. */
   subjectId?: string;
@@ -949,6 +969,8 @@ interface RunFiling {
   projectId: string | null;
   trackId: string | null;
   trackStage: string | null;
+  /** The goal's criteria the run named, as its session carries them. */
+  goalCriteria?: SessionCriterion[];
 }
 
 /** A run handed to an agent — see `RunPlaybookInput.handToAgentId`. */
@@ -1451,6 +1473,8 @@ export async function resolveRunChoice(
  * run is filed on the person's behalf.
  */
 async function resolveRunFiling(input: RunPlaybookInput): Promise<RunFiling> {
+  const goalKeys = input.goalCriterionKeys ?? [];
+  if (goalKeys.length > 0 && !input.trackId) pickGoalCriteria(null, goalKeys);
   if (input.trackId) {
     const { resolveTrackFiling } = await import("../tracks/tracks-service.js");
     const filed = await resolveTrackFiling({
@@ -1463,6 +1487,9 @@ async function resolveRunFiling(input: RunPlaybookInput): Promise<RunFiling> {
       projectId: filed.projectId,
       trackId: filed.trackId,
       trackStage: filed.trackStage,
+      ...(goalKeys.length > 0
+        ? { goalCriteria: pickGoalCriteria(filed.goal, goalKeys) }
+        : {}),
     };
   }
   if (input.projectId) {
@@ -1607,6 +1634,9 @@ function refuseOneShotRunShape(
     refuse("it cannot be handed to an agent: run it without handToAgentId.");
   }
   if (input.trial) refuse("it has no trial of draft rules yet.");
+  if (input.goalCriterionKeys?.length) {
+    refuse("no session carries goalCriterionKeys: leave them out.");
+  }
   if (input.worker?.size === "per_moment") {
     refuse("it drafts for one record at a time, never a batch.");
   }
@@ -1970,9 +2000,12 @@ async function executeSingleRun(
         preApprovedByRuleId: input.preApprovedByRuleId,
         handedOff: !!handOff,
         userId: input.userId,
+        ...(input.safeRun ? { safeRun: true } : {}),
       })
     : null;
   const startedByAgent = !!input.agentUserId;
+  // Starts at once: on the person's rule (`ruleId`) or as a safe run (null).
+  const startsAtOnce = preApproval?.runs === true;
   const preApprovedRuleId =
     preApproval?.runs === true ? preApproval.ruleId : null;
   const startRoster = startRosterOf(input);
@@ -2124,12 +2157,15 @@ async function executeSingleRun(
     ...(input.trial ? trialSessionMetadata(input.trial) : {}),
     // Pre-approved: the person's rule is the acceptance, so the agent's run is
     // born accepted (`triage.ts` receipt) and names the rule that let it start.
-    ...(preApprovedRuleId
+    // A safe run (no rule) is born accepted too, and says so (`via`).
+    ...(startsAtOnce
       ? {
           triage: {
             acceptedAt: new Date().toISOString(),
             acceptedBy: input.userId,
-            preApprovedByRuleId: preApprovedRuleId,
+            ...(preApprovedRuleId
+              ? { preApprovedByRuleId: preApprovedRuleId }
+              : { via: "safe_run" }),
           },
         }
       : preApproval && !preApproval.runs && preApproval.reason
@@ -2186,6 +2222,15 @@ async function executeSingleRun(
     projectId: filing.projectId,
     trackId: filing.trackId,
     trackStage: filing.trackStage,
+    // The goal's criteria it named join the playbook's own, which win a key.
+    ...(filing.goalCriteria
+      ? {
+          criteria: mergeCriteria(
+            filing.goalCriteria,
+            collectPlaybookCriteria(playbook)
+          ),
+        }
+      : {}),
     // Two grammars, one resolution. `goalResolver` handles {{mustache}} against
     // the caller's own context; when it declines (a pure `@{arg:}` template) the
     // caller's override template is substituted here with `resolveGoal` — the
@@ -2389,7 +2434,7 @@ async function executeSingleRun(
   // session (`metadata.heldRun`, server-owned), and the ONE acceptance door
   // (`acceptFromTriage`) starts it through {@link startHeldRun}. Discarding
   // the draft cancels the session, so a held run never runs.
-  if (startedByAgent && !preApprovedRuleId) {
+  if (startedByAgent && !startsAtOnce) {
     const held: HeldRun = {
       params,
       agentType: input.agentType ?? null,

@@ -1708,6 +1708,8 @@ export interface HubSessionCriterion {
   about?: "result" | "method";
   /** The key of the session output this criterion checks (absent = none named). */
   outputKey?: string;
+  /** The goal (its id) this was copied from: it counts for that goal only. */
+  fromGoal?: string;
 }
 
 /**
@@ -1745,6 +1747,8 @@ export interface UpdateFocusSessionInput {
   trackId?: string | null;
   /** The step key the track pinned. Omitted ⇒ the track's current step. */
   trackStage?: string | null;
+  /** Goal criteria the session works on, ADDED by key (never required there). */
+  goalCriterionKeys?: string[];
   agentUserId?: string;
   reasoning?: string;
 }
@@ -2915,6 +2919,8 @@ export interface CreateProjectInput {
   workspaceId?: string;
   settings?: Record<string, unknown>;
   metadata?: Record<string, unknown>;
+  /** The project this one sits inside (at most 4 levels). */
+  parentProjectId?: string;
   evidenceEntityIds?: string[];
 }
 
@@ -2951,6 +2957,10 @@ export interface HubProject {
   usedWorkspaceIds?: string[];
   /** GET /projects/:id only: the same ids, hydrated. */
   usedWorkspaces?: Array<{ id: string; name: string; domain: string | null }>;
+  /** The project it sits inside; null = none you can see. */
+  parent?: { id: string; name: string; status: string } | null;
+  /** Its direct sub-projects you can see. */
+  children?: Array<{ id: string; name: string; status: string }>;
   createdAt: string;
   updatedAt: string;
 }
@@ -2967,6 +2977,8 @@ export interface UpdateProjectInput {
   phase?: string | null;
   /** ISO-8601 date. */
   targetDate?: string | null;
+  /** The project this one sits inside; `null` clears it. */
+  parentProjectId?: string | null;
   reasoning?: string;
 }
 

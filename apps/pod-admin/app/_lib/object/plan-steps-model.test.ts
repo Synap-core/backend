@@ -12,6 +12,7 @@ import {
   planSteps,
   readinessMark,
   readinessWord,
+  stepMarkState,
   type PlanGraph,
   type PlanGraphNode,
 } from "./plan-steps-model";
@@ -102,6 +103,31 @@ describe("planSteps", () => {
     const state = (id: string) => rows.find((r) => r.id === id)!.mark.state;
     expect(state("waits")).toBe("planned");
     expect(state("stuck")).toBe("blocked");
+  });
+
+  it("reads a paused step Paused and a cancelled one Cancelled, never Active or Dropped", () => {
+    const rows = rowsOf({
+      nodes: [
+        node("p", { status: "paused" }),
+        node("s", { status: "stale" }),
+        node("c", { status: "cancelled", closedAs: "not_done" }),
+        node("f", { status: "failed", closedAs: "not_done" }),
+        node("r", { status: "active" }),
+      ],
+      edges: [],
+    });
+    const state = (id: string) => rows.find((r) => r.id === id)!.mark.state;
+    expect(state("p")).toBe("paused");
+    expect(state("s")).toBe("paused");
+    expect(state("c")).toBe("cancelled");
+    expect(state("f")).toBe("dropped");
+    expect(state("r")).toBe("active");
+    expect(readinessWord("paused")).toBe("Paused");
+    expect(readinessWord("cancelled")).toBe("Cancelled");
+  });
+
+  it("a paused step something still blocks stays Blocked", () => {
+    expect(stepMarkState("blocked", "paused")).toBe("blocked");
   });
 
   it("leaves out the root, a far end, and a session another step spawned", () => {

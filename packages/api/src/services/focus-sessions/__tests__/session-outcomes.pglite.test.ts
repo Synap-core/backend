@@ -106,6 +106,15 @@ describe("focusSessions.outputs — outcomes / inputs / unattached reach the wir
         "utf8"
       )
     );
+    await h.client!.exec(
+      readFileSync(
+        join(
+          dirname(fileURLToPath(import.meta.url)),
+          "../../../../../database/migrations/0571_session_evaluations_criterion.sql"
+        ),
+        "utf8"
+      )
+    );
   }, 120_000);
 
   afterAll(async () => {

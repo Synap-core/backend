@@ -1,5 +1,5 @@
 /**
- * What a board places, read through the frame read door (frame contract 57):
+ * What a board places, read through the frame read door (frame contract 58):
  * `cellInstances.get` (one placed cell) and `page.read` (one read of an HTML
  * page the board draws, answered AS that page). Driven through the REAL Hub
  * route, the REAL `frameRead` and the REAL procedures, on PGlite.
@@ -27,7 +27,15 @@
  *    space its person reads; a key limited to a project reads no cell, and
  *    no page outside the project.
  */
-import { describe, it, expect, beforeAll, vi } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  vi,
+} from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => {
@@ -379,6 +387,14 @@ describe("a page that declares nothing", () => {
 });
 
 describe("a page in a loop pays for itself", () => {
+  // The budgets count within a minute, and these reads can take longer on a
+  // busy machine: the clock stands still, or the count starts again midway.
+  beforeEach(() => {
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(now);
+  });
+  afterEach(() => void vi.mocked(Date.now).mockRestore());
+
   it("past its budget it is refused with no log row; the board and its other pages still read", async () => {
     // An op outside the ceiling: the page's budget is spent, nothing is read.
     for (let i = 0; i < FRAME_READ_LIMIT.max; i += 1) {

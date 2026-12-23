@@ -1,22 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { describeReach, scopeLabel } from "./reach-model";
+import { describeReach, scopeArea } from "./reach-model";
 import { en, fr } from "./reach-copy";
 import { catalogProblems } from "@synap-core/types/i18n";
 
 describe("describeReach", () => {
-  it("a read that named scopes lists them, capped, with the rest counted", () => {
-    const view = describeReach({
-      scopes: ["repo", "read:org", "user:email", "workflow"],
-      scopesReadAt: "2026-12-07T10:00:00.000Z",
+  it("a read that named scopes says the areas, the scopes kept as written", () => {
+    const scopes = [
+      "https://www.googleapis.com/auth/gmail.readonly",
+      "https://www.googleapis.com/auth/calendar",
+      "https://graph.microsoft.com/Mail.Read",
+    ];
+    expect(
+      describeReach({ scopes, scopesReadAt: "2026-12-07T10:00:00.000Z" })
+    ).toEqual({
+      state: "listed",
+      areas: [
+        { area: "mail", readOnly: true },
+        { area: "calendar", readOnly: false },
+      ],
+      scopes,
     });
-    expect(view).toMatchObject({ state: "listed", hidden: 1 });
-    if (view.state !== "listed") throw new Error("listed");
-    expect(view.shown.map((s) => s.label)).toEqual([
-      "repo",
-      "read:org",
-      "user:email",
-    ]);
-    expect(view.all).toHaveLength(4);
   });
 
   it("a read that named none is 'not reported' — never an empty list", () => {
@@ -37,20 +40,20 @@ describe("describeReach", () => {
   });
 });
 
-describe("scopeLabel", () => {
-  it("a URL scope reads by its last path segment", () => {
-    expect(scopeLabel("https://www.googleapis.com/auth/gmail.readonly")).toBe(
-      "gmail.readonly"
-    );
-    expect(scopeLabel("https://graph.microsoft.com/Mail.Read")).toBe(
-      "Mail.Read"
-    );
-    expect(scopeLabel("https://mail.google.com/")).toBe("mail.google.com");
+describe("scopeArea", () => {
+  it("never claims read only for a scope that changes things", () => {
+    expect(scopeArea("Mail.ReadWrite").readOnly).toBe(false);
+    expect(scopeArea("Mail.Send").readOnly).toBe(false);
+    expect(scopeArea("channels:read")).toEqual({
+      area: "messages",
+      readOnly: true,
+    });
   });
 
-  it("any other scope reads as written", () => {
-    expect(scopeLabel("channels:read")).toBe("channels:read");
-    expect(scopeLabel("offline_access")).toBe("offline_access");
+  it("says an unknown scope as other, never guessed", () => {
+    expect(scopeArea("zoho.crm.ALL").area).toBe("other");
+    expect(scopeArea("https://mail.google.com/").area).toBe("mail");
+    expect(scopeArea("offline_access").area).toBe("stay");
   });
 });
 

@@ -103,6 +103,7 @@ export const DECISION_PROFILE_SLUG = "decision";
  */
 export const DECISION_ASK_SESSION_KEY = "decisionAskFor";
 const LABEL_MAX = 120;
+const RECOMMENDED_MARK = "(recommended)";
 
 function clip(s: string, max: number): string {
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
@@ -134,7 +135,11 @@ export function alternativesAsOptions(text: unknown): AskOption[] {
   for (const line of text.split("\n")) {
     const m = /^\s*(?:[-*\u2022]|\d+[.)])\s+(.+)$/.exec(line);
     if (!m) continue;
-    const item = m[1]!.replace(/\s*\(recommended\)\s*$/i, "").trim();
+    let item = m[1]!.trimEnd();
+    if (item.toLowerCase().endsWith(RECOMMENDED_MARK)) {
+      item = item.slice(0, -RECOMMENDED_MARK.length);
+    }
+    item = item.trim();
     const [head, ...rest] = item.split(" \u2014 ");
     const label = clip(head!.trim(), ASK_LIMITS.optionLabelMaxChars);
     if (!label) continue;

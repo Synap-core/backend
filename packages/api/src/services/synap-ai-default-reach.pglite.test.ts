@@ -250,7 +250,8 @@ describe("J — a person who joins can chat from a pod app at once", () => {
     ).toBe(true);
     expect(
       mayDo(scopes, { subject: "document", action: "delete", ...at })
-    ).toBe(false);
+      // The document's SOFT delete is held too (a proposal when an agent asks).
+    ).toBe(true);
     expect(
       mayDo(scopes, { subject: "proposal", action: "approve", ...at })
     ).toBe(false);

@@ -55,6 +55,7 @@ import {
   drizzleSql,
   type MergeMaterializedStamp,
   transitionProposal,
+  declinedStateSet,
   UNDECIDED_PROPOSAL_STATUSES,
 } from "@synap/database";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
@@ -3103,6 +3104,8 @@ export const proposalsRouter = router({
           reviewedBy: reviewer.reviewedBy,
           reviewedAt: new Date(),
           updatedAt: new Date(),
+          // What a rule's card was about, as it is at the no.
+          ...declinedStateSet(proposal),
         },
         actor: reviewer.actor,
         where: eq(proposals.id, input.proposalId),
@@ -4957,6 +4960,8 @@ export const proposalsRouter = router({
             reviewedBy: reviewer.reviewedBy,
             reviewedAt: new Date(),
             updatedAt: new Date(),
+            // As the single `reject` door.
+            ...declinedStateSet(target),
           },
           actor: reviewer.actor,
           where: and(

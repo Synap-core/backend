@@ -477,6 +477,11 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // A proposal's move that leaves an import run with every proposal
       // declined closes that run at once (`import-run-declined-reactor.ts`).
       api.registerImportRunDeclinedReactor();
+      // A fact that changes a needs-you row: one projection job (off unless
+      // the pod setting `needsYouProjection` is true).
+      api.registerNeedsYouProjectionReactor();
+      // A playbook run the pod ran has closed: one job grades its criteria.
+      api.registerEndedRunGradeReactor();
       // An observation (`dev.*`, `ci.*`) owed by its door: its automation
       // trigger (rate-limited) and the pod's own sweep of what it acts on.
       // Only reactors that opt in hear an observation (plan c9b5b7ac D5a).
@@ -799,6 +804,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         } = await import("@synap/jobs/workers/messaging-sync.js");
         const { registerSessionRecallRunner } =
           await import("@synap/jobs/workers/session-recall-worker.js");
+        const { registerEndedRunGrader } =
+          await import("@synap/jobs/workers/ended-run-grade-worker.js");
         const { registerGoalLoopSweeper, registerSessionLifecycleSweeper } =
           await import("@synap/jobs/workers/focus-session-reaper.js");
         const { registerInboundAttachmentIngestRunner } =
@@ -837,6 +844,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/workers/prompt-quality-cron.js");
         const { registerSessionRecapRunner } =
           await import("@synap/jobs/workers/session-recap.js");
+        const { registerNeedsYouProjector } =
+          await import("@synap/jobs/workers/needs-you-projection.js");
         const { registerSignalRouter } =
           await import("@synap/jobs/utils/proactive-post.js");
         const { registerSessionCloser, registerStoppedSessionStaler } =
@@ -845,6 +854,7 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/workers/hold-resume.js");
         const {
           registerAskCloser,
+          registerTemplateCurrentReader,
           registerWaitCoveragePass,
           registerWaitEffect,
           regradeGateWaitEffect,
@@ -953,6 +963,11 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         registerAskCloser((executor, input) =>
           api.closeAskOnWait(executor, input)
         );
+        // A Wait on `template:<space>` reads template health, in every role
+        // (the question doors judge it at birth).
+        registerTemplateCurrentReader((workspaceId) =>
+          api.isSpaceTemplateCurrent(workspaceId)
+        );
         // The payers' notice when the pulled AI availability changes.
         const { registerAiAvailabilityNotifier } =
           await import("@synap/jobs/workers/cp-entitlement-sync.js");
@@ -1055,6 +1070,7 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // Session recall (on start / the sweep floor) delegates to the
         // api-side runner — requested by session synap-68.
         registerSessionRecallRunner((d) => api.runSessionRecall(d));
+        registerEndedRunGrader((d) => api.gradeEndedRun(d));
         // The goal loop's hourly re-check (W4) rides the focus-session
         // reaper's tick: no scheduler of its own.
         registerGoalLoopSweeper(() => api.sweepGoalLoops());
@@ -1153,6 +1169,7 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           api.NotificationService.create(input)
         );
         registerSessionRecapRunner((input) => api.runSessionRecap(input));
+        registerNeedsYouProjector((fact) => api.projectNeedsYouFact(fact));
         registerSignalRouter((input) => api.routeSignal(input));
         // The 2-minute IS health cron used to only log a degraded verdict.
         // It now nudges the operator through the SAME connector-health door

@@ -66,7 +66,6 @@ import {
   ProposalStatus,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
-import { emitSideEffects } from "@synap/events";
 import {
   MAX_WHAT_WORKED_PARTS,
   readCriteria,
@@ -490,11 +489,15 @@ export async function runPlaybookLessonsScan(
 
   for (const playbook of candidates) {
     try {
-      const { sessions, evaluations } = await deps.loadRows(
+      const loaded = await deps.loadRows(
         playbook.id,
         playbook.userId,
         closedAfter
       );
+      const { sessions } = loaded;
+      // A grade given late to an old run is never evidence here: grading old
+      // runs must not file a proposal the person has to answer.
+      const evaluations = loaded.evaluations.filter((e) => !e.backfill);
       // INSTANTIATED runs only. A session ATTACHED to this playbook while
       // already live (`metadata.followedVia`) did not run under it — most of
       // its work happened before the definition was bound — so it is not
@@ -811,23 +814,6 @@ export const playbookLessonsDbDeps: PlaybookLessonsScanDeps = {
       },
       db
     );
-
-    void emitSideEffects({
-      subjectType: "proposal",
-      action: "created",
-      subjectId: proposal.id,
-      userId: playbook.userId,
-      data: {
-        proposalStatus: "created",
-        targetType: PLAYBOOK_TARGET_TYPE,
-        changeType: PLAYBOOK_UPDATE_PROPOSAL_TYPE,
-      },
-    }).catch((err) => {
-      logger.warn(
-        { err, proposalId: proposal.id },
-        "playbook-lessons-scanner: emitSideEffects failed (non-fatal)"
-      );
-    });
 
     logger.info(
       {

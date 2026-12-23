@@ -22,6 +22,7 @@ import {
 import { navHref } from "../../../../../../lib/console-nav";
 import { useConsoleLocale } from "../../../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../../../lib/trpc";
+import { FrameProjectProvider } from "../../../../../_lib/lens/frame-project";
 import { projectGoalHref } from "../../../../../_lib/lens/hrefs";
 import { objectPage } from "../../../../../_lib/object/content/markdown-model";
 import { consoleFrame } from "../../../../../_lib/object/views/object-frame";
@@ -67,5 +68,10 @@ export default function ProjectGoalPage() {
           : (objectPage(kind, other) ?? navHref("projects")),
     };
   }, [id, locale, projectName]);
-  return <GoalObject id={goalId} frame={frame} />;
+  // A goal its Home opens stays in this project.
+  return (
+    <FrameProjectProvider projectId={id}>
+      <GoalObject id={goalId} frame={frame} />
+    </FrameProjectProvider>
+  );
 }

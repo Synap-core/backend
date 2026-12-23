@@ -50,7 +50,6 @@ import {
   type CleanupPackAction,
   type CleanupPackItem,
 } from "@synap-core/types/pod-hygiene";
-import { emitSideEffects } from "@synap/events";
 import { isPodAdmin } from "../../utils/workspace-role.js";
 import {
   ENDED_ASK_DAYS,
@@ -351,18 +350,6 @@ export async function proposeCleanupPack(
     sessionId: session.sessionId,
     // OWNER FLOOR (0248): the owner IS the subject of their own pack.
     subjectUserId: person,
-  });
-  void emitSideEffects({
-    subjectType: "proposal",
-    action: "created",
-    subjectId: proposal.id,
-    userId: person,
-    data: { proposalStatus: "created", targetType: "pod_hygiene" },
-  }).catch((err) => {
-    logger.warn(
-      { err, proposalId: proposal.id },
-      "propose-pack: emitSideEffects failed (non-fatal)"
-    );
   });
 
   // This filer's own undecided analysis packs, past the supersede age.

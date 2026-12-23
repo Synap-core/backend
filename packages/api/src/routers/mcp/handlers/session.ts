@@ -716,6 +716,8 @@ export const sessionHandlers = {
         // A blank trackId or trackStage reads as not given.
         trackId: args.trackId?.trim() || undefined,
         trackStage: args.trackStage?.trim() || undefined,
+        // Checked against the goal by the service, refused with its own keys.
+        goalCriterionKeys: args.goalCriterionKeys,
         subjectEntityId: args.subjectEntityId,
         subjectRef,
         title: args.title ?? null,
@@ -774,6 +776,8 @@ export const sessionHandlers = {
         ...stepTimeArgs(args),
         ...(targetsArg ? { targets: targetsArg } : {}),
         forceCreate: args.forceCreate === true,
+        // Born open unless the agent asked to keep it the person's draft.
+        ...(args.draft === true ? { draft: true } : {}),
       });
     } catch (err) {
       // An agent's new session that declares no criterion: a refusal the
@@ -799,6 +803,7 @@ export const sessionHandlers = {
         sessionId: result.session.id,
         title: result.session.title,
         candidates: result.candidates,
+        ...(result.goalCriteria ? { goalCriteria: result.goalCriteria } : {}),
         // Continuing it is the same loop (R5 P3: the instructions no longer
         // carry it).
         workLoop: SESSION_WORK_LOOP,
@@ -2054,6 +2059,10 @@ export const sessionHandlers = {
         : args.criteria !== undefined
           ? { criteria: args.criteria as unknown as SessionCriterion[] }
           : {}),
+      // Added to that list by the service, checked against the goal.
+      ...(args.goalCriterionKeys !== undefined
+        ? { goalCriterionKeys: args.goalCriterionKeys }
+        : {}),
       // `forming` plans a started step back (P1); the service refuses it on
       // anything not started.
       status: args.status,
@@ -2180,6 +2189,7 @@ export const sessionHandlers = {
           summary: result.summary,
           reviewPath: result.reviewPath,
           reviewUrl: result.reviewUrl,
+          ...(result.goalCriteria ? { goalCriteria: result.goalCriteria } : {}),
           // The filing was proposed on its own beside this proposal.
           ...(result.filing ? { filing: result.filing } : {}),
           // The criteria change, filed on its own beside this proposal.
@@ -2247,6 +2257,8 @@ export const sessionHandlers = {
           // The echo, never the whole row (`session-write-echo.ts`): what
           // changed reads off it, what is still owed rides `nudges`.
           session: sessionWriteEcho(result.session),
+          // Filed into a goal, naming none of its criteria: the open ones.
+          ...(result.goalCriteria ? { goalCriteria: result.goalCriteria } : {}),
           // The rest applied; the criteria change was filed on its own
           // (`updateSplittingCriteria`): what applied and what waits, said.
           ...(result.criteriaChange

@@ -7,15 +7,15 @@
  *
  * It keeps the read-outs the Pod page held about RUNNING the pod since Home
  * became the projects Home (founder, 9 Dec 2026, decision 22027855): the
- * morning brief, the health checks with their status line (Home's
- * stuck-work line lands on them, by `POD_HEALTH_ANCHOR`) and "Pod at a
- * glance". The security nudge went to Safety.
+ * health checks with their status line (Home's stuck-work line lands on
+ * them, by `POD_HEALTH_ANCHOR`) and "Pod at a glance". The morning brief is
+ * about the work, so it lives on Home only; the security nudge went to
+ * Safety.
  */
 
 import { POD_HEALTH_ANCHOR } from "../../_lib/projects-home/projects-home-model";
 import { SectionHub } from "../components/section-hub";
 import { GlanceCard, NeedsYouBand } from "../home/_lib/health-band";
-import { MorningBriefCard } from "../home/_lib/morning-brief";
 
 export default function StatusSectionPage() {
   return (
@@ -23,7 +23,6 @@ export default function StatusSectionPage() {
       id="status"
       after={
         <>
-          <MorningBriefCard />
           <div id={POD_HEALTH_ANCHOR} className="scroll-mt-6">
             <NeedsYouBand isAdmin />
           </div>

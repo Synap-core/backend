@@ -457,7 +457,19 @@
  *      needs 55: an older host drops the params and shows the whole view,
  *      so it holds the bundle. (Renumbered from 54: #2410 took 54 first.)
  *  56  held for the command bar's reads at rest (backend#2471).
- *  57  what a board places draws inside it: the reads `cellInstances.get`
+ *  57  a microphone for any module frame (`frame-dictation.ts`; founder, Dec
+ *      2026: dictation in the room): the live op `dictate` a cell declares
+ *      in its `writes` (only a renderer bundle from Synap stores it). The
+ *      HOST owns the microphone and the pod's transcription door; the frame
+ *      is told `synap:dictation` (`available` or `unavailable`, once it has
+ *      started and on a change), asks with `synap:dictate` (`start`, `stop`,
+ *      `cancel`; or `synap:dictation:ask` to be told the state again, for a frame
+ *      that mounted after the host's first one), and hears `synap:dictated` (`listening`, `transcribing`,
+ *      then `idle` with the words to add, or `error` with a reason). The
+ *      vocabulary is the command bar's 52, moved to one shared file. A bundle
+ *      that declares `dictate` needs 57: an older host does not know the op
+ *      and never answers, so it holds the bundle. (Renumbered from 55: main took 55 for the view narrow, #2471 takes 56.)
+ *  58  what a board places draws inside it: the reads `cellInstances.get`
  *      (`id`: one placed cell on the viewer's floor, `cellInstanceAnswer`)
  *      and `page.read` (`documentId`, `op`, `params` as JSON: one read of an
  *      HTML page the frame draws, answered by the frame read door AS that
@@ -466,6 +478,7 @@
  *      (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`). `documents.get` hands over a
  *      whole page (`CELL_FRAME_MAX_BYTES`), and an answer past its cap is
  *      typed `ANSWER_TOO_LARGE` (`CELL_BRIDGE_ERROR_CODES`). A bundle that reads either needs
- *      57; an older pod refuses them, so it holds the bundle.
+ *      58; an older pod refuses them, so it holds the bundle. (Renumbered
+ *      from 57: the microphone took it first.)
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 57;
+export const CELL_BRIDGE_CONTRACT_VERSION = 58;
