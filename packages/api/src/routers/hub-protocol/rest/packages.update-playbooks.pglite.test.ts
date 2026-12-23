@@ -356,7 +356,6 @@ describe("a template update reaches an existing space's playbooks", () => {
       templateElement: V2_PLAYBOOKS[0],
       packageSlug: SLUG,
       packageVersion: "h-v2",
-      installedAt: "2026-12-23T00:00:00.000Z",
     });
     expect(plan.applied).toContain("subjectProfile");
   });

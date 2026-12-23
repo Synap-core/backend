@@ -57,6 +57,7 @@ vi.mock("../../../services/template-apply/template-items.js", async (o) => ({
   ...(await o<Record<string, unknown>>()),
   readTemplateItems: async () => ({
     names: [],
+    reach: [],
     left: [],
     settled: [],
     unread: null,

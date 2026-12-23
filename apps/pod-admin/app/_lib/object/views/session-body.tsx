@@ -167,6 +167,7 @@ import {
   useOpenBesideOnArrival,
 } from "../../beside/beside-door";
 import { HandBackCard, useSessionHandBack } from "./hand-back-card";
+import { SessionGoal } from "./session-goal";
 import { firstMadePage, MadePage, MadeRow } from "./session-made";
 import { useWorkRead, WorkSection } from "./work-section";
 import { PlanStepsSection } from "./plan-steps-section";
@@ -702,6 +703,9 @@ export function SessionBody({
             onRetry={() => void query.refetch()}
             quiet={handBackOpen}
           />
+        )}
+        {owner && session.playbookId && (
+          <SessionGoal sessionId={id} onChanged={() => void query.refetch()} />
         )}
         <WorkSection subjectId={id} self sessionHref={sessionHref} />
         {owner && (
