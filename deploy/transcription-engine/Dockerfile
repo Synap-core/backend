@@ -27,7 +27,7 @@ ARG MODEL=small
 # Offline is the default here, not a setting: nothing in this image may call out.
 ENV MODEL=$MODEL HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1
 COPY --from=weights /models /models
-COPY server.py LICENSE-NOTES /app/
+COPY server.py LICENSE-NOTES COPYING-GPL-3.0 COPYING-GPL-2.0 /app/
 WORKDIR /app
 USER 10001:10001
 # Documentation only: never publish it (the server has no auth).
