@@ -21,8 +21,13 @@ import {
 } from "../repositories/profile-repository.js";
 import {
   NEEDED_SYSTEM_FIELDS_BY_CODE,
-  neededSystemStateKeys,
+  neededSystemChoiceKeys,
 } from "./system-needs.js";
+import {
+  mergeSystemDef,
+  SYSTEM_CHOICES_GIVEN_KEY,
+  type DefMergeWaiting,
+} from "./system-def-merge.js";
 import type { CreatePropertyDefInput } from "../repositories/property-def-repository.js";
 import { ensureMachineWrittenPropertiesReadOnly } from "./machine-written-properties.js";
 import { PROVENANCE_VALUES } from "./provenance.js";
@@ -788,6 +793,15 @@ export interface EnsureSystemProfilesResult {
     field: string;
     parts: string[];
   }>;
+  /**
+   * Choices Synap declares on a built-in field that the pod's list does not
+   * hold, and display hints where the pod's differs: they wait (logged).
+   */
+  defsWaiting?: Array<{ field: string } & DefMergeWaiting>;
+  /** A kind whose entity scope differs from Synap's: the pod's stays (logged). */
+  scopeWaiting?: Array<{ profileSlug: string; pod: string; synap: string }>;
+  /** Fossil links a start took away again (Synap's retirement table). */
+  retiredAgain?: Array<{ profileSlug: string; propertySlug: string }>;
   /** The core kinds' lifecycle declarations (`ensure-system-lifecycles.ts`). */
   lifecycles?: EnsureSystemLifecyclesResult | { error: string };
   /** When the core kinds' records happen (`ensure-system-temporal-roles.ts`). */
@@ -844,6 +858,24 @@ export function reportEnsureSystemProfilesResult(
     logger.warn(
       { linksWaiting: result.linksWaiting },
       "Synap's seed differs on a built-in type's field setting (required, default or order): the pod's stays, nothing was changed (offered in Synap's defaults)"
+    );
+  }
+  if (result.defsWaiting && result.defsWaiting.length > 0) {
+    logger.warn(
+      { defsWaiting: result.defsWaiting },
+      "Synap declares choices or display hints on a built-in field that differ from the pod's: the pod's stays, nothing was changed (offered in Synap's defaults)"
+    );
+  }
+  if (result.scopeWaiting && result.scopeWaiting.length > 0) {
+    logger.warn(
+      { scopeWaiting: result.scopeWaiting },
+      "A built-in kind's entity scope differs from Synap's: the pod's stays"
+    );
+  }
+  if (result.retiredAgain && result.retiredAgain.length > 0) {
+    logger.warn(
+      { retiredAgain: result.retiredAgain },
+      "A start took away again a field Synap has retired (it was linked back): its retirement table applies at every start"
     );
   }
   if (waiting.length > 0) {
@@ -909,32 +941,6 @@ export const SYSTEM_PROFILE_SLUGS: ReadonlySet<string> = new Set([
   // Demand signal — a tool the user uses that Synap cannot connect yet
   "tool_request",
 ]);
-
-/** Key-order-free JSON for comparing a stored (jsonb) value with the seed's. */
-/**
- * Synap's own definition of a field, brought to a pod that already holds it:
- * what the person wrote stays. The label (and help text) and the choices of a
- * select are theirs once the def exists, so a start rewrites neither; only the
- * structure Synap's code relies on (the value type, the other constraints) is
- * converged. A choice or a wording Synap now declares differently waits for
- * "Synap's defaults".
- */
-function keepTheirWords<D extends { constraints?: unknown; uiHints?: unknown }>(
-  existing: { constraints?: unknown; uiHints?: unknown },
-  desired: D
-): D {
-  const ec = (existing.constraints ?? {}) as Record<string, unknown>;
-  const dc = { ...((desired.constraints ?? {}) as Record<string, unknown>) };
-  for (const k of ["enum", "enumOptions"]) {
-    if (ec[k] !== undefined) dc[k] = ec[k];
-  }
-  const eh = (existing.uiHints ?? {}) as Record<string, unknown>;
-  const dh = { ...((desired.uiHints ?? {}) as Record<string, unknown>) };
-  for (const k of ["label", "helpText", "placeholder"]) {
-    if (eh[k] !== undefined) dh[k] = eh[k];
-  }
-  return { ...desired, constraints: dc, uiHints: dh };
-}
 
 /**
  * Link the fields Synap declares on built-in types, as a start does it, for
@@ -1061,6 +1067,28 @@ async function linkDeclaredFields(input: {
   return { linksCreated, linksWaiting };
 }
 
+/**
+ * A field created at a start carries the record of the choices it was given
+ * (`systemChoicesGiven`), so a later start can tell a choice Synap adds from
+ * one a person removed.
+ */
+function withChoicesRecord<
+  D extends { constraints?: unknown; uiHints?: unknown },
+>(def: D): D {
+  const enumKeys = (def.constraints as { enum?: unknown } | undefined)?.enum;
+  if (!Array.isArray(enumKeys)) return def;
+  return {
+    ...def,
+    uiHints: {
+      ...((def.uiHints ?? {}) as Record<string, unknown>),
+      [SYSTEM_CHOICES_GIVEN_KEY]: enumKeys
+        .filter((x): x is string => typeof x === "string")
+        .sort(),
+    },
+  };
+}
+
+/** Key-order-free JSON for comparing a stored (jsonb) value with the seed's. */
 function sortKeys(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(sortKeys);
   if (v && typeof v === "object") {
@@ -1262,6 +1290,21 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
   let profilesCreated = 0;
   let propertiesCreated = 0;
   let linksCreated = 0;
+  const defsWaiting: NonNullable<EnsureSystemProfilesResult["defsWaiting"]> =
+    [];
+  const scopeWaiting: NonNullable<EnsureSystemProfilesResult["scopeWaiting"]> =
+    [];
+  const retiredAgain: NonNullable<EnsureSystemProfilesResult["retiredAgain"]> =
+    [];
+  /** Keep the merged def, and note what waits for the start's log. */
+  const noteDef = <D>(
+    field: string,
+    merged: { value: D; waiting: DefMergeWaiting }
+  ): D => {
+    if (merged.waiting.choices.length > 0 || merged.waiting.hints.length > 0)
+      defsWaiting.push({ field, ...merged.waiting });
+    return merged.value;
+  };
 
   try {
     // 1. Create system property definitions
@@ -2295,7 +2338,9 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
       if (existing) {
         createdPropertyDefs.set(propDef.slug, existing.id);
       } else {
-        const created = await propertyDefRepo.create(propDef);
+        const created = await propertyDefRepo.create(
+          withChoicesRecord(propDef)
+        );
         createdPropertyDefs.set(propDef.slug, created.id);
         propertiesCreated++;
       }
@@ -2643,6 +2688,12 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
         // The entity scope is Synap's to set ONCE, when the kind is created.
         // Every earlier start already put it right, so a scope that differs
         // now was changed by a person (the governed scope door): it stays.
+        if (existing.entityScope !== expectedScope)
+          scopeWaiting.push({
+            profileSlug: profile.slug,
+            pod: String(existing.entityScope),
+            synap: expectedScope,
+          });
         // Repair only the known system-owned Knowledge copy. A custom
         // description is user configuration, so leave it entirely untouched.
         if (profile.slug === "knowledge") {
@@ -2668,7 +2719,10 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
         const created = await profileRepo.create({
           slug: profile.slug,
           displayName: profile.displayName,
-          uiHints: profile.uiHints,
+          // Created WITH an empty record of the fields given, in the same
+          // write: a start that fails before linking resumes with every field
+          // still new, never judged.
+          uiHints: { ...profile.uiHints, [SYSTEM_FIELDS_GIVEN_KEY]: [] },
           scope: ProfileScope.SYSTEM,
           entityScope: expectedScope,
           origin: "core",
@@ -2708,7 +2762,14 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
         null
       );
       if (resolved?.profileId === knowledgeProfileId) {
-        const kept = keepTheirWords(resolved, propDef);
+        const kept = noteDef(
+          propDef.slug,
+          mergeSystemDef(
+            resolved,
+            propDef,
+            neededSystemChoiceKeys("knowledge", propDef.slug)
+          )
+        );
         await propertyDefRepo.update(resolved.id, {
           valueType: kept.valueType,
           constraints: kept.constraints,
@@ -2731,7 +2792,7 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
         // A same-slug global field belongs to another profile. Do not hijack
         // it; shadow it with the correct profile-scoped definition instead.
         const scoped = await propertyDefRepo.create({
-          ...propDef,
+          ...withChoicesRecord(propDef),
           profileId: knowledgeProfileId,
           workspaceId: null,
         });
@@ -2741,9 +2802,13 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
         // Knowledge. Remove only that link; it remains intact for its owners.
         await profilePropertyRepo.unlink(knowledgeProfileId, globalDefId);
       } else {
-        const keptGlobal = keepTheirWords(
-          (await propertyDefRepo.getById(globalDefId)) ?? {},
-          propDef
+        const keptGlobal = noteDef(
+          propDef.slug,
+          mergeSystemDef(
+            (await propertyDefRepo.getById(globalDefId)) ?? {},
+            propDef,
+            neededSystemChoiceKeys("knowledge", propDef.slug)
+          )
         );
         await propertyDefRepo.update(globalDefId, {
           valueType: keptGlobal.valueType,
@@ -2780,7 +2845,7 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
       if (scoped?.profileId === knowledgeProfileId) {
         // Compared field by field (jsonb does not keep key order); these are
         // exactly the fields `update` writes. The person's label stays.
-        const kept = keepTheirWords(scoped, desired);
+        const kept = noteDef("supersededBy", mergeSystemDef(scoped, desired));
         desired.uiHints = kept.uiHints as typeof desired.uiHints;
         const hints = (scoped.uiHints ?? {}) as Record<string, unknown>;
         if (
@@ -2833,7 +2898,14 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
           null
         );
         if (scoped?.profileId === ownerProfileId) {
-          const kept = keepTheirWords(scoped, def);
+          const kept = noteDef(
+            def.slug,
+            mergeSystemDef(
+              scoped,
+              def,
+              neededSystemChoiceKeys(profileSlug, def.slug)
+            )
+          );
           if (
             scoped.valueType !== kept.valueType ||
             !same(scoped.constraints ?? {}, kept.constraints) ||
@@ -2848,7 +2920,7 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
           ids.set(def.slug, scoped.id);
         } else {
           const created = await propertyDefRepo.create({
-            ...def,
+            ...withChoicesRecord(def),
             profileId: ownerProfileId,
             workspaceId: null,
           });
@@ -3059,6 +3131,10 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
         continue;
       }
       if (plan.kind === "unlink") {
+        retiredAgain.push({
+          profileSlug: retired.profileSlug,
+          propertySlug: retired.propertySlug,
+        });
         await profilePropertyRepo.unlink(profileId, plan.propertyDefId);
       }
     }
@@ -3096,6 +3172,9 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
       linksCreated,
       ...(retirementsRefused.length > 0 ? { retirementsRefused } : {}),
       ...(linksWaiting.length > 0 ? { linksWaiting } : {}),
+      ...(defsWaiting.length > 0 ? { defsWaiting } : {}),
+      ...(scopeWaiting.length > 0 ? { scopeWaiting } : {}),
+      ...(retiredAgain.length > 0 ? { retiredAgain } : {}),
     };
   } catch (error: any) {
     return {
@@ -3670,7 +3749,7 @@ export async function ensureDevplaneProfiles(): Promise<EnsureSystemProfilesResu
         const created = await profileRepo.create({
           slug: profile.slug,
           displayName: profile.displayName,
-          uiHints: profile.uiHints,
+          uiHints: { ...profile.uiHints, [SYSTEM_FIELDS_GIVEN_KEY]: [] },
           scope: ProfileScope.SYSTEM,
           entityScope: "workspace",
           origin: "core",

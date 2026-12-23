@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  NEEDED_SYSTEM_CHOICES,
   NEEDED_SYSTEM_FIELDS_BY_CODE,
   NEEDED_SYSTEM_STATES,
 } from "../../../database/src/utils/system-needs.js";
@@ -20,12 +21,19 @@ import {
  * the checked set is every literal a source puts after one of the lifecycle
  * fields of a built-in type (`decisionStatus: "accepted"`, `=== "proposed"`).
  * The decision answer services are also read for the decision fields they
- * touch (`properties.x`, `props.x`). Comments are stripped first.
+ * touch (`properties.x`, `props.x`, `properties["x"]`, and the string members
+ * of their `*_FIELDS` constant arrays), and the app fields `appType` /
+ * `madeBy` for the choices code writes. Comments are stripped first.
  *
- * What this does NOT see: a state built from a variable, a field written
- * through a helper that names it nowhere in these files, and the generic
- * `status` of a task (too common a key to scan: its states stay the person's
- * until a service of its own is listed here).
+ * What this does NOT see, measured: a state or choice built from a variable
+ * or a template string; a field written through a helper or an object spread
+ * (`...relayFields(answer)`) that names it nowhere in these files (the spread's
+ * own file is scanned, a spread from another package is not); a constant that
+ * is not an array of string literals; a state typed only by a union
+ * (`DecisionStatus`) and never written as a literal; and the generic `status`
+ * of a task (too common a key to scan: its states stay the person's until a
+ * service of its own is listed here). The lists were also read by hand once
+ * from the code, which is the part this test cannot re-do.
  */
 const SRC = join(__dirname, "../../..");
 const ROOTS = ["api/src", "jobs/src", "database/src"];
@@ -114,6 +122,51 @@ describe("what Synap's code writes on a built-in type is on the needed list", ()
         }
     }
     expect(seen).toBeGreaterThan(10);
+    expect(missing, missing.join("\n")).toEqual([]);
+  });
+
+  it("every app choice a service writes is listed", () => {
+    const missing: string[] = [];
+    let seen = 0;
+    for (const f of files) {
+      const text = strip(readFileSync(f, "utf8"));
+      for (const field of ["appType", "madeBy"]) {
+        const re = new RegExp(
+          `\\b${field}\\b["']?\\]?\\s*(?::|=|===|!==|==)\\s*["']([a-z_-]+)["']`,
+          "g"
+        );
+        for (const m of text.matchAll(re)) {
+          if (m[1] === "string") continue;
+          seen++;
+          if (!(NEEDED_SYSTEM_CHOICES[`app.${field}`] ?? []).includes(m[1]!))
+            missing.push(`${f.replace(SRC, "")}: app.${field} = "${m[1]}"`);
+        }
+      }
+    }
+    expect(seen).toBeGreaterThan(1);
+    expect(missing, missing.join("\n")).toEqual([]);
+  });
+
+  it("every member of a decision `*_FIELDS` constant is listed", () => {
+    const dir = join(SRC, "api/src/services/decisions");
+    const listed = new Set([
+      ...NEEDED_SYSTEM_FIELDS_BY_CODE.decision!,
+      "decisionStatus",
+    ]);
+    const missing: string[] = [];
+    let seen = 0;
+    for (const name of readdirSync(dir)) {
+      if (!name.endsWith(".ts") || name.endsWith(".test.ts")) continue;
+      const text = strip(readFileSync(join(dir, name), "utf8"));
+      for (const arr of text.matchAll(
+        /const\s+[A-Z_]*FIELDS[A-Z_]*\s*=\s*\[([^\]]*)\]/g
+      ))
+        for (const m of arr[1]!.matchAll(/["'](\w+)["']/g)) {
+          seen++;
+          if (!listed.has(m[1]!)) missing.push(`${name}: ${m[1]}`);
+        }
+    }
+    expect(seen).toBeGreaterThan(2);
     expect(missing, missing.join("\n")).toEqual([]);
   });
 });

@@ -336,4 +336,45 @@ describe("a start keeps what a person did to a built-in type", () => {
     await ensureDevplaneProfiles();
     expect(await has("devplane_cron", "cronDescription")).toBe(false);
   }, 120_000);
+
+  it("a choice Synap's code writes comes back, a new one arrives, one the person removed waits; display hints stay", async () => {
+    const p = await profile("app");
+    const d = await linked(p.id, "appType");
+    expect(d).toBeDefined();
+    // The person kept only "site", removed "landing" on purpose (it is on the
+    // record), changed a hint and added one of their own.
+    await db
+      .update(schema.propertyDefs)
+      .set({
+        constraints: { ...d!.constraints, enum: ["site"] },
+        uiHints: {
+          label: "Kind of app",
+          inputType: "radio",
+          custom: "mine",
+          systemChoicesGiven: ["site", "private-app", "landing"],
+        },
+      })
+      .where(eq(schema.propertyDefs.id, d!.id));
+    const r = await ensureSystemProfiles();
+    const [after] = await db
+      .select()
+      .from(schema.propertyDefs)
+      .where(eq(schema.propertyDefs.id, d!.id));
+    expect(after.constraints.enum).toEqual(["site", "private-app"]);
+    expect(after.uiHints).toMatchObject({
+      label: "Kind of app",
+      inputType: "radio",
+      custom: "mine",
+    });
+    expect(r.defsWaiting).toContainEqual(
+      expect.objectContaining({ choices: ["landing"] })
+    );
+  }, 120_000);
+
+  it("a kind's scope that differs from Synap's waits and is logged", async () => {
+    const r = await ensureSystemProfiles();
+    expect(r.scopeWaiting).toContainEqual(
+      expect.objectContaining({ profileSlug: "note" })
+    );
+  }, 120_000);
 });

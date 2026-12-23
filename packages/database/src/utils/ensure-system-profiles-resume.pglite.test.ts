@@ -1,0 +1,72 @@
+/**
+ * A start that fails before it links a new built-in kind's fields resumes with
+ * every field still NEW: the kind is created with an empty record of the fields
+ * given, in the same write, so the next start does not take the missing fields
+ * for ones it already judged. Real `ensureSystemProfiles()` on PGlite; the first
+ * start is made to fail at its first link.
+ */
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+import { and, eq } from "drizzle-orm";
+import { makeLifecyclePglite } from "../services/lifecycle/__tests__/lifecycle-pglite.js";
+import * as schema from "../schema/index.js";
+import { ProfileScope } from "../schema/profiles.js";
+import { ProfilePropertyRepository } from "../repositories/profile-property-repository.js";
+
+const h = vi.hoisted(() => ({ db: null as unknown }));
+vi.mock("../client-pg.js", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return { ...actual, getDb: async () => h.db };
+});
+
+import { ensureSystemProfiles } from "./ensure-system-profiles.js";
+
+let pglite: Awaited<ReturnType<typeof makeLifecyclePglite>>;
+let db: any;
+
+beforeAll(async () => {
+  pglite = await makeLifecyclePglite();
+  db = pglite.db;
+  h.db = db;
+}, 120_000);
+afterAll(async () => pglite?.pg.close());
+
+const decision = async () =>
+  (
+    await db
+      .select()
+      .from(schema.profiles)
+      .where(
+        and(
+          eq(schema.profiles.slug, "decision"),
+          eq(schema.profiles.scope, ProfileScope.SYSTEM)
+        )
+      )
+  )[0];
+const linkCount = async (profileId: string) =>
+  (
+    await db
+      .select()
+      .from(schema.profileProperties)
+      .where(eq(schema.profileProperties.profileId, profileId))
+  ).length;
+
+describe("a first start that fails midway is resumable", () => {
+  it("the new kind exists with an empty record and no links; the next start links everything", async () => {
+    const spy = vi
+      .spyOn(ProfilePropertyRepository.prototype, "link")
+      .mockRejectedValue(new Error("boom"));
+    const failed = await ensureSystemProfiles();
+    spy.mockRestore();
+    expect(failed.status).toBe("error");
+
+    const d = await decision();
+    expect(d.uiHints.systemFieldsGiven).toEqual([]);
+    expect(await linkCount(d.id)).toBe(0);
+
+    const resumed = await ensureSystemProfiles();
+    expect(resumed.error, resumed.error).toBeUndefined();
+    const after = await decision();
+    expect(await linkCount(after.id)).toBeGreaterThan(10);
+    expect(after.uiHints.systemFieldsGiven).toContain("alternatives");
+  }, 120_000);
+});

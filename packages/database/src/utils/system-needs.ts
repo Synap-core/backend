@@ -63,6 +63,24 @@ export const NEEDED_SYSTEM_FIELDS_BY_CODE: Readonly<
   ],
 };
 
+/**
+ * Choices (options of a select) on a built-in type's field that code writes:
+ * keyed `<kind>.<field>`. Kept when missing (their label stays free). The
+ * app record's own values (`app-record.ts`) are named by the playbook app
+ * bundle (`propose-app-from-playbook.ts`) and `made-on-pod.ts`.
+ */
+export const NEEDED_SYSTEM_CHOICES: Readonly<
+  Record<string, readonly string[]>
+> = {
+  "app.appType": ["private-app"],
+  "app.madeBy": ["playbook"],
+};
+
+export const neededSystemChoiceKeys = (
+  profileSlug: string,
+  field: string
+): readonly string[] => NEEDED_SYSTEM_CHOICES[`${profileSlug}.${field}`] ?? [];
+
 /** The state keys code needs on `field` of `profileSlug` (empty when none). */
 export function neededSystemStateKeys(
   profileSlug: string,
