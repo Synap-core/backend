@@ -42,7 +42,7 @@ export function thingStateSql(subjectId: SQL, write: ThingWrite = {}): SQL {
     : patched("e");
   const role = (values: SQL) =>
     sql`jsonb_build_array(f.profile_id, f.context_entity_id, f.workspace_id, ${values})`;
-  const plain = role(sql`f.status, COALESCE(f.properties, '{}'::jsonb)`);
+  const plain = role(sql`1`);
   const roles = write.facetId
     ? sql`CASE WHEN f.id::text = ${write.facetId}::text THEN ${role(patched("f"))} ELSE ${plain} END`
     : plain;
