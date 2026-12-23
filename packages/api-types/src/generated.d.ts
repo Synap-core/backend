@@ -6590,6 +6590,551 @@ export interface WorkspaceSettings {
 }
 /** What an invite admits to: one space, the whole pod, or one project as a guest. */
 export type InviteType = "pod" | "project" | "workspace";
+declare const views: import("drizzle-orm/pg-core").PgTableWithColumns<{
+	columns: {
+		category: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "category";
+			notNull: true;
+			tableName: "views";
+		}, {}, {}>;
+		columns: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgJsonb";
+			data: unknown;
+			dataType: "json";
+			driverParam: unknown;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "columns";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		config: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgJsonb";
+			data: unknown;
+			dataType: "json";
+			driverParam: unknown;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "config";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		createdAt: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgTimestamp";
+			data: Date;
+			dataType: "date";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "created_at";
+			notNull: true;
+			tableName: "views";
+		}, {}, {}>;
+		description: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "description";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		documentId: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgUUID";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "document_id";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		embeddedViewIds: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: import("drizzle-orm").Column<{
+				baseColumn: never;
+				columnType: "PgUUID";
+				data: string;
+				dataType: "string";
+				driverParam: string;
+				enumValues: undefined;
+				generated: undefined;
+				hasDefault: false;
+				hasRuntimeDefault: false;
+				identity: undefined;
+				isAutoincrement: false;
+				isPrimaryKey: false;
+				name: "embedded_view_ids";
+				notNull: false;
+				tableName: "views";
+			}, {}, {}>;
+			columnType: "PgArray";
+			data: string[];
+			dataType: "array";
+			driverParam: string | string[];
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "embedded_view_ids";
+			notNull: false;
+			tableName: "views";
+		}, {}, {
+			baseBuilder: import("drizzle-orm/pg-core").PgColumnBuilder<{
+				columnType: "PgUUID";
+				data: string;
+				dataType: "string";
+				driverParam: string;
+				enumValues: undefined;
+				name: "embedded_view_ids";
+			}, {}, {}, import("drizzle-orm").ColumnBuilderExtraConfig>;
+			size: undefined;
+		}>;
+		exposedAt: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgTimestamp";
+			data: Date;
+			dataType: "date";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "exposed_at";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		exposedBy: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "exposed_by";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		filter: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgJsonb";
+			data: unknown;
+			dataType: "json";
+			driverParam: unknown;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "filter";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		id: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgUUID";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: true;
+			name: "id";
+			notNull: true;
+			tableName: "views";
+		}, {}, {}>;
+		layoutConfig: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgJsonb";
+			data: unknown;
+			dataType: "json";
+			driverParam: unknown;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "layout_config";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		metadata: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgJsonb";
+			data: unknown;
+			dataType: "json";
+			driverParam: unknown;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "metadata";
+			notNull: true;
+			tableName: "views";
+		}, {}, {}>;
+		name: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "name";
+			notNull: true;
+			tableName: "views";
+		}, {}, {}>;
+		projectId: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgUUID";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "project_id";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		query: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgJsonb";
+			data: unknown;
+			dataType: "json";
+			driverParam: unknown;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "query";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		schemaSnapshot: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgJsonb";
+			data: unknown;
+			dataType: "json";
+			driverParam: unknown;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "schema_snapshot";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		scopeMode: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "scope_mode";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		scopeProfileIds: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: import("drizzle-orm").Column<{
+				baseColumn: never;
+				columnType: "PgUUID";
+				data: string;
+				dataType: "string";
+				driverParam: string;
+				enumValues: undefined;
+				generated: undefined;
+				hasDefault: false;
+				hasRuntimeDefault: false;
+				identity: undefined;
+				isAutoincrement: false;
+				isPrimaryKey: false;
+				name: "scope_profile_ids";
+				notNull: false;
+				tableName: "views";
+			}, {}, {}>;
+			columnType: "PgArray";
+			data: string[];
+			dataType: "array";
+			driverParam: string | string[];
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "scope_profile_ids";
+			notNull: false;
+			tableName: "views";
+		}, {}, {
+			baseBuilder: import("drizzle-orm/pg-core").PgColumnBuilder<{
+				columnType: "PgUUID";
+				data: string;
+				dataType: "string";
+				driverParam: string;
+				enumValues: undefined;
+				name: "scope_profile_ids";
+			}, {}, {}, import("drizzle-orm").ColumnBuilderExtraConfig>;
+			size: undefined;
+		}>;
+		snapshotUpdatedAt: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgTimestamp";
+			data: Date;
+			dataType: "date";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "snapshot_updated_at";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		sort: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgJsonb";
+			data: unknown;
+			dataType: "json";
+			driverParam: unknown;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "sort";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		thumbnailUrl: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "thumbnail_url";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		type: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "type";
+			notNull: true;
+			tableName: "views";
+		}, {}, {}>;
+		updatedAt: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgTimestamp";
+			data: Date;
+			dataType: "date";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "updated_at";
+			notNull: true;
+			tableName: "views";
+		}, {}, {}>;
+		userId: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "user_id";
+			notNull: true;
+			tableName: "views";
+		}, {}, {}>;
+		workspaceId: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgUUID";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "workspace_id";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		yjsRoomId: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "yjs_room_id";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+	};
+	dialect: "pg";
+	name: "views";
+	schema: undefined;
+}>;
 declare const REVIEW_PACKAGES: readonly [
 	"questions",
 	"access",
@@ -35256,6 +35801,11 @@ export type PaginatedResponse<T> = {
 		offset: number;
 		total?: number;
 	};
+};
+export type ViewRow = typeof views.$inferSelect;
+export type ResolvedScopedSurface = {
+	status: "created" | "resolved";
+	view: ViewRow;
 };
 export interface RailPin {
 	/** `view:<viewId>`, `kind:<profileSlug>`, `track:<trackId>` or `doc:<documentId>` — one pin per surface. */
@@ -79671,69 +80221,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				workspaceId?: string | undefined;
 			};
 			meta: object;
-			output: {
-				status: "resolved";
-				view: {
-					category: string;
-					columns: unknown;
-					config: unknown;
-					createdAt: Date;
-					description: string | null;
-					documentId: string | null;
-					embeddedViewIds: string[] | null;
-					exposedAt: Date | null;
-					exposedBy: string | null;
-					filter: unknown;
-					id: string;
-					layoutConfig: unknown;
-					metadata: unknown;
-					name: string;
-					projectId: string | null;
-					query: unknown;
-					schemaSnapshot: unknown;
-					scopeMode: string | null;
-					scopeProfileIds: string[] | null;
-					snapshotUpdatedAt: Date | null;
-					sort: unknown;
-					thumbnailUrl: string | null;
-					type: string;
-					updatedAt: Date;
-					userId: string;
-					workspaceId: string | null;
-					yjsRoomId: string | null;
-				};
-			} | {
-				status: "created";
-				view: {
-					category: string;
-					columns: unknown;
-					config: unknown;
-					createdAt: Date;
-					description: string | null;
-					documentId: string | null;
-					embeddedViewIds: string[] | null;
-					exposedAt: Date | null;
-					exposedBy: string | null;
-					filter: unknown;
-					id: string;
-					layoutConfig: unknown;
-					metadata: unknown;
-					name: string;
-					projectId: string | null;
-					query: unknown;
-					schemaSnapshot: unknown;
-					scopeMode: string | null;
-					scopeProfileIds: string[] | null;
-					snapshotUpdatedAt: Date | null;
-					sort: unknown;
-					thumbnailUrl: string | null;
-					type: string;
-					updatedAt: Date;
-					userId: string;
-					workspaceId: string | null;
-					yjsRoomId: string | null;
-				};
-			};
+			output: ResolvedScopedSurface;
 		}>;
 		save: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
