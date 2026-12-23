@@ -25,7 +25,11 @@ beforeAll(async () => {
   process.env.DATABASE_URL ??=
     "postgresql://synap:test@localhost:5432/synap_test";
   ({ rateLimitMiddleware } = await import("../middleware/security.js"));
-});
+  // `security.ts` loads the whole `@synap/api` barrel: 20-30 s on a loaded CI
+  // shard, against a 30 s default hook timeout (same budget as
+  // middleware/key-state-rate-limit.test.ts). The real fix is to stop that
+  // import loading the barrel, not this budget.
+}, 120_000);
 
 afterEach(() => {
   setRateLimitOverrides({});
