@@ -169,11 +169,14 @@ export function nextTemplateGiven(
     ...Object.entries(seen.added),
   ])
     given[key] = label || given[key] || "";
-  // Left as unsure, or in another space: neither was given here.
+  // Left as unsure, or in another space: neither was given here. Nor a Home
+  // tile a person may have changed: its key is the template's new one.
   const unsure = new Set([
     ...(before?.unsure ?? []),
-    ...Object.keys(seen.left).filter((k) =>
-      ["unsure", "access"].includes(seen.left[k]!.why)
+    ...Object.keys(seen.left).filter(
+      (k) =>
+        ["unsure", "access"].includes(seen.left[k]!.why) ||
+        (seen.left[k]!.why === "maybe-edited" && k.startsWith("home:"))
     ),
   ]);
   for (const key of Object.keys(given)) {

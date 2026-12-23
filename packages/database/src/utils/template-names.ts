@@ -657,7 +657,12 @@ export async function applyTemplateNames<T = undefined>(
             .select({ id: views.id })
             .from(views)
             .where(
-              and(eq(views.workspaceId, view.spaceId), eq(views.name, c.from))
+              and(
+                eq(views.workspaceId, view.spaceId),
+                eq(views.name, c.from),
+                // A Home often has the name of the board it shows.
+                ne(views.type, "bento")
+              )
             )
             .limit(1);
           const layout = layouts.get(view.spaceId);
