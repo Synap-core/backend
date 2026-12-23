@@ -1871,7 +1871,7 @@
             "type": "boolean"
           },
           "title": {
-            "description": "Optional short NAME for the session — one line, a few words (e.g. 'Scraping research'). This is what lists show. Omit it and lists show the goal's first line, clipped.",
+            "description": "Short NAME, one line, a few words (e.g. 'Scraping research'): what lists show. Omitted: the goal's first line, clipped.",
             "type": "string",
             "maxLength": 200
           },
@@ -1888,15 +1888,22 @@
             "type": "string"
           },
           "trackId": {
-            "description": "Optional track UUID (synap_list_tracks) — the lasting goal, inside a project, this session works toward. Implies its project; a different projectId is refused.",
+            "description": "The goal (track UUID, synap_list_tracks) it works toward. Implies its project; a different projectId is refused.",
             "type": "string"
+          },
+          "goalCriterionKeys": {
+            "description": "Keys of its goal's criteria this work is on: copied onto the session, not required there. Your own pass is a CLAIM the goal's judge decides; a check for a person needs the person.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "trackStage": {
             "description": "Legacy — only for a track with stages: the stage KEY the session is filed at. Omit it (a track with no stages has none; a staged track files at its current stage). A key the track does not declare is refused. Needs trackId.",
             "type": "string"
           },
           "subjectEntityId": {
-            "description": "Optional UUID of the entity this session is ABOUT — the issue, feature or task this work is about (or a person, company, deal). The session's work type is that entity's kind, and it surfaces in the entity's neighborhood. Never create an entity just to fill this. Without it (and without subjectRef), the reply may list `subjectCandidates`: same-name entities to confirm by passing one here.",
+            "description": "UUID of the entity this session is ABOUT: the issue, feature or task (or a person, company, deal). Its kind is the session's work type. Never create an entity just to fill this. Without it (and without subjectRef), the reply may list `subjectCandidates`: confirm one by passing it here.",
             "type": "string"
           },
           "subjectRef": {
@@ -2616,7 +2623,7 @@
             "type": ["string", "null"]
           },
           "projectId": {
-            "description": "FILE this session into a project (its UUID from synap_list_projects), or pass null to UNFILE it; omit to leave it alone. Filed as a PROPOSAL the person approves — which project work belongs to is their call, so suggest it, never assume it. One exception: your OWN session from the last 24 h, untouched by the person, filed into the project you declared your focus on (synap_set_project_focus) applies at once with a receipt and Undo (the pod's 'tidy its own new work' default, which the person can switch off). Unfiling is always a proposal. REFUSED if the project is not one you can see.",
+            "description": "FILE this session into a project (its UUID from synap_list_projects), or pass null to UNFILE it; omit to leave it alone. Filed as a PROPOSAL the person approves — which project work belongs to is their call, so suggest it, never assume it. One exception: your OWN session from the last 24 h, untouched by the person, filed into the project you declared your focus on (synap_set_project_focus) applies at once with a receipt and Undo. Unfiling is always a proposal. REFUSED if the project is not one you can see.",
             "type": ["string", "null"]
           },
           "moveToWorkspaceId": {
@@ -2624,8 +2631,15 @@
             "type": ["string", "null"]
           },
           "trackId": {
-            "description": "ADOPT this existing session into a TRACK (its UUID from synap_list_tracks), or pass null to UNFILE it from its track; omit to leave it alone. Always a PROPOSAL the person approves. The session must be in the track's project; a session with no project is filed into it. The session is never moved to another space.",
+            "description": "ADOPT this session into a goal (track UUID, synap_list_tracks); null UNFILES it; omit to leave it alone. Always a PROPOSAL. It must be in the goal's project (with none, it is filed there); its space never changes.",
             "type": ["string", "null"]
+          },
+          "goalCriterionKeys": {
+            "description": "ADD criteria of its goal this session works on, by key (not required here). Your pass is a claim the goal's judge decides.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "trackStage": {
             "description": "LEGACY (staged tracks only) — the track STEP to file it at, a stage key the track pinned (synap_list_tracks). Omit it; a new track has no stages. REFUSED if the track does not declare it.",
@@ -10817,7 +10831,7 @@
             "type": "object"
           },
           "subjectId": {
-            "description": "Optional UUID of the entity this session is ABOUT — the issue, feature or task this work is about (or a person, company, deal). The session's work type is that entity's kind, and it surfaces in the entity's neighborhood. Never create an entity just to fill this. Without it (and without subjectRef), the reply may list `subjectCandidates`: same-name entities to confirm by passing one here.",
+            "description": "UUID of the entity this session is ABOUT: the issue, feature or task (or a person, company, deal). Its kind is the session's work type. Never create an entity just to fill this. Without it (and without subjectRef), the reply may list `subjectCandidates`: confirm one by passing it here.",
             "type": "string"
           },
           "agentIds": {
@@ -10840,7 +10854,7 @@
             "type": "string"
           },
           "trackId": {
-            "description": "Optional track UUID (synap_list_tracks) — the lasting goal, inside a project, this session works toward. Implies its project; a different projectId is refused.",
+            "description": "The goal (track UUID, synap_list_tracks) it works toward. Implies its project; a different projectId is refused.",
             "type": "string"
           },
           "parentSessionId": {

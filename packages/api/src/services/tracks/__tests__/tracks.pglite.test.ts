@@ -2300,7 +2300,8 @@ describe("what a goal holds (W2) — content, derived marks, acceptance, the clo
     trackId: string,
     opts: {
       status?: string;
-      keys?: string[];
+      /** A key alone is `crit(key)`; a criterion is carried as given. */
+      keys?: Array<string | { key: string }>;
       outputs?: unknown[];
       agentIds?: string[];
     } = {}
@@ -2315,7 +2316,9 @@ describe("what a goal holds (W2) — content, derived marks, acceptance, the clo
         trackId,
         GOALS2,
         opts.status ?? "active",
-        JSON.stringify((opts.keys ?? []).map((k) => crit(k))),
+        JSON.stringify(
+          (opts.keys ?? []).map((k) => (typeof k === "string" ? crit(k) : k))
+        ),
         JSON.stringify(opts.outputs ?? []),
         opts.agentIds ?? [],
       ]
@@ -2726,7 +2729,7 @@ describe("what a goal holds (W2) — content, derived marks, acceptance, the clo
     });
     const run = await fileSession(id, {
       status: "closed",
-      keys: ["copy", "legal"],
+      keys: [crit("copy", "human"), crit("legal", "human")],
     });
     // A delegate (not the judge) grades their own run: a CLAIM.
     await grade(run, "copy", "pass", "human", STRANGER, "2026-10-21T10:00:00Z");

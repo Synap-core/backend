@@ -18,11 +18,21 @@ export const en = {
   "goal.criterion.servedBy.nobody": "Nobody on it",
   /** Who works a criterion, more than one session: the first one's title and how many more. */
   "goal.criterion.servedBy.more": "{title} +{more}",
+  /** A claim that passed another check than the criterion asks now: only what differs, on each side. */
+  "goal.criterion.claim.otherCheck":
+    "Passed “{checked}”, but this asks “{asked}”. Accept it only if it also meets this one.",
+  /** The same, when what the run checked is not known or not shown. */
+  "goal.criterion.claim.otherCheckUnknown":
+    "Passed another check than the one asked here.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
   "goal.criterion.servedBy.nobody": "Personne dessus",
   "goal.criterion.servedBy.more": "{title} +{more}",
+  "goal.criterion.claim.otherCheck":
+    "A réussi « {checked} », mais ce critère demande « {asked} ». N'acceptez que s'il y répond aussi.",
+  "goal.criterion.claim.otherCheckUnknown":
+    "Une autre vérification que celle demandée ici a réussi.",
 };
 
 /** The goal model's catalogs, for a surface that composes its own translator. */

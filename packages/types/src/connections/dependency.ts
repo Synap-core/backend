@@ -231,6 +231,9 @@ export function isDependencyLinkType(
  * NOT a dependency: nothing waits on anything, so every blocker reader (they
  * read {@link DEPENDENCY_LINK_TYPES}) ignores it. Goal rollups follow it: a
  * goal's work counts the sessions filed in it OR serving it, each once.
+ *
+ * `criterionKey` is only on older links and no longer written: the session's
+ * own criteria say which of G's criteria it works on.
  */
 export const SERVES_LINK_TYPE = "serves" as const;
 
