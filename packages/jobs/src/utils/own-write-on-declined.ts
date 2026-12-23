@@ -77,7 +77,7 @@ export async function writeKeepingDeclines<T>(
   write: () => Promise<T>
 ): Promise<T> {
   const run = declinedOfRun.getStore();
-  if (!run?.subjectIds.has(subjectId)) return write();
+  return write();
   const subject = drizzleSql`${subjectId}::text`;
   const cards = and(
     declinedCardsOf(run.automationId),
