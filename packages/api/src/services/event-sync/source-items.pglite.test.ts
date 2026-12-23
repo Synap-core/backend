@@ -8,7 +8,9 @@
  *     (it is keyed on the event's subscription, never on the entity's source);
  *   - a missing, another user's or the relay credential source is not found;
  *     a record the caller cannot see is left out;
- *   - `since` is clamped to 90 days back and `limit` to 1..100.
+ *   - `since` is clamped to 90 days back and `limit` to 1..100;
+ *   - on a shared source, a member never sees an item whose arrival event is
+ *     the owner's private record, even when the record itself is shared.
  */
 import { randomUUID } from "node:crypto";
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -42,6 +44,10 @@ const DAY = 24 * 60 * MIN;
 
 const OWNER = "user-owner";
 const OTHER = "user-other";
+const MEMBER = "user-member";
+const WS = id();
+const SRC_SHARED = id();
+const SUB_SHARED = id();
 const id = () => randomUUID();
 const SRC_A = id();
 const SRC_B = id();
@@ -72,10 +78,11 @@ async function item(o: {
   at: Date;
   userId?: string;
   title?: string;
+  workspaceId?: string | null;
 }) {
   await q(
-    `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id)
-     values ($1, $2, 'feed.new_item.completed', $3, 'feed', $4::jsonb, $5)`,
+    `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id, workspace_id)
+     values ($1, $2, 'feed.new_item.completed', $3, 'feed', $4::jsonb, $5, $6)`,
     [
       id(),
       o.at.toISOString(),
@@ -88,6 +95,7 @@ async function item(o: {
         relevanceScore: 0.5,
       }),
       o.userId ?? OWNER,
+      o.workspaceId ?? null,
     ]
   );
 }
@@ -98,7 +106,7 @@ beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
   // The access floor's pod-level branch admits a row with no workspace only
   // to a pod READER (a `users` row): without them, owner-private rows hide.
-  for (const user of [OWNER, OTHER]) {
+  for (const user of [OWNER, OTHER, MEMBER]) {
     await q(`insert into users (id, user_type) values ($1, 'human')`, [user]);
   }
   for (const [sid, user, name, type] of [
@@ -162,6 +170,64 @@ beforeAll(async () => {
 });
 
 describe("readSourceItems", () => {
+  it("on a shared source, leaves out an item whose arrival event is the owner's private record", async () => {
+    // A space both people are in, a source in it, and two items whose records
+    // are shared: one arrival event in the space, one owner-private. Only the
+    // events floor tells them apart (the record floor admits both).
+    await q(
+      `insert into workspaces (id, name, owner_id) values ($1, 'Shared', $2)`,
+      [WS, OWNER]
+    );
+    for (const [user, role] of [
+      [OWNER, "owner"],
+      [MEMBER, "editor"],
+    ]) {
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, $4)`,
+        [id(), WS, user, role]
+      );
+    }
+    await q(
+      `insert into source_configs (id, user_id, workspace_id, provider_type, name, config) values ($1, $2, $3, 'rss-direct', 'Shared source', '{}'::jsonb)`,
+      [SRC_SHARED, OWNER, WS]
+    );
+    await q(
+      `insert into source_subscriptions (id, user_id, feed_id, source_config_id) values ($1, $2, $3, $4)`,
+      [SUB_SHARED, OWNER, id(), SRC_SHARED]
+    );
+    for (const [title, eventWs] of [
+      ["In the space", WS],
+      ["Private arrival", null],
+    ] as const) {
+      const eid = id();
+      await q(
+        `insert into entities (id, user_id, title, workspace_id) values ($1, $2, $3, $4)`,
+        [eid, OWNER, title, WS]
+      );
+      await item({
+        sub: SUB_SHARED,
+        entityId: eid,
+        at: ago(2 * MIN),
+        title,
+        workspaceId: eventWs,
+      });
+    }
+    const member = await read({
+      sourceConfigId: SRC_SHARED,
+      access: AccessContext.agent({ userId: MEMBER }),
+      since: ago(DAY),
+    });
+    if (!member.ok) throw new Error(member.error);
+    expect(member.items.map((i) => i.title)).toEqual(["In the space"]);
+    // The owner reads both: the item is left out for the member only.
+    const owner = await read({ sourceConfigId: SRC_SHARED, since: ago(DAY) });
+    if (!owner.ok) throw new Error(owner.error);
+    expect(owner.items.map((i) => i.title).sort()).toEqual([
+      "In the space",
+      "Private arrival",
+    ]);
+  });
+
   it("returns only this source's items, newest first, with the merged one and without the unseen one", async () => {
     const out = await read({ since: ago(DAY) });
     if (!out.ok) throw new Error(out.error);
