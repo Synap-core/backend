@@ -30,7 +30,6 @@ catalog installs all of them on every pod, an agent links to its template by its
 type (on connect, by itself when the type is clear, or after one question to the
 person), and linking attaches the template's `practices.skills`. Whether the pod
 can get an agent working is its wake (`synap_list_agents`, `agentUsers.roster`).
-Guide: pod document `645e384c-1dfb-4dca-957c-422245f2e5af` ("Connect your own agent").
 
 **Words** (template, pack, workspace/work/track/rule template) are defined once
 in the `synap` skill's `concepts` topic. In short: a template's kind is DERIVED

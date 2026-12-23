@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 const h = vi.hoisted(() => ({
   create: vi.fn(),
   rotate: vi.fn(),
+  deliveries: vi.fn(),
   admins: new Set<string>(),
 }));
 
@@ -27,6 +28,13 @@ vi.mock("../services/webhooks/inbound-source.js", async (importOriginal) => ({
   createInboundWebhookSource: h.create,
   rotateInboundWebhookSecret: h.rotate,
 }));
+vi.mock(
+  "../services/webhooks/inbound-deliveries.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    listInboundDeliveries: h.deliveries,
+  })
+);
 vi.mock("../utils/workspace-role.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isPodAdmin: async (userId: string) => h.admins.has(userId),
@@ -55,6 +63,7 @@ const as = (userId: string) =>
 beforeEach(() => {
   h.create.mockReset().mockResolvedValue({ source: {}, secret: "s" });
   h.rotate.mockReset().mockResolvedValue({ source: {}, secret: "s" });
+  h.deliveries.mockReset().mockResolvedValue({ rows: [], nextCursor: null });
   h.admins = new Set(["admin-1"]);
 });
 
@@ -118,5 +127,43 @@ describe("inbound webhook source doors are pod-admin only", () => {
       .filter(([, , builder]) => builder !== "podAdminProcedure")
       .map(([, name, builder]) => `${name}: ${builder}`);
     expect(notAdmin).toEqual([]);
+  });
+});
+
+describe("what an inbound source received is pod-admin only", () => {
+  it("a member who is not a pod admin cannot read the deliveries", async () => {
+    await expect(
+      as("member-1").adminListInboundDeliveries({ id: SOURCE, workspaceId: WS })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(h.deliveries).not.toHaveBeenCalled();
+  });
+
+  it("a pod admin reads them, with a bounded page (control)", async () => {
+    await as("admin-1").adminListInboundDeliveries({
+      id: SOURCE,
+      workspaceId: WS,
+    });
+    expect(h.deliveries).toHaveBeenCalledWith({
+      id: SOURCE,
+      workspaceId: WS,
+      limit: 20,
+    });
+    await expect(
+      as("admin-1").adminListInboundDeliveries({
+        id: SOURCE,
+        workspaceId: WS,
+        limit: 51,
+      })
+    ).rejects.toThrow();
+  });
+
+  it("refuses a malformed cursor before it reaches SQL", async () => {
+    await expect(
+      as("admin-1").adminListInboundDeliveries({
+        id: SOURCE,
+        workspaceId: WS,
+        cursor: { at: "1'); drop table x;--", id: SOURCE },
+      })
+    ).rejects.toThrow();
   });
 });

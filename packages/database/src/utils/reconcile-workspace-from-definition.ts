@@ -120,6 +120,18 @@ import {
 } from "./resolve-property-relation-defs.js";
 import { createLogger } from "@synap-core/core";
 import { writeTemplateState } from "./template-state.js";
+import {
+  VIEW_NAME_STAMP_KEY,
+  pickTemplateItemRow,
+  readFormerNames,
+  sureFormerNames,
+  type TemplateNameChange,
+} from "./template-item-name.js";
+import {
+  kindNameStamps,
+  readTemplateNames,
+  stampTemplateNames,
+} from "./template-names.js";
 import { projectTemplateIntent } from "./workspace-intent.js";
 import { insertAutomation } from "./insert-automation.js";
 import { syncPlaybookRunStarters } from "./playbook-run-starters.js";
@@ -178,6 +190,13 @@ export interface ReconcileOptions {
    * installed the row, binds nothing. Defaults to `packageSlug`.
    */
   installedByPackage?: string;
+  /**
+   * Record the template's name on the space, kinds and views that hold it.
+   * TRUE only for an apply somebody accepted. A pod start never does: a person
+   * may have given that name, and the record would later read as proof that
+   * the template did, and tick a rename for them.
+   */
+  stampNames?: boolean;
   /**
    * Flow-persist validator for seeded automations: returns an error message, or
    * null when the flow may be stored. INJECTED because this package has no
@@ -244,6 +263,11 @@ export interface ReconcileReport {
   workspaceId: string;
   dryRun: boolean;
   settings: { merged: string[] };
+  /**
+   * Names the template changed, for the person to take (`template-names.ts`).
+   * This pass writes none of them, accepted or not.
+   */
+  names?: TemplateNameChange[];
   /**
    * The space brief's three-way convergence (`settings.onboarding`). Absent
    * when this reconcile does not own the brief (no identity: a compose
@@ -771,6 +795,9 @@ export async function reconcileWorkspaceFromDefinition(
   }
 
   // ── 2. Profiles + property-defs (mirrors the create-path additive pass) ─────
+  // Same key as the API's automation stamp (`automations/server-metadata.ts`).
+  // Not `marketSource`: the updates list would read each view as a package.
+  const installer = opts.installedByPackage ?? opts.packageSlug;
   const profileMap: Record<string, string> = {};
   const foreignProfileSlugs = new Set<string>();
   for (const profile of definition.profiles ?? []) {
@@ -867,6 +894,7 @@ export async function reconcileWorkspaceFromDefinition(
             icon: resolvedIcon,
             color: resolvedColor,
             description: resolvedDescription,
+            ...kindNameStamps(profile.displayName, installer),
           },
           // NOT the raw declared `scope` — the resolver downgrades it to
           // `workspace` on a deferred promotion, where a `shared` create would
@@ -1161,6 +1189,14 @@ export async function reconcileWorkspaceFromDefinition(
     // (and a system kind like `deal` on a first one), so it is declared too —
     // but never replaces a lifecycle it already has (`keepExisting`: a reused
     // one keeps its own; appending to it is the overlay path, deferred C9).
+    if (lifecycleFolded && profile.lifecycle && dryRun) {
+      const links = await profilePropRepo.getByProfile(resolved.id);
+      if (!links.some((l) => l.isLifecycle))
+        report.properties.lifecycles!.declared.push({
+          profile: profile.slug,
+          property: profile.lifecycle.property,
+        });
+    }
     if (lifecycleFolded && profile.lifecycle && !dryRun) {
       const declared = await declareLifecycle(dbConn, {
         profileId: resolved.id,
@@ -1257,19 +1293,40 @@ export async function reconcileWorkspaceFromDefinition(
   const normalizedViews = (definition.views ?? [])
     .map((v) => ({ ...v, name: v.name ?? v.displayName ?? "" }))
     .filter((v) => v.name.length > 0);
-  // Same key as the API's automation stamp (`automations/server-metadata.ts`).
-  // Not `marketSource`: the updates list would read each view as a package.
-  const installer = opts.installedByPackage ?? opts.packageSlug;
   const installedBy = installer ? { installedByPackage: installer } : {};
-  for (const view of normalizedViews) {
+  const viewNameStamp = (metadata: unknown): string | null => {
+    const s = (metadata as Record<string, unknown> | null)?.[
+      VIEW_NAME_STAMP_KEY
+    ];
+    return typeof s === "string" ? s : null;
+  };
+  const spaceViews =
+    normalizedViews.length > 0
+      ? await dbConn.query.views.findMany({
+          where: eq(views.workspaceId, workspaceId),
+          columns: { id: true, name: true, metadata: true },
+          orderBy: (v, { asc }) => [asc(v.createdAt), asc(v.id)],
+        })
+      : [];
+  const formerViewNames = sureFormerNames(
+    normalizedViews.map((v) => ({
+      name: v.name,
+      formerNames: readFormerNames(v.formerNames),
+    }))
+  );
+  for (const [index, view] of normalizedViews.entries()) {
     if (view.type === "bento" || view.type === "flow") {
       // Bento dashboards have their own idempotent path; flow views are special.
       report.views.deferred.push(view.name);
       continue;
     }
-    const existing = await dbConn.query.views.findFirst({
-      where: and(eq(views.workspaceId, workspaceId), eq(views.name, view.name)),
-    });
+    // By its stamp, its name, then a former name: a view the template
+    // renamed, or the person did, is never made a second time.
+    const existing = pickTemplateItemRow(
+      spaceViews,
+      { name: view.name, formerNames: formerViewNames[index]! },
+      (v) => ({ name: v.name, stamp: viewNameStamp(v.metadata) })
+    );
     if (existing) {
       report.views.skipped.push(view.name);
       continue;
@@ -1307,7 +1364,9 @@ export async function reconcileWorkspaceFromDefinition(
             ? scopeProfileIds
             : undefined,
           config: mergedConfig,
-          metadata: installedBy,
+          metadata: installer
+            ? { ...installedBy, [VIEW_NAME_STAMP_KEY]: view.name }
+            : {},
           workspaceId,
           userId,
         },
@@ -2003,6 +2062,14 @@ export async function reconcileWorkspaceFromDefinition(
       "property relations refused — those properties link nothing"
     );
   }
+  const names = await readTemplateNames(dbConn, {
+    workspaceId,
+    packageSlug: installer,
+    template: definition,
+  });
+  report.names = names.changes;
+  if (opts.stampNames && !dryRun) await stampTemplateNames(dbConn, names);
+
   const lifecycles = report.properties.lifecycles;
   if (lifecycles && lifecycles.refused.length > 0) {
     logger.warn(

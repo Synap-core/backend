@@ -205,8 +205,12 @@ const READERS: Record<string, Reader> = {
   },
   // ── Structure: a hidden view must be found, or it would be made twice ────
   "packages/database/src/utils/reconcile-workspace-from-definition.ts": {
+    reads: 3,
+    why: "the template reconcile matches live views by name: a hidden one missed would be made a second time",
+  },
+  "packages/database/src/utils/template-names.ts": {
     reads: 2,
-    why: "the template reconcile matches live views by name",
+    why: "which view is which template item, and the lock on the one renamed: a hidden one is still the template's",
   },
   "packages/database/src/utils/create-workspace-from-definition.ts": {
     reads: 3,
@@ -221,8 +225,8 @@ const READERS: Record<string, Reader> = {
     why: "a template that extends a space reads all of it",
   },
   "packages/api/src/services/workspace-retire-into.ts": {
-    reads: 1,
-    why: "moving a space off a template takes everything",
+    reads: 2,
+    why: "moving a space off a template takes everything; the other finds, by name, those the target has from its extension",
   },
   "packages/api/src/services/workspace-declared-home.ts": {
     reads: 1,

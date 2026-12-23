@@ -4,7 +4,7 @@
     {
       "dir": "synap-control-plane-api",
       "repo": "Synap-core/control-plane-api",
-      "ref": "85ad10142696a2f5b3b40fa070de8c1d704e031b"
+      "ref": "b4f09aa5ef2716647f488c6a7908848bbb56b380"
     },
     {
       "dir": "synap-app",
