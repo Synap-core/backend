@@ -6,7 +6,9 @@
  *   readSkillReach   what the update of these capabilities leaves narrow. The
  *                    page's boxes, the approval card's lines and the write all
  *                    come from it.
- *   widenSkills      writes the ticked ones, and nothing else on the skill.
+ *   widenSkills      writes the ticked ones. "In every space" opens the skill
+ *                    with what it needs to run (`openSkillEverywhere`).
+ *   assertWidenable  the same, asked before an update writes anything.
  */
 import {
   and,
@@ -21,6 +23,10 @@ import {
 } from "@synap/database";
 import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates";
 
+import {
+  assertSkillCanOpen,
+  openSkillEverywhere,
+} from "../capabilities/open-skill-everywhere.js";
 import {
   agentTypesWidened,
   skillScopeAfterApply,
@@ -190,12 +196,31 @@ export async function readTemplateSkillReach(
   );
 }
 
-export async function widenSkills(
+const opensEverywhere = (r: SkillReach) =>
+  "scope" in r.set && r.set.scope === "pod";
+
+/** Throws when a ticked line could not be written, naming why. */
+export async function assertWidenable(
+  userId: string,
   reach: readonly SkillReach[],
   ticked: ReadonlySet<string>
 ): Promise<void> {
   for (const r of reach)
-    if (ticked.has(r.id))
+    if (ticked.has(r.id) && opensEverywhere(r))
+      await assertSkillCanOpen({ skillId: r.skillId, userId });
+}
+
+/** `userId`: the person who ticked them. */
+export async function widenSkills(
+  userId: string,
+  reach: readonly SkillReach[],
+  ticked: ReadonlySet<string>
+): Promise<void> {
+  for (const r of reach)
+    if (!ticked.has(r.id)) continue;
+    else if (opensEverywhere(r))
+      await openSkillEverywhere({ skillId: r.skillId, userId });
+    else
       await db
         .update(skills)
         .set({ ...r.set, updatedAt: new Date() })

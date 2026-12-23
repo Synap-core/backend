@@ -68,7 +68,7 @@ import {
   readSpaceTemplateItems,
 } from "../template-apply/template-items.js";
 import { pendingSpaceDataChanges, readableBy } from "./plan.js";
-import { readSkillReach, widenSkills } from "./skill-reach.js";
+import { assertWidenable, readSkillReach, widenSkills } from "./skill-reach.js";
 import { askThatClosesOnUpdate, packageUpdateRefusal } from "./refusals.js";
 import { previewSpaceTemplateUpdate } from "./space-update-preview.js";
 
@@ -241,6 +241,8 @@ export async function applyWholeUpdateAsPerson(
     };
     const waiting = await readItems();
     assertItemChoices(ids, waiting);
+    for (const { items } of waiting)
+      await assertWidenable(userId, items.reach, new Set(ids));
     for (const unread of new Set(waiting.map((s) => s.items.unread)))
       if (unread)
         warnings.push(
@@ -278,13 +280,14 @@ export async function applyWholeUpdateAsPerson(
         : [];
     const gone = [...ticked].filter((id) => !reach.some((r) => r.id === id));
     if (gone.length > 0) throw choicesMoved(gone.length);
+    await assertWidenable(userId, reach, ticked);
     const report = await reconcileCapabilitiesToTemplates({
       dryRun: false,
       containerIds: pkg.containerIds,
       // The person applying IS the consent a `notify` policy waits for.
       applyNotifyPolicy: true,
     });
-    await widenSkills(reach, ticked);
+    await widenSkills(userId, reach, ticked);
     for (const c of [...report.conflicts, ...report.updatesAvailable]) {
       warnings.push(`${c.name}: ${c.reason}`);
     }
