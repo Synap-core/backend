@@ -138,46 +138,89 @@ interface Reading {
   facetScope: Awaited<ReturnType<typeof resolveFacetVisibilityScope>>;
 }
 
+/** The entity conditions every record read here shares: the reader's. */
+const readable = (r: Reading) => [
+  isNull(entities.deletedAt),
+  listableEntityWhere(),
+  readerDb(r.userId).predicate(entities),
+];
+
 /**
- * The space's records of one type the reader may see. A kind: the rule
- * `workspaces.extensions` counts by (homed here or filed here). A role: a
- * record filed here that wears it, or one wearing it in this space.
+ * The space's records of these kinds: the rule `workspaces.extensions` counts
+ * by (homed here or filed here).
+ */
+const kindRecords = (r: Reading, kindIds: string[]) =>
+  and(
+    filedInSpace(r.workspaceId),
+    inArray(entities.profileId, kindIds),
+    ...readable(r)
+  );
+
+/**
+ * The space's records of one type the reader may see. A role: a record filed
+ * here that wears it, or one wearing it in this space.
  */
 function recordsOf(r: Reading, type: KindRow) {
-  const wears = () => facetRoleExists(db, [type.id], r.facetScope);
+  if (type.profileKind !== "role") return kindRecords(r, [type.id]);
   return and(
-    type.profileKind === "role"
-      ? or(
-          facetRoleExists(
-            db,
-            [type.id],
-            r.facetScope,
-            eq(entityFacets.workspaceId, r.workspaceId)
-          ),
-          and(filedInSpace(r.workspaceId), wears())
-        )
-      : and(filedInSpace(r.workspaceId), eq(entities.profileId, type.id)),
-    isNull(entities.deletedAt),
-    listableEntityWhere(),
-    readerDb(r.userId).predicate(entities)
+    or(
+      facetRoleExists(
+        db,
+        [type.id],
+        r.facetScope,
+        eq(entityFacets.workspaceId, r.workspaceId)
+      ),
+      and(
+        filedInSpace(r.workspaceId),
+        facetRoleExists(db, [type.id], r.facetScope)
+      )
+    ),
+    ...readable(r)
   );
 }
 
-async function homeTypes(r: Reading, types: KindRow[]): Promise<HomeType[]> {
-  return Promise.all(
-    types.map(async (type) => {
-      const [row] = await db
-        .select({ n: drizzleSql<number>`count(*)` })
-        .from(entities)
-        .where(recordsOf(r, type));
-      return {
-        slug: type.slug,
-        name: type.displayName,
-        icon: str(bag(type.uiHints).icon),
-        count: Number(row?.n ?? 0),
-      };
-    })
+/**
+ * The row of each of these types, with its count: ONE grouped query for all the
+ * kinds, one per role.
+ */
+async function countTypes(
+  r: Reading,
+  types: KindRow[]
+): Promise<(type: KindRow) => HomeType> {
+  const unique = [...new Map(types.map((t) => [t.id, t])).values()];
+  const kindIds = unique
+    .filter((t) => t.profileKind !== "role")
+    .map((t) => t.id);
+  const n = drizzleSql<number>`count(*)`;
+  const [grouped, roles] = await Promise.all([
+    kindIds.length
+      ? db
+          .select({ id: entities.profileId, n })
+          .from(entities)
+          .where(kindRecords(r, kindIds))
+          .groupBy(entities.profileId)
+      : [],
+    Promise.all(
+      unique
+        .filter((t) => t.profileKind === "role")
+        .map(async (t) => {
+          const [row] = await db
+            .select({ n })
+            .from(entities)
+            .where(recordsOf(r, t));
+          return { id: t.id, n: row?.n };
+        })
+    ),
+  ]);
+  const counts = new Map(
+    [...grouped, ...roles].map((row) => [row.id, Number(row.n ?? 0)])
   );
+  return (type) => ({
+    slug: type.slug,
+    name: type.displayName,
+    icon: str(bag(type.uiHints).icon),
+    count: counts.get(type.id) ?? 0,
+  });
 }
 
 /** The declared step when the reader resolves its type, else one derived. */
@@ -362,7 +405,12 @@ async function homeExtension(
   space: SpaceExtensions,
   pack: TemplatePackEntry,
   templates: Awaited<ReturnType<typeof readTemplates>>
-): Promise<{ extension: HomeExtension; brought: string[] }> {
+): Promise<{
+  extension: HomeExtension;
+  brought: string[];
+  /** Counted by the caller, with every other type of the read. */
+  types: KindRow[];
+}> {
   const template = templates.get(pack.slug);
   const extension: HomeExtension = {
     slug: pack.slug,
@@ -379,13 +427,12 @@ async function homeExtension(
     return {
       extension,
       brought: off && !("unreadable" in off) ? off.hidden.kinds : [],
+      types: [],
     };
   }
-  let brought: string[] = [];
+  let types: KindRow[] = [];
   try {
-    const types = await broughtBy(r, space, pack.slug, templates);
-    brought = types.map((t) => t.slug);
-    extension.types = await homeTypes(r, types);
+    types = await broughtBy(r, space, pack.slug, templates);
     const first = firstStepOf(r, template, types);
     if (first) {
       extension.firstStep = first.step;
@@ -397,7 +444,7 @@ async function homeExtension(
       "an extension could not be read in full for the default Home"
     );
   }
-  return { extension, brought };
+  return { extension, brought: types.map((t) => t.slug), types };
 }
 
 /**
@@ -487,11 +534,18 @@ export async function readDefaultHome(
     .filter((k) => !brought.has(k.slug) && kindRelevanceIn(k, facts) === "own")
     .sort((a, b) => a.displayName.localeCompare(b.displayName));
   const identity = space.identity ? templates.get(space.identity) : null;
+  const counted = await countTypes(reading, [
+    ...read.flatMap((x) => x.types),
+    ...ownKinds,
+  ]);
 
   return {
-    extensions: read.map((x) => x.extension),
+    extensions: read.map((x) => ({
+      ...x.extension,
+      types: x.types.map(counted),
+    })),
     own: {
-      types: await homeTypes(reading, ownKinds),
+      types: ownKinds.map(counted),
       firstStep: firstStepOf(reading, identity, ownKinds)?.step ?? null,
     },
     available: await availableFor(space),
