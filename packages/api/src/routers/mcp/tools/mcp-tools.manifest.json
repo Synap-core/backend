@@ -2136,7 +2136,6 @@
                       "enum": ["confirm", "choose", "form", "act", "provide"]
                     },
                     "prompt": {
-                      "description": "confirm: the question",
                       "type": "string"
                     },
                     "yes": {
@@ -2158,7 +2157,7 @@
                       "type": "boolean"
                     },
                     "presentation": {
-                      "description": "choose: 'recommendation' leads with the one recommended option",
+                      "description": "choose: lead with the recommended one",
                       "type": "string",
                       "enum": ["recommendation"]
                     },
@@ -2167,15 +2166,17 @@
                       "type": "object"
                     },
                     "url": {
-                      "description": "act: link",
                       "type": "string"
                     },
                     "steps": {
-                      "description": "act: up to 7",
                       "type": "array",
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "nextTime": {
+                      "description": "act: how to automate it: {line, proposalId?}",
+                      "type": "object"
                     },
                     "provide": {
                       "description": "provide: {kind:'connection',service} | {kind:'file',accept?} | {kind:'secret',name}",
@@ -2538,7 +2539,6 @@
                       "enum": ["confirm", "choose", "form", "act", "provide"]
                     },
                     "prompt": {
-                      "description": "confirm: the question",
                       "type": "string"
                     },
                     "yes": {
@@ -2560,7 +2560,7 @@
                       "type": "boolean"
                     },
                     "presentation": {
-                      "description": "choose: 'recommendation' leads with the one recommended option",
+                      "description": "choose: lead with the recommended one",
                       "type": "string",
                       "enum": ["recommendation"]
                     },
@@ -2569,15 +2569,17 @@
                       "type": "object"
                     },
                     "url": {
-                      "description": "act: link",
                       "type": "string"
                     },
                     "steps": {
-                      "description": "act: up to 7",
                       "type": "array",
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "nextTime": {
+                      "description": "act: how to automate it: {line, proposalId?}",
+                      "type": "object"
                     },
                     "provide": {
                       "description": "provide: {kind:'connection',service} | {kind:'file',accept?} | {kind:'secret',name}",
@@ -3198,7 +3200,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Put ONE thing in front of the PERSON: a question only they can answer, a choice, a form, something to do or to hand over. It lands in their Needs you (a `permission` ask your key's open access request already covers answers `merged`: that request is their one card). (synap_ask asks the POD, not the person.) Works with or without a session: it files on the session this conversation works in (or `sessionId`), else on your one standing \"Asks from <you>\" session. It is one door with `synap_update_session` (owner 'human' + `ask`): use either. Send `question` (one line) and `ask` (confirm / choose with ONE recommended / form / act / provide). Add `why`, `unblocks`, `consequence` (what the answer DOES) and `reversible` when you know them. PRIORITY is the pod's: it derives P0-P3 to RANK what the person sees. `urgency` is a hint that can only LOWER it. An ask due within the hour also breaks through the person's Focus, once a day per agent. An answerBy already in the past is refused. `dedupeKey`: asking again with the same key UPDATES your open ask instead of adding a second card. If an event answers it (a PR merged, a proposal decided), name it in `resolvesWhen`: it closes by itself (a routine one is parked: no card). Each reply says its `askCost`; past a soft cap a routine one is folded; 3 of yours declined or lapsed in a session stop your asking there, a commitment excepted (`system/synap/asks`). Then read their answer with `synap_get_session` on the returned sessionId; if they answer you in this chat instead, `synap_relay_answer` with their words.",
+      "description": "Put ONE thing in front of the PERSON: a question only they can answer, a choice, a form, something to do or to hand over. It lands in their Needs you (a `permission` ask your key's open access request already covers answers `merged`: that request is their one card). (synap_ask asks the POD, not the person.) It files on the session this conversation works in (or `sessionId`), else on your one standing \"Asks from <you>\" session. It is one door with `synap_update_session` (owner 'human' + `ask`): use either. Send `question` (one line) and `ask` (confirm / choose with ONE recommended / form / act / provide). Add `why`, `unblocks`, `consequence` (what the answer DOES) and `reversible` when you know them. PRIORITY is the pod's: it derives P0-P3 to RANK what the person sees. `urgency` is a hint that can only LOWER it. An ask due within the hour also breaks through the person's Focus, once a day per agent. An answerBy already in the past is refused. `dedupeKey`: asking again with the same key UPDATES your open ask instead of adding a second card. If an event answers it (a PR merged, a proposal decided), name it in `resolvesWhen`: it closes by itself (a routine one is parked: no card). Each reply says its `askCost`; past a soft cap a routine one is folded; 3 of yours declined or lapsed in a session stop your asking there, a commitment excepted (`system/synap/asks`). Then read their answer with `synap_get_session` on the returned sessionId; if they answer you in this chat instead, `synap_relay_answer` with their words.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3215,7 +3217,6 @@
                 "enum": ["confirm", "choose", "form", "act", "provide"]
               },
               "prompt": {
-                "description": "confirm: the question",
                 "type": "string"
               },
               "yes": {
@@ -3237,7 +3238,7 @@
                 "type": "boolean"
               },
               "presentation": {
-                "description": "choose: 'recommendation' leads with the one recommended option",
+                "description": "choose: lead with the recommended one",
                 "type": "string",
                 "enum": ["recommendation"]
               },
@@ -3246,15 +3247,17 @@
                 "type": "object"
               },
               "url": {
-                "description": "act: link",
                 "type": "string"
               },
               "steps": {
-                "description": "act: up to 7",
                 "type": "array",
                 "items": {
                   "type": "string"
                 }
+              },
+              "nextTime": {
+                "description": "act: how to automate it: {line, proposalId?}",
+                "type": "object"
               },
               "provide": {
                 "description": "provide: {kind:'connection',service} | {kind:'file',accept?} | {kind:'secret',name}",
@@ -4495,7 +4498,6 @@
                             ]
                           },
                           "prompt": {
-                            "description": "confirm: the question",
                             "type": "string"
                           },
                           "yes": {
@@ -4517,7 +4519,7 @@
                             "type": "boolean"
                           },
                           "presentation": {
-                            "description": "choose: 'recommendation' leads with the one recommended option",
+                            "description": "choose: lead with the recommended one",
                             "type": "string",
                             "enum": ["recommendation"]
                           },
@@ -4526,15 +4528,17 @@
                             "type": "object"
                           },
                           "url": {
-                            "description": "act: link",
                             "type": "string"
                           },
                           "steps": {
-                            "description": "act: up to 7",
                             "type": "array",
                             "items": {
                               "type": "string"
                             }
+                          },
+                          "nextTime": {
+                            "description": "act: how to automate it: {line, proposalId?}",
+                            "type": "object"
                           },
                           "provide": {
                             "description": "provide: {kind:'connection',service} | {kind:'file',accept?} | {kind:'secret',name}",
@@ -4831,7 +4835,6 @@
                       "enum": ["confirm", "choose", "form", "act", "provide"]
                     },
                     "prompt": {
-                      "description": "confirm: the question",
                       "type": "string"
                     },
                     "yes": {
@@ -4853,7 +4856,7 @@
                       "type": "boolean"
                     },
                     "presentation": {
-                      "description": "choose: 'recommendation' leads with the one recommended option",
+                      "description": "choose: lead with the recommended one",
                       "type": "string",
                       "enum": ["recommendation"]
                     },
@@ -4862,15 +4865,17 @@
                       "type": "object"
                     },
                     "url": {
-                      "description": "act: link",
                       "type": "string"
                     },
                     "steps": {
-                      "description": "act: up to 7",
                       "type": "array",
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "nextTime": {
+                      "description": "act: how to automate it: {line, proposalId?}",
+                      "type": "object"
                     },
                     "provide": {
                       "description": "provide: {kind:'connection',service} | {kind:'file',accept?} | {kind:'secret',name}",
@@ -5187,7 +5192,6 @@
                             ]
                           },
                           "prompt": {
-                            "description": "confirm: the question",
                             "type": "string"
                           },
                           "yes": {
@@ -5209,7 +5213,7 @@
                             "type": "boolean"
                           },
                           "presentation": {
-                            "description": "choose: 'recommendation' leads with the one recommended option",
+                            "description": "choose: lead with the recommended one",
                             "type": "string",
                             "enum": ["recommendation"]
                           },
@@ -5218,15 +5222,17 @@
                             "type": "object"
                           },
                           "url": {
-                            "description": "act: link",
                             "type": "string"
                           },
                           "steps": {
-                            "description": "act: up to 7",
                             "type": "array",
                             "items": {
                               "type": "string"
                             }
+                          },
+                          "nextTime": {
+                            "description": "act: how to automate it: {line, proposalId?}",
+                            "type": "object"
                           },
                           "provide": {
                             "description": "provide: {kind:'connection',service} | {kind:'file',accept?} | {kind:'secret',name}",
@@ -5601,7 +5607,6 @@
                       "enum": ["confirm", "choose", "form", "act", "provide"]
                     },
                     "prompt": {
-                      "description": "confirm: the question",
                       "type": "string"
                     },
                     "yes": {
@@ -5623,7 +5628,7 @@
                       "type": "boolean"
                     },
                     "presentation": {
-                      "description": "choose: 'recommendation' leads with the one recommended option",
+                      "description": "choose: lead with the recommended one",
                       "type": "string",
                       "enum": ["recommendation"]
                     },
@@ -5632,15 +5637,17 @@
                       "type": "object"
                     },
                     "url": {
-                      "description": "act: link",
                       "type": "string"
                     },
                     "steps": {
-                      "description": "act: up to 7",
                       "type": "array",
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "nextTime": {
+                      "description": "act: how to automate it: {line, proposalId?}",
+                      "type": "object"
                     },
                     "provide": {
                       "description": "provide: {kind:'connection',service} | {kind:'file',accept?} | {kind:'secret',name}",
@@ -8849,7 +8856,6 @@
                 "enum": ["confirm", "choose", "form", "act", "provide"]
               },
               "prompt": {
-                "description": "confirm: the question",
                 "type": "string"
               },
               "yes": {
@@ -8871,7 +8877,7 @@
                 "type": "boolean"
               },
               "presentation": {
-                "description": "choose: 'recommendation' leads with the one recommended option",
+                "description": "choose: lead with the recommended one",
                 "type": "string",
                 "enum": ["recommendation"]
               },
@@ -8880,15 +8886,17 @@
                 "type": "object"
               },
               "url": {
-                "description": "act: link",
                 "type": "string"
               },
               "steps": {
-                "description": "act: up to 7",
                 "type": "array",
                 "items": {
                   "type": "string"
                 }
+              },
+              "nextTime": {
+                "description": "act: how to automate it: {line, proposalId?}",
+                "type": "object"
               },
               "provide": {
                 "description": "provide: {kind:'connection',service} | {kind:'file',accept?} | {kind:'secret',name}",
