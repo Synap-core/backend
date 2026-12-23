@@ -116,20 +116,22 @@ export async function recordsNamed(input: {
             title: input.title,
             signals: [],
             pending,
-            recordScope: ownerPrivateVisibleWhere(
-              entities.workspaceId,
-              entities.userId,
-              userId
+            // What every list leaves out (demo and probe rows) is never
+            // offered for real work, by the same rule.
+            recordScope: and(
+              ownerPrivateVisibleWhere(
+                entities.workspaceId,
+                entities.userId,
+                userId
+              ),
+              listableEntityWhere()
             ),
           })
         ).check
     )
   );
   const candidates = checks.flatMap((c) => c.candidates);
-  // A demo record is hidden from every list: never offered for real work.
-  const exact = candidates
-    .filter((c) => c.ref === "record" && !c.sample)
-    .map((c) => c.id);
+  const exact = candidates.filter((c) => c.ref === "record").map((c) => c.id);
   // Read among the records of these kinds only, like the exact name: the
   // (type, space) index serves both, the fold is a filter on what it returns.
   const near = await db
