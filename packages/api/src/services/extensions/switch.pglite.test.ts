@@ -510,7 +510,7 @@ describe("off", () => {
 
     expect(res).toMatchObject({ status: "updated", warnings: [], skipped: [] });
     expect(res.message).toBe(
-      "Grants is off in Operations. Hidden: 1 type, 1 view. Paused: 1 process, 1 automation. 2 records and their links stay. 1 open session continues."
+      "Grants is off in Operations. Hidden: 1 type, 1 view. Paused: 1 playbook, 1 automation. 2 records and their links stay. 1 open session continues."
     );
     const off = await offOf();
     expect(off).toMatchObject({
@@ -616,7 +616,7 @@ describe("on", () => {
     const res = await turn(true);
 
     expect(res.message).toBe(
-      "Grants is on in Operations. Shown again: 1 type, 1 view. Resumed: 1 process, 1 automation."
+      "Grants is on in Operations. Shown again: 1 type, 1 view. Resumed: 1 playbook, 1 automation."
     );
     expect(await state()).toEqual(before);
   });
@@ -951,7 +951,7 @@ describe("names: only what the reader's key may see", () => {
     const { extensions } = await as(OWNER).extensions({ workspaceId: WS });
     expect(JSON.stringify(extensions[0])).not.toContain("Find grants");
     const res = await turn(true);
-    expect(res.skipped.join()).toContain("1 process deleted or moved since");
+    expect(res.skipped.join()).toContain("1 playbook deleted or moved since");
     expect((await statuses("playbooks"))["Find grants"]).toBe("paused");
   });
 });

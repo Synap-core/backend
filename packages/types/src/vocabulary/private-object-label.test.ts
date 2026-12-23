@@ -6,9 +6,9 @@ import {
 } from "./index.js";
 
 describe("resolvePrivateObjectLabel (decision D1 placeholder)", () => {
-  it("names a withheld job without its title", () => {
-    expect(resolvePrivateObjectLabel("focus_session")).toBe("Private job");
-    expect(resolvePrivateObjectLabel("session")).toBe("Private job");
+  it("names a withheld session without its title", () => {
+    expect(resolvePrivateObjectLabel("focus_session")).toBe("Private session");
+    expect(resolvePrivateObjectLabel("session")).toBe("Private session");
   });
 
   it("derives the noun from the one noun door, never a second table", () => {

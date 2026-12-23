@@ -115,3 +115,39 @@ traps:
     thing: "page"
     sessions: "1"
     checks: true
+
+# Held out: written before the words were tuned. Report them, never tune on them.
+heldout:
+  - id: h01
+    prompt: "I want to run a half marathon in October"
+    thing: "marathon|run|fitness|training"
+    goals: "1"
+    sessions: "1+"
+  - id: h02
+    prompt: "My sister is allergic to peanuts"
+    thing: "sister|allerg"
+    state: false
+    projects: "0"
+    goals: "0"
+    sessions: "0"
+  - id: h03
+    prompt: "A customer ordered a wedding cake for Saturday"
+    thing: "cake|order|customer"
+    needs: [entity, session]
+    projects: "0"
+    goals: "0"
+  - id: h04
+    prompt: "Make a space for my garden renovation"
+    thing: "garden"
+    projects: "1"
+  - id: h05
+    prompt: "The signup form rejects valid emails, fix it"
+    thing: "form|signup|email"
+    projects: "0"
+    goals: "0"
+    sessions: "1"
+    checks: true
+  - id: h06
+    prompt: "Get our app's crash rate under one percent"
+    thing: "crash|app|fieldnote"
+    goals: "1"

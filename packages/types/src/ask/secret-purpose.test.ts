@@ -140,17 +140,19 @@ describe("the words say the grant that applies", () => {
 
   it("one read, asked by the ask or picked by the person, says once and its window", () => {
     expect(provideGrantNote({ ...offer, uses: "once", minutes: 15 })).toBe(
-      "Researcher can read it once, within 15 minutes, in this job only."
+      "Researcher can read it once, within 15 minutes, in this session only."
     );
     expect(provideGrantNote(offer, { uses: "once" })).toBe(
-      "Researcher can read it once, within 15 minutes, in this job only."
+      "Researcher can read it once, within 15 minutes, in this session only."
     );
     expect(
       provideGrantNote(
         { ...offer, uses: "once", minutes: 15 },
         { uses: "session" }
       )
-    ).toBe("Researcher can read it for up to 60 minutes, in this job only.");
+    ).toBe(
+      "Researcher can read it for up to 60 minutes, in this session only."
+    );
   });
 
   it("the receipt says a standing grant lasts until taken back, and once is once", () => {

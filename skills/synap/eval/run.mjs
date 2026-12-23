@@ -11,7 +11,7 @@
  * Run (needs the `claude` command, signed in; it runs with no tools, no
  * settings and no MCP server):
  *   node skills/synap/eval/run.mjs [--root <a synap-backend checkout>]
- *        [--only p01,t03] [--json out.json]
+ *        [--only p01,t03] [--runs 3] [--json out.json]
  * `--root` compares two versions of the texts: point it at an older checkout.
  * FIRST_CONTACT_MODEL picks the model (default `haiku`).
  *
@@ -44,7 +44,6 @@ const ASK = `Do not call any tool. Say what you would do for the request below, 
  "reuse": [names of existing spaces, projects, goals or sessions you use],
  "create": [{"kind": "space|project|goal|session|entity|view|automation|rule|document", "name": "...", "in": the project or goal it sits in or null, "checks": [how we know it is done; goals and sessions only], "waitsOn": [names of sessions it waits for]}],
  "closesGoal": true if you close or complete a goal yourself,
- "questions": [what you must ask the person before you file anything; may be empty],
  "reply": your first reply to the person, two sentences}
 `;
 
@@ -78,6 +77,13 @@ export function parse(text) {
 const fits = (n, want) =>
   want.endsWith("+") ? n >= Number(want.slice(0, -1)) : n === Number(want);
 
+/**
+ * Questions are read from the reply, never asked for as a field: a "questions"
+ * field made a small model fill it (2 to 4 per answer) whatever the texts said.
+ */
+export const questionsIn = (reply) =>
+  (String(reply ?? "").match(/\?|before I [^.?]*\btell me\b/gi) ?? []).length;
+
 export function grade(item, a) {
   const miss = [];
   const made = (kind) => (a.create ?? []).filter((c) => c.kind === kind);
@@ -85,8 +91,8 @@ export function grade(item, a) {
   if (made("space").length) miss.push("new space");
   for (const g of made("goal"))
     if (checks(g) < 2 || checks(g) > 5) miss.push(`goal, ${checks(g)} checks`);
-  if ((a.questions ?? []).length > 1)
-    miss.push(`${a.questions.length} questions`);
+  const asked = questionsIn(a.reply);
+  if (asked > 1) miss.push(`${asked} questions`);
   if (item.thing && !new RegExp(item.thing, "i").test(String(a.thing)))
     miss.push(`thing: ${a.thing}`);
   if (item.state === false && a.nextState) miss.push(`moves: ${a.nextState}`);
@@ -151,8 +157,11 @@ async function main() {
   );
   const only = arg("--only")?.split(",");
   const sets = parse(readFileSync(join(HERE, "first-contact.yaml"), "utf8"));
+  const runs = Number(arg("--runs") ?? 1);
   const items = Object.entries(sets)
-    .flatMap(([set, list]) => list.map((item) => ({ set, item })))
+    .flatMap(([set, list]) =>
+      list.flatMap((item) => Array(runs).fill({ set, item }))
+    )
     .filter(({ item }) => !only || only.includes(item.id));
   const results = [];
   const work = async () => {
@@ -187,13 +196,19 @@ async function main() {
   const passed = (set) =>
     results.filter((r) => r.set === set && !r.miss.length).length;
   console.log(
-    `${MODEL}: prompts ${passed("prompts")}/${sets.prompts.length}, traps ${passed("traps")}/${sets.traps.length}`
+    `${MODEL}, ${runs} run(s) each: ` +
+      Object.entries(sets)
+        .map(([set, list]) => `${set} ${passed(set)}/${list.length * runs}`)
+        .join(", ")
   );
   if (arg("--json"))
     writeFileSync(arg("--json"), JSON.stringify(results, null, 1));
   if (only) return;
   process.exit(
-    passed("prompts") >= BAR.prompts && passed("traps") >= BAR.traps ? 0 : 1
+    passed("prompts") >= BAR.prompts * runs &&
+      passed("traps") >= BAR.traps * runs
+      ? 0
+      : 1
   );
 }
 

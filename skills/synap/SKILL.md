@@ -385,7 +385,7 @@ Before proposing structure:
 2. `synap_list_profiles` — kinds **and** roles (`profileKind`, `applicableKinds`, `parentProfileId`, `entityScope`).
 3. `synap_ask` — does this intent already live as a project or a cluster of entities?
 
-If a close project exists, **reuse it**. Do not mint a twin. Ask "reuse «Launch the shop»?"; do not invent «Shop business model» beside it: that is a **goal** on it (`synap_list_tracks` / `synap_start_track`), not a twin project.
+If a close project exists, **reuse it**. Do not mint a twin. Reuse «Launch the shop»; do not invent «Shop business model» beside it: that is a **goal** on it (`synap_list_tracks` / `synap_start_track`), not a twin project.
 
 **Pending proposals.** If `startHere.pendingReview.count > 0`, check whether one already covers this request: revise it, never file a twin. Mention the rest of the queue in one line, at the end.
 
@@ -417,7 +417,7 @@ Take the smallest that fits. A role is a hat on **any kind** its `applicableKind
 
 ### 2. Propose ONE plan
 
-Your first reply says, in the person's words: what exists and is reused; what will be made; the goal in one sentence; its 2 to 5 checks and who proves each; the first sessions. When they agree, file it: that plan is your **one next write**. Never a 7-step sequence, never a twin, never a new space the person did not ask for. For a small job, one line is the whole plan.
+Your first reply says, in the person's words: what exists and is reused; what will be made; the goal in one sentence; its 2 to 5 checks and who proves each; the first sessions. File it without asking first: the person approves it there, and that plan is your **one next write**. Never a 7-step sequence, never a twin, never a new space the person did not ask for.
 
 #### ONE write may be a whole connected PLAN
 
@@ -549,7 +549,7 @@ Example, "fund the company to seed": a goal "Fund to seed" (`workKind: "pathway"
 
 - Twin **project**: orient already has one that pushes this thing, under another name.
 - Twin kind/role whose **slug or display name** matches `list_profiles`.
-- A 7-step "right sequence" in the first confirm. One structural move per turn.
+- A 7-step "right sequence" in the first plan. One structural move per turn.
 - **Splitting one coherent structure into N proposals.** If the objects reference each other, they are ONE plan through `synap_capture`, not one `create_*` call each. N cards the reviewer must mentally re-join is the failure this conductor exists to prevent.
 - Building structure with no session open. The unit of work is named first (§0.4) or the work arrives as orphan proposals.
 - Grading yourself. "85% complete" against no criteria and no declared outputs is an opinion, not a status — propose criteria (§0.4) and expected outputs (§2) so the person can check the claim.

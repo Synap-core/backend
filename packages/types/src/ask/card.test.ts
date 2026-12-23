@@ -297,7 +297,7 @@ describe("answerProvenanceMark", () => {
       { closed: { reason: "session_ended" } },
       {
         tone: "textMuted",
-        label: "Closed · the job ended",
+        label: "Closed · the session ended",
         disposition: "closed_session_ended",
       },
     ],

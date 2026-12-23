@@ -151,7 +151,7 @@ describe("playbooks.matchForEntity", () => {
         id: "pb-1",
         name: "Produce content from this idea",
         scope: "session",
-        templateKind: "Process",
+        templateKind: "Playbook",
         // No description on the row: the key is there, null (never absent).
         description: null,
         goalTemplate: "Produce content for {{platform}} from {{subject}}",
@@ -233,7 +233,7 @@ describe("playbooks.matchForEntity", () => {
         id: "pb-lead",
         name: "Enrich this lead",
         scope: "session",
-        templateKind: "Process",
+        templateKind: "Playbook",
         description: null,
         goalTemplate: "Enrich {{subject}}",
         triggers: [],
@@ -387,7 +387,7 @@ describe("playbooks.matchForEntity", () => {
         id: "pb-2",
         name: "Legacy playbook",
         scope: "session",
-        templateKind: "Process",
+        templateKind: "Playbook",
         // The words must reach the name or the description (the relevance
         // floor, suggest-routes.ts): a goal-template-only match is not offered.
         description: "Do the thing",

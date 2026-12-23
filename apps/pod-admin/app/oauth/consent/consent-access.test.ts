@@ -340,7 +340,7 @@ describe("It can: rows and levels", () => {
       level: "view",
       text: expect.stringMatching(/^records \(3 kinds\)/),
     });
-    expect(said.find((s) => s.level === "edit")!.text).toMatch(/jobs/i);
+    expect(said.find((s) => s.level === "edit")!.text).toMatch(/sessions/i);
     expect(said.some((s) => s.level === "on")).toBe(false);
   });
 
@@ -914,7 +914,7 @@ describe("review fixes (#1198 review, C3–C10, U2, U8)", () => {
     expect(headline).not.toMatch(/goals/i);
     // U8: folded like the "It can" line, and the write ask always said.
     expect(headline).toMatch(/^Sees records \(3 kinds\)/);
-    expect(headline).toContain("Wants to change jobs (pick where).");
+    expect(headline).toContain("Wants to change sessions (pick where).");
   });
 
   it("U2: a widened permission says every place now and before, in one line", () => {

@@ -25,7 +25,7 @@ describe("proposalFateLine", () => {
         { kind: "expires", expiresAt: inHours(6), orSessionEnd: true },
         NOW
       )
-    ).toBe("Expires in 6h, or when the job ends");
+    ).toBe("Expires in 6h, or when the session ends");
     expect(
       proposalFateLine(
         { kind: "expires", expiresAt: inHours(-1), orSessionEnd: true },

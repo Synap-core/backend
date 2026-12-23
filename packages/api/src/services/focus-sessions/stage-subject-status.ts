@@ -932,7 +932,7 @@ function fromMove(
         status: "failed",
         reason:
           move.code === "NOT_THE_LIFECYCLE"
-            ? `${move.reason}. This process moves "${property}"; point its statusProperty at the declared lifecycle instead of running a second status ladder.`
+            ? `${move.reason}. This playbook moves "${property}"; point its statusProperty at the declared lifecycle instead of running a second status ladder.`
             : move.reason,
       };
     case "denied":

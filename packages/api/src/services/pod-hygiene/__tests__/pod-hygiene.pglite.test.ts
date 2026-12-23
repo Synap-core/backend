@@ -887,7 +887,7 @@ describe("cleanup pack v2 (filer + executor)", () => {
         .$item0!.outcome
     ).toBe("applied");
     // The refusal is the door's sentence, never the stored v1 `reason` (it promised undo).
-    expect(result.refusals).toEqual(["Gone (job): No longer exists"]);
+    expect(result.refusals).toEqual(["Gone (session): No longer exists"]);
   });
 
   async function endedSession(

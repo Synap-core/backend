@@ -72,7 +72,7 @@ describe("draftProcessForKind", () => {
       workspaceId: "ws-1",
       entities: [],
       rawSource: { idempotencyKey: "draft-process:ws-1:track" },
-      summary: "Draft a process for goals",
+      summary: "Draft a playbook for goals",
     });
     expect(arg.plan.playbooks).toEqual([
       expect.objectContaining({
