@@ -129,7 +129,12 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
-import { applyMarketInstall, runMarketInstall } from "./marketplace-install.js";
+import {
+  applyMarketInstall,
+  resolveCatalogDefinition,
+  resolveMarketInstallReach,
+  runMarketInstall,
+} from "./marketplace-install.js";
 
 const CELL = {
   key: "bar",
@@ -500,6 +505,69 @@ describe("takeover — an added source only ADDS", () => {
       expect(err.message).toContain("Acme can't replace it");
     });
   }
+
+  describe.each([
+    ["listed whole", { capability: CAP }],
+    ["listed whole twice", { capability: { capability: CAP } }],
+  ])(
+    "the preview, the check and the install read the same content: %s",
+    (_shape, listed) => {
+      beforeEach(() => listFromAcme("capability", "acme-mail", listed));
+
+      it("for the preview and for who may approve", async () => {
+        const definition = await resolveCatalogDefinition(
+          "capability",
+          "acme-mail",
+          h.row as never
+        );
+        expect(definition).toMatchObject({
+          key: "acme-mail",
+          skills: CAP.skills,
+        });
+        expect(
+          await resolveMarketInstallReach({
+            kind: "capability",
+            slug: "acme-mail",
+            source: "acme",
+          })
+        ).toBe("pod");
+      });
+
+      it("for the install", async () => {
+        const { createCapabilityFromDefinition } =
+          await import("./create-from-definition.js");
+        vi.mocked(createCapabilityFromDefinition).mockClear();
+        expect((await installCap()).status).toBe("installed");
+        expect(
+          vi.mocked(createCapabilityFromDefinition).mock.calls[0]![0]
+        ).toMatchObject({ key: "acme-mail", skills: CAP.skills });
+      });
+
+      for (const [label, table, row] of clashes) {
+        it(`refuses a clash on ${label}, on install and on approval`, async () => {
+          h.existing.set(table, [row]);
+          const refused = {
+            code: "CONFLICT",
+            cause: "MARKET_CAPABILITY_TAKEOVER",
+          };
+          expect(await refusal(installCap())).toEqual(refused);
+          expect(
+            await refusal(
+              applyMarketInstall({
+                kind: "capability",
+                slug: "acme-mail",
+                source: "acme",
+                ...PERSON,
+                params: { token: "t" },
+                proposedListingSha256: (h.row!.listing as { sha256: string })
+                  .sha256,
+              })
+            )
+          ).toEqual(refused);
+        });
+      }
+    }
+  );
 
   it("refuses a key Synap's catalog uses", async () => {
     h.existing.set(cpCatalogCache, [{ key: "acme-mail" }]);

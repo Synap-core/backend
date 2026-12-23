@@ -72,6 +72,7 @@ import {
   propertyDefs,
 } from "@synap/database/schema";
 import { pgliteSchemaDdl } from "../../__tests__/pglite-ddl.js";
+import { openPackage } from "./package-element.js";
 import { applyMarketInstall } from "./marketplace-install.js";
 
 const USER = "user-1";
@@ -175,7 +176,10 @@ async function install(profile: Record<string, unknown>) {
       source: "acme",
       userId: USER,
       workspaceId: null,
-      verifiedDefinition: { workspaceName: "CRM", profiles: [profile] },
+      verifiedDefinition: openPackage("template", {
+        workspaceName: "CRM",
+        profiles: [profile],
+      }),
     });
     return null;
   } catch (err) {
