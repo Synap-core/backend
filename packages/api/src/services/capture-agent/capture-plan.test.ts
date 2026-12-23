@@ -639,8 +639,16 @@ describe("validatePlanOperations — list view types", () => {
  * the union's own list, so a new kind is driven here without being added.
  */
 describe("every operation refuses a key nothing applies", () => {
+  // These operations are addressed by their endpoints, not by a `ref`, so a
+  // `ref` on them is itself a refused key. A wrong entry here fails the
+  // "not blamed" assertion below, so the set cannot drift unseen.
+  const NO_REF = new Set(["create_relation", "create_link", "remove_link"]);
   const step = (op: string, extra: Record<string, unknown>) =>
-    ({ op, ref: "x", ...extra }) as unknown as CompositeProposalOperation;
+    ({
+      op,
+      ...(NO_REF.has(op) ? {} : { ref: "x" }),
+      ...extra,
+    }) as unknown as CompositeProposalOperation;
 
   it("drives the whole union (non-vacuous)", () => {
     expect(COMPOSITE_OPERATION_KINDS.length).toBeGreaterThanOrEqual(25);
