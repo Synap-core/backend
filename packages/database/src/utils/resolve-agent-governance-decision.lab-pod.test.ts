@@ -84,7 +84,9 @@ describe("lab pod governance relaxation", () => {
 
   it("a lab pod applies a default proposal directly and marks it labPod", async () => {
     vi.stubEnv("SYNAP_LAB_POD", "");
-    const off = await resolveAgentGovernanceDecision(input(defaultProposingDb()));
+    const off = await resolveAgentGovernanceDecision(
+      input(defaultProposingDb())
+    );
     expect(off.decision).toBe("propose");
     vi.stubEnv("SYNAP_LAB_POD", "1");
     const r = await resolveAgentGovernanceDecision(input(defaultProposingDb()));
@@ -94,7 +96,10 @@ describe("lab pod governance relaxation", () => {
   it("review switch: a person's explicit propose rule still proposes on a lab", async () => {
     vi.stubEnv("SYNAP_LAB_POD", "1");
     const r = await resolveAgentGovernanceDecision(input(proposingDb()));
-    expect(r).toMatchObject({ decision: "propose", governanceRuleId: "rule-1" });
+    expect(r).toMatchObject({
+      decision: "propose",
+      governanceRuleId: "rule-1",
+    });
     expect((r as { labPod?: true }).labPod).toBeUndefined();
   });
 
