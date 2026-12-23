@@ -81,7 +81,7 @@ import { isLikelyUUID } from "@synap-core/types/proposals";
 import { createLogger } from "@synap-core/core";
 import { RENDERER_SLOTS } from "../profiles/renderer-slots.js";
 import { scopedDb } from "../../access/scoped-db.js";
-import type { AccessContext } from "../../access/context.js";
+import { AccessContext } from "../../access/context.js";
 import {
   checkLinkEndpointVisible,
   checkLinkEndpointsVisible,
@@ -720,6 +720,11 @@ export async function attachSurface(
     actor.userId
   );
   if (homeRefusal) return homeRefusal;
+  const replaced = await hiddenHomeWarning(
+    input.anchor,
+    input.slot,
+    actor.userId
+  );
   const name = await surfaceTitle(input.surface);
   const title = buildObjectActionTitle({
     action: "attach",
@@ -732,7 +737,11 @@ export async function attachSurface(
     valid.workspaceId,
     attachData(title, name, input.anchor, input.surface, input)
   );
-  if (!g.go) return g.result;
+  if (!g.go) {
+    return g.result.status === "proposed"
+      ? { ...g.result, ...replaced }
+      : g.result;
+  }
   const written = isOneLookSlot(input.anchor, input.slot)
     ? await replaceSlot({
         anchor: input.anchor,
@@ -773,6 +782,7 @@ export async function attachSurface(
     status: written.inserted ? "attached" : "exists",
     linkId: written.linkId,
     openUrl: attachedSurfaceOpenUrl(input.anchor, input.surface.id),
+    ...replaced,
   };
 }
 
@@ -1225,7 +1235,7 @@ export async function readAnchorLooks(
   const detail = rows.find((r) => r.slot === "detail");
   return {
     "entity-detail":
-      !detail && (await hasUnseenHome(access, anchor))
+      !detail && (await homeStanding(access, anchor)) === "hidden"
         ? HIDDEN_LOOK
         : await lookOfRow(detail),
     "entity-card": null,
@@ -1233,18 +1243,21 @@ export async function readAnchorLooks(
 }
 
 /**
- * Whether a space, project or goal HAS a Home that this reader cannot open.
- * `readAttachedSurfaces` leaves such a surface out, so without this a Home
- * nobody told them about read as "no Home" and was replaced unseen (review of
- * backend#2477). A Home whose surface was deleted, or is in the trash, is no
- * Home. Only the fact is answered, never which surface. Asked when the reader
- * was answered no Home.
+ * The Home of a space, project or goal, as this reader stands to it:
+ *   null      there is none (or its surface was deleted, or is in the trash)
+ *   open      they can open it
+ *   hidden    it is set and they cannot
+ * `readAttachedSurfaces` leaves a surface they cannot see out, so without
+ * this a Home nobody told them about read as "no Home" and was replaced
+ * unseen (review of backend#2477). Judged on their whole floor, never the
+ * space a caller narrows to: a Home they can open in another space is `open`.
+ * Only the fact is answered, never which surface.
  */
-export async function hasUnseenHome(
+export async function homeStanding(
   access: AccessContext,
   anchor: SurfaceAnchor
-): Promise<boolean> {
-  if (!hasHome(anchor)) return false;
+): Promise<"open" | "hidden" | null> {
+  if (!hasHome(anchor)) return null;
   const [home] = await db
     .select({ type: links.toType, id: links.toId })
     .from(links)
@@ -1256,9 +1269,9 @@ export async function hasUnseenHome(
       )
     )
     .limit(1);
-  if (!home) return false;
+  if (!home) return null;
   // THE floor of each table (`readAttachedSurfaces`), then the table itself.
-  const scoped = scopedDb(access);
+  const scoped = scopedDb(access.withLens(undefined));
   // One shape for the three: only `id` is read.
   const table = (
     {
@@ -1267,12 +1280,12 @@ export async function hasUnseenHome(
       cell_instance: cellInstances,
     } as unknown as Record<string, typeof views | undefined>
   )[home.type];
-  if (!table) return false;
+  if (!table) return null;
   const seen = await scoped.findFirst<{ id: string }>(table, {
     where: eq(table.id, home.id),
     columns: { id: true },
   });
-  if (seen) return false;
+  if (seen) return "open";
   const [exists] = await db
     .select({ id: table.id })
     .from(table)
@@ -1282,7 +1295,46 @@ export async function hasUnseenHome(
         : eq(table.id, home.id)
     )
     .limit(1);
-  return exists !== undefined;
+  return exists ? "hidden" : null;
+}
+
+/** What a caller is told before a Home nobody showed them is replaced. */
+export const HIDDEN_HOME_WARNING =
+  "It already has a Home that you cannot open. This changes it for everyone: tell the person.";
+
+/**
+ * `{warnings}` for the reply of a write that puts a Home where one is set
+ * that `userId` cannot open, or `{}`. Read BEFORE the write.
+ */
+export async function hiddenHomeWarning(
+  anchor: SurfaceAnchor,
+  slot: string | null | undefined,
+  userId: string
+): Promise<{ warnings?: string[] }> {
+  if (slot !== "detail") return {};
+  const standing = await homeStanding(
+    AccessContext.operator({ userId }),
+    anchor
+  );
+  return standing === "hidden" ? { warnings: [HIDDEN_HOME_WARNING] } : {};
+}
+
+/**
+ * Why `userId` cannot CLEAR this Home: they cannot open it, so the door that
+ * takes a surface off would answer "View not found" and tell them its kind.
+ */
+export async function hiddenHomeClearRefusal(
+  anchor: SurfaceAnchor,
+  slot: string,
+  userId: string
+): Promise<SurfaceRefusal | null> {
+  const hidden = await hiddenHomeWarning(anchor, slot, userId);
+  return hidden.warnings
+    ? refuse(
+        403,
+        "It has a Home that you cannot open, so you cannot take it off. Set another one to replace it for everyone, or ask whoever set it."
+      )
+    : null;
 }
 
 /** The surfaces an object carries in `slot` (a slot holds one look). */

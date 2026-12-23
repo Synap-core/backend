@@ -1017,6 +1017,13 @@ export const readHandlers = {
           title: untrusted(r.title, fence),
         })),
         unavailable: found.unavailable,
+        ...(found.homeHidden
+          ? {
+              homeHidden: true,
+              homeNote:
+                'It HAS a Home that this person cannot open: not "no Home". Setting another replaces it for everyone, so ask them first.',
+            }
+          : {}),
         ...(found.hiddenByExtensions
           ? { hiddenViews: hiddenViewsNote(found.hiddenByExtensions) }
           : {}),

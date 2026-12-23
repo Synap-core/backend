@@ -95,7 +95,7 @@ import {
   readAttachedSurfaces,
   SURFACE_SOURCE_LIMIT,
   hasHome,
-  hasUnseenHome,
+  homeStanding,
 } from "./attach.js";
 
 export interface SurfacesForObjectContext {
@@ -184,14 +184,22 @@ export async function surfacesForObject(
             : String(result.reason),
       });
   });
-  const homeHidden =
-    !rows.some((r) => r.relation === "home") &&
-    (await hasUnseenHome(access, loaded.anchor));
+  // No Home in the answer: none, one the reader cannot open, or one they can
+  // that the space asked for leaves out. The last two are never "no Home".
+  const unlisted = rows.some((r) => r.relation === "home")
+    ? null
+    : await homeStanding(access, loaded.anchor);
+  if (unlisted === "open") {
+    unavailable.push({
+      source: "attaches",
+      error: "It has a Home that is outside the space asked for.",
+    });
+  }
   return {
     rows: dedupe(rows),
     unavailable,
     ...(hidden > 0 ? { hiddenByExtensions: hidden } : {}),
-    ...(homeHidden ? { homeHidden: true as const } : {}),
+    ...(unlisted === "hidden" ? { homeHidden: true as const } : {}),
   };
 }
 

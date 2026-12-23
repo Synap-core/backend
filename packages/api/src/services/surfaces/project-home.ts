@@ -19,6 +19,7 @@ import {
   attachSurface,
   attachmentsInSlot,
   detachSurface,
+  hiddenHomeClearRefusal,
   type AttachOutcome,
   type DetachOutcome,
   type SurfaceActor,
@@ -75,6 +76,8 @@ export async function setProjectHome(
     anchor,
   });
   if (offKey) return offKey;
+  const hidden = await hiddenHomeClearRefusal(anchor, "detail", actor.userId);
+  if (hidden) return hidden;
   const outcomes: DetachOutcome[] = [];
   for (const surface of await attachmentsInSlot(anchor, "detail")) {
     const outcome = await detachSurface(actor, { anchor, surface });

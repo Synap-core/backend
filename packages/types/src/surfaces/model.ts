@@ -221,6 +221,8 @@ export interface SurfaceWriteProposed {
   proposalId: string;
   reviewPath?: string;
   reviewUrl?: string;
+  /** What to tell the person (a Home they cannot open is replaced). */
+  warnings?: string[];
 }
 
 export type CreateSurfaceResult =
@@ -238,6 +240,7 @@ export type AttachSurfaceResult =
       status: "attached" | "exists";
       linkId: string;
       openUrl: string;
+      warnings?: string[];
     }
   | SurfaceWriteProposed;
 

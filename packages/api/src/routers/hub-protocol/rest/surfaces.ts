@@ -242,6 +242,7 @@ function answer(c: HubContext, result: { status: string }) {
         proposalId: outcome.proposalId as string,
         reviewPath: outcome.reviewPath as string | undefined,
         reviewUrl: outcome.reviewUrl as string | undefined,
+        ...(outcome.warnings ? { warnings: outcome.warnings } : {}),
       });
     default:
       return c.json(outcome);

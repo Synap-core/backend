@@ -103,7 +103,12 @@ import {
 import { surfacesRouter } from "../../routers/surfaces.js";
 import { profilesRouter } from "../../routers/profiles.js";
 import { setProjectHome } from "./project-home.js";
-import { applyApprovedSurfaceLink, replaceSlot } from "./attach.js";
+import { surfacesOfAnswer } from "@synap-core/types/cell-bridge";
+import {
+  applyApprovedSurfaceLink,
+  HIDDEN_HOME_WARNING,
+  replaceSlot,
+} from "./attach.js";
 import { applyCreateSurface } from "./create.js";
 import {
   proposalExecRegistry,
@@ -128,6 +133,8 @@ const SONG = randomUUID();
 const P_FREE = randomUUID(); // OWNER's project, in no space; GUEST views it
 const GOAL_FREE = randomUUID();
 const GUEST_VIEW_2 = randomUUID();
+const W2 = randomUUID(); // another space of OWNER's
+const ELSEWHERE = randomUUID(); // a view in it
 
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -183,8 +190,12 @@ beforeAll(async () => {
     [AGENT, OWNER]
   );
   await q(
-    `insert into workspaces (id, name, owner_id, settings) values ($1, 'W', $2, '{}'::jsonb)`,
-    [W, OWNER]
+    `insert into workspaces (id, name, owner_id, settings) values ($1, 'W', $2, '{}'::jsonb), ($3, 'W2', $2, '{}'::jsonb)`,
+    [W, OWNER, W2]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(), $1, $2, 'owner')`,
+    [W2, OWNER]
   );
   await q(
     `insert into workspace_members (id, workspace_id, user_id, role)
@@ -220,6 +231,7 @@ beforeAll(async () => {
     [BOARD, W, OWNER, "Board"],
     [COCKPIT, W, OWNER, "Cockpit"],
     [PINNED, W, OWNER, "Pinned"],
+    [ELSEWHERE, W2, OWNER, "Elsewhere"],
     [GUEST_VIEW, null, GUEST, "Guest's own"],
     [GUEST_VIEW_2, null, GUEST, "Guest's other"],
   ] as const) {
@@ -424,12 +436,93 @@ describe("a Home the reader cannot open is said, never read as no Home", () => {
       expect(JSON.stringify(answer)).not.toContain(GUEST_VIEW);
       expect(JSON.stringify(answer)).not.toContain("Secret plan");
     }
+    // The answer a frame gets, on the real read.
+    expect(surfacesOfAnswer(found).homeHidden).toBe(true);
     // Its own person opens it.
     expect((await readLook(GUEST)).attached).toMatchObject({
       "entity-detail": { surface: { type: "view", id: GUEST_VIEW } },
     });
     const own = await surfaces(GUEST).forObject({ kind: "track", id: GOAL_2 });
     expect(own.homeHidden).toBeUndefined();
+  });
+
+  it("setting another says it replaces one, applied or proposed; clearing it never names its kind", async () => {
+    const anchor = { kind: "track" as const, id: GOAL_2 };
+    const warned = { warnings: [HIDDEN_HOME_WARNING] };
+    expect(await setHome(surfaces(OWNER, AGENT), BOARD, GOAL_2)).toMatchObject({
+      status: "proposed",
+      ...warned,
+    });
+    const cleared = await setProjectHome(
+      { userId: OWNER, door: "synap_set_start_page" },
+      { trackId: GOAL_2, choice: null }
+    );
+    expect(cleared).toMatchObject({ status: "refused", httpStatus: 403 });
+    expect(JSON.stringify(cleared)).not.toMatch(
+      /view|document|cell|not found/i
+    );
+    expect(await homeOf(GOAL_2)).toEqual([GUEST_VIEW]);
+
+    expect(await setHome(surfaces(OWNER), BOARD, GOAL_2)).toMatchObject({
+      status: "attached",
+      ...warned,
+    });
+    // One they can open is replaced without a word.
+    expect(await setHome(surfaces(OWNER), COCKPIT, GOAL_2)).not.toHaveProperty(
+      "warnings"
+    );
+    // Put the hidden one back for the next case.
+    await replaceSlot({
+      anchor,
+      slot: "detail",
+      surface: { type: "view", id: GUEST_VIEW },
+      workspaceId: W,
+      userId: GUEST,
+    });
+  });
+
+  it("a space's start page door says it too", async () => {
+    await replaceSlot({
+      anchor: { kind: "workspace", id: W2 },
+      slot: "detail",
+      surface: { type: "view", id: GUEST_VIEW },
+      workspaceId: W2,
+      userId: GUEST,
+    });
+    const { setStartPageDoor } = await import("../workspace-ops-doors.js");
+    expect(
+      await setStartPageDoor(
+        {
+          userId: OWNER,
+          agentUserId: AGENT,
+          scopes: ["hub-protocol.read", "hub-protocol.write"],
+        },
+        {
+          workspaceId: W2,
+          primarySurface: { kind: "view", viewId: ELSEWHERE },
+        }
+      )
+    ).toMatchObject({ status: "proposed", warnings: [HIDDEN_HOME_WARNING] });
+  });
+
+  it("asked within one space, a Home the reader CAN open elsewhere is not called hidden", async () => {
+    const anchor = { kind: "track" as const, id: GOAL };
+    await setHome(surfaces(OWNER), ELSEWHERE, GOAL);
+    const all = await surfaces(OWNER).forObject(anchor);
+    expect(all.rows.map((r) => [r.id, r.relation])).toContainEqual([
+      ELSEWHERE,
+      "home",
+    ]);
+    const inW = await surfaces(OWNER).forObject({ ...anchor, workspaceId: W });
+    expect(inW.rows.some((r) => r.relation === "home")).toBe(false);
+    expect(inW.homeHidden).toBeUndefined();
+    // Nor is it silently "no Home".
+    expect(inW.unavailable).toEqual([
+      expect.objectContaining({
+        error: expect.stringMatching(/has a Home that is outside the space/),
+      }),
+    ]);
+    await setHome(surfaces(OWNER), COCKPIT, GOAL);
   });
 
   it("one whose view was deleted is no Home", async () => {

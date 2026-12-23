@@ -212,8 +212,10 @@ async function promoteOntoAttachment(
     );
   }
   // Clear: every look the playbook carries in that slot comes off.
-  const { attachmentsInSlot, detachSurface } =
+  const { attachmentsInSlot, detachSurface, hiddenHomeClearRefusal } =
     await import("../../../services/surfaces/attach.js");
+  const hidden = await hiddenHomeClearRefusal(anchor, input.slot, userId);
+  if (hidden) return surfaceAnswer(toolName, hidden);
   const inSlot = await attachmentsInSlot(anchor, input.slot);
   const outcomes = [];
   for (const row of inSlot) {

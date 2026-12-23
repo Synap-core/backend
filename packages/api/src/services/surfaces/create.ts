@@ -47,6 +47,7 @@ import {
   attachmentMetaProblem,
   insertAttachment,
   replaceSlot,
+  hiddenHomeWarning,
   homeWriteRefusal,
   isOneLookSlot,
   slotBodyProblem,
@@ -61,8 +62,9 @@ export type CreateOutcome =
       /**
        * An html body's advisory page warnings (what will not run in a frame,
        * a `synap.query` call with no declared reads): the same sentences the
-       * `synap_create_document` receipt carries (`readHtmlPage`). Never a
-       * refusal; absent when there are none.
+       * `synap_create_document` receipt carries (`readHtmlPage`), and that a
+       * Home the caller cannot open is replaced. Never a refusal; absent when
+       * there are none.
        */
       warnings?: string[];
     })
@@ -205,6 +207,16 @@ export async function createSurface(
     actor.userId
   );
   if (homeRefusal) return homeRefusal;
+  const replaced = await hiddenHomeWarning(
+    input.anchor,
+    input.slot,
+    actor.userId
+  );
+  const warnings = [
+    ...(pageWarnings.warnings ?? []),
+    ...(replaced.warnings ?? []),
+  ];
+  const said = warnings.length > 0 ? { warnings } : {};
   const anchorWs = await anchorWorkspaceId(input.anchor);
   const bodyWs = spec.workspaceId ?? anchorWs;
   const bodyProblem = await bodySpaceProblem(
@@ -260,7 +272,7 @@ export async function createSurface(
       proposalId: perm.proposalId,
       ...(perm.reviewPath ? { reviewPath: perm.reviewPath } : {}),
       ...(perm.reviewUrl ? { reviewUrl: perm.reviewUrl } : {}),
-      ...pageWarnings,
+      ...said,
     };
   }
   const receiptId = "granted" in perm ? perm.autoApprovedProposalId : undefined;
@@ -280,7 +292,7 @@ export async function createSurface(
     status: "created",
     surface: applied.surface,
     openUrl: attachedSurfaceOpenUrl(input.anchor, applied.surface.id),
-    ...pageWarnings,
+    ...said,
   };
 }
 
