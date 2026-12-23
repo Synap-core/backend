@@ -1,6 +1,7 @@
 {
   "pod": "https://ui-lab-main.pod.synap.live",
   "allowlist": ["https://ui-lab-main.pod.synap.live"],
+  "note": "contentSelector values are first guesses read from pod admin source (no stable data attribute exists): NEEDS-DOGFOOD. A wrong selector gives timeout, never a number.",
   "runs": 3,
   "refs": {
     "htmlDocumentId": "REPLACE-with-the-seeded-reference-html-page-id",
@@ -23,7 +24,7 @@
       "route": "/review?ids={reviewIds}",
       "signal": {
         "kind": "aria-busy-gone",
-        "contentSelector": "main section, main [role=region]"
+        "contentSelector": "main [role=option], main input[type=checkbox]"
       },
       "timeoutMs": 60000
     },
@@ -33,7 +34,7 @@
       "route": "/home",
       "signal": {
         "kind": "aria-busy-gone",
-        "contentSelector": "main section, main [role=region]"
+        "contentSelector": "main a[href^=\"/\"]"
       },
       "timeoutMs": 60000
     }

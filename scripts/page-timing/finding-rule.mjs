@@ -39,6 +39,12 @@ export function median(values) {
   return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2;
 }
 
+/** An ok status without a number is a signal that did not read: never "ok". */
+const normalize = (e) =>
+  e.status === "ok" && !Number.isFinite(e.medianMs)
+    ? { ...e, status: "no-signal", medianMs: null }
+    : e;
+
 /** Baseline from the entries BEFORE `index`, or null when fewer than minNights. */
 function baselineBefore(entries, index, rule) {
   const valid = entries.slice(0, index).filter(isValid);
@@ -50,35 +56,82 @@ export function isRegressed(ms, baseline, rule = RULE) {
   return ms > rule.ratio * baseline && ms - baseline > rule.floorMs;
 }
 
+/** Index of the last non-noisy entry before `index`, or -1. */
+function lastCountedBefore(entries, index) {
+  let p = index - 1;
+  while (p >= 0 && entries[p].noisy) p--;
+  return p;
+}
+
+/**
+ * Was night `i` REGRESSED, and how far did that get? null (not regressed or
+ * not judgeable), "unconfirmed" (alone), "regression" (the last counted night
+ * before it was REGRESSED too) or "cliff" (> cliffRatio x baseline).
+ */
+function regressionAt(entries, i, rule) {
+  const e = entries[i];
+  if (!isValid(e)) return null;
+  const baseline = baselineBefore(entries, i, rule);
+  if (baseline === null || !isRegressed(e.medianMs, baseline, rule))
+    return null;
+  const out = { baselineMs: baseline, previousMedianMs: null };
+  if (e.medianMs > rule.cliffRatio * baseline) return { kind: "cliff", ...out };
+  const p = lastCountedBefore(entries, i);
+  if (p >= 0 && isValid(entries[p])) {
+    const pb = baselineBefore(entries, p, rule);
+    if (pb !== null && isRegressed(entries[p].medianMs, pb, rule)) {
+      return {
+        kind: "regression",
+        ...out,
+        previousMedianMs: entries[p].medianMs,
+      };
+    }
+  }
+  return { kind: "unconfirmed", ...out };
+}
+
 /** Judge ONE key. `history` = stored entries (any order); `tonight` = tonight's entry. */
-export function judgeKey(history, tonight, rule = RULE) {
+export function judgeKey(history, rawTonight, rule = RULE) {
+  const tonight = normalize(rawTonight);
   const past = history
     .filter((e) => e.night !== tonight.night)
+    .map(normalize)
     .sort((a, b) => (a.night < b.night ? -1 : a.night > b.night ? 1 : 0));
   const entries = [...past, tonight];
   const idx = entries.length - 1;
-  const prev = past.length ? past[past.length - 1] : null;
 
   if (tonight.status !== "ok") {
-    // timeout / error / no-signal: never a number. A page that drew last night
-    // and does not draw tonight files at once; a noisy night does not count.
-    if (tonight.noisy) return { verdict: "ok", reason: "noisy-night-ignored" };
-    if (prev && prev.status === "ok" && !prev.noisy) {
+    // timeout / error / no-signal: never a number. A noisy night is not counted:
+    // it files nothing, but it is not "ok" either.
+    if (tonight.noisy) {
+      return {
+        verdict: "regressed-unconfirmed",
+        reason: "noisy-night-not-ok",
+        status: tonight.status,
+      };
+    }
+    // The last COUNTED night decides, skipping noisy ones.
+    const p = lastCountedBefore(entries, idx);
+    if (p >= 0 && entries[p].status === "ok") {
       return {
         verdict: "file-does-not-draw",
         status: tonight.status,
-        previousMedianMs: prev.medianMs,
+        previousMedianMs: entries[p].medianMs,
       };
     }
-    if (prev && prev.status !== "ok" && !prev.noisy) {
-      // Still not drawing: same finding, the runner appends to the open one.
+    // Still not drawing: only a page that DREW before can be "continuing".
+    if (p >= 0 && past.some(isValid)) {
       return {
         verdict: "file-does-not-draw",
         status: tonight.status,
         continuing: true,
       };
     }
-    return { verdict: "learning", reason: "no-ok-night-before" };
+    return {
+      verdict: "learning",
+      reason: "never-drew",
+      status: tonight.status,
+    };
   }
   if (tonight.noisy) return { verdict: "ok", reason: "noisy-night-ignored" };
 
@@ -93,28 +146,22 @@ export function judgeKey(history, tonight, rule = RULE) {
   const ms = tonight.medianMs;
   const numbers = { baselineMs: baseline, tonightMs: ms, ratio: ms / baseline };
 
-  if (isRegressed(ms, baseline, rule)) {
-    if (ms > rule.cliffRatio * baseline) {
-      return { verdict: "file-cliff", ...numbers };
-    }
-    // Confirmation: the last non-noisy night was REGRESSED against its own baseline.
-    let p = past.length - 1;
-    while (p >= 0 && past[p].noisy) p--;
-    if (p >= 0 && isValid(past[p])) {
-      const pb = baselineBefore(entries, p, rule);
-      if (pb !== null && isRegressed(past[p].medianMs, pb, rule)) {
-        return {
-          verdict: "file-regression",
-          ...numbers,
-          previousMedianMs: past[p].medianMs,
-        };
-      }
+  const reg = regressionAt(entries, idx, rule);
+  if (reg) {
+    if (reg.kind === "cliff") return { verdict: "file-cliff", ...numbers };
+    if (reg.kind === "regression") {
+      return {
+        verdict: "file-regression",
+        ...numbers,
+        previousMedianMs: reg.previousMedianMs,
+      };
     }
     return { verdict: "regressed-unconfirmed", ...numbers };
   }
 
   // Recovery note: this and the 2 valid nights before are under recoverRatio x
-  // their baselines, and the night before those was REGRESSED.
+  // their baselines, and the valid night before those was a CONFIRMED
+  // regression (one that was filed), not a lone spike.
   const need = rule.recoverNights;
   const recent = [];
   for (let i = idx; i >= 0 && recent.length < need + 1; i--) {
@@ -125,9 +172,8 @@ export function judgeKey(history, tonight, rule = RULE) {
       const b = baselineBefore(entries, i, rule);
       return b !== null && entries[i].medianMs < rule.recoverRatio * b;
     });
-    const j = recent[need];
-    const jb = baselineBefore(entries, j, rule);
-    if (calm && jb !== null && isRegressed(entries[j].medianMs, jb, rule)) {
+    const before = regressionAt(entries, recent[need], rule);
+    if (calm && before && before.kind !== "unconfirmed") {
       return {
         verdict: "recovered-note",
         ...numbers,

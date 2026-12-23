@@ -101,10 +101,57 @@ describe("page-timing finding rule", () => {
     expect(judgeKey(withNoisy, ok(10, 2100)).verdict).toBe("file-regression");
   });
 
-  it("recovery: 3 calm nights after a regression give a note", () => {
+  it("recovery: 3 calm nights after a CONFIRMED regression give a note", () => {
+    const history = [
+      ...calm(7),
+      ok(8, 2000),
+      ok(9, 2100), // confirmed: second regressed night in a row
+      ok(10, 1000),
+      ok(11, 1000),
+    ];
+    expect(judgeKey(history, ok(12, 1000)).verdict).toBe("recovered-note");
+    expect(judgeKey(history.slice(0, -1), ok(11, 1000)).verdict).toBe("ok");
+  });
+
+  it("recovery: one unfiled spike then 3 calm nights gives no note", () => {
     const history = [...calm(7), ok(8, 2000), ok(9, 1000), ok(10, 1000)];
-    expect(judgeKey(history, ok(11, 1000)).verdict).toBe("recovered-note");
-    expect(judgeKey(history.slice(0, -1), ok(10, 1000)).verdict).toBe("ok");
+    expect(judgeKey(history, ok(11, 1000)).verdict).toBe("ok");
+  });
+
+  it("ok, a noisy ok night, then a timeout: does not draw (noisy skipped)", () => {
+    const history = [...calm(7), ok(8, 1000, true)];
+    const r = judgeKey(history, bad(9, "timeout"));
+    expect(r.verdict).toBe("file-does-not-draw");
+    expect(r.continuing).toBeUndefined();
+  });
+
+  it("two failures on a page that never drew are not 'continuing'", () => {
+    const r = judgeKey([bad(1, "error")], bad(2, "error"));
+    expect(r.verdict).toBe("learning");
+    expect(r.continuing).toBeUndefined();
+  });
+
+  it("a page that drew, then failed twice, is 'continuing'", () => {
+    const history = [...calm(7), bad(8, "timeout")];
+    const r = judgeKey(history, bad(9, "timeout"));
+    expect(r.verdict).toBe("file-does-not-draw");
+    expect(r.continuing).toBe(true);
+  });
+
+  it("a noisy night that did not draw is not 'ok'", () => {
+    const r = judgeKey(calm(7), { ...bad(8, "timeout"), noisy: true });
+    expect(r.verdict).not.toBe("ok");
+    expect(r.verdict.startsWith("file-")).toBe(false);
+  });
+
+  it("status ok with no number is no-signal, never ok", () => {
+    const r = judgeKey(calm(7), {
+      night: day(8),
+      status: "ok",
+      medianMs: null,
+    });
+    expect(r.verdict).toBe("file-does-not-draw");
+    expect(r.status).toBe("no-signal");
   });
 
   it("evaluate returns one verdict per key tonight", () => {
