@@ -11,20 +11,38 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 
-const h = vi.hoisted(() => ({
-  client: null as null | {
-    exec: (sql: string) => Promise<unknown>;
-    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
-  },
-}));
+const h = vi.hoisted(() => {
+  const state = {
+    client: null as null | {
+      exec: (sql: string) => Promise<unknown>;
+      query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+    },
+    db: null as unknown,
+    async init(): Promise<unknown> {
+      if (!state.db) {
+        const { PGlite } = await import("@electric-sql/pglite");
+        const { drizzle } = await import("drizzle-orm/pglite");
+        const schema = await import("@synap/database/schema");
+        const client = new PGlite();
+        state.client = client as unknown as typeof state.client;
+        state.db = drizzle(client, { schema });
+      }
+      return state.db;
+    },
+    async clientPgModule() {
+      const db = await state.init();
+      return { db, sql: undefined, getDb: async () => db };
+    },
+  };
+  return state;
+});
+// The app's delete doors check the person's rights on the package's own
+// connection.
+vi.mock("../../../../database/dist/client-pg.js", () => h.clientPgModule());
+vi.mock("../../../../database/src/client-pg.js", () => h.clientPgModule());
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
-  const { PGlite } = await import("@electric-sql/pglite");
-  const { drizzle } = await import("drizzle-orm/pglite");
-  const schema = await import("@synap/database/schema");
-  const client = new PGlite();
-  h.client = client as unknown as typeof h.client;
-  const db = drizzle(client, { schema });
+  const db = await h.init();
   return {
     ...actual,
     db,
@@ -36,6 +54,10 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 
 import { pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
+import {
+  removeAutomations,
+  removeRules,
+} from "../../__tests__/remove-as-a-person.js";
 import { hashFlowDefinition } from "../rules/index.js";
 import { compileRuleSentence } from "../rules/compile.js";
 import { templateRuleHash } from "../rules/template-rules.js";
@@ -220,17 +242,25 @@ describe("an update of what starts a playbook", () => {
   it.each([
     [
       "changed its hour",
-      `update automations set trigger_config = trigger_config || '{"expression":"0 18 * * *"}'::jsonb`,
+      () =>
+        q(
+          `update automations set trigger_config = trigger_config || '{"expression":"0 18 * * *"}'::jsonb`
+        ),
     ],
-    ["deleted its automation", `delete from automations`],
-    ["deleted its rule", `delete from skills`],
+    ["deleted its automation", () => removeAutomations(U, "delete")],
+    ["archived its automation", () => removeAutomations(U, "archive")],
+    ["paused its automation", () => removeAutomations(U, "pause")],
+    ["deleted its rule", () => removeRules(U)],
     [
-      "paused it",
-      `update skills set metadata = jsonb_set(metadata, '{rule,draft}', 'true')`,
+      "paused its rule",
+      () =>
+        q(
+          `update skills set metadata = jsonb_set(metadata, '{rule,draft}', 'true')`
+        ),
     ],
   ])("a person %s: theirs is kept, the rest arrives", async (_what, edit) => {
     const { id } = await installed();
-    await q(edit);
+    await edit();
     const p = await plan(id);
     expect(p.applied).toEqual(["description"]);
     expect(p.patch).not.toHaveProperty("subjectProfile");
@@ -270,7 +300,7 @@ describe("a rule whose automation a person changed", () => {
     await q(`delete from skills`);
     const decl = { key: "k", intent: "Old words", sentence: { trigger: {} } };
     await insertRule(rule, auto, { ...decl, template: "ops" });
-    await q(`delete from automations`);
+    await removeAutomations(U, "archive");
     const rules = [{ ...decl, intent: "New words" }];
     expect(itemChoices(await items({ rules }))).toEqual([
       expect.objectContaining({

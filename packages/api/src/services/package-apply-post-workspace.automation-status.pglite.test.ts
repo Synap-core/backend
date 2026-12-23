@@ -74,10 +74,16 @@ vi.mock("./capabilities/resolve-workspace-template.js", () => ({
 }));
 
 import { allSchemaTables, pgliteSchemaDdl } from "../__tests__/pglite-ddl.js";
+import {
+  AUTOMATION_DOORS,
+  removeAutomations,
+} from "../__tests__/remove-as-a-person.js";
 import { applyPackagePostWorkspace } from "./package-apply-post-workspace.js";
 import {
   applyItemChoices,
+  itemsWaiting,
   readTemplateItems,
+  schedulesLeftOn,
 } from "./template-apply/template-items.js";
 import {
   AS_INSTALLED_KEY,
@@ -261,9 +267,11 @@ describe("a template re-apply keeps an existing automation's status", () => {
         } as never,
       });
     const names = async () =>
-      (await q<{ name: string }>(`select name from automations`)).rows.map(
-        (r) => r.name
-      );
+      (
+        await q<{ name: string }>(
+          `select name from automations where status <> 'archived'`
+        )
+      ).rows.map((r) => r.name);
     const EDIT = `update automations set trigger_config = '{"eventPattern":"mine"}'::jsonb`;
     const choices = (automations = [automation(2)]) =>
       readTemplateItems({
@@ -316,15 +324,18 @@ describe("a template re-apply keeps an existing automation's status", () => {
       expect(await answer(false)).toEqual(["maybe-edited"]);
     });
 
-    it("deleted: not brought back, unless ticked", async () => {
-      await install(1);
-      await q(`delete from automations`);
-      await install(2);
-      expect(await names()).toEqual([]);
-      expect(await answer(true)).toEqual(["removed"]);
-      await install(2);
-      expect(await names()).toEqual(["Weekly digest"]);
-    });
+    it.each(AUTOMATION_DOORS)(
+      "taken away (%s): not brought back, unless ticked",
+      async (door) => {
+        await install(1);
+        await removeAutomations(PERSON, door);
+        await install(2);
+        expect(await names()).toEqual([]);
+        expect(await answer(true)).toEqual(["removed"]);
+        await install(2);
+        expect(await names()).toEqual(["Weekly digest"]);
+      }
+    );
 
     it("a person's own of the same name is left alone, with no box", async () => {
       await q(
@@ -381,31 +392,34 @@ describe("a template re-apply keeps an existing automation's status", () => {
       }
     );
 
-    it("an apply that stops half way: one deleted before the second yes stays deleted", async () => {
-      // The second one stops the whole apply, once the first is written.
-      const second = {
-        ...automation(2),
-        key: "pack.second",
-        name: "Second",
-        get metadata(): undefined {
-          throw new Error("the pod stopped here");
-        },
-      };
-      const both = (last: unknown) =>
-        applyPackagePostWorkspace({
-          workspaceId: WS,
-          userId: PERSON,
-          body: {
-            automations: [automation(1), last],
-            _meta: { slug: "acme/pack" },
-          } as never,
-        });
-      await expect(both(second)).rejects.toThrow(/stopped here/);
-      expect(await names()).toEqual(["Digest"]);
-      await q(`delete from automations`);
-      await both({ ...automation(1), key: "pack.second", name: "Second" });
-      expect(await names()).toEqual(["Second"]);
-    });
+    it.each(AUTOMATION_DOORS)(
+      "an apply that stops half way: one taken away (%s) before the second yes stays away",
+      async (door) => {
+        // The second one stops the whole apply, once the first is written.
+        const second = {
+          ...automation(2),
+          key: "pack.second",
+          name: "Second",
+          get metadata(): undefined {
+            throw new Error("the pod stopped here");
+          },
+        };
+        const both = (last: unknown) =>
+          applyPackagePostWorkspace({
+            workspaceId: WS,
+            userId: PERSON,
+            body: {
+              automations: [automation(1), last],
+              _meta: { slug: "acme/pack" },
+            } as never,
+          });
+        await expect(both(second)).rejects.toThrow(/stopped here/);
+        expect(await names()).toEqual(["Digest"]);
+        await removeAutomations(PERSON, door);
+        await both({ ...automation(1), key: "pack.second", name: "Second" });
+        expect(await names()).toEqual(["Second"]);
+      }
+    );
 
     it("one missing on a space older than the record is asked about", async () => {
       await q(
@@ -609,6 +623,14 @@ describe("a template re-apply keeps an existing automation's status", () => {
       expect(items.left.map((l) => [l.why, l.label])).toEqual([
         ["edited", LINE],
       ]);
+      // Accepted with no answer: it is listed. Left unticked: it is said.
+      expect(itemsWaiting(items)).toEqual([`Waits for your choice: ${LINE}`]);
+      expect(schedulesLeftOn(items, new Set())).toEqual([
+        expect.stringMatching(/"Every morning".*both run/),
+      ]);
+      expect(
+        schedulesLeftOn(items, new Set(items.left.map((l) => l.id)))
+      ).toEqual([]);
       await applyItemChoices({
         userId: PERSON,
         ids: items.left.map((l) => l.id),

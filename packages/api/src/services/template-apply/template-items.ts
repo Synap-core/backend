@@ -379,12 +379,33 @@ const LEFT_NOTE: Record<TemplateItemLeft, string> = {
     "It may hold your changes: tick it to replace it with the template's",
 };
 
+const isMovedSchedule = (l: LeftItem): boolean =>
+  l.key.startsWith(templateItemKey.movedSchedule(""));
+
+/** The old schedules a person's update leaves on, beside the playbook's own. */
+export function schedulesLeftOn(
+  items: TemplateItems,
+  ticked: ReadonlySet<string>
+): string[] {
+  return items.left
+    .filter((l) => isMovedSchedule(l) && !ticked.has(l.id))
+    .map(
+      (l) =>
+        `Automation "${l.key.slice(templateItemKey.movedSchedule("").length)}" was changed here and stays on, beside its playbook's own schedule: both run.`
+    );
+}
+
 /** What an apply without choices leaves for the person, one line each. */
 export function itemsWaiting(items: TemplateItems): string[] {
   const settled = new Set(
     [
       ...items.left.filter(
-        (l) => l.why === "removed" || l.why === "edited" || l.declined
+        (l) =>
+          l.why === "removed" ||
+          // Theirs is kept, and there is nothing more to know. Not so for an
+          // old schedule: kept, it runs beside the playbook's.
+          (l.why === "edited" && !isMovedSchedule(l)) ||
+          l.declined
       ),
       ...items.reach.filter((r) => r.declined),
     ].map((l) => l.id)
