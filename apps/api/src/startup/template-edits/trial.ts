@@ -420,6 +420,11 @@ async function openOldPod(): Promise<Map<EditRow, string>> {
 let boxes: "page" | "none" = "page";
 /** Boxes left empty, `template → what would have changed name`. */
 const leftEmpty = new Map<string, Array<{ from: string; to: string }>>();
+/** What the page says under the line. */
+const notedOn = (c: object): string => {
+  const { note } = c as { note?: string };
+  return note ? ` (says: ${note})` : "";
+};
 async function answers(
   slug: string
 ): Promise<{ acceptItems: string[]; acceptDataChanges: string[] }> {
@@ -432,7 +437,8 @@ async function answers(
   const offered = (plan.spaces ?? []).flatMap((x) => x.choices ?? []);
   notes.push(
     ...offered.map(
-      (c) => `box ${slug}: ${c.suggested ? "[x]" : "[ ]"} ${c.label}`
+      (c) =>
+        `box ${slug}: ${c.suggested ? "[x]" : "[ ]"} ${c.label}${notedOn(c)}`
     )
   );
   if (boxes === "page")
