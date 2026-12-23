@@ -49,6 +49,8 @@ export const en = {
   "goal.next.how": "How to move it",
   "goal.next.judge":
     "{named, select, yes {Waits on {name} to accept it.} other {Waits on the goal’s judge to accept it.}}",
+  /** Followed by the session's title, a link. */
+  "goal.next.workedIn": "Worked on in",
   "goal.next.working": "Someone works on it, in a session you can’t open.",
   "goal.next.declared": "This goal names it for this check",
   "goal.next.suggested": "Its words match this check",
@@ -115,6 +117,7 @@ export const fr: Catalog<typeof en> = {
   "goal.next.how": "Comment le faire avancer",
   "goal.next.judge":
     "{named, select, yes {En attente de l’accord de {name}.} other {En attente de l’accord du juge de l’objectif.}}",
+  "goal.next.workedIn": "En cours dans",
   "goal.next.working":
     "Quelqu’un y travaille, dans une session que vous ne pouvez pas ouvrir.",
   "goal.next.declared": "Cet objectif le désigne pour ce critère",

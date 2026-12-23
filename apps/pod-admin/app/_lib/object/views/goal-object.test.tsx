@@ -651,7 +651,7 @@ describe("GoalObject — the page follows the goal's status (one derivation)", (
       out.indexOf("It is live."),
       out.indexOf("At least one real goal")
     );
-    expect(worked).toMatch(/<button[^>]*>Publish the page</);
+    expect(worked).toMatch(/Worked on in <button[^>]*>Publish the page</);
     expect(worked).not.toContain("criterion-next");
     expect(out.match(/aria-label="Start Landing page"/g)).toHaveLength(1);
     expect(filled(out)).toBe(1);
@@ -665,7 +665,8 @@ describe("GoalObject — the page follows the goal's status (one derivation)", (
         claim: {
           ...(CLAIMED as unknown as { claim: object }).claim,
           sameCheck: false,
-          checkedAs: "Half the fixes are merged.",
+          checkedAs: "Half the fixes",
+          askedAs: "Every must-fix",
         },
       },
     ]);
@@ -675,7 +676,7 @@ describe("GoalObject — the page follows the goal's status (one derivation)", (
     expect(out).toMatch(
       /<button[^>]*bg-primary text-primary-foreground[^>]*>Accept</
     );
-    expect(out).toContain("Half the fixes are merged.");
+    expect(out).toContain("Half the fixes");
     expect(out).not.toContain(GOAL_WORK_EN["goal.nothingWaits"]);
   });
 

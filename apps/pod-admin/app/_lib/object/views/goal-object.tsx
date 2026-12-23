@@ -906,13 +906,16 @@ function CriterionItem({
         )}
         {move?.kind === "working" &&
           (move.session ? (
-            <button
-              type="button"
-              onClick={() => onOpenSession(move.session!.sessionId)}
-              className="underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-            >
-              {row.servedByLabel}
-            </button>
+            <span>
+              {t("goal.next.workedIn")}{" "}
+              <button
+                type="button"
+                onClick={() => onOpenSession(move.session!.sessionId)}
+                className="underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              >
+                {row.servedByLabel}
+              </button>
+            </span>
           ) : (
             <span>{t("goal.next.working")}</span>
           ))}
