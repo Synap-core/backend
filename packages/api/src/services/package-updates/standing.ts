@@ -75,7 +75,7 @@ const SPACE_NOT_STAMPED =
 const SEVERAL_TEMPLATES =
   "More than one template could have made this space, so the pod cannot tell which one updates it.";
 const TEMPLATE_ELSEWHERE =
-  "Another space already uses the template this one looks like, so no update is offered here.";
+  "Another space uses this template or looks like it, so no update is offered here.";
 const SWITCHED_OFF =
   "Switched off on its space, so no update is offered. Switch it on to update it.";
 const NOT_IN_CATALOG = "This package is not in the pod's copy of the catalog.";
@@ -201,7 +201,10 @@ async function workspacePackages(): Promise<InstalledPackage[]> {
 
   const stateOf = (w: (typeof active)[number]) =>
     readTemplateState(w.settings, { packageSlug: w.packageSlug });
-  const held = new Set(active.map((w) => stateOf(w)?.slug));
+  // One template, one space: every space that has it or looks like it.
+  const claims = active.map(
+    (w) => stateOf(w)?.slug ?? legacyTemplateOf(w.settings)
+  );
   const out: InstalledPackage[] = [];
   for (const w of active) {
     const state = stateOf(w);
@@ -211,7 +214,7 @@ async function workspacePackages(): Promise<InstalledPackage[]> {
       const reason =
         templatesNamed(legacy) > 1
           ? SEVERAL_TEMPLATES
-          : held.has(legacy)
+          : claims.filter((c) => c === legacy).length > 1
             ? TEMPLATE_ELSEWHERE
             : null;
       out.push({

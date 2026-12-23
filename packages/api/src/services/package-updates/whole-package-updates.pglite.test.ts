@@ -461,6 +461,17 @@ describe("one rule, every installed kind", () => {
       ]);
     });
 
+    it("is offered nothing when a second space looks the same", async () => {
+      await legacy("content-os");
+      await q(
+        `insert into workspaces (id, name, owner_id, settings) values ($1,'Its double',$2,'{"workspaceSubtype":"content-os"}')`,
+        [WS_CRM, OWNER]
+      );
+      expect(
+        (await listInstalledPackages()).find((p) => p.slug === "content-os")
+      ).toMatchObject({ hasUpdate: null, workspaceIds: [] });
+    });
+
     it("is offered nothing when another space already uses that template", async () => {
       await legacy("content-os");
       await seedWorkspace(WS_CRM, "Content", {
