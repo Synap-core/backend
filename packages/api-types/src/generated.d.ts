@@ -21292,6 +21292,35 @@ declare const OperationalEventTypes: {
 		readonly type: "focus_session.conversion_reverted.completed";
 		readonly waitable: false;
 	};
+	readonly FOCUS_SESSION_NEEDS_YOU_RAISED: {
+		readonly class: "fact";
+		readonly description: "An agent handed a session's person something: slots, a question, a relayed answer or an ask back from Later.";
+		readonly domain: "Focus sessions";
+		readonly label: "Needs you";
+		readonly payload: import("zod").ZodObject<{
+			agentUserId: import("zod").ZodNullable<import("zod").ZodString>;
+			byAgent: import("zod").ZodBoolean;
+			channelId: import("zod").ZodOptional<import("zod").ZodString>;
+			labels: import("zod").ZodArray<import("zod").ZodString>;
+			reason: import("zod").ZodEnum<{
+				back: "back";
+				question: "question";
+				relay: "relay";
+				slots: "slots";
+			}>;
+			recipientUserId: import("zod").ZodString;
+			sessionId: import("zod").ZodString;
+			text: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "focus_session.needs_you_raised.completed";
+		readonly waitable: true;
+	};
 	readonly FOCUS_SESSION_PROMOTED_PLAYBOOK: {
 		readonly class: "fact";
 		readonly description: "A session was turned into a playbook.";

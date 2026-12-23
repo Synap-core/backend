@@ -8,6 +8,9 @@
  * session waiting on them simply stalled. The fix is ONE producer,
  * `notifySessionNeedsYou` (`services/focus-sessions/notify-needs-you.ts`).
  * A door added tomorrow that hands work over without it re-opens the silence.
+ * Since B4 a door OWES the fact (`oweSessionNeedsYou`, or
+ * `raiseSessionNeedsYouAfterCommit`, `needs-you-raised.ts`) and only its
+ * reactor calls the producer (`needs-you-notify-one-door.tripwire.test.ts`).
  *
  * THE SET IS DERIVED, never hand-listed: a door is any non-test source file
  * under `src/` whose (comment-stripped) code does one of:
@@ -20,7 +23,7 @@
  *     `paramOwedSlots(` call;
  *   - births a playbook run carrying the playbook's declared slots:
  *     `instantiateSession(` / `instantiateSessionRow(`.
- * Every such file must call `notifySessionNeedsYou(` or appear in EXEMPT with
+ * Every such file must owe the needs-you fact or appear in EXEMPT with
  * its reason.
  *
  * WHAT THIS DOES NOT SEE, measured and stated:
@@ -43,7 +46,8 @@ const API_SRC = join(__dirname, "..");
 
 const HANDOFF =
   /(?<!function\s)\b(stampBlocked|applyOutputMutations|mergeExpectedOutputs|sanitizeDeclaredOutputs|guidanceForBlockedSlots|paramOwedSlots|instantiateSession|instantiateSessionRow)\s*\(|^\s*owner:\s*"human"(?!\s*\|)/m;
-const NOTIFY = /(?<!function\s)\bnotifySessionNeedsYou\s*\(/;
+const NOTIFY =
+  /(?<!function\s)\b(oweSessionNeedsYou|raiseSessionNeedsYouAfterCommit)\s*\(/;
 
 /** Files that hand slots to the person but deliberately do NOT notify. */
 const EXEMPT: Record<string, string> = {
@@ -142,10 +146,8 @@ describe("needs-you — every hand-off door tells the person", () => {
     );
     // A TYPE naming the union mints nothing (`anchored-comment-turn.ts`).
     expect(HANDOFF.test('  owner: "human" | "agent";')).toBe(false);
-    expect(NOTIFY.test("await notifySessionNeedsYou({")).toBe(true);
-    expect(stripComments("a // notifySessionNeedsYou(", "ts")).not.toMatch(
-      NOTIFY
-    );
+    expect(NOTIFY.test("await oweSessionNeedsYou(tx, {")).toBe(true);
+    expect(stripComments("a // oweSessionNeedsYou(", "ts")).not.toMatch(NOTIFY);
   });
 
   it("the derived door set is non-vacuous and contains the known doors", () => {
@@ -163,7 +165,7 @@ describe("needs-you — every hand-off door tells the person", () => {
     }
   });
 
-  it("every door calls notifySessionNeedsYou or is classified EXEMPT", () => {
+  it("every door owes the needs-you fact or is classified EXEMPT", () => {
     const uncovered = doors
       .filter((d) => !NOTIFY.test(d.code) && !(d.rel in EXEMPT))
       .map((d) => d.rel);

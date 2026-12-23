@@ -44,6 +44,9 @@ const h = vi.hoisted(() => ({
   creates: [] as Array<{ input: Record<string, unknown> }>,
 }));
 
+vi.mock("../needs-you-raised.js", async () =>
+  (await import("../../../__tests__/needs-you-inline.js")).needsYouInline()
+);
 vi.mock("../../decisions/decision-entity-door.js", () => ({
   createDecisionEntity: async (
     _scope: Record<string, unknown>,

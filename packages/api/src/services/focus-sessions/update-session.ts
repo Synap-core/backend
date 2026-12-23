@@ -18,6 +18,11 @@ import type { ClaimHeldByCriterion } from "./satisfy-expected-output.js";
 import type { PlaybookRunner } from "@synap/playbooks";
 import type { WorkProtocol } from "@synap-core/types/agents";
 import type { EnterStageResult } from "../playbooks/stage-runner.js";
+import {
+  dispatchNeedsYou,
+  oweSessionNeedsYou,
+  raiseSessionNeedsYouAfterCommit,
+} from "./needs-you-raised.js";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
@@ -172,10 +177,7 @@ import {
   type BlockGuidance,
   type BlockedSlotRef,
 } from "./block-guidelines.js";
-import {
-  notifySessionNeedsYou,
-  settleSessionNeedsYou,
-} from "./notify-needs-you.js";
+import { settleSessionNeedsYou } from "./notify-needs-you.js";
 import {
   gateAgentHandOff,
   handedOffAgentIds,
@@ -4243,6 +4245,8 @@ const applySessionUpdate = async (
   // The agent's own question withdrawn (`retireOutput`): its fact, owed with
   // the slot write, its room question closed in the same transaction.
   let ownAskWithdrawnOwed: OwedEvent | undefined;
+  // An AGENT's hand-off to the person, owed with the slot write.
+  let needsYouOwed: OwedEvent | null = null;
 
   // UNDO RECORD for an AUTO-APPROVED write: its receipt was minted by the gate
   // above, so the before-state is only knowable here. Stamped only when every
@@ -4379,7 +4383,7 @@ const applySessionUpdate = async (
         });
       }
       // The one session status write when `set` carries a status.
-      return writeSessionPatch(tx, {
+      const rows = await writeSessionPatch(tx, {
         sessionId,
         set,
         actor: workUnitActorOf(userId, agentUserId),
@@ -4392,6 +4396,13 @@ const applySessionUpdate = async (
           ? { expectedStage: existing.currentStage ?? null }
           : {}),
       });
+      needsYouOwed = await oweSessionNeedsYou(tx, {
+        sessionId,
+        byAgent: !!agentUserId,
+        agentUserId,
+        reason: { kind: "slots", before: outputsBefore, after: outputsAfter },
+      });
+      return rows;
     })
     .catch((err: unknown) => {
       // Moved between the read above and the write: the same conflict.
@@ -4429,6 +4440,17 @@ const applySessionUpdate = async (
           ? (existing.expectedOutputs as OutputItem[])
           : [];
       }
+      // A grade card filed after the write, past its transaction.
+      await raiseSessionNeedsYouAfterCommit({
+        sessionId,
+        byAgent: !!agentUserId,
+        agentUserId,
+        reason: {
+          kind: "slots",
+          before: mutatesOutputs ? outputsAfter : existing.expectedOutputs,
+          after: grades.outputs,
+        },
+      });
       outputsAfter = grades.outputs;
     }
   }
@@ -4806,14 +4828,7 @@ const applySessionUpdate = async (
     onFile: onFile.filter((f) => f.skipped),
   });
 
-  // An AGENT that handed the person a slot tells them — once per session
-  // window. A no-op for the person's own write and for an unchanged array.
-  await notifySessionNeedsYou({
-    sessionId,
-    byAgent: !!agentUserId,
-    agentUserId,
-    reason: { kind: "slots", before: outputsBefore, after: outputsAfter },
-  });
+  await dispatchNeedsYou(needsYouOwed);
 
   // The row the FOLLOW wrote wins when there was one — it is strictly later
   // than `updated` and carries the `playbookId`, the merged criteria and the

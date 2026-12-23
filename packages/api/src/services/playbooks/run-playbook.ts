@@ -20,6 +20,7 @@
  * Design doc: team/platform/playbooks-capability-substrate.mdx (§4.3-4.4).
  */
 
+import type { OwedEvent } from "@synap/events";
 import {
   getDb,
   eq,
@@ -65,7 +66,10 @@ import {
   ONE_LIVE_RUN_INDEX,
 } from "@synap/database/schema";
 import { enrollRoomMember } from "../messaging/enroll-room-member.js";
-import { notifySessionNeedsYou } from "../focus-sessions/notify-needs-you.js";
+import {
+  dispatchNeedsYou,
+  oweSessionNeedsYou,
+} from "../focus-sessions/needs-you-raised.js";
 import {
   addCreateTimeBlockers,
   type CreateTimeBlockerReport,
@@ -2196,6 +2200,7 @@ async function executeSingleRun(
   // the race on the 0427 index has written nothing and answers with the run
   // that won.
   const oneLive = input.oneLivePerSubject === true && !!input.subjectId;
+  let needsYou: OwedEvent | null = null;
   const born = await instantiateSession({
     ...(oneLive ? { oneLivePerSubject: true } : {}),
     playbookId: playbook.id,
@@ -2248,6 +2253,20 @@ async function executeSingleRun(
         ? resolveGoal(input.goalTemplateOverride, params, playbook.id)
         : undefined),
     metadata: sessionMetadata,
+    // A run born owing the person something (a playbook step declared
+    // `owner: "human"`, an unanswered required param on the `owe` path) tells
+    // them when nobody is in front of it: an agent started it, or a HEADLESS
+    // door did (`owe` is declared exactly for those, see
+    // `RunPlaybookInput.onMissingRequired`). The PERSON is the recipient.
+    owe: async (tx, row) => {
+      needsYou = await oweSessionNeedsYou(tx, {
+        sessionId: row.id,
+        byAgent: !!input.agentUserId || input.onMissingRequired === "owe",
+        agentUserId: input.agentUserId,
+        recipientUserId: input.userId,
+        reason: { kind: "slots", before: [], after: row.expectedOutputs },
+      });
+    },
   }).then(
     (created) => ({ created }),
     async (err: unknown) => {
@@ -2284,21 +2303,7 @@ async function executeSingleRun(
     });
   }
 
-  // A run born owing the person something (a playbook step declared
-  // `owner: "human"`, an unanswered required param on the `owe` path) tells
-  // them — once per session window — when nobody is in front of it: an agent
-  // started it, or a HEADLESS door did (`owe` is declared exactly for those,
-  // see `RunPlaybookInput.onMissingRequired`). The PERSON owns the run and is
-  // the recipient.
-  if (session) {
-    await notifySessionNeedsYou({
-      sessionId: session.id,
-      byAgent: !!input.agentUserId || input.onMissingRequired === "owe",
-      agentUserId: input.agentUserId,
-      recipientUserId: input.userId,
-      reason: { kind: "slots", before: [], after: session.expectedOutputs },
-    });
-  }
+  await dispatchNeedsYou(needsYou);
 
   // Lineage: the session this run was started FROM. AFTER the row exists and
   // outside any transaction — a bad parent handle must never cost the run. The

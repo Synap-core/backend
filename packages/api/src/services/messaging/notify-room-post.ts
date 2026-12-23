@@ -50,7 +50,7 @@ import { createLogger } from "@synap-core/core";
 import { extractHumanMentionHandles } from "../../utils/agent-handles.js";
 import { handleCandidatesFor } from "../../routers/channels/helpers.js";
 import { NotificationService } from "../../notifications/NotificationService.js";
-import { notifySessionNeedsYou } from "../focus-sessions/notify-needs-you.js";
+import { raiseSessionNeedsYouAfterCommit } from "../focus-sessions/needs-you-raised.js";
 import { resolveRoomSession } from "./room-session.js";
 
 const logger = createLogger({ module: "notify-room-post" });
@@ -238,7 +238,7 @@ export async function notifyRoomPost(p: {
     if (mentioned.includes(session.userId)) return;
 
     if (p.kind === "question") {
-      await notifySessionNeedsYou({
+      await raiseSessionNeedsYouAfterCommit({
         sessionId: session.id,
         byAgent: true,
         agentUserId: p.agentUserId,
