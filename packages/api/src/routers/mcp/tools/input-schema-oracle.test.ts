@@ -357,6 +357,17 @@ const ACCEPTED: Record<string, string> = {
       "the object model's words (founder, 23 Dec 2026): a goal carries 2 to 5 criteria, too few evidence entities only marks a project, with no home space the create is refused, and a goal can start from a template, after the manifest was frozen",
     ])
   ),
+  ...Object.fromEntries(
+    [
+      "properties.home",
+      "properties.params.description",
+      "properties.direction.description",
+      "properties.kpi.description",
+    ].map((p) => [
+      `synap_start_track.${p}`,
+      "a goal template may open the sub-project it needs (founder, 23 Dec 2026): the start takes the person's choice of home, and the other texts are shorter to make room, after the manifest was frozen",
+    ])
+  ),
   "synap_create_view.properties.initialContent.description":
     "no default kind bento (7 Dec 2026): the text named no content-update door; synap_place_on_board and synap_update_view_content both change a board",
   "synap_get_session.properties.detail.enum": BRIEF_READ,

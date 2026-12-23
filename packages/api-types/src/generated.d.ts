@@ -42106,6 +42106,38 @@ export type SetProjectWorkspaceMembershipOutcome = {
 	reviewUrl?: string;
 	status: "proposed";
 };
+export interface GoalHomeReading {
+	/** The new home a start would open. */
+	opens: {
+		inside: {
+			id: string;
+			name: string;
+		};
+		name: string;
+	};
+	/** Projects that are, or may be, its home already. */
+	existing: Array<{
+		id: string;
+		name: string;
+		/** It has ended and this person cannot open it again: who can. */
+		onlyReopenedBy?: string;
+		/** `archived` or `completed`: putting the goal in it opens it again. */
+		status: string;
+		/** Opened by this template for the same answers, or only the same name. */
+		why: "same_home" | "same_name";
+	}>;
+	/** The chosen project IS this home: the goal goes in it. */
+	isHome: boolean;
+	/** The spaces the home will use. */
+	spaces: Array<{
+		id: string;
+		name: string;
+	}>;
+	/** Spaces the goal needs and this person cannot use, in words. */
+	unusableSpaces: string[];
+	/** No one-step undo: what to do instead. */
+	takeBack: string;
+}
 export type StageDomainFallbackReason = 
 /** No live workspace installed from that template is visible to the caller. */
 "no_workspace"
@@ -79991,6 +80023,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: (ProposedOutcome & {
 				pendingTrackId: string;
 			} & {
+				home?: {
+					name: string;
+					opened: boolean;
+					projectId: string;
+				};
 				missingDomains: string[];
 			} & {
 				entityId: string;
@@ -80023,6 +80060,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: TrackHistoryWire;
+		}>;
+		homePreview: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				params?: Record<string, unknown> | undefined;
+				playbookId: string;
+				projectId: string;
+			};
+			meta: object;
+			output: GoalHomeReading | null;
 		}>;
 		list: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
@@ -80065,6 +80111,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: (ProposedOutcome & {
 				pendingTrackId: string;
 			} & {
+				home?: {
+					name: string;
+					opened: boolean;
+					projectId: string;
+				};
 				missingDomains: string[];
 			}) | {
 				status: "exists" | "started";
@@ -80184,6 +80235,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				direction?: string | undefined;
 				dropConditions?: string[] | null | undefined;
 				endState?: string | null | undefined;
+				home?: {
+					name?: string | undefined;
+					open?: true | undefined;
+					projectId?: string | undefined;
+					withoutSpaces?: true | undefined;
+				} | undefined;
 				kpi?: {
 					current?: number | undefined;
 					label?: string | undefined;
@@ -80211,8 +80268,18 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: (ProposedOutcome & {
 				pendingTrackId: string;
 			} & {
+				home?: {
+					name: string;
+					opened: boolean;
+					projectId: string;
+				};
 				missingDomains: string[];
 			}) | {
+				home?: {
+					name: string;
+					opened: boolean;
+					projectId: string;
+				} | undefined;
 				status: "exists" | "started";
 				track: TrackView;
 			};
@@ -80227,6 +80294,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: (ProposedOutcome & {
 				pendingTrackId: string;
 			} & {
+				home?: {
+					name: string;
+					opened: boolean;
+					projectId: string;
+				};
 				missingDomains: string[];
 			}) | {
 				status: "exists" | "started";
