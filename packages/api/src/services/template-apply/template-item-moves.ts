@@ -255,10 +255,6 @@ export async function planItemMoves(
           and(
             ne(playbooks.status, "archived"),
             isNull(workspaces.archivedAt),
-            inArray(
-              drizzleSql`${playbooks.metadata} #>> '{marketSource,packageSlug}'`,
-              sources(movedPlaybooks)
-            )
           )
         )
         .orderBy(
@@ -287,8 +283,8 @@ export async function planItemMoves(
       const hit = pickTemplateItemRow(
         rows.filter(
           (r) =>
-            readMarketSource(bag(r.row.metadata))?.packageSlug ===
-            item.movedFrom
+            (readMarketSource(bag(r.row.metadata))?.packageSlug ??
+              r.space.packageSlug) === item.movedFrom
         ),
         {
           name: item.name,
@@ -302,7 +298,12 @@ export async function planItemMoves(
         })
       );
       if (!hit) continue;
-      const source = readMarketSource(bag(hit.row.metadata))!;
+      const source = readMarketSource(bag(hit.row.metadata)) ?? {
+        packageSlug,
+        packageVersion: null,
+        installedAt: "",
+        baseline: {},
+      };
       // The merge the update runs once the playbook is this template's.
       const plan = planPlaybookReconcile({
         row: {
