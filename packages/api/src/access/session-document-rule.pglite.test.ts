@@ -102,7 +102,8 @@ function ddlFor(table: PgTable): string {
   });
   return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
 }
-const q = (text: string, params?: unknown[]) => h.client!.query(text, params);
+const q = <T = unknown>(text: string, params?: unknown[]) =>
+  h.client!.query<T>(text, params);
 
 /** The rule as it was before the fix: the reference the new one must equal. */
 const qb = new QueryBuilder();
