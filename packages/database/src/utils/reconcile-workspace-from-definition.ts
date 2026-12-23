@@ -53,10 +53,13 @@ import { createHash } from "crypto";
 import {
   accessKey,
   carryFormerNames,
+  nextTemplateGiven,
   recordTemplateGiven,
+  seenOfInstalled,
   templateItemKey,
   templateTextPrint,
   type TemplateItemLeft,
+  type TemplateGiven,
   type TemplateItemsSeen,
 } from "./template-given.js";
 import { stableStringify } from "./stable-stringify.js";
@@ -259,6 +262,22 @@ export interface ReconcileOptions {
    * nobody changed it since Synap wrote it.
    */
   seedAutomations?: true | "untouched";
+  /**
+   * What this space last received WHOLE from this package, when the caller has
+   * proven it (`@synap/api` `installedTemplateOf`: the recorded version is the
+   * hash of this very content, and that apply was finished). Read once, on a
+   * space older than the record (`settings.templateGiven`): the record is then
+   * written from it, instead of asking the person about everything.
+   */
+  installed?: {
+    definition: WorkspaceDefinitionInput;
+    /** Its automations, by `templateItemKey.automation`. */
+    automations: readonly string[];
+    /** It is also what this pass applies: nothing newer was ever here. */
+    current: boolean;
+  };
+  /** Internal: read what `definition` gives, as on a space given nothing. */
+  readsGiven?: true;
 }
 
 /**
@@ -780,6 +799,57 @@ export function nextWorkspaceCapabilities(
   return { next, removed: current.filter((c) => !kept.has(c)) };
 }
 
+/**
+ * The record of a space older than it, written from what the space last
+ * received whole. Read as this pass reads any definition, on a space given
+ * nothing: what is here was given, what is not was removed by a person, and
+ * what says something else was changed by them.
+ */
+async function recordInstalled(
+  dbConn: unknown,
+  opts: ReconcileOptions,
+  packageSlug: string,
+  installed: NonNullable<ReconcileOptions["installed"]>
+): Promise<TemplateGiven> {
+  const { workspaceId } = opts;
+  const read = async (definition: WorkspaceDefinitionInput) =>
+    (
+      await reconcileWorkspaceFromDefinition({
+        workspaceId,
+        userId: opts.userId,
+        definition,
+        mergeCapabilities: opts.mergeCapabilities,
+        installedByPackage: packageSlug,
+        accepted: "update",
+        dryRun: true,
+        readsGiven: true,
+      })
+    ).items;
+  const seen = seenOfInstalled(
+    await read(installed.definition),
+    // Starts of the former software brought parts of a newer version without
+    // moving the recorded one: what only that version has may have been here.
+    installed.current ? undefined : await read(opts.definition),
+    installed.automations
+  );
+  await recordTemplateGiven(dbConn, {
+    workspaceId,
+    packageSlug,
+    seen,
+    install: installed.current,
+  });
+  // A name that is still the template's is known as the template's.
+  await stampTemplateNames(
+    dbConn,
+    await readTemplateNames(dbConn, {
+      workspaceId,
+      packageSlug,
+      template: installed.definition,
+    })
+  );
+  return nextTemplateGiven(undefined, seen);
+}
+
 export async function reconcileWorkspaceFromDefinition(
   opts: ReconcileOptions
 ): Promise<ReconcileReport> {
@@ -862,9 +932,16 @@ export async function reconcileWorkspaceFromDefinition(
 
   const { accepted } = opts;
   const installer = opts.installedByPackage ?? opts.packageSlug;
-  const stored = installer
-    ? (ws.settings as WorkspaceSettings | null)?.templateGiven?.[installer]
-    : undefined;
+  const stored = opts.readsGiven
+    ? { given: {}, unsure: [] }
+    : installer
+      ? ((ws.settings as WorkspaceSettings | null)?.templateGiven?.[
+          installer
+        ] ??
+        (opts.installed && !dryRun
+          ? await recordInstalled(dbConn, opts, installer, opts.installed)
+          : undefined))
+      : undefined;
   const record = stored && carryFormerNames(stored, templateViews);
   const hold = (key: string, label = "") => {
     report.items.held[key] = label;
@@ -873,9 +950,15 @@ export async function reconcileWorkspaceFromDefinition(
     key: string,
     why: TemplateItemLeft,
     label: string,
-    now?: string
+    now?: string,
+    says?: string
   ): false => {
-    report.items.left[key] = { why, label, ...(now ? { now } : {}) };
+    report.items.left[key] = {
+      why,
+      label,
+      ...(now ? { now } : {}),
+      ...(says && opts.readsGiven ? { says } : {}),
+    };
     return false;
   };
   /** An install, or a caller with no package: nothing is weighed. */
@@ -941,7 +1024,7 @@ export async function reconcileWorkspaceFromDefinition(
     if (given === says) return false;
     if (!here && given) return leave(key, "removed", line);
     if (here && given !== here)
-      return leave(key, given ? "edited" : "maybe-edited", line, here);
+      return leave(key, given ? "edited" : "maybe-edited", line, here, says);
     if (!mayChange(line)) return false;
     hold(key, says);
     return true;
@@ -1589,7 +1672,8 @@ export async function reconcileWorkspaceFromDefinition(
               k.part === "label"
                 ? `${state} becomes "${k.next}"`
                 : `${state}, ${resolvePackageFieldLabel(k.part)}: "${k.now}" becomes "${k.next}"`,
-              k.now
+              k.now,
+              k.next
             );
           }
           const mergedOptions = weighed

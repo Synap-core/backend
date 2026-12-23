@@ -10,9 +10,11 @@
  * and once at birth. A record only grows: an item given and no longer held
  * stays listed, and that is what says a person removed it.
  *
- * A space older than the record: its first pass lists what it holds as given,
- * and what the template has and the space lacks as `unsure`: nobody can tell,
- * so it is asked about once, never brought back in silence.
+ * A space older than the record: when the version it last received whole can be
+ * read again, the record is written from that version (`seenOfInstalled`).
+ * Else its first pass lists what it holds as given, and what the template has
+ * and the space lacks as `unsure`: nobody can tell, so it is asked about once,
+ * never brought back in silence.
  *
  * Every key is what the TEMPLATE calls the item, never a row's id: a view
  * deleted or made again keeps its key. A view the template renames carries its
@@ -101,6 +103,8 @@ export interface TemplateItemsSeen {
       label: string;
       /** What it says here, as the record keeps it: a yes takes the template's. */
       now?: string;
+      /** What the template says there. Only when read for the record. */
+      says?: string;
     }
   >;
   /** The template's views and the names it gave them before. */
@@ -185,6 +189,45 @@ export function nextTemplateGiven(
     if (key.startsWith("kind:")) delete given[accessKey(key)];
   }
   return { given, unsure: [...unsure].sort() };
+}
+
+/** Items a pass adds, by their key; the rest of the keys say something of one. */
+const ITEM =
+  /^(kind|field|state|view|document|link|relation|home|menu|automation):/;
+
+/**
+ * What a space older than the record was given, from the version it last
+ * received whole, as one pass read it on a space given nothing. Pure.
+ *
+ * `installed` lists what is here and what is not: both were given, so what is
+ * not here was removed by a person. A value of theirs is recorded as what the
+ * TEMPLATE said, which is what shows it was changed. A type that lives in
+ * another space stays asked about.
+ *
+ * `later` is the version the space did not finish: what it alone has, and the
+ * space lacks, may have been brought by a start and removed since. Unsure.
+ */
+export function seenOfInstalled(
+  installed: TemplateItemsSeen,
+  later: TemplateItemsSeen | undefined,
+  automations: readonly string[]
+): TemplateItemsSeen {
+  const held: Record<string, string> = { ...installed.held };
+  const left: TemplateItemsSeen["left"] = {};
+  for (const [key, item] of Object.entries(installed.left)) {
+    if (item.why === "access") left[key] = item;
+    // A state's label is kept on the state itself (`templateItemKey`).
+    else held[key.replace(/^label:/, "state:")] = item.says ?? "";
+  }
+  for (const key of automations) held[key] = "";
+  const given = new Set([
+    ...Object.keys(held),
+    ...Object.keys(installed.added),
+  ]);
+  for (const key of Object.keys(later?.added ?? {}))
+    if (ITEM.test(key) && !given.has(key))
+      left[key] = { why: "unsure", label: key };
+  return { held, added: installed.added, left, views: installed.views };
 }
 
 /**

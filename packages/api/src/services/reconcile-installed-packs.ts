@@ -52,6 +52,10 @@ import {
   reconcileWorkspacePlaybooksToTemplate,
 } from "./playbooks/reconcile-installed-playbooks.js";
 import type { ResolvedWorkspaceTemplate } from "./capabilities/resolve-workspace-template.js";
+import {
+  installedTemplateOf,
+  markInstalledAutomations,
+} from "./template-apply/installed-template.js";
 import { leaveAsIsAtStart } from "./template-apply/start-left-as-is.js";
 import {
   classifyTemplateLifecycle,
@@ -143,6 +147,12 @@ export async function reconcileInstalledPacks(opts: {
         out.push(unresolvedOverlay(slug, opts.catalog));
         continue;
       }
+      const installed = await installedTemplateOf({
+        workspaceId: opts.workspaceId,
+        slug,
+        resolved,
+        layer: overlayDefinitionForIdentifiedBase,
+      });
       const report = await reconcileWorkspaceFromDefinition({
         validateFlow: unfilteredAiFanoutError,
         workspaceId: opts.workspaceId,
@@ -153,7 +163,14 @@ export async function reconcileInstalledPacks(opts: {
         mergeCapabilities: true,
         installedByPackage: slug,
         createdInPass: opts.createdInPass,
+        installed: installed?.option,
       });
+      if (installed)
+        await markInstalledAutomations({
+          workspaceId: opts.workspaceId,
+          slug,
+          installed,
+        });
       const pb = await reconcileWorkspacePlaybooksToTemplate({
         workspaceId: opts.workspaceId,
         userId: opts.ownerId,

@@ -1,0 +1,467 @@
+/**
+ * A space older than the record of what its template gave, whose installed
+ * version is proven: the record is written from that version at its first
+ * start, and the space then behaves like one that always had it.
+ *
+ * Real: the reconcile and the database (PGlite). The proof itself is the
+ * caller's (`installed-template.pglite.test.ts`, @synap/api).
+ */
+import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+
+const h = vi.hoisted(() => {
+  const state = {
+    client: null as null | {
+      exec: (sql: string) => Promise<unknown>;
+      query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+    },
+    db: null as unknown,
+    async init(): Promise<unknown> {
+      if (!state.db) {
+        const { PGlite } = await import("@electric-sql/pglite");
+        const { drizzle } = await import("drizzle-orm/pglite");
+        const schema = await import("../schema/index.js");
+        const client = new PGlite();
+        state.client = client as unknown as typeof state.client;
+        state.db = drizzle(client, { schema });
+      }
+      return state.db;
+    },
+  };
+  return state;
+});
+
+vi.mock("../client-pg.js", async () => {
+  const db = await h.init();
+  // EventRepository speaks postgres-js `sql.unsafe(text, params)`.
+  const sql = {
+    unsafe: async (text: string, params?: unknown[]) =>
+      (await h.client!.query(text, params ?? [])).rows,
+  };
+  return { db, sql, getDb: async () => db };
+});
+
+vi.mock("@synap/storage", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/storage")>()),
+  storage: {
+    upload: async (key: string, content: string | Buffer) => ({
+      url: `mem://${key}`,
+      path: key,
+      size: String(content).length,
+    }),
+    buildPath: (u: string, k: string, id: string, ext: string) =>
+      `${u}/${k}/${id}.${ext}`,
+  },
+}));
+
+import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
+import * as schema from "../schema/index.js";
+import { pgliteTableDdl } from "../testing/pglite-table-ddl.js";
+import {
+  reconcileWorkspaceFromDefinition,
+  type ReconcileOptions,
+} from "./reconcile-workspace-from-definition.js";
+import { VIEW_NAME_STAMP_KEY } from "./template-item-name.js";
+import { readTemplateNames } from "./template-names.js";
+import {
+  AUTOMATIONS_LISTED,
+  templateItemKey as key,
+  type TemplateGiven,
+} from "./template-given.js";
+
+const q = async <T = Record<string, unknown>>(
+  sql: string,
+  params?: unknown[]
+) => (await h.client!.query<T>(sql, params)).rows;
+
+const USER = "00000000-0000-4000-8000-0000000000aa";
+
+beforeAll(async () => {
+  await h.init();
+  for (const value of Object.values(schema)) {
+    if (value instanceof PgTable) {
+      try {
+        await h.client!.exec(pgliteTableDdl(value));
+      } catch {
+        // A table PGlite cannot express is not one this path writes.
+      }
+    }
+  }
+  await q(`insert into users (id, email) values ($1, 'u@x.test')`, [USER]);
+}, 120_000);
+
+const VERSION_1 = {
+  profiles: [
+    {
+      slug: "deal",
+      displayName: "Deal",
+      description: "What you sell",
+      properties: [
+        { slug: "amount", label: "Amount", valueType: "number" },
+        { slug: "note", label: "Note", valueType: "string" },
+        {
+          slug: "stage",
+          label: "Stage",
+          valueType: "string",
+          enumValues: ["open", "won", "lost"],
+          enumOptions: [
+            { key: "open", label: "Open", color: "blue" },
+            { key: "won", label: "Won", color: "green" },
+            { key: "lost", label: "Lost", color: "red" },
+          ],
+          constraints: { defaultValue: "open" },
+        },
+      ],
+    },
+    { slug: "quote", displayName: "Quote", properties: [] },
+  ],
+  views: [
+    { name: "Deals", type: "table", scopeProfileSlug: "deal" },
+    { name: "Notes", type: "whiteboard" },
+  ],
+  bentoLayout: [
+    { widgetType: "clock", pos: { x: 0, y: 0, w: 2, h: 2 }, config: {} },
+    {
+      widgetType: "text",
+      pos: { x: 2, y: 0, w: 2, h: 2 },
+      config: { text: "Hi" },
+    },
+  ],
+  layoutConfig: {
+    sidebarItems: [
+      { kind: "profile", profileSlug: "deal" },
+      { kind: "profile", profileSlug: "quote" },
+    ],
+  },
+};
+const [DEAL, QUOTE] = VERSION_1.profiles as [any, any];
+/** Everything of version 1, changed a little, and one new thing of each sort. */
+const VERSION_2 = {
+  ...VERSION_1,
+  profiles: [
+    {
+      ...DEAL,
+      description: "What you sell, and to whom",
+      properties: [
+        ...DEAL.properties.slice(0, 2),
+        {
+          ...DEAL.properties[2],
+          enumValues: ["open", "won", "lost", "paused"],
+          enumOptions: [
+            { key: "open", label: "New", color: "blue" },
+            { key: "won", label: "Signed", color: "green" },
+            { key: "lost", label: "Lost", color: "grey" },
+            { key: "paused", label: "Paused", color: "grey" },
+          ],
+        },
+        { slug: "source", label: "Source", valueType: "string" },
+      ],
+    },
+    QUOTE,
+    { slug: "invoice", displayName: "Invoice", properties: [] },
+  ],
+  views: [...VERSION_1.views, { name: "Won deals", type: "whiteboard" }],
+  layoutConfig: {
+    sidebarItems: [
+      ...VERSION_1.layoutConfig.sidebarItems,
+      { kind: "profile", profileSlug: "invoice" },
+    ],
+  },
+};
+
+const SLUG = "tpl";
+let WS = "";
+type Installed = NonNullable<ReconcileOptions["installed"]>;
+const apply = (definition: unknown, opts: Partial<ReconcileOptions> = {}) =>
+  reconcileWorkspaceFromDefinition({
+    workspaceId: WS,
+    userId: USER,
+    definition: definition as never,
+    installedByPackage: SLUG,
+    ...opts,
+  });
+/** The first start of the new software on this version. */
+const firstStart = (
+  definition: unknown = VERSION_1,
+  installed: Partial<Installed> = {}
+) =>
+  apply(definition, {
+    installed: {
+      definition: VERSION_1 as never,
+      automations: ["automation:chase"],
+      current: true,
+      ...installed,
+    },
+  });
+const record = async (): Promise<TemplateGiven> =>
+  (
+    await q<{ r: TemplateGiven }>(
+      `select settings->'templateGiven'->$2::text as r from workspaces where id = $1`,
+      [WS, SLUG]
+    )
+  )[0]!.r;
+const forget = () =>
+  q(
+    `update workspaces set settings = settings - 'templateGiven' where id = $1`,
+    [WS]
+  );
+const stage = async () =>
+  (
+    await q<{ c: { enumOptions: any[]; enum: string[] } }>(
+      `select constraints as c from property_defs where slug = 'stage'`
+    )
+  )[0]!.c;
+const setStage = async (options: any[]) =>
+  q(
+    `update property_defs set constraints = constraints || $1::jsonb where slug = 'stage'`,
+    [JSON.stringify({ enumOptions: options, enum: options.map((o) => o.key) })]
+  );
+/** The person's edits, one of each sort. */
+async function edit() {
+  await q(`delete from property_defs where slug = 'note'`);
+  await q(`delete from views where name = 'Notes'`);
+  const { enumOptions } = await stage();
+  await setStage(
+    enumOptions
+      .filter((o) => o.key !== "lost")
+      .map((o) => (o.key === "won" ? { ...o, label: "Closed" } : o))
+  );
+  await q(
+    `update workspaces set settings = jsonb_set(settings, '{layout,sidebarItems}', '[{"kind":"profile","profileSlug":"deal"}]'::jsonb) where id = $1`,
+    [WS]
+  );
+}
+
+beforeEach(async () => {
+  for (const t of [
+    "views",
+    "profile_properties",
+    "property_defs",
+    "space_access",
+    "profiles",
+    "workspaces",
+  ])
+    await q(`delete from ${t}`);
+  WS = globalThis.crypto.randomUUID();
+  await q(
+    `insert into workspaces (id, name, owner_id, package_slug, settings) values ($1,'Sales',$2,$3,$4::jsonb)`,
+    [
+      WS,
+      USER,
+      SLUG,
+      JSON.stringify({ packageSlug: SLUG, packageVersion: "h-1" }),
+    ]
+  );
+  await apply(VERSION_1, { accepted: "install" });
+});
+
+const lines = (r: { items: { left: Record<string, { why: string }> } }) =>
+  Object.fromEntries(Object.entries(r.items.left).map(([k, v]) => [k, v.why]));
+
+describe("a space older than the record, on a proven version", () => {
+  it("gets the very record a new pod has after the same edits", async () => {
+    await edit();
+    // A new pod's next start writes nothing new on its record.
+    await apply(VERSION_1);
+    const { given, unsure } = await record();
+    await forget();
+    await firstStart();
+    const filled = await record();
+    expect(filled.unsure).toEqual(unsure);
+    const {
+      [AUTOMATIONS_LISTED]: _l,
+      "automation:chase": chase,
+      ...rest
+    } = filled.given;
+    expect(chase).toBe("");
+    const { [AUTOMATIONS_LISTED]: _m, ...expected } = given;
+    expect(rest).toEqual(expected);
+  });
+
+  it("the next version is then asked about like on a new pod: what is new arrives, what they removed or changed is theirs", async () => {
+    await edit();
+    await apply(VERSION_1);
+    const newPod = await apply(VERSION_2, { accepted: "update", dryRun: true });
+    await forget();
+    await firstStart();
+    const r = await apply(VERSION_2, { accepted: "update", dryRun: true });
+    expect(lines(r)).toEqual(lines(newPod));
+    expect(r.items.added).toEqual(newPod.items.added);
+    expect(lines(r)).toMatchObject({
+      [key.field("deal", "note")]: "removed",
+      [key.view("Notes")]: "removed",
+      [key.state("deal", "stage", "lost")]: "removed",
+      [key.menu("profile:quote")]: "removed",
+      "label:deal.stage.won": "edited",
+    });
+    for (const k of [
+      key.field("deal", "source"),
+      key.kind("invoice"),
+      key.view("Won deals"),
+      key.state("deal", "stage", "paused"),
+    ])
+      expect(r.items.added, k).toHaveProperty([k]);
+    // Nothing is left to "new, or removed by you".
+    expect(Object.values(lines(r))).not.toContain("unsure");
+    expect(Object.values(lines(r))).not.toContain("maybe-edited");
+  });
+
+  it("the accepted update keeps every edit and brings the rest", async () => {
+    await edit();
+    await forget();
+    await firstStart();
+    await apply(VERSION_2, { accepted: "update" });
+    const { enumOptions } = await stage();
+    expect(enumOptions.map((o) => [o.key, o.label])).toEqual([
+      ["open", "New"],
+      ["won", "Closed"],
+      ["paused", "Paused"],
+    ]);
+    const slugs = (
+      await q<{ slug: string }>(`select slug from property_defs order by slug`)
+    ).map((x) => x.slug);
+    expect(slugs).toContain("source");
+    expect(slugs).not.toContain("note");
+    const names = (await q<{ name: string }>(`select name from views`)).map(
+      (v) => v.name
+    );
+    expect(names).toContain("Won deals");
+    expect(names).not.toContain("Notes");
+  });
+
+  it("started twice before the template changes: the record of the first start stays, and a removal in between is theirs", async () => {
+    await edit();
+    await forget();
+    await firstStart();
+    const first = await record();
+    await firstStart();
+    expect(await record()).toEqual(first);
+    await q(`delete from property_defs where slug = 'amount'`);
+    await firstStart();
+    expect(
+      lines(await apply(VERSION_2, { accepted: "update", dryRun: true }))
+    ).toMatchObject({
+      [key.field("deal", "amount")]: "removed",
+    });
+  });
+
+  it("behind: what only the later version has is asked, since a former start may have brought it", async () => {
+    await edit();
+    await forget();
+    await firstStart(VERSION_2, { current: false });
+    const r = await apply(VERSION_2, { accepted: "update", dryRun: true });
+    expect(lines(r)).toMatchObject({
+      [key.field("deal", "source")]: "unsure",
+      [key.kind("invoice")]: "unsure",
+      [key.view("Won deals")]: "unsure",
+      [key.state("deal", "stage", "paused")]: "unsure",
+      // Known all the same, from the version it has.
+      [key.field("deal", "note")]: "removed",
+      "label:deal.stage.won": "edited",
+    });
+    expect((await record()).given).not.toHaveProperty([AUTOMATIONS_LISTED]);
+    // The start itself brought none of them.
+    expect(
+      await q(`select 1 from property_defs where slug = 'source'`)
+    ).toEqual([]);
+  });
+
+  it("what a former start put back counts as given", async () => {
+    await edit();
+    await forget();
+    // The former software's start: every missing part of the template returns.
+    await apply(VERSION_1, { accepted: "install" });
+    await forget();
+    await firstStart();
+    const r = await apply(VERSION_2, { accepted: "update", dryRun: true });
+    expect(Object.values(lines(r))).not.toContain("removed");
+    expect(Object.values(lines(r))).not.toContain("unsure");
+  });
+
+  it("with nothing proven, everything is asked, as before", async () => {
+    await edit();
+    await forget();
+    await apply(VERSION_1);
+    const r = await apply(VERSION_2, { accepted: "update", dryRun: true });
+    expect(lines(r)).toMatchObject({
+      [key.field("deal", "note")]: "unsure",
+      [key.view("Notes")]: "unsure",
+      "label:deal.stage.won": "maybe-edited",
+    });
+  });
+
+  it("a type of another space this one cannot use stays asked about", async () => {
+    const here = WS;
+    WS = globalThis.crypto.randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1,'Kitchen',$2,'{}'::jsonb)`,
+      [WS, USER]
+    );
+    const recipe = {
+      slug: "recipe",
+      displayName: "Recipe",
+      scope: "shared",
+      properties: [{ slug: "course", label: "Course", valueType: "string" }],
+    };
+    await apply(
+      { profiles: [recipe] },
+      { accepted: "install", installedByPackage: "kitchen" }
+    );
+    WS = here;
+    const both = {
+      ...VERSION_1,
+      profiles: [...VERSION_1.profiles, recipe],
+    } as never;
+    await forget();
+    await firstStart(both, { definition: both });
+    const { given, unsure } = await record();
+    expect(unsure).toEqual([key.kind("recipe")]);
+    expect(given).not.toHaveProperty([key.kind("recipe")]);
+    // The start gave nobody the use of it.
+    expect(
+      await q(
+        `select 1 from space_access a join profiles p on p.id = a.object_id where p.slug = 'recipe' and a.workspace_id = $1`,
+        [WS]
+      )
+    ).toEqual([]);
+  });
+
+  it("a name nobody changed is known as the template's, so its new name comes ticked; a person's own stays", async () => {
+    const renamed = {
+      ...VERSION_1,
+      views: [
+        { ...VERSION_1.views[0]!, name: "All deals", formerNames: ["Deals"] },
+        { ...VERSION_1.views[1]!, name: "Memos", formerNames: ["Notes"] },
+      ],
+    };
+    const offered = async () =>
+      (
+        await readTemplateNames(h.db, {
+          workspaceId: WS,
+          packageSlug: SLUG,
+          template: renamed,
+        })
+      ).changes.map((c) => [c.from, c.suggested]);
+    // As the former software left them: made by the template, no name stamp.
+    await q(`update views set metadata = metadata - $1::text`, [
+      VIEW_NAME_STAMP_KEY,
+    ]);
+    await q(`update views set name = 'My notes' where name = 'Notes'`);
+    await forget();
+    expect(await offered()).toEqual([["Deals", false]]);
+    await firstStart();
+    expect(await offered()).toEqual([["Deals", true]]);
+  });
+
+  it("a dry run writes no record", async () => {
+    await forget();
+    await apply(VERSION_1, {
+      dryRun: true,
+      installed: {
+        definition: VERSION_1 as never,
+        automations: [],
+        current: true,
+      },
+    });
+    expect(await record()).toBeNull();
+  });
+});

@@ -119,6 +119,15 @@ vi.mock("@synap/api", async () => ({
       typeof import("../../../../packages/api/src/services/template-apply/template-guess.js")
     >("../../../../packages/api/src/services/template-apply/template-guess.js")
   ).templateGuessOf,
+  installedTemplateOf: async (input: never) =>
+    (
+      await vi.importActual<
+        typeof import("../../../../packages/api/src/services/template-apply/installed-template.js")
+      >(
+        "../../../../packages/api/src/services/template-apply/installed-template.js"
+      )
+    ).installedTemplateOf(input),
+  markInstalledAutomations: async () => undefined,
   overlayDefinitionForIdentifiedBase: <T>(d: T) => d,
   orderWorkspacesByTemplateDependencies: <T>(items: T[]) => items,
   reconcileWorkspacePlaybooksToTemplate: h.playbooks,
@@ -147,6 +156,8 @@ import {
   __resetLeftAtStartForTest,
   leftAsIsWarnings,
 } from "../../../../packages/api/src/services/template-apply/start-left-as-is.js";
+import { appliedPackageVersion } from "../../../../packages/api/src/services/applied-package-version.js";
+import { reconcileWorkspaceFromDefinition } from "@synap/database";
 import { reconcileWorkspacesToTemplates } from "./reconcile-workspaces-to-templates.js";
 
 const OWNER = randomUUID();
@@ -326,6 +337,97 @@ describe("a pod the catalog has served", () => {
 
     expect(await broughtTo(id)).toEqual(["Catalog view"]);
     expect(said(id)).toEqual([]);
+  });
+});
+
+/**
+ * The first start of the software that keeps a record of what a template gave,
+ * on a space installed before it.
+ */
+describe("a space older than the record of what its template gave", () => {
+  const types = (...slugs: string[]) => ({
+    workspaceName: "crm",
+    profiles: slugs.map((slug) => ({
+      slug,
+      displayName: slug,
+      properties: [],
+    })),
+  });
+  const ONE = types("lead", "quote");
+  const TWO = types("lead", "quote", "invoice");
+  const catalogGives = async (definition: object, version?: string) => {
+    await q(`delete from cp_catalog_cache`);
+    await q(
+      `insert into cp_catalog_cache (source, kind, slug, name, version, definition) values ($1,'template','crm','crm',$2,$3::jsonb)`,
+      [
+        CATALOG,
+        version ?? appliedPackageVersion(definition as never),
+        JSON.stringify(definition),
+      ]
+    );
+  };
+  /** Installed whole at this version, then the person deletes "quote". */
+  async function installed(asExtension: boolean, version: string) {
+    const id = asExtension
+      ? await spaceWith("sales", {
+          packageSlug: "sales",
+          packageVersion: "h-sales",
+          installedPacks: [{ slug: "crm", version, installedAt: "t0" }],
+        })
+      : await space("crm", version);
+    await reconcileWorkspaceFromDefinition({
+      workspaceId: id,
+      userId: OWNER,
+      definition: ONE as never,
+      installedByPackage: "crm",
+      accepted: "install",
+    });
+    await q(`delete from profiles where slug = 'quote'`);
+    await q(
+      `update workspaces set settings = settings - 'templateGiven' where id = $1`,
+      [id]
+    );
+    return id;
+  }
+  const record = async (id: string) =>
+    (
+      await q<{ r: { given: Record<string, string>; unsure: string[] } }>(
+        `select settings->'templateGiven'->'crm' as r from workspaces where id = $1`,
+        [id]
+      )
+    )[0]!.r;
+
+  it.each([
+    ["the space's own template", false],
+    ["an extension", true],
+  ])(
+    "knows what the person deleted, and a new type then comes alone: %s",
+    async (_name, asExtension) => {
+      const id = await installed(
+        asExtension,
+        appliedPackageVersion(ONE as never)
+      );
+      await catalogGives(ONE);
+      await reconcileWorkspacesToTemplates();
+      const { given, unsure } = await record(id);
+      expect(given).toMatchObject({ "kind:lead": "", "kind:quote": "" });
+      expect(unsure).toEqual([]);
+
+      await catalogGives(TWO);
+      await reconcileWorkspacesToTemplates();
+      expect((await broughtTo(id)).sort()).toEqual(["invoice", "lead"]);
+    }
+  );
+
+  it.each([
+    ["the content is not the recorded version's", false],
+    ["an extension with a version that is not its content's", true],
+  ])("asks, and brings nothing back: %s", async (_name, asExtension) => {
+    const id = await installed(asExtension, "h-wrong");
+    await catalogGives(ONE, "h-wrong");
+    await reconcileWorkspacesToTemplates();
+    expect((await record(id)).unsure).toEqual(["kind:quote"]);
+    expect(await broughtTo(id)).toEqual(["lead"]);
   });
 });
 

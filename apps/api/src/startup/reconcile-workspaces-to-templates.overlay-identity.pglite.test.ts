@@ -81,6 +81,9 @@ vi.mock("@synap/api", async () => ({
   noteBaseDefaultsAtStart: async () => "current",
   leaveAsIsAtStart: () => false,
   templateGuessOf: () => null,
+  // Its own suite: installed-template.pglite.test.ts (@synap/api).
+  installedTemplateOf: async () => undefined,
+  markInstalledAutomations: async () => undefined,
   finishBootConvergence: async (input: { workspaceId: string }) => {
     h.stamped.push(input.workspaceId);
     return { versionStamped: true, packsRecorded: 0, uncovered: [] };

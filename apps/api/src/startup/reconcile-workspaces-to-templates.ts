@@ -76,6 +76,8 @@ import {
   isSuperseded,
   noteBaseDefaultsAtStart,
   leaveAsIsAtStart,
+  installedTemplateOf,
+  markInstalledAutomations,
   templateGuessOf,
   finishBootConvergence,
   overlayDefinitionForIdentifiedBase,
@@ -342,17 +344,34 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
       const isOverlay = resolved.dependencies.some(
         (d) => (d.relation ?? "require") === "compose"
       );
+      const layer = (d: WorkspaceDefinitionInput) =>
+        isOverlay ? overlayDefinitionForIdentifiedBase(d) : d;
+      // A space older than the record of what its template gave: written now,
+      // from the version it has, when that version is proven.
+      const installed = guess
+        ? undefined
+        : await installedTemplateOf({
+            workspaceId: ws.id,
+            slug: templateKey,
+            resolved,
+            layer,
+          });
       const report = await reconcileWorkspaceFromDefinition({
         workspaceId: ws.id,
         userId: ws.ownerId,
-        definition: isOverlay
-          ? overlayDefinitionForIdentifiedBase(definition)
-          : definition,
+        definition: layer(definition),
+        installed: installed?.option,
         ...(guess
           ? { installedByPackage: templateKey }
           : { packageSlug: templateKey }),
         createdInPass,
       });
+      if (installed)
+        await markInstalledAutomations({
+          workspaceId: ws.id,
+          slug: templateKey,
+          installed,
+        });
       // A template lifecycle layer 1 could not declare (the `campaign` kind
       // two spaces reuse, 2026-12-07: no lifecycle on the pod while health
       // read "current") did not converge: it withholds the stamp exactly like
