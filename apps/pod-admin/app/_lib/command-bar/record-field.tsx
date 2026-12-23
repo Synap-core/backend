@@ -112,7 +112,6 @@ export function RecordField({
         ...kind,
         role: noun.obj,
         roleV: noun.objV,
-        roleG: noun.objG,
       }),
       answer: { attach: r.id, name: r.title?.trim() || untitled },
     };
@@ -217,6 +216,20 @@ export function RecordField({
                   : t("ask.record.noMatch")}
             </p>
           )}
+          {known?.waiting && (
+            <p className="type-meta text-foreground/65">
+              {t("ask.record.waiting", { name })}
+            </p>
+          )}
+          {elsewhere.length > 0 && (
+            <p className="type-meta text-foreground/65">
+              {t("ask.record.elsewhere", {
+                names: [
+                  ...new Set(elsewhere.map((r) => r.title?.trim() || untitled)),
+                ].join(", "),
+              })}
+            </p>
+          )}
           {(rows.length > 0 || mayCreate) && (
             <PickerList label={label}>
               {rows.map((r) => (
@@ -241,20 +254,6 @@ export function RecordField({
                 />
               )}
             </PickerList>
-          )}
-          {known?.waiting && (
-            <p className="type-meta text-foreground/65">
-              {t("ask.record.waiting", { name })}
-            </p>
-          )}
-          {elsewhere.length > 0 && (
-            <p className="type-meta text-foreground/65">
-              {t("ask.record.elsewhere", {
-                names: [
-                  ...new Set(elsewhere.map((r) => r.title?.trim() || untitled)),
-                ].join(", "),
-              })}
-            </p>
           )}
           {more > 0 && (
             <p className="type-meta text-foreground/65">

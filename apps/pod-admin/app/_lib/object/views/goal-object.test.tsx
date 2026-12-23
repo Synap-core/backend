@@ -68,6 +68,7 @@ vi.mock("../../../../lib/trpc", () => {
         })),
       },
       playbooks: { run: mutation },
+      entities: { create: mutation, attachFacet: mutation },
       users: { me: query(() => ({ id: h.viewerId })) },
       projects: {
         get: query(() => ({

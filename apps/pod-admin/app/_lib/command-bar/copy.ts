@@ -215,7 +215,7 @@ export const fr: Catalog<typeof en> = {
   "ask.record.untitled": "Sans titre",
   "ask.record.sameName": "Déjà ici avec ce nom",
   "ask.record.makeRole":
-    "Déjà ici : {obj}. Lui donner le rôle « {role} » et démarrer ?",
+    "Déjà ici : {obj}. Lui donner le rôle {roleV, select, yes {d’{role}} other {de {role}}} et démarrer ?",
   "ask.record.another": "Créer un autre « {name} »",
   "ask.record.second": "Un doublon de même nom : {obj}",
   "ask.record.waiting":
