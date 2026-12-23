@@ -763,9 +763,9 @@ function GoalHome({
 interface CriterionWork {
   goalId: string;
   projectId: string;
-  /** The criterion the page leads with, shown open. */
+  /** The criterion with the next move, if any. */
   next: NextCriterion | null;
-  /** Its button is the page's one filled button. */
+  /** It leads the page: open at rest, its button the one filled one. */
   leads: boolean;
   judgeName: string | null;
   judgedByPerson: ReadonlySet<string>;
@@ -868,11 +868,12 @@ function CriterionItem({
 }) {
   const t = useT(GOAL_WORK_CATALOGS);
   const move = work ? criterionMove(row) : null;
-  const isNext = work?.next?.key === row.key;
-  const filled = isNext && work?.leads === true;
-  // The next one is open at rest; the others are one press away.
+  // The page leads with this row: it is open at rest and holds the filled
+  // button. Every other one is a press away, and so are they all while
+  // something waits on the person first.
+  const filled = work?.leads === true && work.next?.key === row.key;
   const [shown, setShown] = useState(false);
-  const open = isNext || shown;
+  const open = filled || shown;
   // The note the judge is writing: sending back (what should change) or
   // accepting an outside decision (who or what decided it).
   const [asking, setAsking] = useState<"send_back" | "source" | null>(null);
@@ -927,7 +928,7 @@ function CriterionItem({
             })}
           </span>
         )}
-        {move?.kind === "start" && !isNext && (
+        {move?.kind === "start" && !filled && (
           <button
             type="button"
             aria-expanded={shown}

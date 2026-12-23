@@ -697,6 +697,9 @@ describe("GoalObject — the page follows the goal's status (one derivation)", (
     );
     expect(out.match(/<button[^>]*>Decide</g)).toHaveLength(1); // the button
     expect(out.match(/<span[^>]*>Decide</g)).toHaveLength(1); // a quiet verb
+    // One focus: while an ask leads, every criterion's move is a press away.
+    expect(out).not.toContain("criterion-next");
+    expect(out.split(`>${GOAL_WORK_EN["goal.next.how"]}<`).length - 1).toBe(2);
     expect(filled(out)).toBe(1);
     expect(out).not.toContain(GOAL_WORK_EN["goal.start"]);
   });
