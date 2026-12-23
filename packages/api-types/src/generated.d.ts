@@ -42051,6 +42051,10 @@ export interface GoalHomeReading {
 	existing: Array<{
 		id: string;
 		name: string;
+		/** It has ended and this person cannot open it again: who can. */
+		onlyReopenedBy?: string;
+		/** `archived` or `completed`: putting the goal in it opens it again. */
+		status: string;
 		/** Opened by this template for the same answers, or only the same name. */
 		why: "same_home" | "same_name";
 	}>;
@@ -42063,6 +42067,8 @@ export interface GoalHomeReading {
 	}>;
 	/** Spaces the goal needs and this person cannot use, in words. */
 	unusableSpaces: string[];
+	/** No one-step undo: what to do instead. */
+	takeBack: string;
 }
 export type StageDomainFallbackReason = 
 /** No live workspace installed from that template is visible to the caller. */
