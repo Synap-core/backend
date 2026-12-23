@@ -17,7 +17,7 @@
  * welcome step: they own Skip, Back and Continue); the Agents page's Add door
  * adds `finish` and `computerBody`.
  */
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Button, Spinner } from "@heroui/react";
 import { Check, Clock, Cloud, Laptop } from "lucide-react";
 import { useT } from "../../../lib/i18n/locale-provider";
