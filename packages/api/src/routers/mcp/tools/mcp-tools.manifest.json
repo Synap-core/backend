@@ -729,6 +729,7 @@
             "type": "string"
           },
           "fromAnswer": {
+            "description": "Decision: their answer (message id, else their words). One tap confirms.",
             "type": "object",
             "properties": {
               "messageId": {
@@ -737,8 +738,7 @@
               "quote": {
                 "type": "string"
               }
-            },
-            "description": "Decision: their answer (message id, else their words). One tap confirms."
+            }
           },
           "supersedes": {
             "description": "Failed proposal id",
@@ -6457,6 +6457,7 @@
             "type": "string"
           },
           "fromAnswer": {
+            "description": "Decision: their answer (message id, else their words). One tap confirms.",
             "type": "object",
             "properties": {
               "messageId": {
@@ -6465,8 +6466,7 @@
               "quote": {
                 "type": "string"
               }
-            },
-            "description": "Decision: their answer (message id, else their words). One tap confirms."
+            }
           },
           "supersedes": {
             "description": "Failed proposal id",
