@@ -705,6 +705,18 @@ describe("the names a person takes", () => {
     ]);
   });
 
+  it("a rename that was not read is said in the update's result", async () => {
+    h.playbooks = [
+      { name: "Build a kit", formerNames: ["Make a kit", "x".repeat(501)] },
+    ];
+    expect(await update([])).toMatchObject({
+      status: "applied",
+      warning: expect.stringContaining('Not renamed or moved: "Build a kit"'),
+    });
+    h.playbooks = [{ name: "Build a kit", formerNames: ["Make a kit"] }];
+    expect(await update([])).not.toHaveProperty("warning");
+  });
+
   it("an agent may not take them", async () => {
     const ids = (await choices()).map((c) => c.id);
     const err = await applyPackageUpdate(agent(), {

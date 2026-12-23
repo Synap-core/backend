@@ -244,6 +244,7 @@ export async function composeOntoBaseWorkspace(
       mergeCapabilities: true,
       ...(stampIdentity ? { packageSlug: input.packageSlug } : {}),
       installedByPackage: overlaySlug,
+      stampNames: true,
     });
     if (overlaySlug) {
       // The VERSION is not recorded here: layer 2 has not run. The entry

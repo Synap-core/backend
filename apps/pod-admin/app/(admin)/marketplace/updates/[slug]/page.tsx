@@ -71,6 +71,7 @@ import {
   fieldMark,
   groupMark,
   hasNews,
+  replacesAutomations,
   initialAccepted,
   initialChoices,
   isWholePackage,
@@ -268,9 +269,7 @@ function ReviewUpdate({
       </span>
     ),
     title: plan.name,
-    summary: finished
-      ? null
-      : reviewSummary(t, group, kindWord, isWholePackage(plan)),
+    summary: finished ? null : reviewSummary(t, group, kindWord, plan),
     breadcrumb: [
       { label: navLabel("marketplace"), href: navHref("marketplace") },
       { label: t("review.trail"), href: UPDATES_HREF },
@@ -580,7 +579,10 @@ function ReviewUpdate({
           {isWholePackage(plan) ? (
             <>
               <li>
-                {t("after.package.add", { kind: kindWord.toLowerCase() })}
+                {t("after.package.add", {
+                  kind: kindWord.toLowerCase(),
+                  replaced: replacesAutomations(plan),
+                })}
               </li>
               <li>{t("after.package.stamp")}</li>
               {/* A renderer bundle keeps the version it replaces on the pod. */}
@@ -588,7 +590,8 @@ function ReviewUpdate({
                 {t(
                   plan.kind === "renderer-bundle"
                     ? "after.undo"
-                    : "after.package.noUndo"
+                    : "after.package.noUndo",
+                  { replaced: replacesAutomations(plan) }
                 )}
               </li>
             </>
@@ -725,11 +728,14 @@ function reviewSummary(
   t: TFunction<typeof en>,
   group: ReturnType<typeof summaryMark>["group"],
   kind: string,
-  whole: boolean
+  plan: PackageUpdatePlan
 ): string {
   const k = kind.toLowerCase();
-  if (whole && group !== "consent" && group !== "approval") {
-    return t("review.summary.package", { kind: k });
+  if (isWholePackage(plan) && group !== "consent" && group !== "approval") {
+    return t("review.summary.package", {
+      kind: k,
+      replaced: replacesAutomations(plan),
+    });
   }
   switch (group) {
     case "choice":
@@ -848,7 +854,8 @@ function DecisionBar({
             ? t(
                 plan.spaces?.some((s) => s.choices?.length)
                   ? "bar.ticked"
-                  : "bar.package"
+                  : "bar.package",
+                { replaced: replacesAutomations(plan) }
               )
             : [
                 decision.primary === "keep"
@@ -1047,7 +1054,12 @@ function Receipt({
       version: r?.toVersion ?? plan.latestVersion ?? "",
     });
     detail = isWholePackage(plan)
-      ? [t("receipt.package"), outcome.result.warning].filter(Boolean).join(" ")
+      ? [
+          t("receipt.package", { replaced: replacesAutomations(plan) }),
+          outcome.result.warning,
+        ]
+          .filter(Boolean)
+          .join(" ")
       : outcome.changedNothing || changed.length === 0
         ? t("receipt.nothing")
         : t("receipt.changed", { fields: changed.join(", ") });

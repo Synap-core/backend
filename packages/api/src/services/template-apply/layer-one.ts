@@ -448,6 +448,7 @@ export async function applyLayerOne(
         ),
         movedViewsChecked: true,
         installedByPackage: packageSlug,
+        stampNames: true,
         // An adopted space keeps the capabilities it had before it was this
         // template's; a later update converges them to the template.
         ...(action.reason === "adopt" ? { mergeCapabilities: true } : {}),

@@ -192,6 +192,13 @@ export interface ReconcileOptions {
    */
   installedByPackage?: string;
   /**
+   * Record the template's name on the space, kinds and views that hold it.
+   * TRUE only for an apply somebody accepted. A pod start never does: a person
+   * may have given that name, and the record would later read as proof that
+   * the template did, and tick a rename for them.
+   */
+  stampNames?: boolean;
+  /**
    * Flow-persist validator for seeded automations: returns an error message, or
    * null when the flow may be stored. INJECTED because this package has no
    * `@synap-core/types` dependency — callers in `@synap/api` pass
@@ -2076,7 +2083,7 @@ export async function reconcileWorkspaceFromDefinition(
     template: definition,
   });
   report.names = names.changes;
-  if (!dryRun) await stampTemplateNames(dbConn, names);
+  if (opts.stampNames && !dryRun) await stampTemplateNames(dbConn, names);
 
   const lifecycles = report.properties.lifecycles;
   if (lifecycles && lifecycles.refused.length > 0) {

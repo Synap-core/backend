@@ -51,6 +51,8 @@ export interface TemplateItems {
   doubles: TemplateItemDouble[];
   /** Ids of items that are already as the template says. */
   settled: string[];
+  /** Items whose former names were not all read: their rename is not offered. */
+  unread: string | null;
 }
 
 export interface SpaceTemplateItems {
@@ -72,9 +74,11 @@ export async function readTemplateItems(input: {
 }): Promise<TemplateItems> {
   const template = { ...input.definition, playbooks: input.playbooks };
   const { workspaceId, packageSlug } = input;
-  // The template changed no name: nothing to ask, nothing to read.
-  const renames = (v: unknown) =>
-    !!(v as { formerNames?: unknown } | null)?.formerNames;
+  // The template changed no name and moved nothing: nothing to ask, nothing to read.
+  const renames = (v: unknown) => {
+    const e = v as { formerNames?: unknown; movedFrom?: unknown } | null;
+    return !!(e?.formerNames || e?.movedFrom);
+  };
   const named =
     !!template.formerWorkspaceNames ||
     [template.profiles, template.views, template.playbooks].some((l) =>
@@ -83,6 +87,7 @@ export async function readTemplateItems(input: {
   const names = {
     changes: [] as TemplateNameChange[],
     settled: [] as string[],
+    unread: null as string | null,
   };
   if (named) {
     Object.assign(
@@ -113,6 +118,7 @@ export async function readTemplateItems(input: {
     removed: gone.removed,
     doubles: moved.doubles,
     settled: [...names.settled, ...moved.settled, ...gone.settled],
+    unread: names.unread,
   };
 }
 

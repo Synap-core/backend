@@ -6,7 +6,9 @@ import {
   pickTemplateItemRow,
   readFormerNames,
   sureFormerNames,
+  TEMPLATE_ITEMS_MAX,
   TEMPLATE_NAME_MAX,
+  unreadFormerNames,
 } from "./template-item-name.js";
 
 const decide = (live: string, stamp?: string) =>
@@ -25,6 +27,36 @@ describe("readFormerNames", () => {
     expect(readFormerNames(trap)).toEqual([]);
     expect(readFormerNames(Array(50).fill("CRM"))).toHaveLength(
       FORMER_NAMES_MAX
+    );
+  });
+});
+
+describe("unreadFormerNames", () => {
+  const item = (name: string, formerNames?: unknown[]) => ({
+    name,
+    ...(formerNames ? { formerNames } : {}),
+  });
+  it("names the items whose rename would be skipped, and only those", () => {
+    const long = "x".repeat(TEMPLATE_NAME_MAX + 1);
+    const views = [
+      item("Read", ["Old"]),
+      item("Long", [long]),
+      item("Many", Array(FORMER_NAMES_MAX + 1).fill("Old")),
+      ...Array(TEMPLATE_ITEMS_MAX - 3).fill(item("Plain")),
+      item("Late, no rename"),
+      item("Late", ["Old"]),
+    ];
+    expect(unreadFormerNames([views, undefined])).toBe(
+      '"Long", "Many", "Late"'
+    );
+    expect(unreadFormerNames([[item("Read", ["Old"])]])).toBeNull();
+    const moved = { name: "Moved", movedFrom: "crm" };
+    expect(unreadFormerNames([[moved]])).toBeNull();
+    expect(
+      unreadFormerNames([[...Array(TEMPLATE_ITEMS_MAX).fill(item("P")), moved]])
+    ).toBe('"Moved"');
+    expect(unreadFormerNames([Array(9).fill(item("L", [long]))])).toBe(
+      '"L", "L", "L", "L", "L" and 4 more'
     );
   });
 });

@@ -54,6 +54,45 @@ export function readFormerNames(raw: unknown): string[] {
     .slice(0, FORMER_NAMES_MAX);
 }
 
+const NAMES_LISTED = 5;
+
+/**
+ * The items of a template whose former names are not all read (`readFormerNames`,
+ * and the first `TEMPLATE_ITEMS_MAX` of a list): a rename or a move among them is
+ * not offered, so whoever applies the template is told. Their names, quoted short;
+ * null when there are none.
+ */
+export function unreadFormerNames(
+  lists: ReadonlyArray<readonly unknown[] | undefined>
+): string | null {
+  const names: string[] = [];
+  let unlisted = 0;
+  for (const list of lists)
+    (list ?? []).forEach((el, at) => {
+      const e = (el ?? {}) as Record<string, unknown>;
+      const former = Array.isArray(e.formerNames) ? e.formerNames : [];
+      // A `movedFrom` past the limit is not read either.
+      if (former.length === 0 && (!e.movedFrom || at < TEMPLATE_ITEMS_MAX))
+        return;
+      if (
+        at < TEMPLATE_ITEMS_MAX &&
+        former.length <= FORMER_NAMES_MAX &&
+        former.every(
+          (n) => typeof n === "string" && n.length <= TEMPLATE_NAME_MAX
+        )
+      )
+        return;
+      const name = e.name ?? e.displayName;
+      if (names.length >= NAMES_LISTED) unlisted++;
+      else
+        names.push(
+          typeof name === "string" ? `"${name.slice(0, 60)}"` : "(no name)"
+        );
+    });
+  if (names.length === 0) return null;
+  return names.join(", ") + (unlisted > 0 ? ` and ${unlisted} more` : "");
+}
+
 /**
  * The former names that name ONE item of their list. A former name that is
  * also another item's name, or another item's former name (a chain A to B and
