@@ -75,6 +75,9 @@ vi.mock("@synap/database", (importOriginal) =>
     entities: {},
     events: {},
     proposals: {},
+    // The filing check reads who started the run.
+    automationRuns: {},
+    automations: {},
     ProposalStatus: { PENDING: "pending" },
     insertPendingProposal: h.insertPendingProposalMock,
     deriveProposalProjectId: vi.fn(),
