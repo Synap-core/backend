@@ -16,6 +16,8 @@ const h = vi.hoisted(() => {
       query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
     },
     db: null as unknown,
+    /** Runs once the build is done, before the record is written. */
+    built: async (_workspaceId: string): Promise<void> => {},
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -54,6 +56,15 @@ vi.mock("@synap/database", async (importOriginal) => {
     ...actual,
     db,
     getDb: async () => db,
+    createWorkspaceFromDefinition: async (input: unknown) => {
+      const made = await (
+        actual.createWorkspaceFromDefinition as (
+          i: unknown
+        ) => Promise<{ workspaceId: string }>
+      )(input);
+      await h.built(made.workspaceId);
+      return made;
+    },
     withAdvisoryLock: async (_a: string, _b: string, fn: () => unknown) => fn(),
   };
 });
@@ -70,7 +81,10 @@ vi.mock("@synap/jobs", () => ({
   getBoss: () => ({ send: async () => undefined }),
 }));
 
-import { reconcileWorkspaceFromDefinition } from "@synap/database";
+import {
+  reconcileWorkspaceFromDefinition,
+  templateItemKey,
+} from "@synap/database";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { applyLayerOne } from "./layer-one.js";
 
@@ -133,4 +147,48 @@ it("a birth records every item, by the names an update reads them under", async 
   expect(items.added).toEqual({});
   expect(Object.keys(items.held)).toHaveLength(7);
   expect(rows[0]!.r).toEqual({ given: items.held, unsure: [] });
+});
+
+it("an item the build did not make is not recorded as given: the next pass brings it as new", async () => {
+  h.built = async (workspaceId) => {
+    await h.client!.query(
+      `delete from views where workspace_id = $1 and type = 'table'`,
+      [workspaceId]
+    );
+  };
+  const definition = {
+    ...DEFINITION,
+    workspaceName: "Second studio",
+    profiles: [{ ...DEFINITION.profiles[0]!, slug: "shoot_two" }],
+    views: [{ name: "Shoots", type: "table", scopeProfileSlug: "shoot_two" }],
+  };
+  const { workspaceId } = await applyLayerOne({
+    definition: definition as never,
+    userId: OWNER,
+    packageSlug: "studio-two",
+    createdBy: "user",
+  });
+  h.built = async () => {};
+  const recordNow = async () =>
+    (
+      await h.client!.query<{
+        r: { given: Record<string, string>; unsure: string[] };
+      }>(
+        `select settings->'templateGiven'->'studio-two' as r from workspaces where id = $1`,
+        [workspaceId]
+      )
+    ).rows[0]!.r;
+  const key = templateItemKey.view("Shoots");
+  const born = await recordNow();
+  expect(born.given).toHaveProperty([templateItemKey.kind("shoot_two")]);
+  expect(born.given).not.toHaveProperty([key]);
+  expect(born.unsure).not.toContain(key);
+
+  await reconcileWorkspaceFromDefinition({
+    workspaceId,
+    userId: OWNER,
+    definition: definition as never,
+    installedByPackage: "studio-two",
+  });
+  expect((await recordNow()).given).toHaveProperty([key]);
 });

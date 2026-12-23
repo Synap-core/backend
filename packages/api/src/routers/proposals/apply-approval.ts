@@ -1427,13 +1427,15 @@ async function applyProposalApprovalInner(
             // the reading the `skill/create` executor uses too), so an agent's
             // skill is born approved, and its automation and playbook born
             // active, only by a person's approval of the batch that carries
-            // it. Read only when the batch creates one.
+            // it, and its edit of a skill stays approved. Read only when
+            // the batch carries one.
             skillAuthor: {
               agentUserId: compositeCtx.agentUserId,
               personApproved:
                 reconciledOperations.some(
                   (op) =>
                     op.op === "create_skill" ||
+                    op.op === "update_skill" ||
                     op.op === "create_automation" ||
                     op.op === "create_playbook"
                 ) && (await personIsApproving(ctx, userId)),

@@ -44,7 +44,7 @@ vi.mock("../client-pg.js", async () => {
   return { db, sql, getDb: async () => db };
 });
 
-import { PgTable } from "drizzle-orm/pg-core";
+import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "../schema/index.js";
 import { pgliteTableDdl } from "../testing/pglite-table-ddl.js";
 import { reconcileWorkspaceFromDefinition } from "./reconcile-workspace-from-definition.js";
@@ -262,6 +262,98 @@ describe("what a template gave a space", () => {
     ]);
   });
 
+  it("a kind of another space stays unsure, start after start: it was never given here", async () => {
+    const other = await space();
+    const id = await space();
+    await pass(other, template("hotel"), { accepted: "install", by: "theirs" });
+    for (const start of [1, 2, 3]) {
+      await pass(id, template("hotel"));
+      const { given, unsure } = await recordOf(id);
+      expect(unsure, `start ${start}`).toContain(key.kind("hotel"));
+      expect(
+        Object.keys(given).filter(
+          (k) => k.includes("hotel.") || k === key.kind("hotel")
+        ),
+        `start ${start}`
+      ).toEqual([]);
+    }
+
+    // The same on a space the pod knows already.
+    const known = await space();
+    await pass(known, template("india"), { accepted: "install" });
+    for (const start of [1, 2, 3]) {
+      await pass(known, template("hotel"));
+      expect((await recordOf(known)).unsure, `start ${start}`).toContain(
+        key.kind("hotel")
+      );
+    }
+  });
+
+  it("a removed view stays known when the template renames it, with its Home block and menu item", async () => {
+    const id = await space();
+    const named = (name: string, formerNames?: string[]) => ({
+      ...template("juliet"),
+      views: [{ name, formerNames, type: "table", scopeProfileSlug: "juliet" }],
+      bentoLayout: [],
+      bentoViewBlocks: [{ viewName: name, pos: { x: 0, y: 0, w: 2, h: 2 } }],
+      layoutConfig: { sidebarItems: [{ kind: "view", viewName: name }] },
+    });
+    await pass(id, named("Apps"), { accepted: "install" });
+    const before = await recordOf(id);
+    for (const k of [
+      key.view("Apps"),
+      key.homeView("Apps"),
+      key.menuView("Apps"),
+    ])
+      expect(before.given).toHaveProperty([k]);
+
+    // Deleted, then made again by hand: another row, the same item.
+    await q(`delete from views where workspace_id = $1 and type = 'table'`, [
+      id,
+    ]);
+    await pass(id, named("Apps"));
+    expect(Object.keys((await recordOf(id)).given).sort()).toEqual(
+      Object.keys(before.given).sort()
+    );
+
+    await q(`delete from views where workspace_id = $1 and type = 'table'`, [
+      id,
+    ]);
+    await pass(id, named("All software", ["Apps"]));
+    const after = await recordOf(id);
+    for (const k of [
+      key.view("All software"),
+      key.homeView("All software"),
+      key.menuView("All software"),
+    ])
+      expect(after.given).toHaveProperty([k]);
+    expect(Object.keys(after.given).filter((k) => k.includes("Apps"))).toEqual(
+      []
+    );
+    expect(after.unsure).toEqual([]);
+  });
+
+  it("a removed view renamed twice stays known, whether or not a pass ran between the two", async () => {
+    const named = (name: string, formerNames?: string[]) => ({
+      views: [{ name, formerNames, type: "whiteboard" }],
+    });
+    for (const between of [true, false]) {
+      const id = await space();
+      await pass(id, named("Apps"), { accepted: "install" });
+      const drop = () => q(`delete from views where workspace_id = $1`, [id]);
+      await drop();
+      if (between) {
+        await pass(id, named("Software", ["Apps"]));
+        await drop();
+      }
+      await pass(id, named("All software", ["Software", "Apps"]));
+      expect(await recordOf(id)).toEqual({
+        given: { [key.view("All software")]: "" },
+        unsure: [],
+      });
+    }
+  });
+
   it("a dry run records nothing", async () => {
     const id = await space();
     await reconcileWorkspaceFromDefinition({
@@ -278,21 +370,25 @@ describe("what a template gave a space", () => {
 describe("a pod start asks first", () => {
   /** The next version differs from the first in every row at once. */
   const V1 = {
-    ...template("hotel", { fields: ["note"] }),
+    ...template("mike", { fields: ["note"] }),
     workspaceCapabilities: ["one"],
   };
   const V2 = {
     ...V1,
     workspaceCapabilities: ["two"],
     profiles: [
-      ...template("hotel", {
+      ...template("mike", {
         fields: ["note", "size"],
         states: [
           ["open", "Opened"],
           ["won", "Won"],
         ],
       }).profiles,
-      { slug: "india", displayName: "India", properties: [field("name")] },
+      {
+        slug: "november",
+        displayName: "November",
+        properties: [field("name")],
+      },
     ],
     views: [...V1.views, { name: "Second list", type: "table" }],
     bentoLayout: [
@@ -302,7 +398,7 @@ describe("a pod start asks first", () => {
     layoutConfig: {
       sidebarItems: [
         ...V1.layoutConfig.sidebarItems,
-        { kind: "profile", profileSlug: "india" },
+        { kind: "profile", profileSlug: "november" },
       ],
     },
     documents: [{ slug: "guide", title: "Guide", content: "# Guide" }],
@@ -322,8 +418,8 @@ describe("a pod start asks first", () => {
       "profiles",
       "property_defs",
     ]);
-    expect(await fields("hotel")).toEqual(["name", "note", "size", "stage"]);
-    expect(await fields("india")).toEqual(["name"]);
+    expect(await fields("mike")).toEqual(["name", "note", "size", "stage"]);
+    expect(await fields("november")).toEqual(["name"]);
     // And says what waits, so its version is not recorded as reached.
     const waits = templateWaits(report).join("\n");
     for (const line of [
@@ -353,9 +449,9 @@ describe("a pod start asks first", () => {
 
   it("a type, a view, a Home block and a menu item the person removed stay removed, and a tick brings one back", async () => {
     const id = await space();
-    const t = template("juliet", { fields: ["note"] });
+    const t = template("oscar", { fields: ["note"] });
     await pass(id, t, { accepted: "install" });
-    await dropField("juliet", "note");
+    await dropField("oscar", "note");
     await q(`delete from views where workspace_id = $1 and type = 'table'`, [
       id,
     ]);
@@ -369,7 +465,7 @@ describe("a pod start asks first", () => {
     );
     await pass(id, t);
     const report = await pass(id, t, { accepted: "update" });
-    expect(await fields("juliet")).toEqual(["name", "stage"]);
+    expect(await fields("oscar")).toEqual(["name", "stage"]);
     expect(
       Object.entries(report.items.left)
         .map(([k, { why }]) => `${why} ${k.split(":")[0]}`)
@@ -386,10 +482,10 @@ describe("a pod start asks first", () => {
       workspaceId: id,
       packageSlug: "tpl",
       left: report.items.left,
-      ticked: (k) => k === key.field("juliet", "note"),
+      ticked: (k) => k === key.field("oscar", "note"),
     });
     await pass(id, t, { accepted: "update" });
-    expect(await fields("juliet")).toEqual(["name", "note", "stage"]);
+    expect(await fields("oscar")).toEqual(["name", "note", "stage"]);
     expect(
       await q(
         `select id from views where workspace_id = $1 and type = 'table'`,
@@ -419,7 +515,7 @@ describe("a pod start asks first", () => {
     const report = await pass(id, both, { accepted: "update" });
     expect(await reach()).toEqual(before);
     expect(report.items.left).toMatchObject({
-      [accessKey("kilo")]: { why: "access" },
+      [key.kind("kilo")]: { why: "access" },
     });
 
     await answerTemplateItems(h.db, {

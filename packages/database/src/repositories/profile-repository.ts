@@ -660,22 +660,6 @@ export class ProfileRepository {
     });
   }
 
-  /** Does the space hold a grant on the profile? */
-  async hasAccess(profileId: string, workspaceId: string): Promise<boolean> {
-    const [row] = await this.db
-      .select({ id: spaceAccess.objectId })
-      .from(spaceAccess)
-      .where(
-        and(
-          eq(spaceAccess.objectType, "profile"),
-          eq(spaceAccess.objectId, profileId),
-          eq(spaceAccess.workspaceId, workspaceId)
-        )
-      )
-      .limit(1);
-    return !!row;
-  }
-
   /**
    * Revoke a workspace's access to a shared profile.
    */

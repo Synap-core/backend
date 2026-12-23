@@ -212,6 +212,11 @@ export async function composeOntoBaseWorkspace(
   const overlaySlug = input.overlay?.slug ?? input.packageSlug;
   const recordPack = !!overlaySlug && overlaySlug !== baseIdentity;
 
+  // Composed before, at a version: this is an update, not a first install.
+  const landedBefore = stampIdentity
+    ? baseIdentity !== null && !!baseState?.version
+    : !!baseState?.packs?.some((p) => p.slug === overlaySlug && !!p.version);
+
   try {
     await assertWorkspaceWrite(db, userId, {
       workspaceId: baseWs.id,
@@ -235,9 +240,7 @@ export async function composeOntoBaseWorkspace(
       installedByPackage: overlaySlug,
       // The first time this package lands here brings all of it.
       accepted:
-        baseIdentity === overlaySlug ||
-        hasTemplateRecord(baseWs.settings, overlaySlug) ||
-        baseState?.packs?.some((p) => p.slug === overlaySlug)
+        landedBefore || hasTemplateRecord(baseWs.settings, overlaySlug)
           ? "update"
           : "install",
     });

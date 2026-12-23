@@ -15,7 +15,6 @@
 
 import { TRPCError } from "@trpc/server";
 import {
-  accessKey,
   answerTemplateItems,
   applyTemplateNames,
   db,
@@ -85,7 +84,7 @@ async function readLeftItems(
     dryRun: true,
   });
   // A stub's report may carry none; the real one always does.
-  const items = report.items ?? { held: {}, added: {}, left: {} };
+  const items = report.items ?? { held: {}, added: {}, left: {}, views: [] };
   const declined = new Set(readTemplateState(ws.settings)?.declinedItems);
   const idOf = (key: string) => templateItemChoiceId(workspaceId, key);
   const here = { ...items.held, ...items.added };
@@ -97,11 +96,7 @@ async function readLeftItems(
       label,
       declined: declined.has(idOf(key)),
     })),
-    settled: Object.keys(here).flatMap((key) =>
-      key.startsWith("kind:")
-        ? [idOf(key), idOf(accessKey(key.slice(5)))]
-        : [idOf(key)]
-    ),
+    settled: Object.keys(here).map(idOf),
   };
 }
 

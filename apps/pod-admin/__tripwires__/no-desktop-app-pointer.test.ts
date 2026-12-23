@@ -126,6 +126,11 @@ const KEPT: ReadonlyArray<{ file: string; text: string; why: string }> = [
     why: "the same trust tier, on a connected app's page",
   },
   {
+    file: "app/start/apps/_lib/copy.ts",
+    text: 'synapApp: "Synap app"',
+    why: "the same trust tier (first-party), on an app the admin approved, in the onboarding's apps step",
+  },
+  {
     file: "app/my-connections/_lib/copy.ts",
     text: '"company.synapApp": "Synap app"',
     why: "the same trust tier (first-party), on an app the pod admin approved for everyone (Apps your company uses)",

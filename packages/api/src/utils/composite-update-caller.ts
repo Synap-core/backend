@@ -37,6 +37,7 @@ import {
 } from "@synap/database";
 import type { CompositeUpdateOperation } from "@synap-core/types/proposals";
 import type { DocumentEditRecord } from "../services/document-patch/document-edit-undo.js";
+import { PERSON_APPROVED_SKILL_EDIT } from "../services/skills/skill-edit-approval.js";
 import type { CompositeUpdateCaller } from "./materialize-composite.js";
 import type { RuleLoopCallerContext } from "./rule-loop-callers.js";
 
@@ -133,11 +134,11 @@ export function buildCompositeUpdateCaller(
             columns
           );
           const { skillsRouter } = await import("../routers/skills.js");
-          const caller = skillsRouter.createCaller(
-            (await callerCtx(workspaceId)) as unknown as Parameters<
-              typeof skillsRouter.createCaller
-            >[0]
-          );
+          const caller = skillsRouter.createCaller({
+            ...(await callerCtx(workspaceId)),
+            // A person approved the batch that carries this edit.
+            [PERSON_APPROVED_SKILL_EDIT]: ctx.skillAuthor.personApproved,
+          } as unknown as Parameters<typeof skillsRouter.createCaller>[0]);
           assertWritten(
             await caller.update({ id: op.skillId, ...op.patch }),
             "update_skill"

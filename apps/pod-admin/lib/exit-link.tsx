@@ -55,10 +55,24 @@ export function useIsPhone(): boolean {
   return phone;
 }
 
-export function ExitLink({ exit, label }: { exit: Exit; label: string }) {
+export function ExitLink({
+  exit,
+  label,
+  ariaLabel,
+}: {
+  exit: Exit;
+  label: string;
+  /** Names the target when the visible label repeats down a list ("Open Acme CRM"). */
+  ariaLabel?: string;
+}) {
   const href = exit.href;
   return (
-    <a href={href} {...externalProps(href)} className={PRIMARY_CLASS}>
+    <a
+      href={href}
+      {...externalProps(href)}
+      className={PRIMARY_CLASS}
+      aria-label={ariaLabel}
+    >
       {label}
       {/* The icon is a promise about behaviour: it means "this opens away
           from here". Pod admin's own routes navigate in place, so they must

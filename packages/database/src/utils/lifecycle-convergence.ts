@@ -1,5 +1,5 @@
 /**
- * Did a layer-1 reconcile CONVERGE the template's lifecycles? Pure, no I/O.
+ * What a layer-1 reconcile did not CONVERGE, one line each. Pure, no I/O.
  *
  * A template's `profiles[].lifecycle` the pass could not declare
  * (`report.properties.lifecycles.refused`: an authoring error, a link it could
@@ -13,11 +13,15 @@
  * refusal: the pod's own declaration wins by design; template health reports
  * the mismatch.
  *
+ * A kind or role left out (`report.profiles.leftOut`) is not here: it waits for
+ * a person's yes or no like every other item (`templateWaits`), and a no lets
+ * the version land.
+ *
  * Returns one line per refusal (`lifecycle:<kind>: <reason>`, the shape of a
  * layer-2 failure line); `[]` = converged. A report without the field (older
  * fixtures, a dry run) has nothing refused.
  */
-export function lifecycleRefusalLines(
+export function layerOneUnconvergedLines(
   report:
     | {
         properties?: {
