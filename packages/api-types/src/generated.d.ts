@@ -6600,11 +6600,14 @@ export interface WorkspaceSettings {
 		proposalApprovalPolicy?: "admins_only" | "any_editor" | "owner_and_admins";
 	};
 	/**
-	 * The template updates the space's owner was told about: template slug →
-	 * version (`services/package-updates/space-update-notices.ts`, @synap/api).
-	 * Server-owned.
+	 * The updates the pod's admins were told of: template slug to the version and
+	 * who was told (`services/package-updates/space-update-notices.ts`,
+	 * @synap/api). Server-owned.
 	 */
-	updateNotices?: Record<string, string>;
+	updateNotices?: Record<string, {
+		to: string[];
+		version: string;
+	}>;
 	/** Settings for the DevPlane app embedded in this workspace */
 	devplane?: {
 		/**
