@@ -2058,6 +2058,7 @@ async function applyDedupeRelationDefs(
  *    depends on where the record is, so the record stays and is asked about.
  */
 function untouchedSeedWhere(s: Sql) {
+  // read-guard: one indexed probe (idx_events_subject) per scaffold seed, only the few rows the cheap marker tests leave, in a boot conversion that is ledgered once; "never edited" is the absence of any event, so no time floor can apply
   return s`
     e.workspace_id IS NOT NULL
     AND e.deleted_at IS NULL
