@@ -78,6 +78,10 @@ vi.mock("../capabilities/resolve-workspace-template.js", () => ({
 
 import { db } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
+import {
+  AUTOMATION_DOORS,
+  removeAutomations,
+} from "../../__tests__/remove-as-a-person.js";
 import type { Context } from "../../types/context.js";
 import type { ResolvedWorkspaceTemplate } from "../capabilities/resolve-workspace-template.js";
 import { applyPackageUpdate } from "../package-updates/apply.js";
@@ -152,7 +156,7 @@ const line = async () =>
 const content = async (id: string) => ({
   automations: (
     await q<{ name: string; description: string }>(
-      `select name, description from automations where workspace_id = $1 order by name`,
+      `select name, description from automations where workspace_id = $1 and status <> 'archived' order by name`,
       [id]
     )
   ).map((a) => `${a.name}: ${a.description}`),
@@ -256,13 +260,16 @@ describe("Synap's defaults", () => {
     });
   });
 
-  it("a deleted report automation does not come back", async () => {
-    await q(`delete from automations`);
-    h.base = V2;
-    await start(WS);
-    await accept();
-    expect((await content(WS)).automations).toEqual(["Weekly tidy: tidy"]);
-  });
+  it.each(AUTOMATION_DOORS)(
+    "a report automation the person took away (%s) does not come back",
+    async (door) => {
+      await removeAutomations(OWNER, door);
+      h.base = V2;
+      await start(WS);
+      await accept();
+      expect((await content(WS)).automations).toEqual(["Weekly tidy: tidy"]);
+    }
+  );
 
   it("a new version that changes nothing on the space asks nothing", async () => {
     await q(`update automations set description = 'mine'`);
@@ -276,7 +283,7 @@ describe("Synap's defaults", () => {
 
   it("an older space, never recorded: current when it holds them all, else asked, and a removed automation stays removed", async () => {
     await q(`update workspaces set settings = '{}'::jsonb`);
-    await q(`delete from automations`);
+    await removeAutomations(OWNER, "delete");
     expect(await start(WS)).toBe("current");
 
     await q(`update workspaces set settings = '{}'::jsonb`);
@@ -291,7 +298,7 @@ describe("Synap's defaults", () => {
 
   it("on a space never recorded, only the report automation counts as removed: any other missing one is asked about", async () => {
     await q(`update workspaces set settings = '{}'::jsonb`);
-    await q(`delete from automations`);
+    await removeAutomations(OWNER, "delete");
     h.base = V2;
     expect(await start(WS)).toBe("waiting");
     const [here] = (await getPackageUpdatePlan("base")).spaces!;
