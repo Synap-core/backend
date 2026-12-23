@@ -135,7 +135,9 @@ export function itemChoices(items: TemplateItems): PackageUpdateItemChoice[] {
         : n.suggested
           ? {}
           : {
-              note: "This may be a name you chose: tick it only if you want the new one",
+              note: n.declined
+                ? "You kept the current name before"
+                : "This may be a name you chose: tick it only if you want the new one",
             }),
     }));
 }
@@ -181,8 +183,12 @@ export async function applyItemChoices(input: {
       return true;
     })
   );
-  const { db, applyTemplateNames, TemplateNameMovedError } =
-    await import("@synap/database");
+  const {
+    db,
+    applyTemplateNames,
+    rememberDeclinedItems,
+    TemplateNameMovedError,
+  } = await import("@synap/database");
   let wrote: TemplateNameChange[];
   try {
     wrote = await applyTemplateNames(db, names);
@@ -203,6 +209,13 @@ export async function applyItemChoices(input: {
       });
     throw err;
   }
+  for (const { workspaceId, items } of input.spaces)
+    await rememberDeclinedItems(db, workspaceId, {
+      offered: items.names
+        .filter((n) => n.outcome === "offered")
+        .map((n) => n.id),
+      ticked,
+    });
   const { recordDomainMutation } =
     await import("../../utils/domain-mutation.js");
   const SUBJECT = {

@@ -90,7 +90,9 @@ export function decideTemplateName(input: {
 
 /**
  * Which of `rows` is the template's item: by its key when both have one (then
- * nothing else counts), else by stamp, then by name, then by a former name. `rows` is in the caller's order of preference (oldest first).
+ * nothing else counts), else by stamp, then by name, then by a former name.
+ * A row said NOT to be this package's (`made: false`) is never matched by a
+ * former name: that name alone would hand the template a person's own item. `rows` is in the caller's order of preference (oldest first).
  */
 export function pickTemplateItemRow<R>(
   all: readonly R[],
@@ -99,6 +101,7 @@ export function pickTemplateItemRow<R>(
     name: string;
     stamp?: string | null;
     key?: string | null;
+    made?: boolean;
   }
 ): R | undefined {
   if (item.key) {
@@ -122,7 +125,10 @@ export function pickTemplateItemRow<R>(
       const s = stampOf(r);
       return s !== null && former.has(s);
     }) ??
-    rows.find((r) => stampOf(r) === null && former.has(nameOf(r))) ??
+    rows.find(
+      (r) =>
+        stampOf(r) === null && former.has(nameOf(r)) && read(r).made !== false
+    ) ??
     rows.find((r) => nameOf(r) === own)
   );
 }
@@ -144,11 +150,14 @@ export interface TemplateNameChange {
    */
   outcome: "offered" | "yours" | "taken";
   /**
-   * The template gave the row its name and nobody changed it since: the page
-   * may offer it ticked. False when that cannot be told (a row older than the
-   * stamps), or when other spaces use the kind.
+   * The template CREATED the row, nobody changed its name since and nobody
+   * said no before: the page may offer it ticked. False when that cannot be
+   * told (a row older than the stamps, one the template only adopted), or when
+   * other spaces use the kind.
    */
   suggested: boolean;
+  /** The person left this unticked in an earlier update. */
+  declined?: true;
   /** A kind other spaces use too: how many. */
   otherSpaces?: number;
 }

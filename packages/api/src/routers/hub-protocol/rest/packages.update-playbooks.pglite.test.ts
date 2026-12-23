@@ -443,7 +443,6 @@ describe("a template update reaches an existing space's playbooks", () => {
       packageSlug: SLUG,
       packageVersion: "h-v3",
       installedAt: new Date().toISOString(),
-      dryRun: true,
     });
     expect(boot.missing).toEqual([]);
     expect(boot.names).toEqual([
@@ -476,6 +475,36 @@ describe("a template update reaches an existing space's playbooks", () => {
     expect(rows.get("Mon tri")![0]!.metadata).toMatchObject({
       marketSource: { packageSlug: SLUG, key: "qualify-lead" },
     });
+  });
+
+  it("start-up takes over nothing by a former name alone: the person's own playbook is not touched, the template's one is missing", async () => {
+    const id = await insertInstalled(
+      { name: "Old habit", goalTemplate: "Mine" },
+      {},
+      "active"
+    );
+    await q(`update playbooks set metadata = '{}'::jsonb where id = $1`, [id]);
+    const row = async () =>
+      (await q(`select * from playbooks where id = $1`, [id])).rows[0];
+    const before = await row();
+    const boot = await reconcileWorkspacePlaybooksToTemplate({
+      workspaceId: WS,
+      userId: OWNER,
+      templatePlaybooks: [
+        {
+          name: "New habit",
+          formerNames: ["Old habit"],
+          goalTemplate: "The template's",
+          description: "The template's",
+        },
+      ],
+      packageSlug: SLUG,
+      packageVersion: "h-v3",
+      installedAt: new Date().toISOString(),
+    });
+    expect([boot.missing, boot.results]).toEqual([["New habit"], []]);
+    expect(await row()).toEqual(before);
+    await q(`delete from playbooks where id = $1`, [id]);
   });
 
   it("what the template says about a playbook by name follows the name it has here", async () => {

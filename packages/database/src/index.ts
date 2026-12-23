@@ -473,6 +473,7 @@ export {
   TemplateNameMovedError,
   applyTemplateNames,
   readTemplateNames,
+  rememberDeclinedItems,
   stampTemplateNames,
   type TemplateNames,
   type TemplateNamesSource,

@@ -135,6 +135,11 @@ async function pick(
       name: row.name,
       stamp: nameStampOf(row, ref.packageSlug),
       key: keyStampOf(row, ref.packageSlug),
+      // The start-up pass takes over what this finds, unseen: a former name
+      // counts only on a row this package holds already.
+      made:
+        readMarketSource(row.metadata as Record<string, unknown> | null)
+          ?.packageSlug === ref.packageSlug,
     })
   );
 }

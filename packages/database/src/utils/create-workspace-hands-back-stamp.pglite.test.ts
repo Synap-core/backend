@@ -128,7 +128,11 @@ describe("the create/resume core hands the stamp back", () => {
         workspaceName: "Stamped",
         profiles: [{ slug: "stamped_kind", displayName: "Stamped kind" }],
         views: [
-          { name: "Stamped list", type: "table" },
+          {
+            name: "Stamped list",
+            type: "table",
+            scopeProfileSlug: "stamped_kind",
+          },
           { name: "Stamped board", type: "bento" },
         ],
       } as never,
@@ -138,6 +142,7 @@ describe("the create/resume core hands the stamp back", () => {
     });
     expect(readTemplateState(await settingsOf(r.workspaceId))).toMatchObject({
       nameFromTemplate: "Stamped",
+      builtByTemplate: true,
     });
     expect(
       (

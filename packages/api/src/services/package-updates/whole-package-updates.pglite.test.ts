@@ -572,6 +572,7 @@ describe("the names a person takes", () => {
             packageSlug: "brand-library",
             packageVersion: "h-1",
             installedAt: "",
+            created: true,
             baseline: { name: "Make a kit" },
           },
         }),
@@ -595,15 +596,35 @@ describe("the names a person takes", () => {
     ]);
   });
 
-  it("nothing ticked changes nothing; no list at all leaves the choice open", async () => {
-    await update([]);
+  it("an adopted playbook is not ticked for the person", async () => {
+    await q(
+      `update playbooks set metadata = metadata #- '{marketSource,created}'`
+    );
+    expect((await choices())[2]).toMatchObject({
+      id: `name:playbook:${PLAYBOOK}`,
+      suggested: false,
+    });
+  });
+
+  it("nothing ticked changes nothing and is remembered as a no; no list at all leaves the choice open", async () => {
     await update();
+    expect((await choices()).map((c) => c.suggested)).toEqual([
+      false,
+      true,
+      true,
+    ]);
+    await update([]);
+    expect((await choices()).map((c) => c.suggested)).toEqual([
+      false,
+      false,
+      false,
+    ]);
     expect(await names()).toEqual(OLD);
     expect(
       h.installCalls.map(
         (c) => (c as { itemChoicesMade?: boolean }).itemChoicesMade
       )
-    ).toEqual([true, false]);
+    ).toEqual([false, true]);
   });
 
   it("the template failing after the renames: the same ticks go through again", async () => {

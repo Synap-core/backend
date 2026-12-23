@@ -40,6 +40,11 @@ export interface MarketSource {
    * `{packageSlug, key}`.
    */
   key?: string;
+  /**
+   * Playbooks: this package's install CREATED the row. Absent on one it
+   * adopted (the person's, taken by its name) and on one older than this.
+   */
+  created?: true;
   /** The package version the row last converged to (install, or a reconcile
    *  pass whose managed fields all matched it), or null when unknown. */
   packageVersion: string | null;
@@ -114,11 +119,13 @@ export function buildMarketSource(
     packageVersion?: string | null;
     installedAt: string;
     key?: string;
+    created?: true;
   }
 ): MarketSource {
   return {
     packageSlug: opts.packageSlug,
     ...(opts.key ? { key: opts.key } : {}),
+    ...(opts.created ? { created: true as const } : {}),
     packageVersion: opts.packageVersion ?? null,
     installedAt: opts.installedAt,
     baseline: jsonClone(fields),
@@ -150,6 +157,7 @@ export function readMarketSource(
   return {
     packageSlug: s.packageSlug,
     ...(typeof s.key === "string" ? { key: s.key } : {}),
+    ...(s.created === true ? { created: true as const } : {}),
     packageVersion:
       typeof s.packageVersion === "string" ? s.packageVersion : null,
     ...(typeof s.comparatorVersion === "number"
