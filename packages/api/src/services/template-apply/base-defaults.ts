@@ -19,10 +19,9 @@
  * one source, so its version is a fingerprint of what it carries, and a new
  * one comes with a release of the pod.
  *
- * Only base's operational carriers cross into a space — never its shell:
- * base declares `workspaceVisibility: "pod_visible"` (+ name "Base") and the
- * door's settings step overwrites visibility/subtype, so its full definition
- * would flip every space pod-visible and clobber a domain space's stamp. No
+ * Only base's operational carriers cross into a space — never its shell: the
+ * door's settings step overwrites the subtype, so base's full definition would
+ * clobber a domain space's stamp. No
  * packageSlug either: base is no space's template identity.
  */
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";

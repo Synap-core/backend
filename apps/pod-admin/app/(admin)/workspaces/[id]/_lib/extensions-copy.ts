@@ -16,6 +16,7 @@ export const en = {
   "ext.none":
     "No extensions here yet. An extension is a template added onto a space: it brings more types, views and processes.",
   "ext.none.door": "Open the Marketplace",
+  "ext.add": "Add an extension",
   "state.on": "On",
   "state.off": "Off",
   "state.offSince": "Off since {date}",
@@ -67,6 +68,7 @@ export const fr: Catalog<typeof en> = {
   "ext.none":
     "Aucune extension ici pour le moment. Une extension est un modèle ajouté à un espace : elle apporte d’autres types, vues et processus.",
   "ext.none.door": "Ouvrir le Marketplace",
+  "ext.add": "Ajouter une extension",
   "state.on": "Activée",
   "state.off": "Désactivée",
   "state.offSince": "Désactivée depuis le {date}",
