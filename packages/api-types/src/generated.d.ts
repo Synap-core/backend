@@ -40586,12 +40586,6 @@ export interface WorkflowPlaceFeed {
 	/** Opaque cursor for the next (older) page, or null when exhausted. */
 	nextCursor: string | null;
 }
-/** A project as its parent or its sub-projects name it. */
-export interface ProjectRef {
-	id: string;
-	name: string;
-	status: string;
-}
 /** The resolved subject of a project, as the label/title lens consumes it. */
 export interface ProjectSubject {
 	entityId: string;
@@ -40609,6 +40603,12 @@ export interface ProjectAutomation {
 	description: string | null;
 	triggerType: string;
 	status: string | null;
+}
+/** A project as its parent or its sub-projects name it. */
+export interface ProjectRef {
+	id: string;
+	name: string;
+	status: string;
 }
 declare const PILLARS_UNAVAILABLE: {
 	readonly status: "unavailable";
@@ -40819,13 +40819,6 @@ export type UsedWorkspaceOutcome = {
 	error: string;
 	status: "failed";
 	workspaceId: string;
-};
-/** What became of the requested parent, after the project was created. */
-export type ParentLinkOutcome = {
-	status: "linked";
-} | {
-	error: string;
-	status: "failed";
 };
 /**
  * The create hit a project the caller ALREADY has (exact-normalized name).
@@ -71716,7 +71709,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: string;
 			} | {
 				dedupCandidates?: ProjectDedupCandidate[] | undefined;
-				parentLink?: ParentLinkOutcome | undefined;
 				project: {
 					colorSlot: number | null;
 					createdAt: Date;
@@ -71788,11 +71780,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
-				children: ProjectRef[];
+				children?: ProjectRef[] | undefined;
 				mainGoal?: ProjectMainGoal | {
 					readonly status: "unavailable";
 				} | null | undefined;
-				parent: ProjectRef | null;
+				parent?: ProjectRef | null | undefined;
 				phaseCategory: PlaybookStageCategory;
 				pillars?: Pillar[] | {
 					readonly status: "unavailable";
@@ -71833,7 +71825,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				items: {
-					children: ProjectRef[];
+					children?: ProjectRef[] | undefined;
 					colorSlot: number | null;
 					createdAt: Date;
 					description: string | null;
@@ -71842,7 +71834,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					mainGoalId: string | null;
 					metadata: unknown;
 					name: string;
-					parent: ProjectRef | null;
+					parent?: ProjectRef | null | undefined;
 					phase: string | null;
 					phaseCategory: PlaybookStageCategory;
 					sample: boolean;
@@ -71863,7 +71855,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					total?: number;
 				};
 				projects: {
-					children: ProjectRef[];
+					children?: ProjectRef[] | undefined;
 					colorSlot: number | null;
 					createdAt: Date;
 					description: string | null;
@@ -71872,7 +71864,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					mainGoalId: string | null;
 					metadata: unknown;
 					name: string;
-					parent: ProjectRef | null;
+					parent?: ProjectRef | null | undefined;
 					phase: string | null;
 					phaseCategory: PlaybookStageCategory;
 					sample: boolean;
