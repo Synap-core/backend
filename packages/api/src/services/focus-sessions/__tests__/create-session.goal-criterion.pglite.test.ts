@@ -67,7 +67,10 @@ vi.mock("../../../notifications/NotificationService.js", () => ({
   NotificationService: { create: async () => ({ id: randomUUID() }) },
 }));
 
-import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import {
+  linksUniqueEdgeDdl,
+  pgliteAllTablesDdl,
+} from "../../../__tests__/pglite-ddl.js";
 import { deriveGoalCriteria } from "@synap-core/types/units";
 import type { SessionCriterion } from "@synap/playbooks";
 import {
@@ -166,6 +169,12 @@ const pass = (sessionId: string, criterionKey: string) =>
 
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
+  await h.client!.exec(linksUniqueEdgeDdl());
+  // A person of the pod: who a pod-wide playbook is readable to.
+  await q(
+    `insert into users (id, email, name, user_type) values ($1, 'a@x.test', 'Antoine', 'human')`,
+    [USER]
+  );
   await q(
     `insert into projects (id, user_id, workspace_id, name, status, created_at, updated_at)
      values ($1, $2, null, 'Website', 'active', now(), now())`,
