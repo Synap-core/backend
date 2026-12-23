@@ -43,7 +43,7 @@ const logger = createLogger({ module: "goal-run-criteria" });
 /** What this file reads of a goal. */
 export type GoalOfRun = Pick<
   ProjectTrack,
-  "id" | "name" | "userId" | "criteria"
+  "id" | "name" | "userId" | "criteria" | "workKind"
 >;
 
 /** Longest criterion statement quoted in the start reply's line. */
@@ -275,7 +275,7 @@ export async function openGoalCriteriaLine(
       deriveGoalCriteria(
         readAskedCriteria(goal.criteria),
         runsOf.get(goal.id) ?? [],
-        { judgeId }
+        { judgeId, operation: goal.workKind === "operation" }
       ).map((s) => [s.key, s.mark])
     );
     const open = criteria.filter((c) => {

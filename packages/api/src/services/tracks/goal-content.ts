@@ -314,8 +314,9 @@ type StoredGoal = Pick<
  *   · `confirmKind` is a person's alone, and needs a kind or uncertainty.
  * Criteria are written whole; a criterion whose statement and check did not
  * change keeps the judge's decision on it, a changed one loses it (the
- * decision was about a different contract) and is stamped `askedSince`: a
- * grade that did not keep what it graded is then of the former one.
+ * decision was about a different contract) and is stamped `askedSince`, as is
+ * one added to a goal that already runs: a grade that did not keep what it
+ * graded is then of the former one.
  */
 export function resolveTrackGoalPatch(
   stored: StoredGoal | null,
@@ -348,7 +349,9 @@ export function resolveTrackGoalPatch(
     const beforeByKey = new Map(before.map((c) => [c.key, c]));
     const next = readCriteria(input.criteria ?? []).map((c) => {
       const prior = beforeByKey.get(c.key);
-      if (!prior) return c;
+      // New on a goal that already runs: it asks since now, so a key taken off
+      // and added back harder does not find its old, unrecorded grades met.
+      if (!prior) return stored ? { ...c, askedSince: now.toISOString() } : c;
       const askedSince = sameCriterionCheck(c.key, prior, c)
         ? prior.askedSince
         : now.toISOString();
@@ -661,7 +664,9 @@ const sqlList = (values: readonly string[]) =>
  *     evaluation on a run that carries that criterion — human, measured
  *     (evidence, capability), other — with its run's owner, agents and title
  *     (per check, because a pass of another check than the goal's never hides
- *     one of its own: `currentGrade`): the derivation's
+ *     one of its own: `currentGrade`; and up to the judge's decision apart
+ *     from after it, because an operation reads which pass a yes was about:
+ *     `passAccepted`): the derivation's
  *     current row is the latest human row else the latest row
  *     (`latestEvaluationPerCriterion`), its value the latest measured row,
  *     so no older row can change a mark;
@@ -694,6 +699,21 @@ export async function loadGoalRunsForRead(
       ELSE 2 END)`;
   // What the row graded (NULL = an older row): one group per check.
   const checkGraded = drizzleSql`e.criterion`;
+  // Given before the judge's decision on that criterion, or since.
+  const decisions = tracks.flatMap((t) =>
+    readGoalCriteria(t.criteria).flatMap((c) =>
+      c.acceptance
+        ? [
+            drizzleSql`(${t.id}::uuid, ${c.key}::text, ${new Date(c.acceptance.at).toISOString()}::timestamptz)`,
+          ]
+        : []
+    )
+  );
+  const decided =
+    decisions.length > 0
+      ? drizzleSql`(VALUES ${drizzleSql.join(decisions, drizzleSql`, `)})`
+      : drizzleSql`(SELECT NULL::uuid, NULL::text, NULL::timestamptz)`;
+  const beforeDecision = drizzleSql`(d.at IS NOT NULL AND e.created_at <= d.at)`;
   const [openSessions, carriedRaw, latestRaw] = await Promise.all([
     selectGoalSessions(
       tracks.map((t) => t.id),
@@ -715,7 +735,7 @@ export async function loadGoalRunsForRead(
       : Promise.resolve([]),
     graded.length > 0
       ? db.execute(drizzleSql`
-          SELECT DISTINCT ON (s.track_id, e.criterion_key, ${rank}, ${checkGraded})
+          SELECT DISTINCT ON (s.track_id, e.criterion_key, ${rank}, ${checkGraded}, ${beforeDecision})
                  s.track_id AS "trackId",
                  e.id AS "id",
                  e.session_id AS "sessionId",
@@ -743,8 +763,10 @@ export async function loadGoalRunsForRead(
             ORDER BY t.ord LIMIT 1
           ) carried ON
             coalesce(carried.c->>'fromGoal', s.track_id::text) = s.track_id::text
+          LEFT JOIN ${decided} AS d(track_id, key, at)
+            ON d.track_id = s.track_id AND d.key = e.criterion_key
           WHERE s.track_id IN (${sqlList(graded)})
-          ORDER BY s.track_id, e.criterion_key, ${rank}, ${checkGraded},
+          ORDER BY s.track_id, e.criterion_key, ${rank}, ${checkGraded}, ${beforeDecision},
                    e.created_at DESC, e.attempt DESC NULLS LAST
         `)
       : Promise.resolve([]),
@@ -936,7 +958,7 @@ export async function loadTrackGoalFacts(
         runsOf.get(track.id) ?? [],
         {
           judgeId: seats.get(track.id)?.judge ?? null,
-          ...(track.workKind === "operation" ? { periodFrom: weekFrom } : {}),
+          operation: track.workKind === "operation",
         }
       ),
     ])

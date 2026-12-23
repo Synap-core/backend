@@ -227,7 +227,8 @@ describe("a pass counts by itself only against the check the goal asks now", () 
     });
     const LATER = "2026-10-23T10:00:00.000Z";
     expect(read([at(50, T2, "pass")], yes(LATER))).toBe("met");
-    // Last week's yes is not this week's; a failure after the yes undoes it.
+    // A yes from before this week's pass is not about it; a failure after the
+    // yes undoes it.
     expect(read([at(50, T2, "pass")], yes(T0))).toBe("unmeasured");
     expect(read([at(50, LATER, "fail")], yes(T2))).toBe("not_met");
     expect(
@@ -235,22 +236,89 @@ describe("a pass counts by itself only against the check the goal asks now", () 
     ).toBe("unmeasured");
   });
 
-  it("an operation's new week asks its judge again; any other goal's yes stands", () => {
-    const c = {
-      ...coverage(90),
-      acceptance: { decision: "accepted" as const, by: JUDGE, at: T1 },
+  describe("an operation: a yes is for the week of the pass it accepts", () => {
+    // Weeks of Mon 12, 19 and 26 Oct; the 23rd is a Friday, the 26th a Monday.
+    const FRIDAY = "2026-10-23T16:00:00.000Z";
+    const MONDAY = "2026-10-26T08:00:00.000Z";
+    const NEXT_WEDNESDAY = "2026-10-28T08:00:00.000Z";
+    const yes = (when: string): GoalCriterionAcceptance => ({
+      decision: "accepted",
+      by: JUDGE,
+      at: when,
+    });
+    const goalOf = (
+      evaluations: GoalRunFacts["evaluations"],
+      acceptance: GoalCriterionAcceptance | null
+    ) => {
+      const c = { ...coverage(90), acceptance };
+      const runs = [run({ criterionKeys: ["cov"], evaluations })];
+      const week = (monday: string) => {
+        const from = new Date(monday);
+        const to = new Date(from.getTime() + 7 * 86_400_000);
+        return operationPeriodReading(
+          [c],
+          runs,
+          { from, to },
+          {
+            judgeId: JUDGE,
+          }
+        ).mark;
+      };
+      return {
+        fridays: week("2026-10-19T00:00:00.000Z"),
+        mondays: week("2026-10-26T00:00:00.000Z"),
+        mark: (operation: boolean) =>
+          deriveGoalCriteria([c], runs, { judgeId: JUDGE, operation })[0]!.mark,
+      };
     };
-    const runs = [
-      run({ criterionKeys: ["cov"], evaluations: [at(50, T2, "pass")] }),
-    ];
-    const mark = (periodFrom?: Date) =>
-      deriveGoalCriteria([c], runs, {
-        judgeId: JUDGE,
-        ...(periodFrom ? { periodFrom } : {}),
-      })[0]!.mark;
-    expect(mark()).toBe("met");
-    expect(mark(new Date(T2))).toBe("claimed");
-    expect(mark(new Date(T0))).toBe("met");
+
+    it("Friday's pass accepted on Monday: Friday's week is met, the new one has no run", () => {
+      const g = goalOf([at(50, FRIDAY, "pass")], yes(MONDAY));
+      expect(g.fridays).toBe("met");
+      expect(g.mondays).toBe("unmeasured");
+      expect(g.mark(true)).toBe("met");
+    });
+
+    it("an older yes never answers a newer week's claim, however long it waits", () => {
+      const g = goalOf(
+        [at(50, "2026-10-14T08:00:00.000Z", "pass"), at(50, FRIDAY, "pass")],
+        yes("2026-10-15T08:00:00.000Z")
+      );
+      expect(g.fridays).toBe("unmeasured");
+      expect(g.mark(true)).toBe("claimed");
+      // Any other goal: a yes stands until the work regresses.
+      expect(g.mark(false)).toBe("met");
+    });
+
+    it("a second pass in the week already accepted asks nothing more", () => {
+      const g = goalOf([at(50, T1, "pass"), at(50, FRIDAY, "pass")], yes(T2));
+      expect(g.fridays).toBe("met");
+      expect(g.mark(true)).toBe("met");
+    });
+
+    it("an older week's own pass or person's grade does not hide the new week's claim", () => {
+      const older = "2026-10-14T08:00:00.000Z";
+      for (const first of [
+        at(90, older, "pass"),
+        { ...at(50, older, "fail"), evaluatorKind: "human" as const },
+      ])
+        expect(goalOf([first, at(50, FRIDAY, "pass")], null).mark(true)).toBe(
+          "claimed"
+        );
+    });
+
+    it("a decision with no run counts by its own date", () => {
+      const g = goalOf([], yes(MONDAY));
+      expect(g.mondays).toBe("met");
+      expect(g.fridays).toBe("unmeasured");
+      // ...and one after Friday's was answered is about nothing newer.
+      expect(
+        goalOf(
+          [at(50, FRIDAY, "pass"), at(50, NEXT_WEDNESDAY, "pass")],
+          yes(MONDAY)
+        )
+      ).toMatchObject({ fridays: "met", mondays: "unmeasured" });
+    });
   });
 
   it("a grade older than the record counts as it always did, until the criterion is changed", () => {
