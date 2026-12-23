@@ -77,6 +77,7 @@ import {
   LIVE_RUN_STATUSES,
 } from "@synap-core/types/units";
 import { ASK_LIMITS } from "@synap-core/types/ask";
+import type { TransitionCause } from "@synap-core/types/lifecycle";
 import type { FocusSession } from "@synap/database";
 import type { ExpectedOutput } from "@synap/playbooks";
 import { retirementForClose } from "./owed-outputs.js";
@@ -136,6 +137,7 @@ import {
 import { settleParentAutomationRunFromChild } from "@synap/jobs";
 import { sessionGrantWorkspaceId } from "../../access/session-counted-spaces.js";
 import { FOLLOWED_VIA_METADATA_KEY } from "./follow-markers.js";
+import { goalCriteriaNotPassedLine } from "../tracks/goal-copies.js";
 
 const logger = createLogger({ module: "complete-focus-session" });
 
@@ -145,6 +147,13 @@ export const SESSION_FAILED_RUN_ERROR = "The session closed as failed.";
 export interface CompleteFocusSessionParams {
   sessionId: string;
   userId: string;
+  /**
+   * The move that caused this close (a reaction, a Wait): recorded on the
+   * session's transition, its retired slots' transitions AND its owed
+   * `closed` fact, so a rule that hears the fact counts one link deeper.
+   * Absent: the close starts a chain.
+   */
+  cause?: TransitionCause | null;
   agentUserId?: string;
   /** Short human-readable outcome — surfaced in session lists. */
   summary?: string;
@@ -854,7 +863,8 @@ export async function completeFocusSession(
   // data it carries. Its grade is read HERE, outside the transaction: a read
   // on the pool from inside it would hold the row lock for a second
   // connection (and, on a one-connection database, wait on itself).
-  const closeVerdict = (await loadSessionEvaluationSummary(session)).verdict;
+  const grades = await loadSessionEvaluationSummary(session);
+  const closeVerdict = grades.verdict;
   let closeOwed: OwedEvent | undefined;
   const updated = await db.transaction(async (tx) => {
     // Every exit may retire a slot now, so every exit reads the array under
@@ -916,6 +926,7 @@ export async function completeFocusSession(
       to: terminalStatus,
       actor: params.actor ?? workUnitActorOf(params.userId, params.agentUserId),
       reason: params.cancelReason ?? null,
+      cause: params.cause ?? null,
       set: {
         closedAt: new Date(),
         ...(retirement ? { expectedOutputs: retirement.outputs } : {}),
@@ -941,6 +952,7 @@ export async function completeFocusSession(
         actor:
           params.actor ?? workUnitActorOf(params.userId, params.agentUserId),
         reason: `Its session was ${terminalStatus}.`,
+        cause: params.cause ?? null,
       });
     }
     // THE CLOSE EVENT is OWED here, in the close's own transaction
@@ -974,6 +986,7 @@ export async function completeFocusSession(
         verdict: closeVerdict,
         closedNotDone,
       }),
+      cause: params.cause ?? null,
       delivery: "full",
     });
     return closed;
@@ -1141,6 +1154,17 @@ export async function completeFocusSession(
       `${verdict.requiredUnmet} required criteri${verdict.requiredUnmet === 1 ? "on" : "a"} not met — session closed anyway, flagged.`
     );
   }
+
+  // Closed without passing the goal's criterion it was started for: never
+  // required, so the count above does not say it.
+  const goalNotPassed =
+    terminalStatus === "closed"
+      ? goalCriteriaNotPassedLine(
+          { trackId: session.trackId ?? null, criteria: grades.criteria },
+          grades.evaluations
+        )
+      : null;
+  if (goalNotPassed) warnings.push(goalNotPassed);
 
   // The override is said where the person reads the work: ONE system line in
   // the session's room (no room is minted for it). The close has committed; a

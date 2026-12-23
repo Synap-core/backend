@@ -42,7 +42,12 @@ export const ASK_SUBJECT_KEY_MAX_CHARS = 200;
  * case-insensitively, the rest as written ({@link normalizeAskSubjectKey}):
  * a branch, a path or a secret name can differ by case alone.
  */
-const SUBJECT_KEY_RE = /^[a-z][a-z0-9_-]{0,39}:\S+$/i;
+/**
+ * The subject key's format, as a pattern string (no flags), so a JSON Schema
+ * (the MCP tools) states exactly what the wire accepts.
+ */
+export const ASK_SUBJECT_KEY_PATTERN = "^[A-Za-z][A-Za-z0-9_-]{0,39}:\\S+$";
+const SUBJECT_KEY_RE = new RegExp(ASK_SUBJECT_KEY_PATTERN);
 
 /** True for a well-formed subject key. */
 export function isAskSubjectKey(value: unknown): value is string {
@@ -76,8 +81,9 @@ export const RESOLVES_WHEN_MOVES_MAX_CHARS = 600;
 
 /**
  * The event that answers a question without the person: EXACTLY a hold's
- * `until.moves` + `until.to` (`HoldUntil`, `../lifecycle/hold.ts`), plus one
- * form a hold spells as `until.date`: `date:<ISO>`.
+ * `until.moves` + `until.to` (`HoldUntil`, `../lifecycle/hold.ts`), plus
+ * `date:<ISO>` (a hold spells it `until.date`) and `template:<workspace id>`
+ * (that space is current with its template; no hold takes it).
  */
 export interface AskResolvesWhen {
   moves: string;
@@ -102,7 +108,7 @@ export const AskResolvesWhenSchema = z
     // `date:` that has since passed must still parse (no `now` here).
     const problem = untilProblem(
       { ...rw, moves: rw.moves.trim() },
-      { field: "resolvesWhen", dateRef: true }
+      { field: "resolvesWhen", dateRef: true, templateRef: true }
     );
     if (problem) ctx.addIssue({ code: "custom", message: problem });
   });

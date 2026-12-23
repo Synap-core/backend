@@ -9,7 +9,6 @@ import {
   ExternalLink,
   KeyRound,
   Plug,
-  X,
 } from "lucide-react";
 import {
   buildConnectDeeplink,
@@ -29,6 +28,9 @@ import {
 } from "../_lib/presence/use-sensitive-actions";
 import { useT } from "../../lib/i18n/locale-provider";
 import { en, fr } from "./copy";
+import { ResourceRowError } from "../(admin)/components/resource-row";
+import { personError } from "../_lib/person-error";
+import { AdvancedPanel } from "../_lib/object/advanced-panel";
 
 const CATALOGS = { en, fr };
 type ConnectKey = keyof typeof en;
@@ -172,12 +174,12 @@ export function ConnectForm({
     onError: (err) => {
       setStep({
         kind: "error",
-        message: err.message,
+        message: personError(err),
         flowId: extractFlowId(err.message),
       });
       addToast({
         title: t("failed.title", { label: connectLabel }),
-        description: err.message,
+        description: personError(err),
         color: "danger",
       });
     },
@@ -219,12 +221,12 @@ export function ConnectForm({
     onError: (err) => {
       setStep({
         kind: "error",
-        message: err.message,
+        message: personError(err),
         flowId: extractFlowId(err.message),
       });
       addToast({
         title: t("failed.title", { label: connectLabel }),
-        description: err.message,
+        description: personError(err),
         color: "danger",
       });
     },
@@ -487,6 +489,14 @@ function DoneStep({
   onCopy,
 }: DoneStepProps) {
   const t = useT(CATALOGS);
+  // The space by its name; while it is not read the line is left out, never
+  // an id.
+  const spaces = trpc.workspaces.list.useQuery(undefined, {
+    enabled: workspaceId !== null,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const spaceName = spaces.data?.find((s) => s.id === workspaceId)?.name;
   return (
     <div className="flex flex-col gap-4">
       <InlineNotice
@@ -529,13 +539,18 @@ function DoneStep({
           <span className="text-foreground/65">{t("done.address")}</span>
           <code className="font-mono text-foreground/75">{podUrl}</code>
         </p>
-        {workspaceId && (
+        {spaceName && (
           <p className="flex gap-1">
             <span className="text-foreground/65">{t("done.space")}</span>
-            <code className="font-mono text-foreground/75">{workspaceId}</code>
+            <span className="text-foreground/75">{spaceName}</span>
           </p>
         )}
       </div>
+      {workspaceId && (
+        <AdvancedPanel
+          ids={[{ label: t("done.spaceId"), value: workspaceId }]}
+        />
+      )}
     </div>
   );
 }
@@ -551,46 +566,29 @@ function ErrorStep({ message, detail, flowId, onRetry }: ErrorStepProps) {
   const t = useT(CATALOGS);
   return (
     <div className="flex flex-col gap-4">
-      <div
-        className="
-          flex items-start gap-2.5
-          rounded-lg
-          bg-danger/10 ring-1 ring-inset ring-danger/30
-          px-3.5 py-3
-        "
-      >
-        <X
-          className="mt-0.5 h-3.5 w-3.5 shrink-0 text-danger"
-          strokeWidth={2.2}
-        />
-        <div className="min-w-0 flex-1">
-          <p className="text-[13px] font-medium text-foreground">
-            {t("failed.headline")}
-          </p>
-          <p className="mt-0.5 text-[12.5px] text-foreground/65">{message}</p>
-          {detail && (
-            <p className="mt-1 break-words font-mono text-[11px] text-foreground/65">
-              {detail}
-            </p>
-          )}
-          {flowId && (
-            <p className="mt-1 font-mono text-[11px] text-foreground/65">
-              {t("failed.reference", { id: flowId })}
-            </p>
-          )}
-        </div>
-      </div>
+      <ResourceRowError
+        message={t("failed.headline")}
+        hint={
+          <div className="text-foreground/65">
+            <p className="mt-0.5 text-[12.5px]">{message}</p>
+            {(detail || flowId) && (
+              <AdvancedPanel
+                ids={[
+                  ...(detail
+                    ? [{ label: t("failed.detail"), value: detail }]
+                    : []),
+                  ...(flowId
+                    ? [{ label: t("failed.referenceLabel"), value: flowId }]
+                    : []),
+                ]}
+              />
+            )}
+          </div>
+        }
+        onRetry={onRetry}
+      />
 
       <div className="flex flex-col gap-2">
-        <Button
-          color="primary"
-          radius="md"
-          size="md"
-          onPress={onRetry}
-          className="font-medium"
-        >
-          {t("failed.retry")}
-        </Button>
         {flowId && (
           <Button
             as="a"

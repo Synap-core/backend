@@ -25,6 +25,8 @@ const h = vi.hoisted(() => ({
   },
   events: [] as Array<{ type: string; data: Record<string, unknown> }>,
   effects: [] as Array<Record<string, unknown>>,
+  /** The fact type whose owe fails now (`captureOwedFacts`'s `failType`). */
+  failOwe: null as string | null,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -48,10 +50,14 @@ vi.mock("@synap/events", async (importOriginal) => {
   const { captureOwedFacts } = await import("../../../__tests__/owed-facts.js");
   return {
     ...actual,
-    ...captureOwedFacts(actual, (f) => {
-      h.effects.push(f);
-      h.events.push({ type: f.type, data: f.data });
-    }),
+    ...captureOwedFacts(
+      actual,
+      (f) => {
+        h.effects.push(f);
+        h.events.push({ type: f.type, data: f.data });
+      },
+      { failType: () => h.failOwe }
+    ),
     emitSideEffects: async (p: Record<string, unknown>) => {
       h.effects.push(p);
     },
@@ -146,6 +152,7 @@ describe("the ask is kept when answered (W1)", () => {
   }, 120_000);
   afterAll(async () => h.client?.close());
   beforeEach(() => {
+    h.failOwe = null;
     h.events.length = 0;
     h.effects.length = 0;
   });
@@ -253,5 +260,30 @@ describe("the ask is kept when answered (W1)", () => {
     expect(
       h.events.filter((e) => e.type === FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE)
     ).toHaveLength(1);
+  });
+  it("the ask's record is OWED in the stamp's transaction: a failed owe hands nothing over (W-a)", async () => {
+    const id = await seed({ kind: "document", label: LABEL });
+    h.failOwe = FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE;
+    await expect(
+      blockExpectedOutput({
+        sessionId: id,
+        userId: OWNER,
+        expectedLabel: LABEL,
+        blockedReason: "decision",
+        why: "Which account?",
+        ask: CHOOSE as never,
+        unblocks: "The billing switch-over",
+        agentUserId: "agent-1",
+      })
+    ).rejects.toThrow(/owe failed/);
+    // Rolled back with it: the slot is not the person's, no ask, no owed row.
+    const stored = await slotOf(id);
+    expect(stored.owner).toBeUndefined();
+    expect(stored.ask).toBeUndefined();
+    const owed = await q<{ n: number }>(
+      `select count(*)::int as n from event_outbox where subject_key = $1`,
+      [`focus_session:${id}`]
+    );
+    expect(owed.rows[0]!.n).toBe(0);
   });
 });

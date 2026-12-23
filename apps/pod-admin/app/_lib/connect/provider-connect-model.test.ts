@@ -18,8 +18,12 @@ import {
   CONNECT_WAIT_IDLE,
   connectActionOf,
   connectWaitReducer,
+  disconnectRefusalOf,
   disconnectableId,
+  findProviderRow,
   providerConnectView,
+  SIGN_IN_CLOSED_GRACE_MS,
+  startRefusalOf,
   type ConnectWait,
   type ProvidersRead,
 } from "./provider-connect-model";
@@ -140,6 +144,7 @@ describe("providerConnectView — where the account stands", () => {
       blocked: true,
       reconnect: false,
       baseline: null,
+      closedSince: null,
     };
     expect(view({ state: "failed" }, { wait })).toEqual({
       kind: "waiting",
@@ -249,6 +254,154 @@ describe("connectWaitReducer — the wait for the sign-in", () => {
   it("the person can stop waiting", () => {
     expect(connectWaitReducer(started(), { type: "cancel" })).toEqual(
       CONNECT_WAIT_IDLE
+    );
+  });
+});
+
+describe("the wait ends when the sign-in is done, even while the install waits (M1)", () => {
+  const started = (reconnect = false): ConnectWait =>
+    connectWaitReducer(
+      connectWaitReducer(CONNECT_WAIT_IDLE, { type: "start" }),
+      {
+        type: "started",
+        now: 1_000,
+        link: "https://connect.example/x",
+        blocked: false,
+        reconnect,
+        baseline: reconnect ? "conn-old" : null,
+      }
+    );
+
+  it("a row that reads pendingInstall (connected: false) ends a connect's wait", () => {
+    // The pod sets `connected: false` on a row whose install waits on an
+    // approval (`annotateProviderPendingInstall`): a wait on `connected`
+    // alone ran its 30 minutes out.
+    expect(
+      connectWaitReducer(started(), {
+        type: "tick",
+        now: 5_000,
+        connected: false,
+        connectionId: "conn-new",
+        pendingInstall: true,
+      })
+    ).toEqual({ phase: "idle", note: "connected" });
+  });
+
+  it("a reconnect still needs a connection other than the listed one", () => {
+    const s = started(true);
+    expect(
+      connectWaitReducer(s, {
+        type: "tick",
+        now: 5_000,
+        connected: false,
+        connectionId: "conn-old",
+        pendingInstall: true,
+      })
+    ).toBe(s);
+  });
+});
+
+describe("a closed sign-in tab (S2)", () => {
+  const started = (reconnect = false): ConnectWait =>
+    connectWaitReducer(
+      connectWaitReducer(CONNECT_WAIT_IDLE, { type: "start" }),
+      {
+        type: "started",
+        now: 1_000,
+        link: "https://connect.example/x",
+        blocked: false,
+        reconnect,
+        baseline: reconnect ? "conn-old" : null,
+      }
+    );
+  const closedTick = (now: number) =>
+    ({
+      type: "tick",
+      now,
+      connected: false,
+      connectionId: null,
+      tabClosed: true,
+    }) as const;
+
+  it("is given a grace (the broker's page may close itself), then said", () => {
+    const first = connectWaitReducer(started(), closedTick(5_000));
+    expect(first).toMatchObject({ phase: "waiting", closedSince: 5_000 });
+    const inGrace = connectWaitReducer(
+      first,
+      closedTick(5_000 + SIGN_IN_CLOSED_GRACE_MS - 1)
+    );
+    expect(inGrace).toBe(first);
+    expect(
+      connectWaitReducer(first, closedTick(5_000 + SIGN_IN_CLOSED_GRACE_MS))
+    ).toEqual({ phase: "idle", note: "closed" });
+  });
+
+  it("an account that reads connected during the grace is connected, not closed", () => {
+    const first = connectWaitReducer(started(), closedTick(5_000));
+    expect(
+      connectWaitReducer(first, {
+        type: "tick",
+        now: 9_000,
+        connected: true,
+        connectionId: "conn-new",
+        tabClosed: true,
+      })
+    ).toEqual({ phase: "idle", note: "connected" });
+  });
+
+  it("a reconnect's closed tab says nothing: the person presses Done", () => {
+    const s = started(true);
+    const later = connectWaitReducer(
+      connectWaitReducer(s, closedTick(5_000)),
+      closedTick(5_000 + SIGN_IN_CLOSED_GRACE_MS * 2)
+    );
+    expect(later).toBe(s);
+  });
+});
+
+describe("findProviderRow: the service a link names, the row the pod lists", () => {
+  const rows = [{ id: "google-mail" }, { id: "github" }];
+  it("the exact key first", () => {
+    expect(findProviderRow(rows, "github")).toEqual({ id: "github" });
+  });
+  it("Synap AI's `gmail` finds the broker's `google-mail` row, and back", () => {
+    expect(findProviderRow(rows, "gmail")).toEqual({ id: "google-mail" });
+    expect(findProviderRow([{ id: "gmail" }], "google-mail")).toEqual({
+      id: "gmail",
+    });
+  });
+  it("an unknown service finds nothing (never the first row)", () => {
+    expect(findProviderRow(rows, "notion")).toBeUndefined();
+  });
+  it("the view resolves it too: `gmail` reads the google-mail row's state", () => {
+    expect(
+      providerConnectView({
+        read: read([
+          { id: "google-mail", connected: true, connectionId: "c1" },
+        ]),
+        providerId: "gmail",
+        wait: CONNECT_WAIT_IDLE,
+      })
+    ).toEqual({ kind: "connected", connectionId: "c1" });
+  });
+});
+
+describe("refusals by the pod's code, never its English (S2)", () => {
+  it.each([
+    ["FORBIDDEN", false, "start.refused.limit"],
+    ["PRECONDITION_FAILED", false, "start.refused.unavailable"],
+    ["BAD_REQUEST", true, "start.refused.ask"],
+    ["NOT_FOUND", true, "start.refused.ask"],
+    ["BAD_REQUEST", false, "start.failed"],
+    ["INTERNAL_SERVER_ERROR", true, "start.failed"],
+    [undefined, false, "start.failed"],
+  ] as const)("start %s (ask: %s) → %s", (code, withAsk, key) => {
+    expect(startRefusalOf(code, withAsk)).toBe(key);
+  });
+  it("a disconnect of a connection already gone says so", () => {
+    expect(disconnectRefusalOf("NOT_FOUND")).toBe("disconnect.gone");
+    expect(disconnectRefusalOf("INTERNAL_SERVER_ERROR")).toBe(
+      "disconnect.failed"
     );
   });
 });

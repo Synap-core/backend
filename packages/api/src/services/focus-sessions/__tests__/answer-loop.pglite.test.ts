@@ -52,6 +52,8 @@ const h = vi.hoisted(() => ({
   /** Binding verbs the loop-back door ran (`executeCapability`, captured). */
   sends: [] as Array<Record<string, unknown>>,
   sendResult: null as null | Record<string, unknown>,
+  /** What the IS turn door answers (false = it could not queue the turn). */
+  triggerAnswer: true,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -80,7 +82,8 @@ vi.mock("@synap/database", async (importOriginal) => {
       },
     }),
     eventRepository: { append: async () => undefined },
-    emitMessageEvent: async () => undefined,
+    oweMessageEvent: async () => null,
+    dispatchMessageEvent: async () => undefined,
   };
 });
 vi.mock("@synap/events", async (importOriginal) => {
@@ -136,7 +139,7 @@ vi.mock("../../capabilities/execute-capability.js", () => ({
 vi.mock("../../../utils/trigger-auto-respond.js", () => ({
   triggerAutoRespond: async (p: Record<string, unknown>) => {
     h.triggers.push(p);
-    return true;
+    return h.triggerAnswer;
   },
 }));
 
@@ -156,7 +159,14 @@ import {
   links,
   tools,
   playbookRuns,
+  sessionStageRuns,
+  createWait,
+  db,
 } from "@synap/database";
+import {
+  ANSWER_WAKE_WAIT_ORIGIN,
+  sessionWakeWaitInput,
+} from "../session-wake-waits.js";
 import { postChannelMessage } from "../../messaging/post-message.js";
 import { FOCUS_SESSION_SLOT_ANSWERED_EVENT_TYPE } from "../lifecycle-events.js";
 import { recordOwnerRoomReply } from "../session-answer.js";
@@ -164,6 +174,8 @@ import {
   RUN_CONTINUE_SLOT_LABEL,
   RUN_TURNS_META_KEY,
 } from "../../runs/run-turn-end.js";
+import { REFUSED_RUN_LEAD } from "../../runs/run-access-refusals.js";
+import { accessRefusals } from "@synap/database/schema";
 import { registerFocusSessionsRoutes } from "../../../routers/hub-protocol/rest/focus-sessions.js";
 import { registerThreadsRoutes } from "../../../routers/hub-protocol/rest/threads.js";
 import { raiseRunAsk } from "../../runs/run-ask.js";
@@ -381,9 +393,18 @@ describe("the answer loop", () => {
       links,
       tools,
       playbookRuns,
+      // What a gate refused, and in which session (0484).
+      accessRefusals,
+      // A run's end fences its stage runs (`setRunStatus`).
+      sessionStageRuns,
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // The column's default (`state = 'active'`): the fixture's DDL emits
+    // none, and every reader of these links reads live rows only (L7a).
+    await h.client!.exec(
+      `alter table links alter column state set default 'active'`
+    );
     // A question's slot write binds its Wait (A6): `waits` and `events`.
     await h.client!.exec(pgliteWaitsDdl());
     await q(
@@ -439,6 +460,7 @@ describe("the answer loop", () => {
     h.triggers.length = 0;
     h.sends.length = 0;
     h.sendResult = null;
+    h.triggerAnswer = true;
   });
 
   // ── persistence ────────────────────────────────────────────────────────────
@@ -857,6 +879,104 @@ describe("the answer loop", () => {
     });
   });
 
+  // ── a run that ended blocked on its question (D4a) ─────────────────────
+
+  /** What a run ending blocked on the person binds (`session-wake-waits.ts`, whose own suite drives the producer). */
+  async function answerWakeWait(sessionId: string): Promise<void> {
+    const bound = await createWait(
+      db,
+      sessionWakeWaitInput(
+        {
+          sessionId,
+          userId: OWNER,
+          workspaceId: null,
+          part: `answer:${LABEL.toLowerCase()}`,
+          until: { moves: `answer:${sessionId}/${LABEL}` },
+          idempotencyKey: `answer-wake:${sessionId}:run-1`,
+          reason: "The person answered.",
+          origin: ANSWER_WAKE_WAIT_ORIGIN,
+          lapsesAt: new Date(Date.now() + 86_400_000),
+        },
+        new Date()
+      )
+    );
+    expect(bound.status).toBe("created");
+  }
+  const answerWakeWaitsOf = async (sessionId: string) =>
+    (
+      await q<{
+        state: string;
+        outcome_code: string | null;
+        until_at: string | Date | null;
+      }>(
+        `select state, outcome_code, until_at from waits where subject_id = $1 and origin = $2`,
+        [sessionId, ANSWER_WAKE_WAIT_ORIGIN]
+      )
+    ).rows;
+
+  it("a run that ended blocked on this question: the door wakes the agent ONCE, then ends the run's Wait on the answer", async () => {
+    const { sessionId, channelId } = await seed({
+      blockedReason: "credential",
+    });
+    await answerWakeWait(sessionId);
+    await hubQuestion(channelId, IS_AGENT);
+    const res = await send(
+      app(),
+      "POST",
+      `/focus-sessions/${sessionId}/outputs/answer`,
+      { expectedLabel: LABEL, text: "EU account, please" }
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      triggered: true,
+      wokeAgentType: "researcher",
+    });
+    // The door woke the agent; the Wait was ended, so it never wakes it too.
+    expect(h.triggers).toHaveLength(1);
+    expect(await answerWakeWaitsOf(sessionId)).toMatchObject([
+      { state: "cancelled", outcome_code: "answer_woke" },
+    ]);
+  });
+
+  it("the door's wake FAILED: the run's Wait stays, claimed, so it wakes the agent once its claim runs out", async () => {
+    const { sessionId, channelId } = await seed({
+      blockedReason: "credential",
+    });
+    await answerWakeWait(sessionId);
+    await hubQuestion(channelId, IS_AGENT);
+    h.triggerAnswer = false;
+    const res = await send(
+      app(),
+      "POST",
+      `/focus-sessions/${sessionId}/outputs/answer`,
+      { expectedLabel: LABEL, text: "EU account, please" }
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ triggered: false });
+    const [wait] = await answerWakeWaitsOf(sessionId);
+    expect(wait).toMatchObject({ state: "waiting", outcome_code: null });
+    // Held by the door's claim, which runs out: then its tick sends it.
+    expect(new Date(wait!.until_at!).getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it("wake:false (the send starts its own turn): the answered slot's Wait is ended, so it never starts a second turn", async () => {
+    const { sessionId, channelId } = await seed();
+    await answerWakeWait(sessionId);
+    await hubQuestion(channelId, IS_AGENT);
+    const r = await recordOwnerRoomReply({
+      channelId,
+      messageId: randomUUID(),
+      content: "EU",
+      userId: OWNER,
+      wake: false,
+    });
+    expect(r).toMatchObject({ status: "answered", slot: "answered" });
+    expect(h.triggers).toHaveLength(0);
+    expect(await answerWakeWaitsOf(sessionId)).toMatchObject([
+      { state: "cancelled", outcome_code: "answer_turn" },
+    ]);
+  });
+
   /**
    * A live pod run that stopped and asked "Keep the run going" (what
    * `askToKeepGoing` leaves), its ledger holding the last stop's checkpoint.
@@ -963,6 +1083,52 @@ describe("the answer loop", () => {
     ).rows;
     expect(turn.content).toBe(posted!.content);
     expect(String(turn.content)).not.toContain(idea);
+  });
+
+  // Root causes ed69d327 (session 76625bfe): each Yes to "Continue at Read
+  // the marks?" woke the agent into the refusal its last turn hit.
+  it("ed69d327: a YES to 'Keep the run going' on a run a gate refused starts no turn: the run ends saying what to allow", async () => {
+    const { sessionId, channelId, runId } = await stoppedRunAsking();
+    await q(
+      `insert into access_refusals (id, api_key_id, user_id, permissions, permissions_key, door, count, first_seen_at, last_seen_at, last_session_id)
+       values ($1, $2, $3, $4, $5, 'POST /capabilities/run', 1, now(), now() + interval '1 second', $6)`,
+      [
+        randomUUID(),
+        randomUUID(),
+        IS_AGENT,
+        ["capability.web_search.run"],
+        "capability.web_search.run",
+        sessionId,
+      ]
+    );
+    const res = await send(
+      app(),
+      "POST",
+      `/focus-sessions/${sessionId}/outputs/answer`,
+      {
+        expectedLabel: RUN_CONTINUE_SLOT_LABEL,
+        value: { type: "confirm", confirmed: true },
+        text: "Yes, keep going",
+      }
+    );
+    expect(await res.json()).toMatchObject({ triggered: false });
+    expect(h.triggers).toHaveLength(0);
+    const [run] = (
+      await q<{ status: string; error: string | null }>(
+        `select status, error from playbook_runs where id = $1`,
+        [runId]
+      )
+    ).rows;
+    expect(run!.status).toBe("failed");
+    expect(run!.error?.startsWith(REFUSED_RUN_LEAD)).toBe(true);
+    expect(run!.error).toContain("(capability.web_search.run)");
+    const notices = (
+      await q<{ role: string; content: string }>(
+        `select role, content from messages where channel_id = $1 and role = 'system'`,
+        [channelId]
+      )
+    ).rows.filter((m) => m.content.startsWith(REFUSED_RUN_LEAD));
+    expect(notices).toHaveLength(1);
   });
 
   it("a NO to 'Keep the run going' is still a run turn, with no checkpoint (review of backend#824)", async () => {

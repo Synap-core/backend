@@ -34,6 +34,7 @@ import type {
   RunResult,
 } from "../intake/record-session-run-manifest.js";
 import type { ImportStageKey } from "./import-playbook.js";
+import type { markRunReplaced } from "./run-replaced.js";
 import type {
   ImportCorpusJobMeta,
   ImportCorpusPayload,
@@ -55,6 +56,8 @@ export interface ImportCorpusAnalyzeResult {
   };
   /** A re-run of a source root (`import-stable-identity.ts`). */
   reimport?: ReimportSummary;
+  /** The earlier pending proposals of the same root this run replaced. */
+  superseded?: string[];
 }
 
 /** What the job learns while the analyze runs (the deep path's chunks). */
@@ -88,6 +91,8 @@ export interface ImportCorpusJobDeps {
   keyActive?: (apiKeyId: string) => Promise<boolean>;
   /** The run session a proposal was filed in (test seam). */
   proposalSession?: (proposalId: string) => Promise<string | null>;
+  /** Records where a run's work went (`metadata.run.replacedBy`). */
+  markReplaced?: typeof markRunReplaced;
   /** Close the run session through the one close door (test seam). */
   closeRun?: (
     sessionId: string,
@@ -269,7 +274,10 @@ function finishedLine(res: ImportCorpusAnalyzeResult, total: number): string {
     typeof failed === "number" && failed > 0
       ? `; ${files(failed)} could not be structured`
       : "";
-  return `Import finished: ${read}${lost}. The result is waiting for your review.`;
+  const replaced = res.superseded?.length
+    ? ` It replaces the earlier import of these files that was still waiting (${res.superseded.length === 1 ? `proposal ${res.superseded[0]}` : `proposals ${res.superseded.join(", ")}`}).`
+    : "";
+  return `Import finished: ${read}${lost}. The result is waiting for your review.${replaced}`;
 }
 
 /**
@@ -414,6 +422,7 @@ export async function runImportCorpusJob(
     ...(res.reimport
       ? { reimport: res.reimport as unknown as Record<string, unknown> }
       : {}),
+    ...(res.deduplicated ? { deduplicated: true as const } : {}),
   };
   // The same projection on the run session, where the run page reads it.
   await recordRun(res.sessionId ?? p.sessionId ?? null, p.userId, {
@@ -425,7 +434,7 @@ export async function runImportCorpusJob(
         ? { filesFailed: output.filesFailed }
         : {}),
     }),
-    result: { ...output, ...(res.deduplicated ? { deduplicated: true } : {}) },
+    result: { ...output },
   });
   // A re-run with nothing to file: its run is done (its result, `reimport`
   // included, is on the run), not left hanging with a room that says nothing
@@ -441,6 +450,15 @@ export async function runImportCorpusJob(
       res.proposalId
     );
     if (owner && owner !== runSessionId) {
+      // Where the work is, for the run's next move (finding 9ac8772b).
+      const markReplaced =
+        deps.markReplaced ??
+        (await import("./run-replaced.js")).markRunReplaced;
+      await markReplaced({
+        sessionId: runSessionId,
+        userId: p.userId,
+        replacedBy: { sessionId: owner, reason: "deduplicated" },
+      });
       await closeRun(
         runSessionId,
         p.userId,

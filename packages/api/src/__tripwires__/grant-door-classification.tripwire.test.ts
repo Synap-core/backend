@@ -68,6 +68,7 @@ import { readFileSync } from "fs";
 import { join } from "path";
 import {
   appPersonWriteAllowed,
+  GRANT_DESTRUCTIVE_REST_WRITES,
   GRANT_OWNER_WIDE_REST_DOORS,
   GRANT_OWNER_WIDE_REST_WRITES,
   GRANT_REST_GET_READS,
@@ -206,6 +207,9 @@ const GATED_WRITE_ROUTES: Readonly<Record<string, Gate>> = {
   // rest/focus-sessions.ts — a run claim needs the key's session update right
   // where the session counts (the PATCH door's check).
   "POST /focus-sessions/:id/run-claim": "grantWriteDenial",
+  // The GitHub pass (design 2763e190 G2b) leads to writes on the session's
+  // work: the claim's check, before the live-run check.
+  "POST /focus-sessions/:id/github-pass": "grantWriteDenial",
 };
 
 const ID = "3f2a1b4c-5d6e-4f70-8192-a3b4c5d6e7f8";
@@ -329,6 +333,7 @@ describe("Hub REST route classes (derived from the served routes)", () => {
         (r) => !served(["GET", ...NON_GET], r)
       ),
       ...GRANT_OWNER_WIDE_REST_WRITES.filter((r) => !served(NON_GET, r)),
+      ...GRANT_DESTRUCTIVE_REST_WRITES.filter((r) => !served(NON_GET, r)),
     ].map(String);
     expect(stale).toEqual([]);
   });
@@ -356,6 +361,16 @@ const GATED_ELSEWHERE: Readonly<
     load: () => import("../services/whiteboards/place-on-board.js"),
     why: "whiteboard.place / update_shapes / delete_shapes through checkPermissionOrPropose on the board's own room floor, shared with MCP synap_place_on_board",
   },
+  "POST /whiteboards/placements": {
+    via: "placeOnBoard",
+    load: () => import("../services/whiteboards/place-on-board.js"),
+    why: "the place door naming the board by its place: the same placeOnBoard (whiteboard.place / update_shapes / delete_shapes through checkPermissionOrPropose), the board made by the first placement through the one resolver",
+  },
+  "POST /boards/resolve": {
+    via: "resolveScopedSurface",
+    load: () => import("../services/whiteboards/scoped-board.js"),
+    why: "the board of a place: the place's read floor (space readable, project visible, the key's binding and grant), then the make bounded by grantWriteDenial (view.create in the place); shared with tRPC views.resolveScopedSurface",
+  },
   "POST /comments": {
     via: "postComment",
     load: () => import("../services/comments/comments.js"),
@@ -365,6 +380,23 @@ const GATED_ELSEWHERE: Readonly<
     via: "setCommentResolved",
     load: () => import("../services/comments/comments.js"),
     why: "an agent is refused; then grantWriteDenial on the key's read right on the object (objectCommentGrant), then the person's author-or-editor rule; shared with tRPC comments.setResolved",
+  },
+  // An agent's personality ask (decision 689e87e9): one proposal each, on the
+  // human-gate floor; shared with MCP synap_create/update/archive_personality.
+  "POST /personalities": {
+    via: "proposePersonalityCreate",
+    load: () => import("../services/personalities/propose-personality.js"),
+    why: "personality.create through checkPermissionOrPropose (always a proposal a person approves), shared with MCP synap_create_personality",
+  },
+  "PATCH /personalities/:slug": {
+    via: "proposePersonalityUpdate",
+    load: () => import("../services/personalities/propose-personality.js"),
+    why: "personality.update through checkPermissionOrPropose (always a proposal a person approves), shared with MCP synap_update_personality",
+  },
+  "POST /personalities/:slug/archive": {
+    via: "proposePersonalityArchive",
+    load: () => import("../services/personalities/propose-personality.js"),
+    why: "personality.archive through checkPermissionOrPropose (always a proposal a person approves), shared with MCP synap_archive_personality",
   },
   "POST /installations/request": {
     via: "requestInstallation",
@@ -762,6 +794,14 @@ const GRANT_CHECKED_DEEPER: Readonly<
     ],
     why: "surface.detach through checkPermissionOrPropose in the service's one gate (an agent's detach is a proposal), shared with tRPC surfaces.detach and MCP synap_attach_surface {detach: true}",
   },
+  "POST /automations/:automationId/move": {
+    chain: [
+      { name: "moveObjectDoor", file: "services/workspace-ops-doors.ts" },
+      { name: "moveToSpace", file: "services/move-to-space.ts" },
+      { name: "gate", file: "services/move-to-space.ts" },
+    ],
+    why: "a move is workspace.update on the destination through checkPermissionOrPropose in the move door's one gate (ADMIN floor: an agent proposes), shared with MCP synap_move_entities automationIds and tRPC automations.move",
+  },
   "POST /proposals/:id/reject": {
     chain: [{ name: "reject", file: "routers/proposals.ts" }],
     why: "proposals.reject asks the key's proposal.reject right first (assertMayDecideProposal), then the proposal's own space through assertCanReviewProposal",
@@ -902,6 +942,7 @@ function trpcCallsOf(source: string): string[] {
 type NonGetClass =
   | "read"
   | "owner-wide"
+  | "destructive"
   | "gated"
   | "gated-trpc"
   | "gated-elsewhere"
@@ -1309,6 +1350,112 @@ describe("Hub REST non-GET routes name their gate (closed by default)", () => {
 });
 
 /**
+ * DESTRUCTIVE doors (finding c26c9a96, 15 Dec 2026): the fence refuses a hard
+ * teardown of a person's data to every credential that is not the person's
+ * own (`destructiveDoorAllowed`; its door rows are in
+ * `_middleware/auth.destructive-doors.test.ts`). The set is DERIVED here from
+ * the served routes: a non-GET route is a teardown when its path has a
+ * `purge` (wipe, reset, destroy, erase, nuke) segment, or its handler calls a
+ * purge helper (`purge…(`) or hard-deletes entities, workspaces, projects or
+ * documents (`.delete(<table>)`). Every teardown must be classified
+ * `destructive`, and every `destructive` route must be a teardown.
+ *
+ * NOT COVERED (stated): the scan reads the handler's own source, one call
+ * deep. A handler that destroys through a service or a tRPC caller is not
+ * seen (`DELETE /projects/:id` → `deleteProject`, one governed row;
+ * `DELETE /capabilities/containers/:id` → `uninstallCapability`); those were
+ * judged by hand in the finding's sweep. A soft delete
+ * (`.set({ deletedAt })`) is not a teardown, by design.
+ */
+const TEARDOWN_SEGMENT = /\/(?:purge|wipe|reset|destroy|erase|nuke)(?:\/|$)/;
+const TEARDOWN_CALL = new RegExp(
+  [
+    // A purge helper (`workspaceRepo.purgeWorkspaceData(…)`), served form too.
+    String.raw`\bpurge[A-Z]\w*\)?\s*\(`,
+    // A hard delete of a person-data table (`tx.delete(entities)`), the
+    // served form included: the test transform rewrites an imported binding
+    // that is a call ARGUMENT as `(0,__vi_import_3__.entities)` (vite
+    // ssrTransform: any identifier whose parent is a CallExpression), so the
+    // table may be wrapped in `(0,` and carry any module prefix.
+    String.raw`\.delete\(\s*(?:\(0,\s*)?(?:[\w$]+\.)?(?:entities|workspaces|projects|documents)\b`,
+  ].join("|")
+);
+function isTeardown(r: { path: string; source: string }): boolean {
+  return TEARDOWN_SEGMENT.test(r.path) || TEARDOWN_CALL.test(r.source);
+}
+
+describe("destructive doors are derived from the served routes", () => {
+  const nonGet = servedRoutes().filter(
+    (r) => r.method !== "GET" && r.method !== "HEAD"
+  );
+  const keyOf = (r: ServedRoute) => `${r.method} ${r.path}`;
+  const classOf = (r: ServedRoute) => hubRouteClass(r.method, concrete(r.path));
+  const teardowns = nonGet.filter(isTeardown);
+
+  it("sees the served writes and the purge doors (non-vacuity)", () => {
+    expect(nonGet.length).toBeGreaterThan(250);
+    expect(teardowns.map(keyOf)).toEqual(
+      expect.arrayContaining([
+        "POST /workspaces/:workspaceId/purge",
+        "POST /projects/:id/purge",
+      ])
+    );
+    // Both by their code, not only by their name.
+    const purgeOf = (path: string) =>
+      nonGet.find((r) => r.method === "POST" && r.path === path)!;
+    for (const path of [
+      "/workspaces/:workspaceId/purge",
+      "/projects/:id/purge",
+    ])
+      expect(TEARDOWN_CALL.test(purgeOf(path).source), path).toBe(true);
+  });
+
+  it("every teardown is classified destructive", () => {
+    expect(
+      teardowns.filter((r) => classOf(r) !== "destructive").map(keyOf),
+      "A served write tears down a person's data: add it to " +
+        "GRANT_DESTRUCTIVE_REST_WRITES (access/grant-door-fence.ts), so only " +
+        "the person's own credential reaches it."
+    ).toEqual([]);
+  });
+
+  it("every destructive route is a served teardown (no class grown by hand)", () => {
+    expect(
+      nonGet
+        .filter((r) => classOf(r) === "destructive" && !isTeardown(r))
+        .map(keyOf)
+    ).toEqual([]);
+    // GET never is: the class is for writes only.
+    expect(
+      servedRoutes()
+        .filter((r) => r.method === "GET")
+        .filter((r) => classOf(r) === "destructive")
+        .map(keyOf)
+    ).toEqual([]);
+  });
+
+  it("self-check: the scan sees a teardown and not a soft delete", () => {
+    const at = (path: string, source: string) => isTeardown({ path, source });
+    expect(at("/x", "await tx.delete(entities).where(w)")).toBe(true);
+    expect(at("/x", "await tx\n  .delete(__vi_import_4__.workspaces)")).toBe(
+      true
+    );
+    // The form the test transform actually serves (an import used as a call
+    // argument): this is what `POST /projects/:id/purge` reads like.
+    expect(
+      at("/x", "await tx.delete((0,__vi_import_4__.entities)).where(w)")
+    ).toBe(true);
+    expect(at("/x", "const r = await repo.purgeWorkspaceData(id)")).toBe(true);
+    expect(at("/spaces/:id/purge", "")).toBe(true);
+    expect(at("/x", "await tx.update(entities).set({ deletedAt: now })")).toBe(
+      false
+    );
+    expect(at("/x", "await db.delete(knowledgeFacts).where(w)")).toBe(false);
+    expect(at("/purgeable", "")).toBe(false);
+  });
+});
+
+/**
  * A1 step 1 (plan a640c5bb, 18 Nov 2026): the Hub fence refuses a person's
  * app token (`app_person`) exactly the routes still in the write baseline,
  * derived from the served routes: every baselined route is refused (at its
@@ -1350,12 +1497,14 @@ describe("the fence refuses a person's app token exactly the unclassified writes
   });
 
   it("rules on the method and the whole path", () => {
-    expect(appPersonWriteAllowed("POST", "/workspaces/ws-1/purge")).toBe(false);
-    expect(appPersonWriteAllowed("post", "/workspaces/ws-1/purge/")).toBe(
+    expect(appPersonWriteAllowed("POST", "/workspaces/ws-1/archive")).toBe(
       false
     );
-    expect(appPersonWriteAllowed("GET", "/workspaces/ws-1/purge")).toBe(true);
-    expect(appPersonWriteAllowed("POST", "/workspaces/ws-1/purge/x")).toBe(
+    expect(appPersonWriteAllowed("post", "/workspaces/ws-1/archive/")).toBe(
+      false
+    );
+    expect(appPersonWriteAllowed("GET", "/workspaces/ws-1/archive")).toBe(true);
+    expect(appPersonWriteAllowed("POST", "/workspaces/ws-1/archive/x")).toBe(
       true
     );
     expect(appPersonWriteAllowed("POST", "/proposals/p-1/approve")).toBe(true);

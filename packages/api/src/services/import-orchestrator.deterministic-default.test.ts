@@ -22,6 +22,16 @@ const h = vi.hoisted(() => ({
   resolveIS: vi.fn(),
 }));
 
+// The vault import's pod reads (projects, held view keys): none here.
+vi.mock("./import/vault-structure-context.js", () => ({
+  readProjectsForModel: async () => [],
+  readVaultStructureContext: async () => ({
+    existingProjects: [],
+    heldViewKeys: new Set<string>(),
+    withheld: { projects: null, views: null },
+  }),
+}));
+
 vi.mock("@synap/database", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   assembleStructureContext: vi.fn(async () => ({
@@ -78,6 +88,9 @@ beforeEach(() => {
       documentCount: 0,
       degradedToNote: 0,
       degradedByProfile: {},
+      extractedDropped: { "section-copy": 0, "no-own-content": 0 },
+      sectionCopiesRemoved: 0,
+      kindCorrected: {},
       sourceDocCount: 0,
       itemsProcessed: 0,
       itemsFailed: 0,
@@ -89,6 +102,7 @@ beforeEach(() => {
       homesByWorkspace: {},
     },
     structureMeta: null,
+    recordSourceFileByRef: new Map(),
   });
   h.enrich.mockReset().mockResolvedValue({ aiTyped: 0 });
   h.tablePlan.mockReset().mockResolvedValue(null);

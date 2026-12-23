@@ -21,7 +21,11 @@ import { useMemo, useState } from "react";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import type { SecretGrantView } from "@synap-core/types/vault";
 import { trpc } from "../../../lib/trpc";
-import { formatRelative, formatTimestamp } from "../../../lib/format";
+import {
+  formatRelative,
+  formatTimestamp,
+  readableError,
+} from "../../../lib/format";
 import { openIn } from "../../../lib/open-in";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { ConfirmModal } from "../../(admin)/components/confirm-modal";
@@ -46,6 +50,8 @@ import {
   usageTarget,
   type SecretListRow,
 } from "./secret-model";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
+import { personError } from "../../_lib/person-error";
 
 /** Latest events in view before "Show all". */
 const ACTIVITY_CAP = 6;
@@ -104,7 +110,7 @@ export function SecretObject({
       setRevoking(null);
       addToast({
         title: t("grants.revokeFailed"),
-        description: err.message,
+        description: readableError(err.message),
         color: "danger",
       });
     },
@@ -139,20 +145,15 @@ export function SecretObject({
       header: {
         kind: "secret",
         title: failed.title,
-        summary: failed.message,
         status: { kind: "down", label: failed.chip },
         breadcrumb: frame.breadcrumb?.(failed.chip),
-        primaryAction: (
-          <Button
-            size="sm"
-            radius="md"
-            variant="flat"
-            onPress={() => void bundle.refetch()}
-          >
-            {t("retry")}
-          </Button>
-        ),
       },
+      children: (
+        <ResourceRowError
+          message={failed.message}
+          onRetry={() => void bundle.refetch()}
+        />
+      ),
     });
   }
 
@@ -195,7 +196,7 @@ export function SecretObject({
               } catch (err) {
                 addToast({
                   title: t("danger.compromised.failed"),
-                  description: (err as Error).message,
+                  description: personError(err),
                   color: "danger",
                 });
                 throw err;
@@ -216,11 +217,11 @@ export function SecretObject({
           await remove.mutateAsync({ id });
           addToast({ title: t("danger.delete.done"), color: "default" });
           await utils.secretsVault.list.invalidate();
-          router.push("/my-vault");
+          router.push("/accounts#secrets");
         } catch (err) {
           addToast({
             title: t("danger.delete.failed"),
-            description: (err as Error).message,
+            description: personError(err),
             color: "danger",
           });
           throw err;
@@ -250,7 +251,6 @@ export function SecretObject({
           ...(data.url
             ? [{ label: t("fact.address"), value: data.url, mono: true }]
             : []),
-          { label: t("fact.id"), value: data.id, mono: true },
         ],
         railLabel: t("activity.title"),
         rail: (
@@ -342,6 +342,7 @@ export function SecretObject({
             </SectionCard>
           </>
         ),
+        advanced: { ids: [{ label: t("fact.id"), value: data.id }] },
         danger,
       })}
 

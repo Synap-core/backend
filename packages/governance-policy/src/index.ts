@@ -45,7 +45,9 @@
  *                                    as 2.08; the `@agent-builds-structure`
  *                                    switch yields its create / activate half.
  *   2.09 (page) agentHtmlPage     → always propose; an agent's executable HTML
- *                                    page through any door. No switch yields it.
+ *                                    page through any door. Only the optimistic
+ *                                    pod's `@internal` row yields it (as it
+ *                                    yields the rest of 2.09).
  *   2.075 HUMAN-ONLY LIFECYCLE    → always propose; a move into a person-only
  *                                    status (a deal "won").
  *   2.076 SESSION BIRTH REOPENS   → always propose; a session started on a
@@ -58,10 +60,10 @@
  *   2.5 DESTRUCTIVE_ACTIONS hard floor → always propose (delete/archive/purge/
  *                                    merge), regardless of ANY override rung
  *                                    below (ownership, rules, DEFAULT_AUTO_APPROVE,
- *                                     capability governance). EXCEPTION: caller
- *                                     opts in via `allowDestructiveAutoApprove`
- *                                     (the future "Crazy" mode; no production
- *                                     caller sets it today) — see below.
+ *                                     capability governance). Its ONE yield:
+ *                                     the optimistic pod (`@internal`,
+ *                                     `floorsYield.internal`) for a soft
+ *                                     delete / archive (`isSoftDestroyWrite`).
  *   2.55 UNTRUSTED ORIGIN         → propose (tighten-only): a write whose acting
  *                                    channel origin is not owner-trusted
  *                                    (EXTERNAL / bridge / `source`-produced) is
@@ -120,6 +122,12 @@
 // ---------------------------------------------------------------------------
 
 import { GOVERNANCE_POLICY_SENTENCES } from "@synap-core/types/proposals";
+import {
+  ACT_TYPE_BY_DOOR,
+  isIrreversibleActType,
+  isIrreversibleWrite,
+  type ActType,
+} from "@synap-core/types/act-types";
 import {
   GRANT_ACTIONS,
   patternMatches,
@@ -288,6 +296,14 @@ export {
 export const NAMED_RULE_ONLY_EVENT_KEYS = [
   "capability.run",
   "focus_session.grant_capability",
+  // An automation's outward steps, judged under the rules of the agent whose
+  // automation it is (`guardAgentOutwardEffect`, @synap/jobs): a webhook or a
+  // `fetch` POST, and a channel post into an EXTERNAL channel. Only these
+  // guards resolve these keys; the confused-deputy guard on the same keys
+  // force-proposes above this rung, so it is unchanged. Since act types they
+  // are `send_outside`: rung 2.52 floors them before any rule, named or not.
+  "webhook.send",
+  "channel_message.send",
 ] as const;
 
 export function isNamedRuleOnlyWrite(eventKey: string): boolean {
@@ -496,21 +512,6 @@ export function classifySettingSensitivity(input: {
 }
 
 /**
- * The ONE canonical reader of `workspaces.settings.governanceMode`, for
- * display (`getEffectiveGovernance`); no rung of the ladder reads the mode.
- * Structurally typed (not `WorkspaceSettings`) so this dependency-free package
- * never has to import a database schema type. Unrecognized/absent values
- * normalize to "standard" (the canonical default).
- */
-export function getWorkspaceGovernanceMode(
-  settings: { governanceMode?: unknown } | null | undefined
-): "standard" | "agent-owned" {
-  return settings?.governanceMode === "agent-owned"
-    ? "agent-owned"
-    : "standard";
-}
-
-/**
  * Administrative actions that ALWAYS require a proposal, regardless of
  * auto-approve overrides, the writesRequireProposal flag, or the whitelist.
  * Even a twin agent (writesRequireProposal=false) must propose these.
@@ -647,6 +648,14 @@ export const ADMIN_ACTIONS_LIVE: readonly GateEventKey[] = [
   // principal the ability to read a secret's plaintext — a SCOPE CHANGE over a
   // credential, so no rule / autoApproveFor entry may lift it for an agent.
   "vault.grant",
+  // RBAC roles. Real gate: `routers/roles.ts` passes `role` + create /
+  // update. A role IS the permission table (which actions each member of a
+  // space may take), so writing one is a SCOPE CHANGE over every member that
+  // holds it: an admin act that asks in every pod mode (founder, 17 Dec 2026).
+  // Before, its reach read `schema`, so the optimistic pod's `@internal` row
+  // would have applied an agent's role write with no person asked.
+  "role.create",
+  "role.update",
 ];
 
 /**
@@ -827,6 +836,23 @@ export const HUMAN_GATE_EVENT_KEYS: readonly string[] = [
   // cdc41c35, 61ed6cb5).
   "tool.create" satisfies GateEventKey,
   "workspace.adopt" satisfies GateEventKey,
+  // CONNECT ACTS (founder decision 2, permission wave 19 Dec 2026: connect,
+  // share and member acts by an AI are always a proposal the person
+  // approves, never a refusal). The AI preset now HOLDS them
+  // (`AI_PRESET_ALWAYS_ASKS`, @synap-core/types/grants), so this floor is
+  // what keeps them asking: wiring a room to an outside service, unwiring
+  // it, opening an outside conversation. Sharing and membership are already
+  // floored at rung 2 (ADMIN_ACTIONS_LIVE), connecting an app above.
+  "channel.bind" satisfies GateEventKey,
+  "channel.unbind" satisfies GateEventKey,
+  "channel.create_external" satisfies GateEventKey,
+  // PERSONALITIES (founder, 22 Dec 2026, decision 689e87e9, option A): a
+  // personality's instructions are prompt text every agent that wears it
+  // follows. An agent may only PROPOSE creating, editing or archiving one;
+  // no grant, rule, posture or optimistic pod (`@internal`) applies it.
+  "personality.create" satisfies GateEventKey,
+  "personality.update" satisfies GateEventKey,
+  "personality.archive" satisfies GateEventKey,
 ];
 
 /** `${targetType}.${proposalType}` for a direct proposal door. */
@@ -958,7 +984,7 @@ export const AGENT_STRUCTURE_DOOR_CLASS = {
   "cell/update": "widenable", // config patch of an existing placement
   "playbook/run": "widenable", // runs an existing playbook
   // Outside D1/D2 — open questions in plans/reports/door-g.md.
-  "workspace/configure_public_projection": "widenable",
+  "workspace/configure_public_projection": "other-floor", // 2.52 irreversible (publish)
   "workspace/declare_source": "widenable",
   // Filling a space's need (0426): which provider every run of the space uses.
   "workspace/bind_need": "widenable",
@@ -1256,8 +1282,10 @@ export function isBlockedFilesystemPath(path: string): boolean {
 }
 
 /**
- * Glob match for action patterns: exact, "<subject>.*" prefix, or the
- * {@link REVERSIBLE_CLASS_PATTERN} class (every easily-reversible write).
+ * Glob match for action patterns: exact, "<subject>.*" prefix, the
+ * {@link REVERSIBLE_CLASS_PATTERN} class (every easily-reversible write), or
+ * the {@link INTERNAL_CLASS_PATTERN} class (every write that stays inside the
+ * pod: the optimistic pod).
  */
 export function matchesActionPattern(
   eventKey: string,
@@ -1279,17 +1307,19 @@ export function findMatchingPattern(
   return patterns.find((pattern) =>
     pattern === REVERSIBLE_CLASS_PATTERN
       ? isReversibleWrite(eventKey)
-      : // The own-organise class covers a write only when its DOOR proved the
-        // subjects are the agent's own fresh work (`ownWorkOrganise`) — a fact
-        // no list can see. `resolveGovernanceRule` matches it with that fact;
-        // a whitelist or glob naming it matches nothing.
-        pattern === OWN_ORGANISE_CLASS_PATTERN ||
-          // A floor switch only lets a floor yield; it never matches a write.
-          (FLOOR_CLASS_PATTERNS as readonly string[]).includes(pattern)
-        ? false
-        : pattern.endsWith(".*")
-          ? eventKey.startsWith(pattern.slice(0, -1))
-          : eventKey === pattern
+      : pattern === INTERNAL_CLASS_PATTERN
+        ? isInternalClassWrite(eventKey)
+        : // The own-organise class covers a write only when its DOOR proved the
+          // subjects are the agent's own fresh work (`ownWorkOrganise`) — a fact
+          // no list can see. `resolveGovernanceRule` matches it with that fact;
+          // a whitelist or glob naming it matches nothing.
+          pattern === OWN_ORGANISE_CLASS_PATTERN ||
+            // A floor switch only lets a floor yield; it never matches a write.
+            (FLOOR_CLASS_PATTERNS as readonly string[]).includes(pattern)
+          ? false
+          : pattern.endsWith(".*")
+            ? eventKey.startsWith(pattern.slice(0, -1))
+            : eventKey === pattern
   );
 }
 
@@ -1738,18 +1768,16 @@ export interface AgentPolicyInput {
   floorsYield?: {
     agentDefinesKinds?: boolean;
     agentBuildsStructure?: boolean;
+    /**
+     * The pod's `@internal` row is on (the optimistic pod,
+     * {@link INTERNAL_CLASS_PATTERN}). It yields the floors no other switch
+     * yields, for the writes the class opens: the rest of rung 2.09
+     * ({@link INTERNAL_YIELDS_STRUCTURE_EVENT_KEYS}), 2.09 (page), and 2.5 for
+     * a soft delete or archive ({@link isSoftDestroyWrite}). Never a purge,
+     * a merge or a hard delete.
+     */
+    internal?: boolean;
   };
-  /**
-   * Explicit opt-in that lets a DESTRUCTIVE action (delete/archive/purge/merge)
-   * be resolved to "execute" by a downstream override rung (ownership, a
-   * governance rule, DEFAULT_AUTO_APPROVE, capability governance). Absent/false
-   * (the default) → destructive actions ALWAYS propose, mirroring the
-   * ADMIN_ACTIONS hard floor. This is the raw escape hatch for a future
-   * "Crazy" mode, which is not yet first-class on the agent/workspace record.
-   * TODO: wire to a first-class Crazy mode instead of a raw boolean once one
-   * becomes a persisted, resolvable setting.
-   */
-  allowDestructiveAutoApprove?: boolean;
   /**
    * The resolved `governance_rules` store verdict for this
    * (principal, scope, target) tuple — rung 2.8. Resolved by the caller
@@ -1802,6 +1830,9 @@ export interface AgentPolicyInput {
    * (`runPlaybook`, `metadata.heldRun`) and only the person's accept starts it.
    * That accept IS the ask, so the plain default (rung 9) yields to it instead
    * of filing a second one; every floor and rule above still decides first.
+   * An agent's SAFE run carries it too (the run door's `safeRun`): the default
+   * yields, and the run starts at once instead of waiting (founder decision
+   * 6207d8da, 22 Dec 2026).
    * Honoured only for {@link HELD_DRAFT_EVENT_KEYS}; set server-side by the
    * door that holds the draft, never from a request.
    */
@@ -1812,7 +1843,10 @@ export interface AgentPolicyInput {
    * agent's "writes need approval" switch (rung 5) yield to the held draft
    * too: the accept is the ask it wants. A one-shot run (`executor:
    * "generate"`) is NOT held — `runPlaybook` makes its model call at once —
-   * so the door leaves this unset and rung 5 still proposes it. Every floor
+   * so the door leaves this unset and rung 5 still proposes it. Nor is a SAFE
+   * run (founder decision 6207d8da, 22 Dec 2026: the pod's own data and AI,
+   * no outside tool, hand-off or nested playbook), which starts at once:
+   * under the plain default it executes, and rung 5 still proposes it. Every floor
    * and rule above 5 still decides first, and the channel (7) still tightens.
    * Server-set by the door, never from a request; absent = not held whole.
    */
@@ -2217,6 +2251,12 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
       (AGENT_BUILDS_STRUCTURE_EVENT_KEYS as readonly string[]).includes(
         eventKey
       )
+    ) &&
+    !(
+      input.floorsYield?.internal === true &&
+      (INTERNAL_YIELDS_STRUCTURE_EVENT_KEYS as readonly string[]).includes(
+        eventKey
+      )
     )
   ) {
     return {
@@ -2226,9 +2266,9 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
     };
   }
   // 2.09 (page) — an agent's executable HTML page, through any door: the
-  // floor `cell/create` gives an agent's cell (decision D1 default). Never
-  // yields to the pod's switch, as `cell/create` does not.
-  if (input.agentHtmlPage === true) {
+  // floor `cell/create` gives an agent's cell (decision D1 default). Only the
+  // optimistic pod's `@internal` row yields it, as it yields `cell/create`.
+  if (input.agentHtmlPage === true && input.floorsYield?.internal !== true) {
     return {
       verdict: "propose",
       reason: PROPOSE_REASON.AGENT_STRUCTURE_WRITE,
@@ -2315,17 +2355,48 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
   // capability governance (rung 2.7), or DEFAULT_AUTO_APPROVE (rung 8).
   // Without this floor, an operator rule on a broad pattern like "entity.*"
   // or "*" would silently auto-approve deletes/merges.
-  // EXCEPTION: `allowDestructiveAutoApprove` is the raw opt-in for the future
-  // "Crazy" mode. Default (absent/false) → always propose.
-  // TODO: wire to a first-class Crazy mode instead of a raw boolean.
+  // ITS ONE YIELD (the archive split, founder 17 Dec 2026): the optimistic
+  // pod (`floorsYield.internal`) yields it for a soft delete or an archive
+  // ONLY (typed reach `destroy-soft`: the row stays and is restored). A purge,
+  // a merge and a hard delete keep it in every mode. It replaced the raw
+  // "Crazy mode" opt-in no caller ever set.
   if (
     isDestructiveAction(action) &&
-    input.allowDestructiveAutoApprove !== true
+    !(input.floorsYield?.internal === true && isSoftDestroyWrite(eventKey))
   ) {
     return {
       verdict: "propose",
       reason: PROPOSE_REASON.DESTRUCTIVE_HARD_FLOOR,
       reasonCode: "DESTRUCTIVE_HARD_FLOOR",
+    };
+  }
+
+  // 2.52 IRREVERSIBLE ACT FLOOR (act types, founder plan f051d7d0, 17 Dec
+  // 2026). A write whose act type the pod cannot take back (send outside, pay,
+  // publish, delete for good: `@synap-core/types/act-types`) always proposes.
+  // Keyed on the event key alone, so it is a non-widenable floor
+  // (`nonWidenableFloorFor` derives it), and ABOVE every path that can
+  // execute: by-kind (2.6), the rules store (2.8: a named rule, a class row, a
+  // posture), the lifecycle default (2.85), ownership (3), the default
+  // auto-approve list (8) and the held draft (9). No pod switch
+  // (`floorsYield`) yields it: "never silent". An unclassified key (a read, a
+  // legacy alias) has no act type and passes; every governed door is
+  // classified (`act-types.tripwire.test.ts`).
+  // THE ONE PATH IT DOES NOT JUDGE YET: a `capability.run` that carries its
+  // capability's own governance (the capability gate, rung 2.7). Every
+  // outside message (`gateMessagingSend`) and connected-service verb goes
+  // there, and a person's "auto" approval row naming the verb still runs it.
+  // Its act type is its VERB's (a Gmail send, a compute spend), which only the
+  // gate can read; classifying verbs there is the next lane (it stops live
+  // approval rows, so it waits on the founder's answer).
+  if (
+    isIrreversibleWrite(eventKey) &&
+    !(eventKey === "capability.run" && input.capabilityGovernance != null)
+  ) {
+    return {
+      verdict: "propose",
+      reason: PROPOSE_REASON.IRREVERSIBLE_ACT,
+      reasonCode: "IRREVERSIBLE_ACT",
     };
   }
 
@@ -2749,12 +2820,17 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "installation/request": "disruptive", // effect: install steps run on a person's computer
   "context/link": "reversible",
   "document/create": "reversible",
+  // A document's delete (soft: `deleted_at`, recoverable for 30 days): an
+  // agent only ever PROPOSES it, as it does `entity/delete`.
+  "document/delete": "disruptive", // destroy
   "document/section_update": "reversible", // version history restores it
   "document/session_narrative_update": "reversible",
   "document/refresher_section_update": "reversible", // version history restores it
   "document/update": "reversible", // version history restores it
   "entity/create": "reversible",
   "entity/delete": "disruptive", // destroy
+  // Delete for good (founder decision 3, 19 Dec 2026): no row is left to undo.
+  "entity/purge": "disruptive", // destroy, permanent
   "entity/renderer.set": "reversible", // one record's view
   // Undoing a restore is a delete, which an agent can only propose: not
   // cheaply reversible by the actor, so an agent's restore proposes, as its
@@ -2784,6 +2860,11 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "library/organize": "disruptive",
   "messaging/delete_account": "disruptive", // destroy: removes the account at the provider
   "messaging/import_history": "disruptive", // effect: reads every chat of an account into people's channels
+  // A personality's instructions are prompt text agents wear (gov). Archiving
+  // one keeps the row (destroy-soft). All three always ask (2.05).
+  "personality/archive": "disruptive", // destroy (soft)
+  "personality/create": "disruptive", // gov
+  "personality/update": "disruptive", // gov
   "playbook/archive": "disruptive", // destroy
   "playbook/create": "disruptive", // struct (2.09)
   "playbook/promote": "disruptive", // struct (2.09)
@@ -2810,9 +2891,9 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "relation/expose": "disruptive", // scope (ADMIN)
   "relation/update": "reversible",
   "relation_def/create": "disruptive", // schema
-  "role/create": "disruptive", // schema
+  "role/create": "disruptive", // scope (ADMIN): the RBAC permission table
   "role/delete": "disruptive", // destroy
-  "role/update": "disruptive", // schema
+  "role/update": "disruptive", // scope (ADMIN)
   "rule/create": "disruptive", // gov: a standing instruction to agents
   "rule/update": "disruptive", // gov
   "share/create": "disruptive", // scope (ADMIN)
@@ -2880,6 +2961,365 @@ export function isReversibleWrite(eventKey: string): boolean {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// REACH — WHERE a gate door's write lands (typed, one per door)
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * WHERE a write reaches, the second axis beside reversibility. The class
+ * above says whether a write is cheap to undo; the reach says what it touches.
+ * They are independent: `entity/restore` stays inside the pod yet is
+ * disruptive, `facet/detach` is reversible and internal.
+ *
+ *   internal     — the pod's own records (create, edit, link, arrange)
+ *   struct       — what the pod DOES or how it is organised (automations,
+ *                  playbooks, cells, spaces, projects, surfaces)
+ *   schema       — what the pod can HOLD (kinds, roles, fields, relation types)
+ *   effect       — a run or side effect inside the pod a person experiences
+ *                  (a run starts, another agent starts or stops, a shell)
+ *   outward      — leaves the pod: an outside channel, a bridge, a provider
+ *                  import, a computer install, a message read outside
+ *   egress       — a new ABILITY to act outside (tools, skills, capabilities)
+ *   scope        — widens who can see or act (members, shares, keys, filing)
+ *   gov          — how agents are governed or instructed (rules)
+ *   destroy-soft — delete / archive that keeps the row (restorable)
+ *   destroy-hard — delete / merge with no recoverable row, or not verified
+ *                  to keep one (fail closed)
+ *
+ * TYPED, NOT A COMMENT. These were comment groups on
+ * {@link REVERSIBILITY_DOOR_CLASS}; a class row that opens "everything
+ * internal" must never pick up an outward or scope door by accident (H3 of the
+ * Simple/Careful research). `satisfies Record<GateWriteDoor, DoorReach>`
+ * makes a new door nobody gave a reach fail to compile; the tripwire in
+ * `door-reach.test.ts` pins the derived constraints (a destructive action is
+ * a destroy reach, a reversible door is internal, a floored structure door is
+ * struct, the schema floor is schema).
+ *
+ * Read by two decisions: the agent postures (`postures.ts`), which derive
+ * their coverage from {@link POD_CLASS_REACHABLE_EVENT_KEYS}, and the
+ * optimistic pod's `@internal` row ({@link INTERNAL_CLASS_EVENT_KEYS},
+ * {@link isSoftDestroyWrite}).
+ */
+export const DOOR_REACHES = [
+  "internal",
+  "struct",
+  "schema",
+  "effect",
+  "outward",
+  "egress",
+  "scope",
+  "gov",
+  "destroy-soft",
+  "destroy-hard",
+] as const;
+export type DoorReach = (typeof DOOR_REACHES)[number];
+
+export const GATE_DOOR_REACH = {
+  "a2ai/join": "scope", // an agent joins a room
+  "agent/updateCapabilities": "scope",
+  "agentTemplate/update": "effect", // what a computer runs, which skills agents get
+  "aiProvider/create": "scope",
+  "aiProvider/delete": "destroy-hard",
+  "aiProvider/update": "scope",
+  "apiKey/create": "scope",
+  "apiKey/delete": "destroy-hard",
+  "apiKey/update": "scope",
+  "app/connect": "scope",
+  "artifact/create": "internal",
+  "artifact/setState": "internal",
+  "automation/activate": "struct",
+  "automation/archive": "destroy-soft", // the row stays
+  "automation/create": "struct",
+  "automation/delete": "destroy-hard",
+  "automation/execute": "effect", // runs steps now
+  "automation/update": "struct",
+  "bento/arrange": "internal",
+  "capability/attach": "egress",
+  "capability/create": "egress",
+  "capability/renderer.set": "struct",
+  "cell/create": "struct",
+  "cell/define": "struct",
+  "cell/install": "struct",
+  "cell/retire": "struct",
+  "cell/update": "internal",
+  "channel/bind": "outward", // wires a room to an outside bridge
+  "channel/create_branch": "struct",
+  "channel/create_external": "outward",
+  "channel/delete_external": "destroy-hard", // removed at the provider
+  "channel/merge_branch": "destroy-hard",
+  "channel/unbind": "scope",
+  "command/execute": "effect", // a shell
+  "installation/request": "outward", // install steps run on a person's computer
+  "context/link": "internal",
+  "document/create": "internal",
+  "document/delete": "destroy-soft", // soft delete (`deleted_at`), restorable for 30 days
+  "document/section_update": "internal",
+  "document/session_narrative_update": "internal",
+  "document/refresher_section_update": "internal",
+  "document/update": "internal",
+  "entity/create": "internal",
+  "entity/delete": "destroy-soft", // soft delete, restorable until purge
+  // The purge itself: the row and its documents are gone. Never yields to the
+  // optimistic pod's `@internal` row (`isSoftDestroyWrite` reads soft only).
+  "entity/purge": "destroy-hard",
+  "entity/renderer.set": "internal",
+  "entity/restore": "internal",
+  "entity/update": "internal",
+  "entity/update_pack": "internal",
+  "entity/transition": "internal",
+  "facet/attach": "internal",
+  "facet/detach": "internal",
+  "facet/update": "internal",
+  "focus_session/assign_agent": "effect",
+  "focus_session/remove_agent": "effect",
+  "focus_session/orchestrate": "effect",
+  "focus_session/create": "internal",
+  "focus_session/grant_capability": "egress",
+  "focus_session/update": "internal",
+  "knowledgeKey/create": "internal",
+  "link/create": "internal",
+  "link/delete": "destroy-hard",
+  "library/organize": "struct",
+  "messaging/delete_account": "destroy-hard",
+  "messaging/import_history": "outward", // reads an outside account's chats in
+  // A personality is a standing instruction agents wear (as a rule is).
+  "personality/archive": "destroy-soft", // the row stays
+  "personality/create": "gov",
+  "personality/update": "gov",
+  "playbook/archive": "destroy-soft",
+  "playbook/create": "struct",
+  "playbook/promote": "struct",
+  "playbook/run": "effect",
+  "playbook/set_run_choice": "struct",
+  "playbook/update": "struct",
+  "playbook_run/update": "internal",
+  "proactive/recap": "outward", // a message is read, not undone
+  "profile/create": "schema",
+  "profile/grant_access": "scope",
+  "profile/change_scope": "scope",
+  "profile/renderer.set": "struct",
+  "project/create": "struct",
+  "project/delete": "destroy-hard",
+  "project/file_entities": "scope", // exposes records to members
+  "project/instantiate_from_playbook": "struct",
+  "project/spawn_from_session": "struct",
+  "project/update": "scope", // one patch can move its home
+  "projectMember/create": "scope",
+  "property_def/create": "schema",
+  "property_def/update": "schema",
+  "relation/create": "internal",
+  "relation/delete": "destroy-hard", // a hard delete today
+  "relation/expose": "scope",
+  "relation/update": "internal",
+  "relation_def/create": "schema",
+  // `routers/roles.ts`: the RBAC roles, who may do what. An admin act
+  // (founder, 17 Dec 2026: admin asks in every mode), never the schema reach
+  // `@internal` opens; floored at rung 2 (ADMIN_ACTIONS_LIVE).
+  "role/create": "scope",
+  "role/delete": "destroy-hard",
+  "role/update": "scope",
+  "rule/create": "gov",
+  "rule/update": "gov",
+  "share/create": "scope",
+  "skill/create": "egress",
+  "skill/delete": "destroy-hard",
+  "skill/update": "egress",
+  "surface/attach": "struct",
+  "surface/create": "struct",
+  "surface/detach": "struct",
+  "tool/create": "egress",
+  "tool/delete": "destroy-hard",
+  "tool/provisionWebhook": "scope", // mints the secret inbound URL
+  "tool/setAuthBinding": "egress",
+  "tool/update": "egress",
+  "track/assign_agent": "effect",
+  "track/create": "struct",
+  "track/update": "internal",
+  "vault/grant": "scope",
+  "view/create": "internal",
+  "view/update": "internal",
+  "view/updateContent": "internal",
+  "whiteboard/place": "internal",
+  "whiteboard/update_shapes": "internal",
+  "whiteboard/delete_shapes": "destroy-hard",
+  "widget/register": "struct",
+  "workspace/adopt": "scope",
+  "workspace/archive": "destroy-soft",
+  "workspace/configure_public_projection": "scope", // public
+  "workspace/create": "struct",
+  "workspace/declare_source": "scope",
+  "workspace/bind_need": "scope",
+  "workspace/delete": "destroy-hard",
+  "workspace/restore": "scope",
+  "workspace/update": "scope",
+  "workspaceMember/add": "scope",
+  "workspaceMember/remove": "scope",
+  "workspaceMember/updateRole": "scope",
+} as const satisfies Record<GateWriteDoor, DoorReach>;
+
+/** The reach of a gate door. */
+export function doorReach(door: GateWriteDoor): DoorReach {
+  return GATE_DOOR_REACH[door];
+}
+
+/**
+ * The reaches a POD-WIDE CLASS ROW opens: `@reversible` (internal),
+ * `@own-organise` (its own closed list, below), the two floor families
+ * (struct, schema), and the optimistic pod's `@internal` (internal, struct,
+ * schema, and soft deletes with Undo: plan bae93631 §3, founder 15 Dec 2026;
+ * plus rules and skills by name, {@link INTERNAL_CLASS_PATTERN}). Every other
+ * reach stays behind a floor or a rule that names the write. Read by the
+ * agent postures: a stricter agent must take back every write one of these
+ * rows could open for it.
+ */
+export const POD_CLASS_REACHES = [
+  "internal",
+  "struct",
+  "schema",
+  "destroy-soft",
+] as const satisfies readonly DoorReach[];
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE OPTIMISTIC POD — `@internal` (founder, 17 Dec 2026)
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * "By default no friction for a person creating and using the pod: we take as
+ * a principle that the AI will do the right things, and we only gate what has
+ * real impact: sending data to a tool, or a write whose reactions reach
+ * outside." Built on the accepted Simple/Careful design: ONE `governance_rules`
+ * class row (principal any, scope pod, action, this pattern), the mode derived
+ * from the rows, never a `*` rule.
+ *
+ * On (an active `auto` row), the row does two things, both for the writes it
+ * opens and only for an attributed agent:
+ *   - at rung 2.8 it matches them like `@reversible` (ranked like a glob, so a
+ *     person's more specific rule, an agent's posture and a person's Never all
+ *     outrank it; `resolveGovernanceRule`);
+ *   - it yields the floors NO other switch yields
+ *     (`AgentPolicyInput.floorsYield.internal`): the rest of 2.09 (automation
+ *     and playbook edits, cells, renderer promotion), 2.09 (page), and 2.5 for
+ *     a soft delete or an archive. The two floor families keep their own
+ *     switches (`@agent-defines-kinds`, `@agent-builds-structure`), which the
+ *     optimistic preset turns on beside it, so each switch under "Advanced"
+ *     still says what it does.
+ *
+ * Every floor that stays a person's in every mode still returns first: admin
+ * (members, roles, keys, AI providers), human gates (connecting apps and
+ * agents, installs, tools), the shell, the done/lost and person-only status
+ * floors, forced proposals (scope or kind change, criteria, a possible twin),
+ * the outward floor (capability runs, sends) and a person's Never.
+ */
+export const INTERNAL_CLASS_PATTERN = "@internal";
+
+/** The typed reaches `@internal` opens: what stays inside the pod. */
+export const INTERNAL_CLASS_REACHES = POD_CLASS_REACHES;
+
+/**
+ * Doors OUTSIDE those reaches the class opens by name (founder brief, 17 Dec
+ * 2026: "kinds, fields, rules, skills"): a standing instruction to agents
+ * (`gov`) and a skill (`egress`, which the born-on rule still judges: only
+ * prose and code that reaches nothing outside turn on without a person).
+ * Tools, capabilities and grants stay out.
+ */
+const INTERNAL_CLASS_NAMED_DOORS = [
+  "rule/create",
+  "rule/update",
+  "skill/create",
+  "skill/update",
+] as const satisfies readonly GateWriteDoor[];
+
+/**
+ * Doors INSIDE those reaches the class never opens:
+ *   - who runs the person's work from now on (run choice v3, decision D7) is
+ *     theirs to approve;
+ *   - archiving a personality (what agents wear is a person's to change,
+ *     decision 689e87e9);
+ *   - installing a marketplace cell type: an install, which asks in every
+ *     mode (founder brief, 17 Dec 2026: "installs" are an always-ask floor).
+ */
+const INTERNAL_CLASS_WITHHELD_DOORS = [
+  "playbook/set_run_choice",
+  "cell/install",
+  // Archiving a personality takes away what agents wear: a person's act in
+  // every mode (floored at 2.05, HUMAN_GATE_EVENT_KEYS).
+  "personality/archive",
+] as const satisfies readonly GateWriteDoor[];
+
+/** The event keys the `@internal` class row opens. DERIVED from the reach. */
+export const INTERNAL_CLASS_EVENT_KEYS: readonly string[] = (
+  Object.keys(GATE_DOOR_REACH) as GateWriteDoor[]
+)
+  .filter(
+    (door) =>
+      ((INTERNAL_CLASS_REACHES as readonly DoorReach[]).includes(
+        GATE_DOOR_REACH[door]
+      ) ||
+        (INTERNAL_CLASS_NAMED_DOORS as readonly GateWriteDoor[]).includes(
+          door
+        )) &&
+      !(INTERNAL_CLASS_WITHHELD_DOORS as readonly GateWriteDoor[]).includes(
+        door
+      )
+  )
+  .map((door) => door.replace("/", "."));
+
+/** Is this event key one the `@internal` class row opens? Fail-closed. */
+export function isInternalClassWrite(eventKey: string): boolean {
+  return INTERNAL_CLASS_EVENT_KEYS.includes(eventKey);
+}
+
+/**
+ * A soft delete or an archive: a gate door whose typed reach is
+ * `destroy-soft` (the row stays, restorable). The only destructive writes the
+ * optimistic pod yields rung 2.5 for; a purge, a merge and every
+ * `destroy-hard` door keep the floor. Fail-closed for any other key.
+ */
+export function isSoftDestroyWrite(eventKey: string): boolean {
+  const door = eventKey.replace(".", "/");
+  return (
+    Object.hasOwn(GATE_DOOR_REACH, door) &&
+    GATE_DOOR_REACH[door as GateWriteDoor] === "destroy-soft" &&
+    isInternalClassWrite(eventKey)
+  );
+}
+
+/**
+ * The rung-2.09 keys `@internal` yields: the floored structure doors the class
+ * opens that the `@agent-builds-structure` switch does not already yield
+ * (automation and playbook edits, playbook promotion, cells, renderer
+ * promotion, `widget/register`). DERIVED, both spellings.
+ */
+export const INTERNAL_YIELDS_STRUCTURE_EVENT_KEYS: readonly GateEventKey[] = (
+  Object.keys(AGENT_STRUCTURE_DOOR_CLASS) as StructureDoor[]
+)
+  .filter(
+    (door) =>
+      AGENT_STRUCTURE_DOOR_CLASS[door] === "floored" &&
+      !(BUILDS_STRUCTURE_DOORS as readonly string[]).includes(door) &&
+      isInternalClassWrite(door.replace("/", "."))
+  )
+  .flatMap(structureDoorEventKeys);
+
+/** The doors an executable HTML page can come through (`writesHtmlPage`). */
+const HTML_PAGE_EVENT_KEYS = [
+  "document.create",
+  "surface.create",
+  "whiteboard.place",
+] as const;
+
+/**
+ * Does the `@internal` row decide a floor of this write (so its state must be
+ * read for `floorsYield.internal`)? Read by the resolver only for these keys.
+ */
+export function internalYieldsFloorOf(eventKey: string): boolean {
+  return (
+    (INTERNAL_YIELDS_STRUCTURE_EVENT_KEYS as readonly string[]).includes(
+      eventKey
+    ) ||
+    isSoftDestroyWrite(eventKey) ||
+    (HTML_PAGE_EVENT_KEYS as readonly string[]).includes(eventKey)
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // ORGANISING ITS OWN FRESH WORK (FB1020 B3, founder 2026-10-21)
 // ═══════════════════════════════════════════════════════════════════════════
 /**
@@ -2908,6 +3348,17 @@ export function isReversibleWrite(eventKey: string): boolean {
  */
 export const OWN_ORGANISE_CLASS_PATTERN = "@own-organise";
 
+/**
+ * Every pod-wide CLASS pattern: each one row a Settings switch owns, never a
+ * rule a list mirror, a backfill or a person's rule editor writes or revokes.
+ */
+export const POD_CLASS_PATTERNS = [
+  REVERSIBLE_CLASS_PATTERN,
+  OWN_ORGANISE_CLASS_PATTERN,
+  INTERNAL_CLASS_PATTERN,
+  ...FLOOR_CLASS_PATTERNS,
+] as const;
+
 /** The writes the class may cover — each door proves its own subjects. */
 export const OWN_ORGANISE_EVENT_KEYS = [
   /** File records into a project (`file-entities.ts`). */
@@ -2922,6 +3373,27 @@ export const OWN_ORGANISE_EVENT_KEYS = [
 export function isOwnOrganiseWrite(eventKey: string): boolean {
   return (OWN_ORGANISE_EVENT_KEYS as readonly string[]).includes(eventKey);
 }
+
+/**
+ * The event keys a pod-wide class row can open: every gate door of a
+ * {@link POD_CLASS_REACHES} reach, every key `@internal` opens (which adds
+ * rules and skills by name), plus the `@own-organise` list (whose
+ * `project.file_entities` is a scope door the class opens only for the agent's
+ * own fresh work). DERIVED: a door joins by its reach.
+ */
+export const POD_CLASS_REACHABLE_EVENT_KEYS: readonly string[] = Array.from(
+  new Set([
+    ...(Object.keys(GATE_DOOR_REACH) as GateWriteDoor[])
+      .filter((door) =>
+        (POD_CLASS_REACHES as readonly DoorReach[]).includes(
+          GATE_DOOR_REACH[door]
+        )
+      )
+      .map((door) => door.replace("/", ".")),
+    ...INTERNAL_CLASS_EVENT_KEYS,
+    ...OWN_ORGANISE_EVENT_KEYS,
+  ])
+);
 
 /**
  * The writes that may land as the person's held DRAFT instead of a proposal
@@ -3050,6 +3522,13 @@ export const GATE_WRITE_DOORS = {
   "installation/request": "gate",
   "context/link": "gate",
   "document/create": "gate",
+  // A document's delete: soft (`documents.deleted_at`, recoverable for 30
+  // days). An agent's is always a proposal (`requestDocumentDelete`, MCP
+  // `synap_delete_document`); approving it runs the same soft delete as the
+  // approver (an owner or space admin). Refused up front for another
+  // object's body and for a document with a live publication. Executor:
+  // `document/delete`.
+  "document/delete": "gate",
   // The session-document section write door (services/session-document). Two
   // keys for one door, chosen server-side: `session_narrative_update` is an
   // agent writing its OWN session's document (the D10 auto rule names it);
@@ -3069,6 +3548,12 @@ export const GATE_WRITE_DOORS = {
   "document/update": "gate",
   "entity/create": "gate+automation",
   "entity/delete": "gate",
+  // Delete for good, by approval only (founder decision 3, 19 Dec 2026): an
+  // AI asks (`requestEntityPurge`, reached through the delete door with
+  // `permanent`); the door files a pending proposal whoever calls it, and
+  // approving it runs the pod admin's permanent delete (`purgeEntityForGood`)
+  // as the approver. Executor: `entity/purge`.
+  "entity/purge": "gate",
   "entity/renderer.set": "gate",
   // `entities.restore`, the undo of `entity/delete`. Executor: `entity/restore`.
   "entity/restore": "gate",
@@ -3129,6 +3614,15 @@ export const GATE_WRITE_DOORS = {
   // who must own it (`routers/proposals/executors/messaging.ts`).
   "messaging/delete_account": "gate",
   "messaging/import_history": "gate",
+  // A PERSONALITY (prompt text an agent wears on a turn). A person's own
+  // write is direct on the signed-in tRPC door (`personalities.upsert` /
+  // `archive`); an agent's is filed here by
+  // `services/personalities/propose-personality.ts` (MCP and Hub) and always
+  // waits for a person (HUMAN_GATE_EVENT_KEYS). Approved by
+  // `routers/proposals/executors/personality.ts`.
+  "personality/archive": "gate",
+  "personality/create": "gate",
+  "personality/update": "gate",
   "playbook/archive": "gate",
   "playbook/create": "gate",
   "playbook/promote": "gate",
@@ -3297,6 +3791,12 @@ export const DIRECT_PROPOSAL_DOORS = {
   // Approved by `routers/proposals/executors/agent.ts`, which replays each
   // kept write through its own door as the agent.
   "agent/held_writes": "direct",
+  // 0530 (one agent per program per computer): a computer asked for an agent
+  // already working on it to wear a role too (`/setup/agent`, its live key on
+  // that instance; `services/agent-role-request.ts`). A key never wears a
+  // role by itself, so it is always filed, never gated. Approved by
+  // `routers/proposals/executors/agent.ts` (`wearDecidedRole`).
+  "agent/wear_role": "direct",
   "capability/capability.install": "direct",
   // An agent key's capability UPDATE through `POST /package-updates/{slug}/apply`
   // (`services/package-updates/apply-whole.ts`): a reconcile is a person's act,
@@ -3310,6 +3810,13 @@ export const DIRECT_PROPOSAL_DOORS = {
   "capability/capability.run": "direct",
   "capability/run": "direct",
   "document/user_edit": "direct",
+  // An agent's ask that a version become the document's next release
+  // (versions plan b24e4f1a: an agent PROPOSES a release, only a person
+  // promotes). Filed by `services/document-versions/propose-release.ts`
+  // (MCP `synap_propose_release`), never gated: an agent's release is always
+  // a proposal. Approved by `routers/proposals/executors/document.ts`, which
+  // runs the person's promote core as the approving person.
+  "document/release": "direct",
   // Server-side dev loop human gates. Filed directly by
   // `createDevApprovalProposal` (packages/api/src/services/proposals/dev-approval.ts);
   // approved by the executors in `routers/proposals/executors/dev-approval.ts`,
@@ -3329,6 +3836,13 @@ export const DIRECT_PROPOSAL_DOORS = {
   // back to active — APPROVAL RESUMES, IT NEVER RUNS.
   "track/playbook.stage_gate": "direct",
   "focus_session/dev.plan_approval": "direct",
+  // "An unverified source says X: accept it?" (connected sources, wave 1
+  // slice 2; decision bc17d17f). Filed by the pod itself when a fact from a
+  // source with only a shared secret is one a reaction would have acted on
+  // (`services/observations/accept-unverified-fact.ts`); approved by
+  // `routers/proposals/executors/observation-accept.ts`, which records the
+  // same fact again as a verified one for the person and acts on nothing else.
+  "observation/observation.accept": "direct",
   // The automation-health WARDEN's finding (`services/proposals/automation-health.ts`).
   // Filed under `governance` — same targetType as its three recommender siblings,
   // with the OWNING HUMAN as targetId, because it is a calibration finding about
@@ -3705,6 +4219,49 @@ export type GateEventKey<K extends GateWriteDoor = GateWriteDoor> =
   K extends `${infer S}/${infer A}` ? `${S}.${A}` | `${S}s.${A}` : never;
 
 // The one content check + switch for a shell command the pod runs (audit F8).
+// ═══════════════════════════════════════════════════════════════════════════
+// ACT TYPES — every governed door has ONE of six (`@synap-core/types/act-types`)
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * The automation outward keys of {@link NAMED_RULE_ONLY_EVENT_KEYS} as doors
+ * (`webhook/send`, `channel_message/send`; the other two are governed doors
+ * already). Judged by `guardAgentOutwardEffect` (@synap/jobs), never filed.
+ */
+type NamedRuleOnlyDoor =
+  (typeof NAMED_RULE_ONLY_EVENT_KEYS)[number] extends infer K
+    ? K extends `${infer S}.${infer A}`
+      ? `${S}/${A}`
+      : never
+    : never;
+
+/** Every door an act type classifies: governed doors and outward keys. */
+export type ActTypedDoor = GovernedWriteDoor | NamedRuleOnlyDoor;
+
+/**
+ * Each governed door's act type. The table's ONE home is
+ * `@synap-core/types/act-types` (pod admin and apps read it without the
+ * engine); this `satisfies` pins it to the engine's door set, so a door
+ * nobody classified does not compile. A STALE row there (a door that no longer
+ * exists) is the tripwire's to catch (`act-types.tripwire.test.ts`).
+ */
+export const GOVERNED_DOOR_ACT_TYPE = ACT_TYPE_BY_DOOR satisfies Record<
+  ActTypedDoor,
+  ActType
+>;
+
+/** The event keys of every governed door, DERIVED: the tripwire's set. */
+export const ACT_TYPED_EVENT_KEYS: readonly string[] = [
+  ...Object.keys(GOVERNED_WRITE_DOORS).map((door) => door.replace("/", ".")),
+  ...NAMED_RULE_ONLY_EVENT_KEYS,
+].filter((key, i, all) => all.indexOf(key) === i);
+
+/** The governed event keys whose act type the pod cannot take back (rung 2.52). */
+export const IRREVERSIBLE_ACT_EVENT_KEYS: readonly string[] = (
+  Object.keys(GOVERNED_DOOR_ACT_TYPE) as ActTypedDoor[]
+)
+  .filter((door) => isIrreversibleActType(GOVERNED_DOOR_ACT_TYPE[door]))
+  .map((door) => door.replace("/", "."));
+
 export * from "./command-policy.js";
 
 // THE ranking of approval rows for a tool run (finding ac28928c): one spelling

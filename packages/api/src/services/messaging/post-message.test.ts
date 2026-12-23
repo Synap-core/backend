@@ -28,9 +28,8 @@ vi.mock("../../utils/channel-visibility.js", () => ({
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
-  // Two distinct selects reach this mock: the channel floor
-  // (`from().where().limit()`) and the dedup lookup (which also calls
-  // `orderBy()`). Key off `orderBy` so each resolves its own rows.
+  // Key off `orderBy` so a select that orders resolves `selectRows`, the
+  // channel floor (`from().where().limit()`) `channelRows`.
   const makeSelectChain = () => {
     let ordered = false;
     const chain: Record<string, unknown> = {
@@ -49,6 +48,10 @@ vi.mock("@synap/database", async (importOriginal) => {
   return {
     ...(await importOriginal<typeof import("@synap/database")>()),
     db: {
+      // The insert and its owed fact run in ONE transaction (W-b).
+      async transaction(fn: (tx: unknown) => Promise<unknown>) {
+        return fn(this);
+      },
       select: vi.fn(() => makeSelectChain()),
       insert: vi.fn(() => {
         state.insertCalls += 1;
@@ -71,12 +74,10 @@ vi.mock("@synap/database", async (importOriginal) => {
       timestamp: "timestamp",
     },
     MessageRole: { USER: "user", ASSISTANT: "assistant", SYSTEM: "system" },
-    // PRE-EXISTING GAP (not from the attribution change): the module has
-    // imported `emitMessageEvent` since the keystone fact-write landed, but this
-    // mock never exported it — so every test reaching the INSERT path (3 of 5)
-    // was already failing at HEAD. The 2 that passed return early on the dedup
-    // path before the call. Added so the ack-integrity suite runs for real.
-    emitMessageEvent: async () => undefined,
+    // The message fact door (W-b) is not under test here: stubbed so the
+    // INSERT path runs.
+    oweMessageEvent: async () => null,
+    dispatchMessageEvent: async () => undefined,
     // Attribution: the insert stamps authorType (agent vs human) from the
     // acting principal — see `agentUserId` on PostChannelMessageParams.
     // A comment post stamps `message_category` (Documents v2).
@@ -150,43 +151,29 @@ describe("postChannelMessage — ack integrity", () => {
     );
   });
 
-  it("no-key retry: a prior identical (non-triggering) message returns duplicate-ignored, no insert", async () => {
-    state.selectRows = [{ id: "prior-msg" }];
-    // A plain post (no triggerAI) → the short-window content lookup catches the retry.
-    const r = await postChannelMessage({ ...base });
-    expect(r.ackState).toBe("duplicate-ignored");
-    expect(r.messageId).toBe("prior-msg");
-    expect(r.priorMessageId).toBe("prior-msg");
-    // At-most-once: no second row written.
-    expect(state.insertCalls).toBe(0);
-    // …and nobody is notified twice about a replayed post.
-    expect(state.notifyRoomPost).not.toHaveBeenCalled();
-  });
-
-  it("triggerAI post bypasses content-dedup: an identical prior row still inserts a fresh turn", async () => {
-    // A same-text message that turns the AI ON is a DELIBERATE invocation, not an
-    // accidental retry — content-dedup must NOT collapse it (that would silently
-    // drop a distinct agent turn, e.g. two "yes" answers to two questions). Retry
-    // safety for triggerAI lives on the explicit idempotencyKey path instead.
+  it("no content lookup: an identical earlier message never suppresses a post, triggerAI or not", async () => {
+    // A tool call's retry is held by the write wrapper (write-receipt tests),
+    // not by this door: two posts of the same text are two rows.
     state.selectRows = [{ id: "prior-msg" }];
     state.insertRows = [{ id: "fresh-msg" }];
-    // role="assistant" keeps this a pure dedup-bypass assertion: the bypass lives
-    // before the insert (independent of role), and an assistant post never reaches
-    // the USER-gated triggerAutoRespond chain, so no autorespond mocks are needed.
-    const r = await postChannelMessage({
+    // role="assistant" keeps the triggerAI case out of the USER-gated
+    // triggerAutoRespond chain, so no autorespond mocks are needed.
+    const plain = await postChannelMessage({ ...base });
+    expect(plain.ackState).toBe("applied");
+    const turn = await postChannelMessage({
       ...base,
       triggerAI: true,
       role: "assistant",
     });
-    expect(r.ackState).toBe("applied");
-    expect(state.insertCalls).toBe(1);
+    expect(turn.ackState).toBe("applied");
+    expect(state.insertCalls).toBe(2);
   });
 
   it("explicit-key retry: ON CONFLICT no-op returns duplicate-ignored", async () => {
     state.insertRows = []; // conflict → nothing returned
     const r = await postChannelMessage({ ...base, idempotencyKey: "k-1" });
     expect(r.ackState).toBe("duplicate-ignored");
-    // Explicit key skips the content lookup and keys on the derived PK.
+    // An explicit key keys on the derived PK.
     expect(state.insertCalls).toBe(1);
     // The conflict no-op is a replay: nobody is notified again.
     expect(state.notifyRoomPost).not.toHaveBeenCalled();
@@ -203,20 +190,6 @@ describe("postChannelMessage — ack integrity", () => {
 });
 
 describe("postChannelMessage — a replayed slot question still files on its slot", () => {
-  it("content-dedup replay runs the slot filing against the prior message", async () => {
-    state.selectRows = [{ id: "prior-msg" }];
-    const r = await postChannelMessage({
-      ...base,
-      kind: "question",
-      slotLabel: "DF region",
-      agentUserId: "agent-1",
-    });
-    expect(r.ackState).toBe("duplicate-ignored");
-    expect(state.insertCalls).toBe(0);
-    expect(fileRoomQuestionOnSlot).toHaveBeenCalledTimes(1);
-    expect(r.slot).toEqual({ status: "blocked" });
-  });
-
   it("explicit-key replay also files", async () => {
     state.insertRows = [];
     const r = await postChannelMessage({
@@ -281,10 +254,41 @@ describe("postChannelMessage — a question about an UNDECLARED slot is refused 
     expect(r.success).toBe(true);
   });
 
-  it("an update, a slotless question and a human post are never checked", async () => {
+  it("an update and a human post are never checked", async () => {
     await postChannelMessage({ ...base, kind: "update", agentUserId: "a" });
-    await postChannelMessage({ ...base, kind: "question", agentUserId: "a" });
     await postChannelMessage({ ...base, kind: "question", slotLabel: "Q9" });
     expect(checkRoomQuestionSlot).not.toHaveBeenCalled();
+  });
+});
+
+describe("postChannelMessage — the escalation stop (P11) meets EVERY agent question", () => {
+  // Review of #2027, item 1: the stop ran only on a question naming a slot,
+  // so dropping `slotLabel` walked around it.
+  it("a SLOTLESS agent question is checked, and a stopped one posts nothing", async () => {
+    checkRoomQuestionSlot.mockResolvedValueOnce({
+      status: "stopped",
+      reason: "Refused: 3 of your questions in this session were declined.",
+    });
+    await expect(
+      postChannelMessage({ ...base, kind: "question", agentUserId: "agent-1" })
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringMatching(/^NOTHING WAS POSTED: Refused: 3/),
+    });
+    expect(checkRoomQuestionSlot).toHaveBeenCalledWith(
+      expect.objectContaining({ agentUserId: "agent-1", slotLabel: undefined })
+    );
+    expect(state.insertCalls).toBe(0);
+    expect(fileRoomQuestionOnSlot).not.toHaveBeenCalled();
+  });
+
+  it("CONTROL: a slotless agent question that may be asked posts", async () => {
+    const r = await postChannelMessage({
+      ...base,
+      kind: "question",
+      agentUserId: "agent-1",
+    });
+    expect(r.success).toBe(true);
+    expect(checkRoomQuestionSlot).toHaveBeenCalledTimes(1);
   });
 });

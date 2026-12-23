@@ -22,7 +22,7 @@ import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { MD_UP, useMediaQuery } from "../../../lib/use-media-query";
 import { ResourceRow } from "./resource-row";
-import type { StatusKind } from "./status-pill";
+import type { StatusMark } from "./status-pill";
 
 /** The class a plain text cell wears: one muted line, cut at its width. */
 export const TEXT_CELL = "min-w-0 truncate text-foreground/65";
@@ -62,7 +62,7 @@ export interface ResponsiveTableProps<Row> {
   phone: (row: Row) => {
     Icon: LucideIcon;
     secondary: string;
-    status?: { kind: StatusKind; label: string };
+    status?: StatusMark;
   };
 }
 

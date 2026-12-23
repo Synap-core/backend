@@ -116,6 +116,20 @@ export interface Context {
    */
   appTurn?: boolean;
   /**
+   * INTERNAL CHANNEL — never from a request or a request body. Set ONLY by the
+   * Hub chat turn door, beside `appTurn`, when an OUTSIDE AI (an agent key)
+   * started this Synap AI turn (founder decision 4, 19 Dec 2026). Its text is
+   * persisted and sent fenced as untrusted data, and its grant
+   * (`callerGrant`, null for a key with no grant) bounds the turn with the
+   * ceiling (`caller_grant` on the IS delegation).
+   */
+  outsideAgentTurn?: {
+    agentUserId: string;
+    /** The agent as a person reads it (the fence's source line). */
+    agentName: string;
+    callerGrant: import("@synap/database").KeyGrant | null;
+  };
+  /**
    * The authenticating API key's type (`user_pat` | `service` | `agent` | …) and
    * its workspace binding, threaded from api-key-auth middleware. They let the
    * hub-protocol tRPC surface apply the SAME service-key workspace confinement
@@ -175,6 +189,18 @@ export interface Context {
   governanceProposalId?: string;
   /**
    * INTERNAL CHANNEL — never from a request (`createContext` never sets it).
+   * A door that materializes an IMPORT graph (the approval of a proposal
+   * carrying `PROJECT_PLACEMENT_EXPLICIT_ONLY`, `/import/apply`) sets it so
+   * `entities.create` resolves project placement with `explicitOnly`: a record
+   * files into a project only when its op named one, never into the project of
+   * `ctx.sessionId` (the import's run inherits its parent's project; a vault
+   * import of 31 records leaked into the founder's real project, finding
+   * 53961544). Absent everywhere else: an agent's own capture still files into
+   * its session's project.
+   */
+  projectPlacementExplicitOnly?: true;
+  /**
+   * INTERNAL CHANNEL — never from a request (`createContext` never sets it).
    * A proposal executor calling a router through `createCaller` sets it when
    * `applyProposalApproval` already checked the proof of presence for this
    * approval, so the procedure does not ask again (`proofCheckedByApproval`,
@@ -222,4 +248,12 @@ export interface Context {
    * INTERNAL composite-caller channel — createContext never sets it from HTTP.
    */
   openPrRead?: import("../services/dev-loop/open-pr-blocking.js").OpenPrBlockingRead;
+  /**
+   * INTERNAL CHANNEL — never from a request. Set by a read that must see the
+   * writes made just before it (a KPI graded on `attention.count` right after
+   * its run's own writes: `measure-check-read.ts`): the needs-you read then
+   * computes afresh instead of answering from a kept one
+   * (`services/signals/attention-share.ts`).
+   */
+  freshAttention?: true;
 }

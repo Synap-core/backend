@@ -5,12 +5,16 @@ import {
   useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@synap-core/api-types";
 import { ReceiverShell } from "../../_lib/receiver-shell";
+import { PresetRadio } from "../../_lib/access/access-preset-radio";
+import { AGENT_ACCESS_CATALOGS } from "../../_lib/access/agent-access-copy";
+import { useT } from "../../../lib/i18n/locale-provider";
 import { HostName } from "../../_lib/host-name";
 import {
   Accordion,
@@ -62,6 +66,7 @@ import {
   heldPermissionsOf,
   contractDraft,
   contractOf,
+  appPickOf,
   firstDraft,
   heldOfContract,
   namesOfNamed,
@@ -83,7 +88,15 @@ import {
 import { AccessLines } from "./AccessLines";
 import { consentT } from "./copy";
 import { AskConsent, askCurrentOf, askHeading, askViewOf } from "./AskConsent";
-import { allowPayload, showsErrorScreen } from "./allow-payload";
+import {
+  allowPayload,
+  podApprovedAllow,
+  showsErrorScreen,
+} from "./allow-payload";
+import { hereNow, signInHref } from "../../../lib/sign-in-href";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
+import { personError } from "../../_lib/person-error";
+import { readableError } from "../../../lib/format";
 
 export interface ConsentParams {
   clientId: string;
@@ -113,8 +126,7 @@ export interface ConsentParams {
  * re-checks the new sign-in's time when the person decides.
  */
 function signInAgain(): void {
-  const here = window.location.pathname + window.location.search;
-  window.location.href = `/login?refresh=1&return=${encodeURIComponent(here)}`;
+  window.location.href = signInHref(hereNow(), { refresh: true });
 }
 
 /** The decision was refused because the sign-in is too old for this request. */
@@ -135,8 +147,10 @@ function isPodCredentialRequired(err: unknown): boolean {
 
 /** Sign in again with a credential at this pod only, then come back here. */
 function signInWithPodCredential(): void {
-  const here = window.location.pathname + window.location.search;
-  window.location.href = `/login?refresh=1&credential=pod&return=${encodeURIComponent(here)}`;
+  window.location.href = signInHref(hereNow(), {
+    refresh: true,
+    credential: "pod",
+  });
 }
 
 /** Who to start again from when the request itself is not valid. */
@@ -231,18 +245,21 @@ export function ConsentForm({
     [app, contract, spaceHint]
   );
   const [draft, setDraft] = useState<ConsentDraft | null>(null);
+  // What it asks for: the draft the screen starts on, kept so the preset
+  // row can say when the person is back on it.
+  const [asked, setAsked] = useState<ConsentDraft | null>(null);
   useEffect(() => {
     if (app && offer) {
       // A re-consent starts from what the connection holds, a first consent
       // from the app's declared defaults (`firstDraft`, writes only for an
       // app Synap checked).
-      setDraft(
-        contract
-          ? contractDraft(contract, offer, { verified: app.verified })
-          : reconsentDraft(heldAccessOf(app.approved), offer, {
-              verified: app.verified,
-            })
-      );
+      const start = contract
+        ? contractDraft(contract, offer, { verified: app.verified })
+        : reconsentDraft(heldAccessOf(app.approved), offer, {
+            verified: app.verified,
+          });
+      setDraft(start);
+      setAsked(start);
     }
   }, [app, offer, contract]);
   // A re-consent says what changes first; its title and buttons follow.
@@ -298,23 +315,35 @@ export function ConsentForm({
     askWrite: askWriteDraft,
   });
 
+  // Approved for the whole pod by a pod admin (decision 15a58e96): what the
+  // page sends at once, or null when the person decides on the screen.
+  const podApprovedInput = podApprovedAllow(
+    params,
+    context.data?.podConsent,
+    reconfirming || podCredential
+  );
+
   const act = useCallback(
-    (approve: boolean) => {
+    (approve: boolean, opts?: { podApproved?: boolean }) => {
       setStep({ kind: "working", approve });
       decide.mutate(
-        {
-          ...params,
-          approve,
-          // Typed fields of the decide input (W3d, #1197): today's pairs, the
-          // v2 access, or a short ask's first write place (`allowPayload`).
-          ...(payload.approved ? { approved: payload.approved } : {}),
-          ...(payload.access ? { access: payload.access } : {}),
-          ...(payload.askWritePlace
-            ? { askWritePlace: payload.askWritePlace }
-            : {}),
-          // An app sign-in is approved for exactly what this screen showed.
-          appSignInFingerprint: context.data?.appSignIn?.fingerprint,
-        },
+        opts?.podApproved && podApprovedInput
+          ? // The server gives what the approval gives, in the person's own
+            // spaces; nothing was ticked here.
+            podApprovedInput
+          : {
+              ...params,
+              approve,
+              // Typed fields of the decide input (W3d, #1197): today's pairs, the
+              // v2 access, or a short ask's first write place (`allowPayload`).
+              ...(payload.approved ? { approved: payload.approved } : {}),
+              ...(payload.access ? { access: payload.access } : {}),
+              ...(payload.askWritePlace
+                ? { askWritePlace: payload.askWritePlace }
+                : {}),
+              // An app sign-in is approved for exactly what this screen showed.
+              appSignInFingerprint: context.data?.appSignIn?.fingerprint,
+            },
         {
           onSuccess: ({ redirectTo }) => {
             // Built server-side from the client's REGISTERED redirect_uri, so
@@ -332,19 +361,46 @@ export function ConsentForm({
               setStep({ kind: "pod_credential" });
               return;
             }
+            if (opts?.podApproved) {
+              // The approval stopped holding since this page was read (its
+              // document changed, an admin ended it): read the request again
+              // and let the person decide on the screen, as for any app.
+              setStep({ kind: "idle" });
+              void context.refetch();
+              return;
+            }
             if (!approve) {
               // Deny should never strand the user on an error screen; the
               // authorization simply did not happen.
               setStep({ kind: "denied" });
               return;
             }
-            setStep({ kind: "error", message: err.message });
+            setStep({ kind: "error", message: personError(err) });
           },
         }
       );
     },
-    [decide, params, payload, context.data]
+    [decide, params, payload, context, podApprovedInput]
   );
+
+  // Nothing is decided here for a pod-approved app, so the page allows at
+  // once, once, and the person lands back in the app. The server re-derives
+  // the approval; `prompt=consent`, an app's ask for one more thing or a
+  // changed document show the screen.
+  const podApproved = podApprovedInput !== null;
+  const autoAllowed = useRef(false);
+  const [autoAllowing, setAutoAllowing] = useState(false);
+  useEffect(() => {
+    if (!podApproved || autoAllowed.current) return;
+    autoAllowed.current = true;
+    setAutoAllowing(true);
+    act(true, { podApproved: true });
+  }, [podApproved, act]);
+  useEffect(() => {
+    // Back on the screen: the server refused the approval (it changed).
+    if (autoAllowing && step.kind === "idle") setAutoAllowing(false);
+  }, [autoAllowing, step.kind]);
+  const podApprovalLapsed = context.data?.podConsent?.reason === "lapsed";
 
   const busy = step.kind === "working";
   // "Sign in with Synap": every sentence below comes from the server, derived
@@ -456,8 +512,13 @@ export function ConsentForm({
             name={context.data?.clientName ?? requesterName(params.clientId)}
             onContinue={signInWithPodCredential}
           />
+        ) : autoAllowing && step.kind !== "error" ? (
+          <PodApprovedNotice name={appName || params.clientId} />
         ) : (
           <>
+            {podApprovalLapsed && step.kind !== "denied" ? (
+              <PodApprovalLapsedNotice />
+            ) : null}
             {context.isLoading &&
               (consentClientKind(params.clientId) === "pod_app" ? (
                 <ConsentSkeleton />
@@ -469,16 +530,16 @@ export function ConsentForm({
 
             {context.isError &&
               (isTransient(context.error) ? (
-                <ReadFailed
-                  onRetry={() => void context.refetch()}
+                <OfferUnread
                   retrying={context.isFetching}
+                  onRetry={() => void context.refetch()}
                   onDecline={() => act(false)}
                   busy={busy}
                 />
               ) : (
                 <Problem
                   title="This authorization request isn't valid"
-                  message={context.error.message}
+                  message={readableError(context.error.message)}
                   hint={invalidRequestHint(params.clientId)}
                 />
               ))}
@@ -520,6 +581,7 @@ export function ConsentForm({
                   registeredAt={context.data.registeredAt}
                   redirectHost={context.data.redirectHost}
                   draft={draft}
+                  asked={asked}
                   onDraft={setDraft}
                   onSpaceCreated={() => void context.refetch()}
                   busy={busy}
@@ -755,6 +817,45 @@ export function ReconfirmingNotice() {
 }
 
 /**
+ * An app a pod admin approved for the whole pod: the page allows it at once
+ * and sends the person back to the app; nothing is asked of them.
+ */
+export function PodApprovedNotice({ name }: { name: string }) {
+  const t = consentT();
+  return (
+    <div
+      role="status"
+      className="flex items-center gap-3 rounded-lg bg-foreground/[0.03] px-4 py-3 ring-1 ring-inset ring-foreground/10"
+    >
+      <Spinner size="sm" />
+      <div className="flex flex-col gap-0.5">
+        <span className="text-sm font-medium text-foreground">
+          {t("podApproved.connecting", { name })}
+        </span>
+        <span className="text-xs text-foreground/65">
+          {t("podApproved.why")}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The pod admin approved this app, but its description changed since: the
+ * approval waits for the admin to look again, and the person decides here.
+ */
+export function PodApprovalLapsedNotice() {
+  return (
+    <Alert
+      color="warning"
+      variant="flat"
+      icon={<Info className="h-4 w-4" aria-hidden />}
+      description={consentT()("podApproved.lapsed")}
+    />
+  );
+}
+
+/**
  * A Synap app's "Confirm it's you" answered with Synap Cloud only. Cloud may
  * sign a person in without asking anything, so the pod asks for its own
  * password or passkey; a Cloud-only person makes the change here instead.
@@ -931,6 +1032,46 @@ export function useConsentModel(app: ConsentApp, spaceHint?: string) {
 }
 
 /**
+ * The one preset row on an app's first consent (founder, 19 Dec 2026: the
+ * same chooser shell on every screen that sets an AI's access): "What it
+ * asks for", pre-selected, bounded by the offer. An app is never offered
+ * "Read & suggest" (lead default, 20 Dec 2026: an app cannot suggest, it
+ * holds no posture). The three lines below are its Customise: a change
+ * there leaves the preset off, and picking it again puts the draft back.
+ */
+export function AppPresetRow({
+  asked,
+  draft,
+  onDraft,
+  isDisabled,
+}: {
+  asked: ConsentDraft;
+  draft: ConsentDraft;
+  onDraft: (next: ConsentDraft) => void;
+  isDisabled?: boolean;
+}) {
+  const t = useT(AGENT_ACCESS_CATALOGS);
+  return (
+    <PresetRadio
+      label={t("chooser.howMuch")}
+      value={appPickOf(draft, asked)}
+      isDisabled={isDisabled}
+      customNote={t("chooser.custom")}
+      testId="consent-presets"
+      options={[
+        {
+          id: "asks",
+          name: t("preset.asks.name"),
+          line: t("preset.asks.line"),
+          recommended: t("chooser.recommended"),
+        },
+      ]}
+      onChange={() => onDraft(asked)}
+    />
+  );
+}
+
+/**
  * A pod app's consent (design A, ui-design 814c0b8d): the live headline,
  * then three lines, "It can", "In" and "It changes things in", each with one
  * door. A re-consent first says what changes, each with a door that narrows
@@ -944,6 +1085,7 @@ export function AppConsent({
   registeredAt,
   redirectHost,
   draft,
+  asked,
   onDraft,
   onSpaceCreated,
   busy,
@@ -954,6 +1096,13 @@ export function AppConsent({
   spaceHint,
 }: {
   app: ConsentApp;
+  /**
+   * What it asks for (the draft the screen started on): with it, a first
+   * consent leads with the one preset row ("What it asks for", pre-selected;
+   * `AppPresetRow`). The three lines
+   * below are its Customise.
+   */
+  asked?: ConsentDraft | null;
   /** The launch's space, listed first (order only, never sent). */
   spaceHint?: string;
   /** What the app calls itself: the domain for an app Synap has not checked. */
@@ -997,6 +1146,14 @@ export function AppConsent({
           draft={draft}
           busy={busy}
           onDraft={onDraft}
+        />
+      ) : null}
+      {asked && held.kind === "none" && !confirming ? (
+        <AppPresetRow
+          asked={asked}
+          draft={draft}
+          onDraft={onDraft}
+          isDisabled={busy}
         />
       ) : null}
       {/* The ONE access sentence over the draft: the grant the token will
@@ -1366,7 +1523,7 @@ function CreateSpace({
             setNote(t("create.refused"));
           }
         },
-        onError: (err) => setNote(err.message),
+        onError: (err) => setNote(personError(err, t("create.refused"))),
       }
     );
   };
@@ -1496,7 +1653,7 @@ export function ConsentSkeleton() {
  * given. A request that is not valid is `Problem` instead: retrying it only
  * repeats the same refusal.
  */
-export function ReadFailed({
+export function OfferUnread({
   onRetry,
   retrying,
   onDecline,
@@ -1510,22 +1667,15 @@ export function ReadFailed({
   const t = consentT();
   return (
     <div className="flex flex-col items-stretch gap-3">
-      <Alert
-        color="danger"
-        role="alert"
-        title={t("readFailed.title")}
-        description={t("readFailed.hint")}
-        endContent={
-          <Button
-            size="sm"
-            variant="flat"
-            className="min-h-10"
-            isLoading={retrying}
-            onPress={onRetry}
-          >
-            {t("act.tryAgain")}
-          </Button>
+      <ResourceRowError
+        message={t("readFailed.title")}
+        hint={
+          <p className="text-[12px] text-foreground/65">
+            {t("readFailed.hint")}
+          </p>
         }
+        retrying={retrying}
+        onRetry={onRetry}
       />
       <Button
         size="sm"
@@ -1546,28 +1696,20 @@ function Problem({
   hint,
 }: {
   title: string;
-  message: string;
+  message?: string;
   /** A recovery step. A permanent error with no way forward strands the user. */
   hint?: string;
 }) {
   return (
-    <div className="flex items-start gap-2.5 rounded-lg bg-danger/10 px-3.5 py-3 ring-1 ring-inset ring-danger/30">
-      <X
-        className="mt-0.5 h-3.5 w-3.5 shrink-0 text-danger"
-        strokeWidth={2.2}
-      />
-      <div className="min-w-0 flex-1">
-        <p className="text-sm font-medium text-foreground">{title}</p>
-        <p className="mt-0.5 break-words text-xs text-foreground/75">
-          {message}
-        </p>
-        {hint && (
-          <p className="mt-1.5 text-pretty text-xs text-foreground/75">
-            {hint}
-          </p>
-        )}
-      </div>
-    </div>
+    <ResourceRowError
+      message={title}
+      hint={
+        <div className="break-words text-xs text-foreground/75">
+          {message && <p className="mt-0.5">{message}</p>}
+          {hint && <p className="mt-1.5 text-pretty">{hint}</p>}
+        </div>
+      }
+    />
   );
 }
 

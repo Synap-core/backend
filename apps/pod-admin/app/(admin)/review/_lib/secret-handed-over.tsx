@@ -23,6 +23,7 @@ import { useT } from "../../../../lib/i18n/locale-provider";
 import { REQUEST_CATALOGS } from "../../../_lib/request/copy";
 import { ConfirmModal } from "../../components/confirm-modal";
 import { secretUseState } from "./provide-options";
+import { ResourceRowError } from "../../components/resource-row";
 
 export function SecretHandedOver({
   slot,
@@ -72,17 +73,11 @@ export function SecretHandedOver({
   return (
     <section data-secret-handed-over="" className="flex flex-col gap-2">
       {use.isError ? (
-        <p className="flex flex-wrap items-center gap-2 text-[12.5px] text-status-stale">
-          {t("secret.useUnreadable")}
-          <Button
-            size="sm"
-            variant="light"
-            className="min-h-11"
-            onPress={() => void use.refetch()}
-          >
-            {t("story.retry")}
-          </Button>
-        </p>
+        <ResourceRowError
+          compact
+          message={t("secret.useUnreadable")}
+          onRetry={() => void use.refetch()}
+        />
       ) : use.isLoading ? (
         <Spinner size="sm" />
       ) : found && state ? (

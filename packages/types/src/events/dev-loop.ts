@@ -296,18 +296,17 @@ export type RequiredChecks = z.infer<typeof requiredChecksSchema>;
  * line; its redaction of secrets is BEST-EFFORT (known token shapes and the
  * run's own secret values), never a guarantee.
  */
-export const ciFailureSchema = z.object({
-  steps: z
-    .array(
-      z.object({
-        job: z.string().min(1).max(256),
-        step: z.string().min(1).max(256).optional(),
-        tail: z.string().max(4096).optional(),
-      })
-    )
-    .min(1)
-    .max(5),
-});
+const failureStepsSchema = z
+  .array(
+    z.object({
+      job: z.string().min(1).max(256),
+      step: z.string().min(1).max(256).optional(),
+      tail: z.string().max(4096).optional(),
+    })
+  )
+  .min(1)
+  .max(5);
+export const ciFailureSchema = z.object({ steps: failureStepsSchema });
 export type CiFailure = z.infer<typeof ciFailureSchema>;
 
 /**
@@ -320,6 +319,27 @@ export type CiFailure = z.infer<typeof ciFailureSchema>;
 export function ciRunCountsAsChecks(workflow: unknown): boolean {
   if (typeof workflow !== "string") return true;
   return workflow === "CI" || devboxJobOf(workflow) !== null;
+}
+
+/** The draft-PR workflow whose Early tripwires job reports a red verdict early. */
+export const EARLY_TRIPWIRES_WORKFLOW = "Draft tests";
+
+/**
+ * The failing steps of a red Early tripwires verdict, or null when the fact is
+ * anything else (a `Draft tests` success, a non-draft run, no failure steps,
+ * another workflow). Only this shape is delivered to the PR's session; it is
+ * not "checks finished" (`ciRunCountsAsChecks` is unchanged).
+ */
+export function earlyTripwireFailureOf(d: {
+  workflow?: unknown;
+  status?: unknown;
+  draft?: unknown;
+  failure?: unknown;
+}): z.infer<typeof failureStepsSchema> | null {
+  if (d.workflow !== EARLY_TRIPWIRES_WORKFLOW) return null;
+  if (d.status !== "failure" || d.draft !== true) return null;
+  const f = z.object({ steps: failureStepsSchema }).safeParse(d.failure);
+  return f.success ? f.data.steps : null;
 }
 
 /** `ci.finished` — a CI run ended; `status` says how. */

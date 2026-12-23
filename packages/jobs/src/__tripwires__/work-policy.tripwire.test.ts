@@ -28,10 +28,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join, relative } from "node:path";
-import {
-  DRAINED_QUEUES,
-  SCHEDULED_ONLY_QUEUES,
-} from "../workers/work-policy.js";
+import { SCHEDULED_ONLY_QUEUES } from "../workers/work-policy.js";
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), "..");
 const ROOT = join(SRC, "..", "..", "..");
@@ -145,9 +142,7 @@ describe("work policy", () => {
       collect(workersIdx, new RegExp(String.raw`boss\.work\(\s*` + TOKEN, "g"))
     );
     expect(worked.size).toBeGreaterThan(80); // non-vacuity: the scan sees the registry
-    const unknown = [...DRAINED_QUEUES, ...SCHEDULED_ONLY_QUEUES].filter(
-      (q) => !worked.has(q)
-    );
+    const unknown = [...SCHEDULED_ONLY_QUEUES].filter((q) => !worked.has(q));
     expect(unknown).toEqual([]);
   });
 
@@ -165,7 +160,8 @@ describe("work policy", () => {
     expect(FILES.length).toBeGreaterThan(500);
     expect(scheduled.size).toBeGreaterThan(40);
     expect(sent.get("hold-resume")?.length ?? 0).toBeGreaterThan(0);
-    expect(scheduled.has("hold-resume")).toBe(true);
+    // Its cron is retired (push plan step 7): the waits sweeper sends it.
+    expect(scheduled.has("hold-resume")).toBe(false);
     expect(SCHEDULED_ONLY_QUEUES.has("hold-resume")).toBe(false);
     // The comment strip drops a documented manual trigger, keeps real code.
     const sample = stripComments(

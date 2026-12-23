@@ -130,6 +130,10 @@ export async function pushProvidersToIS(): Promise<void> {
         })
       : undefined;
 
+    // The IS reads `transcriptionModel` (min length 1) and falls back to its
+    // default for the provider id when absent: a NULL or blank value is omitted.
+    const transcriptionModel = p.transcriptionModel?.trim();
+
     return {
       id: p.providerId,
       name: p.name,
@@ -145,6 +149,7 @@ export async function pushProvidersToIS(): Promise<void> {
       ...(p.systemPromptPrefix
         ? { systemPromptPrefix: p.systemPromptPrefix }
         : {}),
+      ...(transcriptionModel ? { transcriptionModel } : {}),
     };
   });
 

@@ -23,8 +23,18 @@
  * one `WITH … UPDATE`, atomic on any executor, with no transaction or savepoint
  * of its own (see {@link transitionProposal}). The call keeps the builder's
  * contract (await it, or chain `.returning(…)`), so its ~150 call sites are
- * unchanged. The sweeper delivers the transition (the old `proposal.approved` /
- * `.rejected` events stay, emitted by `emitProposalReviewed`, as dual emits).
+ * unchanged. The sweeper delivers the transition.
+ *
+ * THE REVIEW FACT (durable events W-d, E-β2): a move INTO `approved` or
+ * `rejected` also owes `proposal.approved.completed`
+ * / `proposal.rejected.completed` in that same statement (an `event_outbox`
+ * row, delivery `full`): the review and its fact commit together. Before, the
+ * fact was a fire-and-forget emit in `emitProposalReviewed`, after the commit,
+ * which a crash or a queue outage lost. `emitProposalReviewed` now only hands
+ * the owed row to the delivery (`deliverOwedReview`); the outbox sweeper is
+ * the floor. A self-move (`rejected → rejected`) owes nothing, as it moves
+ * nothing. A pod-wide proposal owes one too, with no workspace (the
+ * automation trigger hop takes only workspace events, so it skips it).
  */
 import { and, inArray, is, sql, SQL } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
@@ -37,6 +47,7 @@ import { DOCUMENT_PATCH_PROPOSAL_TYPES } from "@synap-core/types/proposals/inten
 import { UNDECIDED_PROPOSAL_STATUSES as UNDECIDED_STATUS_VALUES } from "@synap-core/types/proposals/attention";
 import {
   PROPOSAL_ENDED_KEY,
+  PROPOSAL_KEPT_KEY,
   type ProposalEndedBy,
   type ProposalEndedInput,
   type ProposalEndedStamp,
@@ -49,7 +60,13 @@ import { proposals, ProposalStatus } from "../schema/proposals.js";
 import { lifecycleTransitionOutbox } from "../schema/lifecycle-transition-outbox.js";
 import type { WorkUnitActor } from "../services/lifecycle/work-unit-transition.js";
 import { transitionStamp } from "../services/lifecycle/transition-stamp.js";
-import { getActingAgentUserId } from "./request-write-context.js";
+import { eventOutbox } from "../schema/event-outbox.js";
+import {
+  getActingAgentUserId,
+  isInsideAutomationRun,
+  isProbeWriteContext,
+} from "./request-write-context.js";
+import { uuidFromTextSql } from "./uuid-from-text.js";
 
 type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -127,9 +144,13 @@ export const PROPOSAL_TRANSITIONS: Readonly<
   [REJECTED]: [PENDING, REJECTED],
   // Reopen of a reverted proposal (`proposals.revert {reopen}`).
   [REVERTED]: [PENDING],
-  // Final: the proposer took it back, or its moment passed.
+  // Final: the proposer took it back.
   [WITHDRAWN]: [],
-  [EXPIRED]: [],
+  // Its moment passed: final too, but for ONE kind of expiry. A person may
+  // undo a close the reconciler made (`data.ended.waitId`): the door adds
+  // that condition itself ({@link MAY_LEAVE_EXPIRED}), so no caller, not even
+  // one that omits `from`, can bring back any other expired row.
+  [EXPIRED]: [PENDING],
 };
 
 /** May a proposal in `from` move to `to`? Pure; the door's guard is built from it. */
@@ -184,6 +205,21 @@ export function endedByNoPersonSet(): ProposalTransitionSet {
  */
 export const NOT_PARTLY_APPLIED: SQL = sql`CASE WHEN jsonb_typeof(${proposals.data} #> '{planFailure,compensation,notCompensated}') = 'array' THEN jsonb_array_length(${proposals.data} #> '{planFailure,compensation,notCompensated}') = 0 ELSE true END`;
 
+/**
+ * The row is not expired, or the reconciler expired it (its stamp names the
+ * Wait): AND-ed by the door to every move that could take a row out of
+ * `expired`. TS twin: `reconciledWaitId` (`@synap-core/types/proposals/ended`).
+ */
+const MAY_LEAVE_EXPIRED: SQL = sql`(${proposals.status} <> ${EXPIRED} OR btrim(COALESCE(${proposals.data} -> ${PROPOSAL_ENDED_KEY}::text ->> 'waitId', '')) <> '')`;
+
+/**
+ * No person reopened this row after the reconciler closed it
+ * (`data.keptByPerson`): every sweep and helper that ends a request because
+ * nothing is left to decide leaves such a row to them. TS twin:
+ * `isKeptByPerson`.
+ */
+export const NOT_KEPT_BY_A_PERSON: SQL = sql`(jsonb_typeof(${proposals.data} -> ${PROPOSAL_KEPT_KEY}::text) IS DISTINCT FROM 'object')`;
+
 /** The statuses that mean "the approval applied". */
 export const APPLIED_PROPOSAL_STATUSES: readonly ProposalStatus[] = [
   APPROVED,
@@ -194,6 +230,22 @@ export const APPLIED_PROPOSAL_STATUSES: readonly ProposalStatus[] = [
 const LOCKED_CTE = "proposal_transition_locked";
 /** The CTE that owes their transitions (the outbox insert). */
 const OWED_CTE = "proposal_transition_owed";
+/** The CTE that owes a review's fact (`proposal.approved` / `.rejected`). */
+const REVIEWED_CTE = "proposal_transition_reviewed";
+
+/**
+ * The moves that owe a review fact, and its action: the catalog types
+ * `proposal.approved.completed` and `proposal.rejected.completed`
+ * (`OperationalEventTypes.PROPOSAL_APPROVED` / `PROPOSAL_REJECTED`).
+ */
+export const PROPOSAL_REVIEW_FACT_ACTIONS: Readonly<
+  Partial<Record<ProposalStatus, "approved" | "rejected">>
+> = { [APPROVED]: "approved", [REJECTED]: "rejected" };
+
+/** The catalog type a review fact is owed as. */
+export function proposalReviewFactType(action: "approved" | "rejected") {
+  return `proposal.${action}.completed` as const;
+}
 
 /** `CASE <expr> WHEN '<status>' THEN '<category>' … END`, from the declaration. */
 function categoryCaseSql(expr: SQL): SQL {
@@ -249,7 +301,9 @@ function sectionSql(): SQL {
  *
  * `from` narrows the guard to the statuses this caller moves (each must be
  * allowed by the table: a disallowed one throws, it is a programming error).
- * Omitted, every status the table lets reach `to` matches.
+ * Omitted, every status the table lets reach `to` matches. Either way an
+ * `expired` row moves only when the reconciler closed it, and the move clears
+ * its end stamp.
  *
  * `actor` attributes the move; absent, it is the person named as reviewer in
  * `set.reviewedBy` (an approval, a rejection), else the request's acting
@@ -291,7 +345,13 @@ export function transitionProposal(
   if (from.length === 0) {
     throw new Error(`transitionProposal: nothing may become ${args.to}`);
   }
-  const guard = and(args.where, inArray(proposals.status, [...from]));
+  const mayReopenExpired =
+    from.includes(EXPIRED) && args.to !== ProposalStatus.EXPIRED;
+  const guard = and(
+    args.where,
+    inArray(proposals.status, [...from]),
+    ...(mayReopenExpired ? [MAY_LEAVE_EXPIRED] : [])
+  );
   // One builder type: a transaction's `with` / `$with` build the same
   // statement (see `ProposalStatusWriter`).
   const ex = executor as unknown as typeof db;
@@ -358,6 +418,41 @@ export function transitionProposal(
         RETURNING transition_id`
   );
 
+  // The review fact, owed in the same statement (see THE REVIEW FACT above):
+  // the fan-out `emitProposalReviewed` used to emit, now one outbox row.
+  const reviewAction = PROPOSAL_REVIEW_FACT_ACTIONS[args.to] ?? null;
+  const workspaceUuid = uuidFromTextSql(sql`p.workspace_id`);
+  const reviewed = reviewAction
+    ? ex.$with(REVIEWED_CTE, { id: sql<string>`id` }).as(
+        sql`INSERT INTO ${eventOutbox} (id, type, subject_key, payload, user_id, workspace_id, cause)
+            SELECT gen_random_uuid(), ${proposalReviewFactType(reviewAction)}::text,
+                   'proposal:' || p.id::text,
+                   jsonb_build_object(
+                     'subjectType', 'proposal',
+                     'subjectId', p.id::text,
+                     'action', ${reviewAction}::text,
+                     'data', jsonb_build_object('proposalStatus', ${reviewAction}::text),
+                     'agentUserId', ${actor.agentUserId ?? getActingAgentUserId() ?? null}::text,
+                     'sessionId', p.session_id,
+                     'source', NULL::text,
+                     'delivery', 'full'
+                   ) || ${JSON.stringify({
+                     ...(isProbeWriteContext() ? { probe: true } : {}),
+                     ...(isInsideAutomationRun()
+                       ? { automationRun: true }
+                       : {}),
+                   })}::jsonb,
+                   COALESCE(${actor.userId ?? null}::text, p.proposed_by_user_id,
+                            p.subject_user_id, p.created_by, p.agent_user_id, 'system'),
+                   ${workspaceUuid},
+                   ${args.cause ? JSON.stringify(args.cause) : null}::jsonb
+              FROM ${sql.raw(LOCKED_CTE)} l
+              JOIN ${proposals} p ON p.id = l.id
+             WHERE l.prior_status <> ${args.to}::text
+            RETURNING id`
+      )
+    : null;
+
   const endedData = END_STATUSES.has(args.to)
     ? endedDataSql(args.set?.data, {
         ...(args.ended ?? {
@@ -366,10 +461,12 @@ export function transitionProposal(
         by: endedBy(actor.kind),
         at: stamp.occurredAt,
       })
-    : null;
+    : mayReopenExpired
+      ? withoutEndedDataSql(args.set?.data)
+      : null;
 
   return ex
-    .with(locked, owed)
+    .with(locked, owed, ...(reviewed ? [reviewed] : []))
     .update(proposals)
     .set({
       ...(args.set ?? {}),
@@ -400,15 +497,27 @@ function endedDataSql(
   data: ProposalTransitionSet["data"],
   ended: ProposalEndedStamp
 ): SQL {
-  const base =
-    data === undefined
-      ? sql`COALESCE(${proposals.data}, '{}'::jsonb)`
-      : is(data, SQL)
-        ? sql`COALESCE((${data}), '{}'::jsonb)`
-        : data === null
-          ? sql`'{}'::jsonb`
-          : sql`${JSON.stringify(data)}::jsonb`;
-  return sql`${base} || jsonb_build_object(${PROPOSAL_ENDED_KEY}::text, ${JSON.stringify(ended)}::jsonb)`;
+  return sql`${dataObjectSql(data)} || jsonb_build_object(${PROPOSAL_ENDED_KEY}::text, ${JSON.stringify(ended)}::jsonb)`;
+}
+
+/**
+ * The caller's `data` (or the row's) without the end stamp, on a row that was
+ * expired: a reopened request has not ended. Any other row keeps it as is.
+ */
+function withoutEndedDataSql(data: ProposalTransitionSet["data"]): SQL {
+  const base = dataObjectSql(data);
+  return sql`CASE WHEN ${proposals.status} = ${EXPIRED} THEN ${base} - ${PROPOSAL_ENDED_KEY}::text ELSE ${data === undefined ? proposals.data : base} END`;
+}
+
+/** The caller's `data` in any shape it writes it, else the row's: one jsonb object. */
+function dataObjectSql(data: ProposalTransitionSet["data"]): SQL {
+  return data === undefined
+    ? sql`COALESCE(${proposals.data}, '{}'::jsonb)`
+    : is(data, SQL)
+      ? sql`COALESCE((${data}), '{}'::jsonb)`
+      : data === null
+        ? sql`'{}'::jsonb`
+        : sql`${JSON.stringify(data)}::jsonb`;
 }
 
 /** Who made a move nobody named: the reviewer, the acting agent, the system. */

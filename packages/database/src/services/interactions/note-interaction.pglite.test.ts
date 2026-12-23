@@ -24,6 +24,7 @@ import { relations } from "../../schema/relations.js";
 import { events } from "../../schema/events.js";
 import { channels } from "../../schema/channels.js";
 import { messages } from "../../schema/messages.js";
+import { installEventProjections } from "../../testing/event-projections.js";
 import { noteInteraction } from "./note-interaction.js";
 import {
   collectInteractionEvidence,
@@ -138,6 +139,8 @@ beforeEach(async () => {
   for (const t of [entities, relations, events, channels, messages]) {
     await client.exec(ddlFor(t as unknown as PgTable));
   }
+  // `subject_entered_status` (0556, 0558), kept by its trigger on `events`.
+  await installEventProjections((sql) => client.exec(sql));
   db = drizzle(client, {
     schema: { entities, relations, events, channels, messages },
   }) as unknown as Db;

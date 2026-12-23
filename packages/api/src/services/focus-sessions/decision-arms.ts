@@ -42,7 +42,9 @@ import {
   focusSessions,
   isLifecycleCategory,
   links,
+  liveLinkWhere,
   notifications,
+  uuidFromTextSql,
 } from "@synap/database";
 import {
   DECISION_ARM_OPTION_KEY,
@@ -137,10 +139,11 @@ export async function resolveDecisionArms(
     .from(links)
     .innerJoin(
       focusSessions,
-      eq(drizzleSql`${focusSessions.id}::text`, links.fromId)
+      eq(focusSessions.id, uuidFromTextSql(drizzleSql`${links.fromId}`))
     )
     .where(
       and(
+        liveLinkWhere(),
         eq(links.linkType, DEPENDENCY_LINK_TYPE),
         eq(links.fromType, "session"),
         eq(links.toType, "entity"),
@@ -268,11 +271,12 @@ export async function sweepDecisionArms(): Promise<number> {
     .from(links)
     .innerJoin(
       focusSessions,
-      eq(drizzleSql`${focusSessions.id}::text`, links.fromId)
+      eq(focusSessions.id, uuidFromTextSql(drizzleSql`${links.fromId}`))
     )
     .innerJoin(entities, eq(drizzleSql`${entities.id}::text`, links.toId))
     .where(
       and(
+        liveLinkWhere(),
         eq(links.linkType, DEPENDENCY_LINK_TYPE),
         eq(links.fromType, "session"),
         eq(links.toType, "entity"),

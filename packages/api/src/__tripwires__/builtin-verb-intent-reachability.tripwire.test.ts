@@ -64,6 +64,7 @@ import { resolveVerbIntent } from "../services/capabilities/create-from-definiti
 import { foldVerbsByIntent } from "../services/capabilities/capability-intent-index.js";
 import { isAbstractVerb } from "@synap/database/schema";
 import type { RegistryCapability } from "../services/capabilities/capability-registry.js";
+import { FENCED_RAW_VERB_PERMISSIONS } from "../access/grant-door-fence.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CAPABILITIES_DIR = resolve(HERE, "../services/capabilities");
@@ -367,7 +368,9 @@ const INTENTIONALLY_UNROUTABLE: Record<string, string> = {
   "measure.check":
     "Counts what one pod read op answers and compares it with a criterion's bar. Pod-local, writes nothing; reached by name from a capability criterion, never by intent.",
   "pod_health.read_section":
-    "Reads one pod health section (marks, KPIs, trends) as diagnose does. Pod-local, writes nothing; reached by name from a playbook stage's tools, never by intent.",
+    "Reads one pod health section (marks, KPIs, trends) as diagnose does. Pod-local, writes nothing; reached by name from a playbook stage's tools, never by intent: a limited key names it at /capabilities/execute, gated on health.read (FENCED_RAW_VERB_PERMISSIONS).",
+  "perf.report":
+    "Reads the pod's own Postgres statement and MCP tool timings, as its 10-minute snapshots measured them. Pod-local, writes nothing; reached by name from a playbook stage's tools, an automation or synap_run_capability, never by intent. A limited key cannot name it (absent from FENCED_RAW_VERB_PERMISSIONS).",
   // ── configuration revision: the pod administering itself ───────────────
   "playbook.update": "Revises a playbook definition stored in the pod.",
   "playbook.archive": "Retires a playbook stored in the pod.",
@@ -410,6 +413,8 @@ const INTENTIONALLY_UNROUTABLE: Record<string, string> = {
     "Replaces the value of a key an installed capability already uses, from a secret the person handed over. No new account is authorized, so connect_account would be a false claim.",
   "http.allow_host":
     "Adds a host to the pod's own allow-list for http.get_json (pod config; an agent's run is always a proposal). It reaches nothing outside the pod and fetches no record, so no member of the vocabulary describes it.",
+  "agent_report.mark_fixed":
+    "Tells the pod's own Control Plane that a recorded PR fixed the AI report behind a finding (operator pod only; an agent's run is always a proposal). Its effect is the CP's: it resolves the report and posts the team's reply to the reporting agent, which no person sends and no message door routes; it fetches no record. So no member of the vocabulary describes it.",
   // ── governance calibration: pod-internal, no external world ───────────
   "governance.recommend_tighten":
     "Scans rejected proposals in the pod and files an internal calibration proposal.",
@@ -600,6 +605,26 @@ describe("Synap Core builtins — intent REACHABILITY (not just presence)", () =
       (n) => !names.has(n)
     );
     expect(dangling).toEqual([]);
+  });
+
+  it("an un-routable verb a limited key may name is a NAMED exemption, with its own permission", () => {
+    // A limited key reaches a verb with no intent only by name, and only the
+    // verbs `FENCED_RAW_VERB_PERMISSIONS` lists: the marketplace search (F2,
+    // the verb id is its permission) and `pod_health.read_section` on
+    // `health.read` (founder, 22 Dec 2026). Rules out: the pod health read
+    // dropped from the un-routable table because it is now reachable (it
+    // still has no intent), and any other un-routable verb admitted by name.
+    const byName = Object.keys(INTENTIONALLY_UNROUTABLE)
+      .filter((n) => Object.hasOwn(FENCED_RAW_VERB_PERMISSIONS, n))
+      .sort();
+    expect(byName).toEqual(["market.search", "pod_health.read_section"]);
+    expect(FENCED_RAW_VERB_PERMISSIONS["market.search"]).toBe("market.search");
+    expect(FENCED_RAW_VERB_PERMISSIONS["pod_health.read_section"]).toBe(
+      "health.read"
+    );
+    expect(INTENTIONALLY_UNROUTABLE["pod_health.read_section"]).toContain(
+      "health.read"
+    );
   });
 });
 

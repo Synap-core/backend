@@ -98,6 +98,8 @@ export const SENSITIVE_APPROVALS: Readonly<Record<string, SensitiveReason>> = {
   "focus_session/dev.deploy_approval": "deploy",
   // Deletions.
   "entity/delete": "deletion",
+  "document/delete": "deletion",
+  "entity/purge": "deletion",
   "entity/merge": "deletion",
   "relation/delete": "deletion",
   "link/delete": "deletion",
@@ -499,6 +501,21 @@ export const PRESENCE_REQUEST_KINDS = {
    * NEW device (founder, 9 Nov 2026). The id is the device-link request id.
    */
   device_link: "setup",
+  /**
+   * apps.adminApprovePodApp: a pod admin approves an app for the WHOLE pod
+   * (founder decision 15a58e96). Its members then connect it with no consent
+   * screen and no proof of their own (`podConsentDecision` `silent`), so the
+   * admin's approval carries the proof their consent would have. The id is
+   * `podAppApprovalId` of the exact approval.
+   */
+  pod_app_approval: "setup",
+  /**
+   * apps.adminTrustApp: a pod admin marks ONE app trusted (founder, 20 Dec
+   * 2026): it may then open the pod's confirm sheet and hear the person's
+   * answer. It never holds approve; only a person's tap approves. The id is
+   * `podAppTrustId` of the app's exact client id.
+   */
+  pod_app_trust: "setup",
 } as const satisfies Record<string, SensitiveReason>;
 
 export type PresenceRequestKind = keyof typeof PRESENCE_REQUEST_KINDS;
@@ -542,6 +559,38 @@ async function sha256Hex(text: string): Promise<string> {
   return [...new Uint8Array(digest)]
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
+}
+
+/**
+ * The id of one pod-wide app approval (`pod_app_approval`): the app it names
+ * (its OAuth `client_id`, or the host a self-registering client redirects to)
+ * and what it may do (`permissions`, null = everything its document
+ * declares), normalized as the pod reads them, hashed. Pod admin asks for a
+ * challenge with the same input, so the proof names THIS approval only.
+ */
+export function podAppApprovalId(approval: {
+  clientId?: string | null;
+  redirectHost?: string | null;
+  permissions?: readonly string[] | null;
+}): Promise<string> {
+  return sha256Hex(
+    canonicalJson({
+      clientId: approval.clientId?.trim() || null,
+      redirectHost: approval.redirectHost?.trim().toLowerCase() || null,
+      permissions: approval.permissions
+        ? [...new Set(approval.permissions)].sort()
+        : null,
+    })
+  );
+}
+
+/**
+ * The id of one app's trust (`pod_app_trust`): its exact OAuth `client_id`,
+ * hashed. Pod admin asks for a challenge with the same client id, so the
+ * proof names THIS app only.
+ */
+export function podAppTrustId(clientId: string): Promise<string> {
+  return sha256Hex(canonicalJson({ trustClientId: clientId.trim() }));
 }
 
 /** The id of a device key being enrolled: hex SHA-256 of its SPKI DER (base64url) as sent. */
@@ -626,9 +675,14 @@ export const SENSITIVE_ACTIONS = {
   "governanceRules.setReversibleDefault": "governance",
   "governanceRules.setOwnOrganiseDefault": "governance",
   "governanceRules.setPodFloorDefault": "governance",
+  // The pod's mode (Optimistic / Careful): every switch it is made of at once.
+  "governanceRules.setPodMode": "governance",
   "governanceRules.setPodSetting": "governance",
   // How a tool action runs for every AI (on its own / asks first / never).
   "governanceRules.setActionMode": "governance",
+  // Whether the person's orchestrator hands sessions to their agents in a
+  // space without asking (one class rule per space).
+  "governanceRules.setOrchestratorHandOff": "governance",
   "govConfig.set": "governance",
   // A host the pod's AIs may read JSON from (`http.get_json`'s allow-list).
   "govConfig.allowHost": "governance",
@@ -722,8 +776,13 @@ export const SENSITIVE_ACTION_TOKENS = {
     action: "update",
     objectKind: "rule",
   },
+  "governanceRules.setPodMode": { action: "update", objectKind: "rule" },
   "governanceRules.setPodSetting": { action: "update", objectKind: "rule" },
   "governanceRules.setActionMode": { action: "update", objectKind: "rule" },
+  "governanceRules.setOrchestratorHandOff": {
+    action: "update",
+    objectKind: "rule",
+  },
   "govConfig.set": { action: "update", objectKind: "rule" },
   "govConfig.allowHost": { action: "add", objectKind: "website" },
 } as const satisfies Record<
@@ -1080,6 +1139,34 @@ export async function presenceActionDigest(
 /** The challenge subject of a sensitive action: `action:<path>:<digest>`. */
 export function presenceActionSubject(path: string, digest: string): string {
   return `action:${path}:${digest}`;
+}
+
+/**
+ * The approvals ONE bulk approve proves at once: proposal id → the revision
+ * the person saw (`revisionHistory.length`). One passkey assertion signs the
+ * whole set (founder, 15 Dec 2026, decision d3bf0b7b: Approve all is one
+ * click), and the pod accepts it only for an item of the set approved at
+ * that same revision, in that same request. Never "proved recently".
+ */
+export type PresenceApprovalSet = Readonly<Record<string, number>>;
+
+/**
+ * The set's digest: sha256 over its sorted `<id>@<revision>` lines, so the
+ * order a client lists them in never changes it, and any change to an id or
+ * a revision does.
+ */
+export async function presenceApprovalSetDigest(
+  set: PresenceApprovalSet
+): Promise<string> {
+  const lines = Object.entries(set)
+    .map(([id, revision]) => `${id.toLowerCase()}@${revision}`)
+    .sort();
+  return sha256Hex(`approval-set\n${lines.join("\n")}`);
+}
+
+/** The challenge subject of an approval set: `approvals:<digest>`. */
+export function presenceApprovalSetSubject(digest: string): string {
+  return `approvals:${digest}`;
 }
 
 export * from "./authenticators.js";

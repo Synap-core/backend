@@ -1428,6 +1428,25 @@ describe("document-edit proposal types — verbs, not humanized nouns", () => {
     ).toBe('Edit section in Document "Plan"');
   });
 
+  it("a board change titles as its shapes changed IN the board, never a humanized token", () => {
+    // Discriminating: without the rows this was `Update shapes Whiteboard "Plan"`.
+    expect(
+      buildObjectActionTitle({
+        action: "update_shapes",
+        objectKind: "whiteboard",
+        objectName: "Plan",
+      })
+    ).toBe('Update shapes in Whiteboard "Plan"');
+    expect(
+      buildObjectActionTitle({
+        action: "delete_shapes",
+        objectKind: "whiteboard",
+        objectName: "Plan",
+        mood: "past",
+      })
+    ).toBe('Deleted shapes in Whiteboard "Plan"');
+  });
+
   it("history reads the same title in the past mood", () => {
     expect(
       buildObjectActionTitle({
@@ -1686,5 +1705,24 @@ describe("the `object` noun (a reference whose kind nobody wrote)", () => {
     expect(resolveObjectNounPlural("object")).toBe("Objects");
     expect(resolveObjectNoun("object", "fr")).toBe("Objet");
     expect(resolveObjectNounPlural("object", "fr")).toBe("Objets");
+  });
+});
+
+describe("a name that is already the door's sentence is not wrapped again", () => {
+  it('`Create Knowledge "X" + 2 more` under Create is the whole title, no doubled verb', () => {
+    const name = 'Create Knowledge "Worktrees need symlinks" + 2 more';
+    expect(buildObjectActionTitle({ action: "create", objectName: name })).toBe(
+      name
+    );
+  });
+
+  it('a name that only starts with a verb stays a name: `Create "Create landing page"` is kept', () => {
+    expect(
+      buildObjectActionTitle({
+        action: "create",
+        objectKind: "task",
+        objectName: "Create landing page",
+      })
+    ).toContain('"Create landing page"');
   });
 });

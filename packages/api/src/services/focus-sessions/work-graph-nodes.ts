@@ -35,6 +35,7 @@ import {
   isLifecycleCategory,
   listHolds,
   or,
+  personTimeZone,
   projectTracks,
   type CurrentHold,
 } from "@synap/database";
@@ -48,6 +49,7 @@ import {
 } from "@synap-core/types/ask";
 import { OPEN_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
 import type { LifecycleCategory } from "@synap-core/types/lifecycle";
+import { dateNeedsZone, dueAtIn } from "@synap-core/types/time";
 import { deriveTrackStages, type TrackStage } from "@synap-core/types/units";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { prFactsSinceFor, pullRequestKey } from "../dev-loop/pr-state.js";
@@ -91,6 +93,8 @@ export interface WorkGraphHold {
   sessionId: string;
   status: string;
   hold: CurrentHold["hold"];
+  /** When it resumes on its date, as an instant in the owner's zone; null = no date. */
+  resumesAt: string | null;
   /** `until.date` has come: the hourly sweep resumes it. */
   resumeDue: boolean;
   /** `reviewBy` has passed. */
@@ -208,6 +212,32 @@ export async function readGraphPullRequests(
   };
 }
 
+/**
+ * A decision's `answerBy` and the instant it falls due in its owner's zone
+ * (read once per owner into `zones`). Nothing when it names no date.
+ */
+async function decisionDueOf(
+  answerBy: unknown,
+  ownerId: string | null,
+  zones: Map<string, string>
+): Promise<{ answerBy?: string; dueAt?: string }> {
+  if (typeof answerBy !== "string" || answerBy.trim() === "") return {};
+  let zone: string | undefined;
+  if (ownerId && dateNeedsZone(answerBy)) {
+    zone = zones.get(ownerId) ?? (await readOwnerZone(ownerId));
+    zones.set(ownerId, zone);
+  }
+  const at = dueAtIn(answerBy, zone);
+  return at === null
+    ? { answerBy }
+    : { answerBy, dueAt: new Date(at).toISOString() };
+}
+
+/** The owner's zone, read once for a graph whose nodes carry a deadline. */
+export function readOwnerZone(userId: string): Promise<string> {
+  return personTimeZone(db, userId);
+}
+
 /** The standing hold of each of these sessions that is paused with one. */
 export async function readGraphHolds(
   sessionIds: readonly string[]
@@ -222,6 +252,7 @@ export async function readGraphHolds(
     sessionId: h.subjectId,
     status: h.status,
     hold: h.hold,
+    resumesAt: h.resumesAt,
     resumeDue: h.resumeDue,
     reviewDue: h.reviewDue,
   }));
@@ -313,6 +344,14 @@ export interface WorkGraphDecision {
   askSessionId: string | null;
   /** The session the decision came from, when stamped. */
   sourceSessionId: string | null;
+  /** When it should be answered, as written (`answerBy`). Absent = none. */
+  answerBy?: string;
+  /**
+   * When `answerBy` falls due, as an instant: the END of a whole day in the
+   * decision owner's zone (THE DEADLINE rule, `dueAtIn`, the timeout sweep's
+   * own), a time at its instant. Absent with no valid `answerBy`.
+   */
+  dueAt?: string;
 }
 
 /**
@@ -349,6 +388,7 @@ export async function readGraphThings(
       status: entities.status,
       statusCategory: entities.statusCategory,
       properties: entities.properties,
+      userId: entities.userId,
     })
     .from(entities)
     .where(
@@ -362,6 +402,7 @@ export async function readGraphThings(
       )
     );
   const things: WorkGraphEntity[] = [];
+  const zones = new Map<string, string>();
   const open: Array<WorkGraphDecision> = [];
   const decisions: WorkGraphDecision[] = [];
   for (const r of rows) {
@@ -400,6 +441,7 @@ export async function readGraphThings(
       answer: decided ? "answered" : "not_asked",
       askSessionId: null,
       sourceSessionId: view.sourceSessionId,
+      ...(await decisionDueOf(props.answerBy, r.userId, zones)),
     };
     decisions.push(d);
     if (!decided) open.push(d);

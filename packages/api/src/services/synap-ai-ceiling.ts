@@ -14,16 +14,21 @@
  *  - a ceiling that exists is the whole authority: a read that fails THROWS, it never reads as "none".
  */
 import { randomBytes } from "node:crypto";
+import { aiDefaultCapabilities } from "@synap-core/types/grants";
 import {
   and,
   ApiKeyRepository,
   asc,
   db,
+  drizzleSql,
   EventRepository,
   eq,
   gt,
   isNull,
   or,
+  podMembers,
+  podSettings,
+  readPodManagedMark,
   sql,
   type KeyGrant,
 } from "@synap/database";
@@ -36,11 +41,14 @@ import {
 import { revokeApiKeys } from "@synap/database/api-key-revocation";
 import { ensurePersonalAgentUser } from "../utils/personal-agent-user.js";
 import { toPodAdminOrigin } from "../utils/pod-admin-origin.js";
+import { replaceKeyGrants } from "./key-grant-change.js";
+import { resolvePodOwnerUserId } from "./capabilities/pod-owner.js";
+import { SYNAP_AI_KEY_INSTANCE } from "./agent-dispatch/agent-binding.js";
 
 /** The `client` a Synap AI turn acts as (attribution only; the grants themselves carry no client). */
 export const SYNAP_AI_CLIENT_ID = "synap-ai";
-/** What marks the agent's pod-held key (`api_keys.instance_id`); its `key_type` is the existing `service`. */
-export const SYNAP_AI_KEY_INSTANCE = "synap-ai";
+/** What marks the agent's pod-held key (`api_keys.instance_id`); its `key_type` is the existing `service`. Defined with the reach rule. */
+export { SYNAP_AI_KEY_INSTANCE };
 
 export type SynapAiCeiling =
   | { status: "none" }
@@ -275,4 +283,164 @@ export async function synapAiGate(
       connectUrl,
     },
   };
+}
+
+/**
+ * What a person's Synap AI may do from the day they join: THE "Normal" preset every new AI starts on (founder, 19 Dec
+ * 2026: "the default preset is Normal, pre-selected for every AI"): `aiDefaultCapabilities()`, the AI preset of
+ * `@synap-core/types/grants` (`GRANT_PRESETS` `agent-read-propose`). Derived, never a second hand-written list, so a
+ * widening of the preset reaches the default too. It holds the market verbs (`market.search`, `market.install`: an
+ * install is always a proposal) and the acts that always ask (connect, share, members: governance floors each into a
+ * proposal for an agent principal), and no purge, no approve, no key or secret.
+ */
+export const SYNAP_AI_DEFAULT_PERMISSIONS: readonly string[] =
+  aiDefaultCapabilities();
+
+/**
+ * Give a person's Synap AI its default reach (`SYNAP_AI_DEFAULT_PERMISSIONS`), so chat from a pod app works without a
+ * trip to "Your AI" first. Idempotent and never a widening of a choice: when the person's AI already holds a live grant
+ * (they set one, or this ran before), nothing changes (`kept`). Written through the ONE grant writer (`replaceKeyGrants`,
+ * behind `apiKeys.setGrants`), as the person: the key is their AI's.
+ */
+export async function grantSynapAiDefaultReach(
+  personUserId: string
+): Promise<"granted" | "kept"> {
+  const { agentUserId, keyId } = await ensureSynapAiKey(personUserId);
+  if ((await liveSynapAiScopes(agentUserId)).length > 0) return "kept";
+  await replaceKeyGrants({
+    keyId,
+    grants: [{ permissions: [...SYNAP_AI_DEFAULT_PERMISSIONS] }],
+    actorId: personUserId,
+  });
+  return "granted";
+}
+
+/**
+ * Has this Synap AI EVER held a grant row, live or revoked? The one decision behind "a person who took their AI's access
+ * away is never given it back", shared by the claim doors and the boot pass.
+ */
+async function synapAiEverHeldGrant(agentUserId: string): Promise<boolean> {
+  const [any] = await db
+    .select({ id: grantRows.id })
+    .from(grantRows)
+    .where(eq(grantRows.principalUserId, agentUserId))
+    .limit(1);
+  return Boolean(any);
+}
+
+/**
+ * The pod owner's Synap AI gets its default reach when the owner is seeded (a fresh self-serve pod), so app chat is not
+ * refused with SYNAP_AI_NOT_CONNECTED on day one. Called by the claim doors right after `seedAdminUser`, the moments an
+ * owner appears (the grant lives in api: `@synap/database` cannot import it). Same rule as the boot pass: only an AI that
+ * has NEVER held a grant row (revoked ones count) is given the reach, because `seedAdminUser` is idempotent and a CP
+ * bootstrap retry reaches this door again for an owner who may have taken their AI's access away. It is not the backfill:
+ * {@link grantPodOwnerSynapAiReachIfNeverSet} is, for owners seeded before this shipped. A grant someone set is kept.
+ * Never throws: the owner row is written, so a failure is returned for the caller to log and the owner connects on "Your AI".
+ */
+export async function grantOwnerSynapAiDefaultReach(
+  ownerUserId: string
+): Promise<
+  | { result: "granted" | "kept" }
+  | { skipped: "had-a-grant" }
+  | { error: string }
+> {
+  try {
+    const { agentUserId } = await ensureSynapAiKey(ownerUserId);
+    if (await synapAiEverHeldGrant(agentUserId))
+      return { skipped: "had-a-grant" };
+    return { result: await grantSynapAiDefaultReach(ownerUserId) };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/**
+ * The boot half of {@link grantOwnerSynapAiDefaultReach}: a claim whose grant failed, or an owner seeded before this
+ * shipped, gets it at the next boot. Only an owner whose Synap AI has NEVER held a grant row (revoked ones count): a
+ * person who took their AI's access away is never given it back. Not a widening of any choice. Never throws.
+ */
+export async function grantPodOwnerSynapAiReachIfNeverSet(): Promise<
+  | { skipped: "no-owner" | "had-a-grant" }
+  | { result: "granted" | "kept" }
+  | { error: string }
+> {
+  try {
+    const ownerId = await resolvePodOwnerUserId();
+    if (!ownerId) return { skipped: "no-owner" };
+    const { agentUserId } = await ensureSynapAiKey(ownerId);
+    if (await synapAiEverHeldGrant(agentUserId))
+      return { skipped: "had-a-grant" };
+    return { result: await grantSynapAiDefaultReach(ownerId) };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** `pod_settings.settings` key stamped once the managed-pod backfill ran. */
+export const SYNAP_AI_DEFAULT_REACH_SETTING = "synapAiDefaultReach" as const;
+
+/**
+ * A MANAGED pod (`managedBy`, "Change the owner") gives every member's Synap AI the default reach ONCE: the people who
+ * were members before the pod was handed over (or before this shipped). Stamped in `pod_settings` after the run, so a
+ * person who later takes their AI's access away is never given it back; a self-serve pod is left as it is. A member
+ * whose AI already holds a grant keeps it (`grantSynapAiDefaultReach`). Run at boot and right after a hand-over.
+ * One member's failure is returned (the caller logs it) and does not stop the others; a failed read throws.
+ */
+export async function backfillManagedPodSynapAiReach(): Promise<
+  | { skipped: "not-managed" | "already-ran" }
+  | {
+      granted: number;
+      kept: number;
+      failed: Array<{ userId: string; error: string }>;
+    }
+> {
+  if (!(await readPodManagedMark(db))) return { skipped: "not-managed" };
+  const [pod] = await db
+    .select({ id: podSettings.id, settings: podSettings.settings })
+    .from(podSettings)
+    .orderBy(asc(podSettings.createdAt))
+    .limit(1);
+  const stamp = (pod?.settings as Record<string, unknown> | undefined)?.[
+    SYNAP_AI_DEFAULT_REACH_SETTING
+  ];
+  if (stamp) return { skipped: "already-ran" };
+  const members = await db
+    .select({ userId: podMembers.userId })
+    .from(podMembers)
+    .innerJoin(users, eq(users.id, podMembers.userId))
+    .where(and(isNull(podMembers.removedAt), eq(users.userType, "human")));
+  let granted = 0;
+  let kept = 0;
+  const failed: Array<{ userId: string; error: string }> = [];
+  for (const { userId } of members) {
+    try {
+      if ((await grantSynapAiDefaultReach(userId)) === "granted") granted++;
+      else kept++;
+    } catch (err) {
+      // Reported to the caller (the boot hook logs it); the stamp waits for a run with none.
+      failed.push({
+        userId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+  // Stamped only when every member was handled: a failure is retried at the next boot (the grant is idempotent).
+  if (failed.length === 0 && pod) {
+    await db
+      .update(podSettings)
+      .set({
+        settings: drizzleSql`coalesce(${podSettings.settings}, '{}'::jsonb) || ${JSON.stringify(
+          {
+            [SYNAP_AI_DEFAULT_REACH_SETTING]: {
+              backfilledAt: new Date().toISOString(),
+              granted,
+              kept,
+            },
+          }
+        )}::jsonb`,
+        updatedAt: new Date(),
+      })
+      .where(eq(podSettings.id, pod.id));
+  }
+  return { granted, kept, failed };
 }

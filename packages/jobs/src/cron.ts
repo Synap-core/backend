@@ -104,8 +104,13 @@ import {
   INBOUND_DELIVERY_SWEEPER_QUEUE,
   INBOUND_DELIVERY_SWEEPER_CRON,
 } from "./workers/inbound-delivery-sweeper.js";
-import { HOLD_RESUME_QUEUE, HOLD_RESUME_CRON } from "./workers/hold-resume.js";
+import { HOLD_RESUME_QUEUE } from "./workers/hold-resume.js";
 import { WAITS_QUEUE, WAITS_TICK_CRON } from "./workers/waits.js";
+import {
+  NEEDS_YOU_PROJECTION_QUEUE,
+  NEEDS_YOU_SHADOW_CRON,
+  NEEDS_YOU_SHADOW_TICK,
+} from "./workers/needs-you-projection.js";
 import {
   STATUS_WATCHER_QUEUE,
   STATUS_WATCHER_CRON,
@@ -132,6 +137,16 @@ import {
   FRAME_READ_LOG_RETENTION_CRON,
   FRAME_READ_LOG_RETENTION_QUEUE,
 } from "./workers/frame-read-log-retention.js";
+import {
+  PERF_RETENTION_CRON,
+  PERF_RETENTION_QUEUE,
+  PERF_SNAPSHOT_CRON,
+  PERF_SNAPSHOT_QUEUE,
+} from "./workers/perf-snapshot.js";
+import {
+  WRITE_RECEIPTS_RETENTION_CRON,
+  WRITE_RECEIPTS_RETENTION_QUEUE,
+} from "./workers/write-receipts-retention.js";
 import {
   PUSH_DEVICE_SWEEP_QUEUE,
   PUSH_DEVICE_SWEEP_CRON,
@@ -372,7 +387,7 @@ export async function registerCronSchedules(): Promise<void> {
   logger.info("Registered cron: playbook-run-reaper (every 5min)");
 
   // Chat turn reaper (every ~15min — fails chat_turns stuck in "running" past
-  // CHAT_TURN_STUCK_HOURS, default 2h; process-crash mid-stream failsafe)
+  // default 30 min, CHAT_TURN_STUCK_HOURS overrides; process-crash mid-stream failsafe)
   await scheduleSafe(boss, CHAT_TURN_REAPER_QUEUE, CHAT_TURN_REAPER_CRON, {});
   logger.info("Registered cron: chat-turn-reaper (every 15min)");
 
@@ -402,20 +417,42 @@ export async function registerCronSchedules(): Promise<void> {
   logger.info("Registered cron: inbound-delivery-sweeper (every minute)");
   await sendSafe(boss, INBOUND_DELIVERY_SWEEPER_QUEUE, {});
 
-  // Hold resume (every 10 minutes — a paused thing whose hold date has come
-  // goes back to the status it left, and a hold on a thing's move whose one
-  // wake was lost is caught; status-flow W4)
-  await scheduleSafe(boss, HOLD_RESUME_QUEUE, HOLD_RESUME_CRON, {});
-  logger.info("Registered cron: hold-resume (every 10 minutes)");
+  // Hold resume has NO schedule of its own (push plan D4: its duplicate run
+  // is retired). The schedule it had since status-flow W4 outlives this
+  // code in pg-boss's table, so it is dropped here, at every boot.
+  try {
+    await boss.unschedule(HOLD_RESUME_QUEUE);
+  } catch (err) {
+    logger.warn({ err }, "hold-resume: its old schedule was not dropped");
+  }
 
-  // Waits (every minute — a Wait whose date came fires, one whose lapse came
-  // lapses, and every 10 minutes a safety net evaluates every waiting Wait;
-  // Waits plan W2). Hold-resume's sweep above keeps running during the
-  // dual-run. Once at boot: the backfill gives every live hold its Wait
-  // (idempotent; counted before and after in its log line).
+  // THE ONE SWEEPER (every 5 minutes — a Wait whose date came fires, one
+  // whose lapse came lapses, every waiting Wait on a fact is evaluated, and
+  // the holds no Wait serves are swept: a safety net under the reactions, which
+  // judge news when it lands; push plan step 7). Once at boot: the backfill
+  // gives every live hold its Wait (idempotent; counted before and after in
+  // its log line).
   await scheduleSafe(boss, WAITS_QUEUE, WAITS_TICK_CRON, {});
-  logger.info("Registered cron: waits (every minute)");
+  logger.info("Registered cron: waits (the one sweeper, every 5 minutes)");
   await sendSafe(boss, WAITS_QUEUE, { backfill: true });
+
+  // Needs-you shadow (every 5 minutes, one at a time): while the pod setting
+  // `needsYouProjection` is on, backfill once, then sweep the sessions that
+  // move without a fact and compare the table with today's read. Off: one
+  // settings read.
+  await scheduleSafe(
+    boss,
+    NEEDS_YOU_PROJECTION_QUEUE,
+    NEEDS_YOU_SHADOW_CRON,
+    NEEDS_YOU_SHADOW_TICK,
+    {
+      singletonKey: "needs-you-shadow-tick",
+      singletonSeconds: 300,
+      // The one-time backfill walks every session.
+      expireInMinutes: 60,
+    }
+  );
+  logger.info("Registered cron: needs-you-shadow (every 5min)");
 
   // Status watcher (hourly — what is late, close to its date, stuck in its
   // step, or paused past its review date is raised once per episode, and its
@@ -570,6 +607,23 @@ export async function registerCronSchedules(): Promise<void> {
   logger.info(
     "Registered cron: frame-read-log-retention (daily at 2:35 AM UTC)"
   );
+
+  // Perf report (0570): the pod measures its own statements every 10 min
+  // (22 Dec 2026: finding why Postgres ran at 4/4 cores took root SSH), and
+  // keeps 30 days of intervals and MCP tool buckets.
+  await scheduleSafe(boss, PERF_SNAPSHOT_QUEUE, PERF_SNAPSHOT_CRON, {});
+  logger.info("Registered cron: perf-snapshot (every 10 min)");
+  await scheduleSafe(boss, PERF_RETENTION_QUEUE, PERF_RETENTION_CRON, {});
+  logger.info("Registered cron: perf-retention (daily at 2:45 AM UTC)");
+
+  // Write receipts keep 24 hours (write_receipts, 0531): hourly, in batches.
+  await scheduleSafe(
+    boss,
+    WRITE_RECEIPTS_RETENTION_QUEUE,
+    WRITE_RECEIPTS_RETENTION_CRON,
+    {}
+  );
+  logger.info("Registered cron: write-receipts-retention (hourly at :43)");
 
   // Phones unused for 90 days stop getting pushes (daily at 2:50 AM UTC).
   await scheduleSafe(boss, PUSH_DEVICE_SWEEP_QUEUE, PUSH_DEVICE_SWEEP_CRON, {});

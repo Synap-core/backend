@@ -61,76 +61,6 @@
         },
         "reviewBy": "2027-03-13"
       },
-      "packages/api/src/services/focus-sessions/provide-secret-grant.ts": {
-        "count": 1,
-        "reason": "not seen in the window (rare or never run; not proven cheap); resolveAskingAgent",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": false
-        },
-        "reviewBy": "2027-03-13"
-      },
-      "packages/api/src/services/focus-sessions/session-changes.ts": {
-        "count": 1,
-        "reason": "bounded on its cursor path since backend#1905 (14 Dec 2026, lane-time: prior.timestamp > cursor - 7 days, plus subject_type); a first read (no cursor) keeps the unbounded shape, which is the site counted here. The measured cost below is from before #1905: measure again after the release (finding aebc5c6b)",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": true,
-          "calls": 1873017,
-          "meanMs": 10.8,
-          "totalS": 20127.6,
-          "sharePct": 6.792
-        },
-        "reviewBy": "2027-01-15"
-      },
-      "packages/api/src/services/focus-sessions/session-interactions.ts": {
-        "count": 2,
-        "reason": "cheap on the founder's pod, kept; triggered, readSessionInteractions updated; 1 of 2 sites not seen",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": true,
-          "calls": 127,
-          "meanMs": 141.4,
-          "totalS": 18.0,
-          "sharePct": 0.006
-        },
-        "reviewBy": "2027-03-13"
-      },
-      "packages/api/src/services/focus-sessions/session-usage.ts": {
-        "count": 1,
-        "reason": "not seen in the window (rare or never run; not proven cheap); aggregateCapabilityRuns eventRows",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": false
-        },
-        "reviewBy": "2027-03-13"
-      },
-      "packages/api/src/services/lifecycle/status-groups.ts": {
-        "count": 1,
-        "reason": "cheap on the founder's pod, kept; thingsInColumns lastMove; same statements as the key-cast entry of this file (lastMove subquery + join); cheap",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": true,
-          "calls": 2300,
-          "meanMs": 42.8,
-          "totalS": 98.4,
-          "sharePct": 0.033
-        },
-        "reviewBy": "2027-03-13"
-      },
-      "packages/api/src/services/object-graph/graph-service.ts": {
-        "count": 1,
-        "reason": "cheap on the founder's pod, kept; getTemporalNeighbors",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": true,
-          "calls": 411,
-          "meanMs": 3.3,
-          "totalS": 1.4,
-          "sharePct": 0.0
-        },
-        "reviewBy": "2027-03-13"
-      },
       "packages/api/src/services/package-updates/receipts.ts": {
         "count": 3,
         "reason": "not seen in the window (rare or never run; not proven cheap); undoneAtFor, listPackageUpdateReceipts, getPackageUpdateReceipt",
@@ -143,72 +73,6 @@
       "packages/api/src/services/retrieval/temporal-signal.ts": {
         "count": 1,
         "reason": "not seen in the window (rare or never run; not proven cheap); latestEventTimestamps",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": false
-        },
-        "reviewBy": "2027-03-13"
-      },
-      "packages/api/src/services/runs/index.ts": {
-        "count": 5,
-        "reason": "cheap on the founder's pod, kept; eventRuns, refusedRuns, getRunDetail; 3 of 4 sites not seen",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": true,
-          "calls": 1101,
-          "meanMs": 28.4,
-          "totalS": 31.3,
-          "sharePct": 0.011
-        },
-        "reviewBy": "2027-03-13"
-      },
-      "packages/api/src/services/runs/session-activity.ts": {
-        "count": 1,
-        "reason": "not seen in the window (rare or never run; not proven cheap); loadSessionActivity",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": false
-        },
-        "reviewBy": "2027-03-13"
-      },
-      "packages/api/src/services/status/status-facts.ts": {
-        "count": 1,
-        "reason": "cheap on the founder's pod, kept; lastTransitionAt",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": true,
-          "calls": 69311,
-          "meanMs": 3.8,
-          "totalS": 264.6,
-          "sharePct": 0.089
-        },
-        "reviewBy": "2027-03-13"
-      },
-      "packages/api/src/services/status/watcher.ts": {
-        "count": 1,
-        "reason": "not seen in the window (rare or never run; not proven cheap); culpritFacts",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": false
-        },
-        "reviewBy": "2027-03-13"
-      },
-      "packages/api/src/services/timeline/read-timeline.ts": {
-        "count": 4,
-        "reason": "cheap on the founder's pod, kept; readSessionTimelines factsRanked, readSessionTimelines slotsRanked, readPullRequestTimeline prRows, readPullRequestTimeline ciRows; 2 of 4 sites not seen",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": true,
-          "calls": 278,
-          "meanMs": 35.8,
-          "totalS": 10.0,
-          "sharePct": 0.003
-        },
-        "reviewBy": "2027-03-13"
-      },
-      "packages/api/src/services/tracks/track-history.ts": {
-        "count": 1,
-        "reason": "not seen in the window (rare or never run; not proven cheap); readTrackHistory receipts",
         "measured": {
           "window": "2026-12-07..2026-12-13",
           "seen": false
@@ -242,28 +106,6 @@
         },
         "reviewBy": "2027-03-13"
       },
-      "packages/database/src/repositories/event-repository.ts": {
-        "count": 9,
-        "reason": "getCorrelatedEventsBatch is bounded since backend#1896 (14 Dec 2026, lane-time; finding cb8a0090): its measured cost below is from before that fix, measure again after the release; findById, getAggregateStream, getAggregateVersion, getCorrelatedEvents, getCorrelatedEventsBatch, getEventsByType, searchEvents, listAgentRuns, countEvents, activityStats; only getCorrelatedEventsBatch seen (447 ms mean, caller routers/proposals/display.ts:901; bound by the proposals created_at); 9 other readers not seen; earlier: the event repository: its readers pass bounds as conditions built at run time, which a static scan cannot see; review each reader",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": true,
-          "calls": 4719,
-          "meanMs": 447.3,
-          "totalS": 2110.8,
-          "sharePct": 0.712
-        },
-        "reviewBy": "2027-01-15"
-      },
-      "packages/database/src/services/interactions/interaction-evidence.ts": {
-        "count": 1,
-        "reason": "not seen in the window (rare or never run; not proven cheap); collectEdgeEvidence",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": false
-        },
-        "reviewBy": "2027-03-13"
-      },
       "packages/database/src/services/lifecycle/reaction-log.ts": {
         "count": 1,
         "reason": "not seen in the window (rare or never run; not proven cheap); listReactionOutcomes",
@@ -272,19 +114,6 @@
           "seen": false
         },
         "reviewBy": "2027-03-13"
-      },
-      "packages/database/src/utils/needs-you-predicate.ts": {
-        "count": 3,
-        "reason": "three unbounded max(events.timestamp) clock terms (sessionLastAgentWriteSql, sessionLastAgentWorkSql, the unbounded arm of sessionAgentEventClocks) still read by the Needs-you, owed-outputs and session-liveness readers that SHOW the clock. The reapers no longer read them: they ask sessionAgentWorkedSinceSql, bounded by the window (reaper lane, session 6310e236). Over 1% of statement time: the remaining readers are the next fix",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": true,
-          "calls": 219585,
-          "meanMs": 79.8,
-          "totalS": 17532.2,
-          "sharePct": 5.916
-        },
-        "reviewBy": "2027-01-15"
       },
       "packages/jobs/src/workers/hold-resume.ts": {
         "count": 1,
@@ -1082,15 +911,6 @@
     },
     "document-working-state": {},
     "subquery-unqualified-column": {
-      "packages/api/src/services/proposals/expire-lapsed-proposals.ts": {
-        "count": 1,
-        "reason": "not seen in the window (rare or never run; not proven cheap); lastSetAsideUntilSql; not seen; a correctness hazard (bare \"id\"), not cost: qualify it; earlier: correct today only because proposal_snoozes has no `id` column: bare \"id\" falls through to proposals.id; a migration adding one would break it silently. Spell it qualified",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": false
-        },
-        "reviewBy": "2027-03-13"
-      },
       "packages/jobs/src/utils/automation-parent-settle.ts": {
         "count": 1,
         "reason": "not seen in the window (rare or never run; not proven cheap); settleParentAutomationRunFromChild; not seen; a correctness hazard (bare \"session_id\"), not cost: qualify it; earlier: correct today only because focus_sessions has no `session_id` column: bare \"session_id\" falls through to playbook_runs.session_id. Spell it qualified",

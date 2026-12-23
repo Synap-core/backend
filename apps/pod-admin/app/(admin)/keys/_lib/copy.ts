@@ -35,6 +35,11 @@ export const en = {
   "edit.whoFailed": "Couldn’t check whether you may change this key.",
   "edit.agentKeys": "Open its keys",
   "status.noAccess": "No access",
+  "category.cli": "Command line",
+  "category.service": "Service",
+  "category.system": "System",
+  "category.operator": "Operator",
+  "space.none": "No key matches in this space.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -68,6 +73,11 @@ export const fr: Catalog<typeof en> = {
   "edit.whoFailed": "Impossible de vérifier si vous pouvez modifier cette clé.",
   "edit.agentKeys": "Ouvrir ses clés",
   "status.noAccess": "Aucun accès",
+  "category.cli": "Ligne de commande",
+  "category.service": "Service",
+  "category.system": "Système",
+  "category.operator": "Opérateur",
+  "space.none": "Aucune clé de cet espace ne correspond.",
 };
 
 export const KEYS_CATALOGS = { en, fr };

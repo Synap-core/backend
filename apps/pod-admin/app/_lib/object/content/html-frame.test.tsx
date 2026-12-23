@@ -187,7 +187,7 @@ describe("a stored HTML page on its document page", () => {
       />
     );
     expect(out).toContain("The content couldn’t be loaded.");
-    expect(out).toContain("Retry");
+    expect(out).toContain("Try again");
     expect(iframes(out)).toEqual([]);
   });
 });
@@ -385,7 +385,8 @@ describe("a document's own page: the stored page full size by default (founder, 
     expect(attr(frames[0]!, "title")).toBe("Q3 report");
     expect(attr(frames[0]!, "data-frame-reads")).toBe("document:d1");
     expect(out).toMatch(
-      /<div data-frame-fill=""[^>]*style="height:\d+px"[^>]*class="h-full w-full bg-white"/
+      // `relative`: the kept-data mark sits in the box's corner (`KeptMark`).
+      /<div data-frame-fill=""[^>]*style="height:\d+px"[^>]*class="relative h-full w-full bg-white"/
     );
     expect(out).not.toContain("Full size");
     expect(out).not.toContain(">Content<");

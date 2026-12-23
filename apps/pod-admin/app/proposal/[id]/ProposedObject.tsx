@@ -44,6 +44,7 @@ import type { PartEdge } from "./composite-parts-model";
 import type { RecordGroup } from "./record-groups";
 import type { RecordValue } from "./proposal-record-model";
 import type { LayerRow, ObjectLayerView } from "./proposed-object-model";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
 
 /** Label beside value from a phone's width up; one column below it. */
 const ROWS_CLASS =
@@ -333,22 +334,13 @@ export function ProposedObject({
         </dl>
       )}
       {view.live === "failed" && (
-        <p
-          data-layer-unread=""
-          className="flex flex-wrap items-center gap-2 text-[12.5px] text-foreground/65"
-        >
-          <span>{named ? t("object.failed", obj) : t("object.failedAny")}</span>
-          {onRetry && (
-            <Button
-              size="sm"
-              variant="light"
-              className="h-7 min-w-0 px-2 text-[12.5px]"
-              onPress={onRetry}
-            >
-              {t("object.retry")}
-            </Button>
-          )}
-        </p>
+        <div data-layer-unread="">
+          <ResourceRowError
+            compact
+            message={named ? t("object.failed", obj) : t("object.failedAny")}
+            onRetry={onRetry}
+          />
+        </div>
       )}
       {!textLeads && text}
       {view.more.length > 0 && !all && (
@@ -376,6 +368,8 @@ export function ProposedObject({
 export function ProposedItem({
   proposalId,
   view,
+  itemRefs,
+  door,
   frame,
   removable,
   leftOut: stored,
@@ -383,6 +377,13 @@ export function ProposedItem({
 }: {
   proposalId: string;
   view: ObjectLayerView;
+  /**
+   * Every op this one card draws (one record's updates are one card, the
+   * pod's `refs`): Leave out and Put back write each. Absent: `view.ref`.
+   */
+  itemRefs?: readonly string[];
+  /** The door to the object it changes (an update's record), on its frame. */
+  door?: ReactNode;
   frame: FrameState;
   /** The person may leave it out (`leaveOutRefs`). */
   removable: boolean;
@@ -400,8 +401,9 @@ export function ProposedItem({
       state={leftOut ? "set-aside" : frame}
       layer={view.corner}
       aside={
-        leftOut || removable ? (
+        leftOut || removable || door ? (
           <>
+            {door}
             {leftOut && (
               <span
                 data-item-left-out=""
@@ -414,6 +416,7 @@ export function ProposedItem({
               <ItemLeaveOut
                 proposalId={proposalId}
                 itemRef={view.ref}
+                moreRefs={itemRefs?.filter((ref) => ref !== view.ref)}
                 leftOut={leftOut}
                 onChange={setLocal}
               />
@@ -427,15 +430,21 @@ export function ProposedItem({
   );
 }
 
-/** "Leave out" / "Put back": the pod's per-item doors, written at once. */
-function ItemLeaveOut({
+/**
+ * "Leave out" / "Put back": the pod's per-item doors, written at once. Also
+ * a board change's shapes (`ProposedBoardRendered`).
+ */
+export function ItemLeaveOut({
   proposalId,
   itemRef,
+  moreRefs,
   leftOut,
   onChange,
 }: {
   proposalId: string;
   itemRef: string;
+  /** The card's other ops (one record's updates are one card): each too. */
+  moreRefs?: readonly string[];
   leftOut: boolean;
   onChange: (leftOut: boolean | null) => void;
 }) {
@@ -445,20 +454,35 @@ function ItemLeaveOut({
   const restore = trpc.proposals.restoreItem.useMutation();
   const [failed, setFailed] = useState(false);
   const pending = reject.isPending || restore.isPending;
+  const itemRefs = [itemRef, ...(moreRefs ?? [])];
   const press = () => {
+    // A second press while the first is answered would send its opposite
+    // on a state not yet read again: ignored, the button stays focusable.
+    if (pending) return;
     setFailed(false);
     const next = !leftOut;
     onChange(next);
-    const settle = {
-      // The request is read again: the item's disposition is the pod's.
-      onSuccess: () => void utils.proposals.invalidate(),
-      onError: () => {
-        onChange(!next);
-        setFailed(true);
-      },
-    };
-    if (next) reject.mutate({ proposalId, itemRef }, settle);
-    else restore.mutate({ proposalId, itemRef }, settle);
+    // Each op of the card through its own per-item door, one after the
+    // other; the request is read again once all answered (the item's
+    // disposition is the pod's). One refused: the card says so, and what
+    // already landed is read back.
+    const door = next ? reject : restore;
+    const write = (i: number) =>
+      door.mutate(
+        { proposalId, itemRef: itemRefs[i]! },
+        {
+          onSuccess: () =>
+            i + 1 < itemRefs.length
+              ? write(i + 1)
+              : void utils.proposals.invalidate(),
+          onError: () => {
+            onChange(!next);
+            setFailed(true);
+            if (i > 0) void utils.proposals.invalidate();
+          },
+        }
+      );
+    write(0);
   };
   return (
     <>
@@ -474,7 +498,10 @@ function ItemLeaveOut({
         data-verb={leftOut ? "put-back" : "leave-out"}
         data-item-ref={itemRef}
         className="h-7 min-w-0 px-2 text-[12.5px]"
-        isLoading={pending}
+        // Never `isLoading`: it disables the button under the keyboard's
+        // focus, and the focus falls to the page (dogfood, 17 Dec 2026). The
+        // label already says the new state; busy is said, not drawn.
+        aria-busy={pending || undefined}
         onPress={press}
       >
         {leftOut ? t("item.putBack") : t("item.leaveOut")}

@@ -20,7 +20,6 @@ import {
   db,
   eq,
   and,
-  inArray,
   workspaces,
   workspaceMembers,
   entities,
@@ -33,10 +32,13 @@ import {
   readTemplateState,
   type WorkspaceDefinitionInput,
   workspaceIntentDefinitionSchema,
+  podRoleOf,
+  PROPERTY_ROLES,
 } from "@synap/database";
 import { TRPCError } from "@trpc/server";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { resolvePreflightComposeTarget } from "../../services/preflight-compose-target.js";
+import { resolveDependencyProfiles } from "../../services/dependency-profiles.js";
 import { assertPackageTierAccess } from "../../utils/tier-check.js";
 import { resolveWorkspaceExtends } from "../../services/workspace-composition.js";
 import type { LayerTwoBody } from "../../services/template-apply/index.js";
@@ -95,6 +97,14 @@ const templateLifecycleSchema = z.object({
   property: z.string(),
   options: z.array(z.record(z.string(), z.unknown())),
 });
+
+/**
+ * `properties[].role` / `propertyDefs[].role` (founder decision D1): what the
+ * field MEANS for its kind. Judged here (an unknown role is an authoring
+ * error the whole definition answers), applied by the pod's role door
+ * (`applyTemplatePropertyRoles`), fill-only on a reused kind.
+ */
+const templatePropertyRoleSchema = z.enum(PROPERTY_ROLES).optional();
 
 /**
  * The layer-2 body of a tRPC definition, keyed by the space it lands on (its
@@ -164,6 +174,7 @@ export const definitionEngineProcedures = {
           },
           userId: ctx.userId,
         }),
+        dependencyProfiles: await resolveDependencyProfiles(input.definition),
       });
     }),
 
@@ -241,6 +252,8 @@ export const definitionEngineProcedures = {
                         targetProfileSlug: z.string().optional(),
                         // entity_id properties: the relation_def slug a value creates
                         relation: z.string().optional(),
+                        // What the field means for the kind (founder decision D1).
+                        role: templatePropertyRoleSchema,
                       })
                     )
                     .optional(),
@@ -273,6 +286,7 @@ export const definitionEngineProcedures = {
                             placeholder: z.string().optional(),
                           })
                           .optional(),
+                        role: templatePropertyRoleSchema,
                       })
                     )
                     .optional(),
@@ -801,21 +815,8 @@ export const definitionEngineProcedures = {
       // also hides the action for members, but this server gate is the source
       // of truth and prevents direct API calls from bypassing that policy.
       if (input.appId === "crm" && !input.workspaceId) {
-        const podAdminWorkspace = await db.query.workspaces.findFirst({
-          where: eq(workspaces.systemSlug, "pod-admin"),
-          columns: { id: true },
-        });
-        const podAdminMembership = podAdminWorkspace
-          ? await db.query.workspaceMembers.findFirst({
-              where: and(
-                eq(workspaceMembers.workspaceId, podAdminWorkspace.id),
-                eq(workspaceMembers.userId, ctx.userId),
-                inArray(workspaceMembers.role, ["owner", "admin"])
-              ),
-              columns: { id: true },
-            })
-          : null;
-        if (!podAdminMembership) {
+        // THE reader of the pod role (R3 W2): owner or admin.
+        if (!(await podRoleOf(ctx.userId, db))) {
           throw new TRPCError({
             code: "FORBIDDEN",
             message: "Only a Pod owner can create a CRM workspace.",
@@ -924,6 +925,8 @@ export const definitionEngineProcedures = {
                       targetProfileSlug: z.string().optional(),
                       // entity_id properties: the relation_def slug a value creates
                       relation: z.string().optional(),
+                      // What the field means for the kind (founder decision D1).
+                      role: templatePropertyRoleSchema,
                     })
                   )
                   .optional(),
@@ -951,6 +954,7 @@ export const definitionEngineProcedures = {
                           placeholder: z.string().optional(),
                         })
                         .optional(),
+                      role: templatePropertyRoleSchema,
                     })
                   )
                   .optional(),
@@ -1203,6 +1207,8 @@ export const definitionEngineProcedures = {
                         targetProfileSlug: z.string().optional(),
                         // entity_id properties: the relation_def slug a value creates
                         relation: z.string().optional(),
+                        // What the field means for the kind (founder decision D1).
+                        role: templatePropertyRoleSchema,
                       })
                     )
                     .optional(),
@@ -1231,6 +1237,7 @@ export const definitionEngineProcedures = {
                             placeholder: z.string().optional(),
                           })
                           .optional(),
+                        role: templatePropertyRoleSchema,
                       })
                     )
                     .optional(),

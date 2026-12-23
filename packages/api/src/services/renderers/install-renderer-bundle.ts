@@ -37,7 +37,14 @@
  * page's document, the person's own power, not a proposal) only in a bundle
  * from source `synap` (`FRAME_ROOM_SOURCE`, design 03ceae14 §2): from any
  * other source the install is refused FORBIDDEN RENDERER_BUNDLE_ROOM_NOT_SYNAP,
- * nothing written. The room-ticket door checks it again.
+ * nothing written. The room-ticket door checks it again. The same holds for
+ * a conversation's READS (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`: `chat.channel`,
+ * `chat.messages`, `chat.members`, `chat.mentionables`, `chat.search`, and
+ * from frame contract 49 a session room's cards `sessions.room`, in
+ * `requires.bridgeOps`) and the room's read mark (the live op
+ * `chat.markRead`, frame contract 37): from any other
+ * source the install is refused RENDERER_BUNDLE_ROOM_NOT_SYNAP, and the
+ * frame read door refuses them again.
  *
  * DECLARED READS: a bundle declares the bridge ops its cells call
  * (`requires.bridgeOps`, part of the definition its digest covers), and the
@@ -72,6 +79,7 @@
 
 import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
+import { isLabPod } from "@synap/shared-utils";
 import {
   getDb,
   and,
@@ -105,6 +113,7 @@ import {
   isCellBridgeLiveOp,
   isCellBridgePersonWriteOp,
   isCellBridgeReadOp,
+  isCellBridgeSynapOnlyReadOp,
   parseDeclaredWrites,
   unmetRendererBundleRequirements,
   type CellBridgeDeclaredReads,
@@ -134,6 +143,7 @@ export const RENDERER_BUNDLE_INSTALL_RACED =
   "RENDERER_BUNDLE_INSTALL_RACED" as const;
 export const RENDERER_BUNDLE_REQUIRES_UNMET =
   "RENDERER_BUNDLE_REQUIRES_UNMET" as const;
+export const RENDERER_BUNDLE_LAB_ONLY = "RENDERER_BUNDLE_LAB_ONLY" as const;
 export const RENDERER_BUNDLE_ROOM_NOT_SYNAP =
   "RENDERER_BUNDLE_ROOM_NOT_SYNAP" as const;
 
@@ -208,6 +218,17 @@ export interface InstallRendererBundleOptions {
    * and logs its own line.
    */
   timer?: RendererInstallTimer;
+  /**
+   * A LAB PREVIEW (UI loop, founder decision D1): installed from the lab
+   * preview door (`POST /api/hub/renderer-bundles/lab-preview`), not from
+   * Synap's signed index. Refused unless this pod is a lab (`isLabPod()`).
+   * Everything else holds (validation, requirements, every sha256 re-hash);
+   * the source fence on a person-acting cell is judged as the official
+   * source, because the lab previews Synap's own bundle before it ships. The
+   * caller stores `source: "lab-preview"` and a `lab-preview-<hash>` version,
+   * so the normal sync (installed version != the official one) replaces it.
+   */
+  labPreview?: boolean;
 }
 
 export interface InstalledRendererBundle {
@@ -299,6 +320,16 @@ async function installTimed(
   options: InstallRendererBundleOptions,
   timer: RendererInstallTimer
 ): Promise<InstalledRendererBundle> {
+  if (options.labPreview && !isLabPod()) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "A renderer bundle can be previewed unsigned only on a lab pod. Nothing was installed.",
+      cause: { reasonCode: RENDERER_BUNDLE_LAB_ONLY },
+    });
+  }
+  // The source fence below judges a lab preview as the official source.
+  const fenceSource = options.labPreview ? FRAME_ROOM_SOURCE : options.source;
   // First: a bundle built for a newer pod is "not yet", never "invalid".
   const unmet = await timer.time("requirements", () =>
     unmetRendererBundleRequirements(definition)
@@ -360,11 +391,24 @@ async function installTimed(
       )
     )
     .map((cell) => cell.key);
-  if (roomCells.length > 0 && options.source !== FRAME_ROOM_SOURCE) {
+  if (roomCells.length > 0 && fenceSource !== FRAME_ROOM_SOURCE) {
     throw new TRPCError({
       code: "FORBIDDEN",
-      message: `Only a renderer bundle from Synap may join a document's live room, send in a channel or act for the person (${[...CELL_BRIDGE_LIVE_OP_NAMES, ...CELL_BRIDGE_PERSON_WRITE_OPS].join(", ")}): ${roomCells.join(", ")} of "${def._meta.slug}" (source "${options.source}") ${roomCells.length === 1 ? "declares" : "declare"} it. Nothing was installed.`,
+      message: `Only a renderer bundle from Synap may join a document's live room, send or mark read in a channel, or act for the person (${[...CELL_BRIDGE_LIVE_OP_NAMES, ...CELL_BRIDGE_PERSON_WRITE_OPS].join(", ")}): ${roomCells.join(", ")} of "${def._meta.slug}" (source "${options.source}") ${roomCells.length === 1 ? "declares" : "declare"} it. Nothing was installed.`,
       cause: { reasonCode: RENDERER_BUNDLE_ROOM_NOT_SYNAP, cells: roomCells },
+    });
+  }
+  // A conversation's reads (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`: a channel, its
+  // messages, its members) come only from a bundle from Synap, the same
+  // fence as `chat.send`; the frame read door refuses them again (rule 14).
+  const chatReads = reads
+    .map((r) => r.op)
+    .filter((op) => isCellBridgeSynapOnlyReadOp(op));
+  if (chatReads.length > 0 && fenceSource !== FRAME_ROOM_SOURCE) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: `Only a renderer bundle from Synap may read a conversation (${chatReads.join(", ")}): "${def._meta.slug}" (source "${options.source}") declares it in requires.bridgeOps. Nothing was installed.`,
+      cause: { reasonCode: RENDERER_BUNDLE_ROOM_NOT_SYNAP, reads: chatReads },
     });
   }
   const mismatches = await timer.time("hashCheck", () =>
@@ -442,8 +486,10 @@ async function installTimed(
             userId: options.userId,
             tx,
             // A bundle states its cells whole: no writes declared = none;
-            // its reads are the bundle's read ops (`bundleDeclaredReads`).
+            // its reads are the bundle's read ops (`bundleDeclaredReads`),
+            // held to the read ceiling, not to a hand-written 50 (cc552a04).
             reads,
+            bundleReads: true,
             writes: writesByKey.get(cell.key) ?? null,
             ...(roomCells.includes(cell.key)
               ? { liveRoomAllowed: true as const }
@@ -460,8 +506,10 @@ async function installTimed(
                 ? { [CELL_FRAME_INPUTS_CONFIG_KEY]: [...cell.inputs] }
                 : {}),
               // How a host presents it (`cellPresentation`): stored only when
-              // it is not the default, on an update too.
-              ...(cell.presentation === "control"
+              // it is not the default (`control`, and from frame contract 37
+              // `page`), on an update too.
+              ...(cell.presentation !== undefined &&
+              cell.presentation !== "content"
                 ? { [CELL_PRESENTATION_CONFIG_KEY]: cell.presentation }
                 : {}),
             },

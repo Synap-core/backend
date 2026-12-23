@@ -536,7 +536,7 @@ export interface AgentWriteModeChoice {
 const AGENT_WRITE_MODE_LABEL: Record<AgentWriteMode, string> = {
   "pod-default": "Normal",
   "create-with-undo": "Creates only",
-  "ask-first": "Ask first",
+  "ask-first": "Asks first",
 };
 
 /**
@@ -748,7 +748,7 @@ export function externalAgentCallFailedReason(p: {
   errorClass?: string | null;
   message: string;
 }): string {
-  if (p.errorClass === "transient") {
+  if (p.errorClass === "transient" || p.errorClass === "rate_limited") {
     return `${p.providerName} is busy or at its run limit right now — try again in a few minutes (${p.message})`;
   }
   return p.message;

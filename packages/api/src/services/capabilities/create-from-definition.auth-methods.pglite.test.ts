@@ -93,7 +93,13 @@ vi.mock("../../utils/split-brain-service.js", () => ({
   getSyncGenerationState: async () => ({ generation: 1, isPrimary: true }),
   invalidateSyncGenerationCache: vi.fn(),
 }));
-vi.mock("@synap/events", () => ({ emitSideEffects: vi.fn() }));
+// PARTIAL: a door owes its fact for real (`event_outbox`); the after-commit
+// delivery is not run.
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitSideEffects: vi.fn(),
+  dispatchOwed: async () => 0,
+}));
 vi.mock("../../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 // The install precheck's live connection read: nothing connected, the broker
 // answered (so "not connected" is a fact, never "unverified").
@@ -113,6 +119,7 @@ import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { proposalExecRegistry } from "../../routers/proposals/execution-registry.js";
 import { registerToolExecutors } from "../../routers/proposals/executors/tool.js";
 import { setToolApproved } from "./set-tool-approved.js";
+import { runWithActingAgent } from "@synap/database";
 import {
   toolNotMethodRowWhere,
   toolNotRetiredWhere,
@@ -565,5 +572,84 @@ describe("a way to connect is never a tool of its own", () => {
         .filter((r) => r.method_of !== null)
         .map((r) => r.approved)
     ).toEqual([false, false]);
+  });
+});
+
+/**
+ * Finding f7f51e2e (16 Dec 2026): the founder approved the nango-google update
+ * whose version is the first where its tool declares `methods[]`. The update
+ * re-applies through this installer: the old plain tool (its credential
+ * `nango://google`, turned ON) has a credential, so it is not the anchor; a
+ * NEW anchor was created, born off, and the old row was adopted as a way to
+ * connect. Every verb then refused "Connected, but its actions are off". The
+ * approval belongs to the credential's tool: the anchor carries it.
+ */
+describe("an update that moves a plain tool to ways to connect keeps it on", () => {
+  /** The earlier version's plain tool, already holding the App's credential. */
+  const seedPlainTool = async (approved: boolean) =>
+    (
+      await h.client!.query<{ id: string }>(
+        `insert into tools (workspace_id, created_by, name, kind, credential_ref, executor, approved, input_schema)
+         values (null, $1, 'GitHub', 'provider', 'nango://github', 'is-agent', $2, '{}'::jsonb) returning id`,
+        [OWNER, approved]
+      )
+    ).rows[0]!.id;
+
+  it("a plain tool that was on: the new anchor is on, the old row is its way", async () => {
+    const oldId = await seedPlainTool(true);
+
+    await install(githubDefinition(), { token: "ghp_test" });
+
+    const rows = await toolRows();
+    const anchor = rows.find((r) => r.name === "github")!;
+    expect(anchor.method_of).toBeNull();
+    expect(anchor.id).not.toBe(oldId);
+    // The way the old row became: adopted under the anchor, by its credential.
+    expect(rows.find((r) => r.id === oldId)).toMatchObject({
+      name: "github:synap_app",
+      method_of: anchor.id,
+      auth_method: "synap_app",
+    });
+    expect(anchor.approved).toBe(true);
+    // The way that is new stays off (only the anchor is governed).
+    expect(rows.find((r) => r.name === "github:token")!.approved).toBe(false);
+  });
+
+  it("a plain tool that was off: the anchor stays off (nothing is turned on)", async () => {
+    await seedPlainTool(false);
+
+    await install(githubDefinition(), { token: "ghp_test" });
+
+    expect((await toolRows()).find((r) => r.name === "github")!.approved).toBe(
+      false
+    );
+  });
+
+  it("a re-apply onto an existing anchor that adopts a plain tool that was on carries it too", async () => {
+    // The anchor exists already (installed with no App way yet).
+    const first = githubDefinition();
+    first.tools[0]!.methods = [first.tools[0]!.methods[1]!];
+    first.tools[0]!.preference = ["token"];
+    await install(first, { token: "ghp_test" });
+    const anchorId = (await toolRows()).find((r) => r.name === "github")!.id;
+    const oldId = await seedPlainTool(true);
+
+    await install(githubDefinition());
+
+    const rows = await toolRows();
+    expect(rows.find((r) => r.id === oldId)!.method_of).toBe(anchorId);
+    expect(rows.find((r) => r.id === anchorId)!.approved).toBe(true);
+  });
+
+  it("an acting agent's apply carries nothing: the anchor stays off", async () => {
+    await seedPlainTool(true);
+
+    await runWithActingAgent("99999999-9999-4999-8999-999999999999", () =>
+      install(githubDefinition(), { token: "ghp_test" })
+    );
+
+    expect((await toolRows()).find((r) => r.name === "github")!.approved).toBe(
+      false
+    );
   });
 });

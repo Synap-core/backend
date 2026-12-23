@@ -147,6 +147,7 @@ import * as schema from "@synap/database/schema";
 import { db } from "@synap/database";
 import type { Context } from "../../types/context.js";
 import { getPackageUpdatePlan, listPackageUpdates } from "./plan.js";
+import { listInstalledPackages } from "./standing.js";
 import { applyPackageUpdate } from "./apply.js";
 import { refusalReasonOf } from "./refusals.js";
 import { proposalExecRegistry } from "../../routers/proposals/execution-registry.js";
@@ -339,6 +340,50 @@ describe("one rule, every installed kind", () => {
     ]);
   });
 
+  it("an extension switched off is offered no update, and only where it is off", async () => {
+    const at = "2026-10-20T00:00:00.000Z";
+    const holding = (slug: string, off?: unknown) => ({
+      slug,
+      version: "h-same",
+      state: "active",
+      at,
+      packs: [
+        { slug: "business-model", version: "h-p1", ...(off ? { off } : {}) },
+      ],
+    });
+    const OFF = {
+      at,
+      by: OWNER,
+      hidden: { kinds: [], views: [] },
+      paused: { playbooks: [], automations: [] },
+      removed: { homeBlocks: [], sidebarItems: [], actionButtons: [] },
+    };
+    const standing = async () =>
+      (await listInstalledPackages()).find((p) => p.slug === "business-model");
+    await h.client!.exec(`delete from workspaces;`);
+    await seedWorkspace(WS_BRAND, "Brand", holding("brand-library", OFF));
+
+    const list = await listPackageUpdates();
+    expect(list.updates.map((u) => u.slug)).not.toContain("business-model");
+    expect(list.unreadable.map((u) => u.slug)).not.toContain("business-model");
+    expect(
+      list.installed.find((p) => p.slug === "business-model")
+    ).toMatchObject({
+      hasUpdate: false,
+      off: true,
+      reason: expect.stringContaining("Switched off"),
+    });
+    await expect(getPackageUpdatePlan("business-model")).rejects.toThrow(
+      /Switched off/
+    );
+
+    // On, and behind, on a second space: the update reaches that one alone.
+    await seedWorkspace(WS_OPS, "Operations", holding("operations"));
+    const both = await standing();
+    expect(both).toMatchObject({ hasUpdate: true, workspaceIds: [WS_OPS] });
+    expect(both).not.toHaveProperty("off");
+  });
+
   it("a space whose update changes records needs consent, and the plan lists them", async () => {
     h.pending = [
       {
@@ -515,6 +560,16 @@ describe("an agent key's whole-package update is filed for the person", () => {
       message: expect.stringContaining("/open/update/brand-library"),
     });
     expect(refusalReasonOf(err)).toBe("NEEDS_PERSON");
+    // It says how to ask so that the ask closes by itself, naming each space.
+    const refs = [
+      ...(err as Error).message.matchAll(/template:([0-9a-f-]{36})/g),
+    ].map((m) => m[1]);
+    const pkg = (await listInstalledPackages()).find(
+      (p) => p.slug === "brand-library"
+    );
+    expect(refs.length).toBeGreaterThan(0);
+    expect(refs).toEqual(pkg?.workspaceIds);
+    expect((err as Error).message).toContain("resolvesWhen");
     expect(h.filed).toEqual([]);
     expect(h.ranOps).toEqual([]);
   });

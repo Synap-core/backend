@@ -125,6 +125,20 @@ describe("parseWaitUntil: every form a hold takes, plus date:", () => {
     expect(parseWaitUntil({ date: "not a date" })).toBeNull();
   });
 
+  it("a `{ date }` naming a calendar day stays the day, never midnight UTC", () => {
+    expect(parseWaitUntil({ date: "2026-12-15" })).toEqual({
+      kind: "date",
+      at: "2026-12-15",
+    });
+    const day = waitUntilOf(
+      { date: "2026-12-15" },
+      { timeZone: "Pacific/Auckland" }
+    );
+    expect(day?.ref).toBe("date:2026-12-15");
+    // Auckland is UTC+13 in December: its 15th starts on the 14th, 11:00 UTC.
+    expect(day?.at?.toISOString()).toBe("2026-12-14T11:00:00.000Z");
+  });
+
   it("nothing else", () => {
     for (const bad of ["", "nothing", "deal:1", "pr:nope", "answer:x/y"]) {
       expect(ok(bad), bad).toBeNull();
@@ -157,7 +171,7 @@ describe("THE one problem rule, in each one's words", () => {
 
   it("a Wait's (and a question's) words, with the date: form", () => {
     expect(waitUntilProblem({ moves: "nothing" })).toMatch(
-      /^wait\.until\.moves must be .* Or 'date:<ISO>'\.$/
+      /^wait\.until\.moves must be .* Or 'template:<space id>' .*, or 'date:<ISO>'\.$/
     );
     expect(
       untilProblem(
@@ -262,6 +276,7 @@ describe("the look-back table: every form classified", () => {
     expect(lb("job:j")).toBe("edge");
     expect(lb("job:j", "failed")).toBe("edge");
     expect(lb("ai:available")).toBe("edge");
+    expect(lb(`template:${SID}`)).toBe("state");
   });
 
   it("names nothing it does not classify (non-vacuity: every value is one of three)", () => {

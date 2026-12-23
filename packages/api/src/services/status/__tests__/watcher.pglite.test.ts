@@ -135,9 +135,15 @@ vi.mock("../../projects/project-needs-you.js", () => ({
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { shortDate } from "@synap-core/types/lens";
 import { WORK_CLOCK } from "@synap-core/types/work-clock";
-import { runStatusWatcher, signalWords } from "../watcher.js";
+import {
+  culpritFacts,
+  CULPRIT_MERGE_SLACK_MS,
+  runStatusWatcher,
+  signalWords,
+} from "../watcher.js";
 import { signalsRouter } from "../../../routers/signals.js";
 import { listSessionChanges } from "../../focus-sessions/session-changes.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 
 const ME = "user-me";
 const AGENT = "user-agent";
@@ -313,6 +319,8 @@ beforeAll(async () => {
       await h.client!.exec(`create schema if not exists "${cfg.schema}";`);
     await h.client!.exec(ddlFor(t as PgTable));
   }
+  // The events log's projections (0548), as a pod has them: triggers and keys.
+  await installEventProjections((s) => h.client!.exec(s));
   await q(
     `insert into users (id, name, email, user_type, timezone) values
        ($1, 'Me', 'me@x.io', 'human', 'UTC'),
@@ -553,10 +561,11 @@ describe("the status watcher", () => {
   it("pushes only fresh news: a signal that began over a day ago lands in-app only", async () => {
     // Only the approaching invoices began within the day (their window
     // opened under a day ago); the late, stuck and review-due ones are
-    // backlog. (Invoice 107's words count days by its own date, in UTC.)
+    // backlog. (Invoice 107's words count days in its OWNER's day: written
+    // as day 4 at 01:00 +14:00, it falls due on day 3 of a UTC owner.)
     expect(h.pushes.map((p) => p.title).sort()).toEqual([
       "Invoice 102 is due in 2 days",
-      "Invoice 107 is due in 4 days",
+      "Invoice 107 is due in 3 days",
     ]);
     const rows = await q<{ n: number }>(
       `select count(*)::int as n from notifications where type like '%.signal' and status = 'unread'`
@@ -632,6 +641,80 @@ describe("the status watcher", () => {
     // … and is no headline notification.
     expect(count.notifications).toBe(0);
   });
+
+  it("tells a paused thing ONCE until it resumes: a re-hold or a moved review date is the same pause (founder D3)", async () => {
+    const I_ONCE = randomUUID();
+    await thing({
+      id: I_ONCE,
+      profile: INVOICE,
+      status: "disputed",
+      title: "Invoice 110",
+    });
+    const pause = async (recordedAt: Date, reviewDays: number) =>
+      q(
+        `insert into lifecycle_transition_outbox (transition_id, transition, created_at) values ($1, $2::jsonb, $3)`,
+        [
+          randomUUID(),
+          JSON.stringify({
+            transitionId: randomUUID(),
+            subjectType: "entity",
+            subjectId: I_ONCE,
+            entityId: I_ONCE,
+            facetId: null,
+            role: null,
+            to: "disputed",
+            category: "paused",
+            userId: ME,
+            workspaceId: W,
+            recordedAt: recordedAt.toISOString(),
+            hold: {
+              on: "external",
+              reason: "Client disputes the amount",
+              reviewBy: new Date(
+                NOW.getTime() + reviewDays * DAY
+              ).toISOString(),
+              since: recordedAt.toISOString(),
+              resumeTo: "sent",
+            },
+          }),
+          recordedAt.toISOString(),
+        ]
+      );
+    const told = () => signalEvents(I_ONCE).then((e) => e.length);
+    await pause(new Date(NOW.getTime() - 20 * DAY), -3);
+    await runStatusWatcher(at(10));
+    expect(await told()).toBe(1);
+    // Re-held with a later review date that has also passed: the SAME pause.
+    await pause(new Date(NOW.getTime() - 5 * DAY), -1);
+    await runStatusWatcher(at(11));
+    expect(await told()).toBe(1);
+    // It resumed (a move out of the pause, after the notice) and was paused
+    // again: a new pause is news.
+    const HOUR = 3_600_000;
+    await q(
+      `insert into lifecycle_transition_outbox (transition_id, transition, created_at) values ($1, $2::jsonb, $3)`,
+      [
+        randomUUID(),
+        JSON.stringify({
+          transitionId: randomUUID(),
+          subjectType: "entity",
+          subjectId: I_ONCE,
+          entityId: I_ONCE,
+          facetId: null,
+          role: null,
+          to: "sent",
+          category: "active",
+          userId: ME,
+          workspaceId: W,
+          recordedAt: new Date(Date.now() + HOUR).toISOString(),
+        }),
+        new Date(Date.now() + HOUR).toISOString(),
+      ]
+    );
+    await pause(new Date(Date.now() + 2 * HOUR), -1);
+    await runStatusWatcher(at(12));
+    expect(await told()).toBe(2);
+  });
 });
 
 describe("the status watcher, when a tick fails half-way", () => {
@@ -694,6 +777,29 @@ describe("signalWords", () => {
     expect(due("2026-10-29")).toBe("Invoice 102 is due today");
     expect(due("2026-10-30")).toBe("Invoice 102 is due tomorrow");
     expect(due("2026-10-31")).toBe("Invoice 102 is due in 2 days");
+  });
+
+  it("approaching counts days in the owner's zone, not UTC's", () => {
+    // 29 Oct 23:30 UTC is already 30 Oct in Paris (UTC+1 after 25 Oct).
+    const late = new Date("2026-10-29T23:30:00.000Z");
+    const due = (date: string, timeZone?: string) =>
+      signalWords(
+        {
+          signal: "approaching",
+          statusLabel: "Sent",
+          facts: { property: "dueDate", date },
+          timeZone,
+        },
+        "Invoice 102",
+        late
+      ).headline;
+    expect(due("2026-10-30")).toBe("Invoice 102 is due tomorrow");
+    expect(due("2026-10-30", "Europe/Paris")).toBe("Invoice 102 is due today");
+    // A timestamp falls on the owner's local day: 30 Oct 23:30 in Paris.
+    expect(due("2026-10-30T22:30:00.000Z")).toBe("Invoice 102 is due tomorrow");
+    expect(due("2026-10-30T22:30:00.000Z", "Europe/Paris")).toBe(
+      "Invoice 102 is due today"
+    );
   });
 
   it("stuck: one day is a day", () => {
@@ -1100,5 +1206,82 @@ describe("the status watcher, on dev work standing still", () => {
     expect(keys.rows.map((r) => r.group_key)).toEqual([
       "status-signal:dev-prs:synap-core/synap-bridge",
     ]);
+  });
+});
+
+describe("culpritFacts window: since = redSince.at less the slack", () => {
+  const NOW = new Date();
+  const DAY = 86_400_000;
+  const REPO = "Synap-core/culprit-window";
+  const redAt = new Date(NOW.getTime() - 10 * DAY);
+  const merged = (number: number, when: Date, trust?: string) =>
+    q(
+      `insert into events (id, type, subject_id, subject_type, data, user_id, workspace_id, source, timestamp)
+       values ($1, 'dev.pr_merged', $2, 'pr', $3::jsonb, $4, $5, 'observation', $6)`,
+      [
+        randomUUID(),
+        `culprit-${number}`,
+        JSON.stringify({
+          repo: REPO,
+          number,
+          url: `https://github.com/${REPO}/pull/${number}`,
+          title: `PR ${number}`,
+          sessionId: randomUUID(),
+          ...(trust ? { trust } : {}),
+        }),
+        ME,
+        W,
+        when.toISOString(),
+      ]
+    );
+  const snapshot = (number: number, at?: string) => ({
+    poster: ME,
+    fact: {
+      repo: REPO,
+      observedAt: NOW.toISOString(),
+      visibility: "private",
+      main: {
+        sha: "b".repeat(40),
+        health: "red",
+        source: "github-checks",
+        redSince: {
+          sha: "c".repeat(40),
+          prNumber: number,
+          ...(at ? { at } : {}),
+        },
+      },
+      prs: [],
+      mergedToday: [],
+    } as never,
+  });
+  const found = async (number: number, at?: string) =>
+    (await culpritFacts([snapshot(number, at)], NOW))
+      .get(`${ME}\u0000${REPO.toLowerCase()}`)
+      ?.has(number) ?? false;
+
+  beforeAll(async () => {
+    // Merged 12 hours before main went red (inside the slack) ...
+    await merged(1, new Date(redAt.getTime() - CULPRIT_MERGE_SLACK_MS / 2));
+    // ... and 3 days before (outside it).
+    await merged(2, new Date(redAt.getTime() - 3 * CULPRIT_MERGE_SLACK_MS));
+    // 20 days ago, 5 days ago: for a red that does not say when it began.
+    await merged(3, new Date(NOW.getTime() - 20 * DAY));
+    await merged(4, new Date(NOW.getTime() - 40 * DAY));
+    // An asserted merge inside the window: same shape, no trust to act on.
+    await merged(5, new Date(NOW.getTime() - 20 * DAY), "asserted");
+  });
+
+  it("keeps a merge inside the slack before redSince.at, excludes one outside", async () => {
+    expect(await found(1, redAt.toISOString())).toBe(true);
+    expect(await found(2, redAt.toISOString())).toBe(false);
+  });
+
+  it("an undated redSince looks back 30 days: a 20-day merge is kept, a 40-day one is not", async () => {
+    expect(await found(3)).toBe(true);
+    expect(await found(4)).toBe(false);
+  });
+
+  it("an asserted merge never names a culprit: only keyed facts are read", async () => {
+    expect(await found(5)).toBe(false);
   });
 });

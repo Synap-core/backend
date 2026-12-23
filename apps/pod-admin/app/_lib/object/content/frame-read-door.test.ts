@@ -34,17 +34,30 @@ import {
   frameSurfaceKey,
   frameSurfaceOfKey,
   isProjectFilterRefusal,
+  frameReadFor,
   readThroughFrameDoor,
   reviewLens,
   type FrameSurface,
 } from "./frame-read-door";
 import type { BridgeClient } from "./html-bridge-reads";
+import {
+  KEPT_ANSWER_FRESH_MS,
+  createKeptPageReads,
+  type KeptPageReads,
+} from "./kept-page-reads";
 
 const DOC = "11111111-1111-4111-8111-111111111111";
 const REFUSED =
   'This page does not declare the read "entities.list" with these params, so the pod refuses it.';
 
-function harness(surface: FrameSurface | null, refuse = false) {
+function harness(
+  surface: FrameSurface | null,
+  refuse = false,
+  /** This load's kept reads (`kept-page-reads.ts`), as `HtmlFrame` hands them. */
+  kept: KeptPageReads | null = null,
+  /** The pod never answers (a stalled pod). */
+  hang = false
+) {
   const posted: Record<string, unknown>[] = [];
   const frame = {
     postMessage: (message: unknown) =>
@@ -55,6 +68,7 @@ function harness(surface: FrameSurface | null, refuse = false) {
     (name: string) =>
     async (input: unknown): Promise<unknown> => {
       calls.push([name, input]);
+      if (hang) return new Promise(() => {});
       if (refuse) throw new Error(REFUSED);
       return { items: [{ id: "e-1" }] };
     };
@@ -72,6 +86,7 @@ function harness(surface: FrameSurface | null, refuse = false) {
     client,
     surface,
     workspaceId: "ws-1",
+    kept,
   });
 
   // The frame's document hands over its reply port first (`frame-channel.ts`
@@ -231,6 +246,66 @@ describe("the host's project filter rides the door for a cell in a space only", 
       { workspaceId: WS }
     );
     expect(none).not.toHaveProperty("projectFilter");
+  });
+});
+
+describe("the command bar's pod-wide read (frame contract 39)", () => {
+  const WS = "22222222-2222-4222-8222-222222222222";
+  const PROJECT = "33333333-3333-4333-8333-333333333333";
+  const BAR = {
+    kind: "cell" as const,
+    typeKey: "cell:synap-renderers:command-bar",
+  };
+  const recording = () => {
+    const seen: Record<string, unknown>[] = [];
+    const client = {
+      surfaces: {
+        frameRead: {
+          query: async (input: Record<string, unknown>) => {
+            seen.push(input);
+            return { hits: [], found: 0 };
+          },
+        },
+      },
+    } as unknown as BridgeClient;
+    return { client, seen };
+  };
+
+  it("an asked pod-wide read stamps podWide, keeps the page's space to name the cell, and carries no project", async () => {
+    const { client, seen } = recording();
+    const read = frameReadFor(client, BAR, {
+      workspaceId: WS,
+      projectId: PROJECT,
+    });
+    await read("search.records", { query: "acme" }, undefined, {
+      podWide: true,
+    });
+    expect(seen[0]).toMatchObject({
+      op: "search.records",
+      workspaceId: WS,
+      podWide: true,
+    });
+    expect(seen[0]).not.toHaveProperty("projectId");
+  });
+
+  it("a read the host did not stamp carries no podWide", async () => {
+    const { client, seen } = recording();
+    await frameReadFor(client, BAR, { workspaceId: WS })("search.records", {
+      query: "acme",
+    });
+    expect(seen[0]).not.toHaveProperty("podWide");
+  });
+
+  it("a page never reads pod-wide", async () => {
+    const { client, seen } = recording();
+    await readThroughFrameDoor(
+      client,
+      { kind: "document", id: DOC },
+      "search.records",
+      { query: "x" },
+      { workspaceId: WS, podWide: true }
+    );
+    expect(seen[0]).not.toHaveProperty("podWide");
   });
 });
 
@@ -486,5 +561,51 @@ describe("a map read is kept in the console's cache between visits", () => {
     });
     await readThroughFrameDoor(client, ENGINE, "engine.map", {}, POD, cache);
     expect(asked).toHaveLength(2);
+  });
+});
+
+describe("a page reopened draws what it read last time (kept reads, 22 Dec 2026)", () => {
+  it("through the page host: the second load is answered from the kept answer while the pod has not answered", async () => {
+    const cache = new QueryClient();
+    const first = harness(
+      { kind: "document", id: DOC },
+      false,
+      createKeptPageReads(cache)
+    );
+    await first.read();
+    expect(first.posted).toEqual([
+      {
+        type: "synap:query:result",
+        id: "q1",
+        data: { items: [{ id: "e-1" }] },
+      },
+    ]);
+    // Reopened later, on a pod that does not answer.
+    const later = () => Date.now() + KEPT_ANSWER_FRESH_MS + 60_000;
+    const kept = createKeptPageReads(cache, { now: later });
+    const again = harness({ kind: "document", id: DOC }, false, kept, true);
+    await again.read();
+    expect(again.posted).toEqual([
+      {
+        type: "synap:query:result",
+        id: "q1",
+        data: { items: [{ id: "e-1" }] },
+      },
+    ]);
+    // The pod is asked again behind it, as the door's same read.
+    expect(again.calls.map(([name]) => name)).toEqual(["surfaces.frameRead"]);
+    expect(kept.state().state).toBe("refreshing");
+  });
+
+  it("a review surface never reads kept answers: every read asks the pod", async () => {
+    const cache = new QueryClient();
+    const surface: FrameSurface = {
+      kind: "cell-version",
+      cellId: "c-1",
+      version: 2,
+    };
+    const first = harness(surface, false, createKeptPageReads(cache));
+    await first.read();
+    expect(cache.getQueryCache().getAll()).toHaveLength(0);
   });
 });

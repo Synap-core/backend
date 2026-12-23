@@ -17,6 +17,9 @@
  *                      one `governance_rules` row each, created and revoked
  *                      through `governanceRules`' own doors (`create` is the
  *                      human credential door — an agent can never set it).
+ *   GitHub pushes      whether the person's AIs' code runs may push, and to
+ *                      which repositories (`agent-github-push.tsx`; the
+ *                      person-only door `preferences.setAgentGithubPush`).
  *
  * The first two read and write `uiPreferences.review` through
  * `useReviewPreferences` — the one door all three surfaces share.
@@ -60,6 +63,10 @@ import { en, fr } from "./copy";
 import { RequestRules } from "./request-rules";
 import { useCreateGovernanceRule } from "../../../../_lib/presence/use-sensitive-actions";
 import { PodDefaults } from "./pod-defaults";
+import { PodModeCard } from "./pod-mode";
+import { AgentGithubPushCard } from "./agent-github-push";
+import { PodPurposeCard } from "./pod-purpose-card";
+import { AppearanceSetting } from "./appearance";
 import { useConsoleRole } from "../../../components/side-nav-role";
 
 const CATALOGS = { en, fr };
@@ -75,6 +82,7 @@ const GROUP_BY_HINT = {
 export function ReviewSettings() {
   const t = useT(CATALOGS);
   const prefs = useReviewPreferences();
+  const utils = trpc.useUtils();
   // Hand-off rules are a power-user choice: only whoever is shown the admin
   // console sets them (founder, 15 Dec 2026, managed pods U5).
   const isAdmin = useConsoleRole() === "admin";
@@ -83,6 +91,7 @@ export function ReviewSettings() {
       <PageHeader title={t("title")} description={t("description")} />
       <div className="flex flex-col gap-4">
         <LanguageSetting />
+        <AppearanceSetting />
 
         <SectionCard
           title={t("groupBy.title")}
@@ -91,9 +100,10 @@ export function ReviewSettings() {
           {prefs.isLoading ? (
             <ResourceRowSkeleton count={1} />
           ) : prefs.isError ? (
-            <p className="text-[12.5px] text-status-down">
-              {t("groupBy.unread")}
-            </p>
+            <ResourceRowError
+              message={t("groupBy.unread")}
+              onRetry={() => void utils.preferences.get.invalidate()}
+            />
           ) : (
             <SegmentedChoice
               ariaLabel={t("groupBy.title")}
@@ -137,8 +147,11 @@ export function ReviewSettings() {
           </ul>
         </SectionCard>
 
+        <PodPurposeCard />
+        <PodModeCard />
         <PodDefaults />
         {isAdmin && <HandOffRules />}
+        <AgentGithubPushCard />
         <RequestRules />
       </div>
     </PageShell>

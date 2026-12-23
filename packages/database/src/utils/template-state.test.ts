@@ -14,6 +14,7 @@ import {
   mergeTemplateState,
   legacyMirror,
   withPack,
+  isPackOff,
   isFailedInLayerTwo,
   isTemplateApplyUnfinished,
   type TemplateState,
@@ -487,5 +488,69 @@ describe("heldForDataChanges — the stamp held for a data change", () => {
     );
     expect(next.heldForDataChanges).toBeUndefined();
     expect(next.heldForDataChangesUnreadable).toBeUndefined();
+  });
+});
+
+describe("a switched-off extension (`packs[].off`)", () => {
+  const OFF = {
+    at: "2026-12-22T10:00:00.000Z",
+    by: "user-1",
+    hidden: { kinds: ["grant"], views: ["view-1"] },
+    paused: { playbooks: ["pb-1"], automations: ["auto-1"] },
+    removed: {
+      homeBlocks: [{ id: "b1" }],
+      sidebarItems: [],
+      actionButtons: [],
+    },
+  };
+  const read = (off?: unknown) =>
+    readTemplateState({
+      template: {
+        slug: "ops",
+        version: "h-1",
+        state: "active",
+        at: "t",
+        packs: [
+          {
+            slug: "grants",
+            version: "h-g",
+            installedAt: "t0",
+            ...(off === undefined ? {} : { off }),
+          },
+        ],
+      },
+    })!.packs![0]!;
+
+  it("is read back whole, and re-recording the pack keeps it off", () => {
+    const pack = read(OFF);
+    expect(pack.off).toEqual(OFF);
+    expect(isPackOff(pack)).toBe(true);
+    expect(withPack([pack], { slug: "grants", version: "h-2" }, "t9")).toEqual([
+      { slug: "grants", version: "h-2", installedAt: "t0", off: OFF },
+    ]);
+  });
+
+  it.each([
+    ["null", null],
+    ["a flag", true],
+    ["false", false],
+    ["an empty object", {}],
+    ["a missing list", { ...OFF, paused: { playbooks: [] } }],
+    ["a wrong id type", { ...OFF, hidden: { kinds: [1], views: [] } }],
+  ])(
+    "malformed (%s) stays off, says so and keeps what was stored",
+    (_n, bad) => {
+      const pack = read(bad);
+      expect(isPackOff(pack)).toBe(true);
+      expect(pack.off).toEqual({ unreadable: true, stored: bad });
+      // Written back and read again, it does not nest.
+      expect(read(pack.off)).toEqual(pack);
+    }
+  );
+
+  it("an entry without `off` carries no `off` key", () => {
+    const pack = read();
+    expect(isPackOff(pack)).toBe(false);
+    expect(Object.keys(pack)).toEqual(["slug", "version", "installedAt"]);
   });
 });

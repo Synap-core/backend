@@ -25,14 +25,14 @@ import { ArrowRight, CheckCircle2, CircleAlert, Clock } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { trpc } from "../../../lib/trpc";
-import { navHref } from "../../../lib/console-nav";
+import { myComputerHref, navHref } from "../../../lib/console-nav";
 import { readableError } from "../../../lib/format";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { useRequestInstallation } from "../presence/use-sensitive-actions";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { SectionCard } from "../../(admin)/components/section-card";
 import { machinePill } from "../../(admin)/components/status-tone";
-import { ErrorNote, errorDetail } from "../copy-button";
+import { CopyButton, ErrorNote, errorDetail } from "../copy-button";
 import { ToolConsent } from "./consent";
 import { en, fr } from "./copy";
 import {
@@ -44,15 +44,12 @@ import {
   type ToolPlacement,
 } from "./model";
 import { ToolSettingsForm } from "./settings-form";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
 
 const CATALOGS = { en, fr };
 
 const FOCUS_RING =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
-
-/** A computer's own page for its person. */
-export const myComputerHref = (id: string) =>
-  `/my-devices/${encodeURIComponent(id)}`;
 
 /**
  * The section, read from `installations.forCapability`. Draws nothing for a
@@ -77,21 +74,17 @@ export function InstallOnComputer({
   if (placement.error)
     return (
       <SectionCard title={t("install.title")}>
-        <div className="flex flex-col gap-2">
-          <ErrorNote
-            message={t("install.loadFailed")}
-            detail={errorDetail(placement.error)}
-          />
-          <Button
-            size="sm"
-            radius="md"
-            variant="flat"
-            className="w-fit"
-            onPress={() => void placement.refetch()}
-          >
-            {t("retry")}
-          </Button>
-        </div>
+        <ResourceRowError
+          message={t("install.loadFailed")}
+          hint={
+            <CopyButton
+              text={errorDetail(placement.error)}
+              label={t("install.copyDetails")}
+              variant="light"
+            />
+          }
+          onRetry={() => void placement.refetch()}
+        />
       </SectionCard>
     );
   if (!placement.data) return null;
@@ -334,9 +327,11 @@ export function Installer({ placement }: { placement: ToolPlacement }) {
                             outcome.kind === "answered"
                               ? outcome.computerName
                               : "",
-                          error: answer.error,
+                          error: readableError(answer.error) ?? "",
                         })
-                      : `${t("install.refused")} ${answer.error}`;
+                      : [t("install.refused"), readableError(answer.error)]
+                          .filter(Boolean)
+                          .join(" ");
               })()}
             </span>
           </div>

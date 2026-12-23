@@ -13,13 +13,7 @@ export const en = {
     "Open anything, start the next piece of work, and see what waits for you.",
   "pill.placeholder": "Find anything, start work or keep a note",
   "pill.label": "Find, start work or keep a note",
-  "pill.results": "Results",
-  "pill.send.open": "Open the first result",
   "pill.send.search": "Open search",
-  "pill.send.take": "Take the highlighted route",
-  "pill.showAll": "Show all results for “{query}”",
-  "pill.failed": "Couldn’t search your objects.",
-  "pill.failedSome": "Couldn’t search: {names}.",
   "projects.title": "Projects",
   "projects.showAll":
     "{n, plural, one {Show the project} other {Show all # projects}}",
@@ -62,7 +56,6 @@ export const en = {
   "stuck.more": "{n, plural, one {and # more check} other {and # more checks}}",
   "stuck.door": "See what is stuck",
   "stuck.failed": "Couldn’t check for stuck work.",
-  retry: "Retry",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -70,13 +63,7 @@ export const fr: Catalog<typeof en> = {
     "Ouvrez n’importe quoi, démarrez le prochain travail, et voyez ce qui vous attend.",
   "pill.placeholder": "Trouver, démarrer un travail ou garder une note",
   "pill.label": "Trouver, démarrer un travail ou garder une note",
-  "pill.results": "Résultats",
-  "pill.send.open": "Ouvrir le premier résultat",
   "pill.send.search": "Ouvrir la recherche",
-  "pill.send.take": "Prendre la route sélectionnée",
-  "pill.showAll": "Afficher tous les résultats pour « {query} »",
-  "pill.failed": "Impossible de chercher dans vos objets.",
-  "pill.failedSome": "Impossible de chercher dans : {names}.",
   "projects.title": "Projets",
   "projects.showAll":
     "{n, plural, one {Afficher le projet} other {Afficher les # projets}}",
@@ -121,7 +108,6 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {et # autre contrôle} other {et # autres contrôles}}",
   "stuck.door": "Voir ce qui est bloqué",
   "stuck.failed": "Impossible de vérifier le travail bloqué.",
-  retry: "Réessayer",
 };
 
 export const PROJECTS_HOME_CATALOGS = { en, fr };

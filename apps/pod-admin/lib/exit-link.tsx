@@ -15,7 +15,8 @@ import { ArrowUpRight } from "lucide-react";
 import type { Exit } from "./open-in";
 import { isPhone } from "./platform";
 
-const PRIMARY_CLASS =
+/** The exit's look, for a door drawn by another component (`BesideFirstLink`). */
+export const PRIMARY_CLASS =
   "inline-flex min-h-10 items-center gap-1.5 rounded-md text-[13px] " +
   "text-foreground/70 transition-colors hover:text-foreground " +
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
@@ -54,10 +55,24 @@ export function useIsPhone(): boolean {
   return phone;
 }
 
-export function ExitLink({ exit, label }: { exit: Exit; label: string }) {
+export function ExitLink({
+  exit,
+  label,
+  ariaLabel,
+}: {
+  exit: Exit;
+  label: string;
+  /** Names the target when the visible label repeats down a list ("Open Acme CRM"). */
+  ariaLabel?: string;
+}) {
   const href = exit.href;
   return (
-    <a href={href} {...externalProps(href)} className={PRIMARY_CLASS}>
+    <a
+      href={href}
+      {...externalProps(href)}
+      className={PRIMARY_CLASS}
+      aria-label={ariaLabel}
+    >
       {label}
       {/* The icon is a promise about behaviour: it means "this opens away
           from here". Pod admin's own routes navigate in place, so they must

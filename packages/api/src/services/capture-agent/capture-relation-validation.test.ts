@@ -61,6 +61,21 @@ describe("validateCaptureRelationTypes", () => {
     expect(out).toEqual([]);
   });
 
+  it("passes a slug the SAME plan declares on its space, and still refuses one it does not", async () => {
+    const space = {
+      op: "create_workspace",
+      ref: "ws",
+      name: "Pensée",
+      relationDefs: [{ slug: "supports", displayName: "soutient" }],
+    } as CompositeProposalOperation;
+    const out = await validateCaptureRelationTypes(makeDb(), null, [
+      space,
+      edge("supports"),
+      edge("not_declared_anywhere"),
+    ]);
+    expect(out.map((p) => p.type)).toEqual(["not_declared_anywhere"]);
+  });
+
   it("names the unknown slug, its op index, and the valid vocabulary", async () => {
     const out = await validateCaptureRelationTypes(makeDb(), null, [
       { op: "create_entity", ref: "q1", profileSlug: "question" } as never,

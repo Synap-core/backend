@@ -31,6 +31,7 @@
  */
 
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => ({
@@ -50,6 +51,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     ...actual,
     db: drizzle(client, {
       schema: {
+        // The kind door of the derived decision rows (`profileSlugRows`).
+        profiles: actual.profiles as never,
         focusSessions: actual.focusSessions as never,
         notifications: actual.notifications as never,
         messages: actual.messages as never,
@@ -147,6 +150,9 @@ import {
   events,
   playbookRuns,
   proposals,
+  entities,
+  profiles,
+  entityFacets,
 } from "@synap/database";
 import { signalsRouter } from "./signals.js";
 
@@ -243,9 +249,17 @@ describe("signals: an owed decision on a closed, run-kind, null-workspace, proje
       events,
       playbookRuns,
       proposals,
+      // An agent's proposed decisions (derived needs-you rows, read
+      // through the kind door: `proposed-decisions.ts`).
+      entities,
+      profiles,
+      entityFacets,
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // The needs-you clock reads the agent clock's projection (0550): its
+    // table and triggers, from the migrations, as on a pod.
+    await installEventProjections((s) => h.client!.exec(s));
   });
   beforeEach(async () => {
     await h.client!.exec(

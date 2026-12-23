@@ -107,14 +107,17 @@ const proposalClassShape = {
     .nullable()
     .describe(
       "Hours this proposal stays answerable once its context is gone. " +
-        "`null` for every class that never expires; only `ephemeral` has one."
+        "`null` for every class with no class lifetime; only `ephemeral` has one. " +
+        "A pending `objectWork` request still ends unanswered 14 days after its last touch (its `fate.endsAt`)."
     ),
 } as const;
 
 /**
  * FATE on silence + who WAITS on it — the context card's
- * "If you ignore it" and "Waiting on it" lines. `fate` is DERIVED here, on
- * every pending row (`proposalFateFields`); `waits` needs two reads, so it is
+ * "If you ignore it" and "Waiting on it" lines. `fate` is stamped on every
+ * pending row by the list door, which reads what its end clock needs beyond
+ * the row (what waits on it, the newest Later), and derived here when no door
+ * stamped it (`proposalFateFields`); `waits` needs two reads, so it is
  * FORWARDED from the list door that resolves it (`resolveProposalWaits`), the
  * way `setup` is. Both optional: absent `fate` = not pending; absent `waits` =
  * this door did not resolve it, never "nothing waits".
@@ -127,8 +130,15 @@ export const ProposalFateSchema = z
       orSessionEnd: z.boolean(),
     }),
     z.object({ kind: z.literal("dies_with_session") }),
-    z.object({ kind: z.literal("until_decided") }),
-    z.object({ kind: z.literal("review_later"), since: z.string() }),
+    z.object({
+      kind: z.literal("until_decided"),
+      endsAt: z.string().optional(),
+    }),
+    z.object({
+      kind: z.literal("review_later"),
+      since: z.string(),
+      endsAt: z.string().optional(),
+    }),
   ])
   .openapi("ProposalFate");
 
@@ -293,8 +303,24 @@ export function withProposalClass<T extends Record<string, unknown>>(
   };
 }
 
-/** `fate` off a raw row — pending only, and only when the row says when it was born. */
+/** The `waits` a list door forwarded (`proposalWaitsFields`); null = not resolved. */
+function forwardedWaits(waits: unknown): boolean | null {
+  const value = (waits as { waits?: unknown } | null | undefined)?.waits;
+  return typeof value === "boolean" ? value : null;
+}
+
+/**
+ * `fate` off a row — pending only, and only when the row says when it was
+ * born. FORWARDED when the list door that fed this row stamped it: that door
+ * read what the end clock needs beyond the row (what waits on it, and the
+ * newest Later through `newestSetAsideUntil`). Otherwise derived here from
+ * the row and the `waits` the door forwarded, so a request something waits
+ * on never gets an end date.
+ */
 function fateOf(row: Record<string, unknown>) {
+  if (row.status !== "pending") return {};
+  const stamped = ProposalFateSchema.safeParse(row.fate);
+  if (stamped.success) return { fate: stamped.data };
   const createdAt = row.createdAt;
   if (!(createdAt instanceof Date) && typeof createdAt !== "string") return {};
   return proposalFateFields({
@@ -303,7 +329,9 @@ function fateOf(row: Record<string, unknown>) {
     data: row.data,
     createdAt,
     sessionId: (row.sessionId ?? null) as string | null,
-    status: (row.status ?? null) as string | null,
+    status: "pending",
+    revisionHistory: row.revisionHistory,
+    waits: forwardedWaits(row.waits),
   });
 }
 

@@ -19,7 +19,7 @@ import {
   checkPermissionOrPropose,
   proposedMessageFor,
 } from "../../utils/permission-check.js";
-import { getDb, and, desc, eq } from "@synap/database";
+import { getDb, and, desc, drizzleSql, eq } from "@synap/database";
 import { views } from "@synap/database/schema";
 import {
   bentoBlockArrangeErrors,
@@ -27,6 +27,10 @@ import {
   placeableInstalledKeys,
   renderableArrangeError,
 } from "../../services/cells/renderables.js";
+import {
+  countHiddenViews,
+  viewsShownWhere,
+} from "../../services/extensions/hidden.js";
 import { recordSessionArtifact } from "../../services/focus-sessions/record-session-artifact.js";
 import { viewAnchorMetadataProblem } from "../../services/surfaces/attach.js";
 import {
@@ -115,39 +119,41 @@ export const hubViewsRouter = router({
         projectId: z.string().uuid().optional(),
         profileId: z.string().uuid().optional(),
         type: z.string().optional(),
+        /**
+         * Answer `{ views, hiddenByExtensions }`: how many more match but are
+         * left out because the extension that brought them is off.
+         */
+        withHidden: z.boolean().optional(),
       })
     )
     .query(async ({ input, ctx }) => {
       // The access layer applies the visible floor (the `views` rule,
       // `viewReadableWhere`) and the calling key's grant (`view` subject,
       // narrow-only); the filters below only narrow inside it.
-      const rows = await scopedDb(
+      const scoped = scopedDb(
         AccessContext.from(ctx as Parameters<typeof AccessContext.from>[0])
-      ).findMany<Record<string, unknown>>(views, {
-        where: and(
-          input.workspaceId
-            ? eq(views.workspaceId, input.workspaceId)
-            : undefined,
-          input.projectId ? eq(views.projectId, input.projectId) : undefined,
-          input.type ? eq(views.type, input.type) : undefined,
-          input.profileId
-            ? // views store scopeProfileIds as JSONB array — simple text match
-              // For simplicity, filter by profileId in memory after fetch
-              undefined
-            : undefined
-        ),
+      );
+      const asked = and(
+        input.workspaceId
+          ? eq(views.workspaceId, input.workspaceId)
+          : undefined,
+        input.projectId ? eq(views.projectId, input.projectId) : undefined,
+        input.type ? eq(views.type, input.type) : undefined,
+        input.profileId
+          ? drizzleSql`${views.scopeProfileIds} @> ARRAY[${input.profileId}]::uuid[]`
+          : undefined
+      );
+      const rows = await scoped.findMany<Record<string, unknown>>(views, {
+        where: and(asked, await viewsShownWhere()),
         orderBy: [desc(views.updatedAt)],
       });
-
-      // If profileId requested, filter by scopeProfileIds
-      if (input.profileId) {
-        return rows.filter((v: any) => {
-          const ids: string[] = v.scopeProfileIds ?? [];
-          return ids.includes(input.profileId!);
-        });
-      }
-
-      return rows;
+      if (!input.withHidden) return rows;
+      return {
+        views: rows,
+        hiddenByExtensions: await countHiddenViews(
+          and(scoped.predicate(views), asked)
+        ),
+      };
     }),
 
   /**
@@ -355,12 +361,14 @@ export const hubViewsRouter = router({
         };
       }
 
+      // The session handle rides along as on create, so the view's fact
+      // names the session the write belongs to (`viewFactReceipt`).
       const callerContext = await createHubProtocolCallerContext(
         userId,
         ctx.scopes || [],
         workspaceId,
         ctx.sourceMessageId ?? undefined,
-        undefined,
+        ctx.sessionId ?? undefined,
         agentUserId
       );
       const caller = regularViewsRouter.createCaller(callerContext);

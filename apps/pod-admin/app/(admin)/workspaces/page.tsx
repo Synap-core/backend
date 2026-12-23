@@ -33,17 +33,10 @@ import {
   Tooltip,
   useDisclosure,
 } from "@heroui/react";
-import {
-  ArchiveRestore,
-  MoreHorizontal,
-  Plus,
-  Settings2,
-  Trash2,
-} from "lucide-react";
+import { ArchiveRestore, MoreHorizontal, Plus, Trash2 } from "lucide-react";
 import { Suspense, useEffect, useMemo, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { trpc } from "../../../lib/trpc";
-import { spaceTabHref } from "./[id]/_lib/space-tabs";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { PageFallback, PageHeader, PageShell } from "../components/page-header";
 import {
@@ -313,7 +306,6 @@ function WorkspaceRowActions({
   isSystem: boolean;
   archived: boolean;
 }) {
-  const router = useRouter();
   const utils = trpc.useUtils();
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -386,18 +378,6 @@ function WorkspaceRowActions({
         </PopoverTrigger>
         <PopoverContent className="min-w-[220px] max-w-[280px] p-1">
           <div className="flex w-full flex-col">
-            {/* Members, API keys, connections and governance are pod-admin's
-                own surfaces — internal navigation, not an exit. */}
-            <Button
-              variant="light"
-              size="sm"
-              radius="sm"
-              className="justify-start text-[12.5px]"
-              startContent={<Settings2 className="h-3.5 w-3.5" />}
-              onPress={() => router.push(spaceTabHref(ws.id, "members"))}
-            >
-              Members, keys &amp; governance
-            </Button>
             {archived ? (
               <Button
                 variant="light"
@@ -656,11 +636,7 @@ function CreateWorkspaceModal({
               isDisabled={createMutation.isPending}
             />
           </div>
-          {error ? (
-            <div className="rounded-md bg-status-down/10 px-3 py-2 text-[12px] text-status-down ring-1 ring-inset ring-status-down/20">
-              {error}
-            </div>
-          ) : null}
+          {error ? <ResourceRowError message={error} /> : null}
         </ModalBody>
         <ModalFooter className="border-t border-foreground/[0.06] px-6 py-3">
           <Button

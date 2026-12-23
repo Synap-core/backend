@@ -19,6 +19,7 @@
  */
 import { createLogger } from "@synap-core/core";
 import type { EntityFacet } from "../schema/entity-facets.js";
+import { sendOrHoldNotice } from "./request-write-context.js";
 
 const logger = createLogger({ module: "facet-attached-hook" });
 
@@ -92,14 +93,18 @@ export async function notifyFacetAttached(
   event: FacetAttachedEvent
 ): Promise<void> {
   if (!emitter) return;
-  try {
-    await emitter(event);
-  } catch (err) {
-    // Logged, not thrown: the attach stands (its event-log row exists), but
-    // no automation saw it — say so.
-    logger.error(
-      { err, facetId: event.facet.id, entityId: event.facet.entityId },
-      "facet attach announcement failed — automations did not see this attach"
-    );
-  }
+  const emit = emitter;
+  // Held until the commit inside a write's transaction that holds notices.
+  await sendOrHoldNotice(async () => {
+    try {
+      await emit(event);
+    } catch (err) {
+      // Logged, not thrown: the attach stands (its event-log row exists), but
+      // no automation saw it — say so.
+      logger.error(
+        { err, facetId: event.facet.id, entityId: event.facet.entityId },
+        "facet attach announcement failed — automations did not see this attach"
+      );
+    }
+  });
 }

@@ -24,6 +24,11 @@ import { requireUserId } from "../utils/user-scoped.js";
 import { aiRateLimitMiddleware } from "../middleware/ai-rate-limit.js";
 import { resolveVerifiedSessionId } from "./hub-protocol/_middleware/session.js";
 import {
+  IMPORT_ATTACHMENT_KEPT,
+  importAttachmentKeptSaid,
+  isImportRunSession,
+} from "../services/import/import-run-attachment.js";
+import {
   capturePlanKey,
   recordStructureIntake,
   structureSourceKind,
@@ -112,6 +117,11 @@ import { describeAiFailure, type AiFailureClass } from "../utils/ai-failure.js";
 import type { IsFailureAction } from "@synap-core/types";
 import { resolveAiFailureState } from "@synap-core/types/ai-availability";
 import { classifyDegradedReason } from "../services/capture-agent/capture-degraded-guidance.js";
+import {
+  captureFileMedia,
+  IMAGE_FORMAT_NOT_READ,
+  unreadImageKeptSentence,
+} from "../services/capture-agent/capture-file-media.js";
 import { findDegradedCaptureIdentity } from "../services/capture-agent/degraded-capture-identity.js";
 import {
   eq,
@@ -166,6 +176,7 @@ import {
   fetchWorkspaceRoutingThreshold,
 } from "../services/routing-memory.js";
 import { loadTeamRosterForCapture } from "../services/team-roster-context.js";
+import { getAgentFocusProjectId } from "../services/agent-identity-service.js";
 import {
   AI_KIND,
   BELOW_GATE_CONFIDENCE,
@@ -1479,6 +1490,18 @@ const captureBaseRouter = router({
         deprecatedCapturePaths("structure", input)
       );
 
+      // A file's media type is its BYTES', never its extension's: every
+      // reader below (the image model, the kept original) gets the true one
+      // (finding be596c79: an AVIF named .png was sent as image/png).
+      const fileMedia = input.file ? captureFileMedia(input.file) : null;
+      if (
+        input.file &&
+        fileMedia &&
+        fileMedia.mimeType !== input.file.mimeType
+      ) {
+        input.file = { ...input.file, mimeType: fileMedia.mimeType };
+      }
+
       // Text is optional now (a `file` may carry the payload instead); guard
       // every `input.text` use. The item-fallback below needs SOME text, so use
       // a safe local that prefers text and falls back to a filename hint.
@@ -1533,6 +1556,10 @@ const captureBaseRouter = router({
       // THE one bulk derivation: the caller's flag, or a run already holding a
       // file source. Decides the IS vision spend lane below.
       let visionBulk = input.bulk === true;
+      // A file sent INTO an import run is kept as the run's source and never
+      // read here (`import-run-attachment.ts`, findings 55b7a7b1, 6e48cee9):
+      // the run whose verified session is an import run, else null.
+      let importRunSessionId: string | null = null;
       if (input.file) {
         const fileSha256 = fileSha256Of(
           Buffer.from(
@@ -1541,18 +1568,35 @@ const captureBaseRouter = router({
           )
         );
         const sourceSha256 = input.sourceSha256?.toLowerCase();
+        const runSessionId = await resolveVerifiedSessionId(
+          userId,
+          ctx.sessionId,
+          input.sessionId
+        );
+        if (
+          runSessionId &&
+          (await isImportRunSession(database, userId, runSessionId))
+        ) {
+          importRunSessionId = runSessionId;
+        }
         if (!input.reanalyze) {
           // Scoped: the SAME workspace this capture lands in, and a run whose
           // work still stands. A photo imported into another workspace, or into
-          // a run that was undone (or filed nothing), is analyzed afresh.
+          // a run that was undone (or filed nothing), is analyzed afresh. Into
+          // an import run, a file a live run KEPT (not read) is already
+          // imported too: a re-run of the same bytes creates nothing.
           const known = await findKnownSourceHashes({
             database,
             userId,
             hashes: sourceSha256 ? [fileSha256, sourceSha256] : [fileSha256],
             workspaceId: workspaceId ?? null,
+            ...(importRunSessionId ? { preferInEffect: true } : {}),
           });
           const analyzed = known.find(
-            (k) => k.status === "analyzed" && k.inEffect
+            (k) =>
+              k.inEffect &&
+              (k.status === "analyzed" ||
+                (importRunSessionId !== null && k.status === "kept_unanalyzed"))
           );
           if (analyzed) {
             // Same shape as a plan with nothing in it, plus where it lives.
@@ -1579,11 +1623,6 @@ const captureBaseRouter = router({
             return alreadyImportedAnswer;
           }
         }
-        const runSessionId = await resolveVerifiedSessionId(
-          userId,
-          ctx.sessionId,
-          input.sessionId
-        );
         if (runSessionId) {
           const run = await countRunFileSources({
             database,
@@ -2173,6 +2212,65 @@ const captureBaseRouter = router({
         ...(visionModelId ? { visionModelId } : {}),
         timeoutMs: STRUCTURE_TIMEOUT_MS,
       };
+      // A file sent into an IMPORT run: kept as the run's source, never read
+      // and applied outside the run's one review (findings 55b7a7b1,
+      // 6e48cee9). Whether it was kept is said from the intake's own report.
+      if (importRunSessionId && input.file) {
+        const said = importAttachmentKeptSaid(input.file.filename);
+        const keptUnread = await finishIntake({
+          ...(await degradedWithIdentity(IMPORT_ATTACHMENT_KEPT, {
+            cause: "unknown",
+            attempts: 0,
+            failureClass: "unknown",
+          })),
+          extraction: {
+            kind: input.file.mimeType.startsWith("image/") ? "image" : "file",
+            extractor: "pod",
+            degraded: true,
+            degradedReason: IMPORT_ATTACHMENT_KEPT,
+            warnings: [said],
+          },
+        });
+        const kept = unreadImageKeptSentence(keptUnread.intake);
+        return {
+          ...keptUnread,
+          extraction: {
+            ...keptUnread.extraction,
+            warnings: [kept ? `${said} ${kept}` : said],
+          },
+        };
+      }
+      // A photo in a format the image model does not read (AVIF, HEIC) and
+      // nothing else to structure: the reading step is skipped and the reason
+      // said. The run tries to keep the file as its source (a file not read
+      // keeps its bytes); whether it did is said from the intake's own
+      // report, never assumed (finding be596c79). Never sent to be refused
+      // and reported as an outage.
+      if (fileMedia?.notReadByVision && !input.text?.trim()) {
+        const unread = await finishIntake({
+          ...(await degradedWithIdentity(IMAGE_FORMAT_NOT_READ, {
+            cause: "unknown",
+            attempts: 0,
+            failureClass: "unknown",
+          })),
+          extraction: {
+            kind: "image",
+            extractor: "vision",
+            degraded: true,
+            degradedReason: IMAGE_FORMAT_NOT_READ,
+            warnings: [fileMedia.notReadByVision.message],
+          },
+        });
+        const kept = unreadImageKeptSentence(unread.intake);
+        const said = fileMedia.notReadByVision.message;
+        return {
+          ...unread,
+          extraction: {
+            ...unread.extraction,
+            warnings: [kept ? `${said} ${kept}` : said],
+          },
+        };
+      }
       let structureResult: Awaited<ReturnType<typeof client.structure>>;
       // Attempts made: one, plus each retry `onRetry` reports (an auth throw
       // leaves the loop without an outcome to read them from).
@@ -3743,13 +3841,22 @@ const captureBaseRouter = router({
       const batchRelatedEntityIds = input.entities
         .map((e) => e.existingEntityId)
         .filter((id): id is string => typeof id === "string" && id.length > 0);
+      // Rung 3.5 (the agent's DECLARED focus, `synap_set_project_focus`), read
+      // exactly as `entities.create` and the capture-graph receipt read it: a
+      // proposed capture already landed there (the pending ladder reads it), an
+      // applied one did not. Agents only; humans declare no focus.
       const projectPlacement = await resolveProjectPlacement(database, {
         userId,
         explicitProjectId: input.projectId,
         sessionId: sessionId ?? null,
+        focusProjectId:
+          !input.projectId && ctx.agentUserId
+            ? await getAgentFocusProjectId(ctx.agentUserId)
+            : null,
         relatedEntityIds: batchRelatedEntityIds,
       });
-      // A rung-1 pin was verified visible at the top of this procedure.
+      // A rung-1 pin was verified visible at the top of this procedure; a
+      // focus when it was set; `linkEntityToProject` checks both again.
       const resolvedProjectId = projectPlacement.projectId;
       // AI advisory: only when NO deterministic project resolved AND the AI's
       // pick clears the confidence floor. Recorded on the capture proposal (a

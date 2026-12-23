@@ -154,7 +154,7 @@ export function InstalledHereBody({
       if (out.status === "refused")
         addToast({
           title: t("here.failed"),
-          description: out.error,
+          description: readableError(out.error),
           color: "danger",
         });
       else
@@ -466,7 +466,7 @@ export function EditSettings({
             ? t("install.fixFields")
             : out.code === "DEFINITION_CHANGED"
               ? t("install.changed")
-              : out.error
+              : (readableError(out.error) ?? t("here.failed"))
         );
         // The form reloads with the definition that installs now.
         if (out.code === "DEFINITION_CHANGED")

@@ -144,6 +144,10 @@ const CLASSIFIED: Record<string, { sites: number; why: string }> = {
     sites: 2,
     why: "system-created pod-admin workspace: literal settings / {...stored, systemSlug, surfaceClass}",
   },
+  "packages/database/src/utils/ensure-general-space.ts": {
+    sites: 1,
+    why: "a fresh pod's system-created general space: literal settings {workspaceVisibility}",
+  },
   "apps/api/src/routers/provision.ts": {
     sites: 2,
     why: "{...stored, intelligenceServiceId} / stored minus intelligenceServiceId",
@@ -164,6 +168,13 @@ const CLASSIFIED: Record<string, { sites: number; why: string }> = {
   "packages/database/src/utils/create-workspace-from-definition.ts": {
     sites: 1,
     why: "no settings (name column); settings go through WorkspaceRepository.create/mergeSettings",
+  },
+  // "Change the owner": owner_id follows the hand-over, inside its one
+  // transaction (WorkspaceRepository.update cannot join it, and announces an
+  // update the hand-over's own audit line already records).
+  "packages/database/src/services/pod-ownership-handover.ts": {
+    sites: 2,
+    why: "no settings (owner_id column only, in the ownership hand-over's transaction)",
   },
   // Operator bootstrap script, never reachable from a request.
   "packages/api/src/scripts/create-admin-user.ts": {

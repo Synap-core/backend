@@ -8,6 +8,7 @@
 import { describe, expect, it } from "vitest";
 import { DEV_LOOP_EVENT_TYPES as T } from "../events/dev-loop.js";
 import {
+  UNTIL_TO_ENDED,
   WAIT_LOOK_BACK,
   answerWaitMet,
   parseWaitUntil,
@@ -219,6 +220,33 @@ describe("the shared rules, as hold-resume reads them", () => {
     expect(subjectWaitMet({ moves: "main:a/b" }, SINCE, [])).toBeNull();
   });
 
+  it(`subjectWaitMet with to "ended" (W5a): only a move into done or lost wakes it, and an end that stands meets it`, () => {
+    const until = { moves: `entity:${EID}`, to: UNTIL_TO_ENDED };
+    // A pause, a move into review: not an end.
+    expect(
+      subjectWaitMet(until, SINCE, [
+        move(5, "review", "active"),
+        move(6, "on_hold", "paused"),
+      ])
+    ).toBeNull();
+    expect(
+      subjectWaitMet(until, SINCE, [
+        move(5, "review", "active"),
+        move(6, "lost_it", "lost"),
+      ])
+    ).toMatchObject({ by: "moved", move: { to: "lost_it" } });
+    expect(
+      subjectWaitMet(until, SINCE, [move(7, "won", "done")])
+    ).toMatchObject({ by: "moved", move: { to: "won" } });
+    // Ended before the Wait began: it stands where the Wait wants it.
+    expect(
+      subjectWaitMet(until, SINCE, [move(-5, "won", "done")])
+    ).toMatchObject({ by: "stands" });
+    expect(
+      subjectWaitMet(until, SINCE, [move(-5, "review", "active")])
+    ).toBeNull();
+  });
+
   it("answerWaitMet matches the slot by key or label, answered by the owner", () => {
     expect(answerWaitMet("plan", OWNER, session(answered))).toBe("answered");
     expect(answerWaitMet("WHICH PLAN", OWNER, session(answered))).toBe(
@@ -235,6 +263,17 @@ describe("the shared rules, as hold-resume reads them", () => {
     expect(answerWaitMet("plan", OWNER, session({ status: "failed" }))).toBe(
       "ended"
     );
+  });
+
+  it("answerWaitMet: the owner's attestation (\"I did this\" on an act ask) is the answer; another's is not", () => {
+    const attested = (by: string) => ({
+      ...session(),
+      expectedOutputs: [
+        { key: "plan", status: "done", attestedBy: by, attestedAt: at(1) },
+      ],
+    });
+    expect(answerWaitMet("plan", OWNER, attested(OWNER))).toBe("answered");
+    expect(answerWaitMet("plan", OWNER, attested("agent"))).toBeNull();
   });
 
   it("answerWaitMet: a slot retired without an answer ends the wait (closed on its own, lapsed, or withdrawn by its asker)", () => {
@@ -313,6 +352,12 @@ const PINS: Record<
     moves: "date:2026-12-02T00:00:00Z",
     before: {},
     after: {},
+  },
+  // A state: judged by what stands now, whenever the Wait began.
+  moot: {
+    moves: `moot:${SID}`,
+    before: { moot: "target_gone" },
+    after: { moot: "target_gone" },
   },
   subject: {
     moves: `entity:${EID}`,
@@ -399,6 +444,12 @@ const PINS: Record<
     before: { ai: { availableSince: at(-10), checkedAt: at(-5) } },
     after: { ai: { availableSince: at(-10), checkedAt: at(5) } },
   },
+  // Read now, with no time of its own: when it became current never matters.
+  template: {
+    moves: `template:${EID}`,
+    before: { templateCurrent: true },
+    after: { templateCurrent: true },
+  },
 };
 
 function leaves(v: unknown, path: string[] = []): string[] {
@@ -424,7 +475,10 @@ describe("the look-back table, pinned against the rules", () => {
       const lookBack = waitLookBack(target);
       // The pin is for this row: the parsed form reads it.
       expect(
-        row === "date" || row === "subject"
+        row === "date" ||
+          row === "moot" ||
+          row === "template" ||
+          row === "subject"
           ? lookBack
           : row
               .split(".")

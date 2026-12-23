@@ -54,13 +54,18 @@ import {
   type AccessEditorSubmit,
 } from "../../../_lib/access/access-editor";
 import { useHolderAccess } from "../../../_lib/access/access-summary";
+import { AGENT_ACCESS_CATALOGS } from "../../../_lib/access/agent-access-copy";
+import { allowLessPresets } from "../../../_lib/access/allow-less-presets";
 import { AccessRequestVerbs } from "../../../_lib/access/request-verbs";
 import type { AccessReadingLike } from "../../../_lib/access/access-view";
 import {
+  allowAnswerOf,
+  allowPendingProposalId,
   requestView,
   type AccessRequestLike,
   type DoorSentence,
 } from "../../../_lib/access/request-view";
+import { ResourceRowError } from "../../../(admin)/components/resource-row";
 
 /** A name that opens its page (the holder, the key); plain text without one. */
 function Door({ href, children }: { href: string | null; children: string }) {
@@ -121,6 +126,7 @@ export function AccessRequestReview({
   identity?: string;
 }) {
   const t = useT(ACCESS_CATALOGS);
+  const ta = useT(AGENT_ACCESS_CATALOGS);
   const locale = useConsoleLocale();
   const wellFormed = isUuid(requestId);
   const request = trpc.access.requests.get.useQuery(
@@ -136,9 +142,11 @@ export function AccessRequestReview({
     title: string;
     detail?: string;
   } | null>(null);
-  // Allow answered `proposed`: nothing has changed yet.
+  // Allow answered `proposed`: nothing has changed yet, or (keyChanged) the
+  // key has it and its agent's limit waits.
   const [proposed, setProposed] = useState<{
     proposalId: string | null;
+    keyChanged: boolean;
   } | null>(null);
   const [editing, setEditing] = useState(false);
   // "Show all N": the rest of the change, opened in place.
@@ -180,11 +188,14 @@ export function AccessRequestReview({
       ...(args.raiseComputer ? { raiseComputer: true } : {}),
     });
     if (out.status === "proposed")
-      setProposed({ proposalId: out.change?.proposalId ?? null });
+      setProposed({
+        proposalId: allowPendingProposalId(out),
+        keyChanged: allowAnswerOf(out) === "partly",
+      });
     refresh();
     return {
       status: out.status === "proposed" ? "proposed" : "applied",
-      proposalId: out.change?.proposalId ?? null,
+      proposalId: allowPendingProposalId(out),
       rewiden: out.change?.rewiden ?? null,
     };
   }
@@ -243,26 +254,20 @@ export function AccessRequestReview({
     return (
       <ReceiverShell podHost={podHost} identity={identity} width="md">
         <CardBody className="gap-2 px-7 py-6">
-          <h1 className="font-heading text-[18px] font-medium">
-            {missing
-              ? t("access.request.notFound.title")
-              : t("access.request.loadFailed")}
-          </h1>
           {missing ? (
-            <p className="text-[13px] text-foreground/70">
-              {t("access.request.notFound.body")}
-            </p>
+            <>
+              <h1 className="font-heading text-[18px] font-medium">
+                {t("access.request.notFound.title")}
+              </h1>
+              <p className="text-[13px] text-foreground/70">
+                {t("access.request.notFound.body")}
+              </p>
+            </>
           ) : (
-            <div>
-              <Button
-                size="sm"
-                variant="flat"
-                radius="md"
-                onPress={() => void request.refetch()}
-              >
-                {t("access.panel.retry")}
-              </Button>
-            </div>
+            <ResourceRowError
+              message={t("access.request.loadFailed")}
+              onRetry={() => void request.refetch()}
+            />
           )}
         </CardBody>
       </ReceiverShell>
@@ -398,7 +403,9 @@ export function AccessRequestReview({
                 className="flex flex-wrap items-center gap-x-3 gap-y-2"
               >
                 <p className="text-[12.5px] text-foreground">
-                  {t("access.request.proposed")}
+                  {proposed.keyChanged && data
+                    ? t("access.request.partly", { key: data.key.name })
+                    : t("access.request.proposed")}
                 </p>
                 {proposed.proposalId ? (
                   <Button
@@ -454,6 +461,12 @@ export function AccessRequestReview({
           initialLevels={{ ...data.preview.levels }}
           submit={(args) => allowWith(args)}
           onClose={() => setEditing(false)}
+          presets={allowLessPresets(ta, data.preview.levels, {
+            // An app's key (its reading says its access is changed on the
+            // app's page): What it asks for plus Customise only.
+            app:
+              (keyAccess.data as AccessReadingLike).changeDoor === "app-page",
+          })}
         />
       ) : null}
     </ReceiverShell>

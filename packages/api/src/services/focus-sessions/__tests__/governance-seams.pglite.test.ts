@@ -191,6 +191,8 @@ import { registerFocusSessionExecutors } from "../../../routers/proposals/execut
 import { proposalExecRegistry } from "../../../routers/proposals/execution-registry.js";
 import { withAgentOutputsLanding } from "../../../routers/proposals/session-before.js";
 import { focusSessionsRouter } from "../../../routers/focus-sessions.js";
+import { answerExpectedOutput } from "../answer-slot.js";
+import { retireSatisfiedProposalsReactor } from "../../proposals/retire-satisfied-reactor.js";
 import { fileEntitiesGoverned } from "../../projects/file-entities.js";
 import { ownWorkOrganiseForFiling } from "../../governance/own-organise.js";
 import { updateEntities } from "../../entities/update-entities.js";
@@ -624,6 +626,212 @@ describe("M6: an agent may only PROPOSE withdrawing a slot handed to the person"
     expect(h.notices.posted).toEqual([
       'The agent withdrew its own question "Pick the release name": it no longer needs your answer, so it left your list. Nothing else changed.',
     ]);
+  });
+
+  // THE WITHDRAWAL REASON (finding dd9a711d): agent-written, untrusted, bounded.
+  it("a reason on a PROPOSED withdrawal reaches the proposal data, and changes nothing else", async () => {
+    const sessionId = await seedWithSlots();
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      retireOutput: "founder-approves",
+      retireReason: "  Superseded by the new brief\n\nSee room  ",
+    });
+    expect(res.status).toBe("proposed");
+    // Still the floor, still proposed, the gate still owed.
+    expect(await reasonsOf(sessionId)).toEqual(["WITHDRAWS_PERSONS_ASK"]);
+    expect(
+      (await slot(sessionId, "founder-approves")).retiredAt
+    ).toBeUndefined();
+    const pending = (await proposalsFor(sessionId)).filter(
+      (r) => r.status === "pending"
+    );
+    expect(pending).toHaveLength(1);
+    expect(payloadOf(pending[0]!).retireOutput).toBe("founder-approves");
+    expect(payloadOf(pending[0]!).retireReason).toBe(
+      "Superseded by the new brief See room"
+    );
+  });
+
+  it("an over-long reason is clipped to 500 characters, never refused", async () => {
+    const sessionId = await seedWithSlots();
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      retireOutput: "founder-approves",
+      retireReason: "x".repeat(900),
+    });
+    expect(res.status).toBe("proposed");
+    const pending = (await proposalsFor(sessionId)).filter(
+      (r) => r.status === "pending"
+    );
+    expect(payloadOf(pending[0]!).retireReason).toBe("x".repeat(500));
+  });
+
+  it("a reason without a withdrawal is carried nowhere", async () => {
+    const sessionId = await seedWithSlots();
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      progress: 10,
+      retireReason: "orphan",
+    });
+    expect(res.status).toBe("updated");
+    expect(
+      (await proposalsFor(sessionId)).some(
+        (r) => payloadOf(r).retireReason !== undefined
+      )
+    ).toBe(false);
+  });
+
+  it("its OWN question with a reason still applies at once, and the room quotes it", async () => {
+    const sessionId = await seedQuestion({ askedBy: AGENT });
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      retireOutput: "pick-name",
+      retireReason: "The founder already named it in chat",
+    });
+    expect(res.status).toBe("updated");
+    expect((await slot(sessionId, "pick-name")).retiredReason).toBe(
+      "withdrawn"
+    );
+    expect(await reasonsOf(sessionId)).toEqual([]);
+    expect(h.notices.posted).toEqual([
+      'The agent withdrew its own question "Pick the release name": it no longer needs your answer, so it left your list. The agent says: \u201cThe founder already named it in chat\u201d Nothing else changed.',
+    ]);
+  });
+
+  it("a reason never turns a proposal into an applied withdrawal", async () => {
+    const sessionId = await seedQuestion({ askedBy: randomUUID() });
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      retireOutput: "pick-name",
+      retireReason: "Please just apply this",
+    });
+    expect(res.status).toBe("proposed");
+    expect((await slot(sessionId, "pick-name")).retiredAt).toBeUndefined();
+    expect(h.notices.posted).toEqual([]);
+  });
+
+  it("its OWN question withdrawn closes its room question and its pointer, and is recorded (live 17 Dec 2026)", async () => {
+    const channelId = randomUUID();
+    const roomQuestion = async (
+      slotLabel: string,
+      o: { by?: string; answer?: Record<string, unknown> } = {}
+    ) => {
+      const id = randomUUID();
+      await q(
+        `insert into messages (id, channel_id, content, author_type, metadata, routed_teammate_id, timestamp)
+         values ($1, $2, 'Call it Aurora?', 'ai_agent', $3::jsonb, $4, now())`,
+        [
+          id,
+          channelId,
+          JSON.stringify({
+            roomPost: {
+              kind: "question",
+              slotLabel,
+              ...(o.answer ? { answer: o.answer } : {}),
+            },
+          }),
+          o.by ?? AGENT,
+        ]
+      );
+      return id;
+    };
+    // Filed on the slot in other case (the post door keeps what was passed).
+    const onSlot = await roomQuestion("pick the release NAME");
+    // CONTROL: a question on another slot stays open.
+    const other = await roomQuestion("Something else");
+    // CONTROL: the same slot, but the person already ANSWERED it: the answer
+    // got there first and stands (never re-stamped withdrawn).
+    const answered = await roomQuestion("Pick the release name", {
+      answer: { text: "Aurora", answeredAt: "2026-12-17T10:00:00.000Z" },
+    });
+    // CONTROL: the same slot, asked by ANOTHER agent: not this agent's to
+    // withdraw.
+    const othersOnSlot = await roomQuestion("Pick the release name", {
+      by: randomUUID(),
+    });
+    const sessionId = await seedQuestion({ askedBy: AGENT }, channelId);
+    await q(
+      `insert into notifications (id, user_id, type, category, priority, title, body, source_type, source_id, actions, status, created_at)
+       values ($1, $2, 'session.needs_you', 'inbox', 'high', 'Needs you', '', 'session', $3, '[]'::jsonb, 'unread', now())`,
+      [randomUUID(), USER, sessionId]
+    );
+    const disposition = async (id: string) =>
+      (
+        await q<{ closed: { reason?: string; by?: string } | null }>(
+          `select metadata -> 'roomPost' -> 'closed' as closed from messages where id = $1`,
+          [id]
+        )
+      ).rows[0]!.closed;
+    const pointer = async () =>
+      (
+        await q<{ status: string }>(
+          `select status from notifications where source_id = $1 and type = 'session.needs_you'`,
+          [sessionId]
+        )
+      ).rows[0]!.status;
+
+    const res = await retire(sessionId);
+    expect(
+      (res as { retireOutput?: { result: string } }).retireOutput?.result
+    ).toBe("retired");
+    // The room question on that slot is closed WITHDRAWN, by the agent.
+    expect(await disposition(onSlot)).toMatchObject({
+      reason: "withdrawn",
+      by: AGENT,
+    });
+    // The other question still waits, so the session still waits on the
+    // person: its pointer stays.
+    expect(await disposition(other)).toBeNull();
+    expect(await disposition(answered)).toBeNull();
+    expect(await disposition(othersOnSlot)).toBeNull();
+    expect(await pointer()).toBe("unread");
+    // The withdrawal is OWED to the session's history, naming the question.
+    // Read from the outbox: this suite's event log is a no-op (the
+    // `eventRepository` mock), so the delivered `events` row never lands.
+    const facts = (
+      await q<{ data: Record<string, unknown> }>(
+        `select payload -> 'data' as data from event_outbox where type = 'focus_session.question_withdrawn.completed' and subject_key = $1`,
+        [`focus_session:${sessionId}`]
+      )
+    ).rows;
+    expect(facts.map((f) => f.data)).toEqual([
+      expect.objectContaining({
+        expectedLabel: QUESTION.label,
+        questionId: onSlot,
+        // Every question it closed, and only those (the answered one and
+        // the other agent's stay out).
+        questionIds: [onSlot],
+        withdrawnBy: AGENT,
+        handedBack: false,
+      }),
+    ]);
+
+    // Once nothing waits on the person, the pointer leaves the bell.
+    const second = await seedQuestion({ askedBy: AGENT }, randomUUID());
+    await q(
+      `insert into notifications (id, user_id, type, category, priority, title, body, source_type, source_id, actions, status, created_at)
+       values ($1, $2, 'session.needs_you', 'inbox', 'high', 'Needs you', '', 'session', $3, '[]'::jsonb, 'unread', now())`,
+      [randomUUID(), USER, second]
+    );
+    await retire(second);
+    expect(
+      (
+        await q<{ status: string }>(
+          `select status from notifications where source_id = $1 and type = 'session.needs_you'`,
+          [second]
+        )
+      ).rows[0]!.status
+    ).toBe("actioned");
   });
 
   it("the pod-posed gate (no asker) proposes, named for what it is", async () => {
@@ -2217,5 +2425,153 @@ describe("FBD-3: the bulk door lets an agent close its OWN fresh tasks, like the
     expect(verdict.get(mine2)).toBe("execute");
     // CONTROL: a terminal move on a task the agent did not make proposes.
     expect(verdict.get(theirs)).toBe("propose");
+  });
+});
+
+/**
+ * M9 — a pending withdrawal ends when the step it would withdraw no longer
+ * waits on the person (live 22 Dec 2026: 48d8c435 and 6676028c still asked to
+ * withdraw questions the person had answered nine days before). Driven from the
+ * REAL gate's proposal and the REAL slot transition in the outbox, through the
+ * real reactor and rule; only the outbox's fan-out is stood in for.
+ */
+describe("M9: a withdrawal request ends with the step it names", () => {
+  const ASK = {
+    kind: "playbook_param",
+    label: "Answer: Which repo is red?",
+    owner: "human",
+    owedSince: "2026-12-01T10:00:00.000Z",
+    ask: { mode: "confirm", prompt: "Which repo?" },
+  };
+  const OTHER = { ...ASK, label: "Answer: Since when?" };
+
+  async function seed(outputs: unknown[]): Promise<string> {
+    const id = randomUUID();
+    await q(
+      `insert into focus_sessions
+         (id, user_id, title, goal, status, origin, project_id, expected_outputs, criteria, metadata, agent_ids, started_at, created_at, updated_at)
+       values ($1, $2, 'Red', 'Make main green', 'active', 'agent', null,
+               $3::jsonb, '[]'::jsonb, '{}'::jsonb, '{}', now(), now(), now())`,
+      [id, USER, JSON.stringify(outputs)]
+    );
+    return id;
+  }
+  /** The agent asks to withdraw it; the gate files the person's decision. */
+  async function askToWithdraw(sessionId: string, retireOutput: string) {
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      retireOutput,
+    });
+    expect(res.status).toBe("proposed");
+    const row = (await proposalsFor(sessionId)).find(
+      (r) => payloadOf(r).retireOutput === retireOutput
+    )!;
+    expect(row.status).toBe("pending");
+    return row;
+  }
+  /** Deliver every owed slot move to the reactor; how many there were. */
+  async function deliverSlotMoves(sessionId: string): Promise<number> {
+    const { rows } = await q<{ transition: Record<string, unknown> }>(
+      `select transition from lifecycle_transition_outbox
+        where transition ->> 'subjectType' = 'slot'
+          and transition ->> 'subjectId' like $1`,
+      [`${sessionId}/%`]
+    );
+    for (const { transition } of rows) {
+      await retireSatisfiedProposalsReactor.handler(
+        {
+          subjectType: "slot",
+          action: "transition",
+          subjectId: transition.subjectId,
+          userId: USER,
+          data: transition,
+        } as never,
+        {} as never
+      );
+    }
+    return rows.length;
+  }
+  const rowOf = async (sessionId: string, id: string) =>
+    (await proposalsFor(sessionId)).find((r) => r.id === id)!;
+  const answer = (sessionId: string, expectedLabel: string) =>
+    answerExpectedOutput({
+      sessionId,
+      userId: USER,
+      expectedLabel,
+      text: "backend",
+      messageId: null,
+    });
+
+  it("the person answers it: the request ends, the one on a step still owed stays", async () => {
+    const sessionId = await seed([ASK, OTHER]);
+    // By its derived key: the stored slot carries none (a legacy slot).
+    const live = await askToWithdraw(sessionId, "answer-since-when");
+    // A newer request on the same session and target REPLACES an older one
+    // whose changed fields it carries (`coversEarlierVersion`: field names,
+    // not values), and both change only `retireOutput`. Pin `live` with a
+    // field the next request lacks so it is not superseded, then take it off.
+    await q(
+      `update proposals set data = jsonb_set(data, '{data,pin}', 'true') where id = $1`,
+      [live.id]
+    );
+    const moot = await askToWithdraw(sessionId, ASK.label);
+    await q(`update proposals set data = data #- '{data,pin}' where id = $1`, [
+      live.id,
+    ]);
+    await answer(sessionId, ASK.label);
+    expect(await deliverSlotMoves(sessionId)).toBeGreaterThan(0);
+
+    const ended = await rowOf(sessionId, moot.id);
+    expect(ended.status).toBe("expired");
+    expect(ended.data.ended).toMatchObject({
+      reason: "lifecycle_move",
+      by: "system",
+    });
+    expect((await rowOf(sessionId, live.id)).status).toBe("pending");
+  });
+
+  it("a request that changes something else too stays the person's", async () => {
+    const sessionId = await seed([ASK]);
+    const row = await askToWithdraw(sessionId, ASK.label);
+    await q(
+      `update proposals set data = jsonb_set(data, '{data,title}', '"New name"') where id = $1`,
+      [row.id]
+    );
+    await answer(sessionId, ASK.label);
+    expect(await deliverSlotMoves(sessionId)).toBeGreaterThan(0);
+    expect((await rowOf(sessionId, row.id)).status).toBe("pending");
+  });
+
+  it("approving it never expires it: the move names its own proposal", async () => {
+    const sessionId = await seed([ASK]);
+    const row = await askToWithdraw(sessionId, ASK.label);
+    await proposalExecRegistry.resolveExact("focus_session/update")!.execute({
+      proposal: {
+        id: row.id,
+        targetId: sessionId,
+        workspaceId: null,
+        projectId: null,
+        subjectUserId: USER,
+        agentUserId: AGENT,
+        data: row.data,
+        targetType: "focus_session",
+        proposalType: "update",
+      },
+      payload: null,
+      userId: USER,
+      input: { proposalId: row.id },
+      deps: {
+        reportProposalOutcome: () => undefined,
+        emitProposalReviewed: () => undefined,
+        emitSideEffects: () => undefined,
+        notify: async () => undefined,
+      },
+    } as never);
+    // The race: the move is delivered while the row still reads undecided.
+    await q(`update proposals set status = 'pending' where id = $1`, [row.id]);
+    expect(await deliverSlotMoves(sessionId)).toBeGreaterThan(0);
+    expect((await rowOf(sessionId, row.id)).status).toBe("pending");
   });
 });

@@ -45,6 +45,8 @@ import { assertSignedInPerson } from "../utils/signed-in-person.js";
 import type { EventType } from "@synap/events";
 import { randomUUID } from "crypto";
 import { personTimeZone } from "@synap/database";
+import { AccessContext } from "../access/index.js";
+import { resolveProjectHappenedScope } from "../services/time-window/project-happened-scope.js";
 import {
   DAY_MS,
   isTimeZone,
@@ -380,11 +382,17 @@ export const eventsRouter = router({
          * not show its own history. This is the reader, and it only ever
          * narrows the existing `userId` floor.
          *
-         * There is no `projectId` twin here: `events` carries no `project_id`
-         * column. A project lens on the history feed is served by the
-         * proposals half alone — see `signals.list`.
+         * A project is `projectId` below: `events` carries no `project_id`
+         * column, so a project is read through what is filed in it.
          */
         sessionId: z.string().uuid().optional(),
+        /**
+         * Narrow the stream to ONE project: the events of the records filed
+         * into it and of its sessions, resolved at read time
+         * (`resolveProjectHappenedScope`, founder answer "project-activity"),
+         * so a record filed later brings its past. Narrows the floor only.
+         */
+        projectId: z.string().uuid().optional(),
         /**
          * Narrow the stream to ONE application — every event a write made with
          * that app's key produced (`events.app_id`, the app's `public_id`).
@@ -425,9 +433,22 @@ export const eventsRouter = router({
     .query(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
       const eventRepo = getEventRepository();
+      const project = input.projectId
+        ? await resolveProjectHappenedScope(
+            AccessContext.from(ctx),
+            input.projectId
+          )
+        : null;
+      if (project?.status === "not_found") {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "No project with that id that you can see.",
+        });
+      }
 
       const events = await eventRepo.searchEvents({
         userId,
+        ...(project?.status === "ok" ? { scope: project.scope } : {}),
         eventType: input.type,
         subjectType: input.subjectType,
         workspaceId: input.workspaceId,
@@ -569,6 +590,11 @@ export const eventsRouter = router({
         to: z.coerce.date(),
         workspaceId: z.string().uuid().optional(),
         sessionId: z.string().uuid().optional(),
+        /**
+         * One project: the events of the records filed into it and of its
+         * sessions, resolved at read time (`resolveProjectHappenedScope`).
+         */
+        projectId: z.string().uuid().optional(),
         /** The things whose events are read (an entity, a session...). */
         subjectIds: z.array(z.string().min(1).max(200)).max(50).optional(),
         /** Exact event types; naming them reads their intent phases too. */
@@ -603,6 +629,7 @@ export const eventsRouter = router({
         subjectTypes: Boolean(input.subjectTypes?.length),
         sessionId: Boolean(input.sessionId),
         types: Boolean(input.types?.length),
+        projectId: Boolean(input.projectId),
       });
       const problem = timeWindowProblem(
         input.from,
@@ -624,10 +651,25 @@ export const eventsRouter = router({
           message: "`cursor` is not a page's nextCursor.",
         });
       }
+      // A project: its records and sessions, read once, bounded; the events
+      // floor below still applies (the scope only narrows).
+      const project = input.projectId
+        ? await resolveProjectHappenedScope(
+            AccessContext.from(ctx),
+            input.projectId
+          )
+        : null;
+      if (project?.status === "not_found") {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "No project with that id that you can see.",
+        });
+      }
       const filters: VisibleEventsFilters = {
         fromDate: input.from,
         toDateExclusive: input.to,
         workspaceId: input.workspaceId,
+        ...(project?.status === "ok" ? { scope: project.scope } : {}),
         includePodWide: true,
         sessionId: input.sessionId,
         subjectIds: input.subjectIds,
@@ -713,6 +755,10 @@ export const eventsRouter = router({
           rows.length > input.limit && last?.cursorAt
             ? encodeEventsWindowCursor(last.cursorAt, last.id)
             : null,
+        // The project held more records or sessions than one read names.
+        ...(project?.status === "ok" && project.truncated
+          ? { truncated: "scope" as const }
+          : {}),
       };
     }),
 

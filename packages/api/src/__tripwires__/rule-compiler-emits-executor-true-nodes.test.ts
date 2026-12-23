@@ -170,7 +170,14 @@ describe("rule compiler emits only executor-true node types", () => {
    */
   const emittableNodeTypes = (() => {
     const types = new Set<string>();
-    for (const fn of ["actionToFlowNode", "toFlowDefinition"]) {
+    // `toFlowDefinition` delegates: `newLineOfSteps` writes a new line and
+    // `applySentenceToSteps` writes onto stored steps. All four are scanned.
+    for (const fn of [
+      "actionToFlowNode",
+      "toFlowDefinition",
+      "newLineOfSteps",
+      "applySentenceToSteps",
+    ]) {
       const body = functionBody(sentence, fn);
       for (const m of body.matchAll(/\btype:\s*"([a-z_]+)"/g)) types.add(m[1]!);
     }

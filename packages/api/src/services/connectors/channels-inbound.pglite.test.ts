@@ -38,6 +38,8 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
   emitSideEffects: vi.fn(async (_p: unknown) => undefined),
+  /** The fact type whose owe fails now (`captureOwedFacts`'s `failType`). */
+  failOwe: null as string | null,
   send: vi.fn(async (..._a: unknown[]) => "job-1"),
   connector: null as unknown,
 }));
@@ -50,13 +52,32 @@ vi.mock("@synap/database", async (importOriginal) => {
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
   const db = drizzle(client, { schema });
-  return { ...actual, db, getDb: async () => db };
+  return {
+    ...actual,
+    db,
+    getDb: async () => db,
+    // The message fact (W-b) is not what this file pins.
+    oweMessageEvent: async () => null,
+    dispatchMessageEvent: async () => undefined,
+  };
 });
-vi.mock("@synap/events", () => ({
-  emitSideEffects: (p: unknown) => h.emitSideEffects(p),
-  getBoss: () => ({ send: (...a: unknown[]) => h.send(...a) }),
-  dispatchInboundDelivery: vi.fn(),
-}));
+vi.mock("@synap/events", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { captureOwedFacts } = await import("../../__tests__/owed-facts.js");
+  return {
+    ...actual,
+    // `external_message.*` is OWED with the message row (W-b): each owed
+    // fact is read where the older emit was.
+    ...captureOwedFacts(actual, (f) => h.emitSideEffects(f), {
+      failType: () => h.failOwe,
+    }),
+    emitSideEffects: (p: unknown) => h.emitSideEffects(p),
+    getBoss: () => ({ send: (...a: unknown[]) => h.send(...a) }),
+    dispatchInboundDelivery: vi.fn(),
+    // Delivered after commit on a pod; here the rows stay owed.
+    dispatchOwed: async () => 0,
+  };
+});
 vi.mock("@synap/jobs", () => ({
   getBoss: () => ({ send: (...a: unknown[]) => h.send(...a) }),
 }));
@@ -72,9 +93,6 @@ vi.mock("../../connectors/index.js", () => ({
 }));
 vi.mock("../channels/channel-origin.js", () => ({
   recordChannelOrigin: vi.fn(),
-}));
-vi.mock("../../utils/emit-message-observation.js", () => ({
-  emitMessageObservation: vi.fn(),
 }));
 vi.mock("../intake/record-structure-intake.js", () => ({
   stageCaptureSources: vi.fn(),
@@ -1134,5 +1152,52 @@ describe("channel.ingest keeps the provider id and the direction", () => {
     const after = await rowsOf();
     expect(after).toHaveLength(1);
     expect(after[0]!.direction).toBe("outbound");
+  });
+});
+
+describe("an external message's fact is owed with its row (durable events W-b)", () => {
+  it("an owe that fails rolls the message back; the redelivery lands the row and its fact, once", async () => {
+    const delivered = () =>
+      msg("chat-owe", "owe-1", { from: "ACoMarie", sentAt: T(3) });
+    const rowsOf = async () =>
+      (
+        await q<{ id: string }>(
+          `select id from messages where external_message_id = 'owe-1'`
+        )
+      ).rows;
+    const owedOf = async () =>
+      (
+        await q<{ n: number }>(
+          `select count(*)::int as n from event_outbox
+            where type = 'external_message.received.completed'
+              and payload->'data'->>'messageId' = 'owe-1'`
+        )
+      ).rows[0]!.n;
+
+    // The owe fails INSIDE the insert's transaction: no row, no fact.
+    h.failOwe = "external_message.received.completed";
+    try {
+      await webhook(delivered()).catch(() => undefined);
+    } finally {
+      h.failOwe = null;
+    }
+    expect(await rowsOf()).toEqual([]);
+    expect(await owedOf()).toBe(0);
+    expect(sideEffects("received")).toEqual([]);
+
+    // The provider's redelivery lands both, together.
+    expect(await webhook(delivered())).toBe(200);
+    expect(await rowsOf()).toHaveLength(1);
+    expect(await owedOf()).toBe(1);
+    expect(sideEffects("received")).toHaveLength(1);
+    expect(sideEffects("received")[0]!.data).toMatchObject({
+      entityId: MARIE,
+      messageId: "owe-1",
+    });
+
+    // A replay of the same message owes nothing more.
+    await webhook(delivered());
+    expect(await rowsOf()).toHaveLength(1);
+    expect(await owedOf()).toBe(1);
   });
 });

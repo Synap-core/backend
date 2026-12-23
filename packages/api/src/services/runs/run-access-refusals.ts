@@ -25,27 +25,42 @@ import {
   normalizeRequestPermissions,
   permissionLabel,
 } from "@synap-core/types/grants";
+import {
+  nounInSentence,
+  resolveObjectNoun,
+} from "@synap-core/types/vocabulary";
+
+/**
+ * The run's noun, from the vocabulary door: the check covers any run nobody
+ * watches (an automation's, a playbook's), so never "automation" by hand.
+ */
+const RUN_NOUN = nounInSentence(resolveObjectNoun("run"));
 
 /** How many refused permissions one run's notice names. */
 export const RUN_REFUSALS_MAX = 5;
 
 /**
- * The permissions refused in this run's session since the run started, []
- * for none. Throws when the read fails: the caller keeps its own verdict
- * then, never "nothing was refused".
+ * The permissions refused in this run's session since the run started (or
+ * since `since`: a person's run reads only its last turn's, so a refusal
+ * they allowed since never stops it again), [] for none. Throws when the
+ * read fails: the caller keeps its own verdict then, never "nothing was
+ * refused".
  */
-export async function runRefusedPermissions(run: {
-  sessionId: string | null;
-  startedAt: Date | null;
-}): Promise<string[]> {
-  if (!run.sessionId || !run.startedAt) return [];
+export async function runRefusedPermissions(
+  run: {
+    sessionId: string | null;
+    startedAt: Date | null;
+  },
+  since: Date | null = run.startedAt
+): Promise<string[]> {
+  if (!run.sessionId || !since) return [];
   const rows = await db
     .select({ permissions: accessRefusals.permissions })
     .from(accessRefusals)
     .where(
       and(
         eq(accessRefusals.lastSessionId, run.sessionId),
-        gte(accessRefusals.lastSeenAt, run.startedAt)
+        gte(accessRefusals.lastSeenAt, since)
       )
     )
     .limit(50);
@@ -59,12 +74,19 @@ export async function runRefusedPermissions(run: {
 const midSentence = (s: string) =>
   /^[A-Z]{2}/.test(s) ? s : s.charAt(0).toLowerCase() + s.slice(1);
 
+/**
+ * How every refused run's failure opens (`playbook_runs.error`): the one
+ * mark the access request's Allow reads to re-run only a run that ended
+ * refused (`rerun-blocked.ts`), never one that failed for another reason.
+ */
+export const REFUSED_RUN_LEAD = `This ${RUN_NOUN} can't go on: its key isn't allowed to`;
+
 /** The run's failure, in words: what its key could not do, and the fix. */
 export function refusedRunWords(permissions: readonly string[]): string {
   if (permissions.length === 0)
-    return "This automation can't run: its key isn't allowed to do what it needs. Allow it from the access request waiting for you, then run it again.";
+    return `${REFUSED_RUN_LEAD} do what it needs. Allow it from the access request waiting for you, then run it again.`;
   const what = permissions
     .map((p) => `${midSentence(permissionLabel(p))} (${p})`)
     .join(", ");
-  return `This automation can't run: its key isn't allowed to ${what}. Allow it from the access request waiting for you, then run it again.`;
+  return `${REFUSED_RUN_LEAD} ${what}. Allow it from the access request waiting for you, then run it again.`;
 }

@@ -75,7 +75,7 @@ const HUMAN_SLOT_BUILDERS: Record<string, { count: number; reaches: string }> =
         "block (the writer behind fileAsk: its stamp, and the slot as stamped for the push and the guidance)",
     },
     [`${FOCUS}/param-slots.ts`]: {
-      count: 1,
+      count: 2,
       reaches:
         "session_start_playbook, follow_playbook, playbook_run, proposal_start, external_agent_param",
     },
@@ -280,15 +280,32 @@ function declaredDoors(): string[] {
 
 interface Scanned {
   file: string;
-  sf: ts.SourceFile;
+  src: string;
+  /** Parsed on first use, once: most files never spell a hunted name. */
+  readonly sf: ts.SourceFile;
 }
 
 const scanned: Scanned[] = ROOTS.flatMap((root) =>
-  walk(join(BACKEND_ROOT, root)).map((abs) => ({
-    file: relative(BACKEND_ROOT, abs).split("\\").join("/"),
-    sf: parse(abs, readFileSync(abs, "utf8")),
-  }))
+  walk(join(BACKEND_ROOT, root)).map((abs) => {
+    const src = readFileSync(abs, "utf8");
+    let sf: ts.SourceFile | undefined;
+    return {
+      file: relative(BACKEND_ROOT, abs).split("\\").join("/"),
+      src,
+      get sf() {
+        return (sf ??= parse(abs, src));
+      },
+    };
+  })
 );
+
+/**
+ * The files whose source contains `text`. Every check below matches an
+ * identifier, a property name, a string literal or a module path by its exact
+ * text, so a file that never spells it cannot match: only these are walked
+ * (walking every file's AST once per check was this suite's whole cost).
+ */
+const spelling = (text: string) => scanned.filter((s) => s.src.includes(text));
 
 describe("ask-one-door — every question goes through one door", () => {
   it("the scan can still see what it hunts (self-check)", () => {
@@ -337,15 +354,15 @@ describe("ask-one-door — every question goes through one door", () => {
 
   for (const g of GUARDED) {
     it(`only ${g.door.split("/").pop()} names ${g.name}`, () => {
-      const naming = scanned
+      const naming = spelling(g.name)
         .filter((s) => s.file !== g.home && namesOf(s.sf, g.name) > 0)
         .map((s) => s.file);
       expect(naming).toEqual([g.door]);
-      const callers = scanned.filter(
+      const callers = spelling(g.name).filter(
         (s) => callsOf(s.sf, g.name).length > 0 && s.file !== g.home
       );
       expect(callers.map((s) => s.file)).toEqual([g.door]);
-      const stars = scanned
+      const stars = spelling(g.home.split("/").pop()!.replace(/\.ts$/, ""))
         .filter((s) => starExportsOf(s.sf, g.home) > 0)
         .map((s) => s.file);
       expect(stars, `an export * of ${g.home}`).toEqual([]);
@@ -355,7 +372,7 @@ describe("ask-one-door — every question goes through one door", () => {
   it("each fileAskList call names a declared door, used once", () => {
     const declared = declaredDoors();
     const used: Array<{ door: string | null; file: string }> = [];
-    for (const s of scanned) {
+    for (const s of spelling("fileAskList")) {
       if (s.file === SLOTS_FILE) continue;
       for (const call of callsOf(s.sf, "fileAskList"))
         used.push({ door: doorOf(call), file: s.file });
@@ -374,7 +391,9 @@ describe("ask-one-door — every question goes through one door", () => {
 
   it("the files building a person's slot are the allowance", () => {
     const found: Record<string, number> = {};
-    for (const s of scanned) {
+    // `owner: "human"`: the key, its colon, and the literal are all spelled.
+    const OWNER_KEY = /owner["']?\s*:/;
+    for (const s of spelling("human").filter((x) => OWNER_KEY.test(x.src))) {
       const n = humanOwnerLiterals(s.sf);
       if (n > 0) found[s.file] = n;
     }

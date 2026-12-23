@@ -1,7 +1,7 @@
 /**
  * Every state of an object drawn by a renderer, each its own drawing:
  * loading (a skeleton for a view; a record's OWN content, never a skeleton),
- * failed (an error with Retry, never the empty card), not installed (the
+ * failed (an error with Try again, never the empty card), not installed (the
  * page's own card, told so), refused (a cell that needs what the bundle
  * lacks), a partial read (`readFailed`: one quiet line), and the cell itself
  * running in the frame. A pod with no frame cell that could draw the object
@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
+  CELL_FRAME_REVIEW_SANDBOX,
   CELL_FRAME_SANDBOX,
   CELL_MODULE_FRAME_SANDBOX,
   hostShowsMapSelection,
@@ -75,6 +76,7 @@ vi.mock("../../../../lib/trpc", () => ({
 import {
   CellByKey,
   ModuleCell,
+  cellPageInit,
   RenderedObject,
   RendererNotice,
   frameAnchorIdentity,
@@ -189,11 +191,11 @@ describe("RenderedObject — each state", () => {
     expect(iframes(out)).toHaveLength(0);
   });
 
-  it("a failed status read is an error with Retry (and the page's door), never empty", () => {
+  it("a failed status read is an error with Try again (and the page's door), never empty", () => {
     reads.status = { error: { data: { code: "INTERNAL_SERVER_ERROR" } } };
     const out = draw();
     expect(out).toContain("Couldn’t draw this view");
-    expect(out).toContain("Retry");
+    expect(out).toContain("Try again");
     expect(out).toContain("IDENTITY-CARD");
     expect(iframes(out)).toHaveLength(0);
   });
@@ -236,17 +238,17 @@ describe("RenderedObject — each state", () => {
     reads.cell = { error: { data: { code: "INTERNAL_SERVER_ERROR" } } };
     const out = draw();
     expect(out).toContain("Couldn’t draw this view");
-    expect(out).toContain("Retry");
+    expect(out).toContain("Try again");
     expect(out.indexOf("Couldn’t draw this view")).toBeLessThan(
       out.indexOf("IDENTITY-CARD")
     );
   });
 
-  it("the bundle's modules failing to read is an error with Retry", () => {
+  it("the bundle's modules failing to read is an error with Try again", () => {
     reads.modules = { error: { data: { code: "INTERNAL_SERVER_ERROR" } } };
     const out = draw();
     expect(out).toContain("Couldn’t draw this view");
-    expect(out).toContain("Retry");
+    expect(out).toContain("Try again");
     expect(iframes(out)).toHaveLength(0);
   });
 
@@ -257,7 +259,7 @@ describe("RenderedObject — each state", () => {
       "Showing the default: couldn’t read this kind’s choice."
     );
     expect(out).not.toContain("Couldn’t draw");
-    expect(out).not.toContain("Retry");
+    expect(out).not.toContain("Try again");
     expect(out).toContain("IDENTITY-CARD");
   });
 });
@@ -301,7 +303,7 @@ describe("a failed draw names its step and its cause (finding 43a76bdd)", () => 
     expect(out).toContain("Couldn’t load the renderer’s shared parts.");
     expect(details(out)).toContain("SERVICE_UNAVAILABLE");
     expect(details(out)).toContain(">503<");
-    expect(out).toContain("Retry");
+    expect(out).toContain("Try again");
     expect(out.indexOf("Couldn’t draw this view")).toBeLessThan(
       out.indexOf("IDENTITY-CARD")
     );
@@ -810,6 +812,33 @@ describe("a cell's declared presentation: the host reads it once, call sites onl
   });
 });
 
+describe("a page cell's place rides its init (frame contract 37)", () => {
+  const PLACE = {
+    placement: "page" as const,
+    hostInset: { start: 48, end: 84 },
+  };
+
+  it("a cell that declared page, placed by a page: told where it sits", () => {
+    expect(
+      cellPageInit({ ...CELL, defaultConfig: { presentation: "page" } }, PLACE)
+    ).toEqual(PLACE);
+  });
+
+  it("any other cell, or a page cell no page placed, is told nothing", () => {
+    for (const presentation of [undefined, "content", "control", "bogus"]) {
+      const data = {
+        ...CELL,
+        ...(presentation ? { defaultConfig: { presentation } } : {}),
+      };
+      expect(cellPageInit(data, PLACE), String(presentation)).toBeNull();
+    }
+    expect(
+      cellPageInit({ ...CELL, defaultConfig: { presentation: "page" } }, null)
+    ).toBeNull();
+    expect(cellPageInit(undefined, PLACE)).toBeNull();
+  });
+});
+
 describe("a document a request would create (frame contract 11): no id, its body handed over", () => {
   const DOC_CELL = "cell:synap-renderers:document";
   const created: RendererSubject = {
@@ -923,5 +952,37 @@ describe("several packs (decision d69849d3): a frame runs on its own pack's set"
     iframes(draw());
     expect(reads.manifestInputs.length).toBeGreaterThan(0);
     expect(reads.manifestInputs.every((i) => i === undefined)).toBe(true);
+  });
+});
+
+describe("a look previewed in review mode (the Look picker): it never acts as the live cell", () => {
+  const drawLook = (review?: boolean) =>
+    html(
+      <CellByKey
+        cellKey={BOARD}
+        identity={{ documentId: "d1" }}
+        workspaceId="ws-1"
+        title="Look"
+        fallback={FALLBACK}
+        roomDocumentId="d1"
+        {...(review
+          ? {
+              review: {
+                source: "pod" as const,
+                sample: async () => null,
+                withMyData: true,
+              },
+            }
+          : {})}
+      />
+    );
+
+  it("review: the frame runs in the review sandbox; without it, the module frame's own", () => {
+    expect(iframes(drawLook())[0]).toContain(
+      `sandbox="${CELL_MODULE_FRAME_SANDBOX}"`
+    );
+    const reviewed = iframes(drawLook(true));
+    expect(reviewed).toHaveLength(1);
+    expect(reviewed[0]).toContain(`sandbox="${CELL_FRAME_REVIEW_SANDBOX}"`);
   });
 });

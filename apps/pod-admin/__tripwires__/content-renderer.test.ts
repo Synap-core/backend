@@ -276,6 +276,13 @@ describe("content is drawn, never injected", () => {
       "object",
       "connected-objects.tsx"
     );
+    // A session's hand-back picture and the first page it made are drawn by
+    // the preview too (no bridge, decision 79eb0b7b): a thumbnail of an
+    // output, the output's own page one door away (asserted below).
+    const sessionPreviewSites = [
+      join("app", "_lib", "object", "views", "hand-back-card.tsx"),
+      join("app", "_lib", "object", "views", "session-made.tsx"),
+    ];
     // A cell's own page (`/open/cell/<key>`) runs a page cell as a
     // document's body does: the same bridged frame.
     const cellPage = join("app", "open", "_views", "cell-view.tsx");
@@ -313,6 +320,7 @@ describe("content is drawn, never injected", () => {
         versionPreview,
         renderedSite,
         ...proposalSites,
+        ...sessionPreviewSites,
       ].sort()
     );
     // Second order, derived: files that run the page frame through a
@@ -333,7 +341,8 @@ describe("content is drawn, never injected", () => {
     expect(html.mounters).toEqual(
       [
         join("app", "_lib", "space-map", "space-map.tsx"),
-        // The work map (a project's goals, one goal's sessions): the bundle's
+        // The work map (a project's goals page; the goal page no longer mounts
+        // it, its sessions are listed in Moving): the bundle's
         // `work-map` cell, placed directly (`work-map.test.tsx`).
         join("app", "_lib", "work-map", "work-map.tsx"),
         join("app", "(admin)", "disk", "_lib", "storage-view.tsx"),
@@ -368,18 +377,38 @@ describe("content is drawn, never injected", () => {
           "_lib",
           "cell-console.tsx"
         ),
-        join("app", "(admin)", "display", "pages", "_lib", "page-console.tsx"),
         join("app", "_lib", "object", "views", "session-body.tsx"),
         // A scope's Home bound to a page: its page runs as a record's
         // attached page does (`DocumentContentSection`; `scope-home.test.tsx`).
         join("app", "_lib", "scope-home", "scope-home.tsx"),
+        // A document's Look picker: the selected look's preview, ONE frame
+        // while the picker is open (`look-picker.test.tsx`).
+        join("app", "_lib", "look-picker", "look-picker.tsx"),
+        // A past version of a stored HTML page (`?at=`, versions plan
+        // b24e4f1a): its content drawn read-only through
+        // `DocumentContentSection`, the same ONE page frame as the page's
+        // body, one per page (`version-reading.test.tsx`).
+        join("app", "_lib", "object", "time", "version-reading.tsx"),
         join("app", "open", "_views", "document-view.tsx"),
         join("app", "open", "_views", "entity-body.tsx"),
+        // A record drawn by a cell that IS its page (frame contract 37,
+        // founder 16 Dec 2026): the page slot's cell, placed by `frame.page`
+        // through `CellByKey`, ONE frame per page, only when that cell
+        // declares `presentation: page` (`entity-view-page.test.tsx`).
+        join("app", "open", "_views", "entity-view.tsx"),
         join("app", "proposal", "[id]", "LiveObject.tsx"),
         join("app", "proposal", "[id]", "ProposedObject.tsx"),
         join("app", "proposal", "[id]", "ToolRunArguments.tsx"),
       ].sort()
     );
+    // The session's preview sites draw through the PREVIEW (no bridge) only.
+    for (const site of sessionPreviewSites) {
+      const body = FILES.find((f) => f.path === site)?.body ?? "";
+      expect(body, site).toContain("<HtmlPagePreview");
+      expect(body, site).not.toMatch(
+        /\b(?:HtmlFrame|SandboxedFrame|HtmlPageSection|HtmlPageBody)\b/
+      );
+    }
     // The connected-objects site draws through the PREVIEW (no bridge) only:
     // never the bridged frame, section or body.
     const connectedBody =
@@ -465,16 +494,29 @@ describe("content is drawn, never injected", () => {
         // conversation page or beside panel, with today's transcript as its
         // fallback (`channel-room.test.ts`, `channel-view.test.tsx`).
         join("app", "open", "_views", "channel-room.tsx"),
+        // A record drawn by a cell that IS its page (frame contract 37,
+        // founder 16 Dec 2026): its page slot's cell placed by `frame.page`,
+        // one frame per page, only for a cell that declares `presentation:
+        // page`; any other cell stays in `entity-body.tsx`
+        // (`entity-view-page.test.tsx`).
+        join("app", "open", "_views", "entity-view.tsx"),
         join("app", "(admin)", "home", "_lib", "member-cards.tsx"),
         // The icon picker cell on the header mark of a space or project.
         join("app", "_lib", "identity-mark", "editable-identity-mark.tsx"),
         join("app", "_lib", "space-map", "space-map.tsx"),
-        // The work map on the project's goals page and the goal page: one
+        // The work map on the project's goals page (not the goal page): one
         // frame per page, anchored to the project (`work-map.test.tsx`).
         join("app", "_lib", "work-map", "work-map.tsx"),
         // A scope's Home: its bound cell (one frame per page, anchored to the
         // space or the project) or its bound view (`scope-home.test.tsx`).
         join("app", "_lib", "scope-home", "scope-home.tsx"),
+        // A kind's Records tab draws the kind's saved table, board or grid
+        // (one view frame at a time, the one the view switch shows; founder,
+        // 22 Dec 2026: the renderer's views, never a pod admin copy).
+        join("app", "(admin)", "kinds", "_lib", "kind-records.tsx"),
+        // A document's Look picker: the selected look drawing the document,
+        // one frame while the picker is open (`look-picker.test.tsx`).
+        join("app", "_lib", "look-picker", "look-picker.tsx"),
         // An engine object's page body (wave eb60e1fd): a bound cell, else
         // the bundle's `defaults.<kind>`, else the page's own body, one
         // frame per page (`engine-home-renderer.test.ts`).
@@ -498,18 +540,15 @@ describe("content is drawn, never injected", () => {
         // an approved one landed, drawn as its page draws it:
         // `proposed-document.test.tsx`, `rendered-object.test.tsx`.
         join("app", "proposal", "[id]", "ProposedDocumentRendered.tsx"),
+        // A pending change of a whiteboard, drawn on the board by its own
+        // cell with the change as the proposed state (frame contract v9),
+        // the same way: `view-view-change.test.tsx`, `proposed-board.test.ts`.
+        // A pending TEXT EDIT of a document, drawn by the document's own
+        // editor cell with the change as the proposed edit (frame contract
+        // 54, plan 8516bc85 slice 2): `ProposedDocumentEditRendered.test.tsx`.
+        join("app", "proposal", "[id]", "ProposedDocumentEditRendered.tsx"),
+        join("app", "proposal", "[id]", "ProposedBoardRendered.tsx"),
         join("app", "proposal", "[id]", "LiveObject.tsx"),
-        // Display's open look, its "Real data" view only: the kind's latest
-        // record drawn as its card and its detail, mounted only when the
-        // person picks that view (`look-console.test.tsx`).
-        join(
-          "app",
-          "(admin)",
-          "display",
-          "_lib",
-          "kind-looks",
-          "look-console.tsx"
-        ),
         // Display's cell page, its Preview of ONE kept version: in review
         // mode, sample data unless the person opts in, one frame per page
         // (`module-frame-review.test.tsx`).
@@ -582,6 +621,35 @@ describe("content is drawn, never injected", () => {
           "cell-console.tsx"
         ),
         join("app", "(admin)", "projects", "[id]", "page.tsx"),
+        // A kind's own page draws the Home someone chose for the kind (its
+        // `entity-profile` binding, through `ScopeHome`) and the Home picker's
+        // live preview (`HomePicker`): one Home frame at most, none for a
+        // role or an empty kind (founder, 22 Dec 2026, Kind Home).
+        join("app", "(admin)", "kinds", "_lib", "kind-page.tsx"),
+        // A goal's page draws the goal's Home (`ScopeHome`, as the space,
+        // project and kind pages do) and the Home picker's live preview
+        // (`HomePicker`): one Home frame, on the Home tab only, none for a
+        // goal with no Home (founder, 22 Dec 2026, Goal Home:
+        // `goal-object.test.tsx`).
+        join("app", "_lib", "object", "views", "goal-object.tsx"),
+        // A project's map (design note 39964291 §3): the Map row of its
+        // sidebar, the `space-map` cell anchored to the project, one frame.
+        join("app", "(admin)", "projects", "[id]", "map", "page.tsx"),
+        // The lens header's About panel draws the project's editable mark
+        // (`EditableIdentityMark`, the bundle's icon-picker cell): one frame,
+        // mounted only while the panel is open.
+        join("app", "(admin)", "components", "lens-header.tsx"),
+        // A space seen inside its project draws the space's Home narrowed to
+        // the project (`ScopeHome`), like the space and project pages.
+        join(
+          "app",
+          "(admin)",
+          "projects",
+          "[id]",
+          "spaces",
+          "[spaceId]",
+          "page.tsx"
+        ),
         // Storage's page mounts the forecast section (`ForecastSection`).
         join("app", "(admin)", "disk", "page.tsx"),
         // Pod health's page mounts its sections (`HealthSections`): one
@@ -593,7 +661,8 @@ describe("content is drawn, never injected", () => {
         // A conversation's page and beside panel draw its room
         // (`ChannelRoom`, frame contract 34: `channel-view.test.tsx`).
         join("app", "open", "_views", "channel-view.tsx"),
-        join("app", "open", "_views", "entity-view.tsx"),
+        // (`entity-view.tsx` is a first-order site now: it places the page
+        // cell itself, frame contract 37.)
         join("app", "open", "_views", "map-view.tsx"),
         // A project's hosted page (lane G2): its Home (`ScopeHome`) and its
         // map tab (`SpaceMap`), one frame each, only the open tab mounted

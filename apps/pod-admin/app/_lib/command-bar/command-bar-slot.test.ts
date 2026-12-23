@@ -86,8 +86,9 @@ describe("the command bar slot, through pod admin's adapter", () => {
   });
 
   it("the bundle's bar as a real pod installs it (contentKind 'widget') is still the bar", () => {
-    // The pod keeps a cell's contentKind in the five CONTENT_KINDS: the live
-    // renderers.status of 11 Dec 2026 listed the bundle's bar as "widget".
+    // A pod that installed its bundle before `command-bar` became a content
+    // kind (16 Dec 2026) lists the bundle's bar as "widget" (renderers.status
+    // of 11 Dec 2026) until its next bundle install.
     expect(
       slotOf(status({ bar: true, installed: [frame(BUNDLE_BAR, "widget")] }))
     ).toEqual({ kind: "cell", cellKey: BUNDLE_BAR });
@@ -168,7 +169,7 @@ describe("the page the cell is told", () => {
       anchor: null,
     });
     expect(
-      commandBarContextOf("/display", new URLSearchParams(`scope=project:${W}`))
+      commandBarContextOf("/views", new URLSearchParams(`scope=project:${W}`))
     ).toEqual({ workspaceId: null, projectId: W, anchor: null });
     expect(commandBarContextOf("/open/entity/e-1", null)).toEqual({
       workspaceId: null,
@@ -262,31 +263,24 @@ describe("which bar one opening shows", () => {
     isOpen: boolean,
     cellReady: boolean,
     cellFailed: boolean,
-    current: "cell" | "builtin" | null
+    current: "cell" | "starting" | "builtin" | null
   ) => barForOpening({ isOpen, cellReady, cellFailed, current });
 
-  it("the cell when it is ready at ⌘K; pod admin's bar when it is not", () => {
+  it("the cell when it is ready at ⌘K; the field it starts with while it starts; pod admin's bar for a failed start", () => {
     expect(at(true, true, false, null)).toBe("cell");
-    expect(at(true, false, false, null)).toBe("builtin");
+    expect(at(true, false, false, null)).toBe("starting");
     expect(at(true, false, true, null)).toBe("builtin");
     expect(at(false, true, false, "cell")).toBe(null);
+  });
+
+  it("the field hands over: to the cell once ready, to pod admin's bar if the start fails", () => {
+    expect(at(true, false, false, "starting")).toBe("starting");
+    expect(at(true, true, false, "starting")).toBe("cell");
+    expect(at(true, false, true, "starting")).toBe("builtin");
   });
 
   it("kept for the opening: a cell ready meanwhile does not take over; one that fails hands over", () => {
     expect(at(true, true, false, "builtin")).toBe("builtin");
     expect(at(true, false, true, "cell")).toBe("builtin");
-  });
-
-  it("words handed to the opening: pod admin's bar, which opens on them, even with the cell ready", () => {
-    const handed = (current: "cell" | "builtin" | null) =>
-      barForOpening({
-        isOpen: true,
-        cellReady: true,
-        cellFailed: false,
-        handed: true,
-        current,
-      });
-    expect(handed(null)).toBe("builtin");
-    expect(handed("builtin")).toBe("builtin");
   });
 });

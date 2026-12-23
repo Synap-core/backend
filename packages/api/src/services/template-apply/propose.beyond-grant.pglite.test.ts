@@ -17,8 +17,12 @@
  *    "executed directly";
  *  - the same write with no agent on the request stays DENIED — rules out the
  *    exception reaching a person's limited key;
- *  - a fresh install (`workspace.create`) by the same key stays DENIED —
- *    rules out the exception reaching beyond template updates;
+ *  - a fresh install (`workspace.create`) by a key whose grant leaves it out
+ *    stays DENIED — rules out the exception reaching beyond template updates;
+ *  - the AI preset key (which holds `workspace.create`: the inside class) on
+ *    an OPTIMISTIC pod files a fresh install as ONE pending proposal — rules
+ *    out a space-pack install applying with no one asked (founder, 17 Dec
+ *    2026: "Space-pack installs keep approval");
  *  - the agent credential cannot approve it (`refuseAgentProposalApprover`);
  *    the person's approval runs the template update and marks it approved;
  *  - an APP's key holding the named permission `package.install` (pinned to
@@ -41,7 +45,7 @@
  * Faked (their own suites pin them): layer-1 reconcile and preflight, layer 2
  * (`applyPackagePostWorkspace`), the catalog resolve, delivery side effects.
  */
-import { describe, it, expect, beforeAll, vi } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 
 // The acting person owns the pod: a template install is a pod admin's
 // (finding e5d12f7d). Under test here is the apply, not who may run it.
@@ -188,6 +192,7 @@ import {
   grantOfScope,
   runWithActingAgent,
   runWithGrant,
+  setPodGovernanceMode,
 } from "@synap/database";
 import {
   AI_READ_PROPOSE_ROLE_ID,
@@ -330,13 +335,20 @@ describe("a template update beyond the key's grant is filed for the person's app
     });
   });
 
-  it("a fresh install (workspace.create) by the same key is still refused", async () => {
-    const filed = await asKey(AGENT, () =>
-      proposeTemplateApply({
-        userId: OWNER,
-        agentUserId: AGENT,
-        body: body("not-installed-yet"),
-      })
+  it("a fresh install (workspace.create) by a key that leaves it out is still refused", async () => {
+    const narrowed = grantOfScope({
+      permissions: AI_PRESET.scopes[0]!.permissions.filter(
+        (p) => p !== "workspace.create"
+      ),
+    });
+    const filed = await runWithGrant(narrowed, () =>
+      runWithActingAgent(AGENT, () =>
+        proposeTemplateApply({
+          userId: OWNER,
+          agentUserId: AGENT,
+          body: body("not-installed-yet"),
+        })
+      )
     );
     expect(filed).toEqual({
       kind: "denied",
@@ -556,12 +568,14 @@ describe("an app holding package.install may install a package (Add to my pod)",
 });
 
 // The exception is decided door by door: the template-apply filing, the
-// history import (founder, 2026-11-03), and the installation request (an agent
-// always proposes: reconciliation f75fbb48 §3.4.1, founder 2026-11-07). Derived from the source tree (never a
+// history import (founder, 2026-11-03), the installation request (an agent
+// always proposes: reconciliation f75fbb48 §3.4.1, founder 2026-11-07) and
+// the request to delete for good (founder decision 3, 19 Dec 2026) and an
+// agent's personality write (decision 689e87e9, 22 Dec 2026). Derived from the source tree (never a
 // hand list), so another door that starts turning grant denials into
 // proposals goes red here until decided.
 describe("only the decided doors ask to propose beyond the grant", () => {
-  it("proposeBeyondGrant is set by the template apply, the history import and the installation request, nowhere else", async () => {
+  it("proposeBeyondGrant is set by the template apply, the history import, the installation request, the delete for good, the whiteboard place and the personality write, nowhere else", async () => {
     const { readdirSync, readFileSync, statSync } = await import("node:fs");
     const { join, relative } = await import("node:path");
     const root = join(__dirname, "../..");
@@ -584,11 +598,57 @@ describe("only the decided doors ask to propose beyond the grant", () => {
       "routers/hub-protocol/rest/messaging.ts",
       // The installation request's one rule (REST /installations/request
       // and MCP synap_request_installation ask through it).
+      // A request to delete for good (founder decision 3, 19 Dec 2026: "a
+      // key without entity.*.purge still asks, never 'I can't'"): ONE
+      // pending entity/purge proposal, approved only by a pod admin.
+      "services/entities/request-purge.ts",
       "services/installations/request-installation.ts",
+      // An agent's personality write (decision 689e87e9, founder 22 Dec 2026):
+      // always a proposal a person approves, never "I can't";
+      // HUMAN_GATE_EVENT_KEYS holds the floor.
+      "services/personalities/propose-personality.ts",
       "services/template-apply/propose.ts",
       // The whiteboard place door: an agent's update/remove beyond its grant
       // is a proposal, never a denial (founder rule; the real-gate test pins it).
       "services/whiteboards/place-on-board.ts",
     ]);
+  });
+});
+
+describe("an agent's space-pack install asks on an optimistic pod", () => {
+  afterAll(async () => {
+    await setPodGovernanceMode((await h.init()) as never, {
+      mode: "careful",
+      userId: OWNER,
+    });
+  });
+
+  it("the AI preset key's fresh install is ONE pending workspace/create proposal, never granted", async () => {
+    // The key holds workspace.create (the inside class) and the optimistic
+    // pod yields rung 2.09 and opens workspace.create at 2.8: without the
+    // install's own force, this fresh install would come back `granted`.
+    expect(AI_PRESET.scopes[0]!.permissions.includes("workspace.create")).toBe(
+      true
+    );
+    const mode = await setPodGovernanceMode((await h.init()) as never, {
+      mode: "optimistic",
+      userId: OWNER,
+    });
+    expect(mode.mode).toBe("optimistic");
+    const filed = await asKey(AGENT, () =>
+      proposeTemplateApply({
+        userId: OWNER,
+        agentUserId: AGENT,
+        body: body("fresh-pack-on-optimistic"),
+      })
+    );
+    expect(filed.kind).toBe("proposed");
+    const row = await proposalRow((filed as { proposalId: string }).proposalId);
+    expect(row).toMatchObject({
+      status: "pending",
+      agent_user_id: AGENT,
+      target_type: "workspace",
+      proposal_type: "create",
+    });
   });
 });

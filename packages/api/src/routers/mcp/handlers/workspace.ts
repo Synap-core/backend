@@ -9,6 +9,10 @@
  */
 
 import {
+  readHostedOn,
+  type HostedOn,
+} from "../../../services/projects/hosted-on.js";
+import {
   db,
   workspaces,
   projects,
@@ -19,6 +23,7 @@ import {
   entities,
 } from "@synap/database";
 import { TRPCError } from "@trpc/server";
+import type { NearTwinPosture } from "@synap-core/types/profiles/ai-posture";
 import { listProjectsUsingWorkspaces } from "../../../utils/project-workspace.js";
 import { setProjectWorkspaceMembershipGoverned } from "../../../services/projects/project-workspace-membership.js";
 import { projectToSuitePackageDefinition } from "../../../services/project-to-suite-package-definition.js";
@@ -43,11 +48,12 @@ import {
   archiveWorkspaceDoor,
   fileIntoProjectDoor,
   grantProfileAccessDoor,
-  movePlaybooksDoor,
+  moveObjectsDoor,
   shareWithSpaceDoor,
   moveEntitiesDoor,
   renameWorkspaceDoor,
   setStartPageDoor,
+  setExtensionDoor,
   setHealthIgnoreDoor,
   type WorkspaceOpsActor,
 } from "../../../services/workspace-ops-doors.js";
@@ -581,6 +587,7 @@ export const workspaceHandlers = {
       colorSlot: args.colorSlot,
       icon: args.icon,
       usedWorkspaceIds: args.usedWorkspaceIds,
+      parentProjectId: args.parentProjectId,
     });
     return ok(withNextSurface(result, NEXT_SURFACE.createProject));
   },
@@ -648,8 +655,13 @@ export const workspaceHandlers = {
           targetDate: p.targetDate,
           // 0347: a sample (demo) project — its records leave every listing.
           sample: p.sample,
+          // The link to the project that lives in another pod (a team pod), or
+          // null: an AI in this pod learns here where the project is worked.
+          hostedOn: readHostedOn(p.metadata),
           homeWorkspaceId: p.workspaceId,
           usedWorkspaceIds: p.usedWorkspaceIds,
+          parent: p.parent,
+          children: p.children,
           subject: p.subject
             ? {
                 entityId: p.subject.entityId,
@@ -781,6 +793,13 @@ export const workspaceHandlers = {
       homeWorkspaceId: args.homeWorkspaceId,
       // The project's main goal (0423): a goal id, or null to clear.
       mainGoalId: args.mainGoalId,
+      // The project it sits inside: an id, or null to clear.
+      parentProjectId: args.parentProjectId,
+      // The link to the project in another pod (`metadata.hostedOn`): null
+      // removes it, omitted leaves it.
+      // Loose on the wire (a lean tool definition); the router's schema is the
+      // strict door and refuses a malformed link.
+      hostedOn: args.hostedOn as HostedOn | null | undefined,
       ...(readReasoning(args) ? { reasoning: readReasoning(args) } : {}),
     });
     return ok(result);
@@ -908,10 +927,25 @@ export const workspaceHandlers = {
     if (!workspaceId) {
       return ok({ error: "workspaceId is required" });
     }
-    const { name, description } = args;
-    // Cross-field: at least one of the two optional inputs.
-    if (name === undefined && description === undefined) {
-      return ok({ error: "Provide name and/or description" });
+    const { name, description, extension } = args;
+    const renames = name !== undefined || description !== undefined;
+    // Cross-field: a rename, or one extension's switch, never both.
+    if (extension) {
+      if (renames)
+        return ok({
+          error: "Send extension alone, not with name or description",
+        });
+      return ok(
+        await setExtensionDoor(opsActor(ctx), {
+          workspaceId,
+          slug: extension.slug,
+          on: extension.on,
+          reasoning: readReasoning(args),
+        })
+      );
+    }
+    if (!renames) {
+      return ok({ error: "Provide name and/or description, or extension" });
     }
     return ok(
       await renameWorkspaceDoor(opsActor(ctx), {
@@ -922,12 +956,12 @@ export const workspaceHandlers = {
     );
   },
   /**
-   * Set what a space or a project opens on, its Home: a view (`viewId`), a
+   * Set what a space, a project or a goal opens on, its Home: a view (`viewId`), a
    * document (`documentId`: a markdown or HTML page), a stored cell
    * (`cellKey`, a space only), a website (`url`, optionally a pod app's
    * `podAppClientId`, a space only), or `clear` for none. A space: one door,
    * `workspacesRouter.setPrimarySurface` (the browser's tRPC route), which
-   * checks the surface opens in the space before its gate. A project:
+   * checks the surface opens in the space before its gate. A project or a goal:
    * `setProjectHome`, the surface door's own attach in the `detail` slot.
    */
   synap_set_start_page: async (ctx) => {
@@ -937,11 +971,14 @@ export const workspaceHandlers = {
     const str = (v: string | undefined) => v?.trim() || undefined;
     const workspaceId = str(args.workspaceId);
     const projectId = str(args.projectId);
-    if (!workspaceId === !projectId) {
+    const trackId = str(args.trackId);
+    const owners = [workspaceId, projectId, trackId].filter(Boolean).length;
+    if (owners !== 1) {
       return ok({
-        error: workspaceId
-          ? "Name the space (workspaceId) or the project (projectId), not both."
-          : "workspaceId or projectId is required: the space or the project that opens on this page.",
+        error:
+          owners > 1
+            ? "Name the space (workspaceId), the project (projectId) or the goal (trackId), not both."
+            : "workspaceId or projectId or trackId is required: the space, the project or the goal that opens on this page.",
       });
     }
     const viewId = str(args.viewId);
@@ -969,13 +1006,13 @@ export const workspaceHandlers = {
         error: "podAppClientId goes with url: the site it signs in to.",
       });
     }
-    if (projectId) {
+    if (projectId || trackId) {
       if (cellKey || url) {
         return ok({
-          error:
-            "A project's Home is a view (viewId), a document (documentId) or none (clear). For a cell use synap_promote_cell_to_renderer with target {kind: 'home'}; a website is a space's start page (workspaceId).",
+          error: `A ${trackId ? "goal" : "project"}'s Home is a view (viewId), a document (documentId) or none (clear). For a cell use synap_promote_cell_to_renderer with target {kind: '${trackId ? "track" : "home"}'}; a website is a space's start page (workspaceId).`,
         });
       }
+      const owner = trackId ? { trackId } : { projectId: projectId! };
       const { setProjectHome } =
         await import("../../../services/surfaces/project-home.js");
       const outcome = await setProjectHome(
@@ -987,7 +1024,7 @@ export const workspaceHandlers = {
           door: toolName,
         },
         {
-          projectId,
+          ...owner,
           keyWorkspaceId: ctx.keyWorkspaceId ?? null,
           choice: viewId
             ? { kind: "view", viewId, ...(title ? { title } : {}) }
@@ -1002,7 +1039,7 @@ export const workspaceHandlers = {
       if (outcome.status === "denied") {
         return toolError(`Tool '${toolName}': ${outcome.reason}`);
       }
-      return ok({ ...outcome, projectId });
+      return ok({ ...outcome, ...owner });
     }
     const primarySurface = clear
       ? null
@@ -1077,18 +1114,23 @@ export const workspaceHandlers = {
     requireScope(apiKeyScopes, "mcp.write", toolName);
     const entityIds = args.entityIds ?? [];
     const playbookIds = args.playbookIds ?? [];
+    const automationIds = args.automationIds ?? [];
     const { workspaceId } = args;
-    // Cross-field: exactly one of the two lists, non-empty.
-    if ((entityIds.length === 0) === (playbookIds.length === 0)) {
+    // Cross-field: exactly one of the three lists, non-empty.
+    const named = [entityIds, playbookIds, automationIds].filter(
+      (ids) => ids.length > 0
+    );
+    if (named.length !== 1) {
       return ok({
         error:
-          "workspaceId and one of entityIds or playbookIds (non-empty) are required",
+          "workspaceId and exactly one of entityIds, playbookIds or automationIds (non-empty) are required",
       });
     }
-    if (playbookIds.length > 0) {
+    if (entityIds.length === 0) {
       return ok(
-        await movePlaybooksDoor(opsActor(ctx), {
-          playbookIds,
+        await moveObjectsDoor(opsActor(ctx), {
+          objectType: playbookIds.length > 0 ? "playbook" : "automation",
+          objectIds: playbookIds.length > 0 ? playbookIds : automationIds,
           workspaceId,
           reasoning: readReasoning(args),
         })
@@ -1166,6 +1208,13 @@ export const workspaceHandlers = {
         scope: args.scope,
         allowedWorkspaceIds: args.allowedWorkspaceIds,
         entityScope: args.entityScope,
+        ...(args.aiPosture !== undefined
+          ? {
+              aiPosture: args.aiPosture as {
+                nearTwin: NearTwinPosture | null;
+              },
+            }
+          : {}),
         workspaceId: args.workspaceId,
         reasoning: readReasoning(args),
       })

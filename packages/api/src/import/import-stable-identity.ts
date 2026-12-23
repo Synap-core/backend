@@ -51,6 +51,11 @@
 
 import { createHash } from "node:crypto";
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
+import {
+  IMPORT_PROVENANCE_PROPERTIES,
+  IMPORT_SOURCE_DOCUMENT_PROPERTY,
+  IMPORT_SOURCE_PROPERTY,
+} from "@synap-core/types/imports";
 
 /** Every stable-key provider starts with this (the op-keyed one is `import`). */
 export const IMPORT_SOURCE_PROVIDER_PREFIX = "import:";
@@ -83,20 +88,21 @@ export function importSourceProviderBelongsTo(
   return provider.startsWith(`${IMPORT_SOURCE_PROVIDER_PREFIX}${userId}:`);
 }
 
-/** The per-run pointer to the staged source document (see the stamp below). */
-export const IMPORT_SOURCE_DOCUMENT_PROPERTY = "importSourceDocumentId";
-
 /**
- * What the import keeps about itself on the entity. Never compared as content,
- * never filled onto an entity linked by name (`import-identities.ts`): they are
- * recorded only when the import actually writes the entity.
+ * The per-run pointer to the staged source document (see the stamp below);
+ * the source a vault import's records came from (its source root id, stamped
+ * on each record it creates when the run names one: what the import's own
+ * lists filter on, `planVaultStructure`); and what the import keeps about
+ * itself on the entity: never compared as content, never filled onto an
+ * entity linked by name (`import-identities.ts`), recorded only when the
+ * import actually writes the entity, never shown in a review. ONE list, in
+ * `@synap-core/types/imports` (pod admin's review reads it too).
  */
-export const IMPORT_PROVENANCE_PROPERTIES: ReadonlySet<string> = new Set([
-  "sourcePath",
-  "contentHash",
-  "importFieldHashes",
+export {
+  IMPORT_PROVENANCE_PROPERTIES,
   IMPORT_SOURCE_DOCUMENT_PROPERTY,
-]);
+  IMPORT_SOURCE_PROPERTY,
+};
 
 /** Line endings and a UTF-8 BOM do not make a file different. */
 export function normalizeImportText(content: string): string {
@@ -202,20 +208,34 @@ export interface ImportSourceLinkRow {
 export type KnownImportedItem = ImportSourceLinkRow;
 
 /**
- * Path → what this root imported there. A live entity wins over a deleted one;
- * a link left behind by a MOVE (the entity's `sourcePath` names another path)
- * is stale and ignored, so a new file at the old path is a new file.
+ * A path as the import compares it: Unicode NFC. A run reads its paths in NFC
+ * (`ImportOrchestrator` normalises them on entry); a path an earlier run
+ * stored in another form (NFD, as macOS file names often come) is the same
+ * file, so stored keys are compared in NFC on read, never migrated.
+ */
+export const importPathKey = (path: string): string => path.normalize("NFC");
+
+/**
+ * Path (NFC) → what this root imported there. A live entity wins over a
+ * deleted one; a link left behind by a MOVE (the entity's `sourcePath` names
+ * another path) is stale and ignored, so a new file at the old path is a new
+ * file. The row keeps the path as it was stored.
  */
 export function indexImportSourceLinks(
   rows: ReadonlyArray<ImportSourceLinkRow>
 ): Map<string, KnownImportedItem> {
   const known = new Map<string, KnownImportedItem>();
   for (const r of rows) {
-    if (!r.deleted && r.sourcePath !== null && r.sourcePath !== r.path) {
+    const key = importPathKey(r.path);
+    if (
+      !r.deleted &&
+      r.sourcePath !== null &&
+      importPathKey(r.sourcePath) !== key
+    ) {
       continue;
     }
-    const prior = known.get(r.path);
-    if (!prior || (prior.deleted && !r.deleted)) known.set(r.path, r);
+    const prior = known.get(key);
+    if (!prior || (prior.deleted && !r.deleted)) known.set(key, r);
   }
   return known;
 }
@@ -401,6 +421,8 @@ export interface ImportedEntityNow {
   properties: Record<string, unknown>;
   /** Its body document, when it has one and it could be read. */
   body?: { documentId: string; revision: number; content: string };
+  /** It has a body document that could not be read (never "no body"). */
+  bodyUnread?: true;
 }
 
 /**
@@ -415,7 +437,7 @@ export interface ImportedEntityNow {
  */
 function diffFields(
   op: EntityOp,
-  k: KnownImportedItem,
+  k: Pick<KnownImportedItem, "hasBodyDocument">,
   current: ImportedEntityNow | undefined
 ): {
   fields: ReimportFieldChange[];
@@ -527,6 +549,34 @@ function diffFields(
 }
 
 /**
+ * What a record says once its file is found at another path: where it lives
+ * now, and what the path itself sets (its folder) where the person has not
+ * changed it. The text is the same file, so the body is not rewritten.
+ */
+export function movedFilePatch(
+  op: EntityOp,
+  k: Pick<KnownImportedItem, "hasBodyDocument">,
+  current: ImportedEntityNow | undefined,
+  path: string
+): {
+  patch: { title?: string; properties: Record<string, unknown> };
+  conflicts: number;
+} {
+  const moved = diffFields(op, k, current);
+  return {
+    patch: {
+      ...(moved.newTitle !== undefined ? { title: moved.newTitle } : {}),
+      properties: {
+        ...moved.updates,
+        sourcePath: path,
+        importFieldHashes: moved.baseline,
+      },
+    },
+    conflicts: moved.fields.filter((f) => f.status === "conflict").length,
+  };
+}
+
+/**
  * Fold this run's keyed files into the operations: unchanged → dropped,
  * changed → `update_entity` of what the file (and only the file) changed,
  * moved → the link follows the file, new → a keyed create. A keyed file with
@@ -615,21 +665,18 @@ export function planReimport(args: {
         existingEntityId: k!.entityId,
         externalLinks: [{ provider: args.provider, externalId: file.path }],
       });
-      // Same text; what the path itself sets (its folder) may differ.
-      const moved = diffFields(op, k!, args.currentByEntityId.get(k!.entityId));
-      conflicts += moved.fields.filter((f) => f.status === "conflict").length;
+      const moved = movedFilePatch(
+        op,
+        k!,
+        args.currentByEntityId.get(k!.entityId),
+        file.path
+      );
+      conflicts += moved.conflicts;
       return {
         op: "update_entity",
         ref: op.ref,
         entityId: k!.entityId,
-        patch: {
-          ...(moved.newTitle !== undefined ? { title: moved.newTitle } : {}),
-          properties: {
-            ...moved.updates,
-            sourcePath: file.path,
-            importFieldHashes: moved.baseline,
-          },
-        },
+        patch: moved.patch,
       };
     }
     // CHANGED: what the file changed since the import wrote it.

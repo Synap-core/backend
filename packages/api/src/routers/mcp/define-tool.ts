@@ -33,6 +33,7 @@ import { z } from "zod";
 import { toolDefinitions } from "./tools/index.js";
 import { toolError } from "./tool-errors.js";
 import { inputGroup, wireInputSchema } from "./tool-input.js";
+import { CALL_TOOL_NAME } from "./call-tool-name.js";
 import type { McpToolDoor } from "../../access/grant-door-fence.js";
 
 /** Where a tool is listed: the entry surface, or the group that unlocks it. */
@@ -127,6 +128,24 @@ export interface ToolDefinition<
    * whose calls run one (start_session's launch), given the call's arguments.
    */
   untimed?: Untimed | ((args: Record<string, unknown>) => Untimed | null);
+  /**
+   * Why an identical repeat of this write is a NEW intent, never collapsed by
+   * its content (`write-requests.ts`): a rerun, a trigger, an upload URL, a
+   * post that asks the AI. A function for a tool only some of whose calls
+   * are (post_message's triggerAI), given the call's arguments. An explicit
+   * `idempotencyKey` is honoured either way.
+   */
+  repeatable?: string | ((args: Record<string, unknown>) => boolean);
+  /**
+   * EVERY write tool runs under the guarded-write wrapper
+   * (`services/write-receipts/write-requests.ts`, plan 7684aee5 A): an
+   * identical call collapses only while the first runs or its answer was never
+   * delivered, and a call past its request's budget answers `pending` with an
+   * `operationId` ({@link toolGuardedWrite}). Declare `"external"` when its
+   * effect leaves the pod: a failed lookup then refuses it instead of running
+   * it. Omitted: `"internal"`.
+   */
+  guardedWrite?: "internal" | "external";
 }
 
 /** Why the Hub request guard never times a call out. */
@@ -150,6 +169,16 @@ type Defined = ReturnType<typeof toolDefinitions>[number];
 export type ToolName = Defined["name"];
 /** Keys the MCP door adds to every call (the URL lens): never unknown. */
 export const DOOR_INJECTED_ARGS = ["workspaceId", "projectId"] as const;
+
+/**
+ * The ONE argument every WRITE tool takes without declaring it (decision A1
+ * 35237861: declaring it on every tool broke the token budget once): a
+ * caller's key that pins a retry to the first call's answer for 24 hours
+ * (`routers/mcp/write-receipt.ts`, `services/write-receipts/`). Taught once,
+ * in the reflexes and the `writes` skill, never per tool. A read tool that
+ * does not declare it refuses it like any unknown argument.
+ */
+export const DOOR_WRITE_KEY_ARG = "idempotencyKey";
 /**
  * What a tool's handler receives: its input, PARSED. The lens keys the door
  * injects and the inputs derived on every write tool (`fullInput`) ride
@@ -607,6 +636,22 @@ export function toolUntimed(
 }
 
 /**
+ * True when an identical repeat of this call is a new intent (its tool's
+ * `repeatable`, read with the call's arguments, an old name's fixed ones
+ * included): the MCP write receipt never dedupes it by content.
+ */
+export function toolRepeatable(
+  name: string,
+  args: Record<string, unknown> = {}
+): boolean {
+  const def = toolDefinition(name);
+  if (!def?.repeatable) return false;
+  return typeof def.repeatable === "function"
+    ? def.repeatable({ ...args, ...reg().aliases.get(name)?.alias.fixedArgs })
+    : true;
+}
+
+/**
  * The tools that take `supersedes`, each with the Hub REST route that files
  * the same request (`supersedes` on the definition): the Hub door mounts its
  * `supersedes` middleware on exactly these routes.
@@ -628,6 +673,20 @@ export function declaredArgNames(name: string): string[] | null {
 /** What a name answers with: an alias's own entry, else the tool's. */
 const answering = (name: string) =>
   reg().aliases.get(name) ?? reg().byName.get(name);
+
+/**
+ * How a tool runs under the guarded-write wrapper (its old name's included),
+ * or null when it does not: every write tool does (its `guardedWrite`, else
+ * `"internal"`), never a read-only tool, an unknown name, or
+ * `synap_call_tool`, the dispatcher whose inner tool is guarded in its own
+ * name (allowlisted `dispatcher`, `__tripwires__/write-request-doors`).
+ */
+export function toolGuardedWrite(name: string): "internal" | "external" | null {
+  const def = toolDefinition(canonicalToolName(name));
+  if (!def || def.name === CALL_TOOL_NAME) return null;
+  if (def.annotations?.readOnlyHint === true) return null;
+  return def.guardedWrite ?? "internal";
+}
 
 /** Is this a pod tool name (a tool or an alias)? */
 export function isPodToolName(name: string): boolean {
@@ -744,6 +803,32 @@ export function parseToolArgs(
   }
   const { wire } = answering(name)!;
   const declared = declaredArgNames(name)!;
+  // The undeclared write key (DOOR_WRITE_KEY_ARG): taken off before the
+  // check and the parse, put back on the parsed arguments for the dispatcher.
+  let doorKey: string | undefined;
+  if (
+    !declared.includes(DOOR_WRITE_KEY_ARG) &&
+    def.annotations?.readOnlyHint !== true &&
+    Object.hasOwn(given, DOOR_WRITE_KEY_ARG)
+  ) {
+    const { [DOOR_WRITE_KEY_ARG]: raw, ...rest } = given;
+    if (raw !== undefined && raw !== null && raw !== "") {
+      if (
+        typeof raw !== "string" ||
+        raw.trim().length === 0 ||
+        raw.length > 256
+      ) {
+        return {
+          ok: false,
+          result: toolError(
+            `${name}: \`${DOOR_WRITE_KEY_ARG}\` must be a string of 1 to 256 characters — NOTHING WAS CHANGED.`
+          ),
+        };
+      }
+      doorKey = raw.trim();
+    }
+    given = rest;
+  }
   const unknown = undeclaredArgs(given, declared);
   if (unknown.length > 0) {
     return {
@@ -763,7 +848,14 @@ export function parseToolArgs(
   const parsed = validator.safeParse(
     withoutAbsentValues(mapped.args, tool.wire.inputSchema)
   );
-  if (parsed.success) return { ok: true, args: parsed.data };
+  if (parsed.success)
+    return {
+      ok: true,
+      args:
+        doorKey === undefined
+          ? parsed.data
+          : { ...parsed.data, [DOOR_WRITE_KEY_ARG]: doorKey },
+    };
   const map = mapped.renamed;
   const error = map
     ? new z.ZodError(

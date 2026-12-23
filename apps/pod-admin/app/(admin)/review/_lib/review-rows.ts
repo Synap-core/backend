@@ -13,9 +13,15 @@
  *             drawer: never inline, never batched. One exception (Access P3):
  *             a request to widen an existing key opens its own page and may
  *             be allowed from the row (`inlineAllow`), still never batched.
- *   Changes — every other pending proposal cluster. Inline Approve only when
- *             the viewer may approve every member and it takes nothing away;
- *             batchable when the viewer may approve every member.
+ *   Changes — every other pending proposal cluster. A group's Approve all
+ *             and a hand-picked batch take what THE sweep rule the session
+ *             page reads takes (`sweepEligibility`: everything the viewer
+ *             may decide but a request that needs their input, decision
+ *             d3bf0b7b, or one its row cannot name, `requestReading`: never
+ *             blind); a row it leaves out says why, a row it takes that
+ *             cannot be undone or removes something says so (`mark`).
+ *             Inline Approve only on a row the rule takes, whose own page
+ *             need not decide it, that takes nothing away.
  *   Asks    — everything else a person owes (an answer, a review, a failed
  *             run to look at). An agent's question on a session slot is
  *             answered here (`ask-detail.ts`), one at a time, never batched;
@@ -32,10 +38,6 @@
 
 import { proposalSubjectKind } from "@synap-core/types/proposals/readings";
 import {
-  DESTRUCTIVE_ACTIONS,
-  isDestructiveAction,
-} from "@synap/governance-policy";
-import {
   lensRowOfNeedsYou,
   type LensDoor,
   type LensNeedsYouSignal,
@@ -49,7 +51,7 @@ import {
   reviewPackageOf,
   type ReviewPackage,
 } from "@synap-core/types/proposals/review-package";
-import { openIn, type Exit } from "../../../../lib/open-in";
+import { objectDoorExit, openIn, type Exit } from "../../../../lib/open-in";
 import { navHref } from "../../../../lib/console-nav";
 import {
   proposalExpiresAt,
@@ -65,6 +67,22 @@ import {
   proposalRequester,
   type ProposalPrincipalView,
 } from "@synap-core/types/proposals";
+import {
+  fateEndsAt,
+  type ProposalFate,
+} from "@synap-core/types/proposals/fate";
+import {
+  isRemoval,
+  requestReading,
+  sweepEligibility,
+  sweepMarkOf,
+  type SweepHold,
+  type SweepMark,
+  type SweepRow,
+} from "../../../_lib/object/views/proposed-sweep";
+import { readableError } from "../../../../lib/format";
+
+export { isRemoval };
 
 export type ReviewGroup = "access" | "changes" | "asks";
 
@@ -124,6 +142,13 @@ export function reviewSetOf(
   return { ids, ignored: unique - ids.length };
 }
 
+/** The agent nobody runs on an `agent_not_running` row, and why its run cannot run (0557). */
+export interface NotRunningAgent {
+  agentUserId: string;
+  name: string | null;
+  cannotRun?: { code: string; door: string } | null;
+}
+
 /** The fields of a needs-you signal Review reads (structural). */
 export interface ReviewSignal extends LensNeedsYouSignal {
   /** Decision class (`access` = who may act). Clusters and access requests. */
@@ -142,8 +167,11 @@ export interface ReviewSignal extends LensNeedsYouSignal {
    * then classified here, through the same function.
    */
   package?: string | null;
-  /** `agent_not_running`: the agent the session was handed to that nobody runs. */
-  notRunningAgent?: { agentUserId: string; name: string | null } | null;
+  /**
+   * `agent_not_running`: the agent the session was handed to that nobody
+   * runs, and the held cannot-run code and door its run carries (0557).
+   */
+  notRunningAgent?: NotRunningAgent | null;
 }
 
 /**
@@ -172,6 +200,27 @@ export interface ProposalFacts {
   data?: unknown;
   /** The request payload (`request.data`), where an entity proposal names its kind. */
   requestData?: unknown;
+  /** Its fate on silence, as the pod stamps it: when it ends unanswered. */
+  fate?: ProposalFate | null;
+  /**
+   * The revision the list read (`revisionHistory.length`): a batch approve
+   * is bound to it, so an item that acts on its own passes the pod and one
+   * changed since is refused (decision d3bf0b7b).
+   */
+  revision?: number;
+  /** The object's name as the pod resolved it (the title reader's name). */
+  targetName?: string | null;
+  /** The pod's review (a tool run's call), read by the title reader. */
+  review?: unknown;
+  /** The agent's own summary of the request. */
+  requestSummary?: string | null;
+  /** What the sweep rule reads (`sweepEligibility`): the revision shown… */
+  revisionHistory?: unknown;
+  /** …the pod's decision class… */
+  class?: string | null;
+  /** …and whether approving it can be undone. */
+  revertable?: boolean;
+  createdAt?: Date | string | null;
 }
 
 /** What the row's one verb opens. */
@@ -196,13 +245,11 @@ export type ReviewDetail =
 
 /**
  * An ask's door, resolved through the one exit door: the object's page here.
- * A door's `view` (a capture's `room`) names a reading the session page does
- * not draw apart: the page opens on the session, whose latest messages it
- * shows.
+ * A door's `view` (a capture's `room`) rides along (`objectDoorExit`): the
+ * session page opens its room beside on arrival.
  */
 export function exitOf(detail: Extract<ReviewDetail, { kind: "open" }>): Exit {
-  const { kind, id } = detail.door;
-  return openIn({ kind: "object", objectKind: kind, id });
+  return objectDoorExit(detail.door);
 }
 
 export interface ReviewRow {
@@ -235,8 +282,16 @@ export interface ReviewRow {
   /** How many identical things the row stands for (a cluster's N). */
   count: number;
   occurredAt: string | null;
-  /** When it stops being answerable (ISO), or null when it never expires. */
+  /**
+   * When its lifetime ends (ISO, the class lifetime), or null when it has
+   * none. Only this marks a row `expired`.
+   */
   expiresAt: string | null;
+  /**
+   * When it ends if nobody decides (ISO, the pod's fate `endsAt`): told on
+   * the row ("Ends 29 Dec if nobody decides"), never read as expired here.
+   */
+  endsAt: string | null;
   /**
    * Its moment passed (the pod's sweep has not marked it yet): history, so
    * nothing approves it from the row and no batch takes it.
@@ -251,14 +306,38 @@ export interface ReviewRow {
    * a quick look and beside the batch. Absent: the row opens its decision.
    */
   objectHref?: string | null;
-  /** May be approved from the row itself. */
+  /**
+   * May be approved from the row itself: the sweep rule takes every member,
+   * the row names what it changes, its own page need not decide it and it
+   * takes nothing away.
+   */
   inlineApprove: boolean;
+  /**
+   * An "Approve all" over a group takes it: every member is swept by the
+   * same rule the session page's Approve all reads (`sweepPlan`).
+   */
+  sweep: boolean;
+  /**
+   * Why the sweep rule leaves it out (its first member that it holds back),
+   * said on the row as the session page says it; null when swept or not a
+   * request.
+   */
+  hold: SweepHold | null;
+  /**
+   * Taken, but marked for the reader as the session page marks it
+   * (`sweepMarkOf`: "Can't be undone", a removal or an access change); null
+   * when nothing to say.
+   */
+  mark: SweepMark | null;
   /**
    * An access request (P3) that may be allowed from the row: exactly what it
    * asks; a computer's limit that must rise sends the person to its page.
    */
   inlineAllow: boolean;
-  /** Every member proposal, when the row may join a batch; else null. */
+  /**
+   * Every member proposal, when the row may join a batch (the sweep rule
+   * takes every member); else null.
+   */
   batchIds: string[] | null;
   /** Every id a `?focus=` may name this row by. */
   ids: string[];
@@ -268,14 +347,9 @@ export interface ReviewRow {
    * A session handed to an agent nobody runs (`agent_not_running`): that
    * agent, so the row says why it can't start and offers its fix. Else null.
    */
-  notRunningAgent: { agentUserId: string; name: string | null } | null;
+  notRunningAgent: NotRunningAgent | null;
 }
 
-/**
- * The ids a row stands for after its signal id: a proposal cluster's members
- * (or its sampled proposal); for any other row, its target's id. Read through
- * here, never by slicing `ids` at a call site.
- */
 /**
  * Where a row opens OUTSIDE Review (Home's Needs you): the object a request
  * is about, the change drawn there (`objectHref`, `proposalOpenPath`); else
@@ -297,6 +371,11 @@ export function rowOpenHref(
   return navHref("review", { focus: row.key });
 }
 
+/**
+ * The ids a row stands for after its signal id: a proposal cluster's members
+ * (or its sampled proposal); for any other row, its target's id. Read through
+ * here, never by slicing `ids` at a call site.
+ */
 export function reviewRowMembers(row: Pick<ReviewRow, "ids">): string[] {
   return row.ids.slice(1);
 }
@@ -311,30 +390,10 @@ export function reviewGroupOf(
   return "asks";
 }
 
-/**
- * A proposal that TAKES SOMETHING AWAY — the governance floor's destructive
- * actions, plus the removal verbs below that floor. Read off the proposal's
- * own type and, for a capability run, the verb it executes
- * (`entity.delete`). Such a change is never approved from a list row.
- */
-const REMOVAL_ACTIONS: ReadonlySet<string> = new Set([
-  ...DESTRUCTIVE_ACTIONS,
-  "remove",
-  "revoke",
-  "retire",
-  "propose_retire",
-]);
-
-export function isRemoval(
-  f: Pick<ProposalFacts, "proposalType" | "data">
-): boolean {
-  const action = (token: string) => {
-    const verb = token.slice(token.lastIndexOf(".") + 1);
-    return REMOVAL_ACTIONS.has(verb) || isDestructiveAction(verb);
-  };
-  if (action(f.proposalType)) return true;
-  const data = f.data as { verbId?: unknown } | null | undefined;
-  return typeof data?.verbId === "string" && action(data.verbId);
+/** The earliest of these end times (ISO), or null when none ends. */
+function firstEnd(ends: readonly (string | null)[]): string | null {
+  const known = ends.filter((e): e is string => !!e).sort();
+  return known[0] ?? null;
 }
 
 function iso(at: string | Date | null | undefined): string | null {
@@ -344,9 +403,9 @@ function iso(at: string | Date | null | undefined): string | null {
 }
 
 /**
- * A proposal only its own page can decide, so no row approves it inline and
- * no batch sweeps it in: THE rule every surface and the pod's batch door read
- * (`proposalNeedsItsPage`, `@synap-core/types` page-only.ts).
+ * A proposal only its own page can decide, so no row approves it inline
+ * (`proposalNeedsItsPage`, `@synap-core/types` page-only.ts). "Approve all"
+ * still takes it (the sweep rule, decision d3bf0b7b).
  */
 function needsItsPage(f: ProposalFacts | undefined): boolean {
   return f !== undefined && proposalNeedsItsPage(f);
@@ -380,6 +439,21 @@ type RowShape = Omit<
   | "notRunningAgent"
 > & { title?: string };
 
+/** A Review fact as the sweep rule and the title reader read a list row. */
+function sweepRowOf(f: ProposalFacts): SweepRow {
+  return {
+    ...f,
+    request: { data: f.requestData, summary: f.requestSummary ?? null },
+  };
+}
+
+/** Hold reasons a row says (the session page's notes); the rest go unsaid. */
+const SAID_HOLDS: ReadonlySet<SweepHold> = new Set([
+  "undecidable",
+  "needs_input",
+  "unnamed",
+]);
+
 function proposalRow(
   s: ReviewSignal,
   group: ReviewGroup,
@@ -389,15 +463,37 @@ function proposalRow(
   const sampleId = s.target?.kind === "proposal" ? s.target.id : null;
   const sample = sampleId ? facts.get(sampleId) : undefined;
   const members = wholeCluster(s);
-  // The viewer's OWN verdict on every member — the bar `approve` enforces.
-  const approvable =
-    members !== null &&
-    members.every((id) => facts.get(id)?.viewerCanReview === true);
+  const memberFacts = (members ?? []).map((id) => facts.get(id));
+  const known = members !== null && memberFacts.every((f) => f !== undefined);
+  // THE sweep rule, per member: the same `sweepEligibility` the session
+  // page's Approve all reads (`sweepPlan`), so the two never disagree.
+  const verdicts = known
+    ? (memberFacts as ProposalFacts[]).map((f) =>
+        sweepEligibility(sweepRowOf(f))
+      )
+    : [];
+  const selectable = known && verdicts.every((v) => v.selectable);
+  const heldBy = verdicts.find((v) => !v.selectable);
+  const hold =
+    heldBy && "reason" in heldBy && SAID_HOLDS.has(heldBy.reason)
+      ? heldBy.reason
+      : null;
+  // Taken, marked for the reader only, in the session page's words.
+  const mark = known
+    ? ((memberFacts as ProposalFacts[])
+        .map((f) => sweepMarkOf(sweepRowOf(f)))
+        .find((m) => m !== null) ?? null)
+    : null;
   const changes = group === "changes";
-  const onItsPage = (members ?? (sampleId ? [sampleId] : [])).some((id) =>
-    needsItsPage(facts.get(id))
-  );
+  const ids = members ?? (sampleId ? [sampleId] : []);
+  const onItsPage = ids.some((id) => needsItsPage(facts.get(id)));
+  const pickable = changes && selectable;
+  const reading = sample ? requestReading(sweepRowOf(sample)) : null;
   return {
+    // The sample's title through the one title reader, when it names its
+    // object ("Create Document "X"", as the session page says it); else the
+    // pod's own title.
+    ...(reading?.named ? { title: reading.heading } : {}),
     nounKind: sample
       ? proposalSubjectKind(sample, sample.requestData ?? sample.data) ||
         "proposal"
@@ -409,19 +505,27 @@ function proposalRow(
     where: sample?.workspaceName || s.source?.label || null,
     reason: null,
     expiresAt: null,
+    // The pod's ONE end time (the fate's `endsAt`): the first member to end.
+    endsAt: firstEnd(
+      (members ?? (sampleId ? [sampleId] : [])).map((id) =>
+        fateEndsAt(facts.get(id)?.fate)
+      )
+    ),
     detail: sampleId ? { kind: "proposal", proposalId: sampleId } : null,
     // One request (never a cluster: its members may be about other objects).
     objectHref:
       sample && members?.length === 1 && members[0] === sampleId
         ? proposalOpenPath({ ...sample, status: "pending" })
         : null,
+    // From its own row: only what the sweep rule takes (named, never blind),
+    // that its own page need not decide, that takes nothing away. "Approve
+    // all" takes every member the sweep rule takes (decision d3bf0b7b).
     inlineApprove:
-      changes &&
-      approvable &&
-      !onItsPage &&
-      sample !== undefined &&
-      !isRemoval(sample),
-    batchIds: changes && approvable && !onItsPage ? members : null,
+      pickable && !onItsPage && sample !== undefined && !isRemoval(sample),
+    sweep: pickable,
+    hold: changes ? hold : null,
+    mark: changes ? mark : null,
+    batchIds: pickable ? members : null,
     inlineAllow: false,
     ids: [s.id, ...(s.proposalIds ?? (sampleId ? [sampleId] : []))],
   };
@@ -439,6 +543,7 @@ function accessRow(s: ReviewSignal): RowShape {
     where: s.access?.from ?? null,
     reason: null,
     expiresAt: null,
+    endsAt: null,
     detail:
       target?.kind === "issuer"
         ? { kind: "issuer", issuerId: target.id }
@@ -448,6 +553,9 @@ function accessRow(s: ReviewSignal): RowShape {
             ? { kind: "access-request", requestId: target.id }
             : null,
     inlineApprove: false,
+    sweep: false,
+    hold: null,
+    mark: null,
     inlineAllow: widen,
     batchIds: null,
     ids: [s.id, ...(target ? [target.id] : [])],
@@ -478,12 +586,16 @@ function askRow(s: ReviewSignal, lens: LensRow): RowShape {
     where: where && !askTextRestates(where, lens.title) ? where : null,
     reason: lens.reason,
     expiresAt: null,
+    endsAt: null,
     detail: slot
       ? { kind: "ask", sessionId: slot.sessionId, label: slot.label, slot }
       : lens.door
         ? { kind: "open", door: lens.door }
         : null,
     inlineApprove: false,
+    sweep: false,
+    hold: null,
+    mark: null,
     inlineAllow: false,
     batchIds: null,
     ids: [s.id, ...(s.target ? [s.target.id] : [])],
@@ -531,12 +643,18 @@ export function reviewRows(
           ? proposalRow(s, group, facts, viewerUserId)
           : askRow(s, lens);
     const occurredAt = iso(s.occurredAt);
-    const expiresAt = proposalExpiresAt(occurredAt, s.lifetimeHours);
+    const expiresAt =
+      proposalExpiresAt(occurredAt, s.lifetimeHours) ?? shape.expiresAt;
     const expired = proposalLapsed(expiresAt, now);
     return {
       ...shape,
       ...(expired
-        ? { inlineApprove: false, inlineAllow: false, batchIds: null }
+        ? {
+            inlineApprove: false,
+            inlineAllow: false,
+            sweep: false,
+            batchIds: null,
+          }
         : {}),
       key: s.id,
       lens,
@@ -681,11 +799,12 @@ export function agentGroups(rows: readonly ReviewRow[]): RowGroup[] {
 }
 
 /**
- * What "Keep all" / "Allow all" over a set of rows approves: the batchable
- * rows, in order, while their members fit ONE batch (`BATCH_MAX`). A row the
- * viewer may not approve whole, an access row, a page-only proposal or an
- * expired one is never swept in (`batchIds` is null for each). `left` is how
- * many rows the action does NOT take.
+ * What "Keep all" / "Allow all" over a set of rows approves: the rows the ONE
+ * sweep rule takes (`sweep`, the session page's `sweepPlan` rule: everything
+ * the viewer may decide, decision d3bf0b7b), in order, while their members
+ * fit ONE batch (`BATCH_MAX`). A row that needs the person's input, one
+ * whose change no row names, an access row or an expired one is never swept
+ * in. `left` is how many rows the action does NOT take.
  */
 export function keepAllOf(rows: readonly ReviewRow[]): {
   rows: ReviewRow[];
@@ -695,7 +814,7 @@ export function keepAllOf(rows: readonly ReviewRow[]): {
   const picked: ReviewRow[] = [];
   const proposalIds: string[] = [];
   for (const r of rows) {
-    if (!r.batchIds) continue;
+    if (!r.sweep || !r.batchIds) continue;
     if (proposalIds.length + r.batchIds.length > BATCH_MAX) break;
     picked.push(r);
     proposalIds.push(...r.batchIds);
@@ -860,9 +979,26 @@ export function summarizeBatch(
     if (failed) {
       failures.push({
         title: row.title,
-        error: failed.error?.trim() || "It could not be approved.",
+        error: readableError(failed.error) ?? "It could not be approved.",
       });
     } else approved += 1;
   }
   return { approved, failures };
+}
+
+/**
+ * Each id's revision as the list read it, for a batch approve
+ * (`expectedRevisions`). An id whose revision was not read is left out, never
+ * a made-up 0 (the pod then binds nothing for it).
+ */
+export function expectedRevisionsOf(
+  proposalIds: readonly string[],
+  facts: ReadonlyMap<string, Pick<ProposalFacts, "revision">>
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const id of proposalIds) {
+    const revision = facts.get(id)?.revision;
+    if (revision !== undefined) out[id] = revision;
+  }
+  return out;
 }

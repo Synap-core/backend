@@ -21,12 +21,13 @@
  * personality is NOT an error: it may be free text the IS still renders
  * through its legacy catalog for one release, so the turn wears none here.
  *
- * WRITES are a prompt surface: in slice 1 only a person writes them, on the
- * Kratos-session doors (`routers/personalities.ts`); this file is the ONE
- * writer of the table (tripwire `personality-writes-person-only`). Who may
- * write which: a person their own; a pod admin the pod-wide ones. The write
- * payload (`PersonalityWritePayload`) is already the shape a later proposal
- * would store and replay, when an AI write door arrives.
+ * WRITES are a prompt surface: a person writes directly on the Kratos-session
+ * doors (`routers/personalities.ts`); an agent only PROPOSES
+ * (`propose-personality.ts`, decision 689e87e9), and a person's approval
+ * replays the same write (`routers/proposals/executors/personality.ts`).
+ * This file is the ONE writer of the table (tripwire
+ * `personality-writes-person-only`). Who may write which: a person their own;
+ * a pod admin the pod-wide ones.
  *
  * ONE OBJECT (0506): agent duties merged in. A duty is a pod-wide personality
  * (same slug, its `writeMode` and `worker` kept); the duty doors
@@ -260,7 +261,7 @@ export async function getPersonality(
  * never an app grant's: the turn wears what its person can wear, and the IS
  * turn itself stays bounded by the grant.
  */
-async function liveRowFor(
+export async function liveRowFor(
   userId: string,
   slug: string
 ): Promise<PersonalityRow | null> {
@@ -309,9 +310,15 @@ export type TurnPersonalityResolution =
   | { ok: true; personality: TurnPersonality | null }
   | { ok: false; error: string };
 
-/** The refusal sentence for a pick that names nothing the person can wear. */
-export function unknownPersonalitySentence(slug: string): string {
-  return `No personality "${slug}" is available to you (it does not exist or was archived). Pick one from GET /api/hub/personalities.`;
+/**
+ * The refusal sentence for a pick that names nothing the person can wear.
+ * `pickFrom` names where the caller finds one it can (default: the Hub list).
+ */
+export function unknownPersonalitySentence(
+  slug: string,
+  pickFrom = "Pick one from GET /api/hub/personalities."
+): string {
+  return `No personality "${slug}" is available to you (it does not exist or was archived). ${pickFrom}`;
 }
 
 /**
@@ -372,15 +379,28 @@ async function agentDefaultFor(
   userId: string
 ): Promise<TurnPersonality | null> {
   const agentId = await findPersonalAgentUserId(db, userId);
-  if (!agentId) return null;
+  return agentId ? agentDefaultPersonality(agentId, userId) : null;
+}
+
+/**
+ * ONE agent's default personality: its `users.agent_role`, resolved for its
+ * person (`liveRowFor`). Read only: no default, or one the person can no
+ * longer wear (archived), is none. The person's Synap AI wears it in chat
+ * (`agentDefaultFor`); an agent that connects from outside wears it outside a
+ * hand-off (the standing read, `services/knowhow/standing-for-agent.ts`).
+ */
+export async function agentDefaultPersonality(
+  agentUserId: string,
+  personUserId: string
+): Promise<TurnPersonality | null> {
   const [agent] = await db
     .select({ role: users.agentRole })
     .from(users)
-    .where(eq(users.id, agentId))
+    .where(eq(users.id, agentUserId))
     .limit(1);
   const slug = agent?.role?.trim();
   if (!slug || !PersonalitySlugSchema.safeParse(slug).success) return null;
-  const row = await liveRowFor(userId, slug);
+  const row = await liveRowFor(personUserId, slug);
   return row ? toTurnPersonality(row) : null;
 }
 
@@ -452,8 +472,12 @@ export async function resolveTurnPersonalityForDoor(
 
 // ── Writes ──────────────────────────────────────────────────────────────────
 
-/** The row a write targets, archived or not; null when none yet. */
-async function targetRow(target: {
+/**
+ * The row a write targets, archived or not; null when none yet. Also read by
+ * an agent's proposal door and its approval (`propose-personality.ts`,
+ * `executors/personality.ts`).
+ */
+export async function targetRow(target: {
   slug: string;
   scope: "pod" | "person";
   ownerUserId: string | null;
@@ -485,15 +509,23 @@ export class PersonalityWriteRefused extends Error {
 
 /**
  * Who may write a personality of this scope: a person their own, a pod admin
- * a pod-wide one. Refuses with the sentence the door shows.
+ * a pod-wide one. Refuses with the sentence the door shows. `ownerUserId`, when
+ * given, is the `person` row's owner: anyone else is refused (an approval of an
+ * agent's proposal is its person's, never another person's or the agent's).
  */
 export async function assertMayWritePersonality(
   userId: string,
-  scope: "pod" | "person"
+  scope: "pod" | "person",
+  ownerUserId?: string | null
 ): Promise<void> {
   if (scope === "pod" && !(await isPodAdmin(userId)))
     throw new PersonalityWriteRefused(
       "Only a pod admin can change a personality every person on the pod wears.",
+      "FORBIDDEN"
+    );
+  if (scope === "person" && ownerUserId !== undefined && ownerUserId !== userId)
+    throw new PersonalityWriteRefused(
+      "Only its owner changes a personal personality.",
       "FORBIDDEN"
     );
 }

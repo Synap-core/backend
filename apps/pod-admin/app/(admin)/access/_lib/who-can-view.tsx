@@ -13,11 +13,10 @@
 
 import {
   AppWindow,
-  Bot,
   HardDrive,
   KeyRound,
   Laptop,
-  Users,
+  type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -33,6 +32,7 @@ import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { FilterChip } from "../../components/list-page";
 import { ResourceRow, ResourceRowEmpty } from "../../components/resource-row";
+import { AgentMark, PersonAvatar } from "../../../_lib/object/provenance-chips";
 import { ACCESS_CATALOGS } from "../../../_lib/access/copy";
 import {
   areaWord,
@@ -42,7 +42,7 @@ import {
   whereText,
 } from "../../../_lib/access/access-view";
 import { AccessLevelMark, alarmsOnFull } from "../../../_lib/access/level-mark";
-import { WHO_CAN_CATALOGS } from "./copy";
+import { WHO_CAN_CATALOGS } from "../../components/access-grid/copy";
 import {
   ASK_PARAM,
   ASKED_LEVELS,
@@ -52,16 +52,28 @@ import {
   kindWord,
   whoCanRows,
   type WhoCanAsk,
-} from "./who-can-model";
+} from "../../components/access-grid/who-can-model";
+import { SourceDoor } from "../../../_lib/access/source-door";
 
-const KIND_ICON: Record<HolderKind, typeof Bot> = {
-  agent: Bot,
+/** Holders that are things, not someone: their kind's glyph. */
+const KIND_ICON: Record<Exclude<HolderKind, "agent" | "member">, LucideIcon> = {
   computer: Laptop,
   device: HardDrive,
   key: KeyRound,
   app: AppWindow,
-  member: Users,
 };
+
+/** A holder's face: an agent's mark, a person's avatar, else its kind. */
+function HolderFace({ kind, name }: { kind: HolderKind; name: string }) {
+  if (kind === "agent") return <AgentMark name={name} size="sm" />;
+  if (kind === "member") return <PersonAvatar name={name} size="sm" />;
+  const Icon = KIND_ICON[kind];
+  return (
+    <span className="flex h-7 w-7 shrink-0 items-center justify-center">
+      <Icon aria-hidden className="h-4 w-4 text-foreground/40" />
+    </span>
+  );
+}
 
 export interface PodKind {
   readonly slug: string;
@@ -147,16 +159,12 @@ export function WhoCanView({
         <ul className="flex flex-col divide-y divide-foreground/[0.05]">
           {rows.map((r) => {
             const href = holderHref(r.holder);
-            const Icon = KIND_ICON[r.holder.kind];
             return (
               <li
                 key={`${r.holder.kind}:${r.holder.id}`}
                 className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 py-2"
               >
-                <Icon
-                  aria-hidden
-                  className="h-4 w-4 shrink-0 text-foreground/40"
-                />
+                <HolderFace kind={r.holder.kind} name={r.holder.name} />
                 <span className="flex min-w-40 flex-col">
                   {href ? (
                     <Link
@@ -171,7 +179,7 @@ export function WhoCanView({
                     </span>
                   )}
                   <span className="text-[11px] text-foreground/60">
-                    {kindWord(t, r.holder.kind)}
+                    {kindWord(t, r.holder.kind, locale)}
                   </span>
                 </span>
                 <span className="inline-flex items-center gap-1 text-[12.5px]">
@@ -207,21 +215,6 @@ export function WhoCanView({
   );
 }
 
-function SourceDoor({ label, href }: { label: string; href: string | null }) {
-  const cls =
-    "rounded-md px-1.5 py-0.5 text-[11.5px] ring-1 ring-inset ring-foreground/15";
-  return href ? (
-    <Link
-      href={href}
-      className={`${cls} text-foreground/80 hover:bg-content2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40`}
-    >
-      {label}
-    </Link>
-  ) : (
-    <span className={`${cls} text-foreground/70`}>{label}</span>
-  );
-}
-
 /**
  * The grid on a phone: each type's holders as rows with their state chip
  * and their one sentence, each a door to its page (ui-rules: no table on a
@@ -235,6 +228,7 @@ export function HolderList({
   const t = useT(WHO_CAN_CATALOGS);
   const ta = useT(ACCESS_CATALOGS);
   const router = useRouter();
+  const locale = useConsoleLocale();
   const kinds = [...new Set(holders.map((h) => h.kind))];
   return (
     <div className="flex flex-col gap-4">
@@ -245,7 +239,7 @@ export function HolderList({
         return (
           <section key={kind} className="flex flex-col gap-1">
             <h3 className="px-1 text-[12px] font-medium text-foreground/80">
-              {kindWord(t, kind)}{" "}
+              {kindWord(t, kind, locale)}{" "}
               <span className="tabular text-foreground/60">{of.length}</span>
             </h3>
             <div className="-mx-2 divide-y divide-foreground/[0.05]">
@@ -254,7 +248,7 @@ export function HolderList({
                 return (
                   <ResourceRow
                     key={`${h.kind}:${h.id}`}
-                    Icon={KIND_ICON[h.kind]}
+                    leading={<HolderFace kind={h.kind} name={h.name} />}
                     wrap
                     primary={h.name}
                     secondary={h.sentence}

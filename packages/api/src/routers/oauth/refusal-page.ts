@@ -35,6 +35,10 @@ const COPY: Record<AuthorizeRefusal, RefusalCopy> = {
     title: "Your pod doesn't allow this app",
     next: "Only your pod admin can change this.",
   },
+  app_not_approved: {
+    title: "Your pod admin hasn't approved this app",
+    next: "Ask your pod admin to approve it for your pod.",
+  },
   app_description_unreadable: {
     title: "This app couldn't be checked",
     next: "Try again in a few minutes. If it keeps happening, the app's developer needs to fix its description.",

@@ -18,6 +18,7 @@
  */
 
 import { createHash, randomBytes } from "crypto";
+import { isLabPod, LAB_POD_REASON } from "@synap/shared-utils";
 import { TRPCError } from "@trpc/server";
 import {
   db,
@@ -39,6 +40,7 @@ import {
   EventRepository,
   GrantRepository,
   proposals,
+  newAgentPostureForPod,
   readReversibleDefault,
   ProposalStatus,
   type AppWithGrants,
@@ -643,7 +645,7 @@ export async function requestAccess(args: {
   requests: AccessRequestInput[];
   /** The acting agent, when an agent's key files it (else the request ALS). */
   actorAgentUserId?: string | null;
-}): Promise<{ proposalId: string; reviewUrl: string }> {
+}): Promise<{ proposalId: string; reviewUrl: string; applied?: true }> {
   const found = await loadOwnedApp(args.publicId, args.ownerUserId);
   assertNotRevoked(found);
   const requests = await resolveRequests(args.ownerUserId, args.requests);
@@ -667,6 +669,8 @@ export async function requestAccess(args: {
         permission,
         workspaceId,
       })),
+      // A lab pod applies it below; the filed row says why (UI loop D1).
+      ...(isLabPod() ? { labPod: { reason: LAB_POD_REASON } } : {}),
     },
     agentUserId,
     createdBy: agentUserId ?? args.ownerUserId,
@@ -678,7 +682,67 @@ export async function requestAccess(args: {
     requests,
     ...(agentUserId ? { requestedByAgentUserId: agentUserId } : {}),
   });
+  if (isLabPod()) {
+    await applyAtFilingOnLabPod(proposal.id, args.ownerUserId);
+    return {
+      proposalId: proposal.id,
+      reviewUrl: openLink(proposal.id),
+      applied: true,
+    };
+  }
   return { proposalId: proposal.id, reviewUrl: openLink(proposal.id) };
+}
+
+/**
+ * LAB POD (UI loop D1): the `app/connect` request this pod just filed is
+ * applied at once, so a lab's `synap app connect` returns with its key. This
+ * door never reaches the gate ladder (`requestAccess` files its proposal
+ * directly, always), so the lab rule is applied here, once, beside it: the
+ * apply is the approval AFTER its gates (`completeProposalApproval`, the same
+ * call the auto-apply job makes), run as the owner the request names, with
+ * no presence proof asked. The row carries `data.labPod.reason = "lab-pod"`.
+ * Only ever called when `isLabPod()`; it re-checks, so a future caller cannot
+ * apply an approval on a real pod.
+ */
+async function applyAtFilingOnLabPod(
+  proposalId: string,
+  ownerUserId: string
+): Promise<void> {
+  if (!isLabPod()) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "An access request is applied at filing only on a lab pod.",
+    });
+  }
+  const [row] = await db
+    .select()
+    .from(proposals)
+    .where(eq(proposals.id, proposalId))
+    .limit(1);
+  const { completeProposalApproval } =
+    await import("../routers/proposals/apply-approval.js");
+  const result = await completeProposalApproval(
+    {
+      // `completeProposalApproval` takes the full row and a request context;
+      // the narrow shapes here are what it reads (no Hono/session in a door).
+      proposal: row as never,
+      userId: ownerUserId,
+      input: { proposalId },
+      ctx: {
+        db,
+        authenticated: true,
+        userId: ownerUserId,
+        workspaceId: null,
+      } as unknown as Context,
+    },
+    null
+  );
+  if (!result.success) {
+    throw new TRPCError({
+      code: "INTERNAL_SERVER_ERROR",
+      message: "The lab pod could not apply the connection request.",
+    });
+  }
 }
 
 const touchesAsked = (fields: unknown): boolean => {
@@ -949,8 +1013,10 @@ export type AppKeyDoor = "cli" | "ui";
 /**
  * The app's OWN agent user, created on first need: one per app (agent type =
  * the app's `public_id`, so the (creator × type) singleton is per app), with
- * the `ask-first` posture applied BEFORE the app is linked to it — an app is
- * never linked to an agent that could auto-approve a write.
+ * its starting posture applied BEFORE the app is linked to it: `ask-first`,
+ * or none on an optimistic pod (`newAgentPostureForPod`: a new agent follows
+ * the pod, founder 17 Dec 2026). Either way the posture row set is written
+ * through the one writer before any key can act.
  */
 export async function ensureAppAgent(
   found: AppWithGrants,
@@ -969,7 +1035,7 @@ export async function ensureAppAgent(
   await applyAgentPosture({
     db,
     agentUserId,
-    posture: "ask-first",
+    posture: await newAgentPostureForPod(db),
     createdBy: found.app.ownerUserId,
   });
   return new AppRepository(db).linkAgentUser(found.app.id, agentUserId);
@@ -1758,8 +1824,12 @@ export async function connectOAuthApp(args: {
    * The consent door already checked the person's proof of presence for THIS
    * authorization (W3 slice 2, `oauth.consent`): the `app/connect` it files
    * and approves in the same call has no proposal a client could name first.
+   * `oauth.podApproved`: an app a pod admin approved for the whole pod
+   * (decision 15a58e96): the setup act was that approval, a fresh sign-in
+   * (`apps.adminApprovePodApp`), and the consent gives only it, within the
+   * person's own spaces; the person is asked for no proof.
    */
-  presenceChecked?: "oauth.consent";
+  presenceChecked?: "oauth.consent" | "oauth.podApproved";
   /**
    * The app's `synap_ask` pairs, resolved server-side within its ceiling
    * (`resolveAskPairs`): the short consent, whose approval ADDS.
@@ -1954,6 +2024,8 @@ export interface AppOAuthAccessKey {
   /** The app's agent holding the key; null when the PERSON holds it. */
   agentUserId: string | null;
   publicId: string;
+  /** A pod admin marked this app trusted now (`podAppTrusted`); false for a Synap app. */
+  trusted: boolean;
   /**
    * The approved reach the key carries, with space names for the app's UI and
    * the space's template slug (`workspaces.package_slug`) when it was made
@@ -2072,6 +2144,7 @@ async function appOAuthAnswer(
       : []
     ).map((w) => [w.id, w])
   );
+  const { podAppTrusted } = await import("../routers/oauth/app-client.js");
   return {
     accessToken: key.accessToken,
     keyId: key.keyId,
@@ -2079,6 +2152,9 @@ async function appOAuthAnswer(
     actsAs,
     agentUserId: key.agentUserId,
     publicId: conn.app.publicId,
+    trusted: conn.app.oauthClientId
+      ? await podAppTrusted(conn.app.oauthClientId)
+      : false,
     // A pod-wide read answers `workspaceId: null, workspaceName: null`.
     grant: grant.map((r) => {
       const space = r.workspaceId ? spaces.get(r.workspaceId) : undefined;
@@ -2400,13 +2476,13 @@ export async function revokeApp(args: {
     args.ownerUserId,
     `App revoked: ${found.app.name}`
   );
-  // Its write mode goes back to ask-first (F6), so connecting it again
-  // starts where every new connection starts, never at "apply automatically".
+  // Its write mode goes back to where every new connection starts (F6):
+  // ask-first, or the pod's own on an optimistic pod (`newAgentPostureForPod`).
   if (found.app.agentUserId) {
     await applyAgentPosture({
       db,
       agentUserId: found.app.agentUserId,
-      posture: "ask-first",
+      posture: await newAgentPostureForPod(db),
       createdBy: args.ownerUserId,
     });
   }
@@ -2715,26 +2791,33 @@ export interface AppWriteModeView {
   line: string;
 }
 
-/** The write mode of an app's agent (no agent yet ⇒ ask first, its start). */
+/** The write mode of an app's agent (no agent yet ⇒ where a new one starts, `newAgentPostureForPod`). */
 export async function appWriteMode(
   agentUserId: string | null
 ): Promise<AppWriteModeView> {
   const state = agentUserId
     ? await readAgentGovernance({ db, agentUserId })
     : null;
-  return writeModeView(state, (await readReversibleDefault(db)).enabled);
+  return writeModeView(
+    state,
+    (await readReversibleDefault(db)).enabled,
+    await newAgentPostureForPod(db)
+  );
 }
 
 /** `appWriteMode` from posture already read (a list reads them in one go). */
 function writeModeView(
   state: Pick<AgentGovernanceState, "posture" | "writesRequireProposal"> | null,
-  podDefaultEnabled: boolean
+  podDefaultEnabled: boolean,
+  /** An app with no agent yet: the posture its agent will start with. */
+  startPosture: "ask-first" | null
 ): AppWriteModeView {
-  const posture = state ? state.posture : "ask-first";
+  const posture = state ? state.posture : startPosture;
   const writeMode = resolveAgentWriteMode({
     posture,
     podDefaultEnabled,
-    writesRequireProposal: state?.writesRequireProposal ?? true,
+    writesRequireProposal:
+      state?.writesRequireProposal ?? startPosture !== null,
   });
   return {
     applyAutomatically: posture === null,
@@ -2896,6 +2979,7 @@ export async function podAppViews(
     ),
   });
   const podDefaultEnabled = (await readReversibleDefault(db)).enabled;
+  const startPosture = await newAgentPostureForPod(db);
   // Each row's v2 access and re-consent, named in ONE read for every row
   // (W3d; S7: a fixed number of queries whatever the number of rows).
   const v2 = new Map(
@@ -2957,7 +3041,8 @@ export async function podAppViews(
         row.app.agentUserId
           ? (postures.get(row.app.agentUserId) ?? null)
           : null,
-        podDefaultEnabled
+        podDefaultEnabled,
+        startPosture
       ),
     });
   }

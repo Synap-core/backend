@@ -129,6 +129,17 @@ export {
   DEFAULT_AUTOMATION_AUDIENCE,
   readAutomationAudience,
 } from "./rule-run-policy.js";
+// ── Webhook event filter (pollers plan b14ac588, G1) ────────────────────────
+export {
+  WEBHOOK_EVENTS_KEY,
+  WEBHOOK_ACTIONS_KEY,
+  WEBHOOK_FILTER_MAX,
+  WEBHOOK_EVENT_HEADERS,
+  readWebhookFilter,
+  webhookActionOf,
+  webhookDeliveryMatches,
+} from "./webhook-filter.js";
+export type { WebhookFilter, WebhookFilterRead } from "./webhook-filter.js";
 export type {
   PlaybookRunMode,
   RuleActMode,
@@ -166,6 +177,15 @@ export type {
   SpaceFacts,
 } from "./space-relevance.js";
 
+// ── A parent run's error once a process it started failed: written by the
+// jobs' parent settle, read back by every surface that shows the failure ────
+export {
+  childFailureMessage,
+  childBudgetStopMessage,
+  readChildFailure,
+} from "./child-failure.js";
+export type { ChildFailure } from "./child-failure.js";
+
 // ── Rule health: "silent too long", derived from run history ───────────────
 export {
   ruleSilence,
@@ -194,6 +214,12 @@ export {
   triggerToSentence,
   flowToSentenceAction,
   flowToSentenceActions,
+  // Option A: which stored steps the sentence can show (the rest are marked
+  // `beyond` by the reader and kept as stored by `toFlowDefinition(a, base)`).
+  sentenceFit,
+  SentenceFitError,
+  SENTENCE_STEP_TYPES,
+  SENTENCE_TRIGGER_TYPES,
   isActionConfigured,
   conditionToFilterValue,
   UNEVALUABLE_CONDITION_OPERATORS,
@@ -237,6 +263,10 @@ export type {
   RuleFlowDefinition,
   BackendTrigger,
   SentenceActionOption,
+  SentenceFit,
+  SentenceFitStep,
+  SentenceBeyond,
+  SentenceBeyondReason,
 } from "./sentence.js";
 
 // ── Typed text → rule pieces, and rule sentence → words (shared composers) ──
@@ -297,6 +327,8 @@ export {
   actionPhrase,
   ruleWhenWords,
   ruleThenWords,
+  storedLabelWords,
+  storedTriggerLabel,
 } from "./stored-rule-words.js";
 export type { RuleWhenWords, RuleThenWords } from "./stored-rule-words.js";
 
@@ -310,3 +342,21 @@ export type {
   TextMatchReading,
   SentenceFromTextMatch,
 } from "./rule-text-sentence.js";
+
+// ── The keyed-id line grammar (`<Key>: <id>[, <id>…]`), read by `move_named` ─
+export {
+  KEYED_ID_MIN_PREFIX,
+  idHasPrefix,
+  isKeyedLineKey,
+  parseKeyedIdLines,
+  uuidPrefixRange,
+} from "./keyed-id-lines.js";
+export {
+  MOVE_NAMED_DEFAULT_MAX,
+  MOVE_NAMED_MAX_LIMIT,
+  readMoveNamedConfig,
+} from "./move-named-config.js";
+export type {
+  MoveNamedConfig,
+  MoveNamedConfigReading,
+} from "./move-named-config.js";

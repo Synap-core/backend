@@ -10,7 +10,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HubRestClient } from "./client.js";
-import { HubApiError } from "./errors.js";
+import { HubApiError, HubOutcomeUnknownError } from "./errors.js";
 
 function jsonResponse(
   status: number,
@@ -156,7 +156,7 @@ describe("HubRestClient retry classification", () => {
       expect(headersOf(fetchMock).has("Idempotency-Key")).toBe(false);
     });
 
-    it("attaches a generated Idempotency-Key on a mutating request", async () => {
+    it("mints no Idempotency-Key for a write: a caller's own key is the only one", async () => {
       const fetchMock = vi
         .fn()
         .mockResolvedValue(jsonResponse(200, { id: "e1" }));
@@ -166,58 +166,35 @@ describe("HubRestClient retry classification", () => {
         title: "x",
       });
 
-      const key = headersOf(fetchMock).get("Idempotency-Key");
-      expect(key).toBeTruthy();
-      // crypto.randomUUID() shape — proves it's generated, not a static stub.
-      expect(key).toMatch(
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-      );
+      // Each minted key cost the pod a write receipt and protected nothing:
+      // the client no longer re-sends a write that may have landed.
+      expect(headersOf(fetchMock).has("Idempotency-Key")).toBe(false);
     });
 
-    it("reuses the SAME key across every retry of one logical call", async () => {
+    it("keeps a caller's key across the retries of one call (a 429)", async () => {
       const fetchMock = vi
         .fn()
-        .mockResolvedValueOnce(jsonResponse(503, { error: "down" }))
-        .mockResolvedValueOnce(jsonResponse(503, { error: "down" }))
+        .mockResolvedValueOnce(jsonResponse(429, { error: "slow down" }))
         .mockResolvedValueOnce(jsonResponse(200, { id: "e1" }));
       global.fetch = fetchMock as unknown as typeof fetch;
 
-      await testClient().callRequest("POST", "/api/hub/entities", {
-        title: "x",
-      });
-
-      expect(fetchMock).toHaveBeenCalledTimes(3);
-      const keys = [0, 1, 2].map((i) =>
-        headersOf(fetchMock, i).get("Idempotency-Key")
+      await testClient().callRequest(
+        "POST",
+        "/api/hub/entities",
+        { title: "x" },
+        { "Idempotency-Key": "turn-7:call-2" }
       );
-      expect(keys[0]).toBeTruthy();
-      expect(keys[1]).toBe(keys[0]);
-      expect(keys[2]).toBe(keys[0]);
+
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(headersOf(fetchMock, 0).get("Idempotency-Key")).toBe(
+        "turn-7:call-2"
+      );
+      expect(headersOf(fetchMock, 1).get("Idempotency-Key")).toBe(
+        "turn-7:call-2"
+      );
     });
 
-    it("uses a DIFFERENT key for two distinct calls", async () => {
-      const fetchMock = vi
-        .fn()
-        .mockImplementationOnce(() =>
-          Promise.resolve(jsonResponse(200, { id: "e1" }))
-        )
-        .mockImplementationOnce(() =>
-          Promise.resolve(jsonResponse(200, { id: "e1" }))
-        );
-      global.fetch = fetchMock as unknown as typeof fetch;
-
-      const c = testClient();
-      await c.callRequest("POST", "/api/hub/entities", { title: "x" });
-      await c.callRequest("POST", "/api/hub/entities", { title: "y" });
-
-      const key0 = headersOf(fetchMock, 0).get("Idempotency-Key");
-      const key1 = headersOf(fetchMock, 1).get("Idempotency-Key");
-      expect(key0).toBeTruthy();
-      expect(key1).toBeTruthy();
-      expect(key1).not.toBe(key0);
-    });
-
-    it("preserves a caller-supplied Idempotency-Key instead of generating one", async () => {
+    it("sends a caller-supplied Idempotency-Key as given", async () => {
       const fetchMock = vi
         .fn()
         .mockResolvedValue(jsonResponse(200, { id: "e1" }));
@@ -233,6 +210,136 @@ describe("HubRestClient retry classification", () => {
       expect(headersOf(fetchMock).get("Idempotency-Key")).toBe(
         "caller-supplied-key-123"
       );
+    });
+  });
+
+  // A write that may have reached the pod is never re-sent by the client:
+  // the pod's idempotency cache is per process and has no in-flight guard,
+  // so a re-sent capture or capability run was applied twice (findings
+  // 3cbfd0fa, 26aa479c). Only failures known to happen before the request
+  // left (no connection, a 429 from the rate limiter) are retried.
+  describe("a write that may have landed is never re-sent", () => {
+    class WriteClient extends HubRestClient {
+      post<T>(path: string, body: unknown): Promise<T> {
+        return this.request<T>("POST", path, body);
+      }
+    }
+    const writeClient = () =>
+      new WriteClient({
+        podUrl: "https://pod.example.com",
+        apiKey: "key",
+        maxAttempts: 3,
+      });
+
+    function timeoutError(): Error {
+      const err = new Error("The operation was aborted due to timeout");
+      err.name = "TimeoutError";
+      return err;
+    }
+    function networkError(code: string): Error {
+      return new TypeError("fetch failed", { cause: { code } });
+    }
+
+    it("sends a timed-out POST once and reports the outcome as unknown", async () => {
+      const fetchMock = vi.fn().mockRejectedValue(timeoutError());
+      global.fetch = fetchMock as unknown as typeof fetch;
+
+      const err = await writeClient()
+        .post("/api/hub/capture", { text: "x" })
+        .catch((e: unknown) => e);
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(err).toBeInstanceOf(HubOutcomeUnknownError);
+      const unknown = err as HubOutcomeUnknownError;
+      expect(unknown.outcome).toBe("unknown");
+      expect(unknown.method).toBe("POST");
+      expect(unknown.path).toBe("/api/hub/capture");
+      expect(unknown.statusCode).toBeUndefined();
+      expect(unknown.idempotencyKey).toBeUndefined(); // none minted
+      expect((unknown.cause as Error).name).toBe("TimeoutError");
+    });
+
+    it("sends a POST reset mid-flight once (a reset may come after the write)", async () => {
+      const fetchMock = vi.fn().mockRejectedValue(networkError("ECONNRESET"));
+      global.fetch = fetchMock as unknown as typeof fetch;
+
+      await expect(
+        writeClient().post("/api/hub/capture", { text: "x" })
+      ).rejects.toBeInstanceOf(HubOutcomeUnknownError);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([408, 502, 503, 504])(
+      "sends a POST answered %i once and reports the outcome as unknown",
+      async (status) => {
+        const fetchMock = vi
+          .fn()
+          .mockResolvedValue(jsonResponse(status, { error: "timeout" }));
+        global.fetch = fetchMock as unknown as typeof fetch;
+
+        const err = await writeClient()
+          .post("/api/hub/capabilities/execute", { verbId: "v" })
+          .catch((e: unknown) => e);
+
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(err).toBeInstanceOf(HubOutcomeUnknownError);
+        expect((err as HubOutcomeUnknownError).statusCode).toBe(status);
+      }
+    );
+
+    it("returns a POST's 500 to the caller as terminal, without re-sending", async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(jsonResponse(500, { error: "boom" }));
+      global.fetch = fetchMock as unknown as typeof fetch;
+
+      const err = await writeClient()
+        .post("/api/hub/entities", { title: "x" })
+        .catch((e: unknown) => e);
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(err).toBeInstanceOf(HubApiError);
+      expect((err as HubApiError).statusCode).toBe(500);
+    });
+
+    it.each(["ECONNREFUSED", "ENOTFOUND", "UND_ERR_CONNECT_TIMEOUT"])(
+      "retries a POST whose connection was never made (%s)",
+      async (code) => {
+        const fetchMock = vi
+          .fn()
+          .mockRejectedValueOnce(networkError(code))
+          .mockResolvedValueOnce(jsonResponse(200, { id: "e1" }));
+        global.fetch = fetchMock as unknown as typeof fetch;
+
+        await expect(
+          writeClient().post("/api/hub/entities", { title: "x" })
+        ).resolves.toEqual({ id: "e1" });
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+      }
+    );
+
+    it("retries a POST refused with 429 (the rate limiter answers before any handler)", async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(jsonResponse(429, { error: "slow down" }))
+        .mockResolvedValueOnce(jsonResponse(200, { id: "e1" }));
+      global.fetch = fetchMock as unknown as typeof fetch;
+
+      await expect(
+        writeClient().post("/api/hub/entities", { title: "x" })
+      ).resolves.toEqual({ id: "e1" });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("still retries a timed-out read", async () => {
+      const fetchMock = vi
+        .fn()
+        .mockRejectedValueOnce(timeoutError())
+        .mockResolvedValueOnce(jsonResponse(200, { id: "u1" }));
+      global.fetch = fetchMock as unknown as typeof fetch;
+
+      await expect(client().getMe()).resolves.toEqual({ id: "u1" });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     });
   });
 });

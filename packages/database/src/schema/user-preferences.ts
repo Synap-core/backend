@@ -16,6 +16,7 @@ import type {
   EntityMetadataSchemas,
   UIPreferences,
   GraphPreferences,
+  AgentGithubPushGrant,
 } from "@synap-core/types/preferences/model";
 
 export type {
@@ -26,6 +27,7 @@ export type {
   EntityOpenMode,
   UIPreferences,
   GraphPreferences,
+  AgentGithubPushGrant,
 } from "@synap-core/types/preferences/model";
 
 export const userPreferences = pgTable("user_preferences", {
@@ -89,6 +91,23 @@ export const userPreferences = pgTable("user_preferences", {
     mode: "date",
     withTimezone: true,
   }),
+
+  /**
+   * The agent that orchestrates this person's work (0534, founder decisions
+   * of 15 Dec 2026): any agent they own, one at a time. Null = Synap AI (the
+   * person's personal agent). Written only by the person-only door
+   * (`agentUsers.setOrchestrator`); an agent never appoints it. A dangling id
+   * (the agent was removed) reads as null.
+   */
+  orchestratorAgentId: text("orchestrator_agent_id"),
+
+  /**
+   * The person lets their agents push to GitHub (0539, design 2763e190 G2b):
+   * the repositories a live claimed run may get a narrowed token for
+   * (`github-pass`). Null = not allowed. Written only by the person-only door
+   * (`preferences.setAgentGithubPush`).
+   */
+  agentGithubPush: jsonb("agent_github_push").$type<AgentGithubPushGrant>(),
 
   // Timestamps
   updatedAt: timestamp("updated_at", { mode: "date", withTimezone: true })

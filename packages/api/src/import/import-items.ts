@@ -210,10 +210,16 @@ export function importProposalToComposite(proposal: ImportProposal): {
     const { content, ...restProps } = it.properties as {
       content?: unknown;
     } & Record<string, unknown>;
+    // A FILE's note (`sourceFile` set: one file, one item) always gets a body
+    // document, whatever its length: pod admin reads the body only from the
+    // document, so a short note kept as `properties.content` looked empty.
+    // Rows of a table or export (no `sourceFile`) keep the heuristic.
+    const isFileNote = Boolean(it.sourceFile);
+    const hasBody = typeof content === "string" && content.trim().length > 0;
     const isLongForm =
       typeof content === "string" &&
       content.length > 0 &&
-      shouldMaterializeAsDocument(content);
+      (isFileNote ? hasBody : shouldMaterializeAsDocument(content));
     const properties =
       typeof content === "string" && content.length > 0 && !isLongForm
         ? { ...restProps, content }
@@ -224,6 +230,7 @@ export function importProposalToComposite(proposal: ImportProposal): {
       title: it.title,
       properties,
       ...(isLongForm ? { content: content as string } : {}),
+      ...(isLongForm && isFileNote ? { bodyAsDocument: true } : {}),
       ref: it.tempId,
       ...(it.facets && it.facets.length > 0 ? { facets: it.facets } : {}),
       ...(it.existingEntityId ? { existingEntityId: it.existingEntityId } : {}),
@@ -267,9 +274,59 @@ export function importItemMetadataBlock(item: ImportItem): string | undefined {
   return `Frontmatter (the note's own header fields — prefer them when mapping properties):\n\`\`\`yaml\n${yaml}\n\`\`\``;
 }
 
-/** Same-name test for link targets: case- and whitespace-insensitive. */
+/**
+ * Same-name test for link targets: case-, whitespace- and Unicode-form
+ * insensitive. A name typed on one system (NFC: "é" as one code point) and a
+ * file name read on another (NFD: "e" + a combining accent, as macOS file
+ * systems often hand it) are the same name.
+ */
 export function normalizeLinkTargetName(name: string): string {
-  return name.trim().replace(/\s+/g, " ").toLowerCase();
+  return name.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/**
+ * The other names a note answers to: its frontmatter `aliases` (or Obsidian's
+ * singular `alias`), a YAML list or a comma-separated string. A `[[link]]`
+ * written with an alias resolves to the note, and a record drawn out of
+ * another note under an alias is the same subject as one under the note's
+ * name. Empty when none. Pure.
+ */
+export function itemAliases(item: Pick<ImportItem, "metadata">): string[] {
+  const out: string[] = [];
+  for (const key of ["aliases", "alias"]) {
+    const v = item.metadata?.[key];
+    const raw = Array.isArray(v)
+      ? v
+      : typeof v === "string"
+        ? v.split(",")
+        : [];
+    for (const a of raw) {
+      if (typeof a !== "string") continue;
+      const name = a.trim();
+      if (name && !out.includes(name)) out.push(name);
+    }
+  }
+  return out;
+}
+
+/**
+ * The day a daily note is about, from its file name: `2024-03-05` or
+ * `2024-03-05 Monday` gives `2024-03-05`. Undefined when the name does not
+ * start with a real calendar date. Pure.
+ */
+export function dailyNoteDate(title: string): string | undefined {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?![\d])/.exec(title.trim());
+  if (!m) return undefined;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const date = new Date(Date.UTC(y, mo - 1, d));
+  if (
+    date.getUTCFullYear() !== y ||
+    date.getUTCMonth() !== mo - 1 ||
+    date.getUTCDate() !== d
+  ) {
+    return undefined;
+  }
+  return `${m[1]}-${m[2]}-${m[3]}`;
 }
 
 function linkTargetKey(slug: string, name: string): string {
@@ -464,12 +521,19 @@ export function buildImportProposal(
     // Index by the filename basename AND (if different) the frontmatter title,
     // so links written either way resolve. extractWikilinks already reduces
     // link targets to the basename.
-    const fileKey = item.title.toLowerCase();
+    const fileKey = normalizeLinkTargetName(item.title);
     if (!tempIdByName.has(fileKey)) tempIdByName.set(fileKey, tempId);
     const fmTitle =
-      typeof metadata.title === "string" ? metadata.title.toLowerCase() : "";
+      typeof metadata.title === "string"
+        ? normalizeLinkTargetName(metadata.title)
+        : "";
     if (fmTitle && fmTitle !== fileKey && !tempIdByName.has(fmTitle)) {
       tempIdByName.set(fmTitle, tempId);
+    }
+    // A link written with one of the note's aliases names the note too.
+    for (const alias of itemAliases(item)) {
+      const key = normalizeLinkTargetName(alias);
+      if (!tempIdByName.has(key)) tempIdByName.set(key, tempId);
     }
 
     const agg =
@@ -497,7 +561,7 @@ export function buildImportProposal(
     for (const link of item.links) {
       const targetTempId = link.targetType
         ? tempIdByTypedName.get(linkTargetKey(link.targetType, link.targetName))
-        : tempIdByName.get(link.targetName.toLowerCase());
+        : tempIdByName.get(normalizeLinkTargetName(link.targetName));
       const resolved = Boolean(targetTempId);
       if (!resolved) unresolved++;
       references.push({

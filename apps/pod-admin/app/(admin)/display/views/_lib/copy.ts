@@ -6,36 +6,27 @@
 import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
-  "filter.space": "Space",
-  "filter.space.all": "All spaces",
-  "filter.space.podWide": "Pod-wide only",
   "filter.type": "Type",
   "filter.type.all": "All types",
-  "filter.drawn": "Drawn here",
-  "filter.drawn.all": "Drawn or not",
-  "filter.drawn.yes": "Drawn here",
-  "filter.drawn.no": "Not drawn here",
-  "list.title": "Views and boards",
+  "filter.drawn": "Shown here",
+  "filter.drawn.all": "Shown or not",
+  "filter.drawn.yes": "Shown here",
+  "filter.drawn.no": "Can't show here",
+  "list.title": "Views",
   "list.failed":
     "Couldn't read the views. The pod did not answer. Your views are not gone, and nothing was changed.",
   "list.empty":
-    "No views yet. Views are made in your apps: a board, a table, a bento. Each one shows here, to rename or delete.",
+    "No views yet. Views are made in your apps: a board, a table, a calendar, a whiteboard. Each one shows here, to rename or delete.",
   "list.emptyFiltered": "No views match these filters.",
   "notice.undrawn":
-    "{n, plural, one {# view is} other {# views are}} not drawn here: this console does not draw its layout yet ({layouts}).",
-  "notice.more": "{n} more",
+    "{n, plural, one {# view can't} other {# views can't}} be shown here yet.",
   "notice.statusFailed":
     "Couldn't check which layouts this console draws, so no view is marked.",
   "notice.retry": "Try again",
-  "attention.title":
-    "{n, plural, one {# view is} other {# views are}} not drawn here",
-  "attention.unchecked": "Couldn't check which views this console draws",
-  "attention.uncheckedMark": "Not checked",
   "row.untitled": "Untitled view",
   "row.podWide": "Pod-wide",
   "row.changed": "changed {when}",
-  "mark.drawn": "Drawn here",
-  "mark.app": "Not drawn here",
+  "mark.app": "Can't show here",
   "action.open": "Open",
   "action.more": "More for {name}",
   "action.rename": "Rename",
@@ -54,37 +45,27 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
-  "filter.space": "Espace",
-  "filter.space.all": "Tous les espaces",
-  "filter.space.podWide": "Tout le pod seulement",
   "filter.type": "Type",
   "filter.type.all": "Tous les types",
-  "filter.drawn": "Affichée ici",
+  "filter.drawn": "Affichage",
   "filter.drawn.all": "Affichée ou non",
   "filter.drawn.yes": "Affichée ici",
-  "filter.drawn.no": "Non affichée ici",
-  "list.title": "Vues et tableaux",
+  "filter.drawn.no": "Non affichable ici",
+  "list.title": "Vues",
   "list.failed":
     "Impossible de lire les vues. Le pod n’a pas répondu. Vos vues ne sont pas perdues, et rien n’a été modifié.",
   "list.empty":
-    "Aucune vue pour l’instant. Les vues se créent dans vos apps : un tableau, une table, un bento. Chacune s’affiche ici, pour la renommer ou la supprimer.",
+    "Aucune vue pour l’instant. Les vues se créent dans vos apps : un tableau, une table, un calendrier, un tableau blanc. Chacune s’affiche ici, pour la renommer ou la supprimer.",
   "list.emptyFiltered": "Aucune vue ne correspond à ces filtres.",
   "notice.undrawn":
-    "{n, plural, one {# vue n’est pas affichée} other {# vues ne sont pas affichées}} ici : cette console n’affiche pas encore leur mise en page ({layouts}).",
-  "notice.more": "{n} de plus",
+    "{n, plural, one {# vue ne peut pas être affichée} other {# vues ne peuvent pas être affichées}} ici pour l’instant.",
   "notice.statusFailed":
     "Impossible de vérifier quelles mises en page cette console affiche : aucune vue n’est marquée.",
   "notice.retry": "Réessayer",
-  "attention.title":
-    "{n, plural, one {# vue n’est pas affichée} other {# vues ne sont pas affichées}} ici",
-  "attention.unchecked":
-    "Impossible de vérifier quelles vues cette console affiche",
-  "attention.uncheckedMark": "Non vérifié",
   "row.untitled": "Vue sans titre",
   "row.podWide": "Tout le pod",
   "row.changed": "modifiée {when}",
-  "mark.drawn": "Affichée ici",
-  "mark.app": "Non affichée ici",
+  "mark.app": "Non affichable ici",
   "action.open": "Ouvrir",
   "action.more": "Plus pour {name}",
   "action.rename": "Renommer",

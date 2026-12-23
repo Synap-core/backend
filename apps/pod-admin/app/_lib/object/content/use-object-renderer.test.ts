@@ -619,13 +619,13 @@ describe("several packs (decision d69849d3): the pack chosen for the type, then 
     expect(bundleFallback(status, card)).toEqual(cellRef(CARD));
   });
 
-  it("two packs and no default chosen: an unchosen type is drawn by none", () => {
+  it("two packs and no default chosen: an unchosen type is drawn by the oldest install, the pack marked Default", () => {
     const status = readRenderersStatus({
       ...PACKS_WIRE,
       choices: { default: null, types: { "views.table": "acme-pack" } },
     })!;
     expect(bundleFallback(status, TABLE_VIEW)).toEqual(cellRef(GRID));
-    expect(bundleFallback(status, board)).toBeNull();
+    expect(bundleFallback(status, board)).toEqual(cellRef(BOARD));
   });
 
   it("framePackOf names only a pack other than the default", () => {

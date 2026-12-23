@@ -30,6 +30,7 @@ import {
   type DiagnosticsOutcome,
 } from "./apply-document-patch.js";
 import { htmlReadableText } from "./html-blocks.js";
+import { servedRevision, type DocumentAtResolution } from "./document-at.js";
 
 export const DOCUMENT_READ_FORMATS = ["raw", "readable"] as const;
 
@@ -273,5 +274,39 @@ export function projectAgentDocument(
       : {}),
     updatedAt: doc.updatedAt,
     createdAt: doc.createdAt,
+  };
+}
+
+/**
+ * The agent projection of a read AT a state (`at`, `read-document-at.ts`):
+ * {@link projectAgentDocument}'s answer plus which ref resolved (`at`), the
+ * version row served (`versionId`) and `isLatest`. A read of anything but
+ * `latest` carries NO `revision` ({@link servedRevision}): an agent cannot
+ * pass a past state's revision back as `baseRevision` and write it over newer
+ * work.
+ */
+export function projectAgentDocumentAt(
+  doc: AgentDocumentRow,
+  raw: string,
+  format: DocumentReadFormat,
+  diagnostics: DiagnosticsOutcome,
+  omitted: { fileUrlPath: string | null } | undefined,
+  at: DocumentAtResolution
+) {
+  const { revision, version, ...rest } = projectAgentDocument(
+    doc,
+    raw,
+    format,
+    diagnostics,
+    omitted
+  );
+  return {
+    ...rest,
+    ...servedRevision(at, revision),
+    // A past state names its own version row; `latest` keeps the document's.
+    version: at.isLatest ? version : at.version,
+    versionId: at.versionId,
+    isLatest: at.isLatest,
+    at,
   };
 }

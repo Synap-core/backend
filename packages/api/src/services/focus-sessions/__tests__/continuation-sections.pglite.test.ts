@@ -75,6 +75,7 @@ import * as schema from "@synap/database/schema";
 import { db, focusSessions, eq } from "@synap/database";
 import { projectContinuationPacket } from "../continuation-packet.js";
 import { ROOM_TEXT_CAP } from "../room-messages.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 
 const OWNER = "user-owner";
 const OTHER = "user-other"; // another person, with no access to OWNER's rooms
@@ -245,6 +246,8 @@ beforeAll(async () => {
   for (const value of Object.values(schema)) {
     if (is(value, PgTable)) await h.client!.exec(ddlFor(value));
   }
+  // The events log's projections (0548), as a pod has them: triggers and keys.
+  await installEventProjections((s) => h.client!.exec(s));
   await q(
     `insert into users (id, user_type) values ($1, 'human'), ($2, 'human'), ($3, 'agent')`,
     [OWNER, OTHER, AGENT]
@@ -611,6 +614,53 @@ describe("continuation packet — live", () => {
     if (live.status !== "ok") return;
     expect(live.since).toBe(live.lastActivityAt);
     expect(live.lastActivityAt).not.toBeNull();
+    expect(live.ended).toBeNull();
+  });
+
+  it("a run that ENDED wins over fresh activity: state ended, how in words (finding 6a5973e9)", async () => {
+    // The live case: the worker's run ended (exit 0, it said blocked), and
+    // the person wrote in the room a minute later. D1 alone says "working".
+    const sid = randomUUID();
+    const room = randomUUID();
+    await channel(room);
+    await session(sid, {
+      channelId: room,
+      expectedOutputs: [
+        { key: "pr", label: "Pull request", kind: "pull_request" },
+      ],
+    });
+    await q(
+      `insert into messages (id, channel_id, role, author_type, content, user_id, timestamp)
+       values ($1, $2, 'assistant', 'ai_agent', 'Look at first: nothing was produced', $3, now() - interval '1 minute')`,
+      [randomUUID(), room, OWNER]
+    );
+    const endedAt = minutesAgo(3);
+    await q(
+      `insert into session_runners (session_id, client_key, process_key, user_id, harness, conversation_id, state, state_since, state_reported_at, exit_code, verdict, verdict_reason, first_seen_at, last_seen_at)
+       values ($1, $2, 'mac:9:1761600000000', $3, '', '', 'ended', $4, $4, '0', 'blocked', 'a writable sandbox is needed', $5, $4)`,
+      [
+        sid,
+        `key:${randomUUID()}`,
+        OWNER,
+        endedAt.toISOString(),
+        minutesAgo(9).toISOString(),
+      ]
+    );
+
+    const { live } = await packetFor(sid);
+    if (live.status !== "ok") throw new Error("live unavailable");
+    expect(live.state).toBe("ended");
+    expect(live.turnInFlight).toBe(false);
+    expect(live.ended).toEqual({
+      result: "blocked",
+      // The key of its words, resolved by the reader in its own language.
+      labelKey: "run_blocked",
+      verdict: "blocked",
+      // The run's own reason (0537): "Ended: blocked (<reason>)" in its words.
+      reason: "a writable sandbox is needed",
+      exitCode: "0",
+      at: endedAt.toISOString(),
+    });
   });
 });
 

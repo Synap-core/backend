@@ -28,7 +28,7 @@
  * (covered by `frame-read.pglite.test.ts` for every op alike).
  */
 
-import { describe, it, expect, beforeAll, vi } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => ({
@@ -171,7 +171,11 @@ beforeAll(async () => {
       W,
       JSON.stringify({
         nodes: [
-          { id: "n1", type: "playbook_run", data: { playbookId: PB } },
+          {
+            id: "n1",
+            type: "playbook_run",
+            data: { playbookId: PB, handToAgentId: "agent-secret" },
+          },
           {
             id: "n2",
             type: "capability",
@@ -346,6 +350,24 @@ describe("engine.map", () => {
     for (const secret of ["k-secret", "e-secret", "b-secret", "goal-secret"])
       expect(text).not.toContain(secret);
   });
+
+  it("places each automation in the river from its stored flow, never naming the agent (contract 42)", async () => {
+    const map = (await read("engine.map")) as EngineMapAnswer;
+    const by = (id: string) => map.nodes.find((n) => n.id === id)!;
+    // A process handed to a named agent: the projection reads that it is handed, not to whom.
+    expect(by(AU)).toMatchObject({
+      autonomy: "agent",
+      produces: "process",
+      creates: [],
+    });
+    expect(by(AU_EV)).toMatchObject({
+      autonomy: "alone",
+      produces: "created",
+      creates: ["note"],
+    });
+    expect(by(PB)).toMatchObject({ autonomy: null, produces: null });
+    expect(JSON.stringify(map)).not.toContain("agent-secret");
+  });
 });
 
 describe("data.kinds", () => {
@@ -386,5 +408,59 @@ describe("a viewer with no user", () => {
         )
       ).rejects.toThrow();
     }
+  });
+});
+
+// Inside a space the map draws only what the space USES (`reactionUsedIn`,
+// the one rule): its own automations and the pod-level ones that watch a kind
+// it declares; a pod-level rule on a kind it does not declare stays out.
+describe("engine.map inside a space", () => {
+  const AU_POD_LEAD = randomUUID();
+  const AU_POD_OTHER = randomUUID();
+  const readIn = (ws: string | null) =>
+    runFrameReadOp(asAlice as unknown as Context, "engine.map", {}, ws);
+  const podRule = (id: string, kind: string) =>
+    q(
+      `insert into automations (id, created_by, workspace_id, name, trigger_type, trigger_config, flow_definition, status) values
+         ($1,$2,null,$3,'event',$4::jsonb,'{"nodes":[],"edges":[]}'::jsonb,'active')`,
+      [
+        id,
+        ALICE,
+        `Pod rule on ${kind}`,
+        JSON.stringify({
+          eventPattern: "entity.create.completed",
+          filters: { profileSlug: kind },
+        }),
+      ]
+    );
+  beforeAll(async () => {
+    await podRule(AU_POD_LEAD, "lead");
+    await podRule(AU_POD_OTHER, "invoice");
+  });
+  afterAll(async () => {
+    await q(`delete from automations where id in ($1,$2)`, [
+      AU_POD_LEAD,
+      AU_POD_OTHER,
+    ]);
+  });
+
+  it("keeps the space's own and the pod-level rule on a kind it declares, drops the other", async () => {
+    const map = (await readIn(W)) as EngineMapAnswer;
+    const ids = map.nodes
+      .filter((n) => n.type === "automation")
+      .map((n) => n.id);
+    expect(ids).toContain(AU);
+    expect(ids).toContain(AU_EV);
+    expect(ids).toContain(AU_POD_LEAD);
+    expect(ids).not.toContain(AU_POD_OTHER);
+  });
+
+  it("outside any space the map still draws every automation", async () => {
+    const map = (await readIn(null)) as EngineMapAnswer;
+    const ids = map.nodes
+      .filter((n) => n.type === "automation")
+      .map((n) => n.id);
+    expect(ids).toContain(AU_POD_OTHER);
+    expect(ids).toContain(AU_POD_LEAD);
   });
 });

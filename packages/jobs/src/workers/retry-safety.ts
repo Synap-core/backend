@@ -218,6 +218,8 @@ const RETRY_UNSAFE_OUTPUT_TYPES = new Set<string>(["entity_create", "webhook"]);
  *             `switch`, `*_query`, `delay`), the CAS `claim` node (its second
  *             insert conflicts and replays the winner), `output` types that
  *             re-write the same value (`entity_update`, `set_state`,
+ *             `move_named`: a compare-and-set move out of `from`, an append
+ *             skipped when the line is already there,
  *             `facet_*`, `relation_create`) or carry a deterministic
  *             (runId, nodeId, loopIndex) id + `onConflictDoNothing`
  *             (`notification`, `channel_message`), and `skill`/`capability` —

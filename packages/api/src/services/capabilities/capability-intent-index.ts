@@ -26,7 +26,7 @@ import {
   type RegistryCapability,
 } from "./capability-registry.js";
 import { runPosture } from "./run-posture.js";
-import { declaredReadOnly } from "./capability-drift.js";
+import { declaredReadRunsUnasked } from "./capability-drift.js";
 
 /** One verb that declares an intent, carried with the capability it lives on. */
 export interface IntentVerbMatch {
@@ -104,7 +104,13 @@ export function foldVerbsByIntent(
         c.kind === "builtin-tool" ? "builtin" : (c.skillKind ?? null);
       const declared =
         v.declaredReadOnly ??
-        (c.skillMetadata ? declaredReadOnly(c.skillMetadata) : undefined);
+        (c.skillMetadata
+          ? declaredReadRunsUnasked({
+              kind: skillKind,
+              sendsBody: c.skillCallSendsBody,
+              metadata: c.skillMetadata,
+            })
+          : undefined);
       const posture = runPosture({
         verbId: v.id,
         skillKind,

@@ -19,6 +19,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
+import { ruleWhenWords } from "@synap-core/types/automations";
 import type { ProcessNeed, ProcessRead } from "@synap-core/types/processes";
 
 const PLAYBOOK = "11111111-1111-4111-8111-111111111111";
@@ -34,6 +35,8 @@ const h = vi.hoisted(() => ({
   hostSelects: [] as unknown[],
   /** Every `playbooks.get` asked, with whether it was enabled. */
   playbookGets: [] as boolean[],
+  /** The page's query string (`?tab=map` opens an automation's Map). */
+  search: "",
 }));
 
 vi.mock("../../../../lib/trpc", () => {
@@ -96,7 +99,7 @@ vi.mock("../../../../lib/trpc", () => {
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   usePathname: () => "/",
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(h.search),
 }));
 vi.mock("../../../../lib/exit-link", () => ({
   ExitLink: ({ label }: { label: string }) => <span data-exit="">{label}</span>,
@@ -220,6 +223,7 @@ beforeEach(() => {
   setAmbientCatalogLocale("en");
   h.hostSelects = [];
   h.playbookGets = [];
+  h.search = "";
   h.process = processRead();
   h.rule = {
     id: RULE,
@@ -369,7 +373,8 @@ describe("the step panel is the console page's alone", () => {
     expect(h.playbookGets).toEqual([false]);
   });
 
-  it("an automation page with it asks too; without it, it does not", () => {
+  it("an automation page with it asks too, on its Map tab; without it, it does not", () => {
+    h.search = "tab=map";
     const withPanel = renderToStaticMarkup(
       <AutomationObject id={RULE} frame={FRAME} stepPanel />
     );
@@ -383,16 +388,51 @@ describe("the step panel is the console page's alone", () => {
     expect(h.hostSelects).toEqual([false]);
     expect(without).not.toContain("data-step-panel-page");
   });
+
+  it("the step panel belongs to the map: the Overview draws no panel shell and no flow", () => {
+    h.search = "";
+    const overview = renderToStaticMarkup(
+      <AutomationObject id={RULE} frame={FRAME} stepPanel />
+    );
+    expect(h.hostSelects).toEqual([]);
+    expect(overview).not.toContain("data-step-panel-page");
+  });
 });
 
 describe("an automation's page", () => {
   const renderAutomation = () =>
     renderToStaticMarkup(<AutomationObject id={RULE} frame={FRAME} />);
 
+  it("has three tabs, Overview first: the sentence beside how its runs are doing, then Map, then Runs", () => {
+    h.search = "";
+    const html = renderAutomation();
+    const tabs = [
+      ...html.matchAll(/role="tab"[^>]*>([\s\S]*?)<\/button>/g),
+    ].map((m) => text(m[1]!).trim());
+    expect(tabs).toEqual(["Overview", "Map", "Runs (12931)"]);
+    const page = text(html);
+    expect(page).toContain("What it does");
+    expect(page).toContain("How it’s doing");
+  });
+
   it("holds its act, and no door to another app", () => {
     const header = text(headerOf(renderAutomation()));
     expect(header.indexOf("Pause")).toBeGreaterThan(-1);
     expect(header).not.toContain("Open in app");
+  });
+
+  it("a start a process compiled is read-only: its owner is named and linked, and Pause stays", () => {
+    h.rule = {
+      ...(h.rule as object),
+      compiledStartOf: { playbookId: PLAYBOOK, playbookName: "Weekly review" },
+    };
+    const html = renderAutomation();
+    const page = text(html);
+    expect(page).toContain(
+      "This is how Weekly review starts. Change it on the process."
+    );
+    expect(html).toContain(`/${PLAYBOOK}`);
+    expect(text(headerOf(html))).toContain("Pause");
   });
 
   it('names it by the vocabulary\'s noun, never "Rule"', () => {
@@ -405,6 +445,43 @@ describe("an automation's page", () => {
     const page = text(html);
     expect(page).not.toContain("Rule id");
     expect(page).not.toContain("Pause rule");
+  });
+});
+
+describe("a process page's When block", () => {
+  const start = (over: Record<string, unknown>) => ({
+    id: RULE,
+    name: "Compiled rule name",
+    role: "activator",
+    triggerType: "cron",
+    triggerConfig: { expression: "0 9 * * 1", timezone: "UTC" },
+    status: "active",
+    sortOrder: null,
+    nextRunAt: null,
+    ...over,
+  });
+
+  it("draws a start as its sentence with its on/off state, never the automation's name", () => {
+    h.process = processRead({
+      when: { automations: [start({})], workers: [], manualStart: true },
+    });
+    const page = text(renderProcess());
+    expect(page).toContain(
+      ruleWhenWords("cron", { expression: "0 9 * * 1", timezone: "UTC" }).text
+    );
+    expect(page).not.toContain("Compiled rule name");
+    expect(page).toContain("Active");
+  });
+
+  it("an automation that is not a start keeps its name", () => {
+    h.process = processRead({
+      when: {
+        automations: [start({ role: "member", name: "Weekly digest" })],
+        workers: [],
+        manualStart: false,
+      },
+    });
+    expect(text(renderProcess())).toContain("Weekly digest");
   });
 });
 

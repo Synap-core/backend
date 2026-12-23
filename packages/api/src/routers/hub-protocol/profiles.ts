@@ -34,6 +34,7 @@ import {
   slugifyPropertyKey,
   RENDERER_SURFACES,
   TEMPORAL_ROLES,
+  PROPERTY_ROLES,
 } from "@synap/database";
 import { router } from "../../trpc.js";
 import { scopedProcedure } from "../../middleware/api-key-auth.js";
@@ -832,6 +833,18 @@ export const hubProfilesRouter = router({
             role: z.enum(TEMPORAL_ROLES).nullable(),
           })
           .optional(),
+        /**
+         * Say what this field MEANS for one kind (founder decision D1): any
+         * property role, `null` clears it. A date role is the same
+         * declaration as `temporalRole`; `status` is refused (the
+         * lifecycle's own door). Applied through `declarePropertyRole`.
+         */
+        role: z
+          .object({
+            profileId: z.string().uuid(),
+            role: z.enum(PROPERTY_ROLES).nullable(),
+          })
+          .optional(),
         agentUserId: z.string().uuid().optional(),
         reasoning: z.string().optional(),
       })
@@ -855,12 +868,20 @@ export const hubProfilesRouter = router({
         input.constraints === undefined &&
         input.uiHints === undefined &&
         input.initialStatus === undefined &&
-        input.temporalRole === undefined
+        input.temporalRole === undefined &&
+        input.role === undefined
       ) {
         throw new TRPCError({
           code: "BAD_REQUEST",
           message:
-            "Nothing to update: pass at least one of slug, valueType, constraints, uiHints, initialStatus, temporalRole.",
+            "Nothing to update: pass at least one of slug, valueType, constraints, uiHints, initialStatus, temporalRole, role.",
+        });
+      }
+      if (input.temporalRole !== undefined && input.role !== undefined) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "Give `role` or `temporalRole`, not both: `role` covers the date roles too.",
         });
       }
 
@@ -917,6 +938,7 @@ export const hubProfilesRouter = router({
           ...(input.temporalRole !== undefined
             ? { temporalRole: input.temporalRole }
             : {}),
+          ...(input.role !== undefined ? { role: input.role } : {}),
         },
       });
 
@@ -946,6 +968,7 @@ export const hubProfilesRouter = router({
         ...(input.temporalRole !== undefined
           ? { temporalRole: input.temporalRole }
           : {}),
+        ...(input.role !== undefined ? { role: input.role } : {}),
       });
 
       return {

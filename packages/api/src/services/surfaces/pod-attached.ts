@@ -8,7 +8,7 @@
  * one writer). Lean and paged:
  *
  *   1. one keyset page of edges (newest first, `limit + 1` to know a next
- *      page), narrowed by slot and by space;
+ *      page), narrowed by slot and by space (one, or a project's spaces);
  *   2. the names it shows, ONE grouped `IN (...)` read per table the page
  *      names (anchors by kind, surfaces by type, the people who attached),
  *      all at once: never one read per row.
@@ -99,7 +99,13 @@ export interface PodAttachedSurfacesInput {
   limit: number;
   cursor?: string | null;
   slot?: string | null;
+  /** One space; `null` = the pod-wide attachments (no space); omitted = all. */
   workspaceId?: string | null;
+  /**
+   * The spaces of a project lens (`projectLensSpaceIds`): only attachments
+   * made in one of them; `[]` matches nothing. Unused with `workspaceId`.
+   */
+  workspaceIds?: readonly string[];
 }
 
 const isAnchorKind = (v: string): v is AnchorKind =>
@@ -175,7 +181,15 @@ export async function listPodAttachedSurfaces(
       input.slot
         ? drizzleSql`${links.metadata}->>'slot' = ${input.slot}`
         : undefined,
-      input.workspaceId ? eq(links.workspaceId, input.workspaceId) : undefined,
+      input.workspaceId === null
+        ? isNull(links.workspaceId)
+        : input.workspaceId
+          ? eq(links.workspaceId, input.workspaceId)
+          : input.workspaceIds
+            ? input.workspaceIds.length === 0
+              ? drizzleSql`false`
+              : inArray(links.workspaceId, [...input.workspaceIds])
+            : undefined,
       after
         ? drizzleSql`(${links.createdAt}, ${links.id}) < (${after.at}::timestamptz, ${after.id}::uuid)`
         : undefined

@@ -203,19 +203,46 @@ export const FRAME_OPEN_KINDS = [
   "tool",
   "skill",
   "automation",
+  // The palette brain (frame contract 39): a command bar opens a channel or
+  // a direct message it found (`search.records` `channels`), and a project.
+  "channel",
+  "project",
+  // The room (frame contract 50): a message's run summary opens the run, an
+  // agent's name opens its page (keyed by the agent's user id).
+  "run",
+  "agent",
 ] as const;
 export type FrameOpenKind = (typeof FRAME_OPEN_KINDS)[number];
 
-/** Frame → host: open this object. */
+/**
+ * The pages a frame may ask to open by their SLUG, not an id (frame contract
+ * 39): a `kind`'s own page ("Deals" opens the Deals page), which pod admin
+ * routes by its slug (`/kinds/<slug>`) and the desktop by its own object
+ * door (`objectNavTarget("kind", slug)`). A kind is a page of the console,
+ * not an object of the pod's typed `/open` route, so it is not one of
+ * `FRAME_OPEN_KINDS`. The slug is a kind's (`FRAME_OPEN_SLUG`), nothing else.
+ */
+export const FRAME_OPEN_SLUG_KINDS = ["kind"] as const;
+export type FrameOpenSlugKind = (typeof FRAME_OPEN_SLUG_KINDS)[number];
+
+/** A slug a frame may name (`FRAME_OPEN_SLUG_KINDS`): a kind's slug. */
+export const FRAME_OPEN_SLUG = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
+
+/** Frame → host: open this object (or this page, by its slug). */
 export interface FrameOpenMessage {
   type: typeof FRAME_SURFACE_OPEN_TYPE;
-  surface: { kind: "object"; objectKind: FrameOpenKind; objectId: string };
+  surface: {
+    kind: "object";
+    objectKind: FrameOpenKind | FrameOpenSlugKind;
+    objectId: string;
+  };
 }
 
 /**
  * An open message, validated, or null: a kind of `FRAME_OPEN_KINDS` and a
- * uuid, nothing else. Whatever else the frame put on the surface (a `url`, a
- * placement, a space) is dropped, never forwarded.
+ * uuid, or a kind of `FRAME_OPEN_SLUG_KINDS` and a slug, nothing else.
+ * Whatever else the frame put on the surface (a `url`, a placement, a
+ * space) is dropped, never forwarded.
  */
 export function parseFrameOpen(data: unknown): FrameOpenMessage | null {
   if (!data || typeof data !== "object" || Array.isArray(data)) return null;
@@ -226,8 +253,21 @@ export function parseFrameOpen(data: unknown): FrameOpenMessage | null {
     return null;
   }
   const { objectKind, objectId } = surface;
+  if (typeof objectKind !== "string") return null;
+  if ((FRAME_OPEN_SLUG_KINDS as readonly string[]).includes(objectKind)) {
+    if (typeof objectId !== "string" || !FRAME_OPEN_SLUG.test(objectId)) {
+      return null;
+    }
+    return {
+      type: FRAME_SURFACE_OPEN_TYPE,
+      surface: {
+        kind: "object",
+        objectKind: objectKind as FrameOpenSlugKind,
+        objectId,
+      },
+    };
+  }
   if (
-    typeof objectKind !== "string" ||
     !(FRAME_OPEN_KINDS as readonly string[]).includes(objectKind) ||
     !isUuid(objectId)
   ) {

@@ -8,15 +8,16 @@ Read this before you author a capability that calls an outside service. It says 
 
 A tool's `credentialRef` scheme IS its connection kind. The pod resolves exactly these schemes; any other fails at the first call.
 
-| Scheme     | Who holds the secret                                                        | Who can use it                                                                                                                                  | Self-hosted pod                                          | Pick it when                                                       |
-| ---------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------ |
-| `vault://` | The pod's vault, encrypted. The person types the key at install.            | The person who installed it; the capability's own tools run with it, no second grant. With `podWide: true` on a pod-wide install: every member. | Works: offline, no cost, no lock-in.                     | An API key, a token, anything a person can paste. **The default.** |
-| `nango://` | Nango, an OAuth broker, holds and refreshes the tokens. The pod holds none. | Each person connects their own account; a call uses the acting person's latest connection for that provider.                                    | Only with the pod admin's own Nango key.                 | The API needs OAuth (sign in with Google, Slack, Notion).          |
-| `mcp://`   | The MCP server; its auth header comes from a vault entry.                   | Every agent, once an owner approves the server under Settings → MCP Servers.                                                                    | Works (calls go through the pod's intelligence service). | The service already speaks MCP.                                    |
+| Scheme         | Who holds the secret                                                                                                                   | Who can use it                                                                                                                                      | Self-hosted pod                                          | Pick it when                                                            |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `vault://`     | The pod's vault, encrypted. The person types the key at install.                                                                       | The person who installed it; the capability's own tools run with it, no second grant. With `podWide: true` on a pod-wide install: every member.     | Works: offline, no cost, no lock-in.                     | An API key, a token, anything a person can paste. **The default.**      |
+| `nango://`     | Nango, an OAuth broker, holds and refreshes the tokens. The pod holds none.                                                            | Each person connects their own account; a call uses the acting person's latest connection for that provider.                                        | Only with the pod admin's own Nango key.                 | The API needs OAuth (sign in with Google, Slack, Notion).               |
+| `mcp://`       | The MCP server; its auth header comes from a vault entry.                                                                              | Every agent, once an owner approves the server under Settings → MCP Servers.                                                                        | Works (calls go through the pod's intelligence service). | The service already speaks MCP.                                         |
+| `code-host://` | The pod holds none: the Control Plane mints a short token per call from the person's GitHub connection, verified by the Control Plane. | Each person connects GitHub in pod admin; a call uses the acting person's verified connection, narrowed to its repository (read levels for a read). | Not yet (needs a Control Plane).                         | GitHub (`code-host://github`, the only target). Never `nango://github`. |
 
 No credential at all: a know-how capability (instruction skills, `tools: []`). A bridge (Telegram, Discord) or code run on a computer is not a scheme: its token is a `vault://` key (catalog: `telegram-bridge`).
 
-Each scheme runs only some tool kinds: `vault://` → `api`, `provider`, `external`; `nango://` → `provider`, `external`; `mcp://` → `mcp`, `provider`, `external`.
+Each scheme runs only some tool kinds: `vault://` → `api`, `provider`, `external`; `nango://` → `provider`, `external`; `mcp://` → `mcp`, `provider`, `external`; `code-host://` → `provider`, `external`.
 
 ## A. An API key in the vault (the default)
 
@@ -118,7 +119,7 @@ Write it by hand from this example (trimmed from the catalog's `notion`):
 {
   "key": "acme-notion",
   "name": "Acme Notion",
-  "description": "Searches Notion. PRECONDITION: a Nango integration with providerConfigKey 'notion' must exist in the Nango account this pod uses, and each person must connect their Notion account in Settings → Connectors before install.",
+  "description": "Searches Notion. PRECONDITION: a Nango integration with providerConfigKey 'notion' must exist in the Nango account this pod uses, and each person must connect their Notion account (Sources › Add a source) before install.",
   "tools": [
     {
       "name": "notion",
@@ -168,7 +169,7 @@ Write it by hand from this example (trimmed from the catalog's `notion`):
 
 - `credentialRef` is `nango://<providerConfigKey>` and `config.providerConfigKey` repeats it. No `vault`, no key param.
 - **Write the precondition in the capability's `description`:** a Nango integration with that `providerConfigKey` (and the scopes the verbs need) must exist in the Nango account the pod uses, and each person connects their account BEFORE install.
-- **Bring your own Nango key.** A customer cannot add integrations to Synap's managed broker. They create the integration in their OWN Nango account, and the pod admin saves that Nango secret key in the pod's vault (Settings → Connectors). On a pod managed by the control plane that save is refused until the pod runs with `SYNAP_CONNECTOR_BROKER=local`: "This pod's connections are brokered by its control plane, so a local Nango key would bypass the broker. To self-host connectors instead, set SYNAP_CONNECTOR_BROKER=local on the pod." Tell the person that; never promise an integration on the managed broker.
+- **Bring your own Nango key.** A customer cannot add integrations to Synap's managed broker. They create the integration in their OWN Nango account, and the pod admin saves that Nango secret key in the pod's vault (Security). On a pod managed by the control plane that save is refused until the pod runs with `SYNAP_CONNECTOR_BROKER=local`: "This pod's connections are brokered by its control plane, so a local Nango key would bypass the broker. To self-host connectors instead, set SYNAP_CONNECTOR_BROKER=local on the pod." Tell the person that; never promise an integration on the managed broker.
 - No broker at all: the pod has no OAuth of its own yet. Offer an API key (A) when the service has one, or an MCP server (C).
 
 ## C. An MCP server
@@ -190,8 +191,8 @@ Both are optional fields of a `tools[]` entry.
 | Author            | `market.scaffold`, edit the draft, run the checklist below                   | nothing                                                                                                                                                                                                   |
 | Publish           | `market_publish` (call 1 returns `confirm_url`)                              | opens `confirm_url` and confirms; you cannot confirm for them                                                                                                                                             |
 | Install           | `run_capability market.install {slug, kind: "capability"}`: files a proposal | approves it, and types the key in the install form, OR answers your `provide {kind: "secret"}` ask: pass the `vault://<id>` it gives you as the key param (the pod links that secret, it never copies it) |
-| Connect OAuth     | an ask `provide {kind: "connection", service}`                               | signs in to the provider in Settings → Connectors, before install                                                                                                                                         |
-| Bring a Nango key | say what is needed                                                           | the pod admin saves the key in Settings → Connectors                                                                                                                                                      |
+| Connect OAuth     | an ask `provide {kind: "connection", service}`                               | signs in to the provider through the connect link (Sources › Add a source), before install                                                                                                                |
+| Bring a Nango key | say what is needed                                                           | the pod admin saves the key in Security                                                                                                                                                                   |
 
 Never ask for a key in chat or in a `form` ask.
 
@@ -214,10 +215,10 @@ At install (the pod), before anything is written. Every problem is named at once
 
 At the first call (the pod):
 
-- "Unsupported provider scheme. Supported: nango://, vault://, mcp://. Got: <ref>" The install now refuses such a ref, so this comes from a tool installed before that check or made another way: fix the definition and install it again.
+- "Unsupported provider scheme. Supported: nango://, vault://, mcp://, code-host://. Got: <ref>" The install now refuses such a ref, so this comes from a tool installed before that check or made another way: fix the definition and install it again.
 - "Tool kind "<kind>" is not executable for <scheme>://. Expected one of: ..." The tool's `kind` does not fit its scheme (table above).
 - "No connection broker is configured on this pod" No Nango key: the customer brings their own (B).
-- "No connection found for provider "<key>". Ask the user to connect it in Settings → Connectors."
+- "No connection found for provider "<key>". Ask the user to connect it here: <connect link>" (the pod admin's `/accounts/connect?service=<key>`), or "Sources › Add a source" when the pod has no public URL.
 - "Your "<key>" connection needs to be reconnected — its credential could not be refreshed (...)." The person signs in again.
 - "Vault secret "<id>" could not be resolved (missing or deleted)." The key was deleted: get a new one and run `capability.rotate_key`.
 - "Vault grant check failed: ..." An agent used a key that is not the capability's own and holds no grant for it.

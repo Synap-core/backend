@@ -9,12 +9,17 @@
  *   • A session's run line (`sessionRunView`): the live run ("Claude on
  *     devbox · Working since …"), a handed session waiting for its agent to
  *     start ("Starting…"), an ended one (its verdict the mark, its exit code
- *     one rung down), the handed session nobody runs (`agent_not_running`),
+ *     one rung down), the handed session nobody runs (`agent_not_running`:
+ *     its agent's last run on it, when one ran, else "not started yet"),
  *     an open one with no agent on it at all (`unhanded`: one to hand it
  *     to), or nothing (OMIT). A failed holder read is `failed`, never
  *     "nothing".
  *   • An agent's live runs (`liveRunsOf`) and a computer's running agents
  *     (`runningByAgent`), from the same holder on each list row.
+ *   • Why its agent's run cannot run (`cannotRunOf`): the held code of the
+ *     one cannot-run vocabulary the holder's runner carries (`reasonCode`,
+ *     0557), its line, and the ONE pod admin page its door opens
+ *     (`cannotRunDoorHref`; a door with no page here shows the line only).
  *   • Who else could take a session nobody runs, and takes its work
  *     (`handOffCandidates`), which act leads (`notRunningActs`: another
  *     agent when one can take it, else resuming a paused agent in place, else
@@ -26,17 +31,25 @@
  */
 import {
   ROUTE_REFUSAL_REASONS,
+  cannotRunDoor,
+  heldCannotRunCode,
   resolveObjectNoun,
   resolveRouteRefusalLine,
   resolveRunnerStateLabel,
   resolveWaitKindLabel,
+  type CannotRunCode,
+  type CannotRunDoor,
   type RouteRefusalReason,
 } from "@synap-core/types/vocabulary";
+import { navHref } from "../../../lib/console-nav";
 import type { Locale } from "@synap-core/types/i18n";
 import { resolveWaitKindState, type UnitTone } from "@synap-core/types/units";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 
 /** The holder's agent, as the holder names it (`HolderAgent`). */
+/** Who runs a playbook run that names no agent: Synap AI itself. */
+export const EXECUTOR_SYNAP_AI = "Synap AI, for this playbook";
+
 export interface HolderAgentLike {
   agentUserId: string;
   name: string | null;
@@ -52,6 +65,10 @@ export interface HolderRunnerLike {
   lastSeenAt: string | null;
   exitCode?: string | null;
   verdict?: string | null;
+  /** Why, with the verdict (the run's own words); absent on an older pod. */
+  verdictReason?: string | null;
+  /** Why it cannot run: a held cannot-run code (0557); absent on an older pod. */
+  reasonCode?: string | null;
   /** It replaced an earlier run of the session by its claim (the run fence); absent = none. */
   tookOver?: {
     epoch: number | null;
@@ -72,6 +89,16 @@ export interface HolderLike {
   since: string | null;
   agent: HolderAgentLike | null;
   runner: HolderRunnerLike | null;
+  /**
+   * The session's newest playbook run, when it ran more recently than the
+   * agent's runner: who actually runs it. The `agent` stays the one it was
+   * handed to. Absent on an older pod.
+   */
+  executor?: {
+    agentUserId: string | null;
+    name: string | null;
+    status: string;
+  };
 }
 
 export type HolderSectionLike =
@@ -88,6 +115,17 @@ export interface RunAgent {
 export interface RunComputer {
   id: string | null;
   name: string;
+}
+
+/** How an agent's run on the session ended, as the holder's runner said it. */
+export interface LastRun {
+  endedAt: string | null;
+  /** Its verdict token (`RUN_VERDICTS`: done, blocked, failed); null = it said none. */
+  verdict: string | null;
+  /** Why, with the verdict, in the run's own words; null = it said none. */
+  reason: string | null;
+  /** Its exit code or signal, as it said it; null = it said none. */
+  exitCode: string | null;
 }
 
 export type SessionRunView =
@@ -113,16 +151,11 @@ export type SessionRunView =
        */
       tookOver?: { epoch: number; computer: string | null; stoppedAt: string };
     }
-  | {
+  | ({
       kind: "ended";
       agent: RunAgent;
       computer: RunComputer | null;
-      endedAt: string | null;
-      /** Its verdict token (`RUN_VERDICTS`: done, blocked, failed); null = it said none. */
-      verdict: string | null;
-      /** Its exit code or signal, as it said it; null = it said none. */
-      exitCode: string | null;
-    }
+    } & LastRun)
   /** Handed, no run of it yet: its agent and "Starting…". */
   | {
       kind: "starting";
@@ -138,7 +171,61 @@ export type SessionRunView =
       /** "Agent not running" (the wait kind's word). */
       label: string;
       since: string | null;
+      /**
+       * Its agent's newest run on the session, ended: it WAS picked up, and
+       * this is how that run ended. null = no run of it ever (handed, not
+       * started yet).
+       */
+      lastRun: LastRun | null;
+      /** Why that run cannot run (`cannotRunOf`); null = not known. */
+      cannotRun: CannotRunWhy | null;
     };
+
+/** Why a run cannot run: its held code, and the page that clears it here (null = none). */
+export interface CannotRunWhy {
+  code: CannotRunCode;
+  href: string | null;
+}
+
+/** The anchor of the review settings' "agents may push to GitHub" card. */
+export const GITHUB_PUSH_ANCHOR = "github-push";
+
+/**
+ * THE pod admin page each cannot-run door opens (`CANNOT_RUN_DOORS`, keys,
+ * never URLs). Exhaustive on purpose: a new door decides here whether pod
+ * admin has its page; null = none yet, and the reason shows its line with
+ * no button (never a dead link).
+ */
+const CANNOT_RUN_DOOR_PAGES: Record<CannotRunDoor, (() => string) | null> = {
+  "pod-admin:settings/review#github-push": () =>
+    `${navHref("settings")}#${GITHUB_PUSH_ANCHOR}`,
+  "pod-admin:code-host/connect": null,
+  "pod-admin:settings/control-plane": null,
+  "pod-admin:settings/updates": () => navHref("updates"),
+  "cp:mint-enabled": null,
+  // Handing a session to another agent is done on the session, not on a
+  // settings page.
+  "session:hand-off": null,
+};
+
+/** The page a cannot-run door opens in pod admin, or null when it has none. */
+export function cannotRunDoorHref(door: unknown): string | null {
+  if (typeof door !== "string" || !Object.hasOwn(CANNOT_RUN_DOOR_PAGES, door))
+    return null;
+  return CANNOT_RUN_DOOR_PAGES[door as CannotRunDoor]?.() ?? null;
+}
+
+/**
+ * Why a run cannot run, from the code the pod read (a runner's `reasonCode`,
+ * a needs-you row's `notRunningAgent.cannotRun.code`): a HELD code of the
+ * vocabulary and its page, else null (unknown or transient: nothing to say
+ * beyond "Agent not running").
+ */
+export function cannotRunOf(code: unknown): CannotRunWhy | null {
+  const held = heldCannotRunCode(code);
+  if (!held) return null;
+  return { code: held, href: cannotRunDoorHref(cannotRunDoor(held)) };
+}
 
 function runAgent(a: HolderAgentLike): RunAgent {
   return {
@@ -153,6 +240,16 @@ function runComputer(a: HolderAgentLike): RunComputer | null {
     : null;
 }
 
+/** How the holder's runner ended (it is not live). */
+function lastRunOf(runner: HolderRunnerLike): LastRun {
+  return {
+    endedAt: runner.stateSince ?? runner.lastSeenAt,
+    verdict: runner.verdict?.trim() || null,
+    reason: runner.verdictReason?.trim() || null,
+    exitCode: runner.exitCode?.trim() || null,
+  };
+}
+
 /** A session's run line (see the header). */
 export function sessionRunView(
   section: HolderSectionLike | null | undefined,
@@ -162,6 +259,18 @@ export function sessionRunView(
   if (!section || section.status !== "ok") return { kind: "failed" };
   const { holder } = section;
   const agent = holder.agent;
+  // A playbook run turning under its own executor: it is who runs it, by the
+  // name the run carries, else "Synap AI, for this playbook".
+  const executor = holder.executor;
+  const whoRuns = (a: HolderAgentLike): RunAgent =>
+    executor
+      ? {
+          id: executor.agentUserId ?? "synap-ai",
+          name:
+            executor.name?.trim() ||
+            (executor.agentUserId ? runAgent(a).name : EXECUTOR_SYNAP_AI),
+        }
+      : runAgent(a);
   if (!agent)
     return open && holder.kind === "nobody" && holder.reason === "no_agent"
       ? { kind: "unhanded" }
@@ -169,21 +278,42 @@ export function sessionRunView(
   if (holder.waitKind === "agent_not_running") {
     return {
       kind: "not_running",
-      agent: runAgent(agent),
-      computer: runComputer(agent),
+      agent: whoRuns(agent),
+      computer: executor ? null : runComputer(agent),
+      tone: resolveWaitKindState(holder.waitKind).tone,
+      label: resolveWaitKindLabel(holder.waitKind),
+      since: holder.since,
+      // The holder names the agent's newest runner on the session (THE
+      // holder read keeps it for the agent it names): a run that ended is
+      // history to tell, never "nothing has picked it up" (finding 86dca58d).
+      lastRun:
+        holder.runner && !holder.runner.live ? lastRunOf(holder.runner) : null,
+      // Why that run cannot run (0557), when its runner carries a held code.
+      cannotRun:
+        holder.runner && !holder.runner.live
+          ? cannotRunOf(holder.runner.reasonCode)
+          : null,
+    };
+  }
+  const runner = holder.runner;
+  // The run waits on the person's answer: its executor is live, asking.
+  if (executor && !runner && holder.waitKind === "answer") {
+    return {
+      kind: "live",
+      agent: whoRuns(agent),
+      computer: null,
       tone: resolveWaitKindState(holder.waitKind).tone,
       label: resolveWaitKindLabel(holder.waitKind),
       since: holder.since,
     };
   }
-  const runner = holder.runner;
   if (!runner) {
     // Working by the roster's live rule, with no runner row to name.
     if (holder.waitKind === "agent_work") {
       return {
         kind: "live",
-        agent: runAgent(agent),
-        computer: runComputer(agent),
+        agent: whoRuns(agent),
+        computer: executor ? null : runComputer(agent),
         tone: resolveWaitKindState(holder.waitKind).tone,
         label: resolveWaitKindLabel(holder.waitKind),
         since: holder.since,
@@ -194,19 +324,19 @@ export function sessionRunView(
     if (open && holder.waitKind === "agent_stopped") {
       return {
         kind: "starting",
-        agent: runAgent(agent),
-        computer: runComputer(agent),
+        agent: whoRuns(agent),
+        computer: executor ? null : runComputer(agent),
         tone: resolveWaitKindState("agent_work").tone,
       };
     }
     return { kind: "none" };
   }
   if (runner.live) {
-    const computer = runComputer(agent);
+    const computer = executor ? null : runComputer(agent);
     const took = runner.tookOver;
     return {
       kind: "live",
-      agent: runAgent(agent),
+      agent: whoRuns(agent),
       computer,
       tone: resolveWaitKindState(holder.waitKind).tone,
       label:
@@ -226,11 +356,9 @@ export function sessionRunView(
   }
   return {
     kind: "ended",
-    agent: runAgent(agent),
-    computer: runComputer(agent),
-    endedAt: runner.stateSince ?? runner.lastSeenAt,
-    verdict: runner.verdict?.trim() || null,
-    exitCode: runner.exitCode?.trim() || null,
+    agent: whoRuns(agent),
+    computer: executor ? null : runComputer(agent),
+    ...lastRunOf(runner),
   };
 }
 

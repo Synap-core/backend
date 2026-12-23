@@ -261,7 +261,12 @@ vi.mock("../../../services/external-user-mapping.js", () => ({
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
-import { ProfileResolutionService, db } from "@synap/database";
+import {
+  ProfileResolutionService,
+  db,
+  findUserDefaultWorkspaceId,
+  runWithGrant,
+} from "@synap/database";
 // Registers the grant read provider the database floors call (as the API does
 // at load) — otherwise a scoped grant reads deny-all, not narrowed.
 import "../../../access/grant-read.js";
@@ -271,6 +276,7 @@ import { grantDenialCodeMiddleware } from "../_middleware/grant-denial-code.js";
 import { registerCaptureRoutes } from "./capture.js";
 import { materializeCompositeGraph } from "../../../utils/materialize-composite.js";
 import { dryRunCaptureGraph } from "../../../services/capture-agent/submit-capture-graph.js";
+import { fenceCaptureGraphOperations } from "../../../services/capture-agent/fenced-capture-graph.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 
 const BASIC =
@@ -336,6 +342,20 @@ const KEYS = {
   },
   /** "Full access" ticked in CRM: a `*` pinned to one space is still fenced. */
   crmStar: { id: randomUUID(), permissions: ["*"], workspaceIds: [CRM] },
+  /**
+   * A connected AI's key: limited by its verbs, not to a space (the AI
+   * preset's shape). Fenced all the same: it files nothing pod-wide.
+   */
+  verbsOnly: {
+    id: randomUUID(),
+    permissions: [
+      "entity.*.read",
+      "entity.*.create",
+      "relation.create",
+      "document.create",
+    ],
+    workspaceIds: null,
+  },
 } satisfies Record<string, Key>;
 type KeyName = keyof typeof KEYS;
 
@@ -404,7 +424,7 @@ beforeAll(async () => {
         AGENT,
         OWNER,
         `{${k.permissions.join(",")}}`,
-        `{${k.workspaceIds.join(",")}}`,
+        k.workspaceIds ? `{${k.workspaceIds.join(",")}}` : null,
       ]
     );
   }
@@ -546,6 +566,30 @@ describe("a key limited to CRM files a whole plan inside CRM", () => {
   });
 });
 
+describe("a graph no space was named or inferred for (finding 86b0b2c3)", () => {
+  it("from a fenced key lands in the person's default space, said on the receipt, never refused", async () => {
+    // Before: 403 "A key limited to spaces captures into one of its spaces"
+    // on every linked capture, even on a pod with one space to file into.
+    const fallback = await findUserDefaultWorkspaceId(db, OWNER);
+    expect(fallback).not.toBeNull();
+    const res = await post("verbsOnly", {
+      entities: [
+        { ref: "ada", profileSlug: "person", title: "Ada Lovelace" },
+        { ref: "bob", profileSlug: "person", title: "Bob Byron" },
+      ],
+    });
+    const body = await json(res);
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    expect(h.filed).toHaveLength(1);
+    expect(h.filed[0]!.workspaceId).toBe(fallback);
+    for (const op of opsOf(h.filed[0]).filter((o) => o.op === "create_entity"))
+      expect(op.targetWorkspaceId).toBe(fallback);
+    expect((body.placement as { workspaceId?: string }).workspaceId).toBe(
+      fallback
+    );
+  });
+});
+
 describe("a step outside CRM is refused at filing, named, with its class", () => {
   const expectRefused = async (
     key: KeyName,
@@ -610,6 +654,223 @@ describe("a step outside CRM is refused at filing, named, with its class", () =>
     );
   });
 
+  it("a skill, an automation or a new playbook, even in CRM for a `*` pinned to CRM: it would run as the person (decision 15d8816a)", async () => {
+    const out = await expectRefused(
+      "crmStar",
+      {
+        workspaceId: CRM,
+        entities: [{ ref: "ada", profileSlug: "person", title: "Ada" }],
+        skills: [
+          {
+            ref: "style",
+            name: "Call style",
+            slug: "crm/call-style",
+            body: "Keep calls short.",
+            scope: "workspace",
+          },
+        ],
+      },
+      "create_skill"
+    );
+    expect(String(out.error)).toContain("cannot file a skill");
+    const grant = {
+      scopes: [{ permissions: ["*"], workspaceIds: [CRM] }],
+      clientId: null,
+    } as unknown as Parameters<typeof fenceCaptureGraphOperations>[2];
+    for (const op of [
+      "create_automation",
+      "update_automation",
+      "create_playbook",
+      "update_skill",
+    ])
+      await expect(
+        fenceCaptureGraphOperations(
+          [{ op, ref: "x", automationId: randomUUID() } as never],
+          { workspaceId: CRM, bindingCount: 0 },
+          grant
+        ),
+        op
+      ).rejects.toMatchObject({ code: "FORBIDDEN", step: { op } });
+  });
+
+  // Review 8a3cf0d7: the plan and the direct doors read ONE rule for these
+  // six acts (the gate's rung 0, `FENCED_KEY_NEVER_FILES`). Rules out a fork
+  // in either direction: a plan filing what the door refuses, or refusing
+  // the playbook step edit the CRM and Content Studio make through the door.
+  it("files a skill, automation or playbook step exactly when its direct door would (one rule, six acts)", async () => {
+    const pbCrm = randomUUID();
+    const pbBrand = randomUUID();
+    await q(
+      `insert into playbooks (id, created_by, workspace_id, name, goal_template) values ($1, $3, $4, 'Follow up', 'Follow up'), ($2, $3, $5, 'Brand review', 'Brand review')`,
+      [pbCrm, pbBrand, OWNER, CRM, BRAND]
+    );
+    const grant = {
+      scopes: [
+        {
+          permissions: [
+            "skill.create",
+            "skill.update",
+            "automation.create",
+            "automation.update",
+            "playbook.create",
+            "playbook.update",
+          ],
+          workspaceIds: [CRM],
+        },
+      ],
+      clientId: null,
+    } as unknown as Parameters<typeof fenceCaptureGraphOperations>[2];
+    const { grantWriteDenial } =
+      await import("../../../utils/grant-write-check.js");
+    const acts = [
+      {
+        op: "create_skill",
+        subjectType: "skill",
+        action: "create",
+        where: CRM,
+      },
+      {
+        op: "update_skill",
+        subjectType: "skill",
+        action: "update",
+        where: CRM,
+        skillId: randomUUID(),
+      },
+      {
+        op: "create_automation",
+        subjectType: "automation",
+        action: "create",
+        where: CRM,
+      },
+      {
+        op: "update_automation",
+        subjectType: "automation",
+        action: "update",
+        where: CRM,
+        automationId: randomUUID(),
+      },
+      {
+        op: "create_playbook",
+        subjectType: "playbook",
+        action: "create",
+        where: CRM,
+      },
+      {
+        op: "update_playbook",
+        subjectType: "playbook",
+        action: "update",
+        where: CRM,
+        playbookId: pbCrm,
+      },
+      {
+        op: "update_playbook",
+        subjectType: "playbook",
+        action: "update",
+        where: BRAND,
+        playbookId: pbBrand,
+      },
+    ] as const;
+    const verdicts: string[] = [];
+    for (const { subjectType, action, where, ...step } of acts) {
+      const door =
+        (await grantWriteDenial(
+          { subjectType, action, workspaceId: where },
+          grant as never
+        )) === null;
+      const plan = await fenceCaptureGraphOperations(
+        [{ ...step, ref: "x", patch: { name: "Renamed" } } as never],
+        { workspaceId: CRM, bindingCount: 0 },
+        grant
+      ).then(
+        () => true,
+        () => false
+      );
+      expect(plan, `${step.op} in ${where === CRM ? "CRM" : "BRAND"}`).toBe(
+        door
+      );
+      verdicts.push(`${step.op}:${plan ? "files" : "refused"}`);
+    }
+    // And the rule itself: only a playbook's change, where the key may write.
+    expect(verdicts).toEqual([
+      "create_skill:refused",
+      "update_skill:refused",
+      "create_automation:refused",
+      "update_automation:refused",
+      "create_playbook:refused",
+      "update_playbook:files",
+      "update_playbook:refused",
+    ]);
+  });
+
+  // Founder, 22 Dec 2026: a key NOT limited to spaces (the AI preset's shape)
+  // files these steps in a plan exactly when its direct door would. Before,
+  // the plan refused them for any fenced key ("A key limited to spaces cannot
+  // file a playbook") while `synap_create_playbook` filed the same playbook.
+  it("a key not limited to spaces files them as its direct door does (pod-wide grant)", async () => {
+    const pbBrand = randomUUID();
+    await q(
+      `insert into playbooks (id, created_by, workspace_id, name, goal_template) values ($1, $2, $3, 'Brand review', 'Brand review')`,
+      [pbBrand, OWNER, BRAND]
+    );
+    const grant = {
+      scopes: [
+        {
+          permissions: [
+            "skill.create",
+            "skill.update",
+            "automation.create",
+            "automation.update",
+            "playbook.create",
+            "playbook.update",
+          ],
+          workspaceIds: null,
+        },
+      ],
+      clientId: null,
+    } as unknown as Parameters<typeof fenceCaptureGraphOperations>[2];
+    const { grantWriteDenial } =
+      await import("../../../utils/grant-write-check.js");
+    const acts = [
+      { op: "create_skill", subjectType: "skill", action: "create" },
+      {
+        op: "update_skill",
+        subjectType: "skill",
+        action: "update",
+        skillId: randomUUID(),
+      },
+      { op: "create_automation", subjectType: "automation", action: "create" },
+      {
+        op: "update_automation",
+        subjectType: "automation",
+        action: "update",
+        automationId: randomUUID(),
+      },
+      { op: "create_playbook", subjectType: "playbook", action: "create" },
+      {
+        op: "update_playbook",
+        subjectType: "playbook",
+        action: "update",
+        playbookId: pbBrand,
+      },
+    ] as const;
+    for (const { subjectType, action, ...step } of acts) {
+      const door =
+        (await grantWriteDenial(
+          { subjectType, action, workspaceId: CRM },
+          grant as never
+        )) === null;
+      expect(door, `${step.op}: its direct door files it`).toBe(true);
+      await expect(
+        fenceCaptureGraphOperations(
+          [{ ...step, ref: "x", patch: { name: "Renamed" } } as never],
+          { workspaceId: CRM, bindingCount: 0 },
+          grant
+        ),
+        step.op
+      ).resolves.toBeUndefined();
+    }
+  });
+
   it("a session the key's grant does not allow, in CRM", async () => {
     const out = await expectRefused(
       "crmRecords",
@@ -617,6 +878,64 @@ describe("a step outside CRM is refused at filing, named, with its class", () =>
       "create_session"
     );
     expect(String(out.error)).toContain("session.create");
+  });
+});
+
+describe("the dry run runs the fence filing runs (22 Dec 2026)", () => {
+  // Before, `validate: true` answered `valid` for a plan whose real send was
+  // refused by the fence: the dry run never ran it.
+  const skillPlan = {
+    skills: [
+      {
+        ref: "style",
+        name: "Call style",
+        slug: "crm/call-style",
+        body: "Keep calls short.",
+        scope: "workspace",
+      },
+    ],
+  };
+  it("names the step a key limited to spaces may not file", async () => {
+    const grant = {
+      scopes: [{ permissions: ["*"], workspaceIds: [CRM] }],
+      clientId: null,
+    } as never;
+    const checked = await runWithGrant(grant, () =>
+      dryRunCaptureGraph(db as never, {
+        userId: OWNER,
+        workspaceId: CRM,
+        entities: [],
+        relations: [],
+        plan: skillPlan as never,
+      })
+    );
+    expect(checked.planProblems).toEqual([
+      expect.objectContaining({
+        op: "create_skill",
+        ref: "style",
+        message: expect.stringContaining("cannot file a skill"),
+      }),
+    ]);
+  });
+
+  it("finds nothing to refuse for a key not limited to spaces", async () => {
+    const grant = {
+      scopes: [{ permissions: ["skill.create"], workspaceIds: null }],
+      clientId: null,
+    } as never;
+    const checked = await runWithGrant(grant, () =>
+      dryRunCaptureGraph(db as never, {
+        userId: OWNER,
+        workspaceId: CRM,
+        entities: [],
+        relations: [],
+        plan: skillPlan as never,
+      })
+    );
+    expect(
+      checked.planProblems.filter((p) => /limited to spaces/.test(p.message))
+    ).toEqual([]);
+    expect(checked.fenceRefusal).toBeUndefined();
   });
 });
 

@@ -2,7 +2,9 @@
  * Inbound webhook sources (0362) on a real `webhook_subscriptions` table
  * (PGlite, with the migration's own CHECK and unique index):
  *   - a source is an `inbound` row with no url and no event types; its secret
- *     comes back ONCE (create, replace), never from a list;
+ *     comes back ONCE (create, replace), never from a list, and is kept in
+ *     the creator's vault, never on the row (0562: the vault cases live in
+ *     `inbound-source.vault.pglite.test.ts`);
  *   - one source per (space, name): a second create is a 409;
  *   - an automation's DECLARED source (`triggerConfig.webhookSource.name`)
  *     binds to the space's source of that name when it exists, and NEVER
@@ -18,12 +20,16 @@ import { dirname, resolve } from "node:path";
 
 vi.setConfig({ testTimeout: 120_000 });
 
-const h = vi.hoisted(() => ({
-  client: null as null | {
-    exec: (sql: string) => Promise<unknown>;
-    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
-  },
-}));
+const h = vi.hoisted(() => {
+  // A source's secret goes into the vault, which encrypts with this key.
+  process.env.VAULT_SERVER_KEY = "ef".repeat(32);
+  return {
+    client: null as null | {
+      exec: (sql: string) => Promise<unknown>;
+      query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+    },
+  };
+});
 
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -41,47 +47,28 @@ import {
   listInboundWebhookSources,
   rotateInboundWebhookSecret,
 } from "./inbound-source.js";
+import * as schema from "@synap/database/schema";
+import { pgliteSchemaDdl } from "../../__tests__/pglite-ddl.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const M0362 = readFileSync(
-  resolve(
-    HERE,
-    "../../../../database/migrations/0362_webhook_subscriptions_direction.sql"
-  ),
-  "utf8"
-);
+const migration = (file: string) =>
+  readFileSync(resolve(HERE, "../../../../database/migrations", file), "utf8");
 
 const WS1 = "00000000-0000-4000-8000-0000000000a1";
 const WS2 = "00000000-0000-4000-8000-0000000000a2";
 
 beforeAll(async () => {
   process.env.PUBLIC_URL = "https://pod.example.test/";
-  await h.client!.exec(`
-    CREATE TABLE "webhook_subscriptions" (
-      "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      "user_id" text NOT NULL,
-      "name" text NOT NULL,
-      "url" text NOT NULL,
-      "event_types" text[] NOT NULL,
-      "secret" text NOT NULL,
-      "active" boolean NOT NULL DEFAULT true,
-      "retry_config" jsonb DEFAULT '{"maxRetries":3}',
-      "created_at" timestamp with time zone NOT NULL DEFAULT now(),
-      "last_triggered_at" timestamp with time zone,
-      "workspace_id" uuid,
-      "api_key_id" uuid
-    );`);
-  await h.client!.exec(M0362);
-  // What a created source binds (only the columns the bind reads and writes).
-  await h.client!.exec(`
-    CREATE TABLE "automations" (
-      "id" uuid PRIMARY KEY,
-      "workspace_id" uuid,
-      "trigger_type" text NOT NULL,
-      "trigger_config" jsonb NOT NULL DEFAULT '{}',
-      "version" integer NOT NULL DEFAULT 1,
-      "updated_at" timestamp with time zone
-    );`);
+  await h.client!.exec(
+    pgliteSchemaDdl([
+      schema.webhookSubscriptions,
+      schema.secrets,
+      schema.automations,
+    ])
+  );
+  // The CHECKs and the one-source-per-name index, as the migrations write them.
+  await h.client!.exec(migration("0362_webhook_subscriptions_direction.sql"));
+  await h.client!.exec(migration("0562_webhook_subscriptions_secret_ref.sql"));
 });
 
 const row = async (id: string) =>
@@ -90,10 +77,11 @@ const row = async (id: string) =>
       direction: string;
       url: string | null;
       event_types: string[];
-      secret: string;
+      secret: string | null;
+      secret_ref: string | null;
       user_id: string;
     }>(
-      `SELECT direction, url, event_types, secret, user_id FROM webhook_subscriptions WHERE id = $1`,
+      `SELECT direction, url, event_types, secret, secret_ref, user_id FROM webhook_subscriptions WHERE id = $1`,
       [id]
     )
   ).rows[0]!;
@@ -117,7 +105,8 @@ describe("inbound webhook sources", () => {
       direction: "inbound",
       url: null,
       event_types: [],
-      secret,
+      secret: null,
+      secret_ref: expect.stringMatching(/^vault:\/\//),
       user_id: "u-1",
     });
     const listed = await listInboundWebhookSources(WS1);
@@ -137,17 +126,22 @@ describe("inbound webhook sources", () => {
 
   it("replacing the secret returns a new one once; another space cannot reach the row", async () => {
     const [source] = await listInboundWebhookSources(WS1);
-    const before = (await row(source!.id)).secret;
+    const ref = (await row(source!.id)).secret_ref!;
+    const sealed = async () =>
+      (
+        await h.client!.query<{ encrypted_data: string }>(
+          `SELECT encrypted_data FROM secrets WHERE id = $1`,
+          [ref.replace(/^vault:\/\//, "")]
+        )
+      ).rows[0]!.encrypted_data;
+    const before = await sealed();
     await expect(
       rotateInboundWebhookSecret({ id: source!.id, workspaceId: WS2 })
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
-    expect((await row(source!.id)).secret).toBe(before);
-    const { secret } = await rotateInboundWebhookSecret({
-      id: source!.id,
-      workspaceId: WS1,
-    });
-    expect(secret).not.toBe(before);
-    expect((await row(source!.id)).secret).toBe(secret);
+    expect(await sealed()).toBe(before);
+    await rotateInboundWebhookSecret({ id: source!.id, workspaceId: WS1 });
+    expect(await sealed()).not.toBe(before);
+    expect((await row(source!.id)).secret_ref).toBe(ref);
   });
 });
 

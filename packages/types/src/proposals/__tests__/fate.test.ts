@@ -3,7 +3,11 @@ import {
   FATE_COPY,
   PROPOSAL_WAIT_REASONS,
   REVIEW_LATER_AFTER_DAYS,
+  UNANSWERED_REQUEST_ENDS_AFTER_DAYS,
+  agesOutUnanswered,
+  fateEndsAt,
   fateEndsWithSession,
+  unansweredEndsAt,
   isReviewLater,
   isOutboundSendProposal,
   isSessionBoundDraft,
@@ -81,7 +85,88 @@ describe("proposalFate — each row names the rule it rules out", () => {
       since: new Date(
         Date.parse(createdAt) + REVIEW_LATER_AFTER_DAYS * DAY
       ).toISOString(),
+      endsAt: new Date(
+        Date.parse(createdAt) + UNANSWERED_REQUEST_ENDS_AFTER_DAYS * DAY
+      ).toISOString(),
     });
+  });
+
+  it("an ageing request carries ONE end time: its last touch plus 14 days; a gate, a request something waits on and an access question carry none", () => {
+    const createdAt = at(2 * DAY);
+    expect(proposalFate(row({ createdAt }))).toEqual({
+      kind: "until_decided",
+      endsAt: new Date(Date.parse(createdAt) + 14 * DAY).toISOString(),
+    });
+    // A revision restarts the clock.
+    const revised = at(DAY);
+    expect(
+      fateEndsAt(proposalFate(row({ createdAt, lastRevisedAt: revised })))
+    ).toBe(new Date(Date.parse(revised) + 14 * DAY).toISOString());
+    expect(
+      proposalFate(row({ createdAt, proposalType: "playbook.stage_gate" }))
+    ).toEqual({ kind: "until_decided" });
+    expect(proposalFate(row({ createdAt, waits: true }))).toEqual({
+      kind: "until_decided",
+    });
+    expect(
+      agesOutUnanswered({
+        proposalClass: "objectWork",
+        proposalType: "update",
+        waits: true,
+      })
+    ).toBe(false);
+    expect(proposalFate(row({ createdAt, proposalClass: "access" }))).toEqual({
+      kind: "until_decided",
+    });
+    expect(
+      unansweredEndsAt({
+        proposalClass: "objectWork",
+        proposalType: "update",
+        createdAt: "nope",
+      })
+    ).toBeNull();
+  });
+
+  // Review 8a3cf0d7: the fate ignored a Later the sweep counts, so a row read
+  // "expired" while the pod kept it a week longer.
+  it("the end of the newest Later is a touch too: the clock the sweep applies", () => {
+    const createdAt = at(10 * DAY);
+    const backFromLater = new Date(NOW + 7 * DAY).toISOString();
+    const fate = proposalFate(
+      row({ createdAt, lastSetAsideUntil: backFromLater })
+    );
+    expect(fate.kind).toBe("review_later");
+    expect(fateEndsAt(fate)).toBe(
+      new Date(Date.parse(backFromLater) + 14 * DAY).toISOString()
+    );
+    // The latest touch wins, whichever it is; an unreadable one is ignored.
+    expect(
+      unansweredEndsAt({
+        proposalClass: "objectWork",
+        proposalType: "update",
+        createdAt,
+        lastRevisedAt: at(DAY),
+        lastSetAsideUntil: at(5 * DAY),
+      })
+    ).toBe(new Date(NOW - DAY + 14 * DAY).toISOString());
+    expect(
+      unansweredEndsAt({
+        proposalClass: "objectWork",
+        proposalType: "update",
+        createdAt,
+        lastSetAsideUntil: "nope",
+      })
+    ).toBe(new Date(Date.parse(createdAt) + 14 * DAY).toISOString());
+    // Something waits on it: no end, whatever its touches.
+    expect(
+      unansweredEndsAt({
+        proposalClass: "objectWork",
+        proposalType: "update",
+        createdAt,
+        lastSetAsideUntil: backFromLater,
+        waits: true,
+      })
+    ).toBeNull();
   });
 
   // Finding fee32117: five LinkedIn messages waited 21 days out of the count.
@@ -92,7 +177,12 @@ describe("proposalFate — each row names the rule it rules out", () => {
       createdAt: at(21 * DAY),
     });
     expect(isOutboundSendProposal(send.proposalType)).toBe(true);
-    expect(proposalFate(send)).toEqual({ kind: "until_decided" });
+    expect(proposalFate(send)).toEqual({
+      kind: "until_decided",
+      endsAt: new Date(
+        Date.parse(send.createdAt as string) + 14 * DAY
+      ).toISOString(),
+    });
     expect(isReviewLater(send)).toBe(false);
     // The discriminating row: identical but for its type.
     expect(proposalFate({ ...send, proposalType: "update" }).kind).toBe(

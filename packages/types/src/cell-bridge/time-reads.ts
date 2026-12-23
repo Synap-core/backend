@@ -10,6 +10,7 @@
  * a read of time is always bounded, so the `events` hypertable plans and scans
  * only the chunks of the window.
  */
+import { DURATIONS } from "../time/durations.js";
 
 const recordOf = (v: unknown): Record<string, unknown> =>
   v && typeof v === "object" && !Array.isArray(v)
@@ -50,12 +51,15 @@ function listOf(value: unknown, what: string): unknown[] {
  */
 export const TIME_READ_CAPS = Object.freeze({
   happened: Object.freeze({
-    wideDays: 31,
-    narrowedDays: 93,
-    namedDays: 366,
+    wideDays: DURATIONS.readCapMonth.days,
+    narrowedDays: DURATIONS.readCapQuarter.days,
+    namedDays: DURATIONS.readCapYear.days,
     namedMax: 50,
   }),
-  dated: Object.freeze({ wideDays: 93, narrowedDays: 366 }),
+  dated: Object.freeze({
+    wideDays: DURATIONS.readCapQuarter.days,
+    narrowedDays: DURATIONS.readCapYear.days,
+  }),
   priorSettledRunDays: 7,
 });
 
@@ -96,6 +100,12 @@ export interface HappenedWindowScope {
   sessionId?: boolean;
   /** Whether it names exact event types (`types`). */
   types?: boolean;
+  /**
+   * Whether it reads one PROJECT (`projectId`: its filed records and its
+   * sessions). A project is a BROAD scope: it never widens the window by
+   * itself; named types or subjects inside it still do.
+   */
+  projectId?: boolean;
 }
 
 /**
@@ -211,6 +221,11 @@ export interface EventsWindowAnswer {
   items: EventsWindowItem[];
   /** Pass back as `cursor` for the next (older) page; null on the last. */
   nextCursor: string | null;
+  /**
+   * `"scope"`: the read's scope (a project's records and sessions) held more
+   * things than one read names; the page covers the first of them only.
+   */
+  truncated?: "scope";
 }
 
 /**

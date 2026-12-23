@@ -9,11 +9,16 @@
  * Asserted (each row rules out a rule that would pass the others):
  *   - with the person's rule, their agent's run starts at once, born accepted
  *     under that rule (rules out "the rule never reaches the hold");
- *   - without it, the same run waits as the person's draft (control);
- *   - another member's agent in the same space is not covered: its run waits
- *     as that member's draft (rules out "any agent in the scope", S5/D2);
+ *   - without it, the same run is SAFE (pod data, the pod's AI, nothing
+ *     nested: founder decision 6207d8da, 22 Dec 2026) and starts at once too,
+ *     born accepted as a safe run, under no rule (control);
+ *   - `draft: true` keeps it the person's draft, rule or not;
+ *   - another member's agent in the same space is not covered: its run
+ *     starts only as a safe run, under no rule of the person's (rules out
+ *     "any agent in the scope", S5/D2);
  *   - `forSubject` says a playbook declaring a capability is not eligible,
- *     and its run is held with that reason on the draft (C4, C8).
+ *     and its run is held with that reason on the draft (C4, C8); with no
+ *     rule it is held too: declaring a tool is never safe.
  *
  * Stubbed: the executor (records the dispatch), notifications, realtime, the
  * capability registry read, the read-only and audit middleware.
@@ -40,6 +45,8 @@ const h = vi.hoisted(() => ({
   dispatched: [] as Array<{ ref: string }>,
   /** What the REAL governance gate answered the run door, last call. */
   perm: null as unknown,
+  /** What the stubbed capability registry lists. */
+  caps: [] as unknown[],
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -119,7 +126,7 @@ vi.mock(
   "../services/capabilities/capability-registry.js",
   async (importOriginal) => ({
     ...(await importOriginal<Record<string, unknown>>()),
-    listCapabilities: async () => [],
+    listCapabilities: async () => h.caps,
   })
 );
 
@@ -141,6 +148,8 @@ const WS = randomUUID();
 const PB = randomUUID();
 /** Declares a capability (`gmail`): never pre-approvable. */
 const PB_TOOLS = randomUUID();
+/** Names two verbs of one capability: one that reads, one that sends. */
+const PB_NEEDS = randomUUID();
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -167,7 +176,12 @@ const asPerson = (userId = PERSON) =>
     workspaceId: WS,
   } as unknown as Context);
 /** An agent's launch as its doors make it: the person's call naming the agent. */
-const agentRun = (userId: string, agentUserId: string, playbookId: string) =>
+const agentRun = (
+  userId: string,
+  agentUserId: string,
+  playbookId: string,
+  extra: { draft?: boolean } = {}
+) =>
   playbooksRouter
     .createCaller({
       authenticated: true,
@@ -175,7 +189,7 @@ const agentRun = (userId: string, agentUserId: string, playbookId: string) =>
       agentUserId,
       workspaceId: WS,
     } as unknown as Context)
-    .run({ playbookId, agentUserId });
+    .run({ playbookId, agentUserId, ...extra });
 
 const triageOf = async (sessionId: string) =>
   (
@@ -212,9 +226,13 @@ beforeAll(async () => {
     `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'owner'), ($1, $3, 'owner'), ($1, $4, 'editor'), ($1, $5, 'editor')`,
     [WS, PERSON, OTHER, AGENT, OTHER_AGENT]
   );
+  await q(
+    `insert into capability_intents (slug, effect, statement) values ('look.up', 'read', 'looks'), ('hand.over', 'act', 'hands')`
+  );
   for (const [id, name, tools] of [
     [PB, "Summarize the week", []],
     [PB_TOOLS, "Mail the week", ["gmail"]],
+    [PB_NEEDS, "Needs two verbs", ["lookup.verb", "handover.verb"]],
   ] as const) {
     await q(
       `insert into playbooks (id, workspace_id, created_by, name, goal_template, executor, status, metadata, params, input_strategy, channel_spec, expected_outputs, stages, criteria, tools, version)
@@ -226,6 +244,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   h.dispatched.length = 0;
+  h.caps = [];
   await h.client!.exec(
     "delete from focus_sessions; delete from playbook_runs; delete from channels; delete from proposals; delete from governance_rules;"
   );
@@ -260,19 +279,36 @@ describe("a person lets their agents run one playbook without asking", () => {
     });
   });
 
-  it("CONTROL: without the rule, the same run waits as the person's draft", async () => {
+  it("CONTROL: without the rule, the same SAFE run starts at once too, born accepted as a safe run", async () => {
     const res = await agentRun(PERSON, AGENT, PB);
     expect(JSON.stringify(h.perm)).toContain('"granted":true');
     expect(h.perm).not.toHaveProperty("preApprovedByRuleId");
-    expect(res.status).toBe("draft");
+    expect(res.status).toBe("running");
+    expect(h.dispatched.map((d) => d.ref)).toEqual(["is-agent"]);
+    const triage = await triageOf(res.session!.id);
+    expect(triage).toMatchObject({ acceptedBy: PERSON, via: "safe_run" });
+    expect(triage).not.toHaveProperty("preApprovedByRuleId");
+  });
+
+  it("draft: true keeps the run the person's draft, with the rule or without", async () => {
+    const plain = await agentRun(PERSON, AGENT, PB, { draft: true });
+    expect(plain.status).toBe("draft");
+    await allow(PB);
+    const ruled = await agentRun(PERSON, AGENT, PB, { draft: true });
+    expect(ruled.status).toBe("draft");
     expect(h.dispatched).toEqual([]);
+    expect(await triageOf(ruled.session!.id)).toBeUndefined();
   });
 
   it("another member's agent in the same space is not covered by the person's rule", async () => {
     await allow(PB);
     const res = await agentRun(OTHER, OTHER_AGENT, PB);
-    expect(res.status).toBe("draft");
-    expect(h.dispatched).toEqual([]);
+    // It starts only because the run is safe, never under the person's rule.
+    expect(h.perm).not.toHaveProperty("preApprovedByRuleId");
+    expect(res.status).toBe("running");
+    const triage = await triageOf(res.session!.id);
+    expect(triage).toMatchObject({ acceptedBy: OTHER, via: "safe_run" });
+    expect(triage).not.toHaveProperty("preApprovedByRuleId");
     // Nor does the other member read it as their own approval.
     expect((await asPerson(OTHER).forSubject({ subjectId: PB })).rules).toEqual(
       []
@@ -290,5 +326,107 @@ describe("a person lets their agents run one playbook without asking", () => {
     expect(await triageOf(res.session!.id)).toEqual({
       heldBecause: "declares_tools",
     });
+  });
+
+  it("with no rule, a playbook declaring a capability is held too: a tool is never safe", async () => {
+    const res = await agentRun(PERSON, AGENT, PB_TOOLS);
+    expect(res.status).toBe("draft");
+    expect(h.dispatched).toEqual([]);
+    // No rule of the person's was broken, so no reason is named.
+    expect(await triageOf(res.session!.id)).toBeUndefined();
+  });
+});
+
+describe("an approval writes the playbook's needs below the floors", () => {
+  const needsRows = async () =>
+    (
+      await q<{
+        target_pattern: string;
+        target_subject_version: number;
+        verdict: string;
+        revoked_at: Date | null;
+      }>(
+        `select target_pattern, target_subject_version, verdict, revoked_at from governance_rules where target_kind = 'capability' and target_subject_id = $1 order by target_pattern`,
+        [PB_NEEDS]
+      )
+    ).rows;
+  const approve = (tickedVerbIds?: string[], version = 3) =>
+    asPerson().create({
+      ...playbookPreApprovalRule({
+        id: PB_NEEDS,
+        version,
+        workspaceId: WS,
+      }),
+      ...(tickedVerbIds ? { tickedVerbIds } : {}),
+    });
+
+  beforeEach(() => {
+    h.caps = [
+      {
+        kind: "skill",
+        id: "cap-1",
+        name: "desk",
+        verbs: [
+          { id: "lookup.verb", kind: "read", intent: "look.up" },
+          { id: "handover.verb", kind: "act", intent: "hand.over" },
+        ],
+      },
+    ];
+  });
+
+  it("writes the inward verb; the outward one keeps asking until ticked by name", async () => {
+    const { needs } = await approve();
+    expect(needs).toMatchObject({
+      allowed: ["lookup.verb"],
+      asksEachTime: [{ verbId: "handover.verb", reason: "outward" }],
+    });
+    expect(await needsRows()).toEqual([
+      expect.objectContaining({
+        target_pattern: "lookup.verb",
+        target_subject_version: 3,
+        verdict: "auto",
+        revoked_at: null,
+      }),
+    ]);
+  });
+
+  it("a tick by name writes the outward verb too", async () => {
+    await approve(["handover.verb"]);
+    expect((await needsRows()).map((r) => r.target_pattern)).toEqual([
+      "handover.verb",
+      "lookup.verb",
+    ]);
+  });
+
+  it("a tick naming a verb the playbook does not need is refused, nothing written", async () => {
+    await expect(approve(["nothing.here"])).rejects.toThrow(/Not something/);
+    expect(await needsRows()).toEqual([]);
+  });
+
+  it("approving again replaces the earlier rows and names what changed", async () => {
+    await approve(["handover.verb"]);
+    h.caps = [
+      {
+        kind: "skill",
+        id: "cap-1",
+        name: "desk",
+        verbs: [{ id: "lookup.verb", kind: "read", intent: "look.up" }],
+      },
+    ];
+    const { needs } = await approve(undefined, 3);
+    expect(needs?.changed).toMatchObject({
+      removed: { verbIds: ["handover.verb"] },
+      added: { verbIds: [] },
+    });
+    const live = (await needsRows()).filter((r) => r.revoked_at === null);
+    expect(live.map((r) => r.target_pattern)).toEqual(["lookup.verb"]);
+  });
+
+  it("revoking the playbook approval ends the rows it wrote", async () => {
+    const { rule } = await approve(["handover.verb"]);
+    await asPerson().revoke({ id: rule!.id });
+    expect((await needsRows()).filter((r) => r.revoked_at === null)).toEqual(
+      []
+    );
   });
 });

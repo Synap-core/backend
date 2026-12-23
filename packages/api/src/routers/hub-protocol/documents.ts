@@ -31,14 +31,11 @@ import {
   createHtmlPage,
   namedDocumentBody,
   documents,
-  and,
   eq,
-  desc,
-  drizzleSql,
   type CreateDocumentInput,
   holdsAskDefinition,
+  assertNoUnfiledAskDefinition,
 } from "@synap/database";
-import { createLogger } from "@synap-core/core";
 import { auditLog } from "../../utils/audit-log.js";
 import { emitSideEffects } from "@synap/events";
 import {
@@ -46,10 +43,7 @@ import {
   type PermissionCheckOpts,
 } from "../../utils/permission-check.js";
 import { assertQuestionMayBeFiled } from "../../services/document-patch/ask-governance.js";
-import {
-  resolveWriteIdempotencyKey,
-  idempotencyWindowSeconds,
-} from "../../utils/write-door-idempotency.js";
+import { resolveWriteIdempotencyKey } from "../../utils/write-door-idempotency.js";
 
 import {
   recordSessionArtifact,
@@ -63,6 +57,7 @@ import {
 import {
   applyDocumentPatch,
   loadPatchDocument,
+  type DiagnosticsOutcome,
 } from "../../services/document-patch/apply-document-patch.js";
 import { DocumentPatchOpsSchema } from "../../services/document-patch/patch-ops.js";
 import { materializeAskDefinitions } from "../../services/document-patch/materialize-asks.js";
@@ -73,14 +68,64 @@ import {
 } from "../../services/document-scope/document-scope.js";
 import {
   DOCUMENT_READ_FORMATS,
+  type DocumentReadFormat,
   currentDiagnostics,
   projectAgentDocument,
+  projectAgentDocumentAt,
   readsAsMarkdown,
   readsAsPage,
   unparsedDiagnostics,
 } from "../../services/document-patch/read-document.js";
+import { DOCUMENT_AT_MAX_LENGTH } from "../../services/document-patch/document-at.js";
+import { readDocumentAt } from "../../services/document-patch/read-document-at.js";
 
-const logger = createLogger({ module: "hub-documents" });
+/**
+ * The agent read AT a state (`at`): the same projection as the plain read,
+ * on the same read floor (`readDocumentAt` → `loadReadableDocument`, the
+ * floor `documents.get` applies). A past state is served as it was stored:
+ * its diagnostics are not checked (they describe what renders NOW), and a
+ * binary past state names no file door (that door signs the current bytes).
+ */
+async function readAgentDocumentAt(
+  userId: string,
+  input: { documentId: string; format: DocumentReadFormat; at: string }
+) {
+  const read = await readDocumentAt(userId, input.documentId, input.at);
+  const { document: doc, content: raw } = read;
+  const omitted = read.omitted
+    ? {
+        fileUrlPath: read.at.isLatest
+          ? await readableFileEntityIdForDocument(userId, doc).then(
+              (entityId) => (entityId ? `/api/hub/files/${entityId}/url` : null)
+            )
+          : null,
+      }
+    : undefined;
+  const diagnostics: DiagnosticsOutcome = !read.at.isLatest
+    ? {
+        items: null,
+        error: "Not checked: a past version is read as it was stored.",
+      }
+    : readsAsMarkdown(doc, raw) || readsAsPage(doc, raw)
+      ? await currentDiagnostics({
+          documentId: doc.id,
+          workspaceId: doc.workspaceId ?? null,
+          type: doc.type,
+          metadata: doc.metadata,
+          revision: doc.contentRevision,
+          content: raw,
+          readerUserId: userId,
+        })
+      : unparsedDiagnostics(doc, raw);
+  return projectAgentDocumentAt(
+    doc,
+    raw,
+    input.format,
+    diagnostics,
+    omitted,
+    read.at
+  );
+}
 
 export const documentsRouter = router({
   /**
@@ -118,8 +163,8 @@ export const documentsRouter = router({
         // agentUserId: the per-human agent user acting on behalf of userId.
         agentUserId: z.string().uuid().optional(),
         // Optional caller idempotency key. Absent → derived from the document's
-        // stable content (title + type + content/url + workspace). A retry with
-        // the same content returns the prior document instead of a second row.
+        // stable content; stamped on the proposal + document. A retry itself is
+        // held by the write wrapper.
         idempotencyKey: z.string().optional(),
         /**
          * The declared session-output slot this document fulfils, exactly as
@@ -297,13 +342,10 @@ export const documentsRouter = router({
         podDocumentScopeFloor(userId)
       );
 
-      // ── ACK INTEGRITY (C1) — content-hash idempotency ─────────────────────────
-      // The auto-approved path writes a real `documents` row with no proposal to
-      // hash-dedup against, so a client-perceived-failure retry duplicated it.
-      // Derive a stable key from the write's content and (best-effort) return a
-      // prior row created under the same key within the window. The proposed path
-      // is separately covered by the proposal SSOT's own agent hash-dedup; the key
-      // is still stamped into the proposal + document so both are traceable.
+      // A client retry is held by the write wrapper (`guarded-write.ts`,
+      // write_receipts); this door looks up no prior row. The key is still
+      // derived: it is stamped into the proposal + document (the proposal SSOT
+      // hash-dedups identical agent proposals on it).
       const idempotencyKey = resolveWriteIdempotencyKey(
         input.idempotencyKey,
         "create_document",
@@ -316,34 +358,19 @@ export const documentsRouter = router({
           url: input.url ?? null,
         }
       );
-      try {
-        const [priorDoc] = await db
-          .select({ id: documents.id })
-          .from(documents)
-          .where(
-            and(
-              eq(documents.userId, userId),
-              // In-DB cutoff (no bound JS Date — postgres.js 3.4.8 crashes on the
-              // pod image; this lookup is best-effort so it would silently degrade).
-              drizzleSql`${documents.createdAt} >= now() - (${idempotencyWindowSeconds()}::int * interval '1 second')`,
-              drizzleSql`${documents.metadata} ->> 'idempotencyKey' = ${idempotencyKey}`
-            )
-          )
-          .orderBy(desc(documents.createdAt))
-          .limit(1);
-        if (priorDoc) {
-          return {
-            id: priorDoc.id,
-            documentId: priorDoc.id,
-            status: "created" as const,
-            ackState: "duplicate-ignored" as const,
-            priorDocumentId: priorDoc.id,
-            ...(await placeCell(priorDoc.id)),
-          };
-        }
-      } catch (err) {
-        // Best-effort — a lookup hiccup must never block a real write.
-        logger.warn({ err, userId }, "document dedup lookup failed — writing");
+      // The markdown a question can live in (no url, markdown type): ONE place.
+      // A question there is filed for an agent (below, once governance's dry
+      // run passes); anyone else who cannot file one (an unattributed key) is
+      // refused HERE, before anything is recorded or proposed; a person's
+      // write keeps its bytes (`ask-definition-guard.ts`).
+      const askText =
+        !input.url &&
+        normalizeDocumentType(input.type, "markdown") === "markdown" &&
+        input.content
+          ? input.content
+          : null;
+      if (askText !== null && !actingAgent) {
+        assertNoUnfiledAskDefinition([askText], null, "write", "document");
       }
       const requestedEvent = await auditLog({
         subjectType: "document",
@@ -414,15 +441,9 @@ export const documentsRouter = router({
       // (`materialize-asks.ts`). Filed only once a dry run of governance (and
       // the agent's proposal cap) does not refuse the write; a replay that
       // already landed returned above and files nothing.
-      if (
-        actingAgent &&
-        !input.url &&
-        normalizeDocumentType(input.type, "markdown") === "markdown" &&
-        input.content &&
-        holdsAskDefinition([input.content])
-      ) {
+      if (askText !== null && actingAgent && holdsAskDefinition([askText])) {
         await assertQuestionMayBeFiled(gateOpts, actingAgent);
-        const materialized = await materializeAskDefinitions([input.content], {
+        const materialized = await materializeAskDefinitions([askText], {
           userId,
           agentUserId: actingAgent,
           sessionId: ambientSessionOf(ctx),
@@ -662,9 +683,25 @@ export const documentsRouter = router({
         documentId: z.string().uuid(),
         userId: z.string(),
         format: z.enum(DOCUMENT_READ_FORMATS).default("raw"),
+        /**
+         * Which state to read (`document-at.ts`): `latest` (default), `released`,
+         * a release number, a version id or a release label. Only `latest`
+         * carries `revision`; the answer's `at` says which ref resolved.
+         * Absent, the answer is exactly the one this door always gave.
+         */
+        at: z.string().trim().max(DOCUMENT_AT_MAX_LENGTH).optional(),
       })
     )
     .query(async ({ input, ctx }) => {
+      if (input.at !== undefined) {
+        return {
+          document: await readAgentDocumentAt(ctx.userId!, {
+            documentId: input.documentId,
+            format: input.format,
+            at: input.at,
+          }),
+        };
+      }
       const callerContext = await createHubProtocolCallerContext(
         ctx.userId!,
         ctx.scopes || []

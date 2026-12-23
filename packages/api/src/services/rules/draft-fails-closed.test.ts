@@ -71,7 +71,8 @@ vi.mock("../../utils/permission-check.js", () => ({
   checkPermissionOrPropose: async () => ({ allowed: true }),
 }));
 
-vi.mock("../links/links-service.js", () => ({
+vi.mock("../links/links-service.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   createLinks: async () => undefined,
 }));
 

@@ -8,17 +8,20 @@
  * captured locals → `ctx` fields) changed.
  */
 
+import { hiddenViewsNote } from "../../../services/extensions/hidden.js";
 import { ask } from "../../../services/knowledge/ask.js";
 import {
   echoRecallWindow,
   parseRecallWindow,
 } from "../../../services/retrieval/recall-window.js";
+import { orderProfilesForSpace } from "../../../services/profiles/order-for-space.js";
 import { resolveProfileDescription } from "../../../utils/profile-presentation.js";
 import { leanProposal } from "./proposal-lean.js";
 import {
   toProfileDigest,
   compactRelationTypes,
   PROFILES_DIGEST_NOTE,
+  PROFILES_RELEVANCE_NOTE,
 } from "./read-lean.js";
 import {
   ENTITIES_LEAN_NOTE,
@@ -47,14 +50,21 @@ import {
 import { fullUuidError, toolError } from "../tool-errors.js";
 import { parseTimeWindow } from "../tools/time-window-input.js";
 import { fitReply } from "./fit-reply.js";
+import { FIT_NOTICE_ROOM, REPLY_CAP_CHARS } from "../reply-cap-budget.js";
 
 import { parseEntityListFiltersInput } from "../../../utils/entity-list-filters-input.js";
 import {
   listEffectiveRelationTypes,
   type EffectiveRelationType,
 } from "../../../utils/relation-types.js";
+import {
+  hoistFold,
+  OFFSET_NEEDS_FOLD,
+} from "../../../services/signals/needs-you-page.js";
 import { createHubProtocolCallerContext } from "../../hub-protocol/utils.js";
 import { isUuid } from "@synap-core/types/property-render";
+import { getWriteOperation } from "../../../services/write-receipts/write-requests.js";
+import { mcpReceiptPrincipal, replayedToolResult } from "../write-receipt.js";
 import { reviewSetUrl } from "../../../utils/pod-admin-origin.js";
 import {
   listPersonChannels,
@@ -108,6 +118,59 @@ function isInvalidUuidInput(err: unknown): boolean {
     e = rec.cause;
   }
   return false;
+}
+
+/**
+ * Where a body slice that starts at `start` and was asked to end at `asked`
+ * really ends: the most characters whose JSON still fits the reply cap next to
+ * `rest` (the reply without its content, plus room for the untrusted fence,
+ * the `slice` marks and the link). Never splits a surrogate pair, always moves
+ * on by at least one character.
+ */
+function fitDocumentSlice(
+  body: string,
+  start: number,
+  asked: number,
+  rest: Record<string, unknown>
+): number {
+  const room = Math.max(
+    1_000,
+    REPLY_CAP_CHARS - FIT_NOTICE_ROOM - 1_500 - JSON.stringify(rest).length
+  );
+  let end = Math.min(asked, body.length);
+  while (
+    end > start + 1 &&
+    JSON.stringify(body.slice(start, end)).length > room
+  ) {
+    // The JSON of a slice grows with its length: shrink in proportion.
+    const over = JSON.stringify(body.slice(start, end)).length - room;
+    end = Math.max(start + 1, end - Math.max(1, over));
+  }
+  const last = body.charCodeAt(end - 1);
+  if (
+    end < body.length &&
+    end > start + 1 &&
+    last >= 0xd800 &&
+    last <= 0xdbff
+  ) {
+    end -= 1;
+  }
+  return end;
+}
+
+/**
+ * The typed rows of an edge-list answer. The list door answers `{ relations }`
+ * when it is given ends; any other shape is a contract break, said loudly: an
+ * answer with no rows must never read as "this entity has no typed edges".
+ */
+function edgeRows(edges: unknown): unknown[] {
+  const rows = (edges as { relations?: unknown } | null)?.relations;
+  if (!Array.isArray(rows)) {
+    throw new Error(
+      "synap_get_relations: the edge list answered without `relations`"
+    );
+  }
+  return rows;
 }
 
 export const readHandlers = {
@@ -526,6 +589,9 @@ export const readHandlers = {
       userId,
       documentId: args.documentId,
       ...(args.format === "readable" ? { format: "readable" as const } : {}),
+      // A state (`at`): only `latest` carries `revision`; `at` says which
+      // ref resolved. Absent, the answer is the plain read.
+      ...(typeof args.at === "string" ? { at: args.at } : {}),
     });
     // Body slicing, ONLY when the caller asked for a slice: a default cut would
     // let a read-modify-write (`synap_update_document`) write back half a body.
@@ -534,9 +600,20 @@ export const readHandlers = {
     const body = fetched.document.content;
     const sliceAsked = args.limit !== undefined || args.offset !== undefined;
     const start = pageOffset(args.offset);
-    const end =
+    const asked =
       start +
       pageLimit(args.limit, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
+    // The slice is fitted HERE, to the room the reply cap leaves the content,
+    // so the cap never clips it afterwards: a clip the cursor did not know
+    // about made `nextOffset` skip the clipped characters (report 32033cb8).
+    // `end` is both what is returned and where `nextOffset` points.
+    const end =
+      sliceAsked && typeof body === "string"
+        ? fitDocumentSlice(body, start, asked, {
+            ...fetched,
+            document: { ...fetched.document, content: "" },
+          })
+        : asked;
     const result =
       sliceAsked && typeof body === "string"
         ? {
@@ -546,6 +623,12 @@ export const readHandlers = {
               contentTotal: body.length,
               offset: start,
               ...(end < body.length ? { nextOffset: end } : {}),
+              ...(end < Math.min(asked, body.length)
+                ? {
+                    limitApplied: end - start,
+                    note: `Asked ${asked - start} characters; this reply holds ${end - start} (the most one reply carries next to the rest of the document). Read on from \`nextOffset\`.`,
+                  }
+                : {}),
             },
           }
         : fetched;
@@ -660,6 +743,48 @@ export const readHandlers = {
    * projection (`projectProposalRowForViewer`) are the SAME ones every other
    * read door runs; this handler adds no predicate of its own.
    */
+  /**
+   * One guarded write's operation (`services/write-receipts/write-requests.ts`),
+   * floored on the caller's own principal (the person and the acting agent,
+   * as the write recorded it): another caller's operation is not found. A
+   * failed read throws to the error door, never "not found".
+   */
+  synap_get_operation: async (ctx) => {
+    const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
+    requireScope(apiKeyScopes, "mcp.read", toolName);
+    const operationId = args.operationId.trim();
+    if (!isUuid(operationId))
+      return ok({ error: "operationId must be the id of a `pending` answer." });
+    const op = await getWriteOperation(
+      mcpReceiptPrincipal(userId, agentUserId),
+      operationId
+    );
+    if (op.status === "not_found")
+      return ok({
+        operationId,
+        status: "not_found",
+        message: "No operation with this id for this caller (or it expired).",
+      });
+    if (op.status === "running" || op.status === "lost")
+      return ok({ operationId, status: op.status });
+    if (op.status === "failed") {
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              operationId,
+              status: "failed",
+              reply: op.answer.body,
+            }),
+          },
+        ],
+      };
+    }
+    return replayedToolResult(op.answer.body, operationId);
+  },
+
   synap_get_proposal: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);
@@ -907,6 +1032,16 @@ export const readHandlers = {
           title: untrusted(r.title, fence),
         })),
         unavailable: found.unavailable,
+        ...(found.homeHidden
+          ? {
+              homeHidden: true,
+              homeNote:
+                'It HAS a Home that this person cannot open: not "no Home". Setting another replaces it for everyone, so ask them first.',
+            }
+          : {}),
+        ...(found.hiddenByExtensions
+          ? { hiddenViews: hiddenViewsNote(found.hiddenByExtensions) }
+          : {}),
       });
     } catch (err) {
       const code = (err as { code?: string }).code;
@@ -1013,6 +1148,10 @@ export const readHandlers = {
       args.limit !== undefined
         ? Math.min(200, Math.max(1, Math.floor(args.limit)))
         : undefined;
+    const offset = pageOffset(args.offset);
+    if (offset > 0 && !args.fold) {
+      return toolError(`Tool '${toolName}': ${OFFSET_NEEDS_FOLD}`);
+    }
     const callerCtx = await createHubProtocolCallerContext(
       userId,
       apiKeyScopes,
@@ -1025,17 +1164,20 @@ export const readHandlers = {
     const caller = signalsRouter.createCaller(
       callerCtx as Parameters<typeof signalsRouter.createCaller>[0]
     );
-    return ok(
-      await caller.needsYou({
-        ...(str(args.workspaceId)
-          ? { workspaceId: str(args.workspaceId) }
-          : {}),
-        ...(str(args.projectId) ? { projectId: str(args.projectId) } : {}),
-        ...(str(args.trackId) ? { trackId: str(args.trackId) } : {}),
-        ...(str(args.sessionId) ? { sessionId: str(args.sessionId) } : {}),
-        ...(limit ? { limit } : {}),
-      })
-    );
+    const answer = await caller.needsYou({
+      ...(str(args.workspaceId) ? { workspaceId: str(args.workspaceId) } : {}),
+      ...(str(args.projectId) ? { projectId: str(args.projectId) } : {}),
+      ...(str(args.trackId) ? { trackId: str(args.trackId) } : {}),
+      ...(str(args.sessionId) ? { sessionId: str(args.sessionId) } : {}),
+      ...(limit ? { limit } : {}),
+      ...(args.fold ? { fold: args.fold } : {}),
+      ...(args.fold && offset > 0 ? { offset } : {}),
+      ...(args.detail ? { detail: args.detail } : {}),
+    });
+    // A folded read answers with that fold as a TOP-LEVEL list and its
+    // `paging`, the one shape the reply cap can page (a nextOffset it can get
+    // right); every other call is answered exactly as before.
+    return ok(args.fold ? hoistFold(answer) : answer);
   },
   synap_list_proposals: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes } = ctx;
@@ -1094,10 +1236,22 @@ export const readHandlers = {
     // stamps, owner-only on this agent door (decision D1).
     const { resolveProposalWaits, proposalWaitsFields } =
       await import("../../../services/proposals/proposal-waits.js");
-    const waits = await resolveProposalWaits(rawRows, { userId });
-    const rows = (rawRows as Record<string, unknown>[]).map((row) => ({
-      ...withProposalSetup(row, setups),
+    // FATE with what only this door reads: what waits on it and the newest
+    // Later (the end clock, `unansweredEndsAt`); both views forward it.
+    const { newestSetAsideUntil, proposalFateFields } =
+      await import("../../../services/proposals/proposal-fate.js");
+    const [waits, later] = await Promise.all([
+      resolveProposalWaits(rawRows, { userId }),
+      newestSetAsideUntil(rawRows.map((row) => row.id)),
+    ]);
+    const rows = rawRows.map((row) => ({
+      ...withProposalSetup(row as Record<string, unknown>, setups),
       ...proposalWaitsFields(row.id, waits),
+      ...proposalFateFields({
+        ...row,
+        waits: waits.get(String(row.id))?.waits ?? null,
+        lastSetAsideUntil: later.get(String(row.id)) ?? null,
+      }),
     }));
     // ONE definition of each view, shared verbatim with the Hub REST
     // `GET /proposals` doors — a second hand-rolled projection here is how
@@ -1310,7 +1464,7 @@ export const readHandlers = {
      */
     const toDigest = (
       p: Record<string, unknown>,
-      workspaceId?: string
+      workspaceId?: string | null
     ): Record<string, unknown> =>
       toProfileDigest(p, resolveProfileDescription(p), workspaceId);
 
@@ -1375,11 +1529,17 @@ export const readHandlers = {
       // group claimed all 24 globals as its own — live on Brand Library,
       // 2026-09-28, against this tool's own note that null = valid everywhere.
       const relationTypes = await relationTypesFor([null, wsId]);
-      const profiles = (
-        Array.isArray(result)
+      // The space's own kinds, then the ones it uses, then every other:
+      // ordered BEFORE the page is cut.
+      const { profiles, relevanceError } = await orderProfilesForSpace(
+        { userId },
+        wsId,
+        (Array.isArray(result)
           ? result
-          : ((result as unknown as { profiles?: unknown[] }).profiles ?? [])
-      ) as Array<Record<string, unknown>>;
+          : ((result as unknown as { profiles?: unknown[] }).profiles ??
+            [])) as Array<Record<string, unknown>>
+      );
+      const unread = relevanceError ? { relevanceError } : {};
       const { page, paging } = pageSlice(
         profiles,
         args,
@@ -1388,13 +1548,15 @@ export const readHandlers = {
       );
       // The vocabulary rides the first page only: it does not change per page.
       const rel = paging.offset === 0 ? relationTypes : {};
-      if (wantFull) return ok({ ...result, profiles: page, ...paging, ...rel });
+      if (wantFull)
+        return ok({ ...result, profiles: page, ...paging, ...unread, ...rel });
       return ok({
         profiles: page.map((p) => toDigest(p)),
         ...paging,
+        ...unread,
         ...(paging.offset === 0 ? toDigestRelations(relationTypes) : {}),
         detail: "digest",
-        note: PROFILES_DIGEST_NOTE,
+        note: `${PROFILES_DIGEST_NOTE} ${PROFILES_RELEVANCE_NOTE}`,
       });
     }
     // Sorted by id: a STABILITY floor so the first-wins dedupe below picks the
@@ -1421,15 +1583,10 @@ export const readHandlers = {
       wsIds.map((id) =>
         caller.profiles
           .listProfiles({ userId, workspaceId: id, ...slugFilter })
-          .then((res) =>
-            res.profiles.map(
-              (p) =>
-                ({
-                  ...(p as Record<string, unknown>),
-                  workspaceId: id,
-                }) as Record<string, unknown>
-            )
-          )
+          // `workspaceId` stays the row's OWN home (null = no home space). A
+          // pod-wide kind is listed by every space, so stamping the space it
+          // was read through labelled it with an unrelated one.
+          .then((res) => res.profiles as Array<Record<string, unknown>>)
           // A failed workspace read is RECORDED, never folded into "this
           // workspace has no profiles": the answer names it in
           // `workspacesFailed`, and the other workspaces' profiles still return.
@@ -1453,7 +1610,9 @@ export const readHandlers = {
         const slug = p.slug as string;
         if (!seen.has(slug)) {
           seen.add(slug);
-          merged.push(wantFull ? p : toDigest(p, p.workspaceId as string));
+          merged.push(
+            wantFull ? p : toDigest(p, (p.workspaceId as string | null) ?? null)
+          );
         }
       }
     }
@@ -1498,22 +1657,48 @@ export const readHandlers = {
     // (`GET /relations` with no workspaceId) and get_graph make: the access
     // layer's `relations` rule still gates every row (member workspaces +
     // the caller's own pod-wide edges), so nothing outside it is reachable.
+    // Live stays the default; `includeReleased` adds the links let go.
+    const includeReleased = args.includeReleased === true;
+    // The entity read (`getRelated`) answers the NEIGHBOURS (entities) and
+    // drops the edge rows it loaded, so an agent saw who is linked but never
+    // how. The edge list (`relations.list`, the door `GET /relations` documents)
+    // answers the typed rows; asking it for this entity's id on BOTH ends is
+    // "every edge touching it", dependency links included. Both are read
+    // together: neither depends on the other, and either failing fails the
+    // answer (a half answer would read as "no typed edges").
+    const edgeEnds = { sourceIds: [entityId], targetIds: [entityId] };
     if (!relWsId) {
-      return ok(
-        await caller.relations.listRelationsPodWide({
+      const [neighbours, edges] = await Promise.all([
+        caller.relations.listRelationsPodWide({
           userId,
           entityId,
           limit: relLimit,
-        })
-      );
+          includeReleased,
+        }),
+        caller.relations.listRelationsPodWide({
+          userId,
+          ...edgeEnds,
+          limit: relLimit,
+        }),
+      ]);
+      return ok({ ...neighbours, relations: edgeRows(edges) });
     }
-    const result = await caller.relations.listRelations({
-      userId,
-      workspaceId: relWsId,
-      entityId,
-      limit: relLimit,
-    });
-    return ok(result);
+    const [neighbours, edges] = await Promise.all([
+      caller.relations.listRelations({
+        userId,
+        workspaceId: relWsId,
+        entityId,
+        limit: relLimit,
+        includeReleased,
+      }),
+      caller.relations.listRelations({
+        userId,
+        workspaceId: relWsId,
+        ...edgeEnds,
+        limit: relLimit,
+      }),
+    ]);
+    return ok({ ...neighbours, relations: edgeRows(edges) });
   },
   synap_get_graph: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes } = ctx;

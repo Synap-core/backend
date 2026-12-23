@@ -121,10 +121,34 @@ function stringField(
 }
 
 /**
+ * EVERY key of a proposal's `data` that {@link extractProposalName} reads, so a
+ * list read can project these instead of the whole payload (rule
+ * read-performance, `proposal-data-whole`; the SQL projection is
+ * `proposalNameDataSql`, `proposal-name-sql.ts`, built from these lists). A key
+ * the name starts reading goes here, or the projection loses it.
+ *
+ *  - `envelope`: read off `data` itself: `targetName`, and the held-writes
+ *    pack's own fields (`heldWritesPackName`: agent, day, the writes it holds).
+ *  - `payload`: read off the payload (`extractPayload`: `data.data` when it is
+ *    an object, else `data`), in priority order.
+ */
+export const PROPOSAL_NAME_DATA_KEYS = {
+  envelope: [
+    "targetName",
+    "day",
+    "agentUserId",
+    "agentName",
+    "deferredWrites",
+  ] as const,
+  payload: ["title", "name", "displayName", "label"] as const,
+};
+
+/**
  * Best-effort human name for a proposal's target, from its data payload. Same
  * priority `resolveTargetName` / `displayLabelFromRecord` use: an explicit
  * envelope `targetName`, then title / name / displayName / label on the payload.
- * Returns undefined when nothing usable is present.
+ * Returns undefined when nothing usable is present. Reads only
+ * {@link PROPOSAL_NAME_DATA_KEYS}.
  */
 export function extractProposalName(data: unknown): string | undefined {
   if (!data || typeof data !== "object") return undefined;
@@ -135,13 +159,13 @@ export function extractProposalName(data: unknown): string | undefined {
   if (heldPack) return heldPack;
   const envelope = data as Record<string, unknown>;
   const payload = extractPayload(data);
-  return (
-    stringField(envelope, "targetName") ??
-    stringField(payload, "title") ??
-    stringField(payload, "name") ??
-    stringField(payload, "displayName") ??
-    stringField(payload, "label")
-  );
+  const named = stringField(envelope, "targetName");
+  if (named) return named;
+  for (const key of PROPOSAL_NAME_DATA_KEYS.payload) {
+    const value = stringField(payload, key);
+    if (value) return value;
+  }
+  return undefined;
 }
 
 // NUL separator: can never appear in a proposalType / targetType / normalized
@@ -300,11 +324,23 @@ export interface ClusterInputRow extends ProposalFingerprintInput {
    * cannot move with it. Absent ⇒ the readings the payload alone carries.
    */
   review?: unknown;
+  /**
+   * The target's name and own kind as the pod resolved them for the viewer
+   * (`readClusterTargets`): an update, a run or a skill edit stores no name in
+   * its payload, so without these the row read "Update" / "Run Process" /
+   * "Update Tool". Title only: the fingerprint never reads them.
+   */
+  resolvedTarget?: {
+    name: string | null;
+    kind: string | null;
+    /** The pod's label per property key (`propertyDefs`), for a property-only update. */
+    propertyLabels?: Record<string, string>;
+  } | null;
 }
 
 /** What the title reader takes beyond the fingerprint's own columns. */
 type TitleReadingRow = ProposalFingerprintInput &
-  Partial<Pick<ClusterInputRow, "agentLabel" | "review">>;
+  Partial<Pick<ClusterInputRow, "agentLabel" | "review" | "resolvedTarget">>;
 
 /**
  * Reasons whose entire purpose is to force a HUMAN to look at that specific
@@ -319,6 +355,8 @@ type TitleReadingRow = ProposalFingerprintInput &
 const ATTENTION_FLOOR_KEYS = [
   "ADMIN",
   "DESTRUCTIVE_HARD_FLOOR",
+  // A send outside, a payment, a publish or a delete for good (act types).
+  "IRREVERSIBLE_ACT",
   "AGENT_OWNED_DESTRUCTIVE",
   "SCOPE_IDENTITY_CHANGE",
   // Filing records into a project: exposes them to its members.
@@ -327,6 +365,10 @@ const ATTENTION_FLOOR_KEYS = [
   "AGENT_SET_OFF_AUTOMATION",
   // An agent withdrawing a step that waits on the person.
   "WITHDRAWS_PERSONS_ASK",
+  // An agent releasing a blocker it did not set (a person's or a PR's wait).
+  "RELEASES_BLOCKER_NOT_ITS_OWN",
+  // An agent changing what an approved skill or rule says, runs or reaches.
+  "APPROVED_SKILL_EDIT",
   // An agent rewriting the criteria its own work is graded against.
   "CRITERIA_CHANGE",
   // A possible twin of a record or a pending proposal: a person decides.
@@ -373,6 +415,8 @@ export interface ProposalCluster {
   targetType: string;
   /** Human label for the shared target (name, else `<type> · <shortId>`). */
   targetLabel: string;
+  /** The target's own kind when the pod resolved it (a profile slug, "rule"): the title's noun. */
+  targetKind?: string;
   /**
    * `targetLabel` IS the whole heading (a deploy approval's, a ship verb's):
    * the row shows it as its title, with no action or kind around it.
@@ -460,8 +504,12 @@ const DEFAULT_SAMPLE_CAP = 20;
  * object's own name ("Acme Corp") is the sharper label, and the summary is the
  * sentence that already contains it.
  */
-export function resolveTargetLabel(row: TitleReadingRow): string {
-  const heading = headingOf(row);
+export function resolveTargetLabel(
+  row: TitleReadingRow,
+  /** The card is ONE request (a grouped card must not name one request's properties). */
+  sole = true
+): string {
+  const heading = headingOf(row, sole);
   if (heading) return heading;
   // Decoded here, not in `extractProposalName`/`extractProposalSummary`:
   // those two also feed `computeProposalFingerprint`'s signature, and
@@ -470,6 +518,10 @@ export function resolveTargetLabel(row: TitleReadingRow): string {
   // stored title/summary must not reach the Needs-you row label raw.
   const name = extractProposalName(row.data);
   if (name) return decodeHtmlEntities(name);
+  // The target as the pod resolved it: an update, a run or a skill edit stores
+  // no name of its own. Only after the stored/payload name, so a rename request
+  // shows the name it asks for, never the old one.
+  if (row.resolvedTarget?.name) return row.resolvedTarget.name;
   const summary = extractProposalSummary(row.data);
   if (summary) return decodeHtmlEntities(summary);
   // No name and no summary: NO label. The row title already names the kind
@@ -493,7 +545,7 @@ export function resolveTargetLabel(row: TitleReadingRow): string {
  *
  * Display only: `computeProposalFingerprint` never calls it.
  */
-function headingOf(row: TitleReadingRow): string | null {
+function headingOf(row: TitleReadingRow, sole = true): string | null {
   // The request as the display door rebuilds it (payload, stored summary,
   // stored target name): the ONE unwrap, so both doors feed the reader alike.
   const request = buildRequestFromProposal(row as unknown as Proposal);
@@ -501,7 +553,14 @@ function headingOf(row: TitleReadingRow): string | null {
     {
       targetType: row.targetType,
       targetId: row.targetId,
-      targetName: request.targetName ?? null,
+      // The row's own name wins (a rename asks for the NEW one); the pod's
+      // resolved name only when the row names nothing.
+      targetName:
+        request.targetName ??
+        (extractProposalName(row.data) ? null : row.resolvedTarget?.name) ??
+        null,
+      targetProfileSlug: row.resolvedTarget?.kind ?? null,
+      propertyLabels: sole ? row.resolvedTarget?.propertyLabels : undefined,
       proposalType: row.proposalType,
       agentActorName: row.agentLabel ?? null,
       review: row.review,
@@ -510,7 +569,9 @@ function headingOf(row: TitleReadingRow): string | null {
     },
     request.data
   );
-  return read.generic ? null : read.heading;
+  // A card grouping several requests never names one request's fields.
+  if (read.generic || (!sole && read.setsProperties)) return null;
+  return read.heading;
 }
 
 interface ClusterAccumulator {
@@ -521,8 +582,8 @@ interface ClusterAccumulator {
   runVerbId: string | null;
   reviewLater: boolean;
   needsYouClass: NeedsYouProposalClass | null;
-  targetLabel: string;
-  labelIsHeading: boolean;
+  /** The first member: the label is read from it once the count is known. */
+  firstRow: ClusterInputRow;
   count: number;
   sampleProposalIds: string[];
   sourceKeys: Set<string>;
@@ -601,8 +662,7 @@ export function collapseProposalsToClusters(
         runVerbId: capabilityRunVerbId(row.data),
         reviewLater,
         needsYouClass,
-        targetLabel: resolveTargetLabel(row),
-        labelIsHeading: headingOf(row) !== null,
+        firstRow: row,
         count: 0,
         sampleProposalIds: [],
         sourceKeys: new Set<string>(),
@@ -668,8 +728,14 @@ export function collapseProposalsToClusters(
     fingerprint: acc.fingerprint,
     proposalType: acc.proposalType,
     targetType: acc.targetType,
-    targetLabel: acc.targetLabel,
-    ...(acc.labelIsHeading ? { labelIsHeading: true as const } : {}),
+    // `sole`: only a one-request card names that request's properties.
+    targetLabel: resolveTargetLabel(acc.firstRow, acc.count === 1),
+    ...(acc.firstRow.resolvedTarget?.kind
+      ? { targetKind: acc.firstRow.resolvedTarget.kind }
+      : {}),
+    ...(headingOf(acc.firstRow, acc.count === 1) !== null
+      ? { labelIsHeading: true as const }
+      : {}),
     ...proposalClassFields(acc.proposalType, acc.targetType, acc.runVerbId),
     reviewLater: acc.reviewLater,
     ...(acc.needsYouClass ? { needsYouClass: acc.needsYouClass } : {}),

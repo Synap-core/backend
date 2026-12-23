@@ -124,19 +124,25 @@ export function isNonProfileObjectKind(subjectKind: string): boolean {
   return OBJECT_KINDS[subjectKind]!.category !== "entity";
 }
 
+/** What a binding's cell is: its mechanism and what it is made to draw. */
+interface BoundCell {
+  rendererType: string | null;
+  contentKind: string | null;
+}
+
 /**
- * The `rendererType` of the cell a ref names — the SAME scope rule
- * `resolveSurfaceRenderer` and Hub `profiles.setRenderer` use to find it: this
- * workspace's row or a pod-wide one, a workspace row shadowing a pod-wide row
- * of the same key. `null` = no such cell (a built-in has no row), or inactive.
- * An iframe cell is referenced as `iframe-widget` with its real key in
- * `props.typeKey`.
+ * The `rendererType` and `contentKind` of the cell a ref names — the SAME
+ * scope rule `resolveSurfaceRenderer` and Hub `profiles.setRenderer` use to
+ * find it: this workspace's row or a pod-wide one, a workspace row shadowing a
+ * pod-wide row of the same key. `null` = no such cell (a built-in has no row),
+ * or inactive. An iframe cell is referenced as `iframe-widget` with its real
+ * key in `props.typeKey`.
  */
-async function lookupCellRendererType(
+async function lookupBoundCell(
   db: Awaited<ReturnType<typeof getDb>>,
   ref: RendererRef,
   workspaceId: string | null
-): Promise<string | null> {
+): Promise<BoundCell | null> {
   if (ref.kind !== "cell") return null;
   const props = (ref.props ?? {}) as Record<string, unknown>;
   const key =
@@ -147,6 +153,7 @@ async function lookupCellRendererType(
     .select({
       workspaceId: widgetDefinitions.workspaceId,
       rendererType: widgetDefinitions.rendererType,
+      contentKind: widgetDefinitions.contentKind,
       isActive: widgetDefinitions.isActive,
     })
     .from(widgetDefinitions)
@@ -164,7 +171,39 @@ async function lookupCellRendererType(
   const row =
     rows.find((r) => r.workspaceId !== null) ??
     rows.find((r) => r.workspaceId === null);
-  return row && row.isActive ? (row.rendererType ?? null) : null;
+  return row && row.isActive
+    ? {
+        rendererType: row.rendererType ?? null,
+        contentKind: row.contentKind ?? null,
+      }
+    : null;
+}
+
+/**
+ * Why a binding of a HOST SLOT (`command-bar`) cannot draw it, or null when
+ * it can. The one resolution draws a bound bar only when its cell is a frame
+ * cell made for the slot (`resolveHostSlot`: runtime frame, contentKind = the
+ * slot's name); any other binding is written and then never drawn, so it is
+ * refused here, at the one write door (finding eb0ffc6e). A cleared binding
+ * (`ref === null`) has nothing to check. PURE.
+ */
+export function hostSlotBindingRefusal(input: {
+  slot: string;
+  ref: RendererRef | null;
+  cell: BoundCell | null;
+}): string | null {
+  const { slot, ref, cell } = input;
+  if (ref === null) return null;
+  const name = slot.replace(/-/g, " ");
+  const want = `a frame cell made for it (contentKind "${slot}")`;
+  if (ref.kind !== "cell")
+    return `The ${name} is drawn by ${want}; a ${ref.kind} renderer cannot draw it.`;
+  if (!cell) return `'${ref.cellKey}' is not an installed, active cell.`;
+  if (cell.contentKind !== slot)
+    return `'${ref.cellKey}' cannot draw the ${name}: it is made for "${cell.contentKind ?? "widget"}". Bind ${want}.`;
+  if (cell.rendererType !== "frame")
+    return `'${ref.cellKey}' cannot draw the ${name}: it is a '${cell.rendererType ?? "builtin"}' cell. Bind ${want}.`;
+  return null;
 }
 
 export interface SetProfileRendererInput {
@@ -422,8 +461,12 @@ export async function setProfileRenderer(
   // null for it), so refuse at the write, not at render. Only a cell ref is
   // typed; a view/declarative/source-app ref has no renderer type. A cleared
   // binding (`ref === null`) has nothing to check.
+  const cell =
+    ref !== null && ref.kind === "cell"
+      ? await lookupBoundCell(db, ref, workspaceId)
+      : null;
   if (ref !== null && ref.kind === "cell") {
-    const rendererType = await lookupCellRendererType(db, ref, workspaceId);
+    const rendererType = cell?.rendererType ?? null;
     if (surface === "mcp-app" && rendererType !== "mcp-app") {
       throw new TRPCError({
         code: "BAD_REQUEST",
@@ -441,6 +484,14 @@ export async function setProfileRenderer(
           `'${ref.cellKey}' is an mcp-app cell: it renders inside outside AI ` +
           `hosts only. Bind it with surface 'mcp-app'.`,
       });
+    }
+  }
+
+  // HOST SLOT ↔ CELL. The command bar draws only a frame cell made for it.
+  if (isHostSlot(profileSlug)) {
+    const refusal = hostSlotBindingRefusal({ slot: profileSlug, ref, cell });
+    if (refusal) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: refusal });
     }
   }
 

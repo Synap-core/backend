@@ -129,8 +129,11 @@ export const LoggedEventTypes = {
     label: "AI nudge posted",
     domain: "Intelligence",
     description:
-      "The intelligence service posted a nudge through the proactive door.",
-    subject: { type: "ai", id: "the nudge" },
+      "The intelligence service posted a nudge through the proactive door. Owed in the transaction of the message it wrote (feed or chat); a nudge delivered only to a notification or an outside connector has no message: its fact is owed alone after the send, about that notification or send, with no channel.",
+    subject: {
+      type: "message",
+      id: "the message the nudge posted (the notification, or the outside send, when it wrote no message)",
+    },
     payload: P.UnreadPayload,
     source: "pod",
     class: "fact",
@@ -231,6 +234,22 @@ export const LoggedEventTypes = {
     reach: "log",
     waitable: false,
   },
+  // Owed `delivery: "log"` by the connection sync (`landSyncEntity`,
+  // `connection-sync.ts`), in the upsert's transaction: no field changed, so
+  // no reaction; the feed of what a source brought reads it.
+  ENTITY_SYNC_MATCHED: {
+    type: "entity.match.completed",
+    label: "Synced record matched",
+    domain: "Entity",
+    description:
+      "A record a connection brought in matched this entity and was merged into it (its link and identity signals; no field changed).",
+    subject: { type: "entity", id: "the entity it was merged into" },
+    payload: P.EntitySyncMatchedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    waitable: false,
+  },
   // TODO(E-wave W-c, entities, relations, links): read its doors, replace UnreadPayload.
   ENTITY_MOVED: {
     type: "entity.move.completed",
@@ -257,55 +276,17 @@ export const LoggedEventTypes = {
     reach: "log",
     waitable: false,
   },
-  // TODO(E-wave W-a, sessions and goals): read its doors, replace UnreadPayload.
+  // Logged by `auditLog` (`session-edited-event.ts`,
+  // `utils/session-bookkeeping-receipt.ts`), not owed: the receipt is written
+  // at the gate, before the write, and keeps `isAgent` + `ceiling_exempt`,
+  // which an owed delivery does not carry. Owing it is a follow-up of W-a.
   FOCUS_SESSION_UPDATED: {
     type: "focus_session.update.completed",
     label: "Session updated",
     domain: "Focus sessions",
     description: "A session's fields changed (title, goal, outputs…).",
     subject: { type: "focus_session", id: "the session" },
-    payload: P.UnreadPayload,
-    source: "pod",
-    class: "fact",
-    reach: "log",
-    waitable: false,
-  },
-  // TODO(E-wave W-a, sessions and goals): read its doors, replace UnreadPayload.
-  FOCUS_SESSION_SLOT_ASKED: {
-    type: "focus_session.slot_asked.completed",
-    label: "Question asked",
-    domain: "Focus sessions",
-    description:
-      "An agent asked the person something about one of a session's slots.",
-    subject: { type: "focus_session", id: "the session" },
-    payload: P.UnreadPayload,
-    source: "pod",
-    class: "fact",
-    reach: "log",
-    waitable: false,
-  },
-  // TODO(E-wave W-a, sessions and goals): read its doors, replace UnreadPayload.
-  FOCUS_SESSION_QUESTION_WITHDRAWN: {
-    type: "focus_session.question_withdrawn.completed",
-    label: "Question withdrawn",
-    domain: "Focus sessions",
-    description: "An agent withdrew a question it had asked the person.",
-    subject: { type: "focus_session", id: "the session" },
-    payload: P.UnreadPayload,
-    source: "pod",
-    class: "fact",
-    reach: "log",
-    waitable: false,
-  },
-  // TODO(E-wave W-a, sessions and goals): read its doors, replace UnreadPayload.
-  FOCUS_SESSION_SLOT_HANDED_BACK: {
-    type: "focus_session.slot_handed_back.completed",
-    label: "Handed back",
-    domain: "Focus sessions",
-    description:
-      'The person said "Not mine" about a slot an agent handed them.',
-    subject: { type: "focus_session", id: "the session" },
-    payload: P.UnreadPayload,
+    payload: P.SessionUpdatedPayload,
     source: "pod",
     class: "fact",
     reach: "log",
@@ -318,6 +299,21 @@ export const LoggedEventTypes = {
     domain: "Access",
     description: "A satellite read or wrote through the Hub Protocol.",
     subject: { type: "accessLogs", id: "the hub request" },
+    payload: P.UnreadPayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    waitable: false,
+  },
+  // "Change the owner" (founder, 15 Dec 2026): `workspaces.changeOwner` logs
+  // the ownership invitation it sends.
+  // TODO(E-wave W-d, proposals and configuration objects): read its doors, replace UnreadPayload.
+  INVITE_CREATED: {
+    type: "invite.create.completed",
+    label: "Invitation created",
+    domain: "Members",
+    description: "An invitation was sent.",
+    subject: { type: "invite", id: "the invitation" },
     payload: P.UnreadPayload,
     source: "pod",
     class: "fact",
@@ -1147,6 +1143,11 @@ export const LoggedEventTypes = {
     waitable: false,
   },
   // ── Waits (`database/src/services/waits/waits-service.ts`, one door) ─────
+  // Owed `delivery: "log"` by the Wait door through `WAIT_FACT_DOOR` (events
+  // `owed-events.ts`), in the transaction of the Wait's row. Logged only: the
+  // type predates the naming grammar, and a fan-out builds
+  // `<subjectType>.<action>.completed` (`wait.fired.completed`), a name no
+  // entry catalogues and no webhook opt-in (plan W7) covers.
   WAIT_CREATED: {
     type: "wait.created",
     label: "Wait created",
@@ -1159,6 +1160,8 @@ export const LoggedEventTypes = {
     reach: "log",
     // Explicit: no Wait keys on a Wait's own history yet (a Wait keys on a
     // status move, a dev fact, an answer or a proposal).
+    // A Wait's internals reach a webhook only by name (plan W7).
+    webhookOptIn: true,
     waitable: false,
   },
   WAIT_FIRED: {
@@ -1174,6 +1177,8 @@ export const LoggedEventTypes = {
     reach: "log",
     // Explicit: no Wait keys on a Wait's own history yet (a Wait keys on a
     // status move, a dev fact, an answer or a proposal).
+    // A Wait's internals reach a webhook only by name (plan W7).
+    webhookOptIn: true,
     waitable: false,
   },
   WAIT_LAPSED: {
@@ -1189,6 +1194,8 @@ export const LoggedEventTypes = {
     reach: "log",
     // Explicit: no Wait keys on a Wait's own history yet (a Wait keys on a
     // status move, a dev fact, an answer or a proposal).
+    // A Wait's internals reach a webhook only by name (plan W7).
+    webhookOptIn: true,
     waitable: false,
   },
   WAIT_CANCELLED: {
@@ -1203,6 +1210,21 @@ export const LoggedEventTypes = {
     reach: "log",
     // Explicit: no Wait keys on a Wait's own history yet (a Wait keys on a
     // status move, a dev fact, an answer or a proposal).
+    // A Wait's internals reach a webhook only by name (plan W7).
+    webhookOptIn: true,
+    waitable: false,
+  },
+  GITHUB_PASS_MINTED: {
+    type: "github.pass_minted",
+    label: "GitHub pass handed to a run",
+    domain: "Focus sessions",
+    description:
+      "A live run of a session got a GitHub token narrowed to the repositories its person allowed (never the token itself).",
+    subject: { type: "focus_session", id: "the session" },
+    payload: P.GithubPassMintedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
     waitable: false,
   },
   WAIT_SUPERSEDED: {
@@ -1218,6 +1240,8 @@ export const LoggedEventTypes = {
     reach: "log",
     // Explicit: no Wait keys on a Wait's own history yet (a Wait keys on a
     // status move, a dev fact, an answer or a proposal).
+    // A Wait's internals reach a webhook only by name (plan W7).
+    webhookOptIn: true,
     waitable: false,
   },
 } as const satisfies Record<string, EventDefinition>;

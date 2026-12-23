@@ -134,7 +134,9 @@ import {
   refuseAtAgentPendingCap,
 } from "../../utils/permission-check.js";
 import {
+  FencedPlanStepError,
   fenceCaptureGraphOperations,
+  fencedCaptureDefaultSpace,
   grantMayLinkRecord,
 } from "./fenced-capture-graph.js";
 import { buildRuleLoopCallers } from "../../utils/rule-loop-callers.js";
@@ -154,6 +156,17 @@ import {
   storedScopeOfProposal,
   type StoredCaptureScope,
 } from "./stored-capture-scope.js";
+import {
+  nearTwinAdvice,
+  nearTwinAdviceWarnings,
+  nearTwinEvidenceOps,
+  nearTwinRefusal,
+  nearTwinWarnings,
+  withoutDeclaredDistinct,
+  type NearTwinAdvice,
+  type NearTwinRefusal,
+} from "./capture-near-twin.js";
+import { refusingTwins } from "../duplicates/near-twin.js";
 import {
   collapseDuplicateEntities,
   type CaptureGraphEntity,
@@ -620,7 +633,12 @@ export interface SubmitCaptureGraphResult {
    * refused (D3.2). Omitted when nothing is missing (`clear`).
    */
   requiredLinks?: RequiredLinkCheck;
-  /** One sentence per missing required link (`requiredLinkWarnings`). */
+  /**
+   * One sentence per item refused onto an open near-twin (`nearTwinWarnings`,
+   * founder decision a74280cf), one per record an item may be the same as
+   * (`nearTwinAdviceWarnings`, never refused), then one per missing required
+   * link (`requiredLinkWarnings`).
+   */
   warnings?: string[];
   /**
    * Per-coordinate PROJECT outcome — `linked` when a real pin stamped
@@ -1102,7 +1120,12 @@ export async function validateCaptureRelationTypes(
 
   const validateRelationType = await loadRelationTypeValidator(
     database,
-    workspaceId
+    workspaceId,
+    operations.flatMap((op) =>
+      op.op === "create_workspace"
+        ? (op.relationDefs ?? []).map((d) => d.slug)
+        : []
+    )
   );
   const problems: CaptureRelationProblem[] = [];
   const badSlugs = new Set<string>();
@@ -1166,6 +1189,11 @@ export async function validateCompositeOperations(
  * the SAME ops builder → the SAME preflight → relation slugs through the ONE
  * relation vocabulary validator. Writes nothing.
  *
+ * The key's fence runs too, as filing runs it (`fenceCaptureGraphOperations`,
+ * before preflight, in the space filing would use): a step the key may not
+ * file comes back as a plan problem, a whole-graph refusal as `fenceRefusal`.
+ * Before, the dry run said `valid` and the real send was refused.
+ *
  * NOT seen (decided only at write time): identity dedup against EXISTING
  * entities (a match links instead of creating, which would skip the property
  * check for that entity), workspace re-routing of a lens-less graph, project
@@ -1193,6 +1221,8 @@ export async function dryRunCaptureGraph(
   planProblems: CapturePlanProblem[];
   /** Connected plan only: the steps as they would be filed (pending). */
   planSteps?: CapturePlanStepReceipt[];
+  /** The key's fence refused the whole graph (no step named): its words. */
+  fenceRefusal?: string;
 }> {
   const collapsed = collapseDuplicateEntities(
     input.entities,
@@ -1206,12 +1236,35 @@ export async function dryRunCaptureGraph(
     workspaceId: input.workspaceId,
     plan: rewritePlanEntityRefs(input.plan, collapsed.refRewrites),
   });
+  // The fence filing runs, in the space filing would land in (a pod-wide
+  // graph from a key not limited to spaces goes to the default space).
+  const fenceProblems: CapturePlanProblem[] = [];
+  let fenceRefusal: string | undefined;
+  try {
+    await fenceCaptureGraphOperations(builtOperations, {
+      workspaceId:
+        input.workspaceId ?? (await fencedCaptureDefaultSpace(input.userId)),
+      bindingCount: 0,
+    });
+  } catch (err) {
+    if (err instanceof FencedPlanStepError) {
+      const op = builtOperations[err.step.index];
+      fenceProblems.push({
+        opIndex: err.step.index,
+        ...(err.step.ref ? { ref: err.step.ref } : {}),
+        op: (op?.op ?? err.step.op) as CapturePlanProblem["op"],
+        message: err.message,
+      });
+    } else if (err instanceof TRPCError && err.code === "FORBIDDEN") {
+      fenceRefusal = err.message;
+    } else throw err;
+  }
   const {
     invalidEntities,
     unmodeledProperties,
     modeledFields,
     unresolvedProfiles,
-    planProblems,
+    planProblems: preflightProblems,
     operations,
   } = await preflightCaptureGraphOperations(
     database,
@@ -1237,10 +1290,11 @@ export async function dryRunCaptureGraph(
     relationsFailed,
     entityCount: collapsed.entities.length,
     relationCount: collapsed.relations.length,
-    planProblems,
+    planProblems: [...fenceProblems, ...preflightProblems],
     ...(hasComposedSteps(operations)
       ? { planSteps: planStepReceipts(operations) }
       : {}),
+    ...(fenceRefusal ? { fenceRefusal } : {}),
   };
 }
 
@@ -1346,6 +1400,23 @@ export async function submitCaptureGraph(
         { err, userId },
         "capture/graph: workspace placement resolve failed — staying pod-wide"
       );
+    }
+  }
+  // A key limited by its grant files nothing pod-wide (the fence refuses it):
+  // a graph placement left pod-wide lands in the person's default space (a
+  // fresh pod's general space), said on the receipt, never silent.
+  if (workspaceId === null) {
+    const fallback = await fencedCaptureDefaultSpace(userId);
+    if (fallback) {
+      workspaceId = fallback;
+      placement = {
+        workspaceId: fallback,
+        rung: 6,
+        reason:
+          "This key files into a space, and no space was named or inferred: it went to your default space.",
+        candidates: placement?.candidates ?? [],
+      };
+      pendingWorkspaceSwitch = undefined;
     }
   }
   const placementReceipt = {
@@ -1474,6 +1545,8 @@ export async function submitCaptureGraph(
   // owner-private, and a bare `isNull(workspaceId)` admitted every user's
   // pod-personal rows — their titles then rode the proposal and the receipt.
   const itemChecks: DuplicateCheck[] = [];
+  const nearTwinRefusals: NearTwinRefusal[] = [];
+  const nearTwinAdvised: NearTwinAdvice[] = [];
   const toResolve = graphEntities.filter((e) => !e.existingEntityId);
   if (toResolve.length > 0) {
     const weakScope = and(
@@ -1503,6 +1576,7 @@ export async function submitCaptureGraph(
           kind: e.profileSlug,
         }),
         properties: e.properties,
+        description: e.description ?? null,
         recordScope: weakScope,
         forRef: e.ref,
         ...(pending ? { pending } : {}),
@@ -1529,7 +1603,57 @@ export async function submitCaptureGraph(
           continue;
         }
       }
-      itemChecks.push(answer.check);
+      // NEAR-TWIN (founder decision a74280cf, "refuse twins"): an AGENT's
+      // item that says what an OPEN record of its kind already says is not
+      // filed beside it. It is linked onto that record (its relations land
+      // there, none of its fields are written) and its evidence is appended
+      // to the record by an `update_entity` op of this same graph, governed
+      // with it. The caller reads why in `warnings`; `distinctFrom` naming
+      // the twin files it as new. A person's own capture is never refused.
+      const checked =
+        answer.nearTwins?.status === "checked" ? answer.nearTwins : null;
+      const refusing =
+        input.agentUserId && checked
+          ? refusingTwins(checked.twins, e.distinctFrom)
+          : [];
+      const twin = refusing[0];
+      if (checked && twin && (await grantMayLinkRecord(twin.id))) {
+        nearTwinRefusals.push(
+          nearTwinRefusal(e, twin, checked.posture.appendTo)
+        );
+        logger.info(
+          {
+            userId,
+            agentUserId: input.agentUserId,
+            forRef: e.ref,
+            kind: e.profileSlug,
+            twinId: twin.id,
+            similarity: twin.similarity,
+          },
+          "capture/graph: near-twin refused onto the existing record"
+        );
+        e.existingEntityId = twin.id;
+        e.properties = {};
+        delete e.description;
+        delete e.content;
+        delete e.facets;
+        continue;
+      }
+      // A twin the caller declared distinct is not a duplicate question.
+      const distinct = new Set(
+        (e.distinctFrom ?? []).map((id) => id.toLowerCase())
+      );
+      // What it may be the same as, without being refused: said, not reviewed.
+      if (answer.nearTwins?.status === "checked") {
+        nearTwinAdvised.push(
+          ...nearTwinAdvice(e, answer.nearTwins.twins, distinct)
+        );
+      }
+      itemChecks.push(
+        distinct.size === 0
+          ? answer.check
+          : withoutDeclaredDistinct(answer.check, distinct)
+      );
     }
   }
   const duplicateCheck =
@@ -1584,9 +1708,12 @@ export async function submitCaptureGraph(
     workspaceId,
     ...(planInput ? { plan: planInput } : {}),
   });
+  // A refused near-twin's evidence, appended to the record it was linked onto.
+  builtOperations.push(...nearTwinEvidenceOps(nearTwinRefusals));
   // A key limited to spaces captures only inside its grant, on BOTH terminals
-  // (auto-apply and pending): each record pinned to the graph's space and
-  // checked by the gate's rung 0, every other op refused.
+  // (auto-apply and pending): each record and plan step pinned to the graph's
+  // space and checked by the gate's rung 0; a skill, automation or playbook,
+  // a new space, project or goal, and any arm not decided yet are refused.
   await fenceCaptureGraphOperations(builtOperations, {
     workspaceId,
     bindingCount: bindings.length,
@@ -1696,10 +1823,17 @@ export async function submitCaptureGraph(
   const requiredLinks = await checkRequiredLinksForGraph(operations, db);
   const requiredLinkAdvisory =
     requiredLinks.status !== "clear" ? { requiredLinks } : {};
-  const requiredLinkReply =
-    requiredLinks.status !== "clear"
-      ? { requiredLinks, warnings: requiredLinkWarnings(requiredLinks) }
-      : {};
+  const replyWarnings = [
+    ...nearTwinWarnings(nearTwinRefusals),
+    ...nearTwinAdviceWarnings(nearTwinAdvised),
+    ...(requiredLinks.status !== "clear"
+      ? requiredLinkWarnings(requiredLinks)
+      : []),
+  ];
+  const requiredLinkReply = {
+    ...(requiredLinks.status !== "clear" ? { requiredLinks } : {}),
+    ...(replyWarnings.length > 0 ? { warnings: replyWarnings } : {}),
+  };
 
   // Reusable proposal-provenance block (rawSource is bounded, proposal-data-only).
   const proposalProvenance = input.rawSource

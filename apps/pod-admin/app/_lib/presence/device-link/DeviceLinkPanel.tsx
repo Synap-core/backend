@@ -13,7 +13,7 @@
  * declined first.
  */
 import { Button } from "@heroui/react";
-import { AlertCircle, CheckCircle2, Smartphone } from "lucide-react";
+import { CheckCircle2, Smartphone } from "lucide-react";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { CopyButton } from "../../copy-button";
 import { PasskeyPlacementMenu } from "../../passkey-placement/passkey-placement-menu";
@@ -21,16 +21,14 @@ import { presenceT } from "../copy";
 import { en, fr } from "./copy";
 import { timeLeft, type LinkState } from "./link-model";
 import { useDeviceLink } from "./use-device-link";
+import { hereNow, signInHref } from "../../../../lib/sign-in-href";
+import { ResourceRowError } from "../../../(admin)/components/resource-row";
 
 const CATALOGS = { en, fr };
 
 /** Where "Sign in again" brings the person back: this page. */
 function reauthHref(): string {
-  const here =
-    typeof window === "undefined"
-      ? "/settings/security"
-      : `${window.location.pathname}${window.location.search}`;
-  return `/login?refresh=1&return=${encodeURIComponent(here)}`;
+  return signInHref(hereNow("/settings/security"), { refresh: true });
 }
 
 export function DeviceLinkPanel({
@@ -111,24 +109,25 @@ function PanelBody({
       </p>
     );
   };
-  const failure = (message: string, detail?: string | null) => (
-    <div className="flex flex-col items-start gap-1">
-      <p
-        role="alert"
-        className="flex items-start gap-2 text-[12.5px] text-status-down"
-      >
-        <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-        {message}
-      </p>
-      {detail ? (
-        <CopyButton
-          text={detail}
-          label={t("panel.copyDetails")}
-          variant="light"
-          ariaLabel={t("panel.copyDetails.aria")}
-        />
-      ) : null}
-    </div>
+  const failure = (
+    message: string,
+    detail?: string | null,
+    onRetry?: () => void
+  ) => (
+    <ResourceRowError
+      message={message}
+      hint={
+        detail ? (
+          <CopyButton
+            text={detail}
+            label={t("panel.copyDetails")}
+            variant="light"
+            ariaLabel={t("panel.copyDetails.aria")}
+          />
+        ) : null
+      }
+      onRetry={onRetry}
+    />
   );
 
   switch (state.kind) {
@@ -156,19 +155,9 @@ function PanelBody({
             {t("panel.instruction", { number: state.number })}
           </p>
           {left(state.expiresAt)}
-          {state.kind === "status-failed" ? (
-            <div className="flex flex-col items-start gap-2">
-              {failure(t("panel.statusFailed"), state.detail)}
-              <Button
-                size="sm"
-                radius="md"
-                variant="flat"
-                onPress={onReadAgain}
-              >
-                {t("panel.tryAgain")}
-              </Button>
-            </div>
-          ) : null}
+          {state.kind === "status-failed"
+            ? failure(t("panel.statusFailed"), state.detail, onReadAgain)
+            : null}
         </div>
       );
     case "approved":
@@ -251,10 +240,7 @@ function PanelBody({
     case "request-failed":
       return (
         <div className="flex flex-col items-start gap-2">
-          {failure(t("panel.requestFailed"), state.detail)}
-          <Button size="sm" radius="md" variant="flat" onPress={onAsk}>
-            {t("panel.tryAgain")}
-          </Button>
+          {failure(t("panel.requestFailed"), state.detail, onAsk)}
         </div>
       );
     case "rate-limited":

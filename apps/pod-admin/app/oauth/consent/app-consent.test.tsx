@@ -25,7 +25,7 @@ vi.mock("../../../lib/trpc", () => ({
 import {
   AppConsent,
   ConsentSkeleton,
-  ReadFailed,
+  OfferUnread,
   type Step,
 } from "./ConsentForm";
 import { CanChoices, InChoices, WriteChoices } from "./AccessChoices";
@@ -300,7 +300,7 @@ describe("loading and read failed", () => {
 
   it("read failed: the retry inside the failure, saying nothing was given", () => {
     const out = html(
-      <ReadFailed
+      <OfferUnread
         onRetry={() => {}}
         retrying={false}
         onDecline={() => {}}
@@ -316,7 +316,7 @@ describe("loading and read failed", () => {
 });
 
 describe("the sheets' choices", () => {
-  it("It can: the kinds as ONE row with its count and level; each other row its level; reasons and raw permissions", () => {
+  it("It can: the kinds as ONE row with its count and level; each other row its level; reasons, and no raw permission string", () => {
     const offer = offerOf(CHAT);
     const rows = canRows(offer, "person");
     const out = html(
@@ -334,7 +334,13 @@ describe("the sheets' choices", () => {
     expect(out).toContain("All 3 kinds it asked for");
     expect(out).toContain("Records: access");
     expect(out).toContain("To answer a run, as you.");
-    expect(out).toContain("session.update");
+    // What the person reads is words: no permission token of the grant
+    // ("session.update", "entity.post.read") is on the screen.
+    const read = out.replace(/<[^>]+>/g, " ");
+    for (const p of CHAT.permissions) {
+      expect(read).not.toContain(p.permission);
+    }
+    expect(read).not.toMatch(/\b(entity|session|track|proposal)\.[a-z_]+/);
     expect(out).toContain("Turn off anything you don’t want.");
     // The decision row is its own, Off.
     expect(out).toContain("Let it decide for you");
@@ -452,5 +458,79 @@ describe("the sheets' choices", () => {
     expect(out).toContain("Content OS");
     expect(out).toContain("Finance isn’t listed: you can only view it.");
     expect(out).toContain("There is no “everywhere” for changes.");
+  });
+});
+
+describe("the one preset row (founder, 19 Dec 2026: the same presets for every AI)", () => {
+  /** Content Studio, asking to delete posts too. */
+  const DELETER = {
+    ...STUDIO,
+    permissions: [
+      ...(STUDIO as unknown as { permissions: unknown[] }).permissions,
+      {
+        permission: "entity.post.delete",
+        workspaces: [BUILDER, CONTENT, ECO],
+        reason: "To clear old drafts.",
+      },
+    ],
+  } as unknown as App;
+
+  function first(app: App, draft?: ConsentDraft) {
+    const offer = offerOf(app);
+    const asked = firstDraft(offer, { verified: true });
+    const d = draft ?? asked;
+    return html(
+      <AppConsent
+        app={app}
+        appName="Content Studio"
+        registeredAt={new Date("2026-10-01T00:00:00Z")}
+        redirectHost={app.domain}
+        draft={d}
+        asked={asked}
+        onDraft={() => {}}
+        onSpaceCreated={() => {}}
+        busy={false}
+        step={{ kind: "idle" }}
+        blockedReason={draftBlockedReason(
+          d,
+          offer,
+          canRows(offer, app.actsAs.kind)
+        )}
+        onDecide={() => {}}
+      />
+    );
+  }
+
+  it("leads with What it asks for, pre-selected; never Read & suggest for an app; the three lines stay below as its Customise", () => {
+    const out = first(DELETER);
+    expect(out).toContain('data-testid="consent-presets"');
+    const t = out
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&amp;/g, "&")
+      .replace(/\s+/g, " ");
+    expect(t).toContain("What it asks for");
+    expect(t).not.toContain("Read & suggest");
+    expect(t).not.toContain("Full access");
+    expect(out).toMatch(/value="asks"[^>]*checked|checked[^>]*value="asks"/);
+    expect(out.match(/data-line="(can|in|write)"/g)).toHaveLength(3);
+  });
+
+  it("a line narrowed under Customise leaves the preset off", () => {
+    const asked = firstDraft(offerOf(DELETER), { verified: true });
+    const narrowed = {
+      ...asked,
+      permissions: new Set(
+        [...asked.permissions].filter((p) => p !== "entity.post.delete")
+      ),
+    };
+    const out = first(DELETER, narrowed);
+    expect(out).toContain('data-testid="consent-presets"');
+    expect(out).not.toMatch(
+      /value="asks"[^>]*checked|checked[^>]*value="asks"/
+    );
+  });
+
+  it("no row on a re-consent", () => {
+    expect(consent(CHAT)).not.toContain('data-testid="consent-presets"');
   });
 });

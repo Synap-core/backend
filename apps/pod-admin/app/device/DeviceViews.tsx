@@ -31,9 +31,20 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import type { AgentWriteMode } from "@synap-core/types/agents";
-import { GRANT_PRESETS } from "@synap-core/types/grants";
+import {
+  grantPresetByName,
+  type AgentAccessPresetId,
+} from "@synap-core/types/grants";
 import { Outcome } from "../approve-agent/[keyId]/ApproveForm";
 import { WriteModeChoice } from "../_lib/write-mode-choice";
+import { PresetChip } from "../_lib/access/access-preset-radio";
+import { AGENT_ACCESS_CATALOGS } from "../_lib/access/agent-access-copy";
+import {
+  devicePicks,
+  pickOfWriteMode,
+  writeModeOfPick,
+} from "../_lib/access/agent-access-model";
+import { writeModeLabel } from "../../lib/agent-writes/agent-writes";
 import { useT } from "../../lib/i18n/locale-provider";
 import { deviceT, en, fr } from "./copy";
 import {
@@ -64,6 +75,8 @@ import {
   type DeviceAgentChoice,
   type DeviceRequest,
 } from "./device-model";
+import { ResourceRowError } from "../(admin)/components/resource-row";
+import { personError } from "../_lib/person-error";
 
 const PAD = "px-5 sm:px-7";
 
@@ -185,6 +198,13 @@ export interface PendingViewProps {
   dutyPicker?: (p: DutyPickerSlotProps) => ReactNode;
   busy: "approve" | "deny" | null;
   error: string | null;
+  /**
+   * A step that must come BEFORE Approve, on this page: the person has no
+   * way to confirm it's them and the pod will ask for one
+   * (`approvalNeedsFirstWay`). A slot (the flow passes the passkey step);
+   * while it is set, Approve waits and "This wasn't me" stays.
+   */
+  firstWay?: ReactNode;
   onApprove: () => void;
   onDeny: () => void;
   ago: (iso: string) => string;
@@ -211,11 +231,14 @@ export function PendingView(p: PendingViewProps) {
   const t = useT(CATALOGS);
   const r = p.request;
   const name = p.computerName.trim() || r.hostname;
-  const preset = GRANT_PRESETS.find((g) => g.name === r.accessName);
+  const preset = grantPresetByName(r.accessName);
   // A 0395 pod serves `rows`: the decision is per agent, by evidence.
   const perRow = Boolean(r.rows && p.actions && p.onActions);
   const actions = p.actions ?? [];
   const adds = actions.filter((a) => a.action === "add");
+  // The presets this approval can store for each agent row (how its writes
+  // land, over the grant the terminal asked for): one chip per row.
+  const picks = perRow ? devicePicks(preset?.id) : [];
   return (
     <>
       <Header
@@ -321,6 +344,8 @@ export function PendingView(p: PendingViewProps) {
             computerName={name}
             actions={actions}
             onActions={p.onActions!}
+            addMode={p.agentWriteMode}
+            picks={picks}
             dutyPicker={p.dutyPicker}
             isDisabled={p.busy !== null}
             ago={p.ago}
@@ -350,33 +375,37 @@ export function PendingView(p: PendingViewProps) {
 
         {/* OMIT when the pick applies to nothing: no agent added and the
             computer reused (it keeps its own). A new computer takes it (D1b). */}
+        {/* OMIT on a reused computer whose rows each carry their preset
+            chip: the rows say it. A new computer still takes the pick as
+            its own (D1b). */}
         {asksWriteMode({
           addsAgents: perRow ? adds.length > 0 : p.agents.length > 0,
           reuseComputerId: p.reuseId,
-        }) && (
-          <section className="flex flex-col gap-2">
-            <p className="text-tiny font-medium uppercase tracking-wide text-foreground/65">
-              {perRow && p.reuseId
-                ? ADDED_WRITE_MODE_QUESTION
-                : WRITE_MODE_QUESTION}
-            </p>
-            <WriteModeChoice
-              label={
-                perRow && p.reuseId
+        }) &&
+          !(picks.length > 0 && p.reuseId !== null) && (
+            <section className="flex flex-col gap-2">
+              <p className="text-tiny font-medium uppercase tracking-wide text-foreground/65">
+                {perRow && p.reuseId
                   ? ADDED_WRITE_MODE_QUESTION
-                  : WRITE_MODE_QUESTION
-              }
-              value={p.agentWriteMode}
-              onChange={p.onAgentWriteMode}
-              isDisabled={p.busy !== null}
-            />
-            {p.reuseId === null && (
-              <p className="text-small text-foreground/65">
-                {t("writeMode.newComputer", { computer: name })}
+                  : WRITE_MODE_QUESTION}
               </p>
-            )}
-          </section>
-        )}
+              <WriteModeChoice
+                label={
+                  perRow && p.reuseId
+                    ? ADDED_WRITE_MODE_QUESTION
+                    : WRITE_MODE_QUESTION
+                }
+                value={p.agentWriteMode}
+                onChange={p.onAgentWriteMode}
+                isDisabled={p.busy !== null}
+              />
+              {p.reuseId === null && (
+                <p className="text-small text-foreground/65">
+                  {t("writeMode.newComputer", { computer: name })}
+                </p>
+              )}
+            </section>
+          )}
 
         <p className="flex items-start gap-1.5 text-small text-foreground/85">
           <ShieldCheck
@@ -386,25 +415,21 @@ export function PendingView(p: PendingViewProps) {
           <span>{accessLine(r, name)}</span>
         </p>
 
-        {p.error && (
-          <div
-            role="alert"
-            className="flex items-start gap-2 rounded-lg bg-danger/10 px-3.5 py-3 text-small text-foreground ring-1 ring-inset ring-danger/30"
-          >
-            <AlertTriangle
-              aria-hidden
-              className="mt-0.5 h-3.5 w-3.5 shrink-0 text-danger"
-            />
-            <span>{p.error}</span>
-          </div>
-        )}
+        {p.error && <ResourceRowError message={p.error} />}
+
+        {p.firstWay ? <div data-device-first-way="">{p.firstWay}</div> : null}
 
         <div className="flex flex-col gap-2.5 sm:flex-row">
           <Button
             color="primary"
             size="md"
             className="flex-1 font-medium"
-            isDisabled={p.busy !== null || !canApprove(p.computerName)}
+            isDisabled={
+              p.busy !== null ||
+              !canApprove(p.computerName) ||
+              Boolean(p.firstWay)
+            }
+            data-device-approve=""
             isLoading={p.busy === "approve"}
             startContent={
               p.busy === "approve" ? undefined : (
@@ -433,7 +458,7 @@ export function PendingView(p: PendingViewProps) {
           </summary>
           <dl className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-1 pt-2">
             <Detail label={t("detail.access")}>
-              {r.accessName}
+              {preset?.name ?? r.accessName}
               {preset ? ` — ${preset.description}` : ""}
             </Detail>
             <Detail label={t("detail.keyLifetime")}>
@@ -484,18 +509,59 @@ function AgentRows({
   dutyPicker,
   isDisabled,
   ago,
+  addMode,
+  picks,
 }: {
   request: DeviceRequest;
   reuseId: string | null;
   computerName: string;
   actions: DeviceAgentChoice[];
   onActions: (v: DeviceAgentChoice[]) => void;
+  /** How an added agent's writes land when its row names none (the page's pick). */
+  addMode: AgentWriteMode;
+  /** The presets each row may take (`devicePicks`); [] = the write-mode choice. */
+  picks: readonly AgentAccessPresetId[];
   dutyPicker?: (p: DutyPickerSlotProps) => ReactNode;
   isDisabled: boolean;
   ago: (iso: string) => string;
 }) {
   const t = useT(CATALOGS);
+  const ta = useT(AGENT_ACCESS_CATALOGS);
   const computer = r.reusableComputers.find((c) => c.id === reuseId);
+  // One chip per agent row: the presets this approval can store, each saved
+  // as the row's write mode; a mode no preset says shows as set by hand.
+  const chip = (
+    i: number,
+    agent: string,
+    mode: AgentWriteMode,
+    note?: string | null
+  ) => (
+    <div className="flex flex-col gap-1">
+      <PresetChip
+        label={ta("preset.label")}
+        menuLabel={ta("preset.menu", { agent })}
+        options={picks.map((id) => ({
+          id,
+          name: ta(`chooser.preset.${id}.name`),
+          recommended: id === "normal" ? ta("chooser.recommended") : undefined,
+        }))}
+        value={pickOfWriteMode(picks, mode)}
+        customLabel={ta("preset.custom", { mode: writeModeLabel(mode) })}
+        isDisabled={isDisabled}
+        onChange={(id) => {
+          const next = picks.find((x) => x === id);
+          if (next) set(i, { writeMode: writeModeOfPick(next) });
+        }}
+        testId="device-preset"
+      />
+      {note ? <p className="text-small text-foreground/65">{note}</p> : null}
+    </div>
+  );
+  /** A write mode in words: its preset's name, else the mode's own. */
+  const presetWords = (mode: AgentWriteMode) => {
+    const k = pickOfWriteMode(picks, mode);
+    return k ? ta(`chooser.preset.${k}.name`) : writeModeLabel(mode);
+  };
   const showSeat = computerHasSeats(computer, r.seat);
   const kept = untouchedAgents(r, reuseId, actions);
   const rows = deviceRows(r);
@@ -643,7 +709,16 @@ function AgentRows({
                     })
                   : null}
 
-                {a.action === "add" && a.writeMode && (
+                {a.action === "add" && picks.length > 0
+                  ? chip(
+                      i,
+                      rowAgentDisplay(a, computerName, r.seat, showSeat),
+                      a.writeMode ?? addMode,
+                      a.role && a.writeMode ? ta("preset.duty") : null
+                    )
+                  : null}
+
+                {a.action === "add" && picks.length === 0 && a.writeMode && (
                   // D6: the duty's suggestion, said and shown before the
                   // person approves (the choice's own label is for readers).
                   <div className="flex flex-col gap-1.5">
@@ -673,7 +748,22 @@ function AgentRows({
                   </div>
                 )}
 
-                {a.action === "reconnect" && target && (
+                {a.action === "reconnect" && target && picks.length > 0
+                  ? chip(
+                      i,
+                      hostedAgentDisplay(target, computerName, false),
+                      a.writeMode ?? target.writeMode ?? "pod-default",
+                      a.writeMode
+                        ? null
+                        : ta("preset.keeps", {
+                            preset: presetWords(
+                              target.writeMode ?? "pod-default"
+                            ),
+                          })
+                    )
+                  : null}
+
+                {a.action === "reconnect" && target && picks.length === 0 && (
                   <div className="flex flex-col gap-1.5">
                     <p className="text-small text-foreground/85">
                       {a.writeMode
@@ -811,15 +901,10 @@ export function FailedView({
   const t = deviceT();
   return (
     <CardBody className={`${PAD} py-7`}>
-      <div
-        role="alert"
-        className="flex items-center justify-between gap-3 rounded-lg bg-danger/10 px-3.5 py-3 text-small ring-1 ring-inset ring-danger/30"
-      >
-        <span className="text-foreground">{t("failed.read", { message })}</span>
-        <Button size="sm" variant="flat" onPress={onRetry}>
-          {t("failed.retry")}
-        </Button>
-      </div>
+      <ResourceRowError
+        message={t("failed.read", { message: personError({ message }) })}
+        onRetry={onRetry}
+      />
     </CardBody>
   );
 }

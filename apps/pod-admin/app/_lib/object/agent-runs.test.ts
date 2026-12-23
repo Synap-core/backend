@@ -8,7 +8,11 @@
  * when the pod knows why the agent cannot wake and where to fix it.
  */
 import { describe, expect, it } from "vitest";
+import { CANNOT_RUN_DOORS } from "@synap-core/types/vocabulary";
 import {
+  GITHUB_PUSH_ANCHOR,
+  cannotRunDoorHref,
+  cannotRunOf,
   handOffCandidates,
   handOffRefusalWords,
   handOverInput,
@@ -114,6 +118,7 @@ describe("sessionRunView", () => {
             lastSeenAt: "2026-12-09T10:00:00.000Z",
             exitCode: "1",
             verdict: "failed",
+            verdictReason: "the tests did not build",
           },
         })
       )
@@ -122,6 +127,7 @@ describe("sessionRunView", () => {
       kind: "ended",
       endedAt: "2026-12-09T10:00:00.000Z",
       verdict: "failed",
+      reason: "the tests did not build",
       exitCode: "1",
     });
   });
@@ -148,7 +154,7 @@ describe("sessionRunView", () => {
     });
   });
 
-  it("a handed session nobody runs reads not running, even with an old runner", () => {
+  it("a handed session no run of it ever picked up: not running, no last run (not started yet)", () => {
     const view = sessionRunView(
       ok(
         holder({
@@ -162,6 +168,105 @@ describe("sessionRunView", () => {
       agent: { id: A, name: "Claude" },
       label: "Agent not running",
       tone: "primary",
+      lastRun: null,
+    });
+  });
+
+  // Finding 86dca58d: Codex ran three times (no result, blocked, done) and
+  // the line still said "Nothing has picked it up since it was handed over".
+  // Rules out: a run that DID run dropped from the not-running line, its
+  // verdict or its reason lost.
+  it.each([
+    ["done", null, "0"],
+    ["blocked", "a writable sandbox is needed", "0"],
+    ["failed", null, "1"],
+    [null, null, null],
+  ] as const)(
+    "a handed session nobody runs NOW, whose run ended %s: not running, with that last run",
+    (verdict, reason, exitCode) => {
+      const view = sessionRunView(
+        ok(
+          holder({
+            waitKind: "agent_not_running",
+            runner: {
+              live: false,
+              state: "ended",
+              stateSince: "2026-12-09T10:00:00.000Z",
+              lastSeenAt: "2026-12-09T09:59:00.000Z",
+              exitCode,
+              verdict,
+              verdictReason: reason,
+            },
+          })
+        )
+      );
+      expect(view).toMatchObject({
+        kind: "not_running",
+        label: "Agent not running",
+        lastRun: {
+          endedAt: "2026-12-09T10:00:00.000Z",
+          verdict,
+          reason,
+          exitCode,
+        },
+      });
+    }
+  );
+
+  // 0557: the pod refused the run its GitHub pass; the line said only
+  // "Agent not running". Rules out: the held reason dropped, a transient one
+  // shown as blocking, a door pod admin has no page for drawn as a link.
+  it("a handed session whose last run carries a HELD cannot-run code: its line and the page that clears it", () => {
+    const ended = (reasonCode: string | null) =>
+      sessionRunView(
+        ok(
+          holder({
+            waitKind: "agent_not_running",
+            runner: {
+              live: false,
+              state: "ended",
+              stateSince: "2026-12-09T10:00:00.000Z",
+              lastSeenAt: "2026-12-09T09:59:00.000Z",
+              verdict: "blocked",
+              verdictReason: "GITHUB_PUSH_NOT_GRANTED: not allowed",
+              reasonCode,
+            },
+          })
+        )
+      );
+    expect(ended("GITHUB_PUSH_NOT_GRANTED")).toMatchObject({
+      kind: "not_running",
+      label: "Agent not running",
+      cannotRun: {
+        code: "GITHUB_PUSH_NOT_GRANTED",
+        href: `/settings/review#${GITHUB_PUSH_ANCHOR}`,
+      },
+    });
+    // A held code whose door has no page here: the line, no link.
+    expect(ended("CODE_HOST_NOT_CONNECTED")).toMatchObject({
+      cannotRun: { code: "CODE_HOST_NOT_CONNECTED", href: null },
+    });
+    // Transient, unknown or none: nothing beyond "Agent not running".
+    expect(ended("GITHUB_MINT_FAILED")).toMatchObject({ cannotRun: null });
+    expect(ended("NOPE")).toMatchObject({ cannotRun: null });
+    expect(ended(null)).toMatchObject({ cannotRun: null });
+  });
+
+  it("every cannot-run door maps to a pod admin page or to none, never a guessed URL", () => {
+    expect(cannotRunDoorHref("pod-admin:settings/review#github-push")).toBe(
+      "/settings/review#github-push"
+    );
+    expect(cannotRunDoorHref("pod-admin:settings/updates")).toBe("/updates");
+    expect(cannotRunDoorHref("cp:mint-enabled")).toBeNull();
+    expect(cannotRunDoorHref("pod-admin:nowhere")).toBeNull();
+    expect(cannotRunDoorHref(null)).toBeNull();
+    for (const door of CANNOT_RUN_DOORS) {
+      const href = cannotRunDoorHref(door);
+      if (href !== null) expect(href.startsWith("/")).toBe(true);
+    }
+    expect(cannotRunOf("GITHUB_MINT_DISABLED")).toEqual({
+      code: "GITHUB_MINT_DISABLED",
+      href: null,
     });
   });
 
@@ -224,6 +329,78 @@ describe("sessionRunView", () => {
     expect(view).toMatchObject({
       agent: { name: "Claude Code on devbox" },
       computer: null,
+    });
+  });
+});
+
+describe("sessionRunView — a playbook run under its own executor", () => {
+  const ended = {
+    live: false,
+    state: "ended",
+    stateSince: "2026-12-22T10:00:00.000Z",
+    lastSeenAt: "2026-12-22T10:00:00.000Z",
+    exitCode: null,
+    verdict: "failed",
+  };
+
+  it("working: names Synap AI for this playbook, not the roster agent or its computer", () => {
+    const view = sessionRunView(
+      ok(
+        holder({
+          runner: null,
+          executor: { agentUserId: null, name: null, status: "running" },
+        })
+      )
+    );
+    expect(view).toMatchObject({
+      kind: "live",
+      agent: { name: "Synap AI, for this playbook" },
+      computer: null,
+    });
+  });
+
+  it("names the agent the run carries", () => {
+    const view = sessionRunView(
+      ok(
+        holder({
+          runner: null,
+          executor: { agentUserId: B, name: "Scout", status: "running" },
+        })
+      )
+    );
+    expect(view).toMatchObject({
+      kind: "live",
+      agent: { id: B, name: "Scout" },
+    });
+  });
+
+  it("waiting on the person's answer reads live and asking, never not running", () => {
+    const view = sessionRunView(
+      ok(
+        holder({
+          waitKind: "answer",
+          runner: null,
+          executor: { agentUserId: null, name: null, status: "waiting_on_you" },
+        })
+      )
+    );
+    expect(view.kind).toBe("live");
+  });
+
+  it("ended: the run's own ending is the last run", () => {
+    const view = sessionRunView(
+      ok(
+        holder({
+          waitKind: "agent_stopped",
+          runner: ended,
+          executor: { agentUserId: null, name: null, status: "failed" },
+        })
+      )
+    );
+    expect(view).toMatchObject({
+      kind: "ended",
+      agent: { name: "Synap AI, for this playbook" },
+      verdict: "failed",
     });
   });
 });

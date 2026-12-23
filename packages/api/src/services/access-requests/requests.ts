@@ -5,7 +5,11 @@
  *  - who: the key's owner (its holder or the person it acts for) or any pod
  *    admin (decision 2). Anyone else learns nothing (NOT_FOUND), by the same
  *    reading `access.forHolder` uses (`loadHolderAccess`), so the two doors
- *    can never disagree about who may see a key;
+ *    can never disagree about who may see a key. Whose queue it lands in
+ *    (founder, 17 Dec 2026, `accessRequestDecider`): the person the key works
+ *    for when they hold every permission it asks, else the pod admins; a
+ *    permission only an admin holds (`health.read`) is allowed by an admin
+ *    only;
  *  - Allow widens the EXISTING key in place, through the one facade
  *    (`changeHolderAccess`, routed to `replaceKeyGrants`): by default the
  *    exact permissions still missing are added to each of the key's grants,
@@ -18,12 +22,15 @@
  *  - nothing saved unseen: every read carries the preview (what Allow
  *    changes, in the editor's change keys, and whether the limit rises);
  *  - one approval widens EVERY gate it crosses (founder, 7 Dec 2026: "an
- *    approval never changes nothing", ticket 3b7d2b): the key's grant, then
- *    its agent's limit (`users.agent_metadata.capabilities`, the governance
- *    gate's rung 1) and, with `raiseComputer`, the limit of the computer the
- *    agent runs on (the gate judges it too), each through the limits writer
- *    the agent editor uses (`widenAgentLimit`). `missing` counts every gate,
- *    so a request is "already allowed" only when nothing refuses it.
+ *    approval never changes nothing", ticket 3b7d2b). One limit per AI
+ *    (founder decision 5, 19 Dec 2026): the gate's rung 1 reads the key
+ *    grant (`readAgentLimit`), so Allow widens ONE thing, the key's grant —
+ *    with `raiseComputer`, the computer's keys too, the ceiling a hosted
+ *    agent's grant is written under. Only an agent the fold left on its
+ *    stored capabilities (`agent_metadata.capabilities`) has that list
+ *    widened as well, through the editor's limits writer (`widenAgentLimit`).
+ *    `missing` counts every gate, so a request is "already allowed" only
+ *    when nothing refuses it.
  */
 
 import { TRPCError } from "@trpc/server";
@@ -32,15 +39,18 @@ import {
   accessRefusals,
   accessRequests,
   apiKeys,
+  focusSessions,
   users,
   type AccessRequestRow,
 } from "@synap/database/schema";
+import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import {
   areaLevelsOfPermissions,
   ceilingRaiseFor,
   describeAccessChange,
   grantsWithPermissions,
+  levelAbove,
   levelMapOf,
   levelsAbove,
   requestedAreaLevels,
@@ -52,7 +62,9 @@ import {
   type RequestLine,
 } from "@synap-core/types/grants";
 import { isPodAdmin } from "../../utils/workspace-role.js";
+import { sessionReadableWhere } from "../../access/session-visibility.js";
 import {
+  agentLimitVerdict,
   changeHolderAccess,
   liveGrantsOf,
   toGrantInput,
@@ -65,11 +77,13 @@ import {
   type AccessHolderRef,
   type AccessReading,
 } from "../access-reading.js";
+import { accessRequestDecider, isAdminFloorPermission } from "./decider.js";
 import {
   accessGapOf,
   keyAccessGap,
-  loadKeyGates,
+  loadKeyGatesMany,
   type KeyAccessGap,
+  type KeyGates,
 } from "./refusals.js";
 
 /** How many requests one list reads. */
@@ -143,23 +157,37 @@ function keyEnded(k: typeof apiKeys.$inferSelect, now: number): boolean {
   );
 }
 
-async function holderOf(userId: string): Promise<AccessRequestHolder> {
-  const [u] = await db
-    .select({
-      id: users.id,
-      name: users.name,
-      userType: users.userType,
-      agentType: users.agentType,
-    })
-    .from(users)
-    .where(eq(users.id, userId))
-    .limit(1);
-  if (!u) return { kind: "member", id: userId, name: "" };
-  if (u.agentType === MACHINE_AGENT_TYPE)
-    return { kind: "computer", id: u.id, name: u.name ?? "" };
-  if (u.userType === "agent")
-    return { kind: "agent", id: u.id, name: u.name ?? "" };
-  return { kind: "member", id: u.id, name: u.name ?? "" };
+/** The keys' principals, read once for a page. */
+async function holdersOf(
+  userIds: readonly string[]
+): Promise<Map<string, AccessRequestHolder>> {
+  const ids = [...new Set(userIds)];
+  const rows =
+    ids.length === 0
+      ? []
+      : await db
+          .select({
+            id: users.id,
+            name: users.name,
+            userType: users.userType,
+            agentType: users.agentType,
+          })
+          .from(users)
+          .where(inArray(users.id, ids));
+  const out = new Map<string, AccessRequestHolder>();
+  for (const id of ids) out.set(id, { kind: "member", id, name: "" });
+  for (const u of rows)
+    out.set(u.id, {
+      kind:
+        u.agentType === MACHINE_AGENT_TYPE
+          ? "computer"
+          : u.userType === "agent"
+            ? "agent"
+            : "member",
+      id: u.id,
+      name: u.name ?? "",
+    });
+  return out;
 }
 
 /** The key's grants with what is still missing added, as the writer's input. */
@@ -209,11 +237,10 @@ async function previewOf(
   };
 }
 
-async function refusalsOf(row: AccessRequestRow) {
-  const rows = await db
-    .select()
-    .from(accessRefusals)
-    .where(eq(accessRefusals.apiKeyId, row.apiKeyId));
+function refusalsOf(
+  row: AccessRequestRow,
+  rows: readonly (typeof accessRefusals.$inferSelect)[]
+) {
   const asked = new Set(row.permissions);
   const mine = rows.filter((r) => r.permissions.some((p) => asked.has(p)));
   if (mine.length === 0) return null;
@@ -229,26 +256,91 @@ async function refusalsOf(row: AccessRequestRow) {
   };
 }
 
+/**
+ * What a page of requests reads of their keys, ONCE per page (never per row):
+ * the keys, their gates (`loadKeyGatesMany`), their refusals and holders. The
+ * viewer's reading of a key (who may see it, and the preview's levels) is
+ * read once per key, the keys together.
+ */
+interface RequestPageContext {
+  readonly keys: Map<string, typeof apiKeys.$inferSelect>;
+  readonly gates: Map<string, KeyGates | null>;
+  readonly refusals: readonly (typeof accessRefusals.$inferSelect)[];
+  readonly holders: Map<string, AccessRequestHolder>;
+  /** The viewer's reading of each key; NOT_FOUND = not theirs to see. */
+  readonly readings: Map<string, AccessReading | TRPCError>;
+}
+
+async function loadRequestPage(
+  rows: readonly AccessRequestRow[],
+  viewerId: string,
+  now: number
+): Promise<RequestPageContext> {
+  const keyIds = [...new Set(rows.map((r) => r.apiKeyId))];
+  if (keyIds.length === 0)
+    return {
+      keys: new Map(),
+      gates: new Map(),
+      refusals: [],
+      holders: new Map(),
+      readings: new Map(),
+    };
+  const [keyRows, refusals, readings] = await Promise.all([
+    db.select().from(apiKeys).where(inArray(apiKeys.id, keyIds)),
+    db
+      .select()
+      .from(accessRefusals)
+      .where(inArray(accessRefusals.apiKeyId, keyIds)),
+    Promise.all(
+      keyIds.map(async (id) => {
+        try {
+          const loaded = await loadHolderAccess(
+            { kind: "key", id },
+            viewerId,
+            now
+          );
+          return [id, loaded.reading] as const;
+        } catch (err) {
+          if (err instanceof TRPCError && err.code === "NOT_FOUND")
+            return [id, err] as const;
+          throw err;
+        }
+      })
+    ),
+  ]);
+  const keys = new Map(keyRows.map((k) => [k.id, k]));
+  const live = keyRows.filter((k) => !keyEnded(k, now)).map((k) => k.id);
+  const [gates, holders] = await Promise.all([
+    loadKeyGatesMany(live),
+    holdersOf(keyRows.map((k) => k.userId)),
+  ]);
+  return {
+    keys,
+    gates,
+    refusals,
+    holders,
+    readings: new Map<string, AccessReading | TRPCError>(readings),
+  };
+}
+
 /** One request as the viewer may read it; NOT_FOUND when not theirs. */
 async function viewOf(
   row: AccessRequestRow,
-  viewerId: string,
+  page: RequestPageContext,
   now: number
 ): Promise<AccessRequestView> {
-  const loaded = await loadHolderAccess(
-    { kind: "key", id: row.apiKeyId },
-    viewerId,
-    now
-  );
-  const [key] = await db
-    .select()
-    .from(apiKeys)
-    .where(eq(apiKeys.id, row.apiKeyId))
-    .limit(1);
+  const reading = page.readings.get(row.apiKeyId);
+  if (!reading || reading instanceof TRPCError)
+    throw (
+      reading ??
+      new TRPCError({ code: "NOT_FOUND", message: "Request not found" })
+    );
+  const key = page.keys.get(row.apiKeyId);
   if (!key)
     throw new TRPCError({ code: "NOT_FOUND", message: "Request not found" });
   const ended = keyEnded(key, now);
-  const gap = ended ? null : await keyAccessGap(key.id, row.permissions);
+  const gates = ended ? null : (page.gates.get(key.id) ?? null);
+  const gap = gates ? accessGapOf(gates, row.permissions) : null;
   const open = row.status === "open";
   return {
     id: row.id,
@@ -259,12 +351,28 @@ async function viewOf(
     updatedAt: row.updatedAt.toISOString(),
     decidedAt: iso(row.decidedAt),
     key: { id: key.id, name: key.keyName, ended: ended || gap === null },
-    holder: await holderOf(key.userId),
+    holder: page.holders.get(key.userId) ?? {
+      kind: "member",
+      id: key.userId,
+      name: "",
+    },
     lines: requestLines(row.permissions),
     missing: gap?.all ?? [],
-    refusals: await refusalsOf(row),
-    preview: open && gap ? await previewOf(key.id, gap, loaded.reading) : null,
+    refusals: refusalsOf(
+      row,
+      page.refusals.filter((r) => r.apiKeyId === row.apiKeyId)
+    ),
+    preview: open && gap ? await previewOf(key.id, gap, reading) : null,
   };
+}
+
+/** One request, read alone (its page is itself). */
+async function viewOne(
+  row: AccessRequestRow,
+  viewerId: string,
+  now: number
+): Promise<AccessRequestView> {
+  return viewOf(row, await loadRequestPage([row], viewerId, now), now);
 }
 
 async function requestRow(id: string): Promise<AccessRequestRow> {
@@ -307,16 +415,16 @@ export async function listAccessRequests(args: {
     .where(where)
     .orderBy(desc(accessRequests.updatedAt))
     .limit(ACCESS_REQUESTS_LIST_MAX);
-  const out: AccessRequestView[] = [];
-  for (const row of rows) {
-    try {
-      out.push(await viewOf(row, args.viewerId, now));
-    } catch (err) {
-      if (err instanceof TRPCError && err.code === "NOT_FOUND") continue;
-      throw err;
-    }
-  }
-  return out;
+  const page = await loadRequestPage(rows, args.viewerId, now);
+  const views = await Promise.all(
+    rows.map((row) =>
+      viewOf(row, page, now).catch((err: unknown) => {
+        if (err instanceof TRPCError && err.code === "NOT_FOUND") return null;
+        throw err;
+      })
+    )
+  );
+  return views.filter((v): v is AccessRequestView => v !== null);
 }
 
 export async function getAccessRequest(args: {
@@ -324,7 +432,7 @@ export async function getAccessRequest(args: {
   viewerId: string;
   now?: number;
 }): Promise<AccessRequestView> {
-  return viewOf(
+  return viewOne(
     await requestRow(args.id),
     args.viewerId,
     args.now ?? Date.now()
@@ -336,8 +444,8 @@ async function decide(
   status: "allowed" | "dismissed",
   actorId: string,
   now: number
-): Promise<void> {
-  await db
+): Promise<boolean> {
+  const moved = await db
     .update(accessRequests)
     .set({
       status,
@@ -345,7 +453,10 @@ async function decide(
       decidedAt: new Date(now),
       updatedAt: new Date(now),
     })
-    .where(and(eq(accessRequests.id, id), eq(accessRequests.status, "open")));
+    .where(and(eq(accessRequests.id, id), eq(accessRequests.status, "open")))
+    .returning({ id: accessRequests.id });
+  // Compare-and-set: true for the ONE decision that closed it.
+  return moved.length > 0;
 }
 
 function assertOpen(row: AccessRequestRow): void {
@@ -360,17 +471,58 @@ function assertOpen(row: AccessRequestRow): void {
 }
 
 export interface AllowAccessRequestResult {
-  /** applied: every gate widened; already: nothing refused it; proposed: nothing changed yet. */
+  /**
+   * applied: every gate widened; already: nothing refused it; proposed: a
+   * part waits for an approval (`pendingProposalId`). The key's grant may
+   * already be widened then (`keyChanged`): say so, never "nothing changed".
+   */
   readonly status: "applied" | "already" | "proposed";
   readonly change: AccessChangeResult | null;
+  /** This Allow widened the key's grant (true even while a limit waits). */
+  readonly keyChanged: boolean;
+  /** The approval the rest of it waits on; null = nothing waits. */
+  readonly pendingProposalId: string | null;
   readonly request: AccessRequestView;
+}
+
+/**
+ * The STORED limits a request crosses that this Allow widens besides the key
+ * (the computer's only when raised). One limit per AI (decision 5): an agent
+ * or computer whose limit is its key grant has none here — the key's grant,
+ * and the computer's keys raised with it (`changeHolderAccess`, the ceiling),
+ * are the whole Allow. Only an agent still held by its capabilities (the fold
+ * left it there, or it holds no key) has its list widened too.
+ */
+function limitSteps(gap: KeyAccessGap, raiseComputer: boolean | undefined) {
+  return [gap.limit, raiseComputer ? gap.hostLimit : null].filter(
+    (l): l is NonNullable<typeof l> =>
+      !!l && l.source === "capabilities" && l.missing.length > 0
+  );
+}
+
+/**
+ * Will the key hold this permission after the Allow? Exactly what is missing:
+ * yes. "Allow less…" (`levels`): only where the chosen level reaches it; an
+ * area left as it is keeps what the key holds now.
+ */
+function reachedAfter(
+  gap: KeyAccessGap,
+  levels: AreaLevelInput | undefined
+): (permission: string) => boolean {
+  if (!levels || Object.keys(levels).length === 0) return () => true;
+  return (permission) => {
+    const [line] = requestLines([permission]);
+    const chosen = line?.area ? levels[line.area] : undefined;
+    if (!line || chosen === undefined) return !gap.key.includes(permission);
+    return !levelAbove(line.level, chosen);
+  };
 }
 
 /**
  * Widen the limits the request still crosses, for what the key now holds of
  * it (an "Allow less…" key holds less than was asked): the agent's own limit,
  * then its computer's when the person raised it. null = every limit allows it;
- * a proposal id = the limits change waits for a review (nothing changed).
+ * a proposal id = the limits change waits for a review.
  */
 async function widenRequestLimits(
   row: AccessRequestRow,
@@ -381,16 +533,15 @@ async function widenRequestLimits(
   if (!gap) return null;
   const heldNow = (missing: readonly string[]) =>
     missing.filter((p) => !gap.key.includes(p));
-  const steps = [gap.limit, raiseComputer ? gap.hostLimit : null].filter(
-    (l): l is NonNullable<typeof l> => !!l
-  );
-  for (const step of steps) {
+  for (const step of limitSteps(gap, raiseComputer)) {
     const add = heldNow(step.missing);
     if (add.length === 0) continue;
     const widened = await widenAgentLimit({
       agentUserId: step.userId,
       permissions: add,
       actorId,
+      // The person pressing Allow decides this limit too (all-or-nothing).
+      byApproval: true,
       // A computer's keys bound the agents it hosts: widening its limit
       // never re-grants them (a widening narrows nothing).
       regrantKeys: step === gap.limit,
@@ -407,6 +558,11 @@ async function widenRequestLimits(
  * none = exactly what is still missing. `raiseComputer` = the person saw
  * that the computer's limit rises (its keys, and its own limit when the
  * request names a write the computer refuses).
+ *
+ * Every limit's verdict is asked BEFORE anything is written: a limit change
+ * the actor may not make refuses the whole Allow (FORBIDDEN, nothing
+ * written). A limit change that waits for an approval still lets the key's
+ * grant widen; the answer says both (`keyChanged`, `pendingProposalId`).
  */
 export async function allowAccessRequest(args: {
   id: string;
@@ -416,12 +572,29 @@ export async function allowAccessRequest(args: {
   now?: number;
   /** The actor's language, for the reading the change returns. */
   locale?: Parameters<typeof changeHolderAccess>[0]["locale"];
+  /**
+   * Run once, by the ONE Allow that closed the request (the decision's
+   * compare-and-set): a second, concurrent Allow never runs it again.
+   */
+  onAllowed?: () => Promise<unknown>;
 }): Promise<AllowAccessRequestResult> {
   const now = args.now ?? Date.now();
   const row = await requestRow(args.id);
   // Who: the same reading as the key's page (NOT_FOUND for anyone else).
-  const before = await viewOf(row, args.actorId, now);
+  const before = await viewOne(row, args.actorId, now);
   assertOpen(row);
+  // Who decides (founder, 17 Dec 2026, `accessRequestDecider`): a permission
+  // whose floor is the pod-admin role is allowed by a pod admin only; the key's
+  // person allowing it would change nothing (the read still refuses them).
+  if (
+    row.permissions.some(isAdminFloorPermission) &&
+    !(await isPodAdmin(args.actorId))
+  )
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "Only a pod admin can allow this: it asks for what only an admin holds (pod-wide numbers).",
+    });
   if (before.key.ended)
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
@@ -433,23 +606,46 @@ export async function allowAccessRequest(args: {
       code: "PRECONDITION_FAILED",
       message: "Its key ended: this can't be allowed.",
     });
+  const answer = async (
+    status: AllowAccessRequestResult["status"],
+    change: AccessChangeResult | null,
+    pendingProposalId: string | null
+  ): Promise<AllowAccessRequestResult> => ({
+    status,
+    change,
+    keyChanged: change?.status === "applied",
+    pendingProposalId,
+    request: await viewOne(await requestRow(row.id), args.actorId, now),
+  });
   const levelsChange = !!args.levels && Object.keys(args.levels).length > 0;
   if (!levelsChange && gap.all.length === 0) {
-    await decide(row.id, "allowed", args.actorId, now);
-    return {
-      status: "already",
-      change: null,
-      request: await viewOf(await requestRow(row.id), args.actorId, now),
-    };
+    if (await decide(row.id, "allowed", args.actorId, now))
+      await args.onAllowed?.();
+    return answer("already", null, null);
   }
-  // The computer's own limit refuses part of it: the same consent as its
-  // keys' limit (`raiseComputer`), asked BEFORE anything is written.
-  if ((gap.hostLimit?.missing.length ?? 0) > 0 && !args.raiseComputer)
+  const reached = reachedAfter(gap, levelsChange ? args.levels : undefined);
+  // The computer's own limit refuses part of what the key will hold: the
+  // same consent as its keys' limit (`raiseComputer`), asked BEFORE anything
+  // is written. "Allow less…" that never reaches it asks nothing.
+  if (
+    (gap.hostLimit?.missing.filter(reached).length ?? 0) > 0 &&
+    !args.raiseComputer
+  )
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
       message:
         "This goes beyond its computer's limit. Raise the computer's limit in the same save (raiseComputer), or ask for less.",
     });
+  // Each limit's verdict first: refused = FORBIDDEN here, nothing written.
+  for (const step of limitSteps(gap, args.raiseComputer)) {
+    const add = step.missing.filter(reached);
+    if (add.length > 0)
+      await agentLimitVerdict({
+        agentUserId: step.userId,
+        permissions: add,
+        actorId: args.actorId,
+      });
+  }
   let change: AccessChangeResult | null = null;
   if (levelsChange) {
     change = await changeHolderAccess({
@@ -483,28 +679,16 @@ export async function allowAccessRequest(args: {
     });
   }
   if (change?.status === "proposed")
-    return {
-      status: "proposed",
-      change,
-      request: await viewOf(await requestRow(row.id), args.actorId, now),
-    };
+    return answer("proposed", change, change.proposalId);
   const limits = await widenRequestLimits(
     row,
     args.actorId,
     args.raiseComputer
   );
-  if (limits)
-    return {
-      status: "proposed",
-      change,
-      request: await viewOf(await requestRow(row.id), args.actorId, now),
-    };
-  await decide(row.id, "allowed", args.actorId, now);
-  return {
-    status: "applied",
-    change,
-    request: await viewOf(await requestRow(row.id), args.actorId, now),
-  };
+  if (limits) return answer("proposed", change, limits.proposalId);
+  if (await decide(row.id, "allowed", args.actorId, now))
+    await args.onAllowed?.();
+  return answer("applied", change, null);
 }
 
 /** "Not now": the request closes; a refusal does not re-file it for a week. */
@@ -515,10 +699,10 @@ export async function dismissAccessRequest(args: {
 }): Promise<AccessRequestView> {
   const now = args.now ?? Date.now();
   const row = await requestRow(args.id);
-  await viewOf(row, args.actorId, now);
+  await viewOne(row, args.actorId, now);
   assertOpen(row);
   await decide(row.id, "dismissed", args.actorId, now);
-  return viewOf(await requestRow(row.id), args.actorId, now);
+  return viewOne(await requestRow(row.id), args.actorId, now);
 }
 
 /** One line of "Refused lately". */
@@ -581,12 +765,7 @@ export async function refusedLately(args: {
   ]);
   // Every gate, read ONCE per key (never per row): a refusal the key's agent
   // limit still makes stays listed.
-  const keyIds = [...new Set(rows.map((r) => r.apiKeyId))];
-  const gatesByKey = new Map(
-    await Promise.all(
-      keyIds.map(async (id) => [id, await loadKeyGates(id)] as const)
-    )
-  );
+  const gatesByKey = await loadKeyGatesMany(rows.map((r) => r.apiKeyId));
   const out: RefusedLatelyRow[] = [];
   for (const r of rows) {
     const gates = gatesByKey.get(r.apiKeyId);
@@ -615,14 +794,26 @@ export interface OpenAccessRequestRow {
   readonly keyName: string;
   readonly holderName: string | null;
   readonly updatedAt: Date;
+  /** What it asks (grant-grammar permissions). */
+  readonly permissions: readonly string[];
+  /**
+   * What the refusal blocked: the title of the newest session one of these
+   * permissions was refused in (`access_refusals.last_session_id`); null =
+   * none on file.
+   */
+  readonly blocked: string | null;
 }
 
 /** How many open requests the needs-you read scans before it filters by decider. */
 const OPEN_SCAN_MAX = 500;
 
 /**
- * The open requests the viewer decides, for the needs-you union: every one
- * for a pod admin, the ones on their own keys for anyone else. The open
+ * The open requests the viewer decides, for the needs-you union. Who decides
+ * one (founder, 17 Dec 2026: "the person the agent works for, if they hold
+ * it; else the admin", `accessRequestDecider`): the person the key works for
+ * (its holder or the person it acts for) when they hold every permission it
+ * asks, else the pod admins. So an admin's queue carries only the requests
+ * the person cannot allow, and a member's never one they cannot. The open
  * requests are read first (at most one per key, so a short list): with none,
  * the pod-admin check is never asked.
  */
@@ -630,11 +821,14 @@ export async function listOpenAccessRequestRows(args: {
   viewerId: string;
   isAdmin: () => Promise<boolean>;
   limit: number;
+  /** Whether the key's person is a pod admin. Default: `isPodAdmin`. */
+  isPersonAdmin?: (userId: string) => Promise<boolean>;
 }): Promise<OpenAccessRequestRow[]> {
   const open = await db
     .select({
       id: accessRequests.id,
       apiKeyId: accessRequests.apiKeyId,
+      permissions: accessRequests.permissions,
       updatedAt: accessRequests.updatedAt,
     })
     .from(accessRequests)
@@ -658,20 +852,111 @@ export async function listOpenAccessRequestRows(args: {
   const byId = new Map(keys.map((k) => [k.id, k]));
   const own = (k: (typeof keys)[number]) =>
     k.userId === args.viewerId || k.linkedUserId === args.viewerId;
-  const admin = keys.every(own) ? false : await args.isAdmin();
+  let viewerAdmin: Promise<boolean> | null = null;
+  const isViewerAdmin = () => (viewerAdmin ??= args.isAdmin());
+  const personAdmin = new Map<string, Promise<boolean>>();
+  const isPersonAdmin = (id: string) => {
+    let p = personAdmin.get(id);
+    if (!p) {
+      p = (args.isPersonAdmin ?? isPodAdmin)(id);
+      personAdmin.set(id, p);
+    }
+    return p;
+  };
   const out: OpenAccessRequestRow[] = [];
   for (const r of open) {
     const k = byId.get(r.apiKeyId);
     // A key switched off or revoked can no longer be allowed: no ask.
     if (!k || !k.isActive || k.revokedAt) continue;
-    if (!admin && !own(k)) continue;
+    // The person the key works for: the person an agent's key acts for, else
+    // its holder. Asked only when a permission needs the admin role.
+    const person = k.linkedUserId ?? k.userId;
+    const decider = r.permissions.some(isAdminFloorPermission)
+      ? accessRequestDecider({
+          permissions: r.permissions,
+          personIsAdmin: await isPersonAdmin(person),
+        })
+      : "person";
+    if (decider === "person" ? !own(k) : !(await isViewerAdmin())) continue;
     out.push({
       id: r.id,
       keyName: k.keyName,
       holderName: k.holderName ?? null,
       updatedAt: r.updatedAt,
+      permissions: r.permissions,
+      blocked: null,
     });
     if (out.length >= args.limit) break;
+  }
+  if (out.length === 0) return out;
+  const blocked = await blockedWorkOf(
+    args.viewerId,
+    out.map((o) => ({
+      id: o.id,
+      apiKeyId: open.find((r) => r.id === o.id)!.apiKeyId,
+      permissions: o.permissions,
+    }))
+  );
+  return out.map((o) => ({ ...o, blocked: blocked.get(o.id) ?? null }));
+}
+
+/**
+ * What each request's refusals blocked, read once for all of them: the title
+ * of the newest session (a run) one of its permissions was refused in, ONLY
+ * a session the viewer may read (`sessionReadableWhere`): an admin deciding
+ * a member's key never reads the title of the member's private run. A failed
+ * read names nothing (the card keeps its key and permissions).
+ */
+async function blockedWorkOf(
+  viewerId: string,
+  requests: ReadonlyArray<{
+    id: string;
+    apiKeyId: string;
+    permissions: readonly string[];
+  }>
+): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  try {
+    const rows = await db
+      .select({
+        apiKeyId: accessRefusals.apiKeyId,
+        permissions: accessRefusals.permissions,
+        title: focusSessions.title,
+        goal: focusSessions.goal,
+      })
+      .from(accessRefusals)
+      .innerJoin(
+        focusSessions,
+        eq(focusSessions.id, accessRefusals.lastSessionId)
+      )
+      .where(
+        and(
+          inArray(accessRefusals.apiKeyId, [
+            ...new Set(requests.map((r) => r.apiKeyId)),
+          ]),
+          sessionReadableWhere({ userId: viewerId, roster: true })
+        )
+      )
+      .orderBy(desc(accessRefusals.lastSeenAt))
+      .limit(OPEN_SCAN_MAX);
+    for (const r of requests) {
+      const asked = new Set(r.permissions);
+      const hit = rows.find(
+        (x) =>
+          x.apiKeyId === r.apiKeyId && x.permissions.some((p) => asked.has(p))
+      );
+      const words = resolveSessionTitle({
+        title: hit?.title ?? null,
+        goal: hit?.goal ?? null,
+      });
+      if (hit && words) out.set(r.id, words);
+    }
+  } catch (err) {
+    console.warn(
+      `[access-request] what the refusals blocked was not read: ${
+        err instanceof Error ? err.message : String(err)
+      }`
+    );
   }
   return out;
 }

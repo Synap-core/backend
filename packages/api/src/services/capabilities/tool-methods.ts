@@ -19,7 +19,7 @@
  */
 
 import { z } from "zod";
-import { and, db, eq, isNull } from "@synap/database";
+import { and, db, eq, inArray, isNull } from "@synap/database";
 import { tools as toolsTable } from "@synap/database/schema";
 import {
   AUTH_METHOD_KEY_RE,
@@ -205,4 +205,62 @@ export async function writeToolMethodRows(
       authMethod: m.key,
     });
   }
+}
+
+/**
+ * The plain tools (no anchor: `methodOf` NULL) in the anchor's scope that hold
+ * one of `specs`' credentials AND are turned on: the rows `writeToolMethodRows`
+ * is about to adopt as ways to connect. Read it BEFORE the write, while they
+ * are still plain tools.
+ *
+ * An update that moves a plain tool to several ways to connect writes a NEW
+ * anchor, born off (the applier's rule), and adopts the old row as a way: the
+ * tool a person had turned on went off, every verb refused "Connected, but its
+ * actions are off" (finding f7f51e2e, nango-google 16 Dec 2026). The approval
+ * belongs to the credential's tool, not to the row id: `carryApprovalToAnchor`
+ * hands it to the anchor. Nothing new is turned on by it: the same credential
+ * was already on, by a person (only a person turns a tool on).
+ */
+export async function approvedPlainToolsAdoptedBy(
+  database: DbOrTx,
+  workspaceId: string | null,
+  specs: readonly ToolMethodRowSpec[]
+): Promise<string[]> {
+  const refs = [...new Set(specs.map((m) => m.credentialRef))];
+  if (refs.length === 0) return [];
+  const rows = await database
+    .select({ id: toolsTable.id })
+    .from(toolsTable)
+    .where(
+      and(
+        inArray(toolsTable.credentialRef, refs),
+        isNull(toolsTable.methodOf),
+        eq(toolsTable.approved, true),
+        workspaceId
+          ? eq(toolsTable.workspaceId, workspaceId)
+          : isNull(toolsTable.workspaceId)
+      )
+    );
+  return rows.map((r) => r.id);
+}
+
+/**
+ * Turn the anchor on when a tool it adopted as a way to connect was on
+ * (`approvedPlainToolsAdoptedBy`, read before the adoption). Only ever ON, and
+ * only an anchor that is off: an anchor already on is left alone. The adopted
+ * row keeps its own flag (the gate reads the anchor; setting it would change
+ * nothing a call reads). Returns whether the anchor was turned on.
+ */
+export async function carryApprovalToAnchor(
+  database: DbOrTx,
+  anchorId: string,
+  approvedPredecessorIds: readonly string[]
+): Promise<boolean> {
+  if (approvedPredecessorIds.length === 0) return false;
+  const updated = await database
+    .update(toolsTable)
+    .set({ approved: true, updatedAt: new Date() })
+    .where(and(eq(toolsTable.id, anchorId), eq(toolsTable.approved, false)))
+    .returning({ id: toolsTable.id });
+  return updated.length > 0;
 }

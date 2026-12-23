@@ -1,11 +1,16 @@
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "fs";
-import { providerTemplateKey } from "../connectors/materialize-tools.js";
+import { existsSync, readFileSync, readdirSync } from "fs";
+import { join } from "path";
+import { pickProviderTemplate } from "../connectors/provider-template.js";
 
 /**
  * WAVE-6 invariants:
- *   (a) adding a provider must NOT require a code change — the template key
- *       follows the `nango-<provider>` convention, with the map as override-only.
+ *   (a) adding a provider must NOT require a code change — a connected
+ *       provider installs the catalog capability whose tool connects through
+ *       `nango://<provider>` (`pickProviderTemplate`), never a name guess: the
+ *       old `nango-<provider>` convention matched only `nango-google`, so
+ *       Notion, Canva, Slack, Dropbox and Shopify connected as bare tools
+ *       (finding fd4fba37).
  *   (b) agents must be able to tell "connected" from "needs connection" — the
  *       capability read-model carries a `connection` field for provider tools and
  *       the MCP runnable projection gates `enabled` on it.
@@ -23,16 +28,62 @@ const mcpSrc = readFileSync(
 );
 
 describe("tripwire: providers are data-driven, not hardcoded", () => {
-  it("providerTemplateKey falls back to the nango-<provider> convention", () => {
-    // An UNKNOWN provider still yields a candidate key (never null) → the CP
-    // catalog decides whether verbs exist, not a hand-maintained code map.
-    expect(providerTemplateKey("fireflies")).toBe("nango-fireflies");
-    expect(providerTemplateKey("notion")).toBe("nango-notion");
-    // Known override still resolves to its explicit key.
-    expect(providerTemplateKey("google")).toBe("nango-google");
-    // GitHub's one capability is named after the service (several ways to
-    // connect, the broker is one of them): design 26e884d9, slice B1.
-    expect(providerTemplateKey("github")).toBe("github");
+  it("every catalog capability that connects through a Nango provider is the one that provider installs", () => {
+    // The catalog home, beside synap-backend (CI and the devbox lay it out
+    // there). The set is DERIVED from the manifests, never a hand list.
+    const dir = join(
+      import.meta.dirname,
+      "../../../../../synap-app/packages/workspace-templates/capabilities"
+    );
+    expect(
+      existsSync(dir),
+      `cannot see the catalog at ${dir}: synap-app must sit beside synap-backend`
+    ).toBe(true);
+    const templates = readdirSync(dir)
+      .filter((f) => f.endsWith(".capability.json"))
+      .map((f) => {
+        const m = JSON.parse(readFileSync(join(dir, f), "utf-8")) as {
+          meta: { slug: string };
+          spec: unknown;
+        };
+        // The catalog address a pod reads a capability by is its slug.
+        return { key: m.meta.slug, definition: m.spec };
+      });
+    const declared: Array<[string, string]> = [];
+    for (const t of templates) {
+      const providers = new Set(
+        [
+          ...JSON.stringify(
+            (t.definition as { tools?: unknown }).tools ?? []
+          ).matchAll(/"nango:\/\/([A-Za-z0-9_.-]+)"/g),
+        ].map((m) => m[1]!)
+      );
+      for (const p of providers) declared.push([p, t.key]);
+    }
+    // Non-vacuous: Google, Notion, Slack... connect through Nango. CI reads the
+    // catalog at the app-bases pin (sibling-pins.json), which can predate a
+    // capability (the 1 Dec pin has no `github`): name only long-standing ones.
+    expect(declared.length).toBeGreaterThanOrEqual(5);
+    expect(declared.map(([p]) => p)).toEqual(
+      expect.arrayContaining(["google", "notion"])
+    );
+    for (const [provider, key] of declared) {
+      expect(pickProviderTemplate(provider, templates), provider).toEqual({
+        status: "found",
+        key,
+      });
+    }
+  });
+
+  it("the connect apply and the sync-kinds read resolve a provider through that one derivation", () => {
+    for (const file of ["materialize-tools.ts", "sync-kinds.ts"]) {
+      const src = readFileSync(
+        new URL(`../connectors/${file}`, import.meta.url),
+        "utf-8"
+      );
+      expect(src, file).toMatch(/pickProviderTemplate\(provider, catalog\)/);
+      expect(src, file).not.toMatch(/nango-\$\{/);
+    }
   });
 
   it("materialize no longer hard-gates on a per-provider map entry", () => {

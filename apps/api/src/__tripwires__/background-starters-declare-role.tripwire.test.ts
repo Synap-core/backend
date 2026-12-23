@@ -167,11 +167,39 @@ describe("background starters declare their process role", () => {
     ]);
   });
 
+  it("B: the scan follows ONE relative named import to the reactor's own file (non-vacuity)", () => {
+    const sample = [
+      'import { matcher } from "./matcher-reactor.js";',
+      'import { other as aliased } from "./other-reactor.js";',
+      'import { fromPkg } from "@synap/elsewhere";',
+      'import { missing } from "./gone.js";',
+      "registerReactor(matcher);",
+      "registerReactor(aliased);",
+      "registerReactor(fromPkg);",
+      "registerReactor(missing);",
+    ].join("\n");
+    const files: Record<string, string> = {
+      "./matcher-reactor.js":
+        'export const matcher: Reactor = { id: "imported", handler: async () => undefined };',
+      "./other-reactor.js":
+        'export const other = { id: "imported-aliased", handler: async () => undefined };',
+    };
+    const r = scanSource(sample, "sample.ts", (spec) => files[spec] ?? null);
+    expect(r.registrations.map((x) => [x.id, x.registeredBy])).toEqual([
+      ["imported", null],
+      ["imported-aliased", null],
+    ]);
+    expect(r.unresolved.map((x) => x.text)).toEqual([
+      "registerReactor(fromPkg)",
+      "registerReactor(missing)",
+    ]);
+  });
+
   it("B: every reactor of every package is registered in every process role", () => {
     const scan = scanReactorRegistrations();
     expect(
       scan.unresolved,
-      "a registerReactor call the scan cannot resolve (register a same-file const with a literal id, from a named function)"
+      "a registerReactor call the scan cannot resolve (register a const with a literal id, in the same file or imported from a relative file, from a named function or the fan-out's module)"
     ).toEqual([]);
     const ids = scan.registrations.map((r) => r.id);
     expect(ids.length).toBeGreaterThanOrEqual(20);

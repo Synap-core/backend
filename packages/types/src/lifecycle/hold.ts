@@ -17,10 +17,11 @@
  * is open forever: 14 days, 7 for runs and pipelines (plan Q2.2). A passed
  * `reviewBy` is NOT a move; it is a signal for the watcher.
  *
- * Pure (relay and the browser read this module): its one run-time import is
- * the ONE UUID check (`isUuid`), for the wait refs' ids.
+ * Pure (relay and the browser read this module): its run-time imports are
+ * the ONE UUID check (`isUuid`), for the wait refs' ids, and THE ONE DATE
+ * RULE (`../time/zone`: a whole day, a trigger at its start).
  */
-import { activityDayRange } from "../activity/heat.js";
+import { startsAtIn, wholeDayOf } from "../time/zone.js";
 import { isUuid } from "../property-render/structured-value.js";
 import type { TransitionSubjectType } from "./index.js";
 
@@ -374,12 +375,15 @@ export function parseHoldMovesRef(
  * What an `until` NAMES, parsed (Waits plan W1, the one grammar): a calendar
  * moment (`date`: the text after `date:`, or a hold's `until.date`), a fact a
  * producer posts (`fact`: `pr:` / `main:` / `job:` / `ai:`), a wait on the
- * person (`wait`: `answer:` / `proposal:`), or another thing's move
+ * person (`wait`: `answer:` / `proposal:`), a space current with its template
+ * (`template`, a question's and a Wait's only), or another thing's move
  * (`subject`). A question's `resolvesWhen` and a Wait's `until` read the same
  * shape (`parseWaitUntil`, `@synap-core/types/waits`).
  */
 export type UntilTarget =
   | { kind: "date"; at: string }
+  | { kind: "moot"; proposalId: string }
+  | { kind: "template"; workspaceId: string }
   | { kind: "fact"; ref: HoldDevRef; to: string | null }
   | { kind: "wait"; ref: HoldWaitRef }
   | {
@@ -398,6 +402,10 @@ export function classifyUntilMoves(
   moves: string,
   to?: string | null
 ): Exclude<UntilTarget, { kind: "date" }> | null {
+  const moot = parseMootRef(moves);
+  if (moot) return moot;
+  const template = parseTemplateRef(moves);
+  if (template) return template;
   const fact = parseHoldDevRef(moves);
   if (fact) return { kind: "fact", ref: fact, to: to ?? null };
   const wait = parseHoldWaitRef(moves);
@@ -406,11 +414,51 @@ export function classifyUntilMoves(
   return subject ? { kind: "subject", ...subject, to: to ?? null } : null;
 }
 
+/** The prefix of the reconciler's condition: nothing is left to decide in a proposal. */
+export const UNTIL_MOOT_PREFIX = "moot:";
+
+/**
+ * `moot:<proposal id>`: the proposal has nothing left to decide (its target is
+ * gone, or already holds what it proposes). The reconciler's own condition:
+ * only a Wait's door takes it (`UntilProblemOptions.mootRef`), never a hold or
+ * a question's `resolvesWhen`.
+ */
+export function parseMootRef(
+  ref: string
+): { kind: "moot"; proposalId: string } | null {
+  if (!ref.startsWith(UNTIL_MOOT_PREFIX)) return null;
+  const id = ref.slice(UNTIL_MOOT_PREFIX.length).trim();
+  return isUuid(id) ? { kind: "moot", proposalId: id.toLowerCase() } : null;
+}
+
+/** The prefix of a space's own condition: it is current with its template. */
+export const UNTIL_TEMPLATE_PREFIX = "template:";
+
+/**
+ * `template:<workspace id>`: that space is up to date with its template and
+ * the packs on it (template health). A STATE the pod reads now, like
+ * `ai:available`, not a fact a producer posts. A Wait's door and a question's
+ * `resolvesWhen` take it (`UntilProblemOptions.templateRef`), never a hold.
+ */
+export function parseTemplateRef(
+  ref: string
+): { kind: "template"; workspaceId: string } | null {
+  if (!ref.startsWith(UNTIL_TEMPLATE_PREFIX)) return null;
+  const id = ref.slice(UNTIL_TEMPLATE_PREFIX.length).trim();
+  return isUuid(id)
+    ? { kind: "template", workspaceId: id.toLowerCase() }
+    : null;
+}
+
 /** THE ONE SPELLING of a `moves` ref (ids and repos lowercased where the ref says so). */
 export function untilMovesRef(
   target: Exclude<UntilTarget, { kind: "date" }>
 ): string {
   switch (target.kind) {
+    case "moot":
+      return `${UNTIL_MOOT_PREFIX}${target.proposalId}`;
+    case "template":
+      return `${UNTIL_TEMPLATE_PREFIX}${target.workspaceId}`;
     case "fact":
       return holdDevMovesRef(target.ref);
     case "wait":
@@ -479,9 +527,12 @@ function startsWithRealDay(value: string): boolean {
 export function parseUntilDate(
   value: string
 ): { kind: "day"; day: string } | { kind: "instant"; at: string } | null {
-  if (DATE_ONLY_RE.test(value)) {
-    return startsWithRealDay(value) ? { kind: "day", day: value } : null;
-  }
+  // A whole day is THE one date rule's (`wholeDayOf`, `../time/zone`): the
+  // day itself, or that day at midnight with no or a zero offset (a hold's
+  // `{ date }` is recorded that way). Never an instant at midnight UTC.
+  const day = wholeDayOf(value);
+  if (day) return { kind: "day", day };
+  if (DATE_ONLY_RE.test(value)) return null;
   return isIsoInstant(value) && startsWithRealDay(value)
     ? { kind: "instant", at: value }
     : null;
@@ -494,13 +545,10 @@ export function parseUntilDate(
  * `@synap-core/types/waits` re-exports it.
  */
 export function waitDayStart(day: string, timeZone?: string | null): Date {
-  try {
-    return new Date(activityDayRange(day, timeZone || "UTC").since);
-  } catch {
-    // An unknown zone is the owner's setting gone stale, not a reason to
-    // refuse the Wait: the day is read in UTC.
-    return new Date(activityDayRange(day, "UTC").since);
-  }
+  // THE TRIGGER rule (`startsAtIn`): a date fires at its day's START in the
+  // owner's zone. An unknown zone is the owner's setting gone stale, not a
+  // reason to refuse the Wait: the day is read in UTC.
+  return new Date(startsAtIn(day, timeZone || undefined)!);
 }
 
 /** How one `until` is judged: whose words, and which forms it takes. */
@@ -512,6 +560,16 @@ export interface UntilProblemOptions {
    * grammar). Off for a hold: its date is `until.date`.
    */
   dateRef?: boolean;
+  /**
+   * The reconciler's `moot:<proposal id>` form is accepted (a Wait's grammar
+   * only). Off for a hold and a question: they cannot name it.
+   */
+  mootRef?: boolean;
+  /**
+   * The `template:<workspace id>` form is accepted (a Wait's and a question's
+   * grammar). Off for a hold: hold-resume does not read it.
+   */
+  templateRef?: boolean;
   /** What a date must lie ahead of; absent = the shape alone is judged. */
   now?: Date;
   /** Shape only (an approved replay): a date that passed meanwhile is no fault. */
@@ -539,7 +597,12 @@ export function untilProblem(
   const ahead = (t: number) =>
     !opts.shapeOnly && opts.now != null && t <= opts.now.getTime();
   if (until && "date" in until) {
-    const t = isoTime(until.date);
+    // A hold's date is a TRIGGER: a whole day resumes at its START in the
+    // owner's zone (`startsAtIn`); a time with no offset is read there too.
+    const t =
+      until.date == null || until.date === ""
+        ? null
+        : (startsAtIn(until.date, opts.timeZone || undefined) ?? NaN);
     if (t === null || Number.isNaN(t)) {
       return `${field}.date must be an ISO date.`;
     }
@@ -566,7 +629,21 @@ export function untilProblem(
       return null;
     }
     const target = classifyUntilMoves(until.moves);
-    if (target?.kind === "wait") {
+    if (target?.kind === "moot") {
+      if (!opts.mootRef) {
+        return `${field}.moves "${UNTIL_MOOT_PREFIX}" is the reconciler's own condition: it is not offered here.`;
+      }
+      if (until.to != null) {
+        return `${field}.to does not apply to "${UNTIL_MOOT_PREFIX}": remove it.`;
+      }
+    } else if (target?.kind === "template") {
+      if (!opts.templateRef) {
+        return `${field}.moves "${UNTIL_TEMPLATE_PREFIX}" closes a question (its resolvesWhen): it is not offered here.`;
+      }
+      if (until.to != null) {
+        return `${field}.to does not apply to "${UNTIL_TEMPLATE_PREFIX}": remove it.`;
+      }
+    } else if (target?.kind === "wait") {
       if (until.to != null) {
         return `${field}.to does not apply to "${target.ref.kind}:": remove it.`;
       }
@@ -579,7 +656,13 @@ export function untilProblem(
       }
     } else if (!target) {
       const forms = `${field}.moves must be "<${MOVES_SUBJECTS.join("|")}>:<id>", a dev fact: ${HOLD_DEV_MOVES_HELP}; ${HOLD_AI_MOVES_HELP}, or a wait: ${HOLD_WAIT_MOVES_HELP}.`;
-      return opts.dateRef ? `${forms} Or '${UNTIL_DATE_PREFIX}<ISO>'.` : forms;
+      const more = [
+        ...(opts.templateRef
+          ? [`'${UNTIL_TEMPLATE_PREFIX}<space id>' (that space is up to date)`]
+          : []),
+        ...(opts.dateRef ? [`'${UNTIL_DATE_PREFIX}<ISO>'`] : []),
+      ];
+      return more.length ? `${forms} Or ${more.join(", or ")}.` : forms;
     }
   }
   return null;
@@ -684,11 +767,14 @@ export function recordHold(
     on: hold.on,
     ref: hold.ref ?? null,
     reason: hold.reason ?? null,
-    // A date is stored as ISO, so the sweep's SQL cast reads every one; a
-    // dev ref in its one spelling, so its fact finds it by exact match.
+    // A WHOLE DAY stays the day (`2026-12-18`, THE ONE DATE RULE): it
+    // resumes at the start of the owner's day, so an instant at midnight UTC
+    // would say a time it never fires at (round 2, 18 Dec 2026). A time is
+    // stored as its ISO instant. A dev ref in its one spelling, so its fact
+    // finds it by exact match.
     until:
       hold.until && "date" in hold.until
-        ? { date: new Date(hold.until.date).toISOString() }
+        ? { date: recordedHoldDate(hold.until.date) }
         : (canonicalMoves(hold.until) ?? null),
     reviewBy,
     // Recorded only when asked: every hold without it keeps its shape.
@@ -696,6 +782,27 @@ export function recordHold(
     resumeTo: at.resumeTo,
     since: at.since.toISOString(),
   };
+}
+
+/** A hold's `until.date` as stored: the day of a whole day, else the ISO instant. */
+function recordedHoldDate(date: string): string {
+  return wholeDayOf(date) ?? new Date(date).toISOString();
+}
+
+/**
+ * When a dated hold resumes, as an instant (ISO): THE TRIGGER rule
+ * (`startsAtIn`), the start of a whole day in the owner's zone `tz`; a time
+ * at its instant. Reads old stored values too (a day recorded at midnight
+ * UTC is that day). Null when the hold has no date or it does not parse.
+ */
+export function holdResumesAt(
+  hold: Pick<Hold, "until">,
+  tz?: string | null
+): string | null {
+  const until = hold.until;
+  if (!until || !("date" in until)) return null;
+  const at = startsAtIn(String(until.date), tz || undefined);
+  return at === null ? null : new Date(at).toISOString();
 }
 
 function canonicalMoves(
@@ -747,6 +854,15 @@ export function resolveOccurredAt(
     backdated: at.getTime() < now.getTime(),
   };
 }
+
+/**
+ * A `to` that names no status but the END of the awaited thing: any move
+ * into a terminal category (done or lost). A Wait on a run's child closing,
+ * cancelled or failed alike, waits `{ moves: "focus_session:<id>", to:
+ * "ended" }` (Waits plan W5a); without it a wait on a move with no `to`
+ * wakes on ANY move. Read by the Wait's rule (`subjectWaitMet`).
+ */
+export const UNTIL_TO_ENDED = "ended";
 
 /**
  * Whether the awaited thing's move wakes a hold: any move of it, or only one

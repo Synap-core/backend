@@ -95,8 +95,13 @@ export const outcomeDeclarationSchema = z
     why: z.string().max(500).optional(),
     // The same wire shapes the slot doors parse — one schema per field.
     unblocks: expectedOutputWireSchema.shape.unblocks,
+    subjectKey: expectedOutputWireSchema.shape.subjectKey,
     ref: expectedOutputWireSchema.shape.ref,
     ask: expectedOutputWireSchema.shape.ask,
+    // A question's `resolvesWhen` (A7), beside its `ask`: the current field
+    // takes it as the deprecated `expectedOutputs` did (round 2). Vetted by
+    // the update door like every slot list (`vetSlotListResolvesWhen`).
+    resolvesWhen: expectedOutputWireSchema.shape.resolvesWhen,
     blocks: expectedOutputWireSchema.shape.blocks,
     blockerKey: expectedOutputWireSchema.shape.blockerKey,
     clearedBy: expectedOutputWireSchema.shape.clearedBy,
@@ -177,8 +182,10 @@ function slotOf(o: OutcomeDeclaration): ExpectedOutput {
     ...(o.blockedReason ? { blockedReason: o.blockedReason } : {}),
     ...(o.why ? { why: o.why } : {}),
     ...(o.unblocks ? { unblocks: o.unblocks } : {}),
+    ...(o.subjectKey ? { subjectKey: o.subjectKey } : {}),
     ...(o.ref ? { ref: o.ref } : {}),
     ...(o.ask ? { ask: o.ask } : {}),
+    ...(o.resolvesWhen ? { resolvesWhen: o.resolvesWhen } : {}),
     ...(o.blocks ? { blocks: o.blocks } : {}),
     ...(o.blockerKey ? { blockerKey: o.blockerKey } : {}),
     ...(o.clearedBy ? { clearedBy: o.clearedBy } : {}),
@@ -203,6 +210,7 @@ const SLOT_ONLY_FIELDS = [
   "why",
   "unblocks",
   "ask",
+  "resolvesWhen",
   "ref",
   "blocks",
   "blockerKey",

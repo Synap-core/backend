@@ -15,6 +15,16 @@ const h = vi.hoisted(() => ({
   seen: [] as Array<{ grant: unknown; items: unknown }>,
 }));
 
+// The vault import's pod reads (projects, held view keys): none here.
+vi.mock("../vault-structure-context.js", () => ({
+  readProjectsForModel: async () => [],
+  readVaultStructureContext: async () => ({
+    existingProjects: [],
+    heldViewKeys: new Set<string>(),
+    withheld: { projects: null, views: null },
+  }),
+}));
+
 vi.mock("../../import-orchestrator.js", async () => {
   const { getRequestGrant } = await import("@synap/database");
   return {

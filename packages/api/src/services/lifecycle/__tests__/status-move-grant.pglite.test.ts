@@ -491,6 +491,48 @@ describe("Part 1 — a status move is an update (grant: entity.task.update only)
     expect(await taskStatus(task)).toBe("signed_off");
   });
 
+  // What pod admin's "Accept all N" presses (`decision-set.tsx`): the person's
+  // batch is their own act on each item; an agent's is one review.
+  it("a humanOnly batch: a person's applies all but one decided since; an agent's writes nothing", async () => {
+    const [a, b, decided, other] = [
+      await seedTask(),
+      await seedTask(),
+      await seedTask("done"),
+      await seedTask(),
+    ];
+    const signOff = (ids: string[]) => ({
+      items: ids.map((id) => ({
+        id,
+        patch: {
+          properties: { status: "signed_off" },
+          expectedStatus: "todo",
+        },
+      })),
+    });
+    const byAgent = await asKey(UPDATE_ONLY, AGENT, () =>
+      entitiesAs(AGENT).updateMany(signOff([a, b]))
+    );
+    expect(byAgent.applied).toEqual([]);
+    expect(byAgent.proposed).toMatchObject({ count: 2, ids: [a, b] });
+    expect(await taskStatus(a)).toBe("todo");
+
+    const own = await entitiesRouter
+      .createCaller({
+        db: h.db,
+        authenticated: true,
+        userId: USER,
+        workspaceId: null,
+      } as never)
+      .updateMany(signOff([a, b, decided]));
+    expect(own.applied, JSON.stringify(own)).toEqual([a, b]);
+    expect(own.proposed).toBeNull();
+    expect(own.skipped.map((s) => s.id)).toEqual([decided]);
+    expect(await taskStatus(a)).toBe("signed_off");
+    expect(await taskStatus(b)).toBe("signed_off");
+    expect(await taskStatus(decided)).toBe("done");
+    expect(await taskStatus(other)).toBe("todo");
+  });
+
   it("a grant minted naming transition keeps moving it; a read grant does not", async () => {
     const task = await seedTask();
     const named = await asKey(

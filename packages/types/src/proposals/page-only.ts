@@ -16,6 +16,9 @@
  *  - `identity_choice`: a create whose twin is a record (`needsIdentityChoice`).
  *    A plain approve keeps both without the reviewer seeing the twin; the
  *    page offers the same-name verbs.
+ *  - `stepped_review`: an import (`isImportGraph`). Its review steps through
+ *    the projects, views and records it brings in, each ticked or left out;
+ *    an inline "Approve all" took the whole import unseen (finding c0f85980).
  *
  * The two acting reasons also bind the approval to the revision the page
  * rendered (`PAGE_ONLY_REVISION_REASON_CODE`).
@@ -26,6 +29,7 @@ import {
   deriveDuplicateReview,
   needsIdentityChoice,
 } from "./duplicate-review.js";
+import { isImportGraph } from "./readings/import.js";
 import {
   isActingOperation,
   isCompositeProposalData,
@@ -34,7 +38,7 @@ import {
 
 /** Why a proposal is decided on its own page. */
 export type PageOnlyReason =
-  "identity_choice" | "executable_skill" | "acts_on_its_own";
+  "identity_choice" | "executable_skill" | "acts_on_its_own" | "stepped_review";
 
 /** The proposal fields the rule reads: a stored row or a list row both fit. */
 export interface PageOnlyProposalFacts {
@@ -67,6 +71,8 @@ export const PAGE_ONLY_SENTENCE: Readonly<Record<PageOnlyReason, string>> = {
     "Open it to approve: approving this skill turns its code on, and only its page shows the code.",
   acts_on_its_own:
     "Open it to approve: it sets up or turns on a skill, automation or rule that acts on its own, and only its page shows it whole.",
+  stepped_review:
+    "Open it to approve: an import is reviewed step by step, its projects, views and records, and only its page shows them.",
 };
 
 /** The reasons whose approval turns something on. */
@@ -153,6 +159,9 @@ export function proposalPageOnlyReason(
 ): PageOnlyReason | null {
   if (isExecutableSkillCreate(p)) return "executable_skill";
   if (actsOnItsOwn(p)) return "acts_on_its_own";
+  if (isImportGraph({ proposalType: p.proposalType, data: p.data })) {
+    return "stepped_review";
+  }
   if (
     needsIdentityChoice({
       duplicate: deriveDuplicateReview(p.data, { singleEntityCreate: true }),
@@ -162,7 +171,23 @@ export function proposalPageOnlyReason(
   return null;
 }
 
-/** True when no inline Approve and no batch may decide this proposal. */
+/** True when no inline Approve decides this proposal from a row. */
 export function proposalNeedsItsPage(p: PageOnlyProposalFacts): boolean {
   return proposalPageOnlyReason(p) !== null;
+}
+
+/**
+ * True when approving alone cannot apply it: the person must answer first
+ * (a create whose twin is a record waits for their choice, `identity_choice`;
+ * an import waits for its ticks, `stepped_review`). What "Approve all" leaves
+ * out (`bulkEligibility`, founder 15 Dec 2026): an acting item is swept in,
+ * bound to the revision the reader saw.
+ */
+export function proposalNeedsInput(p: PageOnlyProposalFacts): boolean {
+  if (isImportGraph({ proposalType: p.proposalType, data: p.data })) {
+    return true;
+  }
+  return needsIdentityChoice({
+    duplicate: deriveDuplicateReview(p.data, { singleEntityCreate: true }),
+  });
 }

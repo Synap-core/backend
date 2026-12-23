@@ -85,6 +85,7 @@ import {
   entities,
   focusSessions,
   lifecycleTransitionOutbox,
+  eventOutbox,
 } from "@synap/database";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import { recordExecutorResult } from "../../playbooks/run-playbook.js";
@@ -174,6 +175,7 @@ describe("run status writers write only onto a LIVE run", () => {
       proposals,
       entities,
       lifecycleTransitionOutbox,
+      eventOutbox,
       focusSessions,
     ]) {
       await h.client!.exec(pgliteTableDdl(t as unknown as PgTable));

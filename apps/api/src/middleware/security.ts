@@ -816,7 +816,7 @@ export const applicationConnectionStatusRateLimitMiddleware = rateLimiter({
  * Exception: Hub entity source-file attach (binary provenance / Superwhisper
  * WAV dogfood) allows 32MB — matches SOURCE_BLOB_MAX_BYTES. Dictation
  * (`/api/media/transcribe`, 25MB audio) rides the same exemption and enforces
- * its own tighter ceiling. The corpus import (`/import/enqueue-corpus`) allows
+ * its own tighter ceiling, as does its Hub API key twin. The corpus import (`/import/enqueue-corpus`) allows
  * 48MB: its schema budgets 48MB of text (`AnalyzeLargeImportSchema`,
  * routers/import.ts), and at 10MB every corpus over a fifth of that budget was
  * refused here before the schema could read it. Path-scoped so the rest of the
@@ -847,6 +847,12 @@ const STORE_UNIT_PATHS: ReadonlySet<string> = new Set([
 const SOURCE_FILE_PATH =
   /^\/api\/(?:hub|hub-protocol)\/entities\/[^/]+\/source-file\/?$/;
 
+/** An app's dictation door at both Hub mounts (25MB audio). */
+const HUB_TRANSCRIBE_PATHS: ReadonlySet<string> = new Set([
+  "/api/hub/media/transcribe",
+  "/api/hub-protocol/media/transcribe",
+]);
+
 export const requestSizeLimit: MiddlewareHandler = async (c, next) => {
   const contentLength = c.req.header("content-length");
 
@@ -857,7 +863,8 @@ export const requestSizeLimit: MiddlewareHandler = async (c, next) => {
     const isBulkMedia =
       SOURCE_FILE_PATH.test(path) ||
       STORE_UNIT_PATHS.has(path.replace(/\/$/, "")) ||
-      path === "/api/media/transcribe";
+      path === "/api/media/transcribe" ||
+      HUB_TRANSCRIBE_PATHS.has(path.replace(/\/$/, ""));
     // Exact route, at both Hub mounts (apps/api/src/index.ts): a substring
     // match would widen any path that merely contains it (the auth proxies).
     const isCorpusImport = CORPUS_IMPORT_PATHS.has(path.replace(/\/$/, ""));

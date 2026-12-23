@@ -25,6 +25,7 @@
  */
 
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -117,6 +118,12 @@ vi.mock("../../links/links-service.js", () => ({
   createLinks: async () => [],
 }));
 vi.mock("@synap/events", () => ({
+  // The goal's facts are OWED and delivered (durable-events E2, FULL):
+  // `oweAndDispatch` is the door they reach, recorded as the emit was.
+  oweAndDispatch: async (p: Record<string, unknown>) => {
+    h.emits.push(p);
+    return null;
+  },
   emitSideEffects: async (p: Record<string, unknown>) => {
     h.emits.push(p);
   },
@@ -315,6 +322,9 @@ beforeAll(async () => {
       channelMembers,
     ] as unknown as PgTable[])
   );
+  // The needs-you clock reads the agent clock's projection (0550): its
+  // table and triggers, from the migrations, as on a pod.
+  await installEventProjections((s) => h.client!.exec(s));
   // A KNOWN principal (Sites W2 S2): an id with no `users` row is an unknown
   // principal and reads no pod-level row (pod-wide globals, pod-visible
   // workspaces) — `podReaderWhere`. This fixture models provisioned users.
@@ -798,10 +808,10 @@ describe("M5 stage history", () => {
     const counts = Object.fromEntries(
       view.stages.map((s) => [s.key, s.sessionCount])
     );
-    // One human session at build. The agent-started session at discover is
-    // still an undecided agent DRAFT (origin agent, no triage receipt): the
-    // project path's default lens hides it, so its stage does not count it.
-    expect(counts).toEqual({ discover: 0, build: 1, ship: 0 });
+    // One human session at build, and one at discover: the agent-started one,
+    // born open (decision 6207d8da, `born-open.ts`), so the project path's
+    // default lens lists it and its stage counts it.
+    expect(counts).toEqual({ discover: 1, build: 1, ship: 0 });
   });
 
   it("counts the PROJECT PATH's set: my session counts; another member's session and an undecided agent draft are not listed there, so not counted", async () => {
@@ -823,7 +833,9 @@ describe("M5 stage history", () => {
       (await getTrack(stageTrack, human))!,
       human
     );
-    expect(view.stages.find((s) => s.key === "discover")!.sessionCount).toBe(1);
+    // Mine, plus the born-open agent session above; not theirs, and not the
+    // raw row with no triage receipt (an agent's draft).
+    expect(view.stages.find((s) => s.key === "discover")!.sessionCount).toBe(2);
   });
 });
 

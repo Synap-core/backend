@@ -36,6 +36,7 @@ import type {
   ProcessRead,
 } from "@synap-core/types/processes";
 import { consolePath } from "@synap-core/types/console";
+import { ruleWhenWords } from "@synap-core/types/automations";
 import type { TFunction } from "@synap-core/types/i18n";
 import {
   buildObjectActionTitle,
@@ -50,7 +51,10 @@ import { navHref } from "../../../../lib/console-nav";
 import { openIn } from "../../../../lib/open-in";
 import { ExitLink } from "../../../../lib/exit-link";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
-import { ResourceRow } from "../../../(admin)/components/resource-row";
+import {
+  ResourceRow,
+  ResourceRowError,
+} from "../../../(admin)/components/resource-row";
 import { SectionCard } from "../../../(admin)/components/section-card";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import { machinePill } from "../../../(admin)/components/status-tone";
@@ -86,6 +90,7 @@ import { mayEditProcess } from "../step-panel/step-panel-model";
 import { couldNotLoad, loadFailure } from "../load-failure";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import type { ObjectFrame } from "./object-frame";
+import { personError } from "../../person-error";
 
 export function ProcessObject({
   id,
@@ -381,7 +386,7 @@ export function ProcessObject({
                 } catch (err) {
                   addToast({
                     title: t("archive.failed"),
-                    description: err instanceof Error ? err.message : undefined,
+                    description: personError(err),
                     color: "danger",
                   });
                   throw err;
@@ -652,7 +657,7 @@ function NeedsSection({
     } catch (err) {
       addToast({
         title: t("action.failed"),
-        description: err instanceof Error ? err.message : undefined,
+        description: personError(err),
         color: "danger",
       });
     }
@@ -779,9 +784,11 @@ function NeedsSection({
           </div>
         )}
         {hasNeedEntry && workspaceId && coverage.isError && (
-          <p className="text-[12px] text-foreground/65">
-            {t("needs.coverageFailed")}
-          </p>
+          <ResourceRowError
+            compact
+            message={t("needs.coverageFailed")}
+            onRetry={() => void coverage.refetch()}
+          />
         )}
         <p className="text-[12px] text-foreground/65">{t("needs.shared")}</p>
       </div>
@@ -849,13 +856,25 @@ function CappedRows({
   );
 }
 
-/** One automation of the process: a door to its page, its on/off state. */
+/** The roles whose automation IS one of the process's starts (its "when"). */
+const START_ROLES = new Set(["activator", "link", "starter"]);
+
+/**
+ * One automation of the process: a door to its page, its on/off state. A
+ * start (an activator, a link, a hand-written starter) reads as its sentence
+ * ("Every Monday at 9:00"), said by the same words as the automation's own
+ * page (`ruleWhenWords`); any other automation keeps its name.
+ */
 function AutomationRow({
   automation,
 }: {
   automation: ProcessRead["when"]["automations"][number];
 }) {
   const pill = machinePill("automation", automation.status);
+  const label = START_ROLES.has(automation.role)
+    ? ruleWhenWords(automation.triggerType, automation.triggerConfig ?? null)
+        .text
+    : automation.name;
   return (
     <div className="flex min-h-12 items-center justify-between gap-3 px-3 py-2">
       <Link
@@ -863,7 +882,7 @@ function AutomationRow({
         className="flex min-w-0 items-center gap-2 text-[13px] text-foreground hover:underline"
       >
         <Zap className="h-4 w-4 shrink-0 text-foreground/40" aria-hidden />
-        <span className="truncate">{automation.name}</span>
+        <span className="truncate">{label}</span>
       </Link>
       {pill && <StatusPill kind={pill.kind} label={pill.label} />}
     </div>

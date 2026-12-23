@@ -33,9 +33,20 @@
  * (`handOffRefusal` → `route()` with the agent as selector): a paused agent,
  * or one that does not act for the session's owner, is refused by name —
  * otherwise it lands on the roster and never picks the work up, while the AI
- * that handed it reports it handed. A `pod` agent is not refused: on a roster
- * it is a room member that answers when mentioned, and the room's own route
- * (`route-room.ts`) floors it then.
+ * that handed it reports it handed. A SESSION hand-off refuses a `pod` agent
+ * too (`wrong_reach`, finding 1342696f): the pod runs it, it answers in rooms
+ * when asked and never picks work up, so no person is asked to approve a
+ * hand-off the roster itself marks blocked. A goal's delegate, an
+ * orchestrator's agent and a delegated SLOT (whose turn the pod starts,
+ * `delegate-output.ts`) keep admitting it.
+ *
+ * THE ORCHESTRATOR RULE (founder decision 3, plan 50e1ee8e W0): a person may
+ * let their CURRENT orchestrator hand sessions to their agents without asking,
+ * per space (`governanceRules.setOrchestratorHandOff`, one class row
+ * `orchestrator`). The gate proves the acting agent IS that orchestrator
+ * (`orchestratorProof`, read fresh) and passes the proof to the ladder; the
+ * row matches nothing without it. A reassign (`replacesAgentId`) never
+ * carries the proof: it is one proposal, always asked (`forcePropose`).
  */
 import {
   db,
@@ -49,11 +60,18 @@ import { runStatusesIn } from "@synap-core/types/units";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { sessionNameField } from "./session-update-goal.js";
 import { HAND_OFF_ACCEPT, route } from "../agent-dispatch/route.js";
+import { orchestratorProof } from "../agent-dispatch/orchestrator.js";
 import {
   readSessionWorkShape,
   workMisfit,
 } from "../agent-dispatch/work-fit.js";
-import type { SessionWorkShape } from "@synap-core/types/agents";
+import {
+  sessionWorkProtocol,
+  type SessionWorkShape,
+  type WorkProtocol,
+} from "@synap-core/types/agents";
+import type { HandedRole } from "./hand-role.js";
+import { removalCause, type RemoveAs } from "./child-run-acts.js";
 import {
   resolveRouteRefusalLine,
   type RouteRefusalReason,
@@ -75,6 +93,7 @@ export async function handOffRefusal(p: {
   agentId: string;
   agentName?: string | null;
   session?: SessionWorkShape | null;
+  refusePodAgent?: boolean;
 }): Promise<string | null> {
   return (await handOffRefusalOf(p))?.line ?? null;
 }
@@ -90,6 +109,12 @@ export async function handOffRefusalOf(p: {
   agentId: string;
   agentName?: string | null;
   session?: SessionWorkShape | null;
+  /**
+   * Refuse a `pod` agent (`wrong_reach`) like a foreign one: a SESSION's
+   * roster hand-off ({@link sessionHandOffRefusal}, the assign_agent
+   * approval). Left out, it is admitted (a goal's delegate, an orchestrator).
+   */
+  refusePodAgent?: boolean;
 }): Promise<{ reason: RouteRefusalReason; line: string } | null> {
   const r = await route({
     ownerId: p.ownerId,
@@ -97,7 +122,8 @@ export async function handOffRefusalOf(p: {
     selector: { agentUserId: p.agentId },
     pool: "owned",
   });
-  if (r.kind === "refused" && r.reason === "wrong_reach") return null;
+  if (r.kind === "refused" && r.reason === "wrong_reach" && !p.refusePodAgent)
+    return null;
   const who = p.agentName?.trim() || "This agent";
   if (r.kind === "refused") {
     return {
@@ -105,7 +131,9 @@ export async function handOffRefusalOf(p: {
       line: `${resolveRouteRefusalLine({ reason: r.reason, who })} ${
         r.reason === "paused"
           ? "Say so, or hand this to another agent (synap_list_agents)."
-          : "Hand it to one of their agents (synap_list_agents)."
+          : r.reason === "wrong_reach"
+            ? "Mention it in the session's room instead, or hand this to an agent that picks work up (synap_list_agents)."
+            : "Hand it to one of their agents (synap_list_agents)."
       }`,
     };
   }
@@ -135,23 +163,38 @@ async function agentNameOf(agentId: string): Promise<string | null> {
  * own door (tRPC `attachAgent`, Hub `PATCH addAgentId`) and the AI's gate
  * ({@link gateAgentHandOff}) ask it before the append: one rule, not a
  * second check. `sessionId: null` = a GOAL hand-off: no session's work to
- * match.
+ * match. `session`: the shape the caller already read for `sessionId`
+ * (the AI's gate reads it once, to also say the work type it hands).
  */
 export async function sessionHandOffRefusal(p: {
   ownerId: string;
   sessionId: string | null;
   agentId: string;
   agentName?: string | null;
+  session?: SessionWorkShape | null;
+  /**
+   * Admit a `pod` agent anyway: a declared SLOT delegated with the session
+   * (`delegateExpectedOutput`), whose turn the pod starts itself. Every other
+   * session hand-off refuses it (`wrong_reach`).
+   */
+  admitPodAgent?: boolean;
 }): Promise<{ reason: RouteRefusalReason; line: string } | null> {
   const [agentName, session] = await Promise.all([
     p.agentName !== undefined ? p.agentName : agentNameOf(p.agentId),
-    p.sessionId ? readSessionWorkShape(p.sessionId) : null,
+    !p.sessionId
+      ? null
+      : p.session !== undefined
+        ? p.session
+        : readSessionWorkShape(p.sessionId),
   ]);
   return handOffRefusalOf({
     ownerId: p.ownerId,
     agentId: p.agentId,
     agentName,
     session,
+    // A goal hand-off (`sessionId: null`) and a delegated slot keep
+    // admitting a pod agent.
+    refusePodAgent: p.sessionId !== null && !p.admitPodAgent,
   });
 }
 
@@ -170,7 +213,12 @@ export function handedOffAgentIds(
 }
 
 export type AgentHandOffDecision =
-  | { status: "granted"; agentId: string }
+  | {
+      status: "granted";
+      agentId: string;
+      /** A session hand-off: the work type the agent is handed (below). */
+      work?: WorkProtocol;
+    }
   | { status: "denied"; agentId: string; reason: string }
   | {
       status: "proposed";
@@ -180,6 +228,13 @@ export type AgentHandOffDecision =
       summary?: string;
       reviewPath?: string;
       reviewUrl?: string;
+      /**
+       * A session hand-off: the work type the agent is handed
+       * (`sessionWorkProtocol`), so the hander sees what the agent's
+       * computer will run: an ad-hoc code hand-off that reads `work-folder`
+       * has not declared its pull request yet (decision 8c4193a7).
+       */
+      work?: WorkProtocol;
     };
 
 /**
@@ -215,24 +270,68 @@ export async function gateAgentHandOff(p: {
   agentId: string;
   reasoning?: string;
   /**
+   * The ROLE the agent wears for this session's work, already checked by the
+   * door (`resolveHandRole`): carried on the proposal as `handedRole` so the
+   * person sees it (the review title names its label) and approving it
+   * stores it (`focus_session/assign_agent` → `roleAtApproval`). Session
+   * hand-offs only.
+   */
+  handedRole?: HandedRole | null;
+  /**
    * A declared deliverable handed on with the session (`delegateExpectedOutput`):
    * carried on the proposal so approving it finishes the delegation (the
    * `focus_session/assign_agent` executor).
    */
   slot?: { expectedLabel: string; agentType: string };
+  /**
+   * A REASSIGN (plan 50e1ee8e W2): the same act takes this agent off the
+   * session. Filed as ONE proposal carrying both halves (`removeAgentId`
+   * beside `addAgentId`, approved through `reassignSessionAgent` in one
+   * transaction), and ALWAYS proposed (`forcePropose`): a rule that lets an
+   * agent hand work on without asking never also takes an agent off
+   * (security review of #1761; lead's default, 16 Dec 2026). Session
+   * hand-offs only.
+   */
+  replacesAgentId?: string;
+  /**
+   * The message that set off the acting agent's turn, when the door knows it
+   * from a verified seam (never a model-supplied field). The gate resolves
+   * its channel and the ladder's origin rung (2.55) proposes a hand-off from
+   * an untrusted origin (an external or bridged channel), whatever rule or
+   * switch would let it run.
+   */
+  sourceMessageId?: string;
 }): Promise<AgentHandOffDecision> {
   // The reviewer approves a hand-off to a NAMED agent, never to a bare id.
-  const agentName = await agentNameOf(p.agentId);
-  // A session hand-off is matched against the session's work; a goal's is not.
+  const replaces = p.track ? undefined : p.replacesAgentId?.trim() || undefined;
+  // A session hand-off is matched against the session's work; a goal's is
+  // not. The shape is read once: the refusal matches it, the reply says it.
+  const [agentName, removedAgentName, shape] = await Promise.all([
+    agentNameOf(p.agentId),
+    replaces ? agentNameOf(replaces) : Promise.resolve(null),
+    !p.track && p.sessionId
+      ? readSessionWorkShape(p.sessionId)
+      : Promise.resolve(null),
+  ]);
   const refused = await sessionHandOffRefusal({
     ownerId: p.userId,
     sessionId: p.track ? null : p.sessionId,
     agentId: p.agentId,
     agentName,
+    session: shape,
+    // A delegated slot's pod agent is started by the pod (`delegate-output`).
+    admitPodAgent: !!p.slot,
   });
   if (refused) {
     return { status: "denied", agentId: p.agentId, reason: refused.line };
   }
+  const work = shape ? { work: sessionWorkProtocol(shape) } : {};
+  // Only a session hand-off that is not a reassign (`replacesAgentId`, always
+  // proposed) may be the orchestrator's.
+  const orchestratorOf =
+    p.track || replaces
+      ? null
+      : await orchestratorProof(p.userId, p.agentUserId);
   const perm = p.track
     ? await checkPermissionOrPropose({
         userId: p.userId,
@@ -243,6 +342,7 @@ export async function gateAgentHandOff(p: {
         action: "assign_agent",
         source: "intelligence",
         ...(p.reasoning ? { reasoning: p.reasoning } : {}),
+        ...(p.sourceMessageId ? { sourceMessageId: p.sourceMessageId } : {}),
         ...(p.sessionId ? { sessionId: p.sessionId } : {}),
         data: {
           id: p.track.id,
@@ -261,15 +361,21 @@ export async function gateAgentHandOff(p: {
         action: "assign_agent",
         source: "intelligence",
         ...(p.reasoning ? { reasoning: p.reasoning } : {}),
+        // A reassign is never auto-granted (`replacesAgentId`).
+        ...(replaces ? { forcePropose: true } : {}),
+        ...(p.sourceMessageId ? { sourceMessageId: p.sourceMessageId } : {}),
         // Filed on the session it hands over, so it shows there as waiting on you.
         sessionId: p.sessionId ?? undefined,
         sessionSource: "explicit",
+        ...(orchestratorOf ? { orchestratorOf } : {}),
         data: {
           id: p.sessionId,
           goal: p.goal ?? null,
           ...sessionNameField({ title: p.title, goal: p.goal }),
           addAgentId: p.agentId,
           agentName,
+          ...(replaces ? { removeAgentId: replaces, removedAgentName } : {}),
+          ...(p.handedRole ? { handedRole: p.handedRole } : {}),
           ...(p.slot ?? {}),
         },
       });
@@ -285,9 +391,10 @@ export async function gateAgentHandOff(p: {
       summary: perm.summary,
       reviewPath: perm.reviewPath,
       reviewUrl: perm.reviewUrl,
+      ...work,
     };
   }
-  return { status: "granted", agentId: p.agentId };
+  return { status: "granted", agentId: p.agentId, ...work };
 }
 
 /**
@@ -310,6 +417,8 @@ export async function gateAgentRemoval(p: {
   title?: string | null;
   agentId: string;
   reasoning?: string;
+  /** What the removal is (a child act): carried so approving it fences with that cause. */
+  removeAs?: RemoveAs;
 }): Promise<AgentHandOffDecision> {
   const agentName = await agentNameOf(p.agentId);
   const perm = await checkPermissionOrPropose({
@@ -328,6 +437,7 @@ export async function gateAgentRemoval(p: {
       ...sessionNameField({ title: p.title, goal: p.goal }),
       removeAgentId: p.agentId,
       agentName,
+      ...(p.removeAs ? { removeAs: p.removeAs } : {}),
     },
   });
   if ("denied" in perm && perm.denied) {
@@ -354,6 +464,11 @@ export async function gateAgentRemoval(p: {
  * detaches at once; an agent removing ANOTHER agent asks `gateAgentRemoval`
  * and detaches only when granted. Answers the decision (absent when nothing
  * was asked) and the roster as it now stands.
+ *
+ * The child acts (plan 50e1ee8e W2): `removeAs` says a stop or a take over;
+ * `handedToAgentId` (an agent the SAME act put on the session) makes it a
+ * reassign. Either way the old run is fenced with that cause and who did it
+ * (0538), and the room hears it (`tellRoomOfChildAct`).
  */
 export async function removeSessionAgent(p: {
   userId: string;
@@ -367,6 +482,9 @@ export async function removeSessionAgent(p: {
   };
   agentId: string;
   reasoning?: string;
+  removeAs?: RemoveAs;
+  /** The agent the same act put on the session: the removal is a reassign. */
+  handedToAgentId?: string;
 }): Promise<{ removal?: AgentHandOffDecision; agentIds: string[] }> {
   const removing = p.agentId.trim();
   const agentIds = Array.isArray(p.session.agentIds) ? p.session.agentIds : [];
@@ -381,14 +499,26 @@ export async function removeSessionAgent(p: {
       title: p.session.title,
       agentId: removing,
       ...(p.reasoning ? { reasoning: p.reasoning } : {}),
+      ...(p.removeAs ? { removeAs: p.removeAs } : {}),
     });
     if (removal.status !== "granted") return { removal, agentIds };
   }
   const { detachSessionAgent } = await import("./attach-session-agent.js");
+  const handedTo = p.handedToAgentId?.trim() || null;
   const detached = await detachSessionAgent({
     sessionId: p.session.id,
     agentId: removing,
     userId: p.userId,
+    fence: {
+      cause: removalCause({
+        removeAs: p.removeAs,
+        reassign: handedTo !== null && handedTo !== removing,
+      }),
+      actor: { userId: p.userId, agentUserId: p.agentUserId ?? null },
+      // The line names who acted: the agent when it acted itself.
+      lineByUserId: p.agentUserId ?? p.userId,
+      handedToAgentId: handedTo,
+    },
   });
   return {
     ...(removal ? { removal } : {}),

@@ -51,6 +51,17 @@ export const BOARD_PLACEMENT_META_KEYS = {
   fitToMedia: "fitToMedia",
 } as const;
 
+/** Shape `meta` keys of a conversation frame (the chat app's own). FROZEN. */
+export const BOARD_CONVERSATION_FRAME_META_KEYS = {
+  channelId: "channelId",
+  lastActiveAt: "lastActiveAt",
+} as const;
+
+/** The id of a conversation's frame (`options.frame.key` = the channel id). FROZEN. */
+export function boardFrameShapeId(key: string): string {
+  return `shape:conv-${key}`;
+}
+
 /** Prefix of every shape id the place door makes. FROZEN. */
 export const PLACED_SHAPE_ID_PREFIX = "shape:synap-placed-";
 
@@ -221,6 +232,9 @@ const ENTITY_CARD_SIZE = { w: 240, h: 160 };
 const DEFAULT_VIEW_SIZE = { w: 600, h: 400 };
 const DEFAULT_CELL_SIZE = { w: 360, h: 240 };
 const GRID_GAP = 32;
+/** Space between a conversation frame's edge and its shapes. */
+const FRAME_PADDING = 24;
+const MIN_FRAME_SIZE = { w: 320, h: 200 };
 const DECK_GAP = 48;
 /** Gap between what the board holds and an auto-anchored placement. */
 const AUTO_ANCHOR_GAP = 120;
@@ -299,6 +313,10 @@ export interface BoardPlacementContext {
   pagePosition: Record<string, { x: number; y: number }>;
   /** Shape type by id. */
   shapeType: Record<string, string>;
+  /** Size (`props.w` / `props.h`, 0 when absent) of every shape. */
+  shapeSize: Record<string, { w: number; h: number }>;
+  /** The parent (page or shape id) of every shape. */
+  parentOf: Record<string, string>;
   /** Page-space bounds of what the page holds; null when empty. */
   bounds: { x: number; y: number; w: number; h: number } | null;
 }
@@ -332,10 +350,15 @@ export function boardPlacementContext(
 
   const topIndexByParent: Record<string, string> = {};
   const shapeType: Record<string, string> = {};
+  const shapeSize: Record<string, { w: number; h: number }> = {};
+  const parentOf: Record<string, string> = {};
   let maxArtboardPageIndex = 0;
   for (const [id, s] of shapes) {
     shapeType[id] = typeof s.type === "string" ? s.type : "";
+    const sizeProps = isRec(s.props) ? s.props : {};
+    shapeSize[id] = { w: num(sizeProps.w) ?? 0, h: num(sizeProps.h) ?? 0 };
     const parent = typeof s.parentId === "string" ? s.parentId : null;
+    if (parent) parentOf[id] = parent;
     if (parent && isValidIndexKey(s.index)) {
       const top = topIndexByParent[parent];
       if (top === undefined || s.index > top)
@@ -385,6 +408,8 @@ export function boardPlacementContext(
     maxArtboardPageIndex,
     pagePosition,
     shapeType,
+    shapeSize,
+    parentOf,
     bounds:
       shapes.size > 0
         ? { x: minX, y: minY, w: maxX - minX, h: maxY - minY }
@@ -450,6 +475,21 @@ export interface BuiltPlacement {
   records: BoardRecord[];
   /** The top-level shape of each resource (an artboard per deck slide). */
   shapeIds: string[];
+  /**
+   * Changes to shapes the board already holds, to apply with the records:
+   * `meta.lastActiveAt` of a reused conversation frame, and `w` / `h` of a
+   * section the placement went into when it had to grow to hold it. At most
+   * one entry per shape.
+   */
+  touch: BoardPlacementTouch[];
+}
+
+/** One change to a shape the board holds (a `BoardShapePatch`). */
+export interface BoardPlacementTouch {
+  shapeId: string;
+  meta?: Record<string, unknown>;
+  w?: number;
+  h?: number;
 }
 
 /** Drop `undefined` (tldraw props are JSON; `undefined` fails validation). */
@@ -467,6 +507,121 @@ function safeProps(props: Record<string, unknown> | undefined): string {
   }
 }
 
+/** Grow a new frame to hold its direct children, with padding. */
+function fitFrameToChildren(frame: BoardRecord, records: BoardRecord[]): void {
+  let w = 0;
+  let h = 0;
+  for (const r of records) {
+    if (r.typeName !== "shape" || r.parentId !== frame.id) continue;
+    const p = isRec(r.props) ? r.props : {};
+    w = Math.max(w, (num(r.x) ?? 0) + (num(p.w) ?? 0));
+    h = Math.max(h, (num(r.y) ?? 0) + (num(p.h) ?? 0));
+  }
+  const props = frame.props as Rec;
+  props.w = Math.max(MIN_FRAME_SIZE.w, w + FRAME_PADDING);
+  props.h = Math.max(MIN_FRAME_SIZE.h, h + FRAME_PADDING);
+}
+
+/** Shape types that are sections: they grow to hold what is placed in them. */
+const SECTION_TYPES: ReadonlySet<string> = new Set([
+  "frame",
+  BOARD_SHAPE_TYPES.synapFrame,
+]);
+
+/**
+ * The lowest edge (relative to the section) of what a section the board
+ * holds already contains, leaving out the shapes this same call placed
+ * before (a retry replaces them in place). Null when it holds nothing else.
+ */
+function sectionContentBottom(
+  ctx: BoardPlacementContext,
+  sectionId: string,
+  ownPrefix: string
+): number | null {
+  const at = ctx.pagePosition[sectionId] ?? { x: 0, y: 0 };
+  let bottom: number | null = null;
+  for (const [id, parent] of Object.entries(ctx.parentOf)) {
+    if (parent !== sectionId || id.startsWith(ownPrefix)) continue;
+    const pos = ctx.pagePosition[id];
+    if (!pos) continue;
+    const y = pos.y - at.y + (ctx.shapeSize[id]?.h ?? 0);
+    bottom = bottom === null ? y : Math.max(bottom, y);
+  }
+  return bottom;
+}
+
+/**
+ * The size a section the board holds must take to hold its children (the
+ * ones it keeps and the ones placed now), never smaller than it is.
+ */
+function grownSectionSize(
+  ctx: BoardPlacementContext,
+  sectionId: string,
+  ownPrefix: string,
+  placed: BoardRecord[]
+): { w: number; h: number } | null {
+  const at = ctx.pagePosition[sectionId] ?? { x: 0, y: 0 };
+  const current = ctx.shapeSize[sectionId] ?? { w: 0, h: 0 };
+  let w = 0;
+  let h = 0;
+  for (const [id, parent] of Object.entries(ctx.parentOf)) {
+    if (parent !== sectionId || id.startsWith(ownPrefix)) continue;
+    const pos = ctx.pagePosition[id];
+    if (!pos) continue;
+    const size = ctx.shapeSize[id] ?? { w: 0, h: 0 };
+    w = Math.max(w, pos.x - at.x + size.w);
+    h = Math.max(h, pos.y - at.y + size.h);
+  }
+  for (const r of placed) {
+    if (r.typeName !== "shape" || r.parentId !== sectionId) continue;
+    const p = isRec(r.props) ? r.props : {};
+    w = Math.max(w, (num(r.x) ?? 0) + (num(p.w) ?? 0));
+    h = Math.max(h, (num(r.y) ?? 0) + (num(p.h) ?? 0));
+  }
+  const need = { w: w + FRAME_PADDING, h: h + FRAME_PADDING };
+  if (need.w <= current.w && need.h <= current.h) return null;
+  return { w: Math.max(current.w, need.w), h: Math.max(current.h, need.h) };
+}
+
+/** Move the top-level shapes so their bounding box is centred on (0, 0). */
+function centreOnOrigin(records: BoardRecord[], pageId: string): void {
+  const top = records.filter(
+    (r) => r.typeName === "shape" && r.parentId === pageId
+  );
+  if (top.length === 0) return;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const r of top) {
+    const p = isRec(r.props) ? r.props : {};
+    const x = num(r.x) ?? 0;
+    const y = num(r.y) ?? 0;
+    minX = Math.min(minX, x);
+    minY = Math.min(minY, y);
+    maxX = Math.max(maxX, x + (num(p.w) ?? 0));
+    maxY = Math.max(maxY, y + (num(p.h) ?? 0));
+  }
+  const dx = (minX + maxX) / 2;
+  const dy = (minY + maxY) / 2;
+  for (const r of top) {
+    r.x = (num(r.x) ?? 0) - dx;
+    r.y = (num(r.y) ?? 0) - dy;
+  }
+}
+
+/**
+ * Build the records of a placement against the board as it is now.
+ *
+ * Where new shapes go, when the caller gives no point (`options.x`/`y`):
+ *  - an EMPTY board: centred on (0, 0), where a board opens;
+ *  - into a section the board holds (`options.frameId`, or the frame
+ *    `options.frame` names): the next free spot inside it, below what it
+ *    holds, and the section grows to fit (an artboard keeps its size);
+ *  - otherwise: to the right of what the page holds.
+ * A second placement never overlaps the first. A retry (same placement key)
+ * replaces its own shapes where they were.
+ */
 export function buildPlacementRecords(
   input: BuildPlacementInput
 ): BuiltPlacement {
@@ -475,15 +630,35 @@ export function buildPlacementRecords(
   const records: BoardRecord[] = [];
   const shapeIds: string[] = [];
 
-  const frameId = options.frameId;
+  // `options.frame` names a conversation's frame: reused when the board holds
+  // it, made when it does not. `options.frameId` wins when both are given.
+  const convFrameId = options.frame
+    ? boardFrameShapeId(options.frame.key)
+    : undefined;
+  const convFrameExists =
+    convFrameId !== undefined && ctx.pagePosition[convFrameId] !== undefined;
+  const frameId =
+    options.frameId ?? (convFrameExists ? convFrameId : undefined);
+  const newFrameId =
+    options.frameId === undefined && !convFrameExists ? convFrameId : undefined;
   if (frameId !== undefined && ctx.pagePosition[frameId] === undefined) {
     throw new BoardBuildError(
       "frame_not_found",
       `frameId ${frameId} names no shape on this board (read the board for its frame ids).`
     );
   }
-  const parentId = frameId ?? ctx.pageId;
-  const origin = frameId ? ctx.pagePosition[frameId] : { x: 0, y: 0 };
+  const touch: BuiltPlacement["touch"] = [];
+  if (convFrameExists && frameId === convFrameId && convFrameId) {
+    touch.push({
+      shapeId: convFrameId,
+      meta: {
+        [BOARD_CONVERSATION_FRAME_META_KEYS.lastActiveAt]: input.placedAt,
+      },
+    });
+  }
+  // A frame made now is a child of the page; its shapes are its children.
+  let parentId = frameId ?? ctx.pageId;
+  let origin = frameId ? ctx.pagePosition[frameId] : { x: 0, y: 0 };
 
   if (ctx.needsPage && !frameId) {
     records.push({
@@ -528,16 +703,27 @@ export function buildPlacementRecords(
     meta,
   });
 
-  // Anchor: the caller's point, else to the right of what the page holds.
+  // This call's own shape ids (a retry replaces them where they were).
+  const ownPrefix = `${PLACED_SHAPE_ID_PREFIX}${stableDigest(input.placementKey)}-`;
+
+  // Anchor: the caller's point; else the next free spot inside the section;
+  // else to the right of what the page holds; else (an empty board) the
+  // origin, the group is centred on it below.
   const first = input.resources[0];
   const firstSize = first ? sizeFor(first, options) : DEFAULT_CELL_SIZE;
+  const callerPoint = options.x !== undefined && options.y !== undefined;
+  const centreOnEmpty = !callerPoint && !frameId && !ctx.bounds;
   let anchor: { x: number; y: number };
-  if (options.x !== undefined && options.y !== undefined) {
-    anchor = { x: options.x, y: options.y };
+  if (callerPoint) {
+    anchor = { x: options.x as number, y: options.y as number };
   } else if (frameId) {
+    const bottom = sectionContentBottom(ctx, frameId, ownPrefix);
     anchor = {
-      x: origin.x + 24 + firstSize.w / 2,
-      y: origin.y + 24 + firstSize.h / 2,
+      x: origin.x + FRAME_PADDING + firstSize.w / 2,
+      y:
+        origin.y +
+        (bottom === null ? FRAME_PADDING : bottom + GRID_GAP) +
+        firstSize.h / 2,
     };
   } else if (ctx.bounds) {
     anchor = {
@@ -545,7 +731,41 @@ export function buildPlacementRecords(
       y: ctx.bounds.y + firstSize.h / 2,
     };
   } else {
-    anchor = { x: firstSize.w / 2, y: firstSize.h / 2 };
+    anchor = { x: 0, y: 0 };
+  }
+
+  // Make the conversation's frame: its corner sits 24 left of and above the
+  // first shape, so the shapes keep the positions the anchor gave them (now
+  // relative to the frame). Its size is fitted to its children below.
+  let newFrame: BoardRecord | undefined;
+  if (newFrameId !== undefined && options.frame) {
+    const corner = {
+      x: anchor.x - firstSize.w / 2 - FRAME_PADDING,
+      y: anchor.y - firstSize.h / 2 - FRAME_PADDING,
+    };
+    newFrame = shape(
+      newFrameId,
+      "frame",
+      corner.x,
+      corner.y,
+      {
+        w: MIN_FRAME_SIZE.w,
+        h: MIN_FRAME_SIZE.h,
+        name: options.frame.title ?? "",
+        color: "black",
+      },
+      {
+        ...baseMeta(),
+        [BOARD_CONVERSATION_FRAME_META_KEYS.channelId]: options.frame.key,
+        [BOARD_CONVERSATION_FRAME_META_KEYS.lastActiveAt]: input.placedAt,
+      },
+      ctx.pageId,
+      indexAbove(ctx.topIndexByParent[ctx.pageId])
+    );
+    records.push(newFrame);
+    parentId = newFrameId;
+    origin = corner;
+    top = undefined;
   }
 
   let nextArtboardPage = ctx.maxArtboardPageIndex + 1;
@@ -671,7 +891,21 @@ export function buildPlacementRecords(
     shapeIds.push(id);
   });
 
-  return { records, shapeIds };
+  if (newFrame) fitFrameToChildren(newFrame, records);
+  if (centreOnEmpty) centreOnOrigin(records, ctx.pageId);
+
+  // A section the board holds grows to hold what went into it (one touch
+  // per shape: a reused conversation frame's meta and size travel together).
+  if (frameId && SECTION_TYPES.has(ctx.shapeType[frameId] ?? "")) {
+    const grown = grownSectionSize(ctx, frameId, ownPrefix, records);
+    if (grown) {
+      const existing = touch.find((t) => t.shapeId === frameId);
+      if (existing) Object.assign(existing, grown);
+      else touch.push({ shapeId: frameId, ...grown });
+    }
+  }
+
+  return { records, shapeIds, touch };
 }
 
 // ── Reading the marks, walking the tree ──────────────────────────────────────

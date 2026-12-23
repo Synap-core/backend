@@ -844,8 +844,9 @@ export interface ExpectedOutput {
    */
   /**
    * WHAT the question is about, as `<namespace>:<what>` (≤200 chars): how
-   * the same question in another session is found. Optional for an agent,
-   * derived when missing, required for a system producer (O6).
+   * the same question in another session is found. The asker's word
+   * (declarable, A4); none is derived when missing (a key from the `ref`
+   * would give two questions about one object the same subject).
    */
   subjectKey?: string;
   /**
@@ -861,6 +862,23 @@ export interface ExpectedOutput {
   resolvedBy?: AskResolvedBy;
   /** RECEIPT of the open question it was folded into (`retiredReason: 'merged'`). */
   mergedInto?: AskMergedInto;
+  /**
+   * PARKED (A4 check 3, lead decision 14 Dec): ISO — when a ROUTINE question
+   * waiting on a machine fact (`resolvesWhen` on a PR, a thing, a proposal)
+   * was filed with no card and no push. Still owed: its Wait closes it when
+   * the fact arrives, or it lapses back to the asker. Counted ("N parked"),
+   * never invisible. SERVER-STAMPED by the question door.
+   */
+  parkedAt?: string;
+  /**
+   * FOLDED (A5 friction, lead decision 14 Dec): the asker passed a soft cap
+   * (3 open per session, 8 a day), so this ROUTINE question was filed under
+   * the asker's oldest open question of the same session (`key`): owed, its
+   * own lapse and Wait, but no card while that head is open. When the head
+   * closes, the earliest folded one becomes the head and gets its card
+   * (`isFoldedHidden`, `@synap-core/types/needs-you`). SERVER-STAMPED.
+   */
+  foldedInto?: { key: string; at: string };
 }
 
 /** See {@link ExpectedOutput.lands}. */
@@ -983,6 +1001,12 @@ export interface PlaybookActivator {
    * (`@synap-core/types/workers`).
    */
   only?: { property: string; in: string[] };
+  /**
+   * Answers to the playbook's declared params that this start fixes (and
+   * `subjectId`: one fixed thing to work on). Passed to every run it starts.
+   * Mirror of `WorkerActivator.params` (`@synap-core/types/workers`).
+   */
+  params?: Record<string, string>;
 }
 
 /** Where a failed stage gate sends the run — see {@link PlaybookStage.onFail}. */
@@ -999,13 +1023,16 @@ export type SlotAsk = Ask;
 
 /**
  * The ask as a READER sees it: the owed read stamps a server-resolved `title`
- * on each `lookedAt` ref ({@link SlotAskLookedAt}), which `Ask` (the write
+ * on each `lookedAt` and hand-back `show` ref ({@link SlotAskLookedAt}), which `Ask` (the write
  * shape: `{kind, id}` only) does not carry. Distributive over the modes, so
  * the union stays a union. The write path keeps {@link SlotAsk}.
  */
 export type SlotAskRead = Ask extends infer A
   ? A extends unknown
-    ? Omit<A, "lookedAt"> & { lookedAt?: SlotAskLookedAt[] }
+    ? Omit<A, "lookedAt" | "show"> & {
+        lookedAt?: SlotAskLookedAt[];
+        show?: SlotAskLookedAt[];
+      }
     : never
   : never;
 
@@ -1944,6 +1971,13 @@ export interface SessionCriterion {
   about?: CriterionAbout;
   /** The key of the session output this criterion checks (absent = none named). */
   outputKey?: string;
+  /**
+   * Copied from this GOAL (its id; the start named the key). It counts for
+   * that goal only: a session moved to another one still carries it, and the
+   * other goal does not read it. Not the playbook's: its scorecard leaves it
+   * out, and a playbook criterion under the same key wins (`mergeCriteria`).
+   */
+  fromGoal?: string;
 }
 
 function optionalString(v: unknown): string | undefined {
@@ -2015,6 +2049,9 @@ function readCriteriaUpTo(raw: unknown, cap: number): SessionCriterion[] {
       ...(checkKind ? { checkKind } : {}),
       ...(about ? { about } : {}),
       ...(outputKey ? { outputKey } : {}),
+      ...(typeof e.fromGoal === "string" && e.fromGoal
+        ? { fromGoal: e.fromGoal }
+        : {}),
     });
   }
   return out;
@@ -2044,7 +2081,10 @@ export function collectPlaybookCriteria(playbook: {
       }
     }
   }
-  return readCriteriaUpTo(stamped, Number.POSITIVE_INFINITY);
+  // A playbook's criterion is its own, never a goal's copy.
+  return readCriteriaUpTo(stamped, Number.POSITIVE_INFINITY).map(
+    ({ fromGoal: _goal, ...c }) => c
+  );
 }
 
 /** A stage carries at most this many lessons; the reader truncates. */
@@ -2150,14 +2190,19 @@ function readLessonLines(raw: unknown): string[] {
  * A session's criteria when a template joins the caller's own: the caller's
  * first, then the template's under keys not already taken (keys are unique
  * within a session; the caller's wording wins). The ONE merge rule — the direct
- * create and the approved-proposal create both use it.
+ * create and the approved-proposal create both use it. One exception: a copy
+ * of the GOAL's criterion (`fromGoal`) yields to the template's own, so naming
+ * a goal key never loosens the playbook's check. A pass then counts for the
+ * goal by itself only when the two checks are the same.
  */
 export function mergeCriteria(
   own: readonly SessionCriterion[],
   fromTemplate: readonly SessionCriterion[]
 ): SessionCriterion[] {
-  const keys = new Set(own.map((c) => c.key));
-  return [...own, ...fromTemplate.filter((c) => !keys.has(c.key))];
+  const templateKeys = new Set(fromTemplate.map((c) => c.key));
+  const kept = own.filter((c) => !(c.fromGoal && templateKeys.has(c.key)));
+  const keys = new Set(kept.map((c) => c.key));
+  return [...kept, ...fromTemplate.filter((c) => !keys.has(c.key))];
 }
 
 /** A criterion's `required` flag with its default applied. */
@@ -2523,13 +2568,19 @@ export interface Capability {
    * — a distinction the read-model previously omitted, leaving agents to infer it
    * from `governance`, which is an approval fact, not a connection fact.
    *
-   * `connected` is the LAST-KNOWN state from the connection registry (kept fresh
-   * by the disconnect self-heal + lazy reconciler), NOT a live Nango probe — the
-   * authoritative live state and the connect/disconnect actions live behind the
-   * connectors door. Absent for capabilities that need no external connection
-   * (builtins, skills, commands, verb-less non-provider tools).
+   * `connected` for a brokered provider is the broker's LIVE list for the
+   * person (the same read as the connectors door and dispatch); for a
+   * vault-backed one, whether its stored secret exists. `unverified` is set
+   * when the broker could not be read: `connected: false` then means "not
+   * seen", never "not connected". Absent for capabilities that need no external
+   * connection (builtins, skills, commands, verb-less non-provider tools).
    */
-  connection?: { required: boolean; connected: boolean; provider: string };
+  connection?: {
+    required: boolean;
+    connected: boolean;
+    provider: string;
+    unverified?: { reason: string; message: string };
+  };
 }
 
 /**

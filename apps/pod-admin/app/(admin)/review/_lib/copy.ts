@@ -20,7 +20,7 @@ export const en = {
   "partial.title": "Some requests couldn’t be loaded",
   "partial.description":
     "Part of what waits for you couldn’t be read, so this list may be missing some. What loaded is below.",
-  "partial.retry": "Retry",
+  "partial.retry": "Try again",
   "empty.session": "Nothing from this job waits for you.",
   "empty.all": "Nothing is waiting on you.",
   "empty.filtered": "Nothing waiting here.",
@@ -46,6 +46,28 @@ export const en = {
   "package.ask.bookkeeping": "your AIs’ notes on their own jobs",
   "package.ask.heads-up":
     "status news and notices from your automations · nothing to decide",
+  // A set of decisions handed over as one link (`decision-set.tsx`).
+  "decisions.title": "Decisions to accept",
+  "decisions.description":
+    "An AI wrote these down and gathered them for you. Accept them together, or open one to reject it first.",
+  "decisions.heading":
+    "{n, plural, one {# decision waiting} other {# decisions waiting}}",
+  "decisions.accept": "{n, plural, one {Accept} other {Accept all #}}",
+  "decisions.done":
+    "{n, plural, one {Accepted # decision} other {Accepted # decisions}}",
+  "decisions.some": "Accepted {n} of {sent} decisions",
+  "decisions.none": "Nothing accepted",
+  "decisions.failed": "Couldn’t accept these decisions",
+  "decisions.failedHint": "What still waits is listed on the page. Try again.",
+  "decisions.notAccepted": "Not accepted",
+  "decisions.clear": "Nothing in this set waits for you.",
+  "decisions.gone":
+    "{n, plural, one {# of this set no longer waits for you} other {# of this set no longer wait for you}}",
+  "decisions.ignored":
+    "{n, plural, one {# part of the link was left out} other {# parts of the link were left out}}",
+  "decisions.noIds": "This link names no decision.",
+  "decisions.failedRead": "Some of these decisions couldn’t be read.",
+  "decisions.untitled": "Untitled decision",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -86,4 +108,26 @@ export const fr: Catalog<typeof en> = {
   "package.ask.bookkeeping": "les notes de vos IA sur leurs propres travaux",
   "package.ask.heads-up":
     "des nouvelles d’état et des avis de vos automatisations · rien à décider",
+  "decisions.title": "Décisions à accepter",
+  "decisions.description":
+    "Une IA les a notées et réunies pour vous. Acceptez-les ensemble, ou ouvrez-en une pour la rejeter d’abord.",
+  "decisions.heading":
+    "{n, plural, one {# décision en attente} other {# décisions en attente}}",
+  "decisions.accept": "{n, plural, one {Accepter} other {Tout accepter (#)}}",
+  "decisions.done":
+    "{n, plural, one {# décision acceptée} other {# décisions acceptées}}",
+  "decisions.some": "{n} décisions acceptées sur {sent}",
+  "decisions.none": "Aucune décision acceptée",
+  "decisions.failed": "Impossible d’accepter ces décisions",
+  "decisions.failedHint":
+    "Ce qui attend encore est affiché sur la page. Réessayez.",
+  "decisions.notAccepted": "Non acceptées",
+  "decisions.clear": "Rien dans cet ensemble ne vous attend.",
+  "decisions.gone":
+    "{n, plural, one {# élément de cet ensemble ne vous attend plus} other {# éléments de cet ensemble ne vous attendent plus}}",
+  "decisions.ignored":
+    "{n, plural, one {# élément du lien a été écarté} other {# éléments du lien ont été écartés}}",
+  "decisions.noIds": "Ce lien ne nomme aucune décision.",
+  "decisions.failedRead": "Certaines de ces décisions n’ont pas pu être lues.",
+  "decisions.untitled": "Décision sans titre",
 };

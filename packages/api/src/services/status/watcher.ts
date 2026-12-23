@@ -27,6 +27,7 @@
  * it no longer finds. History only: an episode notifies nobody.
  */
 import {
+  actingTrustWhere,
   and,
   claimStatusSignals,
   db,
@@ -36,31 +37,35 @@ import {
   entities,
   entityFacets,
   eq,
-  events,
   EventRepository,
   focusSessions,
-  gte,
   ilike,
   inArray,
   isNotNull,
   isNull,
   listableEntityWhere,
   listHolds,
+  listSubjectMoves,
   profiles,
   ProfileResolutionService,
   projectTracks,
   relations,
   releaseStatusSignal,
+  repoState,
   sql,
+  statusSignalRaised,
   trackParticipants,
   users,
   type CurrentHold,
   type StatusSignalEpisode,
+  type SubjectMove,
 } from "@synap/database";
 import type { ProjectTrack } from "@synap/database/schema";
+import { readEvents } from "@synap/database/read-events";
 import type { SQL } from "drizzle-orm";
 import { emitSideEffects } from "@synap/events";
 import { pushStatusSignal } from "./status-realtime.js";
+import { resumedSince } from "./hold-signal-run.js";
 import { createLogger } from "@synap-core/core";
 import {
   DATE_APPROACHING_DAYS,
@@ -72,6 +77,14 @@ import {
   type TransitionSubjectType,
 } from "@synap-core/types/lifecycle";
 import { shortDate } from "@synap-core/types/lens";
+import {
+  DEFAULT_TIME_ZONE,
+  addCalendarDays,
+  dayNumber,
+  dueDayIn,
+  timeZoneOr,
+  todayInTimeZone,
+} from "@synap-core/types/time";
 import { goalOwner } from "@synap-core/types/units";
 import {
   humanizeToken,
@@ -170,6 +183,11 @@ export interface SignalCandidate {
   inAppOnly?: boolean;
   /** The needs-you collapse key, when not the signal's own (D-R2: per repo). */
   groupKey?: string;
+  /**
+   * A date signal: the zone its date was cut in, the thing's owner's (time
+   * plan T1). Its words count "due in N days" in it. Not in the event.
+   */
+  timeZone?: string;
   facts: Record<string, unknown>;
 }
 
@@ -260,12 +278,12 @@ async function profileCandidates(
     // horizon), compared as text so a bad value is skipped, never cast; the
     // exact rule is `dateSignalOf` below.
     // +1 day: a timestamp with a positive offset carries a later local date
-    // than the UTC day it falls due on.
-    const horizon = new Date(
-      now.getTime() + (DATE_APPROACHING_DAYS + 1) * DAY_MS
-    )
-      .toISOString()
-      .slice(0, 10);
+    // than the UTC day it falls due on, and a date's day ends up to 14 hours
+    // after UTC's in a zone west of it.
+    const horizon = addCalendarDays(
+      todayInTimeZone(DEFAULT_TIME_ZONE, now),
+      DATE_APPROACHING_DAYS + 1
+    );
     const statusCol = isRole ? entityFacets.status : entities.status;
     const valueOf = (prop: string) =>
       isRole
@@ -279,15 +297,22 @@ async function profileCandidates(
       drizzleSql` OR `
     )})`;
     const items = await allThings(subject, [...dated.keys()], [dueSoon]);
+    // Each date with its owner's zone, read in the same batched read: a date
+    // is due at the end of THEIR day (time plan T1), never UTC's.
     const dates = await boundDates(isRole, items, dated);
     for (const i of items) {
       const property = i.status ? dated.get(i.status) : undefined;
-      const value = dates.get(i.facetId ?? i.id);
-      const date = property ? dateSignalOf(value, now.getTime()) : null;
+      const bound = dates.get(i.facetId ?? i.id);
+      const value = bound?.value;
+      const timeZone = bound?.timeZone ?? DEFAULT_TIME_ZONE;
+      const date = property
+        ? dateSignalOf(value, now.getTime(), timeZone)
+        : null;
       if (!i.status || !property || !date) continue;
       out.push({
         ...base({ ...i, status: i.status }),
         signal: date.signal,
+        timeZone,
         episodeKey: `${i.status}:${i.since}:${String(value)}`,
         // A thing that entered the step after its date came due began then.
         beganAt:
@@ -326,7 +351,17 @@ async function allThings(
   }
 }
 
-/** The bound date of each thing (its facet's property for a role, else its own). */
+/** A thing's bound date and its owner's zone (`users.timezone`, checked). */
+interface BoundDate {
+  value: unknown;
+  timeZone: string;
+}
+
+/**
+ * The bound date of each thing (its facet's property for a role, else its
+ * own), with the zone of the thing's owner: one read per chunk, never one per
+ * thing.
+ */
 async function boundDates(
   isRole: boolean,
   items: ReadonlyArray<{
@@ -335,8 +370,8 @@ async function boundDates(
     status: string | null;
   }>,
   dated: Map<string, string>
-): Promise<Map<string, unknown>> {
-  const out = new Map<string, unknown>();
+): Promise<Map<string, BoundDate>> {
+  const out = new Map<string, BoundDate>();
   for (const part of chunks(items)) {
     for (const [k, v] of await boundDatesOf(isRole, part, dated)) out.set(k, v);
   }
@@ -351,8 +386,8 @@ async function boundDatesOf(
     status: string | null;
   }>,
   dated: Map<string, string>
-): Promise<Map<string, unknown>> {
-  const out = new Map<string, unknown>();
+): Promise<Map<string, BoundDate>> {
+  const out = new Map<string, BoundDate>();
   if (items.length === 0) return out;
   const props = [...new Set(dated.values())];
   const pick = (col: unknown) =>
@@ -370,9 +405,11 @@ async function boundDatesOf(
           parent: drizzleSql<
             Record<string, unknown>
           >`${pick(entities.properties)}`,
+          timeZone: users.timezone,
         })
         .from(entityFacets)
         .innerJoin(entities, eq(entities.id, entityFacets.entityId))
+        .leftJoin(users, eq(users.id, entities.userId))
         .where(
           inArray(
             entityFacets.id,
@@ -386,8 +423,10 @@ async function boundDatesOf(
             Record<string, unknown>
           >`${pick(entities.properties)}`,
           parent: drizzleSql<Record<string, unknown>>`'{}'::jsonb`,
+          timeZone: users.timezone,
         })
         .from(entities)
+        .leftJoin(users, eq(users.id, entities.userId))
         .where(
           inArray(
             entities.id,
@@ -398,7 +437,10 @@ async function boundDatesOf(
   for (const r of rows) {
     const property = dated.get(statusOf.get(r.key) ?? "");
     if (!property) continue;
-    out.set(r.key, r.own?.[property] ?? r.parent?.[property] ?? null);
+    out.set(r.key, {
+      value: r.own?.[property] ?? r.parent?.[property] ?? null,
+      timeZone: timeZoneOr(r.timeZone),
+    });
   }
   return out;
 }
@@ -424,7 +466,7 @@ async function holdCandidates(now: Date): Promise<SignalCandidate[]> {
       ))
       listed.add(r.id);
   }
-  return holds
+  const candidates = holds
     .filter(
       (h): h is CurrentHold & { subjectType: SignalSubjectType } =>
         isSignalSubject(h.subjectType) &&
@@ -453,6 +495,88 @@ async function holdCandidates(now: Date): Promise<SignalCandidate[]> {
         holdReason: h.hold.reason ?? null,
       },
     }));
+  // Fail safe: a throw here must never drop the never-told subjects. The
+  // unfiltered candidates are claimed as before, so the worst case is a
+  // repeat notice.
+  return oneNoticePerPause(candidates).catch((err) => {
+    logger.error(
+      { err },
+      "status watcher: one-notice-per-pause could not be read - hold reviews are raised unfiltered this tick"
+    );
+    return candidates;
+  });
+}
+
+/**
+ * ONE notice per held subject until it resumes (founder D3, 21 Dec 2026).
+ * A hold's own key (`transitionId:reviewBy`) is new each time the pause is
+ * re-held or its review date moves, so "paused longer than planned" came back
+ * for the same pause (x30). A subject that already has a `hold_review_due`
+ * claim and has NOT left its pause since (no move to a non-paused status
+ * recorded after the claim) keeps that claim's key, so the claim is already
+ * taken and nothing is raised. A subject that resumed and was paused again
+ * keeps its own new key: a new pause is news.
+ *
+ * A move on another facet of the same entity that is not a pause counts as a
+ * resume here: the cost is one extra notice, never a lost one.
+ */
+async function oneNoticePerPause(
+  cands: SignalCandidate[]
+): Promise<SignalCandidate[]> {
+  if (cands.length === 0) return cands;
+  const subjectKey = (type: string, id: string) => `${type}\u0000${id}`;
+  const prior = new Map<string, { episodeKey: string; raisedAt: Date }>();
+  for (const part of chunks(cands.map((c) => c.facetId ?? c.subjectId))) {
+    for (const r of await db
+      .select({
+        subjectType: statusSignalRaised.subjectType,
+        subjectId: statusSignalRaised.subjectId,
+        episodeKey: statusSignalRaised.episodeKey,
+        raisedAt: statusSignalRaised.raisedAt,
+      })
+      .from(statusSignalRaised)
+      .where(
+        and(
+          eq(statusSignalRaised.signal, "hold_review_due"),
+          inArray(statusSignalRaised.subjectId, part)
+        )
+      )) {
+      const k = subjectKey(r.subjectType, r.subjectId);
+      const seen = prior.get(k);
+      if (!seen || seen.raisedAt < r.raisedAt) prior.set(k, r);
+    }
+  }
+  const told = cands.filter((c) =>
+    prior.has(subjectKey(c.subjectType, c.facetId ?? c.subjectId))
+  );
+  if (told.length === 0) return cands;
+  // Only the moves after the earliest claim can be a resume; one bounded
+  // read per chunk, like every other `IN (...)` here.
+  const floor = Math.min(
+    ...told.map((c) =>
+      prior
+        .get(subjectKey(c.subjectType, c.facetId ?? c.subjectId))!
+        .raisedAt.getTime()
+    )
+  );
+  const moves: SubjectMove[] = [];
+  for (const part of chunks(told)) {
+    for (const m of await listSubjectMoves(
+      db,
+      part.map((c) => ({
+        subjectType: c.subjectType,
+        subjectId: c.subjectId,
+      }))
+    ))
+      if (Date.parse(m.recordedAt) > floor) moves.push(m);
+  }
+  return cands.map((c) => {
+    const p = prior.get(subjectKey(c.subjectType, c.facetId ?? c.subjectId));
+    if (!p) return c;
+    return resumedSince(moves, c, p.raisedAt)
+      ? c
+      : { ...c, episodeKey: p.episodeKey };
+  });
 }
 
 /**
@@ -469,21 +593,32 @@ async function devCandidates(
   now: Date,
   result: { unrouted: number }
 ): Promise<SignalCandidate[]> {
-  const repoOf = drizzleSql`lower(${events.data}->>'repo')`;
-  const rows = await db
-    .selectDistinctOn([repoOf], {
-      id: events.id,
-      data: events.data,
-      userId: events.userId,
-    })
-    .from(events)
-    .where(
-      and(
-        eq(events.type, DEV_LOOP_EVENT_TYPES.repoSnapshot),
-        gte(events.timestamp, new Date(now.getTime() - SNAPSHOT_LOOKBACK_MS))
-      )
-    )
-    .orderBy(repoOf, desc(events.timestamp));
+  // The newest snapshot of each repo, off its projection (`repo_state`,
+  // 0548) joined to the event inside the window: the newest per key, then
+  // the newest key per repo, is the newest per repo.
+  const rows = await readEvents(
+    {
+      types: [DEV_LOOP_EVENT_TYPES.repoSnapshot],
+      since: new Date(now.getTime() - SNAPSHOT_LOOKBACK_MS),
+    },
+    (ev) =>
+      db
+        .selectDistinctOn([repoState.repo], {
+          id: ev.c.id,
+          data: ev.c.data,
+          userId: ev.c.userId,
+        })
+        .from(repoState)
+        .innerJoin(
+          ev.from,
+          and(
+            eq(ev.c.id, repoState.eventId),
+            eq(ev.c.timestamp, repoState.eventAt)
+          )
+        )
+        .where(ev.where)
+        .orderBy(repoState.repo, desc(ev.c.timestamp))
+  );
   if (rows.length === 0) return [];
   // The owners a snapshot's poster may READ (owner or roster), as its
   // sessions and culprit facts are read: another person's `main red: …`
@@ -521,7 +656,7 @@ async function devCandidates(
     }
     snapshots.push({ poster: row.userId, fact: parsed.data });
   }
-  const culprits = await culpritFacts(snapshots);
+  const culprits = await culpritFacts(snapshots, now);
 
   const byPoster = new Map<string, DevSignalCandidate[]>();
   for (const { poster, fact } of snapshots) {
@@ -618,6 +753,28 @@ export function oneDevPushPerRepo(fresh: readonly SignalCandidate[]): void {
 }
 
 /**
+ * How far before `redSince.at` a culprit's merge is looked for: the merge
+ * turned main red, so it precedes `at` by its CI run plus the red's detection.
+ * A generous week, the lead dev facts use elsewhere: a late CI run or a slow
+ * detection must never hide the real culprit.
+ */
+export const CULPRIT_MERGE_SLACK_MS = 7 * DAY_MS;
+
+/**
+ * How far back the merge is looked for when the snapshot's `redSince` does
+ * not date itself (`at` is optional): the same window as the runs feed.
+ */
+export const CULPRIT_UNDATED_WINDOW_MS = 30 * DAY_MS;
+
+/** The earliest instant a snapshot's culprit can have merged. */
+export function culpritSince(at: string | undefined, now: Date): Date {
+  const redAt = at ? new Date(at).getTime() : Number.NaN;
+  return Number.isNaN(redAt)
+    ? new Date(now.getTime() - CULPRIT_UNDATED_WINDOW_MS)
+    : new Date(redAt - CULPRIT_MERGE_SLACK_MS);
+}
+
+/**
  * The `dev.pr_merged` fact of each red main's culprit that its snapshot does
  * not name (merged before today, so not in `mergedToday`): the session its
  * producer resolved (`sessionId`), else its body's `Pod session:` line. One
@@ -625,33 +782,45 @@ export function oneDevPushPerRepo(fresh: readonly SignalCandidate[]): void {
  * facts), as a hold reads its dev facts: another key's forged merge cannot
  * aim a signal at a session. Keyed `<poster>\0<repo>` → PR number → fact.
  */
-async function culpritFacts(
-  snapshots: ReadonlyArray<{ poster: string; fact: RepoSnapshotFact }>
+export async function culpritFacts(
+  snapshots: ReadonlyArray<{ poster: string; fact: RepoSnapshotFact }>,
+  now: Date
 ): Promise<Map<string, Map<number, CulpritFact>>> {
+  let since = now.getTime();
   const wanted = snapshots.flatMap(({ poster, fact }) => {
     const number = culpritsToLookUp(fact);
-    return number === null
-      ? []
-      : [{ poster, repo: fact.repo.toLowerCase(), number }];
+    if (number === null) return [];
+    since = Math.min(
+      since,
+      culpritSince(fact.main.redSince?.at, now).getTime()
+    );
+    return [{ poster, repo: fact.repo.toLowerCase(), number }];
   });
   const out = new Map<string, Map<number, CulpritFact>>();
   if (wanted.length === 0) return out;
-  const facts = await db
-    .select({ userId: events.userId, data: events.data })
-    .from(events)
-    .where(
-      and(
-        eq(events.type, DEV_LOOP_EVENT_TYPES.prMerged),
-        drizzleSql`(${events.userId}, lower(${events.data}->>'repo'), ${events.data}->>'number') in (${drizzleSql.join(
-          wanted.map(
-            (w) =>
-              drizzleSql`(${w.poster}::text, ${w.repo}::text, ${String(w.number)}::text)`
-          ),
-          drizzleSql`, `
-        )})`
-      )
-    )
-    .orderBy(desc(events.timestamp));
+  const facts = await readEvents(
+    { types: [DEV_LOOP_EVENT_TYPES.prMerged], since: new Date(since) },
+    (ev) =>
+      db
+        .select({ userId: ev.c.userId, data: ev.c.data })
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            // An ASSERTED merge (a shared-secret source) is not a merge the
+            // pod acts on: it cannot name a culprit (PR #2288's allow-list).
+            actingTrustWhere(ev.c.data),
+            drizzleSql`(${ev.c.userId}, lower(${ev.c.data}->>'repo'), ${ev.c.data}->>'number') in (${drizzleSql.join(
+              wanted.map(
+                (w) =>
+                  drizzleSql`(${w.poster}::text, ${w.repo}::text, ${String(w.number)}::text)`
+              ),
+              drizzleSql`, `
+            )})`
+          )
+        )
+        .orderBy(desc(ev.c.timestamp))
+  );
   for (const f of facts) {
     const d = (f.data ?? {}) as Record<string, unknown>;
     const repo = typeof d.repo === "string" ? d.repo.toLowerCase() : null;
@@ -942,32 +1111,35 @@ async function recipientsOf(
 // ── The words ───────────────────────────────────────────────────────────────
 
 const days = (n: number) => (n === 1 ? "1 day" : `${n} days`);
-const dateWords = (v: unknown) => {
-  const day = String(v ?? "").slice(0, 10);
+/** A date's words, its day read in `zone` (a timestamp's local day there). */
+const dateWords = (v: unknown, zone: string) => {
+  const day = dueDayIn(v, zone) ?? String(v ?? "").slice(0, 10);
   return shortDate(day) ?? day;
 };
 
 /** The notification's two lines; every detail ends with a next step. */
 export function signalWords(
-  c: Pick<SignalCandidate, "signal" | "statusLabel" | "facts">,
+  c: Pick<SignalCandidate, "signal" | "statusLabel" | "facts" | "timeZone">,
   name: string,
   now: Date = new Date()
 ): { headline: string; detail: string } {
   const f = c.facts;
   const property = humanizeToken(String(f.property ?? "")).toLowerCase();
+  // The owner's zone, for a date signal; UTC for the others, as before.
+  const zone = timeZoneOr(c.timeZone);
   switch (c.signal) {
     case "late":
       return {
         headline: `${name} is late`,
-        detail: `The ${property} was ${dateWords(f.date)} and the status is still ${c.statusLabel}. Update it or move it on.`,
+        detail: `The ${property} was ${dateWords(f.date, zone)} and the status is still ${c.statusLabel}. Update it or move it on.`,
       };
     case "approaching": {
-      // Whole calendar days from today to the due day (UTC).
-      const ahead = Math.round(
-        (Date.parse(String(f.date).slice(0, 10)) -
-          Date.parse(now.toISOString().slice(0, 10))) /
-          DAY_MS
-      );
+      // Whole calendar days from today to the due day, both in the owner's
+      // zone (a date is its own day; a timestamp falls on a day there).
+      const dueDay = dueDayIn(f.date, zone);
+      const ahead = dueDay
+        ? dayNumber(dueDay) - dayNumber(todayInTimeZone(zone, now))
+        : 0;
       return {
         headline:
           ahead <= 0
@@ -975,7 +1147,7 @@ export function signalWords(
             : ahead === 1
               ? `${name} is due tomorrow`
               : `${name} is due in ${days(ahead)}`,
-        detail: `The ${property} is ${dateWords(f.date)} and the status is still ${c.statusLabel}. Move it on before then.`,
+        detail: `The ${property} is ${dateWords(f.date, zone)} and the status is still ${c.statusLabel}. Move it on before then.`,
       };
     }
     case "stuck":
@@ -986,7 +1158,7 @@ export function signalWords(
     case "hold_review_due":
       return {
         headline: `${name} has been paused longer than planned`,
-        detail: `Paused since ${dateWords(f.pausedSince)}${f.holdReason ? `: ${String(f.holdReason)}` : ""}. Resume it, or note what it is still waiting on.`,
+        detail: `Paused since ${dateWords(f.pausedSince, zone)}${f.holdReason ? `: ${String(f.holdReason)}` : ""}. Resume it, or note what it is still waiting on.`,
       };
     // Dev work (`dev-signals.ts`): the words lead with the WORK — the PR's
     // title, else the session's name — and say its `label` (`backend#539`,

@@ -1,9 +1,9 @@
 /**
  * Update a skill by id OR slug through the ONE governed skill-update door —
  * `skillsRouter.update` (routers/skills.ts): `checkPermissionOrPropose`, the
- * owner/pod access floor, and the re-approval reset (an AGENT that submits an
- * `instruction` skill's `body` re-earns approval, because that body lands
- * verbatim in an agent's system prompt).
+ * owner/pod access floor, and the approval rule (`skill-edit-approval.ts`: an
+ * AGENT's edit of an approved skill's `body`, or of what it runs or reaches,
+ * stays proposed until a person approves it).
  *
  * Shared by the Hub REST `PATCH /agent-skills/:slug` door and the MCP
  * `synap_update_skill` tool. The REST door used to be a bare
@@ -12,10 +12,8 @@
  * writes the table itself any more.
  *
  * A CODE skill's execution fields (`code`, `parameters`, `timeoutSeconds`,
- * `requiredTools`) ride the same door (ticket 01fc187c): `skills.update`
- * already resets approval when one of them changes and the `skill/update`
- * replay re-derives that reset, so an edit to what a skill runs is never live
- * until it is approved again.
+ * `requiredTools`) ride the same door (ticket 01fc187c), so an edit to what a
+ * skill runs is never live until a person approves it.
  *
  * `category` rides it too (decision D1, proposal 8d04d49e): `category: "rule"`
  * makes an instruction skill a rule, pushed into every piece of work in its
@@ -63,6 +61,8 @@ export type UpdateSkillGovernedResult =
       status: "proposed";
       skillId: string;
       proposalId: string;
+      /** Present when an approved version stays in use meanwhile. */
+      note?: string;
       warnings?: string[];
     };
 
@@ -71,7 +71,7 @@ export async function updateSkillGoverned(input: {
   callerCtx: unknown;
   userId: string;
   /** The acting agent, when an agent key made the call. Forwarded so the
-   *  governed door applies the agent re-approval reset. */
+   *  governed door applies the agent approval rule. */
   agentUserId?: string | null;
   /** `id` wins when both are given. */
   ref: { id?: string; slug?: string };
@@ -178,6 +178,7 @@ export async function updateSkillGoverned(input: {
       status: "proposed",
       skillId: row.id,
       proposalId: result.proposalId,
+      ...(result.note ? { note: result.note } : {}),
       ...warnings,
     };
   }

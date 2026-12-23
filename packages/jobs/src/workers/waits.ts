@@ -49,13 +49,16 @@
  * that came before the wait (a PR merged before the pause, an answer given
  * before it) fires it now, not at the next sweep.
  *
- * THE MINUTE TICK (`WAITS_TICK_CRON`, the existing cron scheduler): Waits
- * whose `until_at` came, Waits whose `lapses_at` came (lapsed, unless met),
- * and every 10 minutes a safety net that evaluates every waiting Wait (a lost
- * wake, a fact recorded while the queue was down).
+ * THE ONE SWEEPER (`WAITS_TICK_CRON`, every 5 minutes, the existing cron
+ * scheduler): Waits whose `until_at` came, Waits whose `lapses_at` came
+ * (lapsed, unless met), every waiting Wait on a fact (the safety net: a lost
+ * wake, a fact recorded while the queue was down) and the holds no Wait
+ * serves. Everything else is a reaction: a fact, a transition or a bound
+ * wake judges its Waits when it lands.
  *
- * THE DUAL-RUN (one release): hold-resume keeps evaluating holds as before,
- * and the Waits act too. A resume is a compare-and-set from the paused
+ * HOLD-RESUME'S DUPLICATE RUN IS RETIRED (push plan D4): hold-resume has no
+ * schedule; its on-demand reactions stay (a move, a dev fact) until a later
+ * PR retires them, and the Waits act too. A resume is a compare-and-set from the paused
  * status, so the second one finds the thing moved and does nothing: a Wait
  * that loses to hold-resume ends `superseded` (`left_pause`). A CHECK GATE's
  * Wait (`regrade_gate`, {@link regradeGateWaitEffect}) runs the AI judge,
@@ -63,6 +66,13 @@
  * hold-resume each CLAIM the hold's Wait before grading (`claimWait`, a
  * compare-and-set on its row), so one of them grades. Unregistered, it stays
  * hold-resume's (`left_to_hold_resume`).
+ *
+ * THE EFFECT'S ANSWER (see {@link WaitEffectInTransaction}): `applied` (the
+ * Wait fires or lapses with the effect, one commit); `lost` (it never will:
+ * the Wait ends `superseded`, terminal); `not_yet` (the condition was met but
+ * the effect's own re-check says not yet: keep waiting, write nothing; a
+ * blocked_by link whose blocker ended undelivered or was reopened); a THROW
+ * is a transient fault only (retried, the Wait still waiting).
  *
  * Known limits, said: a goal's resume emits its own receipt when its door's
  * transaction ends, which inside a fire is before the outer commit (a rolled
@@ -75,10 +85,12 @@ import { randomUUID } from "node:crypto";
 import {
   and,
   backfillHoldWaits,
+  backfillStageChildWaits,
   currentHoldOf,
   db,
   drizzleSql,
   eq,
+  personTimeZone,
   fireWait,
   focusSessions,
   HOLD_WAIT_ORIGIN,
@@ -87,6 +99,7 @@ import {
   gt,
   inArray,
   lockHeldSubject,
+  proposalMootReason,
   type SQL,
   lapseWait,
   lifecycleTransitionOutbox,
@@ -98,6 +111,7 @@ import {
   cancelWait,
   claimWait,
   deferWait,
+  registerWaitScheduler,
   releaseWaitClaim,
   waitRecordOf,
   waits,
@@ -111,11 +125,17 @@ import {
   type CurrentHold,
   type WaitsExecutor,
 } from "@synap/database";
-import { getBoss, registerReactor, type Reactor } from "@synap/events";
+import {
+  getBoss,
+  registerReactor,
+  wakeQueueWhenNextDue,
+  type Reactor,
+} from "@synap/events";
 import { createLogger } from "@synap-core/core";
 import type { TransitionCause } from "@synap-core/types/lifecycle";
 import { isUuid } from "@synap-core/types/property-render";
 import {
+  parseUntilDate,
   parseWaitUntil,
   waitMet,
   type WaitEffect,
@@ -124,10 +144,11 @@ import {
   type WaitMet,
   type WaitRecord,
 } from "@synap-core/types/waits";
-import type { HoldEnded } from "@synap-core/types";
 import { chainAllowsNextLink, nextLinkDepth } from "../utils/reactions.js";
 import {
   AI_HOLD_RETRY_AFTER_S,
+  HOLD_RESUME_QUEUE,
+  type HoldResumeJobData,
   readFactRows,
   regradeCheckGateHold,
   resumeHeldThing,
@@ -143,11 +164,16 @@ export { WAITS_QUEUE, type WaitsJobData } from "./waits-wake.js";
 
 const logger = createLogger({ module: "waits" });
 
-/** Every minute: a `date:` Wait fires within a minute of its time (holds: 10). */
-export const WAITS_TICK_CRON = "* * * * *";
-
-/** The safety net runs on the tick whose minute is this, modulo 10. */
-export const WAITS_SWEEP_MINUTE = 7;
+/**
+ * THE ONE SWEEPER (push plan step 7): the only schedule of Waits and of what
+ * hold-resume used to sweep. Every 5 minutes it fires the dates that came
+ * (a `date:` Wait fires within 5 minutes of its time), lapses the lapses that
+ * came, evaluates every waiting Wait on a fact (the safety net: a lost wake,
+ * a fact recorded while the queue was down) and sweeps the holds no Wait
+ * serves. News (a fact, a transition, a wake) is judged when it lands, by
+ * the reactions; this is only the net under them.
+ */
+export const WAITS_TICK_CRON = "*/5 * * * *";
 
 /** Rows read per page (keyset on `id`). */
 const PAGE = 500;
@@ -168,8 +194,12 @@ const FANOUT_CAP = 20_000;
  * ended Wait is left as it is), so a send across two windows costs one read.
  */
 export { WAIT_FACT_DEDUP_SECONDS };
-/** The tick's sends: one per Wait per 10 minutes (a Wait left waiting is re-sent then). */
-export const WAIT_TICK_DEDUP_SECONDS = 600;
+/**
+ * The tick's sends: one per Wait per tick (a Wait left waiting is re-sent by
+ * the next one). Under the tick's 5 minutes, or the dedup window would drop
+ * every second tick's send.
+ */
+export const WAIT_TICK_DEDUP_SECONDS = 240;
 
 export type WaitOutcome =
   | "fired"
@@ -284,7 +314,7 @@ async function sendEach(
   }
 }
 
-// ── The minute tick ───────────────────────────────────────────────────────
+// ── The sweeper's tick ───────────────────────────────────────────────────────
 
 /**
  * Where each kind of the tick goes on from (keyset on `id`): a tick that
@@ -323,18 +353,153 @@ async function tickKind(
 async function tick(now: Date): Promise<{ sent: number }> {
   let sent = await tickKind("due", lte(waits.untilAt, now), "due");
   sent += await tickKind("lapsing", lte(waits.lapsesAt, now), "lapse");
-  if (now.getUTCMinutes() % 10 === WAITS_SWEEP_MINUTE) {
-    // The safety net: every waiting Wait on a fact (a date one is the tick's).
-    sent += await tickKind(
-      "swept",
-      drizzleSql`${waits.untilAt} IS NULL`,
-      "sweep"
+  // The safety net, every tick: every waiting Wait on a fact (a date one is
+  // the first kind's).
+  sent += await tickKind(
+    "swept",
+    drizzleSql`${waits.untilAt} IS NULL`,
+    "sweep"
+  );
+  // The coverage pass: open things of a kind that is not off get their Wait.
+  // Backfilled Waits only close or log, they never wake anyone.
+  if (coveragePass) {
+    try {
+      const covered = await coveragePass(now);
+      logger.info({ covered }, "waits tick: the coverage pass ran");
+    } catch (err) {
+      logger.warn(
+        { err },
+        "waits tick: the coverage pass failed — the next tick runs it"
+      );
+    }
+  }
+  // THE LOOK-AHEAD: the queue's wake timer covers only a job due within 5
+  // minutes (`DELAYED_WAKE_HORIZON_MS`), and a Wait's date is hours to months
+  // out when it is created. So every tick queues the exact-time job (the same
+  // keys the door uses) of each Wait whose date or lapse falls
+  // before the next tick, and re-arms the queue's wake for the next due job.
+  // The key does not make this a no-op beside the door's job: pg-boss's
+  // singleton window is the hour of the INSERT time
+  // (`WAIT_FACT_DEDUP_SECONDS`), not of `startAfter`, so the door's job and
+  // this one can both exist and both fire at the due time. That is safe:
+  // `claimWait`'s compare-and-set lets only one act.
+  // That also covers a Wait made before the door scheduled, and one made due
+  // at birth with no producer to judge it.
+  try {
+    await scheduleLookAhead(now);
+  } catch (err) {
+    logger.warn(
+      { err },
+      "waits tick: the look-ahead was not queued — the next tick queues it"
+    );
+  }
+  try {
+    wakeQueueWhenNextDue(getBoss(), WAITS_QUEUE);
+  } catch (err) {
+    logger.warn({ err }, "waits tick: the queue's next-due wake was not armed");
+  }
+  // The holds no Wait serves (a bind refused or failed): hold-resume has no
+  // schedule of its own any more, this is the one that runs it, and it
+  // resumes only those (`waitless`), never a hold a Wait also judges.
+  try {
+    await getBoss().send(HOLD_RESUME_QUEUE, {
+      waitless: true,
+    } satisfies HoldResumeJobData);
+  } catch (err) {
+    logger.warn(
+      { err },
+      "waits tick: the waitless-holds sweep was not sent — the next tick sends it"
     );
   }
   return { sent };
 }
 
+/**
+ * THE DUE-TIME JOBS (push plan step 7): every Wait the one door creates gets
+ * ONE job at its date and ONE at its lapse, each at its time (the queue's
+ * arrival hook wakes the worker then, for a time within its 5-minute wake
+ * horizon: a farther one is re-queued by the tick's look-ahead, which also
+ * re-arms the wake, and is otherwise the idle poll's or the sweeper's). The key carries the time, so a
+ * re-dated Wait schedules its own and the old one finds it not yet due. The
+ * sweeper stays only as the net under a lost send. Registered by
+ * {@link registerWaitsReactor} in every process role; never throws.
+ */
+export async function scheduleWaitDueJobs(
+  wait: WaitRecord,
+  now: Date,
+  /** Only a time up to here is queued (the tick's look-ahead window). */
+  upTo?: Date
+): Promise<void> {
+  const jobs: Array<{ at: Date; why: "due" | "lapse" }> = [];
+  if (
+    wait.untilAt &&
+    parseWaitUntil({ moves: wait.untilRef })?.kind === "date"
+  ) {
+    jobs.push({ at: wait.untilAt, why: "due" });
+  }
+  if (wait.lapsesAt) jobs.push({ at: wait.lapsesAt, why: "lapse" });
+  for (const { at, why } of jobs) {
+    // Already due: its producer judges it (`judgeWaitNow`) or the sweeper.
+    if (at.getTime() <= now.getTime()) continue;
+    if (upTo && at.getTime() > upTo.getTime()) continue;
+    await getBoss().send(
+      WAITS_QUEUE,
+      {
+        waitId: wait.id,
+        eventId: null,
+        why,
+        dueAt: at.toISOString(),
+      } satisfies WaitsJobData,
+      {
+        startAfter: at,
+        singletonKey: `wait:${wait.id}:${why}-at:${at.getTime()}`,
+        singletonSeconds: WAIT_FACT_DEDUP_SECONDS,
+      }
+    );
+  }
+}
+
+/** The tick's period and the margin a look-ahead adds, so no time falls between two. */
+const TICK_PERIOD_MS = 5 * 60_000;
+const LOOK_AHEAD_MARGIN_MS = 60_000;
+
+/**
+ * Queue the exact-time job of every waiting Wait whose date or lapse comes
+ * before the next tick (plus a margin). Both reads are bounded in time and run
+ * on the partial indexes (`idx_waits_until_at`, `idx_waits_lapses_at`).
+ */
+async function scheduleLookAhead(now: Date): Promise<void> {
+  const upTo = new Date(now.getTime() + TICK_PERIOD_MS + LOOK_AHEAD_MARGIN_MS);
+  for (const col of [waits.untilAt, waits.lapsesAt]) {
+    const rows = await db
+      .select()
+      .from(waits)
+      .where(and(eq(waits.state, "waiting"), gt(col, now), lte(col, upTo)))
+      .orderBy(asc(col))
+      .limit(TICK_CAP);
+    for (const row of rows) {
+      await scheduleWaitDueJobs(waitRecordOf(row), now, upTo);
+    }
+  }
+}
+
 // ── One Wait ──────────────────────────────────────────────────────────────
+
+/**
+ * Is this space current with its template, now? Template health's answer: it
+ * lives in @synap/api, filled at boot by apps/api in every process role (the
+ * question doors read it at birth, the worker on a wake and on every sweep).
+ * Unfilled, reading a `template:` Wait throws: never "not current".
+ */
+export type TemplateCurrentReader = (workspaceId: string) => Promise<boolean>;
+
+let templateCurrentReader: TemplateCurrentReader | null = null;
+
+export function registerTemplateCurrentReader(
+  fn: TemplateCurrentReader | null
+): void {
+  templateCurrentReader = fn;
+}
 
 /** What one Wait's `until` names, read for THE evaluator (`WaitFacts`). */
 async function readWaitFacts(
@@ -350,7 +515,14 @@ async function readWaitFacts(
   }
   switch (target.kind) {
     case "date":
-      return { now };
+      // A calendar day is due at its START in the owner's zone (plan
+      // decision W5), as the door that bound it set its due time: the
+      // evaluator reads the same zone, never UTC midnight (an owner east of
+      // UTC was judged up to 14 h late). A failed read throws: a transient
+      // fault, the Wait stays waiting. An instant needs no zone.
+      return parseUntilDate(target.at)?.kind === "day"
+        ? { now, timeZone: await personTimeZone(db, wait.userId) }
+        : { now };
     case "fact": {
       if (target.ref.kind === "ai") {
         const { availability } = await readPodAiAvailability();
@@ -380,6 +552,18 @@ async function readWaitFacts(
         })),
       };
     }
+    case "template":
+      if (!templateCurrentReader) {
+        throw new Error(
+          `wait ${wait.id}: no template reader is registered in this process.`
+        );
+      }
+      return {
+        now,
+        templateCurrent: await templateCurrentReader(target.workspaceId),
+      };
+    case "moot":
+      return { now, moot: await proposalMootReason(target.proposalId, db) };
     case "wait": {
       if (target.ref.kind === "answer") {
         const [session] = await db
@@ -435,16 +619,11 @@ function resumeReason(wait: WaitRecord, met: WaitMet): string {
       return `What it waited on (${ref}) ended without an answer.`;
     case "decided":
       return `What it waited on (${ref}) was decided.`;
+    case "template":
+      return `The space it waited on (${ref}) is up to date.`;
+    case "moot":
+      return `Nothing was left to decide in what it waited on (${ref}): ${met.reason}.`;
   }
-}
-
-/** The dev fact that ended it, for the resume's follow-up (the wake's words). */
-function endedOf(wait: WaitRecord, met: WaitMet): HoldEnded | undefined {
-  if (met.by !== "fact") return undefined;
-  const target = parseWaitUntil({ moves: wait.untilRef });
-  return target?.kind === "fact" && target.ref.kind !== "ai"
-    ? { ref: target.ref, settled: met.settled }
-    : undefined;
 }
 
 /**
@@ -503,6 +682,11 @@ class EffectLost extends Error {
     super("the effect's target moved first");
   }
 }
+class EffectNotYet extends Error {
+  constructor(readonly outcomeCode?: string) {
+    super("the effect's target is not there yet");
+  }
+}
 class HoldChanged extends Error {
   constructor(readonly stands: "same" | "replaced" | "gone") {
     super(`the hold changed before the fire (${stands})`);
@@ -545,14 +729,31 @@ export type WaitEffectResult =
    * and nothing runs it again). Anything durable belongs inside `apply`;
    * `afterCommit` is for a delivery or a notice whose loss is acceptable.
    */
-  | { status: "applied"; afterCommit?: () => Promise<void> }
+  | {
+      status: "applied";
+      afterCommit?: () => Promise<void>;
+      /**
+       * Ends the Wait `fired` with this code instead of `met`: a SHADOW pass
+       * (the reconciler recorded what it would do and did nothing) says so.
+       */
+      outcomeCode?: string;
+    }
   /**
    * The effect will NEVER apply to this Wait: its target moved first, is
    * gone, or its door refused it. Nothing written; the Wait ends
    * `superseded` with `outcomeCode` (default `moved_first`), terminal: it is
    * not tried again.
    */
-  | { status: "lost"; outcomeCode?: string };
+  | { status: "lost"; outcomeCode?: string }
+  /**
+   * The condition was met but the effect's own re-check says NOT YET (its
+   * target does not stand where the effect needs it, and may later): keep
+   * waiting, write nothing. The transaction rolls back, the Wait stays
+   * `waiting`, and the next fact on its `until` (or the safety net) judges
+   * it again. `outcomeCode` is logged only. An ANSWER, never a fault (a
+   * fault throws); a target that can never apply is `lost`.
+   */
+  | { status: "not_yet"; outcomeCode?: string };
 
 interface WaitEffectBase {
   /**
@@ -575,10 +776,13 @@ interface WaitEffectBase {
  *
  * THE RULE OF ITS ANSWER (both modes): a target that is gone, moved, or
  * refused by its door is an ANSWER, `{ status: "lost", outcomeCode }` (the
- * Wait ends, terminal, with that code). THROW ONLY FOR A TRANSIENT FAULT (a
- * lost connection, a timeout): a throw leaves the Wait waiting, so the job's
- * retry and the 10-minute safety net try it again, forever. A handler that
- * throws for a permanent refusal is a Wait that never ends.
+ * Wait ends, terminal, with that code). The condition met but the effect's
+ * own re-check says not yet is an ANSWER too: `{ status: "not_yet" }` here,
+ * `{ status: "again", afterSeconds }` outside a transaction (keep waiting,
+ * write nothing). THROW ONLY FOR A TRANSIENT FAULT (a lost connection, a
+ * timeout): a throw leaves the Wait waiting, so the job's retry and the
+ * 5-minute sweeper try it again, forever. A handler that throws for a
+ * permanent refusal is a Wait that never ends.
  */
 export interface WaitEffectInTransaction extends WaitEffectBase {
   apply(
@@ -590,11 +794,14 @@ export interface WaitEffectInTransaction extends WaitEffectBase {
 
 /** What an effect run outside a transaction answers. */
 export type WaitRunResult =
-  /** It did its work: the Wait fires (or lapses). */
-  | { status: "applied" }
+  /** It did its work: the Wait fires (or lapses), with `outcomeCode` when given. */
+  | { status: "applied"; outcomeCode?: string }
   /** Its target moved first: the Wait ends `superseded` with `outcomeCode`. */
   | { status: "lost"; outcomeCode?: string }
-  /** Not yet (the AI judge still refused): judged again in `afterSeconds`. */
+  /**
+   * Not yet (the AI judge still refused): judged again in `afterSeconds`.
+   * The outside mode's `not_yet`: met, but its own re-check says not yet.
+   */
   | { status: "again"; afterSeconds: number };
 
 /**
@@ -603,7 +810,7 @@ export type WaitRunResult =
  * Wait (`claimWait`: a compare-and-set no second runner wins, held
  * `leaseSeconds`), runs `run` once the claim committed, then ends the Wait
  * by its answer, or re-checks it later (`again`). A runner that dies leaves
- * the Wait waiting: the minute tick sends it again once the claim ran out.
+ * the Wait waiting: the sweeper's tick sends it again once the claim ran out.
  */
 export interface WaitEffectOutside extends WaitEffectBase {
   run(input: WaitEffectInput): Promise<WaitRunResult>;
@@ -632,7 +839,7 @@ const BUILT_IN_EFFECTS: ReadonlyMap<WaitEffectKind, WaitEffectHandler> =
             tx as Parameters<typeof resumeHeldThing>[0],
             hold,
             met ? resumeReason(wait, met) : "Its wait lapsed.",
-            { cause, ended: met ? endedOf(wait, met) : undefined }
+            { cause }
           );
           return done.moved
             ? { status: "applied", afterCommit: done.afterCommit }
@@ -669,6 +876,20 @@ export function registerWaitEffect(
   else registeredEffects.delete(kind);
 }
 
+/**
+ * THE COVERAGE PASS SLOT (reconciler slice 3): the api fills it at boot with
+ * the bounded pass that gives each open thing of a kind in `shadow` or `on`
+ * its Wait (`coverMootWaits`; jobs cannot import api). Run by every tick,
+ * after the sweep; a failure never stops the tick. Unfilled, nothing is
+ * covered.
+ */
+export type WaitCoveragePass = (now: Date) => Promise<unknown>;
+let coveragePass: WaitCoveragePass | null = null;
+
+export function registerWaitCoveragePass(pass: WaitCoveragePass | null): void {
+  coveragePass = pass;
+}
+
 /** The handler a Wait of this origin runs for this kind, or null. */
 export function waitEffectFor(
   kind: WaitEffectKind,
@@ -690,6 +911,8 @@ export async function evaluateWait(
     eventId: string | null;
     cause?: TransitionCause | null;
     why: Extract<WaitsJobData, { waitId: string }>["why"];
+    /** A due-time job's own time (see `WaitsJobData`). */
+    dueAt?: string | null;
   },
   now: Date = new Date(),
   /** Test seam: runs just before the fire's transaction opens. */
@@ -748,16 +971,25 @@ export async function evaluateWait(
     }
   }
 
-  const met = waitMet(wait, await readWaitFacts(wait, now));
+  // A due-time job was released by the DATABASE clock at its time; this
+  // worker's clock may read a few ms before it. Judge the date at the later
+  // of the two, so an exact-time job is never "not yet" (and left to the
+  // 5-minute tick). A re-dated Wait's old job carries the OLD time, which
+  // still falls short of the new date.
+  const dueMs = input.dueAt ? Date.parse(input.dueAt) : Number.NaN;
+  const judgedAt = Number.isFinite(dueMs)
+    ? new Date(Math.max(now.getTime(), dueMs))
+    : now;
+  const met = waitMet(wait, await readWaitFacts(wait, judgedAt));
   const lapsing =
     !met &&
     input.why === "lapse" &&
     wait.lapsesAt != null &&
-    wait.lapsesAt.getTime() <= now.getTime();
+    wait.lapsesAt.getTime() <= judgedAt.getTime();
   if (!met && !lapsing) {
     // A claim that ran out on a Wait whose fact is not in (a re-grade that
-    // said "not yet", then AI went away): released, so the minute tick stops
-    // sending it every minute; its fact, or the 10-minute net, sends it.
+    // said "not yet", then AI went away): released, so the sweeper's tick stops
+    // sending it every tick; its fact, or the 5-minute net, sends it.
     if (
       wait.untilAt != null &&
       parseWaitUntil({ moves: wait.untilRef })?.kind !== "date" &&
@@ -876,9 +1108,18 @@ export async function evaluateWait(
         now,
       });
       if (done.status === "lost") throw new EffectLost(done.outcomeCode);
+      if (done.status === "not_yet") throw new EffectNotYet(done.outcomeCode);
       const ended = met
-        ? await fireWait(tx, { id: wait.id, settledEventId }, now)
-        : await lapseWait(tx, { id: wait.id }, now);
+        ? await fireWait(
+            tx,
+            { id: wait.id, settledEventId, outcomeCode: done.outcomeCode },
+            now
+          )
+        : await lapseWait(
+            tx,
+            { id: wait.id, outcomeCode: done.outcomeCode },
+            now
+          );
       if (ended.status !== "settled") {
         throw new WaitEndedMeanwhile(
           ended.status === "conflict" ? ended.state : ended.status
@@ -895,6 +1136,13 @@ export async function evaluateWait(
       );
       return log(r.status === "settled" ? "superseded" : "ended", {
         effect: effect.kind,
+      });
+    }
+    if (err instanceof EffectNotYet) {
+      // Nothing written (the transaction rolled back): the Wait waits on.
+      return log("waiting", {
+        effect: effect.kind,
+        notYet: err.outcomeCode ?? null,
       });
     }
     if (err instanceof WaitEndedMeanwhile) {
@@ -970,7 +1218,7 @@ async function runOutside(
     const until = new Date(now.getTime() + result.afterSeconds * 1000);
     const r = await deferWait(db, { id: wait.id, until }, now);
     if (r.status !== "deferred") return log("ended");
-    // Its own delayed job (the tick's is a backstop, one per 10 minutes).
+    // Its own delayed job (the tick's is a backstop, one per 5 minutes).
     await getBoss().send(
       WAITS_QUEUE,
       { waitId: wait.id, eventId: null, why: "due" } satisfies WaitsJobData,
@@ -996,8 +1244,16 @@ async function runOutside(
     });
   }
   const ended = met
-    ? await fireWait(db, { id: wait.id, settledEventId }, now)
-    : await lapseWait(db, { id: wait.id }, now);
+    ? await fireWait(
+        db,
+        { id: wait.id, settledEventId, outcomeCode: result.outcomeCode },
+        now
+      )
+    : await lapseWait(
+        db,
+        { id: wait.id, outcomeCode: result.outcomeCode },
+        now
+      );
   if (ended.status !== "settled") return log("ended");
   return log(met ? "fired" : "lapsed", {
     effect: effectInput.effect.kind,
@@ -1119,8 +1375,11 @@ function metTo(met: WaitMet, facts: WaitFacts): string | undefined {
       if (s.by === "main_green") return undefined;
       return s.by;
     }
+    case "moot":
+      return met.reason;
     case "date":
     case "ai":
+    case "template":
       return undefined;
   }
 }
@@ -1164,6 +1423,8 @@ async function askFactOf(
     case "date":
       return { eventId: null, at: met.at };
     case "ai":
+    case "moot":
+    case "template":
       return { eventId: id(sourceEventId), at: null };
     case "fact": {
       const row = met.eventId
@@ -1421,7 +1682,16 @@ export async function handleWaits(
     return { sent: ids.length };
   }
   if ("backfill" in data && data.backfill) {
-    return backfillHoldWaits(db, now);
+    const holds = await backfillHoldWaits(db, now);
+    // A step's child runs (W5a): their settle is a Wait. One that already
+    // ended is judged at once (its birth check), not at the safety net.
+    const stageChildren = await backfillStageChildWaits(db, now);
+    await sendEach(stageChildren.endedWaitIds, (id) => ({
+      data: { waitId: id, eventId: null, why: "birth" },
+      key: `wait:${id}:birth`,
+      seconds: WAIT_FACT_DEDUP_SECONDS,
+    }));
+    return { holds, stageChildren };
   }
   return tick(now);
 }
@@ -1436,8 +1706,34 @@ export async function handleWaits(
  */
 export const waitsReactor: Reactor = {
   id: "waits",
-  match: (payload) => payload.action === "transition",
+  // An OBSERVATION a Wait may wait on (its `waitRef`: `pr:` / `main:` /
+  // `job:`), too (plan c9b5b7ac D5a).
+  observations: true,
+  match: (payload) =>
+    payload.observationType
+      ? Boolean(payload.observationContext?.waitRef)
+      : payload.action === "transition",
   async handler(payload, { boss }) {
+    // The Waits on the observed fact's key, one job per fact.
+    const waitRef = payload.observationContext?.waitRef;
+    if (payload.observationType) {
+      if (!waitRef) return;
+      await boss.send(
+        WAITS_QUEUE,
+        {
+          fanout: { refs: [waitRef] },
+          eventId: payload.eventId ?? null,
+          cause: null,
+        } satisfies WaitsJobData,
+        payload.eventId
+          ? {
+              singletonKey: `waits:fanout:${payload.eventId}`,
+              singletonSeconds: WAIT_FACT_DEDUP_SECONDS,
+            }
+          : {}
+      );
+      return;
+    }
     const d = (payload.data ?? {}) as Record<string, unknown>;
     if (typeof d.to !== "string" || typeof d.category !== "string") return;
     const transitionId =
@@ -1535,4 +1831,5 @@ export function registerWaitsReactor(): void {
   if (registered) return;
   registered = true;
   registerReactor(waitsReactor);
+  registerWaitScheduler(scheduleWaitDueJobs);
 }

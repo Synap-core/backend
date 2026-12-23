@@ -46,7 +46,13 @@ import {
   type WorkspaceSettings,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
-import { createLinks } from "./links/links-service.js";
+import {
+  commitLinkWrite,
+  insertLinks,
+  mergeLinkWrites,
+  releaseLinks,
+  type LinkWrite,
+} from "./links/links-service.js";
 
 const logger = createLogger({ module: "workspace-edge-service" });
 
@@ -133,28 +139,18 @@ export async function mergeWorkspaceSourceEdges(
   // NOT dormant until the manual `backfill-default-sources-edges` script runs.
   // Best-effort: `settings.defaultSources` is the source of truth (the IS
   // resolver reads it directly); the link is a placement optimization, so a
-  // link hiccup must not lose the settings write. `createLinks` dedups on the
-  // (from,to,type) edge (ON CONFLICT DO NOTHING), so re-declaring is idempotent.
+  // link hiccup must not lose the settings write. `insertLinks` dedups on the
+  // ACTIVE (from,to,type) edge (ON CONFLICT DO NOTHING), so re-declaring is
+  // idempotent. Both writes go through THE link door, in one transaction.
   if (input.defaultSources) {
     try {
       const entries = Object.entries(input.defaultSources);
       // Retire the stale edge for a re-declared domain: when a domain's provider
-      // is reassigned (A→B), the old `A --feeds--> consumer` link must be removed
-      // so the materialized graph keeps mirroring `settings.defaultSources` 1:1 —
-      // otherwise `loadFeedsProviders` returns BOTH A and B forever.
-      for (const [domain, source] of entries) {
-        await db
-          .delete(links)
-          .where(
-            and(
-              eq(links.toType, "workspace"),
-              eq(links.toId, workspaceId),
-              eq(links.linkType, "feeds"),
-              drizzleSql`${links.metadata}->>'domain' = ${domain}`,
-              ne(links.fromId, source.workspaceId)
-            )
-          );
-      }
+      // is reassigned (A→B), the old `A --feeds--> consumer` link is RELEASED
+      // (links plan L7b: the row stays, with who, when and why) so the live
+      // graph keeps mirroring `settings.defaultSources` 1:1 — otherwise
+      // `loadFeedsProviders` returns BOTH A and B forever.
+      const actor = { userId };
       const feedsLinks = entries.map(([domain, source]) => ({
         workspaceId,
         fromType: "workspace" as const,
@@ -173,7 +169,33 @@ export async function mergeWorkspaceSourceEdges(
           label: source.label ?? null,
         },
       }));
-      if (feedsLinks.length) await createLinks(feedsLinks);
+      await commitLinkWrite(async (tx) => {
+        const writes: LinkWrite[] = [];
+        for (const [domain, source] of entries) {
+          writes.push(
+            await releaseLinks(
+              tx,
+              {
+                where: and(
+                  eq(links.toType, "workspace"),
+                  eq(links.toId, workspaceId),
+                  eq(links.linkType, "feeds"),
+                  drizzleSql`${links.metadata}->>'domain' = ${domain}`,
+                  ne(links.fromId, source.workspaceId)
+                )!,
+              },
+              {
+                actor,
+                reason: `Another space now provides ${domain}`,
+              }
+            )
+          );
+        }
+        if (feedsLinks.length) {
+          writes.push(await insertLinks(tx, feedsLinks, actor));
+        }
+        return mergeLinkWrites(...writes);
+      });
     } catch (err) {
       logger.warn(
         { err, workspaceId },

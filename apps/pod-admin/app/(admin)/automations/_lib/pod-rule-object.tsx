@@ -43,6 +43,7 @@ import {
   reactionTerminalLine,
   type ReactionRuleWire,
 } from "./reaction-rule-rows";
+import { personError } from "../../../_lib/person-error";
 
 export function PodRuleObject({ id }: { id: string }) {
   const t = automationsT();
@@ -99,7 +100,7 @@ export function PodRuleObject({ id }: { id: string }) {
       setConfirming(false);
       await utils.skills.listReactionRules.invalidate();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "That didn’t work.");
+      setError(personError(err, "That didn’t work."));
     }
   }
 
@@ -120,17 +121,19 @@ export function PodRuleObject({ id }: { id: string }) {
               kind={rule.enabled ? "healthy" : "unknown"}
               label={rule.enabled ? t("obj.on") : t("obj.paused")}
             />
-            <Button
-              size="md"
-              variant="flat"
-              radius="md"
-              onPress={() => {
-                setError(null);
-                setConfirming(true);
-              }}
-            >
-              {turnOn ? resolveActionLabel("turn_on") : "Pause"}
-            </Button>
+            {!rule.alwaysOnWhy && (
+              <Button
+                size="md"
+                variant="flat"
+                radius="md"
+                onPress={() => {
+                  setError(null);
+                  setConfirming(true);
+                }}
+              >
+                {turnOn ? resolveActionLabel("turn_on") : "Pause"}
+              </Button>
+            )}
           </>
         }
       />

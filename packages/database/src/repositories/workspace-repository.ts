@@ -10,6 +10,8 @@ import { entities } from "../schema/entities.js";
 import { relations } from "../schema/relations.js";
 import { proposals } from "../schema/proposals.js";
 import { links } from "../schema/links.js";
+import { webhookSubscriptions } from "../schema/webhook_subscriptions.js";
+import { retireWebhookSecretRefs } from "../utils/webhook-secret-refs.js";
 import { documents, documentVersions } from "../schema/documents.js";
 import { BaseRepository } from "./base-repository.js";
 import type { EventRepository } from "./event-repository.js";
@@ -31,6 +33,11 @@ import {
 
 export interface PurgeWorkspaceResult {
   entityIds: string[];
+  /**
+   * Each removed entity with its kind (`entities.type`, the `profileSlug`
+   * filter key its delete fact carries), in `entityIds` order.
+   */
+  entities: Array<{ id: string; profileSlug: string }>;
   documentIds: string[];
   /** MinIO storage keys to delete AFTER the transaction commits. */
   storageKeys: string[];
@@ -42,6 +49,7 @@ export interface CreateWorkspaceInput {
   id?: string;
   name: string;
   ownerId: string;
+  description?: string;
   settings?: Record<string, unknown>;
 }
 
@@ -107,6 +115,7 @@ export class WorkspaceRepository extends BaseRepository<
         id: data.id,
         name: data.name,
         ownerId: data.ownerId,
+        ...(data.description ? { description: data.description } : {}),
         // `exposurePolicy` is server-owned: a template / client blob never
         // seeds it (see utils/exposure-policy-settings.ts).
         settings: withoutExposurePolicy(
@@ -510,8 +519,16 @@ export class WorkspaceRepository extends BaseRepository<
   async purgeWorkspaceData(workspaceId: string): Promise<PurgeWorkspaceResult> {
     return this.db.transaction(async (tx: any) => {
       // Workspace-scoped entities + the documents they link to.
-      const ents: Array<{ id: string; documentId: string | null }> = await tx
-        .select({ id: entities.id, documentId: entities.documentId })
+      const ents: Array<{
+        id: string;
+        type: string;
+        documentId: string | null;
+      }> = await tx
+        .select({
+          id: entities.id,
+          type: entities.type,
+          documentId: entities.documentId,
+        })
         .from(entities)
         .where(eq(entities.workspaceId, workspaceId));
       const entityIds = ents.map((e) => e.id);
@@ -582,6 +599,7 @@ export class WorkspaceRepository extends BaseRepository<
 
       return {
         entityIds,
+        entities: ents.map((e) => ({ id: e.id, profileSlug: e.type })),
         documentIds,
         storageKeys,
         relationsDeleted: delRels.length,
@@ -602,9 +620,23 @@ export class WorkspaceRepository extends BaseRepository<
    * Only edges naming THIS workspace as `from`/`to` go — never anything else.
    * Every hard-delete door (`workspaces.delete`, `adminDelete`, Hub
    * `POST /workspaces/:id/purge`) ends here, so this is the one place.
+   *
+   * Its webhook subscriptions go here too, explicitly rather than through the
+   * FK cascade, so the vault row of each inbound source's secret (0562,
+   * `secret_ref`) is soft-deleted in the same transaction
+   * (`retireWebhookSecretRefs`, the step every subscription delete takes).
    */
   async delete(id: string, userId: string): Promise<void> {
     await this.db.transaction(async (tx: any) => {
+      const sources = await tx
+        .delete(webhookSubscriptions)
+        .where(eq(webhookSubscriptions.workspaceId, id))
+        .returning({
+          userId: webhookSubscriptions.userId,
+          secretRef: webhookSubscriptions.secretRef,
+        });
+      await retireWebhookSecretRefs(tx, sources);
+
       await tx
         .delete(links)
         .where(

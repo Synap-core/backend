@@ -18,10 +18,10 @@ import {
   resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
 import type { IntelligenceSection } from "../../../../lib/console-nav";
-import type { StatusKind } from "../../components/status-pill";
+import type { StatusMark } from "../../components/status-pill";
 import { unitTonePill } from "../../components/status-tone";
 
-type Pill = { kind: StatusKind; label: string };
+type Pill = StatusMark;
 
 // ── The page ────────────────────────────────────────────────────────────
 
@@ -88,7 +88,11 @@ export function yourAiView(s: SynapAiStatusLike): YourAiView {
       primary: "choose-access",
     };
   return {
-    status: { kind: "healthy", label: resolveConnectionStateLabel("ready") },
+    status: {
+      kind: "healthy",
+      label: resolveConnectionStateLabel("ready"),
+      quiet: true,
+    },
     sentence: "Apps can chat with it, within what you let it read.",
     primary: "choose-access",
   };
@@ -152,13 +156,13 @@ export interface ProviderLike {
   hasApiKey: boolean;
   priority: number;
   models: ReadonlyArray<{ id: string }>;
+  /** Speech-to-text model (backend #2062); null: the AI service's default. */
+  transcriptionModel?: string | null;
 }
 
 export interface ProviderRowView {
-  /** Null when it works: a ready connection carries no chip on a row. */
+  /** Null when it works: a ready connection is quiet, on the row and page. */
   status: Pill | null;
-  /** The detail page's mark, ready included. */
-  pagePill: Pill;
   line: string;
 }
 
@@ -188,7 +192,6 @@ export function providerRowView(
   const pill: Pill = { kind: unitTonePill(view.tone), label: view.label };
   return {
     status: view.showChip ? pill : null,
-    pagePill: pill,
     line: [`#${p.priority}`, modelCount(p.models.length), hostOf(p.baseUrl)]
       .filter(Boolean)
       .join(" · "),
@@ -223,6 +226,20 @@ export function withModels<M extends { id: string }>(
 ): Array<M | { id: string }> {
   const add = modelsToAdd(declared, ids).map((id) => ({ id }));
   return [...declared, ...add];
+}
+
+/**
+ * What an edit of the provider's transcription model sends: only a change.
+ * Blank stands for "the AI service's default for this provider id"
+ * (`push-providers-to-is.ts` omits a blank model), so clearing a stored
+ * model sends "" and an untouched field sends nothing.
+ */
+export function transcriptionPatch(
+  stored: string | null | undefined,
+  typed: string
+): { transcriptionModel?: string } {
+  const next = typed.trim();
+  return next === (stored?.trim() ?? "") ? {} : { transcriptionModel: next };
 }
 
 /** `aiProviders.selectable`, the fields a picker reads. */
@@ -300,7 +317,7 @@ export function howChosen(flaggedDefault: boolean): string {
 export function serviceHealthPill(status: string | null | undefined): Pill {
   switch (status) {
     case "healthy":
-      return { kind: "healthy", label: "Healthy" };
+      return { kind: "healthy", label: "Healthy", quiet: true };
     case "degraded":
       return { kind: "stale", label: "Degraded" };
     case "unhealthy":
@@ -324,7 +341,11 @@ export function serviceStatePill(
     return { kind: "unknown", label: resolveConnectionStateLabel("off") };
   switch (s.status) {
     case "active":
-      return { kind: "healthy", label: "Active" };
+      return {
+        kind: "healthy",
+        label: resolveConnectionStateLabel("ready"),
+        quiet: true,
+      };
     case "suspended":
       return { kind: "stale", label: "Suspended" };
     case "inactive":

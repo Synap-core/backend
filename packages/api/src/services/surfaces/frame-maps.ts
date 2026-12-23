@@ -27,20 +27,23 @@ import {
   inArray,
   isNotNull,
   isNull,
-  listableEntityWhere,
   or,
+  listableEntityWhere,
   usableInSpaceWhere,
 } from "@synap/database";
 import {
   automations,
   capabilities,
   entities,
+  entityPropertyIndex,
   links,
   playbookAutomations,
   playbooks,
   profileRelations,
+  propertyDefs,
   relations,
   tools,
+  workspaces,
 } from "@synap/database/schema";
 import {
   ENGINE_MAP_MAX_PER_TYPE,
@@ -50,15 +53,24 @@ import {
   GRAPH_SKELETON_TITLE_MAX,
   KINDS_MAP_MAX_KINDS,
   KINDS_MAP_MAX_LINKS,
+  dataSpacesAnswer,
   engineMapAnswer,
   graphSkeletonAnswer,
   kindsMapAnswer,
+  type DataSpacesAnswer,
   type EngineMapAnswer,
   type GraphSkeletonRead,
   type KindsMapAnswer,
 } from "@synap-core/types/cell-bridge";
 import { createHash } from "node:crypto";
+import { alias } from "drizzle-orm/pg-core";
 import { TRPCError } from "@trpc/server";
+import {
+  filterUsedInSpace,
+  reactionRuleTriggerSql,
+  SPACE_AUTOMATION_SCAN_CAP,
+  spaceAutomationCandidatesWhere,
+} from "../automations/space-relevance.js";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { entityLensWhere } from "../../access/entity-read-floor.js";
 import { projectLensWhere } from "../../utils/project-scope.js";
@@ -148,7 +160,10 @@ export async function readEngineMap(
   // narrow-only space filter of `playbooks.listAllPage` and
   // `automations.list` (pod-wide rows stay in a space), projected to what
   // the map and its panel read: an automation's steps, each to its type,
-  // its label, the keys naming what it calls and the kind an output writes;
+  // its label, the keys naming what it calls, the kind an output writes and
+  // the three keys its place in the river reads (`classifyEngineFlow`, frame
+  // contract 42: a process run's `mode`, a tool run's `execMode`, whether a
+  // process is handed to an agent, never which agent);
   // its trigger to its event pattern, the filters a person reads, its
   // schedule and its webhook source; a process's stages to their name and
   // the kind of their gate (a process's schedule is an activator: the
@@ -167,6 +182,10 @@ export async function readEngineMap(
         'toolName', step->'data'->>'toolName',
         'label', step->'data'->>'label',
         'outputType', step->'data'->>'outputType',
+        'mode', step->'data'->>'mode',
+        'execMode', step->'data'->>'execMode',
+        'handToAgentId', case when nullif(step->'data'->>'handToAgentId', '') is not null
+          then 'set' end,
         'config', jsonb_build_object(
           'profileSlug', step->'data'->'config'->>'profileSlug',
           'facetSlug', step->'data'->'config'->>'facetSlug'
@@ -229,6 +248,41 @@ export async function readEngineMap(
     ) with ordinality as s(stage, ord)
     where jsonb_typeof(stage) = 'object'
   )`;
+  // Inside a space: only the automations it USES (`reactionUsedIn`, the one
+  // rule, `filterUsedInSpace`). A lean read of the candidates (its own and the
+  // pod-level ones the viewer reads) applies the rule; the projection below
+  // then reads only the chosen ids. Outside any space: every automation.
+  const usedAutomationIds: Promise<string[] | null> = workspaceId
+    ? (async () => {
+        const read = await db
+          .select({
+            id: automations.id,
+            workspaceId: automations.workspaceId,
+            status: automations.status,
+            triggerType: automations.triggerType,
+            ...reactionRuleTriggerSql(),
+          })
+          .from(automations)
+          .where(
+            and(
+              access.predicate(automations),
+              spaceAutomationCandidatesWhere(workspaceId)
+            )
+          )
+          .orderBy(desc(automations.updatedAt), asc(automations.id))
+          .limit(SPACE_AUTOMATION_SCAN_CAP + 1);
+        const { used } = await filterUsedInSpace(
+          {
+            userId,
+            agentUserId: ctx.agentUserId ?? null,
+            isHubProtocol: ctx.isHubProtocol,
+          },
+          workspaceId,
+          read.slice(0, SPACE_AUTOMATION_SCAN_CAP)
+        );
+        return used.slice(0, ENGINE_MAP_MAX_PER_TYPE + 1).map((a) => a.id);
+      })()
+    : Promise.resolve(null);
   const [playbookRows, automationRows] = await Promise.all([
     db
       .select({
@@ -252,34 +306,32 @@ export async function readEngineMap(
       )
       .orderBy(desc(playbooks.createdAt), asc(playbooks.id))
       .limit(ENGINE_MAP_MAX_PER_TYPE + 1),
-    db
-      .select({
-        id: automations.id,
-        name: automations.name,
-        status: automations.status,
-        workspaceId: automations.workspaceId,
-        steps: flowSteps,
-        triggerType: automations.triggerType,
-        triggerConfig,
-        triggerLabel,
-        runCount: automations.runCount,
-        failureCount: automations.failureCount,
-        lastRunAt: automations.lastRunAt,
-      })
-      .from(automations)
-      .where(
-        and(
-          access.predicate(automations),
-          workspaceId
-            ? or(
-                isNull(automations.workspaceId),
-                eq(automations.workspaceId, workspaceId)
-              )
-            : undefined
+    usedAutomationIds.then(async (ids) => {
+      if (ids !== null && ids.length === 0) return [];
+      return db
+        .select({
+          id: automations.id,
+          name: automations.name,
+          status: automations.status,
+          workspaceId: automations.workspaceId,
+          steps: flowSteps,
+          triggerType: automations.triggerType,
+          triggerConfig,
+          triggerLabel,
+          runCount: automations.runCount,
+          failureCount: automations.failureCount,
+          lastRunAt: automations.lastRunAt,
+        })
+        .from(automations)
+        .where(
+          and(
+            access.predicate(automations),
+            ids ? inArray(automations.id, ids) : undefined
+          )
         )
-      )
-      .orderBy(desc(automations.updatedAt), asc(automations.id))
-      .limit(ENGINE_MAP_MAX_PER_TYPE + 1),
+        .orderBy(desc(automations.updatedAt), asc(automations.id))
+        .limit(ENGINE_MAP_MAX_PER_TYPE + 1);
+    }),
   ]);
   const playbookIds = playbookRows
     .slice(0, ENGINE_MAP_MAX_PER_TYPE)
@@ -542,4 +594,159 @@ export async function readGraphSkeleton(
     .slice(0, 22);
   if (held === version) return { unchanged: true, version };
   return { ...body, version };
+}
+
+/** Where the Data map's bubbles read (`data.spaces`, frame contract 40). */
+export interface DataSpacesLens {
+  /** The host's space: that space alone; null = the viewer's whole floor. */
+  workspaceId: string | null;
+  /** Only what is filed in this project (a project lens). */
+  projectId?: string | null;
+  /**
+   * Only things homed in these spaces, and only these spaces listed: a key
+   * granted some spaces, or a project's spaces the caller reads (the door
+   * judges them as the caller). Pod-wide things are then left out, as a
+   * space's lens leaves them out.
+   */
+  inSpaces?: readonly string[];
+}
+
+/**
+ * `data.spaces` (frame contract 40, the Data map's bubbles, founder 17 Dec
+ * 2026): what the viewer reads BY SPACE and how the things of two spaces
+ * link, on the SAME floor as `graph.skeleton` and `data.kinds` (never a pod
+ * admin's pod-wide scope: this is a person's map):
+ *
+ *   - the things: under the System Map's floor (`entityLensWhere`) and its
+ *     listing rule (`listableEntityWhere`), narrowed to the project or to
+ *     `inSpaces`; COUNTED in SQL by home space and kind (no row read);
+ *   - the spaces: every space the viewer reads (`userVisibleWhere`, the
+ *     branch of the floor a space's things come through), the empty ones
+ *     too, narrowed to `inSpaces` / the lens; named on that floor;
+ *   - the links: each relation between two of those things (both ends
+ *     semi-joined to the same floor, under the `relations` visibility rule)
+ *     and each field that names one of them (`entity_property_index`, the
+ *     base property defs, as `data.kinds` reads them pod-wide), COUNTED in
+ *     SQL per pair of their ends' home spaces (each end joined to its
+ *     thing): no row and no id leaves the database, and no ceiling cuts it.
+ *
+ * Every read runs together. The fold (`dataSpacesAnswer`) keeps a link only
+ * between two spaces it lists.
+ */
+export async function readDataSpaces(
+  ctx: Context,
+  lens: DataSpacesLens
+): Promise<DataSpacesAnswer> {
+  const userId = viewer(ctx);
+  const workspaceLens = lens.workspaceId ?? undefined;
+  const projectId = lens.projectId ?? undefined;
+  const only = lens.workspaceId ? [lens.workspaceId] : lens.inSpaces;
+  const db = await getDb();
+  const thingsWhere = and(
+    isNull(entities.deletedAt),
+    entityLensWhere(userId, workspaceLens),
+    only ? inArray(entities.workspaceId, [...only]) : undefined,
+    projectId
+      ? and(
+          projectLensWhere(entities.id, projectId),
+          listableEntityWhere({ projectLens: projectId })
+        )
+      : listableEntityWhere({})
+  );
+  const thingIds = db
+    .select({ id: entities.id })
+    .from(entities)
+    .where(thingsWhere);
+  const relationFloor = scopedDb(
+    AccessContext.from(ctx).withLens(workspaceLens)
+  ).predicate(relations);
+  const count = drizzleSql<number>`count(*)::int`;
+  // Each link's two ends, joined to their things for their home spaces and
+  // COUNTED per pair of spaces in SQL: no id leaves the database.
+  const src = alias(entities, "src");
+  const dst = alias(entities, "dst");
+  const [counts, spaceRows, relationPairs, fieldPairs] = await Promise.all([
+    db
+      .select({
+        workspaceId: entities.workspaceId,
+        kind: entities.type,
+        count,
+      })
+      .from(entities)
+      .where(thingsWhere)
+      .groupBy(entities.workspaceId, entities.type),
+    only && only.length === 0
+      ? Promise.resolve([])
+      : db
+          .select({
+            id: workspaces.id,
+            name: workspaces.name,
+            archivedAt: workspaces.archivedAt,
+          })
+          .from(workspaces)
+          .where(
+            and(
+              userVisibleWhere(workspaces.id, userId),
+              only ? inArray(workspaces.id, [...only]) : undefined
+            )
+          ),
+    db
+      .select({ source: src.workspaceId, target: dst.workspaceId, count })
+      .from(relations)
+      .innerJoin(src, eq(src.id, relations.sourceEntityId))
+      .innerJoin(dst, eq(dst.id, relations.targetEntityId))
+      .where(
+        and(
+          eq(relations.sourceKind, "entity"),
+          eq(relations.targetKind, "entity"),
+          relationFloor,
+          only ? inArray(relations.workspaceId, [...only]) : undefined,
+          inArray(relations.sourceEntityId, thingIds),
+          inArray(relations.targetEntityId, thingIds)
+        )
+      )
+      .groupBy(src.workspaceId, dst.workspaceId),
+    db
+      .select({ source: src.workspaceId, target: dst.workspaceId, count })
+      .from(entityPropertyIndex)
+      .innerJoin(
+        propertyDefs,
+        eq(entityPropertyIndex.propertyDefId, propertyDefs.id)
+      )
+      .innerJoin(src, eq(src.id, entityPropertyIndex.entityId))
+      .innerJoin(dst, eq(dst.id, entityPropertyIndex.valueEntityId))
+      .where(
+        and(
+          // As `data.kinds` reads fields: the base defs, plus the space's
+          // own overlay in a space's lens.
+          workspaceLens
+            ? or(
+                isNull(propertyDefs.workspaceId),
+                eq(propertyDefs.workspaceId, workspaceLens)
+              )
+            : isNull(propertyDefs.workspaceId),
+          inArray(entityPropertyIndex.entityId, thingIds),
+          inArray(entityPropertyIndex.valueEntityId, thingIds)
+        )
+      )
+      .groupBy(src.workspaceId, dst.workspaceId),
+  ]);
+  const pairs = [...relationPairs, ...fieldPairs].map((p) => ({
+    source: p.source ?? null,
+    target: p.target ?? null,
+    count: Number(p.count),
+  }));
+  return dataSpacesAnswer({
+    counts: counts.map((c) => ({
+      workspaceId: c.workspaceId ?? null,
+      kind: c.kind,
+      count: Number(c.count),
+    })),
+    spaces: spaceRows.map((w) => ({
+      id: w.id,
+      name: w.name,
+      archived: w.archivedAt != null,
+    })),
+    pairs,
+  });
 }

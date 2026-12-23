@@ -4,7 +4,8 @@
  *   - `surfaces.listAttached`: every `attaches` edge in the caller's spaces
  *     (through the access layer: not a space the admin is not a member of,
  *     finding 3dfff220), newest first, paged by a microsecond keyset, narrowed
- *     by slot and space, with the object's, the surface's and the person's
+ *     by slot and space (one, the pod-wide ones, or a project's spaces the
+ *     caller reads), with the object's, the surface's and the person's
  *     names; a gone or unreadable name is `null`, never a dropped row.
  *   - `profiles.kindLooks`: a page of kinds, each kind's card and detail
  *     renderer and its source through the one resolution.
@@ -316,6 +317,49 @@ describe("surfaces.listAttached: every attached surface across the pod", () => {
     });
     expect(second.rows.map((r) => r.linkId)).toEqual([b]);
     expect(second.nextCursor).toBeNull();
+  });
+
+  // Display opened in a space or a project (founder, 15 Dec 2026).
+  it("narrows to a project's spaces the caller reads, and to the pod-wide ones with workspaceId null", async () => {
+    // The project (homed in Builder) also uses Otto's space, where the admin
+    // holds no seat: that space is not read.
+    await q(
+      `insert into links (id, from_type, from_id, to_type, to_id, link_type, metadata)
+       values ($1,'project',$2,'workspace',$3,'uses','{}'::jsonb)`,
+      [randomUUID(), PROJECT, W3]
+    );
+    const inProject = await surfaces().listAttached({
+      projectId: PROJECT,
+      limit: 100,
+    });
+    expect(inProject.rows.map((r) => r.linkId)).toEqual([L2]);
+    // A space named outright wins over the project.
+    const named = await surfaces().listAttached({
+      projectId: PROJECT,
+      workspaceId: W,
+      slot: "detail",
+    });
+    expect(named.rows.map((r) => r.linkId)).toEqual([L1]);
+    // A project the caller cannot see lists nothing, never the whole pod.
+    const unknown = await surfaces().listAttached({ projectId: randomUUID() });
+    expect(unknown.rows).toEqual([]);
+
+    const podWide = randomUUID();
+    await q(
+      `insert into links (id, workspace_id, from_type, from_id, to_type, to_id, link_type, metadata, created_by, created_at)
+       values ($1,null,'entity',$2,'document',$3,'attaches','{"slot":"pod"}'::jsonb,$4, now())`,
+      [podWide, DEAL, PAGE, ADMIN]
+    );
+    const onlyPodWide = await surfaces().listAttached({
+      workspaceId: null,
+      limit: 100,
+    });
+    expect(onlyPodWide.rows.map((r) => r.linkId)).toEqual([podWide]);
+    // Omitted is everything, the pod-wide one included.
+    const all = await surfaces().listAttached({ limit: 100 });
+    expect(all.rows.map((r) => r.linkId)).toEqual(
+      expect.arrayContaining([podWide, L1, L2])
+    );
   });
 });
 

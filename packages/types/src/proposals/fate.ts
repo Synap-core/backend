@@ -67,21 +67,65 @@ export const GATE_PROPOSAL_TYPES = [
  * (`objectWork`: a record, a document, a message to send outside, a run on a
  * durable object), never a gate: a job that cannot go on without the answer
  * waits for it (`playbook.stage_gate`, `dev.plan_approval`,
- * `dev.deploy_approval`, as the needs-you rule never ages a gate). Every other
- * class keeps its own rule: `ephemeral` has its own lifetime, and an access,
- * governance or merge question waits until decided (an access request that
- * silently ends is worse than one that waits, `proposal-class.ts`).
+ * `dev.deploy_approval`, as the needs-you rule never ages a gate), and never
+ * a request something waits on (`waits`: it fills a slot a job owes, or a
+ * paused run waits on it; decision 15d8816a). Every other class keeps its
+ * own rule: `ephemeral` has its own lifetime, and an access, governance or
+ * merge question waits until decided (an access request that silently ends
+ * is worse than one that waits, `proposal-class.ts`).
  */
 export function agesOutUnanswered(input: {
   proposalClass: string | null | undefined;
   proposalType: string | null | undefined;
+  /** Something waits on it (`ProposalWaits.waits`); unknown = false. */
+  waits?: boolean | null;
 }): boolean {
   return (
     input.proposalClass === "objectWork" &&
+    input.waits !== true &&
     !(GATE_PROPOSAL_TYPES as readonly string[]).includes(
       input.proposalType ?? ""
     )
   );
+}
+
+/**
+ * THE END CLOCK: when an ageing request ends if nobody decides it. Its last
+ * touch plus {@link UNANSWERED_REQUEST_ENDS_AFTER_DAYS}, a touch being its
+ * filing, its newest revision, or the end of its newest Later (any reader's:
+ * it came back to them then; decision 15d8816a counts "set aside" as a
+ * touch). null when it does not age ({@link agesOutUnanswered}: a gate, a
+ * request something waits on, any class but `objectWork`) or its filing time
+ * is unreadable (fails toward keeping).
+ *
+ * The ONE derivation: the pod's sweep ends a request once `now` is past this
+ * (api `selectUnansweredIds`), and every read door stamps it as the fate's
+ * `endsAt` ({@link proposalFate}), so the date a person reads is the day the
+ * pod ends it.
+ */
+export function unansweredEndsAt(input: UnansweredClockInput): string | null {
+  if (!agesOutUnanswered(input) || input.createdAt == null) return null;
+  const filed = time(input.createdAt);
+  if (!Number.isFinite(filed)) return null;
+  let from = filed;
+  for (const touch of [input.lastRevisedAt, input.lastSetAsideUntil]) {
+    const at = touch != null ? time(touch) : Number.NaN;
+    if (Number.isFinite(at)) from = Math.max(from, at);
+  }
+  return new Date(from + UNANSWERED_REQUEST_ENDS_AFTER_MS).toISOString();
+}
+
+/** What the end clock reads: the class, what waits on it, and its touches. */
+export interface UnansweredClockInput {
+  proposalClass: string | null | undefined;
+  proposalType: string | null | undefined;
+  /** Something waits on it (`ProposalWaits.waits`): it never ends. */
+  waits?: boolean | null;
+  createdAt: string | Date | null | undefined;
+  /** Its newest revision (`revision_history[-1].at`), when the reader has it. */
+  lastRevisedAt?: string | Date | null;
+  /** The latest time any reader set it aside until (`proposal_snoozes`). */
+  lastSetAsideUntil?: string | Date | null;
 }
 
 /**
@@ -127,15 +171,18 @@ export const isSessionBoundDraft = isDocumentEditProposal;
  *   `dies_with_session` — a session-bound draft: retired when its session ends.
  *   `review_later`     — objectWork untouched for 7 days: out of the headline
  *                        count, kept in the Review later pile `since` then,
- *                        until it ends unanswered
+ *                        until it ends unanswered at `endsAt`
  *                        ({@link UNANSWERED_REQUEST_ENDS_AFTER_DAYS}).
- *   `until_decided`    — waits for a decision, with no deadline.
+ *   `until_decided`    — waits for a decision; `endsAt` when it ends
+ *                        unanswered then ({@link unansweredEndsAt}), absent
+ *                        when it waits with no deadline (a gate, a request
+ *                        something waits on, an access question).
  */
 export type ProposalFate =
   | { kind: "expires"; expiresAt: string; orSessionEnd: boolean }
   | { kind: "dies_with_session" }
-  | { kind: "until_decided" }
-  | { kind: "review_later"; since: string };
+  | { kind: "until_decided"; endsAt?: string }
+  | { kind: "review_later"; since: string; endsAt?: string };
 
 export type ProposalFateKind = ProposalFate["kind"];
 
@@ -151,6 +198,12 @@ export interface ProposalFateInput {
   /** The session it was filed in; null when filed outside one. */
   sessionId: string | null | undefined;
   now: Date | number;
+  /** Its newest revision, when the reader has it: the end clock restarts there. */
+  lastRevisedAt?: string | Date | null;
+  /** The newest Later of any reader, when the reader has it: the clock restarts there too. */
+  lastSetAsideUntil?: string | Date | null;
+  /** Something waits on it (`ProposalWaits.waits`): it never ends unanswered. */
+  waits?: boolean | null;
 }
 
 function time(at: string | Date): number {
@@ -165,6 +218,8 @@ function time(at: string | Date): number {
  *  3. `objectWork` older than {@link REVIEW_LATER_AFTER_DAYS} → `review_later`,
  *     except a message to send outside the pod ({@link isOutboundSendProposal}).
  *  4. Everything else → `until_decided`.
+ * Arms 3 and 4 carry `endsAt` when the request ends unanswered
+ * ({@link unansweredEndsAt}): the ONE end time every surface reads.
  * An unreadable `createdAt` fails toward KEEPING: no clock is started from it.
  */
 export function proposalFate(input: ProposalFateInput): ProposalFate {
@@ -182,6 +237,8 @@ export function proposalFate(input: ProposalFateInput): ProposalFate {
   if (hasSession && isSessionBoundDraft(input)) {
     return { kind: "dies_with_session" };
   }
+  const endsAt = unansweredEndsAt(input);
+  const ends = endsAt ? { endsAt } : {};
   if (
     input.proposalClass === "objectWork" &&
     readable &&
@@ -190,10 +247,24 @@ export function proposalFate(input: ProposalFateInput): ProposalFate {
     const since = created + REVIEW_LATER_AFTER_MS;
     const now = input.now instanceof Date ? input.now.getTime() : input.now;
     if (now > since) {
-      return { kind: "review_later", since: new Date(since).toISOString() };
+      return {
+        kind: "review_later",
+        since: new Date(since).toISOString(),
+        ...ends,
+      };
     }
   }
-  return { kind: "until_decided" };
+  return { kind: "until_decided", ...ends };
+}
+
+/** When this fate ends unanswered (ISO), or null when it does not. */
+export function fateEndsAt(
+  fate: ProposalFate | null | undefined
+): string | null {
+  if (!fate) return null;
+  return fate.kind === "until_decided" || fate.kind === "review_later"
+    ? (fate.endsAt ?? null)
+    : null;
 }
 
 /**
@@ -233,6 +304,8 @@ export function isReviewLater(input: ProposalFateInput): boolean {
  */
 export const FATE_COPY = {
   untilDecided: "Stays until you decide",
+  /** A request that ends unanswered; `date` is already formatted ("28 Dec"). */
+  endsOn: (date: string): string => `Ends ${date} if nobody decides`,
   /**
    * A session-bound draft, or an agent's own confirm / choose. The session is
    * the person's "job" (vocabulary door): the card face never says "session".
@@ -256,6 +329,11 @@ export const FATE_COPY = {
    * from here, not the state it is in.
    */
   reviewLaterIfIgnored: `Out of your count. Ends after ${UNANSWERED_REQUEST_ENDS_AFTER_DAYS} days if nobody decides.`,
+  /**
+   * "If you ignore it", for a row in Review later that never ends unanswered
+   * (something waits on it, or a gate): it only left the count.
+   */
+  reviewLaterKeptIfIgnored: "Out of your count. Stays until you decide.",
   /** "If you ignore it", for objectWork the Review later clock still runs on. */
   leavesCountIfIgnored: `Leaves your count after ${REVIEW_LATER_AFTER_DAYS} days untouched. Ends after ${UNANSWERED_REQUEST_ENDS_AFTER_DAYS} days if nobody decides.`,
   /**

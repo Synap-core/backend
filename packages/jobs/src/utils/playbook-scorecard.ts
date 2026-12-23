@@ -23,6 +23,9 @@
  *     bound files after two non-human attempts);
  *   - REOPENED = the session emitted the close event and then either closed
  *     again or is open now.
+ *   - a criterion copied from the session's GOAL (`fromGoal`) is not the
+ *     playbook's: the loader leaves it and its grades out, so a good run that
+ *     moves one part of a goal never counts against (or for) the playbook.
  * Owner-floored: sessions are owner-private, so a scorecard is one person's.
  */
 
@@ -82,9 +85,18 @@ export interface ScorecardSessionRow {
   attached: boolean;
 }
 
+/**
+ * The mark in the `evidence` of a grade given late to an old run
+ * (`EndedRunGradeJobData.backfill`). It counts on the scorecard; the lessons
+ * scanner, which turns grades into proposals, leaves it out.
+ */
+export const BACKFILL_GRADE_EVIDENCE = { backfill: true } as const;
+
 export interface ScorecardEvaluationRow extends EvaluationRowLike {
   sessionId: string;
   rationale: string | null;
+  /** Carries {@link BACKFILL_GRADE_EVIDENCE}. */
+  backfill?: boolean;
 }
 
 export interface CriterionScore {
@@ -408,9 +420,34 @@ async function countCloseEvents(
 }
 
 /**
+ * The rows without what the GOAL asked: each session's criteria minus the
+ * copies of its goal's (`fromGoal`), and no evaluation row on those keys.
+ */
+function withoutGoalCriteria(rows: {
+  sessions: ScorecardSessionRow[];
+  evaluations: ScorecardEvaluationRow[];
+}): typeof rows {
+  const goalKeys = new Set<string>();
+  const sessions = rows.sessions.map((s) => {
+    const criteria = readCriteria(s.criteria);
+    const own = criteria.filter((c) => !c.fromGoal);
+    if (own.length === criteria.length) return s;
+    for (const c of criteria) if (c.fromGoal) goalKeys.add(`${s.id}\0${c.key}`);
+    return { ...s, criteria: own };
+  });
+  return {
+    sessions,
+    evaluations: rows.evaluations.filter(
+      (e) => !goalKeys.has(`${e.sessionId}\0${e.criterionKey}`)
+    ),
+  };
+}
+
+/**
  * The rows the projection reads: every session of `playbookId` owned by
  * `userId` (optionally only those closed after `closedAfter`), with its close-
- * event count, and every evaluation row of those sessions.
+ * event count, and every evaluation row of those sessions, without what their
+ * goal asked ({@link withoutGoalCriteria}).
  */
 export async function loadPlaybookScorecardRows(
   database: typeof Db,
@@ -473,6 +510,7 @@ export async function loadPlaybookScorecardRows(
       attempt: sessionEvaluations.attempt,
       createdAt: sessionEvaluations.createdAt,
       rationale: sessionEvaluations.rationale,
+      backfill: drizzleSql<boolean>`coalesce(${sessionEvaluations.evidence} @> ${JSON.stringify(BACKFILL_GRADE_EVIDENCE)}::jsonb, false)`,
     })
     .from(sessionEvaluations)
     .where(
@@ -482,7 +520,7 @@ export async function loadPlaybookScorecardRows(
       )
     )
     .orderBy(asc(sessionEvaluations.createdAt));
-  return { sessions, evaluations };
+  return withoutGoalCriteria({ sessions, evaluations });
 }
 
 /**

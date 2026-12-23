@@ -27,8 +27,20 @@ import { z } from "@hono/zod-openapi";
 import { getRequestGrant } from "@synap/database";
 import { humanizeToken } from "@synap-core/types/vocabulary";
 import { INTENT_SLUG_RE } from "@synap/database/schema";
-import { isFencedGrant } from "../../../access/grant-door-fence.js";
+import {
+  fencedRawVerbPermission,
+  GRANT_PERMISSION_MISSING_CODE,
+  isFencedGrant,
+} from "../../../access/grant-door-fence.js";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
+import { HEALTH_READ_PERMISSION } from "../../../services/access-requests/decider.js";
+import { noteAccessRefusal } from "../../../services/access-requests/refusals.js";
+import {
+  filedRequestSentence,
+  refusalRequestOf,
+  type RefusalRequest,
+} from "../../../services/access-requests/refusal-envelope.js";
+import { holdsHealthRead } from "../../../services/diagnose/fenced-modes.js";
 import { assertUserRateLimit } from "../../../middleware/ai-rate-limit.js";
 import {
   intentError,
@@ -39,6 +51,97 @@ import { errCode, resolveActingContext } from "./_shared.js";
 /** Is this request's key bounded by the fence (so it takes the intent form)? */
 export function takesIntentForm(): boolean {
   return isFencedGrant(getRequestGrant());
+}
+
+/**
+ * The verb a fenced key asks for BY NAME (`FENCED_RAW_VERB_PERMISSIONS`:
+ * `market.search`, `market.install`, `pod_health.read_section`), or null.
+ * Only a plain `{ verbId, … }` body: one that also names a skill, a tool or
+ * an intent action is not one. The route still checks the key holds that
+ * verb's permission (`admitFencedRawVerb`).
+ */
+export function fencedRawVerb(raw: unknown): string | null {
+  if (!takesIntentForm() || typeof raw !== "object" || raw === null)
+    return null;
+  const body = raw as Record<string, unknown>;
+  if ("actionId" in body || "skillId" in body || "toolId" in body) return null;
+  return typeof body.verbId === "string" &&
+    fencedRawVerbPermission(body.verbId) !== null
+    ? body.verbId
+    : null;
+}
+
+/** A fenced key's raw verb refused: the 403 body the route answers. */
+export interface FencedRawVerbRefusal {
+  readonly error: string;
+  /** Set for a refusal worded here; the grant rung's gains `GRANT_DENIED`. */
+  readonly code?: typeof GRANT_PERMISSION_MISSING_CODE;
+  readonly missing?: string[];
+  readonly permission?: string;
+  readonly request?: RefusalRequest;
+}
+
+/**
+ * May this fenced key run the verb it named (`fencedRawVerb`) in this space?
+ * The door is NARROWED to a run (`GRANT_REST_POST_READS`, `orHolds`), never
+ * passed as a read, so the route checks the ONE permission the verb needs.
+ * Null when it may; else the refusal, which names the permission and files
+ * the key's access request, so the agent hands the person a link.
+ *
+ *  - A marketplace verb: the verb id IS the permission (`market.search`,
+ *    `market.install`), checked by the grant rung exactly as `admitIntent`
+ *    checks `capability.<intent>.run` (`grantWriteDenial`; the Hub's
+ *    `grant-denial-code` middleware adds `code`, `permission`, `request`).
+ *  - `pod_health.read_section`: `health.read`, read as the verb's own read
+ *    reads it (`holdsHealthRead`: pod-wide numbers, so a space pin does not
+ *    narrow it, and a bare `*` never counts). Refused with
+ *    `GRANT_PERMISSION_MISSING` and `missing: ['health.read']`.
+ */
+export async function admitFencedRawVerb(
+  verbId: string,
+  workspaceId: string | null | undefined
+): Promise<FencedRawVerbRefusal | null> {
+  const permission = fencedRawVerbPermission(verbId);
+  if (permission === HEALTH_READ_PERMISSION)
+    return admitHealthRead(verbId, permission);
+  const dot = verbId.indexOf(".");
+  const denial = await grantWriteDenial({
+    subjectType: verbId.slice(0, dot),
+    action: verbId.slice(dot + 1),
+    workspaceId: workspaceId ?? null,
+  });
+  return denial ? { error: denial } : null;
+}
+
+/**
+ * `health.read` for a fenced key's `pod_health.read_section`: null when the
+ * key holds it; else the refusal naming it, with the key's access request
+ * (`noteAccessRefusal`, awaited; a failed filing still names the permission).
+ */
+async function admitHealthRead(
+  verbId: string,
+  permission: typeof HEALTH_READ_PERMISSION
+): Promise<FencedRawVerbRefusal | null> {
+  const grant = getRequestGrant();
+  if (!grant || holdsHealthRead(grant)) return null;
+  const requestId = await noteAccessRefusal({
+    // The calling key, read inside (`getRequestApiKeyId`).
+    keyId: undefined,
+    permissions: [permission],
+    door: verbId,
+    app: !!grant.clientId,
+  }).catch(() => null);
+  const request = requestId ? refusalRequestOf(requestId) : null;
+  const ask = request
+    ? filedRequestSentence(request)
+    : `Ask the person for '${permission}': one approval widens this same key.`;
+  return {
+    error: `This key's grant does not let it run ${verbId}: it needs '${permission}' (pod-wide health numbers). Nothing was read: this is a refusal, not an empty answer. ${ask}`,
+    code: GRANT_PERMISSION_MISSING_CODE,
+    missing: [permission],
+    permission,
+    ...(request ? { request } : {}),
+  };
 }
 
 /** One action as a pod app reads it (`IntentActionView`). */

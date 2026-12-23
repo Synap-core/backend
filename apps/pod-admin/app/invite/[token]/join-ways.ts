@@ -14,8 +14,11 @@
  * default: the traits first (`method: "profile"`), then the credential; a flow
  * that already shows the passkey data (one-step config) skips the first.
  */
+import type { SignInWay } from "@synap-core/types/vocabulary";
+import type { CloudNotice } from "../../../lib/cloud-sign-in";
 import {
   collectErrorMessages,
+  flowOffersCloud,
   nodeValue,
   type CreateFlowResult,
   type KratosFlow,
@@ -27,6 +30,7 @@ import {
   type PasskeyPlacement,
 } from "../../../lib/passkey";
 import { presenceT } from "../../_lib/presence/copy";
+import { personError } from "../../_lib/person-error";
 
 export type JoinOutcome =
   /** The account exists and the invite is accepted. */
@@ -37,8 +41,17 @@ export type JoinOutcome =
   | { kind: "cancelled" }
   /** This browser is already signed in: the page re-reads who. */
   | { kind: "signed-in" }
+  /**
+   * This pod's Kratos does not run Synap Cloud sign-in (the method is off or
+   * the provider is not configured), whatever discovery said: the page drops
+   * the Cloud way and says why. Not a failure of the person's try.
+   */
+  | { kind: "cloud-off" }
   /** Refused or failed, in words the person can act on. */
   | { kind: "refused"; message: string };
+
+/** Why Cloud is not offered (see `cloudNotice` in `lib/cloud-sign-in`). */
+export type { CloudNotice };
 
 export interface JoinDeps {
   createFlow(returnTo: string): Promise<CreateFlowResult>;
@@ -67,7 +80,7 @@ function refusedBy(flow: KratosFlow): JoinOutcome {
 function unexpected(result: SubmitFlowResult): JoinOutcome {
   if (result.kind === "flow") return refusedBy(result.flow);
   if (result.kind === "error") {
-    return { kind: "refused", message: result.error.message || JOIN_FAILED };
+    return { kind: "refused", message: personError(result.error, JOIN_FAILED) };
   }
   return { kind: "refused", message: JOIN_FAILED };
 }
@@ -135,7 +148,7 @@ export async function joinWithPasskey(
     }
     return {
       kind: "refused",
-      message: err instanceof Error && err.message ? err.message : JOIN_FAILED,
+      message: personError(err, JOIN_FAILED),
     };
   }
 
@@ -150,12 +163,27 @@ export async function joinWithPasskey(
   return unexpected(done);
 }
 
+/**
+ * Kratos answers a submit to a method it has switched off with a 404 whose
+ * reason says it was disabled by the system administrator.
+ */
+function methodDisabled(result: SubmitFlowResult): boolean {
+  return (
+    result.kind === "error" &&
+    result.error.code === 404 &&
+    /disabled/i.test(result.error.reason ?? "")
+  );
+}
+
 export async function joinWithSynapCloud(
   input: { token: string; returnTo: string },
   deps: JoinDeps
 ): Promise<JoinOutcome> {
   const started = await startFlow(input.returnTo, deps);
   if ("kind" in started) return started;
+  // Kratos lists a provider button only when it can run the provider: a flow
+  // without one means a submit would 404, so do not send the person there.
+  if (!flowOffersCloud(started)) return { kind: "cloud-off" };
   const sent = await deps.submit(started, {
     method: "oidc",
     provider: "cp",
@@ -163,5 +191,26 @@ export async function joinWithSynapCloud(
     transient_payload: { invite_token: input.token },
   });
   if (sent.kind === "redirect") return { kind: "redirect", to: sent.to };
+  if (methodDisabled(sent)) return { kind: "cloud-off" };
   return unexpected(sent);
+}
+
+/**
+ * The join ways an invitee is shown, in order, and the one chosen at first
+ * (founder, 21 Dec 2026): Synap Cloud leads whenever the pod offers it, so a
+ * partner makes ONE account that reaches every pod they are invited to. A
+ * passkey (on a device that can make one) and the pod's own password stay,
+ * behind it, for a person who would rather keep the pod separate or whose pod
+ * has Cloud sign-in off. `passkeyOk` is whether this browser can make a passkey.
+ */
+export function orderJoinWays(opts: {
+  passkeyOk: boolean;
+  cloudSignIn: boolean;
+}): { ways: SignInWay[]; defaultWay: SignInWay } {
+  const ways: SignInWay[] = [
+    ...(opts.cloudSignIn ? (["synap_cloud"] as const) : []),
+    ...(opts.passkeyOk ? (["passkey"] as const) : []),
+    "password",
+  ];
+  return { ways, defaultWay: ways[0] };
 }

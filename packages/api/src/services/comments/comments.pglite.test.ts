@@ -49,7 +49,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     db: drizzle(client, { schema }),
     getDb: async () => drizzle(client, { schema }),
     // The event log is not what this file pins.
-    emitMessageEvent: async () => undefined,
+    oweMessageEvent: async () => null,
+    dispatchMessageEvent: async () => undefined,
   };
 });
 vi.mock("../../utils/chat-realtime-broadcast.js", () => ({

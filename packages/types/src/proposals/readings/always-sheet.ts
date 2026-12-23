@@ -30,6 +30,7 @@ import {
   type AlwaysRuleOptions,
 } from "../../trust-ladder/index.js";
 import { resolveCapabilityTarget } from "../governance-grant-options.js";
+import { isImportGraph } from "./import.js";
 
 /** The fields of a request the sheet reads (a `proposals.get` row fits). */
 export interface AlwaysRuleRequest {
@@ -38,6 +39,8 @@ export interface AlwaysRuleRequest {
   proposalType?: string | null;
   agentUserId?: string | null;
   request?: { data?: unknown } | null;
+  /** The stored envelope (`proposals.data`): an import says so (`./import.ts`). */
+  data?: unknown;
   /** The engine's reason code: a floor offers no "always approve". */
   governanceReason?: string | null;
 }
@@ -98,10 +101,21 @@ export function alwaysContextOf(
 /**
  * Is there a sheet to open at all: an AI asked, for one act (a tool, or one
  * exact write). Its kind may still be the pod's to answer, so the sheet, not
- * the bar, says when no rule fits.
+ * the bar, says when no rule fits. Never on an import: the import door files
+ * its graph straight to review and never asks a rule, so an "always" saved
+ * from one would decide nothing the person expects (S3 run 6121331d).
  */
 export function alwaysOffered(p: AlwaysRuleRequest): boolean {
   if (!p.agentUserId) return false;
+  if (
+    isImportGraph({
+      proposalType: p.proposalType,
+      data: p.data,
+      payload: p.request?.data,
+    })
+  ) {
+    return false;
+  }
   if (resolveCapabilityTarget(p.request?.data)) return true;
   const key = eventKeyOf(p);
   return !!key && !key.includes("*") && key !== "capability.run";

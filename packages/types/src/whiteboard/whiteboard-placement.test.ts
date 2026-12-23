@@ -5,11 +5,13 @@ import {
   PLACED_SHAPE_ID_PREFIX,
   PlaceOnBoardRequestSchema,
   boardPlacementContext,
+  boardFrameShapeId,
   boardRoomId,
   boardStoreMapName,
   buildPlacementRecords,
   indexAbove,
   isValidIndexKey,
+  planBoardApply,
   placedShapeId,
   shapeRemovalIds,
   type BoardRecord,
@@ -453,5 +455,312 @@ describe("PlaceOnBoardRequestSchema", () => {
       PlaceOnBoardRequestSchema.safeParse({ ...base, options: {} }).success
     ).toBe(true);
     expect(PlaceOnBoardRequestSchema.safeParse(base).success).toBe(true);
+  });
+});
+
+describe("options.frame: a conversation frame made by the place door", () => {
+  const ENTITY_ID = "7b1f0a8e-1d54-4c11-8f43-5f2d9d3a3b11";
+  const ctxOf = (recs: Record<string, unknown>) => boardPlacementContext(recs);
+  const place = (recs: Record<string, unknown>, at = AT) =>
+    buildPlacementRecords({
+      resources: [
+        { kind: "entity", entityId: "e-1", title: "A" },
+        { kind: "entity", entityId: "e-2", title: "B" },
+      ],
+      options: {
+        frame: { key: "chan-1", title: "Plan the launch" },
+        layout: "flow",
+      },
+      placementKey: "conv",
+      context: ctxOf(recs),
+      placedBy: PLACED_BY,
+      placedAt: at,
+      pending: true,
+    });
+
+  it("makes the frame when the board has none, and puts the shapes inside it", () => {
+    const built = place(board(shape("shape:a", { props: { w: 100, h: 50 } })));
+    const frame = built.records.find((r) => r.id === "shape:conv-chan-1");
+    expect(boardFrameShapeId("chan-1")).toBe("shape:conv-chan-1");
+    expect(frame).toMatchObject({
+      type: "frame",
+      parentId: "page:p1",
+      props: { name: "Plan the launch" },
+      meta: { channelId: "chan-1", lastActiveAt: AT, pending: true },
+    });
+    expectTldrawShapeEnvelope(frame!);
+    const kids = built.records.filter((r) => r.parentId === frame!.id);
+    expect(kids).toHaveLength(2);
+    // Relative to the frame: 24 from its corner, the second one 272 to the right.
+    expect([kids[0].x, kids[0].y]).toEqual([24, 24]);
+    expect([kids[1].x, kids[1].y]).toEqual([24 + 240 + 32, 24]);
+    // The frame holds both, with padding.
+    expect(frame!.props).toMatchObject({
+      w: 24 + 240 + 32 + 240 + 24,
+      h: 24 + 160 + 24,
+    });
+    expect(built.shapeIds).toEqual(kids.map((k) => k.id));
+    expect(built.touch).toEqual([]);
+    for (const k of kids) expectTldrawShapeEnvelope(k);
+  });
+
+  it("reuses a frame the board holds and moves its lastActiveAt, making nothing twice", () => {
+    const first = place(board());
+    const recs = board(...first.records.filter((r) => r.typeName === "shape"));
+    const again = place(recs, "2026-11-13T13:00:00.000Z");
+    expect(again.records.some((r) => r.id === "shape:conv-chan-1")).toBe(false);
+    expect(again.touch).toEqual([
+      {
+        shapeId: "shape:conv-chan-1",
+        meta: { lastActiveAt: "2026-11-13T13:00:00.000Z" },
+      },
+    ]);
+    // Same ids as the first call: a retry replaces, never duplicates.
+    expect(again.shapeIds).toEqual(first.shapeIds);
+    const plan = planBoardApply(recs, {
+      create: again.records,
+      patch: again.touch,
+    });
+    expect(plan.skipped).toEqual([]);
+    const frame = plan.put.find((r) => r.id === "shape:conv-chan-1");
+    expect(frame?.meta).toMatchObject({
+      channelId: "chan-1",
+      lastActiveAt: "2026-11-13T13:00:00.000Z",
+    });
+    const kids = plan.put.filter((r) => r.parentId === "shape:conv-chan-1");
+    expect(kids).toHaveLength(2);
+  });
+
+  it("touches a frame the person's client drew first, and places into it", () => {
+    const drawn = shape("shape:conv-chan-1", {
+      type: "frame",
+      x: 500,
+      y: 500,
+      props: { w: 800, h: 600, name: "x" },
+      meta: { channelId: "chan-1", lastActiveAt: "old" },
+    });
+    const built = place(board(drawn));
+    expect(built.records.every((r) => r.parentId === drawn.id)).toBe(true);
+    expect(built.touch).toHaveLength(1);
+    const plan = planBoardApply(board(drawn), {
+      create: built.records,
+      patch: built.touch,
+    });
+    // The person's frame is kept as it is (not reset) and only its meta moves.
+    expect(plan.skipped).toEqual([]);
+    expect(plan.put.find((r) => r.id === drawn.id)).toMatchObject({
+      x: 500,
+      props: { w: 800, h: 600, name: "x" },
+      meta: { channelId: "chan-1", lastActiveAt: AT },
+    });
+  });
+
+  it("lets frameId win when both are given, and refuses a missing frameId", () => {
+    expect(() =>
+      buildPlacementRecords({
+        resources: [{ kind: "entity", entityId: "e-1" }],
+        options: { frameId: "shape:nope", frame: { key: "k" } },
+        placementKey: "k",
+        context: ctxOf(board()),
+        placedBy: PLACED_BY,
+        placedAt: AT,
+        pending: true,
+      })
+    ).toThrow(/frame_not_found|names no shape/);
+  });
+
+  it("accepts the option in the request and refuses a key that is not an id", () => {
+    const ok = PlaceOnBoardRequestSchema.safeParse({
+      resources: [{ kind: "entity", entityId: ENTITY_ID }],
+      options: { frame: { key: "chan-1", title: "T" } },
+    });
+    expect(ok.success).toBe(true);
+    const bad = PlaceOnBoardRequestSchema.safeParse({
+      resources: [{ kind: "entity", entityId: ENTITY_ID }],
+      options: { frame: { key: "a b/c" } },
+    });
+    expect(bad.success).toBe(false);
+  });
+});
+
+describe("where a placement lands (plan 'boards per place' S1)", () => {
+  const ctxOf = (recs: Record<string, unknown>) => boardPlacementContext(recs);
+  const entity = (id: string) => ({ kind: "entity" as const, entityId: id });
+  /** The page-space box of a built shape (its parent frame's offset added). */
+  const boxOf = (
+    r: BoardRecord,
+    frameAt: { x: number; y: number } = { x: 0, y: 0 }
+  ) => {
+    const p = r.props as { w: number; h: number };
+    const x = (r.x as number) + frameAt.x;
+    const y = (r.y as number) + frameAt.y;
+    return { x, y, w: p.w, h: p.h };
+  };
+  const overlaps = (
+    a: { x: number; y: number; w: number; h: number },
+    b: { x: number; y: number; w: number; h: number }
+  ) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+  it("centres the first placement on an empty board on (0, 0)", () => {
+    const built = buildPlacementRecords({
+      resources: [entity("e-1")],
+      placementKey: "first",
+      context: ctxOf(board()),
+      placedBy: PLACED_BY,
+      placedAt: AT,
+      pending: true,
+    });
+    const card = built.records.find((r) => r.typeName === "shape")!;
+    expect([card.x, card.y]).toEqual([-120, -80]);
+  });
+
+  it("centres a group, and a new section with it, on an empty board", () => {
+    const flow = buildPlacementRecords({
+      resources: [entity("e-1"), entity("e-2")],
+      options: { layout: "flow" },
+      placementKey: "group",
+      context: ctxOf(board()),
+      placedBy: PLACED_BY,
+      placedAt: AT,
+      pending: true,
+    });
+    const [a, b] = flow.records.filter((r) => r.typeName === "shape");
+    // Two 240-wide cards 32 apart: 512 wide, centred.
+    expect(a!.x).toBe(-256);
+    expect((b!.x as number) + 240).toBe(256);
+    expect(a!.y).toBe(-80);
+
+    const sectioned = buildPlacementRecords({
+      resources: [entity("e-1")],
+      options: { frame: { key: "s-1", title: "Plan" } },
+      placementKey: "sectioned",
+      context: ctxOf(board()),
+      placedBy: PLACED_BY,
+      placedAt: AT,
+      pending: true,
+    });
+    const frame = sectioned.records.find((r) => r.id === "shape:conv-s-1")!;
+    const p = frame.props as { w: number; h: number };
+    expect((frame.x as number) + p.w / 2).toBe(0);
+    expect((frame.y as number) + p.h / 2).toBe(0);
+  });
+
+  it("does not move a placement the caller anchored on an empty board", () => {
+    const anchored = buildPlacementRecords({
+      resources: [entity("e-1")],
+      options: { x: 500, y: 300 },
+      placementKey: "k",
+      context: ctxOf(board()),
+      placedBy: PLACED_BY,
+      placedAt: AT,
+      pending: true,
+    });
+    const card = anchored.records.find((r) => r.typeName === "shape")!;
+    expect([card.x, card.y]).toEqual([500 - 120, 300 - 80]);
+  });
+
+  describe("into a section the board holds", () => {
+    const FRAME_AT = { x: 1000, y: 500 };
+    const sectionBoard = () =>
+      board(
+        shape("shape:sec", {
+          type: "frame",
+          x: FRAME_AT.x,
+          y: FRAME_AT.y,
+          index: "a2",
+          props: { w: 320, h: 200, name: "Session" },
+        }),
+        shape("shape:kept", {
+          type: "entityCard",
+          parentId: "shape:sec",
+          x: 24,
+          y: 24,
+          index: "a1",
+          props: { w: 240, h: 160 },
+        })
+      );
+    const placeInto = (recs: Record<string, unknown>, key: string) =>
+      buildPlacementRecords({
+        resources: [entity(`e-${key}`)],
+        options: { frameId: "shape:sec" },
+        placementKey: key,
+        context: ctxOf(recs),
+        placedBy: PLACED_BY,
+        placedAt: AT,
+        pending: true,
+      });
+
+    it("takes the next free spot below what it holds, and the section grows to fit", () => {
+      const built = placeInto(sectionBoard(), "one");
+      const card = built.records.find((r) => r.typeName === "shape")!;
+      expect(card.parentId).toBe("shape:sec");
+      // Below the kept card (24 + 160) with the grid gap, at the padding.
+      expect([card.x, card.y]).toEqual([24, 24 + 160 + 32]);
+      expect(
+        overlaps(boxOf(card, FRAME_AT), {
+          x: FRAME_AT.x + 24,
+          y: FRAME_AT.y + 24,
+          w: 240,
+          h: 160,
+        })
+      ).toBe(false);
+      // The section grows to hold both, with padding; its width already fits.
+      expect(built.touch).toEqual([
+        { shapeId: "shape:sec", w: 320, h: 216 + 160 + 24 },
+      ]);
+      const plan = planBoardApply(sectionBoard(), {
+        create: built.records,
+        patch: built.touch,
+      });
+      expect(plan.put.find((r) => r.id === "shape:sec")?.props).toMatchObject({
+        w: 320,
+        h: 400,
+        name: "Session",
+      });
+    });
+
+    it("a second placement never overlaps the first; a retry stays where it was", () => {
+      const first = placeInto(sectionBoard(), "one");
+      const plan = planBoardApply(sectionBoard(), {
+        create: first.records,
+        patch: first.touch,
+      });
+      const after = { ...sectionBoard() } as Record<string, BoardRecord>;
+      for (const r of plan.put) after[r.id] = r;
+
+      const second = placeInto(after, "two");
+      const a = first.records.find((r) => r.typeName === "shape")!;
+      const b = second.records.find((r) => r.typeName === "shape")!;
+      expect(overlaps(boxOf(a, FRAME_AT), boxOf(b, FRAME_AT))).toBe(false);
+      expect(b.y).toBe((a.y as number) + 160 + 32);
+      expect(second.touch).toEqual([
+        { shapeId: "shape:sec", w: 320, h: 400 + 160 + 32 },
+      ]);
+
+      // The first call retried on the board that holds it: same spot, no growth.
+      const retry = placeInto(after, "one");
+      const r = retry.records.find((x) => x.typeName === "shape")!;
+      expect([r.x, r.y]).toEqual([a.x, a.y]);
+      expect(retry.touch).toEqual([]);
+    });
+
+    it("an artboard takes the next spot but keeps its size", () => {
+      const recs = board(
+        shape("shape:sec", {
+          type: "artboard",
+          x: 0,
+          y: 0,
+          props: { w: 320, h: 200 },
+        }),
+        shape("shape:kept", {
+          parentId: "shape:sec",
+          x: 24,
+          y: 24,
+          props: { w: 240, h: 160 },
+        })
+      );
+      const built = placeInto(recs, "art");
+      expect(built.touch).toEqual([]);
+    });
   });
 });

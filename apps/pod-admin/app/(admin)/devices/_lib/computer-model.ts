@@ -38,13 +38,14 @@ import {
   resolveComputerBelongsToLabel,
   resolveWorkProtocolLabel,
   sentenceCaseLabel,
+  resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
 import {
   AGENT_ADD_REFUSALS,
   type AgentAddRefusal,
 } from "@synap-core/types/host-jobs";
 import type { SubjectEventLike } from "../../../_lib/object/subject-activity";
-import type { StatusKind } from "../../components/status-pill";
+import type { StatusKind, StatusMark } from "../../components/status-pill";
 
 // The key rule, the "never seen" words, the OS names and the commands are the
 // ONE computer rule (`@synap-core/types/computers`), shared with the desktop
@@ -168,18 +169,27 @@ const KEY_PILL: Record<ComputerKeyState, StatusKind> = {
  * lapse is amber and says how long it has (the computer renews it on its own
  * at `synap login`); a lapsed key failed; a revoked one is simply off.
  *
- * `withDetail` is for a pill with room (the computer's own header): an active
- * key then adds the shared rule's detail, "Active · 12 days left".
+ * An active key is quiet (a dot, no word). `withDetail` is for a mark with
+ * room (the computer's own header): it then adds the shared rule's detail,
+ * "12 days left".
  */
 export function keyStatus(
   key: ComputerKeyLike | null,
   now: number = Date.now(),
   { withDetail = false }: { withDetail?: boolean } = {}
-): { kind: StatusKind; label: string } {
+): StatusMark {
   const { state, label, detail } = computerKeyRead(key, now);
+  // A live key is the default: a quiet dot, its days left where there is room.
+  if (state === "active")
+    return {
+      kind: "healthy",
+      label: resolveStatusLabel("works"),
+      quiet: true,
+      time: withDetail ? detail : null,
+    };
   return {
     kind: KEY_PILL[state],
-    label: withDetail && detail ? `${label} · ${detail}` : label,
+    label,
   };
 }
 
@@ -190,14 +200,16 @@ export type ComputerFilter =
 
 export const COMPUTER_FILTERS: ReadonlyArray<{
   key: ComputerFilter;
-  label: string;
-}> = [
-  { key: "all", label: "All" },
-  { key: "active", label: "Active" },
-  { key: "expiring", label: "Expiring" },
-  { key: "expired", label: "Expired" },
-  { key: "revoked", label: "Revoked" },
-];
+  readonly label: string;
+}> = (["all", "active", "expiring", "expired", "revoked"] as const).map(
+  (key) => ({
+    key,
+    // Read at draw time, in the catalog language of the moment.
+    get label() {
+      return computersT()(`filter.${key}`);
+    },
+  })
+);
 
 /** `?status=` → a filter; anything unknown is the default. */
 export function computerFilterOf(
@@ -523,13 +535,13 @@ export function revokeLine(c: ComputerLike): string {
 // ─── "Starts its agents": the card, and the one command a computer runs ─
 
 /**
- * The npm dist-tag every command below installs or runs the CLI from. `next`
- * until a stable CLI is published: `latest` (1.13.0, 27 Oct 2026) has no
- * `synap waker` and its `init` sets nothing up to start agents (both only on
- * `next`, synap-cli#146). Switching back to `latest` needs that stable
- * release first (the founder's step). The one place the tag is named.
+ * The npm dist-tag every command below installs or runs the CLI from:
+ * `latest`, the stable release (1.13.3, 16 Dec 2026, carries `synap waker`,
+ * the `init` that starts agents and the run fixes of synap-cli#171-#173).
+ * It was `next` while `latest` (1.13.0) had no waker (synap-cli#146). The
+ * one place the tag is named.
  */
-export const CLI_DIST_TAG = "next";
+export const CLI_DIST_TAG = "latest";
 
 /** The CLI package at {@link CLI_DIST_TAG}, as every command below names it. */
 const CLI_PACKAGE = `${AGENT_CONNECT_COMMAND.replace(/^npx /, "").replace(

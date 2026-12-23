@@ -59,6 +59,7 @@ import {
 import type { ProposalChangeInput } from "./proposal-review-model";
 import { objectTextPath } from "@synap-core/types/proposals/readings";
 import { textPairOf } from "./document-layer-model";
+import { reviewShowsImportField } from "@synap-core/types/imports";
 
 /** An object the pod resolved from an id in the payload (`objectRefs`). */
 export interface ResolvedRef {
@@ -771,12 +772,16 @@ export function graphRecords(
             },
           ]
         : []),
-      ...Object.entries(properties).map(([key, value]) => ({
-        path: `properties.${key}`,
-        label: "",
-        operation: "create" as const,
-        after: value,
-      })),
+      // An import's bookkeeping (its hashes, its source ids) is never the
+      // record's content: the person reviews what the record says.
+      ...Object.entries(properties)
+        .filter(([key]) => reviewShowsImportField(key))
+        .map(([key, value]) => ({
+          path: `properties.${key}`,
+          label: "",
+          operation: "create" as const,
+          after: value,
+        })),
     ];
     const record = proposedRecord({
       changes,

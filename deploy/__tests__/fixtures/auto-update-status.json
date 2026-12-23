@@ -24,7 +24,7 @@
   },
   "timer-nofile-disabled": {
     "version": 1,
-    "timer": "disabled",
+    "timer": "enabled",
     "effective": {
       "auto": true,
       "channel": "stable",

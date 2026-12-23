@@ -60,7 +60,9 @@ components/layout/
    two Synap apps don't share state in one browser. The README lists every key.
 2. Replace `app/(app)/home/page.tsx` with your dashboard.
 3. Pass your sidebar: `<AppShell leftNav={<MySidebar />}>`.
-4. Register app-specific Cmd+K commands with `useRegisterCommand([...])`.
+4. Register app-specific Cmd+K commands with `useRegisterCommand([...])`. This
+   palette is deprecated (kept in existing projects): a new app uses the one ⌘K
+   bar, `@synap-core/react/command-bar` (founder, 22 Dec 2026).
 5. Register only the cells you need in `lib/registerAll.ts` (a lean template
    registers fewer than the full set).
 

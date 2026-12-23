@@ -39,7 +39,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     ...actual,
     db: h.db,
     getDb: async () => h.db,
-    emitMessageEvent: async () => undefined,
+    oweMessageEvent: async () => null,
+    dispatchMessageEvent: async () => undefined,
   };
 });
 // Delivery side effects of a successful relay — not what is under test.

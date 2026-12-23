@@ -8,8 +8,10 @@
  * person to the Review page, which says it first (`allowRefusal`).
  *
  * Through the proof of presence (`useAllowAccessRequest`). Its receipts:
- * "Allowed", "Already allowed", or "Sent for approval. Nothing has changed
- * yet." with the door to the proposal; a failure says nothing changed.
+ * "Allowed", "Already allowed", "Sent for approval. Nothing has changed
+ * yet." or, when the key widened and its agent's limit waits, what changed
+ * ("partly"), each with the door to what waits; a failure says nothing
+ * changed.
  */
 
 import { useState } from "react";
@@ -24,7 +26,11 @@ import {
 } from "../receipt/decision-receipt";
 import { showReceipt } from "../receipt/decision-receipt-toast";
 import { ACCESS_CATALOGS } from "./copy";
-import { allowAnswerOf, allowRefusal } from "./request-view";
+import {
+  allowAnswerOf,
+  allowPendingProposalId,
+  allowRefusal,
+} from "./request-view";
 
 /** What a row's Allow came to: done (said in a receipt), or the page must say more. */
 export type RowAllowOutcome = "done" | "review" | "failed";
@@ -43,11 +49,15 @@ export function useAllowRequestFromRow() {
     try {
       const out = await allowDoor.mutateAsync({ id });
       const answer = allowAnswerOf(out);
-      const proposalId = out.change?.proposalId ?? null;
+      const proposalId = allowPendingProposalId(out);
       showReceipt(
-        answer === "proposed"
+        answer === "proposed" || answer === "partly"
           ? {
-              title: words?.proposed ?? t("access.request.proposed"),
+              // Part of it already changed: say what, and link the rest.
+              title:
+                answer === "partly"
+                  ? t("access.request.partly", { key: out.request.key.name })
+                  : (words?.proposed ?? t("access.request.proposed")),
               tone: "default",
               undo: false,
               ...(proposalId

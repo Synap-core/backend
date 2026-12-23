@@ -123,6 +123,31 @@ vi.mock("../../../utils/domain-mutation.js", () => ({
   },
 }));
 
+// A drop RELEASES a `blocked_by` row (L5): the release write (row lock,
+// state move, its transition owed in the outbox) runs for real in
+// blocked-by-release.pglite; here it is captured, and answers the queued rows.
+const releases: Array<{ selector: unknown; reason: unknown }> = [];
+vi.mock("../links-service.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  releaseLinks: async (
+    _tx: unknown,
+    selector: unknown,
+    opts: { reason: unknown }
+  ) => {
+    releases.push({ selector, reason: opts.reason });
+    return {
+      rows: (queue.shift() ?? []) as Array<{ id: string }>,
+      afterCommit: async () => {},
+    };
+  },
+}));
+// Its Wait (R3b): bound and ended for real in blocked-by-release.pglite.
+vi.mock("../blocked-by-waits.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  bindBlockedByWait: async () => "bound" as const,
+  endBlockedByWaits: async () => 0,
+}));
+
 const stamps: Array<Record<string, unknown>> = [];
 vi.mock("../../proposals/stamp-materialized.js", () => ({
   stampAutoApprovedCreate: async (o: Record<string, unknown>) => {
@@ -131,6 +156,7 @@ vi.mock("../../proposals/stamp-materialized.js", () => ({
 }));
 
 import {
+  DROPPED_WITHOUT_REASON_WARNING,
   governedDependencyLink,
   governedRemoveDependencyLink,
   readDependencyState,
@@ -156,6 +182,7 @@ beforeEach(() => {
   deletes.length = 0;
   mutations.length = 0;
   stamps.length = 0;
+  releases.length = 0;
   visibility.mockClear();
   oneEnd.mockClear();
   oneEnd.mockResolvedValue(null);
@@ -239,13 +266,18 @@ describe("validateDependencyEdge — the endpoint floor", () => {
   it("M1: removing floors ONLY the blocked end — a blocker the owner cannot see can still be dropped", async () => {
     visibility.mockResolvedValue({ status: 404, error: "Track not found" });
     queue.push([{ w: "ws-1", o: U }]); // from-end home
-    queue.push([{ id: "link-1", workspaceId: "ws-1" }]); // delete … returning
+    queue.push([{ id: "link-1", workspaceId: "ws-1" }]); // the released row
     const r = await governedRemoveDependencyLink({
       edge,
       userId: U,
       door: "test",
     });
-    expect(r).toEqual({ status: "removed", removed: 1 });
+    // No reason given: released all the same, and said so (D6).
+    expect(r).toEqual({
+      status: "removed",
+      removed: 1,
+      warning: DROPPED_WITHOUT_REASON_WARNING,
+    });
     expect(visibility).not.toHaveBeenCalled();
     expect(oneEnd).toHaveBeenCalledWith("entity", T1, U, null);
   });
@@ -362,21 +394,25 @@ describe("governedDependencyLink — governance + event", () => {
     });
   });
 
-  it("delete emits link.delete per removed row", async () => {
+  it("a removal RELEASES the edge with its reason, never a delete (L5)", async () => {
     queue.push([{ w: "ws-1" }]);
-    queue.push([{ id: "link-3", workspaceId: "ws-1" }]);
+    queue.push([{ id: "link-3", workspaceId: "ws-1" }]); // the released row
     const r = await governedRemoveDependencyLink({
       edge,
       userId: U,
       door: "test",
     });
-    expect(r).toEqual({ status: "removed", removed: 1 });
-    expect(gate.mock.calls[0]![0]).toMatchObject({ action: "delete" });
-    expect(mutations[0]).toMatchObject({
-      subjectType: "link",
-      action: "delete",
-      subjectId: "link-3",
+    // No reason given: released all the same, and said so (D6).
+    expect(r).toEqual({
+      status: "removed",
+      removed: 1,
+      warning: DROPPED_WITHOUT_REASON_WARNING,
     });
+    expect(gate.mock.calls[0]![0]).toMatchObject({ action: "delete" });
+    expect(releases).toEqual([
+      { selector: { edge }, reason: "Removed (no reason given)" },
+    ]);
+    expect(deletes).toHaveLength(0);
   });
 });
 
@@ -389,18 +425,12 @@ describe("serves — the work edge through the same door", () => {
     toId: T2,
     linkType: "serves" as const,
   };
-  const criteria = [
-    { key: "ship", statement: "It ships", check: { kind: "human" } },
-    { key: "docs", statement: "It is documented", check: { kind: "human" } },
-  ];
 
-  it("session → goal naming a real criterion: written, the key in metadata and in the proposal", async () => {
+  it("session → goal: written", async () => {
     queue.push([{ w: "ws-1", o: U }]); // from-end home
-    queue.push([{ criteria }]); // the goal's criteria
     queue.push([{ id: "link-s" }]); // insert … returning
     const r = await governedDependencyLink({
       edge: serves,
-      metadata: { criterionKey: "ship" },
       userId: U,
       door: "test",
     });
@@ -410,19 +440,14 @@ describe("serves — the work edge through the same door", () => {
       toType: "track",
       linkType: "serves",
       workspaceId: "ws-1",
-      metadata: { criterionKey: "ship" },
-    });
-    expect(gate.mock.calls[0]![0]).toMatchObject({
-      data: { linkType: "serves", metadata: { criterionKey: "ship" } },
     });
   });
 
-  it("a criterion key the goal does not have is refused before governance", async () => {
+  it("naming a criterion on the edge is refused before governance, with the one way to say it", async () => {
     queue.push([{ w: "ws-1", o: U }]);
-    queue.push([{ criteria }]);
     const r = await governedDependencyLink({
       edge: serves,
-      metadata: { criterionKey: "nope" },
+      metadata: { criterionKey: "ship" },
       userId: U,
       door: "test",
     });
@@ -430,7 +455,7 @@ describe("serves — the work edge through the same door", () => {
       status: "refused",
       reason: "invalid_pair",
       httpStatus: 400,
-      error: 'The goal has no criterion with the key "nope".',
+      error: expect.stringContaining("goalCriterionKeys"),
     });
     expect(gate).not.toHaveBeenCalled();
     expect(inserts).toHaveLength(0);
@@ -474,7 +499,7 @@ describe("serves — the work edge through the same door", () => {
     expect(inserts).toHaveLength(0);
   });
 
-  it("a goal → goal edge cannot name a criterion (only a session does)", async () => {
+  it("a goal → goal edge cannot name a criterion either", async () => {
     queue.push([{ w: "ws-1", o: U }]);
     const r = await validateDependencyEdge(
       { ...serves, fromType: "track", fromId: T1 },

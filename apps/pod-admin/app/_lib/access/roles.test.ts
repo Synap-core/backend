@@ -47,15 +47,17 @@ const stored = (over: Partial<GrantRole> & { id: string }): GrantRole => ({
 });
 
 describe("the built-in roles", () => {
-  it("lead with Standard, the role every new agent starts with, under its product name", () => {
+  it("lead with Normal, the role every new agent starts with, under its product name", () => {
     const roles = builtInRoles();
     expect(roles.map((r) => r.id)).toEqual([
       AI_READ_PROPOSE_ROLE_ID,
+      "agent-read-suggest",
       "read-only-site",
       "full-access",
     ]);
     expect(roles.map((r) => roleName(t, r))).toEqual([
-      "Standard",
+      "Normal",
+      "Read & suggest",
       "Read-only site",
       "Full access",
     ]);
@@ -79,7 +81,7 @@ describe("the built-in roles", () => {
   it("say in one line what they allow; a custom role says its description, else its levels", () => {
     const standard = builtInRoles()[0]!;
     expect(roleLine(t, standard, words)).toBe(
-      "Reads everything and changes things. Never deletes or approves."
+      "Reads everything and changes things, deletes with Undo. Never purges or approves."
     );
     expect(
       roleLine(t, stored({ id: "r1", description: "Brand posts" }), words)
@@ -172,22 +174,24 @@ describe("whether a role changes anything", () => {
 describe("who holds a role", () => {
   const roles = orderedRoles([stored({ id: "r1" })]);
 
+  const holds = { match: "value" as const, state: "holds" as const };
+  const given = { match: "lineage" as const, state: "holds" as const };
   const READ = [
     {
       roleId: AI_READ_PROPOSE_ROLE_ID,
       match: "value" as const,
       holders: [
-        { kind: "agent" as const, id: "a1", name: "Claude Code" },
-        { kind: "key" as const, id: "k1", name: "CI" },
+        { kind: "agent" as const, id: "a1", name: "Claude Code", ...holds },
+        { kind: "key" as const, id: "k1", name: "CI", ...holds },
       ],
     },
     {
       roleId: "r1",
       match: "lineage" as const,
       holders: [
-        { kind: "agent" as const, id: "a2", name: "Muse" },
+        { kind: "agent" as const, id: "a2", name: "Muse", ...given },
         // Listed twice: the first role read (built-in first) is kept.
-        { kind: "agent" as const, id: "a1", name: "Claude Code" },
+        { kind: "agent" as const, id: "a1", name: "Claude Code", ...given },
       ],
     },
   ];
@@ -196,8 +200,13 @@ describe("who holds a role", () => {
     expect(roleOfAgent(READ, "a1")).toEqual({
       roleId: AI_READ_PROPOSE_ROLE_ID,
       match: "value",
+      state: "holds",
     });
-    expect(roleOfAgent(READ, "a2")).toEqual({ roleId: "r1", match: "lineage" });
+    expect(roleOfAgent(READ, "a2")).toEqual({
+      roleId: "r1",
+      match: "lineage",
+      state: "holds",
+    });
     // An agent the read does not list holds no role (custom).
     expect(roleOfAgent(READ, "a9")).toBeUndefined();
     // A key with the same id is not the agent.
@@ -207,17 +216,58 @@ describe("who holds a role", () => {
 
   it("names a built-in role plainly (a value match is how it is held); Same access as only for a custom one", () => {
     const standard = roles.find((r) => r.id === AI_READ_PROPOSE_ROLE_ID)!;
-    expect(heldRoleLabel(t, roleOfAgent(READ, "a1")!, standard)).toBe(
-      "Standard"
-    );
+    expect(heldRoleLabel(t, roleOfAgent(READ, "a1")!, standard)).toBe("Normal");
     const writer = roles.find((r) => r.id === "r1")!;
     // Made from it: its name.
     expect(heldRoleLabel(t, roleOfAgent(READ, "a2")!, writer)).toBe(
       "Content writer"
     );
     // Only the same access as a custom role: said so, never its name alone.
-    expect(heldRoleLabel(t, { roleId: "r1", match: "value" }, writer)).toBe(
-      "Same access as Content writer"
+    expect(
+      heldRoleLabel(t, { roleId: "r1", match: "value", state: "holds" }, writer)
+    ).toBe("Same access as Content writer");
+  });
+
+  // T2 "honest holders" (founder decision D1, 22 Dec 2026): a role it was
+  // given keeps its name once it has moved, said with how; never "Custom".
+  // Reverting the state branches in `heldRoleLabel` reads "Normal" for both.
+  it("a holder that moved from its role keeps the name, with how: customised or narrowed", () => {
+    const normal = roles.find((r) => r.id === AI_READ_PROPOSE_ROLE_ID)!;
+    const writer = roles.find((r) => r.id === "r1")!;
+    const moved = (state: "customised" | "narrowed") =>
+      heldRoles([
+        {
+          roleId: AI_READ_PROPOSE_ROLE_ID,
+          match: "lineage",
+          holders: [
+            { kind: "agent", id: "a1", name: null, match: "lineage", state },
+          ],
+        },
+      ]).get("agent:a1")!;
+    expect(moved("customised")).toEqual({
+      roleId: AI_READ_PROPOSE_ROLE_ID,
+      match: "lineage",
+      state: "customised",
+    });
+    expect(heldRoleLabel(t, moved("customised"), normal)).toBe(
+      "Normal · customised"
+    );
+    expect(heldRoleLabel(t, moved("narrowed"), normal)).toBe(
+      "Normal · narrowed"
+    );
+    expect(
+      heldRoleLabel(
+        t,
+        { roleId: "r1", match: "lineage", state: "customised" },
+        writer
+      )
+    ).toBe("Content writer · customised");
+    const tfr = createT("fr", ROLES_CATALOGS);
+    expect(heldRoleLabel(tfr, moved("narrowed"), normal)).toBe(
+      "Normal · restreint"
+    );
+    expect(heldRoleLabel(tfr, moved("customised"), normal)).toBe(
+      "Normal · personnalisé"
     );
   });
 
@@ -227,9 +277,9 @@ describe("who holds a role", () => {
         roleId: AI_READ_PROPOSE_ROLE_ID,
         match: "value" as const,
         holders: [
-          { kind: "key" as const, id: "k1", name: "CI" },
-          { kind: "agent" as const, id: "a1", name: "Claude Code" },
-          { kind: "agent" as const, id: "a2", name: "Hermes" },
+          { kind: "key" as const, id: "k1", name: "CI", ...holds },
+          { kind: "agent" as const, id: "a1", name: "Claude Code", ...holds },
+          { kind: "agent" as const, id: "a2", name: "Hermes", ...holds },
         ],
       },
     ]);

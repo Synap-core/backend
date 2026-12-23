@@ -128,11 +128,15 @@ export type WidgetRole =
  *   - "collection"     → renders a view of MANY entities
  *   - "widget"         → generic, content-agnostic — the DEFAULT; never a
  *                        profile assignment, only placeable
+ *   - "document"       → renders ONE text document (a bundle's document cell,
+ *                        a document's look); no profile assignment
+ *   - "command-bar"    → renders the host's command bar (the host slot a
+ *                        binding of `command-bar` names); no profile assignment
  *
  * The column is plain `text` with no CHECK (migration 0111), so widening the
  * list needs no migration. Every zod door that accepts a `contentKind` MUST
  * build its enum from this const (`z.enum(CONTENT_KINDS)`) rather than
- * retyping the five literals: a hand-copied projection has already drifted
+ * retyping the literals: a hand-copied projection has already drifted
  * once (`entity-card` existed here but not in the Control Plane's publish
  * schema, so an entity-card cell could not be shipped as a package at all).
  */
@@ -322,10 +326,12 @@ export const widgetDefinitions = pgTable(
      * frame read door (`surfaces.frameRead`, Hub `POST /frame/read`), which
      * refuses a read outside it (`FRAME_READ_UNDECLARED`).
      *
-     * NULL = declares nothing: every ceiling read is answered, and logged
-     * `declared: false` (hosts and authors migrate). `[]` = reads nothing.
-     * Written through `defineCell` only (omit-is-silence on update). See
-     * migration 0456.
+     * NULL = declares nothing: the door refuses every read (as `[]`, logged
+     * `declared: false`; finding e8258461). Every write stores a declaration
+     * (`defineCell`: the writer's, else the read ops the source names; a
+     * synced row: its source's), and conversion `d1.surfaces.cell-reads`
+     * filled the rows written before. `[]` = reads nothing. See migration
+     * 0456.
      */
     reads: jsonb("reads").$type<CellBridgeDeclaredReads>(),
 

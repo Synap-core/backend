@@ -39,6 +39,9 @@ import {
 import { KeySections, type KeyPlace } from "./key-sections";
 import { useListedKey } from "./use-listed-key";
 import { useSetKeyGrants } from "../../../_lib/presence/use-sensitive-actions";
+import { readableError } from "../../../../lib/format";
+import { personError } from "../../../_lib/person-error";
+import { ResourceRowError } from "../../components/resource-row";
 
 /** The grant is all this editor changes: a draft shell around it for the shared sections. */
 const asKeyDraft = (grant: ListedGrantDraft): KeyDraft => ({
@@ -78,14 +81,17 @@ export function KeyPermissionsModal({
         {list.error ? (
           <>
             <ModalBody>
-              <p role="alert" className="text-[12.5px] text-danger">
-                {t("edit.loadFailed")} {list.error.message}
-              </p>
+              <ResourceRowError
+                message={t("edit.loadFailed")}
+                hint={
+                  <p className="text-[12.5px]">
+                    {readableError(list.error.message)}
+                  </p>
+                }
+                onRetry={() => void list.refetch()}
+              />
             </ModalBody>
             <ModalFooter>
-              <Button size="sm" variant="flat" onPress={list.refetch}>
-                {t("edit.retry")}
-              </Button>
               <Button size="sm" variant="light" onPress={onClose}>
                 {t("edit.cancel")}
               </Button>
@@ -244,7 +250,7 @@ function Editor({
         )
       )
         return;
-      setError(err instanceof Error ? err.message : String(err));
+      setError(personError(err));
     }
   }
 

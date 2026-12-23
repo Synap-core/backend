@@ -337,10 +337,22 @@ beforeAll(async () => {
             ($5,$6,$3,'A alone','Secret',$4::jsonb)`,
     [PB_W, W, A, params, PB_WA, WA]
   );
-  // A pod-wide bar cell that declares nothing.
+  // A pod-wide bar cell that declares the ops this file reads.
   await q(
     `insert into widget_definitions (type_key, workspace_id, name, renderer_type, renderer_source, content_kind, is_active, reads)
-     values ('cell:pkg:bar', null, 'Bar', 'frame', 'export default () => null', 'command-bar', true, null)`
+     values ('cell:pkg:bar', null, 'Bar', 'frame', 'export default () => null', 'command-bar', true, $1::jsonb)`,
+    [
+      JSON.stringify(
+        [
+          "ask.answer",
+          "commands.list",
+          "entities.recent",
+          "find.things",
+          "playbooks.list",
+          "search.records",
+        ].map((op) => ({ op }))
+      ),
+    ]
   );
 });
 
@@ -538,6 +550,29 @@ describe("ask.answer: one answer from the recall door, as the viewer (frame cont
       degraded: [],
       verdict: "correct",
     });
+  });
+
+  it("a degraded search is said once: in degraded[], not again in the prose", async () => {
+    const { ask } = await import("../../../services/knowledge/index.js");
+    const { synthesizeAnswer, degradedSentence } =
+      await import("../../../services/knowledge/synthesize.js");
+    const degraded = ["semantic:vector-down"];
+    const said = degradedSentence(degraded);
+    vi.mocked(ask).mockResolvedValueOnce({
+      answers: [],
+      routedTo: ["semantic"],
+      degraded,
+      verdict: "correct",
+      lens: { filter: { workspaceId: W } },
+    } as unknown as Awaited<ReturnType<typeof ask>>);
+    vi.mocked(synthesizeAnswer).mockResolvedValueOnce({
+      answer: `${said}\n\nThe launch is on Friday.`,
+      detail: "brief",
+      sources: [],
+      routedTo: ["semantic"],
+    } as unknown as Awaited<ReturnType<typeof synthesizeAnswer>>);
+    const a = await answer("ask.answer", { query: "when?" }, B, W);
+    expect(a).toMatchObject({ answer: "The launch is on Friday.", degraded });
   });
 
   it("a member naming the owner's space: 403, nothing asked; no question: 400", async () => {

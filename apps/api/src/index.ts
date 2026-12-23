@@ -57,6 +57,7 @@ import {
   refuseGuestSession,
   podAccessOf,
   appSessionMiddleware,
+  mcpToolTimings,
 } from "@synap/api";
 import { serve } from "@hono/node-server";
 import { parseProcessRole, stopBoss, stopLocalSyncDriver } from "@synap/jobs";
@@ -75,6 +76,7 @@ import { eventLoopWatch } from "./status/event-loop-watch.js";
 import { configuredPodAdminBase } from "./pod-admin-config.js";
 import { registerInviteBounce } from "./invite-bounce.js";
 import { registerLinkCloudBounce } from "./link-cloud-bounce.js";
+import { registerCodeHostBounce } from "./code-host-bounce.js";
 import {
   dispatchOpen,
   OPEN_CLIENT_PARAM,
@@ -664,6 +666,10 @@ registerInviteBounce(app);
 // Where the CP's claim-access hop lands (`link-cloud-bounce.ts`).
 registerLinkCloudBounce(app);
 
+// ─── /admin/code-host → this pod's console code-host card ────────────────
+// Where the CP's GitHub confirm page sends the person back (`code-host-bounce.ts`).
+registerCodeHostBounce(app);
+
 // ── Deep-link bounce (public, no auth) ──────────────────────────────────────
 // An https URL — clickable anywhere (Discord, email, chat). Humans hitting
 // proposal | entity | view | automation | session (and an untyped uuid) 302
@@ -1212,6 +1218,11 @@ app.route("/api/backup", createBackupKitRouter(backupKitDeps));
 import { connectorsRouter as connectorsRestRouter } from "./routers/connectors.js";
 app.route("/api/connectors", connectorsRestRouter);
 
+// Code-host events (ES256 JWT from CP, bound to the body's hash): the GitHub
+// App deliveries the CP forwards to pods holding a verified connection.
+import { codeHostEventsRouter } from "@synap/api";
+app.route("/api/code-host", codeHostEventsRouter);
+
 // Unified inbound webhook surface — all third-party providers under /api/webhooks/*
 // Auth is per-provider (HMAC, Bearer token, or static secret — handled inside each router).
 // /api/webhooks/messaging  → Unipile (messaging events)
@@ -1348,9 +1359,11 @@ app.route("/api/files", fileUploadApp);
 
 // Dictation speech-to-text (multipart — not tRPC). Pod → IS over Hub Protocol.
 // GET|POST /api/media/transcribe — auth applied inside mediaTranscribeApp.
-// Each POST is a paid Whisper call, so it shares the AI limit with chat. Hono
-// runs middleware in registration order: this MUST precede the route mount.
-app.use("/api/media/transcribe", aiRateLimitMiddleware);
+// Each POST is a paid Whisper call, so it shares the AI limit with chat. The
+// GET is a status read (Home asks once per visit): it is NOT charged, or the
+// reads alone would spend the shared AI budget. Hono runs handlers in
+// registration order: this MUST precede the route mount.
+app.post("/api/media/transcribe", aiRateLimitMiddleware);
 app.route("/api/media", mediaTranscribeApp);
 
 // AI rate limiting — charged once per AI procedure in the request, batched or
@@ -1774,6 +1787,12 @@ process.on("uncaughtException", (error) => {
       await usageTelemetry.flushNow();
     } catch (err) {
       apiLogger.error({ err }, "Error flushing usage telemetry");
+    }
+    try {
+      mcpToolTimings.stop();
+      await mcpToolTimings.flushNow();
+    } catch (err) {
+      apiLogger.error({ err }, "Error flushing MCP tool timings");
     }
     try {
       await stopBoss();

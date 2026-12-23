@@ -63,7 +63,7 @@ export const en = {
   "access.panel.nothing.title": "Can’t touch anything yet",
   "access.panel.whoMay": "Only its owner or a pod admin can change this.",
   "access.panel.loadFailed": "Couldn’t read what it can do.",
-  "access.panel.retry": "Retry",
+  "access.panel.retry": "Try again",
   "access.panel.loading": "Reading what it can do",
   "access.panel.showAll": "Show all {n}",
   "access.panel.app.changeOnPage": "An app’s access is changed on its page.",
@@ -157,6 +157,8 @@ export const en = {
     "Not now. Its refusals won’t ask again for a week.",
   "access.request.keyEnded": "Its key ended: this can’t be allowed.",
   "access.request.proposed": "Sent for approval. Nothing has changed yet.",
+  "access.request.partly":
+    "Its key {key} has it now. Its agent’s limit waits for approval.",
   "access.request.more": "and {n, plural, one {# more} other {# more}}",
   "access.request.loading": "Reading the request",
   "access.request.loadFailed": "Couldn’t read this request.",
@@ -302,6 +304,8 @@ export const fr: Catalog<typeof en> = {
     "Pas maintenant. Ses refus ne la redemanderont pas avant une semaine.",
   "access.request.keyEnded": "Sa clé a pris fin : impossible d’autoriser.",
   "access.request.proposed": "Envoyé pour approbation. Rien n’a encore changé.",
+  "access.request.partly":
+    "Sa clé {key} a maintenant cet accès. La limite de son agent attend une approbation.",
   "access.request.more": "et {n, plural, one {# autre} other {# autres}}",
   "access.request.loading": "Lecture de la demande",
   "access.request.loadFailed": "Impossible de lire cette demande.",

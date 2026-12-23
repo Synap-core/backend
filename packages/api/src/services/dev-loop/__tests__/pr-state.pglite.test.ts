@@ -64,6 +64,7 @@ import {
   withPullRequestStates,
   type PacketWorkUnitItem,
 } from "../../focus-sessions/continuation-packet.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -128,6 +129,8 @@ beforeAll(async () => {
       !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
   );
   for (const t of tables) await h.client!.exec(ddlFor(t));
+  // The events log's projections (0548), as a pod has them: triggers and keys.
+  await installEventProjections((s) => h.client!.exec(s));
   await q(
     `insert into users (id, user_type, name) values ($1,'human','Owner'),($2,'human','Stranger')`,
     [OWNER, STRANGER]
@@ -189,6 +192,15 @@ beforeAll(async () => {
     userId: STRANGER,
     workspaceId: WS_HIDDEN,
   });
+  // #390: opened by a trusted fact; its merge is ASSERTED only. #391: an
+  // asserted merge and nothing else.
+  await event(T.prOpened, 1, prData(390, { sha: "9".repeat(40) }));
+  await event(
+    T.prMerged,
+    2,
+    prData(390, { sha: "8".repeat(40), trust: "asserted" })
+  );
+  await event(T.prMerged, 2, prData(391, { trust: "asserted" }));
 });
 
 // These reads pass no running build: the test process carries no image stamp
@@ -247,6 +259,22 @@ describe("readPullRequestStates — the recorded dev facts, under the reader's f
       liveOnPodUnknown: "build_unstamped",
       at: at(20),
     });
+  });
+
+  it("an ASSERTED merge is not a merge: the PR reads open, or absent when it is the only fact", async () => {
+    const states = await readPullRequestStates(
+      [
+        { repo: REPO, number: 390 },
+        { repo: REPO, number: 391 },
+      ],
+      reader,
+      undefined,
+      SINCE
+    );
+    expect(states.get(pullRequestKey({ repo: REPO, number: 390 }))?.state).toBe(
+      "open"
+    );
+    expect(states.has(pullRequestKey({ repo: REPO, number: 391 }))).toBe(false);
   });
 
   it("a PR with no recorded fact is ABSENT, never guessed", async () => {
@@ -751,6 +779,66 @@ describe("liveOnPod — the build this pod runs, measured by the producer's newe
     expect(
       unstamped.get(pullRequestKey({ repo: REPO, number: 402 }))
     ).toMatchObject({ liveOnPod: null, liveOnPodUnknown: "build_unstamped" });
+  });
+
+  it("of a repo, the measure is its projection's newest pointer (repo_state) under the reader's floor; the log alone measures nothing", async () => {
+    const RELAY = "Synap-core/relay-app";
+    const RELAY_BUILD = "4".repeat(40);
+    const RELAY_MERGE = "5".repeat(40);
+    await event(T.prMerged, 40, {
+      repo: RELAY,
+      number: 501,
+      url: `https://github.com/${RELAY}/pull/501`,
+      sha: RELAY_MERGE,
+      intoDefault: true,
+    });
+    const relaySnapshot = async (
+      agoMs: number,
+      notLive: string[],
+      over: { userId?: string; workspaceId?: string } = {}
+    ) => {
+      const when = new Date(Date.now() - agoMs).toISOString();
+      await q(
+        `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id, workspace_id)
+         values ($1, $2, $3, $4, 'repo', $5::jsonb, $6, $7)`,
+        [
+          randomUUID(),
+          when,
+          T.repoSnapshot,
+          randomUUID(),
+          JSON.stringify({
+            repo: RELAY,
+            observedAt: when,
+            live: { kind: "pod", sha: RELAY_BUILD, notLive },
+          }),
+          over.userId ?? OWNER,
+          over.workspaceId ?? WS,
+        ]
+      );
+    };
+    // An older measure says the build has the merge, the reader's newest says
+    // it lacks it, and a newer one in a space the reader cannot see says it
+    // has it again.
+    await relaySnapshot(90_000, []);
+    await relaySnapshot(45_000, [RELAY_MERGE.slice(0, 12)]);
+    await relaySnapshot(20_000, [], {
+      userId: STRANGER,
+      workspaceId: WS_HIDDEN,
+    });
+    const key = pullRequestKey({ repo: RELAY, number: 501 });
+    const read = () =>
+      readPullRequestStates([{ repo: RELAY, number: 501 }], reader, db, {
+        ...SINCE,
+        runningBuild: { sha: RELAY_BUILD, repo: RELAY },
+      });
+    expect((await read()).get(key)?.liveOnPod).toBe(false);
+    // The projection is the read: with the repo's pointers gone, the log
+    // still holds all three snapshots, and the repo has no measure.
+    await q(`delete from repo_state where repo = $1`, [RELAY.toLowerCase()]);
+    expect((await read()).get(key)).toMatchObject({
+      liveOnPod: null,
+      liveOnPodUnknown: "no_measure",
+    });
   });
 
   it("the session's work units carry it, from the build this process runs (SYNAP_GIT_SHA / SYNAP_GIT_REPO)", async () => {

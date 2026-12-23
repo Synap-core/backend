@@ -155,6 +155,13 @@ export const entities = pgTable(
       .where(
         sql`${table.deletedAt} IS NULL AND (${table.systemData} #>> '{repeat,previousId}') IS NOT NULL`
       ),
+    // Recurring items (0527): a series' items, for the past-due count under
+    // the series lock (at most 2 open per series).
+    repeatSeriesIdx: index("entities_repeat_series_idx")
+      .on(sql`(${table.systemData} #>> '{repeat,seriesId}')`)
+      .where(
+        sql`${table.deletedAt} IS NULL AND (${table.systemData} #>> '{repeat,seriesId}') IS NOT NULL`
+      ),
   })
 );
 

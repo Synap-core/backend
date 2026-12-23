@@ -39,6 +39,7 @@ import {
   panelRest,
   panelStateOf,
   restCards,
+  riverDetail,
   selectionFits,
 } from "./map-panel-model";
 
@@ -489,6 +490,7 @@ describe("the panel at rest", () => {
     expect(restFor("data", "admin").cards.map((c) => c.page.id)).toEqual([
       "kinds",
       "entities",
+      "documents",
     ]);
   });
 
@@ -501,15 +503,23 @@ describe("the panel at rest", () => {
       "automations",
     ]);
     expect(engine.earlier).toBeNull();
-    // Kinds and Entities are admin pages: a member's Data holds no card.
-    expect(restFor("data", "member").cards).toEqual([]);
+    // Kinds and Entities are admin pages: a member's Data holds the one
+    // pages they open, Documents (their own floor; founder, 17 Dec 2026);
+    // Pages is a section of its own (20 Dec 2026).
+    expect(restFor("data", "member").cards.map((c) => c.page.id)).toEqual([
+      "documents",
+    ]);
   });
 
   it("an owner who keeps operations off: every card of Data, no Earlier door", () => {
     // Shown the member console, the admin gate kept: the pages they open
     // are all of Data's; the Audit log (Running the pod) is not offered.
     const data = restFor("data", "member", "admin");
-    expect(data.cards.map((c) => c.page.id)).toEqual(["kinds", "entities"]);
+    expect(data.cards.map((c) => c.page.id)).toEqual([
+      "kinds",
+      "entities",
+      "documents",
+    ]);
     expect(data.earlier).toBeNull();
   });
 });
@@ -633,5 +643,76 @@ describe("the scope reaches the map's read", () => {
       params: {},
       workspaceId: null,
     });
+  });
+});
+
+describe("a pick of the Engine's river (frame contract 42)", () => {
+  const auto = (id: string, name: string, more: Partial<EngineMapNode>) =>
+    node(id, "automation", name, {
+      status: "active",
+      trigger: { ...EVENT_TRIGGER, type: "schedule", event: null, kind: null },
+      autonomy: "run",
+      produces: "written",
+      creates: ["report"],
+      runs: { total: 10, failed: 0, lastAt: null },
+      ...more,
+    });
+  const RIVER: EngineMapAnswer = {
+    nodes: [
+      // A copy may create another kind: the panel reads every copy, as the frame does.
+      auto("r1", "Generate report", { creates: ["memo"] }),
+      auto("r2", "Generate report", {
+        runs: { total: 40, failed: 0, lastAt: null },
+      }),
+      auto("r3", "Daily brief", {
+        status: "error",
+        health: "error",
+        autonomy: "alone",
+      }),
+      auto("r4", "Old one", { status: "archived" }),
+      node("p9", "playbook", "By hand", { startedBy: "person" }),
+    ],
+    edges: [],
+    cut: false,
+  };
+
+  it("belongs to the Engine's map", () => {
+    expect(selectionFits("engine", { type: "river", id: "box:1:run" })).toBe(
+      true
+    );
+    expect(selectionFits("data", { type: "river", id: "box:1:run" })).toBe(
+      false
+    );
+  });
+
+  it("lists a box's live automations, copies as one line led by the busiest", () => {
+    const d = riverDetail(RIVER, "box:2:written")!;
+    expect(d.total).toBe(3);
+    expect(d.rows.map((r) => [r.lead.id, r.copies])).toEqual([
+      ["r3", 1],
+      ["r2", 2],
+    ]);
+    expect(d.errors).toBe(1);
+    expect([...d.created].sort()).toEqual(["memo", "report"]);
+  });
+
+  it("a band holds what both its ends hold; the processes a person starts are in no pick", () => {
+    expect(riverDetail(RIVER, "band:1:run:written")!.total).toBe(2);
+    expect(riverDetail(RIVER, "skip")).toBeNull();
+    expect(riverDetail(RIVER, "box:0:person")).toBeNull();
+    expect(riverDetail(RIVER, "box:2:process")).toBeNull();
+  });
+
+  it("is missing, never blank, for a pick that names nothing", () => {
+    const state = panelStateOf({
+      section: "engine",
+      selection: { type: "river", id: "box:1:agent" },
+      map: ready({ section: "engine" as const, answer: RIVER }),
+    });
+    expect(state).toMatchObject({
+      mode: "selected",
+      detail: { state: "missing" },
+    });
+    expect(riverDetail(RIVER, "lane:9")).toBeNull();
   });
 });

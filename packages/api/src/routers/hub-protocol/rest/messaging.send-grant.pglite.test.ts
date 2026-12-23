@@ -53,7 +53,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     db: h.db,
     getDb: async () => h.db,
     // The `message.sent` fact after a mirrored send — not under test.
-    emitMessageEvent: async () => undefined,
+    oweMessageEvent: async () => null,
+    dispatchMessageEvent: async () => undefined,
   };
 });
 vi.mock("../../../connectors/index.js", async (importOriginal) => ({

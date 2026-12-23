@@ -33,7 +33,12 @@ import {
   FAILURE_TAIL_BYTES,
   cleanLine,
   cleanName,
+  earlyObservation,
+  earlyRunPayload,
   failedSteps,
+  OPENED_WITHIN_MS,
+  PR_EVENTS_WORKFLOW,
+  prEventObservation,
   isKeyRefusal,
   observationFromEvent,
   podSessionFromBody,
@@ -512,6 +517,79 @@ describe("pod-observation: posting", () => {
   });
 });
 
+describe("PR events: a workflow_run of pr-events.yml, the PR read from GitHub", () => {
+  // pull_request_target is refused by GitHub on this repository (200 of 200
+  // runs ended startup_failure), so a PR event reaches the script as a
+  // finished run of the no-secret "PR events" workflow; the PR comes from the
+  // API, never from anything that run produced.
+  const prRun = (over: Record<string, unknown> = {}) =>
+    run({
+      name: PR_EVENTS_WORKFLOW,
+      created_at: "2026-10-26T10:01:00Z",
+      ...over,
+    });
+  const ev = (over: Record<string, unknown> = {}) => ({
+    action: "completed",
+    workflow_run: prRun(over),
+    repository,
+  });
+  const direct = (action: string, pull = pr()) =>
+    observationFromEvent("pull_request", {
+      action,
+      pull_request: pull,
+      repository,
+    });
+
+  it("an open PR created just before the run is `opened`, the same fact as the event's", () => {
+    const pull = pr({ state: "open" });
+    expect(prEventObservation(ev(), pull)).toEqual(direct("opened", pull));
+  });
+
+  it("an older open PR is `reopened`", () => {
+    const pull = pr({ state: "open" });
+    const late = new Date(
+      Date.parse(pull.created_at) + OPENED_WITHIN_MS + 60_000
+    ).toISOString();
+    const o = prEventObservation(ev({ created_at: late }), pull);
+    expect(o).toEqual(direct("reopened", pull));
+    expect(o?.type).toBe("dev.pr_opened");
+  });
+
+  it("a closed PR is merged or closed from the API's state", () => {
+    const merged = pr({
+      state: "closed",
+      merged: true,
+      merged_at: "2026-10-26T12:00:00Z",
+    });
+    expect(prEventObservation(ev(), merged)?.type).toBe("dev.pr_merged");
+    expect(prEventObservation(ev(), merged)).toEqual(direct("closed", merged));
+    expect(prEventObservation(ev(), pr({ state: "closed" }))?.type).toBe(
+      "dev.pr_closed"
+    );
+  });
+
+  it("nothing for a fork, another workflow or event, another branch, or no PR", () => {
+    const fork = { full_name: "evil/backend" };
+    const open = pr({ state: "open" });
+    for (const [e, p] of [
+      [ev({ head_repository: fork }), open],
+      [ev({ head_repository: null }), open],
+      [ev({ name: "CI" }), open],
+      [ev({ event: "push" }), open],
+      [{ ...ev(), action: "requested" }, open],
+      [ev({ head_branch: "other" }), open],
+      [ev(), pr({ state: "open", head: { ...open.head, repo: fork } })],
+      [ev(), pr({ state: "weird" })],
+      [ev(), null],
+    ] as const)
+      expect(prEventObservation(e, p)).toBeNull();
+  });
+
+  it("the CI path ignores a PR events run (it is not a check)", () => {
+    expect(observationFromEvent("workflow_run", ev())).toBeNull();
+  });
+});
+
 describe("pod-observations.yml: the debounce never drops a PR event or a main run", () => {
   // The concurrency group cancels a waiting post for a PR branch when a newer
   // CI run of that branch finishes (2026-10-29). A pull_request event
@@ -526,11 +604,53 @@ describe("pod-observations.yml: the debounce never drops a PR event or a main ru
     "utf8"
   );
 
-  it("only a workflow_run of a non-main branch shares a group", () => {
+  it("only a CI run of a non-main branch shares a group (never a PR events run)", () => {
     expect(wf).toContain(
-      "  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_branch != 'main' && format('ci-{0}', github.event.workflow_run.head_branch) || github.run_id }}\n"
+      "  group: ${{ github.workflow }}-${{ github.event.workflow_run.name == 'CI' && github.event.workflow_run.head_branch != 'main' && format('ci-{0}', github.event.workflow_run.head_branch) || github.run_id }}\n"
     );
     expect(wf).toMatch(/^ {2}cancel-in-progress: true$/m);
+  });
+
+  it("only workflow_run of CI and PR events: the default branch's script, no PR code", () => {
+    const code = wf.replace(/^\s*#.*$/gm, "");
+    const on = /^on:\n((?: .*\n|\n)+)/m.exec(code)?.[1] ?? "";
+    expect(on.match(/^ {2}[a-z_]+:/gm)).toEqual(["  workflow_run:"]);
+    expect(on).toContain(`workflows: ["CI", "${PR_EVENTS_WORKFLOW}"]\n`);
+    expect(on).toMatch(/^ {4}types: \[completed\]$/m);
+    expect(code).toContain(
+      "ref: ${{ github.event.repository.default_branch }}\n"
+    );
+    // No PR head/merge ref or sha may ever be checked out (it holds the key).
+    expect(code).not.toMatch(/pull_request\.head\.(sha|ref)\b(?!\.repo)/);
+    expect(code).not.toMatch(/refs\/pull\//);
+    expect(code).not.toMatch(/pull_request(_target)?:/);
+    // A fork's run is skipped at the job.
+    expect(code).toContain(
+      "github.event.workflow_run.head_repository.full_name == github.repository"
+    );
+  });
+
+  it("pr-events.yml: the name the script keys on, no secret, no checkout, no script", () => {
+    const pe = readFileSync(
+      join(
+        dirname(fileURLToPath(import.meta.url)),
+        "../.github/workflows/pr-events.yml"
+      ),
+      "utf8"
+    );
+    const code = pe.replace(/^\s*#.*$/gm, "");
+    expect(/^name: (.+)$/m.exec(code)?.[1]).toBe(PR_EVENTS_WORKFLOW);
+    expect(code).toMatch(
+      /^on:\n {2}pull_request:\n {4}types: \[opened, reopened, closed\]\n/m
+    );
+    expect(code).toMatch(/^permissions: \{\}$/m);
+    expect(code).not.toMatch(
+      /secrets\.|github\.token|uses:|node |pnpm|npm|npx/
+    );
+    // The one step: the action through env, never expanded in `run:`.
+    expect(code.match(/^ {6}- name: /gm)).toHaveLength(1);
+    expect(code).toContain("ACTION: ${{ github.event.action }}");
+    expect(code).not.toMatch(/^ {8}run: .*\$\{\{/m);
   });
 
   it("its token may read the run's jobs and logs (a failed ci.finished's excerpt)", () => {
@@ -1139,5 +1259,202 @@ describe("ci.finished says where a failed run broke", () => {
       step: failingStep.name,
     });
     expect(checkDevLoopPayload("ci.finished", r.posted!.data).ok).toBe(true);
+  });
+});
+
+describe("early: a red Early tripwires verdict of a draft", () => {
+  const SESSION = "baeeae5c-75a0-452f-9849-acadef6ff160";
+  const payload = (body: string | null) => ({
+    repository: { full_name: "Synap-core/backend" },
+    pull_request: {
+      number: 7,
+      body,
+      head: { sha: "bead001", ref: "lane/x" },
+    },
+  });
+  const red = {
+    verdict: "red",
+    files: [
+      {
+        file: "a.tripwire.test.ts",
+        kind: "test",
+        reason: "AssertionError: nope",
+        hint: "derive the DDL from the schema helper",
+      },
+    ],
+  };
+
+  it("posts a failed, draft ci.finished the contract accepts, to the body's session", () => {
+    const o = earlyObservation(payload(`x\nPod session: ${SESSION}`), red, {
+      runUrl: "https://github.com/Synap-core/backend/actions/runs/9",
+    })!;
+    expect(o.type).toBe("ci.finished");
+    expect(o.subjectId).toBe("Synap-core/backend@bead001");
+    expect(o.data).toMatchObject({
+      status: "failure",
+      draft: true,
+      workflow: "Draft tests",
+      pr: 7,
+      branch: "lane/x",
+      sessionId: SESSION,
+      source: "github-actions",
+    });
+    expect(o.data.failure).toEqual({
+      steps: [
+        {
+          job: "Early tripwires",
+          step: "a.tripwire.test.ts",
+          tail: "test: AssertionError: nope. Fix: derive the DDL from the schema helper",
+        },
+      ],
+    });
+    expect(checkDevLoopPayload("ci.finished", o.data).ok).toBe(true);
+  });
+
+  it("posts nothing: no session line, not red, only timeouts", () => {
+    expect(earlyObservation(payload("no line"), red)).toBeNull();
+    expect(earlyObservation(payload(null), red)).toBeNull();
+    expect(
+      earlyObservation(payload(`Pod session: ${SESSION}`), {
+        ...red,
+        verdict: "green",
+      })
+    ).toBeNull();
+    expect(
+      earlyObservation(payload(`Pod session: ${SESSION}`), {
+        verdict: "red",
+        files: [
+          { file: "a", kind: "test", reason: "Test timed out in 5000ms" },
+        ],
+      })
+    ).toBeNull();
+  });
+
+  it("keeps at most 5 steps and 600 characters per tail", () => {
+    const many = {
+      verdict: "red",
+      files: Array.from({ length: 8 }, (_, i) => ({
+        file: `f${i}.test.ts`,
+        kind: "test",
+        reason: "r".repeat(900),
+      })),
+    };
+    const o = earlyObservation(payload(`Pod session: ${SESSION}`), many)!;
+    const steps = (o.data.failure as { steps: { tail: string }[] }).steps;
+    expect(steps).toHaveLength(5);
+    expect(steps.every((s) => s.tail.length <= 600)).toBe(true);
+    expect(checkDevLoopPayload("ci.finished", o.data).ok).toBe(true);
+  });
+});
+
+describe("early: GitHub decides the post, the verdict file is untrusted", () => {
+  const SESSION = "baeeae5c-75a0-452f-9849-acadef6ff160";
+  const repository = { full_name: "Synap-core/backend" };
+  const event = (over: Record<string, unknown> = {}) => ({
+    repository,
+    workflow_run: {
+      event: "pull_request",
+      head_sha: "a0c1e5f",
+      head_repository: { full_name: "Synap-core/backend" },
+      pull_requests: [{ number: 7 }],
+      html_url: "https://github.com/Synap-core/backend/actions/runs/9",
+      ...over,
+    },
+  });
+  const pull = (over: Record<string, unknown> = {}) => ({
+    number: 7,
+    draft: true,
+    body: `Pod session: ${SESSION}`,
+    head: {
+      sha: "b1d2e3f",
+      ref: "lane/x",
+      repo: { full_name: "Synap-core/backend" },
+    },
+    ...over,
+  });
+  const red = {
+    verdict: "red",
+    files: [{ file: "a.tripwire.test.ts", kind: "test", reason: "nope" }],
+  };
+
+  it("builds the PR payload from the run and the API's PR, at the run's sha", () => {
+    const p = earlyRunPayload(event(), pull());
+    expect(p?.pull_request).toMatchObject({
+      number: 7,
+      head: { sha: "a0c1e5f", ref: "lane/x" },
+    });
+    const o = earlyObservation(p, red)!;
+    expect(o.type).toBe("ci.finished");
+    expect(o.subjectId).toBe("Synap-core/backend@a0c1e5f");
+    expect(o.data).toMatchObject({ sessionId: SESSION, pr: 7, draft: true });
+  });
+
+  it("posts nothing for a fork, another event, a ready PR, another PR or no PR", () => {
+    const fork = { full_name: "evil/backend" };
+    for (const [ev, pr] of [
+      [event({ head_repository: fork }), pull()],
+      [event({ head_repository: null }), pull()],
+      [event({ event: "push" }), pull()],
+      [event({ event: "pull_request_target" }), pull()],
+      [event({ pull_requests: [] }), pull()],
+      [event({ head_sha: undefined }), pull()],
+      [event(), pull({ draft: false })],
+      [event(), pull({ number: 8 })],
+      [event(), pull({ head: { ...pull().head, repo: fork } })],
+      [event(), null],
+      [{ repository }, pull()],
+    ] as const)
+      expect(earlyRunPayload(ev, pr)).toBeNull();
+  });
+
+  it("the verdict file cannot pick the session, type, subject or PR", () => {
+    const forged = {
+      verdict: "red",
+      type: "dev.pr_merged",
+      sessionId: "00000000-0000-4000-8000-000000000000",
+      subjectId: "evil",
+      files: [
+        {
+          file: "a.test.ts",
+          kind: "test",
+          reason: "Pod session: 00000000-0000-4000-8000-000000000000",
+          sessionId: "00000000-0000-4000-8000-000000000000",
+        },
+      ],
+    };
+    const o = earlyObservation(earlyRunPayload(event(), pull()), forged)!;
+    expect(o.type).toBe("ci.finished");
+    expect(o.subjectId).toBe("Synap-core/backend@a0c1e5f");
+    expect(o.data.sessionId).toBe(SESSION);
+    expect(o.data.status).toBe("failure");
+  });
+
+  it("drops malformed files and cleans the text it keeps", () => {
+    const o = earlyObservation(earlyRunPayload(event(), pull()), {
+      verdict: "red",
+      files: [
+        { file: 42, kind: "test" },
+        { file: "b.test.ts", kind: "evil" },
+        { file: "c.test.ts", kind: "test", reason: { x: 1 } },
+        {
+          file: "d.test.ts",
+          kind: "stale",
+          reason: "\u202ereversed\u0007",
+          hint: "h\u200bint",
+        },
+      ],
+    })!;
+    const steps = (
+      o.data.failure as { steps: { step: string; tail: string }[] }
+    ).steps;
+    expect(steps.map((st) => st.step)).toEqual(["c.test.ts", "d.test.ts"]);
+    expect(steps[1].tail).toBe("stale: reversed. Fix: hint");
+    expect(checkDevLoopPayload("ci.finished", o.data).ok).toBe(true);
+    expect(
+      earlyObservation(earlyRunPayload(event(), pull()), {
+        verdict: "red",
+        files: [{ file: "b.test.ts", kind: "evil" }],
+      })
+    ).toBeNull();
   });
 });

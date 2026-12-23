@@ -53,8 +53,13 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { deriveRunActivity } from "@synap-core/types/run-activity";
 import { loadSessionActivity } from "../session-activity.js";
-import { loadSessionLiveness } from "../session-liveness.js";
+import { HOUR_MS } from "@synap-core/types/time";
+import {
+  loadSessionLiveness,
+  SESSION_ACTIVITY_LEAD_MS,
+} from "../session-liveness.js";
 import { getRun } from "../index.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -179,6 +184,8 @@ beforeAll(async () => {
   ])
     expect(byName.has(n)).toBe(true);
   for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  // The events log's projections (0548), as a pod has them: triggers and keys.
+  await installEventProjections((s) => h.client!.exec(s));
 
   await q(
     `insert into users (id, user_type, name) values ($1,'human','Owner'),($2,'human','Stranger'),($3,'agent','Claude Code')`,
@@ -446,6 +453,44 @@ describe("loadSessionActivity — windows and floors", () => {
     expect(wire!.items.filter((i) => i.kind === "note")).toEqual([]);
   });
 
+  it("reads an event under the session from its creation less the lead, never from before", async () => {
+    const S_BOUND = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, goal, status, metadata, expected_outputs, created_at, updated_at, started_at)
+       values ($1, $2, $3, 'Bounded', 'active', '{}'::jsonb, '[]'::jsonb, $4, $4, $4)`,
+      [S_BOUND, OWNER, WS, at(0)]
+    );
+    const record = (title: string, when: Date) =>
+      q(
+        `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id, is_agent, agent_user_id, workspace_id, session_id)
+         values ($1, $2, 'entity.create.completed', $3, 'entity', $4::jsonb, $5, true, $6, $7, $8)`,
+        [
+          randomUUID(),
+          when.toISOString(),
+          randomUUID(),
+          JSON.stringify({ profileSlug: "task", title }),
+          OWNER,
+          AGENT,
+          WS,
+          S_BOUND,
+        ]
+      );
+    const created = new Date(at(0));
+    await record(
+      "Before the lead",
+      new Date(created.getTime() - SESSION_ACTIVITY_LEAD_MS - HOUR_MS)
+    );
+    await record("Inside the lead", new Date(created.getTime() - HOUR_MS));
+    const wire = await loadSessionActivity(
+      { userId: OWNER, roster: true },
+      S_BOUND
+    );
+    const titles = wire!.items.map((i) => i.objectTitle);
+    // Non-vacuity: the event inside the lead IS read.
+    expect(titles).toContain("Inside the lead");
+    expect(titles).not.toContain("Before the lead");
+  });
+
   it("lists the viewer's own agent's proposal outside a member workspace", async () => {
     const P_OWN_HIDDEN = randomUUID();
     await q(
@@ -554,6 +599,28 @@ describe("loadSessionLiveness — the facts behind 'working right now' (D1)", ()
     expect(new Date(q1.lastAt!).toISOString()).toBe(at(32));
   });
 
+  it("an activity event stamped to the MICROSECOND is found (the projection's pointer is read as text, never a millisecond Date)", async () => {
+    const MICRO = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, goal, status, metadata, expected_outputs, channel_id, created_at, updated_at, started_at)
+       values ($1, $2, $3, 'Micro', 'active', '{}'::jsonb, '[]'::jsonb, null, $4, $4, $4)`,
+      [MICRO, OWNER, WS, at(30)]
+    );
+    // `events.timestamp` keeps microseconds (a DEFAULT now() write does).
+    const micro = at(40).replace(/\.000Z$/, ".000123Z");
+    await q(
+      `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id, is_agent, workspace_id, session_id)
+       values ($1, $2::timestamptz, 'entity.create.completed', $3, 'entity', '{}'::jsonb, $4, true, $5, $6)`,
+      [randomUUID(), micro, MICRO, OWNER, WS, MICRO]
+    );
+    const live = await loadSessionLiveness(
+      { userId: OWNER, roster: true },
+      await sessionsFor([MICRO])
+    );
+    expect(live.get(MICRO)!.lastAt).not.toBeNull();
+    expect(new Date(live.get(MICRO)!.lastAt!).toISOString()).toBe(at(40));
+  });
+
   it("a session started in a BORROWED room: the room's older agent notes are its activity, whatever its creation date", async () => {
     // `channelId` on start borrows an existing room; its notes are read room
     // wide, as the activity read reads them. Only the events read is floored
@@ -577,7 +644,13 @@ describe("loadSessionLiveness — the facts behind 'working right now' (D1)", ()
         `select id, channel_id as "channelId", expected_outputs as "expectedOutputs", started_at as "startedAt", created_at as "createdAt" from focus_sessions where id = $1`,
         [BORROWED]
       )
-    ).rows as Array<{ id: string; channelId: string | null }>;
+    ).rows as Array<{
+      id: string;
+      channelId: string | null;
+      expectedOutputs: unknown;
+      startedAt: string;
+      createdAt: string;
+    }>;
     expect(rows).toHaveLength(1);
     const live = await loadSessionLiveness(
       { userId: OWNER, roster: true },
@@ -600,6 +673,7 @@ describe("loadSessionLiveness — the facts behind 'working right now' (D1)", ()
       since: null,
       lastAt: null,
       lastAgentWorkAt: null,
+      runner: { live: false, ended: null },
     });
   });
 

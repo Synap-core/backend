@@ -197,6 +197,9 @@ export const GOVERNANCE_REASON_RULE_REACH = {
   CRITERIA_CHANGE: "floor",
   POSSIBLE_DUPLICATE: "floor",
   DESTRUCTIVE_HARD_FLOOR: "floor",
+  // Rung 2.52: an act type the pod cannot take back (send outside, pay,
+  // publish, delete for good); no rule reaches it.
+  IRREVERSIBLE_ACT: "floor",
   UNTRUSTED_ORIGIN: "floor",
   DAILY_WRITE_CEILING: "floor",
   USER_OBSERVATION_INFERENCE: "floor",
@@ -229,6 +232,12 @@ export const GOVERNANCE_REASON_RULE_REACH = {
   // Rung 2.1: an agent withdrawing a step that waits on the person always
   // asks, above the rules.
   WITHDRAWS_PERSONS_ASK: "floor",
+  // Rung 2.1: an agent releasing a blocker that is not its own (a person's,
+  // a PR-armed one, or on a session it is not on) always asks, above the rules.
+  RELEASES_BLOCKER_NOT_ITS_OWN: "floor",
+  // Rung 2.1: an agent changing what an approved skill or rule says, runs or
+  // reaches always asks, above the rules.
+  APPROVED_SKILL_EDIT: "floor",
 } as const satisfies Record<string, "floor" | "rule" | "below" | "ambiguous">;
 
 export type GovernanceReasonRuleReach =

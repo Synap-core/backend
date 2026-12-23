@@ -36,6 +36,8 @@ export default function RulePage() {
         frame={FRAME}
         // The console page has the room for one side: the selected step.
         stepPanel
+        // The console's own page of the automation: its sentence is edited here.
+        editInPlace
         onOpenRun={(run) =>
           setTarget({
             flowType: "automation",

@@ -1,6 +1,6 @@
 /**
  * The Packs card, rendered (react-dom/server) in the states it answers:
- * loading (a skeleton), a failed read (error + Retry), ready (each pack, the
+ * loading (a skeleton), a failed read (error + Try again), ready (each pack, the
  * Default mark), and a refused act as an ErrorNote. Words a person reads:
  * Synap's own pack has the ONE name the page gives it ("Synap’s renderers"),
  * and a pack's version is the day it was installed (the hash only on
@@ -11,7 +11,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
-  usePathname: () => "/display/renderers",
+  usePathname: () => "/building-blocks/renderers",
 }));
 vi.mock("../../../../../lib/trpc", () => ({ trpc: {} }));
 
@@ -71,7 +71,7 @@ describe("PacksBody", () => {
     expect(render({ kind: "loading" })).toContain('aria-busy="true"');
   });
 
-  it("a failed read is an error with Retry, never an empty list", () => {
+  it("a failed read is an error with Try again, never an empty list", () => {
     const out = render({ kind: "failed", onRetry: noop });
     expect(out).toContain(en["packs.read.failed"]);
     expect(out).not.toContain(en["renderers.name"]);

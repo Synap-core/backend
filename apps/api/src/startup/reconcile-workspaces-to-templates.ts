@@ -27,8 +27,9 @@
  * lands in `cp_catalog_cache` (synced every 10 min) and converges here on the
  * NEXT boot — no Docker redeploy required. On any cache miss / CP-down the
  * resolver falls back to the frozen `@synap-core/workspace-templates` bundle the
- * pod was built with, so an OFFLINE boot is BYTE-IDENTICAL to reading the bundle
- * directly (what this hook did before). This is the SAME door
+ * pod was built with. This pass applies that bundle only where the catalog never
+ * served the pod or the space (`leaveAsIsAtStart`): it may be months older than
+ * what the space has, and a start never goes back. This is the SAME door
  * the one template apply (`applyTemplate`) uses for an install or update.
  *
  * Idempotent + additive + non-fatal:
@@ -70,7 +71,9 @@ import {
   applyTemplateRules,
   templateRulesConverged,
   reconcileBaseDefaults,
+  leaveAsIsAtStart,
   finishBootConvergence,
+  overlayDefinitionForIdentifiedBase,
   type ResolvedWorkspaceTemplate,
   type TemplateCatalogView,
 } from "@synap/api";
@@ -110,10 +113,8 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
   // relation defs. The subtype pass only reaches workspaces WITH a canonical
   // template (bare "personal" workspaces `continue` past it), so universal
   // operational defaults must ride their OWN subtype-independent pass. The
-  // automation step is version-aware (a content-hash over base's flow), so this
-  // converges a workspace frozen at an old seed version to base's CURRENT prompts
-  // on the next boot, and is a cheap no-op once converged. This is what fixes the
-  // seed-version freeze at deploy time (every boot syncs every workspace).
+  // automation step refreshes the report automation only where nobody changed it
+  // (`atStart`): one that is missing, edited or paused stays as it is.
   const baseTemplate = await resolveWorkspaceTemplate("base");
   if (baseTemplate) {
     // The one base-defaults door (`template-apply/base-defaults.ts`), shared
@@ -124,6 +125,7 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
         workspaceId: ws.id,
         userId: ws.ownerId,
         base: baseTemplate,
+        atStart: true,
       });
       if (outcome === "reconciled") baseReconciled++;
     }
@@ -181,7 +183,10 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
   for (const ws of rows) {
     const key = templateKeyOf(ws);
     if (!key || resolvedByKey.has(key)) continue;
-    resolvedByKey.set(key, await resolveWorkspaceTemplate(key));
+    resolvedByKey.set(
+      key,
+      await resolveWorkspaceTemplate(key, { atStart: true })
+    );
   }
 
   // Sync lookup for the deps-first ordering, backed by the pre-resolved map.
@@ -207,6 +212,7 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
   );
 
   let versionHeld = 0;
+  let leftAsIs = 0;
 
   for (const { ws, subtype: templateKey } of ordered) {
     // No subtype (e.g. a bare "personal" workspace) or no template resolves for
@@ -214,6 +220,23 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
     const resolved = templateKey ? resolvedByKey.get(templateKey) : undefined;
     if (!templateKey || !resolved) {
       skipped++;
+      continue;
+    }
+    if (
+      leaveAsIsAtStart({
+        workspaceId: ws.id,
+        slug: templateKey,
+        resolved,
+        recordedVersion: readTemplateState(ws.settings, {
+          packageSlug: ws.packageSlug,
+        })?.version,
+      })
+    ) {
+      leftAsIs++;
+      logger.warn(
+        { workspaceId: ws.id, templateKey },
+        "Space left as it is: the catalog did not give its template, and the built-in copy may be older"
+      );
       continue;
     }
 
@@ -249,8 +272,11 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
             proposed: playbookReport.results
               .filter((r) => r.kind === "proposed")
               .map((r) => r.name),
+            held: playbookReport.results
+              .filter((r) => r.kind === "held")
+              .map((r) => r.name),
           },
-          "Template playbooks did not converge (failed or only proposed) — packageVersion stamp withheld"
+          "Template playbooks did not converge (failed, only proposed, or held for an accepted update) — packageVersion stamp withheld"
         );
       }
 
@@ -271,6 +297,7 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
           userId: ws.ownerId,
           templateSlug: templateKey,
           rules: (resolved.packageDefinition as { rules?: unknown }).rules,
+          atStart: true,
         });
       } catch (err) {
         ruleOutcomes = [
@@ -296,11 +323,21 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
 
       // Layer 1, additively, binding the template identity (never the
       // version: this util does not stamp).
+      // An OVERLAY attached to a space that had no identity IS its identity,
+      // but its shell (subtype, visibility) is its BASE's: written here, it
+      // relabelled the space at every boot, and a lookup by subtype could then
+      // pick it as the base. Same shell-less definition as the pack pass.
+      const definition =
+        resolved.workspaceDefinition as unknown as WorkspaceDefinitionInput;
+      const isOverlay = resolved.dependencies.some(
+        (d) => (d.relation ?? "require") === "compose"
+      );
       const report = await reconcileWorkspaceFromDefinition({
         workspaceId: ws.id,
         userId: ws.ownerId,
-        definition:
-          resolved.workspaceDefinition as unknown as WorkspaceDefinitionInput,
+        definition: isOverlay
+          ? overlayDefinitionForIdentifiedBase(definition)
+          : definition,
         packageSlug: templateKey,
       });
       // A template lifecycle layer 1 could not declare (the `campaign` kind
@@ -413,7 +450,8 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
   // advances only when that converged.
   const packMemo = new Map<string, Promise<ResolvedWorkspaceTemplate | null>>();
   const resolvePack = (slug: string) => {
-    if (!packMemo.has(slug)) packMemo.set(slug, resolveWorkspaceTemplate(slug));
+    if (!packMemo.has(slug))
+      packMemo.set(slug, resolveWorkspaceTemplate(slug, { atStart: true }));
     return packMemo.get(slug)!;
   };
   // The catalog standing, read ONCE, says WHY an overlay did not resolve
@@ -439,11 +477,22 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
         resolve: resolvePack,
         catalog: overlayCatalog,
       });
-      const notable = outcomes.filter((o) => o.status !== "skipped");
+      const notable = outcomes.filter(
+        (o) => o.status !== "skipped" && o.status !== "off"
+      );
       if (notable.length > 0) {
         logger.info(
           { workspaceId: ws.id, packs: notable },
           "Installed packs reconciled"
+        );
+      }
+      const offUnreadable = outcomes.filter(
+        (o) => o.status === "off" && o.reason
+      );
+      if (offUnreadable.length > 0) {
+        logger.warn(
+          { workspaceId: ws.id, packs: offUnreadable },
+          "Switched-off extensions whose off record cannot be read: left off"
         );
       }
       const skipped = outcomes.filter((o) => o.status === "skipped");
@@ -473,6 +522,7 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
     {
       reconciled,
       skipped,
+      leftAsIs,
       failed,
       archivedSkipped,
       versionHeld,

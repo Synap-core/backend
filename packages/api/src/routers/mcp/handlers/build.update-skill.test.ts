@@ -49,6 +49,9 @@ vi.mock("@synap/database", async (importOriginal) => {
       },
     }),
     query: { skills: { findFirst: async () => h.existing } },
+    // The write and its owed fact share one transaction (durable events).
+    transaction: async (fn: (tx: unknown) => unknown): Promise<unknown> =>
+      fn(db),
   };
   return { ...actual, db, getDb: async () => db };
 });
@@ -63,6 +66,14 @@ vi.mock("../../../utils/audit-log.js", () => ({ auditLog: () => undefined }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: () => undefined,
+  // Durable events: the owed fact is not under test here.
+  oweEvent: async () => ({
+    id: "owed-1",
+    at: new Date(),
+    type: "x",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 1,
 }));
 vi.mock(
   "../../../services/skills/template-skills.js",
@@ -121,7 +132,7 @@ beforeEach(() => {
 });
 
 describe("synap_update_skill", () => {
-  it("an agent's body rewrite goes through the gate and lands UNAPPROVED", async () => {
+  it("an agent's body rewrite asks the gate to hold it, and never lands approved", async () => {
     const r = await call({ slug: "biz/house-style", body: "# new" }, AGENT);
 
     expect(JSON.parse(r.text)).toEqual({
@@ -132,6 +143,7 @@ describe("synap_update_skill", () => {
     expect(h.permCalls[0]).toMatchObject({
       subjectType: "skill",
       action: "update",
+      forcePropose: true,
     });
     expect(h.sets).toHaveLength(1);
     expect(h.sets[0]).toMatchObject({ body: "# new", approved: false });
@@ -145,6 +157,7 @@ describe("synap_update_skill", () => {
       status: "proposed",
       skillId: SKILL_ID,
       proposalId: "prop-1",
+      note: expect.stringContaining("the approved version stays in use"),
     });
     expect(h.sets).toHaveLength(0);
   });

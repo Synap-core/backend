@@ -78,7 +78,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     db: await h.init(),
     getDb: async () => h.init(),
     eventRepository: { append: async () => undefined },
-    emitMessageEvent: async () => undefined,
+    oweMessageEvent: async () => null,
+    dispatchMessageEvent: async () => undefined,
   };
 });
 vi.mock("@synap/events", async (importOriginal) => ({
@@ -142,6 +143,7 @@ vi.mock("../run-ask.js", async (importOriginal) => {
   };
 });
 
+import { holdResumesAt } from "@synap-core/types/lifecycle";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import type { PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
@@ -153,6 +155,7 @@ import {
   MAX_AUTO_CONTINUATIONS,
   RUN_TURNS_META_KEY,
   nextUtcMonth,
+  aiRetryInstant,
   settleRunTurnPersisted,
 } from "../run-turn-end.js";
 import { JUDGE_RETRY_AFTER_MS } from "../../playbooks/stage-gate.js";
@@ -599,13 +602,13 @@ describe("a run that cannot go on ends failed, and its session closes failed", (
     const run = await runOf(refused.runId);
     expect(run.status).toBe("failed");
     expect(run.error).toMatch(
-      /^This automation can't run: its key isn't allowed to /
+      /^This run can't go on: its key isn't allowed to /
     );
     expect(run.error).toContain("(capability.web_search.run)");
     expect((await sessionOf(refused.sessionId)).status).toBe("failed");
     expect(
       (await roomOf(refused.channelId)).some((m) =>
-        m.content.includes("This automation can't run")
+        m.content.includes("This run can't go on")
       )
     ).toBe(true);
 
@@ -861,10 +864,15 @@ describe("a run that cannot go on ends failed, and its session closes failed", (
       const { sessionId } = await seedRun();
       await completeRun(sessionId, refused({ code: "llm_budget_exceeded" }));
       const hold = await lastHoldOf(sessionId);
-      expect(hold.until).toEqual({
-        date: nextUtcMonth(new Date()).toISOString(),
-      });
+      // The exact instant of the reset, kept an INSTANT (1 ms past midnight
+      // UTC would otherwise read as the whole day `2027-01-01`).
+      const reset = aiRetryInstant(nextUtcMonth(new Date()));
+      expect(hold.until).toEqual({ date: reset.toISOString() });
       expect(hold.reviewBy).toBeNull();
+      // Resumes at that instant in ANY owner zone, never at a zone's day start.
+      for (const zone of ["Asia/Tokyo", "America/Los_Angeles", "UTC"]) {
+        expect(holdResumesAt(hold as never, zone)).toBe(reset.toISOString());
+      }
     });
 
     it("out of credits while a successful pull reads AI unavailable: held until AI is back, reviewed in a week; the pull's own notice stands", async () => {

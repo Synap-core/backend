@@ -1,24 +1,23 @@
 "use client";
 
 /**
- * The Display page's frame (`display/layout.tsx`): ONE header, the "Needs
- * attention" row (only when something needs it), then a slim sidebar beside
- * the place (founder-validated design, 6 Dec 2026).
+ * The frame of Views and Building blocks (`views/layout.tsx`,
+ * `building-blocks/layout.tsx`): ONE header, the "Needs attention" row (only
+ * when something needs it), the part switch of Building blocks (Cells, In
+ * use, Renderers), then ONE row of controls: the search box (where the place has
+ * something to search), the Space chip, the place's own chip (a place puts
+ * it in the row's slot with `DisplayFilters`) and the gallery / list switch
+ * (where the place draws a list). The pod's own sidebar is the only sidebar:
+ * Display had a second one, and it is gone (founder, 19-20 Dec 2026).
  *
- * The sidebar, top to bottom: the search box (where the place has something
- * to search), ONE visible row of filters (Space, then the place's own chip,
- * which a place puts in the row's slot with `DisplayFilters`), then the
- * three sections, Looks, Cells and Pages, each with its count, and under
- * them, quietly, the places that keep their own pages (Views and boards,
- * Single objects, Renderers). From `lg` it is FIXED beside the scrolling
- * place (founder, 7 Dec 2026): sticky, at most the window's height, and it
- * scrolls on its own when it is taller. Under `lg` it stacks above the place
- * and the sections are a row.
+ * Opened inside a space or a project (`?scope=`, its sidebar's links), every
+ * place lists that scope's items (`useDisplayWhere`, the one rule); every
+ * link keeps the scope, except Renderers, which is the pod's by nature.
  *
- * An ITEM (a look, a cell, a page: `displayItemOf`) is its own full page
- * (founder, 7 Dec 2026): the frame then draws no header, no attention row
- * and no sidebar, only the page column; the item's console carries its own
- * header with the trail back to its section.
+ * An ITEM (a cell: `displayItemOf`) is its own full page (founder,
+ * 7 Dec 2026): the frame then draws no header, no attention row and no
+ * controls, only the page column; the item's console carries its own header
+ * with the trail back to its section.
  */
 import {
   Button,
@@ -27,77 +26,59 @@ import {
   DropdownMenu,
   DropdownTrigger,
 } from "@heroui/react";
-import { AlertTriangle, Palette, type LucideIcon } from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Suspense, useMemo, useState, type ReactNode } from "react";
 import { navLabel } from "../../../../lib/console-nav";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../lib/trpc";
-import { objectMark } from "../../../_lib/object/kind-icon";
 import { FilterChip, FilterRow } from "../../components/filter-chip";
 import {
   ListSearch,
   useDebouncedQuery,
 } from "../../components/list-search-box";
-import { PageHeader, PageShell } from "../../components/page-header";
+import {
+  PageFallback,
+  PageHeader,
+  PageShell,
+} from "../../components/page-header";
 import { StatusPill } from "../../components/status-pill";
 import { attentionStrip, type AttentionItem } from "./attention";
-import { POD_WIDE_SPACE, sharedFilters } from "./console/console-filters";
-import { useConsoleQuery } from "./console/use-console-query";
+import { spaceChipOptions, spaceChipShown } from "./console/display-where";
+import { useConsoleQuery, useKeptFilters } from "./console/use-console-query";
+import { useDisplayWhere } from "./console/use-display-where";
 import { CATALOGS } from "./copy";
-import type { CountRead } from "./display-counts";
 import { DisplayShellContext } from "./display-shell";
 import {
-  CONSOLE_SECTIONS,
-  OTHER_PLACES,
   SPACE_PARAM,
   activeDisplayPlace,
-  consoleSectionOf,
   displayItemOf,
+  displayParts,
   displayTabHref,
+  placeDrawsList,
   placeSearch,
-  type ConsoleSectionKey,
   type DisplayPlaceKey,
-  type DisplayTabKey,
 } from "./display-tabs";
-import { DisplayToolbarEnd } from "./display-toolbar";
+import { DisplayLayoutSwitch } from "./display-toolbar";
 import { FOCUS_OUTLINE } from "./focus";
 import { useDisplayAttention } from "./use-display-attention";
-import { useDisplayCounts } from "./use-display-counts";
 
-/**
- * Each section's mark. Cells and Pages wear their kind's icon and colour from
- * the vocabulary door (cell, document); Looks has no kind of its own (each
- * look wears the mark of the kind it draws), so its mark stays neutral.
- */
-const SECTION_MARKS: Record<
-  ConsoleSectionKey,
-  { Icon: LucideIcon; color?: string }
-> = {
-  looks: { Icon: Palette },
-  cells: objectMark("cell"),
-  pages: objectMark("document"),
-};
-
-/** The count each section shows (`display-counts.ts`). */
-const SECTION_COUNTS: Record<ConsoleSectionKey, DisplayTabKey> = {
-  looks: "looks",
-  cells: "blocks",
-  pages: "pages",
-};
-
-export function DisplayFrame({ children }: { children: ReactNode }) {
+export function PlaceFrame({ children }: { children: ReactNode }) {
   const pathname = usePathname() ?? "";
   if (displayItemOf(pathname)) {
     return <PageShell width="wide">{children}</PageShell>;
   }
+  // The frame reads the address's query (the scope, the Space chip):
+  // `useSearchParams` waits under a Suspense boundary.
   return (
-    <DisplayBrowseFrame pathname={pathname}>{children}</DisplayBrowseFrame>
+    <Suspense fallback={<PageFallback />}>
+      <PlaceBrowseFrame pathname={pathname}>{children}</PlaceBrowseFrame>
+    </Suspense>
   );
 }
 
-function DisplayBrowseFrame({
+function PlaceBrowseFrame({
   pathname,
   children,
 }: {
@@ -106,8 +87,8 @@ function DisplayBrowseFrame({
 }) {
   const t = useT(CATALOGS);
   const strip = attentionStrip(useDisplayAttention());
-  const counts = useDisplayCounts();
   const place = activeDisplayPlace(pathname);
+  const views = place === "views";
   const search = useDebouncedQuery();
   const [filterSlot, setFilterSlot] = useState<HTMLElement | null>(null);
   const { setInput } = search;
@@ -119,49 +100,71 @@ function DisplayBrowseFrame({
     }),
     [search.query, filterSlot, setInput]
   );
-  const section = consoleSectionOf(place);
   return (
     <PageShell width="wide">
       <PageHeader
-        title={navLabel("display")}
-        description={t("page.description")}
+        title={views ? navLabel("views") : navLabel("buildingBlocks")}
+        description={t(
+          views ? "page.description.views" : "page.description.blocks"
+        )}
       />
       {strip && <AttentionRow items={strip} />}
       <DisplayShellContext.Provider value={shell}>
-        <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:gap-8">
-          <aside
-            aria-label={t("nav.label")}
-            // Fixed beside the place: sticky under the top nav (h-11), at
-            // most the window's height, scrolling on its own when taller.
-            // The 4px inset keeps the focus outlines inside its scroll box.
-            className="flex shrink-0 flex-col gap-3 lg:sticky lg:top-4 lg:-m-1 lg:max-h-[calc(100dvh-5rem)] lg:w-[15.5rem] lg:overflow-y-auto lg:overscroll-contain lg:p-1"
-          >
-            {place && (
-              <DisplayToolbar
-                place={place}
-                search={search.input}
-                onSearch={search.setInput}
-                onSlot={setFilterSlot}
-              />
-            )}
-            <DisplaySideNav place={place} counts={counts} />
-          </aside>
-          <div className="min-w-0 flex-1">
-            {place && !section && <DisplayToolbarEnd />}
-            {children}
-          </div>
-        </div>
+        {!views && place && <PartSwitch place={place} />}
+        {place && (
+          <PlaceToolbar
+            place={place}
+            search={search.input}
+            onSearch={search.setInput}
+            onSlot={setFilterSlot}
+          />
+        )}
+        <div className="min-w-0">{children}</div>
       </DisplayShellContext.Provider>
     </PageShell>
   );
 }
 
+/** Building blocks' parts, as links: Cells, In use and Renderers. */
+function PartSwitch({ place }: { place: DisplayPlaceKey }) {
+  const t = useT(CATALOGS);
+  const keep = useKeptFilters();
+  const parts = displayParts("blocks");
+  return (
+    <nav
+      aria-label={t("tabs.label")}
+      className="mb-4 flex gap-1 overflow-x-auto border-b border-foreground/[0.08]"
+    >
+      {parts.map((part) => {
+        const selected = part.key === place;
+        return (
+          <Link
+            key={part.key}
+            href={placeHref(part.key as DisplayPlaceKey, keep)}
+            aria-current={selected ? "page" : undefined}
+            className={[
+              "-mb-px shrink-0 whitespace-nowrap border-b-2 px-3 py-2 text-[13px] tracking-tight",
+              FOCUS_OUTLINE,
+              selected
+                ? "border-foreground font-semibold text-foreground"
+                : "border-transparent font-medium text-foreground/65 hover:text-foreground",
+            ].join(" ")}
+          >
+            {"label" in part && part.label ? t(part.label) : part.key}
+          </Link>
+        );
+      })}
+    </nav>
+  );
+}
+
 /**
- * The sidebar's search and its ONE row of filters: the Space chip on the
- * three sections (shared by them: it stays set from one to the other), then
- * the slot each place draws its own chip into.
+ * The page's ONE row of controls: the search, the Space chip (shared by the
+ * places that have spaces: it stays set from one to the other), the slot
+ * each place draws its own chip into, and the gallery / list switch.
+ * Renderers has none of them and draws no row.
  */
-export function DisplayToolbar({
+export function PlaceToolbar({
   place,
   search,
   onSearch,
@@ -174,53 +177,76 @@ export function DisplayToolbar({
 }) {
   const t = useT(CATALOGS);
   const label = placeSearch(place);
-  const section = consoleSectionOf(place);
+  const spaces = placeHasSpaces(place);
+  // The slot's chips (a cell's origin, a view's layout) exist on every
+  // place but Renderers, so the row is drawn where there is a search, a
+  // chip or a switch.
+  if (!label && !spaces && !placeDrawsList(place)) return null;
   return (
-    <div className="flex flex-col gap-2">
-      {label && (
-        <ListSearch
-          value={search}
-          onChange={onSearch}
-          label={t(label)}
-          className=""
-        />
-      )}
-      <FilterRow
-        className=""
-        wrap
-        filters={
-          <>
-            {section && (
-              <Suspense fallback={null}>
-                <SpaceChip />
-              </Suspense>
-            )}
-            <div ref={onSlot} className="contents" />
-          </>
-        }
-      />
-    </div>
+    <FilterRow
+      className="mb-4"
+      wrap
+      search={
+        label ? (
+          <ListSearch
+            value={search}
+            onChange={onSearch}
+            label={t(label)}
+            className=""
+          />
+        ) : undefined
+      }
+      filters={
+        <>
+          {spaces && (
+            <Suspense fallback={null}>
+              <SpaceChip />
+            </Suspense>
+          )}
+          <div ref={onSlot} className="contents" />
+        </>
+      }
+      tabs={placeDrawsList(place) ? <DisplayLayoutSwitch /> : undefined}
+    />
   );
 }
 
-/** Where the items live: a space, or the whole pod (pod-wide and built-in). */
+/**
+ * Whether a place's items live in spaces (the Space chip narrows them):
+ * every place but Renderers, which is the pod's.
+ */
+export function placeHasSpaces(place: DisplayPlaceKey): boolean {
+  return place !== "renderers";
+}
+
+/**
+ * Where the items live: a space, or the whole pod (pod-wide and built-in).
+ * Inside a space it is not drawn (the scope IS the space); inside a project
+ * it offers the project's spaces only (`display-where.ts`).
+ */
 function SpaceChip() {
   const t = useT(CATALOGS);
   const { space } = useConsoleQuery();
+  const { scope, where, projectSpaces } = useDisplayWhere();
   const spaces = trpc.workspaces.adminListAll.useQuery(undefined, {
     staleTime: 60_000,
+    enabled: spaceChipShown(scope),
   });
+  if (!spaceChipShown(scope)) return null;
   return (
     <FilterChip<string>
       label={t("filter.space")}
-      allLabel={t("filter.space.all")}
+      allLabel={t(
+        scope?.kind === "project" ? "filter.space.project" : "filter.space.all"
+      )}
       param={SPACE_PARAM}
-      value={space}
+      // Inside a project, a chip naming another space is no filter.
+      value={where.kind === "space" || where.kind === "pod-wide" ? space : null}
       showCount={false}
-      options={[
-        { id: POD_WIDE_SPACE, label: t("filter.space.pod") },
-        ...(spaces.data ?? []).map((s) => ({ id: s.id, label: s.name })),
-      ]}
+      options={spaceChipOptions(scope, spaces.data ?? [], projectSpaces, {
+        offered: true,
+        label: t("filter.space.pod"),
+      })}
     />
   );
 }
@@ -232,6 +258,7 @@ function SpaceChip() {
  */
 export function AttentionRow({ items }: { items: AttentionItem[] }) {
   const t = useT(CATALOGS);
+  const keep = useKeptFilters();
   const [top, ...rest] = items;
   if (!top) return null;
   return (
@@ -248,7 +275,7 @@ export function AttentionRow({ items }: { items: AttentionItem[] }) {
         {t("attention.title")}
       </span>
       <Link
-        href={displayTabHref(top.tab, top.query)}
+        href={placeHref(top.tab, keep, top.query)}
         className={`min-w-0 flex-1 truncate rounded-sm text-foreground/80 hover:text-foreground hover:underline ${FOCUS_OUTLINE}`}
       >
         {top.text}
@@ -271,7 +298,7 @@ export function AttentionRow({ items }: { items: AttentionItem[] }) {
               <DropdownItem
                 key={item.key}
                 as={Link}
-                href={displayTabHref(item.tab, item.query)}
+                href={placeHref(item.tab, keep, item.query)}
                 endContent={<StatusPill kind={item.tone} label={item.mark} />}
               >
                 {item.text}
@@ -285,152 +312,17 @@ export function AttentionRow({ items }: { items: AttentionItem[] }) {
 }
 
 /**
- * The sections: one link per section, its mark, its words and its count,
- * the current one marked; then, under a hairline, the places that keep their
- * own pages. A link to another section keeps the Space filter. An open
- * item's siblings are on its own page (the trail's menu), not here.
+ * The ONE spelling of a link from the frame to a place: the kept
+ * filters (the place's own query on top), none to a place that is the pod's
+ * (Renderers).
  */
-export function DisplaySideNav({
-  place,
-  counts,
-}: {
-  place: DisplayPlaceKey | null;
-  counts: Record<DisplayTabKey, CountRead>;
-}) {
-  const t = useT(CATALOGS);
-  const active = consoleSectionOf(place);
-  return (
-    <nav
-      aria-label={t("tabs.label")}
-      className="flex gap-px overflow-x-auto lg:flex-col lg:overflow-visible"
-    >
-      <ul className="-mx-0.5 flex shrink-0 gap-px px-0.5 py-0.5 lg:flex-col">
-        {CONSOLE_SECTIONS.map((section) => {
-          const selected = section.key === active;
-          const mark = SECTION_MARKS[section.key];
-          return (
-            <li key={section.key} className="shrink-0">
-              <Suspense
-                fallback={
-                  <SectionLink
-                    href={displayTabHref(section.place)}
-                    selected={selected}
-                    Icon={mark.Icon}
-                    color={mark.color}
-                    label={t(section.label)}
-                    count={counts[SECTION_COUNTS[section.key]]}
-                  />
-                }
-              >
-                <SectionLinkKeepingSpace
-                  place={section.place}
-                  selected={selected}
-                  Icon={mark.Icon}
-                  color={mark.color}
-                  label={t(section.label)}
-                  count={counts[SECTION_COUNTS[section.key]]}
-                />
-              </Suspense>
-            </li>
-          );
-        })}
-      </ul>
-      <div
-        aria-hidden
-        className="mx-2 my-1 hidden border-t border-foreground/[0.08] lg:block"
-      />
-      <ul className="-mx-0.5 flex shrink-0 gap-px px-0.5 py-0.5 lg:flex-col">
-        {OTHER_PLACES.map((other) => (
-          <li key={other.place} className="shrink-0">
-            <SectionLink
-              href={displayTabHref(other.place)}
-              selected={other.place === place}
-              label={t(other.label)}
-              count={other.place === "views" ? counts.views : null}
-              quiet
-            />
-          </li>
-        ))}
-      </ul>
-    </nav>
-  );
-}
-
-function SectionLinkKeepingSpace({
-  place,
-  ...rest
-}: Omit<Parameters<typeof SectionLink>[0], "href"> & {
-  place: DisplayPlaceKey;
-}) {
-  const { query } = useConsoleQuery();
-  return (
-    <SectionLink href={displayTabHref(place, sharedFilters(query))} {...rest} />
-  );
-}
-
-function SectionLink({
-  href,
-  selected,
-  Icon,
-  color,
-  label,
-  count,
-  quiet = false,
-}: {
-  href: string;
-  selected: boolean;
-  Icon?: LucideIcon;
-  /** The section's identity colour, on its icon (its word stays). */
-  color?: string;
-  label: string;
-  count: CountRead | null;
-  /** A place with its own page: smaller words, no mark. */
-  quiet?: boolean;
-}) {
-  return (
-    <Link
-      href={href}
-      aria-current={selected ? "page" : undefined}
-      className={[
-        "flex items-center gap-2.5 rounded-lg px-2.5 tracking-tight transition-colors",
-        quiet ? "h-7 text-[12.5px]" : "h-8 text-[13px]",
-        FOCUS_OUTLINE,
-        selected
-          ? "bg-foreground/[0.07] font-semibold text-foreground"
-          : quiet
-            ? "font-normal text-foreground/60 hover:bg-content2/50 hover:text-foreground"
-            : "font-medium text-foreground/65 hover:bg-content2/50 hover:text-foreground",
-      ].join(" ")}
-    >
-      {Icon && (
-        <Icon
-          className="h-4 w-4 shrink-0"
-          style={color ? { color } : undefined}
-          strokeWidth={2}
-          aria-hidden
-        />
-      )}
-      <span className="whitespace-nowrap">{label}</span>
-      {count && <SectionCount read={count} />}
-    </Link>
-  );
-}
-
-/** A section's count: the number, nothing while it loads, a mark if it failed. */
-function SectionCount({ read }: { read: CountRead }) {
-  const t = useT(CATALOGS);
-  const base =
-    "ml-auto pl-2 text-[11.5px] font-medium tabular-nums text-foreground/65";
-  if (read.state === "counted") {
-    return <span className={base}>{read.n}</span>;
-  }
-  if (read.state === "failed") {
-    return (
-      <span className={base} title={t("count.failed")}>
-        <span aria-hidden>?</span>
-        <span className="sr-only">{t("count.failed")}</span>
-      </span>
-    );
-  }
-  return null;
+export function placeHref(
+  place: DisplayPlaceKey,
+  keep: Record<string, string>,
+  query?: Record<string, string>
+): string {
+  return displayTabHref(place, {
+    ...(placeHasSpaces(place) ? keep : {}),
+    ...(query ?? {}),
+  });
 }

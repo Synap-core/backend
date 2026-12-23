@@ -83,6 +83,16 @@ const DOORS = [
   "fireAutomationRun",
   // A playbook started on a thing: the one run door.
   "runPlaybook",
+  // A repeating thing's next item: THE next-item door (unique index 0523).
+  "createNextOccurrence",
+  // R5c's acts, through THE question kinds (`answer-router.ts`): a question
+  // asked through its kind's own ask door (`askQuestion`), an answer handed
+  // to the kind that asked it (`routeAnswer`), whose own doors act on it.
+  "askQuestion",
+  "routeAnswer",
+  // S4's act: the asks merged into one that ended, through the answer doors
+  // (`answerSessionSlot`, `attestSessionSlot`) and the slot door.
+  "settleMergedAsks",
 ];
 
 const RAW_WRITE = [

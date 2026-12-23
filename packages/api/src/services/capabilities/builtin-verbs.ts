@@ -27,6 +27,7 @@ import {
 import { vaultSecretIdOf } from "@synap-core/types/vault";
 import { CATALOG_DETAILS } from "@synap-core/types/design-board";
 import { STORYBOOK_CHANGED_MAX } from "@synap-core/types/storybook";
+import { timeZoneOr, todayInTimeZone } from "@synap-core/types/time";
 import { withMarketplaceKindAliases } from "@synap-core/types/marketplace-source";
 import {
   renderText,
@@ -79,6 +80,7 @@ import type { SQL } from "drizzle-orm";
 import type { Context } from "../../context.js";
 import { measureCheckParams } from "./measure-check.js";
 import { runMeasureCheck } from "./measure-check-read.js";
+import { perfReportParams } from "../perf/perf-report-params.js";
 // Type-only imports (erased at runtime). The heavy access layer + the channel
 // util are LAZY-imported inside the read/write handlers (mirroring how
 // channelCreateHandler lazy-imports channelsRouter), so this module's load graph
@@ -4126,6 +4128,22 @@ const podHealthReadSectionHandler: BuiltinVerbHandler = async (params, ctx) => {
   return readHealthSection(ctx.userId, section);
 };
 
+/**
+ * perf.report — what the pod measured of its own load over a window (default
+ * the last hour): Postgres statement time and calls with the top statements
+ * and their normalized text, MCP tool timings, and the window before it for
+ * deltas (`services/perf/perf-report.ts`). It exists because on 22 Dec 2026
+ * that measurement took root SSH and the pod's own agents could not make it.
+ *
+ * READ-ONLY (READ_ONLY_BUILTIN_VERBS): it writes nothing. Not an
+ * authorization claim: the read refuses anyone but the pod's owner or an
+ * admin (or an agent acting for one), and any key with limited access.
+ */
+const perfReportHandler: BuiltinVerbHandler = async (params, ctx) => {
+  const { readPerfReportForCaller } = await import("../perf/perf-report.js");
+  return readPerfReportForCaller(ctx.userId, params);
+};
+
 // ── Config REVISION half — playbook + automation ─────────────────────────────
 //
 // The substrate could BUILD config (playbook.create / automation.create) but
@@ -5003,6 +5021,54 @@ const httpAllowHostHandler: BuiltinVerbHandler = async (params, ctx) => {
   };
 };
 
+// ── Close an AI report by its merged PR ("agent_report.mark_fixed") ──────────
+//
+// The operator's pod tells its Control Plane that a merged backend PR fixed
+// the AI report behind a finding (design 71d8f3ce). Built like
+// `http.allow_host`: declared `proposeOnly` (an agent's run is a proposal the
+// person approves, re-run as that person) and, run directly, only by a pod
+// admin. The report id and the PR come from the pod's own records
+// (`agent-report-mark-fixed.ts`), never from the caller alone.
+
+const agentReportMarkFixedParams = z.object({
+  /** The finding whose AI report is closed. */
+  findingId: z.string().uuid(),
+  /** The merged Synap-core/backend PR number recorded on its session. */
+  pr: z.number().int().positive(),
+});
+
+const agentReportMarkFixedHandler: BuiltinVerbHandler = async (params, ctx) => {
+  const input = agentReportMarkFixedParams.parse(params);
+  // A session criterion's check (`evaluate.ts`) runs its verb with
+  // suppressProposal and NO agentUserId, so an agent could reach this verb
+  // through its own session's criterion as the person. The ctx carries no
+  // flag for that run; its parameters always do (the evaluator adds
+  // `criterionKey` after the criterion's own). This verb is never a check:
+  // refused there, unless it is an approved proposal's replay.
+  if (params.criterionKey !== undefined && !ctx.proposalId) {
+    throw new VerbRefusal(
+      "agent_report.mark_fixed is not a check: it cannot run as a session criterion.",
+      "permission",
+      "NOT_A_CHECK"
+    );
+  }
+  if (ctx.agentUserId) {
+    throw new VerbRefusal(
+      "An agent cannot close a report itself: agent_report.mark_fixed files a proposal the person approves.",
+      "permission"
+    );
+  }
+  const { isPodAdmin } = await import("../../utils/workspace-role.js");
+  if (!(await isPodAdmin(ctx.userId))) {
+    throw new VerbRefusal(
+      "Only a pod admin can close an AI report on the Control Plane.",
+      "permission"
+    );
+  }
+  const { markAgentReportFixed } = await import("./agent-report-mark-fixed.js");
+  return markAgentReportFixed(input);
+};
+
 // ── Search the web ("web.search") ─────────────────────────────────────────────
 //
 // The agent's door onto `searchWeb` (web-search.ts): runs an installed search
@@ -5400,7 +5466,7 @@ const snippetRenderHandler: BuiltinVerbHandler = async (params, ctx) => {
   }
 
   const [me] = await db
-    .select({ name: users.name })
+    .select({ name: users.name, timezone: users.timezone })
     .from(users)
     .where(eq(users.id, ctx.userId))
     .limit(1);
@@ -5412,7 +5478,8 @@ const snippetRenderHandler: BuiltinVerbHandler = async (params, ctx) => {
     })),
     values,
     builtins: {
-      today: now.toISOString().slice(0, 10),
+      // The caller's own day (`users.timezone`), never UTC's.
+      today: todayInTimeZone(timeZoneOr(me?.timezone), now),
       now: now.toISOString(),
       ...(me?.name ? { me: me.name } : {}),
     },
@@ -5791,6 +5858,7 @@ export const BUILTIN_VERBS: Record<string, BuiltinVerbHandler> = {
   "automation.recommend_health": automationRecommendHealthHandler,
   // One pod health section, as synap_diagnose type:<section> reads it.
   "pod_health.read_section": podHealthReadSectionHandler,
+  "perf.report": perfReportHandler,
   // Config REVISION (see the section above): the substrate could build a
   // playbook/automation but never revise one, and an agent-authored automation
   // no person approved is born `draft` with no door to switch it on.
@@ -5817,6 +5885,8 @@ export const BUILTIN_VERBS: Record<string, BuiltinVerbHandler> = {
   // Read a public JSON API on a host the pod allows; add a host (proposed).
   "http.get_json": httpGetJsonHandler,
   "http.allow_host": httpAllowHostHandler,
+  // Close an AI report on the CP by its merged PR (proposed for an agent).
+  "agent_report.mark_fixed": agentReportMarkFixedHandler,
   // Search the web through a named installed provider (its own gate + meter).
   "web.search": webSearchHandler,
   "library.search": librarySearchHandler,
@@ -5906,6 +5976,7 @@ export const BUILTIN_VERB_PARAM_SCHEMAS: Record<
     governanceRecommendTightenPostureParams,
   "automation.recommend_health": automationRecommendHealthParams,
   "pod_health.read_section": podHealthReadSectionParams,
+  "perf.report": perfReportParams,
   "playbook.update": playbookUpdateParams,
   "automation.update": automationUpdateParams,
   "automation.activate": automationActivateParams,
@@ -5922,6 +5993,7 @@ export const BUILTIN_VERB_PARAM_SCHEMAS: Record<
   "web.read": webReadParams,
   "http.get_json": httpGetJsonParams,
   "http.allow_host": httpAllowHostParams,
+  "agent_report.mark_fixed": agentReportMarkFixedParams,
   "web.search": webSearchParams,
   "library.search": librarySearchParams,
   "library.add": libraryAddParams,
@@ -6053,6 +6125,10 @@ export const READ_ONLY_BUILTIN_VERBS: ReadonlySet<string> = new Set([
   // itself (owner or admin, full access; a narrowed limit gets `withheld`),
   // so read-only here is "no mutation → auto-run", never an authorization.
   "pod_health.read_section",
+  // perf.report — pod-wide statement and tool timings (`readPerfReport`);
+  // writes nothing. Gated in its read (owner or admin, full access), so
+  // read-only here is "no mutation → auto-run", never an authorization.
+  "perf.report",
   // library.add_status — reads the caller's own add job (still running when
   // library.add answered) and the library through the caller's floor. The
   // count was taken when the job closed: it writes nothing. library.add

@@ -11,6 +11,7 @@ import {
   CELL_FRAME_SANDBOX,
   CELL_FRAME_THEMED_BASE,
   FRAME_OPEN_KINDS,
+  FRAME_OPEN_SLUG_KINDS,
   buildCellFrameCsp,
   buildCellModuleFrameCsp,
   cellBridgeReadRefusal,
@@ -23,6 +24,7 @@ import {
   narrowHomeToSpace,
   parseCellBridgeMessage,
   pickBridgeParams,
+  parseCellFrameViewNarrow,
   CELL_BRIDGE_BATCH_MAX,
   cellBridgeListKeys,
   projectPillarsAnswer,
@@ -31,6 +33,7 @@ import {
   automationGetAnswer,
   automationRunAnswer,
   playbookGetAnswer,
+  sessionGetAnswer,
   capabilityGetAnswer,
   AUTOMATION_FRAME_MAX_NODES,
   playbooksListAnswer,
@@ -309,7 +312,10 @@ describe("the in-frame SDK", () => {
 
   it("open asks the parent to open one object by kind and id, and waits for nothing", () => {
     const { synap, posted } = boot();
-    expect(synap.opens).toEqual(FRAME_OPEN_KINDS);
+    expect(synap.opens).toEqual([
+      ...FRAME_OPEN_KINDS,
+      ...FRAME_OPEN_SLUG_KINDS,
+    ]);
     const id = "22222222-2222-4222-8222-222222222222";
     expect(synap.open("session", id)).toBeUndefined();
     expect(posted).toEqual([
@@ -471,7 +477,7 @@ describe("the themed base: the host owns the frame, the author owns the content"
 });
 
 describe("the read allowlist", () => {
-  it("is the desktop's view-frame reads (with the lens page), documents.get, flow.of, the work reads, one question of a session, a view adapter's reads, what a space runs and what it connects to, what the pod forecasts, the pod's maps, what it holds by kind, the whole graph, the work graph, what a command bar reads, the links leaving some things, what happened and what is dated in a window, a channel's room, nothing more", () => {
+  it("is the desktop's view-frame reads (with the lens page), documents.get, flow.of, the work reads, one question of a session, one request, a view adapter's reads, what a space runs and what it connects to, what the pod forecasts, the pod's maps, what it holds by kind, the whole graph, the work graph, what a command bar reads, the links leaving some things, what happened and what is dated in a window, a channel's room, nothing more", () => {
     expect([...CELL_BRIDGE_READ_OP_NAMES].sort()).toEqual(
       [
         "entities.list",
@@ -483,6 +489,9 @@ describe("the read allowlist", () => {
         "lifecycle.throughput",
         "attention.needsYou",
         "attention.count",
+        "attention.needsYouCount",
+        "resources.recentOpened",
+        "launcher.get",
         "sessions.list",
         "lifecycle.home",
         "lifecycle.moving",
@@ -491,6 +500,7 @@ describe("the read allowlist", () => {
         "flow.of",
         "sessions.get",
         "sessions.ask",
+        "proposals.get",
         "playbook.process",
         "playbook.scorecard",
         "project.pillars",
@@ -517,12 +527,16 @@ describe("the read allowlist", () => {
         "data.map",
         "engine.map",
         "data.kinds",
+        "data.spaces",
         "graph.skeleton",
         "work.graph",
         "find.things",
         "search.records",
         "entities.recent",
         "commands.list",
+        // Frame contract 39: the palette brain's reads.
+        "query.understand",
+        "intelligence.commands",
         "ask.answer",
         "relations.from",
         "events.window",
@@ -530,6 +544,21 @@ describe("the read allowlist", () => {
         "chat.channel",
         "chat.messages",
         "chat.members",
+        "chat.mentionables",
+        "chat.search",
+        "sessions.room",
+        // Frame contract 50: the room's doors.
+        "chat.reactions",
+        "chat.branches",
+        "chat.pins",
+        "chat.proposals",
+        "chat.slashables",
+        "users.me",
+        "files.image",
+        "sessions.outputs",
+        "chat.memberCandidates",
+        // Frame contract 51: the palette door.
+        "palette.search",
       ].sort()
     );
   });
@@ -552,6 +581,41 @@ describe("the read allowlist", () => {
       statuses: "closed,won",
       createdAfter: "2026-12-01T00:00:00.000Z",
     });
+  });
+
+  it("a view read forwards the host's search and statuses (narrow, never the stored filters)", () => {
+    expect(
+      pickBridgeParams("views.execute", {
+        id: "v1",
+        search: "acme",
+        statuses: ["open", "won", "open"],
+        filters: [{ field: "status", operator: "eq", value: "x" }],
+        limit: 20,
+      })
+    ).toEqual({ id: "v1", search: "acme", statuses: "open,won", limit: 20 });
+    expect(
+      pickBridgeParams("lifecycle.board", {
+        profileSlug: "deal",
+        search: "acme",
+      })
+    ).toEqual({ profileSlug: "deal", search: "acme" });
+  });
+
+  it("parseCellFrameViewNarrow trims the search, caps it and reads the statuses as a list", () => {
+    expect(
+      parseCellFrameViewNarrow({
+        search: "  acme  ",
+        statuses: "open, won",
+        other: 1,
+      })
+    ).toEqual({ search: "acme", statuses: ["open", "won"] });
+    expect(parseCellFrameViewNarrow({ search: "x".repeat(201) })).toBe(
+      undefined
+    );
+    expect(parseCellFrameViewNarrow({ search: "   " })).toBe(undefined);
+    expect(parseCellFrameViewNarrow({ statuses: [1] })).toBe(undefined);
+    expect(parseCellFrameViewNarrow(null)).toBe(undefined);
+    expect(parseCellFrameViewNarrow([])).toBe(undefined);
   });
 
   it("the work reads name one object by its id, and nothing else", () => {
@@ -689,11 +753,13 @@ describe("the read allowlist", () => {
     expect(cellBridgeListKeys(" , ")).toBeNull();
   });
 
-  it("a view's rows are read one page at a time: limit and offset, never its filters", () => {
+  it("a view's rows are read one page at a time: limit and offset, never its stored filters", () => {
     expect(CELL_BRIDGE_READ_OPS["views.execute"]).toEqual([
       "id",
       "limit",
       "offset",
+      "search",
+      "statuses",
     ]);
     expect(
       pickBridgeParams("views.execute", {
@@ -1132,6 +1198,13 @@ describe("what a space runs: lean answers (the machinery reads)", () => {
       { source: "shares", error: "refused" },
     ]);
     expect(JSON.stringify(answer)).not.toContain("pod.example");
+    expect(answer).not.toHaveProperty("homeHidden");
+  });
+
+  it("surfaces.of says a Home is set that the reader cannot open, never no Home", () => {
+    expect(
+      surfacesOfAnswer({ rows: [], unavailable: [], homeHidden: true })
+    ).toEqual({ rows: [], unavailable: [], homeHidden: true });
   });
 
   it("an answer without its list was not that read: it throws, never an empty space", () => {
@@ -1189,6 +1262,23 @@ describe("one object of the machinery: lean answers (the per-object engine reads
     expect(() => automationGetAnswer({}, [])).toThrow();
     expect(() => automationRunAnswer({ run: {} })).toThrow();
     expect(() => capabilityGetAnswer({ capability: {} })).toThrow();
+  });
+
+  it("a run (sessions.get, contract 43) keeps its lean read and carries its process, or says it could not read it", () => {
+    const lean = {
+      continuation: { session: { id: "s1", currentStage: "draft" } },
+      outcomes: { status: "ok" },
+      cost: null,
+    };
+    const stage = { key: "draft", name: "Draft", tools: ["t"], goal: "g" };
+    const read = sessionGetAnswer(lean, { playbookId: "pb", stages: [stage] });
+    expect(read.continuation).toBe(lean.continuation);
+    expect(read.process).toMatchObject({ status: "ok", playbookId: "pb" });
+    expect(read.process.status === "ok" && read.process.stages).toEqual(
+      playbookGetAnswer({ id: "pb", name: "P", stages: [stage] }).stages
+    );
+    expect(sessionGetAnswer(lean, null).process.status).toBe("unavailable");
+    expect(() => sessionGetAnswer({ outcomes: {} }, null)).toThrow();
   });
 
   it("a condition keeps its field and operator and drops its value, and a step keeps only labels", () => {

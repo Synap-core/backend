@@ -51,6 +51,7 @@ import {
   readJsonBody,
   requireUuidParam,
 } from "./_shared.js";
+import { goalCriterionKeysSchema } from "../../../schemas/session-criteria.js";
 import { jsonGoverned } from "../proposal-response.js";
 import { setPlaybookRunChoiceGoverned } from "../../../services/playbooks/set-run-choice.js";
 
@@ -231,12 +232,25 @@ const RunPlaybookBodySchema = z.object({
     .describe(
       "The stage of that track the run is filed at. Omit for its current stage. Needs trackId."
     ),
+  goalCriterionKeys: goalCriterionKeysSchema
+    .optional()
+    .describe(
+      "Keys of that goal's criteria the run works on: copied onto its session, never required there, so a pass counts for the goal (a claim its judge decides, unless someone else's measured check passed the goal's own). Needs trackId; an unknown key is refused with the valid ones."
+    ),
   handToAgentId: z
     .string()
     .uuid()
     .optional()
     .describe(
       "Hand the run to this agent (an agent user id, as synap_list_agents returns it): it does the work and the playbook's own executor is not started. An unknown, paused or foreign agent is refused by name."
+    ),
+  role: z
+    .string()
+    .min(1)
+    .max(200)
+    .optional()
+    .describe(
+      "With handToAgentId: the role (a personality slug you can wear, GET /personalities) the agent wears for this run. Unknown: refused (UNKNOWN_ROLE)."
     ),
   runOn: z
     .enum(["synap_ai"])
@@ -1001,7 +1015,9 @@ export function registerPlaybooksRoutes(app: HubHono): void {
           projectId: body.projectId,
           trackId: body.trackId,
           trackStage: body.trackStage,
+          goalCriterionKeys: body.goalCriterionKeys,
           handToAgentId: body.handToAgentId,
+          ...(body.role ? { role: body.role } : {}),
           runOn: body.runOn,
           ...(body.runner !== undefined ? { runner: body.runner } : {}),
           ...(body.stageRunners !== undefined

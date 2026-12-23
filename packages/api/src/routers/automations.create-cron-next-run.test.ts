@@ -13,6 +13,15 @@
  * DB is mocked (no live Postgres in CI); assertions are on the values handed to
  * the INSERT, which is where nextRunAt is stamped.
  */
+// No compiled start owns the automation under test: this file is not about the
+// process-owns-starts guard (`automations.compiled-start-guard.pglite.test.ts`).
+vi.mock("../services/playbooks/playbook-automation-links.js", async (orig) => ({
+  ...(await orig<
+    typeof import("../services/playbooks/playbook-automation-links.js")
+  >()),
+  readCompiledStartOwner: async () => null,
+}));
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { mockGetDb } = vi.hoisted(() => ({ mockGetDb: vi.fn() }));

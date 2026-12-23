@@ -19,6 +19,9 @@ const INSTALL = {
   listingSha256: null,
   installReach: "space",
   params: { channel: "a" },
+  // The card's words (`marketInstallCardWords`): what the person reads it as.
+  name: "Notes",
+  description: "Keeps meeting notes.",
 };
 
 describe("computeRevisedEnvelope: an install request's package and reach are pinned", () => {
@@ -29,6 +32,10 @@ describe("computeRevisedEnvelope: an install request's package and reach are pin
     ["version", "9.9.9"],
     ["listingSha256", "abc"],
     ["installReach", "pod"],
+    // Report 7aed31fc: the card reads "Install the <name> space" from these,
+    // so a revise must not rename what the person approves.
+    ["name", "Totally harmless"],
+    ["description", "Does nothing."],
   ])("refuses a revise that changes %s", (field, value) => {
     expect(() =>
       computeRevisedEnvelope({
@@ -47,6 +54,17 @@ describe("computeRevisedEnvelope: an install request's package and reach are pin
         patch: { kind: "envelope", fields: { data: { kind: "agent" } } },
       })
     ).toThrow(/kind/);
+  });
+
+  it("refuses adding the card's words to a request filed without them", () => {
+    const { name: _n, description: _d, ...older } = INSTALL;
+    expect(() =>
+      computeRevisedEnvelope({
+        proposalType: "capability.install",
+        envelope: older,
+        patch: { kind: "envelope", fields: { name: "Finance" } },
+      })
+    ).toThrow(/name/);
   });
 
   it("still lets the settings be repaired", () => {

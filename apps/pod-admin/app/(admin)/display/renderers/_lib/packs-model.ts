@@ -20,7 +20,10 @@
  * deep-linkable): with one pack it invites to add a second.
  */
 
-import { packContentTypes } from "@synap-core/types/renderables";
+import {
+  effectiveDefaultPack,
+  packContentTypes,
+} from "@synap-core/types/renderables";
 import type {
   RenderersPack,
   RenderersStatus,
@@ -77,17 +80,6 @@ function typesOf(pack: RenderersPack): string[] {
   return packContentTypes(pack.defaults);
 }
 
-/** The default pack, as `renderers.status` describes it. */
-function defaultPackOf(status: RenderersStatus): RenderersPack | null {
-  return (
-    (status.choices.default
-      ? status.packs.find((p) => p.slug === status.choices.default)
-      : undefined) ??
-    status.packs[0] ??
-    null
-  );
-}
-
 /**
  * (status, the draft of type choices) → the section. `draft` is what the
  * person picked and has not saved yet, by content type (null = the default
@@ -97,7 +89,9 @@ export function packsView(
   status: RenderersStatus,
   draft: Readonly<Record<string, string | null>> = {}
 ): PacksView {
-  const def = defaultPackOf(status);
+  // The one rule (`@synap-core/types/renderables`): what is marked Default
+  // here is what the walk draws with.
+  const def = effectiveDefaultPack(status.packs, status.choices);
   const defaultSlug = def?.slug ?? null;
   const packs = status.packs.map((p): PackRowView => ({
     slug: p.slug,

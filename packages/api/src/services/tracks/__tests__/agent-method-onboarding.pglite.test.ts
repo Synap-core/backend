@@ -106,7 +106,11 @@ vi.mock("../../links/links-service.js", async (orig) => ({
   createLinks: async () => [],
   getLinksFor: async () => [],
 }));
-vi.mock("@synap/events", () => ({ emitSideEffects: async () => {} }));
+vi.mock("@synap/events", () => ({
+  emitSideEffects: async () => {},
+  // The goal's facts are OWED and delivered (durable-events E2, FULL).
+  oweAndDispatch: async () => null,
+}));
 vi.mock("../../focus-sessions/ensure-session-channel.js", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   ensureSessionChannel: async () => null,
@@ -138,6 +142,7 @@ import {
   projectMembers,
   trackParticipants,
   lifecycleTransitionOutbox,
+  eventOutbox,
   spaceAccess,
 } from "@synap/database";
 import { PARAM_SLOT_KIND } from "@synap-core/types/focus-sessions";
@@ -179,6 +184,7 @@ const q = <T>(sql: string, params?: unknown[]) =>
 beforeAll(async () => {
   for (const t of [
     lifecycleTransitionOutbox,
+    eventOutbox,
     focusSessions,
     proposals,
     users,

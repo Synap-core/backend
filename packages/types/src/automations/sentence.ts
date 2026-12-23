@@ -45,6 +45,37 @@ export type ActionType =
 export interface SentenceAction {
   type: ActionType | null;
   config: Record<string, unknown>;
+  /**
+   * The stored step this action was READ from (`flowToSentenceActions`). Absent
+   * on an action the editor added. `toFlowDefinition(actions, base)` uses it to
+   * save a step in its place: an unchanged step is kept byte for byte, a
+   * changed one keeps its id and position.
+   */
+  nodeId?: string;
+  /**
+   * Set when the stored step is one the sentence cannot show (a guard, a
+   * query, a branch...). The action is a placeholder, `config` is empty, and
+   * `toFlowDefinition(actions, base)` writes the stored step back untouched.
+   * See {@link sentenceFit}.
+   */
+  beyond?: SentenceBeyond;
+}
+
+/** Why a stored step is not a line of the sentence (see {@link sentenceFit}). */
+export type SentenceBeyondReason =
+  /** A step the sentence has no words for: a guard, a query, a delay... */
+  | "step_type"
+  /** The line splits here: a yes/no or case exit, or more than one next step. */
+  | "branch"
+  /** The step is reached from more than one step, or never from the trigger. */
+  | "join"
+  /** A sentence step carrying stored fields the sentence would not keep. */
+  | "unread_data";
+
+/** A stored step the sentence cannot show, as an action carries it. */
+export interface SentenceBeyond {
+  nodeType: string;
+  reason: SentenceBeyondReason;
 }
 
 /**
@@ -1000,6 +1031,12 @@ export function playbookActivatorSentence(
      * (`spawned_from`). Omitted when absent, like the filing.
      */
     parentSessionId?: string;
+    /**
+     * The params this start fixes, written into the node's config like any
+     * other param (they land in `paramsMapping`). Omitted when absent, so an
+     * activator without params stays byte-identical.
+     */
+    params?: Record<string, string>;
   } & PlaybookActivatorTrigger
 ): RuleSentenceValue {
   const trigger =
@@ -1056,6 +1093,9 @@ export function playbookActivatorSentence(
             ? { [PLAYBOOK_PARENT_SESSION_KEY]: input.parentSessionId }
             : {}),
           ...(input.worker ? { [PLAYBOOK_WORKER_KEY]: input.worker } : {}),
+          ...(input.params && Object.keys(input.params).length > 0
+            ? input.params
+            : {}),
           [CAPABILITY_ACTION_KEY]: `playbook:${input.playbookId}`,
         },
       },
@@ -1363,12 +1403,16 @@ function actionToFlowNode(
   // inverse of `flowNodeToSentenceAction`'s capability branch below; the two
   // must stay byte-for-byte mirrors or a capability THEN cannot round-trip.
   if (action.type === null && cfg[CAPABILITY_NODE_TYPE_KEY] === "capability") {
+    // `capabilityId` is optional on the node (`CapabilityNodeDef`): the verb
+    // alone resolves. Omitted when the sentence carries none, so a stored
+    // step without one reads back and writes back to the same node.
+    const capabilityId = cfg[CAPABILITY_ID_KEY];
     return {
       id: nodeId,
       type: "capability",
       position: { x: 0, y },
       data: {
-        capabilityId: cfg[CAPABILITY_ID_KEY] ?? "",
+        ...(nonEmptyStr(capabilityId) ? { capabilityId } : {}),
         verbId: cfg[CAPABILITY_VERB_ID_KEY] ?? "",
         // `inputMapping` — the key the EXECUTOR reads (`automation-executor.ts`
         // `case "capability"` → `executeCapabilityNode`) and the key the reverse
@@ -1402,9 +1446,49 @@ function actionToFlowNode(
   };
 }
 
+/**
+ * THE writer of a sentence's THEN: the ONE function that turns sentence
+ * actions into stored steps (the rule door, the browser and phone editors and
+ * the pod admin editor all call it; a second writer is how fields went missing
+ * before).
+ *
+ * Without `base` it writes a new line of steps: trigger, then one step per
+ * configured action, ids `action-1`, `action-2`...
+ *
+ * With `base` (the automation's stored steps) the sentence is a VIEW of those
+ * steps, never a second copy (option A, plan f051d7d0):
+ *   - a step the action was read from and did not change is written back BYTE
+ *     FOR BYTE (same object, same key order, same position and label);
+ *   - a changed step keeps its id and position; when it still points at the
+ *     same target (output type, verb, playbook) it also keeps every field the
+ *     sentence does not own (its label, a verb's display fields...);
+ *   - a step the sentence cannot show (`beyond`) is written back untouched;
+ *   - when the stored steps are one line the sentence can show whole
+ *     ({@link sentenceFit}), actions may be added, removed and reordered;
+ *     otherwise only steps in place can change, and adding, removing or
+ *     reordering throws {@link SentenceFitError}: that edit belongs to the
+ *     steps editor, never to a silent rewrite.
+ */
 export function toFlowDefinition(
-  actions: SentenceAction[]
+  actions: SentenceAction[],
+  base?: RuleFlowDefinition | null
 ): RuleFlowDefinition {
+  if (base && Array.isArray(base.nodes)) {
+    if (base.nodes.length > 0) return applySentenceToSteps(actions, base);
+    // Stored with no steps at all (not even a trigger step) and nothing
+    // added: saving changes nothing, it never invents a trigger step.
+    if (!actions.some((a) => a.beyond || isActionConfigured(a))) return base;
+  }
+  const placeholder = actions.find((a) => a.beyond);
+  if (placeholder) {
+    throw new SentenceFitError(
+      `Step "${placeholder.nodeId ?? "?"}" (${placeholder.beyond?.nodeType}) is not a sentence step; pass the stored steps as \`base\` so it is kept as stored.`
+    );
+  }
+  return newLineOfSteps(actions);
+}
+
+function newLineOfSteps(actions: SentenceAction[]): RuleFlowDefinition {
   const nodes: RuleFlowNode[] = [
     { id: "trigger", type: "trigger", position: { x: 0, y: 0 }, data: {} },
   ];
@@ -1414,11 +1498,27 @@ export function toFlowDefinition(
   // executor-true target in `config` is configured even with a null type, and
   // dropping it here is what made a browser-authored THEN compile to nothing.
   const configuredActions = actions.filter(isActionConfigured);
+  // A step read from stored steps keeps its id (`nodeId`), so an editor that
+  // saves without passing the stored steps still keeps run history and data
+  // contracts pointed at the same step. A new step takes `action-<n>`.
+  const used = new Set<string>(["trigger"]);
+  const ids = configuredActions.map((action) => {
+    if (!action.nodeId || used.has(action.nodeId)) return null;
+    used.add(action.nodeId);
+    return action.nodeId;
+  });
+  let next = 1;
+  const fresh = (): string => {
+    while (used.has(`action-${next}`)) next += 1;
+    used.add(`action-${next}`);
+    return `action-${next}`;
+  };
+  let previous = "trigger";
   configuredActions.forEach((action, idx) => {
-    const nodeId = `action-${idx + 1}`;
+    const nodeId = ids[idx] ?? fresh();
     nodes.push(actionToFlowNode(action, nodeId, 150 + idx * 150));
-    const source = idx === 0 ? "trigger" : `action-${idx}`;
-    edges.push({ id: `e${idx + 1}`, source, target: nodeId });
+    edges.push({ id: `e${idx + 1}`, source: previous, target: nodeId });
+    previous = nodeId;
   });
 
   return { nodes, edges };
@@ -1674,20 +1774,339 @@ function flowNodeToSentenceAction(actionNode: RuleFlowNode): SentenceAction {
   };
 }
 
+// ── Fit: which stored steps a sentence can show ─────────────────────────────
+//
+// Option A (plan f051d7d0): the sentence is a VIEW of the stored steps, never a
+// second copy. `sentenceFit` says which steps the view can show; the reader
+// marks the others (`beyond`) instead of flattening them, and the writer
+// (`toFlowDefinition(actions, base)`) writes them back untouched. Conservative
+// by design: when in doubt a step is beyond, never claimed.
+
+/** The step types a sentence's THEN can show, one action per step. */
+export const SENTENCE_STEP_TYPES = [
+  "output",
+  "capability",
+  "playbook_run",
+  "command",
+] as const;
+
+/** The trigger types a sentence's WHEN can show. */
+export const SENTENCE_TRIGGER_TYPES = ["event", "cron"] as const;
+
+/** One stored step, as the sentence sees it. */
+export interface SentenceFitStep {
+  nodeId: string;
+  nodeType: string;
+  /** True when the sentence shows this step as one of its THEN actions. */
+  inSentence: boolean;
+  /** Why not, when `inSentence` is false. */
+  reason?: SentenceBeyondReason;
+}
+
+/** Whether a stored automation reads whole as a sentence, and which steps do not. */
+export interface SentenceFit {
+  /** The WHEN, the steps and their line all fit: the sentence shows it whole. */
+  fits: boolean;
+  /** True when the stored steps are ONE line the sentence shows whole. */
+  stepsFit: boolean;
+  /** `null` when no trigger type was given (only the steps were judged). */
+  trigger: { fits: boolean; reason?: "trigger_type" } | null;
+  /** True when the steps start at a `trigger` step. */
+  hasTriggerStep: boolean;
+  /** Every step but the trigger, in line order (then the rest as stored). */
+  steps: SentenceFitStep[];
+  /** The steps the sentence cannot show; empty when `stepsFit`. */
+  beyond: SentenceFitStep[];
+}
+
+/** An edit the sentence cannot make without losing or inventing a step. */
+export class SentenceFitError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SentenceFitError";
+  }
+}
+
+const SENTENCE_STEP_TYPE_SET: ReadonlySet<string> = new Set(
+  SENTENCE_STEP_TYPES
+);
+
 /**
- * Read ALL non-trigger action nodes off a stored flow, in order — the reverse of
- * `toFlowDefinition` (which writes N `output`/`command`/`playbook_run` nodes),
- * plus `capability` nodes which `toFlowDefinition` does not emit (see
- * `flowNodeToSentenceAction`).
+ * The node fields the sentence OWNS, per step type: what the reader reads and
+ * the writer writes. Every other field (a label, a verb's display name, error
+ * handling) is not shown by the sentence; the writer keeps it on a step that
+ * still points at the same target.
+ */
+const OWNED_STEP_FIELDS: Record<string, readonly string[]> = {
+  output: ["outputType", "config"],
+  capability: ["capabilityId", "verbId", "inputMapping"],
+  playbook_run: [
+    "playbookId",
+    "playbookName",
+    "agentType",
+    "goalOverride",
+    "projectId",
+    "trackId",
+    "parentSessionId",
+    "handToAgentId",
+    "worker",
+    "mode",
+    "paramsMapping",
+  ],
+  command: ["commandId", "commandTitle", "inputMapping", "promptOverride"],
+};
+
+/** Order-insensitive JSON form: equal values give equal strings. */
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    const rec = value as Record<string, unknown>;
+    return `{${Object.keys(rec)
+      .filter((k) => rec[k] !== undefined)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${stableJson(rec[k])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "undefined";
+}
+
+/** Fields that change how a step RUNS, kept even when it is pointed elsewhere. */
+const RUN_STEP_FIELDS: ReadonlySet<string> = new Set(["errorHandling"]);
+
+const MAPPING_FIELDS: ReadonlySet<string> = new Set([
+  "config",
+  "inputMapping",
+  "paramsMapping",
+]);
+
+function ownedFields(node: RuleFlowNode): Record<string, unknown> {
+  const data = (node.data ?? {}) as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const key of OWNED_STEP_FIELDS[node.type] ?? []) {
+    const value = data[key];
+    if (value === undefined) continue;
+    // `capabilityId` is optional and the reader spells "none" as "": the
+    // two mean the same node. So do an absent and an empty mapping.
+    if (node.type === "capability" && key === "capabilityId" && value === "")
+      continue;
+    if (
+      MAPPING_FIELDS.has(key) &&
+      value &&
+      typeof value === "object" &&
+      !Array.isArray(value) &&
+      Object.keys(value).length === 0
+    )
+      continue;
+    out[key] = value;
+  }
+  return out;
+}
+
+/**
+ * Does the sentence read this step's data whole? The step is read into an
+ * action and written back; it fits only when every field the sentence owns
+ * comes back equal. A field the reader drops (a command's title, a legacy
+ * prompt key) or normalizes makes the step `unread_data`: shown as an
+ * advanced step, kept as stored.
+ */
+function stepDataRoundTrips(node: RuleFlowNode): boolean {
+  if (node.type === "capability") {
+    const verbId = (node.data as Record<string, unknown>)?.verbId;
+    // A step naming a NEED (no verb) is not a verb the sentence can show.
+    if (!nonEmptyStr(verbId)) return false;
+  }
+  if (node.type === "output") {
+    const outputType = (node.data as Record<string, unknown>)?.outputType;
+    if (!nonEmptyStr(outputType)) return false;
+  }
+  if (node.type === "command") {
+    // A retired step type whose stored shape has legacy spellings (`prompt`,
+    // `input`) the reader does not read: only the canonical shape, every field
+    // the sentence owns and nothing else but a label, is claimed.
+    const owned = new Set(OWNED_STEP_FIELDS.command);
+    for (const key of Object.keys(node.data ?? {})) {
+      if (key !== "label" && !owned.has(key)) return false;
+    }
+    for (const key of owned) {
+      if ((node.data as Record<string, unknown>)?.[key] === undefined)
+        return false;
+    }
+  }
+  const read = flowNodeToSentenceAction(node);
+  // A step that reads back as an EMPTY action (a playbook step naming no
+  // playbook) would be dropped by the writer: never claim it.
+  if (!isActionConfigured(read)) return false;
+  const back = actionToFlowNode(read, node.id, 0);
+  return (
+    back.type === node.type &&
+    stableJson(ownedFields(back)) === stableJson(ownedFields(node))
+  );
+}
+
+/**
+ * Whether a stored automation reads as a sentence, and which steps do not.
+ *
+ * A step is IN the sentence when all of these hold, else it is `beyond` with
+ * the first reason that applies:
+ *   - its type is a THEN the sentence has words for (`SENTENCE_STEP_TYPES`),
+ *     else `step_type` (a guard, a condition, a query, a delay, a loop...);
+ *   - exactly one step leads to it, with a plain exit (no yes/no or case
+ *     handle) and that step leads nowhere else, else `join` or `branch`;
+ *   - it leads to at most one step, with a plain exit, else `branch`;
+ *   - every field the sentence owns reads back equal, else `unread_data`.
+ * The whole automation `fits` when its WHEN is an event or a schedule (when a
+ * `triggerType` is given), its steps start at one `trigger` step and every
+ * step is in the sentence: then the steps are ONE line, the sentence shows it
+ * whole, and an edit may add, remove or reorder its actions.
+ *
+ * Pure and total: a malformed flow (no nodes, dangling edges) never throws;
+ * its steps are simply beyond.
+ */
+export function sentenceFit(
+  flow: RuleFlowDefinition | null | undefined,
+  triggerType?: string | null
+): SentenceFit {
+  const nodes = Array.isArray(flow?.nodes) ? flow!.nodes : [];
+  const edges = Array.isArray(flow?.edges) ? flow!.edges : [];
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const incoming = new Map<string, RuleFlowEdge[]>();
+  const outgoing = new Map<string, RuleFlowEdge[]>();
+  for (const edge of edges) {
+    if (!byId.has(edge.source) || !byId.has(edge.target)) continue;
+    outgoing.set(edge.source, [...(outgoing.get(edge.source) ?? []), edge]);
+    incoming.set(edge.target, [...(incoming.get(edge.target) ?? []), edge]);
+  }
+  const plainExit = (edge: RuleFlowEdge): boolean =>
+    edge.sourceHandle === undefined ||
+    edge.sourceHandle === null ||
+    edge.sourceHandle === "";
+
+  const triggers = nodes.filter((n) => n.type === "trigger");
+  const triggerStep =
+    triggers.length === 1 && !incoming.get(triggers[0]!.id)?.length
+      ? triggers[0]!
+      : null;
+
+  // Line order: walk from the trigger along single plain exits, then every
+  // step not on that walk in stored order.
+  const order: RuleFlowNode[] = [];
+  const seen = new Set<string>();
+  if (triggerStep) {
+    seen.add(triggerStep.id);
+    let current = triggerStep;
+    for (;;) {
+      const outs = outgoing.get(current.id) ?? [];
+      if (outs.length !== 1) break;
+      const next = byId.get(outs[0]!.target);
+      if (!next || seen.has(next.id)) break;
+      seen.add(next.id);
+      order.push(next);
+      current = next;
+    }
+  }
+  for (const node of nodes) {
+    if (seen.has(node.id) || node === triggerStep) continue;
+    seen.add(node.id);
+    order.push(node);
+  }
+
+  const steps: SentenceFitStep[] = order.map((node) => {
+    const beyond = (reason: SentenceBeyondReason): SentenceFitStep => ({
+      nodeId: node.id,
+      nodeType: node.type,
+      inSentence: false,
+      reason,
+    });
+    if (!SENTENCE_STEP_TYPE_SET.has(node.type)) return beyond("step_type");
+    const ins = incoming.get(node.id) ?? [];
+    if (ins.length !== 1) return beyond("join");
+    const inEdge = ins[0]!;
+    if (!plainExit(inEdge)) return beyond("branch");
+    if ((outgoing.get(inEdge.source) ?? []).length !== 1)
+      return beyond("branch");
+    const outs = outgoing.get(node.id) ?? [];
+    if (outs.length > 1 || (outs[0] && !plainExit(outs[0])))
+      return beyond("branch");
+    if (!stepDataRoundTrips(node)) return beyond("unread_data");
+    return { nodeId: node.id, nodeType: node.type, inSentence: true };
+  });
+  const beyond = steps.filter((s) => !s.inSentence);
+
+  // ONE line: from the trigger, every step in turn, nothing off the walk.
+  const walked = triggerStep ? countLine(triggerStep, outgoing, byId) : -1;
+  const stepsFit =
+    triggerStep !== null &&
+    beyond.length === 0 &&
+    walked === order.length &&
+    nodes.length === order.length + 1;
+
+  const trigger =
+    triggerType === undefined || triggerType === null
+      ? null
+      : (SENTENCE_TRIGGER_TYPES as readonly string[]).includes(triggerType)
+        ? { fits: true }
+        : { fits: false, reason: "trigger_type" as const };
+
+  return {
+    fits: stepsFit && (trigger === null || trigger.fits),
+    stepsFit,
+    trigger,
+    hasTriggerStep: triggerStep !== null,
+    steps,
+    beyond,
+  };
+}
+
+/** How many steps follow the trigger along single plain exits. */
+function countLine(
+  start: RuleFlowNode,
+  outgoing: Map<string, RuleFlowEdge[]>,
+  byId: Map<string, RuleFlowNode>
+): number {
+  const seen = new Set<string>([start.id]);
+  let current = start;
+  let count = 0;
+  for (;;) {
+    const outs = outgoing.get(current.id) ?? [];
+    if (outs.length === 0) return count;
+    if (outs.length > 1) return -1;
+    const next = byId.get(outs[0]!.target);
+    if (!next || seen.has(next.id)) return -1;
+    seen.add(next.id);
+    count += 1;
+    current = next;
+  }
+}
+
+/**
+ * Read every step off a stored flow as sentence actions, in line order — the
+ * reverse of `toFlowDefinition`. Each action carries the `nodeId` it was read
+ * from. A step the sentence cannot show ({@link sentenceFit}) comes back as a
+ * MARKED placeholder (`beyond`, empty `config`), never flattened into a fake
+ * action and never dropped: an editor shows it as an advanced step and
+ * `toFlowDefinition(actions, base)` writes it back as stored.
  * `flowToSentenceAction` (singular) is implemented in terms of this so the two
  * can never disagree.
  */
 export function flowToSentenceActions(
   flow: RuleFlowDefinition
 ): SentenceAction[] {
-  return flow.nodes
-    .filter((n) => n.type !== "trigger")
-    .map(flowNodeToSentenceAction);
+  const fit = sentenceFit(flow);
+  const byId = new Map((flow?.nodes ?? []).map((n) => [n.id, n]));
+  return fit.steps.map((step) => {
+    if (!step.inSentence) {
+      return {
+        type: null,
+        config: {},
+        nodeId: step.nodeId,
+        beyond: { nodeType: step.nodeType, reason: step.reason! },
+      };
+    }
+    return {
+      ...flowNodeToSentenceAction(byId.get(step.nodeId)!),
+      nodeId: step.nodeId,
+    };
+  });
 }
 
 /**
@@ -1697,6 +2116,217 @@ export function flowToSentenceActions(
  */
 export function flowToSentenceAction(flow: RuleFlowDefinition): SentenceAction {
   return flowToSentenceActions(flow)[0] ?? { type: null, config: {} };
+}
+
+/** The node type an action writes (see `actionToFlowNode`). */
+function actionNodeType(action: SentenceAction): string {
+  if (action.type === "run_command") return "command";
+  const kind = action.config?.[CAPABILITY_NODE_TYPE_KEY];
+  if (action.type === null && kind === "playbook_run") return "playbook_run";
+  if (action.type === null && kind === "capability") return "capability";
+  return "output";
+}
+
+/** What the step acts ON: its output type, verb, playbook or command. */
+function actionTarget(action: SentenceAction): string {
+  const cfg = action.config ?? {};
+  switch (actionNodeType(action)) {
+    case "command":
+      return String(cfg.commandId ?? "");
+    case "playbook_run":
+      return String(cfg[PLAYBOOK_ID_KEY] ?? cfg[PLAYBOOK_NAME_KEY] ?? "");
+    case "capability":
+      return String(cfg[CAPABILITY_VERB_ID_KEY] ?? "");
+    default:
+      return String(
+        action.type && action.type !== "run_command"
+          ? ACTION_TO_OUTPUT_TYPE[action.type]
+          : (cfg[OUTPUT_TYPE_KEY] ?? "")
+      );
+  }
+}
+
+/** The action as the sentence holds it, without the step it was read from. */
+function sentenceValueOf(action: SentenceAction): string {
+  return stableJson({ type: action.type, config: action.config ?? {} });
+}
+
+/**
+ * Write the sentence's actions onto the stored steps `base` (see
+ * `toFlowDefinition`). Throws {@link SentenceFitError} rather than lose or
+ * invent a step.
+ */
+function applySentenceToSteps(
+  actions: SentenceAction[],
+  base: RuleFlowDefinition
+): RuleFlowDefinition {
+  const fit = sentenceFit(base);
+  const baseById = new Map(base.nodes.map((n) => [n.id, n]));
+  const stepIds = new Set(fit.steps.map((s) => s.nodeId));
+  const beyondIds = new Set(fit.beyond.map((s) => s.nodeId));
+
+  const named = new Set<string>();
+  for (const action of actions) {
+    if (action.nodeId === undefined) {
+      if (action.beyond) {
+        throw new SentenceFitError(
+          `A ${action.beyond.nodeType} step beyond the sentence names no stored step (nodeId); it cannot be written from the sentence.`
+        );
+      }
+      continue;
+    }
+    if (!stepIds.has(action.nodeId)) {
+      throw new SentenceFitError(
+        `Step "${action.nodeId}" is not one of this automation's steps.`
+      );
+    }
+    if (named.has(action.nodeId)) {
+      throw new SentenceFitError(
+        `Step "${action.nodeId}" appears twice in the sentence.`
+      );
+    }
+    named.add(action.nodeId);
+    if (action.beyond && !beyondIds.has(action.nodeId)) {
+      throw new SentenceFitError(
+        `Step "${action.nodeId}" is marked as beyond the sentence but the sentence shows it.`
+      );
+    }
+    if (action.beyond && Object.keys(action.config ?? {}).length > 0) {
+      throw new SentenceFitError(
+        `Step "${action.nodeId}" (${action.beyond.nodeType}) is beyond the sentence and is kept as stored; edit it as a step, not in the sentence.`
+      );
+    }
+  }
+  for (const id of beyondIds) {
+    if (!named.has(id)) {
+      const step = fit.beyond.find((s) => s.nodeId === id)!;
+      throw new SentenceFitError(
+        `The sentence cannot remove step "${id}" (${step.nodeType}): it does not show it. Remove it as a step.`
+      );
+    }
+  }
+
+  // The node an action writes: the stored one when unchanged, else rebuilt
+  // in place (or new).
+  const writeStep = (
+    action: SentenceAction,
+    id: string,
+    y: number
+  ): RuleFlowNode => {
+    const stored = action.nodeId ? baseById.get(action.nodeId) : undefined;
+    if (stored && action.beyond) return stored;
+    if (stored) {
+      const read = flowNodeToSentenceAction(stored);
+      if (sentenceValueOf(read) === sentenceValueOf(action)) return stored;
+      const rebuilt = actionToFlowNode(action, stored.id, y);
+      const sameTarget =
+        rebuilt.type === stored.type &&
+        actionTarget(read) === actionTarget(action);
+      // Pointed at the same target, the step keeps every field the sentence
+      // does not own. Pointed elsewhere, only how it RUNS stays (its error
+      // handling); its label and display fields would name the old target.
+      const kept: Record<string, unknown> = {};
+      const owned = new Set(OWNED_STEP_FIELDS[stored.type] ?? []);
+      for (const [k, v] of Object.entries(stored.data ?? {})) {
+        if (owned.has(k)) continue;
+        if (sameTarget || RUN_STEP_FIELDS.has(k)) kept[k] = v;
+      }
+      return {
+        ...rebuilt,
+        position: stored.position ?? rebuilt.position,
+        data: { ...rebuilt.data, ...kept },
+      };
+    }
+    return actionToFlowNode(action, id, y);
+  };
+
+  const usedIds = new Set(base.nodes.map((n) => n.id));
+  const freshId = (prefix: string): string => {
+    let k = 1;
+    while (usedIds.has(`${prefix}-${k}`)) k += 1;
+    const id = `${prefix}-${k}`;
+    usedIds.add(id);
+    return id;
+  };
+
+  if (!fit.stepsFit) {
+    // Not one line: the steps stay where they are; only a step in place can
+    // change. The sentence must name every step, in the same order.
+    const sent = actions.filter((a) => a.beyond || isActionConfigured(a));
+    const sentIds = sent.map((a) => a.nodeId);
+    const storedIds = fit.steps.map((s) => s.nodeId);
+    if (
+      sentIds.length !== storedIds.length ||
+      sentIds.some((id, i) => id !== storedIds[i])
+    ) {
+      throw new SentenceFitError(
+        `These steps are not one line (${fit.beyond
+          .map((s) => `${s.nodeId}: ${s.reason}`)
+          .join(
+            ", "
+          )}), so the sentence can only change a step in place. Add, remove or reorder steps in the steps editor.`
+      );
+    }
+    const replaced = new Map(
+      sent.map((a) => {
+        const stored = baseById.get(a.nodeId!)!;
+        return [stored.id, writeStep(a, stored.id, stored.position?.y ?? 0)];
+      })
+    );
+    let changed = false;
+    const nodes = base.nodes.map((n) => {
+      const next = replaced.get(n.id) ?? n;
+      if (next !== n) changed = true;
+      return next;
+    });
+    return changed ? { ...base, nodes } : base;
+  }
+
+  // One line: rebuild the line, reusing every stored step and edge that did
+  // not change.
+  const trigger = base.nodes.find((n) => n.type === "trigger")!;
+  const configured = actions.filter(isActionConfigured);
+  const lineNodes = configured.map((action, idx) =>
+    writeStep(
+      action,
+      action.nodeId && baseById.has(action.nodeId)
+        ? action.nodeId
+        : freshId("action"),
+      150 + idx * 150
+    )
+  );
+  const ids = [trigger.id, ...lineNodes.map((n) => n.id)];
+  const storedLine = [trigger.id, ...fit.steps.map((s) => s.nodeId)];
+  const sameLine =
+    ids.length === storedLine.length &&
+    ids.every((id, i) => id === storedLine[i]);
+  const sameNodes = lineNodes.every((n) => n === baseById.get(n.id));
+  if (sameLine && sameNodes) return base;
+  if (sameLine) {
+    // Same line, some step changed: the stored node order and edges stay.
+    const next = new Map(lineNodes.map((n) => [n.id, n]));
+    return { ...base, nodes: base.nodes.map((n) => next.get(n.id) ?? n) };
+  }
+
+  const storedEdges = new Map(
+    base.edges.map((e) => [`${e.source}\u0000${e.target}`, e])
+  );
+  const usedEdgeIds = new Set(base.edges.map((e) => e.id));
+  const edges: RuleFlowEdge[] = [];
+  for (let i = 1; i < ids.length; i += 1) {
+    const source = ids[i - 1]!;
+    const target = ids[i]!;
+    const stored = storedEdges.get(`${source}\u0000${target}`);
+    if (stored) {
+      edges.push(stored);
+      continue;
+    }
+    let k = 1;
+    while (usedEdgeIds.has(`e${k}`)) k += 1;
+    usedEdgeIds.add(`e${k}`);
+    edges.push({ id: `e${k}`, source, target });
+  }
+  return { ...base, nodes: [trigger, ...lineNodes], edges };
 }
 
 export function flowToConditions(

@@ -35,6 +35,7 @@ import {
   loadExpiredRuleIds,
   ruleIdOfAutomation,
 } from "@synap/jobs/workers/automation-trigger-matcher.js";
+import { isReactionFact } from "@synap/jobs/utils/reactions.js";
 import { readEffectTarget } from "./effect-targets.js";
 
 /** The exactly-once key of one rule's run for one move on one target. */
@@ -157,8 +158,11 @@ export const runFlowEffect: TargetedEffect<"run_flow"> = {
         transitionId: t.transitionId,
         subjectType: write.target.subjectType,
         subjectId: write.target.subjectId,
-        from: t.from,
-        to: t.to,
+        // A move's statuses, or the durable fact's type (R4): a fact has no
+        // `from` or `to`.
+        ...(isReactionFact(t)
+          ? { fact: t.type, from: null, to: null }
+          : { from: t.from, to: t.to }),
         userId: t.userId,
         timestamp: new Date().toISOString(),
       },

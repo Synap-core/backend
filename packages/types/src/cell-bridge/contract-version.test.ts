@@ -9,26 +9,55 @@ import { describe, expect, it } from "vitest";
 import { BLOCK_ACTION_SLUGS } from "../actions/index.js";
 import {
   CELL_BRIDGE_CONTRACT_VERSION,
+  CELL_BRIDGE_ERROR_CODES,
   CELL_BRIDGE_LIST_PARAMS,
   COMMAND_BAR_CONTEXT_FIELDS,
+  COMMAND_BAR_MESSAGE_FIELDS,
+  COMMAND_BAR_PAGE_FIELDS,
+  COMMAND_BAR_PAGES_MAX,
+  COMMAND_BAR_HOST_ITEM_FIELDS,
+  COMMAND_BAR_HOST_ITEMS_MAX,
   FRAME_COMMAND_BAR_MESSAGE_TYPES,
   CELL_FRAME_INPUTS,
+  CELL_FRAME_PROPOSED_DECISIONS,
+  CELL_FRAME_PAGE_INIT_FIELDS,
+  CHAT_MENTIONABLE_KINDS,
+  FRAME_CHAT_MESSAGE_TYPES,
+  FRAME_CHAT_PROTOCOL_VERSION,
   CELL_FRAME_PROPOSED_CONTENT_FORMATS,
   CELL_FRAME_PROPOSED_OPS,
   CELL_BRIDGE_LIVE_OPS,
+  CELL_BRIDGE_POD_LENS_OPS,
+  CELL_BRIDGE_SPACE_NARROW_OPS,
+  MAP_SELECTION_TYPES,
   CELL_BRIDGE_PROJECT_FILTER_OPS,
   CELL_BRIDGE_PROJECT_SPACE_OPS,
   CELL_BRIDGE_READ_OPS,
   CELL_BRIDGE_WRITE_OPS,
+  isCellBridgeSynapOnlyReadOp,
   FRAME_CONTEXT_RESULT_TYPE,
   FRAME_OPEN_KINDS,
+  FRAME_OPEN_SLUG_KINDS,
   FRAME_CONTEXT_TYPE,
   FRAME_KIT_LAYER_EMBEDDING,
+  FRAME_BASE_KIT_MIN_CONTRACT,
+  FRAME_MODULE_BASE_KIT,
   FRAME_MODULE_MESSAGE_TYPES,
   FRAME_ROOM_MESSAGE_TYPES,
+  FRAME_DICTATION_MESSAGE_TYPES,
+  FRAME_DICTATE_ACTIONS,
+  FRAME_DICTATION_STATES,
+  FRAME_DICTATED_STATES,
+  FRAME_DICTATED_REASONS,
+  FRAME_DICTATED_MAX,
+  declaresFrameDictation,
   FRAME_ROOM_PROTOCOL_VERSION,
   FRAME_TURN_MESSAGE_TYPES,
   FRAME_TURN_PROTOCOL_VERSION,
+  FRAME_TURN_SEND_FIELDS,
+  FRAME_ROOM_EVENT_KINDS,
+  FRAME_ROOM_EVENT_PROTOCOL_VERSION,
+  FRAME_ROOM_EVENT_TYPE,
   SURFACE_CONTEXT_FIELDS,
 } from "./index.js";
 import {
@@ -76,6 +105,61 @@ import {
  * `chat.members`, the live op
  * `chat.send` and its turn messages (`turn`), and the two size limits
  * (`maxViewBytes`, `maxPackBytes`).
+ * 35 was never released (backend#2016 landed as 38).
+ * 36 adds `proposals.get`, the block actions `approve-proposal` and
+ * `reject-proposal`, and from 36 also the bridge's error codes
+ * (`CELL_BRIDGE_ERROR_CODES`).
+ * 37 adds `chat.channel`'s `includePlace`, the reads `chat.mentionables`
+ * and `chat.search`, the list param `kinds`, the live op `chat.markRead`,
+ * and from 37 also the page cell's init fields (`pageInit`), the read-mark
+ * messages (`chat`) and the kinds the composer's menus name
+ * (`mentionableKinds`).
+ * 38 adds the command bar's show message fields (`commandBarMessage`:
+ * `open`, `context` and the handed words `query`).
+ * 39 adds the palette brain's reads (`search.records` `viewTypes` and its
+ * list param, `query.understand`, `intelligence.commands`), its writes
+ * (`start_session`, `create_rule`, `run_command`) and the open kinds
+ * `channel` and `project`; from 39 also the reads a command bar's host may
+ * stamp pod-wide (`podLensOps`) and the kinds a frame opens by slug
+ * (`openSlugKinds`).
+ * 40 adds `data.spaces` and the `space` param of `data.kinds` and
+ * `data.map`; from 40 also the ops a frame narrows to one space
+ * (`spaceNarrowOps`) and the map selection's types (`mapSelectionTypes`).
+ * 41 adds the show message's `pages` (`commandBarMessage`) and from 41 also a
+ * page's fields and the most pages a show carries (`commandBarPage`).
+ * 42 changes `engine.map`'s answer (each automation's `autonomy`, `produces`,
+ * `creates`) and adds the `river` map selection (`mapSelectionTypes`).
+ * 43 changes `sessions.get`'s answer (`process`), not the tables: its
+ * shape is 42's.
+ * 46 adds the live room's host message (`roomEvent`: its version, its type
+ * and its kinds, `room-events.ts`); 44 and 45 were held for lanes E and R1
+ * and never released.
+ * 48 lets a frame ask the module door for the base kit, and the shared frame
+ * host stamps the contract it answers on every init (`baseKit`:
+ * the module's name, the first contract that serves it, `hostContract`).
+ * 47 was never released (held for lane E, which landed as 49).
+ * 49 adds the read `sessions.room` and the block action `stop-session`.
+ * 50 adds the room's doors: the reads `chat.reactions` (and its list param
+ * `messageIds`), `chat.branches`, `chat.proposals`, `chat.slashables`,
+ * `users.me`, `files.image`, `chat.channel`'s `includeBranches`, the room's
+ * block actions and `attest-ask`, the write `attach_file` and the open
+ * kinds `run` and `agent`.
+ * 51 adds the palette door, the read `palette.search` (one of the pod-wide
+ * lens ops and of the ops a project's page reads once).
+ * 52 adds the command bar's dictation (its messages, `commandBar`, and the
+ * show's `dictation`, `commandBarMessage`).
+ * 53 adds a send's fields (`turnSend`: `channelId` and `newConversation`,
+ * a frame's new conversation).
+ * 54 adds the input `proposed-edit` (`inputs`) and, from 54, the decision
+ * words an edit's frame posts (`proposedDecisions`).
+ * 55 is the view narrow (its params live in the read ops already hashed).
+ * 57 adds a microphone for any module frame (`dictation`: the three
+ * messages, the actions, states, reasons and the text's limit, and the live
+ * op `dictate`, which `live` already carries).
+ * 58 adds the reads of the command bar at rest (`attention.needsYouCount`,
+ * `resources.recentOpened`, `launcher.get`).
+ * 59 adds the show message's `items`, the frame's item message and from 59
+ * also an item's fields and the most items a show carries (`commandBarItem`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -111,6 +195,32 @@ const RECORDED_SHAPES: Record<number, string> = {
   32: "eb7601d559a471eb92097e8d0c0c8410f6b90b66bb10d5300c2834034c3af314",
   33: "f55b3459365dfe51b6f77c036d7c107b15474fbaa5581b0b38e94e56400626bd",
   34: "fb860971cad9b05a4d2b0ab0df77d6642a1d7158da6e2aa973e29075c7ca0123",
+  36: "0934c1b004b9bdc0f7022aecfa57c19bd30b06eb48f670febeab27b9dc42f550",
+  37: "cf400c7129077f1515881bb7f2b29282e54c0a295bbb6e0f91107cfd53276b7b",
+  38: "d555884fd82f93ef9af8ce8fadf9a5f3ca79a2d68df5f3346daee18653115c29",
+  39: "a01d00bf86f69fcf5040a658f7b5007311b8893635f74b8fdc49a4915f2506d4",
+  40: "5b5e7db68635696fabe7589a99023f1787761f6a781968a4d705430995c1a303",
+  41: "eb94deef8671906c8a84b91d68b0c2267c585877183736a5d3591eeb26a9213f",
+  42: "16d972a1ff3b90976e28f53cbb0cfd3d730d6c33ede1ed0f5b49244dd659996d",
+  43: "16d972a1ff3b90976e28f53cbb0cfd3d730d6c33ede1ed0f5b49244dd659996d",
+  46: "6f34833e0a5ce9866e427c5262b4fd8c67cb15db5ab8f67445b0c58f50f71cf7",
+  48: "4595a3daf1e708ef1f0555ce1ebab3e9e991458aa0f5720a0914305cdeedce21",
+  49: "119a3d0beea24cb5afba2b5978588bec3805f92a45fc747d217d085d94118795",
+  50: "2429a9fd0889b33c9d74d7919e31ee5dcb17020cb19be6161b01e44c629c756f",
+  51: "202c857f930a0e591c7b29a097fd68531456620cbf75461aa1ee9b7b369738a8",
+  52: "10044fa41d0def44ae5e2d0fb33f968c03cfa1271e0b678975638f89ec30e0be",
+  53: "d7b62916e0e03ef121f3b4ec34bbbbf6489d79bf19829b7187d59d432b28a81a",
+  // 54: recorded from CI's first run (the Mac runs no tests): replace with the
+  // hash the shape test prints.
+  54: "363b76b585e3fb98a88686a2355ea0fb1809b1480a88da3cc1b0cacc5d5def8b",
+  // 55: recorded from the devbox run (viewnarrow55; the Mac runs no tests).
+  55: "35ffcbcd2b6a053e174a1293e0ac4b51fc92ca703ae6a2009326138b16c854b0",
+  // 57: recorded from CI's run of this test on 7aaa61b2 (the Mac runs no tests).
+  57: "a0bc716625dd153b9c0b37ba74078664990c870b14e10025140556fbd8353438",
+  // 58: the test's own shape code run with tsx on the merge (the Mac runs no tests).
+  58: "28b16290b6214e4ab7f48db8df6f818d3800cbc32c37e02bd2d05dfcad1f9b1e",
+  // 59: the test's own shape code run with tsx on the merge (the Mac runs no tests).
+  59: "367bfcf2fd389a3bb411a9d2b0e18a683a8c0fb00ed6f61bcd261e15aeeb73e5",
 };
 
 describe("the frame contract's version", () => {
@@ -131,6 +241,7 @@ describe("the frame contract's version", () => {
           openKinds: FRAME_OPEN_KINDS,
           inputs: CELL_FRAME_INPUTS,
           proposedOps: CELL_FRAME_PROPOSED_OPS,
+          proposedDecisions: CELL_FRAME_PROPOSED_DECISIONS,
           kitLayerEmbedding: FRAME_KIT_LAYER_EMBEDDING,
           proposedContent: CELL_FRAME_PROPOSED_CONTENT_FORMATS,
           modules: FRAME_MODULE_MESSAGE_TYPES,
@@ -145,6 +256,39 @@ describe("the frame contract's version", () => {
             ...COMMAND_BAR_CONTEXT_FIELDS,
           ],
           blockActions: BLOCK_ACTION_SLUGS,
+          errorCodes: CELL_BRIDGE_ERROR_CODES,
+          pageInit: CELL_FRAME_PAGE_INIT_FIELDS,
+          chat: [FRAME_CHAT_PROTOCOL_VERSION, ...FRAME_CHAT_MESSAGE_TYPES],
+          mentionableKinds: CHAT_MENTIONABLE_KINDS,
+          commandBarMessage: COMMAND_BAR_MESSAGE_FIELDS,
+          podLensOps: [...CELL_BRIDGE_POD_LENS_OPS].sort(),
+          openSlugKinds: FRAME_OPEN_SLUG_KINDS,
+          spaceNarrowOps: [...CELL_BRIDGE_SPACE_NARROW_OPS].sort(),
+          mapSelectionTypes: MAP_SELECTION_TYPES,
+          commandBarPage: [...COMMAND_BAR_PAGE_FIELDS, COMMAND_BAR_PAGES_MAX],
+          roomEvent: [
+            FRAME_ROOM_EVENT_PROTOCOL_VERSION,
+            FRAME_ROOM_EVENT_TYPE,
+            ...FRAME_ROOM_EVENT_KINDS,
+          ],
+          baseKit: [
+            FRAME_MODULE_BASE_KIT,
+            FRAME_BASE_KIT_MIN_CONTRACT,
+            "hostContract",
+          ],
+          turnSend: FRAME_TURN_SEND_FIELDS,
+          dictation: [
+            ...FRAME_DICTATION_MESSAGE_TYPES,
+            ...FRAME_DICTATE_ACTIONS,
+            ...FRAME_DICTATION_STATES,
+            ...FRAME_DICTATED_STATES,
+            ...FRAME_DICTATED_REASONS,
+            FRAME_DICTATED_MAX,
+          ],
+          commandBarItem: [
+            ...COMMAND_BAR_HOST_ITEM_FIELDS,
+            COMMAND_BAR_HOST_ITEMS_MAX,
+          ],
         })
       )
       .digest("hex");
@@ -176,13 +320,25 @@ describe("the frame contract's version", () => {
 
   it("is at least 9 from the proposed input on (a cell declares it, only then its init carries it)", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(9);
-    expect(CELL_FRAME_INPUTS).toEqual(["proposed"]);
+    expect(CELL_FRAME_INPUTS).toEqual(["proposed", "proposed-edit"]);
     expect(CELL_FRAME_PROPOSED_OPS).toEqual([
       "create",
       "update",
       "delete",
       "move",
     ]);
+  });
+
+  it("is at least 54 from the proposed edit on (a document change drawn in its own editor, decided at the hunk)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(54);
+    expect(CELL_FRAME_INPUTS).toContain("proposed-edit");
+    expect(CELL_FRAME_PROPOSED_DECISIONS).toEqual(["accept", "reject"]);
+  });
+
+  it("is at least 59 from host items on (the bar draws the host's own places and actions)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(59);
+    expect(COMMAND_BAR_MESSAGE_FIELDS).toContain("items");
+    expect(FRAME_COMMAND_BAR_MESSAGE_TYPES).toContain("synap:command-bar:item");
   });
 
   it("is at least 29 from the count door on (entities.count: the list's params, no page)", () => {
@@ -210,6 +366,136 @@ describe("the frame contract's version", () => {
       fingerprint: "string!",
     });
     expect(CELL_BRIDGE_READ_OPS["sessions.ask"]).toEqual(["id", "slot"]);
+  });
+
+  it("is at least 36 from the proposal card on (proposals.get, approve and reject in place, the bridge's error codes)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(36);
+    expect(CELL_BRIDGE_READ_OPS["proposals.get"]).toEqual(["id"]);
+    expect(BLOCK_ACTION_SLUGS).toEqual(
+      expect.arrayContaining(["approve-proposal", "reject-proposal"])
+    );
+    expect(CELL_BRIDGE_ERROR_CODES).toEqual([
+      "NOT_FOUND",
+      "FORBIDDEN",
+      "BAD_REQUEST",
+      "FRAME_READ_UNDECLARED",
+    ]);
+  });
+
+  it("is at least 37 from a channel's page on (page cell init, the room's place, @ and #, search, read mark)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(37);
+    expect(CELL_FRAME_PAGE_INIT_FIELDS).toEqual(["placement", "hostInset"]);
+    // 37's params of `chat.channel`; 50 adds `includeBranches` after them.
+    expect(CELL_BRIDGE_READ_OPS["chat.channel"].slice(0, 3)).toEqual([
+      "channelId",
+      "includeContext",
+      "includePlace",
+    ]);
+    expect(CELL_BRIDGE_READ_OPS["chat.mentionables"]).toEqual([
+      "channelId",
+      "query",
+      "kinds",
+      "limit",
+    ]);
+    expect(CELL_BRIDGE_READ_OPS["chat.search"]).toEqual([
+      "channelId",
+      "query",
+      "limit",
+    ]);
+    expect(CELL_BRIDGE_LIST_PARAMS.has("kinds")).toBe(true);
+    expect(Object.keys(CELL_BRIDGE_LIVE_OPS)).toContain("chat.markRead");
+    expect(FRAME_CHAT_MESSAGE_TYPES).toEqual([
+      "synap:chat:read",
+      "synap:chat:read:done",
+    ]);
+  });
+
+  it("is at least 40 from the Data map's bubbles (data.spaces, a read narrowed to one space, a space selected)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(40);
+    expect(CELL_BRIDGE_READ_OPS["data.spaces"]).toEqual([]);
+    expect(CELL_BRIDGE_READ_OPS["data.kinds"]).toContain("space");
+    expect(CELL_BRIDGE_READ_OPS["data.map"]).toContain("space");
+    expect([...CELL_BRIDGE_SPACE_NARROW_OPS].sort()).toEqual([
+      "data.kinds",
+      "data.map",
+    ]);
+    expect(MAP_SELECTION_TYPES).toContain("space");
+  });
+
+  it("is at least 39 from the palette brain on (view types, understanding, AI commands, three writes, pod-wide searches)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(39);
+    expect(CELL_BRIDGE_READ_OPS["search.records"]).toContain("viewTypes");
+    expect(CELL_BRIDGE_LIST_PARAMS.has("viewTypes")).toBe(true);
+    expect(CELL_BRIDGE_READ_OPS["query.understand"]).toEqual(["query"]);
+    expect(CELL_BRIDGE_READ_OPS["intelligence.commands"]).toEqual(["limit"]);
+    expect(CELL_BRIDGE_WRITE_OPS.start_session).toEqual({ goal: "text!" });
+    expect(CELL_BRIDGE_WRITE_OPS.create_rule).toEqual({
+      text: "text!",
+      scope: "string",
+    });
+    expect(CELL_BRIDGE_WRITE_OPS.run_command).toEqual({
+      commandId: "uuid!",
+      argumentValues: "object",
+    });
+    expect(FRAME_OPEN_KINDS).toEqual(
+      expect.arrayContaining(["channel", "project"])
+    );
+    expect(FRAME_OPEN_SLUG_KINDS).toEqual(["kind"]);
+    // 39's two searches; 51 adds `palette.search`.
+    expect([...CELL_BRIDGE_POD_LENS_OPS].sort()).toEqual([
+      "find.things",
+      "palette.search",
+      "search.records",
+    ]);
+  });
+
+  it("is at least 49 from a session's room cards on (sessions.room, Stop a child's run)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(49);
+    expect(CELL_BRIDGE_READ_OPS["sessions.room"]).toEqual(["channelId"]);
+    expect(BLOCK_ACTION_SLUGS).toContain("stop-session");
+  });
+
+  it("is at least 50 from the room's doors on (reactions, threads, requests, the / menu, who I am, images, the room's actions, attachments)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(50);
+    expect(CELL_BRIDGE_READ_OPS["chat.channel"]).toContain("includeBranches");
+    expect(CELL_BRIDGE_READ_OPS["chat.reactions"]).toEqual(["messageIds"]);
+    expect(CELL_BRIDGE_LIST_PARAMS.has("messageIds")).toBe(true);
+    expect(CELL_BRIDGE_READ_OPS["chat.branches"]).toEqual(["channelId"]);
+    expect(CELL_BRIDGE_READ_OPS["chat.pins"]).toEqual(["channelId"]);
+    expect(CELL_BRIDGE_READ_OPS["chat.proposals"]).toEqual([
+      "channelId",
+      "status",
+      "limit",
+    ]);
+    expect(CELL_BRIDGE_READ_OPS["chat.slashables"]).toEqual(["limit"]);
+    expect(CELL_BRIDGE_READ_OPS["users.me"]).toEqual([]);
+    expect(CELL_BRIDGE_READ_OPS["files.image"]).toEqual(["id"]);
+    expect(CELL_BRIDGE_READ_OPS["sessions.outputs"]).toEqual(["id"]);
+    expect(CELL_BRIDGE_READ_OPS["chat.memberCandidates"]).toEqual([
+      "channelId",
+    ]);
+    for (const a of [
+      "react-to-message",
+      "pin-message",
+      "unpin-message",
+      "edit-message",
+      "delete-message",
+      "start-thread",
+      "answer-route-choice",
+      "settle-relayed-answer",
+      "trigger-automation",
+      "add-room-member",
+      "remove-room-member",
+      "bind-room",
+    ])
+      expect(BLOCK_ACTION_SLUGS).toContain(a);
+    expect(BLOCK_ACTION_SLUGS).toContain("attest-ask");
+    expect(FRAME_OPEN_KINDS).toEqual(expect.arrayContaining(["run", "agent"]));
+    expect(CELL_BRIDGE_WRITE_OPS.attach_file).toEqual({
+      fileName: "string!",
+      mimeType: "string!",
+      data: "base64!",
+    });
   });
 
   it("is at least 18 from the project filter on (each op classified: narrowed, unaffected or refused)", () => {
@@ -249,5 +535,63 @@ describe("the frame contract's version", () => {
     ] as const) {
       expect(CELL_BRIDGE_PROJECT_FILTER_OPS[op]).toBe("refused");
     }
+  });
+});
+
+describe("the frame contract at 51", () => {
+  it("is at least 51 from the palette door on (palette.search: one read, kinds and view types as lists, pod-wide for the bar)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(51);
+    expect(CELL_BRIDGE_READ_OPS["palette.search"]).toEqual([
+      "query",
+      "kinds",
+      "viewTypes",
+      "limit",
+    ]);
+    expect(CELL_BRIDGE_LIST_PARAMS.has("kinds")).toBe(true);
+    expect(CELL_BRIDGE_LIST_PARAMS.has("viewTypes")).toBe(true);
+    expect(CELL_BRIDGE_PROJECT_FILTER_OPS["palette.search"]).toBe("refused");
+  });
+});
+
+describe("the frame contract at 55", () => {
+  it("is at least 55 from the view narrow on (views.execute takes search and statuses, lifecycle.board takes search)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(55);
+    expect(CELL_BRIDGE_READ_OPS["views.execute"]).toEqual([
+      "id",
+      "limit",
+      "offset",
+      "search",
+      "statuses",
+    ]);
+    expect(CELL_BRIDGE_READ_OPS["lifecycle.board"]).toContain("search");
+    expect(CELL_BRIDGE_LIST_PARAMS.has("statuses")).toBe(true);
+  });
+});
+
+describe("the frame contract at 57", () => {
+  it("is at least 57 from the frame dictation on (the live op dictate, three messages)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(57);
+    expect(Object.keys(CELL_BRIDGE_LIVE_OPS)).toContain("dictate");
+    expect(FRAME_DICTATION_MESSAGE_TYPES).toEqual([
+      "synap:dictation",
+      "synap:dictation:ask",
+      "synap:dictate",
+      "synap:dictated",
+    ]);
+    expect(declaresFrameDictation([{ op: "dictate" }])).toBe(true);
+  });
+});
+
+describe("the frame contract at 58", () => {
+  it("is at least 58 from the command bar at rest on (the person's three reads; what they opened and pinned is Synap-only)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(58);
+    expect(CELL_BRIDGE_READ_OPS["attention.needsYouCount"]).toEqual([]);
+    expect(CELL_BRIDGE_READ_OPS["resources.recentOpened"]).toEqual([
+      "limit",
+      "kinds",
+    ]);
+    expect(CELL_BRIDGE_READ_OPS["launcher.get"]).toEqual([]);
+    expect(isCellBridgeSynapOnlyReadOp("resources.recentOpened")).toBe(true);
+    expect(isCellBridgeSynapOnlyReadOp("launcher.get")).toBe(true);
   });
 });

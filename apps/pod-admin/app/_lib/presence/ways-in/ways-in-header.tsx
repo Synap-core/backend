@@ -6,25 +6,30 @@
  * `enforce` keeps, and the one sentence that says what that means. A failed
  * count is said, with Try again; it never reads as "none".
  */
-import { Button } from "@heroui/react";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { en, fr } from "./copy";
 import { useWaysIn } from "./use-ways-in";
 import { WAYS_IN_ANCHOR, waysInMark } from "./ways-in-model";
+import { ResourceRowError } from "../../../(admin)/components/resource-row";
 
 const CATALOGS = { en, fr };
 
-export function WaysInHeader() {
+/** `headingLevel`: h2 on a page of its own, h3 inside a step that has its own h2. */
+export function WaysInHeader({
+  headingLevel: Heading = "h2",
+}: {
+  headingLevel?: "h2" | "h3";
+}) {
   const t = useT(CATALOGS);
   const { state, retry } = useWaysIn();
   const mark = waysInMark(state);
   return (
     <header id={WAYS_IN_ANCHOR} className="flex scroll-mt-6 flex-col gap-1">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-[15px] font-semibold text-foreground">
+        <Heading className="text-[15px] font-semibold text-foreground">
           {t("waysIn.title")}
-        </h2>
+        </Heading>
         {mark ? (
           <StatusPill
             kind={mark.tone}
@@ -34,14 +39,11 @@ export function WaysInHeader() {
       </div>
       <p className="text-[13px] text-foreground/65">{t("waysIn.hint")}</p>
       {state.kind === "failed" ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <p role="alert" className="text-[12.5px] text-status-down">
-            {t("waysIn.failed")}
-          </p>
-          <Button size="sm" variant="flat" radius="md" onPress={retry}>
-            {t("waysIn.retry")}
-          </Button>
-        </div>
+        <ResourceRowError
+          compact
+          message={t("waysIn.failed")}
+          onRetry={retry}
+        />
       ) : mark ? (
         <p
           className={

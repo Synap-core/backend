@@ -71,6 +71,7 @@ import {
   type PodSetting,
   type SettingState,
 } from "./pod-defaults-model";
+import { ResourceRowError } from "../../../components/resource-row";
 
 const CATALOGS = { en, fr };
 
@@ -194,15 +195,12 @@ export function PodDefaults() {
             />
           ))
         ) : switchable.isError ? (
-          <li className="flex min-h-14 items-center gap-2 px-3 py-2 text-[12px] text-status-down">
-            {t("podDefaults.switchesFailed")}
-            <button
-              type="button"
-              className="min-h-10 font-medium text-primary underline-offset-2 hover:underline"
-              onClick={() => void switchable.refetch()}
-            >
-              {t("retry")}
-            </button>
+          <li className="flex min-h-14 items-center px-3 py-2">
+            <ResourceRowError
+              compact
+              message={t("podDefaults.switchesFailed")}
+              onRetry={() => void switchable.refetch()}
+            />
           </li>
         ) : (
           <li className="px-3 py-2">
@@ -230,16 +228,11 @@ export function PodDefaults() {
           {t("podDefaults.floors")}
         </p>
         {floors.isError ? (
-          <p className="text-[12px] text-status-down">
-            {t("podDefaults.floorsFailed")}{" "}
-            <button
-              type="button"
-              className="font-medium text-primary underline-offset-2 hover:underline"
-              onClick={() => void floors.refetch()}
-            >
-              {t("retry")}
-            </button>
-          </p>
+          <ResourceRowError
+            compact
+            message={t("podDefaults.floorsFailed")}
+            onRetry={() => void floors.refetch()}
+          />
         ) : floors.data ? (
           <ul className="flex flex-col gap-0.5 text-[12px] text-foreground/65">
             {floorsStillAsking(floors.data.alwaysPropose, switchable).map(
@@ -293,16 +286,11 @@ function DialRow({
           </span>
         </span>
         {state.kind === "failed" ? (
-          <span className="flex shrink-0 items-center gap-2 text-[12px] text-status-down">
-            {t("podDefaults.failed")}
-            <button
-              type="button"
-              className="min-h-10 font-medium text-primary underline-offset-2 hover:underline"
-              onClick={onRetry}
-            >
-              {t("retry")}
-            </button>
-          </span>
+          <ResourceRowError
+            compact
+            message={t("podDefaults.failed")}
+            onRetry={onRetry}
+          />
         ) : state.kind === "loading" ? (
           <div className="h-6 w-11 shrink-0 rounded-full bg-foreground/10 shimmer-pulse" />
         ) : (
@@ -354,16 +342,11 @@ function SettingRow({
         {words.label}
       </span>
       {state.kind === "failed" ? (
-        <span className="flex shrink-0 items-center gap-2 text-[12px] text-status-down">
-          {t("podDefaults.failed")}
-          <button
-            type="button"
-            className="min-h-10 font-medium text-primary underline-offset-2 hover:underline"
-            onClick={onRetry}
-          >
-            {t("retry")}
-          </button>
-        </span>
+        <ResourceRowError
+          compact
+          message={t("podDefaults.failed")}
+          onRetry={onRetry}
+        />
       ) : state.kind === "loading" ? (
         <div className="h-6 w-16 shrink-0 rounded bg-foreground/10 shimmer-pulse" />
       ) : (
@@ -503,16 +486,11 @@ function ChoiceRow({
         )}
       </span>
       {state.kind === "failed" ? (
-        <span className="flex shrink-0 items-center gap-2 text-[12px] text-status-down">
-          {t("podDefaults.failed")}
-          <button
-            type="button"
-            className="min-h-10 font-medium text-primary underline-offset-2 hover:underline"
-            onClick={onRetry}
-          >
-            {t("retry")}
-          </button>
-        </span>
+        <ResourceRowError
+          compact
+          message={t("podDefaults.failed")}
+          onRetry={onRetry}
+        />
       ) : state.kind === "loading" ? (
         <div className="h-6 w-16 shrink-0 rounded bg-foreground/10 shimmer-pulse" />
       ) : (

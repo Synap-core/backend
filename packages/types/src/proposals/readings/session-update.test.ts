@@ -108,6 +108,27 @@ describe("sessionUpdateView", () => {
     expect(v.withdraws).toEqual(["Screenshots of the page"]);
   });
 
+  it("reads the agent's reason for a withdrawal, and only beside a withdrawal", () => {
+    const v = sessionUpdateView(
+      {
+        retireOutput: "screenshots",
+        retireReason: "  Superseded by the video  ",
+      },
+      null
+    )!;
+    expect(v.retireReason).toBe("Superseded by the video");
+    // A reason with nothing withdrawn says nothing: no orphan line.
+    expect(
+      sessionUpdateView({ retireReason: "why", progress: 10 }, null)
+    ).not.toHaveProperty("retireReason");
+    // No reason, no key: the card has nothing to draw.
+    expect(
+      sessionUpdateView({ retireOutput: "screenshots" }, null)
+    ).not.toHaveProperty("retireReason");
+    // The reading owns the key, so it is never drawn as a raw field too.
+    expect(SESSION_UPDATE_KEYS.has("retireReason")).toBe(true);
+  });
+
   it("carries the step's and the outputs' KEYS, so a surface places them on the session by key (D1)", () => {
     const v = sessionUpdateView(
       {
@@ -172,6 +193,26 @@ describe("sessionUpdateView", () => {
     expect(SESSION_UPDATE_KEYS.has("addAgentId")).toBe(true);
     expect(SESSION_UPDATE_KEYS.has("removeAgentId")).toBe(true);
     expect(SESSION_UPDATE_KEYS.has("agentName")).toBe(true);
+  });
+
+  it("a REASSIGN (both halves in one request) reads as the hand-off, naming who it replaces", () => {
+    const v = sessionUpdateView(
+      {
+        id: "s1",
+        addAgentId: "a2",
+        agentName: "Codex",
+        removeAgentId: "a1",
+        removedAgentName: "Claude Code",
+      },
+      null
+    );
+    expect(v?.roster).toEqual({
+      change: "added",
+      agentId: "a2",
+      agentName: "Codex",
+      replaces: { agentId: "a1", agentName: "Claude Code" },
+    });
+    expect(SESSION_UPDATE_KEYS.has("removedAgentName")).toBe(true);
   });
 
   it("nothing it owns: null", () => {

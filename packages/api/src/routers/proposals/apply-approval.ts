@@ -41,12 +41,17 @@ import {
   UNDECIDED_PROPOSAL_STATUSES,
   canTransitionProposal,
   APPLIED_PROPOSAL_STATUSES,
+  listUndeliveredOwedOf,
+  proposalReviewFactType,
 } from "@synap/database";
 import { proposals } from "@synap/database/schema";
 import { resolveDailyWriteCeiling } from "@synap/database/agent-governance";
 import { markProposalNotificationsActioned } from "../../notifications/mark-proposal-notifications-actioned.js";
 import type { PropertyDecisionMap } from "@synap/database";
-import { storedSessionSource } from "@synap/database";
+import {
+  storedSessionSource,
+  proposalProjectExplicitOnly,
+} from "@synap/database";
 import type { StoredProposalData } from "@synap-core/types";
 import {
   isDocumentContentProposalData,
@@ -76,7 +81,10 @@ import {
 } from "./failure-classification.js";
 import { recordProposalFault } from "../../services/server-faults/record.js";
 import { assertFreshAuthentication } from "../../utils/device-session.js";
-import { assertPresenceForApproval } from "../../services/presence/gate.js";
+import {
+  assertPresenceForApproval,
+  type ApprovalSetProof,
+} from "../../services/presence/gate.js";
 import type { PresenceProof } from "@synap-core/types/presence";
 import {
   redactDeepForStorage,
@@ -149,7 +157,7 @@ import { entitiesRouter as regularEntitiesRouter } from "../entities.js";
 import { relationsRouter } from "../relations.js";
 import { emitChatEvent } from "../../utils/chat-realtime-broadcast.js";
 import { SERVER_CONVERSATION_EVENTS } from "../../realtime/socket-events.js";
-import { emitSideEffects, getBoss } from "@synap/events";
+import { dispatchOwed, getBoss, oweEvent } from "@synap/events";
 import { messages } from "@synap/database/schema";
 import { getDefaultActiveService } from "../../utils/intelligence-routing.js";
 import {
@@ -200,6 +208,7 @@ async function stampProjectMembership(
     explicitProjectId: proposal.projectId,
     sessionId: proposal.sessionId,
     sessionSource: storedSessionSource(proposal.data),
+    explicitOnly: proposalProjectExplicitOnly(proposal.data),
   });
   if (!placement.projectId) return;
   for (const entityId of entityIds) {
@@ -226,6 +235,12 @@ export function emitProposalReviewed(
   // A one-shot run moves with its draft's decision (approved → completed,
   // discarded → cancelled), whichever door decided it.
   void settleGenerateRunOnDecision(proposalId, status);
+  // The review's fact (`proposal.approved` / `.rejected.completed`) was OWED
+  // by the move itself (`transitionProposal`, same statement), pod-wide ones
+  // too: delivered here, inline.
+  if (status === "approved" || status === "rejected") {
+    void deliverOwedReview(proposalId, status);
+  }
   // A null-workspace (pod-wide) proposal still needs its reviewed event so the
   // bell clears — route it to the user's room instead of a workspace room.
   // Workspace is an optional lens, never a delivery requirement.
@@ -246,18 +261,6 @@ export function emitProposalReviewed(
     markProposalNotificationsActioned([proposalId]);
     return;
   }
-  // Automation side-effects (proposal.approved/rejected.completed) are
-  // workspace-scoped triggers; only emit them when a workspace is present.
-  if (workspaceId) {
-    emitSideEffects({
-      subjectType: "proposal",
-      action: status,
-      subjectId: proposalId,
-      userId: userId ?? "",
-      workspaceId,
-      data: { proposalStatus: status },
-    });
-  }
   // Mark the corresponding notification as actioned (fire-and-forget)
   markProposalNotificationsActioned([proposalId]);
   // Notify the originating channel so waiting agents can continue (fire-and-forget)
@@ -265,6 +268,36 @@ export function emitProposalReviewed(
   // A pause that waits on this decision (`until.moves: proposal:<id>`) is
   // checked by hold-resume on the proposal's transition, which every move
   // owes (an expiry and a withdrawal too): one check per move, not two.
+}
+
+/**
+ * Deliver the review fact `transitionProposal` owed with the move, right
+ * after it (durable events W-d, E-β2). The move's statement does not hand
+ * the outbox row's id back, so it is read by its subject and type, bounded
+ * to the last minutes. Never throws, and never the floor: a fact this misses
+ * (a crash, a failed read) stays owed and the outbox sweeper delivers it
+ * within a minute. Not awaited by `emitProposalReviewed`, a synchronous
+ * helper with ~150 callers: the fact is durable already, only its latency
+ * rides on this.
+ */
+export async function deliverOwedReview(
+  proposalId: string,
+  status: "approved" | "rejected"
+): Promise<number> {
+  try {
+    const ids = await listUndeliveredOwedOf(
+      db,
+      `proposal:${proposalId}`,
+      proposalReviewFactType(status)
+    );
+    return ids.length > 0 ? await dispatchOwed(ids) : 0;
+  } catch (err) {
+    logger.warn(
+      { err, proposalId, status },
+      "review fact not delivered inline — left owed for the sweeper"
+    );
+    return 0;
+  }
 }
 
 /**
@@ -628,14 +661,22 @@ export async function applyProposalApproval(args: {
    * (`services/presence/gate.ts`); ignored for an everyday one.
    */
   presence?: PresenceProof | null;
+  /**
+   * ONE proof the batch door verified for a set of approvals, when it covers
+   * THIS one (`setProofCovers`, decision d3bf0b7b). Only `batchApprove`
+   * passes it.
+   */
+  presenceSet?: ApprovalSetProof | null;
   /** Which door approves, for the presence audit. */
   door?: string;
   /**
    * The ONE door that checked the proof itself, for a request it decides in
    * the same call (the OAuth consent's `app/connect`, W3 slice 2). Nothing
    * else may pass it: the tripwire `presence-gate-every-door` pins its callers.
+   * `oauth.podApproved`: the same door, for an app a pod admin approved for
+   * the whole pod; the admin's approval was the setup act (consent.ts).
    */
-  presenceChecked?: "oauth.consent";
+  presenceChecked?: "oauth.consent" | "oauth.podApproved";
   /**
    * The approval also sets the run mode the person ticked ("allow without
    * review" on an agent-made verb, `services/governance/verb-allow.ts`): the
@@ -666,13 +707,17 @@ export async function applyProposalApproval(args: {
   // Proof of presence (W3): a sensitive approval needs the person's fresh
   // signature over a challenge naming THIS proposal — before anything applies,
   // and before a large graph is handed to the background job.
-  if (args.presenceChecked !== "oauth.consent") {
+  if (
+    args.presenceChecked !== "oauth.consent" &&
+    args.presenceChecked !== "oauth.podApproved"
+  ) {
     await assertPresenceForApproval({
       userId: args.userId,
       proposal: args.proposal,
       proof: args.presence,
       door: args.door ?? "applyProposalApproval",
       ...(args.setsActionMode ? { setsActionMode: true } : {}),
+      ...(args.presenceSet ? { setProof: args.presenceSet } : {}),
     });
   }
 
@@ -835,6 +880,30 @@ export async function completeProposalApproval(
         expectedLabel: readProposalExpectedLabel(args.proposal.data),
         expectedKey: readProposalExpectedKey(args.proposal.data),
       });
+      // A FILE an agent attached to another thing while working here is also
+      // what this session MADE (decision 79eb0b7b, L3): the attach door
+      // records its document when it applies at once (`agent-upload.ts`), so
+      // the approved attach records it too. Above, the session got the thing
+      // the file was attached TO; without this its own "Made" never shows the
+      // file. Same non-fatal contract; the insert is keyed, so a re-run heals.
+      const attachedFile = stagedSourceBlobFrom(
+        proposalPatchOf(args.proposal.data)
+      );
+      if (attachedFile) {
+        await recordSessionArtifact({
+          sessionId: args.proposal.sessionId,
+          workspaceId: args.ctx.workspaceId ?? null,
+          userId: args.userId,
+          kind: "document",
+          refId: attachedFile.documentId,
+          title: attachedFile.filename ?? approvedOutputTitle(args.proposal),
+          agentUserId: args.ctx.agentUserId ?? null,
+          // The slot the attach was filed against names the FILE (the
+          // immediate attach records it with the same claim).
+          expectedLabel: readProposalExpectedLabel(args.proposal.data),
+          expectedKey: readProposalExpectedKey(args.proposal.data),
+        });
+      }
     } catch (err) {
       logger.warn(
         { err, proposalId: args.proposal.id },
@@ -877,11 +946,20 @@ export function assertProposalMayBeApproved(proposal: {
 }): void {
   const status = proposal.status as ProposalStatus | null | undefined;
   if (!status || canTransitionProposal(status, ProposalStatus.APPROVED)) return;
+  throw alreadyDecidedApprovalError(status);
+}
+
+/**
+ * THE refusal of approving a request someone already decided (CONFLICT): the
+ * status door's (`assertProposalMayBeApproved`) and an in-place approval's
+ * (`proposals.approve` `requireUndecided`), one sentence.
+ */
+export function alreadyDecidedApprovalError(status: string): TRPCError {
   const reopen =
     status === ProposalStatus.REJECTED || status === ProposalStatus.REVERTED
       ? " Reopen it first."
       : "";
-  throw new TRPCError({
+  return new TRPCError({
     code: "CONFLICT",
     message: `This proposal was already decided (${resolveStatusLabel(status)}), so it cannot be approved.${reopen}`,
   });
@@ -946,6 +1024,15 @@ export async function assertApprovalLanded(
  * The stored title of the session output an approval records: the slot claim,
  * else the name the proposal gives its target, else "Untitled output".
  */
+/**
+ * The stored patch of a proposal: request-shaped (`data.data`) first, flat for
+ * proposals filed before that shape (the entity executors read it the same way).
+ */
+function proposalPatchOf(data: unknown): unknown {
+  if (!data || typeof data !== "object") return undefined;
+  return (data as { data?: unknown }).data ?? data;
+}
+
 function approvedOutputTitle(proposal: Proposal): string {
   const label = readProposalExpectedLabel(proposal.data);
   if (label) return label;
@@ -1063,7 +1150,13 @@ async function applyProposalApprovalInner(
       // `Context.agentUserId` already exists (types/context.ts:95) and
       // `entities.create` already reads it — this only stops dropping it.
       agentUserId: string | null;
+      // An import graph's records file only into the projects their ops name
+      // (see `Context.projectPlacementExplicitOnly`).
+      projectPlacementExplicitOnly?: true;
     };
+    const explicitOnlyCtx = proposalProjectExplicitOnly(proposal.data)
+      ? ({ projectPlacementExplicitOnly: true } as const)
+      : {};
     if (proposal.workspaceId) {
       const membership = await getWorkspaceMembership(
         db,
@@ -1085,6 +1178,7 @@ async function applyProposalApprovalInner(
         sessionId: proposal.sessionId ?? null,
         governanceProposalId: proposal.id,
         agentUserId: proposal.agentUserId ?? null,
+        ...explicitOnlyCtx,
       };
     } else {
       compositeCtx = {
@@ -1096,6 +1190,7 @@ async function applyProposalApprovalInner(
         sessionId: proposal.sessionId ?? null,
         governanceProposalId: proposal.id,
         agentUserId: proposal.agentUserId ?? null,
+        ...explicitOnlyCtx,
       };
     }
 
@@ -1332,13 +1427,15 @@ async function applyProposalApprovalInner(
             // the reading the `skill/create` executor uses too), so an agent's
             // skill is born approved, and its automation and playbook born
             // active, only by a person's approval of the batch that carries
-            // it. Read only when the batch creates one.
+            // it, and its edit of a skill stays approved. Read only when
+            // the batch carries one.
             skillAuthor: {
               agentUserId: compositeCtx.agentUserId,
               personApproved:
                 reconciledOperations.some(
                   (op) =>
                     op.op === "create_skill" ||
+                    op.op === "update_skill" ||
                     op.op === "create_automation" ||
                     op.op === "create_playbook"
                 ) && (await personIsApproving(ctx, userId)),
@@ -1778,8 +1875,9 @@ async function applyProposalApprovalInner(
     // the accepting human as author erases the agent from the rail and makes
     // the checkpoint a lie about who wrote the words. The row records the
     // AUTHOR only; the accepting human lives on the proposal (`reviewedBy`).
-    const claimed = await db.transaction((tx) =>
-      claimDocumentRevision(
+    // The new text and its fact commit together (durable events W-d1).
+    const { claimed, owed } = await db.transaction(async (tx) => {
+      const revision = await claimDocumentRevision(
         tx,
         proposal.targetId,
         baseRevision,
@@ -1796,8 +1894,20 @@ async function applyProposalApprovalInner(
               : "Edit accepted",
           },
         }
-      )
-    );
+      );
+      return {
+        claimed: revision,
+        owed: await oweEvent(tx, {
+          subjectType: "document",
+          action: "update",
+          subjectId: revision.documentId,
+          userId,
+          workspaceId: revision.workspaceId,
+          data: { id: revision.documentId, title: document.title },
+          delivery: "full",
+        }),
+      };
+    });
 
     // Open editors hold the pre-approval text and would autosave it over this
     // edit; tell them (D-open: they block their autosave and offer reload).
@@ -1814,15 +1924,8 @@ async function applyProposalApprovalInner(
       );
     }
     // Re-index the new text (search reads the stored body) — the same
-    // side effect a person's save emits.
-    void emitSideEffects({
-      subjectType: "document",
-      action: "update",
-      subjectId: claimed.documentId,
-      userId,
-      workspaceId: claimed.workspaceId,
-      data: { id: claimed.documentId, title: document.title },
-    });
+    // side effect a person's save emits: the owed fact's delivery.
+    await dispatchOwed(owed);
 
     await transitionProposal(db, {
       to: ProposalStatus.APPROVED,

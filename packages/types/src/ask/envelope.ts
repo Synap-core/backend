@@ -89,6 +89,13 @@ export const AskSlotWireFieldsSchema = z.object({
   onLapse: AskOnLapseSchema.optional(),
   resolvedBy: AskResolvedBySchema.optional(),
   mergedInto: AskMergedIntoSchema.optional(),
+  /** RECEIPT: filed parked (A4 check 3), never an asker's. */
+  parkedAt: z.string().min(1).max(40).optional(),
+  /** RECEIPT: folded under the asker's head question (A5), never an asker's. */
+  foldedInto: z
+    .object({ key: z.string().min(1).max(80), at: z.string().min(1).max(40) })
+    .strict()
+    .optional(),
 });
 
 // ─── Refusals ───────────────────────────────────────────────────────────────
@@ -134,9 +141,9 @@ export const FILE_ASK_REFUSAL_FIX: Readonly<
     "Add `ask.stakes`: 'routine' (input you need) or 'commitment' (deploy, spend, publish, delete, anything irreversible).",
   subject_key_invalid:
     "Give `subjectKey` as '<namespace>:<what>' with no spaces (e.g. 'pr:synap-core/backend#1694'), or leave it out.",
-  resolves_when_invalid: `Give \`resolvesWhen\` as {moves, to?}: the hold \`until\` forms ('pr:<owner/name>#<n>', 'entity:<id>', 'answer:<session id>/<slot>'…) or '${UNTIL_DATE_PREFIX}<ISO>' in the future.`,
+  resolves_when_invalid: `Give \`resolvesWhen\` as {moves, to?}: the hold \`until\` forms ('pr:<owner/name>#<n>', 'entity:<id>', 'answer:<session id>/<slot>'…), 'template:<space id>' or '${UNTIL_DATE_PREFIX}<ISO>' in the future.`,
   resolves_when_not_yours:
-    "`resolvesWhen` may wait on an answer or a proposal of YOUR own sessions only.",
+    "`resolvesWhen` may wait on an answer or a proposal of YOUR own sessions, or on a space the person belongs to.",
   lapse_too_long: `Give \`lapsesAt\` at most ${ASK_LAPSE_DAYS} days ahead, or leave it out (${ASK_LAPSE_DAYS} days).`,
   no_mode: "Add `ask` with a `mode`: confirm | choose | form | act | provide.",
   envelope_invalid:
@@ -462,6 +469,17 @@ export function askEnvelopeProblems(
 }
 
 // ─── What the door answers ──────────────────────────────────────────────────
+
+/** The soft cap of open questions per session (§11.4 Friction; a DEFAULT). */
+export const ASK_OPEN_PER_SESSION_CAP = 3;
+/** The soft cap of questions one agent asks a day (§11.4 Friction; a DEFAULT). */
+export const ASK_PER_AGENT_PER_DAY_CAP = 8;
+/**
+ * The escalation stop (P11; a DEFAULT): once this many of one agent's
+ * questions in a session were declined or lapsed, its next question there is
+ * refused, with the guidance to post one summary in the room instead.
+ */
+export const ASK_ESCALATION_STOP_AFTER = 3;
 
 /** What filing one more question costs, said back on every result (§11.4 Friction). */
 export interface AskCost {

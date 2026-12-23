@@ -56,6 +56,7 @@ import {
   type DefaultRowView,
   type FactorNote,
 } from "./_lib/defaults-model";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
 
 /** A change the pod refused, kept on its row until acted on. */
 interface Refused {
@@ -73,21 +74,10 @@ const CATALOGS = { en, fr };
  */
 const ACCESS_STEP_HREF = "/start/access";
 
-/** Record going past the step. Throws when the pod did not record it. */
-async function recordDefaultsStep(): Promise<void> {
-  const res = await fetch("/api/start", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action: "defaults" }),
-  });
-  if (!res.ok) throw new Error(`The pod answered ${res.status}.`);
-}
-
 export function DefaultsStepForm() {
   const t = useT(CATALOGS);
   const utils = trpc.useUtils();
   const [pending, setPending] = useState(false);
-  const [recordFailed, setRecordFailed] = useState(false);
   const [refused, setRefused] = useState<Partial<Record<DefaultRow, Refused>>>(
     {}
   );
@@ -195,29 +185,21 @@ export function DefaultsStepForm() {
     library: () => void library.refetch(),
   };
 
-  const onContinue = async () => {
+  const onContinue = () => {
+    // Defaults is no longer a step the pod records: each switch already wrote
+    // through its own setting's door. The SERVER sends the person to the step
+    // the pod says is next.
     setPending(true);
-    setRecordFailed(false);
-    try {
-      await recordDefaultsStep();
-    } catch {
-      // A failed record is shown (the alert under the switches), never
-      // passed over: the step stays, with Continue to try again.
-      setRecordFailed(true);
-      setPending(false);
-      return;
-    }
-    // The SERVER sends the person to the step the pod now says is next.
     window.location.assign("/start");
   };
 
   return (
     <>
       <div className="flex flex-col gap-1.5">
-        <h1 className="font-heading text-[22px] font-semibold leading-tight tracking-tight text-foreground">
+        <h1 className="font-heading type-title font-semibold leading-tight tracking-tight text-foreground">
           {t("title")}
         </h1>
-        <p className="text-[13.5px] text-foreground/70">{t("lead")}</p>
+        <p className="type-caption text-foreground/70">{t("lead")}</p>
       </div>
 
       <ul className="-mx-2 divide-y divide-foreground/[0.06]">
@@ -251,19 +233,13 @@ export function DefaultsStepForm() {
         })}
       </ul>
 
-      {recordFailed && (
-        <p role="alert" className="text-[12.5px] text-status-down">
-          {t("recordFailed")}
-        </p>
-      )}
-
       <div className="flex flex-wrap items-center gap-2">
         <Button
           color="primary"
           radius="md"
           isDisabled={pending}
           isLoading={pending}
-          onPress={() => void onContinue()}
+          onPress={onContinue}
         >
           {t("continue")}
         </Button>
@@ -323,12 +299,12 @@ function DefaultSwitchRow({
     <li className="flex flex-col gap-1.5 px-2 py-2.5">
       <div className="flex min-h-10 items-center gap-3">
         <span className="min-w-0 flex-1">
-          <span className="block text-[13.5px] font-medium text-foreground">
+          <span className="block type-caption font-medium text-foreground">
             {label}
           </span>
-          <span className="block text-[12.5px] text-foreground/65">{line}</span>
+          <span className="block type-meta text-foreground/65">{line}</span>
           {view.lockedBy && (
-            <span className="mt-0.5 block text-[12px] text-foreground/65">
+            <span className="mt-0.5 block type-meta text-foreground/65">
               {t(
                 view.lockedBy === "operator"
                   ? "locked.operator"
@@ -338,21 +314,12 @@ function DefaultSwitchRow({
           )}
         </span>
         {state.kind === "failed" ? (
-          <span className="flex shrink-0 items-center gap-2 text-[12px] text-status-down">
-            {t("failed")}
-            <button
-              type="button"
-              className="min-h-10 font-medium text-primary underline-offset-2 hover:underline"
-              onClick={onRetry}
-            >
-              {t("retry")}
-            </button>
-          </span>
+          <ResourceRowError compact message={t("failed")} onRetry={onRetry} />
         ) : state.kind === "loading" ? (
           <div className="h-6 w-11 shrink-0 rounded-full bg-foreground/10 shimmer-pulse" />
         ) : (
           <>
-            <span className="hidden text-[12px] text-foreground/65 sm:inline">
+            <span className="hidden type-meta text-foreground/65 sm:inline">
               {row === "presence"
                 ? t(state.on ? "presence.on" : "presence.off")
                 : t(state.on ? "on" : "off")}
@@ -368,23 +335,19 @@ function DefaultSwitchRow({
         )}
       </div>
       {refused && (
-        <p
-          role="alert"
-          className="flex flex-wrap items-center gap-x-2 text-[12px] text-status-down"
-        >
-          {t(refused.presence ? "presence.refused" : "notChanged")}{" "}
-          <span className="text-foreground/65">{t("notChangedHint")}</span>
-          <button
-            type="button"
-            className="min-h-10 font-medium text-primary underline-offset-2 hover:underline"
-            onClick={onRetryChange}
-          >
-            {t("retry")}
-          </button>
-        </p>
+        <div>
+          <ResourceRowError
+            compact
+            message={t(refused.presence ? "presence.refused" : "notChanged")}
+            hint={
+              <span className="text-foreground/65">{t("notChangedHint")}</span>
+            }
+            onRetry={onRetryChange}
+          />
+        </div>
       )}
       {factors?.note === "none" && (
-        <p className="flex flex-wrap items-center gap-x-2 text-[12px] text-foreground/65">
+        <p className="flex flex-wrap items-center gap-x-2 type-meta text-foreground/65">
           {t("presence.factors.none")}
           <span aria-hidden>·</span>
           <Link
@@ -396,7 +359,7 @@ function DefaultSwitchRow({
         </p>
       )}
       {factors?.note === "one" && (
-        <p className="flex flex-wrap items-center gap-x-2 text-[12px] text-foreground/65">
+        <p className="flex flex-wrap items-center gap-x-2 type-meta text-foreground/65">
           {t("presence.twoWays")}
           <Link
             href={ACCESS_STEP_HREF}
@@ -407,16 +370,13 @@ function DefaultSwitchRow({
         </p>
       )}
       {factors?.note === "failed" && (
-        <p className="flex flex-wrap items-center gap-x-2 text-[12px] text-status-down">
-          {t("presence.factors.failed")}
-          <button
-            type="button"
-            className="min-h-10 font-medium text-primary underline-offset-2 hover:underline"
-            onClick={factors.onRetry}
-          >
-            {t("retry")}
-          </button>
-        </p>
+        <div>
+          <ResourceRowError
+            compact
+            message={t("presence.factors.failed")}
+            onRetry={factors.onRetry}
+          />
+        </div>
       )}
     </li>
   );

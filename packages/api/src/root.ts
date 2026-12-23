@@ -75,7 +75,9 @@ import { connectorsRouter } from "./routers/connectors-trpc.js";
 import { notifCenterRouter } from "./routers/notif-center.js";
 import { connectionPrefsRouter } from "./routers/connection-prefs.js";
 import { proactiveRouter } from "./routers/proactive.js";
+import { consoleThemeRouter } from "./routers/console-theme.js";
 import { podHealthRouter } from "./routers/pod-health.js";
+import { podPurposeRouter } from "./routers/pod-purpose.js";
 import { backupsRouter } from "./routers/backups.js";
 import { syncManagementRouter } from "./routers/sync-management.js";
 import { trustedIssuersRouter } from "./routers/trusted-issuers.js";
@@ -110,6 +112,7 @@ import { automationsRouter } from "./routers/automations.js";
 import { knowledgeRouter } from "./routers/knowledge.js";
 import { onboardingRouter } from "./routers/onboarding.js";
 import { onboardingMilestonesRouter } from "./routers/onboarding-milestones.js";
+import { transcriptionRouter } from "./routers/transcription.js";
 import { aiAvailabilityRouter } from "./routers/ai-availability.js";
 // Previously mounted ONLY via the dynamic `registerRouter` registry (so they
 // were served but invisible to codegen). Folded into coreRouter so root.ts is
@@ -232,8 +235,11 @@ export const coreRouter = router({
   notifCenter: notifCenterRouter,
   connectionPrefs: connectionPrefsRouter,
   proactive: proactiveRouter,
+  // Pod admin › Settings › Appearance: the one stylesheet that re-skins the console.
+  consoleTheme: consoleThemeRouter,
   // Pod admin › Pod health: resource readings, alert thresholds, host actions.
   podHealth: podHealthRouter,
+  podPurpose: podPurposeRouter,
   backups: backupsRouter,
   sync: syncManagementRouter,
   trustedIssuers: trustedIssuersRouter,
@@ -267,6 +273,9 @@ export const coreRouter = router({
   onboarding: onboardingRouter,
   // Settings › Privacy: share setup milestones with the CP (plan §5, OQ3).
   onboardingMilestones: onboardingMilestonesRouter,
+  // Dictation engines: their order and the cloud switch (WP6 S1); the
+  // engines are read at GET /api/media/transcribe.
+  transcription: transcriptionRouter,
   // This pod's AI availability for the caller, and the re-check an app
   // calls after a top-up (W3 C4).
   aiAvailability: aiAvailabilityRouter,

@@ -21,6 +21,7 @@ import { ChevronDown } from "lucide-react";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { SCOPE_HOME_CATALOGS } from "../scope-home/copy";
 import type { ProjectsRead, SpaceProject } from "./model";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
 
 const ALL = "__all__";
 
@@ -37,12 +38,11 @@ export function ProjectFilterMenu({
   const t = useT(SCOPE_HOME_CATALOGS);
   if (read.state === "failed") {
     return (
-      <span role="alert" className="flex items-center gap-2 text-small">
-        <span className="text-status-down">{t("home.filter.failed")}</span>
-        <Button size="sm" variant="flat" radius="md" onPress={read.retry}>
-          {t("home.filter.retry")}
-        </Button>
-      </span>
+      <ResourceRowError
+        compact
+        message={t("home.filter.failed")}
+        onRetry={read.retry}
+      />
     );
   }
   if (read.state === "ready" && read.projects.length === 0) return null;

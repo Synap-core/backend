@@ -3,6 +3,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 
 let answer: unknown = null;
+/** What `views.get` failed with (null: it answered). */
+let viewError: unknown = null;
+/** Whether each `proposals.list` read was enabled (a non-board view reads none). */
+const proposalReads: boolean[] = [];
 /** What `flow.of` answers: the flow, a failure, or still loading. */
 let flowRead: { data?: unknown; error?: unknown; isLoading?: boolean } = {};
 /** The pod's renderer bundle: none installed unless a test installs it. */
@@ -24,8 +28,12 @@ const { renderers, answered } = vi.hoisted(() => ({
     }),
   }),
 }));
-vi.mock("../../../lib/trpc", () => ({
+vi.mock("../../../lib/trpc", async () => ({
   trpc: {
+    // Share's person section (`shares.listShares` / `shares.share`): never opened here.
+    shares: (
+      await import("../../_lib/object/share/__tests__/shares-trpc-double")
+    ).sharesTrpcDouble(),
     // The frame's context (contract v3): none to wear here.
     surfaces: { context: { useQuery: () => ({ data: { brand: null } }) } },
     renderers: {
@@ -48,11 +56,21 @@ vi.mock("../../../lib/trpc", () => ({
     views: {
       get: {
         useQuery: () => ({
-          data: answer,
-          error: null,
+          data: viewError ? undefined : answer,
+          error: viewError,
           isLoading: false,
+          isFetching: false,
           refetch: () => {},
         }),
+      },
+    },
+    // The board's waiting changes (`useProposedChanges`): none here.
+    proposals: {
+      list: {
+        useQuery: (_input: unknown, opts?: { enabled?: boolean }) => {
+          proposalReads.push(opts?.enabled !== false);
+          return { data: { items: [] }, isError: false, refetch: () => {} };
+        },
       },
     },
     flow: {
@@ -356,6 +374,28 @@ describe("describeView: only what the row carries", () => {
   });
 });
 
+describe("/open/view: the changes waiting on a board", () => {
+  beforeEach(() => {
+    setAmbientCatalogLocale("en");
+    proposalReads.length = 0;
+  });
+
+  it("a whiteboard reads the changes waiting on its board's document", () => {
+    answer = view({ type: "whiteboard", documentId: "d1" });
+    renderToStaticMarkup(<ViewView id="v1" />);
+    expect(proposalReads).toContain(true);
+  });
+
+  it("any other view, or a board with no document, reads none", () => {
+    answer = view({ type: "pipeline", documentId: "d1" });
+    renderToStaticMarkup(<ViewView id="v1" />);
+    answer = view({ type: "whiteboard", documentId: null });
+    renderToStaticMarkup(<ViewView id="v1" />);
+    expect(proposalReads.length).toBeGreaterThan(0);
+    expect(proposalReads).not.toContain(true);
+  });
+});
+
 describe("/open/view: a board the pod's renderer bundle draws", () => {
   const BOARD = "cell:synap-renderers:board";
   const INSTALLED = {
@@ -519,5 +559,29 @@ describe("/open/view: no renderer bundle on this pod", () => {
     answer = view({ type: "board" });
     const out = renderToStaticMarkup(<ViewView id="v1" />);
     expect(out).not.toContain("Open in app");
+  });
+});
+
+describe("/open/view: a read that failed (dogfood, 17 Dec 2026)", () => {
+  beforeEach(() => setAmbientCatalogLocale("en"));
+  afterEach(() => {
+    viewError = null;
+  });
+
+  it("says Try again and holds the button that does it", () => {
+    viewError = { data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 500 } };
+    const out = renderToStaticMarkup(<ViewView id="v1" />);
+    expect(out).toContain("This view couldn’t be loaded");
+    expect(out).toContain("data-open-retry");
+    expect(out).toContain("Try again");
+  });
+
+  it("not for a view that is not there or not yours: another try would not change it", () => {
+    for (const code of ["NOT_FOUND", "FORBIDDEN"]) {
+      viewError = { data: { code } };
+      expect(renderToStaticMarkup(<ViewView id="v1" />)).not.toContain(
+        "data-open-retry"
+      );
+    }
   });
 });

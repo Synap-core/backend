@@ -8,11 +8,14 @@
  * captured locals → `ctx` fields) changed.
  */
 
+import { TRPCError } from "@trpc/server";
 import { ASK_SKILL_HINT } from "../tools/ask-wire-schema.js";
+import type { TimelineWindowArgs } from "./timeline-window.js";
 import { projectSessionRecall } from "@synap-core/types/focus-sessions";
 import {
   readTrackStage,
   stepDateRefusal,
+  stepDueAt,
   stepTimeOf,
   stepTimePatch,
 } from "@synap-core/types/units";
@@ -25,7 +28,15 @@ import {
   listFleetDevices,
 } from "../../../services/fleet/devices.js";
 import type { SessionOutcomesSection } from "../../../services/focus-sessions/session-outputs.js";
-import { db, focusSessions, eq, and, desc, inArray } from "@synap/database";
+import {
+  db,
+  focusSessions,
+  eq,
+  and,
+  desc,
+  inArray,
+  personTimeZone,
+} from "@synap/database";
 import { proposedMessageFor } from "../../../utils/permission-check.js";
 import {
   withParentSessionId,
@@ -56,6 +67,10 @@ import {
   waitForSessionChanges,
 } from "../../../services/focus-sessions/wait-for-answers.js";
 import { namedConversationOf } from "../../../services/focus-sessions/conversation-changes.js";
+import {
+  pushChannelFor,
+  WILL_WAKE_NEXT,
+} from "../../../services/focus-sessions/push-channel.js";
 import { getRequestClientKey, getRequestGrant } from "@synap/database";
 import { parseSessionChangeKinds } from "../../../services/focus-sessions/session-changes.js";
 import {
@@ -63,12 +78,20 @@ import {
   readLeanSession,
   readSessionDeploys,
 } from "../../../services/focus-sessions/session-lean.js";
+import { readSessionBrief } from "../../../services/focus-sessions/session-brief.js";
+import {
+  sessionReadFlightKey,
+  shareSessionRead,
+} from "../../../services/focus-sessions/session-read-flight.js";
 import {
   describeRelayRefusal,
   relaySessionAnswer,
   RelaySessionAnswerInputSchema,
 } from "../../../services/focus-sessions/session-answer.js";
-import { readAgentsForHandoff } from "../../../services/agent-dispatch/agents-for-handoff.js";
+import {
+  leanRoster,
+  readAgentsForHandoff,
+} from "../../../services/agent-dispatch/agents-for-handoff.js";
 import { WORK_GRAPH_MAX_WINDOW_HOURS } from "../../../services/focus-sessions/work-graph-window.js";
 import {
   fitWorkGraphReply,
@@ -80,6 +103,7 @@ import type {
 } from "../../../services/focus-sessions/update-session.js";
 import type { AskLifeNote } from "../../../services/focus-sessions/ask-resolves-when.js";
 import { attachSessionKind } from "../../../services/focus-sessions/session-kind.js";
+import { SESSION_WORK_LOOP } from "../session-work-loop.js";
 import {
   ok,
   untrusted,
@@ -88,6 +112,7 @@ import {
   OPEN_SESSION_STATUSES,
   type CallToolResult,
   type McpHandlerMap,
+  type McpToolContext,
   pageLimit,
   pageOffset,
   pageSlice,
@@ -101,6 +126,7 @@ import { parseSessionQuery } from "../../../services/focus-sessions/session-topi
 import {
   hasBlockerEdits,
   parseBlockerEdits,
+  readRemovalReason,
   readBlockerIds,
 } from "./blocker-args.js";
 import { SESSION_TARGETS_MAX } from "../../../services/focus-sessions/session-targets-wire.js";
@@ -171,6 +197,21 @@ function parseSlotInputs(
  * The session's outcomes + inputs for an agent read — the ONE section reader,
  * shared with the Hub `GET /focus-sessions/:id` (see `session-outputs.ts`).
  */
+/**
+ * When the session's `dueBy` falls due, beside it (round 2): the END of that
+ * day in its OWNER's zone (`stepDueAt`, THE DEADLINE rule), so a reader never
+ * takes a bare date for midnight UTC. Nothing when it has no `dueBy`.
+ */
+async function sessionDueAt(session: {
+  userId: string;
+  metadata?: unknown;
+}): Promise<{ dueAt?: string }> {
+  const { dueBy } = stepTimeOf(session.metadata);
+  if (!dueBy) return {};
+  const dueAt = stepDueAt(dueBy, await personTimeZone(db, session.userId));
+  return dueAt ? { dueAt } : {};
+}
+
 async function readSessionOutcomesSection(
   sessionId: string,
   userId: string
@@ -218,6 +259,7 @@ const NOT_A_FIELD_UPDATE = new Set([
   "removeBlockedByEntityIds",
   "addBlockedByTrackIds",
   "removeBlockedByTrackIds",
+  "removeBlockedByReason",
   "alsoServesTrackIds",
 ]);
 
@@ -287,6 +329,61 @@ function readTemplateIdArg(raw: unknown): string | null | undefined {
 
 const listAgentsLogger = createLogger({ module: "mcp/list-agents" });
 
+/**
+ * `synap_get_timeline` over a range: the person's zone, the
+ * plan (`planTimelineWindow`), then THE happened door, tRPC `events.window`,
+ * as a Hub caller (its caps, gate, floor and paging). Its own refusal (a
+ * range too wide for its scope, a bad cursor) reaches the agent in its words.
+ */
+async function readTimelineWindow(
+  ctx: McpToolContext<TimelineWindowArgs>,
+  plans: typeof import("./timeline-window.js")
+): Promise<CallToolResult> {
+  // Days and presets are cut in the person's own zone (`users.timezone`).
+  const { personTimeZone } = await import("@synap/database");
+  const timeZone = await personTimeZone(db, ctx.userId);
+  const plan = plans.planTimelineWindow(ctx.args, {
+    timeZone,
+    now: new Date(),
+    ...(ctx.confinedWorkspaceId
+      ? { confinedWorkspaceId: ctx.confinedWorkspaceId }
+      : {}),
+  });
+  if (!plan.ok) return toolError(plan.error);
+  const [{ createHubProtocolCallerContext }, { eventsRouter }] =
+    await Promise.all([
+      import("../../hub-protocol/utils.js"),
+      import("../../events.js"),
+    ]);
+  const callerCtx = await createHubProtocolCallerContext(
+    ctx.userId,
+    ctx.apiKeyScopes,
+    plan.scope.workspaceId ?? null,
+    undefined,
+    ctx.sessionId,
+    ctx.agentUserId,
+    ctx.keyType,
+    ctx.keyWorkspaceId
+  );
+  const caller = eventsRouter.createCaller(
+    callerCtx as Parameters<typeof eventsRouter.createCaller>[0]
+  );
+  try {
+    return ok(
+      await plans.runTimelineWindow(
+        plan,
+        (input) => caller.window(input),
+        timeZone
+      )
+    );
+  } catch (err) {
+    if (err instanceof TRPCError && err.code === "BAD_REQUEST") {
+      return toolError(err.message);
+    }
+    throw err;
+  }
+}
+
 export const sessionHandlers = {
   /**
    * The bounded long-poll for the person's answer (V1 G4) — how an agent the
@@ -353,6 +450,18 @@ export const sessionHandlers = {
       }
       return ok(changes);
     }
+    // Q3 (pollers plan b14ac588, D1): a push will wake this agent on the
+    // session's news — read ONCE and answer `will_wake`, never hold a wait.
+    // Only on a positive signal (`push-channel.ts`); otherwise the long-poll.
+    const channel = pushChannelFor({
+      userId,
+      sessionId,
+      agentUserId,
+      conversation: namedConversationOf(getRequestClientKey()),
+      peek: args.stamp === false,
+      kinds: kinds.kinds ?? null,
+    });
+    const readOnce = channel !== null;
     if (kinds.kinds) {
       const changes = await waitForSessionChanges({
         sessionId,
@@ -366,10 +475,19 @@ export const sessionHandlers = {
         stampReceipt,
         agentUserId,
         signal,
+        readOnce,
       });
       if (!changes)
         return ok({ error: `Focus session ${sessionId} not found` });
       if (changes.status === "timeout") {
+        if (channel) {
+          return ok({
+            ...changes,
+            status: "will_wake",
+            channel,
+            next: WILL_WAKE_NEXT,
+          });
+        }
         return ok({
           ...changes,
           next: "Nothing changed. Call synap_wait_for_answer again with since = nextSince and knownStage = state.currentStage.",
@@ -386,9 +504,18 @@ export const sessionHandlers = {
       agentUserId,
       // The client hung up / cancelled: stop waiting, stamp nothing.
       signal,
+      readOnce,
     });
     if (!result) return ok({ error: `Focus session ${sessionId} not found` });
     if (result.status === "timeout") {
+      if (channel) {
+        return ok({
+          ...result,
+          status: "will_wake",
+          channel,
+          next: WILL_WAKE_NEXT,
+        });
+      }
       return ok({
         ...result,
         next: "No answer yet. Call synap_wait_for_answer again with since = nextSince, or end your turn — the answer stays on the session.",
@@ -455,8 +582,9 @@ export const sessionHandlers = {
           };
         }
       }
-      // A relayed answer's decision is PROPOSED for the person to confirm
-      // (founder, 4 Dec 2026): success, never "failed".
+      // A decision that comes back proposed is success, never "failed". Since
+      // plan aad5dabc S10 (21 Dec 2026) a relayed answer files its decision
+      // as the person, so this is the rare door that still files a proposal.
       const decisionProposed =
         decision?.status === "filed_for_review" ||
         decision?.status === "proposed";
@@ -588,6 +716,8 @@ export const sessionHandlers = {
         // A blank trackId or trackStage reads as not given.
         trackId: args.trackId?.trim() || undefined,
         trackStage: args.trackStage?.trim() || undefined,
+        // Checked against the goal by the service, refused with its own keys.
+        goalCriterionKeys: args.goalCriterionKeys,
         subjectEntityId: args.subjectEntityId,
         subjectRef,
         title: args.title ?? null,
@@ -596,6 +726,8 @@ export const sessionHandlers = {
         correlationId: args.correlationId,
         channelId: args.channelId,
         agentIds: args.agentIds,
+        // The role the handed agents wear (checked by the service).
+        ...(args.role?.trim() ? { role: args.role } : {}),
         // `null` is the explicit opt-out of template matching; absent = match.
         templateId: readTemplateIdArg(args.templateId),
         matchTemplate: true,
@@ -644,6 +776,8 @@ export const sessionHandlers = {
         ...stepTimeArgs(args),
         ...(targetsArg ? { targets: targetsArg } : {}),
         forceCreate: args.forceCreate === true,
+        // Born open unless the agent asked to keep it the person's draft.
+        ...(args.draft === true ? { draft: true } : {}),
       });
     } catch (err) {
       // An agent's new session that declares no criterion: a refusal the
@@ -669,6 +803,10 @@ export const sessionHandlers = {
         sessionId: result.session.id,
         title: result.session.title,
         candidates: result.candidates,
+        ...(result.goalCriteria ? { goalCriteria: result.goalCriteria } : {}),
+        // Continuing it is the same loop (R5 P3: the instructions no longer
+        // carry it).
+        workLoop: SESSION_WORK_LOOP,
       });
     }
     // This start already handed back the ranked playbooks — record the offer so
@@ -740,6 +878,9 @@ export const sessionHandlers = {
               howToRead:
                 "Related captures and notes are looked up in the background and posted in the session room; read them with synap_get_session (field `recall`).",
             },
+            // How to work in it, at the moment it starts (R5 P3: moved out of
+            // the always-on instructions, `session-work-loop.ts`).
+            workLoop: SESSION_WORK_LOOP,
           }
         : {}),
     });
@@ -1040,80 +1181,130 @@ export const sessionHandlers = {
     if (!isUuid(wantedId)) {
       return ok({ error: `Focus session ${wantedId} not found` });
     }
-    const [session] = await db
-      .select()
-      .from(focusSessions)
-      .where(
-        and(eq(focusSessions.id, wantedId), eq(focusSessions.userId, userId))
-      )
-      .limit(1);
-    if (!session) {
-      return ok({ error: `Focus session ${wantedId} not found` });
-    }
-    // `detail` (C8): `full` (default, as ever) · `lean` (what a wake needs, no
-    // other session's deploys) · `deploys` (the owner's deploys, by commit).
-    // MCP schemas are ADVISORY, so an off-enum value is answered in words.
-    const detail = args.detail ?? "full";
-    // How the session is worked (code | work-folder): what its playbook
-    // DECLARES (decision 6b4012f0). A computer's worker launches the run with
-    // it; the ONE read the hand-off uses too (`work-fit.ts`).
-    const work = () =>
-      import("../../../services/agent-dispatch/work-fit.js").then((m) =>
-        m.readSessionWork(session.id)
-      );
-    if (detail === "deploys") {
-      return ok(
-        await readSessionDeploys(session, {
-          userId,
-          // A blank commitSha reads as not given.
-          commitSha: args.commitSha?.trim() || undefined,
-        })
-      );
-    }
-    if (detail === "lean") {
-      const lean = await readLeanSession(session, { userId });
-      // The session's own header, never its whole row (stages' goals,
-      // metadata.prompt and runTurns made a lean read 18,987 characters), and
-      // the reply fitted under the cap: a program reads it (finding 69fdd2e6).
-      return ok(
-        fitReply({
+    // Identical reads running at once share ONE build, never kept once it
+    // settles (`session-read-flight.ts`: 595 calls in 30 min at 2.06 s mean
+    // on 22 Dec 2026, the bridge asking the same session several times at
+    // once). The key holds every input below: the id, the person, the acting
+    // agent, every argument, how the id was found, and the request's key,
+    // grant and acting identity.
+    return shareSessionRead(
+      sessionReadFlightKey({
+        door: toolName,
+        sessionId: wantedId,
+        userId,
+        agentUserId: agentUserId ?? null,
+        args,
+        via: ambient?.sessionId ? ambient.source : null,
+      }),
+      async (): Promise<CallToolResult> => {
+        const [session] = await db
+          .select()
+          .from(focusSessions)
+          .where(
+            and(
+              eq(focusSessions.id, wantedId),
+              eq(focusSessions.userId, userId)
+            )
+          )
+          .limit(1);
+        if (!session) {
+          return ok({ error: `Focus session ${wantedId} not found` });
+        }
+        // `detail` (C8): `full` (default, as ever) · `lean` (what a wake needs, no
+        // other session's deploys) · `deploys` (the owner's deploys, by commit) ·
+        // `brief` (what a fresh conversation starts from, capped).
+        // MCP schemas are ADVISORY, so an off-enum value is answered in words.
+        const detail = args.detail ?? "full";
+        // How the session is worked (code | work-folder): what its playbook
+        // DECLARES (decision 6b4012f0). A computer's worker launches the run with
+        // it; the ONE read the hand-off uses too (`work-fit.ts`).
+        const work = () =>
+          import("../../../services/agent-dispatch/work-fit.js").then((m) =>
+            m.readSessionWork(session.id)
+          );
+        if (detail === "brief") {
+          // The same projection as Hub `GET /focus-sessions/:id?detail=brief`,
+          // capped by construction (`SESSION_BRIEF_MAX_CHARS`).
+          return ok({
+            ...(await readSessionBrief(session, { userId })),
+            ...(ambient?.sessionId
+              ? { inferred: true, via: ambient.source }
+              : {}),
+          });
+        }
+        if (detail === "deploys") {
+          return ok(
+            await readSessionDeploys(session, {
+              userId,
+              // A blank commitSha reads as not given.
+              commitSha: args.commitSha?.trim() || undefined,
+            })
+          );
+        }
+        // THE ROSTER with the role each agent was handed the work in
+        // (`hand-role.ts`, one read): a woken agent reads what it wears here,
+        // each role's words once (`roster.roles`), as the session's own person
+        // can wear them.
+        const rosterOf = () =>
+          import("../../../services/focus-sessions/hand-role.js").then((m) =>
+            m.readSessionRoster(session)
+          );
+        if (detail === "lean") {
+          const [lean, roster] = await Promise.all([
+            readLeanSession(session, { userId }),
+            rosterOf(),
+          ]);
+          // The session's own header, never its whole row (stages' goals,
+          // metadata.prompt and runTurns made a lean read 18,987 characters), and
+          // the reply fitted under the cap: a program reads it (finding 69fdd2e6).
+          return ok(
+            fitReply({
+              session: {
+                ...projectLeanSessionHeader(await withParentSessionId(session)),
+                ...(await sessionDueAt(session)),
+                work: await work(),
+              },
+              roster,
+              ...lean,
+              ...(ambient?.sessionId
+                ? { inferred: true, via: ambient.source }
+                : {}),
+            })
+          );
+        }
+        // Detour lineage, DERIVED from the `spawned_from` edge — never a column, so
+        // there is exactly one store for "what was this forked from". ONE
+        // projection, shared with the tRPC `focusSessions.get`.
+        // The continuation packet — the SAME projection tRPC `focusSessions.get`
+        // returns (founder decision D4: always included on a session read).
+        const { projectContinuationPacket } =
+          await import("../../../services/focus-sessions/continuation-packet.js");
+        return ok({
           session: {
-            ...projectLeanSessionHeader(await withParentSessionId(session)),
+            ...(await withParentSessionId(session)),
+            ...(await sessionDueAt(session)),
             work: await work(),
           },
-          ...lean,
+          roster: await rosterOf(),
+          continuation: await projectContinuationPacket(session, { userId }),
+          // OUTCOMES / INPUTS (A4) — the one projection every surface reads
+          // (`projectSessionOutcomes` via `listSessionOutputsWithOutcomes`). A
+          // failed read says `unavailable`, never an empty list.
+          outcomes: await readSessionOutcomesSection(session.id, userId),
+          // RECALL — captures / notes the pod found that may help this session
+          // (`session-recall.ts`): pending · ok · empty · failed, never folded.
+          recall: projectSessionRecall(session.metadata),
+          // COST — what the session's latest run spent (the lean read's field).
+          cost: readRunCost(session.metadata),
           ...(ambient?.sessionId
-            ? { inferred: true, via: ambient.source }
+            ? {
+                inferred: true,
+                via: ambient.source,
+              }
             : {}),
-        })
-      );
-    }
-    // Detour lineage, DERIVED from the `spawned_from` edge — never a column, so
-    // there is exactly one store for "what was this forked from". ONE
-    // projection, shared with the tRPC `focusSessions.get`.
-    // The continuation packet — the SAME projection tRPC `focusSessions.get`
-    // returns (founder decision D4: always included on a session read).
-    const { projectContinuationPacket } =
-      await import("../../../services/focus-sessions/continuation-packet.js");
-    return ok({
-      session: { ...(await withParentSessionId(session)), work: await work() },
-      continuation: await projectContinuationPacket(session, { userId }),
-      // OUTCOMES / INPUTS (A4) — the one projection every surface reads
-      // (`projectSessionOutcomes` via `listSessionOutputsWithOutcomes`). A
-      // failed read says `unavailable`, never an empty list.
-      outcomes: await readSessionOutcomesSection(session.id, userId),
-      // RECALL — captures / notes the pod found that may help this session
-      // (`session-recall.ts`): pending · ok · empty · failed, never folded.
-      recall: projectSessionRecall(session.metadata),
-      // COST — what the session's latest run spent (the lean read's field).
-      cost: readRunCost(session.metadata),
-      ...(ambient?.sessionId
-        ? {
-            inferred: true,
-            via: ambient.source,
-          }
-        : {}),
-    });
+        });
+      }
+    );
   },
   synap_list_agents: async (ctx) => {
     const { toolName, userId, agentUserId, apiKeyScopes } = ctx;
@@ -1124,6 +1315,18 @@ export const sessionHandlers = {
     const roster = await readAgentsForHandoff(userId, {
       callerAgentUserId: agentUserId,
     });
+    // Lean: what choosing who takes work needs, the same rows projected
+    // (`leanRoster`); no devices (their own read and grant).
+    if (ctx.args.detail === "lean") {
+      const lean = leanRoster(roster);
+      const { page, paging } = pageSlice(
+        lean.agents,
+        ctx.args,
+        LIST_PAGE_DEFAULT,
+        LIST_PAGE_MAX
+      );
+      return ok({ ...lean, agents: page, ...paging });
+    }
     const { page, paging } = pageSlice(
       roster.agents,
       ctx.args,
@@ -1489,6 +1692,12 @@ export const sessionHandlers = {
   synap_get_timeline: async (ctx) => {
     const { toolName, userId, apiKeyScopes, agentUserId, keyWorkspaceId } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);
+    // A RANGE (`from`/`to`/`preset`): what happened in it, read through THE
+    // happened door, `events.window` (time plan 298c8e20 slice 10, D1).
+    const timelineWindow = await import("./timeline-window.js");
+    if (timelineWindow.asksTimelineWindow(ctx.args)) {
+      return readTimelineWindow(ctx, timelineWindow);
+    }
     const { readTimeline, timelineSubjectOf } =
       await import("../../../services/timeline/read-timeline.js");
     const str = (v: unknown) => (typeof v === "string" ? v : undefined);
@@ -1587,6 +1796,8 @@ export const sessionHandlers = {
 
     const blockerEdits = parseBlockerEdits(args);
     if ("error" in blockerEdits) return reply(blockerEdits);
+    const removal = readRemovalReason(args, blockerEdits);
+    if ("error" in removal) return reply(removal);
     const { SERVES_TRACK_IDS_MAX, addSessionServes } =
       await import("../../../services/focus-sessions/session-serves.js");
     const servesEdits = parseServesEdits(args, SERVES_TRACK_IDS_MAX);
@@ -1631,6 +1842,7 @@ export const sessionHandlers = {
               blockerSessionIds: blockerEdits.session.remove,
               userId,
               agentUserId,
+              ...(removal.reason ? { reason: removal.reason } : {}),
             })
           : [];
       const units = await applyUnitBlockerEdits({
@@ -1646,6 +1858,7 @@ export const sessionHandlers = {
         userId,
         agentUserId,
         sessionId,
+        ...(removal.reason ? { reason: removal.reason } : {}),
         door: "mcp:synap_update_session",
       });
       const links = [...sessionLinks, ...units.links];
@@ -1846,6 +2059,10 @@ export const sessionHandlers = {
         : args.criteria !== undefined
           ? { criteria: args.criteria as unknown as SessionCriterion[] }
           : {}),
+      // Added to that list by the service, checked against the goal.
+      ...(args.goalCriterionKeys !== undefined
+        ? { goalCriterionKeys: args.goalCriterionKeys }
+        : {}),
       // `forming` plans a started step back (P1); the service refuses it on
       // anything not started.
       status: args.status,
@@ -1869,10 +2086,18 @@ export const sessionHandlers = {
       ...(args.retireOutput !== undefined
         ? { retireOutput: args.retireOutput }
         : {}),
+      // Why it withdraws (bounded again by the service); only beside one.
+      ...(args.retireOutput !== undefined && args.reason !== undefined
+        ? { retireReason: args.reason }
+        : {}),
       addAgentId: args.addAgentId,
+      // The role the added agent wears (checked by the service).
+      ...(args.role !== undefined ? { role: args.role } : {}),
       ...(args.removeAgentId !== undefined
         ? { removeAgentId: args.removeAgentId }
         : {}),
+      // What the removal is (a child act: stop, take over), checked by the service.
+      ...(args.removeAs !== undefined ? { removeAs: args.removeAs } : {}),
       // THREE meanings on the wire: `undefined` leaves the anchor, `null` is
       // the CLEAR, a string re-points it. The visibility floor is NOT re-applied here — it lives in
       // `updateFocusSession`, which is the one door every caller of this
@@ -1964,14 +2189,27 @@ export const sessionHandlers = {
           summary: result.summary,
           reviewPath: result.reviewPath,
           reviewUrl: result.reviewUrl,
+          ...(result.goalCriteria ? { goalCriteria: result.goalCriteria } : {}),
           // The filing was proposed on its own beside this proposal.
           ...(result.filing ? { filing: result.filing } : {}),
           // The criteria change, filed on its own beside this proposal.
           ...(result.criteriaChange
             ? { criteriaChange: result.criteriaChange }
             : {}),
-          ...(outcomeWarnings.length + askLifeWarnings.length > 0
-            ? { warnings: [...outcomeWarnings, ...askLifeWarnings] }
+          // A hand-off proposal: the work type the agent will be handed, so
+          // a code hand-off that reads work-folder adds its PR outcome.
+          ...(result.work ? { work: result.work } : {}),
+          ...((result.warnings?.length ?? 0) +
+            outcomeWarnings.length +
+            askLifeWarnings.length >
+          0
+            ? {
+                warnings: [
+                  ...(result.warnings ?? []),
+                  ...outcomeWarnings,
+                  ...askLifeWarnings,
+                ],
+              }
             : {}),
           session: null,
         });
@@ -2019,6 +2257,8 @@ export const sessionHandlers = {
           // The echo, never the whole row (`session-write-echo.ts`): what
           // changed reads off it, what is still owed rides `nudges`.
           session: sessionWriteEcho(result.session),
+          // Filed into a goal, naming none of its criteria: the open ones.
+          ...(result.goalCriteria ? { goalCriteria: result.goalCriteria } : {}),
           // The rest applied; the criteria change was filed on its own
           // (`updateSplittingCriteria`): what applied and what waits, said.
           ...(result.criteriaChange
@@ -2027,6 +2267,8 @@ export const sessionHandlers = {
           ...(result.retireOutput ? { retireOutput: result.retireOutput } : {}),
           // ONE CARD PER QUESTION: the card the person already has, named.
           ...(result.deduped ? { deduped: result.deduped } : {}),
+          // What asking costs the person (A5 friction): the soft caps.
+          ...(result.askCost ? { askCost: result.askCost } : {}),
           // What answers each question without the person: given, chosen by
           // the door (`derived`), or already happened (`notAsked`: stored
           // closed, never shown; also a top-level `warnings` line).

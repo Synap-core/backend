@@ -11,7 +11,10 @@
  *    listed while an earlier one is owed; another subject is not held back;
  *  - PARKING: the 12th failed try parks the row: never claimed or listed
  *    again, no longer holding its subject back, counted;
- *  - prune drops delivered rows past retention, never an owed or parked one.
+ *  - prune drops delivered rows past retention, never an owed or parked one;
+ *  - SIGNAL FOLD (W-b, plan E2): a minute's later signals fold into ONE
+ *    trailing row held to the minute's end with the latest payload; a fold
+ *    after that row was claimed or delivered changes nothing.
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import { readFileSync } from "node:fs";
@@ -23,6 +26,7 @@ import { drizzle } from "drizzle-orm/pglite";
 import {
   claimOwedEvent,
   countParkedEvents,
+  foldEventOutboxSignal,
   EVENT_OUTBOX_MAX_ATTEMPTS,
   insertEventOutbox,
   listDueOwedEvents,
@@ -427,5 +431,96 @@ describe("prune", () => {
       `SELECT "id" FROM "event_outbox" ORDER BY "seq"`
     );
     expect(left.rows.map((r) => r.id)).toEqual([recent.id, owed.id, parked.id]);
+  });
+});
+
+describe("a projection signal folds into its minute's ONE trailing row (W-b)", () => {
+  const KEY =
+    "signal:connection_sync.progress.completed:conn-1:29400000:trailing";
+  const signal = (counts: number) =>
+    fact("conn-1", {
+      type: "connection_sync.progress.completed",
+      subjectKey: "signal:connection_sync:conn-1",
+      payload: {
+        subjectType: "connection_sync",
+        subjectId: "conn-1",
+        action: "progress",
+        data: { counts },
+        delivery: "signal",
+      },
+      dedupeKey: KEY,
+    });
+  const rows = async () =>
+    (
+      await pg.query<{
+        id: string;
+        payload: { data: { counts: number } };
+        held: boolean;
+      }>(
+        `SELECT "id", "payload", "claimed_until" > now() AS "held" FROM "event_outbox" WHERE "dedupe_key" = $1`,
+        [KEY]
+      )
+    ).rows;
+
+  it("the first fold makes the row, held; later folds keep ONE row with the latest payload", async () => {
+    const due = new Date(Date.now() + 60_000);
+    const first = await foldEventOutboxSignal(
+      db,
+      { ...signal(2), dedupeKey: KEY },
+      due
+    );
+    expect(first.duplicate).toBe(false);
+    const second = await foldEventOutboxSignal(
+      db,
+      { ...signal(3), dedupeKey: KEY },
+      due
+    );
+    expect(second).toMatchObject({ id: first.id, duplicate: true });
+    const left = await rows();
+    expect(left).toHaveLength(1);
+    expect(left[0]!.payload.data.counts).toBe(3);
+    expect(left[0]!.held).toBe(true);
+    // Held: no claim (inline or sweep) before the minute's end.
+    expect(await claimOwedEvent(db, first.id)).toBeNull();
+  });
+
+  it("once delivered, a late fold changes nothing", async () => {
+    const due = new Date(Date.now() + 60_000);
+    const first = await foldEventOutboxSignal(
+      db,
+      { ...signal(5), dedupeKey: KEY },
+      due
+    );
+    await pg.exec(`UPDATE "event_outbox" SET "emitted_at" = now()`);
+    const late = await foldEventOutboxSignal(
+      db,
+      { ...signal(9), dedupeKey: KEY },
+      due
+    );
+    expect(late).toMatchObject({ id: first.id, duplicate: true });
+    expect((await rows())[0]!.payload.data.counts).toBe(5);
+  });
+
+  it("once a dispatcher claimed it, a late fold cannot change what it delivers", async () => {
+    const due = new Date(Date.now() + 60_000);
+    const first = await foldEventOutboxSignal(
+      db,
+      { ...signal(5), dedupeKey: KEY },
+      due
+    );
+    // The minute ended: the sweeper takes the row, with the payload it read.
+    await lapse();
+    const claim = await claimOwedEvent(db, first.id);
+    expect(claim).not.toBeNull();
+    const late = await foldEventOutboxSignal(
+      db,
+      { ...signal(9), dedupeKey: KEY },
+      due
+    );
+    expect(late).toMatchObject({ id: first.id, duplicate: true });
+    // The row still holds what the dispatcher delivers: settling it as
+    // delivered never marks an unsent payload sent.
+    expect((await rows())[0]!.payload.data.counts).toBe(5);
+    expect(claim!.payload).toMatchObject({ data: { counts: 5 } });
   });
 });

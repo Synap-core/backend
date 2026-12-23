@@ -14,12 +14,11 @@
  */
 
 import { ConsoleRoleProvider } from "../../../(admin)/components/side-nav-role";
-import { BesideHost } from "../../../_lib/beside/beside-host";
-import { BesideSlot } from "../../../_lib/beside/beside-panel";
+import { ReceiverBeside } from "../../../_lib/beside/beside-panel";
 import { ReceiverIdentityProvider } from "../../../_lib/receiver-shell";
 import {
-  SURFACE_ANCHOR_HOST_TYPES,
   labelForOpenType,
+  surfaceAnchorOf,
   type ParsedOpen,
 } from "../../open-params";
 import { AttachedSurfaceView } from "../../_views/attached-surface-view";
@@ -93,16 +92,9 @@ export function OpenSurface({
       <ConsoleRoleProvider role={props.viewerIsPodAdmin ? "admin" : "member"}>
         {/* A frame on this page opens an object beside it, as in the
             console (`app/_lib/beside`). */}
-        {/* Turning it off is offered only to a reader with the console:
-            its side nav turns it back on (the same choice, per person). */}
-        <BesideHost email={identity} canSwitchOff={canGoHome === true}>
-          <div className="flex">
-            <div className="min-w-0 flex-1">
-              <OpenSurfaceBody {...props} />
-            </div>
-            <BesideSlot placement="page" />
-          </div>
-        </BesideHost>
+        <ReceiverBeside email={identity} canSwitchOff={canGoHome === true}>
+          <OpenSurfaceBody {...props} />
+        </ReceiverBeside>
       </ConsoleRoleProvider>
     </ReceiverIdentityProvider>
   );
@@ -116,20 +108,9 @@ function OpenSurfaceBody({
   layer = null,
   print = false,
 }: SurfaceProps) {
-  if (
-    surface &&
-    parsed.status === "host" &&
-    (SURFACE_ANCHOR_HOST_TYPES as readonly string[]).includes(parsed.type)
-  ) {
-    return (
-      <AttachedSurfaceView
-        anchor={{
-          kind: parsed.type as (typeof SURFACE_ANCHOR_HOST_TYPES)[number],
-          id: parsed.id,
-        }}
-        surfaceId={surface}
-      />
-    );
+  const anchor = surface ? surfaceAnchorOf(parsed) : null;
+  if (surface && anchor) {
+    return <AttachedSurfaceView anchor={anchor} surfaceId={surface} />;
   }
   // `?print=1` on a document: its print view, a rung beside the document's
   // page (like an attached surface above), so the switch below keeps ONE

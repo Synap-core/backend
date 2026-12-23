@@ -181,7 +181,7 @@ const DEFAULT_SERVICE_MANIFEST = {
   ] as string[],
 };
 
-const selectionContextSchema = z.object({
+export const selectionContextSchema = z.object({
   type: z.enum(["entities", "viewRows", "documents", "text"]),
   entityIds: z.array(z.string().uuid()).optional(),
   viewId: z.string().uuid().optional(),
@@ -208,6 +208,10 @@ async function assertCommandWrite(
     ownerId: cmd.createdBy,
   });
 }
+
+/** Why an untrusted framed view's `run_command` is refused (frame contract 39). */
+export const UNTRUSTED_VIEW_RUN_COMMAND =
+  "This view is not trusted to run a command for you: run it from the command's own page.";
 
 export const intelligenceRouter = router({
   /** List commands for workspace */
@@ -419,11 +423,41 @@ export const intelligenceRouter = router({
         argumentValues: z.record(z.string(), z.string()).default({}),
         selectionContext: selectionContextSchema.optional(),
         currentUrl: z.string().optional(),
+        /**
+         * The FRAMED VIEW asking (frame contract 39: a command bar drawn by a
+         * renderer cell runs a command, `run_command`), as pod admin's frame
+         * host stamps it: an IDENTITY, never a trust claim. A run starts an
+         * AI turn as the person at once and has no review to wait in, so only
+         * a view the pod proves trusted (`resolveViewTrust`) runs one; an
+         * untrusted view is refused before anything is written.
+         */
+        viewContext: z
+          .object({
+            viewId: z.string().uuid().optional(),
+            typeKey: z.string().max(200).optional(),
+          })
+          .optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
       const workspaceId = ctx.workspaceId!;
+
+      if (input.viewContext) {
+        const { resolveViewTrust } =
+          await import("../services/view-trust-service.js");
+        const trust = await resolveViewTrust(
+          input.viewContext,
+          userId,
+          workspaceId
+        );
+        if (!trust.trusted) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: UNTRUSTED_VIEW_RUN_COMMAND,
+          });
+        }
+      }
 
       // Load-for-authz through the sharedScope-aware rule: a teammate cannot run
       // another user's private (sharedScope='user') command by id.
@@ -453,15 +487,29 @@ export const intelligenceRouter = router({
         });
       }
 
-      // Resolve static entity refs (@{entity:ID:name}) from the DB
-      const resolvedEntities: Record<string, string> = {};
-      for (const ref of parsedTemplate.staticRefs) {
-        const entity = await db.query.entities.findFirst({
+      // The entities the prompt names are read AS THE CALLER, through the
+      // access layer: the person's floor AND the request's grant (an app's
+      // key, `runWithGrant`, reads only what its grant reads; Hub
+      // `POST /commands/:id/run`). An id the caller may not read resolves
+      // exactly like a missing one (a static ref keeps its authored name, the
+      // context ref stays empty and is logged as a miss below): never a title
+      // past the grant, and never a tell that the row exists.
+      const readEntity = (id: string) =>
+        scopedDb(accessFor(ctx)).findFirst<{
+          title: string | null;
+          type: string;
+        }>(entities, {
           where: and(
-            eq(entities.id, ref.entityId),
+            eq(entities.id, id),
             eq(entities.workspaceId, workspaceId)
           ),
+          columns: { title: true, type: true },
         });
+
+      // Resolve static entity refs (@{entity:ID:name})
+      const resolvedEntities: Record<string, string> = {};
+      for (const ref of parsedTemplate.staticRefs) {
+        const entity = await readEntity(ref.entityId);
         resolvedEntities[ref.entityId] = entity
           ? `${entity.title ?? entity.type} (${entity.type})`
           : ref.displayName;
@@ -473,12 +521,7 @@ export const intelligenceRouter = router({
       );
       if (hasEntityContext && input.selectionContext?.entityIds?.[0]) {
         const ctxEntityId = input.selectionContext.entityIds[0];
-        const ctxEntity = await db.query.entities.findFirst({
-          where: and(
-            eq(entities.id, ctxEntityId),
-            eq(entities.workspaceId, workspaceId)
-          ),
-        });
+        const ctxEntity = await readEntity(ctxEntityId);
         if (ctxEntity) {
           resolvedEntities["__context_entity"] =
             `${ctxEntity.title ?? ctxEntity.type} (${ctxEntity.type})`;
@@ -506,6 +549,13 @@ export const intelligenceRouter = router({
         );
       }
 
+      // A thread answers only when an agent is assigned (sendMessage's
+      // isAiChannel gate): without one the prompt is posted and no AI turn
+      // starts. Same default agent as a run's channel (ensureRunChannel); a
+      // pod whose AI has not synced yet has none, and the thread opens
+      // agent-less, as there.
+      const orchestratorId = await getAgentIdBySlug("orchestrator");
+
       const [thread] = await db
         .insert(channels)
         .values({
@@ -513,6 +563,7 @@ export const intelligenceRouter = router({
           workspaceId,
           channelType: ChannelType.THREAD,
           status: ChannelStatus.ACTIVE,
+          ...(orchestratorId ? { assignedAgentId: orchestratorId } : {}),
         })
         .returning();
       if (!thread) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });

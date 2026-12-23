@@ -27,6 +27,7 @@ import {
   podDocumentScopeFloor,
   resolveDocumentScopeFields,
 } from "../../../services/document-scope/document-scope.js";
+import { releaseRequestView } from "@synap-core/types/proposals/readings";
 
 /** The `metadata.reads` an approved html page stores, re-checked. */
 function declaredPageReadsOf(data: Record<string, unknown>): {
@@ -257,6 +258,180 @@ export function registerDocumentExecutors(): void {
               ids: [created.id],
               subject: "documents",
             },
+      };
+    },
+  });
+
+  // ── document / release ─────────────────────────────────────────────────────
+  // An agent's ask that a version become the document's next release
+  // (`services/document-versions/propose-release.ts`). Approving runs the SAME
+  // promote core the person's door runs (`promoteDocumentVersion`), as the
+  // APPROVING person: its rules hold here unchanged. An agent approver is
+  // refused (the core refuses any agent caller, whoever filed the ask), and so
+  // is a person who does not manage the document's space (owner or admin; a
+  // pod-wide document: its owner or a pod admin). A refusal throws: nothing is
+  // marked and the shared dispatch records the failed approval's reason.
+  registerProposalExecutor({
+    key: "document/release",
+    async execute({ proposal, userId, input, ctx, deps }) {
+      const [alreadyDone] = await db
+        .select({ status: proposals.status })
+        .from(proposals)
+        .where(eq(proposals.id, input.proposalId));
+      if (alreadyDone?.status === ProposalStatus.APPROVED) {
+        return { success: true, alreadyApproved: true };
+      }
+      const ask = releaseRequestView(proposal.data);
+      if (!ask) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "This release request names no version, so nothing was released.",
+        });
+      }
+      // Loaded here, not at module load: the promote core pulls in the
+      // access layer and the schema, which this module (every document
+      // executor) does not need until a release is approved.
+      const { DocumentReleaseError, promoteDocumentVersion } =
+        await import("../../../services/document-versions/promote-release.js");
+      let promoted: Awaited<ReturnType<typeof promoteDocumentVersion>>;
+      try {
+        promoted = await promoteDocumentVersion({
+          documentId: proposal.targetId,
+          versionId: ask.versionId,
+          label: ask.label,
+          userId,
+          agentUserId: ctx.agentUserId ?? null,
+          proposalId: input.proposalId,
+          // An ask is for a NEW release: a version that became one since is
+          // out of date, never a rollback (refused, nothing moved).
+          intent: "new",
+        });
+      } catch (err) {
+        if (err instanceof DocumentReleaseError) {
+          throw new TRPCError({ code: err.code, message: err.message });
+        }
+        throw err;
+      }
+
+      await transitionProposal(db, {
+        to: ProposalStatus.APPROVED,
+        set: {
+          reviewedBy: userId,
+          reviewedAt: new Date(),
+          updatedAt: new Date(),
+        },
+        where: eq(proposals.id, input.proposalId),
+      });
+      reportApproved(deps, proposal, input.proposalId);
+      deps.emitProposalReviewed(
+        input.proposalId,
+        proposal.workspaceId,
+        "approved",
+        userId
+      );
+      return {
+        success: true,
+        primaryId: promoted.documentId,
+        // The core reports what its statements wrote: a row marked (its
+        // `RETURNING`) or the pointer moved. Neither: it was already the
+        // document's release, and nothing changed.
+        effect:
+          promoted.newRelease || promoted.pointerMoved
+            ? {
+                applied: "verified",
+                rows: 1,
+                ids: [promoted.versionId],
+                subject: "document_versions+documents",
+              }
+            : {
+                applied: "none",
+                reason: `This version was already release ${promoted.releaseNumber}, the document's current release.`,
+              },
+      };
+    },
+  });
+
+  // ── document / delete ──────────────────────────────────────────────────────
+  // A document's SOFT delete (`services/document-delete/delete-document.ts`,
+  // plan 76ca8582): `deleted_at` is set, nothing is removed, and it can be
+  // undone for 30 days. An agent asked (`requestDocumentDelete`, MCP
+  // `synap_delete_document`); this is the only way its ask applies. It runs
+  // the SAME core as the approver, with the same refusals as the ask (another
+  // object's body, a live publication, a Library item), re-read now. Who may
+  // approve: the document's owner, an owner or admin of its space, or for a
+  // pod-wide document a pod admin. An agent credential never reaches here
+  // (`refuseAgentProposalApprover`).
+  registerProposalExecutor({
+    key: "document/delete",
+    async execute({ proposal, payload, userId, input, deps }) {
+      void payload;
+      const [alreadyDone] = await db
+        .select({ status: proposals.status })
+        .from(proposals)
+        .where(eq(proposals.id, input.proposalId));
+      if (alreadyDone?.status === ProposalStatus.APPROVED) {
+        return { success: true, alreadyApproved: true };
+      }
+      const innerData = ((proposal.data as Record<string, unknown>)?.data ??
+        {}) as Record<string, unknown>;
+      const documentId =
+        (typeof innerData.id === "string" && innerData.id) || proposal.targetId;
+      if (!documentId) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "This delete request names no document. Nothing was deleted.",
+        });
+      }
+      const {
+        applyDocumentDelete,
+        documentDeleteApprovalRefusal,
+        loadDeletableDocument,
+      } = await import("../../../services/document-delete/delete-document.js");
+      const doc = await loadDeletableDocument(documentId);
+      if (!doc || doc.deletedAt) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message:
+            "This document no longer exists (it was already deleted), so there is nothing to delete.",
+        });
+      }
+      const refusal = await documentDeleteApprovalRefusal(userId, doc);
+      if (refusal) {
+        throw new TRPCError({ code: "FORBIDDEN", message: refusal });
+      }
+      const deleted = await applyDocumentDelete({
+        documentId,
+        userId,
+        proposalId: input.proposalId,
+      });
+
+      await transitionProposal(db, {
+        to: ProposalStatus.APPROVED,
+        set: {
+          reviewedBy: userId,
+          reviewedAt: new Date(),
+          updatedAt: new Date(),
+        },
+        where: eq(proposals.id, input.proposalId),
+      });
+      reportApproved(deps, proposal, input.proposalId);
+      deps.emitProposalReviewed(
+        input.proposalId,
+        proposal.workspaceId,
+        "approved",
+        userId
+      );
+      return {
+        success: true,
+        primaryId: deleted.documentId,
+        effect: {
+          applied: "verified" as const,
+          rows: 1,
+          ids: [deleted.documentId],
+          subject: "documents",
+        },
       };
     },
   });

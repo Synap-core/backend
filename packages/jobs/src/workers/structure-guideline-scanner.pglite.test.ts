@@ -52,7 +52,7 @@ vi.mock("@synap/events", async (importOriginal) => ({
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import { proposals, configSettings } from "@synap/database/schema";
+import { proposals, configSettings, eventOutbox } from "@synap/database/schema";
 import {
   handleStructureGuidelineScan,
   structureClusterKey,
@@ -76,6 +76,8 @@ type ColumnLike = {
 function defaultFor(c: ColumnLike, type: string): string {
   if (!c.hasDefault) return "";
   const d = c.default;
+  // An array column (the outbox's `delivered`) defaults to the empty array.
+  if (type.endsWith("[]")) return " default '{}'";
   if (typeof d === "number" || typeof d === "boolean") return ` default ${d}`;
   if (typeof d === "string") return ` default '${d.replace(/'/g, "''")}'`;
   if (d && typeof d === "object" && !("queryChunks" in d)) {
@@ -133,7 +135,9 @@ beforeAll(async () => {
   // Touch the mocked module so the PGlite client exists before DDL runs.
   await import("@synap/database");
   await h.client!.exec(
-    [proposals, configSettings].map((t) => ddlFor(t as PgTable)).join("\n")
+    [proposals, configSettings, eventOutbox]
+      .map((t) => ddlFor(t as PgTable))
+      .join("\n")
   );
 });
 

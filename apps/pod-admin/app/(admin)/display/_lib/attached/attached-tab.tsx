@@ -1,9 +1,9 @@
 "use client";
 
 /**
- * Display › Attached surfaces: every object in the admin's spaces that opens
- * on its own surface (`links` `attaches`; the access layer's scope, finding
- * 3dfff220), read from `surfaces.listAttached`, ONE
+ * Building blocks › In use › Single objects: every object in the admin's
+ * spaces that opens on its own surface (`links` `attaches`; the access
+ * layer's scope, finding 3dfff220), read from `surfaces.listAttached`, ONE
  * lean keyset page at a time ("Show more" reads the next). Shaping in
  * `attached-model.ts`.
  *
@@ -13,6 +13,10 @@
  * row: "Sent for review") or `absent` are each said as they are.
  *
  * Adding one is not here: an attachment is made on the object it is for.
+ *
+ * Opened inside a space or a project, the list is the attachments made in
+ * that scope (`useDisplayWhere`, the rule every Display place reads); the
+ * Space chip is the frame's, shared with the other places.
  */
 
 import { useMemo, useState } from "react";
@@ -41,6 +45,8 @@ import { ListCard } from "../../../components/list-page";
 import { GALLERY_GRID, GalleryCard } from "../../../components/gallery-card";
 import { ResourceRow } from "../../../components/resource-row";
 import { StatusPill, type StatusKind } from "../../../components/status-pill";
+import { whereInput } from "../console/display-where";
+import { useDisplayWhere } from "../console/use-display-where";
 import { DisplayFilters } from "../display-shell";
 import { useDisplayLayout } from "../use-display-layout";
 import { attachedT } from "./copy";
@@ -50,29 +56,40 @@ import {
   type AttachedListRow,
   type PodAttachedRowLike,
 } from "./attached-model";
+import { ResourceRowError } from "../../../components/resource-row";
+import { personError } from "../../../../_lib/person-error";
 
 const PAGE = 50;
 type Slot = "detail" | "card";
 
 type RowState = { kind: "proposed"; proposalId: string | null };
 
-export function AttachedSurfacesTab() {
+/**
+ * `embedded`: drawn under another list of the In use page, which owns the
+ * page's one row of controls: always a list (no gallery switch), no slot chip.
+ */
+export function AttachedSurfacesTab({
+  embedded = false,
+}: {
+  embedded?: boolean;
+}) {
   const t = attachedT();
   const tOpen = openT();
   const locale = ambientCatalogLocale();
   const router = useRouter();
   const utils = trpc.useUtils();
   const [slot, setSlot] = useState<Slot | null>(null);
-  const [space, setSpace] = useState<string | null>(null);
+  const { where, scoped } = useDisplayWhere();
   const [confirming, setConfirming] = useState<AttachedListRow | null>(null);
   const [states, setStates] = useState<Record<string, RowState>>({});
-  const { layout } = useDisplayLayout();
+  const chosenLayout = useDisplayLayout().layout;
+  const layout = embedded ? "list" : chosenLayout;
 
   const spaces = trpc.workspaces.adminListAll.useQuery(undefined, {
     staleTime: 60_000,
   });
   const list = trpc.surfaces.listAttached.useInfiniteQuery(
-    { limit: PAGE, slot, workspaceId: space },
+    { limit: PAGE, slot, ...whereInput(where) },
     {
       getNextPageParam: (last) => last.nextCursor ?? undefined,
       retry: false,
@@ -93,7 +110,8 @@ export function AttachedSurfacesTab() {
       ),
     [list.data, spaceNames, locale]
   );
-  const filtered = slot !== null || space !== null;
+  // The Space chip narrows only when it moves the place off the scope's.
+  const filtered = slot !== null || where.kind !== scoped.kind;
   const nameOf = (row: AttachedListRow) => row.surfaceName || t("row.untitled");
 
   const detach = trpc.surfaces.detach.useMutation();
@@ -117,7 +135,7 @@ export function AttachedSurfacesTab() {
       onError: (err) => {
         addToast({
           title: tOpen("surfaces.detach.failed", { title }),
-          description: err.message,
+          description: personError(err),
           color: "danger",
         });
       },
@@ -130,28 +148,20 @@ export function AttachedSurfacesTab() {
 
   return (
     <div className="flex flex-col gap-3">
-      <DisplayFilters>
-        <FilterChip<Slot>
-          label={t("filter.slot")}
-          value={slot}
-          onChange={setSlot}
-          showCount={false}
-          options={[
-            { id: "detail", label: t("slot.detail") },
-            { id: "card", label: t("slot.card") },
-          ]}
-        />
-        <FilterChip<string>
-          label={t("filter.space")}
-          value={space}
-          onChange={setSpace}
-          showCount={false}
-          options={(spaces.data ?? []).map((w) => ({
-            id: w.id,
-            label: w.name,
-          }))}
-        />
-      </DisplayFilters>
+      {!embedded && (
+        <DisplayFilters>
+          <FilterChip<Slot>
+            label={t("filter.slot")}
+            value={slot}
+            onChange={setSlot}
+            showCount={false}
+            options={[
+              { id: "detail", label: t("slot.detail") },
+              { id: "card", label: t("slot.card") },
+            ]}
+          />
+        </DisplayFilters>
+      )}
       <ListCard
         variant="flat"
         title={t("list.title")}
@@ -170,20 +180,13 @@ export function AttachedSurfacesTab() {
         }}
         footer={
           list.isFetchNextPageError ? (
-            <p
-              role="status"
-              className="mt-2 flex flex-wrap items-center gap-2 text-[12.5px] text-status-down"
-            >
-              <span>{t("list.moreFailed")}</span>
-              <Button
-                size="sm"
-                variant="light"
-                radius="md"
-                onPress={() => void list.fetchNextPage()}
-              >
-                {t("list.retry")}
-              </Button>
-            </p>
+            <div className="mt-2">
+              <ResourceRowError
+                compact
+                message={t("list.moreFailed")}
+                onRetry={() => void list.fetchNextPage()}
+              />
+            </div>
           ) : null
         }
       >

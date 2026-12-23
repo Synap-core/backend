@@ -60,6 +60,7 @@ import type { WaitKind } from "../units/wait-kind.js";
 import type { ProcessStepRunnerKind } from "../processes/steps.js";
 import type { DeviceStatus } from "../device-manifest/index.js";
 import type { CliUpdateRefusal } from "../host-jobs/index.js";
+import type { RunEndResult } from "../run-activity/live.js";
 import type { ProcessNeed } from "../processes/read.js";
 import { canonicalNeedSlug, parseNeedRef } from "../needs/index.js";
 import type {
@@ -92,12 +93,16 @@ import type { PlanStepOutcome } from "../proposals/index.js";
 import { GOAL_FIELD_LABELS } from "./goal-fields.js";
 export { GOAL_FIELD_LABELS } from "./goal-fields.js";
 export * from "./object-kinds.js";
+export * from "./object-tones.js";
 
 /** AI tool name → label, in three moods (`resolveToolLabel`). */
 export * from "./tool-labels.js";
 
 /** The shell's destination words and the Inbox's filters (founder 2A / 3A). */
 export * from "./destinations.js";
+
+/** Why an agent's run cannot start: code, held or transient, words, the door that clears it. */
+export * from "./cannot-run-words.js";
 
 /** A document embed's noun and label (`resolveEmbedWords`, over `describeEmbed`). */
 export * from "./embed-words.js";
@@ -114,6 +119,9 @@ export * from "./event-family-words.js";
 /** Where a grant reaches: "Everywhere in your pod", "Sales and Finance" (`resolvePlaceLabel`). */
 export * from "./place-words.js";
 
+/** What a document's format is called: "Text", "HTML artifact" (`resolveDocumentFormatLabel`). */
+export * from "./document-format-words.js";
+
 /** The MCP OAuth scopes in words (`resolveOAuthScopeLabel`), for consent. */
 export * from "./oauth-scope-words.js";
 
@@ -122,6 +130,12 @@ export * from "./package-words.js";
 
 /** A draft decided in place: its state from the proposal's status, approve / discard (`./draft-words.ts`). */
 export * from "./draft-words.js";
+
+/** Which words of a search name a kind or a view type, and the words left (`./kind-words.ts`). */
+export * from "./kind-words.js";
+
+/** THE search grammar: scopes, signs, phrases, filters, negation and kind words of a typed query (`./search-grammar.ts`). */
+export * from "./search-grammar.js";
 
 /**
  * Words a sentence-cased token must still spell the way people write them —
@@ -536,6 +550,10 @@ const ACTION_VERB_ROWS = {
   // taking them back out (a `belongs_to_project` link delete). One verb pair
   // for the act a person names "filing"; never "Link"/"Delete".
   file_entities: { imperative: "File", past: "Filed" },
+  // A computer's ask that an agent already working on it also wear a role
+  // (`agent/wear_role`, 0530). With the preposition below it reads "Add a
+  // role for "Claude Code on devbox"": the role itself is the reading's body.
+  wear_role: { imperative: "Add a role", past: "Added a role" },
   // An agent's held-writes pack (`agent/held_writes`, past its daily write
   // ceiling): a state the writes are in, not a verb a person performs, so both
   // moods read the same. Titled as a LEAD (`ACTION_TITLE_LEADS`): "Writes held
@@ -731,6 +749,12 @@ const ACTION_VERB_ROWS = {
   // The design door (`design.apply`, matched on its last segment): an
   // agent's ops applied to a design. Humanized, the receipt said "Apply".
   apply: { imperative: "Apply", past: "Applied" },
+  // A board change (`whiteboard/update_shapes`, `delete_shapes`): without rows
+  // the proposalType humanized to "Update shapes" in every language, composed
+  // `Update shapes Whiteboard "…"`. Like `section_update`, the verb names the
+  // PART it acts on, and `ACTION_OBJECT_PREPOSITIONS` joins it to its board.
+  update_shapes: { imperative: "Update shapes", past: "Updated shapes" },
+  delete_shapes: { imperative: "Delete shapes", past: "Deleted shapes" },
 } satisfies Readonly<Record<string, ActionVerb>>;
 
 export const ACTION_VERBS: Readonly<Record<string, ActionVerb>> =
@@ -761,6 +785,9 @@ export const ACTION_OBJECT_PREPOSITIONS: Readonly<Record<string, string>> = {
   session_narrative_update: "of",
   refresher_section_update: "in",
   widen_scopes: "for",
+  wear_role: "for",
+  update_shapes: "in",
+  delete_shapes: "in",
 } satisfies Readonly<Record<string, TitlePreposition>>;
 
 /**
@@ -1038,10 +1065,20 @@ const OBJECT_NOUN_ROWS = {
   // A card bound to a kind's slot (a renderer binding) is a "Display" (N2).
   // Renderer stays an engine word.
   renderer: "Display",
+  // A renderer BUNDLE as a package (`RENDERER_BUNDLE_KIND`, decision
+  // d69849d3: a pod holds several "packs"): what a `market.install` of one
+  // asks the person to install. Humanized it read "Renderer bundle", and its
+  // install request read "Install Tool" (finding bc420849).
+  "renderer-bundle": "Renderer pack",
   // "Room" is the conversation only; the intake review is a "Review" (DP8,
   // plan appendix e7308ad5).
   room: "Room",
   review: "Review",
+  // The intake type (`INTAKE_TYPES`) a code host brings in: "What comes in:
+  // Code activity". A mass noun: one and several read the same. Generic on
+  // purpose (rules/agnostic-backend): a code host's package names its own
+  // pull requests and checks in its words, never this door.
+  "code-activity": "Code activity",
   // One devbox gate job a session ran (`devboxJobs` on the session read,
   // backend#637): what a person reads as "its test runs", never a job's name
   // (D-R4). Humanized it read "Test run" in every locale.
@@ -1132,8 +1169,10 @@ export const OBJECT_NOUN_PLURALS: Readonly<
   connection: "Accounts",
   profile: "Kinds",
   renderer: "Displays",
+  "renderer-bundle": "Renderer packs",
   room: "Rooms",
   review: "Reviews",
+  "code-activity": "Code activity",
   test_run: "Test runs",
   orchestrator: "Orchestrators",
   html: "HTML artifacts",
@@ -1424,6 +1463,10 @@ export function buildObjectActionTitle(params: {
   // reaching it were written by the pod, in English.
   const verbEn = resolveActionLabel(actionToken, mood, "en");
   const verb = resolveActionLabel(actionToken, mood, locale);
+  // A name that is already the door's sentence for this verb (`Create
+  // Knowledge "X" + 2 more`, a composite plan's summary) is the whole title:
+  // wrapping it again read "Create Create Knowledge …".
+  if (isDoorSentence(objectName, verbEn)) return (objectName ?? "").trim();
   if (actionToken && isTitleLead(actionToken)) {
     const lead = nameSlot(objectName, verbEn, verbEn, "");
     return lead ? t("vocabulary.title.lead", { verb, name: lead }) : verb;
@@ -1574,6 +1617,28 @@ export function isMachineToken(raw: string, noun = ""): boolean {
     SNAKE_TOKEN.test(text) &&
     noun !== "" &&
     noun === resolveObjectNoun("capability")
+  );
+}
+
+/**
+ * `<Verb> [<Noun>] "<name>"[ + N more]`: the shape a title door writes, handed
+ * back as an object's name. Needs the verb, an optional one-or-two-word noun
+ * and a closing quote, so "Create landing page" stays a name.
+ */
+function isDoorSentence(
+  name: string | null | undefined,
+  verbEn: string
+): boolean {
+  const text = (name ?? "").trim();
+  if (!verbEn || !text.toLowerCase().startsWith(`${verbEn.toLowerCase()} `)) {
+    return false;
+  }
+  const quoted = text
+    .slice(verbEn.length + 1)
+    .match(/^(?:[^"\s]+ ){0,2}"(.+)"(?: \+ \d+ more)?$/);
+  // A verb inside the quotes is the nested echo `nameSlot` already unwraps.
+  return (
+    !!quoted && !quoted[1]!.toLowerCase().startsWith(`${verbEn.toLowerCase()} `)
   );
 }
 
@@ -1897,6 +1962,8 @@ const STATUS_LABEL_ROWS = {
   enabled: "Enabled",
   disabled: "Disabled",
   active: "Active",
+  // A healthy key, computer or agent: the name of its quiet dot.
+  works: "Works",
   paused: "Paused",
   draft: "Draft",
   archived: "Archived",
@@ -2044,6 +2111,12 @@ const STATUS_LABEL_ROWS = {
   moving: "Moving",
   unvalidated_bet: "Not validated",
   validated: "Validated",
+  // How a session's worker run ENDED, as a person reads it: what it left
+  // behind (`runEndResult`, `run-activity/live.ts`; finding 6a5973e9). Keyed
+  // `run_<result>` so a run's end never reads as the session's own status.
+  run_delivered: "Ended: delivered",
+  run_blocked: "Ended: blocked",
+  run_no_result: "Ended: no result",
 } satisfies Readonly<Record<string, string>>;
 
 export const STATUS_LABELS: Readonly<Record<string, string>> =
@@ -4161,6 +4234,57 @@ export function resolveWorkProtocolLabel(
 }
 
 /**
+ * The person's "my orchestrator may hand work without asking" switch for one
+ * space, as the ONE sentence a surface shows beside it (`enabled` = the
+ * switch). `who` is the orchestrator's name (Synap AI by default).
+ */
+export function resolveOrchestratorHandOffLine(p: {
+  enabled: boolean;
+  who: string;
+  locale?: Locale;
+}): string {
+  const t = sentences(catalogLocaleOf(p.locale));
+  return p.enabled
+    ? t("vocabulary.orchestratorHandOff.on", { who: p.who })
+    : t("vocabulary.orchestratorHandOff.off", { who: p.who });
+}
+
+/**
+ * The card of an open access request (plan aad5dabc S1): 'For "<work>", API
+ * key "K" needs: Run tools', or without the lead when no blocked work is on
+ * file. `needs` are the permissions' own labels (`permissionLabel`), shown
+ * as given; `more` counts the ones left out.
+ */
+export function resolveAccessWidenTitle(p: {
+  key: string;
+  work?: string | null;
+  needs: readonly string[];
+  more: number;
+  locale?: Locale;
+}): string {
+  const t = sentences(catalogLocaleOf(p.locale));
+  const needs = p.needs.join(", ");
+  const work = p.work?.trim();
+  return work
+    ? t("vocabulary.accessWiden.needsFor", {
+        work,
+        key: p.key,
+        needs,
+        more: p.more,
+      })
+    : t("vocabulary.accessWiden.needs", { key: p.key, needs, more: p.more });
+}
+
+/** Why the switch refused a caller: only the person sets it. */
+export function resolveOrchestratorHandOffPersonOnlyLine(opts?: {
+  locale?: Locale;
+}): string {
+  return sentences(catalogLocaleOf(opts?.locale))(
+    "vocabulary.orchestratorHandOff.personOnly"
+  );
+}
+
+/**
  * A route refusal as the ONE sentence a person (or the AI relaying it)
  * reads. `who` is the agent's name. For `wrong_work`, `work` is the
  * session's protocol and `takes` what the agent may be handed
@@ -4266,6 +4390,49 @@ export function resolveHandedToLabel(
 ): string {
   const name = displayName?.trim() || humanizeToken(agentType);
   return sentences(catalogLocaleOf(locale))("vocabulary.handedTo", { name });
+}
+
+/**
+ * How a session's worker run ENDED, in words (`SessionLiveEnd`, the packet's
+ * and the status read's `live.ended`): "Ended: blocked (<reason>)" when the
+ * run gave its reason (0537), else its status row ("Ended: blocked",
+ * `run_<result>`). The reason is content: shown as the run wrote it, never
+ * translated.
+ */
+export function resolveRunEndLabel(
+  end: { result: RunEndResult; reason?: string | null },
+  locale?: Locale
+): string {
+  const reason = end.reason?.trim();
+  if (!reason) return resolveStatusLabel(`run_${end.result}`, locale);
+  const key = `vocabulary.runEnded.${end.result}.reason` as const;
+  return sentences(catalogLocaleOf(locale))(key, { reason });
+}
+
+/** A person's (or their orchestrator's) act on a session's running agent. */
+export type ChildRunAct = "stop" | "takeover" | "reassign";
+
+/**
+ * The room line of an act on a session's running agent (plan 50e1ee8e W2,
+ * "child acts"), past mood: "Stopped by Ana", "Taken over by Ana", "Handed
+ * to Codex". `name` is who acted (stop, take over) or the agent the work was
+ * handed to (reassign); blank reads as "someone", never an id.
+ */
+export function resolveChildActRoomLine(
+  act: ChildRunAct,
+  name: string | null | undefined,
+  locale?: Locale
+): string {
+  const t = sentences(catalogLocaleOf(locale));
+  const who = name?.trim() || t("vocabulary.childAct.someone");
+  switch (act) {
+    case "stop":
+      return t("vocabulary.childAct.stopped", { name: who });
+    case "takeover":
+      return t("vocabulary.childAct.takenOver", { name: who });
+    case "reassign":
+      return t("vocabulary.handedTo", { name: who });
+  }
 }
 
 /**
@@ -4466,20 +4633,6 @@ export function resolveNextRungOutcomeLabel(
 }
 
 /**
- * What an agent × work MATRIX cell's mark says (`@synap-core/types/agent-matrix`):
- * the words beside ✓ / ? / — / ◐, and a screen reader's whole answer. Keyed by
- * `MatrixMark`, so a new mark is a BUILD error here until it is named.
- */
-export const MATRIX_MARK_LABELS: Readonly<Record<MatrixMark, string>> = {
-  // One word with the run modes (founder, 10–11 Dec 2026: Asks first · Goes
-  // ahead · Never), so the By work view and the list never disagree.
-  auto: "Goes ahead",
-  ask: "Asks first",
-  off: "Off",
-  mixed: "Mixed",
-};
-
-/**
  * How one tool action runs (`@synap-core/types/governance-rules`
  * `ActionRunMode`): the words of the choice on a tool's page, of "Approve
  * always" and of every exception. ONE vocabulary (founder, 10–11 Dec 2026):
@@ -4504,14 +4657,18 @@ export function resolveActionRunModeLabel(
   );
 }
 
-/** A matrix mark's words; an unknown mark humanizes rather than leaks. */
+/**
+ * What an agent × work MATRIX cell's mark says (`@synap-core/types/agent-matrix`):
+ * a verdict reads the run mode's words (`off` = never, one word everywhere);
+ * only `mixed` is the matrix's own. An unknown mark humanizes.
+ */
 export function resolveMatrixMarkLabel(
-  mark: MatrixMark | (string & {})
+  mark: MatrixMark | (string & {}),
+  locale?: Locale
 ): string {
-  return (
-    (MATRIX_MARK_LABELS as Readonly<Record<string, string>>)[mark] ??
-    humanizeToken(mark)
-  );
+  if (mark === "mixed")
+    return sentences(catalogLocaleOf(locale))("vocabulary.matrixMark.mixed");
+  return resolveActionRunModeLabel(mark === "off" ? "never" : mark, locale);
 }
 
 /**
@@ -4534,12 +4691,15 @@ export const GOVERNANCE_RUNG_LABELS: Readonly<Record<GovernanceRung, string>> =
     "project-filing": "Filing into a project",
     "agent-set-off-automation": "Your automation, set off by an AI",
     "withdraws-persons-ask": "Withdrawing a step that waits on you",
+    "releases-blocker-not-its-own": "Releasing someone else's wait",
+    "approved-skill-edit": "Changing a skill or rule you approved",
     "criteria-change": "Changing its own criteria",
     "possible-duplicate": "Looks like an existing one",
     "pod-admin-schema-change": "A pod-wide schema change",
     "agent-schema-definition": "Defining a new kind",
     "agent-structure-write": "Changing how the pod works",
     "destructive-actions-hard-floor": "Destructive actions always ask",
+    "irreversible-act": "Can't be undone, always asks",
     "user-observation-inference": "An inference about a person",
     "per-capability-governance": "The tool's own setting",
     "agent-owned-workspace-destructive": "Destructive in an agent's space",
@@ -4584,6 +4744,7 @@ export const FILTER_OPERATOR_LABELS: Readonly<Record<FilterOperator, string>> =
     not_equals: "is not",
     contains: "contains",
     not_contains: "does not contain",
+    starts_with: "starts with",
     in: "is any of",
     not_in: "is none of",
     greater_than: "is greater than",
@@ -4904,6 +5065,7 @@ export const SESSION_POST_INTENT_LABELS = {
   handoff: "Handoff",
   done: "Done",
   fyi: "FYI",
+  reply: "Reply",
 } as const;
 
 /** An intent's words; an unknown intent humanizes rather than leaks. */

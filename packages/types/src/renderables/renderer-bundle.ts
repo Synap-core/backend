@@ -266,14 +266,18 @@ export interface RendererBundleCell {
   /**
    * The inputs it draws beyond the object itself (frame contract v9,
    * `cell-bridge/proposed-input.ts`): `"proposed"` = it draws the object as
-   * a pending request would leave it (`CellFrameInitContext.proposed`). A
+   * a pending request would leave it (`CellFrameInitContext.proposed`);
+   * `"proposed-edit"` (contract 54) = it draws a document change over the
+   * stored text, with the hunks (`content.before`, `content.hunks`). A
    * host passes an input ONLY to a cell that declares it. Absent: none.
    */
   inputs?: CellFrameInput[];
   /**
    * How a host presents it (`cell-bridge/cell-presentation.ts`): `content`
-   * (the default, the host's card chrome) or `control` (placed by the host,
-   * no layout UI of its own). A pod that does not know it draws `content`.
+   * (the default, the host's card chrome), `control` (placed by the host,
+   * no layout UI of its own) or `page` (the cell IS the object's page: the
+   * host draws no object page around it, only its window controls). A pod
+   * that does not know it draws `content`.
    */
   presentation?: CellPresentation;
 }

@@ -24,7 +24,7 @@
 
 import type { AppRouter } from "@synap-core/api-types";
 import type { inferRouterOutputs } from "@trpc/server";
-import type { StatusKind } from "../../components/status-pill";
+import type { StatusMark } from "../../components/status-pill";
 import { toolsT } from "./copy";
 
 /** A catalog card's state, typed off the router so a new state fails here. */
@@ -37,10 +37,7 @@ export interface RunHealth {
   stuckRuns: number;
 }
 
-export interface StatusMark {
-  kind: StatusKind;
-  label: string;
-}
+export type { StatusMark };
 
 /** What can stop it before any run: no account, not offered, not installed. */
 function cannotRun(status: CapabilityCardStatus): StatusMark | null {
@@ -110,7 +107,7 @@ export function capabilityStatus(input: {
       label: t("status.stuckRuns", { n: health.stuckRuns }),
     };
   // On only when the card says so: an unread card is never "On".
-  if (card) return { kind: "healthy", label: t("status.on") };
+  if (card) return { kind: "healthy", label: t("status.on"), quiet: true };
   return { kind: "unknown", label: t("status.unknown") };
 }
 
@@ -121,7 +118,7 @@ export function capabilityStatus(input: {
 export function approvedStatus(row: { approved: boolean }): StatusMark {
   const t = toolsT();
   return row.approved
-    ? { kind: "healthy", label: t("status.on") }
+    ? { kind: "healthy", label: t("status.on"), quiet: true }
     : { kind: "stale", label: t("status.off") };
 }
 

@@ -11,7 +11,7 @@
  *
  * Rows: every skill the reader can see (`useAllSkills`, the read Tools uses)
  * that `isRuleSkill` calls a rule, with where it is pushed and its one mark
- * when it has one (Off, Draft; a review date in its second line). A rule that
+ * when it has one (Ended, Off, Draft; the date it stops in its second line). A rule that
  * came with an automation (the rule loop, `skills.listRules`' `activates`
  * edge) links to it as its own object, in Engine. Each row opens the rule's
  * own page (`/knowhow/rules/<id>`; a member's, the `/open/skill/<id>`
@@ -43,8 +43,12 @@ import { useConsoleRole } from "../../components/side-nav-role";
 import { ResourceRowError } from "../../components/resource-row";
 import { useFocusRow } from "../../components/use-focus-row";
 import { useAllSkills } from "../../tools/_lib/use-all-skills";
-import { knowhowHref, whereOptions } from "../_lib/knowhow-model";
-import { KnowhowEmpty, RuleLine, useWhereLabel } from "../_lib/knowhow-parts";
+import { knowhowHref, whereOptions } from "../../../_lib/knowhow/knowhow-model";
+import {
+  KnowhowEmpty,
+  RuleLine,
+  useWhereLabel,
+} from "../../../_lib/knowhow/knowhow-parts";
 import { KnowhowNewButton } from "../_lib/new-menu";
 import { en, fr } from "./_lib/copy";
 import {
@@ -55,7 +59,7 @@ import {
   ruleSkillIsOff,
   rulesOf,
   type RuleSourceLike,
-} from "./_lib/rules-model";
+} from "../../../_lib/knowhow/rules-model";
 
 const CATALOGS = { en, fr };
 const TITLE = resolveObjectNounPlural("rule");
@@ -75,7 +79,7 @@ function RulesInner() {
   const where = params.get("where");
   const search = useDebouncedQuery();
 
-  const skills = useAllSkills();
+  const skills = useAllSkills({ includeExpired: true });
   // Which rules came with an automation: the `activates` edge, read by the pod.
   const lineage = trpc.skills.listRules.useQuery(
     { limit: 100 },
@@ -226,6 +230,7 @@ function RulesInner() {
                   where={label(ruleScopeKey(rule))}
                   href={knowhowHref(role, "rule", rule.id)}
                   skillOff={ruleSkillIsOff(rule, approvedById)}
+                  renewable={role === "admin"}
                   actions={
                     automations.has(rule.id) ? (
                       <AutomationDoor ids={automations.get(rule.id) ?? []} />

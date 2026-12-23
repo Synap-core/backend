@@ -5,7 +5,7 @@
     "packages/types/src/fact-catalog (payload schemas)",
     "packages/types/src/events/unified.ts (naming grammar)"
   ],
-  "eventCount": 178,
+  "eventCount": 187,
   "events": [
     {
       "key": "ENTITY_CREATED",
@@ -29,6 +29,29 @@
           "createdProperties": {
             "type": "array",
             "items": { "type": "string" }
+          },
+          "sync": {
+            "type": "object",
+            "properties": {
+              "connectionId": { "type": "string" },
+              "kind": { "type": "string" },
+              "runId": { "type": ["string", "null"] },
+              "externalId": { "type": "string" },
+              "externalProvider": { "type": "string" },
+              "match": { "type": "string", "enum": ["link", "identity"] },
+              "extractedFrom": {
+                "type": "object",
+                "properties": {
+                  "externalProvider": { "type": "string" },
+                  "externalId": { "type": "string" }
+                },
+                "required": ["externalProvider", "externalId"],
+                "additionalProperties": {}
+              },
+              "chainId": { "type": ["string", "null"] }
+            },
+            "required": ["connectionId", "kind", "runId"],
+            "additionalProperties": {}
           }
         },
         "additionalProperties": {}
@@ -69,7 +92,30 @@
             "type": "array",
             "items": { "type": "string" }
           },
-          "titleChanged": { "type": "boolean" }
+          "titleChanged": { "type": "boolean" },
+          "sync": {
+            "type": "object",
+            "properties": {
+              "connectionId": { "type": "string" },
+              "kind": { "type": "string" },
+              "runId": { "type": ["string", "null"] },
+              "externalId": { "type": "string" },
+              "externalProvider": { "type": "string" },
+              "match": { "type": "string", "enum": ["link", "identity"] },
+              "extractedFrom": {
+                "type": "object",
+                "properties": {
+                  "externalProvider": { "type": "string" },
+                  "externalId": { "type": "string" }
+                },
+                "required": ["externalProvider", "externalId"],
+                "additionalProperties": {}
+              },
+              "chainId": { "type": ["string", "null"] }
+            },
+            "required": ["connectionId", "kind", "runId"],
+            "additionalProperties": {}
+          }
         },
         "additionalProperties": {}
       }
@@ -890,6 +936,130 @@
       }
     },
     {
+      "key": "LINK_TRANSITIONED",
+      "type": "link.transition.completed",
+      "label": "Link released or voided",
+      "domain": "Links",
+      "description": "Fires when a dependency, a replacement, an assignment or a goal link stops holding (released, or voided as a mistake).",
+      "subject": { "type": "link", "id": "the `links` row (the edge)" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": true,
+      "filterKeys": [
+        "from",
+        "to",
+        "fromCategory",
+        "category",
+        "actorKind",
+        "linkType",
+        "fromType",
+        "toType"
+      ],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "transitionId": { "type": "string" },
+          "subjectType": { "type": "string" },
+          "subjectId": { "type": "string" },
+          "property": { "type": "string" },
+          "from": { "type": ["string", "null"] },
+          "to": { "type": "string" },
+          "fromCategory": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["open", "active", "paused", "done", "lost"]
+              },
+              { "type": "null" }
+            ]
+          },
+          "category": {
+            "type": "string",
+            "enum": ["open", "active", "paused", "done", "lost"]
+          },
+          "actorKind": {
+            "type": "string",
+            "enum": ["human", "agent", "system"]
+          },
+          "actorClass": {
+            "type": "string",
+            "enum": ["human", "agent", "app", "system"]
+          },
+          "appId": { "type": ["string", "null"] },
+          "userId": { "type": "string" },
+          "agentUserId": { "type": ["string", "null"] },
+          "sessionId": { "type": ["string", "null"] },
+          "reason": { "type": ["string", "null"] },
+          "staleExpected": { "type": "boolean" },
+          "proposalId": { "type": ["string", "null"] },
+          "approvedBy": { "type": ["string", "null"] },
+          "workspaceId": { "type": ["string", "null"] },
+          "occurredAt": { "type": "string" },
+          "recordedAt": { "type": "string" },
+          "backdated": { "type": "boolean" },
+          "hold": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": {}
+              },
+              { "type": "null" }
+            ]
+          },
+          "wait": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": {}
+          },
+          "cause": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": {}
+          },
+          "linkType": { "type": "string" },
+          "fromType": { "type": "string" },
+          "fromId": { "type": "string" },
+          "toType": { "type": "string" },
+          "toId": { "type": "string" },
+          "replacedBy": { "type": ["string", "null"] }
+        },
+        "required": [
+          "transitionId",
+          "subjectType",
+          "subjectId",
+          "property",
+          "from",
+          "to",
+          "fromCategory",
+          "category",
+          "actorKind",
+          "actorClass",
+          "appId",
+          "userId",
+          "agentUserId",
+          "sessionId",
+          "reason",
+          "staleExpected",
+          "proposalId",
+          "workspaceId",
+          "occurredAt",
+          "recordedAt",
+          "backdated",
+          "hold",
+          "linkType",
+          "fromType",
+          "fromId",
+          "toType",
+          "toId",
+          "replacedBy"
+        ],
+        "additionalProperties": {}
+      }
+    },
+    {
       "key": "PROPOSAL_CREATED",
       "type": "proposal.created.completed",
       "label": "Proposal created",
@@ -1114,7 +1284,30 @@
           "relationType": { "type": "string" },
           "fromEntityId": { "type": "string" },
           "toEntityId": { "type": "string" },
-          "reason": { "type": "string" }
+          "reason": { "type": "string" },
+          "sync": {
+            "type": "object",
+            "properties": {
+              "connectionId": { "type": "string" },
+              "kind": { "type": "string" },
+              "runId": { "type": ["string", "null"] },
+              "externalId": { "type": "string" },
+              "externalProvider": { "type": "string" },
+              "match": { "type": "string", "enum": ["link", "identity"] },
+              "extractedFrom": {
+                "type": "object",
+                "properties": {
+                  "externalProvider": { "type": "string" },
+                  "externalId": { "type": "string" }
+                },
+                "required": ["externalProvider", "externalId"],
+                "additionalProperties": {}
+              },
+              "chainId": { "type": ["string", "null"] }
+            },
+            "required": ["connectionId", "kind", "runId"],
+            "additionalProperties": {}
+          }
         },
         "additionalProperties": {}
       }
@@ -1138,7 +1331,30 @@
           "relationType": { "type": "string" },
           "fromEntityId": { "type": "string" },
           "toEntityId": { "type": "string" },
-          "reason": { "type": "string" }
+          "reason": { "type": "string" },
+          "sync": {
+            "type": "object",
+            "properties": {
+              "connectionId": { "type": "string" },
+              "kind": { "type": "string" },
+              "runId": { "type": ["string", "null"] },
+              "externalId": { "type": "string" },
+              "externalProvider": { "type": "string" },
+              "match": { "type": "string", "enum": ["link", "identity"] },
+              "extractedFrom": {
+                "type": "object",
+                "properties": {
+                  "externalProvider": { "type": "string" },
+                  "externalId": { "type": "string" }
+                },
+                "required": ["externalProvider", "externalId"],
+                "additionalProperties": {}
+              },
+              "chainId": { "type": ["string", "null"] }
+            },
+            "required": ["connectionId", "kind", "runId"],
+            "additionalProperties": {}
+          }
         },
         "additionalProperties": {}
       }
@@ -1305,6 +1521,53 @@
       }
     },
     {
+      "key": "DOCUMENT_RELEASED",
+      "type": "document.release.completed",
+      "label": "Document version released",
+      "domain": "Documents",
+      "description": "A person marked a version of a document as a release (release 1, 2, 3…), or moved the document back to an earlier release. The version itself is not changed.",
+      "subject": { "type": "document", "id": "the document" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": true,
+      "filterKeys": [
+        "id",
+        "label",
+        "newRelease",
+        "releaseNumber",
+        "releasedBy",
+        "title",
+        "versionId"
+      ],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" },
+          "versionId": { "type": "string" },
+          "releaseNumber": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "label": { "type": ["string", "null"] },
+          "releasedBy": { "type": "string" },
+          "newRelease": { "type": "boolean" }
+        },
+        "required": [
+          "id",
+          "versionId",
+          "releaseNumber",
+          "label",
+          "releasedBy",
+          "newRelease"
+        ],
+        "additionalProperties": {}
+      }
+    },
+    {
       "key": "CAPTURE_COMPLETE",
       "type": "capture.complete.completed",
       "label": "Capture completed",
@@ -1337,7 +1600,7 @@
       "description": "Fires after a command finishes execution.",
       "subject": {
         "type": "command",
-        "id": "the command run (`cmd-<time>` when it has no id)"
+        "id": "the command run (a fresh id, a UUID, per execution)"
       },
       "source": "pod",
       "class": "fact",
@@ -1949,6 +2212,147 @@
       }
     },
     {
+      "key": "FOCUS_SESSION_SLOT_ASKED",
+      "type": "focus_session.slot_asked.completed",
+      "label": "Question asked",
+      "domain": "Focus sessions",
+      "description": "An agent asked the person something about one of a session's slots.",
+      "subject": { "type": "focus_session", "id": "the session" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": false,
+      "filterKeys": [
+        "askFingerprint",
+        "askedByAgentUserId",
+        "blockedReason",
+        "decisionId",
+        "expectedLabel",
+        "kind",
+        "repose",
+        "sessionId",
+        "why"
+      ],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": { "type": "string" },
+          "expectedLabel": { "type": "string" },
+          "kind": { "type": ["string", "null"] },
+          "blockedReason": { "type": ["string", "null"] },
+          "why": { "type": ["string", "null"] },
+          "ask": {},
+          "askFingerprint": { "type": ["string", "null"] },
+          "askedByAgentUserId": { "type": ["string", "null"] },
+          "decisionId": { "type": "string" },
+          "repose": { "type": "boolean", "const": true }
+        },
+        "required": [
+          "sessionId",
+          "expectedLabel",
+          "blockedReason",
+          "why",
+          "ask",
+          "askFingerprint",
+          "askedByAgentUserId"
+        ],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "FOCUS_SESSION_QUESTION_WITHDRAWN",
+      "type": "focus_session.question_withdrawn.completed",
+      "label": "Question withdrawn",
+      "domain": "Focus sessions",
+      "description": "An agent withdrew a question it had asked the person.",
+      "subject": { "type": "focus_session", "id": "the session" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": false,
+      "filterKeys": [
+        "expectedLabel",
+        "handedBack",
+        "note",
+        "questionId",
+        "sessionId",
+        "withdrawnAt",
+        "withdrawnBy"
+      ],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": { "type": "string" },
+          "expectedLabel": { "type": ["string", "null"] },
+          "questionId": { "type": ["string", "null"] },
+          "withdrawnBy": { "type": "string" },
+          "note": { "type": "string" },
+          "handedBack": { "type": "boolean" },
+          "withdrawnAt": { "type": "string" }
+        },
+        "required": [
+          "sessionId",
+          "expectedLabel",
+          "questionId",
+          "withdrawnBy",
+          "note",
+          "handedBack",
+          "withdrawnAt"
+        ],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "FOCUS_SESSION_SLOT_HANDED_BACK",
+      "type": "focus_session.slot_handed_back.completed",
+      "label": "Handed back",
+      "domain": "Focus sessions",
+      "description": "The person said \"Not mine\" about a slot an agent handed them.",
+      "subject": { "type": "focus_session", "id": "the session" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": false,
+      "filterKeys": [
+        "askMode",
+        "askedBy",
+        "blockedReason",
+        "expectedLabel",
+        "handedBackAt",
+        "handedBackBy",
+        "kind",
+        "messageId",
+        "sessionId"
+      ],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": { "type": "string" },
+          "expectedLabel": { "type": "string" },
+          "kind": { "type": ["string", "null"] },
+          "blockedReason": { "type": ["string", "null"] },
+          "askMode": { "type": ["string", "null"] },
+          "askedBy": { "type": ["string", "null"] },
+          "handedBackBy": { "type": "string" },
+          "handedBackAt": { "type": "string" },
+          "messageId": { "type": ["string", "null"] }
+        },
+        "required": [
+          "sessionId",
+          "expectedLabel",
+          "blockedReason",
+          "askMode",
+          "askedBy",
+          "handedBackBy",
+          "handedBackAt"
+        ],
+        "additionalProperties": {}
+      }
+    },
+    {
       "key": "FOCUS_SESSION_SLOT_ATTESTED",
       "type": "focus_session.slot_attested.completed",
       "label": "Marked as done by you",
@@ -2153,6 +2557,94 @@
       }
     },
     {
+      "key": "FOCUS_SESSION_AGENT_HANDED",
+      "type": "focus_session.agent_handed.completed",
+      "label": "Handed to an agent",
+      "domain": "Focus sessions",
+      "description": "A session was handed to an agent: put on its agents, or handed again in another role.",
+      "subject": { "type": "focus_session", "id": "the session" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": true,
+      "filterKeys": [
+        "agentUserId",
+        "handedAt",
+        "rehanded",
+        "role",
+        "sessionId",
+        "viaProposalId"
+      ],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": { "type": "string" },
+          "agentUserId": { "type": "string" },
+          "role": { "type": ["string", "null"] },
+          "rehanded": { "type": "boolean" },
+          "viaProposalId": { "type": ["string", "null"] },
+          "handedAt": { "type": "string" }
+        },
+        "required": [
+          "sessionId",
+          "agentUserId",
+          "role",
+          "rehanded",
+          "viaProposalId",
+          "handedAt"
+        ],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "FOCUS_SESSION_RUN_ENDED",
+      "type": "focus_session.run_ended.completed",
+      "label": "Run ended",
+      "domain": "Focus sessions",
+      "description": "A worker's run on a session ended and said how: its verdict, its reason and its exit.",
+      "subject": { "type": "focus_session", "id": "the session" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": true,
+      "filterKeys": [
+        "agentUserId",
+        "endedAt",
+        "exitCode",
+        "launchedBy",
+        "personAskOpen",
+        "reason",
+        "sessionId",
+        "verdict"
+      ],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": { "type": "string" },
+          "agentUserId": { "type": ["string", "null"] },
+          "verdict": { "type": ["string", "null"] },
+          "reason": { "type": ["string", "null"] },
+          "exitCode": { "type": ["string", "null"] },
+          "launchedBy": { "type": ["string", "null"] },
+          "personAskOpen": { "type": "boolean" },
+          "endedAt": { "type": "string" }
+        },
+        "required": [
+          "sessionId",
+          "agentUserId",
+          "verdict",
+          "reason",
+          "exitCode",
+          "launchedBy",
+          "personAskOpen",
+          "endedAt"
+        ],
+        "additionalProperties": {}
+      }
+    },
+    {
       "key": "TRACK_CREATED",
       "type": "track.create.completed",
       "label": "Goal created",
@@ -2222,7 +2714,30 @@
           "relationType": { "type": "string" },
           "fromEntityId": { "type": "string" },
           "toEntityId": { "type": "string" },
-          "reason": { "type": "string" }
+          "reason": { "type": "string" },
+          "sync": {
+            "type": "object",
+            "properties": {
+              "connectionId": { "type": "string" },
+              "kind": { "type": "string" },
+              "runId": { "type": ["string", "null"] },
+              "externalId": { "type": "string" },
+              "externalProvider": { "type": "string" },
+              "match": { "type": "string", "enum": ["link", "identity"] },
+              "extractedFrom": {
+                "type": "object",
+                "properties": {
+                  "externalProvider": { "type": "string" },
+                  "externalId": { "type": "string" }
+                },
+                "required": ["externalProvider", "externalId"],
+                "additionalProperties": {}
+              },
+              "chainId": { "type": ["string", "null"] }
+            },
+            "required": ["connectionId", "kind", "runId"],
+            "additionalProperties": {}
+          }
         },
         "additionalProperties": {}
       }
@@ -2901,6 +3416,64 @@
       "payloadSchema": { "type": "object", "properties": {} }
     },
     {
+      "key": "OBSERVATION_DEV",
+      "type": "dev.*",
+      "label": "Development fact",
+      "domain": "Observations",
+      "description": "A development tool reported something that happened: one type per fact (dev.commit, dev.deployed...).",
+      "subject": {
+        "type": "observation",
+        "id": "what the producer named (`data.subjectRef`), hashed to a uuid"
+      },
+      "source": "observation:dev",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": true,
+      "filterKeys": ["sessionId", "sessionIds", "subjectRef", "workspaceId"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "subjectRef": { "type": "string" },
+          "ingestedAt": { "type": "string" },
+          "workspaceId": { "type": "string" },
+          "sessionId": { "type": "string" },
+          "sessionIds": { "type": "array", "items": { "type": "string" } }
+        },
+        "required": ["subjectRef"],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "OBSERVATION_CI",
+      "type": "ci.*",
+      "label": "CI fact",
+      "domain": "Observations",
+      "description": "A continuous integration system reported something that happened: one type per fact (ci.started, ci.finished...).",
+      "subject": {
+        "type": "observation",
+        "id": "what the producer named (`data.subjectRef`), hashed to a uuid"
+      },
+      "source": "observation:ci",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": true,
+      "filterKeys": ["sessionId", "sessionIds", "subjectRef", "workspaceId"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "subjectRef": { "type": "string" },
+          "ingestedAt": { "type": "string" },
+          "workspaceId": { "type": "string" },
+          "sessionId": { "type": "string" },
+          "sessionIds": { "type": "array", "items": { "type": "string" } }
+        },
+        "required": ["subjectRef"],
+        "additionalProperties": {}
+      }
+    },
+    {
       "key": "AGENT_RUN_RECORDED",
       "type": "agentRun.create.completed",
       "label": "Agent run recorded",
@@ -3038,8 +3611,11 @@
       "type": "ai.nudge.posted",
       "label": "AI nudge posted",
       "domain": "Intelligence",
-      "description": "The intelligence service posted a nudge through the proactive door.",
-      "subject": { "type": "ai", "id": "the nudge" },
+      "description": "The intelligence service posted a nudge through the proactive door. Owed in the transaction of the message it wrote (feed or chat); a nudge delivered only to a notification or an outside connector has no message: its fact is owed alone after the send, about that notification or send, with no channel.",
+      "subject": {
+        "type": "message",
+        "id": "the message the nudge posted (the notification, or the outside send, when it wrote no message)"
+      },
       "source": "pod",
       "class": "fact",
       "reach": "log",
@@ -3189,6 +3765,52 @@
       }
     },
     {
+      "key": "ENTITY_SYNC_MATCHED",
+      "type": "entity.match.completed",
+      "label": "Synced record matched",
+      "domain": "Entity",
+      "description": "A record a connection brought in matched this entity and was merged into it (its link and identity signals; no field changed).",
+      "subject": { "type": "entity", "id": "the entity it was merged into" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "log",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": ["profileSlug", "source"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "profileSlug": { "type": "string" },
+          "source": { "type": "string" },
+          "sync": {
+            "type": "object",
+            "properties": {
+              "connectionId": { "type": "string" },
+              "kind": { "type": "string" },
+              "runId": { "type": ["string", "null"] },
+              "externalId": { "type": "string" },
+              "externalProvider": { "type": "string" },
+              "match": { "type": "string", "enum": ["link", "identity"] },
+              "extractedFrom": {
+                "type": "object",
+                "properties": {
+                  "externalProvider": { "type": "string" },
+                  "externalId": { "type": "string" }
+                },
+                "required": ["externalProvider", "externalId"],
+                "additionalProperties": {}
+              },
+              "chainId": { "type": ["string", "null"] }
+            },
+            "required": ["connectionId", "kind", "runId"],
+            "additionalProperties": {}
+          }
+        },
+        "required": ["profileSlug", "source", "sync"],
+        "additionalProperties": {}
+      }
+    },
+    {
       "key": "ENTITY_MOVED",
       "type": "entity.move.completed",
       "label": "Entity moved",
@@ -3238,67 +3860,18 @@
       "reach": "log",
       "reachesMatcher": false,
       "waitable": false,
-      "filterKeys": [],
+      "filterKeys": ["fields"],
       "payloadSchema": {
         "type": "object",
-        "properties": {},
-        "additionalProperties": {}
-      }
-    },
-    {
-      "key": "FOCUS_SESSION_SLOT_ASKED",
-      "type": "focus_session.slot_asked.completed",
-      "label": "Question asked",
-      "domain": "Focus sessions",
-      "description": "An agent asked the person something about one of a session's slots.",
-      "subject": { "type": "focus_session", "id": "the session" },
-      "source": "pod",
-      "class": "fact",
-      "reach": "log",
-      "reachesMatcher": false,
-      "waitable": false,
-      "filterKeys": [],
-      "payloadSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": {}
-      }
-    },
-    {
-      "key": "FOCUS_SESSION_QUESTION_WITHDRAWN",
-      "type": "focus_session.question_withdrawn.completed",
-      "label": "Question withdrawn",
-      "domain": "Focus sessions",
-      "description": "An agent withdrew a question it had asked the person.",
-      "subject": { "type": "focus_session", "id": "the session" },
-      "source": "pod",
-      "class": "fact",
-      "reach": "log",
-      "reachesMatcher": false,
-      "waitable": false,
-      "filterKeys": [],
-      "payloadSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": {}
-      }
-    },
-    {
-      "key": "FOCUS_SESSION_SLOT_HANDED_BACK",
-      "type": "focus_session.slot_handed_back.completed",
-      "label": "Handed back",
-      "domain": "Focus sessions",
-      "description": "The person said \"Not mine\" about a slot an agent handed them.",
-      "subject": { "type": "focus_session", "id": "the session" },
-      "source": "pod",
-      "class": "fact",
-      "reach": "log",
-      "reachesMatcher": false,
-      "waitable": false,
-      "filterKeys": [],
-      "payloadSchema": {
-        "type": "object",
-        "properties": {},
+        "properties": {
+          "fields": { "type": "array", "items": { "type": "string" } },
+          "autoApproved": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": {}
+          }
+        },
+        "required": ["fields"],
         "additionalProperties": {}
       }
     },
@@ -3309,6 +3882,25 @@
       "domain": "Access",
       "description": "A satellite read or wrote through the Hub Protocol.",
       "subject": { "type": "accessLogs", "id": "the hub request" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "log",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": [],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "INVITE_CREATED",
+      "type": "invite.create.completed",
+      "label": "Invitation created",
+      "domain": "Members",
+      "description": "An invitation was sent.",
+      "subject": { "type": "invite", "id": "the invitation" },
       "source": "pod",
       "class": "fact",
       "reach": "log",
@@ -4772,6 +5364,54 @@
           "outcomeCode",
           "settledEventId",
           "origin"
+        ],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "GITHUB_PASS_MINTED",
+      "type": "github.pass_minted",
+      "label": "GitHub pass handed to a run",
+      "domain": "Focus sessions",
+      "description": "A live run of a session got a GitHub token narrowed to the repositories its person allowed (never the token itself).",
+      "subject": { "type": "focus_session", "id": "the session" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "log",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": [
+        "agentUserId",
+        "epoch",
+        "expiresAt",
+        "process",
+        "repositories"
+      ],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "agentUserId": { "type": ["string", "null"] },
+          "process": { "type": "string" },
+          "epoch": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "repositories": { "type": "array", "items": { "type": "string" } },
+          "permissions": {
+            "type": "object",
+            "propertyNames": { "type": "string" },
+            "additionalProperties": { "type": "string" }
+          },
+          "expiresAt": { "type": "string" }
+        },
+        "required": [
+          "agentUserId",
+          "process",
+          "epoch",
+          "repositories",
+          "permissions",
+          "expiresAt"
         ],
         "additionalProperties": {}
       }

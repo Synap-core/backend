@@ -40,11 +40,11 @@
 
 import { useId, useState, type ReactNode } from "react";
 import { Button } from "@heroui/react";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
 import {
   AppWindow,
   ArrowUpRight,
   ChevronRight,
-  RotateCw,
   UserRound,
   Workflow,
 } from "lucide-react";
@@ -617,8 +617,7 @@ export function StoryDepth({ children }: { children: ReactNode }) {
       {/* Kept in the page while closed (hidden), so what it holds stays one
           read away and is never fetched twice. A class's `display` beats the
           `hidden` attribute (Tailwind's `.flex` comes after its preflight):
-          keep both, or the panel shows closed and Show opens nothing
-          (founder, 13 Dec 2026). */}
+          keep both, or the panel shows closed and Show opens nothing. */}
       <div
         id={id}
         hidden={!open}
@@ -634,29 +633,6 @@ export function StoryDepth({ children }: { children: ReactNode }) {
 /** The decision bar's base: the story's footer, on the card's own surface. */
 export const STORY_FOOTER =
   "z-10 flex flex-col gap-2 border-t border-foreground/[0.08] bg-content1";
-
-/** A failed story read, said once and quietly under Now, with Try again
- *  (never drawn as "nothing happened"). */
-function StoryReadFailed({ retry }: { retry: () => void }) {
-  const t = useT(REQUEST_CATALOGS);
-  return (
-    <p
-      data-story-unreadable="all"
-      className="flex flex-wrap items-center gap-2 text-[12.5px] text-status-stale"
-    >
-      {t("story.failed")}
-      <Button
-        size="sm"
-        variant="light"
-        className="min-h-11"
-        startContent={<RotateCw className="h-3 w-3" aria-hidden />}
-        onPress={retry}
-      >
-        {t("story.retry")}
-      </Button>
-    </p>
-  );
-}
 
 // ─── The story ───────────────────────────────────────────────────────────────
 
@@ -843,7 +819,15 @@ export function RequestStoryView({
         >
           {nowEntry?.body}
           <Unreadable lines={[...pastUnreadable, ...afterUnreadable]} />
-          {read.status === "error" && <StoryReadFailed retry={read.retry} />}
+          {read.status === "error" && (
+            <div data-story-unreadable="all">
+              <ResourceRowError
+                compact
+                message={t("story.failed")}
+                onRetry={read.retry}
+              />
+            </div>
+          )}
         </div>
         {footer}
         {/* Depth hugs the bar: it is last and quiet, not a section. */}

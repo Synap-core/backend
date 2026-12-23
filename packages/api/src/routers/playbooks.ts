@@ -30,6 +30,11 @@ import {
 } from "../trpc.js";
 import { TRPCError } from "@trpc/server";
 import {
+  assertHandRole,
+  ROLE_WITHOUT_HAND_SENTENCE,
+  type HandedRole,
+} from "../services/focus-sessions/hand-role.js";
+import {
   compactPlaybookMatches,
   MATCH_PLAYBOOKS_MAX_LIMIT,
 } from "./mcp/handlers/match-playbooks-compact.js";
@@ -80,6 +85,8 @@ import type {
   FocusSession,
 } from "@synap/database/schema";
 import {
+  collectPlaybookCriteria,
+  mergeCriteria,
   resolveStageCategory,
   type PlaybookStageCategory,
 } from "@synap/playbooks";
@@ -95,7 +102,16 @@ import {
   ProcessDeclarationError,
   readPlaybookProcess,
 } from "../schemas/playbook-process.js";
-import { sessionCriteriaSchema } from "../schemas/session-criteria.js";
+import {
+  goalCriterionKeysSchema,
+  sessionCriteriaSchema,
+} from "../schemas/session-criteria.js";
+import {
+  goalChecksDifferLine,
+  goalCriteriaNotCarriedLine,
+  openGoalCriteriaLine,
+  pickGoalCriteria,
+} from "../services/tracks/goal-run-criteria.js";
 import {
   foldScheduleInput,
   playbookScheduleInputSchema,
@@ -149,6 +165,15 @@ import {
   previewPermissionDecision,
   proposedMessageFor,
 } from "../utils/permission-check.js";
+import {
+  assertUnchangedSinceBase,
+  editBaseOf,
+  hasStagesBase,
+  mergeStagesOnBase,
+  stagesEditBase,
+  withoutStagesBase,
+  type EditBase,
+} from "../services/proposals/edit-base.js";
 import { definitionVersionChanged } from "../services/playbooks/definition-version.js";
 import {
   playbookSearchText,
@@ -191,7 +216,10 @@ import {
   findLiveRunOfSubject,
   type AlreadyRunningReason,
 } from "../services/playbooks/live-run-of-subject.js";
-import { PRE_APPROVAL_HELD_LINE } from "../services/playbooks/pre-approved-run.js";
+import {
+  PRE_APPROVAL_HELD_LINE,
+  isSafeAgentRun,
+} from "../services/playbooks/pre-approved-run.js";
 import { readPlaybookRunChoice } from "../services/playbooks/run-choice.js";
 import {
   declaresStepTools,
@@ -368,9 +396,16 @@ function alreadyRunningFields(
     session: FocusSession;
     run: PlaybookRun | null;
     reason: AlreadyRunningReason;
-  }
+  },
+  /** The goal criteria this call named: those the live run lacks are said. */
+  goalCriterionKeys?: string[]
 ) {
+  const goalCriteria = goalCriteriaNotCarriedLine(
+    goalCriterionKeys,
+    live.session.criteria
+  );
   return {
+    ...(goalCriteria ? { goalCriteria } : {}),
     run: live.run,
     session: live.session as FocusSession | null,
     reason: live.reason,
@@ -584,12 +619,20 @@ function foldScheduleOrRefuse(
 }
 
 /**
+ * This write is a pod start's own (a template or capability reconcile), with
+ * nobody accepting anything: its activator pass may start nothing. Set on the
+ * context by those passes only; no client can.
+ */
+const startPassOf = (ctx: unknown): { atStart?: true } =>
+  (ctx as { atStart?: boolean }).atStart === true ? { atStart: true } : {};
+
+/**
  * Converge a playbook's activator rules after its definition or status landed
  * — through the ONE non-fatal wrapper (`convergePlaybookActivatorsSafely`).
  */
 async function convergeActivatorsAfterWrite(
   playbookId: string,
-  actor: { userId: string; agentUserId?: string | null }
+  actor: { userId: string; agentUserId?: string | null; atStart?: true }
 ): Promise<void> {
   const { convergePlaybookActivatorsSafely } =
     await import("../services/playbooks/playbook-activators.js");
@@ -606,6 +649,55 @@ function playbookVersionConflictMessage(
     : `This playbook changed since you read it (it is at version ${stored}, you read version ${read}): read it again.`;
 }
 
+/** Playbook fields a proposal carries that are not definition content. */
+const NOT_EDITED_KEYS = new Set([
+  "id",
+  "expectedVersion",
+  "__editBase",
+  "agentUserId",
+  "source",
+  "reasoning",
+]);
+
+/**
+ * The base of a playbook edit as the playbook stands now: a fingerprint per
+ * field it writes, and its stage list per stage (`stagesEditBase`).
+ */
+function playbookEditBase(
+  existing: Record<string, unknown>,
+  input: Record<string, unknown>
+): EditBase {
+  const fields = Object.keys(input).filter(
+    (k) => input[k] !== undefined && !NOT_EDITED_KEYS.has(k) && k !== "stages"
+  );
+  return {
+    ...editBaseOf(existing, fields),
+    ...(input.stages !== undefined ? stagesEditBase(existing.stages) : {}),
+  };
+}
+
+/**
+ * Check an approved edit against its base: CONFLICT when a field it writes
+ * changed since. Returns the stage list merged onto the current one when the
+ * edit writes stages (else `null`).
+ */
+function playbookEditOnBase(
+  existing: Record<string, unknown>,
+  input: Record<string, unknown>,
+  base: EditBase
+): unknown[] | null {
+  assertUnchangedSinceBase("playbook", existing, withoutStagesBase(base));
+  if (input.stages === undefined || !hasStagesBase(base)) return null;
+  const merged = mergeStagesOnBase(existing.stages, input.stages, base);
+  if (!merged.ok) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: `STALE_REVISION: this playbook changed since the edit was proposed (${merged.changed.join(", ")}). Not overwritten: ask for the change again against the current version.`,
+    });
+  }
+  return merged.stages;
+}
+
 export const updateInputSchema = z.object({
   id: z.string().uuid(),
   /**
@@ -618,6 +710,14 @@ export const updateInputSchema = z.object({
    * proposal's payload: a proposed edit is judged by its reviewer.
    */
   expectedVersion: z.number().int().positive().optional(),
+  /**
+   * The base a PROPOSED edit was filed on (`services/proposals/edit-base`):
+   * stamped by the gate, replayed by the `playbook/update` executor. The
+   * approval writes each touched field only if it still holds its base, and
+   * merges a stage list stage by stage onto the current one (finding
+   * 4f3db0c9). `__`: server-stamped, never drawn on the review card.
+   */
+  __editBase: z.record(z.string(), z.string()).optional(),
   agentUserId: z.string().uuid().optional(),
   source: z.string().optional(),
   reasoning: z.string().optional(),
@@ -2571,6 +2671,7 @@ export const playbooksRouter = router({
         await convergeActivatorsAfterWrite(created.id, {
           userId: ctx.userId,
           agentUserId: input.agentUserId,
+          ...startPassOf(ctx),
         });
 
         // W6 Layer-2 context skill — persist the AI-generated "how to run this
@@ -2679,6 +2780,13 @@ export const playbooksRouter = router({
             existing.version
           ),
         });
+      }
+
+      // 2''. An approved proposal carries its base: every field it touches must
+      // still hold it, and its stage list is merged onto the current one.
+      if (input.__editBase) {
+        const merged = playbookEditOnBase(existing, input, input.__editBase);
+        if (merged) input.stages = merged as typeof input.stages;
       }
 
       // 2a. A `subjectProfile` patch keeps the stored process keys it does not
@@ -2874,6 +2982,8 @@ export const playbooksRouter = router({
         // what kind of template this is.
         data: {
           id: input.id,
+          // The base the approval is checked against (lost update, 4f3db0c9).
+          __editBase: input.__editBase ?? playbookEditBase(existing, input),
           ...(input.name !== undefined ? { name: input.name } : {}),
           ...(input.description !== undefined
             ? { description: input.description }
@@ -2972,6 +3082,12 @@ export const playbooksRouter = router({
         set.version = (existing.version ?? 1) + 1;
       }
 
+      // The version the UPDATE must still find: the caller's read, or for an
+      // approved proposal the version its base was checked against above.
+      const casVersion =
+        input.expectedVersion ??
+        (input.__editBase ? existing.version : undefined);
+
       let updated: Playbook;
       try {
         updated = await database.transaction(async (tx) => {
@@ -2984,10 +3100,10 @@ export const playbooksRouter = router({
             .update(playbooks)
             .set(set)
             .where(
-              input.expectedVersion !== undefined
+              casVersion !== undefined
                 ? and(
                     eq(playbooks.id, input.id),
-                    eq(playbooks.version, input.expectedVersion)
+                    eq(playbooks.version, casVersion)
                   )
                 : eq(playbooks.id, input.id)
             )
@@ -3040,6 +3156,7 @@ export const playbooksRouter = router({
         await convergeActivatorsAfterWrite(updated.id, {
           userId: ctx.userId,
           agentUserId: input.agentUserId,
+          ...startPassOf(ctx),
         });
       }
 
@@ -3321,6 +3438,13 @@ export const playbooksRouter = router({
          * Needs `trackId`.
          */
         trackStage: z.string().min(1).max(120).optional(),
+        /**
+         * WHICH of that goal's criteria the run works on, by key: copied onto
+         * the run's session, never required there, so a pass counts for it
+         * (`goal-run-criteria.ts`). Needs `trackId`; an unknown key is refused
+         * with the goal's own.
+         */
+        goalCriterionKeys: goalCriterionKeysSchema.optional(),
         source: z.string().optional(),
         reasoning: z.string().optional(),
         /**
@@ -3353,6 +3477,14 @@ export const playbooksRouter = router({
          * the proposal `data` so an approved run is handed too.
          */
         handToAgentId: z.string().uuid().optional(),
+        /**
+         * With `handToAgentId`: the ROLE the agent wears for this run (a
+         * personality slug the person can wear, `hand-role.ts`), stored on
+         * the run's session with the hand (`handedRole`). Refused
+         * (`UNKNOWN_ROLE`) before anything is proposed or run when nobody can
+         * wear it, and when the run is handed to no agent.
+         */
+        role: z.string().trim().min(1).max(200).optional(),
         /**
          * RUN CHOICE for this run: `"synap_ai"` = Synap AI runs it, whatever
          * the person remembered (`RunPlaybookInput.runOn`). Never with
@@ -3405,6 +3537,12 @@ export const playbooksRouter = router({
          * Carried on the proposal `data` so an approved run keeps it.
          */
         startAnother: z.boolean().optional(),
+        /**
+         * An agent's run stays the person's DRAFT until they accept it, even
+         * one that would start at once (a safe run, or one a rule of theirs
+         * allows). A person's run is never a draft.
+         */
+        draft: z.boolean().optional(),
         /**
          * The FRAMED VIEW asking (frame contract 24: a command bar drawn by a
          * renderer cell runs a playbook), as pod admin's frame host stamps
@@ -3481,6 +3619,18 @@ export const playbooksRouter = router({
           input.agentType = mapped.agentType;
         }
         input.runner = undefined;
+      }
+      // THE ROLE the run's agent wears (`hand-role.ts`): only with a hand,
+      // checked against what the person can wear, before anything is filed.
+      let handRole: HandedRole | null = null;
+      if (input.role !== undefined) {
+        if (!input.handToAgentId) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: ROLE_WITHOUT_HAND_SENTENCE,
+          });
+        }
+        handRole = await assertHandRole(ctx.userId, input.role);
       }
 
       const database = await getDb();
@@ -3589,7 +3739,11 @@ export const playbooksRouter = router({
           }
           const runnerOffer = await rememberRunChoice(runChoiceArgs);
           return {
-            ...alreadyRunningFields(playbook.name, live),
+            ...alreadyRunningFields(
+              playbook.name,
+              live,
+              input.goalCriterionKeys
+            ),
             status: "already_running" as const,
             ...(runnerOffer ? { runnerOffer } : {}),
           };
@@ -3661,15 +3815,31 @@ export const playbooksRouter = router({
           message: "trackStage needs trackId — a stage belongs to a goal.",
         });
       }
+      const goalKeys = input.goalCriterionKeys ?? [];
+      let goalCriteriaLine: string | undefined;
       if (input.trackId) {
-        filedProjectId = (
-          await resolveTrackFiling({
-            trackId: input.trackId,
-            projectId: input.projectId ?? null,
-            trackStage: input.trackStage ?? null,
-            actor: { userId: ctx.userId },
-          })
-        ).projectId;
+        const filed = await resolveTrackFiling({
+          trackId: input.trackId,
+          projectId: input.projectId ?? null,
+          trackStage: input.trackStage ?? null,
+          actor: { userId: ctx.userId },
+        });
+        filedProjectId = filed.projectId;
+        const carried = mergeCriteria(
+          pickGoalCriteria(filed.goal, goalKeys),
+          collectPlaybookCriteria(playbook)
+        );
+        // A key the playbook checks differently than the goal is said; an
+        // agent's run that names none is told which are open.
+        if (playbook.executor !== "generate") {
+          goalCriteriaLine =
+            goalChecksDifferLine(filed.goal, carried) ??
+            (input.agentUserId && !approvedReplay
+              ? await openGoalCriteriaLine(filed.goal, carried)
+              : undefined);
+        }
+      } else if (goalKeys.length > 0) {
+        pickGoalCriteria(null, goalKeys);
       } else if (input.projectId) {
         const visible = await loadVisibleProject(
           database,
@@ -3719,6 +3889,40 @@ export const playbooksRouter = router({
         !!input.agentUserId &&
         !approvedReplay &&
         playbook.executor !== "generate";
+      // SAFE RUN (founder decision 6207d8da, 22 Dec 2026): an agent's run on
+      // the pod's own data and AI, with no outside tool, no hand-off and no
+      // nested playbook, starts at once (`isSafeAgentRun`). Decided HERE,
+      // before the check: a safe run is not held whole, so the agent's "asks
+      // before every change" (rung 5) still proposes it; `runPlaybook` asks
+      // again and holds it if it is no longer safe. `draft` keeps the hold.
+      // A named agent is a hand-off, never safe: not resolved a second time
+      // (`assertRunChoice` above already did).
+      const safeRun =
+        heldWhole &&
+        !input.draft &&
+        !input.trial &&
+        !input.handToAgentId?.trim()
+          ? await (async () => {
+              try {
+                const choice = await resolveRunChoice({
+                  userId: ctx.userId,
+                  workspaceId: runWorkspaceId,
+                  agentUserId: input.agentUserId,
+                  runOn: input.runOn,
+                  playbook,
+                });
+                return await isSafeAgentRun({
+                  db: database,
+                  playbook,
+                  userId: ctx.userId,
+                  handedOff: choice.handOff !== null,
+                });
+              } catch {
+                // Unknown → held, as before.
+                return false;
+              }
+            })()
+          : false;
       // A framed view's run: its trust from the pod's own rows, never from
       // the call (an approved replay's decision was the approver's).
       const viewIssuer =
@@ -3747,7 +3951,8 @@ export const playbooksRouter = router({
         // Held WHOLE only when `runPlaybook` holds it: a one-shot
         // (`executor: "generate"`) makes its model call at once, so an agent
         // whose writes need approval must still be asked (rung 5).
-        ...(heldWhole ? { heldBeforeAnyEffect: true } : {}),
+        // A safe run starts at once: not held whole (see `safeRun`).
+        ...(heldWhole && !safeRun ? { heldBeforeAnyEffect: true } : {}),
         // Pre-approval (founder, 10 Nov 2026): a rule a person made for THIS
         // playbook at THIS version may lift that hold; the grant then says so
         // (`preApprovedByRuleId`). A broad rule never does.
@@ -3795,6 +4000,8 @@ export const playbooksRouter = router({
           ...(input.trackId && input.trackStage
             ? { trackStage: input.trackStage }
             : {}),
+          // The goal's criteria it works on — re-read by the replay.
+          ...(goalKeys.length > 0 ? { goalCriterionKeys: goalKeys } : {}),
           // A gated run keeps the goal + agent it was asked with.
           ...(input.goalOverride ? { goalOverride: input.goalOverride } : {}),
           ...(input.agentType ? { agentType: input.agentType } : {}),
@@ -3802,6 +4009,9 @@ export const playbooksRouter = router({
           ...(input.handToAgentId
             ? { handToAgentId: input.handToAgentId }
             : {}),
+          // ...in the role it was asked to wear (`handedRole`; the approval
+          // drops one archived since and says so: `roleAtApproval`).
+          ...(input.handToAgentId && handRole ? { handedRole: handRole } : {}),
           ...(input.runOn ? { runOn: input.runOn } : {}),
           ...(input.stageRunners ? { stageRunners: input.stageRunners } : {}),
           // A gated trial stays a trial once approved.
@@ -3831,6 +4041,7 @@ export const playbooksRouter = router({
             "Playbook run proposed for review"
           ),
           proposalId: perm.proposalId,
+          ...(goalCriteriaLine ? { goalCriteria: goalCriteriaLine } : {}),
           ...(runnerOffer ? { runnerOffer } : {}),
         };
       }
@@ -3860,6 +4071,7 @@ export const playbooksRouter = router({
         ...(input.trackId && input.trackStage
           ? { trackStage: input.trackStage }
           : {}),
+        ...(goalKeys.length > 0 ? { goalCriterionKeys: goalKeys } : {}),
         ...(input.onMissingRequired
           ? { onMissingRequired: input.onMissingRequired }
           : {}),
@@ -3868,12 +4080,15 @@ export const playbooksRouter = router({
           : {}),
         ...(input.agentType ? { agentType: input.agentType } : {}),
         ...(input.handToAgentId ? { handToAgentId: input.handToAgentId } : {}),
+        ...(input.handToAgentId && handRole ? { handRole: handRole.slug } : {}),
         ...(input.runOn ? { runOn: input.runOn } : {}),
         ...(input.stageRunners ? { stageRunners: input.stageRunners } : {}),
         ...(input.trial ? { trial: input.trial } : {}),
-        ...(input.agentUserId && "preApprovedByRuleId" in perm
+        // A run asked to stay a draft is held, whatever rule allows it.
+        ...(input.agentUserId && !input.draft && "preApprovedByRuleId" in perm
           ? { preApprovedByRuleId: perm.preApprovedByRuleId }
           : {}),
+        ...(safeRun ? { safeRun: true } : {}),
         // One live run per object: this door's person run holds the slot
         // (see `oneLivePerSubject` above). Only this door sets it.
         ...(oneLivePerSubject ? { oneLivePerSubject: true } : {}),
@@ -3891,11 +4106,15 @@ export const playbooksRouter = router({
       // the answer — never "Playbook run started" with no run.
       if (started.alreadyRunning) {
         return {
-          ...alreadyRunningFields(playbook.name, {
-            session: started.session,
-            run: started.run,
-            reason: started.alreadyRunning.reason,
-          }),
+          ...alreadyRunningFields(
+            playbook.name,
+            {
+              session: started.session,
+              run: started.run,
+              reason: started.alreadyRunning.reason,
+            },
+            input.goalCriterionKeys
+          ),
           status: "already_running" as const,
           ...(runnerOffer ? { runnerOffer } : {}),
         };
@@ -3944,6 +4163,7 @@ export const playbooksRouter = router({
             (heldBecause ? ` ${PRE_APPROVAL_HELD_LINE[heldBecause]}` : "") +
             handedToLine(handedTo),
           proposalId: null as string | null,
+          ...(goalCriteriaLine ? { goalCriteria: goalCriteriaLine } : {}),
           ...(parentLink ? { parentLink } : {}),
           ...(handedTo ? { handedTo } : {}),
           ...(runnerOffer ? { runnerOffer } : {}),
@@ -3956,6 +4176,7 @@ export const playbooksRouter = router({
         status: "running" as const,
         message: "Playbook run started" + handedToLine(handedTo),
         proposalId: null as string | null,
+        ...(goalCriteriaLine ? { goalCriteria: goalCriteriaLine } : {}),
         ...(parentLink ? { parentLink } : {}),
         ...(handedTo ? { handedTo } : {}),
         ...(runnerOffer ? { runnerOffer } : {}),

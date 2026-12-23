@@ -29,6 +29,8 @@ Before the first write, name the layer in one word, then take its door. Most req
 
 Two layers in one ask ("connect Gmail AND show my mail as a list"): name both and do two steps, capability first. Never fold a capability install into a view.
 
+**Intent first, then the layers it needs, in this order:** Source (where the facts come from: a connection, a person, a door's fact) → Reaction or Wait (what answers it: a rule for "when X moves, do Y", a Wait for "when X happens, then…") → Automation (its "Steps") or Playbook (repeated work in stages) → Tools (the capabilities a step calls) → Data (the kinds and fields it reads and writes) → View (how the person sees it). Design down from the intent and build only what is missing. **Reuse open work before starting new work:** an open session, goal, Wait or question on the same subject is where to continue (`synap_orient` lists them); a twin is deduped or refused anyway. Code in the pod takes one door per need: `system/synap/backbone`.
+
 ### 0. Orient first (firewall)
 
 Before proposing structure:
@@ -145,9 +147,11 @@ A **goal** is a _track_ in every tool and field name (`synap_start_track`, `trac
 | new **kinds of things** no workspace owns        | a workspace (four-test, `workspace-design`) — never to represent a goal                                                                                            |
 | a new long-lived commitment with its own gravity | a project — never a twin project for a goal of an existing one                                                                                                     |
 
-**A goal steers; its sessions verify.** A session that passes a criterion CLAIMS it; the judge accepts or sends it back — never accept your own claim. Report a lasting goal's number with `synap_update_track` `kpi: { current }`: a STATED value, stamped with when and by whom — never invent a measurement. Reaching the target nudges the person to re-aim it or close the goal; never change the target or close the goal yourself. A goal grants no access: its agent works where its person is a member. Pause, resume, close (`completed` + a `verdict`) or drop (`archived`, with a `verdict` saying why) it with `synap_set_track_status`, sending `expectedStatus` = the status you read (`conflict` = someone moved it: re-read, decide again); your close is a proposal the person approves. Goal writes are governed: `proposed` is success. Installing a pack onto a project does **not** start goals — start each one.
+**A goal steers; its sessions verify.** Start each session with the `goalCriterionKeys` it works on: without the goal's key a pass does nothing for the goal (a planned session cannot name them: add them with `update_session` once it exists). A session that passes a criterion CLAIMS it; the judge accepts or sends it back — never accept your own claim. Report a lasting goal's number with `synap_update_track` `kpi: { current }`: a STATED value, stamped with when and by whom — never invent a measurement. Reaching the target nudges the person to re-aim it or close the goal; never change the target or close the goal yourself. A goal grants no access: its agent works where its person is a member. Pause, resume, close (`completed` + a `verdict`) or drop (`archived`, with a `verdict` saying why) it with `synap_set_track_status`, sending `expectedStatus` = the status you read (`conflict` = someone moved it: re-read, decide again); your close is a proposal the person approves. Goal writes are governed: `proposed` is success. Installing a pack onto a project does **not** start goals — start each one.
 
-**Legacy only: goals with steps.** Goals have no stages. A goal started from a goal template (`scope: "project"`, `playbookId` on `synap_start_track`) has re-enterable stages. Work a stage with `synap_start_stage_session` (`trackId`, optional `stageKey`); never `synap_advance_track` without the user — advancing returns an `offer` (show it, start it only on a yes). Do not create new goal templates; a new goal needs none.
+**Goal templates.** A playbook with `scope: "project"` and no stages is a goal template: `synap_start_track` with its `playbookId` and `params` copies its end state and its 2 to 5 checks onto the goal. The goal keeps no method, so work in it is an ordinary session with `trackId`. Offer one when it fits; a goal needs none.
+
+**Legacy only: goals with steps.** A goal started from a project-scoped playbook that HAS stages has re-enterable stages. Work a stage with `synap_start_stage_session` (`trackId`, optional `stageKey`); never `synap_advance_track` without the user — advancing returns an `offer` (show it, start it only on a yes). Do not create new ones: put no stages on a goal.
 
 ### 2d. A pathway: a one-off long plan
 
@@ -177,7 +181,7 @@ A pathway is not a new object. It is a lens: a goal (`workKind: "pathway"`), a r
 
 **Dates.** `plannedFor` is when a step may start, `dueBy` is its deadline: a month (`2027-03`), a day (`2027-03-14`) or an ISO date-time with its offset. Put a date only where the person gave one, or the thing the step is about has one.
 
-**Every choice is a decision; every branch is one of its options.** A choice the person must make is a `decision` with `decisionStatus: "proposed"`, its `decisionOptions` and one `recommendedOption` (fields: `writes`). A proposed decision that an agent wrote asks the person by itself: it becomes an ask they owe (wait kind `decide`). The `decisions` number in needs-you counts pending proposals, not these asks.
+**Every choice is a decision; every branch is one of its options.** A choice the person must make is a `decision` with `decisionStatus: "proposed"`, its `decisionOptions` and one `recommendedOption` (fields: `writes`). A proposed decision that an agent wrote is the person's to accept or reject on the decision itself (a needs-you row derived from its status); with real alternatives it also becomes an ask they owe (wait kind `decide`). The `decisions` number in needs-you counts pending proposals, not these.
 
 - A step that runs whatever is chosen waits on the decision: accepted clears it, rejected holds it.
 - A step that runs only for ONE option is an arm of the decision. In the plan, its link names the option: `{ "type": "blocked_by", "fromRef": "<step>", "toEntityRef": "<decision>", "option": "angels" }` (the option's `value`, else its `label`). When the person chooses, the arm chosen goes on, every other arm closes as skipped, and a skipped step holds nothing that waits on it. When no arm matches the choice, nothing is skipped and the owner is told. A rejected decision holds every arm. The pod refuses an option the decision does not list.
@@ -207,6 +211,7 @@ Example, "fund the company to seed": a goal "Fund to seed" (`workKind: "pathway"
 | Lenses, gravity, sessions                    | `system/synap/lenses`                                      |
 | Four-test, space core, `relation:`           | `system/synap/workspace-design`                            |
 | Index of everything                          | `catalog`                                                  |
+| How facts, waits and wakes work (the chain)  | `system/synap/event-backbone`                              |
 
 ### Firewalls (never)
 
@@ -218,7 +223,7 @@ Example, "fund the company to seed": a goal "Fund to seed" (`workKind: "pathway"
 - Grading yourself. "85% complete" against no criteria and no declared outputs is an opinion, not a status — propose criteria (§0.4) and expected outputs (§2) so the person can check the claim.
 - Onboard or fill an empty workspace "because it is empty."
 - Invent a workspace that fails the four-test.
-- Nested or twin projects, or a workspace, to represent a **goal or method** of an existing project. A lasting goal is a goal (`synap_start_track`); a repeatable method is a playbook a session or worker follows; one bounded piece of work is a session (`trackId`).
+- A twin project, a sub-project or a workspace to represent a **goal or method** of an existing project. What should become true, with its criteria, is a goal (`synap_start_track`); a sub-project (`parentProjectId`) is the lasting home of the work on a big thing, opened once, and a new wish is a new goal in it; a repeatable method is a playbook a session or worker follows; one bounded piece of work is a session (`trackId`).
 - Invent CLI flags or tools this door does not list.
 - A second entity for a hat (`kind_mismatch` → **widen** the role’s `applicableKinds`, then `attach_facet`).
 - Company/person-only facets. If the hat belongs on `item` (or any kind), the role’s `applicableKinds` must include that kind.

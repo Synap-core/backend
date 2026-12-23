@@ -46,6 +46,8 @@ const h = vi.hoisted(() => ({
   triggers: [] as Array<Record<string, unknown>>,
   decisions: [] as unknown[],
   accepted: [] as unknown[],
+  /** The fact type whose owe fails now (`captureOwedFacts`'s `failType`). */
+  failOwe: null as string | null,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -59,7 +61,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     ...actual,
     db: drizzle(client, { schema }),
     eventRepository: { append: async () => undefined },
-    emitMessageEvent: async () => undefined,
+    oweMessageEvent: async () => null,
+    dispatchMessageEvent: async () => undefined,
   };
 });
 vi.mock("@synap/events", async (importOriginal) => {
@@ -70,9 +73,13 @@ vi.mock("@synap/events", async (importOriginal) => {
   const { captureOwedFacts } = await import("../../../__tests__/owed-facts.js");
   return {
     ...actual,
-    ...captureOwedFacts(actual, (f) => {
-      h.events.push({ type: f.type, data: f.data });
-    }),
+    ...captureOwedFacts(
+      actual,
+      (f) => {
+        h.events.push({ type: f.type, data: f.data });
+      },
+      { failType: () => h.failOwe }
+    ),
     emitSideEffects: async () => undefined,
   };
 });
@@ -159,6 +166,7 @@ import { updateFocusSession } from "../update-session.js";
 import { DECLINED_REASK_MESSAGE } from "../declined-reask.js";
 import {
   FOCUS_SESSION_SLOT_ANSWERED_EVENT_TYPE,
+  FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE,
   FOCUS_SESSION_SLOT_HANDED_BACK_EVENT_TYPE,
 } from "../lifecycle-events.js";
 
@@ -291,6 +299,7 @@ beforeAll(async () => {
 }, 120_000);
 afterAll(async () => h.client?.close());
 beforeEach(() => {
+  h.failOwe = null;
   h.events.length = 0;
   h.triggers.length = 0;
   h.decisions.length = 0;
@@ -454,6 +463,47 @@ describe("the same ask cannot be asked again while the refusal stands", () => {
     expect(await slotOf(sessionId)).toEqual(after);
   });
 
+  it("the wholesale patch owes the ask it POSES in its own transaction; a failed owe hands nothing over (W-a)", async () => {
+    const patch = (sessionId: string) =>
+      updateFocusSession({
+        sessionId,
+        userId: OWNER,
+        agentUserId: IS_AGENT,
+        expectedOutputs: [
+          {
+            kind: "document",
+            label: LABEL,
+            owner: "human",
+            blockedReason: "credential",
+            why: "CI needs a token to open the PR",
+            unblocks: "The PR opens",
+            ask: ASK,
+          },
+        ],
+      } as Parameters<typeof updateFocusSession>[0]);
+    const asked = () =>
+      h.events.filter((e) => e.type === FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE);
+
+    const failing = await seed(null, { owner: undefined });
+    h.failOwe = FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE;
+    await expect(patch(failing.sessionId)).rejects.toThrow(/owe failed/);
+    const untouched = await slotOf(failing.sessionId);
+    expect(untouched.owner).toBeUndefined();
+    expect(untouched.ask).toBeUndefined();
+    expect(asked()).toEqual([]);
+
+    h.failOwe = null;
+    const { sessionId } = await seed(null, { owner: undefined });
+    expect(await patch(sessionId)).toMatchObject({ status: "updated" });
+    expect((await slotOf(sessionId)).owner).toBe("human");
+    expect(asked()).toHaveLength(1);
+    expect(asked()[0]!.data).toMatchObject({
+      sessionId,
+      expectedLabel: LABEL,
+      askedByAgentUserId: IS_AGENT,
+    });
+  });
+
   it("a changed ask goes through, and the refusal moves to the history", async () => {
     const { sessionId } = await seed(ASK);
     await refuse(sessionId);
@@ -522,6 +572,19 @@ describe('"Not mine" says so', () => {
     ]);
     // Not an answer: nobody is woken, nothing is recorded as said.
     expect(h.triggers).toEqual([]);
+  });
+
+  it("the hand-back's event is OWED in its transaction: a failed owe hands nothing back and posts no line (W-a)", async () => {
+    const { sessionId, channelId } = await seed(MODES[0]![1], {
+      askedBy: IS_AGENT,
+    });
+    h.failOwe = FOCUS_SESSION_SLOT_HANDED_BACK_EVENT_TYPE;
+    await expect(
+      notMineSessionSlot({ sessionId, userId: OWNER, expectedLabel: LABEL })
+    ).rejects.toThrow(/owe failed/);
+    expect((await slotOf(sessionId)).owner).toBe("human");
+    expect(h.events).toEqual([]);
+    expect(await roomLines(channelId)).toEqual([]);
   });
 
   it("a slot that was not the person's writes no row and no line", async () => {

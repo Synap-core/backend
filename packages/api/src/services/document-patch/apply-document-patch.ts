@@ -43,6 +43,7 @@ import {
   db,
   eq,
   and,
+  isNull,
   documents,
   focusSessions,
   users,
@@ -58,6 +59,7 @@ import { storage } from "@synap/storage";
 import { emitSideEffects } from "@synap/events";
 import { createLogger } from "@synap-core/core";
 import { buildObjectActionTitle } from "@synap-core/types/vocabulary";
+import { unchangedAskBlocks } from "@synap-core/markdown-core/embeds";
 import { bodyWithoutTitleHeading } from "@synap-core/markdown-core/sections";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { assertQuestionMayBeFiled } from "./ask-governance.js";
@@ -159,7 +161,8 @@ export async function loadPatchDocument(
       refreshAutomationId: documents.refreshAutomationId,
     })
     .from(documents)
-    .where(eq(documents.id, documentId))
+    // A deleted document takes no edit (its undo window keeps the row).
+    .where(and(eq(documents.id, documentId), isNull(documents.deletedAt)))
     .limit(1);
   if (!doc) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Document not found" });
@@ -1013,7 +1016,13 @@ export async function applyDocumentPatch(
   // has passed and a dry run of governance (and the agent's proposal cap) does
   // not refuse the write (`ask-governance.ts`; no proposal is filed by it).
   // Only an agent's write: the pod's own (closing report) and a person's never are.
-  if (agentUserId && !systemAuthor && opsHoldAskDefinition(ops)) {
+  // An ask block the edit carries back byte-identical (a whole-text resend of
+  // a document that already holds one) is left alone: a stored block nobody
+  // changed never refuses an edit and is never filed by it (review F4).
+  const askOptions = {
+    unchanged: unchangedAskBlocks(baseContent, rendered.markdown),
+  };
+  if (agentUserId && !systemAuthor && opsHoldAskDefinition(ops, askOptions)) {
     await assertQuestionMayBeFiled(
       {
         ...gateBase(),
@@ -1023,14 +1032,18 @@ export async function applyDocumentPatch(
       },
       agentUserId
     );
-    const materialized = await materializeAskDefinitionsInOps(ops, {
-      userId: input.userId,
-      agentUserId,
-      sessionId: input.session
-        ? (input.session.ambientSessionId ?? null)
-        : (input.ambientSessionId ?? null),
-      namedSessionId: provenanceSessionId ?? null,
-    });
+    const materialized = await materializeAskDefinitionsInOps(
+      ops,
+      {
+        userId: input.userId,
+        agentUserId,
+        sessionId: input.session
+          ? (input.session.ambientSessionId ?? null)
+          : (input.ambientSessionId ?? null),
+        namedSessionId: provenanceSessionId ?? null,
+      },
+      askOptions
+    );
     if (materialized.changed) {
       ops = materialized.ops;
       rendered = renderDocumentPatch(baseContent, ops, renderOptions);
@@ -1040,6 +1053,22 @@ export async function applyDocumentPatch(
         input.userId
       );
     }
+  }
+  // The DOCUMENT after the edit is judged, not only the text the ops carry:
+  // an op that removes the comment around a stored block makes it visible
+  // (review 8). Blocks carried back unchanged are left alone; an agent's
+  // definitions in the ops were filed above and are references now. Anyone
+  // who cannot file a question (an unattributed key) is refused here, before
+  // the gate; a person's write and the pod's own keep their bytes. An HTML
+  // page is not markdown: no `:::synap-ask` renders in it.
+  if (!systemAuthor && doc.type !== "html") {
+    assertNoUnfiledAskDefinition(
+      [rendered.markdown],
+      agentUserId,
+      "write",
+      "edit",
+      { unchanged: unchangedAskBlocks(baseContent, rendered.markdown) }
+    );
   }
   // A prose question for the person, with no ask block anywhere in the
   // result: one advisory line on the receipt (`ask-nudge.ts`), agents only.
@@ -1358,14 +1387,6 @@ export async function applyApprovedDocumentPatch(
 
   const systemAuthor =
     typeof inner.systemAuthor === "string" ? inner.systemAuthor : null;
-  // An agent's edit filed before the patch door filed question definitions
-  // (5b in `applyDocumentPatch`) may still carry one raw: refused with the
-  // fix, never written as a block nobody can answer (`ask-definition-guard`).
-  assertNoUnfiledAskDefinition(
-    patchOpTexts(ops),
-    systemAuthor ? null : proposal.agentUserId,
-    "approval"
-  );
   const isMachine = Boolean(proposal.agentUserId) || Boolean(systemAuthor);
   // The words' author: the drafting agent, else the person who suggested them.
   const humanAuthor = proposal.createdBy ?? approverUserId;
@@ -1421,6 +1442,22 @@ export async function applyApprovedDocumentPatch(
       allowRemovingEmbeds,
     }).markdown;
   }
+  // An agent's edit filed before the patch door filed question definitions
+  // (5b in `applyDocumentPatch`) may still carry one raw: refused with the
+  // fix, never written as a block nobody can answer (`ask-definition-guard`).
+  // A block it carries back unchanged from the document as it is now is left
+  // alone (review F4).
+  assertNoUnfiledAskDefinition(
+    [newContent],
+    systemAuthor ? null : proposal.agentUserId,
+    "approval",
+    "document",
+    {
+      unchanged: unchangedAskBlocks(baseContent, newContent),
+      // The pod's own words (a system author) are kept in any request.
+      ...(systemAuthor ? { writer: "person" as const } : {}),
+    }
+  );
   // Re-diagnosed at approval: an embedded object may have gone since filing.
   const diagnostics = await diagnoseForDocument(
     newContent,

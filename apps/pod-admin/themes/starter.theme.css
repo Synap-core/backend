@@ -1,0 +1,49 @@
+/* @theme starter @version 1 */
+/* Your own look for the Pod Console, in ONE file. Edit the values, then Check and Apply in
+   Settings › Appearance. Anything you leave out keeps the console's own value.
+   Only custom properties are allowed (see README.md); colours must be #rrggbb or rgb()/rgba().
+   Text must stay readable: the check refuses a palette under 4.5:1 contrast. */
+
+:root {
+  /* The three concentric corner radii: pane / card / inner. */
+  --pa-radius-small: 8px;
+  --pa-radius-medium: 12px;
+  --pa-radius-large: 16px;
+
+  /* Fonts: family names only. A face must be installed on the reader's device. */
+  --pa-font-sans: system-ui, sans-serif;
+  --pa-font-heading: Georgia, serif;
+  --pa-font-mono: ui-monospace, monospace;
+
+  /* Motion: the default easing and duration of every transition. */
+  --pa-ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --pa-dur-fast: 150ms;
+
+  /* Glass: the backdrop blur of translucent cards (0px = none). */
+  --pa-glass-blur: 0px;
+  --pa-glass-saturate: 100%;
+}
+
+.light {
+  --synap-background: #fbfaf7; /* the page */
+  --synap-paper: #ffffff; /* cards */
+  --synap-color: #1a1a1a; /* text */
+  --synap-color-secondary: #555555;
+  --synap-muted: #6b6b6b;
+  --synap-primary: #1a1a1a; /* the accent */
+  --synap-primary-button: #1a1a1a; /* a filled button... */
+  --synap-primary-button-text: #ffffff; /* ...and its text */
+  --synap-primary-ink: #1a1a1a;
+}
+
+.dark {
+  --synap-background: #151515;
+  --synap-paper: #1f1f1f;
+  --synap-color: #f2f2f2;
+  --synap-color-secondary: #b5b5b5;
+  --synap-muted: #9a9a9a;
+  --synap-primary: #f2f2f2;
+  --synap-primary-button: #f2f2f2;
+  --synap-primary-button-text: #151515;
+  --synap-primary-ink: #f2f2f2;
+}

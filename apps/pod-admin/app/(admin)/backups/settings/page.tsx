@@ -19,7 +19,7 @@ import {
 } from "./_lib/settings-view";
 import {
   PENDING_PLAN_KEY,
-  REAUTH_HREF,
+  SETTINGS_PATH,
   addPlace,
   decodePending,
   encodePending,
@@ -29,6 +29,7 @@ import {
   setScopeOn,
   type Plan,
 } from "./_lib/settings-model";
+import { signInHref } from "../../../../lib/sign-in-href";
 
 function reasonOf(err: unknown): string | null {
   const data = (err as { data?: { reasonCode?: unknown } } | null)?.data;
@@ -66,7 +67,7 @@ export default function BackupSettingsPage() {
             PENDING_PLAN_KEY,
             encodePending(plan, new Date())
           );
-          window.location.assign(REAUTH_HREF);
+          window.location.assign(signInHref(SETTINGS_PATH, { refresh: true }));
           return;
         }
         setConfirm(null);

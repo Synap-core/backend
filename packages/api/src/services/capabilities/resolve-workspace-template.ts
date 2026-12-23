@@ -46,7 +46,10 @@
 
 import { db, and, eq } from "@synap/database";
 import { cpCatalogCache } from "@synap/database/schema";
-import { officialCatalogCondition } from "./catalog-cache-query.js";
+import {
+  officialCatalogAtAnyAddress,
+  officialCatalogCondition,
+} from "./catalog-cache-query.js";
 import { admitOfficialDefinition } from "./official-catalog-trust.js";
 import {
   getWorkspaceTemplate,
@@ -60,9 +63,15 @@ const FETCH_TIMEOUT_MS = 8000;
 
 export interface ResolvedWorkspaceTemplate {
   /** Whether the resolution came from the pod-local CP cache or the frozen bundle. */
-  source: "cache" | "bundle";
+  source: "cache" | "bundle" | "source";
   /** CP content-hash / version stamp for this template, when known (cache only). */
   version?: string;
+  /**
+   * Bundle, read with `atStart`, only: has the official catalog ever served
+   * this pod a template? Unless it is known that it never did, the bundle may
+   * be older than what a space has (`leaveAsIsAtStart`).
+   */
+  catalogReached?: boolean;
   dependencies: NonNullable<PackageDefinitionOutput["dependencies"]>;
   /**
    * Ready for `applyLayerOne` /
@@ -167,6 +176,21 @@ async function fetchFullDefinitionResilient(
   }
 }
 
+/**
+ * The Control Plane serves `_meta: {slug}`: a template's tags are only on its
+ * catalog row. Put them back on the definition, where the pack rule
+ * (`isPackDefinition`, D8) reads them, as the frozen bundle does. `_meta` is
+ * never part of a content hash, and the version is the row's own.
+ */
+function withCatalogTags(
+  definition: PackageDefinitionOutput,
+  rowTags: string[] | null
+): PackageDefinitionOutput {
+  if (!rowTags?.length) return definition;
+  const tags = [...new Set([...(definition._meta?.tags ?? []), ...rowTags])];
+  return { ...definition, _meta: { ...definition._meta, tags } };
+}
+
 function fromBundle(slug: string): ResolvedWorkspaceTemplate | null {
   const tpl = getWorkspaceTemplate(slug);
   if (!tpl) return null;
@@ -187,6 +211,27 @@ function fromBundle(slug: string): ResolvedWorkspaceTemplate | null {
 }
 
 /**
+ * Has the official catalog ever served this pod a template? The sync never
+ * empties the cache (a failed or empty answer keeps its rows), so one row,
+ * retired or not, from this address or a former one, is proof. A failed read answers yes: "could not read" is
+ * never "never reached".
+ */
+async function hasReachedCatalog(): Promise<boolean> {
+  try {
+    const rows = await db
+      .select({ id: cpCatalogCache.id })
+      .from(cpCatalogCache)
+      .where(
+        and(officialCatalogAtAnyAddress(), eq(cpCatalogCache.kind, "template"))
+      )
+      .limit(1);
+    return rows.length > 0;
+  } catch {
+    return true;
+  }
+}
+
+/**
  * Resolve ONE workspace template — `cp_catalog_cache`-first (the FRESHEST
  * template a synced pod knows about), frozen-bundle fallback on any cache
  * miss or CP failure. Never throws.
@@ -194,10 +239,93 @@ function fromBundle(slug: string): ResolvedWorkspaceTemplate | null {
  * `fetchBody: false` (a READ such as template health, which must never wait
  * on the Control Plane): a cache row without its body falls back to the
  * bundle instead of fetching it.
+ *
+ * `atStart: true` (the pod start's own pass): a bundle answer also says
+ * whether the catalog ever served this pod (`catalogReached`).
  */
 export async function resolveWorkspaceTemplate(
   slug: string,
-  opts: { fetchBody?: boolean } = {}
+  opts: {
+    fetchBody?: boolean;
+    source?: string | null;
+    atStart?: boolean;
+  } = {}
+): Promise<ResolvedWorkspaceTemplate | null> {
+  const official = await resolveOfficialTemplate(slug, opts);
+  if (official || !opts.source) return official;
+  return resolveSourceTemplate(slug, opts.source);
+}
+
+/**
+ * A template from the catalog source a PACKAGE was installed from (the
+ * `source` option of `resolveWorkspaceTemplate`). Reached only after the
+ * official catalog (and the bundle) found nothing: a source never shadows an
+ * official slug, and an official slug that is RETIRED is still official, so it
+ * does not fall through to a source either. The body is the signed listing's,
+ * fetched and digest-verified (`resolveListedDefinition`), and a source that
+ * is blocked or show-only serves nothing. Never throws.
+ */
+async function resolveSourceTemplate(
+  slug: string,
+  sourceId: string
+): Promise<ResolvedWorkspaceTemplate | null> {
+  try {
+    const [official] = await db
+      .select({ id: cpCatalogCache.id })
+      .from(cpCatalogCache)
+      .where(
+        and(
+          officialCatalogCondition(),
+          eq(cpCatalogCache.kind, "template"),
+          eq(cpCatalogCache.slug, slug)
+        )
+      )
+      .limit(1);
+    if (official) return null;
+
+    const { resolveMarketSource, marketSourceGate, resolveListedDefinition } =
+      await import("./market-sources.js");
+    const source = await resolveMarketSource(sourceId);
+    if (source.official) return null;
+    const gate = await marketSourceGate(source);
+    if (gate.blocked || source.trust === "showcase") return null;
+
+    const [row] = await db
+      .select({
+        version: cpCatalogCache.version,
+        listing: cpCatalogCache.listing,
+        retiredAt: cpCatalogCache.retiredAt,
+      })
+      .from(cpCatalogCache)
+      .where(
+        and(
+          eq(cpCatalogCache.source, source.cacheKey),
+          eq(cpCatalogCache.kind, "template"),
+          eq(cpCatalogCache.slug, slug)
+        )
+      )
+      .limit(1);
+    if (!row || row.retiredAt) return null;
+    const packageDefinition = (await resolveListedDefinition({
+      slug,
+      version: row.version,
+      listing: row.listing ?? null,
+    })) as unknown as PackageDefinitionOutput;
+    return {
+      source: "source",
+      version: row.version ?? undefined,
+      dependencies: packageDefinition.dependencies ?? [],
+      workspaceDefinition: toWorkspaceDefinitionInput(packageDefinition),
+      packageDefinition,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function resolveOfficialTemplate(
+  slug: string,
+  opts: { fetchBody?: boolean; atStart?: boolean }
 ): Promise<ResolvedWorkspaceTemplate | null> {
   try {
     const [row] = await db
@@ -205,6 +333,7 @@ export async function resolveWorkspaceTemplate(
         source: cpCatalogCache.source,
         version: cpCatalogCache.version,
         definition: cpCatalogCache.definition,
+        tags: cpCatalogCache.tags,
         retiredAt: cpCatalogCache.retiredAt,
       })
       .from(cpCatalogCache)
@@ -232,7 +361,7 @@ export async function resolveWorkspaceTemplate(
           : await fetchFullDefinitionResilient(row.source, slug, row.version));
       // Synap's signature rule: a template its signed index does not vouch
       // for is not used (enforced), so the bundle answers instead.
-      const packageDefinition =
+      const admitted =
         fetched &&
         (
           await admitOfficialDefinition({
@@ -244,7 +373,8 @@ export async function resolveWorkspaceTemplate(
         ).admitted
           ? fetched
           : null;
-      if (packageDefinition) {
+      if (admitted) {
+        const packageDefinition = withCatalogTags(admitted, row.tags);
         return {
           source: "cache",
           version: row.version ?? undefined,
@@ -261,5 +391,8 @@ export async function resolveWorkspaceTemplate(
     // Cache read failed — fall through to the bundle.
   }
 
-  return fromBundle(slug);
+  const bundled = fromBundle(slug);
+  return bundled && opts.atStart
+    ? { ...bundled, catalogReached: await hasReachedCatalog() }
+    : bundled;
 }

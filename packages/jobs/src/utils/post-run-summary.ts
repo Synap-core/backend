@@ -58,6 +58,7 @@ import type {
 import { createLogger } from "@synap-core/core";
 import { EventNames } from "@synap-core/types/events";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
+import { READ_ONLY_NODE_TYPES } from "../workers/node-effects.js";
 
 const logger = createLogger({ module: "post-run-summary" });
 
@@ -484,6 +485,50 @@ async function isFirstSuccessAfterFailure(
   return !!prev && prev.status !== "completed" && prev.status !== "skipped";
 }
 
+// ── A run that did nothing ─────────────────────────────────────────────────────
+
+/**
+ * Step types that run and write nothing: the dry run's read-only ones, and a
+ * delay (it only waited), but never a `loop`. The executor runs a loop's body
+ * inside the loop step and then records the body's nodes `skipped`, so a loop
+ * whose body wrote leaves no completed row of its own: the loop itself is
+ * counted as an effect.
+ */
+const NO_EFFECT_STEP_TYPES: ReadonlySet<string> = new Set(
+  [...READ_ONLY_NODE_TYPES, "delay"].filter((t) => t !== "loop")
+);
+
+/**
+ * Did this run do nothing? True when every step it recorded was either not
+ * reached (`skipped`) or ran as a step that writes nothing: it read, branched
+ * and stopped. A step whose node the flow no longer has, or any other status,
+ * counts as an effect, so an unclear run is still narrated.
+ *
+ * On the founder's pod (24 h to 21 Dec 2026, 01:45 UTC) 11,660 of 14,759 completed
+ * runs were such runs, and run summaries were 14,883 of its 15,330 messages.
+ */
+export function ranWithoutEffect(
+  steps: ReadonlyArray<Pick<AutomationStepRun, "nodeId" | "status">>,
+  flowDefinition: unknown
+): boolean {
+  const nodes = (flowDefinition as { nodes?: unknown } | null | undefined)
+    ?.nodes;
+  const typeOf = new Map<string, string>();
+  if (Array.isArray(nodes)) {
+    for (const n of nodes as Array<{ id?: unknown; type?: unknown }>) {
+      if (typeof n?.id === "string" && typeof n.type === "string") {
+        typeOf.set(n.id, n.type);
+      }
+    }
+  }
+  return steps.every(
+    (st) =>
+      st.status === "skipped" ||
+      (st.status === "completed" &&
+        NO_EFFECT_STEP_TYPES.has(typeOf.get(st.nodeId) ?? ""))
+  );
+}
+
 // ── The door ───────────────────────────────────────────────────────────────────
 
 /**
@@ -546,6 +591,22 @@ export async function postRunSummary(
       where: eq(automationStepRuns.runId, runId),
       orderBy: (t, { asc }) => asc(t.startedAt),
     });
+
+    // A success that did nothing is not news: no message (the run row and its
+    // steps stay the record in the runs UI). Failures always narrate, and so
+    // does a `changes` recovery (back to green is news even when it wrote
+    // nothing). Classified against the flow that RAN (the run's snapshot).
+    if (
+      status === "success" &&
+      mode !== "changes" &&
+      ranWithoutEffect(
+        steps,
+        (run.definitionSnapshot as { flowDefinition?: unknown } | null)
+          ?.flowDefinition ?? automation.flowDefinition
+      )
+    ) {
+      return;
+    }
 
     const content = renderSummary({ automation, run, steps, status }).trim();
     if (!content) return;

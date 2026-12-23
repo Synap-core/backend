@@ -91,9 +91,18 @@ vi.mock("../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 vi.mock("../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
-vi.mock("@synap/events", () => ({
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: async () => {},
   getBoss: () => ({ send: async () => null }),
+  // Durable events: a door owes its fact in its write; not under test here.
+  oweEvent: async () => ({
+    id: "owed-1",
+    at: new Date(),
+    type: "x",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 1,
 }));
 // The project update door is governed by the one gate; the gate itself is
 // not under test here (a human owner write is granted).
@@ -740,6 +749,8 @@ const MARK_RE =
 /** Files that build an entity floor for something that is not a listing. */
 const WITHHELD_FILES: Record<string, string> = {
   "access/entity-read-floor.ts": "defines the access floor (never filtered)",
+  "access/grant-read.ts":
+    "a pod-wide edge's two ends, by id, under the person's floor (podWideLinkWhere): which edges a grant reads, not a listing",
   "access/registry.ts": "the entities VisibilityRule: by-id + writes too",
   "connectors/external-dispatch.ts":
     "per_entity credential: the subject entity, by id",
@@ -761,10 +772,14 @@ const WITHHELD_FILES: Record<string, string> = {
   "routers/playbooks.ts": "matchForEntity — reads one subject",
   "routers/projects.ts": "forEntity — one entity's projects",
   "routers/proposals/display.ts": "names entities on proposal cards",
+  "services/proposals/cluster-targets.ts":
+    "names the target of a pending proposal by id for its cluster title (a by-id read under the viewer's floor, like display.ts), never a list",
   "routers/proposals/executors/entity.ts": "comment only",
   "routers/proposals/object-refs.ts": "resolves names of references",
   "routers/relations.ts":
     "a focal object's connections + relation write gates (opening it)",
+  "services/links/relation-writer.ts":
+    "the single link writer: its endpoint-visibility check (by id, under the caller's floor) before writing an edge, never a listing",
   "routers/resource-state.ts": "the person's own pinned/recent items, by id",
   "routers/subscriptions.ts": "names subjects of reactions",
   "services/capabilities/builtin-verbs.ts": "searchCollection for dedup",
@@ -788,6 +803,8 @@ const WITHHELD_FILES: Record<string, string> = {
     "one design, by id (design.read / design.apply, GET /designs/:id)",
   "services/diagnose/index.ts": "diagnose one object, by id",
   "services/diagnose/resolve-object-kind.ts": "resolves one id's kind",
+  "services/entities/request-purge.ts":
+    "write target: the ONE record a delete-for-good request names, by id, through the write floor (entityWriteVisibleWhere, the key's grant included): a record the caller cannot see is the same NOT_FOUND as an unknown id",
   "services/entities/update-entities.ts": "batch-update targets",
   "services/entity-body/body-replace-guard.ts": "write target",
   "services/entity-body/promote-property-to-body.ts": "row lock for a write",
@@ -808,6 +825,8 @@ const WITHHELD_FILES: Record<string, string> = {
     "a one-shot run's subject, by id: the one record its prompt reads",
   "services/playbooks/playbook-lifecycle.ts":
     "a run's name: the title of the one object a param names, by id",
+  "services/links/relation-ends.ts":
+    "names an edge's two ends by id, with the floor GET /entities/{id} reads (parity), not a listing",
   "services/postiz/record-postiz-published.ts": "match by external id",
   "services/projects/create-project.ts": "validates evidence ids",
   "services/proposals/landed-read.ts":
@@ -894,8 +913,12 @@ const JOBS_READ_RE =
 /** Jobs files that read entities for something that is not a listing. */
 const WITHHELD_JOBS_FILES: Record<string, string> = {
   "utils/automation-governance.ts": "names / targets by id",
+  "utils/enqueue-entity-embeddings.ts":
+    "operator re-enqueue of embedding jobs over every live entity: a maintenance write that shows nobody a list (like workers/entity-embedding.ts)",
   "utils/process-sync.ts": "one subject, by id",
   "workers/ai-workers.ts": "one entity, by id",
+  "workers/automation-dry-run.ts":
+    "an edit's before-state: one entity, by id, in the run's space",
   "workers/cross-channel-notifier.ts": "one subject, by id",
   "workers/document-passages.ts":
     "re-embeds the entities that own one document, by document id",

@@ -55,6 +55,7 @@ import {
   checkPermissionOrPropose,
   proposedMessageFor,
 } from "../utils/permission-check.js";
+import { withKindRelevance } from "../services/profiles/space-relevance.js";
 import { setProfileRenderer } from "../services/profiles/set-profile-renderer.js";
 import {
   assertRendererBindingTarget,
@@ -242,6 +243,12 @@ export const profilesRouter = router({
           creatableOnly: z.boolean().optional(),
           /** Narrow an already-oriented read to these profile slugs. */
           profileSlugs: z.array(z.string().min(1).max(100)).optional(),
+          /**
+           * Label each row with its `relevance` in the current space (own |
+           * used | other), in the same order. Opt-in: it costs one read of the
+           * space's facts. Absent on a row = not told, never "other".
+           */
+          relevance: z.boolean().optional(),
         })
         .optional()
     )
@@ -284,7 +291,12 @@ export const profilesRouter = router({
         );
       }
 
-      return { profiles };
+      const labelled = await withKindRelevance(
+        ctx,
+        input?.relevance ? (ctx.workspaceId ?? null) : null,
+        profiles
+      );
+      return { profiles: labelled.profiles };
     }),
 
   /**
@@ -1123,6 +1135,26 @@ export const profilesRouter = router({
             openAfterCreate: z.boolean().optional(),
             attachOutputs: z.boolean().optional(),
             directives: z.array(z.string()).optional(),
+            // An AI's near-twin of a record of this kind (decision a74280cf):
+            // read by the duplicate door through `readNearTwinPosture`.
+            nearTwin: z
+              .object({
+                refuseAt: z.number().gt(0).lte(1),
+                adviseAt: z.number().gt(0).lte(1),
+                logFrom: z.number().gt(0).lte(1).optional(),
+                refuseOntoCategories: z.array(z.string()).optional(),
+                bodyChars: z.number().int().min(0).max(5000).optional(),
+                appendTo: z
+                  .object({
+                    property: z.string().min(1),
+                    maxChars: z.number().int().positive(),
+                  })
+                  .optional(),
+              })
+              .refine((n) => n.adviseAt <= n.refuseAt, {
+                message: "adviseAt must not be above refuseAt",
+              })
+              .optional(),
           })
           .nullable()
           .optional(),
@@ -1816,7 +1848,9 @@ export const profilesRouter = router({
    * picker slice 3) is read by `target: {kind: 'document', id}` instead of
    * `profileSlug`: `document` is also an entity kind's slug, whose
    * bindings and records keep answering under `profileSlug: 'document'`. A
-   * document has no binding, so the answer carries only `attached`.
+   * document has no binding, so the answer carries only `attached`. A
+   * GOAL's Home is read the same way (`target: {kind: 'track', id}`): `track`
+   * is an entity kind's slug too.
    *
    * Spec: synap-app/docs/architecture/profile-renderer.md
    */
@@ -1828,7 +1862,7 @@ export const profilesRouter = router({
           profileSlug: z.string().optional(),
           /**
            * ONE object whose look is an attached surface and no subject kind
-           * (a document): its `detail` look, answered as `attached`. Instead
+           * (a document, a goal): its `detail` look, answered as `attached`. Instead
            * of `profileSlug`.
            */
           target: z
@@ -1870,7 +1904,7 @@ export const profilesRouter = router({
         )
     )
     .query(async ({ input, ctx }) => {
-      // A document's look: its attached `detail` surface, read on the
+      // A document's look, a goal's Home: its attached `detail` surface, read on the
       // caller's floor. No binding, no "Open in" choice: nothing else is read.
       if (input.target) {
         const { readAnchorLooks } =
@@ -2089,7 +2123,7 @@ export const profilesRouter = router({
   adminKindsOverview: podAdminProcedure.query(() => readAdminKindsOverview()),
 
   /**
-   * How a PAGE of kinds looks, for pod admin's Display › How kinds look (pod
+   * How a PAGE of kinds looks, for pod admin's Building blocks › In use (pod
    * admins only): each kind's card and detail renderer and where the choice
    * comes from (`user` › `workspace` › `pod` › `profile` › `default`), through
    * the ONE resolution `getEffectiveRenderers` uses

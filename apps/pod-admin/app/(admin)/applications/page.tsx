@@ -24,7 +24,7 @@
  */
 
 import { Accordion, AccordionItem, Button } from "@heroui/react";
-import { ArrowRight, Plus, SquareCode } from "lucide-react";
+import { Plus, SquareCode } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, type ReactNode } from "react";
@@ -40,6 +40,7 @@ import {
   ResourceRowError,
   ResourceRowSkeleton,
 } from "../components/resource-row";
+import { WaitingBand } from "../components/waiting-band";
 import { AccessSummary } from "../../_lib/access/access-summary";
 import {
   ResponsiveTable,
@@ -51,7 +52,7 @@ import { statusPillFor } from "../components/status-tone";
 import { useFocusRow } from "../components/use-focus-row";
 import {
   APP_VIAS,
-  VIA_LABEL,
+  viaLabel,
   buildInventory,
   countByVia,
   headline,
@@ -170,7 +171,7 @@ function ApplicationsInner() {
             allCount={loading ? null : rows.length}
             options={APP_VIAS.map((v) => ({
               id: v,
-              label: VIA_LABEL[v],
+              label: viaLabel(v),
               count: loading ? null : counts[v],
             }))}
           />
@@ -181,25 +182,15 @@ function ApplicationsInner() {
         {via === "all" && <MadeOnPodSection />}
 
         {waiting && (
-          <Link
+          <WaitingBand
             href={ACCESS_REVIEW_HREF}
-            className="flex min-h-10 items-center justify-between gap-3 rounded-lg bg-status-stale/10 px-3 py-2 text-[12.5px] text-foreground ring-1 ring-inset ring-status-stale/30 transition-colors hover:bg-status-stale/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-          >
-            <span className="min-w-0">
-              <span className="font-medium">
-                {t("waiting", { n: waiting.count })}
-              </span>
-              <span className="block text-foreground/65">{waiting.line}</span>
-            </span>
-            <span className="inline-flex shrink-0 items-center gap-1 font-medium">
-              Review
-              <ArrowRight className="h-3.5 w-3.5" />
-            </span>
-          </Link>
+            title={t("waiting", { n: waiting.count })}
+            line={waiting.line}
+          />
         )}
 
         <SectionCard
-          title={via === "all" ? t("using.title") : VIA_LABEL[via]}
+          title={via === "all" ? t("using.title") : viaLabel(via)}
           hint={loading ? undefined : (headline(shown) ?? undefined)}
         >
           {loading ? (
@@ -228,7 +219,7 @@ function ApplicationsInner() {
               phone={(row) => ({
                 Icon: SquareCode,
                 secondary: [
-                  VIA_LABEL[row.via],
+                  viaLabel(row.via),
                   row.who,
                   row.lastUsedAt
                     ? `Last used ${formatRelative(row.lastUsedAt)}`
@@ -239,18 +230,12 @@ function ApplicationsInner() {
             />
           )}
           {!loading && !allFailed && failed.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 px-1 pt-3 text-[12px] text-status-down">
-              Couldn&apos;t load{" "}
-              {failed.map(([v]) => VIA_LABEL[v]).join(" or ")} apps, so they are
-              missing here.
-              <Button
-                size="sm"
-                variant="light"
-                radius="md"
-                onPress={() => failed.forEach(([, r]) => void r.refetch())}
-              >
-                Retry
-              </Button>
+            <div className="px-1 pt-3">
+              <ResourceRowError
+                compact
+                message={`Couldn't load ${failed.map(([v]) => viaLabel(v)).join(" or ")} apps, so they are missing here.`}
+                onRetry={() => failed.forEach(([, r]) => void r.refetch())}
+              />
             </div>
           )}
         </SectionCard>
@@ -277,7 +262,7 @@ function emptyMessage(via: ViaFilter, total: number): ReactNode {
   if (total === 0) {
     return "No app connects to this pod yet. Connect one, or sign in to an app with your pod.";
   }
-  return `No app connects by ${VIA_LABEL[via as AppVia]}.`;
+  return `No app connects by ${viaLabel(via as AppVia)}.`;
 }
 
 /** The table's columns after the app's name. */
@@ -318,9 +303,7 @@ const APP_COLUMNS: TableColumn<AppRowView>[] = [
     header: "Status",
     width: "minmax(0,1.1fr)",
     className: "min-w-0",
-    cell: (row) => (
-      <StatusPill kind={row.status.kind} label={row.status.label} />
-    ),
+    cell: (row) => <StatusPill {...row.status} />,
   },
 ];
 

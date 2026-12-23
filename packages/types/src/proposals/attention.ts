@@ -130,6 +130,12 @@ export interface ProposalAttentionInput {
    * Absent, a failed approval stays the person's to decide.
    */
   data?: unknown;
+  /**
+   * The status of the session the request is filed in, when the caller read
+   * it: a failed approval handed back to an AI whose session ended is the
+   * person's again (`effectiveFailureOwner`).
+   */
+  sessionStatus?: string | null;
 }
 
 /**
@@ -166,7 +172,14 @@ export function resolveProposalAttention(
   // the pod retries itself) is out of the person's hands: still visible, out
   // of their needs-you count (founder, 3 Dec 2026, decision A1). Only the
   // stamp moves it; an unstamped failure is a decision, as before.
-  if (isFailureHeldOffPerson({ status, data: input.data })) return "notice";
+  if (
+    isFailureHeldOffPerson({
+      status,
+      data: input.data,
+      sessionStatus: input.sessionStatus,
+    })
+  )
+    return "notice";
   // Bookkeeping only DEMOTES an unseen receipt. A pending session create
   // ("Start X for Y") is still a decision.
   if (byStatus === "notice" && isSessionBookkeeping(input)) return "history";

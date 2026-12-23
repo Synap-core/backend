@@ -119,6 +119,13 @@ export interface SurfacesForObject {
   rows: SurfaceRow[];
   /** A store that could not be read: NOT "nothing there". */
   unavailable: { source: string; error: string }[];
+  /** Views left out: the extension that brought them is switched off. */
+  hiddenByExtensions?: number;
+  /**
+   * A space, project or goal HAS a Home, and this reader cannot open it: not
+   * "no Home". Setting another one replaces it for everyone.
+   */
+  homeHidden?: true;
 }
 
 // ── The write contract: create, attach, detach ──────────────────────────────
@@ -214,6 +221,8 @@ export interface SurfaceWriteProposed {
   proposalId: string;
   reviewPath?: string;
   reviewUrl?: string;
+  /** What to tell the person (a Home they cannot open is replaced). */
+  warnings?: string[];
 }
 
 export type CreateSurfaceResult =
@@ -231,6 +240,7 @@ export type AttachSurfaceResult =
       status: "attached" | "exists";
       linkId: string;
       openUrl: string;
+      warnings?: string[];
     }
   | SurfaceWriteProposed;
 

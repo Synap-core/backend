@@ -190,7 +190,25 @@ describe("sessionStarter", () => {
     });
   });
 
-  it("says what accepting a draft does", () => {
+  it("an agent's session is born open (founder 6207d8da): no Drafted mark, no Accept, only the agent named as its starter", () => {
+    // The pod stamps its acceptance at birth, so its projection is not pending.
+    const bornOpen = { pending: false };
+    const mark = sessionStatusMark({ status: "active", triage: bornOpen })!;
+    expect(mark.draft).toBe(false);
+    expect(mark.glyph).not.toBe("draft");
+    const moves = shape(
+      sessionMoves({ status: "active", triage: bornOpen, viewerRole: "owner" })
+    );
+    expect(moves).not.toContain("accept");
+    expect(moves).not.toContain("discard");
+    expect(sessionStarter({ origin: "agent", agentIds: ["a1"] })).toEqual({
+      by: "agent",
+      id: "a1",
+      name: null,
+    });
+  });
+
+  it("says what accepting a draft does (a draft now exists only when the agent asked for one, or its run is held)", () => {
     const agent = { by: "agent" as const, id: "a1", name: "Claude Code" };
     expect(draftSummary(agent, true)).toBe(
       "Claude Code started this as a draft. Its run waits until you accept it."
@@ -628,16 +646,26 @@ describe("madeSection — what it made: nothing and a failed read are two facts"
 });
 
 describe("primaryMoveFilled: one filled button on the session page", () => {
+  const rest = {
+    runIsTheNextMove: false,
+    changeOpen: false,
+    reviewIsTheNextMove: false,
+    askWaits: false,
+  };
   it("the status move is filled only when nothing else is the next move", () => {
-    expect(
-      primaryMoveFilled({ runIsTheNextMove: false, changeOpen: false })
-    ).toBe(true);
+    expect(primaryMoveFilled(rest)).toBe(true);
     // Review 0d30741a: with a change open, Close and Approve were both filled.
-    expect(
-      primaryMoveFilled({ runIsTheNextMove: false, changeOpen: true })
-    ).toBe(false);
-    expect(
-      primaryMoveFilled({ runIsTheNextMove: true, changeOpen: false })
-    ).toBe(false);
+    expect(primaryMoveFilled({ ...rest, changeOpen: true })).toBe(false);
+    expect(primaryMoveFilled({ ...rest, runIsTheNextMove: true })).toBe(false);
+    expect(primaryMoveFilled({ ...rest, reviewIsTheNextMove: true })).toBe(
+      false
+    );
+    // Decision 79eb0b7b: an agent's hand-back leads; its answer is the move.
+    expect(primaryMoveFilled({ ...rest, handBackOpen: true })).toBe(false);
+  });
+
+  it("steps back while a question waits on the person (review 8a3cf0d7)", () => {
+    // Close and three "Send answer" were filled at rest: the answer leads.
+    expect(primaryMoveFilled({ ...rest, askWaits: true })).toBe(false);
   });
 });

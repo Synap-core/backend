@@ -57,10 +57,16 @@ import {
   MAP_HOST_SELECTS,
   cellDeclaresInput,
   cellMayAct,
+  cellMayDictate,
   cellPresentation,
+  declaresFrameDictation,
+  pageCellInitFields,
   type CellFrameProposed,
   type CellFrameReview,
+  type CellFrameViewNarrow,
 } from "@synap-core/types/cell-bridge";
+import { proposedInputOf } from "./proposed-input-name";
+import type { PageCellPlace } from "../views/page-window";
 import type { FrameSurface } from "./frame-read-door";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import { frameT, type RendererWordSubject } from "./frame-copy";
@@ -80,10 +86,14 @@ import {
   ModuleFrame,
   RendererSkeleton,
   useFocusAfterRetry,
+  type CellFramePageInit,
   type ModuleFrameIdentity,
 } from "./module-frame";
 import { useHostModules, type HostModuleSource } from "./use-host-modules";
-import { useCellDefinition } from "./local-pack/local-pack-provider";
+import {
+  localCellFrameHost,
+  useCellDefinition,
+} from "./local-pack/local-pack-provider";
 import { roomCellKey } from "./local-pack/local-pack-model";
 import {
   BASIC_PICK,
@@ -118,10 +128,22 @@ export function RendererNotice({ action }: { action?: ReactNode }) {
 }
 
 /** The quiet line over the default when the kind's choice could not be read. */
-function PartlyRead() {
+function PartlyRead({ retry }: { retry?: () => void }) {
   return (
-    <p className="text-tiny text-foreground/55">
+    <p className="text-tiny text-foreground/65">
       {frameT()("renderer.partly")}
+      {retry && (
+        <>
+          {" "}
+          <button
+            type="button"
+            onClick={retry}
+            className="font-medium text-primary underline-offset-4 hover:underline"
+          >
+            {frameT()("renderer.partly.retry")}
+          </button>
+        </>
+      )}
     </p>
   );
 }
@@ -181,6 +203,21 @@ export function FailedWithDoor({
   );
 }
 
+/**
+ * What a placed cell's init is told of its place (frame contract 37): the
+ * place a page gave it (`ObjectFrame.page`), only when the cell's installed
+ * definition declares `presentation: page` (`pageCellInitFields`, the one
+ * rule); null for any other cell, or a cell no page placed. Pure.
+ */
+export function cellPageInit(
+  definition: unknown,
+  place: PageCellPlace | null | undefined
+): CellFramePageInit | null {
+  if (!place) return null;
+  const fields = pageCellInitFields(cellPresentation(definition), place);
+  return Object.keys(fields).length > 0 ? fields : null;
+}
+
 /** A module cell's source + the bundle's host modules → the running frame. */
 export function ModuleCell({
   source,
@@ -197,6 +234,7 @@ export function ModuleCell({
   failedContent,
   room,
   turn,
+  dictate,
   acts,
   proposed,
   review,
@@ -204,6 +242,8 @@ export function ModuleCell({
   initialHeight,
   local,
   bundleSlug,
+  pageInit,
+  narrow,
 }: {
   source: ModuleCellSource;
   identity: ModuleFrameIdentity;
@@ -236,6 +276,8 @@ export function ModuleCell({
   room?: FrameRoomTarget | null;
   /** The page's channel, when the cell may send in it (`turnTargetFor`). */
   turn?: FrameTurnTarget | null;
+  /** The frame may be lent the microphone: its cell declares `dictate` (`cellMayDictate`). */
+  dictate?: boolean;
   /** The frame may send a block's action: its installed cell declares `act` (`cellMayAct`). */
   acts?: boolean;
   /** A proposed state, for a cell that declared it (`CellByKey` checks). */
@@ -261,6 +303,10 @@ export function ModuleCell({
    * that pack's host modules. Absent: the default pack's set.
    */
   bundleSlug?: string;
+  /** A page cell's place, for its init (`ModuleFrame`). */
+  pageInit?: CellFramePageInit | null;
+  /** The host's search and stage filter (`ModuleFrame`): not part of the frame's key. */
+  narrow?: CellFrameViewNarrow | null;
 }) {
   // The kit layers the cell reaches (`@synap/kit/editor`, and the ones its
   // kit and layers import: frame contract 10), read on demand; a local
@@ -271,6 +317,7 @@ export function ModuleCell({
     local?.modules ?? null,
     local ? undefined : bundleSlug
   );
+  const localHost = localCellFrameHost(local ?? null);
   switch (modules.state) {
     case "loading":
       return (
@@ -318,16 +365,16 @@ export function ModuleCell({
           failedContent={failedContent}
           room={room}
           turn={turn}
+          dictate={dictate}
           acts={acts}
           proposed={proposed}
           review={review}
-          readSurface={
-            readSurface ??
-            (local ? { kind: "draft", draftId: local.draftId } : undefined)
-          }
+          readSurface={readSurface ?? localHost.readSurface}
           initialHeight={initialHeight}
-          readOnly={local?.readOnly ?? false}
+          readOnly={localHost.readOnly}
           {...(!local && bundleSlug ? { bundleSlug } : {})}
+          {...(pageInit ? { pageInit } : {})}
+          {...(narrow ? { narrow } : {})}
         />
       );
   }
@@ -365,6 +412,9 @@ export function CellByKey({
   sayTooLarge = false,
   bundleSlug,
   failedContent = fallback,
+  review,
+  page,
+  narrow,
 }: {
   cellKey: string;
   /** The installed pack that owns the cell (`packOfCell`); absent: the default pack. */
@@ -418,6 +468,24 @@ export function CellByKey({
   sayTooLarge?: boolean;
   /** Under a failed draw (default: `fallback`); null: the failure alone. */
   failedContent?: ReactNode;
+  /**
+   * Draw it in REVIEW MODE (`review-mode.ts`): the review sandbox, no write,
+   * no link, and NO live room, channel or action, whatever the cell declares
+   * (a look previewed in a picker: the page's own editor stays the one that
+   * edits). Absent: the cell runs as installed.
+   */
+  review?: CellFrameReview | null;
+  /**
+   * Where a page placed it (`ObjectFrame.page`): a cell that declared
+   * `presentation: page` is told `placement` and `hostInset` in its init
+   * (`pageCellInitFields`, the one rule); any other cell, nothing.
+   */
+  page?: PageCellPlace | null;
+  /**
+   * The host's search and stage filter on the view the cell draws (frame
+   * contract 55): sent in its init and, when it changes, as a live update.
+   */
+  narrow?: CellFrameViewNarrow | null;
 }) {
   // The pod's cell, or a local pack's (`local:<slug>:<key>`): the seam.
   const query = useCellDefinition(cellKey);
@@ -427,18 +495,31 @@ export function CellByKey({
   // a content cell wears the card. A call site only places (fill, fit,
   // initialHeight), never picks the chrome.
   const chrome = cellPresentation(query.data) === "control" ? "none" : "card";
+  // A page cell's place rides its init: only a page cell gets it.
+  const pageInit = cellPageInit(query.data, page);
   const source = useMemo(() => moduleCellSource(query.data), [query.data]);
   // A local cell with writes on joins the room under its OWN key, never the
   // installed cell's (`roomCellKey`); with writes off it declares none.
   const roomKey = roomCellKey(cellKey);
+  // In review the cell joins no room and sends nothing.
   const room = useMemo(
-    () => roomTargetFor(query.data, roomKey, roomDocumentId),
-    [query.data, roomKey, roomDocumentId]
+    () => (review ? null : roomTargetFor(query.data, roomKey, roomDocumentId)),
+    [query.data, roomKey, roomDocumentId, review]
   );
   const turn = useMemo(
-    () => turnTargetFor(query.data, roomKey, roomChannelId, !!query.local),
-    [query.data, roomKey, roomChannelId, query.local]
+    () =>
+      review
+        ? null
+        : turnTargetFor(query.data, roomKey, roomChannelId, !!query.local),
+    [query.data, roomKey, roomChannelId, query.local, review]
   );
+  // The microphone is lent only to a cell that declares `dictate` (installed
+  // as a person did; a local pack's while its writes are on), never in review.
+  const dictate = review
+    ? false
+    : query.local
+      ? declaresFrameDictation((query.data as { writes?: unknown })?.writes)
+      : cellMayDictate(query.data);
   if (query.error) {
     const code = query.error.data?.code;
     if (code && HIDDEN_CODES.has(code)) return <>{fallback}</>;
@@ -476,9 +557,11 @@ export function CellByKey({
   const read = source
     ? null
     : cellEmbedRead({ isLoading: false, error: null, data: query.data });
-  const page = read?.state === "page" && !read.tooLarge ? read : null;
-  // A proposed state goes ONLY to a cell that declared it can draw one.
-  if (proposed && !cellDeclaresInput(query.data, "proposed"))
+  // (`htmlPage`, not `page`: `page` is the place a page gave the cell.)
+  const htmlPage = read?.state === "page" && !read.tooLarge ? read : null;
+  // A proposed state goes ONLY to a cell that declared it can draw one (a
+  // document edit: the `proposed-edit` input, `proposedInputOf`).
+  if (proposed && !cellDeclaresInput(query.data, proposedInputOf(proposed)))
     return <>{fallback}</>;
   if (sayTooLarge && read?.state === "page" && read.tooLarge) {
     const t = frameT();
@@ -495,19 +578,20 @@ export function CellByKey({
       </div>
     );
   }
-  if (page) {
+  if (htmlPage) {
     return (
       <div className="flex flex-col gap-2">
         <HtmlFrame
-          html={page.html}
+          html={htmlPage.html}
           // The host's lens (the record's space); else the cell's own.
-          workspaceId={workspaceId ?? page.workspaceId}
+          workspaceId={workspaceId ?? htmlPage.workspaceId}
           title={title}
           fill={fill}
           surface={{ kind: "cell", typeKey: cellKey }}
           anchor={moduleFrameAnchor(identity)}
           refusedAction={basicDoor}
           fit={fit}
+          {...(review ? { review } : {})}
         />
         {footer && <div className="flex justify-end">{footer}</div>}
       </div>
@@ -529,19 +613,26 @@ export function CellByKey({
         notDrawn={fallback}
         failedContent={failedContent}
         door={basicDoor}
-        // A proposed state joins no live room: it is read-only.
-        room={proposed ? null : room}
+        // A proposed state never writes the live room: it joins the room
+        // the PAGE names read-only (a board draws its pending change over
+        // the board as it is), and none when the page names none.
+        room={proposed ? (room ? { ...room, readOnly: true } : null) : room}
         // A proposed state sends nothing.
         turn={proposed ? null : turn}
+        // The microphone is lent to a declared cell only; a proposed state records nothing.
+        dictate={!proposed && dictate}
         // A block's action only from a cell whose installed row declares it
         // (only a bundle from Synap may); a proposed state never acts.
         // A local pack's cell never acts: its code is not the pod's verified
         // bundle (`cellMayAct` trusts the INSTALLED row).
-        acts={!proposed && !query.local && cellMayAct(query.data)}
+        acts={!review && !proposed && !query.local && cellMayAct(query.data)}
+        {...(narrow ? { narrow } : {})}
         proposed={proposed ?? null}
+        review={review ?? null}
         initialHeight={initialHeight}
         local={query.local}
         {...(bundleSlug ? { bundleSlug } : {})}
+        {...(pageInit ? { pageInit } : {})}
       />
       {/* The door stays under the cell in every state it draws. */}
       {footer && <div className="flex justify-end">{footer}</div>}
@@ -609,7 +700,12 @@ export function subjectFrameAnchor(
   anchor?: FrameAnchor | null
 ): FrameAnchor | null {
   if (anchor !== undefined) return anchor;
-  if (subject.kind === "home") return { kind: subject.of, id: subject.id };
+  if (subject.kind === "home") {
+    // A kind's Home is anchored on no scope: its cell's init names it.
+    return subject.of === "profile"
+      ? null
+      : { kind: subject.of, id: subject.id };
+  }
   if (subject.kind === "engine") {
     if (
       subject.objectKind === "playbook" ||
@@ -639,6 +735,7 @@ export function RenderedObject({
   sayTooLarge = false,
   hostSelects = false,
   failureAlone = false,
+  narrow,
 }: {
   subject: RendererSubject;
   workspaceId: string | null;
@@ -685,6 +782,13 @@ export function RenderedObject({
    * that sent the reader elsewhere does not belong under a failure.
    */
   failureAlone?: boolean;
+  /**
+   * The host's search and stage filter on the view a cell draws (frame
+   * contract 55): they narrow the saved view, never replace it. NOT part of
+   * the frame's key: a change is posted to the running frame as an update,
+   * so typing in a search box never reloads the frame.
+   */
+  narrow?: CellFrameViewNarrow | null;
 }) {
   const { state, drawn } = useDrawnRenderer(subject, { workspaceId });
   const words: RendererWordSubject =
@@ -716,7 +820,7 @@ export function RenderedObject({
     if (record) {
       return (
         <div className="flex flex-col gap-3">
-          <PartlyRead />
+          <PartlyRead retry={state.retry} />
           {own(false)}
         </div>
       );
@@ -786,6 +890,7 @@ export function RenderedObject({
             ? { initialHeight: ENGINE_FRAME_HEIGHT }
             : {})}
           sayTooLarge={sayTooLarge}
+          {...(narrow ? { narrow } : {})}
           {...(record ? { cover: fallbackNode } : {})}
           // A cell of another pack than the default runs on its own kit.
           {...(framePackOf(status, cellKey)

@@ -449,7 +449,8 @@ export function describeResolvesWhen(
   opts: { locale?: Locale; name?: string | null; now?: number } = {}
 ): string | null {
   const target = parseWaitUntil(rw);
-  if (!target) return null;
+  // The reconciler's own condition is never a question's: no line for it.
+  if (!target || target.kind === "moot") return null;
   const locale = isLocale(opts.locale) ? opts.locale : ambientCatalogLocale();
   const t = askT(locale);
   if (target.kind === "date") {
@@ -459,6 +460,9 @@ export function describeResolvesWhen(
   }
   const name = opts.name?.trim() ?? "";
   const named = name ? "yes" : "no";
+  if (target.kind === "template") {
+    return t("ask.resolvesWhen.spaceCurrent", { named, name });
+  }
   if (target.kind === "wait") {
     // The stored slot is a KEY or a label: never shown, only a resolved name.
     return target.ref.kind === "answer"
@@ -579,7 +583,7 @@ export function describeAskClosed(
   } = {}
 ): string | null {
   const target = parseWaitUntil({ moves: receipt.ref });
-  if (!target) return null;
+  if (!target || target.kind === "moot") return null;
   const locale = isLocale(opts.locale) ? opts.locale : ambientCatalogLocale();
   const t = askT(locale);
   const time = closedAtWords(receipt.at, {
@@ -593,6 +597,8 @@ export function describeAskClosed(
   switch (target.kind) {
     case "date":
       return t("ask.closedBy.date", { time });
+    case "template":
+      return t("ask.closedBy.spaceCurrent", { named, name, time });
     case "wait":
       return target.ref.kind === "answer"
         ? t("ask.closedBy.answered", { named, name, to, time })
@@ -638,6 +644,28 @@ export function askClosedLine(
   );
 }
 
+/**
+ * "Ends 29 Dec if nobody decides": a waiting request's end, said where it is
+ * shown (a Review row, the change line on its object), from the pod's ONE end
+ * time (its fate's `endsAt`, `fateEndsAt`). Null when it does not end
+ * unanswered or the time is unreadable: nothing is said rather than a guess.
+ */
+export function requestEndsLine(
+  endsAt: string | null | undefined,
+  opts: { locale?: Locale; timeZone?: string | null } = {}
+): string | null {
+  if (!endsAt) return null;
+  const when = new Date(endsAt);
+  if (!Number.isFinite(when.getTime())) return null;
+  const locale = isLocale(opts.locale) ? opts.locale : ambientCatalogLocale();
+  const date = when.toLocaleDateString(locale, {
+    day: "numeric",
+    month: "short",
+    ...(opts.timeZone ? { timeZone: opts.timeZone } : {}),
+  });
+  return askT(locale)("ask.ends.line", { date });
+}
+
 /** Its room's line: which question closed, and what closed it. */
 export function askClosedRoomLine(
   question: string,
@@ -668,6 +696,51 @@ export function askNotAskedLine(
     "ask.notAsked",
     { why }
   );
+}
+
+/**
+ * The room's line of a question NOT asked again (A4 check 1a): the person
+ * answered the same question on the same subject recently. Says when and
+ * what, so they can answer anew if it changed.
+ */
+export function askNotAskedAgainRoomLine(
+  question: string,
+  answer: string,
+  answeredAt: string,
+  opts: { locale?: Locale; timeZone?: string | null } = {}
+): string {
+  const locale = isLocale(opts.locale) ? opts.locale : ambientCatalogLocale();
+  const when = new Date(answeredAt);
+  const date = Number.isFinite(when.getTime())
+    ? when.toLocaleDateString(locale, {
+        day: "numeric",
+        month: "short",
+        ...(opts.timeZone ? { timeZone: opts.timeZone } : {}),
+      })
+    : answeredAt;
+  return askT(locale)("ask.notAskedAgain.room", { question, date, answer });
+}
+
+/**
+ * The room's line of a form NOT asked because every field is already on
+ * file (A4 check 2): the values, each marked when an agent wrote it, so the
+ * person can correct one.
+ */
+export function askNotAskedOnFileRoomLine(
+  question: string,
+  fields: ReadonlyArray<{ label: string; value: string; byAgent: boolean }>,
+  opts: { locale?: Locale } = {}
+): string {
+  const t = askT(isLocale(opts.locale) ? opts.locale : ambientCatalogLocale());
+  const values = fields
+    .map((f) =>
+      t(f.byAgent ? "ask.onFile.byAgent" : "ask.onFile.value", {
+        label: f.label,
+        value: f.value,
+      })
+    )
+    .join("; ");
+  return t("ask.notAskedOnFile.room", { question, values });
 }
 
 /** The room's line of a question that lapsed back to the agent. */
@@ -1446,7 +1519,15 @@ export function askCardView(
 ): AskCardView {
   const ask = (effectiveSlotAsk(slot) as Ask | null) ?? null;
   const label = stripAskVerbPrefix(slot.label) || slot.label.trim();
-  const prompt = ask?.mode === "confirm" ? ask.prompt?.trim() || "" : "";
+  // The heading is the QUESTION the ask carries when it has one (a confirm's
+  // prompt, a form's title), the label otherwise (plan 25a50ba4 L2: the row
+  // says what is asked, never only the slot's key).
+  const prompt =
+    ask?.mode === "confirm"
+      ? ask.prompt?.trim() || ""
+      : ask?.mode === "form"
+        ? ask.form.title?.trim() || ""
+        : "";
   const heading = (prompt && stripAskVerbPrefix(prompt)) || label;
 
   const why = slot.why?.trim() || "";

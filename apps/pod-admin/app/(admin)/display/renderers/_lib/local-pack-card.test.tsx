@@ -5,18 +5,23 @@
  * default (`text-medium`, founder 14 Dec 2026), and view types are named
  * through the vocabulary ("Table views").
  */
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
+
+/** Whether this browser is connected to a local pack. */
+let connected = true;
 
 vi.mock(
   "../../../../_lib/object/content/local-pack/local-pack-provider",
   () => ({
     useLocalPack: () => ({
       available: true,
-      settings: {
-        url: "http://localhost:4777",
-        use: { mode: "types", types: ["views.table", "document"] },
-      },
+      settings: connected
+        ? {
+            url: "http://localhost:4777",
+            use: { mode: "types", types: ["views.table", "document"] },
+          }
+        : null,
       tab: { writes: false },
       connection: {
         state: "drawing",
@@ -54,7 +59,25 @@ vi.mock(
 
 import { LocalPackCard } from "./local-pack-card";
 
+beforeEach(() => {
+  connected = true;
+});
+
 describe("LocalPackCard", () => {
+  // Review of the renderers wave (ui-podadmin #3): the not-connected form
+  // put a second filled button on the Renderers tab, at rest.
+  it("not connected: one quiet row, Connect… opens the address on demand, nothing filled", () => {
+    connected = false;
+    const out = renderToStaticMarkup(<LocalPackCard />);
+    expect(out).toContain("Local pack");
+    expect(out).toContain("Connect…");
+    expect(out).toContain('aria-expanded="false"');
+    // The address and its Connect are one rung away, not at rest.
+    expect(out).not.toContain("Address");
+    expect(out).not.toContain("<form");
+    expect(out.match(/<button[^>]*\bbg-primary\b/g) ?? []).toHaveLength(0);
+  });
+
   // Catches: radio and checkbox labels drawn larger than the card's text.
   it("its choices read at the card's text size, never the larger default", () => {
     const out = renderToStaticMarkup(<LocalPackCard />);

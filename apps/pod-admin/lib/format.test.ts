@@ -1,3 +1,4 @@
+import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -39,6 +40,31 @@ describe("formatRelative", () => {
   });
 });
 
+describe("formatRelative in another language", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    setAmbientCatalogLocale("fr");
+  });
+  afterEach(() => {
+    setAmbientCatalogLocale("en");
+    vi.useRealTimers();
+  });
+
+  it("reads through Intl, not the English words", () => {
+    const fr = (ms: number) => formatRelative(at(ms));
+    expect(fr(-3 * DAY)).toBe(
+      new Intl.RelativeTimeFormat("fr", {
+        numeric: "auto",
+        style: "short",
+      }).format(-3, "day")
+    );
+    expect(fr(-3 * DAY)).not.toMatch(/ago/);
+    expect(fr(2 * HOUR)).not.toMatch(/^in /);
+    expect(fr(-30_000)).not.toBe("just now");
+  });
+});
+
 describe("oneLine", () => {
   it("folds whitespace and keeps short text whole", () => {
     expect(oneLine("  a\n\t b  ", 10)).toBe("a b");
@@ -77,6 +103,21 @@ describe("readableError", () => {
     expect(readableError("")).toBeUndefined();
     expect(readableError(undefined)).toBeUndefined();
     expect(readableError("x ".repeat(100))).toBeUndefined();
+  });
+
+  it.each([
+    "Error (500)",
+    "Could not sign out (502)",
+    "The pod answered 503.",
+    "404 Not found on this pod",
+  ])("drops a raw HTTP status: %s", (raw) => {
+    expect(readableError(raw)).toBeUndefined();
+  });
+
+  it("keeps a sentence that only counts something", () => {
+    expect(readableError("Pick at most 200 items.")).toBe(
+      "Pick at most 200 items."
+    );
   });
 });
 

@@ -42,7 +42,8 @@ export type ConversionOp =
   | FoldBookingDealIntoLeadOp
   | RekindByStatusOp
   | RetireProjectTwinsOp
-  | FoldAnchorsIntoAttachmentsOp;
+  | FoldAnchorsIntoAttachmentsOp
+  | DeclareCellReadsOp;
 
 interface BaseOp {
   /** Stable, globally-unique key. Recorded in `_conversions`; never reused. */
@@ -814,6 +815,22 @@ export type AttachmentFoldSource = (typeof ATTACHMENT_FOLD_SOURCES)[number];
 export interface FoldAnchorsIntoAttachmentsOp extends BaseOp {
   op: "foldAnchorsIntoAttachments";
   source: AttachmentFoldSource;
+}
+
+/**
+ * Give every framed cell that declares no reads a declaration (finding
+ * e8258461): the frame read door refuses every read of a cell that declares
+ * nothing, so a row written before each cell write stored one would go
+ * blank. Its declaration is the read ops its source names
+ * (`readsNamedInSource`, what a cell write that states none stores) UNION
+ * the ops its frame was answered while it declared nothing (`frame_read_log`
+ * `allowed AND NOT declared`, the last 30 days the log keeps): no live cell
+ * loses a read it makes. A `frame` or `iframe` row only; a row that already
+ * declares (even `[]`) is left as it is. Idempotent: a filled row is no
+ * longer NULL.
+ */
+export interface DeclareCellReadsOp extends BaseOp {
+  op: "declareCellReads";
 }
 
 /** A versioned manifest — the ordered list the engine walks. */
@@ -2533,6 +2550,13 @@ export const CONVERSION_MANIFEST: ConversionManifest = {
       opKey: "h3.surfaces.scope-home-link",
       source: "scope-home-link",
     },
+    // A cell that declares nothing reads nothing (finding e8258461, lane
+    // door-security, 17 Dec 2026): the cells written before declare what
+    // their source names and what they were seen reading.
+    {
+      op: "declareCellReads",
+      opKey: "d1.surfaces.cell-reads",
+    },
   ],
 };
 
@@ -2564,6 +2588,7 @@ export const CONVERSION_OP_TYPES = [
   "rekindByStatus",
   "retireProjectTwins",
   "foldAnchorsIntoAttachments",
+  "declareCellReads",
 ] as const satisfies ReadonlyArray<ConversionOp["op"]>;
 
 export type ConversionOpType = (typeof CONVERSION_OP_TYPES)[number];
@@ -2858,6 +2883,8 @@ export function validateManifest(manifest: ConversionManifest): void {
         break; // no parameters: every declared lifecycle
       case "retireProjectTwins":
         break; // no parameters: the one twin predicate
+      case "declareCellReads":
+        break; // no parameters: every framed cell that declares nothing
       case "foldAnchorsIntoAttachments":
         if (
           !(ATTACHMENT_FOLD_SOURCES as readonly string[]).includes(op.source)

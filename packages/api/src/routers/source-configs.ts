@@ -6,18 +6,22 @@
  * other Pod-administration tooling (raw DB, tool execution, event injection).
  *
  * Procedures:
- *   list             — all source_configs owned by this user
+ *   list             — the sources owned by this user (never the relay credential)
  *   listProviders    — metadata for every registered ISourceProvider
  *   create           — insert a new source_config
  *   update           — patch an existing source_config
  *   delete           — remove + cascade subscriptions + purge its secrets
  *   testConnection   — live-probe the config, persist lastTested*
  *
- * Vault contract (Phase 1 keep-simple):
- *   This router expects `vault://<uuid>/<field>` references to already exist
- *   in `input.config`. The caller (UI / CLI / CP) creates the secret through
- *   the secrets-vault router first and passes the resulting reference here.
- *   A future phase may accept inline secrets and create them transparently.
+ * Vault contract:
+ *   `create` takes a key two ways: a `vault://<uuid>` reference already in
+ *   `input.config`, or inline in `input.secrets` (`{ field, value }`). An
+ *   inline key goes to the vault through the admin door's own write
+ *   (`insertSourceConfigWithSecrets`, `admin-source-configs.ts`), in one
+ *   transaction with the row, so the stored config holds only its
+ *   `vault://<uuid>` reference. The key is never logged and never returned.
+ *   A pod whose vault has no server key refuses an inline key
+ *   (`PRECONDITION_FAILED`), naming the fix.
  */
 
 import { z } from "zod";
@@ -28,6 +32,8 @@ import {
   isNull,
   inArray,
   like,
+  not,
+  cpRelayCredentialRows,
   sql as drizzleSql,
 } from "@synap/database";
 import { sourceConfigs, secrets } from "@synap/database/schema";
@@ -38,7 +44,20 @@ import {
   sourceProviderRegistry,
   type SourceProviderMeta,
 } from "@synap/feed-service";
+import {
+  followSource,
+  startFirstSync,
+} from "../services/sources/follow-source.js";
 import { resolveVaultReferences } from "../utils/vault-resolver.js";
+import {
+  NO_VAULT_KEY_MESSAGE,
+  refuseKeyWithoutVault,
+} from "../utils/vault-refusal.js";
+import {
+  inlineSecretSchema,
+  insertSourceConfigWithSecrets,
+  setDeep,
+} from "./admin-source-configs.js";
 
 const logger = createLogger({ module: "source-configs-router" });
 
@@ -129,7 +148,14 @@ const createInputSchema = z.object({
   config: configJsonSchema,
   workspaceId: z.string().uuid().nullable().optional(),
   enabled: z.boolean().optional(),
+  /**
+   * Keys given inline: each is stored in the vault and its `field` (a dotted
+   * path into `config`) receives the `vault://<uuid>` reference.
+   */
+  secrets: z.array(inlineSecretSchema).max(10).optional(),
 });
+
+export { NO_VAULT_KEY_MESSAGE };
 
 const updateInputSchema = z.object({
   id: z.string().uuid(),
@@ -141,17 +167,138 @@ const updateInputSchema = z.object({
   }),
 });
 
+/**
+ * Create a source_config (validated against its provider, a key kept in the
+ * vault in the same transaction). Shared by `create` and `createAndFollow`.
+ */
+async function createSourceConfigRow(
+  userId: string,
+  input: z.infer<typeof createInputSchema>
+) {
+  const provider = sourceProviderRegistry.get(input.providerType);
+  if (!provider) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `Unknown providerType "${input.providerType}". Call listProviders to see supported types.`,
+    });
+  }
+
+  const inline = input.secrets ?? [];
+  refuseKeyWithoutVault(inline.length > 0);
+
+  // Validate the static shape of `config` against the provider's own
+  // Zod schema. vault:// references are allowed as string leaves —
+  // they'll be resolved at fetch time. An inline key's field is checked
+  // as the reference it will hold.
+  const shaped = structuredClone(input.config);
+  for (const s of inline) setDeep(shaped, s.field, "vault://pending");
+  const configParse = provider.meta.configSchema.safeParse(
+    // For validation we need to swap vault:// strings for placeholder
+    // strings that satisfy shape checks (otherwise .url() etc. would
+    // reject "vault://..."). We only check structure here.
+    replaceVaultRefsWithPlaceholders(shaped)
+  );
+  if (!configParse.success) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `Config does not match provider schema: ${configParse.error.message}`,
+    });
+  }
+
+  const { row: created } = await db.transaction((tx) =>
+    insertSourceConfigWithSecrets(tx, {
+      userId,
+      workspaceId: input.workspaceId ?? undefined,
+      providerType: input.providerType,
+      name: input.name,
+      description: input.description,
+      config: input.config,
+      secrets: inline,
+      enabled: input.enabled,
+    })
+  );
+
+  logger.info(
+    {
+      sourceConfigId: created.id,
+      providerType: input.providerType,
+      inlineKeys: inline.length,
+    },
+    "Source config created"
+  );
+  return created;
+}
+
+/** Remove a source_config, its subscriptions (FK cascade) and its secrets. */
+async function removeSourceConfigRow(id: string): Promise<void> {
+  // Cascade: source_subscriptions drop via FK CASCADE. Also purge any
+  // secrets this source_config owns (they live under serviceId
+  // "source:<id>" — the admin REST endpoint tags them this way).
+  await db.delete(secrets).where(eq(secrets.serviceId, `source:${id}`));
+  await db.delete(sourceConfigs).where(eq(sourceConfigs.id, id));
+}
+
+/**
+ * Probe a source_config with its provider's test call (vault references
+ * resolved for the owner) and record the check on the row
+ * (`last_tested_at` / `last_test_status` / `last_test_error`).
+ */
+async function probeSourceConfig(
+  existing: typeof sourceConfigs.$inferSelect,
+  userId: string
+): Promise<{ ok: boolean; error?: string; sampleCount?: number }> {
+  const provider = sourceProviderRegistry.get(existing.providerType);
+  if (!provider) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `No provider registered for type "${existing.providerType}"`,
+    });
+  }
+
+  let result: { ok: boolean; error?: string; sampleCount?: number };
+  try {
+    const resolved = await resolveConfigVault(
+      existing.config as Record<string, unknown>,
+      userId
+    );
+    result = await provider.testConnection(resolved);
+  } catch (err) {
+    result = {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+
+  await db
+    .update(sourceConfigs)
+    .set({
+      lastTestedAt: new Date(),
+      lastTestStatus: result.ok ? "ok" : "error",
+      lastTestError: result.ok ? null : (result.error ?? "unknown error"),
+      updatedAt: new Date(),
+    })
+    .where(eq(sourceConfigs.id, existing.id));
+
+  return result;
+}
+
 // ── Router ───────────────────────────────────────────────────────────────────
 
 export const sourceConfigsRouter = router({
   /**
    * List every source_config owned by the caller. Admin-scope only.
+   *
+   * The control plane's relay credential rows are not sources (they hold the
+   * pod's key to the control plane, rotated every 20 days), so they are never
+   * listed here; the relay's archetype feeds are.
    */
   list: podAdminProcedure.query(async ({ ctx }) => {
     const rows = await db
       .select()
       .from(sourceConfigs)
-      .where(eq(sourceConfigs.userId, ctx.userId));
+      .where(
+        and(eq(sourceConfigs.userId, ctx.userId), not(cpRelayCredentialRows()))
+      );
     return rows;
   }),
 
@@ -165,49 +312,57 @@ export const sourceConfigsRouter = router({
 
   create: podAdminProcedure
     .input(createInputSchema)
+    .mutation(({ input, ctx }) => createSourceConfigRow(ctx.userId, input)),
+
+  /**
+   * Add a source from scratch AND follow it, in one governed call: create the
+   * config, run its test call, and only when that passes subscribe it
+   * (`followSource`, the one subscription door) in the space the form chose,
+   * owned by the caller, and queue its first fetch. A source that fails its
+   * test, or whose subscription cannot be made, is removed again here, so a
+   * half-made source is never left behind.
+   *
+   *   unreachable  the test call failed (`error` is the reason); nothing kept
+   *   followed     `sync` says whether the first fetch was queued; its outcome
+   *                lands on the subscription (read `sourceSubscriptions.
+   *                listBySourceConfig`)
+   */
+  createAndFollow: podAdminProcedure
+    .input(createInputSchema.extend({ workspaceId: z.string().uuid() }))
     .mutation(async ({ input, ctx }) => {
-      const provider = sourceProviderRegistry.get(input.providerType);
-      if (!provider) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: `Unknown providerType "${input.providerType}". Call listProviders to see supported types.`,
-        });
+      const created = await createSourceConfigRow(ctx.userId, input);
+      let probe: Awaited<ReturnType<typeof probeSourceConfig>>;
+      try {
+        probe = await probeSourceConfig(created, ctx.userId);
+      } catch (err) {
+        await removeSourceConfigRow(created.id);
+        throw err;
       }
-
-      // Validate the static shape of `config` against the provider's own
-      // Zod schema. vault:// references are allowed as string leaves —
-      // they'll be resolved at fetch time.
-      const configParse = provider.meta.configSchema.safeParse(
-        // For validation we need to swap vault:// strings for placeholder
-        // strings that satisfy shape checks (otherwise .url() etc. would
-        // reject "vault://..."). We only check structure here.
-        replaceVaultRefsWithPlaceholders(input.config)
-      );
-      if (!configParse.success) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: `Config does not match provider schema: ${configParse.error.message}`,
-        });
+      if (!probe.ok) {
+        await removeSourceConfigRow(created.id);
+        return {
+          status: "unreachable" as const,
+          error: probe.error ?? null,
+        };
       }
-
-      const [row] = await db
-        .insert(sourceConfigs)
-        .values({
+      let subscription: Awaited<ReturnType<typeof followSource>>;
+      try {
+        subscription = await followSource({
           userId: ctx.userId,
-          workspaceId: input.workspaceId ?? null,
-          providerType: input.providerType,
-          name: input.name,
-          description: input.description,
-          config: input.config,
-          enabled: input.enabled ?? true,
-        })
-        .returning();
-
-      logger.info(
-        { sourceConfigId: row.id, providerType: input.providerType },
-        "Source config created"
-      );
-      return row;
+          sourceConfigId: created.id,
+          workspaceId: input.workspaceId,
+        });
+      } catch (err) {
+        await removeSourceConfigRow(created.id);
+        throw err;
+      }
+      const sync = await startFirstSync(subscription.id);
+      return {
+        status: "followed" as const,
+        sourceConfigId: created.id,
+        subscriptionId: subscription.id,
+        sync,
+      };
     }),
 
   update: podAdminProcedure
@@ -276,14 +431,7 @@ export const sourceConfigsRouter = router({
         });
       }
 
-      // Cascade: source_subscriptions drop via FK CASCADE. Also purge any
-      // secrets this source_config owns (they live under serviceId
-      // "source:<id>" — the admin REST endpoint tags them this way).
-      await db
-        .delete(secrets)
-        .where(eq(secrets.serviceId, `source:${input.id}`));
-
-      await db.delete(sourceConfigs).where(eq(sourceConfigs.id, input.id));
+      await removeSourceConfigRow(input.id);
 
       logger.info(
         { sourceConfigId: input.id },
@@ -308,39 +456,7 @@ export const sourceConfigsRouter = router({
         });
       }
 
-      const provider = sourceProviderRegistry.get(existing.providerType);
-      if (!provider) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: `No provider registered for type "${existing.providerType}"`,
-        });
-      }
-
-      let result: { ok: boolean; error?: string; sampleCount?: number };
-      try {
-        const resolved = await resolveConfigVault(
-          existing.config as Record<string, unknown>,
-          ctx.userId
-        );
-        result = await provider.testConnection(resolved);
-      } catch (err) {
-        result = {
-          ok: false,
-          error: err instanceof Error ? err.message : String(err),
-        };
-      }
-
-      await db
-        .update(sourceConfigs)
-        .set({
-          lastTestedAt: new Date(),
-          lastTestStatus: result.ok ? "ok" : "error",
-          lastTestError: result.ok ? null : (result.error ?? "unknown error"),
-          updatedAt: new Date(),
-        })
-        .where(eq(sourceConfigs.id, input.id));
-
-      return result;
+      return probeSourceConfig(existing, ctx.userId);
     }),
 });
 

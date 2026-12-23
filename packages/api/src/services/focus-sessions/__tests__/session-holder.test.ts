@@ -17,6 +17,9 @@ import { describe, it, expect } from "vitest";
 import type { RunnerState, WaitingOnMark } from "@synap-core/types/units";
 import {
   deriveSessionHolder,
+  holderWithPlaybookRun,
+  newestRun,
+  playbookRunAsRunner,
   type SessionHolderFacts,
 } from "../session-holder.js";
 import type { SessionExternalAgent } from "../../agent-dispatch/session-external-agent.js";
@@ -308,6 +311,58 @@ describe("deriveSessionHolder", () => {
     ).toMatchObject({ kind: "agent", waitKind: "agent_work" });
   });
 
+  it("an agent that only acted a moment ago yields to the review the person owes (finding 63bc678d)", () => {
+    // An import run: its agent filed the proposal minutes ago (the live
+    // rule reads "working"), and that proposal now waits for the person.
+    const reviewOwed: WaitingOnMark[] = [
+      {
+        reason: "approval",
+        count: 1,
+        refs: [
+          {
+            kind: "proposal",
+            id: "p-1",
+            label: "Import 13 files",
+            waitKind: "approval",
+          },
+        ],
+      },
+    ];
+    const recent = {
+      turnInFlight: false,
+      since: null,
+      lastAt: ago(240_000),
+      lastAgentWorkAt: ago(240_000),
+    };
+    // Without the person's wait, the live rule's word stands.
+    expect(deriveSessionHolder(facts({ live: recent }))).toMatchObject({
+      kind: "agent",
+      waitKind: "agent_work",
+    });
+    expect(
+      deriveSessionHolder(facts({ live: recent, waitingOn: reviewOwed }))
+    ).toMatchObject({
+      kind: "person",
+      waitKind: "approval",
+      agentUserId: A,
+      source: { from: "waiting_on" },
+    });
+    // A turn in flight, or a runner saying busy, is work, not a guess.
+    expect(
+      deriveSessionHolder(
+        facts({
+          live: { ...recent, turnInFlight: true, since: ago(5_000) },
+          waitingOn: reviewOwed,
+        })
+      )
+    ).toMatchObject({ kind: "agent", waitKind: "agent_work" });
+    expect(
+      deriveSessionHolder(
+        facts({ runners: [runner(A, "busy")], waitingOn: reviewOwed })
+      )
+    ).toMatchObject({ kind: "agent", waitKind: "agent_work" });
+  });
+
   it("nobody on it: nobody (no_agent), never a guess", () => {
     expect(
       deriveSessionHolder(
@@ -366,17 +421,20 @@ describe("deriveSessionHolder — where the agent runs (runner)", () => {
       live: true,
       exitCode: null,
       verdict: null,
+      verdictReason: null,
+      reasonCode: null,
     });
   });
 
-  it("an ended runner carries how it ended: its exit code and its verdict", () => {
+  it("an ended runner carries how it ended: its exit code, its verdict and the run's reason", () => {
     const h = deriveSessionHolder(
       facts({
         runners: [
           {
             ...at(A, "ended", false, "claude-code", "claude-opus-4"),
-            exitCode: "SIGTERM",
-            verdict: "failed",
+            exitCode: "0",
+            verdict: "blocked",
+            verdictReason: "a writable sandbox is needed",
           },
         ],
       })
@@ -384,8 +442,9 @@ describe("deriveSessionHolder — where the agent runs (runner)", () => {
     expect(h.runner).toMatchObject({
       live: false,
       state: "ended",
-      exitCode: "SIGTERM",
-      verdict: "failed",
+      exitCode: "0",
+      verdict: "blocked",
+      verdictReason: "a writable sandbox is needed",
     });
   });
 
@@ -454,5 +513,145 @@ describe("deriveSessionHolder — where the agent runs (runner)", () => {
       state: "busy",
       live: true,
     });
+  });
+});
+
+describe("a playbook run's own turns count as a run", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const started = new Date(NOW - 2 * DAY);
+
+  it("an ended run reads as an ended runner with its verdict and reason", () => {
+    const r = playbookRunAsRunner({
+      status: "failed",
+      startedAt: started,
+      completedAt: new Date(NOW - 1000),
+      error: "key cannot read pod health",
+    });
+    expect(r).toMatchObject({
+      state: "ended",
+      live: false,
+      verdict: "failed",
+      verdictReason: "key cannot read pod health",
+      stateSince: new Date(NOW - 1000).toISOString(),
+    });
+  });
+
+  it("a blocked or waiting run reads blocked; a completed one done", () => {
+    const at = { startedAt: started, completedAt: started };
+    expect(playbookRunAsRunner({ status: "blocked", ...at })?.verdict).toBe(
+      "blocked"
+    );
+    expect(
+      playbookRunAsRunner({ status: "waiting_on_you", ...at })?.verdict
+    ).toBe("blocked");
+    expect(playbookRunAsRunner({ status: "completed", ...at })?.verdict).toBe(
+      "done"
+    );
+  });
+
+  it("a run still going is no ending", () => {
+    expect(
+      playbookRunAsRunner({ status: "running", startedAt: started })
+    ).toBeNull();
+  });
+
+  it("the last run is the newer of the roster runner and the run", () => {
+    const old = playbookRunAsRunner({
+      status: "blocked",
+      startedAt: new Date(NOW - 5 * DAY),
+      completedAt: new Date(NOW - 5 * DAY),
+    });
+    const fresh = playbookRunAsRunner({
+      status: "completed",
+      startedAt: new Date(NOW - 1000),
+      completedAt: new Date(NOW - 1000),
+    });
+    expect(newestRun(old, fresh)).toBe(fresh);
+    expect(newestRun(fresh, old)).toBe(fresh);
+    expect(newestRun(null, old)).toBe(old);
+    expect(newestRun(old, null)).toBe(old);
+  });
+});
+
+describe("holderWithPlaybookRun — who runs it when a run's turns ran last", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const verdict = {
+    kind: "person" as const,
+    waitKind: "agent_not_running" as const,
+    since: ago(DAY),
+    agentUserId: A,
+    runner: null,
+    source: { from: "nobody_running" as const },
+  };
+  const oldRunner = {
+    harness: null,
+    model: null,
+    provider: null,
+    machineUserId: null,
+    processHost: null,
+    state: "ended" as const,
+    stateSince: ago(5 * DAY),
+    lastSeenAt: ago(5 * DAY),
+    live: false,
+    exitCode: null,
+    verdict: "blocked",
+    verdictReason: null,
+    reasonCode: null,
+  };
+  const run = (status: string, over = {}) => ({
+    status,
+    startedAt: ago(DAY / 2),
+    completedAt: status === "running" ? null : ago(1000),
+    agentUserId: null,
+    ...over,
+  });
+
+  it("a running run is who runs it: working, Synap AI, the roster agent kept", () => {
+    const v = holderWithPlaybookRun(verdict, oldRunner, run("running"));
+    expect(v).toMatchObject({
+      kind: "agent",
+      waitKind: "agent_work",
+      agentUserId: A,
+      runner: null,
+      executor: { agentUserId: null, status: "running" },
+      // An existing source arm: the dependents read the union exhaustively.
+      source: { from: "live", working: true },
+    });
+  });
+
+  it("a run waiting on the person reads as the person's answer", () => {
+    const v = holderWithPlaybookRun(verdict, null, run("waiting_on_you"));
+    expect(v).toMatchObject({
+      kind: "person",
+      waitKind: "answer",
+      source: { from: "waiting_on" },
+    });
+  });
+
+  it("an ended newer run is the last run with its verdict, never not running", () => {
+    const v = holderWithPlaybookRun(
+      verdict,
+      oldRunner,
+      run("failed", { error: "boom", agentUserId: B, agentName: "Scout" })
+    );
+    expect(v.waitKind).toBe("agent_stopped");
+    expect(v.source).toEqual({ from: "live", working: false });
+    expect(v.runner).toMatchObject({
+      verdict: "failed",
+      verdictReason: "boom",
+    });
+    expect(v.executor).toEqual({
+      agentUserId: B,
+      name: "Scout",
+      status: "failed",
+    });
+  });
+
+  it("an older run leaves the verdict and the runner as they were", () => {
+    const fresh = { ...oldRunner, stateSince: ago(100), lastSeenAt: ago(100) };
+    const v = holderWithPlaybookRun(verdict, fresh, run("completed"));
+    expect(v.waitKind).toBe("agent_not_running");
+    expect(v.runner).toBe(fresh);
+    expect(v.executor).toBeUndefined();
   });
 });

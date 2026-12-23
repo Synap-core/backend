@@ -17,7 +17,7 @@ export const en = {
   "notConnected.why":
     "Your {service} account isn’t connected. Connecting opens the {service} sign-in in a new tab.",
   "reconnect.why":
-    "Its access to your {service} account expired or was revoked. Sign in again to use it.",
+    "Synap’s access to your {service} account expired or was turned off. Sign in again to use it.",
   "connected.line": "Your {service} account is connected.",
   "waiting.mark": "Signing in",
   "waiting.line": "Waiting for your {service} sign-in…",
@@ -30,30 +30,37 @@ export const en = {
   "waiting.done": "Done",
   "note.connected": "{service} is connected.",
   "note.expired": "The {service} sign-in didn’t finish in time. Try again.",
+  "note.closed":
+    "The {service} sign-in was closed before it finished. Try again.",
   "start.failed": "The {service} sign-in couldn’t be opened. Try again.",
-  "noBroker.mark": "No broker",
-  "noBroker.line": "No connection broker is configured on this pod.",
+  "start.refused.limit":
+    "{service} can’t be connected: this pod already connects as many accounts as its plan allows. Ask a pod admin.",
+  "start.refused.unavailable":
+    "{service} can’t be connected on this pod right now. Ask a pod admin to check it.",
+  "start.refused.ask":
+    "This link no longer matches what Synap AI asked for. Ask Synap AI again.",
+  "noBroker.mark": "Not set up",
+  "noBroker.line": "Accounts can’t be connected here yet.",
   "noBroker.why":
-    "Connecting {service} needs one: the Synap control plane, or your own broker key (a Nango key, for example).",
-  "noBroker.who": "A pod admin sets it up.",
+    "Connecting {service} needs this pod’s account connections set up first.",
+  "noBroker.who": "Ask a pod admin to set it up.",
   "notOffered.mark": "Not offered",
-  "notOffered.line":
-    "{service} isn’t set up on this pod’s connection service yet.",
+  "notOffered.line": "{service} can’t be connected on this pod yet.",
   "notOffered.member": "Ask a pod admin to add it.",
   "notOffered.admin":
-    "Add the {service} integration to this pod’s connection service (Nango), then come back.",
+    "Add {service} to the accounts this pod can connect, then come back.",
   "pending.mark": "Waiting for approval",
   "pending.line":
     "Your {service} account is connected. Its tools wait for an approval before they can be used.",
   "pending.door": "Review the approval",
   "failed.mark": "Couldn’t check",
-  "failed.line": "The {service} connection couldn’t be checked.",
-  retry: "Retry",
+  "failed.line": "Your {service} account couldn’t be checked.",
   disconnect: "Disconnect",
   "disconnect.title": "Disconnect {service}?",
   "disconnect.consequence":
     "Synap stops reaching your {service} account, and what uses it stops working until you connect it again. Nothing already saved in the pod is deleted.",
   "disconnect.failed": "It wasn’t disconnected. Try again.",
+  "disconnect.gone": "{service} was already disconnected.",
 };
 
 export const fr: Catalog<typeof en> = {
@@ -63,7 +70,7 @@ export const fr: Catalog<typeof en> = {
   "notConnected.why":
     "Votre compte {service} n’est pas connecté. La connexion ouvre la page de connexion {service} dans un nouvel onglet.",
   "reconnect.why":
-    "Son accès à votre compte {service} a expiré ou a été révoqué. Reconnectez-vous pour l’utiliser.",
+    "L’accès de Synap à votre compte {service} a expiré ou a été coupé. Reconnectez-vous pour l’utiliser.",
   "connected.line": "Votre compte {service} est connecté.",
   "waiting.mark": "Connexion en cours",
   "waiting.line": "En attente de votre connexion à {service}…",
@@ -77,32 +84,38 @@ export const fr: Catalog<typeof en> = {
   "note.connected": "{service} est connecté.",
   "note.expired":
     "La connexion à {service} ne s’est pas terminée à temps. Réessayez.",
+  "note.closed":
+    "La connexion à {service} a été fermée avant la fin. Réessayez.",
   "start.failed":
     "La page de connexion {service} n’a pas pu s’ouvrir. Réessayez.",
-  "noBroker.mark": "Aucun intermédiaire",
-  "noBroker.line":
-    "Aucun intermédiaire de connexion n’est configuré sur ce pod.",
+  "start.refused.limit":
+    "{service} ne peut pas être connecté : ce pod connecte déjà autant de comptes que son offre le permet. Demandez à un admin du pod.",
+  "start.refused.unavailable":
+    "{service} ne peut pas être connecté sur ce pod pour le moment. Demandez à un admin du pod de vérifier.",
+  "start.refused.ask":
+    "Ce lien ne correspond plus à la demande de Synap AI. Redemandez à Synap AI.",
+  "noBroker.mark": "Pas configuré",
+  "noBroker.line": "Les comptes ne peuvent pas encore être connectés ici.",
   "noBroker.why":
-    "Connecter {service} en demande un : le control plane Synap, ou votre propre clé d’intermédiaire (une clé Nango, par exemple).",
-  "noBroker.who": "Un admin du pod le configure.",
+    "Connecter {service} demande d’abord de configurer les connexions de comptes de ce pod.",
+  "noBroker.who": "Demandez à un admin du pod de le configurer.",
   "notOffered.mark": "Non proposé",
-  "notOffered.line":
-    "{service} n’est pas encore configuré sur le service de connexion de ce pod.",
+  "notOffered.line": "{service} ne peut pas encore être connecté sur ce pod.",
   "notOffered.member": "Demandez à un admin du pod de l’ajouter.",
   "notOffered.admin":
-    "Ajoutez l’intégration {service} au service de connexion de ce pod (Nango), puis revenez ici.",
+    "Ajoutez {service} aux comptes que ce pod peut connecter, puis revenez ici.",
   "pending.mark": "En attente d’approbation",
   "pending.line":
     "Votre compte {service} est connecté. Ses outils attendent une approbation avant de pouvoir servir.",
   "pending.door": "Voir l’approbation",
   "failed.mark": "Vérification impossible",
-  "failed.line": "La connexion {service} n’a pas pu être vérifiée.",
-  retry: "Réessayer",
+  "failed.line": "Votre compte {service} n’a pas pu être vérifié.",
   disconnect: "Déconnecter",
   "disconnect.title": "Déconnecter {service} ?",
   "disconnect.consequence":
     "Synap n’accède plus à votre compte {service}, et ce qui l’utilise ne fonctionne plus jusqu’à une nouvelle connexion. Rien de ce qui est déjà enregistré dans le pod n’est supprimé.",
   "disconnect.failed": "La déconnexion n’a pas eu lieu. Réessayez.",
+  "disconnect.gone": "{service} était déjà déconnecté.",
 };
 
 /** The connect panel's translator, in the ambient catalog locale. */

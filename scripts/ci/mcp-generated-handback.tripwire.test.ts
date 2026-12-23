@@ -5,7 +5,8 @@
  * applies it. What breaks for real:
  *   - the upload step names an artifact the apply script does not download;
  *   - a file is regenerated but not collected, so the artifact misses it;
- *   - the apply script copies a file name the artifact does not hold;
+ *   - the apply script copies a file name the artifact does not hold, or
+ *     copies the token-budget baseline (never applied: founder, 18 Dec);
  *   - the regenerate step runs a script that no longer exists (the door tool
  *     names are derived from the tool definitions since the defineTool
  *     registry, so their generator was deleted).
@@ -83,7 +84,11 @@ describe("ci.yml: the MCP generated files are handed back (F11)", () => {
     expect(APPLY).toContain("fetch mcp-generated");
   });
 
-  it("the apply script puts back every file the artifact holds", () => {
-    for (const f of FILES) expect(APPLY, f).toContain(f);
+  // The manifest goes back; the token-budget baseline NEVER does (founder,
+  // 18 Dec 2026): budget growth is fixed at its cause, never baked in by an
+  // apply, the Merge Bot's included (scripts/ci/apply-generated.mjs NEVER).
+  it("the apply script puts back the manifest and never the budget baseline", () => {
+    expect(APPLY).toContain("mcp-tools.manifest.json");
+    expect(APPLY).not.toMatch(/^(?!\s*#).*token-budget\.baseline\.json/m);
   });
 });

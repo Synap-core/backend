@@ -22,7 +22,11 @@
  *   - an add that fails or stalls after the collect revokes its key; a
  *     revoked computer, a removed agent and a day unserved end an open add;
  *   - a key (an AI's) is refused with the agent/connect path named; a
- *     stranger and a pod admin find no such computer.
+ *     stranger and a pod admin find no such computer;
+ *   - one agent per program per computer (0530): a click with a duty finds
+ *     the agent already here and it WEARS the duty (its default when it has
+ *     none, else one it can also be), never a second agent; an agent already
+ *     working here is refused with its page named, and wears nothing.
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
 
@@ -94,6 +98,7 @@ import { agentKeyGrant } from "../services/agent-identity-service.js";
 import { liveGrantsOfKey } from "../services/key-grant.js";
 import { apiKeyService } from "../services/api-keys.js";
 import { machinesRouter } from "./machines.js";
+import { officialAgentDutiesSeedSql } from "../__tests__/agent-duties-seed.js";
 
 const HUMAN = "human-adds-agent";
 const OTHER = "human-other-person";
@@ -185,8 +190,17 @@ const runnerOf = (
   owner = HUMAN,
   seat: string | null = null
 ): HostRunner => ({ machineUserId: computerId, ownerUserId: owner, seat });
-const add = (computerId: string, who = HUMAN, templateSlug = "claude-code") =>
-  caller(who).addAgent({ machineId: computerId, templateSlug });
+const add = (
+  computerId: string,
+  who = HUMAN,
+  templateSlug = "claude-code",
+  role: string | null = null
+) =>
+  caller(who).addAgent({
+    machineId: computerId,
+    templateSlug,
+    ...(role ? { role } : {}),
+  });
 const job = async (id: string) =>
   (
     await q<Record<string, unknown>>(`select * from host_jobs where id = $1`, [
@@ -687,5 +701,76 @@ describe("machines.addAgent — an open add always ends", () => {
       status: "failed",
       error: AGENT_ADD_EXPIRED,
     });
+  });
+});
+
+describe("machines.addAgent — one agent per program per computer (0530)", () => {
+  beforeAll(async () => {
+    await h.client!.exec(officialAgentDutiesSeedSql());
+  });
+  const roles = async (agentUserId: string) => {
+    const [row] = await q<{ agent_role: string | null }>(
+      `select agent_role from users where id = $1`,
+      [agentUserId]
+    );
+    const also = await q<{ slug: string }>(
+      `select p.slug from agent_personalities ap join personalities p on p.id = ap.personality_id
+        where ap.agent_user_id = $1 order by p.slug`,
+      [agentUserId]
+    );
+    return { default: row!.agent_role, also: also.map((a) => a.slug) };
+  };
+  const onComputer = (computerId: string) =>
+    q<{ id: string }>(
+      `select id from users where host_user_id = $1 and agent_type = 'claude-code'`,
+      [computerId]
+    );
+
+  it("a click with a duty finds the agent waiting here; it wears the duty, never a second agent", async () => {
+    const computerId = await connect();
+    const first = await add(computerId);
+    expect(await roles(first.agentUserId)).toEqual({ default: null, also: [] });
+    // No default yet: the duty becomes its default.
+    const second = await add(computerId, HUMAN, "claude-code", "reviewer");
+    expect(second).toMatchObject({
+      agentUserId: first.agentUserId,
+      jobId: first.jobId,
+      alreadyQueued: true,
+    });
+    expect(await roles(first.agentUserId)).toEqual({
+      default: "reviewer",
+      also: [],
+    });
+    // Another duty: one it can also be; the default stays.
+    await add(computerId, HUMAN, "claude-code", "crm-worker");
+    expect(await roles(first.agentUserId)).toEqual({
+      default: "reviewer",
+      also: ["crm-worker"],
+    });
+    expect(await onComputer(computerId)).toEqual([{ id: first.agentUserId }]);
+  });
+
+  it("an agent already working here is refused with its page named, and wears nothing", async () => {
+    const computerId = await connect();
+    const run = await running(computerId);
+    expect((await collectAgentAddKey(run)).ok).toBe(true);
+    await finishHostJob({
+      jobId: run.jobId,
+      leaseId: run.leaseId,
+      runner: run.runner,
+      verdict: "done",
+      durationMs: 10,
+    });
+    await expect(
+      add(computerId, HUMAN, "claude-code", "reviewer")
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: expect.stringMatching(
+        /^Claude Code is already on .+\. Give it the Reviewer duty on its page instead of adding a second one\.$/
+      ),
+      cause: expect.objectContaining({ reasonCode: "already_here" }),
+    });
+    expect(await roles(run.agentUserId)).toEqual({ default: null, also: [] });
+    expect(await onComputer(computerId)).toEqual([{ id: run.agentUserId }]);
   });
 });

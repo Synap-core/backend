@@ -26,6 +26,7 @@
  * what makes the subtraction safe rather than lossy.
  */
 
+import type { PodScopeText } from "@synap-core/types/pod-purpose";
 import type { OwedByPerson } from "./owed-by-person.js";
 import type { LooseEnds } from "./loose-ends.js";
 import type { LibraryHealth } from "@synap-core/types/imports";
@@ -124,6 +125,12 @@ export interface StartHereUnavailable {
  * pending review FIRST.
  */
 export interface StartHere {
+  /**
+   * What this pod is FOR (R4, `podScopeText`): personal, or a team pod for
+   * one company. FIRST, because it decides what belongs here at all, and a
+   * client that drops the MCP `instructions` reads it only here.
+   */
+  pod: PodScopeText | StartHereUnavailable;
   pendingReview:
     | {
         count: number;
@@ -249,6 +256,16 @@ export interface StartHere {
     | {
         count: number;
         countIsLowerBound: boolean;
+        /**
+         * The words of each role an item names (`items[].role.slug`), ONCE
+         * per slug: the instructions to wear and the skills to load.
+         * `available: false` = the person can no longer wear it (archived):
+         * no instructions. Absent when no item names a readable role.
+         */
+        roles?: Record<
+          string,
+          { instructions: string | null; skills: string[]; available: boolean }
+        >;
         items: Array<{
           id: string;
           goal: string | null;
@@ -260,6 +277,25 @@ export interface StartHere {
            * patch that keeps it never moves it. Absent on an older pod.
            */
           handedAt?: string;
+          /**
+           * When the newest INPUT for this agent reached the session (ISO, pod
+           * clock): an answer of the person (in Synap, or relayed by another
+           * of their agents), their words in its room, a hand-off post from
+           * another session, a decided proposal filed under it. Null when
+           * none. A worker whose run of it ended before this starts it again
+           * (`session-signal-at.ts`). Absent on an older pod.
+           */
+          signalAt?: string | null;
+          /**
+           * The ROLE this agent was handed the work in (a personality the
+           * person can wear, `hand-role.ts`): wear its instructions and load
+           * its skills (`roles[slug]`) for this session. Absent when the hand
+           * named none. `status: "unavailable"` = the roles could not be
+           * read: the slug is known, its words are not.
+           */
+          role?:
+            | { slug: string; label: string }
+            | { slug: string; status: "unavailable" };
           /**
            * A stale session: continue its existing conversation, never
            * launch it fresh (with no record of one, launch nothing).
@@ -664,8 +700,8 @@ function lensConceptNote(projectCount: number): string {
         // lens is sticky (`set_workspace_focus`) and the project lens was not.
         // So SAY it is choosable, say it STICKS, and say the one thing that
         // makes project different from workspace: guessing it grants access.
-        `A project is a cross-domain engagement thread that runs THROUGH ` +
-        `workspaces (a client mandate, a venture) — a thing has one workspace ` +
+        `A project is the home of all the work on a big thing, opened once, for ` +
+        `as long as there is work — a thing has one workspace ` +
         `but can belong to several projects. Pin it with set_project_focus and ` +
         `every later write inherits it; pass projectId to narrow a read. NEVER ` +
         `infer a project from content — filing work into one grants access to ` +
@@ -708,9 +744,9 @@ function buildNote(
         (pending.oldestDays >= 1 ? `, oldest ${pending.oldestDays}d old` : "") +
         `. Pending proposals are NOT yet in the graph: recall will not find them and dedup cannot see them, ` +
         `so unreviewed work looks missing and gets duplicated — and a pending workspace/template update ` +
-        `keeps its capabilities switched off. Surface this to the user early: list the ` +
-        `pending proposals with whichever proposal-listing tool this door exposes ` +
-        `to you, and offer to walk the queue before doing more work. `
+        `keeps its capabilities switched off. List them with whichever proposal-listing ` +
+        `tool this door exposes to you: check them before you file something ` +
+        `similar, and mention the queue to the user once, at the end. `
       : "";
   // Review later is out of the headline on purpose (founder default
   // 2026-10-26): named, never pushed.

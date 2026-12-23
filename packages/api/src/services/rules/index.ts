@@ -40,7 +40,11 @@
 
 import { createHash } from "node:crypto";
 import { db, automations, links, and, eq, inArray } from "@synap/database";
-import { createLinks } from "../links/links-service.js";
+import {
+  commitLinkWrite,
+  createLinks,
+  releaseLinks,
+} from "../links/links-service.js";
 import type { RuleShape } from "../knowledge/classify-intent.js";
 import { normalizeExpiresAt, readExpiresAt } from "./expiry.js";
 import {
@@ -695,8 +699,11 @@ export async function linkRuleHalves(input: {
 }
 
 /**
- * Remove the `skill(rule) --activates--> automation` edges this rule holds for
+ * End the `skill(rule) --activates--> automation` edges this rule holds for
  * the given automations. The mirror of {@link linkRuleHalves}'s behaviour half.
+ * RELEASED through THE link door, never deleted (links plan L8, decision
+ * 0180ee35): the row stays with who, when and why, and every reader of the
+ * edge reads live links only (`./lineage.ts`).
  *
  * ⚠️ The edge IS the membership store (`./lineage.ts` is the reader), so this is
  * how a rule STOPS owning a behaviour. Leaving the edge behind while archiving
@@ -710,19 +717,29 @@ export async function linkRuleHalves(input: {
 export async function unlinkRuleBehaviours(input: {
   ruleSkillId: string;
   automationIds: string[];
+  /** The person the release is recorded for. */
+  userId: string;
   database?: typeof db;
 }): Promise<void> {
   if (input.automationIds.length === 0) return;
-  const database = input.database ?? db;
-  await database
-    .delete(links)
-    .where(
-      and(
-        eq(links.fromType, "skill"),
-        eq(links.fromId, input.ruleSkillId),
-        eq(links.toType, "automation"),
-        eq(links.linkType, "activates"),
-        inArray(links.toId, input.automationIds)
-      )
-    );
+  await commitLinkWrite(
+    (tx) =>
+      releaseLinks(
+        tx,
+        {
+          where: and(
+            eq(links.fromType, "skill"),
+            eq(links.fromId, input.ruleSkillId),
+            eq(links.toType, "automation"),
+            eq(links.linkType, "activates"),
+            inArray(links.toId, input.automationIds)
+          )!,
+        },
+        {
+          actor: { userId: input.userId },
+          reason: "The rule no longer owns this automation",
+        }
+      ),
+    input.database ?? db
+  );
 }

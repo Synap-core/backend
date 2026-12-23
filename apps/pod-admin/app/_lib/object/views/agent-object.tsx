@@ -85,8 +85,8 @@ import { MOVE_ANCHOR } from "../agent-runs";
 import { focusAnchor } from "../fix-anchor";
 import { CommandLine } from "../../command-line";
 import { WriteRefusal, writeRefusalDetail } from "../../receipt/write-refusal";
-import { AccessPanel } from "../../access/access-panel";
 import { SynapAiAccess } from "../../access/synap-ai-access";
+import { AgentAccess } from "../../access/agent-access";
 import { objectViewsT } from "./copy";
 import {
   AGENT_PAUSE_NOTE,
@@ -137,6 +137,8 @@ import { AgentMark } from "../provenance-chips";
 import { couldNotLoad, loadFailure, notFound } from "../load-failure";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import type { ObjectFrame } from "./object-frame";
+import { personError } from "../../person-error";
+import { SectionTitle } from "../../../(admin)/components/section-title";
 
 const AGENTS_CATALOGS = { en: agentsEn, fr: agentsFr };
 
@@ -177,7 +179,7 @@ export function useAgentPeople(): {
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-2">
-      <h3 className="text-[12px] font-medium text-foreground">{title}</h3>
+      <SectionTitle title={title} />
       {children}
     </section>
   );
@@ -209,7 +211,9 @@ export function agentFactParts(
   /** Its template and whether it can start (`agentUsers.roster`). */
   wake: AgentWakeView = { kind: "unknown" },
   /** The page's header already says who it works for. */
-  ownerInHeader = false
+  ownerInHeader = false,
+  /** Reads a failed fact again: `reach` the list, `wake` the roster. */
+  retry: { reach?: () => void; wake?: () => void } = {}
 ): { main: Fact[]; details: Fact[] } {
   const t = objectViewsT();
   const row = view.row;
@@ -256,9 +260,11 @@ export function agentFactParts(
           {
             label: "Reach",
             value: reach.error ? (
-              <span className="text-status-down">
-                {reach.label} — {reachErrorSentence(reach.error.code)}
-              </span>
+              <ResourceRowError
+                compact
+                message={`${reach.label} — ${reachErrorSentence(reach.error.code)}`}
+                onRetry={retry.reach}
+              />
             ) : (
               reach.label
             ),
@@ -268,7 +274,7 @@ export function agentFactParts(
     ...(row.operatedByViewer
       ? [{ label: "Acts for", value: "You — it can see and pick up your work" }]
       : []),
-    ...wakeFacts(wake),
+    ...wakeFacts(wake, retry.wake),
   ];
   const details: Fact[] = [
     ...(origin ? [{ label: "Came from", value: origin }] : []),
@@ -295,7 +301,7 @@ export function agentFactParts(
  * can't, why and the fix are not a fact: they lead the page (the header's
  * mark, `AgentCantStartMark`, and the first section, `AgentStartFix`).
  */
-function wakeFacts(wake: AgentWakeView): Fact[] {
+function wakeFacts(wake: AgentWakeView, onRetry?: () => void): Fact[] {
   const t = objectViewsT();
   if (wake.kind === "unknown") return [];
   if (wake.kind === "unavailable")
@@ -303,7 +309,11 @@ function wakeFacts(wake: AgentWakeView): Fact[] {
       {
         label: t("agent.start.label"),
         value: (
-          <span className="text-status-down">{t("agent.start.failed")}</span>
+          <ResourceRowError
+            compact
+            message={t("agent.start.failed")}
+            onRetry={onRetry}
+          />
         ),
       },
     ];
@@ -792,7 +802,7 @@ export function AgentMoreMenu({
       if (redirectToLoginIfUnauthorized(err)) return;
       addToast({
         title: "Disconnect failed",
-        description: err.message,
+        description: personError(err),
         color: "danger",
       });
     },
@@ -815,7 +825,7 @@ export function AgentMoreMenu({
       if (redirectToLoginIfUnauthorized(err)) return;
       addToast({
         title: "Remove failed",
-        description: err.message,
+        description: personError(err),
         color: "danger",
       });
     },
@@ -1042,8 +1052,9 @@ export function AgentObject({
         everyArea
       />
     ) : (
-      <AccessPanel
-        holder={{ kind: "agent", id }}
+      // Every other AI: the same chooser, saved as its one limit (its keys).
+      <AgentAccess
+        agentUserId={id}
         title={role?.title}
         lead={role?.lead}
         everyArea
@@ -1189,7 +1200,11 @@ export function AgentObject({
     viewerIsPodAdmin && row.name ? keysOfHolderHref(row.name) : null,
     ownerHref,
     wake,
-    !!ownerFace
+    !!ownerFace,
+    {
+      reach: () => void list.refetch(),
+      wake: () => void rosterRead.refetch(),
+    }
   );
   // The computer is shown once (its fact); moving it is one step away, open
   // when it runs on none (then moving it IS the fix).
@@ -1301,11 +1316,7 @@ export function AgentObject({
                   />
                 </summary>
                 <div className="pt-4">
-                  <AgentMove
-                    agentUserId={row.id}
-                    mayGiveJob={view.ownedByViewer}
-                    showCurrent={!onComputer}
-                  />
+                  <AgentMove agentUserId={row.id} showCurrent={!onComputer} />
                 </div>
               </details>
             ) : (
@@ -1376,7 +1387,11 @@ export function AgentObject({
         content: (
           <div className="flex flex-col gap-5">
             {synapAi && !synapAi.connected ? (
-              <SynapAiConnect keyId={synapAi.keyId} />
+              <SynapAiConnect
+                keyId={synapAi.keyId}
+                agentUserId={synapAi.agentUserId}
+                grants={synapAi.grants}
+              />
             ) : (
               accessSection(
                 roleFace.kind === "none"

@@ -43,7 +43,13 @@
  */
 
 import Link from "next/link";
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { Check, Clock, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import {
   deriveDuplicateReview,
@@ -77,7 +83,15 @@ import { AdminAdvancedPanel } from "../../_lib/object/advanced-panel";
 import { READS_WIDE_ATTR } from "../../_lib/receiver-shell";
 import { deriveDeferredWritesReview } from "@synap-core/types/proposals/deferred-writes";
 import { DocumentChanges } from "../../_lib/object/content/document-changes";
-import { DocumentUpdateChanges } from "./DocumentUpdateChanges";
+import {
+  DocumentHunks,
+  DocumentUpdateChanges,
+  useHunkDecisions,
+  type DocumentHunkReview,
+} from "./DocumentUpdateChanges";
+import { ProposedDocumentEditRendered } from "./ProposedDocumentEditRendered";
+import { useInlineDocumentEdit } from "../../_lib/object/proposed/inline-document-edit";
+import { keptOfHunks } from "./document-hunks-model";
 import { UpdatedDoor } from "./UpdatedDoor";
 import { DecidedLine, ProposedFrame } from "./ProposedFrame";
 import { LiveOrChange, type LiveObjectRef } from "./LiveObject";
@@ -116,6 +130,8 @@ import {
 } from "./ProposedObject";
 import { ProposedRendered } from "./ProposedRendered";
 import { ProposedDocumentRendered } from "./ProposedDocumentRendered";
+import { ProposedBoardRendered } from "./ProposedBoardRendered";
+import { boardChangeOf, keptOfItems } from "@synap-core/types/whiteboard";
 import {
   leaveOutRefs,
   leftOutRefs,
@@ -153,11 +169,32 @@ import {
 import { proposalSetupBlock } from "./proposal-setup-model";
 import {
   compositeItems,
+  updateDoorsOf,
   turnOnRecords,
   type GraphItemKey,
 } from "./composite-parts-model";
 import { recordGroups } from "./record-groups";
+import {
+  currentVaultStep,
+  nextVaultStep,
+  vaultRefs,
+  vaultReviewOf,
+  type VaultStepKey,
+} from "./vault-steps-model";
+import { VaultNext, VaultStepBody, VaultStepIndicator } from "./VaultSteps";
+import {
+  importApproveCount,
+  importChangesOf,
+  readImportQuality,
+} from "./import-review-model";
+import { ChangedByNote, ImportQualityLine } from "./ImportReviewNotes";
 import { dutyRequestRecord } from "./duty-request-model";
+import { PersonalityRequest } from "./PersonalityRequest";
+import { personalityRequestRecord } from "./personality-request-model";
+import {
+  ReleaseAsk,
+  useReleaseAskVerbs,
+} from "../../_lib/object/time/release-ask";
 import {
   MOVE_SAYS_REASON,
   SESSION_UPDATE_KEYS,
@@ -189,6 +226,11 @@ import {
 import { MadeSection } from "./MadeSection";
 import { StatusMoveRow } from "./StatusMoveRow";
 import { EmptyChange } from "./EmptyChange";
+import { requestEndsLine } from "@synap-core/types/ask";
+import {
+  fateEndsAt,
+  type ProposalFate,
+} from "@synap-core/types/proposals/fate";
 import { SessionUpdateView } from "./SessionUpdateView";
 import { ProposedSession } from "./ProposedSession";
 import { ProposedStages } from "./ProposedStages";
@@ -676,6 +718,38 @@ function graphKindsOf(payload: unknown): string[] {
   return [...kinds];
 }
 
+type BarProps = ComponentProps<typeof DecisionBar>;
+
+/**
+ * The decision bar, and for a release ask the pod's word on whether this
+ * reader may release (the read runs only here, never on other requests).
+ */
+function ReleaseVerbsOf({
+  documentId,
+  render,
+}: {
+  documentId: string;
+  render: (verbs: ReturnType<typeof useReleaseAskVerbs>) => ReactNode;
+}) {
+  return <>{render(useReleaseAskVerbs(documentId || null))}</>;
+}
+
+function BarOf({
+  releaseDocumentId,
+  ...bar
+}: BarProps & { releaseDocumentId: string | null }) {
+  // ONE `<DecisionBar` (the one-decision-bar tripwire): the hook lives in a
+  // child only for a release ask, so other requests never run its read.
+  const draw = (verbs: BarProps["verbs"]) => (
+    <DecisionBar {...bar} verbs={verbs} />
+  );
+  return releaseDocumentId === null ? (
+    draw(bar.verbs ?? null)
+  ) : (
+    <ReleaseVerbsOf documentId={releaseDocumentId} render={draw} />
+  );
+}
+
 /**
  * The whole review of one proposal. `onDecided` fires after an approve or
  * reject lands (the page refetches; the drawer refreshes Review).
@@ -742,11 +816,6 @@ export function ProposalReviewBody({
   sourceExits: ProposalSourceExit[];
   /** Kept for the hosts' call; the head names no space (founder, 17 Nov 2026). */
   workspaceName: string | null;
-  /**
-   * Kept for the hosts' call: who the reader is is read by user id
-   * (`useViewerId`), never this email.
-   */
-  identity?: string;
   onDecided: () => void;
   barClassName?: string;
   /**
@@ -763,6 +832,10 @@ export function ProposalReviewBody({
      title, and its body when the pod projected what it reads. */
   const reading = readProposal(p);
   const { appConnect, heading } = reading.heading;
+  /* An agent's ask to release a document version: one line, "Release this
+     version?", and the bar's verbs named for it ("Release" / "Not now"). */
+  const releaseAsk =
+    reading.body.kind === "release" ? reading.body.release : null;
   /* Writes kept for later (a held-writes pack, a join's deferred writes): one
      row per write, never the payload drawn as a record ("Untitled", its day,
      its outcome ids). They sit at the top of the row's own `data`. */
@@ -850,6 +923,35 @@ export function ProposalReviewBody({
   // The text changes made on a tool run's card, not yet sent.
   const [toolDrafts, setToolDrafts] = useState<Record<string, string>>({});
   const toolEdits = toolRun ? changedDrafts(toolRun, toolDrafts) : null;
+  /* A text edit of a document, drawn inside the document on its own page
+     while it waits (`changeInViewOf` "document"): each change decided on
+     its own when its hunks are exact (`document-hunks-model.ts`), the
+     reader's decisions kept here, sent by the bar. Only that body reads
+     the document for its changes (`DocumentHunks`); its mount does not
+     depend on the status, so the bar is not remounted when it decides. */
+  const hunkDecisions = useHunkDecisions();
+  const inlineEdit = useInlineDocumentEdit();
+  const withHunks = (
+    draw: (hunks: DocumentHunkReview | null) => ReactNode
+  ): ReactNode =>
+    place === "object" && !!docChanges && p.targetType === "document" ? (
+      <DocumentHunks
+        {...hunkDecisions}
+        payload={payload}
+        documentId={p.targetId}
+        status={status}
+        enabled={
+          status === "pending" &&
+          htmlReplaceCandidate(payload) === null &&
+          // A partial approval revises the revision this page drew.
+          renderedRevision(p) !== undefined
+        }
+      >
+        {draw}
+      </DocumentHunks>
+    ) : (
+      draw(null)
+    );
   const edges = graphItems.flatMap((item) =>
     item.shape === "edge" ? [item.edge] : []
   );
@@ -877,10 +979,20 @@ export function ProposalReviewBody({
   const move = reading.body.kind === "statusMove" ? reading.body.move : null;
   // An agent's ask to add a duty: the duty it creates, from the reading.
   const dutyAsk = reading.body.kind === "duty" ? reading.body.duty : null;
+  // An agent's ask to make, edit or archive a personality, from the reading.
+  const personality =
+    reading.body.kind === "personality" ? reading.body.personality : null;
   // An action on the outside world: drawn as a flow, from the reading.
   const outbound = reading.body.kind === "outbound" ? reading.body.flow : null;
   const drafted: ProposedRecord[] =
-    appConnect || docChanges || itemList || toolRun || move || outbound
+    appConnect ||
+    docChanges ||
+    itemList ||
+    toolRun ||
+    move ||
+    outbound ||
+    releaseAsk ||
+    personality
       ? []
       : dutyAsk
         ? [dutyRequestRecord(dutyAsk)]
@@ -977,6 +1089,8 @@ export function ProposalReviewBody({
   const [itemChoices, setItemChoices] = useState<
     Record<string, DuplicateItemChoice | undefined>
   >({});
+  // The step a vault import's review stands on, once the person moved.
+  const [vaultChosen, setVaultChosen] = useState<VaultStepKey | null>(null);
   const actionable = isActionable(status);
   // A large approval applies in the background: while it runs, the bar shows
   // its progress instead of the verbs, for anyone who opens the proposal.
@@ -1036,7 +1150,7 @@ export function ProposalReviewBody({
   // pod's stamp. Sent back to the AI, or the person's one action: either way
   // the failed card holds the verbs, not the bar.
   const failureHandling = failureHandlingView(
-    { status, data: p.data },
+    { status, data: p.data, sessionStatus: p.sessionStatus ?? null },
     { agentName, locale }
   );
   const verbsInFailedCard = failureOwnsVerbs(failureHandling);
@@ -1049,6 +1163,26 @@ export function ProposalReviewBody({
       toolRun: toolRun !== null,
       stoppedOnTwins: stoppedOnTwins(run),
     });
+  /* A vault import waiting on its own page is reviewed in the order of the
+     act (decision 99b638b1): its projects, then its views, then its records,
+     one step at a time, ONE filled button each ("Next", then the bar's
+     Approve). Anything else, or the same request decided, applying or
+     stopped, is reviewed as before (`vaultReviewOf` null: the same body). */
+  const vault =
+    place === "request" &&
+    status === "pending" &&
+    actionable &&
+    decidesHere &&
+    !applying &&
+    !stopped &&
+    !verbsInFailedCard
+      ? vaultReviewOf(p.data)
+      : null;
+  const vaultStep = vault ? currentVaultStep(vault.steps, vaultChosen) : null;
+  const vaultNext =
+    vault && vaultStep ? nextVaultStep(vault.steps, vaultStep) : null;
+  // Its projects and views are their own steps: never drawn again as records.
+  const vaultHeld = vault ? vaultRefs(vault.structure) : null;
   // The ONE head: who asked, for whom (never the reader's own name), the
   // session and the age, as one row of chips, each said once on the page.
   const viewerId = useViewerId();
@@ -1142,7 +1276,10 @@ export function ProposalReviewBody({
       : { op: "update", changes: docChanges.length }
     : docText
       ? recordTextLayer(docText)
-      : null;
+      : // A personality's words are its text too (none on an archive).
+        personality && personality.act !== "archive"
+        ? recordTextLayer(personalityRequestRecord(personality))
+        : null;
   const frame = frameStateOf(status, actionable);
   const landedDocument = docLayer
     ? landedDocumentOf({
@@ -1179,6 +1316,13 @@ export function ProposalReviewBody({
           viewerCanReview: (p as { viewerCanReview?: boolean | null })
             .viewerCanReview,
           rule: decidingRule(p.governanceRule, locale),
+          kept:
+            keptOfItems({
+              proposalType: p.proposalType ? String(p.proposalType) : null,
+              targetType: p.targetType ? String(p.targetType) : null,
+              data: p.data,
+              request: { data: p.request.data },
+            }) ?? keptOfHunks(p.data),
         })
       : null;
   const decidedAt =
@@ -1219,8 +1363,26 @@ export function ProposalReviewBody({
   ]);
   // The items a person left out of a capture (`rejectItem`).
   const leftOut = leftOutRefs(p.data);
+  // An update card's door to the row it rewrites, on its frame.
+  const doors = updateDoorsOf(reviewGraph);
+  const updateDoor = (ref: string) => {
+    const door = doors.get(ref);
+    return door ? (
+      <UpdatedDoor
+        updated={{ kind: door.kind, id: door.id }}
+        kind={door.objectKind}
+      />
+    ) : undefined;
+  };
+  // One record's updates are ONE card (the pod's `refs`): its Leave out
+  // writes each.
+  const updateRefs = new Map(
+    (reviewGraph?.updates ?? []).flatMap((u) =>
+      u.refs && u.refs.length > 1 ? [[u.ref, u.refs] as const] : []
+    )
+  );
   const groups = recordGroups(
-    records,
+    vaultHeld ? records.filter((r) => !vaultHeld.has(r.ref)) : records,
     (record) =>
       actingRefs.has(record.ref) ||
       itemByRef.has(record.ref) ||
@@ -1251,12 +1413,22 @@ export function ProposalReviewBody({
   /* Waiting, on the object's own page, a change its view carries: drawn in
      the view's place with no request frame around it (the page's body is
      the object; `changeInViewOf`). */
+  /* A board's shapes changed or removed: the board's own view draws it. */
+  const boardRequest = {
+    id: p.id,
+    proposalType: p.proposalType ? String(p.proposalType) : null,
+    targetType: p.targetType ? String(p.targetType) : null,
+    targetId: p.targetId ?? null,
+    data: p.data,
+    request: { data: p.request.data },
+  };
   const inView = changeInViewOf({
     place,
     status,
     documentEdit: !!docChanges && p.targetType === "document",
     htmlPage: htmlReplaceCandidate(payload) !== null,
     entityChange: entityFramed && action !== "create",
+    boardChange: !graph && !itemPack && boardChangeOf(boardRequest) !== null,
   });
   /* The object's door sits on its frame while it is to decide. */
   const aboutDoor = objectDoor ? (
@@ -1376,9 +1548,16 @@ export function ProposalReviewBody({
     !!move ||
     !!toolRun ||
     !!outbound ||
+    !!releaseAsk ||
+    !!personality ||
     records.length > 0;
   const changeView = (
     <>
+      {releaseAsk && <ReleaseAsk release={releaseAsk} />}
+      {personality &&
+        inFrame(
+          <PersonalityRequest request={personality} framed={!!docLayer} />
+        )}
       {sessionUpdate &&
         (sessionLayerId ? (
           <ProposedSession
@@ -1414,22 +1593,51 @@ export function ProposalReviewBody({
         <DeferredWritesList review={deferredWrites} />
       ) : docChanges ? (
         inFrame(
-          <DocumentUpdateChanges
-            payload={payload}
-            envelope={p.data}
-            documentId={p.targetType === "document" ? p.targetId : null}
-            workspaceId={p.workspaceId ? String(p.workspaceId) : null}
-            status={status}
-            actionable={actionable}
-            regions={docChanges}
-            fallback={<DocumentChanges changes={docChanges} />}
-            // On the page's own page, while it waits: an HTML page is
-            // drawn in its full-size frame there (decided, it folds).
-            fill={place === "object" && !decided}
-            // ...with no Before / After / Lines tabs: comparing versions is
-            // the document's History (D1 v2).
-            pageOnly={place === "object" && !decided}
-          />
+          withHunks((hunks) => {
+            const diff = (
+              <DocumentUpdateChanges
+                payload={payload}
+                envelope={p.data}
+                documentId={p.targetType === "document" ? p.targetId : null}
+                workspaceId={p.workspaceId ? String(p.workspaceId) : null}
+                status={status}
+                actionable={actionable}
+                regions={docChanges}
+                fallback={<DocumentChanges changes={docChanges} />}
+                // On the page's own page, while it waits: an HTML page is
+                // drawn in its full-size frame there (decided, it folds).
+                fill={place === "object" && !decided}
+                // ...with no Before / After / Lines tabs: comparing versions
+                // is the document's History (D1 v2).
+                pageOnly={place === "object" && !decided}
+                // Each change decided on its own, where this reader decides it.
+                hunks={decidesHere ? hunks : null}
+              />
+            );
+            // The document's own editor draws the edit when its page says it
+            // draws the document (`InlineDocumentEditProvider`) and this
+            // reader decides it here; the diff page is its fallback.
+            return inlineEdit &&
+              decidesHere &&
+              actionable &&
+              place === "object" &&
+              status === "pending" &&
+              p.targetType === "document" &&
+              htmlReplaceCandidate(payload) === null ? (
+              <ProposedDocumentEditRendered
+                edit={inlineEdit}
+                payload={payload}
+                status={status}
+                regions={docChanges}
+                hunks={hunks}
+                replaceDecisions={hunkDecisions.replace}
+              >
+                {diff}
+              </ProposedDocumentEditRendered>
+            ) : (
+              diff
+            );
+          })
         )
       ) : move && entityFramed ? (
         entityEdge(
@@ -1522,6 +1730,9 @@ export function ProposalReviewBody({
                           />
                         </div>
                       )}
+                      <ChangedByNote
+                        changes={importChangesOf(p.data, record.ref)}
+                      />
                       {item &&
                         (actionable && decidesHere ? (
                           <ItemTwinChoice
@@ -1551,6 +1762,8 @@ export function ProposalReviewBody({
                         key={record.ref}
                         proposalId={p.id}
                         view={view}
+                        itemRefs={updateRefs.get(record.ref)}
+                        door={updateDoor(record.ref)}
                         frame={frame}
                         removable={removable.has(record.ref)}
                         leftOut={leftOut.has(record.ref)}
@@ -1637,8 +1850,41 @@ export function ProposalReviewBody({
     />
   );
 
+  /* Never the verbs over a change nothing draws (review 0d30741a must-fix
+     1, 8a3cf0d7 must-fix 1): on EVERY layout, a waiting request whose
+     change the page cannot draw gets no bar, so nobody approves what they
+     cannot see. The pinned rule: `__tripwires__/no-blind-approve.test.ts`. */
+  const blindChange =
+    status === "pending" && !hasChange && !applying && inView !== "whiteboard";
+
+  /* A vault import's Approve says what it applies: "Approve 41 of 46", the
+     items not left out against all of them (the pod's dispositions). */
+  const importQuality = place === "request" ? readImportQuality(p.data) : null;
+  const importCount =
+    importQuality &&
+    status === "pending" &&
+    actionable &&
+    decidesHere &&
+    graph &&
+    records.length > 0
+      ? importApproveCount({
+          refs: records.map((r) => r.ref),
+          dispositions: (p.data as { dispositions?: unknown } | null)
+            ?.dispositions,
+          structure: vault?.structure ?? null,
+        })
+      : null;
+  const importVerbs = importCount
+    ? {
+        approve: pt("import.approveCount", {
+          ticked: importCount.ticked,
+          total: importCount.total,
+        }),
+      }
+    : null;
+
   /* THE decision bar, the story's footer, pinned by its host. */
-  const footer = (
+  const footer = blindChange ? null : (
     <DecisionFooter
       className={`${actionable ? "sticky" : ""} ${barClassName}`}
       /* No sentence under the verbs (founder, 17 Nov 2026): what
@@ -1663,19 +1909,24 @@ export function ProposalReviewBody({
             )}
             {stopped && run && <ApplyingNow run={run} />}
             {decidesHere ? (
-              <DecisionBar
-                proposal={p}
-                mode={mode}
-                undo={undo}
-                onDecided={onDecided}
-                resume={stopped}
-                stopTwins={stoppedOnTwins(run) ? run.twins : null}
-                setupBlock={status === "pending" ? setupBlock : null}
-                toolEdits={status === "pending" ? toolEdits : null}
-                // On the object the page draws its own line ("Approved by
-                // you · Undo") where the bar was: no toast saying it twice.
-                quietReceipt={place === "object"}
-              />
+              withHunks((hunks) => (
+                <BarOf
+                  releaseDocumentId={releaseAsk ? (p.targetId ?? "") : null}
+                  proposal={p}
+                  mode={mode}
+                  undo={undo}
+                  onDecided={onDecided}
+                  resume={stopped}
+                  stopTwins={stoppedOnTwins(run) ? run.twins : null}
+                  setupBlock={status === "pending" ? setupBlock : null}
+                  toolEdits={status === "pending" ? toolEdits : null}
+                  hunks={status === "pending" ? hunks : null}
+                  verbs={importVerbs}
+                  // On the object the page draws its own line ("Approved by
+                  // you · Undo") where the bar was: no toast saying it twice.
+                  quietReceipt={place === "object"}
+                />
+              ))
             ) : (
               <DecideOnRequestPage proposalId={p.id} />
             )}
@@ -1789,7 +2040,16 @@ export function ProposalReviewBody({
         {...(readsWide && !inView ? { [READS_WIDE_ATTR]: "" } : {})}
       >
         <div data-change-view="" className="flex min-w-0 flex-col gap-4">
-          {hasChange ? (
+          {inView === "whiteboard" ? (
+            /* The board itself, the change drawn over it; the request's
+               own body when its cell cannot draw one. */
+            <ProposedBoardRendered
+              proposal={boardRequest}
+              leaveOut={actionable}
+            >
+              {hasChange ? nowChange : null}
+            </ProposedBoardRendered>
+          ) : hasChange ? (
             nowChange
           ) : (
             <EmptyChange
@@ -1805,12 +2065,16 @@ export function ProposalReviewBody({
         <ChangeLine
           who={parts.actor?.name ?? null}
           at={headParts.at}
+          ends={requestEndsLine(
+            fateEndsAt((p as { fate?: ProposalFate | null }).fate)
+          )}
           reason={reasonMarks}
           note={why.proposer ?? null}
         />
-        {/* Never the verbs over a change nothing draws: it is decided on
-          the request's own page (`EmptyChange`'s door). */}
-        {hasChange && footer}
+        {/* Never the verbs over a change nothing draws (`blindChange`): it is
+          decided on the request's own page (`EmptyChange`'s door). A board
+          change is drawn by the board, or by its own body. */}
+        {footer}
       </div>
     );
   }
@@ -1837,6 +2101,19 @@ export function ProposalReviewBody({
     );
   }
 
+  /* A vault import's step before Records: the step's tick list and its one
+     "Next" in the bar's place; Records is the body below, unchanged. */
+  const vaultIndicator =
+    vault && vaultStep ? (
+      <VaultStepIndicator
+        steps={vault.steps}
+        current={vaultStep}
+        onStep={setVaultChosen}
+      />
+    ) : null;
+  const vaultBefore =
+    vault && vaultStep && vaultStep !== "records" ? vaultStep : null;
+
   return (
     <div
       className="flex flex-col gap-5"
@@ -1861,13 +2138,31 @@ export function ProposalReviewBody({
           />
         }
         afterExtra={
-          actionable && !applying && !flat && !verbsInFailedCard ? (
+          actionable &&
+          !applying &&
+          !flat &&
+          !verbsInFailedCard &&
+          !vaultBefore &&
+          !blindChange ? (
             <p data-story-after="approve" className="text-[13.5px]">
               {rt("story.approveDoes", { change: heading })}
             </p>
           ) : undefined
         }
-        footer={footer}
+        footer={
+          vaultBefore ? (
+            <DecisionFooter
+              className={`sticky ${barClassName}`}
+              verbs={
+                vaultNext ? (
+                  <VaultNext onNext={() => setVaultChosen(vaultNext)} />
+                ) : undefined
+              }
+            />
+          ) : (
+            footer
+          )
+        }
         depth={
           place === "object" ? undefined : (
             <>
@@ -1890,70 +2185,97 @@ export function ProposalReviewBody({
           )
         }
       >
-        {/* What it landed on is drawn live below: its door is the decided
-            line's, never a "What it made" row repeating it. */}
-        {!madeSubject &&
-          !(live && (p.landed ?? []).every((o) => o.id === live.id)) && (
-            <MadeSection landed={p.landed} />
-          )}
-        {objectDoor && !docLayer && !entityFramed && (
-          <UpdatedDoor
-            updated={objectDoor}
-            kind={objectDoor.kind === "entity" ? defs.targetKind : null}
-          />
-        )}
-        {decided && (
-          <DecidedLine
-            view={decided}
+        {importQuality && <ImportQualityLine quality={importQuality} />}
+        {vaultIndicator}
+        {vault && vaultBefore ? (
+          <VaultStepBody
             proposalId={p.id}
-            decidedAt={decidedAt}
-            open={
-              place === "object"
-                ? null
-                : live
-                  ? { kind: live.kind, id: live.id }
-                  : landedDocument
-                    ? { kind: "document", id: landedDocument }
-                    : madeSubject
-                      ? { kind: madeSubject.openKind, id: madeSubject.id }
-                      : null
+            step={vaultBefore}
+            structure={vault.structure}
+            dispositions={
+              (p.data as { dispositions?: unknown } | null)?.dispositions
             }
-            // An undone decision is a new state: read the request again, the
-            // same way a decision does.
-            onUndone={onDecided}
           />
-        )}
+        ) : (
+          <>
+            {/* What it landed on is drawn live below: its door is the decided
+                line's, never a "What it made" row repeating it. */}
+            {!madeSubject &&
+              !(live && (p.landed ?? []).every((o) => o.id === live.id)) && (
+                <MadeSection landed={p.landed} />
+              )}
+            {objectDoor && !docLayer && !entityFramed && (
+              <UpdatedDoor
+                updated={objectDoor}
+                kind={objectDoor.kind === "entity" ? defs.targetKind : null}
+              />
+            )}
+            {decided && (
+              <DecidedLine
+                view={decided}
+                proposalId={p.id}
+                decidedAt={decidedAt}
+                open={
+                  place === "object"
+                    ? null
+                    : live
+                      ? { kind: live.kind, id: live.id }
+                      : landedDocument
+                        ? { kind: "document", id: landedDocument }
+                        : madeSubject
+                          ? { kind: madeSubject.openKind, id: madeSubject.id }
+                          : null
+                }
+                // An undone decision is a new state: read the request again, the
+                // same way a decision does.
+                onUndone={onDecided}
+              />
+            )}
 
-        {/* The change first; once it landed, the object it landed on, live,
-            with the change folded under it. */}
-        {nowChange}
+            {/* The change first; once it landed, the object it landed on, live,
+                with the change folded under it. A waiting change nothing draws
+                says so, with the fields it changes, and no verbs. */}
+            {blindChange ? (
+              <EmptyChange
+                proposalId={p.id}
+                changes={
+                  (p.review as { changes?: readonly ProposalChangeInput[] })
+                    .changes
+                }
+                onItsPage
+              />
+            ) : (
+              nowChange
+            )}
 
-        {/* Why: ONE mark (its sentence on press), then the requester's own
-          words, as theirs. Worded for every status: an approved proposal
-          still needed approval. */}
-        {whyView}
+            {/* Why: ONE mark (its sentence on press), then the requester's own
+              words, as theirs. Worded for every status: an approved proposal
+              still needed approval. */}
+            {whyView}
 
-        {/* What it needs from you (B5): the hand-over, before the verbs that
-          wait on it. A failed approval hands over in its own card below. */}
-        {setupHandOver}
+            {/* What it needs from you (B5): the hand-over, before the verbs that
+              wait on it. A failed approval hands over in its own card below. */}
+            {setupHandOver}
 
-        {/* A failed approval says why, and offers the fix the pod found
-          (decision fa6c8833), before the verbs. */}
-        {status === "approval_failed" && (
-          <FailedApproval
-            proposalId={p.id}
-            expectedRevision={renderedRevision(p) ?? 0}
-            reason={
-              typeof (p as { rejectionReason?: unknown }).rejectionReason ===
-              "string"
-                ? (p as { rejectionReason: string }).rejectionReason
-                : null
-            }
-            onDecided={onDecided}
-            data={p.data}
-            graph={reviewGraph}
-            handling={failureHandling}
-          />
+            {/* A failed approval says why, and offers the fix the pod found
+              (decision fa6c8833), before the verbs. */}
+            {status === "approval_failed" && (
+              <FailedApproval
+                proposalId={p.id}
+                expectedRevision={renderedRevision(p) ?? 0}
+                reason={
+                  typeof (p as { rejectionReason?: unknown })
+                    .rejectionReason === "string"
+                    ? (p as { rejectionReason: string }).rejectionReason
+                    : null
+                }
+                onDecided={onDecided}
+                data={p.data}
+                graph={reviewGraph}
+                handling={failureHandling}
+              />
+            )}
+          </>
         )}
       </RequestStoryView>
     </div>

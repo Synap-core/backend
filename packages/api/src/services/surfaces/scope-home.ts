@@ -1,9 +1,10 @@
 /**
- * A space's or a project's Home: ONE store, ONE write (founder, 8 Dec 2026,
- * lane H3 of wave eb60e1fd, design document "Home: one door").
+ * A space's, a project's or a goal's Home: ONE store, ONE write (founder,
+ * 8 Dec 2026, lane H3 of wave eb60e1fd, design document "Home: one door"; a
+ * goal is the third owner, founder 22 Dec 2026, concept 3adcbe61).
  *
  * THE STORE is the surface attached to the scope in its `detail` slot
- * (`links <workspace|project> --attaches--> view | document | cell_instance`,
+ * (`links <workspace|project|track> --attaches--> view | document | cell_instance`,
  * metadata `slot: "detail"`). `replaceSlot` writes it in one transaction and
  * takes every other look off that slot, so a scope has at most one Home by
  * construction: there is no second, concurrent Home to reconcile.
@@ -20,7 +21,11 @@
  *     through the surface door (`surface/create`, `replaceSlot: true`) like a
  *     playbook's look;
  *   - `surfaces.attach` / `surfaces.create` with `slot: "detail"` on a
- *     workspace or project anchor (the surface door itself).
+ *     workspace, project or goal anchor (the surface door itself). A goal's
+ *     Home is set ONLY through this door (its aliases: `synap_set_start_page
+ *     {trackId}`, `synap_promote_cell_to_renderer {target: {kind:
+ *     "track"}}`): `setProfileRenderer` takes no goal, because `track` is
+ *     also an entity kind's slug (the Music template's).
  * No `renderer_bindings` row is written or read for a Home: the home
  * renderer target's store is this one (`RENDERER_TARGETS.home`, store
  * `scope_home`), and the conversion `h3.surfaces.scope-home` moved the rows
@@ -31,12 +36,17 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { db, eq } from "@synap/database";
-import { cellInstances, projects } from "@synap/database/schema";
+import { db, and, eq, liveLinkWhere } from "@synap/database";
+import { cellInstances, links } from "@synap/database/schema";
+import { sql as drizzleSql } from "drizzle-orm";
 import type { SurfaceRef, SurfaceRow } from "@synap-core/types/surfaces";
 
 import type { AccessContext } from "../../access/context.js";
-import { readAttachedSurfaces, replaceSlot } from "./attach.js";
+import {
+  anchorWorkspaceId,
+  readAttachedSurfaces,
+  replaceSlot,
+} from "./attach.js";
 import {
   findHomeLinkDocument,
   homeLinkTitle,
@@ -49,7 +59,10 @@ import {
 export type { HomeLinkChoice } from "./home-link.js";
 
 /** What has a Home. */
-export type ScopeHomeAnchor = { kind: "workspace" | "project"; id: string };
+export type ScopeHomeAnchor = {
+  kind: "workspace" | "project" | "track";
+  id: string;
+};
 
 /**
  * What a Home is: a view, a document, a cell, a link (a website or an app,
@@ -66,10 +79,12 @@ export interface SetScopeHomeInput {
   anchor: ScopeHomeAnchor;
   choice: ScopeHomeChoice;
   userId: string;
-  /** The space a cell instance is made in: a space's own id; for a project, its space unless given. */
+  /** The space a cell instance is made in: a space's own id; for a project or a goal, the project's space unless given. */
   workspaceId?: string | null;
   agentUserId?: string | null;
   proposalId?: string | null;
+  /** The caller's write on the Home change's own transaction (`replaceSlot`). */
+  alsoInTx?: Parameters<typeof replaceSlot>[0]["alsoInTx"];
 }
 
 export interface SetScopeHomeResult {
@@ -86,12 +101,7 @@ export async function scopeHomeSpace(
 ): Promise<string | null> {
   if (anchor.kind === "workspace") return anchor.id;
   if (given) return given;
-  const [row] = await db
-    .select({ workspaceId: projects.workspaceId })
-    .from(projects)
-    .where(eq(projects.id, anchor.id))
-    .limit(1);
-  return row?.workspaceId ?? null;
+  return anchorWorkspaceId(anchor);
 }
 
 /** Put `choice` as the Home of `anchor`, replacing the one it had. */
@@ -109,7 +119,7 @@ export async function setScopeHome(
     // and the answer says so rather than clearing the Home it has.
     if (!workspaceId) {
       throw new Error(
-        "A cell Home needs a space to live in: this project has none. Choose a view or a document."
+        `A cell Home needs a space to live in: this ${anchor.kind === "track" ? "goal's project" : "project"} has none. Choose a view or a document.`
       );
     }
     // A new instance of the cell becomes THE Home, replacing whatever look
@@ -134,6 +144,7 @@ export async function setScopeHome(
       workspaceId,
       userId,
       attribution,
+      alsoInTx: input.alsoInTx,
     });
     return { surface, removed: out.removed };
   }
@@ -165,6 +176,7 @@ export async function setScopeHome(
       userId,
       label: homeLinkTitle(choice),
       attribution,
+      alsoInTx: input.alsoInTx,
     });
     return { surface, removed: out.removed };
   }
@@ -184,8 +196,56 @@ export async function setScopeHome(
     userId,
     label,
     attribution,
+    alsoInTx: input.alsoInTx,
   });
   return { surface, removed: out.removed };
+}
+
+/**
+ * Give `toTrackId` the Home of `fromTrackId`: a reopened goal is a NEW goal
+ * (`reopenTrack`), and it opens on what the closed version opened on. The
+ * same surface is attached to both, so the closed goal keeps its Home; a
+ * reader still sees it on their own floor. No Home: nothing is written. The
+ * store write only: the start is authorized by its caller.
+ */
+export async function carryTrackHome(input: {
+  fromTrackId: string;
+  toTrackId: string;
+  userId: string;
+  agentUserId?: string | null;
+  proposalId?: string | null;
+}): Promise<void> {
+  const [home] = await db
+    .select({
+      toType: links.toType,
+      toId: links.toId,
+      label: drizzleSql<string | null>`${links.metadata}->>'label'`,
+    })
+    .from(links)
+    .where(
+      and(
+        eq(links.fromType, "track"),
+        eq(links.fromId, input.fromTrackId),
+        eq(links.linkType, "attaches"),
+        drizzleSql`${links.metadata}->>'slot' = 'detail'`,
+        liveLinkWhere()
+      )
+    )
+    .limit(1);
+  if (!home) return;
+  const anchor = { kind: "track" as const, id: input.toTrackId };
+  await replaceSlot({
+    anchor,
+    slot: "detail",
+    surface: { type: home.toType as SurfaceRef["type"], id: home.toId },
+    workspaceId: await scopeHomeSpace(anchor, null),
+    userId: input.userId,
+    label: home.label,
+    attribution: {
+      agentUserId: input.agentUserId ?? null,
+      proposalId: input.proposalId ?? null,
+    },
+  });
 }
 
 /**

@@ -101,10 +101,19 @@ export interface TurnPlacement {
 export interface TurnTiers {
   /** Every row the agent's type admits, by id. */
   placed: Map<string, TurnPlacement>;
+  /**
+   * The STANDING RULES section, the exact text the IS puts in the prompt:
+   * its header, then each kept rule's line, newest first ("" when no rule is
+   * kept). The standing read (`./standing-for-agent.ts`) serves THESE bytes
+   * to an agent the pod does not run, so a second rendering never exists.
+   */
+  standingText: string;
   /** Instruction rows scoped by `agentTypes` to other agent types. */
   otherAgentTypes: Set<string>;
   /** Rows the turn's personality names, and which personality slug. */
   personality: Map<string, string>;
+  /** The share of the standing-rules tier the turn's rules fill, 0 to 1. */
+  rulesRoomUsed: number;
 }
 
 /** IS `isInstruction`: the `kind` column, else the legacy `metadata.skillType`. */
@@ -124,12 +133,16 @@ export function isForAgentType(
 }
 
 /** IS `isRule`: `category: "rule"` or a `metadata.rule` blob. */
-export function isRuleRow(row: TurnSkillRow): boolean {
+export function isRuleRow(
+  row: Pick<TurnSkillRow, "category" | "metadata">
+): boolean {
   return row.category === "rule" || row.metadata?.rule != null;
 }
 
 /** IS `isStandingRule`: a rule that is not a draft. */
-export function isStandingRuleRow(row: TurnSkillRow): boolean {
+export function isStandingRuleRow(
+  row: Pick<TurnSkillRow, "category" | "metadata">
+): boolean {
   const meta = row.metadata?.rule as { draft?: unknown } | undefined;
   return isRuleRow(row) && meta?.draft !== true;
 }
@@ -149,6 +162,14 @@ const iso = (v: string | Date): string =>
 function renderBody(row: TurnSkillRow): string {
   return `## ${row.name}\n${row.description ? `*${row.description}*\n\n` : ""}${row.body || row.code}`;
 }
+
+/**
+ * The IS's STANDING RULES header (`loadInstructionSkillsContent`), pinned to
+ * the IS source by `turn-tiers.is-mirror.tripwire.test.ts`.
+ */
+const STANDING_RULES_HEADER =
+  "## STANDING RULES — the user's own rules, always in effect\n" +
+  "Follow these on every turn unless the user says otherwise.\n\n";
 
 /** IS `renderRule`. */
 function renderRule(row: TurnSkillRow): string {
@@ -270,8 +291,10 @@ export function placeTurnSkills(input: {
     ruleCreatedAt(b).localeCompare(ruleCreatedAt(a))
   );
   let rulesSpent = 0;
+  const keptRules: string[] = [];
   for (const r of newestFirst) {
-    const t = estimateSkillTokens(renderRule(r));
+    const line = renderRule(r);
+    const t = estimateSkillTokens(line);
     if (rulesSpent + t > T.RULES) {
       placed.set(r.id, {
         tier: "rule",
@@ -281,8 +304,11 @@ export function placeTurnSkills(input: {
       continue;
     }
     rulesSpent += t;
+    keptRules.push(line);
     placed.set(r.id, { tier: "rule", how: "always" });
   }
+  const standingText =
+    keptRules.length > 0 ? STANDING_RULES_HEADER + keptRules.join("\n") : "";
 
   // 2. The space's own skills.
   const spaceTier = admitSmallestFirst(
@@ -336,5 +362,11 @@ export function placeTurnSkills(input: {
     }
   }
 
-  return { placed, otherAgentTypes, personality };
+  return {
+    placed,
+    standingText,
+    otherAgentTypes,
+    personality,
+    rulesRoomUsed: rulesSpent / T.RULES,
+  };
 }

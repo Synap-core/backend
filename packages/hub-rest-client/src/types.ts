@@ -1185,6 +1185,8 @@ export type HubSlotAsk = (
           };
           required?: boolean;
           help?: string;
+          /** The value the field opens with; the person may change it. */
+          initial?: string | number | boolean;
         }>;
       };
     }
@@ -1215,6 +1217,17 @@ export type HubSlotAsk = (
    * through the access floor, on the owed-slot read).
    */
   lookedAt?: HubSlotAskLookedAt[];
+  /**
+   * The hand-back (decision 79eb0b7b): one line, what the agent did. Rides
+   * beside the question; never part of it.
+   */
+  did?: string;
+  /**
+   * The hand-back: 1-3 objects the PERSON should look at before answering,
+   * the first is the picture. Named by the pod on the owed read, like
+   * `lookedAt`.
+   */
+  show?: HubSlotAskLookedAt[];
   /**
    * What answering commits the person to. `commitment` (deploy, spend,
    * publish, delete) makes a relayed answer wait for their tap. Absent =
@@ -1498,6 +1511,10 @@ export interface HubWorkGraphDecision {
   /** With `asked`: the session whose owed question asks it. */
   askSessionId: string | null;
   sourceSessionId: string | null;
+  /** When it should be answered, as written. Absent = none (or an older pod). */
+  answerBy?: string;
+  /** When `answerBy` falls due: the end of that day in the owner's zone. An instant to count down to (read it as epoch ms); the day to SHOW is `answerBy`. */
+  dueAt?: string;
 }
 
 /** Another thing a node waits on or is about (its subject). Absent from an older pod. */
@@ -1533,6 +1550,8 @@ export interface HubWorkGraphNode extends HubFocusSessionListItem {
   /** The step's planned window and due date. Absent = none. */
   plannedFor?: string;
   dueBy?: string;
+  /** When `dueBy` falls due: the end of that day in the owner's zone. An instant to count down to (read it as epoch ms); the day to SHOW is `dueBy`. */
+  dueAt?: string;
   /** How it ended. Absent = not ended, or an older pod. */
   closedAs?: "done" | "not_done";
 }
@@ -1567,6 +1586,8 @@ export interface HubWorkGraphHold {
     resumeTo: string | null;
     since: string;
   };
+  /** When a dated hold resumes: the start of the owner's day. An instant to count down to (read it as epoch ms); the day to SHOW is `hold.until.date`. Absent on an older pod. */
+  resumesAt?: string | null;
   resumeDue: boolean;
   reviewDue: boolean;
 }
@@ -1689,6 +1710,8 @@ export interface HubSessionCriterion {
   about?: "result" | "method";
   /** The key of the session output this criterion checks (absent = none named). */
   outputKey?: string;
+  /** The goal (its id) this was copied from: it counts for that goal only. */
+  fromGoal?: string;
 }
 
 /**
@@ -1726,6 +1749,8 @@ export interface UpdateFocusSessionInput {
   trackId?: string | null;
   /** The step key the track pinned. Omitted ⇒ the track's current step. */
   trackStage?: string | null;
+  /** Goal criteria the session works on, ADDED by key (never required there). */
+  goalCriterionKeys?: string[];
   agentUserId?: string;
   reasoning?: string;
 }
@@ -1977,6 +2002,46 @@ export interface HubRelation {
   type: string;
   label?: string;
   createdAt: string;
+  /**
+   * `GET /relations?includeEnds=true` only: the edge's two ends, each named
+   * when the caller may read that entity (`null` for a cell end).
+   */
+  ends?: { source: HubRelationEnd | null; target: HubRelationEnd | null };
+}
+
+/**
+ * One end of an edge: `{ id, title, kind }` when the caller may read that
+ * entity by itself, `{ id }` alone when it may not. `kind` present ⇔ readable
+ * (every entity has a kind; a title may be null).
+ */
+export interface HubRelationEnd {
+  id: string;
+  title?: string | null;
+  /** The entity's kind (profile slug). Absent when the caller may not read it. */
+  kind?: string;
+}
+
+/**
+ * One link of a `GET /entities?includeRelations=true` row: the edge, its
+ * direction from the row, and the other end (named only when readable).
+ */
+export interface HubEntityRowLink {
+  /** The edge id; `DELETE /relations/{id}` takes it (a dependency's included). */
+  id: string;
+  /** The relation type slug. */
+  type: string;
+  /** `outgoing` = the row is the edge's source; `incoming` = its target. */
+  direction: "outgoing" | "incoming";
+  other: HubRelationEnd;
+  createdAt: string;
+}
+
+/** What `includeRelations=true` adds to each `GET /entities` row. */
+export interface HubEntityRowRelations {
+  /** Newest first, at most 25; `[]` when the row has none. */
+  relations?: HubEntityRowLink[];
+  /** Present when the row has more links than `relations` carries. */
+  relationsTruncated?: true;
 }
 
 /**
@@ -2080,6 +2145,12 @@ export interface HubProfile {
   profileKind?: "kind" | "role";
   /** Kinds this role can be attached to; null means the pod did not constrain it. */
   applicableKinds?: string[] | null;
+  /**
+   * How this kind matters to the space the call names: `own` (the space brought
+   * it or works it), `used` (it holds records or a view of it), `other`
+   * (neither; still usable there). Absent = not told, never `other`.
+   */
+  relevance?: "own" | "used" | "other";
 }
 
 export interface HubPropertyDef {
@@ -2100,6 +2171,18 @@ export interface HubPropertyDef {
 }
 
 // ─── Discover ────────────────────────────────────────────────────────────────
+
+/** A property's role on its kind (`GET /discover`, `properties[].role`). */
+export type HubPropertyRole =
+  | "at"
+  | "start"
+  | "end"
+  | "due"
+  | "status"
+  | "amount"
+  | "reference"
+  | "title"
+  | "identifier";
 
 export interface HubDiscoverProperty {
   slug: string;
@@ -2132,6 +2215,24 @@ export interface HubDiscoverProperty {
    */
   uiHints?: Record<string, unknown>;
   /**
+   * `true` = this property IS the kind's lifecycle (its options are the
+   * kind's statuses). Read it; never guess the lifecycle from a select's name.
+   */
+  isLifecycle?: boolean;
+  /**
+   * When this DATE property says the kind's records happen (`at`, `start`,
+   * `end`, `due`). Absent = no temporal role.
+   */
+  temporalRole?: "at" | "start" | "end" | "due";
+  /**
+   * What this property MEANS for the kind, declared once per kind: the date
+   * roles (= `temporalRole`), `status` (= `isLifecycle`), `amount`,
+   * `reference`, `title`, `identifier`. At most one property per role per
+   * kind. Absent = no role (or a pod older than the property role). Read a
+   * record by its roles; never guess from property names.
+   */
+  role?: HubPropertyRole;
+  /**
    * How often this property is actually populated, when the caller asked for
    * it (`HubDiscoverOptions.fill`).
    *
@@ -2156,12 +2257,49 @@ export interface HubDiscoverProfile {
   createCommand?: string;
   profileKind?: "kind" | "role";
   applicableKinds?: string[] | null;
+  /**
+   * How this kind matters to the space the call names: `own` (the space brought
+   * it or works it), `used` (it holds records or a view of it), `other`
+   * (neither; still usable there). Absent = not told, never `other`.
+   */
+  relevance?: "own" | "used" | "other";
+  /**
+   * Which kinds this kind may link to, by which relation type, both
+   * directions (its declared `profile_relations`). Full tier only. Absent =
+   * withheld (a grant that does not read relations), unreadable
+   * (`HubDiscoverResult.linksError`) or a pod older than it; `[]` = none.
+   */
+  links?: HubDiscoverKindLink[];
+}
+
+/** One declared link of a kind (`GET /discover`, `profiles[].links`). */
+export interface HubDiscoverKindLink {
+  /** The relation type's slug. */
+  relationType: string;
+  /** `outgoing` = this kind is the source; `incoming` = the target. */
+  direction: "outgoing" | "incoming";
+  /** The kind at the other end (its slug). */
+  kind: string;
+  /** The source kind's property whose value creates the link, if any. */
+  property?: string;
+  /** The declared cardinality (e.g. `many-to-one`), if any. */
+  cardinality?: string;
 }
 
 export interface HubDiscoverResult {
   profiles: HubDiscoverProfile[];
   commands: Record<string, string>;
   hint: string;
+  /** Present instead of every profile's `links` when their read failed. */
+  linksError?: string;
+  /** Present when the kinds' `relevance` could not be read: no row carries it. */
+  relevanceError?: string;
+  /**
+   * Present when the caller's grant does not read relations in the asked
+   * space: the relation types and every kind's `links` are withheld (a key
+   * bounded by a grant reads `/discover` one granted space at a time).
+   */
+  relationTypesWithheld?: string;
 }
 
 /** Progressive-disclosure controls for GET /discover. */
@@ -2281,7 +2419,14 @@ export interface HubBuiltSpaceBrief {
   name?: string;
   purpose?: string;
   persona?: string;
-  anchors?: { root?: { kind: string; entityId?: string }; context?: string[] };
+  anchors?: {
+    root?: { kind: string; entityId?: string };
+    context?: string[];
+    /** Context anchors resolved to one entity (at most 8); shed before `context`. */
+    contextRefs?: Array<{ kind: string; entityId: string }>;
+  };
+  /** Where to look before acting (at most 6); shed before the rule keys. */
+  fetch?: Array<{ kind?: string; query?: string; note?: string }>;
   rules?: string[];
   /** Present only when `rules` was capped: how many rule keys exist. */
   rulesTotal?: number;
@@ -2776,6 +2921,8 @@ export interface CreateProjectInput {
   workspaceId?: string;
   settings?: Record<string, unknown>;
   metadata?: Record<string, unknown>;
+  /** The project this one sits inside (at most 4 levels). */
+  parentProjectId?: string;
   evidenceEntityIds?: string[];
 }
 
@@ -2812,6 +2959,10 @@ export interface HubProject {
   usedWorkspaceIds?: string[];
   /** GET /projects/:id only: the same ids, hydrated. */
   usedWorkspaces?: Array<{ id: string; name: string; domain: string | null }>;
+  /** The project it sits inside; null = none you can see. */
+  parent?: { id: string; name: string; status: string } | null;
+  /** Its direct sub-projects you can see. */
+  children?: Array<{ id: string; name: string; status: string }>;
   createdAt: string;
   updatedAt: string;
 }
@@ -2828,6 +2979,8 @@ export interface UpdateProjectInput {
   phase?: string | null;
   /** ISO-8601 date. */
   targetDate?: string | null;
+  /** The project this one sits inside; `null` clears it. */
+  parentProjectId?: string | null;
   reasoning?: string;
 }
 

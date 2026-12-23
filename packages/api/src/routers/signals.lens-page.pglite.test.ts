@@ -37,7 +37,12 @@ vi.mock("@synap/database", async (importOriginal) => {
   const { drizzle } = await import("drizzle-orm/pglite");
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
-  return { ...actual, db: drizzle(client) };
+  return {
+    ...actual,
+    // The kind door of the derived decision rows reads `profiles` through the
+    // query builder (`profileSlugRows`).
+    db: drizzle(client, { schema: { profiles: actual.profiles as never } }),
+  };
 });
 
 // The access-request halves (pod admins): pinned by their own PGlite suite
@@ -125,6 +130,13 @@ import {
   automationStepRuns,
   automations,
   playbookRuns,
+  projectTracks,
+  entities,
+  entityFacets,
+  profiles,
+  relations,
+  spaceAccess,
+  propertyDefs,
 } from "@synap/database";
 import { needsYouFoldOf, needsYouRows } from "@synap-core/types/needs-you";
 import {
@@ -133,6 +145,7 @@ import {
   lensRowProgress,
 } from "@synap-core/types/lens";
 import { signalsRouter } from "./signals.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 import { sessionsWithOwedSlot } from "../services/signals/lens-containers.js";
 
 const USER = "user-1";
@@ -295,12 +308,29 @@ beforeAll(async () => {
     automations,
     // The needs-you rule's facts (agent evidence, proposal waits).
     playbookRuns,
+    // The goal a needs-you row's session serves (`readSessionGoals`).
+    projectTracks,
+    // The cluster title's target read (`readClusterTargets`): the entity read
+    // floor and the property labels it names a property-only update by.
+    entities,
+    entityFacets,
+    profiles,
+    relations,
+    spaceAccess,
+    propertyDefs,
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
+  // The events log's projections (0548), as a pod has them: triggers and keys.
+  await installEventProjections((s) => h.client!.exec(s));
   await q(
     `insert into users (id, name, user_type) values ($1, 'Me', 'human')`,
     [USER]
+  );
+  // The goal s1 and s2 serve: the page's rows name it (finding 589b8778).
+  await q(
+    `insert into project_tracks (id, project_id, user_id, name) values ($1, $2, $3, 'Ship the import')`,
+    [T, P, USER]
   );
   await session(S1, { projectId: P, trackId: T });
   await session(S2, { projectId: P, trackId: T, channelId: ROOM2, ago: 2 });
@@ -397,6 +427,15 @@ describe("one population, nested scopes — the totals agree", () => {
       ).toHaveLength(p.blocking.total);
       expect(p.blocking.unreadable).toEqual([]);
       expect(p.blocking.truncated).toBe(false);
+    }
+  });
+
+  it("Blocking rows carry the goal their session serves, as the needs-you lens stamps it", async () => {
+    const p = await page({ sessionId: S1 });
+    const owed = p.blocking.rows.filter((r) => needsYouFoldOf(r) === null);
+    expect(owed.length).toBeGreaterThan(0);
+    for (const r of owed) {
+      expect(r.goal).toEqual({ id: T, name: "Ship the import" });
     }
   });
 

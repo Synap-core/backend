@@ -1,7 +1,7 @@
 /**
  * Who draws what, the Renderers page's second tab, rendered (react-dom/server)
  * in the states it answers: loading (a skeleton), a failed read (error +
- * Retry), one pack (an INVITE with the door to the catalog, never an empty
+ * Try again), one pack (an INVITE with the door to the catalog, never an empty
  * picker), the choices with "Default pack (Synap’s renderers)", Save filled
  * only while a choice waits, a refused save as an ErrorNote, and no type to
  * choose (one line saying why). Words a person reads: a view type is named
@@ -13,7 +13,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
-  usePathname: () => "/display/blocks/renderers",
+  usePathname: () => "/building-blocks/renderers",
 }));
 vi.mock("../../../../../lib/trpc", () => ({ trpc: {} }));
 
@@ -74,7 +74,7 @@ describe("WhoDrawsBody", () => {
     expect(render({ kind: "loading" })).toContain('aria-busy="true"');
   });
 
-  it("a failed read is an error with Retry, never an invitation", () => {
+  it("a failed read is an error with Try again, never an invitation", () => {
     const out = render({ kind: "failed", onRetry: noop });
     expect(out).toContain(en["packs.read.failed"]);
     expect(out).not.toContain(en["packs.who.invite"]);

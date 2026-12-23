@@ -42,6 +42,7 @@ import {
   type FrameReadCache,
   type FrameReadInput,
 } from "./frame-read-cache";
+import type { KeptPageReads } from "./kept-page-reads";
 
 /** The host's lens: its space, and the project a cell on a project reads across. */
 export interface FrameReadLens {
@@ -57,6 +58,13 @@ export interface FrameReadLens {
    * host answers from sample data (`review-mode.ts`).
    */
   withMyData?: boolean;
+  /**
+   * The command bar's pod-wide read (frame contract 39): the frame asked
+   * (`lens: "pod"`) and its host is the command bar slot's
+   * (`createModuleFrameHost` `podLens`). The door reads the viewer's whole
+   * floor, and refuses it for any cell but the command bar's.
+   */
+  podWide?: boolean;
 }
 
 /**
@@ -145,7 +153,9 @@ export function reviewLens(
 export type FrameRead = (
   op: CellBridgeReadOp,
   params: Record<string, CellBridgeParamValue>,
-  load?: CellBridgeReadLoad
+  load?: CellBridgeReadLoad,
+  /** Only from a command bar's host whose frame asked (frame contract 39). */
+  lens?: { podWide: true }
 ) => Promise<unknown>;
 
 /** The code the door answers (400) to a project filter it cannot narrow a read to. */
@@ -182,7 +192,9 @@ export function readThroughFrameDoor(
   lens: FrameReadLens,
   cache?: FrameReadCache | null,
   /** The frame load this read belongs to (logged, never used for access). */
-  load?: CellBridgeReadLoad
+  load?: CellBridgeReadLoad,
+  /** A running page's kept reads: the kept answer at once, refreshed behind it. */
+  kept?: KeptPageReads | null
 ): Promise<unknown> {
   // The door answers 400 to a project lens with a project filter: refuse here
   // too, loudly, never by quietly reading the whole space.
@@ -199,13 +211,19 @@ export function readThroughFrameDoor(
     params,
     // A cell reads in the host's lens; a page and a cell version read in
     // their own space.
-    ...(surface.kind === "cell" || surface.kind === "draft"
-      ? {
-          workspaceId: lens.workspaceId,
-          ...(lens.projectId ? { projectId: lens.projectId } : {}),
-          ...(lens.projectFilter ? { projectFilter: lens.projectFilter } : {}),
-        }
-      : {}),
+    ...(surface.kind === "cell" && lens.podWide === true
+      ? // Pod-wide (the command bar): the page's space only names which
+        // cell row is meant; no project narrows it (the door refuses both).
+        { workspaceId: lens.workspaceId, podWide: true }
+      : surface.kind === "cell" || surface.kind === "draft"
+        ? {
+            workspaceId: lens.workspaceId,
+            ...(lens.projectId ? { projectId: lens.projectId } : {}),
+            ...(lens.projectFilter
+              ? { projectFilter: lens.projectFilter }
+              : {}),
+          }
+        : {}),
     // Only a review surface carries the person's opt-in, and only when given.
     ...(surface.kind === "cell-version" && lens.withMyData === true
       ? { withMyData: true }
@@ -214,9 +232,16 @@ export function readThroughFrameDoor(
     // `frameReadQueryKey` leaves it out of the cache key).
     ...(load ? { loadId: load.loadId, depth: load.depth } : {}),
   };
-  return cachedFrameRead(cache, input as FrameReadInput, (asked) =>
-    client.surfaces.frameRead.query(asked as typeof input)
-  );
+  const run = (asked: FrameReadInput) =>
+    client.surfaces.frameRead.query(asked as typeof input);
+  // A running page keeps its answers between visits (`kept-page-reads.ts`);
+  // never a review surface's (sample or opt-in reads, not the page's own),
+  // and never a read the frame asks with its own `version`: that one wants
+  // the pod's own "unchanged".
+  if (kept && surface.kind !== "cell-version" && !("version" in params)) {
+    return kept.read(input as FrameReadInput, run);
+  }
+  return cachedFrameRead(cache, input as FrameReadInput, run);
 }
 
 /**
@@ -228,13 +253,23 @@ export function frameReadFor(
   client: BridgeClient,
   surface: FrameSurface | null | undefined,
   lens: FrameReadLens,
-  cache?: FrameReadCache | null
+  cache?: FrameReadCache | null,
+  kept?: KeptPageReads | null
 ): FrameRead {
   if (!surface) {
     return async () => {
       throw new Error(CELL_FRAME_NO_READS);
     };
   }
-  return (op, params, load) =>
-    readThroughFrameDoor(client, surface, op, params, lens, cache, load);
+  return (op, params, load, asked) =>
+    readThroughFrameDoor(
+      client,
+      surface,
+      op,
+      params,
+      asked?.podWide ? { ...lens, podWide: true } : lens,
+      cache,
+      load,
+      kept
+    );
 }

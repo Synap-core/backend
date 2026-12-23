@@ -636,7 +636,7 @@ describe("the turn's other doors, under the founder's REAL grants", () => {
     const body = await refused(
       await call("GET", `/threads/${randomUUID()}/context`)
     );
-    expect(body.code).toBe("GRANT_DOOR_UNSUPPORTED");
+    expect(body.code).toBe("GRANT_PERMISSION_MISSING");
     expect(body.missing).toEqual(
       expect.arrayContaining(["channel.read", "document.read"])
     );
@@ -656,7 +656,7 @@ describe("the turn's other doors, under the founder's REAL grants", () => {
     "%s %s is refused and names what would open it",
     async (method, path, needs) => {
       const body = await refused(await call(method, path));
-      expect(body.code).toBe("GRANT_DOOR_UNSUPPORTED");
+      expect(body.code).toBe("GRANT_PERMISSION_MISSING");
       expect(body.missing).toEqual(expect.arrayContaining([...needs]));
       expect(body.error).toContain("refusal, not an empty answer");
     }
@@ -676,7 +676,12 @@ describe("the turn's other doors, under the founder's REAL grants", () => {
     "%s stays refused to the bounded turn",
     async (path) => {
       const body = await refused(await call("GET", path));
-      expect(body.code).toBe("GRANT_DOOR_UNSUPPORTED");
+      // The code follows `missing`: a dead end only when nothing is named.
+      expect(body.code).toBe(
+        body.missing?.length
+          ? "GRANT_PERMISSION_MISSING"
+          : "GRANT_DOOR_UNSUPPORTED"
+      );
     }
   );
 
@@ -686,9 +691,14 @@ describe("the turn's other doors, under the founder's REAL grants", () => {
       setCeiling(["entity.*.read", "entity.*.create", "entity.*.update"], null)
     );
 
-    it("the kinds catalog is refused (its counts would reach space B)", async () => {
-      const body = await refused(await call("GET", "/discover?summary=true"));
-      expect(body.code).toBe("GRANT_DOOR_UNSUPPORTED");
+    // Founder decision D3 (pod session 171ed5f8): the schema door is admitted
+    // to a fenced grant and the ROUTE narrows what it answers to the space the
+    // grant reaches (`discoverGrantReach`: its kinds, counted over its floor,
+    // never space B's). This probe stubs the route, so it can only show the
+    // door admits; the narrowing is `discover-schema.pglite.test.ts`'s.
+    it("the kinds catalog is admitted; the route narrows it to space A", async () => {
+      const res = await call("GET", "/discover?summary=true");
+      expect(res.status, await res.text()).toBe(200);
     });
 
     it("the provider credentials still ride the turn", async () => {

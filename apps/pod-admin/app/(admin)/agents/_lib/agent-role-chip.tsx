@@ -4,11 +4,11 @@
  * An agent's role, as a chip that opens its home in Permissions › Roles
  * (polish rule 5: one home per object; everywhere else a read-only chip that
  * opens it). The role and its words are Permissions' (`heldRoleLabel`,
- * `roleHref`, lane W3): "Standard" here is "Standard" there, a built-in
- * role held by value included; only a custom one held by value says "Same
- * access as …". Access that
- * equals no role reads "Custom" and opens the roles list. Nothing known
- * draws nothing.
+ * `roleHref`, lane W3): "Normal" here is "Normal" there, a built-in role
+ * held by value included; a role it was given and that has moved since
+ * keeps its name, "Normal · customised" or "Normal · narrowed" (T2); only a
+ * custom one held by value says "Same access as …". Access that equals no
+ * role reads "Custom" and opens the roles list. Nothing known draws nothing.
  */
 
 import { LockKeyhole } from "lucide-react";
@@ -16,6 +16,7 @@ import Link from "next/link";
 import { navHref } from "../../../../lib/console-nav";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { heldRoleLabel, roleHref, roleLine } from "../../../_lib/access/roles";
+import { DoorChip } from "../../../_lib/object/door-chip";
 import { ACCESS_CATALOGS } from "../../../_lib/access/copy";
 import { andList, areaWord } from "../../../_lib/access/access-view";
 import { useRolesData } from "../../permissions/_lib/use-roles";
@@ -55,14 +56,13 @@ export function AgentRoleChip({
   const href =
     face.kind === "role" ? roleHref(face.role.id) : navHref("permRoles");
   return (
-    <Link
+    <DoorChip
       href={href}
-      aria-label={t("role.open", { role: word })}
-      className={`${className} h-6 items-center gap-1 rounded-md px-2 text-[12px] text-foreground/80 ring-1 ring-inset ring-foreground/12 hover:bg-content2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40`}
-    >
-      <LockKeyhole aria-hidden className="h-3 w-3 text-foreground/50" />
-      {word}
-    </Link>
+      Icon={LockKeyhole}
+      label={word}
+      ariaLabel={t("role.open", { role: word })}
+      className={className}
+    />
   );
 }
 

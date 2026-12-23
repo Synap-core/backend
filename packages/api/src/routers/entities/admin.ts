@@ -8,6 +8,7 @@
 import { z } from "zod";
 import { archiveObjectChannels } from "../../services/comments/object-channel.js";
 import { reclaimableDocumentIds } from "../../utils/entity-reclaimable-documents.js";
+import { purgeEntityForGood } from "../../services/entities/purge-entity.js";
 import { podAdminProcedure } from "../../trpc.js";
 import {
   db,
@@ -32,6 +33,10 @@ export const adminProcs = {
         workspaceId: z.union([z.string().uuid(), z.null()]).optional(),
         profileSlug: z.string().optional(),
         search: z.string().optional(),
+        /** Only records in this lifecycle stage (the kind's declared status key). */
+        status: z.string().min(1).optional(),
+        /** `updated` (default) or `created`: a kind's "Came in lately" reads newest created. */
+        sort: z.enum(["updated", "created"]).default("updated"),
         limit: z.number().int().min(1).max(200).default(50),
         offset: z.number().int().min(0).default(0),
       })
@@ -47,6 +52,10 @@ export const adminProcs = {
 
       if (input.profileSlug) {
         conditions.push(eq(entities.type, input.profileSlug));
+      }
+
+      if (input.status) {
+        conditions.push(eq(entities.status, input.status));
       }
 
       if (input.search && input.search.trim().length > 0) {
@@ -68,13 +77,18 @@ export const adminProcs = {
 
       const rows = await db.query.entities.findMany({
         where: and(...conditions),
-        orderBy: [desc(entities.updatedAt)],
+        orderBy: [
+          input.sort === "created"
+            ? desc(entities.createdAt)
+            : desc(entities.updatedAt),
+        ],
         limit: input.limit,
         offset: input.offset,
         columns: {
           id: true,
           title: true,
           preview: true,
+          status: true,
           type: true,
           workspaceId: true,
           userId: true,
@@ -110,6 +124,8 @@ export const adminProcs = {
           id: r.id,
           title: r.title,
           preview: r.preview,
+          /** The record's lifecycle stage key; null when its kind declares none. */
+          status: r.status ?? null,
           profileSlug: r.type,
           workspaceId: r.workspaceId,
           workspaceName: r.workspaceId
@@ -155,41 +171,11 @@ export const adminProcs = {
   adminDelete: podAdminProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ input }) => {
-      const database = await getDb();
-      const [deleted] = await database
-        .delete(entities)
-        .where(eq(entities.id, input.id))
-        .returning({
-          id: entities.id,
-          type: entities.type,
-          documentId: entities.documentId,
-          // Needed for the source-file half of the cascade — a provenance blob
-          // lives in `properties.sourceFileDocumentId`, NOT in `document_id`.
-          properties: entities.properties,
-          // …and the media-copy half (`systemData.media`), owner-locked.
-          userId: entities.userId,
-          systemData: entities.systemData,
-        });
+      // The one permanent-delete body, shared with the `entity/purge`
+      // approval (an AI's request to delete for good, founder decision 3).
+      const deleted = await purgeEntityForGood(input.id);
       if (!deleted) {
         throw new TRPCError({ code: "NOT_FOUND", message: "Entity not found" });
-      }
-      // Its conversation outlives it, archived (Documents v2).
-      await archiveObjectChannels("entity", [deleted.id]);
-      // B1: a HARD delete reclaims EVERY document row the entity owned + ALL
-      // their storage objects (current content + every version snapshot).
-      // Resolving only `entities.document_id` missed the source-file document
-      // whenever the entity already had a body — object AND `documents` row
-      // survived the entity permanently. `ownedDocumentIds` is the one reader
-      // of that key (it lives beside its writer). The entity row is already
-      // gone, so we pass the captured ids directly.
-      {
-        const bodyService = new EntityBodyService(database, eventRepository);
-        for (const documentId of await reclaimableDocumentIds(
-          database,
-          deleted
-        )) {
-          await bodyService.deleteBody({ documentId });
-        }
       }
       console.log(
         `[pod-admin] adminDelete: entity ${deleted.id} (type=${deleted.type}) permanently deleted`

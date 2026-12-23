@@ -20,11 +20,15 @@ import {
   declaredProfilePresentation,
   setProfilePresentation,
 } from "../repositories/profile-repository.js";
-import { type ProfileScope } from "../schema/profiles.js";
+import { ProfileScope } from "../schema/profiles.js";
 import { resolveProfileForApply } from "./resolve-profile-for-apply.js";
 import { SYSTEM_PROFILE_SLUGS } from "./ensure-system-profiles.js";
 import { resolvePropertyTargetProfiles } from "./resolve-property-target-profiles.js";
 import { resolvePropertyRelationDefs } from "./resolve-property-relation-defs.js";
+import {
+  applyTemplatePropertyRoles,
+  emptyTemplatePropertyRolesReport,
+} from "./apply-template-property-roles.js";
 import { normalizeProfileScope } from "./normalize-profile-scope.js";
 import {
   declareLifecycle,
@@ -126,6 +130,119 @@ export interface CreateFromDefinitionOptions {
    * from the DB) and execution continues from the first incomplete step.
    */
   resumeFrom?: ResumeState;
+  /**
+   * Profiles the definition's workspace dependencies declare (transitively),
+   * from their templates — see `withDependencyProfileReferences`. A slug the
+   * definition references but does not declare resolves when one of them
+   * declares it POD-WIDE (`scope: shared`): the publish rule for a `require`d
+   * base (`collectBaseProfileSlugs`). Absent ⇒ declared + system slugs only.
+   */
+  dependencyProfiles?: ReadonlyArray<DependencyProfileDeclaration>;
+}
+
+/** One profile as a dependency's template declares it. */
+export type DependencyProfileDeclaration = NonNullable<
+  WorkspaceDefinitionInput["profiles"]
+>[number];
+
+/**
+ * Add a REFERENCE declaration for each slug the definition references (view
+ * scope, seed, entityLink) without declaring it, when one of its dependencies
+ * declares that slug pod-wide: `{ slug, displayName, scope, entityScope,
+ * profileKind, properties: [] }`, the dependency's identity with no body. It
+ * is exactly what a template author writes by hand for a kind it borrows
+ * (crm's `audience`), so the create loop resolves it through the ONE dedup
+ * door (`resolveProfileForApply`: the dependency's live row reused and granted
+ * to the new space — shared kinds are grant-gated) and its links land in
+ * `profileMap` like any declared slug. Widening the cross-reference check
+ * alone would turn the 422 into a link step that cannot find the profile.
+ *
+ * Only a POD-WIDE declaration crosses: a `require`d base is its own workspace,
+ * and a kind private to it (`scope: workspace`) is unreachable from another
+ * space (the publish rule's `podWideOnly`). A slug no dependency declares
+ * pod-wide is left alone, and still refused.
+ */
+export function withDependencyProfileReferences(
+  def: WorkspaceDefinitionInput,
+  dependencyProfiles: ReadonlyArray<DependencyProfileDeclaration> = []
+): WorkspaceDefinitionInput {
+  if (dependencyProfiles.length === 0) return def;
+  const references: DependencyProfileDeclaration[] = [];
+  for (const slug of unresolvedProfileReferences(def)) {
+    const declared = dependencyProfiles.find(
+      (p) =>
+        p.slug === slug &&
+        normalizeProfileScope(p.scope) === ProfileScope.SHARED
+    );
+    if (!declared) continue;
+    references.push({
+      slug,
+      displayName: declared.displayName || slug,
+      scope: declared.scope,
+      ...(declared.entityScope ? { entityScope: declared.entityScope } : {}),
+      ...(declared.profileKind ? { profileKind: declared.profileKind } : {}),
+      properties: [],
+    });
+  }
+  if (references.length === 0) return def;
+  return { ...def, profiles: [...(def.profiles ?? []), ...references] };
+}
+
+/**
+ * Slugs the definition references (view scopes, seeds, entityLinks) that are
+ * neither declared in it nor system profiles — the ones the cross-reference
+ * check would refuse unless something outside the definition resolves them.
+ */
+export function unresolvedProfileReferences(
+  def: WorkspaceDefinitionInput
+): string[] {
+  // A definition the schema refuses borrows nothing: its arrays cannot be
+  // read, and the schema check reports it (this runs before that check).
+  if (!WorkspaceDefinitionSchema.safeParse(def).success) return [];
+  const declared = new Set((def.profiles ?? []).map((p) => p.slug));
+  return [...referencedProfileSlugs(withSeedAlias(def))].filter(
+    (s) => !declared.has(s) && !SYSTEM_PROFILE_SLUGS.has(s)
+  );
+}
+
+/**
+ * The SYSTEM profiles the definition references (view scope, seed, entityLink)
+ * without declaring them, resolved to their rows BEFORE the workspace row is
+ * written (Synap report c2ba1917). The cross-reference check and the preflight
+ * both treat a system slug as resolved ("every pod seeds it"), but the create
+ * loop fills `profileMap` from the declared profiles only, so the official
+ * `operations` (company, person, deal), `finance` (company, person) and
+ * `content-os` (file) threw "Profile slug 'company' was not found in
+ * profileMap after profile creation — this is a bug" at the relations step,
+ * after writing an empty space. Read through the same lens the reconcile
+ * resolves an undeclared slug with (`getBySlug(s)ForWorkspace`: a system row is
+ * visible from every workspace). A system slug the pod does not carry is a
+ * failure HERE, before any write — never a half-built space.
+ */
+async function resolveUndeclaredSystemProfiles(
+  def: WorkspaceDefinitionInput,
+  workspaceId: string,
+  label: string
+): Promise<Record<string, string>> {
+  const declared = new Set((def.profiles ?? []).map((p) => p.slug));
+  const slugs = [...referencedProfileSlugs(def)].filter(
+    (s) => !declared.has(s) && SYSTEM_PROFILE_SLUGS.has(s)
+  );
+  if (slugs.length === 0) return {};
+  const found = await new ProfileRepository(
+    await getDb()
+  ).getBySlugsForWorkspace(slugs, workspaceId);
+  const missing = slugs.filter((s) => !found.has(s));
+  if (missing.length > 0) {
+    throw new Error(
+      `Definition validation failed for '${label}': system profile${missing.length > 1 ? "s" : ""} ${missing
+        .map((s) => `'${s}'`)
+        .join(
+          ", "
+        )} not found on this pod (seeded at boot by ensureSystemProfiles)`
+    );
+  }
+  return Object.fromEntries(slugs.map((s) => [s, found.get(s)!.id]));
 }
 
 // ─── Definition validation ────────────────────────────────────────────────────
@@ -439,6 +556,28 @@ export interface WorkspacePreflightReport {
 export interface PreflightComposeTarget {
   workspaceId?: string;
   baseProfileSlugs?: Iterable<string>;
+  /**
+   * The base the dependency step will CREATE from its template (not installed
+   * yet: the bottom of the compose chain). The apply builds it through the
+   * create door, whose cross-reference check refuses it with a 422; the
+   * preflight runs that same check on it (with the base's own
+   * `dependencyProfiles`), so an ok:true can no longer precede that refusal.
+   */
+  baseDefinition?: {
+    label: string;
+    definition: WorkspaceDefinitionInput;
+    dependencyProfiles?: ReadonlyArray<DependencyProfileDeclaration>;
+  };
+}
+
+/** Some templates use `seedEntities` instead of `suggestedEntities`. */
+function withSeedAlias(
+  def: WorkspaceDefinitionInput
+): WorkspaceDefinitionInput {
+  return {
+    ...def,
+    suggestedEntities: def.suggestedEntities ?? def.seedEntities,
+  };
 }
 
 /** Every profile slug a definition REFERENCES (view scopes, seeds, entityLinks). */
@@ -462,16 +601,21 @@ export async function preflightWorkspaceFromDefinition(opts: {
   userId: string;
   /** Set when the apply COMPOSES (see `PreflightComposeTarget`). */
   composeTarget?: PreflightComposeTarget;
+  /**
+   * The create door's `dependencyProfiles`. Ignored on a compose apply: it
+   * reconciles onto the base and resolves an undeclared slug through that
+   * workspace's lens only (`PreflightComposeTarget`).
+   */
+  dependencyProfiles?: ReadonlyArray<DependencyProfileDeclaration>;
 }): Promise<WorkspacePreflightReport> {
   const { userId } = opts;
   const { randomUUID } = await import("crypto");
 
-  // Same field-alias normalization the create door applies.
-  const definition: WorkspaceDefinitionInput = {
-    ...opts.definition,
-    suggestedEntities:
-      opts.definition.suggestedEntities ?? opts.definition.seedEntities,
-  };
+  // Same normalization the create door applies (aliases, then references).
+  const definition = withDependencyProfileReferences(
+    withSeedAlias(opts.definition),
+    opts.composeTarget ? [] : opts.dependencyProfiles
+  );
 
   const report: WorkspacePreflightReport = {
     dryRun: true,
@@ -521,7 +665,19 @@ export async function preflightWorkspaceFromDefinition(opts: {
     }
   }
 
-  const crossRef = collectCrossRefErrors(definition, externallyResolved);
+  const base = opts.composeTarget?.baseDefinition;
+  const crossRef = [
+    ...collectCrossRefErrors(definition, externallyResolved),
+    // The compose base's create, checked as the create door checks it.
+    ...(base
+      ? collectCrossRefErrors(
+          withDependencyProfileReferences(
+            withSeedAlias(base.definition),
+            base.dependencyProfiles
+          )
+        ).map((e) => `Compose base '${base.label}': ${e}`)
+      : []),
+  ];
   if (crossRef.length > 0) {
     report.validationErrors = crossRef;
     return report; // slugs referenced don't exist — resolution would double-report
@@ -631,12 +787,13 @@ export async function createWorkspaceFromDefinition(
   const { randomUUID } = await import("crypto");
 
   // ── Normalize definition: resolve field aliases ───────────────────────────────
-  // Some templates use `seedEntities` instead of `suggestedEntities` — merge them.
-  const definition: WorkspaceDefinitionInput = {
-    ...opts.definition,
-    suggestedEntities:
-      opts.definition.suggestedEntities ?? opts.definition.seedEntities,
-  };
+  // Some templates use `seedEntities` instead of `suggestedEntities` — merge
+  // them. Then the kinds borrowed from dependencies become reference
+  // declarations (`withDependencyProfileReferences`), before validation.
+  const definition = withDependencyProfileReferences(
+    withSeedAlias(opts.definition),
+    opts.dependencyProfiles
+  );
 
   // ── Validate before touching the DB ─────────────────────────────────────────
   const templateLabel = templateName ?? packageSlug ?? "unnamed";
@@ -647,6 +804,12 @@ export async function createWorkspaceFromDefinition(
 
   const isResume = !!resumeFrom;
   const workspaceId = isResume ? resumeFrom!.workspaceId : randomUUID();
+  // Before the first write: the system kinds linked without being declared.
+  const undeclaredSystemProfiles = await resolveUndeclaredSystemProfiles(
+    definition,
+    workspaceId,
+    templateLabel
+  );
   /** Steps that already completed in a previous run (resume only). */
   const priorSteps = new Set(isResume ? resumeFrom!.completedSteps : []);
   const stepDone = (step: string) => priorSteps.has(step);
@@ -942,8 +1105,10 @@ export async function createWorkspaceFromDefinition(
   }
   onProgress?.("member", 15, "Member ready");
 
-  // 3. Create profiles and collect slug → id mapping
-  const profileMap: Record<string, string> = {};
+  // 3. Create profiles and collect slug → id mapping. The system kinds the
+  // definition links without declaring are in it from the start (read above);
+  // the loop below adds the declared ones.
+  const profileMap: Record<string, string> = { ...undeclaredSystemProfiles };
   const profileRepo = new ProfileRepository(dbConn);
   const propDefRepo = new PropertyDefRepository(dbConn);
   const profilePropRepo = new ProfilePropertyRepository(dbConn);
@@ -981,6 +1146,7 @@ export async function createWorkspaceFromDefinition(
           inputType: pd.uiHints?.inputType,
           placeholder: pd.uiHints?.placeholder,
           enumValues: pd.constraints?.enum,
+          role: pd.role,
           constraints: pd.constraints,
         }));
       // The lifecycle's options are authored ONCE, on the profile; fold them
@@ -1094,7 +1260,7 @@ export async function createWorkspaceFromDefinition(
             // promotion impossible in the first place.
             scope: resolution!.createScope as ProfileScope,
             // Template-declared entity visibility. `undefined` ⇒ repo default
-            // `"workspace"` (unchanged for templates that don't declare it).
+            // (`resolveEntityScope`): `"pod"` for a kind, `"workspace"` for a role.
             entityScope: profile.entityScope,
             workspaceId,
             userId,
@@ -1285,6 +1451,34 @@ export async function createWorkspaceFromDefinition(
           );
         }
       }
+      // The fields' ROLES (founder decision D1), after the lifecycle so a
+      // `status` field is already it. Fill-only on a reused profile; a
+      // refusal is logged, never fatal (the reconcile reports it).
+      const roles = emptyTemplatePropertyRolesReport();
+      try {
+        await applyTemplatePropertyRoles(
+          dbConn,
+          {
+            profileId: created!.id,
+            profileSlug: profile.slug,
+            properties: resolvedProperties ?? [],
+            lifecycleProperty: profile.lifecycle?.property ?? null,
+            keepExisting: profileIsReused,
+          },
+          roles
+        );
+      } catch (err) {
+        logger.warn(
+          { slug: profile.slug, err },
+          "Property roles not applied — reconcile will retry"
+        );
+      }
+      if (roles.refused.length > 0 || roles.kept.length > 0) {
+        logger.warn(
+          { slug: profile.slug, refused: roles.refused, kept: roles.kept },
+          "Some template property roles were not applied"
+        );
+      }
     }
     completedSteps.push("profiles");
     onProgress?.("profiles", 25, "Profiles ready");
@@ -1324,8 +1518,9 @@ export async function createWorkspaceFromDefinition(
       const sourceProfileId = profileMap[link.sourceProfileSlug];
       const targetProfileId = profileMap[link.targetProfileSlug];
       if (!sourceProfileId || !targetProfileId) {
-        // Validation already caught missing slugs; this handles slugs that resolved
-        // to system profiles not yet in profileMap (shouldn't happen post-validation).
+        // Validation caught unknown slugs and the undeclared system kinds were
+        // resolved before the workspace row; a slug still missing here is a
+        // declared profile the loop skipped (a profileKind conflict).
         await handleStepError(
           `relations[${link.sourceProfileSlug}->${link.targetProfileSlug}]`,
           new Error(

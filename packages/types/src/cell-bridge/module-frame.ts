@@ -34,6 +34,8 @@ import {
 } from "../renderables/renderer-bundle.js";
 import type { Locale } from "../i18n/locale.js";
 import type { CellFrameProposed } from "./proposed-input.js";
+import type { CellFrameViewNarrow } from "./read-ops.js";
+import type { CellFrameHostInset, CellFramePlacement } from "./page-cell.js";
 import {
   frameTokensWithBrand,
   type SurfaceContextAnchor,
@@ -139,6 +141,14 @@ export interface CellFrameInitContext {
   goalId?: string | null;
   /** The host's filters on what the frame shows. */
   filters?: Record<string, unknown>;
+  /**
+   * Frame contract 55: the host's search and stage filter on the view the
+   * frame draws. They narrow the saved view (the pod ANDs them onto its
+   * stored filters), never replace it. A later change arrives as a
+   * `synap:update` carrying `context.narrow`, never as a second init.
+   * Absent: no narrowing.
+   */
+  narrow?: CellFrameViewNarrow;
   /** The project's brand; its CSS is already in the frame's tokens. */
   brand?: SurfaceContextBrand | null;
   /**
@@ -148,6 +158,28 @@ export interface CellFrameInitContext {
    * the frame is answered denied. Absent: the frame draws the object as it is.
    */
   proposed?: CellFrameProposed;
+  /**
+   * Frame contract 37 (`page-cell.ts`): sent ONLY to a cell that declared
+   * `presentation: page` (it IS the object's page, the host draws none
+   * around it). Where the host placed it: `side` (the beside panel) or
+   * `page` (the whole window). Absent: an older host, or not a page cell.
+   */
+  placement?: CellFramePlacement;
+  /**
+   * Frame contract 37: the CSS px the host's overlaid window controls take
+   * at the start and the end of the page cell's top row; the cell pads its
+   * header by them, so the person sees one header. Absent: pad nothing.
+   */
+  hostInset?: CellFrameHostInset;
+  /**
+   * Frame contract 48: the frame contract this host answers
+   * (`CELL_BRIDGE_CONTRACT_VERSION`), stamped on every init by the shared
+   * frame host (`createCellFrameHost`). A frame reads it before it asks for
+   * what a newer contract added (the base kit through the module door,
+   * `FRAME_BASE_KIT_MIN_CONTRACT`), so an older host is told at once, never
+   * after a timeout. Absent: a host before 48.
+   */
+  hostContract?: number;
 }
 
 const BASE64 =
@@ -378,6 +410,8 @@ export interface CellModuleFrameInput {
   hostModules: CellFrameModuleInputs;
   /** The project's brand CSS (`SurfaceContext.brand.css`), written after the host's tokens. */
   brandCss?: string | null;
+  /** The person's theme CSS (`themeFrameCss`), written between the host's tokens and the brand. */
+  themeCss?: string | null;
   /**
    * Hand the command bar's chord (⌘K / Ctrl+K) to the host (`synap:hotkey`,
    * `frame-hotkeys.ts`). Off by default: only a host that opens its bar on
@@ -473,8 +507,13 @@ export function buildCellModuleFrameSrcdoc(
     input.review ? [] : (input.externalHosts ?? [])
   );
   const htmlAttributes = input.themeAttributes ?? `data-theme="${theme}"`;
-  // The host's tokens, then the brand's (`<\/` cannot end the element).
-  const tokens = frameTokensWithBrand(hostModules.tokensCss, input.brandCss);
+  // The host's tokens, the person's theme, then the brand's
+  // (`frameTokensWithBrand`; `<\/` cannot end the element).
+  const tokens = frameTokensWithBrand(
+    hostModules.tokensCss,
+    input.brandCss,
+    input.themeCss
+  );
 
   return `<!DOCTYPE html>
 <html ${htmlAttributes}>

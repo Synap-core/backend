@@ -17,12 +17,18 @@ import { z } from "zod";
 import {
   and,
   drizzleSql,
+  eq,
+  GENERAL_SPACE_NAMES,
+  GENERAL_SPACE_TYPE,
+  GENERAL_SPACE_VISIBILITY,
   getDb,
+  inArray,
   isNull,
   podCpAuthHeaders,
   readControlPlaneLink,
   workspaces,
 } from "@synap/database";
+import { projects, tools } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
 import { listWorkspaceTemplates } from "@synap-core/workspace-templates";
 import { presenceWaysIn } from "@synap-core/types/presence";
@@ -30,6 +36,11 @@ import type {
   StartFacts,
   StartValues,
 } from "@synap-core/types/onboarding/start";
+import { AccessContext, scopedDb } from "../access/index.js";
+import {
+  toolNotMethodRowWhere,
+  toolNotRetiredWhere,
+} from "./tools/visibility.js";
 import { presenceFactorCounts } from "./presence/proof.js";
 import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
 
@@ -100,6 +111,14 @@ export function isStartDue(input: {
   return false; // completed, dismissed
 }
 
+/**
+ * The spaces a person made or chose: not archived, not a system space, and not the
+ * plain General space every fresh pod is born with (`ensureGeneralSpace`: founder,
+ * 17 Dec 2026, "so a first save never fails"; it stays plain, 20 Dec). Counting it
+ * made a fresh pod read as "already has spaces", so onboarding never started.
+ * General is found by what `ensureGeneralSpace` inserts (`GENERAL_SPACE_NAMES`,
+ * type, pod-visible), not by a `systemSlug`: a system space is hidden elsewhere.
+ */
 export async function countNonSystemSpaces(): Promise<number> {
   const db = await getDb();
   const [row] = await db
@@ -109,7 +128,8 @@ export async function countNonSystemSpaces(): Promise<number> {
       and(
         isNull(workspaces.archivedAt),
         isNull(workspaces.systemSlug),
-        drizzleSql`${workspaces.settings}->>'systemSlug' is null`
+        drizzleSql`${workspaces.settings}->>'systemSlug' is null`,
+        drizzleSql`not coalesce(${inArray(workspaces.name, [...GENERAL_SPACE_NAMES])} and ${workspaces.workspaceType} = ${GENERAL_SPACE_TYPE} and ${workspaces.settings}->>'workspaceVisibility' = ${GENERAL_SPACE_VISIBILITY}, false)`
       )
     );
   return row?.n ?? 0;
@@ -250,9 +270,48 @@ export async function gatherStartFacts(input: {
   } catch (err) {
     logger.warn({ err }, "could not count the owner's ways in");
   }
+  // Tools and projects, through the access layer's own predicates (the same
+  // floors `tools.list` and `projects.list` apply), never raw cross-scope
+  // SQL. A failed read is null, never 0: an EMPTY pod and a FAILED read are
+  // different facts, and only a count above zero marks a step done.
+  const access = AccessContext.from({ userId: input.userId });
+  const db = await getDb();
+  let toolsInstalled: number | null = null;
+  try {
+    const [row] = await db
+      .select({ n: drizzleSql<number>`count(*)::int` })
+      .from(tools)
+      .where(
+        and(
+          scopedDb(access).predicate(tools),
+          toolNotRetiredWhere(),
+          toolNotMethodRowWhere()
+        )
+      );
+    toolsInstalled = row?.n ?? 0;
+  } catch (err) {
+    logger.warn({ err }, "could not count the tools installed on the pod");
+  }
+  let projectsCount: number | null = null;
+  try {
+    const [row] = await db
+      .select({ n: drizzleSql<number>`count(*)::int` })
+      .from(projects)
+      .where(
+        and(
+          scopedDb(access).predicate(projects),
+          eq(projects.userId, input.userId)
+        )
+      );
+    projectsCount = row?.n ?? 0;
+  } catch (err) {
+    logger.warn({ err }, "could not count the person's projects");
+  }
   return {
     values: input.values,
     waysIn,
+    toolsInstalled,
+    projectsCount,
     journeyStatus: input.journeyStatus,
   };
 }

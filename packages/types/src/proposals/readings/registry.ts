@@ -16,6 +16,8 @@ export const READING_KINDS = [
   "capture",
   "duty",
   "outbound",
+  "release",
+  "personality",
 ] as const;
 export type ReadingKind = (typeof READING_KINDS)[number];
 
@@ -34,6 +36,9 @@ export const PROPOSAL_READINGS: Readonly<Record<string, ReadingKind>> = {
   "entity/import.graph": "capture",
   // An agent's ask to add a duty: the duty itself, from the stored payload.
   "agentDuty/create": "duty",
+  // A computer's ask that an agent already working on it also wear a role
+  // (0530): what the person gives it is that role, read the same way.
+  "agent/wear_role": "duty",
   // An action on the outside world, read as a flow (`./outbound.ts`): a
   // message sent outside and a tool run from the pod's `review.outbound`, a
   // webhook connect and a deploy from the payload the pod stored.
@@ -43,6 +48,14 @@ export const PROPOSAL_READINGS: Readonly<Record<string, ReadingKind>> = {
   "capability.run": "outbound",
   "webhook/inbound_source.connect": "outbound",
   "focus_session/dev.deploy_approval": "outbound",
+  // An agent's ask that a version become the document's next release: the
+  // version and the label it suggests, from the stored payload.
+  "document/release": "release",
+  // An agent's ask to make, change or archive a personality: its text whole,
+  // and for an edit what it was when filed (`./personality.ts`).
+  "personality/create": "personality",
+  "personality/update": "personality",
+  "personality/archive": "personality",
 };
 
 const has = (key: string) => Object.hasOwn(PROPOSAL_READINGS, key);

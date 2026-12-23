@@ -51,6 +51,7 @@ import {
   eq,
   focusSessions,
   lifecycleTransitionOutbox,
+  eventOutbox,
   proposals,
   transitionProposal,
 } from "@synap/database";
@@ -186,7 +187,12 @@ const recipe = (playbookId: string, extra: Record<string, unknown> = {}) => ({
 });
 
 beforeAll(async () => {
-  for (const t of [focusSessions, proposals, lifecycleTransitionOutbox]) {
+  for (const t of [
+    focusSessions,
+    proposals,
+    lifecycleTransitionOutbox,
+    eventOutbox,
+  ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
 }, 120_000);

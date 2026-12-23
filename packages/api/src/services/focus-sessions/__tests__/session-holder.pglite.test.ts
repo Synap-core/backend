@@ -76,6 +76,7 @@ import { attachSessionLiveness } from "../session-list-rows.js";
 import { attachNextMove } from "../session-path-sections.js";
 import { readAgentsForHandoff } from "../../agent-dispatch/agents-for-handoff.js";
 import { needsYouItems, needsYouReason } from "@synap-core/types/units";
+import { resolveCannotRunLine } from "@synap-core/types/vocabulary";
 import { projectContinuationPacket } from "../continuation-packet.js";
 import {
   NOBODY_RUNNING_AFTER_MS,
@@ -495,7 +496,7 @@ describe("the packet's holder", () => {
 });
 
 describe("nobody is running it (0497)", () => {
-  it("the rule: at once when it cannot be woken; after the lease and the claim window when it can; never while a runner serves it", () => {
+  it("the rule: at once when it cannot be woken; after the lease and the claim window when it can, or a runner stamped it awake", () => {
     const handedAt = new Date("2026-12-09T10:00:00Z");
     const at = (ms: number) => new Date(handedAt.getTime() + ms);
     expect(
@@ -515,9 +516,22 @@ describe("nobody is running it (0497)", () => {
         now: at(NOBODY_RUNNING_AFTER_MS),
       })
     ).toEqual(at(NOBODY_RUNNING_AFTER_MS));
+    // A runner's stamp says when a process running the agent last called,
+    // never that a run works THIS session (be72c0ea): as due as can_wake.
     expect(
-      nobodyRunningSince({ wake: "awake", handedAt, now: at(3_600_000) })
+      nobodyRunningSince({
+        wake: "awake",
+        handedAt,
+        now: at(NOBODY_RUNNING_AFTER_MS - 1),
+      })
     ).toBeNull();
+    expect(
+      nobodyRunningSince({
+        wake: "awake",
+        handedAt,
+        now: at(NOBODY_RUNNING_AFTER_MS),
+      })
+    ).toEqual(at(NOBODY_RUNNING_AFTER_MS));
   });
 
   it("surfaces in needs-you: one session-permission row, wait kind agent_not_running, counted", async () => {
@@ -526,7 +540,8 @@ describe("nobody is running it (0497)", () => {
     });
     const mine = sessions.filter((r) => r.id === S_NOBODY_RUNS);
     expect(mine).toHaveLength(1);
-    // S_RUNNER_ENDED's agent is served (awake): its runner takes it, no row.
+    // S_RUNNER_ENDED was handed just now to an agent a runner serves: not
+    // due yet, no row.
     expect(sessions.map((r) => r.id)).not.toContain(S_RUNNER_ENDED);
     // A session with a live run of its agent never waits on the person.
     expect(sessions.map((r) => r.id)).not.toContain(S_RUNNING);
@@ -585,6 +600,297 @@ describe("nobody is running it (0497)", () => {
       await q(`update focus_sessions set started_at = now() where id = $1`, [
         S_NOBODY_RUNS,
       ]);
+    }
+  });
+});
+
+describe("nobody is running it: the SESSION decides, never the agent's served stamp (be72c0ea)", () => {
+  /** An agent on DEVBOX whose runner stamped it 30 s ago: the roster reads it awake. */
+  const stampedAgent = async (name: string) => {
+    const id = randomUUID();
+    await q(
+      `insert into users (id, email, name, user_type, agent_type, created_by_user_id, host_user_id) values ($1, $2, $3, 'agent', 'claude-code', $4, $5)`,
+      [id, `${id}@x.test`, name, OWNER, DEVBOX]
+    );
+    await q(
+      `insert into api_keys (id, user_id, key_type, linked_user_id, is_active, last_used_at, instance_label, worker_served_at, created_at)
+       values ($1, $2, 'hub_inbound', $3, true, $4, 'devbox', $4, now())`,
+      [randomUUID(), id, OWNER, ago(30_000)]
+    );
+    return id;
+  };
+  /** A run of `agent` on `sessionId`, seen just now, in `state`. */
+  const runOf = (sessionId: string, agent: string, state: string) => {
+    const conv = randomUUID();
+    return q(
+      `insert into session_runners (session_id, client_key, user_id, agent_user_id, api_key_id, harness, conversation_id, process_key, state, state_since, state_reported_at, first_seen_at, last_seen_at)
+       values ($1, $2, $3, $4, $5, 'claude-code', $6, '', $7, now(), now(), now(), now())`,
+      [
+        sessionId,
+        `key:${randomUUID()}|conv:claude-code:${conv}`,
+        OWNER,
+        agent,
+        randomUUID(),
+        conv,
+        state,
+      ]
+    );
+  };
+  /** A session handed to `agent` longer ago than the window. */
+  const handedPastWindow = async (agent: string) => {
+    const id = randomUUID();
+    await session(id, { agentIds: [agent] });
+    await q(
+      `update focus_sessions set started_at = now() - make_interval(secs => $2) where id = $1`,
+      [id, NOBODY_RUNNING_AFTER_MS / 1000 + 60]
+    );
+    return id;
+  };
+  const cleanUp = async (ids: string[]) => {
+    for (const id of ids) {
+      await q(`delete from session_runners where session_id = $1`, [id]);
+      await q(`update focus_sessions set status = 'closed' where id = $1`, [
+        id,
+      ]);
+    }
+  };
+  const nobodyRuns = async (id: string) => {
+    const { sessions } = await listSessionsNobodyRuns({
+      userId: OWNER,
+      sessionIds: [id],
+    });
+    return sessions.map((r) => [r.id, r.agentUserId]);
+  };
+
+  it("a session handed to an agent a runner stamped awake, no run of it live anywhere, past the window: the person is told", async () => {
+    // Hermes, 16 Dec 2026: a one-shot run ended, its stamp stayed fresh
+    // (`awake`, nobodyRuns false) while no process ran; the session handed to
+    // it waited 13 minutes and the person saw nothing.
+    const HERMES = await stampedAgent("Hermes");
+    const DONE = randomUUID();
+    await session(DONE, { status: "closed", agentIds: [HERMES] });
+    await runOf(DONE, HERMES, "ended");
+    const S = await handedPastWindow(HERMES);
+    try {
+      expect(await nobodyRuns(S)).toEqual([[S, HERMES]]);
+      expect(await read(S)).toMatchObject({
+        status: "ok",
+        holder: { kind: "person", waitKind: "agent_not_running" },
+      });
+      // A live run of it on the session: somebody runs it, no row.
+      await runOf(S, HERMES, "busy");
+      expect(await nobodyRuns(S)).toEqual([]);
+    } finally {
+      await cleanUp([S, DONE]);
+    }
+  });
+
+  it("its run on the session FINISHED since the hand (ended, verdict done): ready to review, never 'Agent not running' (plan 25a50ba4 L2, finding 78c71db2)", async () => {
+    // Minerve v4, 16 Dec 2026: Hermes ended its run `done` and handed back in
+    // the room; the session read "Agent not running".
+    const HERMES = await stampedAgent("Hermes");
+    const S = await handedPastWindow(HERMES);
+    const finished = async () => {
+      const r = await listSessionsNobodyRuns({
+        userId: OWNER,
+        sessionIds: [S],
+      });
+      return {
+        sessions: r.sessions.map((s) => s.id),
+        finished: r.finished.map((s) => [s.id, s.agentUserId]),
+      };
+    };
+    try {
+      await runOf(S, HERMES, "ended");
+      await q(
+        `update session_runners set verdict = 'done' where session_id = $1`,
+        [S]
+      );
+      expect(await finished()).toEqual({
+        sessions: [],
+        finished: [[S, HERMES]],
+      });
+      expect(await read(S)).not.toMatchObject({
+        holder: { waitKind: "agent_not_running" },
+      });
+      // Its needs-you row: ready to review, naming no agent to start.
+      const { sessions: rows } = await listSessionsWaitingOnYouToRun({
+        userId: OWNER,
+        sessionId: S,
+      });
+      expect(
+        rows.map((r) => {
+          const s = signalFromPermissionSession(r);
+          return [s.target?.id, s.waitKind, s.why, s.notRunningAgent ?? null];
+        })
+      ).toEqual([[S, "try_it", "Ready to review", null]]);
+      // It stopped on something only a person can clear: not a finish.
+      await q(
+        `update session_runners set verdict = 'blocked', verdict_reason = 'a writable sandbox is needed' where session_id = $1`,
+        [S]
+      );
+      expect(await finished()).toEqual({ sessions: [S], finished: [] });
+      // Nobody runs it, and the holder still names the run that DID run and
+      // how it ended, with its reason: the session page's "Who runs it" says
+      // "Last run: blocked", never "Nothing has picked it up" (finding
+      // 86dca58d).
+      expect(await read(S)).toMatchObject({
+        status: "ok",
+        holder: {
+          waitKind: "agent_not_running",
+          agent: { agentUserId: HERMES },
+          runner: {
+            live: false,
+            state: "ended",
+            verdict: "blocked",
+            verdictReason: "a writable sandbox is needed",
+          },
+        },
+      });
+      // Done, but replaced (fenced): not a finish either.
+      await q(
+        `update session_runners set verdict = 'done', fenced_at = now(), fenced_by = 'stop' where session_id = $1`,
+        [S]
+      );
+      expect(await finished()).toEqual({ sessions: [S], finished: [] });
+    } finally {
+      await cleanUp([S]);
+    }
+  });
+
+  it("its run cannot run for a HELD reason (0557): Needs-you says the vocabulary's line with its door, the holder's runner carries the code; a transient code reads 'Agent not running'", async () => {
+    // The pod refused Codex its GitHub pass (GITHUB_PUSH_NOT_GRANTED, 20 Dec
+    // 2026) and the person read only "Agent not running".
+    const HERMES = await stampedAgent("Hermes");
+    const S = await handedPastWindow(HERMES);
+    const row = async () => {
+      const { sessions: rows } = await listSessionsWaitingOnYouToRun({
+        userId: OWNER,
+        sessionId: S,
+      });
+      return rows.map((r) => {
+        const s = signalFromPermissionSession(r);
+        return [s.waitKind, s.why, s.notRunningAgent?.cannotRun ?? null];
+      });
+    };
+    try {
+      await runOf(S, HERMES, "ended");
+      await q(
+        `update session_runners set verdict = 'blocked', verdict_reason = 'GITHUB_PUSH_NOT_GRANTED: not allowed', reason_code = 'GITHUB_PUSH_NOT_GRANTED' where session_id = $1`,
+        [S]
+      );
+      const [nobody] = (
+        await listSessionsNobodyRuns({ userId: OWNER, sessionIds: [S] })
+      ).sessions;
+      expect(nobody?.cannotRun).toBe("GITHUB_PUSH_NOT_GRANTED");
+      expect(await row()).toEqual([
+        [
+          "agent_not_running",
+          resolveCannotRunLine({ code: "GITHUB_PUSH_NOT_GRANTED" }),
+          {
+            code: "GITHUB_PUSH_NOT_GRANTED",
+            door: "pod-admin:settings/review#github-push",
+          },
+        ],
+      ]);
+      // "Who runs it" reads the same code off the holder's runner.
+      expect(await read(S)).toMatchObject({
+        status: "ok",
+        holder: {
+          waitKind: "agent_not_running",
+          runner: { live: false, reasonCode: "GITHUB_PUSH_NOT_GRANTED" },
+        },
+      });
+      // A transient code (never written by the pod, here by hand): nothing
+      // held, the row reads "Agent not running" with no door.
+      await q(
+        `update session_runners set reason_code = 'GITHUB_MINT_FAILED' where session_id = $1`,
+        [S]
+      );
+      expect(await row()).toEqual([
+        ["agent_not_running", "Agent not running", null],
+      ]);
+      // Replaced (fenced): its held reason is that run's, not the session's.
+      await q(
+        `update session_runners set reason_code = 'GITHUB_PUSH_NOT_GRANTED', fenced_at = now(), fenced_by = 'stop' where session_id = $1`,
+        [S]
+      );
+      expect(await row()).toEqual([
+        ["agent_not_running", "Agent not running", null],
+      ]);
+    } finally {
+      await cleanUp([S]);
+    }
+  });
+
+  it("a run that said `done` AFTER its last call is dated by that end report: a hand made in between hides no finish (review of #2197)", async () => {
+    // The end report stamps state_since / state_reported_at, never
+    // last_seen_at (`reportRunnerState`): session 29995a71's done run was last
+    // seen at 14:29:21 and said done at 14:29:53.
+    const HERMES = await stampedAgent("Hermes");
+    const S = await handedPastWindow(HERMES);
+    const handedSecsAgo = NOBODY_RUNNING_AFTER_MS / 1000 + 60;
+    const runEnding = (reportedSecsAgo: number) =>
+      q(
+        `insert into session_runners (session_id, client_key, user_id, agent_user_id, api_key_id, harness, conversation_id, process_key, state, state_since, state_reported_at, verdict, first_seen_at, last_seen_at)
+         values ($1, $2, $3, $4, $5, 'claude-code', $6, '', 'ended', now() - make_interval(secs => $7), now() - make_interval(secs => $7), 'done', now() - make_interval(secs => $8), now() - make_interval(secs => $8))`,
+        [
+          S,
+          `key:${randomUUID()}|conv:claude-code:${S}`,
+          OWNER,
+          HERMES,
+          randomUUID(),
+          S,
+          reportedSecsAgo,
+          // Last CALL a minute before the hand.
+          handedSecsAgo + 60,
+        ]
+      );
+    const read2 = async () => {
+      const r = await listSessionsNobodyRuns({
+        userId: OWNER,
+        sessionIds: [S],
+      });
+      return {
+        sessions: r.sessions.map((s) => s.id),
+        finished: r.finished.map((s) => s.id),
+      };
+    };
+    try {
+      // Its end report came AFTER the hand: it finished the handed work.
+      await runEnding(handedSecsAgo - 30);
+      expect(await read2()).toEqual({ sessions: [], finished: [S] });
+      // Both its last call and its end before the hand: a new run is owed.
+      await q(`delete from session_runners where session_id = $1`, [S]);
+      await runEnding(handedSecsAgo + 30);
+      expect(await read2()).toEqual({ sessions: [S], finished: [] });
+    } finally {
+      await cleanUp([S]);
+    }
+  });
+
+  it("an agent stamped awake that a run is on now, on ANOTHER session, is busy, not gone: no row until that run ends (review of #2033)", async () => {
+    // A worker runs one session at a time (`--max-parallel 1`): busy on A, it
+    // takes B after. B has no live run of its own, yet nothing waits on the
+    // person.
+    const SVC = await stampedAgent("Codex service");
+    const A = randomUUID();
+    await session(A, { agentIds: [SVC] });
+    await runOf(A, SVC, "busy");
+    const B = await handedPastWindow(SVC);
+    try {
+      expect(await nobodyRuns(B)).toEqual([]);
+      expect(await read(B)).not.toMatchObject({
+        holder: { waitKind: "agent_not_running" },
+      });
+      // Its run on A ends: only the stamp is left, and B waits on the person.
+      await q(
+        `update session_runners set state = 'ended' where session_id = $1`,
+        [A]
+      );
+      expect(await nobodyRuns(B)).toEqual([[B, SVC]]);
+    } finally {
+      await cleanUp([A, B]);
     }
   });
 });
@@ -1160,6 +1466,39 @@ describe("nobody is running it: the header names the agent the Inbox names", () 
           agent: { agentUserId: STALE },
           // PAUSED_A's runner is never shown as STALE's.
           runner: null,
+        },
+      });
+      // STALE DID run here, and ended blocked: the header tells THAT run
+      // (STALE's own newest runner), never "nothing picked it up" and never
+      // PAUSED_A's run (finding 86dca58d, review of #2197).
+      await q(
+        `insert into session_runners (session_id, client_key, user_id, agent_user_id, api_key_id, harness, conversation_id, process_key, state, state_since, state_reported_at, verdict, verdict_reason, first_seen_at, last_seen_at)
+         values ($1, $2, $3, $4, $5, 'codex', 'conv-stale', 'mac-s:2:2', 'ended', now() - interval '20 minutes', now() - interval '20 minutes', 'blocked', 'a writable sandbox is needed', now() - interval '30 minutes', now() - interval '21 minutes')`,
+        [
+          S,
+          `key:${randomUUID()}|conv:codex:conv-stale`,
+          OWNER,
+          STALE,
+          randomUUID(),
+        ]
+      );
+      expect(
+        (
+          await listSessionsNobodyRuns({ userId: OWNER, sessionIds: [S] })
+        ).sessions.map((s) => s.agentUserId)
+      ).toEqual([STALE]);
+      expect(await read(S)).toMatchObject({
+        status: "ok",
+        holder: {
+          waitKind: "agent_not_running",
+          agent: { agentUserId: STALE },
+          runner: {
+            harness: "codex",
+            live: false,
+            state: "ended",
+            verdict: "blocked",
+            verdictReason: "a writable sandbox is needed",
+          },
         },
       });
     } finally {

@@ -136,7 +136,7 @@ vi.mock(
   })
 );
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { getTableConfig, PgDialect, type PgTable } from "drizzle-orm/pg-core";
 import { eq } from "drizzle-orm";
 import * as schema from "@synap/database/schema";
 import { buildHandlers } from "./build.js";
@@ -149,6 +149,7 @@ const USER = randomUUID();
 const AGENT = randomUUID();
 const GMAIL_TOOL = randomUUID();
 
+const DIALECT = new PgDialect();
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
 function ddlFor(table: PgTable): string {
@@ -178,16 +179,20 @@ function ddlFor(table: PgTable): string {
     else if (c.hasDefault && type.endsWith("[]")) def = ` default '{}'`;
     return `"${c.name}" ${type}${pk}${def}`;
   });
-  // The schema's plain unique indexes too: an `on conflict (…)` insert (links'
-  // `idx_links_unique_edge`) needs its target. Partial or expression indexes
-  // are left out; no write here depends on one.
+  // The schema's plain unique indexes too: an `on conflict (…)` insert needs
+  // its target. Links' `idx_links_unique_edge` is partial (ACTIVE links only,
+  // 0535) and the link door's conflict clause names that predicate, so it
+  // keeps it. Other partial or expression indexes are left out; no write here
+  // depends on one.
   const uniques = cfg.indexes.flatMap((idx) => {
     const { unique, where, columns, name } = idx.config;
     const names = columns.map((c) => (c as { name?: unknown }).name);
-    if (!unique || where || !names.every((n) => typeof n === "string"))
-      return [];
+    if (!unique || !names.every((n) => typeof n === "string")) return [];
+    if (where && cfg.name !== "links") return [];
+    const pred = where ? DIALECT.sqlToQuery(where) : null;
+    if (pred && pred.params.length > 0) return [];
     return [
-      `create unique index "${name ?? `${cfg.name}_${names.join("_")}_uidx`}" on "${cfg.name}" (${names.map((n) => `"${n}"`).join(", ")});`,
+      `create unique index "${name ?? `${cfg.name}_${names.join("_")}_uidx`}" on "${cfg.name}" (${names.map((n) => `"${n}"`).join(", ")})${pred ? ` where ${pred.sql}` : ""};`,
     ];
   });
   return [`create table "${cfg.name}" (${cols.join(", ")});`, ...uniques].join(
@@ -347,7 +352,7 @@ describe("a code skill keeps its id and is fixed in place", () => {
     expect(after.rows).toHaveLength(before.rows.length);
   });
 
-  it("01fc187c: update_skill takes code, timeout and tools; held, then applied under the same id and off until turned on again", async () => {
+  it("01fc187c: update_skill takes code, timeout and tools; held, then applied under the same id and still on", async () => {
     const live = await skillRow(skillId);
     expect(live!.code).toBe(PURE);
 
@@ -359,6 +364,8 @@ describe("a code skill keeps its id and is fixed in place", () => {
     });
     expect(reply.status, JSON.stringify(reply)).toBe("proposed");
     expect(reply.skillId).toBe(skillId);
+    expect(live!.approved).toBe(true);
+    expect(reply.note).toMatch(/the approved version stays in use/);
     // Held: the running skill is untouched until the person approves.
     expect(await skillRow(skillId)).toMatchObject({
       code: PURE,
@@ -379,8 +386,8 @@ describe("a code skill keeps its id and is fixed in place", () => {
     expect(await skillRow(skillId)).toMatchObject({
       code: CALLS_GMAIL,
       timeout_seconds: 120,
-      // What it runs changed: it needs turning on again.
-      approved: false,
+      // The person approved this very code: it stays as it was.
+      approved: live!.approved,
     });
     const { rows: edges } = await q<{ to_id: string }>(
       `select to_id from links where from_id = $1 and link_type = 'requires'`,

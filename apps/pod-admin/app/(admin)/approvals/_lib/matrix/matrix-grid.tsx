@@ -18,7 +18,7 @@
 import { ChevronRight, Lock, Pause } from "lucide-react";
 import { useMemo } from "react";
 import {
-  MATRIX_MARKS,
+  matrixMarkMode,
   MATRIX_VERDICTS,
   type AgentMatrix,
   type MatrixCell,
@@ -31,8 +31,8 @@ import {
   type MatrixRow,
 } from "../../../../../lib/agent-matrix/matrix-view-model";
 import { matrixT } from "./copy";
-import { GridFrame } from "./grid-frame";
-import { toneTextClass } from "./mark-tone";
+import { VerdictIcon } from "../../../components/verdict-mark";
+import { GridFrame } from "../../../components/access-grid/grid-frame";
 
 export interface MatrixGridProps {
   matrix: AgentMatrix;
@@ -136,17 +136,13 @@ function CellMark({ cell }: { cell: MatrixCell }) {
   const m = markView(cell);
   return (
     <span aria-hidden className="flex items-center gap-2">
-      <span
-        className={["text-[14px] font-medium", toneTextClass(m.tone)].join(" ")}
-      >
-        {m.glyph}
-      </span>
+      <VerdictIcon mode={m.mode} />
       {cell.mark === "mixed" && (
         <span className="tabular flex gap-1.5 text-[11px] text-foreground/65">
           {MATRIX_VERDICTS.filter((v) => cell.split[v] > 0).map((v) => (
-            <span key={v} className={toneTextClass(MATRIX_MARKS[v].tone)}>
+            <span key={v} className="inline-flex items-center gap-0.5">
               {cell.split[v]}
-              {MATRIX_MARKS[v].glyph}
+              <VerdictIcon mode={matrixMarkMode(v)} className="h-3 w-3" />
             </span>
           ))}
         </span>

@@ -123,22 +123,31 @@ describe("renderersCardView: the states", () => {
     expect(v.proposalId).toBe("p-1");
   });
 
-  it("another set: named shortly, why in a note, no act", () => {
-    const v = view({
-      status: status({
-        slug: "acme-renderers",
-        version: "1.2.0",
-        setSha256: "b".repeat(64),
-        reactVersion: "19",
-      }),
+  // Catches: the card saying Synap's can't be added beside another pack
+  // (false since several packs per pod, #1843) and offering no Install.
+  it("another pack, Synap's missing: named shortly, Install beside it", () => {
+    const acme = status({
+      slug: "acme-renderers",
+      version: "1.2.0",
+      setSha256: "b".repeat(64),
+      reactVersion: "19",
     });
+    const v = view({ status: acme });
     expect(v.secondary).toEqual({
       key: "renderers.other",
       params: { slug: "acme-renderers", version: "1.2.0" },
     });
     expect(v.notes).toEqual([{ key: "renderers.other.why" }]);
-    expect(v.primary).toBeNull();
+    expect(en["renderers.other.why"]).not.toMatch(/one set|can.t be added/);
+    expect(v.primary).toEqual({ kind: "install" });
     expect(v.overflow).toEqual([]);
+    // A request already filed: its door, never a second Install.
+    const asked = view({
+      status: acme,
+      last: { kind: "proposed", proposalId: "p-2" },
+    });
+    expect(asked.primary).toEqual({ kind: "open-request", proposalId: "p-2" });
+    expect(asked.proposalId).toBe("p-2");
   });
 
   it("current: no mark (healthy), no primary, Reinstall and Pause in ⋯", () => {

@@ -31,6 +31,7 @@ import { registerPropertyDefExecutors } from "./executors/property-def.js";
 import { registerFocusSessionExecutors } from "./executors/focus-session.js";
 import { registerFocusSessionOrchestrateExecutor } from "./executors/focus-session-orchestrate.js";
 import { registerDevApprovalExecutors } from "./executors/dev-approval.js";
+import { registerObservationAcceptExecutors } from "./executors/observation-accept.js";
 import { registerProjectExecutors } from "./executors/project.js";
 import { registerViewExecutors } from "./executors/view.js";
 import { registerWhiteboardExecutors } from "./executors/whiteboard.js";
@@ -68,6 +69,7 @@ import { registerWebhookExecutors } from "./executors/webhook.js";
 import { registerAppExecutors } from "./executors/app.js";
 import { registerAgentExecutors } from "./executors/agent.js";
 import { registerAgentDutyExecutors } from "./executors/agent-duty.js";
+import { registerPersonalityExecutors } from "./executors/personality.js";
 import { registerTrustedIssuerExecutors } from "./executors/trusted-issuer.js";
 import { registerCatchAllExecutor } from "./executors/catch-all.js";
 
@@ -89,6 +91,7 @@ export function registerApproveExecutors(): void {
   registerFocusSessionExecutors();
   registerFocusSessionOrchestrateExecutor();
   registerDevApprovalExecutors();
+  registerObservationAcceptExecutors();
   registerProjectExecutors();
   registerViewExecutors();
   registerWhiteboardExecutors();
@@ -126,6 +129,7 @@ export function registerApproveExecutors(): void {
   registerAppExecutors();
   registerAgentExecutors();
   registerAgentDutyExecutors();
+  registerPersonalityExecutors();
   registerTrustedIssuerExecutors();
   // Wildcard catch-all — registered LAST (see module docstring).
   registerCatchAllExecutor();

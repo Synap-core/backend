@@ -24,7 +24,12 @@ import {
   isRequestShapedProposalData,
   type StoredProposalData,
 } from "@synap-core/types/proposals";
+import { PROPOSAL_KEPT_KEY } from "@synap-core/types/proposals/ended";
 import { isUniqueViolation } from "./pg-errors.js";
+import {
+  hasProposalFactDoor,
+  oweProposalCreated,
+} from "./proposal-fact-door.js";
 import {
   endedByNoPersonSet,
   NOT_PARTLY_APPLIED,
@@ -56,6 +61,29 @@ export function storedSessionSource(data: unknown): "derived" | undefined {
     : undefined;
 }
 
+/** The `proposals.data` key saying the write files into no project unless named. */
+const PROJECT_PLACEMENT_MARKER_KEY = "projectPlacement";
+
+/**
+ * The `data` marker a proposal carries when it files into a project ONLY when
+ * its caller named one (`ResolveProjectPlacementInput.explicitOnly`): an
+ * import graph. Spread it into the proposal's data; every door that resolves
+ * the proposal's project (the insert, the approval, the materializer) reads
+ * it back with `proposalProjectExplicitOnly`.
+ */
+export const PROJECT_PLACEMENT_EXPLICIT_ONLY = {
+  [PROJECT_PLACEMENT_MARKER_KEY]: "explicit",
+} as const;
+
+/** True when the proposal's data says it files into no project unless named. */
+export function proposalProjectExplicitOnly(data: unknown): boolean {
+  return (
+    (data as Record<string, unknown> | null | undefined)?.[
+      PROJECT_PLACEMENT_MARKER_KEY
+    ] === "explicit"
+  );
+}
+
 /**
  * The canonical PENDING-proposal row INSERT.
  *
@@ -74,9 +102,9 @@ export function storedSessionSource(data: unknown): "derived" | undefined {
  * both layers import it, and the hand-mirrored INSERT that used to live in
  * automation-governance.ts (with its documented drift risk) is deleted.
  *
- * This function OWNS only the INSERT. Each caller keeps its own post-insert
+ * This function OWNS the INSERT and the `proposal.created` it owes. Each caller keeps its own post-insert
  * side effects (createPendingProposal → notifyProposalCreated; proposeAutomation
- * Write → its automation-specific broadcast + emitSideEffects) because those
+ * Write → its automation-specific broadcast) because those
  * differ between the two paths and are not part of the persisted-row fork.
  */
 
@@ -92,6 +120,11 @@ export interface InsertPendingProposalInput {
   data: Record<string, unknown>;
   /** Author of the row. Callers resolve their own fallback before calling. */
   createdBy: string | null;
+  /**
+   * Who `proposal.created` is by, when not the row's subject (an automation
+   * write is by its agent). Not a column.
+   */
+  factUserId?: string | null;
   /** The HUMAN userId that filed this proposal (NULL for agent-authored rows). */
   proposedByUserId?: string | null;
   /**
@@ -213,7 +246,9 @@ export const SUPERSEDED_BY_KEY = "supersededBy" as const;
  * under them), and only a whole-target `update` (`update`, or a dotted
  * `<kind>.update`): a create is a new thing, not a version; a section or
  * narrative patch writes PART of a document, so two of them are two changes,
- * not a revision. The match itself — same agent, same session, same target,
+ * not a revision. A document `release` is whole-target too: a document has
+ * ONE next release, so the agent's newer ask (another version, another
+ * label) is its revision of the older one (versions plan b24e4f1a). The match itself — same agent, same session, same target,
  * same proposal type — is the WHERE in {@link supersedeEarlierVersions}, and
  * only a newer version that COVERS the older one replaces it
  * ({@link coversEarlierVersion}).
@@ -227,7 +262,7 @@ function supersedesEarlierVersions(input: {
   const action = input.proposalType.slice(
     input.proposalType.lastIndexOf(".") + 1
   );
-  return action === "update";
+  return action === "update" || action === "release";
 }
 
 /**
@@ -313,6 +348,9 @@ const VOLATILE_DEDUP_KEYS = new Set([
   "automationRunId",
   "reasoning",
   "summary",
+  // An agent's own words for withdrawing a session step (`retireReason`):
+  // prose, never the change, so two withdrawals of one step hash equal.
+  "retireReason",
   "previousData",
   "targetName",
   // Written onto the stored row AFTER filing, never part of the change: a
@@ -321,6 +359,8 @@ const VOLATILE_DEDUP_KEYS = new Set([
   // filed again (plan 8032a127 Q7).
   "_summary",
   SESSION_SOURCE_MARKER_KEY,
+  // Stamped when a person reopens a reconciler's close: the same change.
+  PROPOSAL_KEPT_KEY,
   // The duplicate door's answer (B2): computed against the queue AS IT IS NOW,
   // so a second copy of the same create sees the first one as a candidate and
   // would otherwise hash differently from it — the exact layer would then never
@@ -617,11 +657,14 @@ export async function deriveProposalProjectId(
     focusProjectId?: string | null;
     /** Forwarded to the ladder — see `SessionSource`. */
     sessionSource?: SessionSource;
+    /** Forwarded to the ladder — see `ResolveProjectPlacementInput.explicitOnly`. */
+    explicitOnly?: boolean;
   },
   executor: typeof db | DbTx = db
 ): Promise<string | null> {
   const placement = await resolveProjectPlacement(executor, {
     explicitProjectId: input.projectId,
+    ...(input.explicitOnly ? { explicitOnly: true } : {}),
     sessionId: input.sessionId,
     sessionSource: input.sessionSource,
     // Vocabulary bridge: a proposal's `threadId` IS the ladder's `channelId`.
@@ -914,6 +957,7 @@ async function insertPendingProposalRow(
       sessionSource: input.sessionSource,
       threadId: input.threadId,
       focusProjectId: input.focusProjectId,
+      explicitOnly: proposalProjectExplicitOnly(input.data),
     },
     executor
   );
@@ -922,9 +966,13 @@ async function insertPendingProposalRow(
   // `sessionId`, after the request scope is gone — so a derived session is
   // PERSISTED (read back by `storedSessionSource`). Stamped AFTER the dedup hash
   // (computed from `input.data`), so it never splits identical proposals.
-  const storedData = isDerivedSession(input.sessionId, input.sessionSource)
+  const markedData = isDerivedSession(input.sessionId, input.sessionSource)
     ? { ...input.data, [SESSION_SOURCE_MARKER_KEY]: "derived" as const }
     : input.data;
+  // Only a person's reopen says "kept": a filing that carried it would never
+  // be ended by a sweep.
+  const storedData = { ...markedData };
+  delete (storedData as Record<string, unknown>)[PROPOSAL_KEPT_KEY];
 
   // THE MOMENT IT WAS FILED: an external agent (Claude Code over
   // MCP) files with no `sourceMessageId` — no MCP door passes one — so the
@@ -988,6 +1036,14 @@ async function insertPendingProposalRow(
     return proposal!;
   };
 
+  // The row and its `proposal.created` commit together (`proposal-fact-door`).
+  // A dedup hit returned above, so it owes nothing.
+  const insertOwed = async (ex: typeof db | DbTx) => {
+    const proposal = await insertRow(ex);
+    await oweProposalCreated(ex, proposal, input.factUserId);
+    return proposal;
+  };
+
   try {
     if (supersedesEarlierVersions(input)) {
       // One savepoint for the row and the versions it replaces: both land or
@@ -997,13 +1053,15 @@ async function insertPendingProposalRow(
       // the same call at runtime. Narrowed to one member because TS cannot
       // call a union of two generic signatures.
       return await (executor as typeof db).transaction(async (tx) => {
-        const proposal = await insertRow(tx);
+        const proposal = await insertOwed(tx);
         const superseded = await supersedeEarlierVersions(tx, proposal);
         return { proposal, deduped: false, superseded };
       });
     }
     return {
-      proposal: await insertRow(executor),
+      proposal: hasProposalFactDoor()
+        ? await (executor as typeof db).transaction(insertOwed)
+        : await insertRow(executor),
       deduped: false,
       superseded: [],
     };

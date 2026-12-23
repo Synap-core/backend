@@ -360,9 +360,9 @@ export function couldDrawHere(
   if (subject.kind === "document")
     return bundleFallback(status, subject) !== null;
   // The command bar: a frame cell made for it (a binding names one), or the
-  // bundle's own default, found by name like the document cell: the pod
-  // stores a cell's contentKind in the five CONTENT_KINDS, so the bundle's
-  // bar is installed as "widget" and never reads "command-bar" here.
+  // bundle's own default, found by name like the document cell: a pod that
+  // installed its bundle before `command-bar` became a content kind (16 Dec
+  // 2026) stores the bundle's bar as "widget" until its next bundle install.
   if (subject.kind === "host-slot")
     return (
       frames.some((c) => c.contentKind === subject.slot) ||
@@ -503,7 +503,8 @@ export function readsEffective(subject: RendererSubject): boolean {
  * kind and itself; an engine object and a Home name their STORED subject
  * kind (`playbook`, `automation`, `run`, `capability`; a Home's `workspace`
  * or `project`, `RENDERER_TARGETS.home`) and the object, in the page slot; a
- * document names its TARGET (`RENDERER_TARGETS.document`).
+ * document and a goal's Home name their TARGET (`RENDERER_TARGETS.document`,
+ * `RENDERER_TARGETS.track`).
  */
 export function effectiveRenderersInput(
   subject: RendererSubject,
@@ -525,6 +526,26 @@ export function effectiveRenderersInput(
         subjectId: subject.objectId,
       };
     case "home":
+      // A KIND's Home is its whole-profile binding (`entity-profile`), read
+      // by the kind's slug (the Home's id); no object.
+      if (subject.of === "profile") {
+        return {
+          profileSlug: subject.id,
+          contentKind: "entity-profile" as const,
+          workspaceId: lens.workspaceId,
+        };
+      }
+      // A GOAL's Home is read BY TARGET, as a document's look is: `track` is
+      // an entity kind's slug too (the Music template's). An attached surface
+      // reads the same in every space, so no lens: the read does not wait on
+      // the goal's project, nor run twice.
+      if (subject.of === "track") {
+        return {
+          target: { kind: "track" as const, id: subject.id },
+          contentKind: "entity-detail" as const,
+          workspaceId: null,
+        };
+      }
       return {
         profileSlug: subject.of,
         contentKind: "entity-detail" as const,

@@ -38,11 +38,11 @@ import {
 } from "@synap/database";
 import { users } from "@synap/database/schema";
 import {
-  OWN_ORGANISE_CLASS_PATTERN,
-  REVERSIBLE_CLASS_PATTERN,
+  POD_CLASS_PATTERNS,
   isReversibleWrite,
   nonWidenableFloorFor,
   floorClassOf,
+  internalYieldsFloorOf,
 } from "@synap/governance-policy";
 import {
   earnedStreak,
@@ -127,15 +127,15 @@ function receiptRuleId(
  * "do + tell", not "a rule you set" (FB1020 w2 plan FBD-3: `@own-organise`
  * receipts read as the person's own rule).
  */
-const POD_DEFAULT_CLASS_PATTERNS: ReadonlySet<string> = new Set([
-  REVERSIBLE_CLASS_PATTERN,
-  OWN_ORGANISE_CLASS_PATTERN,
-]);
+const POD_DEFAULT_CLASS_PATTERNS: ReadonlySet<string> = new Set(
+  POD_CLASS_PATTERNS
+);
 
 /**
  * Stamp `grantedByRule` on receipts: TRUE when the rule that executed it is a
  * person's standing rule ("just do it"), FALSE when it was a pod default's
- * class row (`@reversible`, `@own-organise`) or no rule at all ("do + tell").
+ * class row (`POD_CLASS_PATTERNS`: `@reversible`, `@own-organise`, the
+ * optimistic pod's `@internal`) or no rule at all ("do + tell").
  * A rule since revoked still counts — the receipt records what decided it THEN.
  */
 export async function resolveGrantedByRule(
@@ -222,13 +222,17 @@ export interface NextRungProjection {
  * stored on the row.
  */
 /**
- * The pod's floor switches, read only when one of these cards is a write of a
- * switchable family (`floorClassOf`); otherwise no floor yields.
+ * The pod's floor switches, read only when one of these cards is a write a
+ * switch can yield (`floorClassOf`, or the optimistic pod's `@internal`:
+ * `internalYieldsFloorOf`); otherwise no floor yields.
  */
 export async function floorsYieldFor(
   rows: readonly NextRungRow[]
 ): Promise<Parameters<typeof nonWidenableFloorFor>[1]> {
-  return rows.some((row) => floorClassOf(proposalEventKey(row)))
+  return rows.some((row) => {
+    const key = proposalEventKey(row);
+    return floorClassOf(key) !== null || internalYieldsFloorOf(key);
+  })
     ? readPodFloorsYield(db)
     : undefined;
 }
@@ -891,15 +895,7 @@ export async function fileRuleGrant(params: {
           description: nextRungRequestLine(rule),
           agentUserId: rule.agentUserId!,
         },
-    sideEffect: {
-      subjectId: proposal.id,
-      userId: owner,
-      data: {
-        proposalStatus: "created",
-        targetType: "settings",
-        changeType: "settings.update",
-      },
-    },
+    proposalId: proposal.id,
   });
   return callerIsOwner
     ? { outcome: "needs_admin", proposalId: proposal.id }

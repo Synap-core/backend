@@ -37,7 +37,8 @@
  *   report-only        `Content-Security-Policy-Report-Only`: nothing is
  *                      blocked; a page that tries to leave is reported in the
  *                      reader's browser console.
- *   off                no header (the state before this file).
+ *   off                no `frame-src` rule.
+ * The switch never touches `frame-ancestors` (below).
  * An unknown value falls back to the default, enforce: a typo never lowers
  * the protection.
  *
@@ -50,6 +51,15 @@
  * ROLLBACK, one switch: `synap config set POD_ADMIN_FRAME_CSP off`, then
  * restart the pod-admin container. `report-only` stays selectable the same
  * way.
+ *
+ * WHO MAY FRAME THE CONSOLE. `frame-ancestors` is in the enforced header of
+ * every page, in every mode: the console itself and the Hub, which draws the
+ * Pod Console in a frame (synap-app `AppFrame`). `POD_ADMIN_FRAME_ANCESTORS`
+ * (space-separated origins) REPLACES the Hub entry, for another Hub address,
+ * a preview, or a local one; `'self'` is always kept, and alone it closes
+ * the console to every other origin. A value with no usable origin keeps the
+ * default. Browsers that read `frame-ancestors` ignore an `X-Frame-Options`
+ * a proxy adds (CSP3 §6.4.2.1).
  *
  * Not covered: published pages (rendered by the consuming site, report gap
  * G3), and pages excluded from the proxy matcher (`/login`, `/setup`, ...),
@@ -66,6 +76,24 @@ export const FRAME_CSP_DEFAULT_MODE: FrameCspMode = "enforce";
 /** The policy text: every source a child frame of the console may load. */
 export const FRAME_CSP_POLICY = "frame-src 'none'";
 
+export const FRAME_ANCESTORS_ENV = "POD_ADMIN_FRAME_ANCESTORS" as const;
+
+/** Who frames the console besides itself, unless the setting says otherwise. */
+export const DEFAULT_FRAME_ANCESTOR = "https://hub.synap.live";
+
+/** One origin: scheme and host (with port), nothing that could end a rule. */
+const ORIGIN_SOURCE = /^https?:\/\/[^\s/;,'"?#@]+$/;
+
+/** The `frame-ancestors` rule of an ordinary page, from the setting. */
+export function frameAncestorsRule(raw: string | undefined | null): string {
+  const listed = (raw ?? "")
+    .split(/\s+/)
+    .map((source) => source.replace(/\/$/, ""))
+    .filter((source) => source === "'self'" || ORIGIN_SOURCE.test(source));
+  const sources = listed.length > 0 ? listed : [DEFAULT_FRAME_ANCESTOR];
+  return `frame-ancestors ${[...new Set(["'self'", ...sources])].join(" ")}`;
+}
+
 /** The env value, read into a mode; empty or unknown is the default. */
 export function frameCspMode(raw: string | undefined | null): FrameCspMode {
   const value = (raw ?? "").trim().toLowerCase();
@@ -74,19 +102,45 @@ export function frameCspMode(raw: string | undefined | null): FrameCspMode {
     : FRAME_CSP_DEFAULT_MODE;
 }
 
-/** The header to set for a mode, or null when the policy is off. */
-export function frameCspHeader(
-  mode: FrameCspMode
-): { name: string; value: string } | null {
-  switch (mode) {
-    case "off":
-      return null;
-    case "enforce":
-      return { name: "Content-Security-Policy", value: FRAME_CSP_POLICY };
-    case "report-only":
-      return {
-        name: "Content-Security-Policy-Report-Only",
-        value: FRAME_CSP_POLICY,
-      };
-  }
+/**
+ * The confirm sheet (`/proposal/<id>?sheet=1`, an app's popup): the page where
+ * a person's tap approves for an app. It must never be drawn inside a frame,
+ * or the app could put its own buttons over the pod's Approve (clickjacking):
+ * its `frame-ancestors` is `'none'`, whatever either setting says.
+ */
+export const SHEET_FRAME_ANCESTORS = "frame-ancestors 'none'";
+
+/**
+ * The frame headers for one response: ONE enforced `Content-Security-Policy`
+ * (`frame-src` when the mode enforces it, then `frame-ancestors`), plus the
+ * report-only header in that mode. `frame-ancestors` is ignored in a
+ * report-only policy, so it never rides there.
+ */
+export function frameCspHeaders(
+  mode: FrameCspMode,
+  sheet: boolean,
+  ancestors: string
+): { name: string; value: string }[] {
+  const framedBy = sheet ? SHEET_FRAME_ANCESTORS : ancestors;
+  const enforced =
+    mode === "enforce" ? `${FRAME_CSP_POLICY}; ${framedBy}` : framedBy;
+  return [
+    ...(mode === "report-only"
+      ? [
+          {
+            name: "Content-Security-Policy-Report-Only",
+            value: FRAME_CSP_POLICY,
+          },
+        ]
+      : []),
+    { name: "Content-Security-Policy", value: enforced },
+  ];
+}
+
+/** Is this request the confirm sheet? (`/proposal/<id>` with `?sheet=1`.) */
+export function isSheetRequest(
+  pathname: string,
+  search: URLSearchParams
+): boolean {
+  return /^\/proposal\/[^/]+\/?$/.test(pathname) && search.get("sheet") === "1";
 }

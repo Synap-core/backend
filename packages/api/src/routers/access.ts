@@ -7,7 +7,8 @@
  *    key, an app or a member (`services/access-reading.ts`).
  *  - `change({holder, change})`: ONE facade over the writers that already
  *    exist (`services/access-change.ts`): a key's grants, an agent's limits
- *    and keys, a computer's keys; an app is changed on its own page.
+ *    and keys (by area, kind by kind, or a role it is given), a computer's
+ *    keys; an app is changed on its own page.
  *  - `list({kind?})`: EVERY holder of the pod and its areas, for "Who can do
  *    what" (Access P4): the owner or a pod admin only, batched
  *    (`listHolderAccess`: one read per store, never one per holder).
@@ -64,6 +65,16 @@ const ChangeSchema = z.discriminatedUnion("kind", [
     grants: z.array(GrantInputSchema).min(1).max(64),
     raiseComputer: z.boolean().optional(),
   }),
+  // Give an AI a role, built-in (`presetId`) or saved (`roleId`): exactly
+  // one; the server builds the grant and stamps its lineage (`roleGrant`).
+  z.object({
+    kind: z.literal("role"),
+    roleId: GrantInputSchema.shape.roleId,
+    presetId: GrantInputSchema.shape.presetId,
+    /** Where it acts, for a role that names no space; refused otherwise. */
+    where: GrantInputSchema.shape.workspaceIds,
+    raiseComputer: z.boolean().optional(),
+  }),
 ]);
 
 export const accessRouter = router({
@@ -85,16 +96,28 @@ export const accessRouter = router({
   /**
    * Every holder of the pod (agents, computers, devices through their
    * computer, people's keys, apps, members) with every area at None / See /
-   * Change / Full and its source: the rows of "Who can do what". `kind`
-   * narrows to one type. The owner or a pod admin only (FORBIDDEN otherwise);
-   * signed in, never a key or an agent.
+   * Change / Full and its source, and the role each one holds (`role`: a
+   * grant role and how it is held, a member's pod role, or with `space` their
+   * role in that space): the rows of "Who can do what". `kind` narrows to
+   * one type. The owner or a pod admin only (FORBIDDEN otherwise); signed
+   * in, never a key or an agent.
    */
   list: podAdminProcedure
-    .input(z.object({ kind: z.enum(HOLDER_KINDS).optional() }).optional())
+    .input(
+      z
+        .object({
+          kind: z.enum(HOLDER_KINDS).optional(),
+          space: z.string().uuid().optional(),
+        })
+        .optional()
+    )
     .query(async ({ ctx, input }) => {
       assertSignedIn(ctx);
       const locale = await viewerLocale(ctx.userId);
-      return listHolderAccess({ kind: input?.kind }, locale);
+      return listHolderAccess(
+        { viewerId: ctx.userId, kind: input?.kind, space: input?.space },
+        locale
+      );
     }),
 
   /**

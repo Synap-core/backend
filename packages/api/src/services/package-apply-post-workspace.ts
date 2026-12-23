@@ -651,6 +651,10 @@ export async function applyPackagePostWorkspace(
           // Template definitions are declarative ownership, not a one-time
           // seed. Reconcile refreshes the same workflow row so a pod never
           // silently keeps an obsolete graph after a template upgrade.
+          // Never `status`: the template's is where a row is BORN (`create`
+          // below). On an existing row it belongs to whoever set it — a
+          // person's pause, a `draft` or an `error` waiting for them — and no
+          // stamp can tell an untouched status from a chosen one.
           const updated = await caller.update({
             id: existing.id,
             workspaceId,
@@ -659,7 +663,6 @@ export async function applyPackagePostWorkspace(
             triggerType: a.triggerType,
             triggerConfig: a.triggerConfig,
             flowDefinition: a.flowDefinition ?? { nodes: [], edges: [] },
-            status: a.status,
             // Merge author metadata (e.g. `metadata.kind`) with the system
             // `templateKey` stamp. The system provenance wins LAST and
             // unconditionally: the row's existing templateKey (or the incoming
@@ -994,6 +997,32 @@ export async function applyPackagePostWorkspace(
           name: p.name,
           status: "error",
           message: (e as Error).message,
+        });
+      }
+    }
+    // A link ("when a run of X ends") declared before X in this same package
+    // was refused when its playbook was written: X was not there yet. Compile
+    // it now that everything is, under this apply's yes; a pod start no longer
+    // creates it (`applyPlaybookActivators`, `atStart`).
+    const linking = body.playbooks.flatMap((p, i) => {
+      const id = (pbs[i] as { playbookId?: string } | undefined)?.playbookId;
+      const declared =
+        p.activators ??
+        (p.subjectProfile as { activators?: unknown } | null | undefined)
+          ?.activators;
+      const links =
+        Array.isArray(declared) &&
+        declared.some((a) => (a as { on?: unknown })?.on === "run_ended");
+      return id && links ? [id] : [];
+    });
+    if (linking.length > 0) {
+      const { convergePlaybookActivatorsSafely } =
+        await import("./playbooks/playbook-activators.js");
+      for (const playbookId of linking) {
+        await convergePlaybookActivatorsSafely({
+          playbookId,
+          userId,
+          ...(agentUserId ? { agentUserId } : {}),
         });
       }
     }

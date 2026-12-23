@@ -15,7 +15,10 @@
  *
  * An access request's "Allow less…" (P3) opens the same dialog at the
  * levels Allow would give (`initialLevels`) and saves through its own door
- * (`submit`, `access.requests.allow`); everything else is unchanged.
+ * (`submit`, `access.requests.allow`); everything else is unchanged. Its
+ * caller may lead with the one preset row (`presets`, `PresetRadio`): each
+ * preset a set of levels, picking one moves the controls to it, and a hand
+ * change leaves none picked.
  */
 
 import {
@@ -53,6 +56,13 @@ import {
   type LevelMap,
 } from "./access-view";
 import { SegmentedLevelControl } from "./level-control";
+import { PresetRadio, type PresetOption } from "./access-preset-radio";
+import { sameLevels } from "./agent-access-model";
+
+/** A preset the dialog may start from: its words and the levels it sets. */
+export interface LevelPreset extends PresetOption {
+  readonly levels: LevelMap;
+}
 
 export interface AccessChangeOutcome {
   readonly status: "applied" | "proposed";
@@ -79,6 +89,7 @@ export function AccessEditor({
   onByKind,
   initialLevels,
   submit,
+  presets,
 }: {
   reading: AccessReadingLike;
   /**
@@ -98,6 +109,15 @@ export function AccessEditor({
    * request's "Allow less…" saves through `access.requests.allow`).
    */
   submit?: (args: AccessEditorSubmit) => Promise<AccessChangeOutcome>;
+  /**
+   * The preset row above the areas ("Allow less…": what it asks for, Read &
+   * suggest): only presets this door can store, i.e. levels. Absent = none.
+   */
+  presets?: {
+    readonly label: string;
+    readonly customNote?: string;
+    readonly options: readonly LevelPreset[];
+  };
 }) {
   const t = useT(ACCESS_CATALOGS);
   const locale = useConsoleLocale();
@@ -211,6 +231,25 @@ export function AccessEditor({
           {t("access.editor.title", { name: reading.holder.name })}
         </ModalHeader>
         <ModalBody className="gap-1">
+          {presets && presets.options.length > 0 ? (
+            <div className="pb-3">
+              <PresetRadio
+                label={presets.label}
+                options={presets.options}
+                value={
+                  presets.options.find((o) => sameLevels(o.levels, levels))
+                    ?.id ?? null
+                }
+                customNote={presets.customNote}
+                isDisabled={pending}
+                onChange={(id) => {
+                  const next = presets.options.find((o) => o.id === id);
+                  if (next) setLevels({ ...next.levels });
+                }}
+                testId="access-editor-presets"
+              />
+            </div>
+          ) : null}
           <ul className="flex flex-col divide-y divide-foreground/[0.06]">
             {ACCESS_AREAS.map((area) => {
               const cap = ceiling?.levels[area.id];

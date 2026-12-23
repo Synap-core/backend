@@ -16,6 +16,8 @@
  *   • rung 2.09 AGENT_STRUCTURE_WRITE_EVENT_KEYS     → MISSES
  *   • rung 2.5  DESTRUCTIVE_ACTIONS — matches the BARE ACTION, which is
  *               literally the string "run"           → MISSES
+ *   • rung 2.52 IRREVERSIBLE_ACT_EVENT_KEYS (act types: send outside,
+ *               publish, delete for good)             → MISSES
  * and rung 2.8 lets a stored governance rule widen `capability/run` to `auto`.
  *
  * `entity.delete` is safe TODAY only because its builtin handler re-enters the
@@ -80,6 +82,7 @@ import {
   DESTRUCTIVE_ACTIONS,
   AGENT_SCHEMA_DEFINITION_EVENT_KEYS,
   AGENT_STRUCTURE_WRITE_EVENT_KEYS,
+  IRREVERSIBLE_ACT_EVENT_KEYS,
   decideAgentPolicy,
 } from "@synap/governance-policy";
 
@@ -296,6 +299,8 @@ function floorsHitBy(verb: string): string[] {
     hits.push("2.08 SCHEMA");
   if (AGENT_STRUCTURE_WRITE_EVENT_KEYS.includes(verb as never))
     hits.push("2.09 STRUCTURE");
+  if (IRREVERSIBLE_ACT_EVENT_KEYS.includes(verb))
+    hits.push("2.52 IRREVERSIBLE");
   return hits;
 }
 
@@ -660,6 +665,23 @@ type Classification =
   | { ungated: string }
   | { gatedVia: { module: string; fn: string; why: string } };
 
+/**
+ * `relationsRouter.create` no longer holds the gate inline: its body hands the
+ * write to the single link writer (PR #2201), whose door function
+ * (`writeRelationThroughDoor`) is where `checkPermissionOrPropose` runs. Every
+ * verb that re-enters `relations.create` is therefore `gatedVia` this one
+ * delegate, PROVEN by the "`gatedVia` verbs really do gate" test below (it
+ * parses the function, so a mention in a comment cannot satisfy it).
+ */
+const RELATION_WRITER_GATE: { module: string; fn: string; why: string } = {
+  module: "../services/links/relation-writer.ts",
+  fn: "writeRelationThroughDoor",
+  why:
+    "relationsRouter.create delegates to the single link writer; " +
+    "writeRelationThroughDoor calls checkPermissionOrPropose for the " +
+    "relation door (an agent write proposes).",
+};
+
 const REENTRY_CLASS: Record<string, Classification> = {
   "entity.create": "gated",
   "entity.update": "gated",
@@ -667,7 +689,7 @@ const REENTRY_CLASS: Record<string, Classification> = {
   "entity_facet.attach": "gated",
   "entity_facet.update": "gated",
   "entity_facet.detach": "gated",
-  "graph.link": "gated",
+  "graph.link": { gatedVia: RELATION_WRITER_GATE },
   "tool.request": "gated",
   // PDF tools (W1): each handler builds the relations caller and hands it to
   // `runPdfVerb` (services/pdf/run-pdf-verb.ts), which links each new file
@@ -678,16 +700,16 @@ const REENTRY_CLASS: Record<string, Classification> = {
   // the door's link step calls the caller the handler built.
   // `pdf.merge` is HIGH-RISK by name ("merge" is a destructive action word),
   // although it deletes nothing: the sources are kept.
-  "pdf.ocr": "gated",
-  "pdf.compress": "gated",
-  "pdf.merge": "gated",
-  "pdf.split": "gated",
-  "pdf.redact": "gated",
-  "pdf.to_pdf": "gated",
-  "pdf.to_markdown": "gated",
+  "pdf.ocr": { gatedVia: RELATION_WRITER_GATE },
+  "pdf.compress": { gatedVia: RELATION_WRITER_GATE },
+  "pdf.merge": { gatedVia: RELATION_WRITER_GATE },
+  "pdf.split": { gatedVia: RELATION_WRITER_GATE },
+  "pdf.redact": { gatedVia: RELATION_WRITER_GATE },
+  "pdf.to_pdf": { gatedVia: RELATION_WRITER_GATE },
+  "pdf.to_markdown": { gatedVia: RELATION_WRITER_GATE },
   // A document in, a new file out: the same relations caller and file door
   // (`runPdfFromDocument` → `fileTheResult`).
-  "pdf.from_document": "gated",
+  "pdf.from_document": { gatedVia: RELATION_WRITER_GATE },
   "playbook.update": "gated",
   "automation.activate": "gated",
   "automation.update": "gated",
@@ -926,6 +948,68 @@ describe("TRIPWIRE: HIGH-RISK Synap Core verbs re-enter a governed door", () => 
     expect(failures).toEqual([]);
   });
 
+  it("relations.create reaches the gate through the single link writer (the chain RELATION_WRITER_GATE claims)", () => {
+    // 1. The `create` PROCEDURE's body (not the whole file: the import alone
+    //    would satisfy a file-wide scan) calls `writeRelation`.
+    const routerSf = parse(resolve(HERE, "../routers/relations.ts"));
+    const init = findVarInitializer(routerSf, "relationsRouter");
+    expect(
+      init,
+      "relationsRouter is not declared in relations.ts"
+    ).toBeTruthy();
+    const obj = objectLiteralOf(init!);
+    expect(obj, "relationsRouter is not router({ … })").toBeTruthy();
+    const create = obj!.properties.find((p) => propertyNameOf(p) === "create");
+    expect(create, "relationsRouter.create not found").toBeTruthy();
+    expect(
+      subtreeReferences(create!, "writeRelation"),
+      "relationsRouter.create no longer calls writeRelation — the verbs classified gatedVia the link writer reach no gate"
+    ).toBe(true);
+
+    // 2. `writeRelation` dispatches to the function the gatedVia test proves
+    //    calls checkPermissionOrPropose. Parsed, so a comment cannot satisfy it.
+    const writer = parse(resolve(HERE, RELATION_WRITER_GATE.module));
+    const dispatch = topLevelFunctionBody(writer, "writeRelation");
+    expect(
+      dispatch,
+      "writeRelation is not a top-level function"
+    ).not.toBeNull();
+    expect(
+      subtreeReferences(dispatch!, RELATION_WRITER_GATE.fn),
+      `writeRelation no longer dispatches to ${RELATION_WRITER_GATE.fn}`
+    ).toBe(true);
+
+    // 3. Every verb classified gatedVia this gate re-enters ONLY
+    //    relationsRouter.create — the one procedure step 1 proves. A later
+    //    re-entry of another (ungated) relations procedure fails here.
+    const claimed = Object.entries(REENTRY_CLASS).filter(
+      ([, cls]) =>
+        typeof cls === "object" &&
+        "gatedVia" in cls &&
+        cls.gatedVia === RELATION_WRITER_GATE
+    );
+    expect(
+      claimed.length,
+      "no verb claims the link writer gate"
+    ).toBeGreaterThan(0);
+    const wrong = claimed
+      .map(([verb]) => ({ verb, re: reentryByVerb.get(verb) }))
+      .filter(
+        ({ re }) =>
+          !re ||
+          re.router !== "relationsRouter" ||
+          !re.procedures.every((proc) => proc === "create")
+      )
+      .map(
+        ({ verb, re }) =>
+          `${verb}: ${re ? `${re.router}.${re.procedures.join(",")}` : "re-enters nothing"}`
+      );
+    expect(
+      wrong,
+      "these verbs are gatedVia the link writer but re-enter something other than relationsRouter.create"
+    ).toEqual([]);
+  });
+
   it("every verb classified `gated` actually reaches checkPermissionOrPropose", () => {
     const failures: string[] = [];
     for (const [verb, cls] of Object.entries(REENTRY_CLASS)) {
@@ -969,13 +1053,19 @@ describe("TRIPWIRE: HIGH-RISK Synap Core verbs re-enter a governed door", () => 
         );
         continue;
       }
-      if (REENTRY_CLASS[verb] !== "gated") {
+      const cls = REENTRY_CLASS[verb];
+      // `gatedVia` is not an exemption: the named delegate is PROVEN to gate
+      // by the "`gatedVia` verbs really do gate" test, and the writer chain by
+      // the test after it. Only "ungated" is refused for a high-risk verb.
+      const viaGate = typeof cls === "object" && "gatedVia" in cls;
+      if (cls !== "gated" && !viaGate) {
         failures.push(
           `${verb} is HIGH-RISK (${floors.join(" + ")}) but is classified ` +
             `"ungated" — a high-risk verb may never be exempted.`
         );
         continue;
       }
+      if (viaGate) continue;
       for (const proc of re.procedures) {
         const r = procedureReachesGate(sf, re.router, proc);
         if (!r.resolved) {

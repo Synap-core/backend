@@ -41,6 +41,7 @@ export const en = {
   "proposals.ended.sent_outside": "The message was sent directly",
   "proposals.ended.request_changed": "No longer asked for",
   "proposals.ended.app_revoked": "The app that asked was revoked",
+  "proposals.ended.reconciled": "There was nothing left to decide",
   // The one door beside the end line (`ProposalEndLine.door`).
   "proposals.ended.door.proposal": "Open the newer version",
   "proposals.ended.door.entity": "Open the record",
@@ -72,6 +73,15 @@ export const en = {
   // A lifecycle move: where it goes, in the kind's word for the status. The
   // quotes are the title door's own (`vocabulary.title.verbOnly.named`).
   "proposals.reading.move.heading": '{verb} "{name}" to {status}',
+  // A property-only update names what it sets and on what ("Set session on
+  // "<PR title>""), never a bare "Update".
+  "proposals.reading.setProperty.heading": '{verb} {properties} on "{name}"',
+  // A workspace template's install request (`./readings/market-install.ts`):
+  // the space it makes, by the template's name ("Install the Finance space").
+  "proposals.reading.install.space": "Install the {name} space",
+  // A document release an agent asks for (`document/release`): the version
+  // becomes the document's next release once a person approves.
+  "proposals.reading.release.heading": 'Release a version of "{name}"',
   // MOVED SINCE (founder, 4 Dec 2026): the thing moved after the move was
   // asked. Forward along its steps, approving still moves it, from now;
   // otherwise the line says why it cannot and what the person can do.
@@ -98,6 +108,9 @@ export const en = {
   "proposals.reading.capture.twoKinds": "{verb} {first} and {second}",
   "proposals.reading.capture.items":
     "{verb} {n, plural, one {# item} other {# items}}",
+  // An import (`./readings/import.ts`): the files it brings in.
+  "proposals.reading.import.files":
+    "{verb} {n, plural, one {# file} other {# files}}",
   // AN ACTION ON THE OUTSIDE WORLD (`./readings/outbound.ts`), drawn as a
   // flow: what leaves, where it lands, what comes back.
   "proposals.reading.outbound.message.sends": "Message",
@@ -135,6 +148,8 @@ export const en = {
   "proposals.failure.why.unreachable": "{agent} isn’t working on this anymore",
   "proposals.failure.why.unreachableUnnamed":
     "The AI isn’t working on this anymore",
+  "proposals.failure.why.changedSince":
+    "The item changed since: ask for a fresh change",
   "proposals.failure.why.retries_done":
     "Tried {max, plural, one {once} other {# times}} on its own",
   "proposals.failure.why.awaiting_connection":
@@ -160,6 +175,16 @@ export const en = {
   "proposals.rule.deny.pod": "Your AIs may not {verb} {things}",
   "proposals.rule.tool.auto": "{who} may use “{name}”",
   "proposals.rule.tool.deny": "{who} may not use “{name}”",
+  // A cleanup item for a second agent of one program in one place (0530,
+  // `retire_agent` why `same_place`): what it is, then what pausing and
+  // removing it costs, said before the person approves.
+  "proposals.cleanup.samePlace":
+    "Same program and place as {kept} · one agent per program on a {computer}: pause it, then remove it from its page",
+  "proposals.cleanup.samePlace.anOlderAgent": "an older agent",
+  "proposals.cleanup.samePlace.usedWithinDay":
+    "Used in the last day: pausing it stops that work",
+  "proposals.cleanup.samePlace.keptLacksRole":
+    "{kept} does not wear {role} yet: give it that duty first; removing {extra} deletes its history and its saved key (`agents.{slug}`) stops working until `synap agents add --as {slug}` is run again",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -192,6 +217,7 @@ export const fr: Catalog<typeof en> = {
   "proposals.ended.request_changed": "N’est plus demandé",
   "proposals.ended.app_revoked":
     "L’application qui le demandait a été révoquée",
+  "proposals.ended.reconciled": "Il n’y avait plus rien à décider",
   "proposals.ended.door.proposal": "Ouvrir la version plus récente",
   "proposals.ended.door.entity": "Ouvrir l’élément",
   "proposals.ended.door.session": "Ouvrir la session",
@@ -213,6 +239,12 @@ export const fr: Catalog<typeof en> = {
     "Une configuration est nécessaire avant de l’appliquer. Ajoutez ce qui est demandé.",
   "proposals.reading.toolRun.heading": "{action} · {tool}",
   "proposals.reading.move.heading": "{verb} «\u00a0{name}\u00a0» vers {status}",
+  "proposals.reading.setProperty.heading":
+    "{verb} {properties} sur «\u00a0{name}\u00a0»",
+  "proposals.reading.install.space": "Installer l’espace {name}",
+  // "release" is "version validée" in French (founder decision).
+  "proposals.reading.release.heading":
+    "Valider une version de «\u00a0{name}\u00a0»",
   "proposals.reading.move.movedSince":
     "Déplacé depuis vers {now} · approuver le fait passer de {now} à {to}",
   "proposals.reading.move.stale.moved_back":
@@ -232,6 +264,8 @@ export const fr: Catalog<typeof en> = {
   "proposals.reading.capture.twoKinds": "{verb} {first} et {second}",
   "proposals.reading.capture.items":
     "{verb} {n, plural, one {# élément} many {# d’éléments} other {# éléments}}",
+  "proposals.reading.import.files":
+    "{verb} {n, plural, one {# fichier} many {# de fichiers} other {# fichiers}}",
   "proposals.reading.outbound.message.sends": "Message",
   "proposals.reading.outbound.message.sentenceTo":
     "Envoie ce message à {who} sur {service}.",
@@ -267,6 +301,8 @@ export const fr: Catalog<typeof en> = {
     "L’IA n’a pas réussi à le corriger, deux fois",
   "proposals.failure.why.unreachable": "{agent} ne travaille plus dessus",
   "proposals.failure.why.unreachableUnnamed": "L’IA ne travaille plus dessus",
+  "proposals.failure.why.changedSince":
+    "L’élément a changé depuis\u00a0: demandez une nouvelle modification",
   "proposals.failure.why.retries_done":
     "Essayé {max, plural, one {une fois} other {# fois}} automatiquement",
   "proposals.failure.why.awaiting_connection":
@@ -295,6 +331,13 @@ export const fr: Catalog<typeof en> = {
   "proposals.rule.deny.pod": "Vos IA ne peuvent pas {verb} les {things}",
   "proposals.rule.tool.auto": "{who} peut utiliser «\u00a0{name}\u00a0»",
   "proposals.rule.tool.deny": "{who} ne peut pas utiliser «\u00a0{name}\u00a0»",
+  "proposals.cleanup.samePlace":
+    "Même programme et même place que {kept} · un seul agent par programme sur un {computer} : mettez-le en pause, puis supprimez-le depuis sa page",
+  "proposals.cleanup.samePlace.anOlderAgent": "un agent plus ancien",
+  "proposals.cleanup.samePlace.usedWithinDay":
+    "Utilisé dans les dernières 24 heures : le mettre en pause arrête ce travail",
+  "proposals.cleanup.samePlace.keptLacksRole":
+    "{kept} n’a pas encore la fonction {role} : donnez-lui d’abord cette fonction ; supprimer {extra} efface son historique, et sa clé enregistrée (`agents.{slug}`) ne fonctionne plus tant que `synap agents add --as {slug}` n’est pas relancé",
 };
 
 export const proposalsCopy = { en, fr } as const;

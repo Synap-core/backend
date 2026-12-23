@@ -114,6 +114,12 @@ export interface CellFrameOptions {
    * sets one and the host's stay everywhere else.
    */
   brand?: string | null;
+  /**
+   * The person's theme, as CSS (`themeFrameCss`): written between the host's
+   * tokens and the brand (`frameTokensWithBrand`), so the reader's own look
+   * wins over Synap's values and a project's brand still wins over it.
+   */
+  themeCss?: string | null;
 }
 
 /**
@@ -155,7 +161,11 @@ export function cellFrameHeadBlock(
   themed = false
 ): string {
   // `<\/` is the same text to CSS, and cannot end the element.
-  const tokens = frameTokensWithBrand(options.tokens ?? "", options.brand);
+  const tokens = frameTokensWithBrand(
+    options.tokens ?? "",
+    options.brand,
+    options.themeCss
+  );
   return (
     `<meta http-equiv="Content-Security-Policy" content="${buildCellFrameCsp()}">` +
     (tokens ? `<style data-synap-tokens>${tokens}</style>` : "") +

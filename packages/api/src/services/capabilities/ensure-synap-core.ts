@@ -602,7 +602,7 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       kind: "builtin",
       scope: "pod",
       description:
-        "REVISE a standing rule via skills.updateRule, which delegates to updateRuleGoverned — gated at { rule, update } with the acting agent attributed, so an agent edit returns { status: 'proposed', proposalId }. THREE-STATE fields: `expiresAt` and `sentence` each distinguish absent (leave alone) from null (clear/remove) from a value (set/replace); `automationIds` REPLACES the bound list. `draft: true` keeps the rule in draft, false/absent activates it.",
+        "REVISE a standing rule via skills.updateRule, which delegates to updateRuleGoverned — gated at { rule, update } with the acting agent attributed, so an agent edit returns { status: 'proposed', proposalId } and the approved rule stays in use until a person approves it. THREE-STATE fields: `expiresAt` and `sentence` each distinguish absent (leave alone) from null (clear/remove) from a value (set/replace); `automationIds` REPLACES the bound list. `draft: true` keeps the rule in draft, false/absent activates it.",
       parameters: {
         type: "object",
         required: ["ruleId", "intent", "scope"],
@@ -1200,6 +1200,39 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
         },
       },
     },
+    // ── Close an AI report on the Control Plane by its merged PR ─────────────
+    {
+      name: "agent_report.mark_fixed",
+      kind: "builtin",
+      scope: "pod",
+      // No member of the intent vocabulary means "close a report on the CP".
+      intent: null,
+      // An agent never closes a report itself: its run is always a proposal
+      // the person approves, re-run as that person.
+      metadata: { proposeOnly: true },
+      description:
+        "Close the Control Plane AI report behind a finding, naming the merged Synap-core/backend PR that fixed it; the CP replies to the reporting agent and resolves the report. " +
+        "Only the operator's pod, run by a pod admin: for an agent this ALWAYS files a proposal the person approves. " +
+        "The report id is read from the finding (cpTicketId), and the PR must already be recorded as an output (ref.url) on a session whose subject is that finding; otherwise it is refused with what is missing. " +
+        "Returns { status: fixed, reportId, pr, url, mergedAt, resolved, repliedOnly }. Args: findingId (required), pr (required: the PR number).",
+      parameters: {
+        type: "object",
+        required: ["findingId", "pr"],
+        properties: {
+          findingId: {
+            type: "string",
+            description:
+              "The finding entity whose AI report is closed (it carries the report id as cpTicketId).",
+          },
+          pr: {
+            type: "integer",
+            description:
+              "The merged Synap-core/backend PR number, as recorded on the finding's session.",
+          },
+        },
+        additionalProperties: false,
+      },
+    },
     {
       name: "inbound_source.connect",
       kind: "builtin",
@@ -1585,9 +1618,11 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       scope: "pod",
       // No intent fits a pod-internal health read: reached by name, from a
       // playbook stage's tools (INTENTIONALLY_UNROUTABLE in the
-      // intent-reachability tripwire).
+      // intent-reachability tripwire). A limited key names it at
+      // /capabilities/execute, gated on `health.read`
+      // (FENCED_RAW_VERB_PERMISSIONS, access/grant-door-fence.ts).
       description:
-        "Read one pod health section exactly as synap_diagnose type:<section> reads it: its mark, each metric's newest reading (KPI) and its 14-day trend. section: 'work' (sessions, goals, playbooks, what is owed to the person) or 'reactions' (automations and rules). Only the pod owner or an admin, or an agent or the pod's AI acting for one, with full access. A key or AI whose access limit is narrower than full access gets { status: 'withheld', section, reason, allowed } (allowed = the sections it may read), never an empty answer; a plain member is refused. Answer: { status: 'ok', section, report: { mode: 'class', type, summary, detail } }. Read-only.",
+        "Read one pod health section exactly as synap_diagnose type:<section> reads it: its mark, each metric's newest reading (KPI) and its 14-day trend. section: 'work' (sessions, goals, playbooks, what is owed to the person) or 'reactions' (automations and rules). Only the pod owner or an admin, or an agent or the pod's AI acting for one. A key whose access is limited reads it once it holds the permission 'health.read'; without it, it gets { status: 'withheld', section, reason, allowed, permission: 'health.read', request } (request = the access request already filed: give the person its url, one approval, then go on), never an empty answer; a plain member is refused. Answer: { status: 'ok', section, report: { mode: 'class', type, summary, detail } }. Read-only.",
       parameters: {
         type: "object",
         required: ["section"],
@@ -1596,6 +1631,31 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
             type: "string",
             enum: ["work", "reactions"],
             description: "The health section to read.",
+          },
+        },
+      },
+    },
+    {
+      name: "perf.report",
+      kind: "builtin",
+      scope: "pod",
+      // No intent fits a pod-internal load read: reached by name, from a
+      // playbook stage's tools, an automation or synap_run_capability
+      // (INTENTIONALLY_UNROUTABLE in the intent-reachability tripwire). Not
+      // admitted for a limited key (FENCED_RAW_VERB_PERMISSIONS omits it).
+      description:
+        "Read what the pod measured of its own load over a window (default: the last hour): Postgres statement time of the pod's database from pg_stat_statements, snapshotted every 10 minutes (execution and planning time and calls over every statement, and the top statements with calls, time, mean, share of the total and, for a plain query, its normalized SQL text; a utility statement's text is never shown), whether an interval swallowed a stopped job (covered.longIntervals), and MCP tool timings (calls, failures, total, mean and max ms per tool), each with the same-length window just before for deltas. Use when: the pod is slow or its database is busy and you need which statements or tools cost. statements.status is 'measured', 'unavailable' (pg_stat_statements could not be read: reason says why; totals are null, never zero) or 'not_measured_yet'. Only the pod owner or an admin, or an agent or the pod's AI acting for one, with a full-access key; anyone else is refused. Args: since, until (ISO times). Read-only.",
+      parameters: {
+        type: "object",
+        properties: {
+          since: {
+            type: "string",
+            description:
+              "Window start, ISO time (default: one hour before until).",
+          },
+          until: {
+            type: "string",
+            description: "Window end, ISO time (default: now).",
           },
         },
       },
@@ -1755,7 +1815,7 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       // No intent fits a pod-internal file transform: reached by name
       // (INTENTIONALLY_UNROUTABLE in the intent-reachability tripwire).
       description:
-        "Print a pod document (Markdown or plain text) as a NEW PDF file. Use when: a document must be sent, attached or archived as a PDF. Don't use when: the source is a stored file (Word, image, HTML file): use pdf.to_pdf with its file id. Every embed is written as its readable text, never as a directive. Runs on the pod's own PDF engine; the text never leaves the pod. The document is never changed: the result is a NEW file, linked to the document's entity by a derived_from relation, and readable by exactly the document's readers (a private document gives a private PDF). If the engine is off on this pod or not answering, nothing runs and the error says so (reasonCode PDF_ENGINE_OFF / PDF_ENGINE_DOWN): tell the user, never retry blindly; a person can still print the document from its page. A document you cannot read is refused before anything is sent (reasonCode DOCUMENT_NOT_READABLE); one that is not text is refused (reasonCode NOT_A_TEXT_DOCUMENT); one whose space you read but cannot add to is refused before anything is sent (reasonCode PDF_RESULT_NOT_KEPT). Returns { status: created|proposed, fileEntityId?, proposalId?, reviewUrl?, documentId, title, mimeType, size, sourceFileIds, sourceDocumentId, link: linked|proposed|failed|pending|none, links[] }; link is none when the document has no entity to link to. Args: documentId (a pod document).",
+        "Print a pod document (Markdown or plain text) as a NEW PDF file. Use when: a document must be sent, attached or archived as a PDF. Don't use when: the source is a stored file (Word, image, HTML file): use pdf.to_pdf with its file id. Every embed is written as its readable text, never as a directive. Runs on the pod's own PDF engine; the text never leaves the pod. A document that has a release prints that RELEASE, not a newer draft (one never released prints its live text). The document is never changed: the result is a NEW file, linked to the document's entity by a derived_from relation, and readable by exactly the document's readers (a private document gives a private PDF). If the engine is off on this pod or not answering, nothing runs and the error says so (reasonCode PDF_ENGINE_OFF / PDF_ENGINE_DOWN): tell the user, never retry blindly; a person can still print the document from its page. A document you cannot read is refused before anything is sent (reasonCode DOCUMENT_NOT_READABLE); one that is not text is refused (reasonCode NOT_A_TEXT_DOCUMENT); one whose space you read but cannot add to is refused before anything is sent (reasonCode PDF_RESULT_NOT_KEPT). Returns { status: created|proposed, fileEntityId?, proposalId?, reviewUrl?, documentId, title, mimeType, size, sourceFileIds, sourceDocumentId, sourceVersionId?, releaseNumber? (set only when a release was printed), link: linked|proposed|failed|pending|none, links[] }; link is none when the document has no entity to link to. Args: documentId (a pod document).",
       parameters: {
         type: "object",
         required: ["documentId"],

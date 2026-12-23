@@ -19,7 +19,7 @@
  * Nothing is expanded ahead: {@link nextOccurrence} answers ONE next date when
  * the current item is closed or past due, and the next item is a real row.
  *
- * Pure and dependency-free (Intl only): safe in the pod, the renderer bundle,
+ * Pure (Intl and `../time` only): safe in the pod, the renderer bundle,
  * relay and the CLI. Every door that reads or writes `repeat` imports this.
  *
  * Choices this module makes (each named in the design):
@@ -34,6 +34,8 @@
  *    spring-forward gap skips (02:30) moves forward by the gap (03:30); a
  *    time the fall-back repeats takes its first instant.
  */
+
+import { dateOfDayNumber, dayNumber, isWholeDayValue } from "../time/zone.js";
 
 // ── Setting: what happens to a LATE item ───────────────────────────────────
 
@@ -54,8 +56,11 @@ export const REPEAT_LATE_POLICIES = [
 ] as const;
 export type RepeatLatePolicy = (typeof REPEAT_LATE_POLICIES)[number];
 
-/** THE setting. The founder's answer is a one-line change here. */
+/** THE setting: the founder's pick (14 Dec 2026, ask `repeat-late-items`). */
 export const REPEAT_LATE_POLICY: RepeatLatePolicy = "keep_and_one_more";
+
+/** `keep_and_one_more`: the most open items a series may hold. */
+export const REPEAT_MAX_OPEN_PER_SERIES = 2;
 
 // ── Vocabulary ──────────────────────────────────────────────────────────────
 
@@ -361,10 +366,9 @@ export function repeatSentence(rule: RepeatRule): string {
 const DAY_MS = 86_400_000;
 
 function isCalendarDate(date: string): boolean {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
-  if (!m) return false;
-  const d = new Date(Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!));
-  return d.toISOString().slice(0, 10) === date;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  // A real day reads back the same (31 Feb does not).
+  return dateOfDayNumber(dayNumber(date)) === date;
 }
 
 function dayNum(date: string): number {
@@ -373,7 +377,7 @@ function dayNum(date: string): number {
 }
 
 function dateOf(n: number): string {
-  return new Date(n * DAY_MS).toISOString().slice(0, 10);
+  return dateOfDayNumber(n);
 }
 
 function ymd(date: string): { y: number; m: number; d: number } {
@@ -533,7 +537,7 @@ function instantOfWall(wall: number, tz: string): number {
 /** The local date and time-of-day (ms since local midnight) of `ms` in `tz`. */
 function localParts(ms: number, tz: string): { date: string; timeMs: number } {
   const wall = wallMs(ms, tz);
-  const date = new Date(wall).toISOString().slice(0, 10);
+  const date = dateOfDayNumber(Math.floor(wall / DAY_MS));
   return { date, timeMs: wall - dayNum(date) * DAY_MS };
 }
 
@@ -544,10 +548,13 @@ export function dayInZone(at: Date, tz: string): string {
 
 // ── The next date ───────────────────────────────────────────────────────────
 
-/** A due value: whole-day (a calendar date) or an instant. */
+/**
+ * A due value: whole-day (a calendar date) or an instant. THE check of
+ * `@synap-core/types/time` ({@link isWholeDayValue}), so the repeat rule and
+ * the due rule (`dueAtIn`) never read one value two ways.
+ */
 export function isAllDayValue(value: string): boolean {
-  if (!value.includes("T") && !/\d{2}:\d{2}/.test(value)) return true;
-  return /T00:00(?::00(?:\.0+)?)?(?:Z|[+-]00:?00)?$/.test(value);
+  return isWholeDayValue(value);
 }
 
 /** Write date `date` in the SAME shape as `like` (a plain date or UTC midnight). */

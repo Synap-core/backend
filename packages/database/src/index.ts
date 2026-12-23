@@ -43,6 +43,7 @@ export * from "./services/user-provisioning.js";
 export * from "./services/pod-user-access.js";
 export * from "./services/identity-keepers.js";
 export * from "./services/pod-invite-scope.js";
+export * from "./services/pod-ownership-handover.js";
 export * from "./services/capture-routing.js";
 export * from "./services/workspace-resolution-service.js";
 export * from "./services/project-resolution-service.js";
@@ -57,17 +58,20 @@ export * from "./utils/preferences.js";
 export * from "./utils/document-version-storage.js";
 export * from "./utils/claim-document-revision.js";
 export * from "./utils/html-page.js";
+export * from "./utils/skill-version-context.js";
 export * from "./utils/ask-definition-guard.js";
 export * from "./utils/document-content-replaced.js";
 export * from "./utils/document-body-text.js";
 export * from "./utils/entity-project-membership.js";
 export * from "./utils/project-guardrails.js";
 export * from "./utils/reserved-profile-slugs.js";
+export * from "./utils/agent-place-index.js";
 export * from "./utils/project-twins.js";
 export * from "./utils/profile-slug-precedence.js";
 export * from "./utils/request-write-context.js";
 export * from "./utils/api-usage.js";
 export * from "./utils/server-faults.js";
+export * from "./utils/perf-report.js";
 export * from "./utils/listable-entity.js";
 export * from "./utils/grant-read-hook.js";
 export * from "./utils/exposure-policy-settings.js";
@@ -107,13 +111,18 @@ export * from "./utils/resolve-or-create-agent-proposal-session.js";
 export * from "./utils/agent-proposal-session-memo.js";
 export * from "./utils/insert-pending-proposal.js";
 export * from "./utils/proposal-transition.js";
+export * from "./utils/declined-offer.js";
+export * from "./utils/proposal-moot.js";
 export {
+  entityUpdateAlreadyHeld,
+  NOT_TOUCHED_BY_A_PERSON,
   retireProposalsSatisfiedBy,
   type SatisfyingFact,
 } from "./utils/retire-satisfied-proposals.js";
 export * from "./utils/facet-visibility.js";
 export * from "./utils/home-space-visibility.js";
 export * from "./utils/pod-membership.js";
+export * from "./utils/pod-role.js";
 export * from "./utils/invite-acceptance.js";
 export * from "./utils/user-visible-where.js";
 export * from "./utils/catalog-sync-stamps.js";
@@ -132,10 +141,12 @@ export * from "./utils/workspace-client-projection.js";
 export * from "./utils/workspace-identity.js";
 export * from "./utils/pg-errors.js";
 export * from "./utils/webhook-source-declaration.js";
+export * from "./utils/webhook-secret-refs.js";
 export * from "./utils/backfill-governance-rules.js";
 export * from "./utils/floor-covered-actions.js";
 export * from "./utils/governance-rule-provenance.js";
 export * from "./utils/reversible-default.js";
+export * from "./utils/agent-limit.js";
 export * from "./utils/own-fresh-work.js";
 export * from "./utils/connection-governance.js";
 export * from "./utils/knowledge-contract.js";
@@ -311,6 +322,12 @@ export {
   type AppReadScope,
   type AppType,
 } from "./utils/app-record.js";
+export {
+  MAIL_KIND,
+  MAIL_SOURCE_KINDS,
+  type MailProvenance,
+  type MailSourceKind,
+} from "./utils/mail-record.js";
 
 // Machine-written property defs (read-only in every editor) + their pass
 export {
@@ -382,12 +399,15 @@ export {
   upsertPack,
   removePack,
   withPack,
+  isPackOff,
   LAYER_TWO_FAILED_STEP,
   TEMPLATE_STATE_MIRROR_KEYS,
   type TemplateState,
   type TemplateStatePatch,
   type TemplateApplyStateName,
   type TemplatePackEntry,
+  type TemplatePackOff,
+  type TemplatePackOffUnreadable,
   type TemplateStateColumns,
   type WriteTemplateStateOptions,
 } from "./utils/template-state.js";
@@ -408,6 +428,8 @@ export {
 export {
   createWorkspaceFromDefinition,
   preflightWorkspaceFromDefinition,
+  unresolvedProfileReferences,
+  type DependencyProfileDeclaration,
   type WorkspaceDefinitionInput,
   type CreateFromDefinitionOptions,
   type CreateFromDefinitionResult,
@@ -417,13 +439,23 @@ export {
 } from "./utils/create-workspace-from-definition.js";
 export { findUserDefaultWorkspaceId } from "./utils/user-default-workspace.js";
 export {
+  ensureGeneralSpace,
+  generalSpaceName,
+  GENERAL_SPACE_NAMES,
+  GENERAL_SPACE_TYPE,
+  GENERAL_SPACE_VISIBILITY,
+  podHasDomainSpace,
+} from "./utils/ensure-general-space.js";
+export {
   seedRefAliasIndex,
   seedKindTitleKey,
   type SeedRefShape,
 } from "./utils/seed-refs.js";
 export {
   reconcileWorkspaceFromDefinition,
+  homeTileKey,
   nextWorkspaceCapabilities,
+  sidebarItemKey,
   type ReconcileOptions,
   type ReconcileReport,
   type InstallLayerReport,
@@ -503,10 +535,14 @@ export {
 export {
   EVENT_OUTBOX_MAX_ATTEMPTS,
   insertEventOutbox,
+  foldEventOutboxSignal,
   claimOwedEvent,
   settleOwedEvent,
   listDueOwedEvents,
+  listFreshOwedEvents,
+  freshOwedRipensInMs,
   orderOwedEvents,
+  listUndeliveredOwedOf,
   pruneOwedEvents,
   countParkedEvents,
   summarizeParkedEventTypes,
@@ -515,6 +551,11 @@ export {
   type EventOutboxInsert,
   type OwedEventRow,
 } from "./services/event-outbox.js";
+export {
+  recordScheduledJobRun,
+  SCHEDULED_JOB_ERROR_MAX_CHARS,
+  type ScheduledJobRunOutcome,
+} from "./services/scheduled-job-runs.js";
 export {
   recordInboundDelivery,
   claimInboundDelivery,
@@ -529,9 +570,21 @@ export {
 export {
   claimObservationKey,
   settleObservationKey,
-  releaseObservationKey,
+  supersedeObservationKey,
+  findObservationCopy,
+  lockLegacyObservationKey,
+  findObservationCopyOfUser,
+  recordObservationCopy,
+  observationTrustRank,
+  actingTrustWhere,
+  observationTrustClass,
+  OBSERVATION_TRUSTS,
   OBSERVATION_KEY_LEASE_SECONDS,
+  type ObservationClaimant,
   type ObservationKeyClaim,
+  type ObservationKeyHolder,
+  type ObservationPrincipal,
+  type ObservationTrust,
 } from "./services/observation-keys.js";
 export {
   LifecycleDefChangeError,
@@ -558,10 +611,27 @@ export {
   declareTemporalRole,
   type DeclareTemporalRoleResult,
 } from "./services/temporal/declare-temporal-role.js";
+// The property role (founder decision D1): every meaning a kind declares on a
+// property, one store per meaning; the one declare door.
+export {
+  PROPERTY_ROLES,
+  SEMANTIC_ROLES,
+  SEMANTIC_ROLE_VALUE_TYPES,
+  isPropertyRole,
+  isSemanticRole,
+  propertyRoleOf,
+  type PropertyRole,
+  type SemanticRole,
+} from "./utils/property-role.js";
+export {
+  declarePropertyRole,
+  type DeclarePropertyRoleResult,
+} from "./services/properties/declare-property-role.js";
 // Recurring items (time plan slice 11): the ONE next-item door.
 export {
   createNextOccurrence,
   findNextOccurrence,
+  countOpenInSeries,
   isLate,
   repeatKindFields,
   defaultRepeatNextDeps,
@@ -580,6 +650,7 @@ export {
   sessionStageIs,
   setSessionStatus,
   writeSessionPatch,
+  type RosterReplaced,
   type SetSessionStatusInput,
   type SetSessionStatusResult,
 } from "./services/lifecycle/session-status.js";
@@ -615,6 +686,11 @@ export {
   type ReactionLogRow,
   type ReactionOutcome,
 } from "./services/lifecycle/reaction-log.js";
+export {
+  registerProposalFactDoor,
+  type ProposalCreatedFact,
+  type ProposalFactDoor,
+} from "./utils/proposal-fact-door.js";
 // THE one write door of `waits` (Waits plan W1, tripwire `wait-one-door`).
 export {
   cancelWait,
@@ -625,6 +701,8 @@ export {
   releaseWaitClaim,
   fireWait,
   lapseWait,
+  registerWaitFactDoor,
+  registerWaitScheduler,
   settleWait,
   supersedeWait,
   waitRecordOf,
@@ -633,6 +711,10 @@ export {
   type CreateWaitResult,
   type SettleWaitInput,
   type SettleWaitResult,
+  type WaitFact,
+  type WaitFactDoor,
+  type WaitFactTx,
+  type WaitScheduler,
   type WaitsExecutor,
 } from "./services/waits/waits-service.js";
 // A hold's condition is a Wait (Waits plan W2): bound by every pause door
@@ -640,14 +722,25 @@ export {
 export {
   HOLD_RESUME_SAFETY_LAPSE_DAYS,
   HOLD_WAIT_ORIGIN,
+  HOLD_WAKE_WAIT_ORIGIN,
   backfillHoldWaits,
   currentHoldOf,
   holdStillWaits,
   holdsWithoutWaits,
+  waitingResumeWaitsOf,
   isCheckGateHold,
   lockHeldSubject,
   type HoldsWithoutWaits,
 } from "./services/waits/hold-waits.js";
+// A step's child run settles on a Wait (Waits plan W5a).
+export {
+  STAGE_CHILD_WAIT_ORIGIN,
+  backfillStageChildWaits,
+  bindStageChildWait,
+  stageChildWaitInput,
+  type StageChildWaitBackfillCounts,
+  type StageChildWaitSubject,
+} from "./services/waits/stage-child-waits.js";
 // A question's `resolvesWhen` is a Wait (plan b4e8769a A7): bound by every
 // slot door through `oweSlotTransitions` (in-package, `bindAskWaits`); only
 // what @synap/jobs' evaluator reads is exported.
@@ -795,6 +888,15 @@ export {
   type SyncRowKind,
   type RowSpaces,
 } from "./utils/sync-row-spaces.js";
+export {
+  receivedReleaseColumns,
+  releaseFieldsForSync,
+  markReceivedRelease,
+  releaseNumberTakenHere,
+  type SyncReleaseFields,
+  type ReceivedReleaseColumns,
+  type MarkReceivedReleaseOutcome,
+} from "./utils/sync-document-release.js";
 
 export {
   advanceOutboundSyncCursorAfterPushSuccess,

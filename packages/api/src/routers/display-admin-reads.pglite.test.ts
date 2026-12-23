@@ -1,15 +1,17 @@
 /**
- * Pod admin › Display reads, on PGlite through the REAL routers:
- * `views.adminList` (every view of the pod, every space) and
- * `documents.adminListPages` (HTML pages + documents attached as a surface).
+ * Pod admin › Views reads, on PGlite through the REAL routers:
+ * `views.adminList` (every view of the pod, every space).
  *
  * Pinned: a pod admin reads views of a space they hold no seat in and
  * another person's pod-wide view (what `views.list` never shows them); a
  * member who is not a pod admin is refused; rows are lean (only
  * `config.render` of the config); `typeCounts` is the whole pod whatever the
- * filter; the filters are WHERE clauses before the page; a page is an HTML
- * document OR an attached one, never a plain document or a deleted page;
- * `type` and `attached` narrow that set, never widen it.
+ * filter; the filters are WHERE clauses before the page. Views opened in a
+ * space or a project (founder, 15 Dec 2026): `projectId` lists what lives in
+ * the project's spaces the viewer reads (the rule Data and Engine read a
+ * project with), `layoutCounts` follow the place asked, and the answer
+ * names those spaces (`projectSpaceIds`) for the lists the page filters
+ * itself.
  */
 
 import { describe, it, expect, beforeAll, vi } from "vitest";
@@ -49,7 +51,6 @@ vi.mock("../utils/split-brain-service.js", async (importOriginal) => ({
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { viewsRouter } from "./views.js";
-import { documentsRouter } from "./documents.js";
 
 const ADMIN = "pod-admin-1";
 const MEMBER = "member-1";
@@ -94,41 +95,7 @@ async function view(
   return id;
 }
 
-async function document(
-  title: string,
-  type: string,
-  workspaceId: string | null,
-  opts: { deleted?: boolean } = {}
-): Promise<string> {
-  const id = randomUUID();
-  minute += 1;
-  await q(
-    `insert into documents (id, user_id, workspace_id, title, type, size, current_version, last_saved_version, content_revision, deleted_at, updated_at)
-     values ($1, $2, $3, $4, $5, 0, 1, 0, 1, $6, now() + ($7 || ' minutes')::interval)`,
-    [
-      id,
-      MEMBER,
-      workspaceId,
-      title,
-      type,
-      opts.deleted ? new Date() : null,
-      minute,
-    ]
-  );
-  return id;
-}
-
-/** `documentId` is the link's raw `to_id` text: a test may pass a malformed one. */
-async function attach(documentId: string): Promise<void> {
-  await q(
-    `insert into links (id, workspace_id, from_type, from_id, to_type, to_id, link_type, metadata)
-     values ($1, null, 'entity', $2, 'document', $3, 'attaches', '{}'::jsonb)`,
-    [randomUUID(), randomUUID(), documentId]
-  );
-}
-
 const V: Record<string, string> = {};
-const D: Record<string, string> = {};
 
 beforeAll(async () => {
   const tables = (Object.values(schema) as unknown[]).filter(
@@ -157,18 +124,6 @@ beforeAll(async () => {
   V.wb = await view("Launch whiteboard", "whiteboard", W_OTHER, MEMBER);
   V.podwide = await view("Someone's home", "bento", null, MEMBER);
   V.mine = await view("100% done", "table", W_MINE, ADMIN);
-
-  D.html = await document("Launch page", "html", W_OTHER);
-  D.attached = await document("Brief", "markdown", W_MINE);
-  await attach(D.attached);
-  await attach(D.attached);
-  D.both = await document("Cover", "html", null);
-  await attach(D.both);
-  D.plain = await document("Notes", "markdown", W_OTHER);
-  D.gone = await document("Old page", "html", W_OTHER, { deleted: true });
-  // `links.to_id` is plain text: a non-canonical one (casts to NULL) must not
-  // empty the "not attached" answer (a NULL in a NOT IN list would).
-  await attach("not-a-uuid");
 });
 
 const caller = (userId: string) => ({
@@ -177,28 +132,17 @@ const caller = (userId: string) => ({
     userId,
     workspaceId: null,
   } as never),
-  documents: documentsRouter.createCaller({
-    authenticated: true,
-    userId,
-    workspaceId: null,
-  } as never),
 });
 
 type ViewsPage = {
   items: Array<Record<string, unknown> & { id: string }>;
+  projectSpaceIds: string[] | null;
   total: number;
   typeCounts: Array<{ type: string; count: number }>;
   layoutCounts: Array<{ type: string; render: unknown; count: number }>;
 };
 const listViews = (input: Record<string, unknown> = {}) =>
   caller(ADMIN).views.adminList(input as never) as Promise<ViewsPage>;
-
-type PagesPage = {
-  items: Array<{ id: string; attachedCount: number; type: string }>;
-  total: number;
-};
-const listPages = (input: Record<string, unknown> = {}) =>
-  caller(ADMIN).documents.adminListPages(input as never) as Promise<PagesPage>;
 
 describe("views.adminList", () => {
   it("a pod admin reads every space's views and other people's pod-wide views", async () => {
@@ -291,42 +235,6 @@ describe("views.adminList", () => {
   });
 });
 
-describe("documents.adminListPages", () => {
-  it("lists HTML pages and attached documents, never a plain or deleted one", async () => {
-    const page = await listPages();
-    expect(new Set(page.items.map((d) => d.id))).toEqual(
-      new Set([D.html, D.attached, D.both])
-    );
-    expect(page.total).toBe(3);
-    const counts = Object.fromEntries(
-      page.items.map((d) => [d.id, d.attachedCount])
-    );
-    expect(counts).toEqual({ [D.html]: 0, [D.attached]: 2, [D.both]: 1 });
-  });
-
-  it("refuses a member who is not a pod admin", async () => {
-    await expect(
-      caller(MEMBER).documents.adminListPages({} as never)
-    ).rejects.toThrow(/Pod admin access required/);
-  });
-
-  it("type, attached, space and search narrow before the page", async () => {
-    const ids = async (input: Record<string, unknown>) =>
-      (await listPages(input)).items.map((d) => d.id).sort();
-    expect(await ids({ type: "html" })).toEqual([D.html, D.both].sort());
-    expect(await ids({ type: "document" })).toEqual([D.attached]);
-    expect(await ids({ attached: true })).toEqual([D.attached, D.both].sort());
-    expect(await ids({ attached: false })).toEqual([D.html]);
-    expect(await ids({ type: "html", attached: true })).toEqual([D.both]);
-    expect(
-      (await listPages({ workspaceId: null })).items.map((d) => d.id)
-    ).toEqual([D.both]);
-    expect(
-      (await listPages({ search: "laun" })).items.map((d) => d.id)
-    ).toEqual([D.html]);
-  });
-});
-
 describe("views.adminList { hideEmptyAutoBoards } (the Home picker's list)", () => {
   const W_AUTO = randomUUID();
   const AUTO: Record<string, string> = {};
@@ -388,5 +296,89 @@ describe("views.adminList { hideEmptyAutoBoards } (the Home picker's list)", () 
   it("without the flag the admin's tidy-up list keeps every row", async () => {
     expect(await ids({})).toContain(AUTO["auto-empty"]);
     expect((await listViews({ workspaceId: W_AUTO })).total).toBe(4);
+  });
+});
+
+describe("Views opened in a project: views and the project's spaces", () => {
+  const W_OPS = randomUUID(); // a space the admin reads, used by the project
+  const W_HIDDEN = randomUUID(); // used by the project, the admin holds no seat
+  const W_OUTSIDE = randomUUID(); // the admin reads it, the project does not use it
+  const PROJECT = randomUUID();
+  const P: Record<string, string> = {};
+
+  beforeAll(async () => {
+    for (const [id, name] of [
+      [W_OPS, "Ops"],
+      [W_HIDDEN, "Hidden"],
+      [W_OUTSIDE, "Outside"],
+    ])
+      await q(
+        `insert into workspaces (id, name, owner_id, settings) values ($1,$2,$3,'{}'::jsonb)`,
+        [id, name, MEMBER]
+      );
+    for (const ws of [W_OPS, W_OUTSIDE])
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'editor')`,
+        [randomUUID(), ws, ADMIN]
+      );
+    // Homed in the admin's own space, using Ops and the hidden space.
+    await q(
+      `insert into projects (id, workspace_id, user_id, name) values ($1,$2,$3,'Launch')`,
+      [PROJECT, W_MINE, ADMIN]
+    );
+    for (const ws of [W_OPS, W_HIDDEN])
+      await q(
+        `insert into links (id, from_type, from_id, to_type, to_id, link_type, metadata)
+         values ($1,'project',$2,'workspace',$3,'uses','{}'::jsonb)`,
+        [randomUUID(), PROJECT, ws]
+      );
+    P.opsView = await view("Ops board", "kanban", W_OPS, MEMBER);
+    P.hiddenView = await view("Hidden board", "kanban", W_HIDDEN, MEMBER);
+    P.outsideView = await view("Outside board", "graph", W_OUTSIDE, MEMBER);
+  });
+
+  it("views.adminList { projectId } names the project's spaces the viewer reads, its home first", async () => {
+    const page = await listViews({ projectId: PROJECT, limit: 1 });
+    expect(page.projectSpaceIds).toEqual([W_MINE, W_OPS]);
+    // No project asked: none named.
+    expect((await listViews({ limit: 1 })).projectSpaceIds).toBeNull();
+    expect(
+      (await listViews({ workspaceId: W_OPS, projectId: PROJECT }))
+        .projectSpaceIds
+    ).toBeNull();
+  });
+
+  it("views.adminList { projectId } lists the views of those spaces only", async () => {
+    const page = await listViews({ projectId: PROJECT, limit: 100 });
+    expect(new Set(page.items.map((v) => v.id))).toEqual(
+      new Set([V.mine, P.opsView])
+    );
+    expect(page.total).toBe(2);
+    // A space named outright wins over the project.
+    expect(
+      (
+        await listViews({ projectId: PROJECT, workspaceId: W_OUTSIDE })
+      ).items.map((v) => v.id)
+    ).toEqual([P.outsideView]);
+    // A project the viewer cannot see lists nothing, never the whole pod.
+    expect((await listViews({ projectId: randomUUID() })).total).toBe(0);
+  });
+
+  it("layoutCounts follow the place asked: a space's, a project's, the pod's", async () => {
+    // Per layout, summed over bound renderers (the board has one).
+    const counts = async (input: Record<string, unknown>) => {
+      const out: Record<string, number> = {};
+      for (const c of (await listViews({ limit: 1, ...input })).layoutCounts)
+        out[c.type] = (out[c.type] ?? 0) + c.count;
+      return out;
+    };
+    expect(await counts({ projectId: PROJECT })).toEqual({
+      table: 1,
+      kanban: 1,
+    });
+    expect(await counts({ workspaceId: W_OUTSIDE })).toEqual({ graph: 1 });
+    const pod = await counts({});
+    expect(pod.graph).toBe(1);
+    expect(pod.kanban).toBeGreaterThanOrEqual(3);
   });
 });

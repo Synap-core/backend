@@ -7,15 +7,29 @@
  * its head is the panel's own: what it holds, Open as a page, Close (Esc),
  * and More (Copy link, and the off switch: "Always open in this tab").
  *
- * Shown when the address names an object (`?beside=`) and the window is
- * wide enough for a page and a panel (1024 px). A narrower window shows the
- * page alone; a phone sheet is later work. Its width is fixed in slice one.
+ * Shown when the address names an object (`?beside=`) and the window fits a
+ * panel (640 px): beside the page from 1024 px, OVER it from 640 to 1024 px
+ * (`overlay`: the page stays under it; Close and Esc dismiss it), founder
+ * 18 Dec 2026: side panel by default, always. A phone (under 640 px) shows
+ * the page alone; a phone sheet is later work. Its width is fixed.
+ *
+ * A body that is a page cell (`BesidePage`: the room) tells the panel so
+ * (`BesidePageContext`): the panel then draws no head of its own, the cell
+ * is the page and the panel keeps only its window controls over it. Full
+ * screen (the panel's "Open as a page", its key too) remembers this page, so
+ * the full screen's Side panel comes back to it (`page-window.ts`).
  */
 
-import { Suspense, useCallback, useState } from "react";
+import {
+  Suspense,
+  useCallback,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { addToast } from "@heroui/react";
-import { LG_UP, useMediaQuery } from "../../../lib/use-media-query";
+import { LG_UP, SM_UP, useMediaQuery } from "../../../lib/use-media-query";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { useConsoleRole } from "../../(admin)/components/side-nav-role";
 import { EntityView } from "../../open/_views/entity-view";
@@ -31,10 +45,18 @@ import {
   parseBesideParam,
   type BesideTarget,
 } from "./beside-model";
-import { BESIDE_FRAME, BesideRetryContext } from "./beside-frame";
-import { useBeside } from "./beside-host";
+import {
+  BESIDE_FRAME,
+  BesidePageContext,
+  BesideRetryContext,
+  type BesidePageWindow,
+} from "./beside-frame";
+import { rememberBesideReturn } from "../object/views/page-window";
+import { markFullScreen } from "./room-arrival-model";
+import { BesideHost, useBeside } from "./beside-host";
 import { CATALOGS } from "./copy";
 import { BesidePanel, type BesidePlacement } from "./beside-panel-view";
+import { useBesideToggle } from "./beside-switch";
 
 export type { BesidePlacement } from "./beside-panel-view";
 
@@ -42,6 +64,32 @@ export type { BesidePlacement } from "./beside-panel-view";
  * The panel's slot. `useSearchParams` sits under Suspense (Next renders the
  * page without it until the address is known): nothing shows until then.
  */
+/**
+ * A receiver page (`/open/*`, `/proposal/*`: outside the console shell)
+ * with its beside host and panel: a room one of its doors opens reads
+ * beside it, as in the console. Turning the switch off is offered only to a
+ * reader with the console (`canSwitchOff`): its side nav turns it back on
+ * (the same choice, per person).
+ */
+export function ReceiverBeside({
+  email,
+  canSwitchOff,
+  children,
+}: {
+  email: string | undefined;
+  canSwitchOff: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <BesideHost email={email} canSwitchOff={canSwitchOff}>
+      <div className="flex">
+        <div className="min-w-0 flex-1">{children}</div>
+        <BesideSlot placement="page" />
+      </div>
+    </BesideHost>
+  );
+}
+
 export function BesideSlot({ placement }: { placement: BesidePlacement }) {
   return (
     <Suspense fallback={null}>
@@ -53,18 +101,24 @@ export function BesideSlot({ placement }: { placement: BesidePlacement }) {
 function BesideFromAddress({ placement }: { placement: BesidePlacement }) {
   const door = useBeside();
   const params = useSearchParams();
-  const wide = useMediaQuery(LG_UP);
+  const fits = useMediaQuery(SM_UP);
+  const docked = useMediaQuery(LG_UP);
   const target = parseBesideParam(params?.get(BESIDE_PARAM));
-  if (!door || !target || !wide) return null;
-  return <LiveBesidePanel target={target} placement={placement} />;
+  if (!door || !target || !fits) return null;
+  return (
+    <LiveBesidePanel target={target} placement={placement} overlay={!docked} />
+  );
 }
 
 function LiveBesidePanel({
   target,
   placement,
+  overlay,
 }: {
   target: BesideTarget;
   placement: BesidePlacement;
+  /** Over the page, not beside it (640 to 1024 px). */
+  overlay: boolean;
 }) {
   const door = useBeside()!;
   const router = useRouter();
@@ -74,6 +128,39 @@ function LiveBesidePanel({
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
   const about = besideObject(target);
   const page = openPath(about.kind, about.id);
+  // The body is a page cell: it says so while it is mounted (`BesidePage`).
+  const [pageBody, setPageBody] = useState(false);
+  const register = useCallback(() => {
+    setPageBody(true);
+    return () => setPageBody(false);
+  }, []);
+
+  // Full screen: the object's page, remembering this one (its address, the
+  // panel in it) for the full screen's Side panel.
+  const openPage = useCallback(() => {
+    try {
+      rememberBesideReturn(
+        window.sessionStorage,
+        about.kind,
+        about.id,
+        window.location.href
+      );
+    } catch {
+      // No storage: Side panel opens it beside Home instead.
+    }
+    // Asked for: the room's full page stays full (`room-arrival.ts`).
+    try {
+      markFullScreen(window.sessionStorage, about.kind, about.id);
+    } catch {
+      // No storage: the page may open beside again.
+    }
+    router.push(page);
+  }, [about.kind, about.id, page, router]);
+  const close = door.close;
+  const pageWindow = useMemo<BesidePageWindow>(
+    () => ({ onClose: close, onFullScreen: openPage, register }),
+    [close, openPage, register]
+  );
 
   const copyLink = async () => {
     try {
@@ -85,33 +172,30 @@ function LiveBesidePanel({
     }
   };
 
-  const toggle = () => {
-    const next = !door.on;
-    door.setOn(next);
-    addToast({
-      title: t(next ? "panel.switch.onDone" : "panel.switch.offDone"),
-      color: "default",
-    });
-  };
+  const toggle = useBesideToggle()!;
 
   return (
     <BesidePanel
       target={target}
       placement={placement}
+      overlay={overlay}
       on={door.on}
       canSwitchOff={door.canSwitchOff}
       takeFocus={door.consumeFocus}
+      pageBody={pageBody}
       onClose={door.close}
-      onOpenPage={() => router.push(page)}
+      onOpenPage={openPage}
       onCopyLink={() => void copyLink()}
       onToggle={toggle}
     >
-      <BesideRetryContext.Provider value={retry}>
-        <BesideBody
-          key={`${target.kind}:${target.id}:${attempt}`}
-          target={target}
-        />
-      </BesideRetryContext.Provider>
+      <BesidePageContext.Provider value={pageWindow}>
+        <BesideRetryContext.Provider value={retry}>
+          <BesideBody
+            key={`${target.kind}:${target.id}:${attempt}`}
+            target={target}
+          />
+        </BesideRetryContext.Provider>
+      </BesidePageContext.Provider>
     </BesidePanel>
   );
 }

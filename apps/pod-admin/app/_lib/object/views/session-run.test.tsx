@@ -72,6 +72,7 @@ import {
 import { AgentLiveRuns } from "./agent-live-runs";
 import { sessionRunView } from "../agent-runs";
 import { catalogProblems } from "@synap-core/types/i18n";
+import { resolveCannotRunLine } from "@synap-core/types/vocabulary";
 import { en, fr } from "./copy";
 
 const SESSION = "5e551011-0000-4000-8000-000000000001";
@@ -185,6 +186,7 @@ describe("SessionRunSection", () => {
           lastSeenAt: "2026-12-09T10:00:00.000Z",
           exitCode: "SIGTERM",
           verdict: "failed",
+          verdictReason: "the tests did not build",
         },
       }),
     });
@@ -193,6 +195,8 @@ describe("SessionRunSection", () => {
     const summary = text(html.slice(0, html.indexOf("</summary>")));
     expect(summary).toContain("Last run");
     expect(summary).toContain("Failed");
+    // The run's own reason sits with its verdict.
+    expect(summary).toContain("the tests did not build");
     expect(summary).not.toContain("SIGTERM");
     expect(text(html)).toContain("Exit code: SIGTERM");
     // How the process exited is machinery: one more rung down, behind Details.
@@ -413,6 +417,98 @@ describe("SessionRunSection", () => {
     expect(filled(html)).toBe(0);
   });
 
+  // Finding 86dca58d: Codex ran three times on a handed session (no result,
+  // blocked, done) and the line still said "Nothing has picked it up since it
+  // was handed over". Rules out: a run that DID run told as none, its verdict
+  // or its reason dropped, and "nothing picked it up" said while a run ended.
+  const ranThenStopped = (verdict: string, reason: string | null) =>
+    holder({
+      waitKind: "agent_not_running",
+      runner: {
+        live: false,
+        state: "ended",
+        stateSince: "2026-12-09T10:00:00.000Z",
+        lastSeenAt: "2026-12-09T09:59:00.000Z",
+        exitCode: "0",
+        verdict,
+        verdictReason: reason,
+      },
+    });
+
+  it("nobody runs it, but its run DID run and ended blocked: the last run, its verdict, when and its reason; never 'nothing picked it up'", () => {
+    for (const owner of [false, true]) {
+      // The owner's agent could start (no fix sentence): a hand-over leads.
+      roster(rosterAgent({ agentUserId: A, name: "Claude" }), rosterAgent({}));
+      const html = render({
+        holder: ranThenStopped("blocked", "a writable sandbox is needed"),
+        owner,
+      });
+      const page = text(html);
+      expect(page).toContain("Agent not running");
+      const at = html.indexOf('data-run="last-run"');
+      expect(at).toBeGreaterThan(-1);
+      const line = text(html.slice(at, html.indexOf("</p>", at)));
+      expect(line).toMatch(/Last run Blocked .*· a writable sandbox is needed/);
+      expect(html.slice(at, html.indexOf("</p>", at))).toContain(
+        'dateTime="2026-12-09T10:00:00.000Z"'
+      );
+      expect(page).not.toContain("Nothing has picked it up");
+      // No new control: the owner keeps exactly one filled act.
+      expect(filled(html)).toBe(owner ? 1 : 0);
+    }
+  });
+
+  it.each([
+    ["done", "Done"],
+    ["failed", "Failed"],
+  ])(
+    "nobody runs it, its run ended %s: the last run says so, never 'nothing picked it up'",
+    (verdict, word) => {
+      roster(rosterAgent({ agentUserId: A, name: "Claude" }), rosterAgent({}));
+      const page = text(render({ holder: ranThenStopped(verdict, null) }));
+      expect(page).toMatch(new RegExp(`Last run ${word}`));
+      expect(page).not.toContain("Nothing has picked it up");
+    }
+  );
+
+  it("a start fix or no taker leads: the last run is still told, one line, no control (review of #2197)", () => {
+    // A fix sentence leads (its computer is offline), a hand-over is the act.
+    roster(
+      rosterAgent({
+        agentUserId: A,
+        name: "Claude",
+        live: false,
+        wake: { state: "cant_wake", why: "computer_offline", how: null },
+      }),
+      rosterAgent({})
+    );
+    const blocked = ranThenStopped("blocked", "a writable sandbox is needed");
+    let html = render({ holder: blocked });
+    expect(html).toContain('data-run="last-run"');
+    expect(text(html)).toContain(
+      "Its computer is offline. Turn it on, or start Synap on it."
+    );
+    expect(filled(html)).toBe(1);
+    // No agent takes the work: EXPLAIN, with the last run above it.
+    roster(rosterAgent({ allowedWork: ["code"], computer: null }));
+    html = render({ holder: blocked, work: "work-folder" });
+    expect(html).toContain('data-run="explain"');
+    expect(html).toContain('data-run="last-run"');
+    expect(text(html)).not.toContain("Nothing has picked it up");
+    expect(filled(html)).toBe(1);
+  });
+
+  it("nobody runs it and no run of it ever was: handed, not started yet", () => {
+    roster(rosterAgent({ agentUserId: A, name: "Claude" }), rosterAgent({}));
+    for (const owner of [false, true]) {
+      const html = render({ holder: notRunning(), owner });
+      expect(text(html)).toContain(
+        "Nothing has picked it up since it was handed over."
+      );
+      expect(html).not.toContain('data-run="last-run"');
+    }
+  });
+
   it("a failed roster read says so, never an empty act list", () => {
     h.failing.add("agentUsers.roster");
     const html = render({ holder: notRunning() });
@@ -485,6 +581,51 @@ describe("SessionRunSection — an open session with no agent", () => {
   });
 });
 
+// 0557: the pod refused the run its GitHub pass and the line said only
+// "Agent not running". Rules out: the held reason dropped, its door missing,
+// a door pod admin has no page for drawn as a link, and a new filled act.
+describe("SessionRunSection — why its run cannot run (0557)", () => {
+  const refused = (reasonCode: string) =>
+    holder({
+      waitKind: "agent_not_running",
+      runner: {
+        live: false,
+        state: "ended",
+        stateSince: "2026-12-09T10:00:00.000Z",
+        lastSeenAt: "2026-12-09T09:59:00.000Z",
+        exitCode: "0",
+        verdict: "blocked",
+        verdictReason: `${reasonCode}: refused`,
+        reasonCode,
+      },
+    });
+
+  it("a held reason is the line's why, with the page that clears it; no new filled act", () => {
+    for (const owner of [false, true]) {
+      roster(rosterAgent({ agentUserId: A, name: "Claude" }), rosterAgent({}));
+      const html = render({
+        holder: refused("GITHUB_PUSH_NOT_GRANTED"),
+        owner,
+      });
+      expect(text(html)).toContain(
+        resolveCannotRunLine({ code: "GITHUB_PUSH_NOT_GRANTED" })
+      );
+      expect(html).toContain('href="/settings/review#github-push"');
+      expect(text(html)).toContain("Open the setting");
+      expect(filled(html)).toBe(owner ? 1 : 0);
+    }
+  });
+
+  it("a held reason whose door has no page here: the line alone, no link", () => {
+    roster(rosterAgent({ agentUserId: A, name: "Claude" }), rosterAgent({}));
+    const html = render({ holder: refused("CODE_HOST_NOT_CONNECTED") });
+    expect(text(html)).toContain(
+      resolveCannotRunLine({ code: "CODE_HOST_NOT_CONNECTED" })
+    );
+    expect(text(html)).not.toContain("Open the setting");
+  });
+});
+
 // Lane U2: the needs-you card for agent_not_running said only "Agent not
 // running". It carries why its agent can't start and the session page's fix.
 describe("NotRunningReason — the needs-you card's reason and fix", () => {
@@ -506,6 +647,38 @@ describe("NotRunningReason — the needs-you card's reason and fix", () => {
     expect(html).toContain(`href="/open/agent/${A}"`);
     expect(html).toContain(`/${PC}#start-agents"`);
     expect(text(html)).toContain("Open its computer");
+  });
+
+  it("a held cannot-run reason on the row (0557): its line and its page, ahead of the wake's", () => {
+    roster(rosterAgent({ agentUserId: A, name: "Claude" }));
+    const html = renderToStaticMarkup(
+      <NotRunningReason
+        agent={{
+          agentUserId: A,
+          name: "Claude",
+          cannotRun: {
+            code: "GITHUB_PUSH_NOT_GRANTED",
+            door: "pod-admin:settings/review#github-push",
+          },
+        }}
+      />
+    );
+    expect(text(html)).toContain(
+      resolveCannotRunLine({ code: "GITHUB_PUSH_NOT_GRANTED" })
+    );
+    expect(html).toContain('href="/settings/review#github-push"');
+    expect(html).toContain(`href="/open/agent/${A}"`);
+    // A transient code on the row is no reason: the wake's line as before.
+    const plain = renderToStaticMarkup(
+      <NotRunningReason
+        agent={{
+          agentUserId: A,
+          name: "Claude",
+          cannotRun: { code: "GITHUB_MINT_FAILED", door: "x" },
+        }}
+      />
+    );
+    expect(plain).not.toContain("/settings/review");
   });
 
   it("an agent that could start: the agent only, no door; a failed read says so", () => {

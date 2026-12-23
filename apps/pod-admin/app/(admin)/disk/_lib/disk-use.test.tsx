@@ -7,7 +7,7 @@
  *  - a category not measured: "Not measured yet", never "0 B", and other
  *    waits (rules out "unmeasured reads as nothing used");
  *  - a host that reports no disk: said, no rows; a failed read: the failure
- *    with Retry, never the "no disk" note.
+ *    with Try again, never the "no disk" note.
  */
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -102,7 +102,7 @@ describe("DiskUseSection", () => {
     expect(out).not.toMatch(/>0 B</);
   });
 
-  it("a host with no disk: said, no rows; a failed read: Retry, never the note", () => {
+  it("a host with no disk: said, no rows; a failed read: Try again, never the note", () => {
     const none = html({
       kind: "ready",
       usage: { hostRead: "absent", disks: [] },
@@ -111,7 +111,7 @@ describe("DiskUseSection", () => {
     expect(none).not.toContain("disk-use-row-");
     const failed = html({ kind: "failed", onRetry: () => {} });
     expect(failed).toContain("Couldn’t read what uses the disk.");
-    expect(failed).toContain("Retry");
+    expect(failed).toContain("Try again");
     expect(failed).not.toContain("doesn’t report its disks");
   });
 });

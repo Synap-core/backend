@@ -21,6 +21,7 @@
  */
 
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -120,6 +121,8 @@ vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   // The link door's owed delivery: not run (owed-events.test.ts is its suite).
   dispatchOwed: async () => 0,
+  // The goal's facts are OWED and delivered (durable-events E2, FULL).
+  oweAndDispatch: async () => null,
   emitSideEffects: async () => {},
 }));
 
@@ -225,13 +228,26 @@ async function goal(
   return res.track.id;
 }
 
-/** A run filed into the goal, owned by OWNER, carrying `keys`. */
-async function fileRun(trackId: string, keys: string[]): Promise<string> {
+/**
+ * A run filed into the goal, owned by OWNER, carrying `keys`: a key alone is
+ * `crit(key)`; a criterion is carried as given (the goal's own check).
+ */
+async function fileRun(
+  trackId: string,
+  keys: Array<string | { key: string }>
+): Promise<string> {
   const id = randomUUID();
   await q(
     `insert into focus_sessions (id, user_id, workspace_id, track_id, project_id, status, goal, criteria, expected_outputs, agent_ids, metadata, created_at, updated_at)
      values ($1, $2, $3, $4, $5, 'active', 'work', $6::jsonb, '[]'::jsonb, '{}', '{}'::jsonb, now(), now())`,
-    [id, OWNER, WS, trackId, PROJECT, JSON.stringify(keys.map(crit))]
+    [
+      id,
+      OWNER,
+      WS,
+      trackId,
+      PROJECT,
+      JSON.stringify(keys.map((k) => (typeof k === "string" ? crit(k) : k))),
+    ]
   );
   return id;
 }
@@ -281,6 +297,9 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
+  // The needs-you clock reads the agent clock's projection (0550): its
+  // table and triggers, from the migrations, as on a pod.
+  await installEventProjections((s) => h.client!.exec(s));
   await h.client!.exec(`
     create table project_tracks (
       id uuid primary key default gen_random_uuid(),
@@ -465,17 +484,15 @@ describe("a goal in review reaches its judge (W5)", () => {
   });
 
   it("F1 — a goal mixing a MET measured criterion and a claimed one is in review, and its judge told", async () => {
+    const pages = {
+      ...crit("pages"),
+      check: { kind: "evidence", evidenceKey: "pages_migrated" },
+      checkKind: "measured",
+    };
     const id = await goal("Mixed", PROJECT, person(OWNER), {
-      criteria: [
-        {
-          ...crit("pages"),
-          check: { kind: "evidence", evidenceKey: "pages_migrated" },
-          checkKind: "measured",
-        },
-        crit("tone"),
-      ],
+      criteria: [pages, crit("tone")],
     });
-    const run = await fileRun(id, ["pages", "tone"]);
+    const run = await fileRun(id, [pages, "tone"]);
     // A machine check that is not the run's author passes "pages": met.
     await q(
       `insert into session_evaluations (id, session_id, user_id, criterion_key, attempt, verdict, evaluator_kind, evaluator_id, evidence, created_at)

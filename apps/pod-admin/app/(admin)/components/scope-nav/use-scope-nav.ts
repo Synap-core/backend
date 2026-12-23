@@ -7,7 +7,7 @@
  * name) and its chats (`chat.listChannels`, group rooms); for a project
  * `projects.get` (with the spaces it uses) and its goals (`tracks.list`).
  * The kinds, processes and views left the sidebar for Data, Engine and
- * Display, and so did their reads.
+ * Views, and so did their reads.
  *
  * States: `loading` until every read has answered; `failed` (Retry)
  * or `notFound` (no Retry: the link is stale) when it did not; else

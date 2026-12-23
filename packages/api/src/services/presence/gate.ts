@@ -44,6 +44,8 @@ import {
   presenceActorLabel,
   presenceActionDigest,
   presenceActionSubject,
+  presenceApprovalSetDigest,
+  presenceApprovalSetSubject,
   presenceGraceable,
   presenceRequestSubject,
   type PresenceGraceTarget,
@@ -51,6 +53,7 @@ import {
   sensitiveActionReason,
   sensitiveApprovalKey,
   sensitiveApprovalReason,
+  type PresenceApprovalSet,
   type PresenceProof,
   type SensitiveActionPath,
   type SensitiveReason,
@@ -246,10 +249,31 @@ async function checkPresence(args: {
    * (or a row not listed graceable) = always a fresh proof: fail closed.
    */
   grace?: PresenceGraceTarget | null;
+  /**
+   * ONE proof the batch door verified for a whole set of approvals, covering
+   * THIS one (`verifyPresenceForApprovalSet`, `setProofCovers`). Only a
+   * proposal approval passes it.
+   */
+  setProof?: ApprovalSetProof | null;
 }): Promise<PresenceVerdict | null> {
   const { userId, subject, what, reason, proof, door } = args;
   // `proposalId` names the subject on the wire (a proposal id, or the request
   // `<kind>:<id>`): the client asks `presence.challenge` for exactly that.
+  if (!proof && args.setProof && isIssuedSetProof(args.setProof)) {
+    // The set's proof was verified (and consumed) once, before this item;
+    // this item is recorded as proved by it, before it applies.
+    await record(PRESENCE_PROVED_EVENT, userId, {
+      proposalId: subject,
+      proposalType: what,
+      reason,
+      door,
+      method: args.setProof.verdict.method,
+      deviceKeyId: args.setProof.verdict.deviceKeyId,
+      challengeId: args.setProof.verdict.challengeId,
+      approvalSet: args.setProof.subject,
+    });
+    return args.setProof.verdict;
+  }
   if (!proof) {
     const covered = await graceFor(args);
     if (covered) return covered;
@@ -417,6 +441,8 @@ export async function assertPresenceForApproval(args: {
    * pod admin switched that path off), on THIS proposal's challenge.
    */
   setsActionMode?: boolean;
+  /** A set proof that covers this approval (the batch door's). */
+  setProof?: ApprovalSetProof | null;
 }): Promise<PresenceVerdict | null> {
   const ownReason = await presenceReasonFor(args.proposal);
   const modeReason =
@@ -439,7 +465,90 @@ export async function assertPresenceForApproval(args: {
     grace: ownReason
       ? approvalGrace(args.proposal)
       : { kind: "action", key: SETS_ACTION_MODE_PATH },
+    // A set signs approvals, never the run mode an approval also sets.
+    setProof: ownReason ? (args.setProof ?? null) : null,
   });
+}
+
+/**
+ * ONE proof for a whole bulk approve (founder, 15 Dec 2026, decision
+ * d3bf0b7b: "I can approve really all in one click"). The person signs a
+ * challenge naming the SET (`approvals:<digest of the sorted id@revision>`,
+ * `presenceApprovalSetDigest`); the batch door verifies and consumes it ONCE,
+ * here, before any item applies, and the gate then accepts it for an item
+ * only when that item is in the signed set at the revision the same request
+ * binds it to (`setProofCovers`). A set that was changed after signing is a
+ * different digest: the proof is refused (PRESENCE_INVALID), never stretched.
+ * Not a grace window: it covers this request's signed items and nothing else.
+ */
+export interface ApprovalSetProof {
+  readonly verdict: PresenceVerdict;
+  /** The challenge subject the person signed. */
+  readonly subject: string;
+  /** What was signed: proposal id → revision. */
+  readonly set: PresenceApprovalSet;
+}
+
+/** Only a proof this module verified is ever accepted (never a hand-built one). */
+const issuedSetProofs = new WeakSet<ApprovalSetProof>();
+function isIssuedSetProof(p: ApprovalSetProof): boolean {
+  return issuedSetProofs.has(p);
+}
+
+export async function verifyPresenceForApprovalSet(args: {
+  userId: string;
+  set: PresenceApprovalSet;
+  proof: PresenceProof;
+  door: string;
+}): Promise<ApprovalSetProof> {
+  const subject = presenceApprovalSetSubject(
+    await presenceApprovalSetDigest(args.set)
+  );
+  let verdict: PresenceVerdict;
+  try {
+    verdict = await verifyAndConsumePresence({
+      userId: args.userId,
+      subject,
+      proof: args.proof,
+    });
+  } catch (err) {
+    if (err instanceof PresenceError) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: err.message,
+        cause: { reasonCode: err.code, proposalId: subject },
+      });
+    }
+    throw err;
+  }
+  const proved: ApprovalSetProof = Object.freeze({
+    verdict,
+    subject,
+    set: Object.freeze({ ...args.set }),
+  });
+  issuedSetProofs.add(proved);
+  return proved;
+}
+
+/**
+ * Does the set proof cover this item? Only an item of the signed set,
+ * approved at the revision that was signed (the batch door also checks that
+ * revision against the stored proposal before anything applies).
+ */
+export function setProofCovers(
+  proof: ApprovalSetProof | null | undefined,
+  proposalId: string,
+  expectedRevision: number | undefined
+): boolean {
+  if (!proof || !isIssuedSetProof(proof)) return false;
+  const signed = Object.prototype.hasOwnProperty.call(proof.set, proposalId)
+    ? proof.set[proposalId]
+    : undefined;
+  return (
+    signed !== undefined &&
+    expectedRevision !== undefined &&
+    signed === expectedRevision
+  );
 }
 
 /** The sensitive path whose act an approval's "allow without review" is. */

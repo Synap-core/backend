@@ -134,6 +134,10 @@ export * from "./profile-relations.js";
 // NEW: Secrets Vault (encrypted password/key storage)
 export * from "./secrets-vault.js";
 
+// Connection sync state (0547): one person's sync run state and intake rules
+// per connection x kind, off the shared provider tool row (finding b2c546a4).
+export * from "./connection-sync-state.js";
+
 // NEW: Session-Scoped Memory System
 // Sessions group messages into bounded interaction periods.
 // CompactedStates are offline-produced structured memory snapshots.
@@ -217,6 +221,8 @@ export * from "./host-jobs.js";
 export * from "./api-usage-buckets.js";
 // Server faults — the exact cause of each 5xx by errorId, pod admins only (0392)
 export * from "./server-faults.js";
+// Perf report — statement intervals and MCP tool timings, pod admins only (0570)
+export * from "./perf-report.js";
 
 // Agent Skills were merged into the `skills` table (migration 0133_merge_agent_skills.sql);
 // the `agent_skills` table is gone and its declaration deleted. Use `skills` from skills.ts.
@@ -320,3 +326,25 @@ export * from "./waits.js";
 // owes; the door is `oweEvent` (@synap/events), the store
 // services/event-outbox.ts.
 export * from "./event-outbox.js";
+
+// The scheduled jobs' run ledger (0532): one row per scheduled pg-boss queue;
+// the write is services/scheduled-job-runs.ts.
+export * from "./scheduled-job-runs.js";
+
+// Write receipts (0531): a guarded write's claim and first answer, replayed to
+// a retry (Hub Idempotency-Key, MCP write tools); the store is
+// packages/api/src/services/write-receipts/write-receipts.ts.
+export * from "./write-receipts.js";
+
+// Projections of the events log (0548): the newest snapshot per repo and the
+// newest activity per session, written by triggers on `events`; read joined to
+// their event through the read door (@synap/database/read-events).
+export * from "./event-projections.js";
+
+// The needs-you agent clock per session (0550): the newest agent event and
+// the newest that is not the asking, written by triggers on `events`; read by
+// `sessionAgentEventClocks` (utils/needs-you-predicate.ts) for an unbounded page.
+export * from "./session-agent-clock.js";
+
+// Needs-you as one table (0568): one row per attention item.
+export * from "./needs-you-items.js";

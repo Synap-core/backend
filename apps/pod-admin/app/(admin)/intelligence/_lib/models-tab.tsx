@@ -8,7 +8,9 @@
  * pickers (`pod_settings.intelligenceDefaults`); the overrides, which model a
  * person's or a space's AI runs on (`overrides-section.tsx`). The chat and reasoning
  * defaults are gone (founder, 28 Nov 2026): they are implied by the AI the
- * person runs. Primary: Add provider.
+ * person runs. Dictation (`dictation-section.tsx`): whether the input can
+ * write down speech, and the setup door when it cannot. Primary: Add
+ * provider.
  */
 
 import { addToast, Button, Chip, Select, SelectItem } from "@heroui/react";
@@ -27,6 +29,7 @@ import {
 } from "../../components/resource-row";
 import { SectionCard } from "../../components/section-card";
 import { AddProviderModal } from "./add-provider-modal";
+import { DictationSection } from "./dictation-section";
 import {
   byOrder,
   pickerOptions,
@@ -40,6 +43,7 @@ export function ModelsTab() {
   return (
     <div className="flex flex-col gap-6">
       <ProvidersCard />
+      <DictationSection />
       <SelectableModelsCard />
       <OverridesSection />
       <ModelPickersCard />
@@ -81,7 +85,7 @@ function ProvidersCard() {
         <ResourceRowSkeleton count={2} />
       ) : providers.isError ? (
         <ResourceRowError
-          message={`Couldn't read the providers. ${providers.error.message}`}
+          message="Couldn't read the providers."
           onRetry={() => void providers.refetch()}
         />
       ) : rows.length === 0 ? (
@@ -136,7 +140,7 @@ function SelectableModelsCard() {
         <ResourceRowSkeleton count={3} />
       ) : models.isError ? (
         <ResourceRowError
-          message={`Couldn't read the models. ${models.error.message}`}
+          message="Couldn't read the models."
           onRetry={() => void models.refetch()}
         />
       ) : rows.length === 0 ? (
@@ -234,7 +238,7 @@ function ModelPickersCard() {
         <ResourceRowSkeleton count={2} />
       ) : failed ? (
         <ResourceRowError
-          message={`Couldn't read the models in use. ${failed.error?.message ?? ""}`.trim()}
+          message="Couldn't read the models in use."
           onRetry={() => {
             void defaults.refetch();
             void models.refetch();

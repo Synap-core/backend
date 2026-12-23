@@ -27,7 +27,7 @@ import {
   type EffectTarget,
   type TargetedEffect,
 } from "@synap/jobs/utils/reaction-effects.js";
-import type { AnyTransitionPayload } from "@synap-core/types/lifecycle";
+import type { ReactionTrigger } from "@synap/jobs/utils/reactions.js";
 import { getNotificationDef } from "../../notifications/registry.js";
 import {
   NotificationService,
@@ -43,12 +43,14 @@ export type ReactionNotice = Omit<
 
 /**
  * Build the notice a rule sends about `target`, read from its rows (never
- * from the move's payload). Null: nothing to say this time.
+ * from the move's payload). Null: nothing to say this time. `transition` is
+ * what fired the rule, a move or a durable fact (R4): read only what both
+ * carry (`transitionId`, the subject, `workspaceId`, `occurredAt`).
  */
 export type ReactionNoticeBuilder = (input: {
   target: EffectTarget;
   facts: EffectTargetFacts;
-  transition: AnyTransitionPayload;
+  transition: ReactionTrigger;
 }) => Promise<ReactionNotice | null>;
 
 const builders = new Map<string, ReactionNoticeBuilder>();

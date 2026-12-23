@@ -87,6 +87,7 @@ import {
   type AlwaysRuleRequest,
 } from "@synap-core/types/proposals/readings";
 import { approveInput, renderedRevision } from "./use-proposal-decision";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
 
 /**
  * The request as pod admin renders it: the shared sheet's fields
@@ -190,12 +191,7 @@ export function AlwaysSheetBody({
           {t("sheet.loading")}
         </p>
       ) : read === "error" ? (
-        <div role="alert" className="flex flex-wrap items-center gap-2">
-          <p className="text-[13px] text-foreground/80">{t("sheet.failed")}</p>
-          <Button size="sm" variant="flat" onPress={onRetry}>
-            {t("sheet.retry")}
-          </Button>
-        </div>
+        <ResourceRowError message={t("sheet.failed")} onRetry={onRetry} />
       ) : list.length === 0 ? (
         <p data-always-none="" className="text-[13px] text-foreground/80">
           {verdict === "auto" && options.refused?.sentence

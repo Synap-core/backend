@@ -125,6 +125,8 @@ export const en = {
   "ask.resolvesWhen.jobEnds":
     "{verdict, select, passed {Closes by itself when {job} passes} failed {Closes by itself when {job} fails} other {Closes by itself when {job} finishes}}",
   "ask.resolvesWhen.aiBack": "Closes by itself when this pod’s AI is back",
+  "ask.resolvesWhen.spaceCurrent":
+    "{named, select, yes {Closes by itself when “{name}” is up to date} other {Closes by itself when the space it waits on is up to date}}",
   "ask.resolvesWhen.answered":
     "{named, select, yes {Closes by itself when “{name}” is answered} other {Closes by itself when the other question is answered}}",
   "ask.resolvesWhen.proposalDecided":
@@ -138,6 +140,9 @@ export const en = {
   // card's line and its room's line, then what happened (`{why}`), in plain
   // words with the time it closed, never an id.
   "ask.closed.line": "Closed on its own: {why}",
+  // A waiting request that ends unanswered (`requestEndsLine`, `./card.ts`):
+  // said where it is shown, from its fate's end time.
+  "ask.ends.line": "Ends {date} if nobody decides",
   "ask.closed.room": "“{question}” closed on its own: {why}.",
   // A question whose fact had ALREADY happened when it was filed (the birth
   // policy): the door's reply to the asker. It was never put to the person.
@@ -145,6 +150,17 @@ export const en = {
   // A question nobody answered in time went back to the agent (the lapse).
   "ask.lapsed.room":
     "“{question}” went back to the agent: nobody answered it in {days} days.",
+  // A question the person had already answered (same subject, asked the same
+  // way, within 30 days; plan §11.4 A4): never asked again, and said in the
+  // room so they can answer anew.
+  "ask.notAskedAgain.room":
+    "Not asked again: “{question}”. You answered this on {date}: {answer}",
+  // A form whose every field was already on file (A4 check 2): not asked;
+  // the values said, so the person can correct one an agent wrote.
+  "ask.notAskedOnFile.room":
+    "Not asked: “{question}”. Already on file: {values}",
+  "ask.onFile.byAgent": "{label}: {value} (written by an agent)",
+  "ask.onFile.value": "{label}: {value}",
   "ask.closedBy.request":
     "{named, select, yes {the request “{name}”} other {the request it waited on}} {to, select, approved {was approved} rejected {was refused} expired {expired} withdrawn {was withdrawn} other {was settled}} at {time}",
   "ask.closedBy.pr":
@@ -153,6 +169,8 @@ export const en = {
   "ask.closedBy.job":
     "{job} {to, select, passed {passed} failed {failed} other {finished}} at {time}",
   "ask.closedBy.aiBack": "this pod’s AI was back at {time}",
+  "ask.closedBy.spaceCurrent":
+    "{named, select, yes {“{name}”} other {the space it waited on}} was up to date at {time}",
   "ask.closedBy.answered":
     "{named, select, yes {“{name}”} other {the other question}} {to, select, ended {ended without an answer} other {was answered}} at {time}",
   "ask.closedBy.date": "the date it waited for came at {time}",
@@ -263,6 +281,8 @@ export const fr: Catalog<typeof en> = {
     "{verdict, select, passed {Se ferme seule quand {job} réussit} failed {Se ferme seule quand {job} échoue} other {Se ferme seule quand {job} se termine}}",
   "ask.resolvesWhen.aiBack":
     "Se ferme seule quand l’IA de ce pod est de retour",
+  "ask.resolvesWhen.spaceCurrent":
+    "{named, select, yes {Se ferme seule quand « {name} » est à jour} other {Se ferme seule quand l’espace attendu est à jour}}",
   "ask.resolvesWhen.answered":
     "{named, select, yes {Se ferme seule quand « {name} » a sa réponse} other {Se ferme seule quand l’autre question a sa réponse}}",
   "ask.resolvesWhen.proposalDecided":
@@ -273,10 +293,17 @@ export const fr: Catalog<typeof en> = {
   "ask.resolvesWhen.movesTo":
     "{named, select, yes {Se ferme seule quand « {name} » passe à {status}} other {Se ferme seule quand l’élément attendu ({noun}) passe à {status}}}",
   "ask.closed.line": "Fermée d’elle-même : {why}",
+  "ask.ends.line": "Se termine le {date} si personne ne décide",
   "ask.closed.room": "« {question} » s’est fermée d’elle-même : {why}.",
   "ask.notAsked": "Pas posée : {why}, avant que la question soit déposée.",
   "ask.lapsed.room":
     "« {question} » est revenue à l’agent : personne n’y a répondu en {days} jours.",
+  "ask.notAskedAgain.room":
+    "Pas reposée : « {question} ». Vous y avez répondu le {date} : {answer}",
+  "ask.notAskedOnFile.room":
+    "Pas posée : « {question} ». Déjà enregistré : {values}",
+  "ask.onFile.byAgent": "{label} : {value} (écrit par un agent)",
+  "ask.onFile.value": "{label} : {value}",
   "ask.closedBy.request":
     "{named, select, yes {la demande « {name} »} other {la demande attendue}} {to, select, approved {a été acceptée} rejected {a été refusée} expired {a expiré} withdrawn {a été retirée} other {a été réglée}} à {time}",
   "ask.closedBy.pr":
@@ -285,6 +312,8 @@ export const fr: Catalog<typeof en> = {
   "ask.closedBy.job":
     "{job} {to, select, passed {a réussi} failed {a échoué} other {s’est terminé}} à {time}",
   "ask.closedBy.aiBack": "l’IA de ce pod est revenue à {time}",
+  "ask.closedBy.spaceCurrent":
+    "{named, select, yes {« {name} »} other {l’espace attendu}} était à jour à {time}",
   "ask.closedBy.answered":
     "{named, select, yes {« {name} »} other {l’autre question}} {to, select, ended {s’est terminée sans réponse} other {a eu sa réponse}} à {time}",
   "ask.closedBy.date": "la date attendue est arrivée à {time}",

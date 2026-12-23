@@ -45,7 +45,16 @@
 
 import type { AgentReach } from "@synap-core/types/agents";
 import type { RouteRefusalReason } from "@synap-core/types/vocabulary";
-import { db, and, eq, inArray, isNotNull, links, users } from "@synap/database";
+import {
+  db,
+  and,
+  eq,
+  inArray,
+  isNotNull,
+  links,
+  liveLinkWhere,
+  users,
+} from "@synap/database";
 import {
   listDispatchableAgentIds,
   ownedAgentIds,
@@ -251,7 +260,8 @@ async function assignedFor(targets: RouteWork["targets"]): Promise<string[]> {
         inArray(
           links.toId,
           pairs.map((p) => p.id)
-        )
+        ),
+        liveLinkWhere()
       )
     );
   const out: string[] = [];

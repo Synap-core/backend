@@ -1,9 +1,12 @@
 /**
  * A lane rolls up into its parent (W7, `lane-rollup.ts`) — on PGlite: the
- * REAL close door (`completeFocusSession`) emits the close event, the REAL
- * reactor (its `match` and its handler) takes it, the REAL lineage read
+ * REAL close door (`completeFocusSession`) owes the session's close MOVE, the
+ * REAL reactions job (`handleReactions`) runs the built-in rule
+ * `builtin:lane-delivers-to-parent` on it (R5b: it was a reactor on the close
+ * event) with its REAL `roll_up` effect, the REAL lineage read
  * (`getSessionSpawnTarget`, routed onto the same PGlite) finds the parent and
- * the output the child was spawned for, and the one `done` door writes it.
+ * the output the child was spawned for, and the done door of a child's
+ * delivery writes it, with the rule's cause on the slot's move.
  *
  * Each test names the rule it rules out:
  *   - the target output not met by ref when the lane closes done;
@@ -29,9 +32,9 @@
  * `advance-if-stage-met.pglite.test.ts`.
  *
  * Stubbed, and why: governance (`checkPermissionOrPropose`: granted), the
- * transport seams of the close door (`emitSideEffects` is CAPTURED, so the
- * test hands the emitted payload to the reactor; sockets, Expo, the event
- * history row), and this module's logger (captured, to read what it says).
+ * transport seams of the close door (its owed facts are CAPTURED; sockets,
+ * Expo, the event history row), and this module's logger (captured, to read
+ * what it says).
  */
 
 import { describe, it, expect, beforeAll, vi } from "vitest";
@@ -108,7 +111,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     db: pg,
     getDb: async () => pg,
     eventRepository: { append: async () => undefined },
-    emitMessageEvent: async () => undefined,
+    oweMessageEvent: async () => null,
+    dispatchMessageEvent: async () => undefined,
   };
 });
 vi.mock("@synap/events", async (importOriginal) => {
@@ -151,10 +155,14 @@ import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { completeFocusSession } from "./complete-session.js";
 import {
   checkSpawnTarget,
-  laneRollupReactor,
+  planLaneRollup,
   resolveSpawnTarget,
 } from "./lane-rollup.js";
 import { grantOfScope, runWithGrant } from "@synap/database";
+import { handleReactions } from "@synap/jobs/workers/reactions.js";
+import { registerReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
+import { LANE_ROLLUP_REACTION_ID } from "@synap/jobs/utils/reactions.js";
+import { rollUpReactionEffect } from "../reactions/roll-up-effect.js";
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -162,15 +170,14 @@ const WS_A = randomUUID();
 const WS_B = randomUUID();
 const ENTITY = randomUUID();
 
-/** The reactor reads no deps (it queues nothing). */
-const NO_DEPS = {} as never;
-
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
 beforeAll(async () => {
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
+  // The rule's effect, as apps/api registers it at boot.
+  registerReactionEffect(rollUpReactionEffect);
   await q(
     `insert into users (id, email, name, timezone, user_type) values
       ($1, 'a@example.test', 'Owner', 'UTC', 'human'),
@@ -241,11 +248,30 @@ const rowOf = async (id: string) =>
 const slotOf = async (id: string, key: string) =>
   (await rowOf(id)).expected_outputs.find((s) => s.key === key)!;
 
-/** Close the child through the real door; hand its close event to the reactor. */
+/** The close move the door owed for this session (into done or lost). */
+async function closeMoveOf(sessionId: string): Promise<string> {
+  const [move] = (
+    await q<{ id: string }>(
+      `select transition_id as id from lifecycle_transition_outbox
+        where transition->>'subjectType' = 'focus_session'
+          and transition->>'subjectId' = $1
+          and transition->>'category' in ('done', 'lost')
+        order by created_at desc`,
+      [sessionId]
+    )
+  ).rows;
+  expect(move, "the close door must have owed its close move").toBeTruthy();
+  return move!.id;
+}
+
+/**
+ * Close the child through the real door, then run the reactions job on the
+ * close move it owed. Returns the close fact the door owed, and the move.
+ */
 async function closeAndReact(
   child: string,
   terminalStatus: "closed" | "cancelled" = "closed"
-): Promise<Emitted> {
+): Promise<{ event: Emitted; transitionId: string }> {
   const result = await completeFocusSession({
     sessionId: child,
     userId: OWNER,
@@ -255,12 +281,22 @@ async function closeAndReact(
   const event = h.emitted.find(
     (e) => e.subjectId === child && e.action === "closed"
   );
-  expect(event, "the close door emitted no close event").toBeTruthy();
-  // The reactor takes the event the close door really emits.
-  expect(laneRollupReactor.match!(event as never)).toBe(true);
-  await laneRollupReactor.handler(event as never, NO_DEPS);
-  return event!;
+  expect(event, "the close door owed no close fact").toBeTruthy();
+  const transitionId = await closeMoveOf(child);
+  await handleReactions({ transitionId });
+  return { event: event!, transitionId };
 }
+
+/** The moves owed for the parent's slots. */
+const slotMovesOf = async (parent: string) =>
+  (
+    await q<{ transition: Record<string, unknown> }>(
+      `select transition from lifecycle_transition_outbox
+        where transition->>'subjectType' = 'slot'
+          and transition->>'subjectId' like $1`,
+      [`${parent}/%`]
+    )
+  ).rows.map((r) => r.transition);
 
 const DONE = {
   status: "done",
@@ -321,7 +357,7 @@ describe("a lane's target output rolls up into its parent", () => {
     });
     await spawn(child, parent, "api-change");
 
-    const event = await closeAndReact(child);
+    const { event } = await closeAndReact(child);
     expect(event.data).toMatchObject({ closedAs: "done" });
 
     expect(await slotOf(parent, "api-change")).toMatchObject({
@@ -352,26 +388,26 @@ describe("a lane's target output rolls up into its parent", () => {
 
   it("a lane closed not_done rolls up nothing", async () => {
     const { parent, child } = await laneFor();
-    const event = await closeAndReact(child, "cancelled");
+    const { event } = await closeAndReact(child, "cancelled");
     expect(event.data).toMatchObject({ closedAs: "not_done" });
     expect((await slotOf(parent, "pr")).status).toBeUndefined();
   });
 
-  it("a close event that says not_done rolls up nothing, whatever the row says", async () => {
+  it("a lane closed with required work recorded open (closedAs not_done) rolls up nothing", async () => {
     const { parent, child } = await laneFor();
+    // The close door's not-done record (an agent's close-anyway): the lane
+    // is `closed`, but it did not deliver.
     await q(
-      `update focus_sessions set status = 'closed', closed_at = now() where id = $1`,
-      [child]
+      `update focus_sessions set status = 'closed', closed_at = now(),
+         verification_report = $2::jsonb where id = $1`,
+      [
+        child,
+        JSON.stringify({
+          closedNotDone: { reason: "out of time", items: ["pr"] },
+        }),
+      ]
     );
-    await laneRollupReactor.handler(
-      {
-        subjectType: "focus_session",
-        action: "closed",
-        subjectId: child,
-        data: { sessionId: child, status: "closed", closedAs: "not_done" },
-      } as never,
-      NO_DEPS
-    );
+    expect(await planLaneRollup(child)).toEqual({ status: "not_done" });
     expect((await slotOf(parent, "pr")).status).toBeUndefined();
   });
 
@@ -447,9 +483,9 @@ describe("a lane's target output rolls up into its parent", () => {
     );
   });
 
-  it("a retried close event changes nothing", async () => {
+  it("a retried close move changes nothing", async () => {
     const { parent, child } = await laneFor();
-    const event = await closeAndReact(child);
+    const { transitionId } = await closeAndReact(child);
     const before = await rowOf(parent);
     const transitions = async () =>
       (
@@ -461,11 +497,37 @@ describe("a lane's target output rolls up into its parent", () => {
     const owed = await transitions();
     expect(before.expected_outputs[0]!.status).toBe("done");
 
-    await laneRollupReactor.handler(event as never, NO_DEPS);
+    await handleReactions({ transitionId });
     const after = await rowOf(parent);
     expect(after.expected_outputs).toEqual(before.expected_outputs);
     expect(after.updated_at).toEqual(before.updated_at);
     expect(await transitions()).toBe(owed);
+  });
+
+  it("the met output's move carries the rule's cause, one link deeper, and the rule's log says it applied", async () => {
+    const { parent, child } = await laneFor();
+    const { transitionId } = await closeAndReact(child);
+    const [move, ...more] = await slotMovesOf(parent);
+    expect(more).toEqual([]);
+    expect(move).toMatchObject({
+      subjectId: `${parent}/pr`,
+      category: "done",
+      cause: {
+        reactionId: LANE_ROLLUP_REACTION_ID,
+        transitionId,
+        chainId: transitionId,
+        depth: 1,
+      },
+    });
+    const logged = (
+      await q<{ type: string; data: Record<string, unknown> }>(
+        `select type, data from events where subject_id = $1 and data->>'sourceTransitionId' = $2`,
+        [LANE_ROLLUP_REACTION_ID, transitionId]
+      )
+    ).rows;
+    expect(logged.map((l) => [l.type, l.data.code])).toEqual([
+      ["reaction.applied", "applied"],
+    ]);
   });
 
   it("a step's child run, a rerun, and a child of two parents are left alone", async () => {

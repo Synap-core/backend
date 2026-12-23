@@ -33,8 +33,13 @@ import {
   type AccessReadingLike,
 } from "../../../_lib/access/access-view";
 import { AccessLevelMark, alarmsOnFull } from "../../../_lib/access/level-mark";
-import { WHO_CAN_CATALOGS } from "./copy";
-import { cellView, holderHref, type AccessGridRow } from "./who-can-model";
+import { WHO_CAN_CATALOGS } from "../../components/access-grid/copy";
+import {
+  cellView,
+  holderHref,
+  type AccessGridRow,
+} from "../../components/access-grid/who-can-model";
+import { SourceDoor } from "../../../_lib/access/source-door";
 
 export interface WhyTarget {
   readonly row: AccessGridRow;
@@ -148,21 +153,6 @@ export function AccessWhyDrawer({
         </div>
       ) : null}
     </DetailDrawer>
-  );
-}
-
-function SourceDoor({ label, href }: { label: string; href: string | null }) {
-  const cls =
-    "rounded-md px-1.5 py-0.5 text-[12px] ring-1 ring-inset ring-foreground/15";
-  return href ? (
-    <Link
-      href={href}
-      className={`${cls} text-foreground/85 hover:bg-content2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40`}
-    >
-      {label}
-    </Link>
-  ) : (
-    <span className={`${cls} text-foreground/70`}>{label}</span>
   );
 }
 

@@ -1,5 +1,5 @@
 /**
- * Local pack words (the Display › Renderers card and the banner), as
+ * Local pack words (the Building blocks › Renderers card and the banner), as
  * catalogs (`@synap-core/types/i18n`): English is the source and the type.
  * DRAFT French ("vous"), awaiting the founder's review. "Stop" and "Connect"
  * are this feature's own acts (not a domain verb of the vocabulary).
@@ -15,8 +15,9 @@ export const en = {
   "localPack.address.invalid":
     "Use an address on this computer, such as http://localhost:4777.",
   "localPack.connect": "Connect",
+  "localPack.connectMore": "Connect…",
   "localPack.stop": "Stop",
-  "localPack.retry": "Retry",
+  "localPack.retry": "Try again",
   "localPack.details": "Details",
   "localPack.use": "Use for",
   "localPack.use.everything": "Everything",
@@ -66,6 +67,7 @@ export const fr: Catalog<typeof en> = {
   "localPack.address.invalid":
     "Utilisez une adresse de cet ordinateur, comme http://localhost:4777.",
   "localPack.connect": "Connecter",
+  "localPack.connectMore": "Connecter…",
   "localPack.stop": "Arrêter",
   "localPack.retry": "Réessayer",
   "localPack.details": "Détails",

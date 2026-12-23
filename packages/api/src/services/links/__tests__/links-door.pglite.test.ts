@@ -17,9 +17,11 @@
  *   - a released pair is linked again as a NEW row, the old one kept;
  *   - a delete needs a reason from `LINK_DELETE_REASONS`, a release any
  *     reason in words; a voided link owes `link.void`;
- *   - a delete by edge or where keeps the RELEASED history rows (an undo of
- *     a `uses` link leaves the released `advances` rows alone); only purge,
- *     merge and uninstall take them.
+ *   - a delete by edge, where or ids keeps the RELEASED history rows (an
+ *     undo of a `uses` link leaves the released `advances` rows alone); only
+ *     purge, merge and uninstall take them;
+ *   - a release's transition is delivered once committed, right after the
+ *     release's own fact, never left to the minute sweeper.
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -34,6 +36,10 @@ const h = vi.hoisted(() => {
     db: null as unknown,
     logged: [] as Array<Record<string, unknown>>,
     dispatched: [] as unknown[],
+    /** Transition ids delivered by the after-commit (`dispatchLifecycleTransition`). */
+    transitions: [] as string[],
+    /** The order of the two deliveries: `fact` (owed facts) and `transition`. */
+    order: [] as string[],
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -58,7 +64,15 @@ vi.mock("@synap/events", async (importOriginal) => ({
   // The owed delivery: recorded, not run (its suite: events owed-events.test.ts).
   dispatchOwed: async (owed: unknown) => {
     h.dispatched.push(owed);
+    h.order.push("fact");
     return 0;
+  },
+  // The transition delivery: recorded, not run (its suite: events
+  // lifecycle-transition.test.ts).
+  dispatchLifecycleTransition: async (transitionId: string) => {
+    h.transitions.push(transitionId);
+    h.order.push("transition");
+    return true;
   },
 }));
 vi.mock("../../../utils/domain-mutation.js", async (importOriginal) => ({
@@ -70,7 +84,19 @@ vi.mock("../../../utils/domain-mutation.js", async (importOriginal) => ({
 }));
 
 import type { PgTable } from "drizzle-orm/pg-core";
-import { db, eventOutbox, links, projectTracks } from "@synap/database";
+import {
+  db,
+  eventOutbox,
+  LINK_STATES,
+  lifecycleTransitionOutbox,
+  links,
+  projectTracks,
+} from "@synap/database";
+import { OperationalEventTypes, TRANSITION_EVENT_TYPES } from "@synap/events";
+import {
+  LINK_STATE_VALUES,
+  LINK_STATUS_DECLARATION,
+} from "@synap-core/types/units";
 import {
   commitLinkWrite,
   deleteLinks,
@@ -91,7 +117,12 @@ const q = <T>(sql: string, params?: unknown[]) =>
 
 beforeAll(async () => {
   await h.init();
-  for (const t of [links, eventOutbox, projectTracks])
+  for (const t of [
+    links,
+    eventOutbox,
+    projectTracks,
+    lifecycleTransitionOutbox,
+  ])
     await h.client!.exec(pgliteTableDdl(t as unknown as PgTable));
   // The partial unique edge the door is built for (the contract step of
   // 0495, its own migration, held until 0495 ships in a release): the DDL
@@ -104,6 +135,8 @@ beforeAll(async () => {
 beforeEach(() => {
   h.logged.length = 0;
   h.dispatched.length = 0;
+  h.transitions.length = 0;
+  h.order.length = 0;
 });
 
 function edge(from = randomUUID(), to = randomUUID()) {
@@ -355,6 +388,34 @@ describe("the link write door", () => {
     expect(await left()).toEqual([]);
   });
 
+  it("a delete by ids keeps the released history too; only purge, merge and uninstall take it", async () => {
+    const e = edge();
+    const id = (await commitLinkWrite((tx) => insertLinks(tx, [e], actor)))
+      .rows[0]!.id;
+    await commitLinkWrite((tx) =>
+      releaseLinks(tx, { ids: [id] }, { actor, reason: "dropped" })
+    );
+    for (const reason of ["undo", "revert", "mistake", "expresses_change"]) {
+      const kept = await commitLinkWrite((tx) =>
+        deleteLinks(
+          tx,
+          { ids: [id] },
+          { actor, reason: reason as LinkDeleteReason }
+        )
+      );
+      expect(kept.rows).toEqual([]);
+      expect(await rowOf(id)).toMatchObject({ state: "released" });
+    }
+    expect((await owedFor(id)).map((r) => r.type)).not.toContain(
+      "link.delete.completed"
+    );
+    const purged = await commitLinkWrite((tx) =>
+      deleteLinks(tx, { ids: [id] }, { actor, reason: "purge" })
+    );
+    expect(purged.rows.map((r) => r.id)).toEqual([id]);
+    expect(await rowOf(id)).toBeUndefined();
+  });
+
   it("an undo of a uses link leaves the project's released advances rows alone", async () => {
     const project = randomUUID();
     const workspace = randomUUID();
@@ -397,5 +458,164 @@ describe("the link write door", () => {
       [workspace]
     );
     expect(left.rows).toEqual([{ from_id: goalOld, state: "released" }]);
+  });
+
+  // ── L3: a link is the seventh transition subject ─────────────────────────
+  const transitionsOf = async (linkId: string) =>
+    (
+      await q<{ transition: Record<string, unknown> }>(
+        `select transition from lifecycle_transition_outbox where transition->>'subjectId' = $1`,
+        [linkId]
+      )
+    ).rows.map((r) => r.transition);
+
+  it("a release of a blocked_by link owes its transition, active → released, in the release's transaction", async () => {
+    const e = edge();
+    const id = (await commitLinkWrite((tx) => insertLinks(tx, [e], actor)))
+      .rows[0]!.id;
+    // Creating a link is a birth, not a move: no transition.
+    expect(await transitionsOf(id)).toEqual([]);
+    await commitLinkWrite((tx) =>
+      releaseLinks(
+        tx,
+        { ids: [id] },
+        { actor: { ...actor, agentUserId: AGENT }, reason: "Re-planned" }
+      )
+    );
+    expect(await transitionsOf(id)).toEqual([
+      expect.objectContaining({
+        subjectType: "link",
+        subjectId: id,
+        property: "state",
+        from: "active",
+        to: "released",
+        fromCategory: "active",
+        category: "done",
+        actorKind: "agent",
+        userId: USER,
+        agentUserId: AGENT,
+        reason: "Re-planned",
+        proposalId: PROPOSAL,
+        linkType: "blocked_by",
+        fromType: "session",
+        fromId: e.fromId,
+        toType: "session",
+        toId: e.toId,
+      }),
+    ]);
+  });
+
+  it("a release's transition is delivered once committed, right after its own fact (not left to the sweeper)", async () => {
+    const id = (await commitLinkWrite((tx) => insertLinks(tx, [edge()], actor)))
+      .rows[0]!.id;
+    h.order.length = 0;
+    await commitLinkWrite((tx) =>
+      releaseLinks(tx, { ids: [id] }, { actor, reason: "Re-planned" })
+    );
+    const [owed] = await transitionsOf(id);
+    expect(h.transitions).toEqual([owed!.transitionId]);
+    expect(h.order).toEqual(["fact", "transition"]);
+    // A caller's own transaction runs the same after-commit once it commits.
+    const id2 = (
+      await commitLinkWrite((tx) => insertLinks(tx, [edge()], actor))
+    ).rows[0]!.id;
+    h.transitions.length = 0;
+    const w = await db.transaction((tx) =>
+      releaseLinks(tx, { ids: [id2] }, { actor, reason: "x" })
+    );
+    expect(h.transitions).toEqual([]);
+    await w.afterCommit();
+    const [owed2] = await transitionsOf(id2);
+    expect(h.transitions).toEqual([owed2!.transitionId]);
+  });
+
+  it("a rolled-back release, or a type no reaction uses, delivers no transition", async () => {
+    const id = (await commitLinkWrite((tx) => insertLinks(tx, [edge()], actor)))
+      .rows[0]!.id;
+    await expect(
+      commitLinkWrite(async (tx) => {
+        await releaseLinks(tx, { ids: [id] }, { actor, reason: "x" });
+        throw new Error("rolled back");
+      })
+    ).rejects.toThrow("rolled back");
+    const produced = (
+      await commitLinkWrite((tx) =>
+        insertLinks(
+          tx,
+          [
+            {
+              ...edge(),
+              toType: "entity" as never,
+              linkType: "produced" as never,
+            },
+          ],
+          actor
+        )
+      )
+    ).rows[0]!.id;
+    await commitLinkWrite((tx) =>
+      releaseLinks(tx, { ids: [produced] }, { actor, reason: "x" })
+    );
+    expect(h.transitions).toEqual([]);
+  });
+
+  it("a rolled-back release owes no transition; a void is active → voided (lost)", async () => {
+    const id = (await commitLinkWrite((tx) => insertLinks(tx, [edge()], actor)))
+      .rows[0]!.id;
+    await expect(
+      db.transaction(async (tx) => {
+        await releaseLinks(tx, { ids: [id] }, { actor, reason: "x" });
+        throw new Error("rolled back");
+      })
+    ).rejects.toThrow("rolled back");
+    expect(await transitionsOf(id)).toEqual([]);
+    await commitLinkWrite((tx) =>
+      releaseLinks(
+        tx,
+        { ids: [id] },
+        { actor, reason: "mistake", as: "voided" }
+      )
+    );
+    expect(await transitionsOf(id)).toEqual([
+      expect.objectContaining({ to: "voided", category: "lost" }),
+    ]);
+  });
+
+  it("only the types reactions use transition: a released `produced` link owes its fact, not a transition", async () => {
+    const id = (
+      await commitLinkWrite((tx) =>
+        insertLinks(
+          tx,
+          [
+            {
+              ...edge(),
+              toType: "entity" as never,
+              linkType: "produced" as never,
+            },
+          ],
+          actor
+        )
+      )
+    ).rows[0]!.id;
+    await commitLinkWrite((tx) =>
+      releaseLinks(tx, { ids: [id] }, { actor, reason: "x" })
+    );
+    expect(await transitionsOf(id)).toEqual([]);
+    expect((await owedFor(id)).map((r) => r.type)).toContain(
+      "link.release.completed"
+    );
+  });
+
+  it("the subject is registered: its event type, its catalog entry, one category per stored state", () => {
+    expect(TRANSITION_EVENT_TYPES.link).toBe("link.transition.completed");
+    expect(
+      Object.values(
+        OperationalEventTypes as Record<string, { type: string }>
+      ).map((e) => e.type)
+    ).toContain("link.transition.completed");
+    expect([...LINK_STATE_VALUES].sort()).toEqual([...LINK_STATES].sort());
+    expect(Object.keys(LINK_STATUS_DECLARATION).sort()).toEqual(
+      [...LINK_STATES].sort()
+    );
   });
 });

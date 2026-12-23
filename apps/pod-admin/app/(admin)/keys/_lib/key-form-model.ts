@@ -179,11 +179,9 @@ export function keyMintCall(
   };
 }
 
-/** The keys list the page came from: a space's keys tab, or Keys. */
+/** The keys list the page came from: Keys, filtered to the key's space. */
 export function keysListHref(workspaceId: string | null): string {
-  return workspaceId
-    ? `${navHref("spaces")}/${encodeURIComponent(workspaceId)}?tab=api-keys`
-    : navHref("keys");
+  return navHref("keys", { space: workspaceId ?? undefined });
 }
 
 /** Where the person lands after the key is shown once: its row, focused. */
@@ -191,9 +189,7 @@ export function afterCreateHref(
   workspaceId: string | null,
   keyId: string
 ): string {
-  return workspaceId
-    ? `${keysListHref(workspaceId)}&focus=${encodeURIComponent(keyId)}`
-    : navHref("keys", { focus: keyId });
+  return navHref("keys", { space: workspaceId ?? undefined, focus: keyId });
 }
 
 // ── a CLI's request: narrow, never widen ──────────────────────────────────

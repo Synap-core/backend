@@ -81,8 +81,6 @@ import {
   MAX_STORED_SESSION_CRITERIA,
   LONG_RUN_WRITES,
   readToolsList,
-  fillParamsFromSubject,
-  needsSubjectKinds,
   readCriteria,
   readPlaybookParams,
   validatePlaybookParams,
@@ -105,7 +103,7 @@ import {
   playbookAtVersion,
   recordPlaybookVersion,
 } from "./playbook-versions.js";
-import { subjectKindSlugs } from "./assert-subject-kind.js";
+import { fillRunParams } from "./fill-run-params.js";
 import { sanitizeDeclaredOutputs } from "../focus-sessions/update-session.js";
 import {
   withBirthStageSlots,
@@ -118,19 +116,12 @@ import {
   extractCapabilities,
   getLinksFor,
 } from "../links/links-service.js";
-import { emitSideEffects } from "@synap/events";
 import { enqueueSessionRecall } from "../focus-sessions/session-recall.js";
 import { scopePlaybookToStage } from "./stage-of.js";
-import { logEvent } from "../../lib/event-helpers.js";
 import {
   recordConversion,
   type ConversionReceipt,
 } from "../focus-sessions/session-conversion.js";
-import {
-  FOCUS_SESSION_SUBJECT_TYPE,
-  FOCUS_SESSION_PROMOTE_ACTION,
-  FOCUS_SESSION_PROMOTED_EVENT_TYPE,
-} from "../focus-sessions/lifecycle-events.js";
 
 const logger = createLogger({ module: "playbook-lifecycle" });
 
@@ -688,34 +679,14 @@ export async function instantiateSessionRow(
   // visibility was enforced by the caller; this reads it to fill, never to
   // widen what the run may see.
   const declaredParams = readPlaybookParams(playbook.params);
-  const subjectRow = input.subjectId
-    ? await db.query.entities.findFirst({
-        columns: { title: true, preview: true, properties: true },
-        where: eq(entities.id, input.subjectId),
-      })
-    : undefined;
-  const subjectKinds =
-    input.subjectId && subjectRow && needsSubjectKinds(declaredParams)
-      ? ((await subjectKindSlugs({
-          subjectId: input.subjectId,
-          userId: input.userId,
-          workspaceId: input.workspaceId,
-        })) ?? [])
-      : [];
-  const subjectFill = fillParamsFromSubject(
-    declaredParams,
-    input.params,
-    input.subjectId
-      ? {
-          id: input.subjectId,
-          title: subjectRow?.title ?? null,
-          preview: subjectRow?.preview ?? null,
-          properties:
-            (subjectRow?.properties as Record<string, unknown> | null) ?? null,
-          kinds: subjectKinds,
-        }
-      : null
-  );
+  const subjectFill = await fillRunParams({
+    declared: declaredParams,
+    supplied: input.params,
+    subjectId: input.subjectId,
+    userId: input.userId,
+    workspaceId: input.workspaceId,
+    database: db,
+  });
   const paramResolution = validatePlaybookParams(
     declaredParams,
     subjectFill.values
@@ -759,7 +730,7 @@ export async function instantiateSessionRow(
   // above (the param fill's), never a caller-passed name: `instantiateSession` has three
   // callers and only one of them resolves the subject. The same title is what
   // an entity param holding the subject renders as in the prompt.
-  const subjectTitle: string | null = subjectRow?.title ?? null;
+  const subjectTitle: string | null = subjectFill.subjectTitle;
   const prompt =
     input.goalOverride ??
     resolveGoal(
@@ -802,8 +773,8 @@ export async function instantiateSessionRow(
       ? (playbook.expectedOutputs as ExpectedOutput[])
       : []
   );
-  // On the `owe` path, every unanswered required param becomes an owed slot the
-  // run carries from birth. `owedSince` is stamped here because the invariant
+  // On the `owe` path, the unanswered required params become ONE owed question
+  // the run carries from birth. `owedSince` is stamped here because the invariant
   // is exact — it is present IFF `owner === 'human'` — and the needs-you feed
   // has nothing to order or age the row by without it.
   const owedAt = new Date().toISOString();
@@ -813,7 +784,8 @@ export async function instantiateSessionRow(
           paramResolution.missingRequired,
           playbook.name,
           owedAt,
-          PARAM_SLOT_CIRCUMSTANCE.run
+          PARAM_SLOT_CIRCUMSTANCE.run,
+          subjectFill.inferred
         )
       : [];
   // The run is born INTO its first stage, so it owes that stage's declared
@@ -1044,7 +1016,7 @@ export async function promoteSessionToPlaybook(
     if (slug) subjectProfile = { profileSlug: slug };
   }
   // The new playbook declares the work type its session was worked as
-  // (decision 6b4012f0): a promoted ad-hoc code session stays code.
+  // (decision 6b4012f0): a promoted session that named a pull request stays code.
   const { readSessionWork } = await import("../agent-dispatch/work-fit.js");
   const work = await readSessionWork(session.id);
   const owner = await ownerAndActor(db, input.userId, input.agentUserId);
@@ -1065,10 +1037,11 @@ export async function promoteSessionToPlaybook(
           // The session's criteria become the playbook's own — STRUCTURE only
           // (key/statement/required/check). Evaluations are this run's verdicts,
           // not the template's; `stageKey` is dropped because promote copies no
-          // stages, so a stage-bound criterion would point at nothing.
-          criteria: readCriteria(session.criteria).map(
-            ({ stageKey: _stageKey, ...structure }) => structure
-          ),
+          // stages, so a stage-bound criterion would point at nothing. A copy
+          // of the goal's criterion stays with the goal.
+          criteria: readCriteria(session.criteria)
+            .filter((c) => !c.fromGoal)
+            .map(({ stageKey: _stageKey, ...structure }) => structure),
           executor: "is-agent",
           status: "draft",
           subjectProfile,
@@ -1152,43 +1125,28 @@ export async function promoteSessionToPlaybook(
   // (shared with spawn-project, so the two verbs cannot disagree about the
   // shape). Prior art: Linear retitles the issue it converted so the list it
   // still lives in says what happened to it.
+  // The promotion's event is owed by the conversion's stamp (durable-events
+  // E2, FULL): one fact, its history row and its reactors, after commit.
   const receipt = await recordConversion({
     session,
     kind: "playbook",
     createdId: playbook.id,
     createdName: playbook.name,
     userId: input.userId,
-  });
-
-  // Promote emitted NOTHING before this wave: no history row, no reactor hop,
-  // so no automation could fire on a promotion and no reader could see one. Both
-  // halves now, for the reason `close-event.ts` spells out.
-  const eventData = {
-    sessionId: session.id,
-    workspaceId: session.workspaceId,
-    userId: input.userId,
-    playbookId: playbook.id,
-    playbookName: playbook.name,
-    reused,
-    renamedFrom: receipt.renamedFrom,
-    goal: receipt.renamedTo,
-  };
-  await logEvent(input.userId, FOCUS_SESSION_PROMOTED_EVENT_TYPE, eventData, {
-    subjectId: session.id,
-    subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-    source: input.agentUserId ? "intelligence" : "api",
-    ...(input.agentUserId
-      ? { metadata: { agentUserId: input.agentUserId } }
-      : {}),
-  });
-  await emitSideEffects({
-    subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-    action: FOCUS_SESSION_PROMOTE_ACTION,
-    subjectId: session.id,
-    userId: input.userId,
-    workspaceId: session.workspaceId,
-    sessionId: session.id,
-    data: eventData,
+    event: {
+      agentUserId: input.agentUserId ?? null,
+      source: input.agentUserId ? "intelligence" : "api",
+      data: (r) => ({
+        sessionId: session.id,
+        workspaceId: session.workspaceId,
+        userId: input.userId,
+        playbookId: playbook.id,
+        playbookName: playbook.name,
+        reused,
+        renamedFrom: r.renamedFrom,
+        goal: r.renamedTo,
+      }),
+    },
   });
 
   return { status: "promoted", playbook, reused, receipt };

@@ -124,6 +124,11 @@ describe("agent binding + reach", () => {
     for (const t of [users, apiKeys, links, tools, playbookRuns]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // The column's default (`state = 'active'`): the fixture's DDL emits
+    // none, and every reader of these links reads live rows only (L7a).
+    await h.client!.exec(
+      `alter table links alter column state set default 'active'`
+    );
     await q(
       `insert into users (id, email, name, timezone, user_type, agent_type) values
         ($1, 'o@x.test', 'Owner', 'UTC', 'human', null),
@@ -227,6 +232,35 @@ describe("agent binding + reach", () => {
     // A human / unknown id has nothing to run.
     expect(await resolveAgentReach(OWNER)).toBe("pull");
     expect(await resolveAgentReach(randomUUID())).toBe("pull");
+  });
+
+  it("reach: the owner's Synap AI stays 'pod' with its limit key; any other service key makes an agent external", async () => {
+    // Regression (menteo-fresh, 22 Dec 2026): granting the owner's AI its
+    // default access mints a pod-held `service` key marked `synap-ai`; it made
+    // the pod's own orchestrator 'pull', so it got no IS turn and was asked
+    // "which program is it?" like an outside agent.
+    const synapAi = randomUUID();
+    const other = randomUUID();
+    await q(
+      `insert into users (id, email, name, timezone, user_type, agent_type) values
+        ($1, 's@x.test', 'orchestrator', 'UTC', 'agent', 'orchestrator'),
+        ($2, 'v@x.test', 'Service agent', 'UTC', 'agent', 'svc')`,
+      [synapAi, other]
+    );
+    await q(
+      `insert into api_keys (id, user_id, key_type, instance_id, linked_user_id) values
+        ($1, $2, 'service', 'synap-ai', $4),
+        ($3, $5, 'service', 'another-app', $4)`,
+      [randomUUID(), synapAi, randomUUID(), OWNER, other]
+    );
+    expect(await resolveAgentReach(synapAi)).toBe("pod");
+    expect(await resolveAgentReach(other)).toBe("pull");
+    // A binding still wins over the limit key: the agent is dispatched.
+    await bind(synapAi, GOOD_TOOL);
+    expect(await resolveAgentReach(synapAi)).toBe("dispatch");
+    await q(`delete from links where from_id = $1`, [synapAi]);
+    await q(`delete from api_keys where user_id = any($1)`, [[synapAi, other]]);
+    await q(`delete from users where id = any($1)`, [[synapAi, other]]);
   });
 
   it("the batched read agrees with the single read", async () => {

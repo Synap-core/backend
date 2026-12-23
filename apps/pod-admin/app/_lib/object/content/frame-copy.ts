@@ -20,6 +20,14 @@ export const en = {
   "tooLarge.here": "Too large to draw here",
   "tooLarge.line": "This page is {size}. The console runs pages up to {max}.",
   "left.line": "This page tried to open another address, so it was stopped.",
+  // A page drawn from the answers this browser kept, while (or after) the
+  // pod is asked again (`kept-page-reads.ts`). `{time}`: when the oldest
+  // drawn answer was read.
+  "kept.refreshing": "Updating · data from {time}",
+  "kept.failed": "Couldn’t refresh · data from {time}",
+  "kept.retry": "Retry",
+  "kept.changed": "Newer data",
+  "kept.show": "Show",
   // A link to another site: the console asks first (`frame-link-door`).
   "link.external.title": "Open a page on {host}?",
   "link.external.body":
@@ -32,6 +40,10 @@ export const en = {
   fullSize: "Full size",
   // The command bar drawn by a renderer cell (`command-bar-frame.tsx`).
   "commandBar.label": "Command bar",
+  // While its cell starts (`command-bar-starting.tsx`): a field that keeps
+  // what is typed, handed to the cell once it is ready.
+  "commandBar.placeholder": "Search or ask…",
+  "commandBar.starting": "Opening the command bar…",
   "preview.note": "Preview. It reads nothing from your pod until approved.",
   // What is drawn: a view, a record's card or detail, or any other cell.
   "renderer.loading":
@@ -54,6 +66,11 @@ export const en = {
   "renderer.failed.detail.status": "HTTP status",
   "renderer.failed.detail.message": "Its message",
   "renderer.failed.detail.attempts": "Tries",
+  // Which renderer failed and what it was opened on (lane H, 19 Dec 2026):
+  // the cell's type key and the object's kind and id, so it can be named.
+  "renderer.failed.detail.renderer": "Renderer",
+  "renderer.failed.detail.on": "Opened on",
+  "renderer.failed.detail.onNothing": "nothing",
   "renderer.failed.detail.unusable":
     "The pod answered, but not in a shape this page can use.",
   "renderer.declined.line": "This renderer doesn’t draw this.",
@@ -62,6 +79,7 @@ export const en = {
   "renderer.needsInput":
     "This cell needs something to draw: pick a record or view",
   "renderer.partly": "Showing the default: couldn’t read this kind’s choice.",
+  "renderer.partly.retry": "Try again",
   "renderer.needsKit": "This needs parts this pod doesn’t have.",
   "renderer.refused.mark": "Not drawn",
   "renderer.refused.line": "This can’t run here.",
@@ -93,6 +111,11 @@ export const fr: Catalog<typeof en> = {
     "Cette page fait {size}. La console exécute les pages jusqu’à {max}.",
   "left.line":
     "Cette page a tenté d’ouvrir une autre adresse : elle a été arrêtée.",
+  "kept.refreshing": "Mise à jour · données de {time}",
+  "kept.failed": "Actualisation impossible · données de {time}",
+  "kept.retry": "Réessayer",
+  "kept.changed": "Données plus récentes",
+  "kept.show": "Afficher",
   "link.external.title": "Ouvrir une page de {host} ?",
   "link.external.body":
     "Cette page demande à ouvrir un autre site dans un nouvel onglet. Seule cette adresse s’ouvre : ce que la page y avait ajouté est retiré.",
@@ -103,6 +126,8 @@ export const fr: Catalog<typeof en> = {
   "toggle.source": "Source",
   fullSize: "Plein écran",
   "commandBar.label": "Barre de commandes",
+  "commandBar.placeholder": "Rechercher ou demander…",
+  "commandBar.starting": "Ouverture de la barre de commandes…",
   "preview.note": "Aperçu. Il ne lit rien de votre pod avant l’approbation.",
   "renderer.loading":
     "{subject, select, view {Affichage de cette vue…} entity {Affichage de cette fiche…} other {Affichage…}}",
@@ -126,6 +151,9 @@ export const fr: Catalog<typeof en> = {
   "renderer.failed.detail.status": "Statut HTTP",
   "renderer.failed.detail.message": "Son message",
   "renderer.failed.detail.attempts": "Essais",
+  "renderer.failed.detail.renderer": "Moteur d’affichage",
+  "renderer.failed.detail.on": "Ouvert sur",
+  "renderer.failed.detail.onNothing": "rien",
   "renderer.failed.detail.unusable":
     "Le pod a répondu, mais sous une forme que cette page ne peut pas utiliser.",
   "renderer.declined.line": "Ce moteur d’affichage ne dessine pas cet élément.",
@@ -133,6 +161,7 @@ export const fr: Catalog<typeof en> = {
     "Cette cellule a besoin de quelque chose à afficher : choisissez une fiche ou une vue",
   "renderer.partly":
     "Affichage par défaut : le choix de ce type n’a pas pu être lu.",
+  "renderer.partly.retry": "Réessayer",
   "renderer.needsKit":
     "Cet élément a besoin de parties que ce pod ne possède pas.",
   "renderer.refused.mark": "Non affiché",

@@ -19,8 +19,10 @@ const h = vi.hoisted(() => ({
   archive: vi.fn(),
   update: vi.fn(),
   ignore: vi.fn(),
+  extension: vi.fn(),
   move: vi.fn(),
   grant: vi.fn(),
+  moveToSpace: vi.fn(),
   homeWs: "33333333-3333-4333-8333-333333333333" as string | null,
 }));
 
@@ -32,6 +34,7 @@ vi.mock("../routers/workspaces.js", () => ({
         archive: h.archive,
         update: h.update,
         setHealthIgnore: h.ignore,
+        setExtension: h.extension,
       };
     },
   },
@@ -51,6 +54,11 @@ vi.mock("../routers/profiles.js", () => ({
       return { grantAccess: h.grant };
     },
   },
+}));
+vi.mock("./move-to-space.js", () => ({
+  moveToSpace: (...a: unknown[]) => h.moveToSpace(...a),
+  shareWithSpace: vi.fn(),
+  loadPlacedObject: vi.fn(),
 }));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
@@ -96,7 +104,15 @@ const actor = {
 };
 
 beforeEach(() => {
-  for (const fn of [h.archive, h.update, h.ignore, h.move, h.grant])
+  for (const fn of [
+    h.archive,
+    h.update,
+    h.ignore,
+    h.extension,
+    h.move,
+    h.grant,
+    h.moveToSpace,
+  ])
     fn.mockReset();
   h.ctxs = [];
   h.homeWs = WS;
@@ -201,6 +217,24 @@ describe("MCP tools call the doors", () => {
     ).toHaveProperty("error");
   });
 
+  it("synap_update_workspace switches an extension with the acting agent, alone", async () => {
+    h.extension.mockResolvedValue({ status: "proposed", proposalId: "p" });
+    const extension = { slug: "grants", on: false };
+    expect(
+      await call("synap_update_workspace", { workspaceId: WS, extension })
+    ).toMatchObject({ status: "proposed", proposalId: "p" });
+    expect(h.extension).toHaveBeenCalledWith({ workspaceId: WS, ...extension });
+    expect(h.ctxs[0]).toMatchObject({ agentUserId: AGENT, workspaceId: WS });
+    expect(
+      await call("synap_update_workspace", {
+        workspaceId: WS,
+        name: "N",
+        extension,
+      })
+    ).toHaveProperty("error");
+    expect(h.update).not.toHaveBeenCalled();
+  });
+
   it("synap_ignore_health_finding forwards key, reason and reasoning with the acting agent; clear drops the reason", async () => {
     h.ignore.mockResolvedValue({ status: "proposed", proposalId: "p" });
     expect(
@@ -245,6 +279,49 @@ describe("MCP tools call the doors", () => {
       workspaceId: WS_TO,
       reason: "misrouted",
     });
+  });
+
+  it("synap_move_entities automationIds moves each automation through the one move door, as the agent", async () => {
+    const AUTOMATION = "99999999-9999-4999-8999-999999999999";
+    h.moveToSpace.mockResolvedValue({
+      status: "proposed",
+      proposalId: "p",
+      reviewUrl: "https://pod.test/open/p",
+    });
+    expect(
+      await call("synap_move_entities", {
+        automationIds: [AUTOMATION],
+        workspaceId: WS_TO,
+        reasoning: "belongs to sales",
+      })
+    ).toEqual({
+      moved: [],
+      proposed: [
+        {
+          id: AUTOMATION,
+          proposalId: "p",
+          reviewUrl: "https://pod.test/open/p",
+        },
+      ],
+      errors: [],
+      warnings: [],
+    });
+    expect(h.moveToSpace).toHaveBeenCalledWith({
+      userId: USER,
+      agentUserId: AGENT,
+      objectType: "automation",
+      objectId: AUTOMATION,
+      workspaceId: WS_TO,
+      reasoning: "belongs to sales",
+    });
+    // Exactly one list.
+    expect(
+      await call("synap_move_entities", {
+        automationIds: [AUTOMATION],
+        entityIds: [ENTITY],
+        workspaceId: WS_TO,
+      })
+    ).toHaveProperty("error");
   });
 
   it("synap_grant_profile_access", async () => {
@@ -302,6 +379,27 @@ describe("Hub REST routes", () => {
     expect(h.archive).not.toHaveBeenCalled();
   });
 
+  it("PATCH /workspaces/:id switches an extension; with a name it is a 400", async () => {
+    h.extension.mockResolvedValue({ status: "proposed", proposalId: "p" });
+    const extension = { slug: "grants", on: true };
+    const res = await send("PATCH", `/workspaces/${WS}`, {
+      extension,
+      reasoning: "needed again",
+    });
+    expect(res.status).toBe(202);
+    expect(h.extension).toHaveBeenCalledWith({
+      workspaceId: WS,
+      ...extension,
+      reasoning: "needed again",
+    });
+    const both = await send("PATCH", `/workspaces/${WS}`, {
+      name: "N",
+      extension,
+    });
+    expect(both.status).toBe(400);
+    expect(h.update).not.toHaveBeenCalled();
+  });
+
   it("PATCH /workspaces/:id renames", async () => {
     h.update.mockResolvedValue({ status: "updated" });
     const res = await send("PATCH", `/workspaces/${WS}`, { name: "N" });
@@ -324,6 +422,27 @@ describe("Hub REST routes", () => {
       workspaceId: WS_TO,
     });
     expect(ok.status).toBe(200);
+  });
+
+  it("POST /automations/:id/move goes through the one move door; a proposal is 202, a bad id a 400", async () => {
+    const AUTOMATION = "99999999-9999-4999-8999-999999999999";
+    h.moveToSpace.mockResolvedValue({ status: "proposed", proposalId: "p" });
+    const res = await send("POST", `/automations/${AUTOMATION}/move`, {
+      workspaceId: WS_TO,
+    });
+    expect(res.status).toBe(202);
+    expect(h.moveToSpace).toHaveBeenCalledWith({
+      userId: USER,
+      agentUserId: AGENT,
+      objectType: "automation",
+      objectId: AUTOMATION,
+      workspaceId: WS_TO,
+    });
+    expect(
+      (await send("POST", "/automations/nope/move", { workspaceId: WS_TO }))
+        .status
+    ).toBe(400);
+    expect(h.moveToSpace).toHaveBeenCalledTimes(1);
   });
 
   it("POST /profiles/grant-access — proposal is 202", async () => {

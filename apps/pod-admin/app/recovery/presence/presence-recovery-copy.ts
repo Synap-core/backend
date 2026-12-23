@@ -42,7 +42,6 @@ const pageEn = {
   signedOut: "Sign in to this pod first.",
   signIn: "Sign in",
   failed: "Couldn’t read your reset.",
-  retry: "Try again",
   notChanged: "Nothing changed.",
 } as const;
 
@@ -83,7 +82,6 @@ const pageFr: Catalog<typeof pageEn> = {
   signedOut: "Connectez-vous d’abord à ce pod.",
   signIn: "Se connecter",
   failed: "Impossible de lire votre réinitialisation.",
-  retry: "Réessayer",
   notChanged: "Rien n’a changé.",
 };
 

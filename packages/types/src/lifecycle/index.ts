@@ -82,8 +82,10 @@ export function findLifecycleOption(
  * a playbook run through `setRunStatus`; a proposal through
  * `transitionProposal`; an owed slot (a session's declared output, whose
  * status is DERIVED, `slotStatusOf`) through the slot doors, which owe a move
- * when its derived status changes. All six write the SAME shape
- * below, through the same outbox.
+ * when its derived status changes; a link (`links.state`, the types
+ * reactions use) through the link door's release, a compare-and-set
+ * (`releaseLinks`). All seven write the SAME shape below, through the same
+ * outbox.
  */
 export const TRANSITION_SUBJECT_TYPES = [
   "entity",
@@ -92,6 +94,7 @@ export const TRANSITION_SUBJECT_TYPES = [
   "playbook_run",
   "proposal",
   "slot",
+  "link",
 ] as const;
 export type TransitionSubjectType = (typeof TRANSITION_SUBJECT_TYPES)[number];
 
@@ -132,6 +135,14 @@ export interface TransitionCause {
    * named here never fires again in the same chain. Automation hops only.
    */
   seenAutomationIds?: string[];
+  /**
+   * The chain began at, or passed through, a source that proved only a
+   * shared secret (an inbound delivery, an `asserted` fact). Set once and
+   * carried on every later hop, so a fact an automation records further down
+   * the chain is `asserted` too, whoever owns that automation: a hop that is
+   * not itself an observation cannot launder it.
+   */
+  unverified?: true;
 }
 
 /** Whether a reaction fired this move (an absent `by` is a reaction's). */
@@ -158,7 +169,19 @@ export interface AutomationChainCause {
   rootRunId?: TransitionCause["chainId"];
   /** The self-cycle list (`TransitionCause.seenAutomationIds`). */
   chainAutomationIds?: string[];
+  /** The chain passed through an unverified source (`TransitionCause.unverified`). */
+  unverified?: true;
 }
+
+/**
+ * An automation's hop with every field a run reads set, the unverified mark
+ * excepted: it is present only on a chain that passed through an unverified
+ * source. What `Required<AutomationChainCause>` was before the mark existed.
+ */
+export type AutomationChainHop = Required<
+  Omit<AutomationChainCause, "unverified">
+> &
+  Pick<AutomationChainCause, "unverified">;
 
 /**
  * Read an automation's hop as THE cause record. A hop with no root run is
@@ -174,6 +197,7 @@ export function causeOfAutomationChain(
     chainId: hop.rootRunId ?? hop.automationRunId,
     depth: hop.chainDepth,
     seenAutomationIds: hop.chainAutomationIds ?? [],
+    ...(hop.unverified ? { unverified: true as const } : {}),
   };
 }
 
@@ -185,7 +209,7 @@ export function causeOfAutomationChain(
  */
 export function automationChainOfCause(
   cause: TransitionCause
-): Required<AutomationChainCause> | null {
+): AutomationChainHop | null {
   if (cause.by !== "automation" || !cause.automationId) return null;
   return {
     automationRunId: cause.transitionId,
@@ -193,6 +217,7 @@ export function automationChainOfCause(
     chainDepth: cause.depth,
     rootRunId: cause.chainId,
     chainAutomationIds: cause.seenAutomationIds ?? [],
+    ...(cause.unverified ? { unverified: true as const } : {}),
   };
 }
 
@@ -364,13 +389,32 @@ export interface SlotTransitionPayload extends TransitionBase {
   trackId: string | null;
 }
 
+/**
+ * The payload of `link.transition.completed`: a link's state moved (the link
+ * door's release or void, links plan L3). `subjectId` is the `links` row;
+ * `property` is `state`; the edge is named so a reaction can filter on it
+ * without reading the row. Only the types reactions use transition
+ * (`TRANSITIONING_LINK_TYPES`, `@synap-core/types/units`).
+ */
+export interface LinkTransitionPayload extends TransitionBase {
+  subjectType: "link";
+  linkType: string;
+  fromType: string;
+  fromId: string;
+  toType: string;
+  toId: string;
+  /** The link that replaces it, when one does. */
+  replacedBy: string | null;
+}
+
 /** Any transition, discriminated on `subjectType`. */
 export type AnyTransitionPayload =
   | LifecycleTransitionPayload
   | WorkUnitTransitionPayload
   | RunTransitionPayload
   | ProposalTransitionPayload
-  | SlotTransitionPayload;
+  | SlotTransitionPayload
+  | LinkTransitionPayload;
 
 export {
   HOLD_DEV_MOVES_HELP,
@@ -393,6 +437,7 @@ export {
   UNSPECIFIED_HOLD,
   decideMoveHold,
   holdProblem,
+  holdResumesAt,
   holdDevMovesRef,
   holdDevRefLabel,
   untilFactLabel,

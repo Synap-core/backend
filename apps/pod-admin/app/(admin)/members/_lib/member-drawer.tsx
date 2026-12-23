@@ -2,13 +2,24 @@
 
 /**
  * One member's detail: role, every space membership (each with its own
- * exit to the app), and the admin actions — reset password, revoke
+ * exit to the app and, for a seat that is not an owner's, its removal — a
+ * space's members are managed here, not on the space page), and the admin
+ * actions — reset password, revoke
  * all keys, remove from the pod. Self-actions are blocked here AND by the
  * pod (`adminRevokeAllForUser` / `removeFromPod` refuse the caller).
  */
 
 import { addToast, Avatar, Button, Chip, Tooltip } from "@heroui/react";
-import { ArrowRight, Ban, KeyRound, Trash2 } from "lucide-react";
+import {
+  ArrowRight,
+  Ban,
+  KeyRound,
+  ShieldCheck,
+  ShieldOff,
+  Trash2,
+  UserMinus,
+} from "lucide-react";
+import { resolveMemberRoleLabel } from "@synap-core/types/vocabulary";
 import { useState, type ReactNode } from "react";
 import { trpc } from "../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
@@ -17,7 +28,13 @@ import { consolePath } from "@synap-core/types/console";
 import { useOperatorEmail } from "../../components/admin-shell";
 import { ConfirmModal } from "../../components/confirm-modal";
 import { DetailDrawer } from "../../components/detail-drawer";
+import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
+import { en, fr } from "./copy";
 import type { PodMember } from "./helpers";
+import { usePodRoles } from "./use-pod-roles";
+import { personError } from "../../../_lib/person-error";
+
+const CATALOGS = { en, fr };
 
 /**
  * The door from a membership row to that space's page here. 40px target,
@@ -61,11 +78,11 @@ function RoleChip({ label }: { label: string }) {
 
 export function MemberDrawer({
   member,
-  isPodAdmin,
   isOpen,
   onClose,
 }: {
   member: PodMember | null;
+  /** Kept for the page's call; the pod role is read here (`usePodRoles`). */
   isPodAdmin: boolean;
   isOpen: boolean;
   onClose: () => void;
@@ -75,8 +92,43 @@ export function MemberDrawer({
   // One slot, so only one confirm can be open — a revoke in flight can never
   // render the remove dialog already spinning (see ConfirmModal `isPending`).
   const [confirm, setConfirm] = useState<null | "revoke" | "remove">(null);
+  const [leaving, setLeaving] = useState<
+    PodMember["workspaces"][number] | null
+  >(null);
 
   const isSelf = !!operatorEmail && operatorEmail === member?.email;
+  const t = useT(CATALOGS);
+  const locale = useConsoleLocale();
+  // The pod role (Owner / Admin / Member) and whether the reader owns the
+  // pod: only the owner makes or removes a pod admin (founder, 15 Dec 2026).
+  const { roleOf, viewerIsOwner } = usePodRoles();
+  const podRole = member ? roleOf(member.id) : "member";
+  const podRoleLabel =
+    podRole === "member"
+      ? t("badge.member")
+      : resolveMemberRoleLabel(podRole, locale);
+
+  const setPodAdmin = trpc.workspaces.setPodAdmin.useMutation({
+    onSuccess: (_res, vars) => {
+      void utils.workspaces.listMembers.invalidate();
+      void utils.workspaces.listPodMembers.invalidate();
+      const name = member?.name ?? member?.email ?? "";
+      addToast({
+        title: vars.admin
+          ? t("admin.made", { name })
+          : t("admin.removed", { name }),
+        color: "default",
+      });
+    },
+    onError: (err) => {
+      if (redirectToLoginIfUnauthorized(err)) return;
+      addToast({
+        title: t("owner.failed"),
+        description: personError(err),
+        color: "danger",
+      });
+    },
+  });
 
   const resetMutation = trpc.system.resetUserPassword.useMutation({
     onSuccess: () => {
@@ -90,7 +142,7 @@ export function MemberDrawer({
       if (redirectToLoginIfUnauthorized(err)) return;
       addToast({
         title: "Reset failed",
-        description: err.message,
+        description: personError(err),
         color: "danger",
       });
     },
@@ -110,7 +162,7 @@ export function MemberDrawer({
       if (redirectToLoginIfUnauthorized(err)) return;
       addToast({
         title: "Revoke failed",
-        description: err.message,
+        description: personError(err),
         color: "danger",
       });
     },
@@ -133,10 +185,29 @@ export function MemberDrawer({
       if (redirectToLoginIfUnauthorized(err)) return;
       addToast({
         title: "Remove failed",
-        description: err.message,
+        description: personError(err),
         color: "danger",
       });
       setConfirm(null);
+    },
+  });
+
+  const leaveMutation = trpc.workspaces.removeMember.useMutation({
+    onSuccess: (_res, vars) => {
+      void utils.workspaces.listMembers.invalidate({
+        workspaceId: vars.workspaceId,
+      });
+      void utils.workspaces.listPodMembers.invalidate();
+      addToast({ title: t("seat.removed"), color: "default" });
+      setLeaving(null);
+    },
+    onError: (err) => {
+      if (redirectToLoginIfUnauthorized(err)) return;
+      addToast({
+        title: t("owner.failed"),
+        description: personError(err),
+        color: "danger",
+      });
     },
   });
 
@@ -162,8 +233,7 @@ export function MemberDrawer({
         <div className="flex flex-col gap-5">
           {/* Identity */}
           <div className="flex flex-wrap items-center gap-2">
-            <RoleChip label={member.primaryRole} />
-            {isPodAdmin && <RoleChip label="Pod admin" />}
+            <RoleChip label={podRoleLabel} />
           </div>
 
           {/* Space memberships */}
@@ -177,20 +247,28 @@ export function MemberDrawer({
                   key={ws.id}
                   className="flex items-center justify-between gap-3 rounded-md border border-foreground/[0.06] bg-foreground/[0.02] px-3 py-2"
                 >
-                  <div className="flex min-w-0 flex-col">
-                    <span className="truncate text-[12.5px] font-medium text-foreground">
-                      {ws.name || ws.id.slice(0, 8)}
-                    </span>
-                    <span className="truncate font-mono text-[10.5px] text-foreground/65">
-                      {ws.id}
-                    </span>
-                  </div>
+                  <span className="min-w-0 truncate text-[12.5px] font-medium text-foreground">
+                    {ws.name}
+                  </span>
                   <div className="flex shrink-0 items-center gap-2">
-                    <RoleChip label={ws.role} />
+                    <RoleChip label={resolveMemberRoleLabel(ws.role, locale)} />
                     <span className="tabular text-[11px] text-foreground/65">
                       {formatRelative(ws.joinedAt)}
                     </span>
                     <WorkspaceExit workspaceId={ws.id} />
+                    {ws.role !== "owner" ? (
+                      <Button
+                        isIconOnly
+                        size="sm"
+                        radius="full"
+                        variant="light"
+                        aria-label={t("seat.remove", { space: ws.name })}
+                        className="h-10 w-10 min-w-10 text-foreground/65 hover:text-status-down"
+                        onPress={() => setLeaving(ws)}
+                      >
+                        <UserMinus className="h-3.5 w-3.5" />
+                      </Button>
+                    ) : null}
                   </div>
                 </div>
               ))}
@@ -203,6 +281,31 @@ export function MemberDrawer({
               Actions
             </h4>
             <div className="flex flex-col gap-2">
+              {viewerIsOwner && !isSelf && podRole !== "owner" ? (
+                <Button
+                  variant="flat"
+                  size="sm"
+                  radius="md"
+                  startContent={
+                    podRole === "admin" ? (
+                      <ShieldOff className="h-3.5 w-3.5" />
+                    ) : (
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                    )
+                  }
+                  isLoading={setPodAdmin.isPending}
+                  className="justify-start text-[12.5px]"
+                  onPress={() =>
+                    member &&
+                    setPodAdmin.mutate({
+                      userId: member.id,
+                      admin: podRole !== "admin",
+                    })
+                  }
+                >
+                  {podRole === "admin" ? t("admin.remove") : t("admin.make")}
+                </Button>
+              ) : null}
               <Button
                 variant="flat"
                 size="sm"
@@ -255,6 +358,24 @@ export function MemberDrawer({
           </div>
         </div>
       ) : null}
+
+      <ConfirmModal
+        isOpen={Boolean(leaving && member)}
+        onClose={() => setLeaving(null)}
+        onConfirm={() => {
+          if (member && leaving)
+            leaveMutation.mutate({
+              workspaceId: leaving.id,
+              userId: member.id,
+            });
+        }}
+        title={t("seat.title", { space: leaving?.name ?? "" })}
+        consequence={t("seat.consequence", {
+          name: member?.name ?? member?.email ?? "",
+        })}
+        confirmLabel={t("seat.confirm")}
+        isPending={leaveMutation.isPending}
+      />
 
       <ConfirmModal
         isOpen={confirm === "revoke" && Boolean(member)}

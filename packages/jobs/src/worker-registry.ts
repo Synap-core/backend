@@ -177,7 +177,7 @@ export const workerRegistry: WorkerMetadata[] = [
     id: "chat-turn-reaper",
     name: "Chat Turn Reaper",
     description:
-      "Every 15min, fails chat_turns still status=running past CHAT_TURN_STUCK_HOURS (default 2h) with error='stuck_timeout'. Failsafe for mid-stream process crashes so the durable turn ledger never stays running forever; diagnose GLOBAL then sees them as failed (and as stuck while still running past its own threshold).",
+      "Every 15min, fails chat_turns still status=running past 30 min (CHAT_TURN_STUCK_HOURS overrides) with error='stuck_timeout'. A running turn reads as an agent at work on every surface, so a dead one must not stay. Failsafe for mid-stream process crashes so the durable turn ledger never stays running forever; diagnose GLOBAL then sees them as failed (and as stuck while still running past its own threshold).",
     triggers: ["cron:*/15 * * * *"],
     category: "shared",
   },
@@ -286,6 +286,15 @@ export const workerRegistry: WorkerMetadata[] = [
     triggers: ["queue:entity-media-copy"],
     outputs: [],
     category: "shared",
+  },
+  {
+    id: "ended-run-grade",
+    name: "Ended Run Grading",
+    description:
+      "On-demand (enqueued when a playbook run the pod ran closes as done). Asks the AI judge once about the run's judge criteria nobody graded yet, through the session evaluation door. No capability runs. The outcome, or why it could not be graded, is kept on the session (metadata.endedRunGrade). Never a cancelled, failed or unstarted run, and never a run that ended before this shipped.",
+    triggers: ["queue:ended-run-grade"],
+    outputs: ["session_evaluations.insert"],
+    category: "ai",
   },
 
   // ============================================================================

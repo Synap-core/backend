@@ -20,7 +20,8 @@ import {
   FRAME_CSP_ENV,
   FRAME_CSP_MODES,
   FRAME_CSP_POLICY,
-  frameCspHeader,
+  frameAncestorsRule,
+  frameCspHeaders,
   frameCspMode,
 } from "./frame-csp";
 import { MATCHER_EXCLUDED_PREFIXES } from "./route-policy";
@@ -85,23 +86,28 @@ describe("frameCspMode: the switch", () => {
   });
 });
 
-describe("frameCspHeader: the policy", () => {
-  it("report-only reports and blocks nothing", () => {
-    expect(frameCspHeader("report-only")).toEqual({
-      name: "Content-Security-Policy-Report-Only",
-      value: FRAME_CSP_POLICY,
+describe("frameCspHeaders: the policy", () => {
+  const ancestors = frameAncestorsRule(undefined);
+  const headers = (mode: Parameters<typeof frameCspHeaders>[0]) =>
+    Object.fromEntries(
+      frameCspHeaders(mode, false, ancestors).map((h) => [h.name, h.value])
+    );
+
+  it("report-only reports and blocks no frame source", () => {
+    expect(headers("report-only")).toEqual({
+      "Content-Security-Policy-Report-Only": FRAME_CSP_POLICY,
+      "Content-Security-Policy": ancestors,
     });
   });
 
   it("enforce blocks", () => {
-    expect(frameCspHeader("enforce")).toEqual({
-      name: "Content-Security-Policy",
-      value: FRAME_CSP_POLICY,
+    expect(headers("enforce")).toEqual({
+      "Content-Security-Policy": `${FRAME_CSP_POLICY}; ${ancestors}`,
     });
   });
 
-  it("off sends nothing (the rollback)", () => {
-    expect(frameCspHeader("off")).toBeNull();
+  it("off drops the frame sources (the rollback), never frame-ancestors", () => {
+    expect(headers("off")).toEqual({ "Content-Security-Policy": ancestors });
   });
 
   it("is exactly frame-src 'none': no other directive, so nothing else on the page or in its frames changes", () => {
@@ -225,14 +231,14 @@ describe("the proxy sends the policy on every page document", () => {
 
   const run = (path: string) =>
     proxy(new NextRequest(new URL(path, "https://admin.pod.test")));
+  const ancestors = frameAncestorsRule(undefined);
+  const enforced = `${FRAME_CSP_POLICY}; ${ancestors}`;
 
   it("enforce by default, on a public page (sign-in) and a gated redirect", async () => {
     delete process.env[FRAME_CSP_ENV];
     for (const path of ["/login", "/open/proposal/abc"]) {
       const res = await run(path);
-      expect(res.headers.get("content-security-policy"), path).toBe(
-        FRAME_CSP_POLICY
-      );
+      expect(res.headers.get("content-security-policy"), path).toBe(enforced);
       expect(
         res.headers.get("content-security-policy-report-only"),
         path
@@ -243,7 +249,7 @@ describe("the proxy sends the policy on every page document", () => {
   it("enforce, set by hand, sends the blocking header", async () => {
     process.env[FRAME_CSP_ENV] = "enforce";
     const res = await run("/login");
-    expect(res.headers.get("content-security-policy")).toBe(FRAME_CSP_POLICY);
+    expect(res.headers.get("content-security-policy")).toBe(enforced);
     expect(res.headers.get("content-security-policy-report-only")).toBeNull();
   });
 
@@ -253,13 +259,13 @@ describe("the proxy sends the policy on every page document", () => {
     expect(res.headers.get("content-security-policy-report-only")).toBe(
       FRAME_CSP_POLICY
     );
-    expect(res.headers.get("content-security-policy")).toBeNull();
+    expect(res.headers.get("content-security-policy")).toBe(ancestors);
   });
 
-  it("off sends neither (the one-switch rollback)", async () => {
+  it("off keeps only frame-ancestors (the one-switch rollback)", async () => {
     process.env[FRAME_CSP_ENV] = "off";
     const res = await run("/login");
-    expect(res.headers.get("content-security-policy")).toBeNull();
+    expect(res.headers.get("content-security-policy")).toBe(ancestors);
     expect(res.headers.get("content-security-policy-report-only")).toBeNull();
   });
 

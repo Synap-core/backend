@@ -36,6 +36,7 @@ function setup(
       markdown: string;
       baseRevision: number;
     }) => Promise<RoomWriteBackAnswer>;
+    readOnly?: boolean;
   } = {}
 ) {
   const server = new Y.Doc();
@@ -63,6 +64,7 @@ function setup(
     },
     user: PERSON,
     onEnd: (e) => ends.push(e),
+    ...(opts.readOnly ? { readOnly: true } : {}),
     writeBack: async (input) => {
       writes.push(input);
       return opts.writeBack
@@ -445,6 +447,40 @@ describe("the room relay: write-back", () => {
     const t = setup();
     t.open();
     t.events().access({ access: "read" });
+    t.relay.receive({
+      type: "synap:room:writeback",
+      v: 1,
+      markdown: "x",
+      baseRevision: 2,
+    });
+    expect(t.writes).toEqual([]);
+    expect(t.ends[0]?.reason).toBe("violation");
+  });
+});
+
+describe("the room relay: read-only, a frame that draws a proposed state", () => {
+  it("sees the room live, says read whatever the server's verdict, and takes no edit", () => {
+    const t = setup({ readOnly: true });
+    t.server.getText("body").insert(0, "board");
+    t.open();
+    t.events().access({ access: "edit" });
+    t.events().synced();
+    expect(text(t.frame)).toBe("board");
+    expect(t.states).toContainEqual({ status: "access", access: "read" });
+    expect(t.states).not.toContainEqual({ status: "access", access: "edit" });
+    // The room still reaches the frame.
+    t.server.getText("body").insert(5, "!");
+    expect(text(t.frame)).toBe("board!");
+    // A frame edit is the violation it is under `read`: nothing reaches the room.
+    t.frame.getText("body").insert(0, "x");
+    expect(text(t.server)).toBe("board!");
+    expect(t.ends[0]?.reason).toBe("violation");
+  });
+
+  it("saves no write-back even when the server would take one", () => {
+    const t = setup({ readOnly: true });
+    t.open();
+    t.events().access({ access: "edit" });
     t.relay.receive({
       type: "synap:room:writeback",
       v: 1,

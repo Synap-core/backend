@@ -665,7 +665,8 @@ export { capabilityNextAction } from "./capability-enable-link.js";
  * The ONE derivation of the user's live provider → connectionId map from the
  * broker's connection list (FIRST connection wins: the reconcile revokes the
  * connections a reconnect leaves behind, `staleConnectionIds`, so a duplicate
- * provider is a transient anomaly, not a real fork). `loadConnState` (the catalog) and both
+ * provider is a transient anomaly, not a real fork). `loadProviderConnections`
+ * (the catalog card and the agent listing `listCapabilities`) and both
  * `connectors.providers` doors (tRPC + Hub REST) read THIS projection, so
  * "which providers are connected, and to what" can never fork across surfaces.
  */
@@ -699,16 +700,28 @@ export function deriveProviderConnection(
 }
 
 /**
- * Resolve the user's live provider connections and the set of existing vault
- * secrets referenced by the given refs. The catalog must always render, so a
- * broker fault does not throw — but it is RECORDED (`providerConnFault`) and
- * carried onto every unconnected provider card as `unverified`, so an unread
- * list never reads as "not connected".
+ * The ONE read of "which providers does this person have connected": the
+ * broker's live connection list for `userId`, projected by
+ * {@link providerConnectionMap}. `userId` is the person whose data the caller
+ * reads (for an agent key, the person it acts for: `resolveKeyIdentity`'s
+ * `effectiveUserId`), the same id dispatch lists connections under
+ * (`resolveNangoCall`). The catalog card (`loadConnState`) and the agent
+ * listing (`listCapabilities`) both read it, so neither can answer from a
+ * second source (finding f904dfc1: the listing read persisted pointer rows and
+ * said github was not connected while the broker, the catalog and dispatch all
+ * had it). Never throws: a broker fault or a failed list is RECORDED as
+ * `providerConnFault`, never folded into "not connected"; no broker at all is
+ * a fact (`broker: false`, nothing connected).
  */
-export async function loadConnState(
+export async function loadProviderConnections(
   userId: string,
-  vaultSecretIds: string[]
-): Promise<ConnState> {
+  withAvailability = false
+): Promise<
+  Pick<
+    ConnState,
+    "providerConn" | "providerAvailable" | "providerConnFault" | "broker"
+  >
+> {
   let providerConn = new Map<string, string>();
   let providerAvailable: Set<string> | null = null;
   let providerConnFault: ConnState["providerConnFault"] = null;
@@ -726,7 +739,9 @@ export async function loadConnState(
   } else {
     const [listed, declared] = await Promise.all([
       resolved.broker.listConnectionsResult(userId),
-      resolved.broker.listIntegrationsResult(),
+      withAvailability
+        ? resolved.broker.listIntegrationsResult()
+        : Promise.resolve(null),
     ]);
     if (listed.ok) {
       providerConn = providerConnectionMap(listed.connections);
@@ -734,10 +749,26 @@ export async function loadConnState(
       providerConnFault = { reason: listed.reason, message: listed.error };
     }
     // Availability stays null unless the broker actually ANSWERED — see ConnState.
-    if (declared.ok) {
+    if (declared?.ok) {
       providerAvailable = declaredProviders(declared.integrations);
     }
   }
+  return { providerConn, providerAvailable, providerConnFault, broker };
+}
+
+/**
+ * Resolve the user's live provider connections and the set of existing vault
+ * secrets referenced by the given refs. The catalog must always render, so a
+ * broker fault does not throw — but it is RECORDED (`providerConnFault`) and
+ * carried onto every unconnected provider card as `unverified`, so an unread
+ * list never reads as "not connected".
+ */
+export async function loadConnState(
+  userId: string,
+  vaultSecretIds: string[]
+): Promise<ConnState> {
+  const { providerConn, providerAvailable, providerConnFault, broker } =
+    await loadProviderConnections(userId, true);
 
   // Connection-health mirror (0229): which of this user's capability connections
   // have been marked `needs_reauth` by the dispatch auth-failure signal. Read from

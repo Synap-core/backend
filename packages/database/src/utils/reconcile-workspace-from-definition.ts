@@ -11,7 +11,8 @@
  *   5 home bento · 6 layout — all ADD-ONLY / additive-merge, except that an
  *   installed entity link's `required` mark is rewritten to the template's
  *   (`required-link-mark.ts`: compared and written key for key).
- *   7 automations — VERSION-AWARE: stamps `metadata.seedVersion = defHash`,
+ *   7 automations — ONLY with `seedAutomations` (the `base` defaults; a space
+ *     template's automations are layer 2). VERSION-AWARE: stamps `metadata.seedVersion = defHash`,
  *     hashing exactly the fields its update writes, and re-converges on drift.
  *     This is the correct marker pattern; copy it, not the ones below.
  *   8 commands · 9 relation-defs — CREATE-IF-MISSING, no version concept: seeded
@@ -48,6 +49,7 @@
  */
 
 import { createHash } from "crypto";
+import { stableStringify } from "./stable-stringify.js";
 import { getDb, sql } from "../client-pg.js";
 import { eq, and, sql as drizzleSql } from "drizzle-orm";
 import { automations, type FlowDefinition } from "../schema/automations.js";
@@ -77,6 +79,11 @@ import {
   withLifecycleOptions,
 } from "../services/lifecycle/declare-lifecycle.js";
 import { setLifecycleInitialStatus } from "../services/lifecycle/lifecycle-def-guard.js";
+import {
+  applyTemplatePropertyRoles,
+  emptyTemplatePropertyRolesReport,
+  type TemplatePropertyRolesReport,
+} from "./apply-template-property-roles.js";
 import type {
   PropertyDef,
   PropertyValueType,
@@ -130,6 +137,18 @@ import { readLegacyBlock } from "@synap-core/types/blocks";
 
 const logger = createLogger({ module: "reconcile-workspace-from-definition" });
 
+/** The `metadata.seedVersion` of a seeded automation: its flow + description. */
+export function automationSeedHash(
+  flowDefinition: unknown,
+  description: string | null | undefined
+): string {
+  return createHash("sha256")
+    .update(
+      stableStringify({ flowDefinition, description: description ?? null })
+    )
+    .digest("hex");
+}
+
 export interface ReconcileOptions {
   workspaceId: string;
   /** Actor performing the sync (must be authorized to write the workspace). */
@@ -153,6 +172,13 @@ export interface ReconcileOptions {
    */
   packageSlug?: string;
   /**
+   * The package whose definition this is, stamped as
+   * `metadata.installedByPackage` on each view and automation this pass
+   * CREATES (never on one that exists: the first installer keeps it). Says who
+   * installed the row, binds nothing. Defaults to `packageSlug`.
+   */
+  installedByPackage?: string;
+  /**
    * Flow-persist validator for seeded automations: returns an error message, or
    * null when the flow may be stored. INJECTED because this package has no
    * `@synap-core/types` dependency — callers in `@synap/api` pass
@@ -161,6 +187,19 @@ export interface ReconcileOptions {
    * `automations.rejected`.
    */
   validateFlow?: (flow: unknown) => string | null;
+  /**
+   * Create and refresh the definition's `flowAutomations` (step 7). TRUE only
+   * for the pod's own `base` defaults (`template-apply/base-defaults.ts`). A
+   * space template's automations are LAYER 2: written by an apply a person
+   * accepted (`applyPackagePostWorkspace`), never here. This pass runs at
+   * every pod start, and used to create a template's new automations active,
+   * and to replace the flow of ones a person had edited, with nobody asked.
+   *
+   * `true` = the space is being BORN: create what is missing. `"untouched"` =
+   * a pod start: create nothing, and refresh a row only when its stamp proves
+   * nobody changed it since Synap wrote it.
+   */
+  seedAutomations?: true | "untouched";
 }
 
 /**
@@ -295,6 +334,12 @@ export interface ReconcileReport {
        */
       kept?: Array<{ profile: string; property: string; existing: string }>;
     };
+    /**
+     * The fields' property roles (founder decision D1,
+     * `applyTemplatePropertyRoles`): declared, refused with why, or kept (a
+     * reused profile's own). Absent when the definition declares none.
+     */
+    roles?: TemplatePropertyRolesReport;
     /** Template type differs from the live type — NOT changed; needs a decision. */
     conflicts: Array<{
       profile: string;
@@ -372,7 +417,8 @@ export interface ReconcileReport {
    *               hash, or a legacy int) differed from the definition's hash →
    *               `flowDefinition`+`description` overwritten, hash re-stamped,
    *               `automations.version` bumped.
-   *   `skipped` = stored hash equals the definition hash → no-op.
+   *   `skipped` = stored hash equals the definition hash → no-op; and, at a
+   *               pod start, a row that is missing or that a person changed.
    * Values are automation names.
    */
   automations: {
@@ -418,6 +464,37 @@ export interface ViewRefCandidate {
 export type ViewRefResolution =
   | { viewId: string }
   | { skip: "unknown" | "ambiguous"; candidateIds: string[] };
+
+/**
+ * A home cell tile's identity in either spelling (legacy `widgetType` +
+ * `config`, the one Block's `cellKey` + `props`): the same tile matches. Read
+ * by the home merge below and by the extension switch, which takes out what
+ * this merge put in.
+ */
+export function homeTileKey(b: Record<string, unknown>): string {
+  const block = readLegacyBlock(b);
+  return block?.kind === "cell"
+    ? `${block.cellKey ?? block.instanceId}:${JSON.stringify(block.props ?? {})}`
+    : `${String(b.widgetType ?? b.cellKey)}:${JSON.stringify(b.config ?? b.props ?? {})}`;
+}
+
+/** A sidebar item's identity: what the additive sidebar union dedupes on. */
+export function sidebarItemKey(
+  item: NonNullable<WorkspaceLayoutConfig["sidebarItems"]>[number]
+): string {
+  if (item.profileSlug) return `profile:${item.profileSlug}`;
+  if (item.viewId) return `view:${item.viewId}`;
+  if (item.viewName) return `viewName:${item.viewName}`;
+  // A template document by its SLUG first, its identity in the space:
+  // keyed by id, the item stored when the document was live no longer
+  // matched once the person deleted it, and every update appended it again.
+  if (item.documentSlug) return `documentSlug:${item.documentSlug}`;
+  if (item.documentId) return `document:${item.documentId}`;
+  if (item.appId) return `app:${item.appId}`;
+  if (item.url) return `url:${item.url}`;
+  if (item.cellKey) return `cell:${item.cellKey}`;
+  return `raw:${JSON.stringify(item)}`;
+}
 
 /**
  * Resolve a definition's `{ viewSlug?, viewName }` reference to exactly ONE live
@@ -714,6 +791,7 @@ export async function reconcileWorkspaceFromDefinition(
         inputType: pd.uiHints?.inputType,
         placeholder: pd.uiHints?.placeholder,
         enumValues: pd.constraints?.enum,
+        role: pd.role,
         constraints: pd.constraints,
       }));
 
@@ -1136,6 +1214,25 @@ export async function reconcileWorkspaceFromDefinition(
         }
       }
     }
+
+    // The fields' ROLES (founder decision D1), after the lifecycle so a
+    // `status` field is already it. Fill-only on a reused profile: a role a
+    // person gave another field is kept and said. Reported, never fatal, and
+    // never a reason to withhold the template stamp (a refusal is an
+    // authoring error the next template version fixes).
+    if (!dryRun && (resolvedProperties ?? []).some((p) => p.role)) {
+      await applyTemplatePropertyRoles(
+        dbConn,
+        {
+          profileId: resolved.id,
+          profileSlug: profile.slug,
+          properties: resolvedProperties ?? [],
+          lifecycleProperty: profile.lifecycle?.property ?? null,
+          keepExisting: profileIsReused,
+        },
+        (report.properties.roles ??= emptyTemplatePropertyRolesReport())
+      );
+    }
   }
 
   // ── 2b. entity_id property targets — SECOND pass, after every profile above ─
@@ -1160,6 +1257,10 @@ export async function reconcileWorkspaceFromDefinition(
   const normalizedViews = (definition.views ?? [])
     .map((v) => ({ ...v, name: v.name ?? v.displayName ?? "" }))
     .filter((v) => v.name.length > 0);
+  // Same key as the API's automation stamp (`automations/server-metadata.ts`).
+  // Not `marketSource`: the updates list would read each view as a package.
+  const installer = opts.installedByPackage ?? opts.packageSlug;
+  const installedBy = installer ? { installedByPackage: installer } : {};
   for (const view of normalizedViews) {
     if (view.type === "bento" || view.type === "flow") {
       // Bento dashboards have their own idempotent path; flow views are special.
@@ -1206,6 +1307,7 @@ export async function reconcileWorkspaceFromDefinition(
             ? scopeProfileIds
             : undefined,
           config: mergedConfig,
+          metadata: installedBy,
           workspaceId,
           userId,
         },
@@ -1414,14 +1516,6 @@ export async function reconcileWorkspaceFromDefinition(
         })
         .filter(Boolean) as Array<Record<string, unknown>>;
 
-      // A cell tile's signature in either spelling (legacy `widgetType` +
-      // `config`, the one Block's `cellKey` + `props`): the same tile matches.
-      const blockSig = (b: Record<string, unknown>): string => {
-        const block = readLegacyBlock(b);
-        return block?.kind === "cell"
-          ? `${block.cellKey ?? block.instanceId}:${JSON.stringify(block.props ?? {})}`
-          : `${String(b.widgetType ?? b.cellKey)}:${JSON.stringify(b.config ?? b.props ?? {})}`;
-      };
       const posBottom = (b: Record<string, unknown>): number => {
         const pos = b.pos as { y?: number; h?: number } | undefined;
         return (pos?.y ?? 0) + (pos?.h ?? 0);
@@ -1479,10 +1573,10 @@ export async function reconcileWorkspaceFromDefinition(
         const baseWidgetSigs = new Set(
           baseBlocks
             .filter((b) => readLegacyBlock(b)?.kind === "cell")
-            .map(blockSig)
+            .map(homeTileKey)
         );
         const dedupedWidgets = overlayWidgetBlocks.filter(
-          (b) => !baseWidgetSigs.has(blockSig(b))
+          (b) => !baseWidgetSigs.has(homeTileKey(b))
         );
         const dedupedViews = overlayViewBlocks.filter(
           (b) => !baseViewIds.has(b.viewId as string)
@@ -1544,21 +1638,7 @@ export async function reconcileWorkspaceFromDefinition(
       type SidebarItem = NonNullable<
         WorkspaceLayoutConfig["sidebarItems"]
       >[number];
-      const keyOf = (item: SidebarItem): string => {
-        if (item.profileSlug) return `profile:${item.profileSlug}`;
-        if (item.viewId) return `view:${item.viewId}`;
-        if (item.viewName) return `viewName:${item.viewName}`;
-        // A template document by its SLUG first, its identity in the space:
-        // keyed by id, the item stored when the document was live no longer
-        // matched once the person deleted it, and every update appended it again.
-        if (item.documentSlug) return `documentSlug:${item.documentSlug}`;
-        if (item.documentId) return `document:${item.documentId}`;
-        if (item.appId) return `app:${item.appId}`;
-        if (item.url) return `url:${item.url}`;
-        if (item.cellKey) return `cell:${item.cellKey}`;
-        return `raw:${JSON.stringify(item)}`;
-      };
-      const baseKeys = new Set(baseItems.map(keyOf));
+      const baseKeys = new Set(baseItems.map(sidebarItemKey));
       const appended: SidebarItem[] = [];
       for (const raw of overlaySidebar) {
         // Resolve viewName → viewId (create-path parity) before keying/appending.
@@ -1598,7 +1678,7 @@ export async function reconcileWorkspaceFromDefinition(
           )
         )
           continue;
-        const k = keyOf(item);
+        const k = sidebarItemKey(item);
         if (baseKeys.has(k)) continue;
         baseKeys.add(k);
         appended.push(item);
@@ -1631,7 +1711,9 @@ export async function reconcileWorkspaceFromDefinition(
   // hardcoded flow anymore. The int→hash comparison self-heals the old seed-int
   // freeze structurally: a stored `metadata.seedVersion: 5` (number) is `!==`
   // any hex hash string, so the first reconcile detects drift and overwrites.
-  for (const auto of definition.flowAutomations ?? []) {
+  for (const auto of opts.seedAutomations
+    ? (definition.flowAutomations ?? [])
+    : []) {
     const flowDefinition = (auto.flowDefinition ?? {
       nodes: [],
       edges: [],
@@ -1668,18 +1750,10 @@ export async function reconcileWorkspaceFromDefinition(
       continue;
     }
 
-    // Stable content key of the definition's flow + description. The definition
-    // entry is constructed deterministically (same object shape every apply), so
-    // `JSON.stringify` is a stable hash input — the same drift model the skill /
-    // package substrate uses (`contentHash(body)`, ensure-system-skills.ts:43).
-    const defHash = createHash("sha256")
-      .update(
-        JSON.stringify({
-          flowDefinition,
-          description: auto.description ?? null,
-        })
-      )
-      .digest("hex");
+    // Content key of the flow + description, key order left out: jsonb does
+    // not keep it, and a pod start hashes the STORED row to tell whether a
+    // person changed it.
+    const defHash = automationSeedHash(flowDefinition, auto.description);
 
     // Match the 0230 unique index's CASE-FOLDING (`lower(name)`): an exact-case
     // lookup would miss a case-variant ("Generate Report" vs "generate report")
@@ -1695,8 +1769,19 @@ export async function reconcileWorkspaceFromDefinition(
         metadata: true,
         version: true,
         flowDefinition: true,
+        description: true,
+        status: true,
+        triggerType: true,
+        triggerConfig: true,
       },
     });
+
+    // A pod start creates nothing: a row that is not there is new (nobody
+    // accepted it), renamed or deleted, and none of the three is Synap's call.
+    if (!existing && opts.seedAutomations === "untouched") {
+      report.automations.skipped.push(auto.name);
+      continue;
+    }
 
     if (!existing) {
       if (!dryRun) {
@@ -1718,7 +1803,11 @@ export async function reconcileWorkspaceFromDefinition(
             triggerType: auto.triggerType,
             triggerConfig,
             flowDefinition,
-            metadata: { createdVia: "template", seedVersion: defHash },
+            metadata: {
+              createdVia: "template",
+              seedVersion: defHash,
+              ...installedBy,
+            },
           },
           requested: auto.status,
           // A template is installed by a person's approval (or the pod's own
@@ -1750,6 +1839,38 @@ export async function reconcileWorkspaceFromDefinition(
     if (storedSeed === defHash) {
       report.automations.skipped.push(auto.name);
       continue;
+    }
+
+    if (opts.seedAutomations === "untouched") {
+      const liveHash = automationSeedHash(
+        existing.flowDefinition,
+        existing.description
+      );
+      const asSeeded =
+        existing.status === (auto.status ?? "active") &&
+        existing.triggerType === auto.triggerType &&
+        stableStringify(existing.triggerConfig ?? {}) ===
+          stableStringify(auto.triggerConfig ?? {});
+      if (!asSeeded || storedSeed !== liveHash) {
+        // Changed by a person, or a stamp that proves nothing: left alone. A
+        // row that already holds the definition only gets the current stamp
+        // (rows stamped before the hash ignored key order), so that a later
+        // definition can still reach it.
+        if (asSeeded && liveHash === defHash && !dryRun) {
+          await dbConn
+            .update(automations)
+            .set({
+              metadata: {
+                ...((existing.metadata as Record<string, unknown> | null) ??
+                  {}),
+                seedVersion: defHash,
+              },
+            })
+            .where(eq(automations.id, existing.id));
+        }
+        report.automations.skipped.push(auto.name);
+        continue;
+      }
     }
 
     // Drift (or a legacy int `seedVersion`) → overwrite flow + description,

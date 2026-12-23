@@ -15,8 +15,11 @@
  * server · Hetzner cloud", the pod's `review.toolRun`) — it read "Run Tool";
  * a deploy approval names the step, commit and repo it lets ship
  * (`describeDevDeployProposal`) — it read "Approve deploy Session …"; a
+ * workspace template's install names the space it makes ("Install the
+ * Finance space", `./market-install.ts`) — it read "Install Tool"; a
  * capture says what it saves ("Save 3 decisions", `./capture.ts`) — it read
- * "Import"; every other proposal is its imperative verb + noun
+ * "Import"; an import says how many files it brings in ("Import 239 files",
+ * `./import.ts`) — it read "Capture"; every other proposal is its imperative verb + noun
  * (`buildObjectActionTitle`), never the raw `proposalType` token.
  *
  * The object is named and kinded by the ONE subject derivation
@@ -36,14 +39,21 @@ import {
 import { describeHeldWritesProposal } from "../deferred-writes.js";
 import { describeDevDeployProposal } from "../dev-deploy.js";
 import { describeVerbRunProposal, reviewToolRun } from "../capability-run.js";
+import { describeMarketInstallProposal } from "./market-install.js";
 import { proposalsT } from "../copy.js";
 import {
   buildObjectActionTitle,
+  humanizeToken,
   resolveActionLabel,
 } from "../../vocabulary/index.js";
 import { captureTitle, captureView } from "./capture.js";
+import { importTitle, isImportGraph } from "./import.js";
 import { readingKindOf } from "./registry.js";
-import { proposalSubjectKind, proposalSubjectName } from "./subject.js";
+import {
+  isPackageInstall,
+  proposalSubjectKind,
+  proposalSubjectName,
+} from "./subject.js";
 import { statusMoveView } from "./status-move.js";
 
 export interface ProposalHeading {
@@ -61,6 +71,75 @@ export interface ProposalHeading {
    * stored summary when it names the object) only when it is true.
    */
   generic: boolean;
+  /**
+   * The heading names what ONE request's update sets (`Set session on "X"`:
+   * an entity's properties, a process's or space's fields). A card grouping several requests must not say it: it would name the
+   * first request's keys for all of them.
+   */
+  setsProperties: boolean;
+}
+
+/**
+ * The property names an entity update sets, when that is ALL it does (a
+ * payload of `{entityId, properties}`): at most three, each NAMED BY THE POD'S
+ * OWN LABEL for the property (`propertyLabels`, the property def's label, in
+ * the pod's language). A key with no label is not named (humanizing a raw key
+ * would be English-only): the whole reading is then null and the title is the
+ * generic update.
+ */
+function propertySetKeys(
+  p: { targetType?: string | null; proposalType?: string | null },
+  payload: unknown,
+  labels: Readonly<Record<string, string>> | null | undefined
+): string[] | null {
+  if (p.targetType !== "entity") return null;
+  const type = String(p.proposalType ?? "");
+  if (type.slice(type.lastIndexOf(".") + 1) !== "update") return null;
+  if (!payload || typeof payload !== "object") return null;
+  const { properties, ...rest } = payload as Record<string, unknown>;
+  if (!properties || typeof properties !== "object") return null;
+  if (Object.keys(rest).some((k) => k !== "entityId" && k !== "id"))
+    return null;
+  const keys = Object.keys(properties);
+  if (keys.length === 0 || keys.length > 3) return null;
+  const named = keys.map((k) => labels?.[k]?.trim());
+  return named.every((l): l is string => !!l)
+    ? named.map((l) => l.toLowerCase())
+    : null;
+}
+
+/** Payload keys that address the target or pick the write, never a change. */
+const ADDRESS_KEYS = new Set(["id", "playbookId", "workspaceId", "operation"]);
+/** Space operations whose other keys ARE the fields they set. */
+const SPACE_FIELD_OPERATIONS = new Set([
+  "set_primary_surface",
+  "set_identity_icon",
+  "set_intelligence_service",
+]);
+
+/**
+ * The fields a process or space update sets, at most three, spelled by the
+ * vocabulary door. Null (the generic update) for a rename (it shows the name it
+ * asks for), an attach/enrol, and any operation that is not a field write.
+ */
+function changedFieldNames(
+  p: { targetType?: string | null; proposalType?: string | null },
+  payload: unknown
+): string[] | null {
+  if (p.targetType !== "playbook" && p.targetType !== "workspace") return null;
+  const type = String(p.proposalType ?? "");
+  if (type.slice(type.lastIndexOf(".") + 1) !== "update") return null;
+  if (!payload || typeof payload !== "object") return null;
+  const { operation } = payload as { operation?: unknown };
+  if (operation !== undefined && !SPACE_FIELD_OPERATIONS.has(String(operation)))
+    return null;
+  const keys = Object.keys(payload).filter(
+    (k) => !ADDRESS_KEYS.has(k) && !k.startsWith("__")
+  );
+  if (keys.length === 0 || keys.length > 3) return null;
+  if (keys.some((k) => /^(name$|(add|remove|enroll|unenroll)[A-Z])/.test(k)))
+    return null;
+  return keys.map((k) => humanizeToken(k.replace(/Id$/, "")).toLowerCase());
 }
 
 export function proposalHeading(
@@ -70,6 +149,10 @@ export function proposalHeading(
     targetName?: string | null;
     /** The pod's resolved refs (`objectRefs`): a name the row did not store. */
     objectRefs?: unknown;
+    /** The target's own kind as the pod read it (an entity's profile slug, a skill's `skillObjectKind`). */
+    targetProfileSlug?: string | null;
+    /** The pod's label per property key a property-only update sets (property defs). */
+    propertyLabels?: Record<string, string> | null;
     proposalType?: string | null;
     /** The agent that filed it, as the pod resolved its name. */
     agentActorName?: string | null;
@@ -112,7 +195,14 @@ export function proposalHeading(
   const action = String(p.proposalType ?? "change");
   const name = proposalSubjectName(p, payload);
   const kind = p.targetType
-    ? proposalSubjectKind({ targetType: String(p.targetType) }, payload)
+    ? proposalSubjectKind(
+        {
+          targetType: String(p.targetType),
+          targetProfileSlug: p.targetProfileSlug,
+          proposalType: p.proposalType,
+        },
+        payload
+      )
     : "";
   const special =
     appConnect?.title ??
@@ -121,6 +211,12 @@ export function proposalHeading(
     // a524c103"), before the generic "<action> · <tool>" of a tool run.
     describeVerbRunProposal({ proposalType: p.proposalType, data: payload })
       ?.title ??
+    // A workspace template's install names the space it makes ("Install the
+    // Finance space"), never "Install Tool" (report 7aed31fc).
+    describeMarketInstallProposal({
+      proposalType: p.proposalType,
+      data: payload,
+    })?.title ??
     toolRunTitle ??
     describeDevDeployProposal({ proposalType: p.proposalType, data: payload })
       ?.title ??
@@ -130,6 +226,14 @@ export function proposalHeading(
   const capture =
     !special && readingKindOf(p) === "capture" ? captureView(p, payload) : null;
   const saves = capture ? captureTitle(capture, p.request?.summary) : null;
+  // An import says how many files it brings in ("Import 239 files"), never
+  // the capture's word it shares a type with (`./import.ts`).
+  const imported =
+    !special &&
+    !saves &&
+    isImportGraph({ proposalType: p.proposalType, data: p.data, payload })
+      ? importTitle(p.data, payload)
+      : null;
   // A lifecycle move names where it goes, in the kind's own word: `Move
   // "lab/dev-flow-lab#7" to Merged`, never a bare "Move" over raw keys.
   const move = statusMoveView(p.statusMove);
@@ -141,7 +245,34 @@ export function proposalHeading(
           status: move.to.label,
         })
       : null;
-  const read = special ?? saves?.heading ?? moveTitle;
+  // A release names the document it releases ("Release a version of
+  // "Plan""): the generic verb would humanize the bare token, in English only.
+  const releaseTitle =
+    !special && name && readingKindOf(p) === "release"
+      ? proposalsT()("proposals.reading.release.heading", { name })
+      : null;
+  // An update that only sets properties or fields says which, on what: `Set
+  // session on "<PR title>"`, never a bare "Update" that says nothing.
+  const setProps =
+    !special && name
+      ? (propertySetKeys(p, payload, p.propertyLabels) ??
+        changedFieldNames(p, payload))
+      : null;
+  const setTitle =
+    setProps && name
+      ? proposalsT()("proposals.reading.setProperty.heading", {
+          verb: resolveActionLabel("set", "imperative"),
+          properties: setProps.join(", "),
+          name,
+        })
+      : null;
+  const read =
+    special ??
+    saves?.heading ??
+    imported ??
+    moveTitle ??
+    releaseTitle ??
+    setTitle;
   const heading =
     read ??
     buildObjectActionTitle({
@@ -151,12 +282,20 @@ export function proposalHeading(
     });
   return {
     appConnect,
-    generic: read === null,
+    // A package install is a reading of its own: its kind and name come from
+    // the package (`proposalSubjectKind`), which the display door's fallback
+    // (a payload `profileSlug`, else the `capability` target) cannot see; it
+    // read "Install Tool" there (finding bc420849).
+    generic: read === null && !isPackageInstall(p),
+    setsProperties: setTitle !== null && read === setTitle,
     heading,
     title:
       special ??
       saves?.title ??
+      imported ??
       moveTitle ??
+      releaseTitle ??
+      setTitle ??
       (name ? buildObjectActionTitle({ action, objectName: name }) : heading),
   };
 }

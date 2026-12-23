@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "crypto";
 import { Hono } from "hono";
 import { createLogger } from "@synap-core/core";
+import { WEBHOOK_EVENT_HEADERS } from "@synap-core/types/automations";
 import {
   db,
   eq,
@@ -99,6 +100,29 @@ function redeemWebhookSecret(
     : resolveVaultSecret(secretVaultRef, ownerUserId);
 }
 
+/**
+ * The signing secret of an inbound source, or null when it cannot be read.
+ * A source made or rotated since 0562 keeps it in its owner's vault
+ * (`secret_ref`, `vault://<id>`), redeemed as the owner (`user_id`), the
+ * person whose vault `createInboundWebhookSource` wrote; a reference that does
+ * not parse is unreadable, never passed on as a bare id. A source made before
+ * keeps its plain `secret` (moved to the vault on its next rotation). Never
+ * logged.
+ */
+async function inboundSourceSecret(subscription: {
+  userId: string;
+  secret: string | null;
+  secretRef: string | null;
+}): Promise<string | null> {
+  if (subscription.secretRef) {
+    const ref = parseVaultReference(subscription.secretRef);
+    return ref
+      ? resolveVaultSecret(ref.secretId, subscription.userId, ref.fieldName)
+      : null;
+  }
+  return subscription.secret;
+}
+
 // Generic inbound webhook — external backend → Synap
 // Static route must appear before /:id dynamic routes (Hono ordering rule)
 // Inbound webhook bodies are small trigger payloads, not bulk uploads — cap
@@ -123,11 +147,9 @@ const SIGNATURE_HEADERS = ["x-synap-signature", "x-hub-signature-256"];
 // Forwarded on the automation event so a flow can branch on the event type and
 // a consumer can dedupe a redelivery. Absent when the sender sends none.
 // Synap's own names are the ones its outbound worker sends (chat.v1, event.v1).
-const EVENT_TYPE_HEADERS = [
-  "x-synap-event",
-  "x-synap-event-type",
-  "x-github-event",
-];
+// The ONE list a webhook automation's event filter is documented against
+// (`WEBHOOK_EVENT_HEADERS`, @synap-core/types/automations).
+const EVENT_TYPE_HEADERS = WEBHOOK_EVENT_HEADERS.map((h) => h.toLowerCase());
 const DELIVERY_ID_HEADERS = ["x-synap-delivery-id", "x-github-delivery"];
 // The handshake event a sender posts when the webhook is created: answered 2xx
 // once authenticated, never forwarded to automations.
@@ -173,18 +195,29 @@ webhooksInboundRouter.post("/inbound/:subscriptionId", async (c) => {
   });
 
   // Uniform auth failure: an unknown/inactive/outbound subscription, a bad
-  // signature and a revoked creating key return the SAME 401 body, so a caller
-  // cannot enumerate which subscription ids exist. Verify HMAC-SHA256 —
-  // timingSafeEqual needs equal-length buffers.
+  // signature, a secret that cannot be read and a revoked creating key return
+  // the SAME 401 body, so a caller cannot enumerate which subscription ids
+  // exist. Verify HMAC-SHA256 — timingSafeEqual needs equal-length buffers.
   const header = (name: string) => c.req.header(name);
   const signature = firstHeader(header, SIGNATURE_HEADERS) ?? "";
-  const expected = subscription
-    ? `sha256=${createHmac("sha256", subscription.secret).update(rawBody).digest("hex")}`
-    : "";
+  const signingSecret = subscription
+    ? await inboundSourceSecret(subscription)
+    : null;
+  if (subscription && signingSecret == null) {
+    logger.warn(
+      { subscriptionId, reason: "secret_unresolvable" },
+      "Inbound webhook source's signing secret cannot be read (secret_unresolvable)"
+    );
+  }
+  const expected =
+    signingSecret != null
+      ? `sha256=${createHmac("sha256", signingSecret).update(rawBody).digest("hex")}`
+      : "";
   const sigBuf = Buffer.from(signature);
   const expBuf = Buffer.from(expected);
   const sigValid =
     subscription != null &&
+    signingSecret != null &&
     sigBuf.length === expBuf.length &&
     timingSafeEqual(sigBuf, expBuf);
 

@@ -3,6 +3,7 @@ import {
   CELL_FRAME_LINK_DOOR,
   FRAME_NAVIGATE_TYPE,
   FRAME_OPEN_KINDS,
+  FRAME_OPEN_SLUG_KINDS,
   parseFrameNavigate,
   parseFrameOpen,
   frameExternalLink,
@@ -129,6 +130,42 @@ describe("parseFrameOpen — a page names an object, never an address", () => {
     }
   });
 
+  it("a channel and a project are kinds a frame may open (the palette brain, frame contract 39)", () => {
+    for (const objectKind of ["channel", "project"] as const) {
+      expect(FRAME_OPEN_KINDS).toContain(objectKind);
+      expect(
+        parseFrameOpen(open({ kind: "object", objectKind, objectId: ID }))
+      ).toEqual({
+        type: "synap:surface:open",
+        surface: { kind: "object", objectKind, objectId: ID },
+      });
+    }
+  });
+
+  it("a kind's page opens by its slug, never by a path, and a slug is never taken for an id kind", () => {
+    expect(FRAME_OPEN_SLUG_KINDS).toEqual(["kind"]);
+    expect(FRAME_OPEN_KINDS as readonly string[]).not.toContain("kind");
+    expect(
+      parseFrameOpen(
+        open({ kind: "object", objectKind: "kind", objectId: "deal" })
+      )
+    ).toEqual({
+      type: "synap:surface:open",
+      surface: { kind: "object", objectKind: "kind", objectId: "deal" },
+    });
+    for (const objectId of ["../admin", "deal/1", "", "a".repeat(65), 7]) {
+      expect(
+        parseFrameOpen(open({ kind: "object", objectKind: "kind", objectId }))
+      ).toBeNull();
+    }
+    // An id kind still needs a uuid: a slug does not open an entity.
+    expect(
+      parseFrameOpen(
+        open({ kind: "object", objectKind: "entity", objectId: "deal" })
+      )
+    ).toBeNull();
+  });
+
   it("a space is a kind a frame may open (a space map's door to one of its spaces)", () => {
     expect(FRAME_OPEN_KINDS).toContain("workspace");
     expect(
@@ -179,8 +216,10 @@ describe("parseFrameOpen — a page names an object, never an address", () => {
       // The module cell's other surfaces are not a page's to ask for.
       open({ kind: "app", appId: "x" }),
       open({ kind: "entity", entityId: ID }),
-      // A kind no frame opens (an agent is a person's, not a page's door).
-      open({ kind: "object", objectKind: "agent", objectId: ID }),
+      // A kind no frame opens: a Settings section is the console's own
+      // door, never a page's (an agent's page is, from frame contract 50:
+      // the room opens the agent that answered).
+      open({ kind: "object", objectKind: "settings", objectId: ID }),
       open({ kind: "object", objectKind: "toString", objectId: ID }),
       open({ kind: "object", objectKind: "session", objectId: "abc" }),
       open({ kind: "object", objectKind: "session", objectId: `${ID}/x` }),

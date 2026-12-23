@@ -16,6 +16,8 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
   emitted: [] as Array<Record<string, unknown>>,
+  owed: [] as Array<Record<string, unknown>>,
+  dispatched: [] as string[],
   followUps: [] as Array<Record<string, unknown>>,
   /** The pod's latest pulled AI availability (`aiHoldMet`). */
   latest: null as null | { availableSince: string | null; checkedAt: string },
@@ -58,6 +60,21 @@ vi.mock("@synap/events", () => ({
   emitSideEffects: vi.fn(async (p: Record<string, unknown>) => {
     h.emitted.push(p);
   }),
+  // A goal's resume owes its `track.update` (FULL; the outbox itself is
+  // pinned in api goal-resume-owed-once.pglite.test.ts): recorded here.
+  oweEvent: vi.fn(async (_tx: unknown, fact: Record<string, unknown>) => {
+    h.owed.push(fact);
+    return {
+      id: `owed-${h.owed.length}`,
+      at: new Date(),
+      type: "x",
+      duplicate: false,
+    };
+  }),
+  dispatchOwed: vi.fn(async (owed: { id: string }) => {
+    h.dispatched.push(owed.id);
+    return 1;
+  }),
   registerReactor: vi.fn(),
 }));
 
@@ -85,7 +102,9 @@ import {
   holdResumeReactor,
   registerAiHeldGateRegrader,
   registerHoldResumeFollowUp,
+  unverifiedFactSettlesHold,
 } from "./hold-resume.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -150,6 +169,9 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
+  // The events log's projections (0548), as a pod has them: a main hold reads
+  // its newest snapshot off `repo_state`.
+  await installEventProjections((s) => h.client!.exec(s));
 }, 120_000);
 
 describe("the hourly sweep (until.date)", () => {
@@ -248,11 +270,23 @@ describe("the hourly sweep (until.date)", () => {
     expect(h.followUps).toContainEqual(
       expect.objectContaining({ subjectType: "track", subjectId: trackId })
     );
-    expect(h.emitted.at(-1)).toMatchObject({
+    // Its `track.update` owed (FULL) in the move's transaction, then
+    // dispatched once the move committed; no fire-and-forget emit.
+    expect(h.owed.at(-1)).toMatchObject({
       subjectType: "track",
       action: "update",
       subjectId: trackId,
+      data: { trackId, projectId, fromStatus: "paused", toStatus: "active" },
+      delivery: "full",
+      // The fact's id and time, the ones the goal door's echo was appended
+      // under (its receipt): the delivery adopts that row.
+      id: expect.any(String),
+      at: expect.any(Date),
     });
+    expect(h.dispatched).toContain(`owed-${h.owed.length}`);
+    expect(h.emitted).not.toContainEqual(
+      expect.objectContaining({ subjectType: "track", subjectId: trackId })
+    );
   });
 });
 
@@ -354,7 +388,7 @@ describe("the awaited thing moved (until.moves)", () => {
     });
   });
 
-  it("hands the api's follow-up the hold that resumed (its `wake`), why, and the pause it ends, once", async () => {
+  it("runs the api's follow-up once for the resumed session (a `wake` hold's wake is its Wait's, not the follow-up's)", async () => {
     const thing = randomUUID();
     const waiter = await session();
     await setSessionStatus(db, {
@@ -364,7 +398,6 @@ describe("the awaited thing moved (until.moves)", () => {
       actor: HUMAN,
       hold: { on: "thing", until: { moves: `entity:${thing}` }, wake: true },
     });
-    const pause = await lastOwed(waiter);
     const before = h.followUps.length;
     const moved = {
       awaiting: {
@@ -382,10 +415,9 @@ describe("the awaited thing moved (until.moves)", () => {
       subjectId: waiter,
       from: "paused",
       to: "active",
-      hold: { wake: true, until: { moves: `entity:${thing}` } },
-      holdTransitionId: pause.transitionId,
-      reason: `What it waited on (entity:${thing}) moved to done.`,
     });
+    // The follow-up is told only what moved: nothing of the hold to wake on.
+    expect(given[0]).not.toHaveProperty("hold");
     // Delivered again: nothing is held, no second follow-up.
     expect((await handleHoldResume(moved)).resumed).toBe(0);
     expect(h.followUps.slice(before)).toHaveLength(1);
@@ -450,6 +482,130 @@ describe("a dev fact (until.moves = pr: / main: / job:)", () => {
     });
   });
 
+  it("a fact from a source with only a shared secret (data.trust asserted) resumes nothing; its keyed copy does", async () => {
+    const waiter = await pausedOn(`pr:${BE}#48`);
+    const pr = {
+      repo: BE,
+      number: 48,
+      url: `https://github.com/${BE}/pull/48`,
+      intoDefault: true,
+    };
+    await devFact("u1", "dev.pr_merged", { ...pr, trust: "asserted" });
+    expect(
+      (await handleHoldResume({ devFact: `pr:${BE}#48`.toLowerCase() })).resumed
+    ).toBe(0);
+    // The hourly sweep reads the same rows: still held.
+    expect((await handleHoldResume({}, new Date())).resumed).toBe(0);
+    expect(await statusOf("focus_sessions", waiter)).toBe("paused");
+
+    // The keyed copy (or a row recorded before the stamp existed) acts.
+    await devFact("u1", "dev.pr_merged", { ...pr, trust: "keyed" });
+    expect(
+      (await handleHoldResume({ devFact: `pr:${BE}#48`.toLowerCase() })).resumed
+    ).toBe(1);
+    expect(await statusOf("focus_sessions", waiter)).toBe("active");
+  });
+
+  it("main:, job: and PR-checks holds ignore an asserted fact; the keyed one acts", async () => {
+    const REPO = "Synap-core/trust-repo";
+    const onMain = await pausedOn(`main:${REPO}`);
+    const onJob = await pausedOn("job:trust-feed", "failed");
+    const onChecks = await pausedOn(`pr:${REPO}#90`, "checks_green");
+    const snap = (trust: string, ms: number) => {
+      const at = new Date(Date.now() + ms);
+      return devFact(
+        "u1",
+        "dev.repo_snapshot",
+        {
+          repo: REPO,
+          observedAt: at.toISOString(),
+          main: { health: "ok" },
+          trust,
+        },
+        at
+      );
+    };
+    const ci = (trust: string, over: Record<string, unknown>) =>
+      devFact("u1", "ci.finished", {
+        repo: REPO,
+        sha: "b".repeat(40),
+        status: "success",
+        trust,
+        ...over,
+      });
+    await snap("asserted", 1_000);
+    await ci("asserted", { workflow: "devbox trust-feed", status: "failure" });
+    await ci("asserted", {
+      workflow: "CI",
+      pr: 90,
+      requiredChecks: { verdict: "green" },
+    });
+    // A level this reader does not know acts on nothing either (fails closed).
+    await snap("somebody-else", 1_500);
+    expect((await handleHoldResume({}, new Date())).resumed).toBe(0);
+    for (const id of [onMain, onJob, onChecks])
+      expect(await statusOf("focus_sessions", id)).toBe("paused");
+
+    await snap("keyed", 2_000);
+    await ci("keyed", { workflow: "devbox trust-feed", status: "failure" });
+    await ci("keyed", {
+      workflow: "CI",
+      pr: 90,
+      requiredChecks: { verdict: "green" },
+    });
+    expect((await handleHoldResume({}, new Date())).resumed).toBe(3);
+  });
+
+  it("an unverified fact is asked about only when it would settle a hold", async () => {
+    const pr = {
+      repo: BE,
+      number: 95,
+      url: `https://github.com/${BE}/pull/95`,
+    };
+    const fact = {
+      userId: "u1",
+      type: "dev.pr_merged",
+      data: { ...pr, intoDefault: true },
+    };
+    expect(await unverifiedFactSettlesHold(fact)).toBe(false);
+    await pausedOn(`pr:${BE}#95`);
+    // Nothing unverified is recorded yet: nothing would settle it.
+    expect(await unverifiedFactSettlesHold(fact)).toBe(false);
+    await devFact("u1", "dev.pr_merged", { ...pr, trust: "asserted" });
+    expect(await unverifiedFactSettlesHold(fact)).toBe(true);
+    // Another person's hold is not this person's.
+    expect(await unverifiedFactSettlesHold({ ...fact, userId: "u2" })).toBe(
+      false
+    );
+  });
+
+  it("an ASSERTED main snapshot (not in repo_state) would settle a main: hold, so it is asked about", async () => {
+    const REPO = "Synap-core/unverified-main";
+    const snapshot = (trust: string) => ({
+      userId: "u1",
+      type: "dev.repo_snapshot",
+      data: { repo: REPO, main: { health: "ok" }, trust },
+    });
+    await pausedOn(`main:${REPO}`);
+    expect(await unverifiedFactSettlesHold(snapshot("asserted"))).toBe(false);
+    const at = new Date(Date.now() + 1_000);
+    await devFact(
+      "u1",
+      "dev.repo_snapshot",
+      {
+        repo: REPO,
+        observedAt: at.toISOString(),
+        main: { health: "ok" },
+        trust: "asserted",
+      },
+      at
+    );
+    // The projection holds acting snapshots only: the read goes to the log.
+    expect(await unverifiedFactSettlesHold(snapshot("asserted"))).toBe(true);
+    // The hold itself still acts on nothing asserted.
+    expect((await handleHoldResume({}, new Date())).resumed).toBe(0);
+  });
+
   it("the hourly sweep decides every dev hold from one read per kind: each hold reads only its own owner's fact of its own ref", async () => {
     const a = await pausedOn(`pr:${BE}#61`);
     const b = await pausedOn(`pr:${BE}#62`);
@@ -504,6 +660,39 @@ describe("a dev fact (until.moves = pr: / main: / job:)", () => {
     await snapshot("ok", new Date(Date.now() + 3_000));
     expect((await handleHoldResume({}, new Date())).resumed).toBe(2);
     expect(await statusOf("focus_sessions", onJob)).toBe("active");
+    expect(await statusOf("focus_sessions", onMain)).toBe("active");
+  });
+
+  it("a main hold reads its owner's newest snapshot off the projection (repo_state); the log alone resumes nothing", async () => {
+    const RELAY = "Synap-core/relay-app";
+    const onMain = await pausedOn(`main:${RELAY}`);
+    const snapshot = (user: string, health: string, ms: number) => {
+      const at = new Date(Date.now() + ms);
+      return devFact(
+        user,
+        "dev.repo_snapshot",
+        { repo: RELAY, observedAt: at.toISOString(), main: { health } },
+        at
+      );
+    };
+    // The owner's newest is red over an older green; another person's green
+    // is newer still: the hold stays paused.
+    await snapshot("u1", "ok", 1_000);
+    await snapshot("u1", "red", 2_000);
+    await snapshot("u2", "ok", 3_000);
+    await handleHoldResume({}, new Date());
+    expect(await statusOf("focus_sessions", onMain)).toBe("paused");
+
+    // The owner's main is green, but the repo's pointers are gone: the log
+    // holds the green snapshot, the projection does not, nothing resumes.
+    await snapshot("u1", "ok", 4_000);
+    await q(`delete from repo_state where repo = $1`, [RELAY.toLowerCase()]);
+    await handleHoldResume({}, new Date());
+    expect(await statusOf("focus_sessions", onMain)).toBe("paused");
+
+    // The next green snapshot is projected in its own write: it resumes.
+    await snapshot("u1", "ok", 5_000);
+    await handleHoldResume({}, new Date());
     expect(await statusOf("focus_sessions", onMain)).toBe("active");
   });
 
@@ -588,47 +777,29 @@ describe("a dev fact (until.moves = pr: / main: / job:)", () => {
     expect((await handleHoldResume({ devFact: ref(81) })).resumed).toBe(0);
     expect(await statusOf("focus_sessions", onRed)).toBe("paused");
 
-    // A real red: resumed, and the follow-up is handed what failed.
+    // A real red: resumed, and the follow-up runs once. (What failed is told
+    // to the agent by the hold's wake Wait, which reads the fact itself:
+    // api hold-resume-wake.pglite.)
     const failure = {
       steps: [{ job: "Full suite", step: "Run vitest", tail: "FAIL a.test" }],
     };
     const url = `https://github.com/${BE}/actions/runs/7`;
     const before = h.followUps.length;
-    const redRun = await ci(
-      81,
-      "failure",
-      { url, failure },
-      new Date(Date.now() + 2_000)
-    );
+    await ci(81, "failure", { url, failure }, new Date(Date.now() + 2_000));
     expect((await handleHoldResume({ devFact: ref(81) })).resumed).toBe(1);
     expect(await statusOf("focus_sessions", onRed)).toBe("active");
     expect(h.followUps.slice(before)).toEqual([
-      expect.objectContaining({
-        subjectId: onRed,
-        ended: {
-          ref: { kind: "pr", repo: "synap-core/backend", number: 81 },
-          settled: {
-            by: "checks",
-            verdict: "red",
-            run: { url, failing: ["Full suite"], failure },
-            // The fact that ended it, by its `events` row (reactions plan R1).
-            eventId: redRun,
-          },
-        },
-      }),
+      expect.objectContaining({ subjectId: onRed }),
     ]);
 
     // Merged, and closed without merging: each resumes its own waiter.
     await prFact("dev.pr_merged", 82, { intoDefault: true });
     expect((await handleHoldResume({ devFact: ref(82) })).resumed).toBe(1);
-    const closedFact = await prFact("dev.pr_closed", 83);
+    await prFact("dev.pr_closed", 83);
     expect((await handleHoldResume({}, new Date())).resumed).toBe(1);
     expect(await statusOf("focus_sessions", onMerged)).toBe("active");
     expect(await statusOf("focus_sessions", onClosed)).toBe("active");
-    expect(h.followUps.at(-1)).toMatchObject({
-      subjectId: onClosed,
-      ended: { settled: { by: "closed", eventId: closedFact } },
-    });
+    expect(h.followUps.at(-1)).toMatchObject({ subjectId: onClosed });
   });
 });
 
@@ -739,7 +910,7 @@ describe("AI available again (until.moves = ai:available)", () => {
     expect(h.sent).toEqual([]);
   });
 
-  it("a run held because its AI turn was refused (ref ai, run-turn-end) resumes when its date comes and hands the follow-up its wake; it is never graded as a check gate", async () => {
+  it("a run held because its AI turn was refused (ref ai, run-turn-end) resumes when its date comes, its wake owed by its wake Wait; it is never graded as a check gate", async () => {
     const regraded: string[] = [];
     registerAiHeldGateRegrader(async (held) => {
       regraded.push(held.sessionId);
@@ -769,9 +940,14 @@ describe("AI available again (until.moves = ai:available)", () => {
         subjectType: "focus_session",
         subjectId: id,
         to: "active",
-        hold: expect.objectContaining({ ref: "ai", wake: true }),
       })
     );
+    // Its wake is the hold's wake Wait (bound with the pause), owed until the
+    // Waits evaluator runs it: never the follow-up's.
+    const wakes = (await db.select().from(waits)).filter(
+      (w) => w.subjectId === id && w.then.kind === "wake_session"
+    );
+    expect(wakes.map((w) => w.state)).toEqual(["waiting"]);
   });
 });
 

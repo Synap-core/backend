@@ -14,6 +14,8 @@
  *               space or the project
  *   surface     a view (a page, a bento) or a document opens as the Home
  *   unbound     nothing is bound: the invitation
+ *   hidden      a Home is set that this reader cannot open: said, never the
+ *               invitation, and replacing it is asked first
  *   undrawable  a cell is the Home that pod admin cannot draw here
  *               (`isDrawableHomeCell`): EXPLAIN with "Choose another Home",
  *               never a dead block and never another surface in its place
@@ -39,7 +41,7 @@ import {
   type RenderersStatus,
 } from "../object/content/use-object-renderer";
 
-/** The Home subject of a space or a project. */
+/** The Home subject of a space, a project, a goal or a kind. */
 export function homeSubject(of: HomeOwnerKind, id: string): RendererSubject {
   return { kind: "home", of, id };
 }
@@ -59,6 +61,7 @@ export type HomeState =
       body: string;
       title: string | null;
     }
+  | { state: "hidden" }
   | { state: "unbound" };
 
 /**
@@ -127,6 +130,9 @@ export function homeState(read: ObjectRendererState): HomeState {
       ...(read.retry ? { retry: read.retry } : {}),
     };
   }
+  if (resolution.kind === "none" && resolution.hidden) {
+    return { state: "hidden" };
+  }
   return { state: "unbound" };
 }
 
@@ -161,8 +167,10 @@ export type HomeChoice =
   | { kind: "document"; documentId: string; title?: string }
   | { kind: "cell"; cellKey: string };
 
-/** The anchor a Home is attached to: the space or the project. */
-type HomeAnchor = { kind: HomeOwnerKind; id: string };
+/** The anchor a Home is attached to: the space, the project or the goal. */
+/** The owners a surface can be attached to: a kind's Home is a binding, not an attachment. */
+export type SurfaceHomeOwner = Exclude<HomeOwnerKind, "profile">;
+type HomeAnchor = { kind: SurfaceHomeOwner; id: string };
 
 /** The Home slot of a scope: the one the pod reads as its Home. */
 const HOME_SLOT = "detail";
@@ -199,7 +207,7 @@ export type HomeWrite =
 const LABEL_MAX = 120;
 
 export function homeWrite(
-  of: HomeOwnerKind,
+  of: SurfaceHomeOwner,
   id: string,
   choice: HomeChoice,
   /** The space the scope lives in (a cell is made there). */
@@ -248,7 +256,7 @@ export function homeWrite(
  * binding. No column: the Home IS the surface in the scope's `detail` slot.
  */
 export function homeWhiteboard(scope: {
-  of: HomeOwnerKind;
+  of: SurfaceHomeOwner;
   id: string;
   name: string;
 }): {
@@ -479,4 +487,36 @@ export function homeSpaceName(
   if (!workspaceId || !spaces) return null;
   const name = spaces.find((s) => s.id === workspaceId)?.name?.trim();
   return name ? name : null;
+}
+
+// ─── A kind's Home: its write ───────────────────────────────────────────────
+
+/**
+ * What a choice in the Home picker writes for a KIND (founder, 22 Dec 2026):
+ * its `entity-profile` binding, never an attached surface. A view or a cell
+ * is the Home; a document is not (null: the picker does not list one). The
+ * audience is who sees it ("pod": everyone, "user": just me). PURE: the
+ * picker's choice in, the look write out, tested at the seam.
+ */
+export function kindHomeWrite(
+  scope: { id: string; name: string; workspaceId: string | null },
+  choice: HomeChoice,
+  audience: "pod" | "user"
+): {
+  kind: { slug: string; name: string; workspaceId: string | null };
+  part: "home";
+  cellKey: string | null;
+  viewId: string | null;
+  scope: "pod" | "user";
+  spaceId: string | null;
+} | null {
+  if (choice.kind === "document") return null;
+  return {
+    kind: { slug: scope.id, name: scope.name, workspaceId: scope.workspaceId },
+    part: "home",
+    cellKey: choice.kind === "cell" ? choice.cellKey : null,
+    viewId: choice.kind === "view" ? choice.viewId : null,
+    scope: audience,
+    spaceId: scope.workspaceId,
+  };
 }

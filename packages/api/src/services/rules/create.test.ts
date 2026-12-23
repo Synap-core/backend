@@ -72,7 +72,8 @@ vi.mock("../../utils/permission-check.js", () => ({
 
 /** The lineage-edge write. Non-optional by contract — a failure unwinds. */
 let createLinksThrows: Error | null = null;
-vi.mock("../links/links-service.js", () => ({
+vi.mock("../links/links-service.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   createLinks: async () => {
     if (createLinksThrows) throw createLinksThrows;
     return undefined;

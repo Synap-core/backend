@@ -12,18 +12,20 @@
  *   1. policy before any fetch: a URL that is not https (unless the caller
  *      says otherwise) or whose host is off the declared list is `blocked` /
  *      `blocked_host` with ZERO network calls; past `maxItems` is `too_many`;
- *      past the call's `deadlineMs` is `timeout`; an agent's store over the
- *      `files` bucket is `rate_limited`;
+ *      past the call's `deadlineMs` is `timeout`; an agent's store or a
+ *      capability's hold over the `files` bucket is `rate_limited`;
  *   2. the bytes: `acquireMediaBytes` (the byte layer: guarded fetch, sniff,
  *      kind/type/size policy, sha256, ledger reuse, `documents` row);
  *   3. the entity, GOVERNED: a new `file` through
  *      `createGovernedFileEntityForStoredDocument` (created, or proposed under
- *      a stricter policy: the bytes are held, the file lands on approval); or,
- *      for `as: source-of`, the staged bytes attached to an existing entity
+ *      a stricter policy: the bytes are held, the file lands on approval; a
+ *      REFUSED create removes the bytes this call stored); or, for
+ *      `as: source-of`, the staged bytes attached to an existing entity
  *      through the governed attach gate;
- *   4. the links: one governed `relations.create` per asked edge (file →
- *      object; a proposed file's links are `pending`, never faked), and a
- *      channel message's REFERENCED `channel_context_items` row;
+ *   4. the links (`held-media-links.ts`): one governed `relations.create` per
+ *      asked edge (file → object), and a channel message's REFERENCED
+ *      `channel_context_items` row. A proposed file's links are `pending`,
+ *      never faked: they ride its proposal and are made on approval;
  *   5. the session artifact when a session asked;
  *   6. one structured log line (module `media-intake`): host only, never a
  *      path or a query (a signed URL's credential lives there).
@@ -39,6 +41,8 @@
 import { TRPCError } from "@trpc/server";
 import {
   db,
+  eq,
+  entities,
   getWorkspaceMembership,
   channelContextItems,
   ChannelContextObjectType,
@@ -80,6 +84,12 @@ import type { Context } from "../../context.js";
 import { checkHubRateLimit } from "../../utils/hub-protocol-rate-limit.js";
 import { findUserDefaultWorkspaceId } from "../../utils/user-default-workspace.js";
 import { recordSessionArtifact } from "../focus-sessions/record-session-artifact.js";
+import {
+  applyHeldMediaLinks,
+  ownerOnlyChannelRefusal,
+  type HeldMediaLinksRecord,
+  type RelationCreateInput,
+} from "./held-media-links.js";
 
 export type { MediaSource } from "./acquire-media-bytes.js";
 
@@ -216,19 +226,15 @@ export interface HoldExternalMediaInput {
   deadlineMs?: number;
   links?: {
     /** file --relation--> entity, through the governed relations door. */
-    entities?: ReadonlyArray<{ entityId: string; relation: string }>;
+    entities?: ReadonlyArray<{
+      entityId: string;
+      relation: string;
+      /** This edge's own metadata (`HeldMediaLinkRequest`). */
+      metadata?: Record<string, string>;
+    }>;
     /** The message the media arrived on (REFERENCED context item). */
     channel?: { channelId: string; messageId: string };
   };
-}
-
-/** The governed `relations.create` input this door sends. */
-interface RelationCreateInput {
-  sourceEntityId: string;
-  targetEntityId: string;
-  type: string;
-  workspaceId?: string;
-  metadata?: Record<string, unknown>;
 }
 
 /** Test seams (default: the real doors). */
@@ -260,6 +266,45 @@ export interface HoldExternalMediaDeps extends AcquireDeps {
   /** May this person write in the space? (asked for an explicit `home` only) */
   canWriteSpace?: (userId: string, workspaceId: string) => Promise<boolean>;
   rateLimit?: (key: string) => void;
+  /**
+   * Remove a document THIS call stored when its file was refused: the row and
+   * every blob it owns. Answers whether it was removed (false: kept, because
+   * an entity holds it). Default: `discardRefusedDocument`.
+   */
+  discardStored?: (documentId: string) => Promise<boolean>;
+}
+
+/**
+ * The compensating cleanup of a refused file create: the `documents` row the
+ * byte layer stored for THIS call (`outcome: "stored"`, never a reused one)
+ * and its blobs, through the one door that removes both
+ * (`deleteDocumentAndBlobs`). Kept when any entity holds the document (a
+ * create that landed its row before it failed): a document an entity
+ * references is never removed here. Never throws: a cleanup that fails is
+ * logged and the document kept.
+ */
+export async function discardRefusedDocument(
+  documentId: string,
+  database: typeof db = db
+): Promise<boolean> {
+  try {
+    const [held] = await database
+      .select({ id: entities.id })
+      .from(entities)
+      .where(eq(entities.documentId, documentId))
+      .limit(1);
+    if (held) return false;
+    const { deleteDocumentAndBlobs } =
+      await import("../../utils/delete-document-and-blobs.js");
+    await deleteDocumentAndBlobs(documentId);
+    return true;
+  } catch (err) {
+    logger.warn(
+      { err, documentId },
+      "media-intake: the stored bytes of a refused file could not be removed"
+    );
+    return false;
+  }
 }
 
 /**
@@ -433,6 +478,10 @@ function resolveDeps(deps: HoldExternalMediaDeps) {
         findUserDefaultWorkspaceId(deps.database ?? db, userId)),
     rateLimit:
       deps.rateLimit ?? ((key: string) => checkHubRateLimit(key, "files")),
+    discardStored:
+      deps.discardStored ??
+      ((documentId: string) =>
+        discardRefusedDocument(documentId, deps.database ?? db)),
   };
 }
 
@@ -547,6 +596,39 @@ export async function holdExternalMedia(
     return finish(input, items);
   }
   const actor = { ...input.actor, workspaceId };
+  // A capability's edge names its verb (the PDF verbs' `derived_from` edges
+  // carried `{ verb }` before they came through this door).
+  const edgeMetadata: Record<string, string> = {
+    origin: input.origin.kind,
+    ...(input.origin.kind === "capability" ? { verb: input.origin.verb } : {}),
+  };
+  // The asked links, as a proposed file's proposal carries them. An
+  // owner-only file never carries a channel link (refused below, as now).
+  const carriedChannel = ownerOnlyFile ? undefined : input.links?.channel;
+  const heldLinksRecord: HeldMediaLinksRecord | undefined =
+    input.links?.entities?.length || carriedChannel
+      ? {
+          workspaceId: actor.workspaceId,
+          ...(input.links?.entities?.length
+            ? {
+                entities: input.links.entities.map((l) => ({
+                  entityId: l.entityId,
+                  relation: l.relation,
+                  ...(l.metadata ? { metadata: l.metadata } : {}),
+                })),
+              }
+            : {}),
+          ...(carriedChannel
+            ? {
+                channel: {
+                  channelId: carriedChannel.channelId,
+                  messageId: carriedChannel.messageId,
+                },
+              }
+            : {}),
+          metadata: edgeMetadata,
+        }
+      : undefined;
 
   let index = 0;
   try {
@@ -597,9 +679,15 @@ export async function holdExternalMedia(
       const refused = urlRefusal(source.url, httpsOnly, policy.hosts);
       if (refused) return failed(refused);
     }
-    if (input.origin.kind === "agent-store") {
-      // Bound the unreviewed-upload vector (the POST /files bucket), keyed on
-      // the acting caller: the agent, else the person.
+    if (
+      input.origin.kind === "agent-store" ||
+      input.origin.kind === "capability"
+    ) {
+      // Bound the unreviewed-upload vector (the POST /files bucket, THE one
+      // limiter and its config), keyed on the acting caller: the agent, else
+      // the person. A capability run holds what it hands back after every
+      // delivered run (up to `MEDIA_MAX_ITEMS_CEILING` items each), so it
+      // spends the same bucket per item; an item past it is `rate_limited`.
       try {
         d.rateLimit(actor.agentUserId ?? actor.userId);
       } catch {
@@ -737,13 +825,19 @@ export async function holdExternalMedia(
             ? { expectedLabel: actor.expectedLabel }
             : {}),
           properties: fileProperties(source, input),
+          // A proposed file's links ride its proposal and are made on
+          // approval (`entity/create` → `applyHeldMediaLinksOnApproval`).
+          ...(heldLinksRecord ? { heldMediaLinks: heldLinksRecord } : {}),
         });
       } catch (err) {
-        // The bytes are stored; the entity was refused. The unlinked
-        // documents row is the pre-existing orphan case of a rejected file.
+        // The bytes were stored by THIS call (`stored` is always a fresh
+        // row, a reused file never reaches the create); the entity was
+        // refused, and nothing sweeps an unlinked document. Remove what this
+        // call stored, unless an entity holds it.
+        const removed = await d.discardStored(acquired.document.documentId);
         return {
           ...failed(refusalOf(err), messageOf(err)),
-          documentId: acquired.document.documentId,
+          ...(removed ? {} : { documentId: acquired.document.documentId }),
         };
       }
       if (created.status === "proposed") {
@@ -785,71 +879,20 @@ export async function holdExternalMedia(
     // hands its governed relations caller as `createRelation`): the same
     // governed relations door, the same honest states. The channel row below
     // moved from `connectors/ingest-inbound-attachments.ts`, which calls here.
-    const links: HeldMediaLink[] = [];
-    for (const l of input.links?.entities ?? []) {
-      try {
-        const r = (await d.createRelation(
-          {
-            sourceEntityId: fileEntityId,
-            targetEntityId: l.entityId,
-            type: l.relation,
-            ...(actor.workspaceId ? { workspaceId: actor.workspaceId } : {}),
-            // A capability's edge names its verb (the PDF verbs' `derived_from`
-            // edges carried `{ verb }` before they came through this door).
-            metadata: {
-              origin: input.origin.kind,
-              ...(input.origin.kind === "capability"
-                ? { verb: input.origin.verb }
-                : {}),
-            },
-          },
-          actor
-        )) as { id?: string; status?: string; proposalId?: string };
-        links.push({
-          target: l.entityId,
-          relation: l.relation,
-          state:
-            r?.status === "proposed"
-              ? "proposed"
-              : r?.status === "exists"
-                ? "exists"
-                : "linked",
-          ...(r?.id ? { relationId: r.id } : {}),
-          ...(r?.proposalId ? { proposalId: r.proposalId } : {}),
-        });
-      } catch (err) {
-        links.push({
-          target: l.entityId,
-          relation: l.relation,
-          state: "failed",
-          ...(messageOf(err) ? { error: messageOf(err) } : {}),
-        });
-      }
-    }
-    if (input.links?.channel && ownerOnlyFile) {
-      // A channel's members must never hold a reference to a file only its
-      // owner may read: the file stays held, the link is refused.
-      links.push(ownerOnlyChannelRefusal(input.links.channel.channelId));
-    } else if (input.links?.channel) {
-      const { channelId, messageId } = input.links.channel;
-      try {
-        await d.linkChannel({
-          channelId,
-          messageId,
-          fileEntityId,
+    const links = await applyHeldMediaLinks({
+      fileEntityId,
+      links: input.links,
+      workspaceId: actor.workspaceId,
+      metadata: edgeMetadata,
+      ownerOnly: ownerOnlyFile,
+      createRelation: (relation) => d.createRelation(relation, actor),
+      linkChannel: (row) =>
+        d.linkChannel({
+          ...row,
           userId: actor.userId,
           workspaceId: actor.workspaceId,
-        });
-        links.push({ target: channelId, relation: "channel", state: "linked" });
-      } catch (err) {
-        links.push({
-          target: channelId,
-          relation: "channel",
-          state: "failed",
-          ...(messageOf(err) ? { error: messageOf(err) } : {}),
-        });
-      }
-    }
+        }),
+    });
 
     // `kind: "entity"`: a held file IS a `file`-profile entity (`artifacts.kind`
     // has no `file` value). Best-effort by contract; no-ops without a session.
@@ -865,17 +908,6 @@ export async function holdExternalMedia(
     });
     return { ...base, ...facts, status, fileEntityId, documentId, links };
   }
-}
-
-/** The refusal of a channel link for an owner-only file (the file is kept). */
-function ownerOnlyChannelRefusal(channelId: string): HeldMediaLink {
-  return {
-    target: channelId,
-    relation: "channel",
-    state: "failed",
-    error:
-      "an owner-only file is not linked to a channel: its members could not read it",
-  };
 }
 
 /** One structured line per item (host only), then the report. */

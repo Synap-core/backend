@@ -3,8 +3,9 @@
  * exact grammar of a hold's `until` (`../lifecycle/hold.ts`: a transition
  * subject's move, a fact a producer posts, a wait on the person) plus
  * `date:<ISO>`. A hold's `until: { date }` input is the same date, spelled
- * `date:<ISO instant>` once read here; a question's `resolvesWhen` is the
- * same grammar too.
+ * `date:<ISO instant>` once read here, or `date:<day>` when it names a
+ * calendar day (a day is the owner's day, never midnight UTC); a question's
+ * `resolvesWhen` is the same grammar too.
  *
  * Nothing here parses a ref by hand: the classifier, the problem rule and the
  * spelling are the hold module's (`classifyUntilMoves`, `untilProblem`,
@@ -18,7 +19,7 @@
  * against recorded facts the moment it is made (the "event before the wait"
  * race), and this table is what that check reads.
  *
- * Pure: run-time imports are the hold module and the one day-start rule.
+ * Pure: run-time imports are the hold module and THE ONE DATE RULE.
  */
 import {
   HOLD_DEV_TO,
@@ -32,6 +33,7 @@ import {
   type HoldWaitRef,
   type UntilTarget,
 } from "../lifecycle/hold.js";
+import { dateNeedsZone, instantIn, wholeDayOf } from "../time/zone.js";
 
 /** The first instant of a calendar day in a zone (moved to the hold module, which judges "already past" by it). */
 export { waitDayStart };
@@ -64,6 +66,8 @@ export function waitUntilProblem(
   return untilProblem(read, {
     field: opts.field ?? WAIT_UNTIL_FIELD,
     dateRef: true,
+    mootRef: true,
+    templateRef: true,
     now: opts.now,
     timeZone: opts.timeZone,
   });
@@ -71,21 +75,45 @@ export function waitUntilProblem(
 
 /**
  * THE PARSER of a Wait's `until` (and a question's `resolvesWhen`): what it
- * names, or null when its shape is wrong. A hold's `{ date }` reads as the
- * `date:` of its ISO instant.
+ * names, or null when its shape is wrong. A hold's `{ date }` reads by THE
+ * ONE DATE RULE (`@synap-core/types/time`): a whole day stays the day (a
+ * trigger: due at its start in the owner's zone, plan decision W5), never
+ * re-spelled as midnight UTC; a time with no offset is read in the owner's
+ * `timeZone` (UTC when none is known), never the server's; any other date is
+ * the instant it names.
  */
 export function parseWaitUntil(
-  until: WaitUntilInput | null | undefined
+  until: WaitUntilInput | null | undefined,
+  opts: { timeZone?: string | null } = {}
 ): WaitTarget | null {
   if (!until || waitUntilProblem(until)) return null;
   if ("date" in until) {
-    return { kind: "date", at: new Date(until.date).toISOString() };
+    const day = wholeDayOf(until.date);
+    if (day) return { kind: "date", at: day };
+    const at = instantIn(until.date, opts.timeZone || undefined);
+    return at === null
+      ? null
+      : { kind: "date", at: new Date(at).toISOString() };
   }
   const moves = until.moves.trim();
   if (moves.startsWith(UNTIL_DATE_PREFIX)) {
     return { kind: "date", at: moves.slice(UNTIL_DATE_PREFIX.length) };
   }
   return classifyUntilMoves(moves, until.to);
+}
+
+/**
+ * `true` when reading this `until` needs its owner's zone (THE ONE DATE
+ * RULE): a `date:` that names a whole day, or a `{ date }` time with no
+ * offset. An instant with its offset, and every fact, needs none.
+ */
+export function waitUntilNeedsZone(
+  until: WaitUntilInput | null | undefined
+): boolean {
+  if (!until) return false;
+  if ("date" in until) return dateNeedsZone(until.date);
+  const target = parseWaitUntil(until);
+  return target?.kind === "date" && parseUntilDate(target.at)?.kind === "day";
 }
 
 /** A Wait's `until` as the `waits` row stores it. */
@@ -108,7 +136,7 @@ export function waitUntilOf(
   until: WaitUntilInput | null | undefined,
   opts: { timeZone?: string | null } = {}
 ): WaitUntilStored | null {
-  const target = parseWaitUntil(until);
+  const target = parseWaitUntil(until, opts);
   if (!target) return null;
   if (target.kind === "date") {
     const date = parseUntilDate(target.at);
@@ -125,7 +153,12 @@ export function waitUntilOf(
   }
   return {
     ref: untilMovesRef(target),
-    to: target.kind === "wait" ? null : target.to,
+    to:
+      target.kind === "wait" ||
+      target.kind === "moot" ||
+      target.kind === "template"
+        ? null
+        : target.to,
     at: null,
   };
 }
@@ -147,6 +180,8 @@ type FactLookBack = {
  * to `HOLD_DEV_TO` stops the build until it has a row here. Each row is what
  * today's rule already does, pinned against that rule by `met.test.ts`:
  *  - `date`: the clock, whenever;
+ *  - `moot`: what stands now (the proposal's target), whenever;
+ *  - `template`: what stands now (the space's template health), whenever;
  *  - `subject`: a move after `since` (onto `to`, when given), or the thing
  *    already stands where the wait wants it (on `to`; with none, ended);
  *  - `wait.answer`: answered whenever, or its session ended;
@@ -157,6 +192,8 @@ type FactLookBack = {
  */
 export const WAIT_LOOK_BACK = {
   date: "state",
+  moot: "state",
+  template: "state",
   subject: "both",
   wait: { answer: "state", proposal: "state" },
   fact: {
@@ -174,6 +211,8 @@ export const WAIT_LOOK_BACK = {
   },
 } as const satisfies {
   date: WaitLookBack;
+  moot: WaitLookBack;
+  template: WaitLookBack;
   subject: WaitLookBack;
   wait: Record<HoldWaitRef["kind"], WaitLookBack>;
   fact: FactLookBack;
@@ -184,6 +223,10 @@ export function waitLookBack(target: WaitTarget): WaitLookBack {
   switch (target.kind) {
     case "date":
       return WAIT_LOOK_BACK.date;
+    case "moot":
+      return WAIT_LOOK_BACK.moot;
+    case "template":
+      return WAIT_LOOK_BACK.template;
     case "subject":
       return WAIT_LOOK_BACK.subject;
     case "wait":

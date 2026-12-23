@@ -423,6 +423,9 @@ export function renderersCardView(
   }
 
   if (bundle.slug !== SYNAP_RENDERERS_SLUG) {
+    // Synap's pack is missing and another pack draws: since several packs
+    // per pod (#1843) Synap's installs BESIDE it (the other stays the
+    // default), so the card offers Install, or the request already filed.
     return {
       mark: { kind: "unknown", label: line("renderers.state.other") },
       secondary: line("renderers.other", {
@@ -432,11 +435,13 @@ export function renderersCardView(
       version: null,
       notes: [line("renderers.other.why")],
       door: null,
-      primary: null,
+      primary: proposalId
+        ? { kind: "open-request", proposalId }
+        : { kind: "install" },
       overflow: [],
       error,
       updates: "omit",
-      proposalId: null,
+      proposalId,
       whatsNew: null,
     };
   }

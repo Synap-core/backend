@@ -50,6 +50,36 @@ export interface SyncGraphEntity {
    * linked to it on write, so a later sync of any of them finds it.
    */
   alsoIdentities?: SyncIdentity[];
+  /**
+   * The raw item this entity was EXTRACTED from (an event's attendee, a
+   * thread's correspondent, a contact's company). Absent = the entity IS an
+   * item's own record (founder rule, 17 Dec 2026: every imported item lands
+   * first as its own record, and what is extracted from it links back to it).
+   */
+  extractedFrom?: SyncItemKey;
+}
+
+/** An upstream item, as its record's identity names it. */
+export interface SyncItemKey {
+  source: string;
+  externalId: string;
+}
+
+/**
+ * Mark every entity of ONE item's graph as extracted from that item, except
+ * the item's own record (`ownRef`; none when the item has no record yet).
+ */
+export function markExtracted(
+  graph: SyncGraph,
+  item: SyncItemKey,
+  ownRef?: string
+): SyncGraph {
+  for (const e of graph.entities) {
+    if (e.ref !== ownRef && !e.extractedFrom) {
+      e.extractedFrom = { source: item.source, externalId: item.externalId };
+    }
+  }
+  return graph;
 }
 
 export interface SyncGraphRelation {
@@ -61,6 +91,56 @@ export interface SyncGraphRelation {
 export interface SyncGraph {
   entities: SyncGraphEntity[];
   relations: SyncGraphRelation[];
+  /**
+   * Items whose own record is a CHANNEL with its messages, not an entity (a
+   * mail thread: decision D1 of plan 8b0929c2). Landed before the entities, so
+   * what is extracted from a message can name its chain. Absent = none.
+   */
+  records?: SyncChannelRecord[];
+}
+
+/** One message of a channel record. */
+export interface SyncChannelMessage {
+  /** The provider's message id: the message's dedup key in its channel. */
+  externalId: string;
+  /**
+   * Its body as the full-content read returned it ("" for a message with no
+   * text part). `null` = its body was not read: it is not written (a later
+   * run that reads it lands it).
+   */
+  text: string | null;
+  /** When it was sent (ISO), when the provider says. */
+  sentAt: string | null;
+  /** `outbound` = the connection's owner wrote it. */
+  direction: "inbound" | "outbound";
+  /** Who wrote it, as its header names them. */
+  sender: Participant | null;
+}
+
+/**
+ * An item that lands as an EXTERNAL channel (keyed by `source` + `externalId`,
+ * the channel's provider tag and the provider's thread id) holding its
+ * messages, oldest first.
+ */
+export interface SyncChannelRecord {
+  source: string;
+  externalId: string;
+  title: string;
+  messages: SyncChannelMessage[];
+  /**
+   * The people on the other side (never the owner, never an automated
+   * sender). Exactly one: the channel is bound to that person once they land.
+   * More: a group conversation, bound to no one.
+   */
+  counterparts: Participant[];
+}
+
+/** The item key a channel record's message is extracted from. */
+export function channelMessageKey(
+  record: Pick<SyncChannelRecord, "source">,
+  messageExternalId: string
+): SyncItemKey {
+  return { source: record.source, externalId: messageExternalId };
 }
 
 // Relation-def slugs (default-relation-defs.ts). Never invented here.
@@ -100,12 +180,17 @@ export function mergeSyncGraph(into: SyncGraph, next: SyncGraph): SyncGraph {
       byRef.set(e.ref, copy);
       continue;
     }
+    if (isSeriesOccurrence(prior) && isSeriesOccurrence(e)) {
+      foldSeriesOccurrence(prior, e);
+    }
     for (const [k, v] of Object.entries(e.properties)) {
       if (prior.properties[k] === undefined) prior.properties[k] = v;
     }
     if (isDerivedIdentity(prior.identity) && !isDerivedIdentity(e.identity)) {
       prior.identity = e.identity;
     }
+    // An item's own record wins over the same entity extracted elsewhere.
+    if (prior.extractedFrom && !e.extractedFrom) delete prior.extractedFrom;
   }
   const seen = new Set(into.relations.map(relationKey));
   for (const r of next.relations) {
@@ -114,7 +199,114 @@ export function mergeSyncGraph(into: SyncGraph, next: SyncGraph): SyncGraph {
     seen.add(k);
     into.relations.push(r);
   }
+  // A channel record is one item: the first read of it is kept.
+  if (next.records?.length) {
+    const records = (into.records ??= []);
+    const held = new Set(records.map(recordKey));
+    for (const r of next.records) {
+      if (held.has(recordKey(r))) continue;
+      held.add(recordKey(r));
+      records.push(r);
+    }
+  }
   return into;
+}
+
+// ── Series: one record per recurring event (Sources wave 9783abbc, defect 9) ──
+
+/**
+ * An occurrence of a series as its shape writer lands it: the series' own
+ * record (`properties.recurring`, `seriesId`), dated by `nextOccurrence`.
+ * Every occurrence of one series carries the same ref, so they fold here.
+ */
+function isSeriesOccurrence(e: SyncGraphEntity): boolean {
+  return (
+    e.properties.recurring === true && typeof e.properties.seriesId === "string"
+  );
+}
+
+/** The properties that belong to ONE occurrence: the series shows its next one. */
+const OCCURRENCE_PROPERTIES = [
+  "startDate",
+  "endDate",
+  "nextOccurrence",
+  "isAllDay",
+  "location",
+  "calendarLink",
+  "description",
+] as const;
+
+/**
+ * Which of two occurrence dates a series shows (founder default 5): the next
+ * upcoming one; when none is upcoming, the latest past one. `a` wins a tie,
+ * and an unreadable date never wins over a readable one.
+ */
+export function pickNextOccurrence(
+  a: unknown,
+  b: unknown,
+  now: number = Date.now()
+): "a" | "b" {
+  const ta = typeof a === "string" ? Date.parse(a) : Number.NaN;
+  const tb = typeof b === "string" ? Date.parse(b) : Number.NaN;
+  if (Number.isNaN(tb)) return "a";
+  if (Number.isNaN(ta)) return "b";
+  const aUpcoming = ta >= now;
+  const bUpcoming = tb >= now;
+  if (aUpcoming && bUpcoming) return tb < ta ? "b" : "a";
+  if (aUpcoming !== bUpcoming) return bUpcoming ? "b" : "a";
+  return tb > ta ? "b" : "a";
+}
+
+/**
+ * Fold one more occurrence of a series into the series' record IN PLACE: it
+ * shows the occurrence `pickNextOccurrence` keeps (its dates, place and link),
+ * and its attendees are everyone who attends any occurrence read.
+ */
+export function foldSeriesOccurrence(
+  into: SyncGraphEntity,
+  next: SyncGraphEntity,
+  now: number = Date.now()
+): void {
+  const attendees = unionAttendees(
+    into.properties.attendees,
+    next.properties.attendees
+  );
+  if (
+    pickNextOccurrence(
+      into.properties.nextOccurrence,
+      next.properties.nextOccurrence,
+      now
+    ) === "b"
+  ) {
+    for (const key of OCCURRENCE_PROPERTIES) {
+      if (next.properties[key] === undefined) delete into.properties[key];
+      else into.properties[key] = next.properties[key];
+    }
+    into.title = next.title;
+    into.identity = { ...into.identity, url: next.identity.url };
+  }
+  if (attendees.length > 0) into.properties.attendees = attendees;
+}
+
+/** Attendee lists joined by email (the first sighting of each is kept). */
+function unionAttendees(a: unknown, b: unknown): unknown[] {
+  const out: unknown[] = [];
+  const seen = new Set<string>();
+  for (const list of [a, b]) {
+    if (!Array.isArray(list)) continue;
+    for (const x of list) {
+      const email = (x as { email?: unknown } | null)?.email;
+      const key = typeof email === "string" ? email.toLowerCase() : null;
+      if (key && seen.has(key)) continue;
+      if (key) seen.add(key);
+      out.push(x);
+    }
+  }
+  return out;
+}
+
+function recordKey(r: SyncChannelRecord): string {
+  return `${r.source}:${r.externalId}`;
 }
 
 /**
@@ -176,7 +368,11 @@ export function foldEventTwins(graph: SyncGraph): SyncGraph {
     seen.add(k);
     relations.push(moved);
   }
-  return { entities, relations };
+  return {
+    entities,
+    relations,
+    ...(graph.records ? { records: graph.records } : {}),
+  };
 }
 
 /**

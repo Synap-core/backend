@@ -10,6 +10,7 @@ import type { ProposalPartReach } from "./reach.js";
 import type { ProposalToolRun } from "./capability-run.js";
 import type { ProposalOutbound } from "./readings/outbound.js";
 import type { CompositeViewType } from "../renderables/views.js";
+import type { EntityFilter } from "../views/query.js";
 import type { RuleSentenceValue } from "../automations/sentence.js";
 export { isLikelyUUID };
 
@@ -129,6 +130,14 @@ export const PROPOSAL_ITEM_REJECTION_REASONS = [
   ...PROPOSAL_REJECTION_REASONS,
   "accepted",
 ] as const;
+
+/**
+ * The reason of an item filed OFF by its producer, never by a reviewer: an
+ * import's project whose folder nothing confirms (and its view) starts
+ * unticked (decision 99b638b1). Not a denial (`countRejectedDispositions`
+ * skips it), not a chip a reviewer picks; ticking it is `restoreItem`.
+ */
+export const PROPOSAL_ITEM_FILED_OFF = "not_confirmed" as const;
 
 export type ProposalItemRejectionReasonCode =
   (typeof PROPOSAL_ITEM_REJECTION_REASONS)[number];
@@ -720,7 +729,12 @@ export interface ProposalReviewGraph {
    * A domain: `create_workspace`, `define_kind`, `declare_lifecycle`. Refs
    * name steps of this bundle (`workspaceRef`, `kindRef`).
    */
-  workspaces?: Array<{ ref: string; name: string }>;
+  workspaces?: Array<{
+    ref: string;
+    name: string;
+    description?: string;
+    relationDefs?: CompositeWorkspaceRelationDef[];
+  }>;
   kinds?: Array<{
     ref: string;
     slug: string;
@@ -817,10 +831,26 @@ export interface ProposalReviewGraph {
     kind: "skill" | "automation" | "rule" | "playbook" | "view" | "entity";
     targetId: string;
     /**
-     * The row's name, when the pod read it for this viewer (a skill today):
-     * a rewrite names WHICH skill it rewrites. Absent = not read.
+     * The row's name, when the pod read it for this viewer (a skill, a
+     * record): a rewrite names WHICH row it rewrites. Absent = not read.
      */
     targetName?: string;
+    /**
+     * A record's kind (its profile slug), when the pod read it for this
+     * viewer: the update is said in the record's own words ("Note"), never
+     * "Entity". Absent = not read, or not a record.
+     */
+    profileSlug?: string;
+    /**
+     * Every op this ONE row draws, its own `ref` first: the updates of one
+     * record (an import's fill and its text) are one card, and leaving it
+     * out leaves out each of them. Absent = the row draws only `ref`.
+     */
+    refs?: string[];
+    /**
+     * Each field is one value the row sets: a record's `properties` patch is
+     * drawn per property (its key), never as one JSON object.
+     */
     fields: Array<{
       key: string;
       value: string;
@@ -831,6 +861,11 @@ export interface ProposalReviewGraph {
        * not read, or empty now.
        */
       before?: string;
+      /**
+       * The pod read the field and it held nothing: the review says it was
+       * empty, never only the new value as if nothing was read.
+       */
+      beforeEmpty?: boolean;
       beforeTruncated?: boolean;
     }>;
     /**
@@ -1022,6 +1057,12 @@ export interface CompositeCreateEntityOp {
    * Used by markdown/document import.
    */
   content?: string;
+  /**
+   * Make `content` the entity's body document whatever its length (the
+   * long-form heuristic is skipped). Set by the import for a file's note, so a
+   * short note is not left as a `content` property pod admin cannot show whole.
+   */
+  bodyAsDocument?: boolean;
   /**
    * Link to an EXISTING entity instead of creating one. When set, the writer
    * registers this op's ref → existingEntityId (so relations can target it) and
@@ -1244,10 +1285,29 @@ export interface CompositeCreatePlaybookOp {
  * approver, before every op that may name it. Per-op resilient: an op that
  * names one that failed is skipped, named.
  */
+/** A relation type a plan declares in the space it makes. */
+export interface CompositeWorkspaceRelationDef {
+  /** `^[a-z][a-z0-9_]*$`, the `relation_defs` slug rule. */
+  slug: string;
+  displayName: string;
+  /** The label read from the other end (stored as `uiHints.inverseLabel`). */
+  inverseLabel?: string;
+  description?: string;
+  /** Default true; false for a symmetric type ("same idea as"). */
+  isDirectional?: boolean;
+}
+
 export interface CompositeCreateWorkspaceOp {
   op: "create_workspace";
   ref: string;
   name: string;
+  /** Stored on the space. */
+  description?: string;
+  /**
+   * The space's own relation types, made with it and usable by `relations[]`
+   * of the same plan.
+   */
+  relationDefs?: CompositeWorkspaceRelationDef[];
 }
 
 export interface CompositeDefineKindOp {
@@ -1321,6 +1381,25 @@ export interface CompositeCreateViewOp {
   containerRef?: string;
   /** Render config overrides, validated by the views door. */
   config?: Record<string, unknown>;
+  /**
+   * A SAVED FILTER instead of a fixed set (an import's views, decision
+   * 99b638b1): stored as `query.filters`, so the list grows with the next
+   * import. Never together with `entityRefs`.
+   */
+  filters?: EntityFilter[];
+  /**
+   * PIN the view to a project (`views.projectId`): a `create_project` ref of
+   * this batch or an existing project id. A view pinned to a project that did
+   * not apply (unticked, failed) is not made.
+   */
+  projectRef?: string;
+  projectId?: string;
+  /**
+   * The view's stable identity (`views.metadata.importKey`): a view the pod
+   * already holds under this key in the same space is reused, never made
+   * twice (a re-import finds the views its first run made).
+   */
+  stableKey?: string;
 }
 
 // The view types a `create_view` op may ask for live in the renderables
@@ -1507,6 +1586,16 @@ export interface CompositeCreateProjectOp {
   evidenceEntityIds?: string[];
   /** Server-stamped — any caller-supplied value is overwritten. */
   evidence?: PlanProjectEvidence;
+  /**
+   * An IMPORT's proposed project (a vault folder, decision 99b638b1): per-op
+   * RESILIENT like the records beside it, never a plan. A reviewer may untick
+   * it (a `reject` disposition on its `ref`); then, or when it does not
+   * apply, its members are filed without it and its views are not made. A
+   * project of the same name that already exists is reused, its subject
+   * untouched. A batch whose only plan-kind ops are resilient projects is
+   * not a plan (`isPlanOperation`).
+   */
+  resilient?: true;
 }
 
 /**
@@ -1791,6 +1880,8 @@ export type CompositePlanOperation =
 export function isPlanOperation(
   op: CompositeProposalOperation
 ): op is CompositePlanOperation {
+  // An import's proposed project applies on its own (`resilient`).
+  if (op.op === "create_project" && op.resilient === true) return false;
   return (PLAN_OPERATION_KINDS as readonly string[]).includes(op.op);
 }
 
@@ -2078,8 +2169,12 @@ export interface ProposalMaterializedRecord {
  */
 export interface ProposalItemDisposition {
   status: "accept" | "reject" | "edit";
-  /** `accepted` ("keep it as it is") is item-only: see PROPOSAL_ITEM_REJECTION_REASONS. */
-  reasonCode?: ProposalItemRejectionReasonCode;
+  /**
+   * `accepted` ("keep it as it is") is item-only: see
+   * PROPOSAL_ITEM_REJECTION_REASONS. `not_confirmed`: filed off by the
+   * producer (`PROPOSAL_ITEM_FILED_OFF`).
+   */
+  reasonCode?: ProposalItemRejectionReasonCode | typeof PROPOSAL_ITEM_FILED_OFF;
   reason?: string;
   /** Edited entity fields for an `edit`-status entity item. */
   edits?: Record<string, unknown>;
@@ -2128,7 +2223,9 @@ export function countRejectedDispositions(data: unknown): number {
     if (
       value &&
       typeof value === "object" &&
-      (value as { status?: unknown }).status === "reject"
+      (value as { status?: unknown }).status === "reject" &&
+      // Filed off by the producer: nobody denied it.
+      (value as { reasonCode?: unknown }).reasonCode !== PROPOSAL_ITEM_FILED_OFF
     ) {
       rejected += 1;
     }

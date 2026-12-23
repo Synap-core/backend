@@ -28,12 +28,10 @@ const stepEn = {
   "locked.operator": "Your pod’s operator turned this on. It stays on.",
   "locked.admin": "Only a pod admin can change this.",
   failed: "Couldn’t read this setting.",
-  retry: "Try again",
   notChanged: "Couldn’t change this setting.",
   notChangedHint: "Nothing changed.",
   continue: "Continue",
   back: "Back",
-  recordFailed: "Couldn’t save this step. Try again.",
 } as const;
 
 const stepFr: Catalog<typeof stepEn> = {
@@ -56,12 +54,10 @@ const stepFr: Catalog<typeof stepEn> = {
   "locked.operator": "L’opérateur de votre pod l’a activé. Il reste activé.",
   "locked.admin": "Seul un administrateur du pod peut modifier ce réglage.",
   failed: "Impossible de lire ce réglage.",
-  retry: "Réessayer",
   notChanged: "Impossible de modifier ce réglage.",
   notChangedHint: "Rien n’a changé.",
   continue: "Continuer",
   back: "Retour",
-  recordFailed: "Impossible d’enregistrer cette étape. Réessayez.",
 };
 
 export const en = { ...PRESENCE_WORDS.en, ...stepEn };

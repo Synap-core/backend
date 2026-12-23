@@ -308,8 +308,31 @@ get_deploy_dir() {
     elif [ -f "docker-compose.yml" ]; then
         echo "$(pwd)"
     else
-        echo ""
+        _installed_deploy_dir
     fi
+}
+
+# The pod installed on this host, found from any directory (founder, 21 Dec
+# 2026: `synap <cmd>` from / or ~ must not answer "Not in Synap installation
+# directory"). First that is an INSTALLED deploy dir (docker-compose.yml and
+# .env, so a bare checkout is never picked):
+#   1. beside this engine: <dir of the real `synap`>/deploy — install.sh unpacks
+#      the bundle into --dir (/opt/synap) and links /usr/local/bin/synap to
+#      /opt/synap/synap, so this is the --dir the pod was installed with;
+#   2. the dir `synap units install` recorded in synap-heal.service
+#      (Environment=SYNAP_DEPLOY_DIR=…), what heal and updates run on;
+#   3. /opt/synap/deploy (SYNAP_DEFAULT_DEPLOY_DIR), install.sh's default.
+# Empty when none: the caller says "Not in Synap installation directory".
+_installed_deploy_dir() {
+    local self d rec
+    self="$(readlink -f "$SYNAP_SELF" 2>/dev/null || echo "$SYNAP_SELF")"
+    rec="$(sed -n 's/^Environment=SYNAP_DEPLOY_DIR=//p' "${SYNAP_SYSTEMD_DIR:-/etc/systemd/system}/synap-heal.service" 2>/dev/null | head -1)"
+    for d in "$(dirname "$self")/deploy" "$rec" "${SYNAP_DEFAULT_DEPLOY_DIR:-/opt/synap/deploy}"; do
+        [ -n "$d" ] && [ -f "$d/docker-compose.yml" ] && [ -f "$d/.env" ] || continue
+        (cd "$d" && pwd -P)
+        return 0
+    done
+    echo ""
 }
 
 # ─── Deploy-integrity: sync the checkout before a from-source build ───────────
@@ -1062,33 +1085,44 @@ generate_kratos_config() {
                     "${_cp_url%/}/pods/oidc/provision" 2>/dev/null || echo "")
                 _delivered=$(printf '%s' "$_resp" | grep -oE '"delivered"[[:space:]]*:[[:space:]]*true' | head -1)
             fi
-            if [ -n "$_delivered" ]; then
-                # 2. Read the pushed client through the backend's field-crypto CLI
-                #    (decrypts the secret once SYNAP_FIELD_KEYS is set; same
-                #    `clientId|clientSecret|issuer` line, same trust as kratos.yml).
-                #    Keep ONLY a line shaped `id|secret|https://issuer`: the backend's
-                #    config logger prints JSON lines to stdout before the answer, and
-                #    taking the first line once rendered a log line into kratos.yml
-                #    (Kratos crash-looped, perso pod 2026-10-14). No such line = disabled.
-                local _row _oidc_line='^[^{|[:space:]][^|]*\|[^|[:space:]]+\|https?://[^|[:space:]]+$'
-                _row=$(docker compose exec -T backend node dist/scripts/field-crypto.js federation-oidc-client 2>/dev/null | grep -E "$_oidc_line" | tail -1 || echo "")
-                # Older backend image (no field-crypto CLI): the secret is still plaintext in pod_settings.
-                [ -n "$_row" ] || _row=$(docker compose exec -T postgres psql -U synap -d synap -tAF '|' -c \
-                    "SELECT settings->'federationOidcClient'->>'clientId', settings->'federationOidcClient'->>'clientSecret', settings->'federationOidcClient'->>'issuer' FROM pod_settings WHERE settings ? 'federationOidcClient' LIMIT 1" 2>/dev/null | grep -E "$_oidc_line" | tail -1 || echo "")
-                case "$_row" in *'|senc:'*) _row="" ;; esac   # never render a ciphertext into Kratos
-                oidc_client_id=$(printf '%s' "$_row" | cut -d'|' -f1)
-                oidc_client_secret=$(printf '%s' "$_row" | cut -d'|' -f2)
-                oidc_issuer=$(printf '%s' "$_row" | cut -d'|' -f3)
-                if [ -n "$oidc_client_secret" ] && [ -n "$oidc_client_id" ] && [ -n "$oidc_issuer" ]; then
-                    echo -e "${BLUE}ℹ️  Per-pod OIDC client provisioned by Control Plane (${oidc_client_id})${NC}"
-                else
-                    oidc_client_secret=""
-                    echo -e "${YELLOW}⚠️  OIDC client delivered but not readable from pod_settings — federated sign-in stays disabled${NC}"
-                fi
+            # 2. Read the pushed client the pod holds, whether or not the CP answered:
+            #    the CP keeps a pod's client stable (same id and secret on every
+            #    provision), so the stored one is the right one. A CP that was
+            #    restarting during this update must not take "Continue with
+            #    Synap Cloud" away until the next one (perso pod + menteo-fresh,
+            #    22 Dec 2026: owners locked out of their Cloud sign-in).
+            local _src="provisioned by Control Plane"
+            if [ -z "$_delivered" ]; then
+                if [ -n "$_resp" ]; then _src="already held by this pod (the Control Plane did not deliver: ${_resp})"
+                else _src="already held by this pod (the Control Plane /pods/oidc/provision was not reachable)"; fi
+            fi
+            # Read the client through the backend's field-crypto CLI
+            #    (decrypts the secret once SYNAP_FIELD_KEYS is set; same
+            #    `clientId|clientSecret|issuer` line, same trust as kratos.yml).
+            #    Keep ONLY a line shaped `id|secret|https://issuer`: the backend's
+            #    config logger prints JSON lines to stdout before the answer, and
+            #    taking the first line once rendered a log line into kratos.yml
+            #    (Kratos crash-looped, perso pod 2026-10-14). No such line = disabled.
+            local _row _oidc_line='^[^{|[:space:]][^|]*\|[^|[:space:]]+\|https?://[^|[:space:]]+$'
+            _row=$(docker compose exec -T backend node dist/scripts/field-crypto.js federation-oidc-client 2>/dev/null | grep -E "$_oidc_line" | tail -1 || echo "")
+            # Older backend image (no field-crypto CLI): the secret is still plaintext in pod_settings.
+            [ -n "$_row" ] || _row=$(docker compose exec -T postgres psql -U synap -d synap -tAF '|' -c \
+                "SELECT settings->'federationOidcClient'->>'clientId', settings->'federationOidcClient'->>'clientSecret', settings->'federationOidcClient'->>'issuer' FROM pod_settings WHERE settings ? 'federationOidcClient' LIMIT 1" 2>/dev/null | grep -E "$_oidc_line" | tail -1 || echo "")
+            case "$_row" in *'|senc:'*) _row="" ;; esac   # never render a ciphertext into Kratos
+            oidc_client_id=$(printf '%s' "$_row" | cut -d'|' -f1)
+            oidc_client_secret=$(printf '%s' "$_row" | cut -d'|' -f2)
+            oidc_issuer=$(printf '%s' "$_row" | cut -d'|' -f3)
+            if [ -n "$oidc_client_secret" ] && [ -n "$oidc_client_id" ] && [ -n "$oidc_issuer" ]; then
+                echo -e "${BLUE}ℹ️  Per-pod OIDC client ${_src} (${oidc_client_id})${NC}"
+            elif [ -n "$_delivered" ]; then
+                oidc_client_secret=""
+                echo -e "${YELLOW}⚠️  OIDC client delivered but not readable from pod_settings — federated sign-in stays disabled${NC}"
             elif [ -n "$_resp" ]; then
-                echo -e "${YELLOW}⚠️  CP could not deliver the OIDC client (${_resp}) — federated sign-in stays disabled${NC}"
+                oidc_client_secret=""
+                echo -e "${YELLOW}⚠️  CP could not deliver the OIDC client (${_resp}) and this pod holds none — federated sign-in stays disabled${NC}"
             else
-                echo -e "${YELLOW}⚠️  Could not reach CP /pods/oidc/provision — federated sign-in stays disabled this deploy${NC}"
+                oidc_client_secret=""
+                echo -e "${YELLOW}⚠️  Could not reach CP /pods/oidc/provision and this pod holds no OIDC client — federated sign-in stays disabled this deploy${NC}"
             fi
         fi
     fi
@@ -2515,7 +2549,7 @@ SYNAP_AGE_RECIPIENT_RE='^age1[0-9a-z]{20,200}$'
 # What the pod-agent asks the policy about: its COMMANDS (server.js), the
 # pulled `update`, and the two reads. install-policy.test.sh derives server.js's
 # side and pins this list to it. The self-hosted default is policy.js's.
-SYNAP_POLICY_COMMANDS="update agent-update suspend restore restore-archive archive configure read-host-log read-docker-logs"
+SYNAP_POLICY_COMMANDS="update agent-update suspend restore restore-archive archive configure read-host-log read-docker-logs lab-preview"
 SYNAP_POLICY_SELF_HOSTED_DEFAULT='["archive","restore-archive","configure"]'
 
 _policy_log()  { echo -e "${BLUE}[policy] $*${NC}"; }
@@ -2650,6 +2684,7 @@ cmd_install() {
     local CONTROL_PLANE=""
     local POD_NAME=""
     local INSTALL_EDGE=""
+    local INSTALL_LAB=""
     local WITH_POD_AGENT=""
     local POD_AGENT_ISSUER=""
     local POD_AGENT_AUDIENCE_ARG=""
@@ -2771,6 +2806,10 @@ cmd_install() {
                 INSTALL_EDGE="${2:-}"
                 shift 2
                 ;;
+            --lab)
+                INSTALL_LAB="${2:-}"
+                shift 2
+                ;;
             --with-pod-agent)
                 WITH_POD_AGENT=1
                 shift
@@ -2825,6 +2864,7 @@ ${YELLOW}Options:${NC}
                                 (--domain overrides it with your own domain)
   ${GREEN}--edge caddy|tunnel|traefik${NC}  Edge: caddy = direct TLS (default); tunnel = caddy behind a
                                 Cloudflare tunnel (needs --tunnel-token[-file]); traefik = an external edge (Eve)
+  ${GREEN}--lab 0|1${NC}                  1 = a UI lab pod (writes SYNAP_LAB_POD=1 into deploy/.env, install time only)
   ${GREEN}--register-token <spr_…>${NC}   Single-use code from the Synap Control Plane: once healthy, the pod
                                 registers (owner, sign-in, AI service, trust). Implies token admin bootstrap.
   ${GREEN}--control-plane <url>${NC}      Control Plane to register with (default ${SYNAP_CONTROL_PLANE_DEFAULT})
@@ -2988,6 +3028,13 @@ EOF
         echo -e "${RED}Error: --domain ${DOMAIN} is not a pod's address. Under Synap Cloud a pod is <name>.${SYNAP_POD_ZONE} (use --name <name>).${NC}"
         exit 1
     fi
+    case "$INSTALL_LAB" in
+        ""|0|1) ;;
+        *)
+            echo -e "${RED}Error: --lab must be 0 or 1 (got '${INSTALL_LAB}')${NC}"
+            exit 1
+            ;;
+    esac
     case "$INSTALL_EDGE" in
         ""|caddy|traefik) ;;
         tunnel)
@@ -3484,6 +3531,16 @@ EOF
         caddy|tunnel) update_env_value "SYNAP_EDGE" "caddy" ;;
         traefik)      update_env_value "SYNAP_EDGE" "traefik" ;;
     esac
+    # The UI-lab marker: written ONLY here, at install time, from the Control
+    # Plane's cloud-init (--lab 1). 0 or absent writes nothing; no later
+    # command sets it (a pod never becomes a lab, so real data never sits on one).
+    # A lab follows main (founder, 22 Dec 2026): its update channel is fast, so
+    # its nightly update moves to the newest green main build instead of stable.
+    # A channel already in .env is kept.
+    if [ "$INSTALL_LAB" = 1 ]; then
+        update_env_value "SYNAP_LAB_POD" "1"
+        [ -n "$(_ue_env_get SYNAP_UPDATE_CHANNEL)" ] || update_env_value "SYNAP_UPDATE_CHANNEL" "fast"
+    fi
     if [ -n "$WITH_POD_AGENT" ]; then
         update_env_value "SYNAP_WITH_POD_AGENT" "1"
         update_env_value "POD_AGENT_ISSUER_URL" "$POD_AGENT_ISSUER"
@@ -4271,6 +4328,7 @@ _ue_manifest_errors() {
                 | "image \(.key) may not be a synap-dev build"),
           ((if $src then ["SYNAP_IMAGE_BACKEND","SYNAP_IMAGE_POD_ADMIN"] else ($keys + ["SYNAP_IMAGE_BACKEND","SYNAP_IMAGE_POD_ADMIN"] | unique) end)[]
                 | select($img[.] == null) | "image \(.) (used by docker-compose.yml) is missing from the manifest"),
+          (if .imageSizes != null and ((.imageSizes|type) != "object" or ([.imageSizes[] | select((type) != "number" or . <= 0)] | length) > 0) then "imageSizes must map image refs to positive byte counts" else empty end),
           (if ((.migrations.last|type) != "string") or ((.migrations.last|tostring)|endswith(".sql")|not) then "migrations.last must name a .sql file" else empty end),
           (if ((.migrations.count|type) != "number") or (.migrations.count < 1) then "migrations.count must be a positive number" else empty end),
           (if ((.composeSha|type) != "string") or ((.composeSha|tostring)|test("^sha256:[0-9a-f]{64}$")|not) then "composeSha must be sha256:<64 hex>" else empty end),
@@ -4470,13 +4528,86 @@ _ue_min_from_check() {
         return 0
     fi
     _ue_err "release ${UE_TO} requires a pod that already ran migration ${min_from}: ${why}."
+    UE_HOP_WHY=""
+    # The engine takes the hop itself (never returns when it does); it returns
+    # here only when the hop is not allowed, with UE_HOP_WHY saying why.
+    [ -n "$min_rel" ] && _ue_take_hop "$min_rel"
     if [ -n "$min_rel" ]; then
         _ue_err "Update to ${min_rel} first (synap update --release ${min_rel}), then to ${UE_TO}. Nothing was changed."
     else
         _ue_err "Update to an intermediate release first. Nothing was changed."
     fi
-    _ue_record aborted "$UE_FROM" "$UE_TO" "below minFrom ${min_from}${min_rel:+: update to ${min_rel} first}" false
+    _ue_record aborted "$UE_FROM" "$UE_TO" "below minFrom ${min_from}${min_rel:+: update to ${min_rel} first}${UE_HOP_WHY:+ (${UE_HOP_WHY})}" false
     return 1
+}
+
+# A pod too far behind the target takes the manifest's minFromRelease ITSELF:
+# nobody should have to type two commands on a server (and the timer and
+# pod-agent requests could never). The hop is a full update of its own (its
+# checks, pre-update dump, rollback), run as a CHILD through the normal
+# `--release <minFromRelease>` entry, which does its own handoff to that
+# release's engine. Only if it applied, this command line is re-run (exec, same
+# pid) so the target is decided afresh by the host as it now is, with every
+# check again. The update lock covers the chain: the child is let in by
+# SYNAP_LOCK_HOP_PARENT (deploy/update-lock.sh), the re-run by SYNAP_LOCK_HELD_BY.
+# Bounded: SYNAP_UE_HOPS counts hops taken along the chain (limit
+# SYNAP_UPDATE_MAX_HOPS, default 3); a hop may itself hop within the bound.
+# SYNAP_UPDATE_NO_HOP=1 (env or .env) turns it off. Never a downgrade: a hop
+# release older than the running one, or the running/target release itself, is
+# refused as before. Returns 1 (UE_HOP_WHY set when relevant) = not hopping.
+_ue_take_hop() { # <minFromRelease> — cwd = deploy dir, update lock held, nothing changed yet
+    local via="$1" max="${SYNAP_UPDATE_MAX_HOPS:-3}" depth="${SYNAP_UE_HOPS:-0}" entry host hop rc="" cst="" cto="" crs=""
+    case "${SYNAP_UPDATE_NO_HOP:-$(_ue_env_get SYNAP_UPDATE_NO_HOP)}" in 1|true) return 1 ;; esac
+    [[ "$max" =~ ^[0-9]+$ ]] || max=3
+    [[ "$depth" =~ ^[0-9]+$ ]] || depth=0
+    if [ "$via" = "$UE_TO" ] || [ "$via" = "$UE_FROM" ]; then return 1; fi
+    if _ue_release_older "$via" "$UE_FROM" "" state/current-release.json; then
+        _ue_err "${via} is older than the running ${UE_FROM}: not taking it as a hop (that would be a downgrade)."
+        return 1
+    fi
+    if [ "$depth" -ge "$max" ]; then
+        UE_HOP_WHY="hop limit of ${max} reached"
+        _ue_err "Already took ${depth} hop(s) towards ${UE_TO}: not taking another (limit ${max}, SYNAP_UPDATE_MAX_HOPS)."
+        return 1
+    fi
+    if [ -n "${UE_HOP:-}" ]; then
+        hop="$(jq -c --arg v "$via" '.via += [$v]' <<<"$UE_HOP")" || return 1
+    else
+        hop="$(jq -cn --arg f "$UE_FROM" --arg v "$via" --arg t "$UE_TO" '{from:$f, via:[$v], to:$t}')" || return 1
+    fi
+    if [ -n "$UE_BUNDLE_DIR" ] && [ -f "$UE_BUNDLE_DIR/synap" ]; then
+        # The child runs a COPY of this engine: its own staging replaces state/update/bundle.
+        rm -rf state/update/hop-entry
+        cp -a "$UE_BUNDLE_DIR" state/update/hop-entry || { UE_HOP_WHY="could not stage the hop engine"; return 1; }
+        entry="$(pwd)/state/update/hop-entry/synap"
+    else
+        entry="$SYNAP_SELF"
+    fi
+    host="$SYNAP_SELF"
+    if [ "$(basename "$(pwd)")" = deploy ] && [ -f ../synap ]; then host="$(cd .. && pwd)/synap"; fi
+    _ue_log "Taking ${via} first (this pod is too far behind ${UE_TO}); then ${UE_TO}."
+    _synap_event "$(jq -cn --arg f "$UE_FROM" --arg v "$via" --arg t "$UE_TO" --argjson hop "$hop" \
+        '{kind:"pod.update.hop", status:"hopping", from:$f, via:$v, to:$t, hop:$hop}')" 0
+    env -u SYNAP_UE_HANDOFF -u SYNAP_UE_HOP_JSON -u SYNAP_UPDATE_SYNCED \
+        SYNAP_LOCK_HOP_PARENT="$$" SYNAP_UE_HOPS="$((depth + 1))" \
+        bash "$entry" update --release "$via"
+    rc=$?
+    cst="$(jq -r '.status // empty' state/last-update.json 2>/dev/null || true)"
+    cto="$(jq -r '.to // empty' state/last-update.json 2>/dev/null || true)"
+    crs="$(jq -r '.reason // empty' state/last-update.json 2>/dev/null || true)"
+    if { [ "$rc" = 0 ] || [ "$rc" = 3 ]; } && [ "$cst" = succeeded ] && [ "$cto" = "$via" ]; then
+        _ue_ok "${via} applied; continuing to ${UE_TO}."
+        exec env -u SYNAP_UE_HANDOFF SYNAP_LOCK_HELD_BY="$$" SYNAP_UE_HOPS="$((depth + 1))" SYNAP_UE_HOP_JSON="$hop" \
+            SYNAP_DEPLOY_DIR="$(pwd)" bash "$host" update ${UE_ARGV[@]+"${UE_ARGV[@]}"}
+        _ue_err "could not re-run the update after the hop (${host})."
+        UE_HOP="$(jq -c '. + {failed:true}' <<<"$hop")"
+        _ue_record aborted "$(_ue_current_release_id)" "$UE_TO" "hop to ${via} applied, but the update to ${UE_TO} could not be restarted" false
+        exit 1
+    fi
+    UE_HOP="$(jq -c '. + {failed:true}' <<<"$hop")"
+    _ue_err "The hop to ${via} did not apply (exit ${rc}${cst:+, ${cst}}${crs:+: ${crs}}). Stopping: ${UE_TO} was not attempted, the pod stays on $(_ue_current_release_id)."
+    _ue_record aborted "$(_ue_current_release_id)" "$UE_TO" "hop to ${via} did not apply (${cst:-no outcome}${crs:+: ${crs}}): ${UE_TO} not attempted" false
+    exit 1
 }
 
 # ── TimescaleDB: the extension a database runs vs the postgres image ─────────
@@ -4689,9 +4820,10 @@ _ue_backend_healthy() { # waits up to SYNAP_UPDATE_HEALTH_TRIES × SYNAP_HEALTH_
 _ue_record() { # <status> <from> <to> <reason> <dbRestored true|false> [backup] [schema]
     local ev
     ev="$(jq -cn --arg status "$1" --arg from "$2" --arg to "$3" \
-        --arg reason "$4" --argjson db "${5:-false}" --arg backup "${6:-}" --arg schema "${7:-}" --arg req "${UE_REQUEST_ID:-}" \
+        --arg reason "$4" --argjson db "${5:-false}" --arg backup "${6:-}" --arg schema "${7:-}" --arg req "${UE_REQUEST_ID:-}" --arg hop "${UE_HOP:-}" \
         '{kind:"pod.update", status:$status, from:$from, to:$to, reason:$reason, dbRestored:$db, backup:$backup}
          + (if $schema == "" then {} else {schema:$schema} end)
+         + (if $hop == "" then {} else {hop:($hop|fromjson)} end)
          + (if $req == "" then {} else {request:$req} end)')"
     rm -f state/update-run   # an outcome is recorded: this run is over
     _synap_event "$ev" 1 state/last-update.json
@@ -5260,11 +5392,65 @@ _ue_disk_short() { # <min-MB>
     done
 }
 
-_ue_disk_ok() { # every filesystem the update writes to keeps $1 / SYNAP_UPDATE_MIN_FREE_MB MB free
-    local min="${1:-${SYNAP_UPDATE_MIN_FREE_MB:-2048}}" short
-    short="$(_ue_disk_short "$min")"
+# Registry (compressed) bytes of ONE image, from `docker manifest inspect`: the
+# platform manifest's layers + config. Empty when the registry cannot say. The
+# fallback of _ue_need_mb for a manifest that carries no imageSizes.
+_ue_registry_bytes() { # <repo[:tag]@sha256:...>
+    local ref="$1" name arch top dg
+    name="${ref%%@*}"; case "${name##*/}" in *:*) name="${name%:*}" ;; esac
+    arch="$(docker info --format '{{.Architecture}}' 2>/dev/null || true)"
+    case "$arch" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
+    top="$(timeout 30 docker manifest inspect "$ref" 2>/dev/null || true)"
+    dg="$(jq -r --arg a "$arch" '[.manifests[]? | select(.platform.os == "linux" and .platform.architecture == $a)][0].digest // empty' <<<"$top" 2>/dev/null || true)"
+    [ -n "$dg" ] && top="$(timeout 30 docker manifest inspect "${name}@${dg}" 2>/dev/null || true)"
+    jq -r '([.layers[]?.size] + [.config.size // 0]) | add // empty | select(. > 0)' <<<"$top" 2>/dev/null || true
+}
+
+# THE disk need of one update, in MB (the update and `synap doctor` both ask
+# here): what THIS release will pull + the pre-update dump + a margin, never
+# under SYNAP_UPDATE_MIN_FREE_MB. sillage, 21 Dec 2026: a fixed 2 GB floor passed,
+# then the pull brought a multi-GB timescaledb-ha digest and died "no space left
+# on device" mid-extract. Only images not already present (by digest) cost
+# anything. Size per image: the signed manifest's imageSizes (registry bytes,
+# written at release time) ×2.5 for extraction; else the registry's layer sizes
+# ×2.5; else a conservative guess (6 GB third-party, 1.5 GB first-party).
+# Prints the MB on line 1 and what it is for on line 2. No manifest (the doctor,
+# which cannot know the next release) = floor + dump + margin.
+_ue_need_mb() { # [<manifest>]
+    local m="${1:-}" floor="${SYNAP_UPDATE_MIN_FREE_MB:-2048}" margin="${SYNAP_UPDATE_MARGIN_MB:-1024}"
+    local unk3="${SYNAP_UPDATE_UNKNOWN_IMAGE_MB:-6144}" unk1="${SYNAP_UPDATE_UNKNOWN_FIRST_PARTY_MB:-1536}"
+    local ref bytes mb how imgs=0 parts="" dump_mb=0 d need
+    if [ -n "$m" ]; then
+        for ref in $(jq -r '.images[]' "$m" 2>/dev/null | sort -u); do
+            docker image inspect "$ref" >/dev/null 2>&1 && continue
+            bytes="$(jq -r --arg r "$ref" '.imageSizes[$r] // empty' "$m" 2>/dev/null || true)"; how="manifest size"
+            [ -n "$bytes" ] || { bytes="$(_ue_registry_bytes "$ref")"; how="registry size"; }
+            if [ -n "$bytes" ] && [ "$bytes" -gt 0 ] 2>/dev/null; then
+                mb=$(( bytes * 25 / 10 / 1048576 + 1 ))
+            else
+                how="size unknown, assumed"
+                if [[ "$ref" =~ $_SYNAP_FIRST_PARTY_IMAGE_RE ]]; then mb="$unk1"; else mb="$unk3"; fi
+            fi
+            imgs=$(( imgs + mb )); parts="${parts}${parts:+, }${ref%%@*} ${mb} MB (${how})"
+        done
+    fi
+    d="$(ls -d "$(pwd)"/backups/postgres/*-pre-update 2>/dev/null | tail -1 || true)"
+    [ -n "$d" ] && dump_mb=$(( $(du -sk "$d" 2>/dev/null | cut -f1 || echo 0) / 1024 + 1 ))
+    need=$(( imgs + dump_mb + margin ))
+    if [ "$need" -le "$floor" ]; then
+        echo "$floor"; echo "the configured floor (SYNAP_UPDATE_MIN_FREE_MB); images to pull: ${parts:-none}, pre-update dump ${dump_mb} MB, margin ${margin} MB"
+    else
+        echo "$need"; echo "images to pull: ${parts:-none}; pre-update dump ${dump_mb} MB; margin ${margin} MB"
+    fi
+}
+
+_ue_disk_ok() { # [min-MB] [manifest] — every filesystem the update writes to keeps what the update needs free
+    local min="${1:-}" need_out need why short
+    need_out="$(_ue_need_mb "${2:-}")"; need="${need_out%%$'\n'*}"; why="${need_out#*$'\n'}"
+    if [ -n "$min" ] && [ "$min" -gt "$need" ]; then need="$min"; why="the floor for this kind of update"; fi
+    short="$(_ue_disk_short "$need")"
     [ -z "$short" ] && return 0
-    _ue_err "only ${short%% *} MB free on ${short#* } (need ${min} MB for images + the pre-update dump), after removing this pod's old release images. Free space, or set SYNAP_UPDATE_MIN_FREE_MB. Nothing was changed."
+    _ue_err "only ${short%% *} MB free on ${short#* }; this update needs ${need} MB: ${why}. That is after removing this pod's old release images. Free space (synap clean), or set SYNAP_UPDATE_MIN_FREE_MB. Nothing was changed."
     _ue_disk_consumers >&2
     return 1
 }
@@ -5360,8 +5546,23 @@ _ue_services_healthy() {
 # are skipped. No release record yet ⇒ no image is touched. Also keeps the newest
 # 2 pre-update dumps (+ every dump a record names: _bk_pinned_dumps). Runs at the START
 # of every update (before the disk check) and after every applied one. Never
-# another stack's image, never a volume.
+# another stack's image, never a volume. Third-party images (timescaledb, caddy,
+# kratos...) go too when an older release record of THIS pod named their digest
+# (state/retired-images) and no current/previous release or container uses them.
 _SYNAP_FIRST_PARTY_IMAGE_RE='^(ghcr\.io/synap-core/(backend|pod-admin|pod-agent)|synap-dev/|synap-local/|synap-adopted/)'
+# Rotating the release records drops the old previous-release.json: write its
+# images into state/retired-images first, so _ue_prune_release_images can still
+# name them (an image still in the new current/previous is spared there by id).
+_ue_rotate_release_records() {
+    if [ -s state/previous-release.json ]; then
+        { cat state/retired-images 2>/dev/null; jq -r '.images[]?' state/previous-release.json 2>/dev/null; } \
+            | grep -E '@sha256:[0-9a-f]{64}$' | awk '!seen[$0]++' | tail -200 > state/retired-images.tmp \
+            && mv -f state/retired-images.tmp state/retired-images
+    fi
+    [ -s state/current-release.json ] && cp -p state/current-release.json state/previous-release.json
+    return 0
+}
+
 _ue_prune_images() {
     _ue_prune_release_images
     _ue_cap_build_cache || true
@@ -5372,8 +5573,12 @@ _ue_prune_images() {
 # The image half of _ue_prune_images, alone: what the clean door's
 # prune-old-images runs (no dump is touched there).
 _ue_prune_release_images() {
-    local keep used ids id repo tag dg ref
+    local keep used ids id repo tag dg ref retired
     if [ -s state/current-release.json ]; then
+        # Digests this pod's OWN older releases named (state/retired-images, kept
+        # by _ue_retire_release_images): third-party ones (timescaledb, caddy,
+        # kratos, redis, minio) pile up otherwise. sillage, 21 Dec 2026: they filled the disk.
+        retired="$(sed -n 's/.*@\(sha256:[0-9a-f]\{64\}\)$/\1/p' state/retired-images 2>/dev/null | sort -u)"
         keep="$(jq -r '.images[]?' state/current-release.json state/previous-release.json 2>/dev/null \
             | while read -r ref; do docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null; done | sort -u)"
         ids="$(docker ps -aq 2>/dev/null | tr '\n' ' ')"
@@ -5381,7 +5586,10 @@ _ue_prune_release_images() {
         used="$( { [ -n "${ids// /}" ] && docker inspect -f '{{.Image}}' $ids 2>/dev/null; } || true)"
         docker images --digests --no-trunc --format '{{.ID}}|{{.Repository}}|{{.Tag}}|{{.Digest}}' 2>/dev/null \
             | while IFS='|' read -r id repo tag dg; do
-                [[ "$repo" =~ $_SYNAP_FIRST_PARTY_IMAGE_RE ]] || continue
+                if ! [[ "$repo" =~ $_SYNAP_FIRST_PARTY_IMAGE_RE ]]; then
+                    # not first-party: only one this pod's own older release named by digest
+                    [ "$dg" != "<none>" ] && grep -qxF "$dg" <<<"$retired" || continue
+                fi
                 grep -qxF "$id" <<<"${keep}"$'\n'"${used}" && continue
                 if [ "$tag" != "<none>" ]; then ref="${repo}:${tag}"; elif [ "$dg" != "<none>" ]; then ref="${repo}@${dg}"; else continue; fi
                 docker rmi "$ref" >/dev/null 2>&1 </dev/null || true
@@ -5650,11 +5858,103 @@ _ue_rollback() { # <reason>  — never returns
     exit 1
 }
 
+# ── the console-only fast path (decision D4) ───────
+# A release whose images differ from the installed ones ONLY in
+# SYNAP_IMAGE_POD_ADMIN (same backend, pod-agent and every other digest, same
+# migration level and minFrom, same deploy files) changes nothing the database,
+# the backend or the edge depend on. It skips the Postgres dump, the migrations
+# and the backend canary and recreates pod-admin alone. The signed manifest is
+# verified, the images pulled and the console smoke run first, exactly as for a
+# full update. ANY doubt takes the full path: UE_FAST_WHY says why.
+#
+# The deploy files are compared by CONTENT, not by the bundle's sha256: the
+# bundle is `git archive` of the commit, whose entries carry the commit's mtime,
+# so two commits that ship the same deploy files still hash differently.
+UE_FAST_WHY=""
+_ue_bundle_unchanged() { # every file of the staged bundle is installed, byte for byte
+    local root rel
+    root="$(cd .. && pwd)"
+    while IFS= read -r rel; do
+        [ -n "$rel" ] || continue
+        cmp -s "$UE_BUNDLE_DIR/$rel" "$root/$rel" || { UE_FAST_WHY="deploy file ${rel} differs from the installed one"; return 1; }
+    done < <(cd "$UE_BUNDLE_DIR" && find . -type f | sed 's|^\./||' | sort)
+}
+
+_ue_fast_path_ok() { # <release manifest> <running record> — 0: console-only update
+    local m="$1" prev="$2"
+    UE_FAST_WHY=""
+    if [ "${SYNAP_UPDATE_FAST_PATH:-1}" = 0 ]; then UE_FAST_WHY="SYNAP_UPDATE_FAST_PATH=0"; return 1; fi
+    if [ ! -s "$prev" ] || ! jq -e 'type == "object"' "$prev" >/dev/null 2>&1; then
+        UE_FAST_WHY="no record of the running release to compare with"; return 1
+    fi
+    UE_FAST_WHY="$(jq -r --slurpfile p "$prev" '
+        . as $a | ($p[0]) as $b |
+        if (($b.source // false) == true) or (($b.adopted // false) == true) or (($a.source // false) == true) then "a host build or an adopted record is not comparable"
+        elif (($a.images | type) != "object") or (($b.images | type) != "object") then "a manifest names no images"
+        elif ((($a.images.SYNAP_IMAGE_POD_ADMIN // "") == "") or (($b.images.SYNAP_IMAGE_POD_ADMIN // "") == "")) then "a manifest names no console image"
+        elif ($a.images | del(.SYNAP_IMAGE_POD_ADMIN)) != ($b.images | del(.SYNAP_IMAGE_POD_ADMIN)) then "an image other than the console changed"
+        elif (($a.migrations.last // "") == "") or (($a.migrations.last // "") != ($b.migrations.last // "")) then "the migration level differs"
+        elif ($a.minFrom // null) != ($b.minFrom // null) then "minFrom differs"
+        elif (($a.composeSha // "") == "") or (($a.composeSha // "") != ($b.composeSha // "")) then "docker-compose.yml differs (or is not recorded)"
+        else "" end' "$m" 2>/dev/null)" || { UE_FAST_WHY="the manifests could not be compared"; return 1; }
+    [ -z "$UE_FAST_WHY" ] || return 1
+    if [ -n "$(jq -r '.bundle.asset // empty' "$m" 2>/dev/null)" ]; then
+        [ -n "${UE_BUNDLE_DIR:-}" ] || { UE_FAST_WHY="the release's deploy bundle is not staged, its files cannot be compared"; return 1; }
+        _ue_bundle_unchanged || return 1
+    fi
+    return 0
+}
+
+# Only pod-admin moves: no backup, no migration, no canary. A failure puts the
+# previous console back (images only; nothing else was touched).
+_ue_fast_rollback() { # <reason> — never returns
+    set +e
+    local reason="$1" status=rolled_back
+    _ue_err "fast update ${UE_FROM:-?} → ${UE_TO} failed: ${reason}"
+    _ue_log "↩ Putting the previous console back..."
+    cp -p state/update/env.before .env || status=rollback_failed
+    docker compose up -d --force-recreate --no-deps pod-admin || status=rollback_failed
+    _ue_services_healthy || status=rollback_failed
+    _ue_record "$status" "$UE_FROM" "$UE_TO" "$reason" false ""
+    if [ "$status" = rolled_back ]; then _ue_warn "Rolled back: the pod serves ${UE_FROM:-its previous release}'s console again. Nothing else was touched."
+    else _ue_err "ROLLBACK INCOMPLETE — the console needs attention (synap doctor)."; fi
+    exit 1
+}
+
+_ue_fast_update() { # <release manifest> — cwd = deploy dir, update lock held, the smoke passed
+    local m="$1" backend_sha
+    _ue_log "Only the console image changed (${UE_FROM} → ${UE_TO}): fast path. No database backup, no migrations, no backend canary; only pod-admin is recreated."
+    (umask 077 && cp -p .env state/update/env.before) || { _ue_err "cannot snapshot .env"; _ue_record aborted "$UE_FROM" "$UE_TO" "could not snapshot .env" false; exit 1; }
+    UE_BACKUP=""; UE_LEVEL_BEFORE=""
+    UE_UNHEALTHY_BEFORE="$(_ue_health_states | awk '$2 == "unhealthy" {print $1}')"
+    trap '_ue_fast_rollback "interrupted"' INT TERM HUP
+    _ue_phase apply 0
+    set +e
+    _ue_write_release_env "$m" .env || _ue_fast_rollback "writing the release image pins failed"
+    docker compose up -d --force-recreate --no-deps pod-admin || _ue_fast_rollback "the new console failed to start"
+    docker compose ps --status running --services 2>/dev/null | grep -qx pod-admin || _ue_fast_rollback "the new console is not running"
+    _ue_services_healthy || _ue_fast_rollback "the new console did not become healthy"
+    trap - INT TERM HUP
+    # Same records as the full path. The backend keeps running the commit it was
+    # built from: backendGitSha is what `synap doctor` compares its buildStamp to.
+    backend_sha="$(jq -r '.backendGitSha // .gitSha // empty' state/current-release.json 2>/dev/null)"
+    _ue_rotate_release_records
+    jq --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg edge "$UE_EDGE" --arg bsha "$backend_sha" \
+        '. + {appliedAt:$at, preUpdateBackup:"", edge:$edge, fastPath:true} + (if $bsha == "" then {} else {backendGitSha:$bsha} end)' "$m" > state/current-release.json.tmp \
+        && mv -f state/current-release.json.tmp state/current-release.json
+    rm -f state/lab-preview.json   # the release wins over a lab preview of the console
+    _ue_prune_images
+    _ue_record succeeded "$UE_FROM" "$UE_TO" "" false ""
+    _ue_ok "Release ${UE_TO} is live (fast path: console only, verified running and healthy)."
+    set -e
+}
+
 # <release|source> <ref> <force 0|1>  — cwd = deploy dir, update lock held
 synap_update_engine() {
     local mode="$1" ref="$2" force="${3:-0}" m errors level_before level_after rc
     mkdir -p state/update
     m="$(pwd)/state/update/manifest.json"
+    UE_HOP="${SYNAP_UE_HOP_JSON:-}"   # set by a re-run after a hop: names it in every record
     # Every exit records an outcome (B3): pod-agent waits for the record of the
     # request it queued, and without one it reports UPDATE_NO_OUTCOME 3 h later.
     # jq is the one exception: it writes the record (and reads the request).
@@ -5761,7 +6061,7 @@ synap_update_engine() {
     # Cap it again here; the built images are not cache and stay.
     _ue_phase checks 1
     _ue_cap_build_cache || true
-    _ue_disk_ok || { _ue_record aborted "$UE_FROM" "$UE_TO" "not enough disk" false; exit 1; }
+    _ue_disk_ok "" "$m" || { _ue_record aborted "$UE_FROM" "$UE_TO" "not enough disk" false; exit 1; }
     _preflight_compose_check "$(pwd)" || { _ue_record aborted "$UE_FROM" "$UE_TO" "compose preflight failed" false; exit 1; }
 
     # 3. pull by digest — a failure here leaves the pod exactly as it was
@@ -5792,6 +6092,16 @@ synap_update_engine() {
         fi
         _ue_err "Nothing was changed: the pod keeps serving ${UE_FROM:-its current release}; its console: $(_ue_console_running). Smoke output: $(pwd)/state/update/console-smoke.log"
         exit 1
+    fi
+
+    # 3c. console-only release (D4): nothing but pod-admin moves, so the dump,
+    #     the migrations and the backend canary have nothing to protect.
+    if [ "$mode" = release ]; then
+        if _ue_fast_path_ok "$m" state/current-release.json; then
+            _ue_fast_update "$m"
+            return 0
+        fi
+        _ue_log "Full update path (not console-only: ${UE_FAST_WHY})"
     fi
 
     # 4. snapshot + verified pre-update dump (Cloudron rule: no backup, no update)
@@ -5894,10 +6204,11 @@ synap_update_engine() {
 
     # 9. record
     trap - INT TERM HUP
-    [ -s state/current-release.json ] && cp -p state/current-release.json state/previous-release.json
+    _ue_rotate_release_records
     jq --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg backup "$UE_BACKUP" --arg edge "$UE_EDGE" \
         '. + {appliedAt:$at, preUpdateBackup:$backup, edge:$edge}' "$m" > state/current-release.json.tmp \
         && mv -f state/current-release.json.tmp state/current-release.json
+    rm -f state/lab-preview.json   # the release wins over a lab preview of the console
     _ue_prune_images
     # Last known-good kratos.yml (Kratos was just verified healthy on it): the
     # rollback falls back to it when the pre-update snapshot is itself broken.
@@ -5935,7 +6246,8 @@ synap_update_engine() {
 #    `synap units install --enable-auto-update` turns it on (and writes
 #    auto:true into state/update-policy.json); each heal tick then moves it
 #    only as _heal_auto_update_converge says: on or off from the pod's
-#    EXPLICIT setting, off from the operator's auto:false, never on from the
+#    EXPLICIT setting, on from the pod's default (auto on, its owner never
+#    chose), off from the operator's auto:false, never on from the
 #    operator's file.
 # The unattended path always verifies the release signature (D3:
 # SYNAP_RELEASE_VERIFY=enforce); a manual `synap update` keeps the .env setting.
@@ -5975,8 +6287,9 @@ synap_update_engine() {
 #   auto     operator `auto` · the pod's, when explicit · true (the timer being
 #            on is the opt-in). Heal moves the TIMER (_heal_auto_update_converge):
 #            on or off from the pod's explicit setting; only OFF from the
-#            operator's auto:false (the operator's file never turns it on); a
-#            pod whose owner never chose leaves the timer as it was installed.
+#            operator's auto:false (the operator's file never turns it on); ON
+#            for a pod whose owner never chose (the default is on; founder,
+#            21 Dec 2026).
 #   channel  operator `channel` · the pod's, when explicit ·
 #            SYNAP_UPDATE_CHANNEL (.env) · stable
 #   window   operator `window` · 03:00-05:00
@@ -6897,6 +7210,23 @@ cmd_restore() {
     exit 1
 }
 
+# `synap lab preview pod-admin <image-ref> | --reset` — the UI lab runs a pod-admin
+# build before it is released. deploy/lab-preview.sh is the one implementation
+# (pod-agent's `lab-preview` command runs it too).
+cmd_lab() {
+    local deploy_dir sub="${1:-}" svc="${2:-}"
+    deploy_dir="$(get_deploy_dir)"
+    if [ -z "$deploy_dir" ]; then echo -e "${RED}Error: Not in Synap installation directory${NC}"; exit 1; fi
+    if [ "$sub" != preview ] || [ "$svc" != pod-admin ] || [ $# -ne 3 ]; then
+        echo "Usage: synap lab preview pod-admin <ghcr.io/synap-core/pod-admin-preview:<tag>|@sha256:<hex>>" >&2
+        echo "       synap lab preview pod-admin --reset" >&2
+        exit 2
+    fi
+    [ -f "$deploy_dir/lab-preview.sh" ] || { echo -e "${RED}deploy/lab-preview.sh is missing: run synap update${NC}" >&2; exit 1; }
+    if [ "$3" = "--reset" ]; then SYNAP_DEPLOY_DIR="$deploy_dir" exec sh "$deploy_dir/lab-preview.sh" reset; fi
+    SYNAP_DEPLOY_DIR="$deploy_dir" exec sh "$deploy_dir/lab-preview.sh" preview "$3"
+}
+
 cmd_config() {
     local deploy_dir=$(get_deploy_dir)
     if [ -z "$deploy_dir" ]; then
@@ -7169,7 +7499,7 @@ cmd_doctor() {
         _dr release error "no state/current-release.json — this pod has never been updated by the release engine (the first synap update adopts the running images)"
     else
         rel_id="$(jq -r '.id // empty' state/current-release.json)"
-        rel_sha="$(jq -r '.gitSha // empty' state/current-release.json)"
+        rel_sha="$(jq -r '.backendGitSha // .gitSha // empty' state/current-release.json)"   # a console-only update leaves the backend on its own commit
         rel_img="$(jq -r '.images.SYNAP_IMAGE_BACKEND // empty' state/current-release.json)"
         cid="$(command docker compose ps -q --status running backend 2>/dev/null | head -1)"
         if [ -z "$cid" ]; then
@@ -7294,11 +7624,11 @@ cmd_doctor() {
     if [ -n "$pct" ] && [ "$pct" -lt "${SYNAP_DOCTOR_MIN_FREE_PCT:-15}" ]; then _dr disk warn "only ${pct}% free on ${deploy_dir} (updates keep 2 releases of images + dumps)"
     elif [ -n "$pct" ]; then _dr disk ok "${pct}% free"; fi
     # Headroom against the update's own floor (a from-source pod builds: 12 GB).
-    local floor dshort
-    floor="${SYNAP_UPDATE_MIN_FREE_MB:-2048}"
+    local floor dshort need_out
+    need_out="$(_ue_need_mb)"; floor="${need_out%%$'\n'*}"   # the update's own function: one decision
     [ "$(jq -r '.source // false' state/current-release.json 2>/dev/null || true)" = true ] && floor="${SYNAP_UPDATE_MIN_FREE_SOURCE_MB:-12288}"
     dshort="$(_ue_disk_short "$floor")"
-    if [ -n "$dshort" ]; then _dr disk error "only ${dshort%% *} MB free on ${dshort#* } — the next update needs ${floor} MB (it first removes this pod's old release images; the rest is yours to free)"
+    if [ -n "$dshort" ]; then _dr disk error "only ${dshort%% *} MB free on ${dshort#* } — the next update needs at least ${floor} MB, plus what its new images weigh (it first removes this pod's old release images; the rest is yours to free)"
     else _dr disk ok "update headroom: at least ${floor} MB free where updates write"; fi
 
     # ── lock ── who holds the update lock, for how long (a hung `synap update`
@@ -7411,11 +7741,11 @@ cmd_doctor() {
         case "$UEP_AUTO_SRC" in
             operator) uwhy="auto ${UEP_AUTO} from the operator's ${_UE_POLICY_FILE}"
                       [ "$UEP_AUTO" = true ] && uwhy="${uwhy} (the operator's file never turns the timer on, only off)" ;;
-            pod)      uwhy="auto ${UEP_AUTO} from the pod's update setting (its owner chose it)" ;;
+            pod)      uwhy="auto ${UEP_AUTO} from the pod's update setting (set on the pod)" ;;
             *) case "$UEP_POD" in
-                   ok)      uwhy="the pod's owner never chose (pod setting not chosen): the timer stays as installed" ;;
+                   ok)      uwhy="auto true by default: the pod's owner never chose (pod setting not chosen), and the default is on" ;;
                    invalid) uwhy="the pod's ${_UE_POD_SETTING} is NOT valid: the timer stays as installed" ;;
-                   *)       uwhy="the pod's update setting is not applied here yet (no ${_UE_POD_SETTING}: the backend has not written it, or cannot yet): the timer stays as installed" ;;
+                   *)       uwhy="auto true by default: the pod's update setting is not applied here yet (no ${_UE_POD_SETTING}: the backend has not written it, or cannot yet), and the default is on" ;;
                esac ;;
         esac
         [ "$UEP_POD" = invalid ] && [ "$UEP_AUTO_SRC" != default ] && uwhy="${uwhy}; the pod's ${_UE_POD_SETTING} is NOT valid"
@@ -7427,12 +7757,17 @@ cmd_doctor() {
             if [ "$utimer" != enabled ]; then uon="off (timer ${utimer})"; elif [ "$UEP_AUTO" != true ]; then uon="off (auto false)"; fi
             _dr units ok "heal and update-request units active; automatic updates ${uon}, channel ${UEP_CHANNEL} (from: ${UEP_CHANNEL_SRC}); ${uwhy}"
         fi
-        # Only the pod's explicit setting turns the timer on (heal), so only it
-        # makes "on but the timer is off" a finding. The remedy depends on why
+        # The pod's explicit setting and its default (on, when its owner never
+        # chose; founder, 21 Dec 2026) turn the timer on (heal), so either
+        # makes "on but the timer is off" a finding; the operator's auto:true
+        # and an invalid pod file never do, nor a masked timer under the
+        # default (masking is how an operator keeps it off for good). The remedy depends on why
         # the timer is off, and each one says who decides afterwards.
         # `--enable-auto-update` is never offered here: it also writes the
         # operator's auto:true, a second truth that then decides for good.
-        if [ "$UEP_AUTO" = true ] && [ "$UEP_AUTO_SRC" = pod ] && [ "$utimer" != enabled ]; then
+        if [ "$UEP_AUTO" = true ] && [ "$utimer" != enabled ] \
+            && { [ "$UEP_AUTO_SRC" = pod ] || { [ "$UEP_AUTO_SRC" = default ] && [ "$UEP_POD" != invalid ] \
+                     && { [ "$utimer" = disabled ] || [ "$utimer" = not-installed ]; }; }; }; then
             local ufix
             case "$utimer" in
                 disabled)      ufix="heal turns it on within 2 min (the pod's setting keeps deciding); if it stays off, is synap-heal.timer active? (synap units status)" ;;
@@ -7981,11 +8316,19 @@ _heal_units_converge() {
 #             synap-update.timer` under the README's example policy must not
 #             get it back within 2 min (lead's default for the U1 fix wave,
 #             overridable).
-# Otherwise — no pod file, an invalid one, a pod that never chose, an
-# operator file that is not an object — nothing changes: a pod nobody
-# configured keeps its timer as installed. Acts only on enabled|disabled
-# (never masked, static, linked), and only when the state differs; each
-# change is one pod.units event.
+#   default   (no operator `auto`, and the pod's owner never chose: no pod
+#             file yet, or explicit:false) — ON (founder, 21 Dec 2026: an
+#             owner or client never has to go on the server). The pod's
+#             default IS auto on (backend DEFAULT_POD_UPDATE_SETTINGS), the
+#             unattended run already treats it as on, and pod admin shows
+#             it switched on; before, heal left the installed-DISABLED timer
+#             off, so an untouched provisioned pod never updated itself.
+#             Never OFF from the default. An operator who wants it off writes
+#             auto:false in state/update-policy.json, or masks the timer.
+# Nothing changes for an invalid pod file (the unattended run refuses it
+# anyway) or an operator file that is not an object. Acts only on
+# enabled|disabled (never masked, static, linked), and only when the state
+# differs; each change is one pod.units event.
 _heal_auto_update_converge() {
     local dst="${SYNAP_SYSTEMD_DIR:-/etc/systemd/system}" dir st verb
     _units_have_systemd || return 0
@@ -7996,14 +8339,21 @@ _heal_auto_update_converge() {
     [ -f "$dst/synap-update.timer" ] || return 0
     _ue_policy_effective
     [ "$UEP_OPERATOR" != invalid ] || return 0
+    [ "$UEP_POD" != invalid ] || [ "$UEP_AUTO_SRC" = operator ] || return 0
     st="$(_ue_update_timer_state)"
     case "${UEP_AUTO_SRC}|${UEP_AUTO}|${st}" in
-        pod\|true\|disabled) verb=enable ;;
+        pod\|true\|disabled|default\|true\|disabled) verb=enable ;;
         pod\|false\|enabled|operator\|false\|enabled) verb=disable ;;
         *) return 0 ;;
     esac
+    local by
+    case "$UEP_AUTO_SRC" in
+        pod)      by="the pod's update setting" ;;
+        default)  by="the pod's default (on; its owner has not chosen)" ;;
+        *)        by="the operator's ${_UE_POLICY_FILE}" ;;
+    esac
     if systemctl "$verb" --now synap-update.timer >/dev/null 2>&1 </dev/null; then
-        echo "synap heal: automatic updates turned $([ "$verb" = enable ] && echo on || echo off) (synap-update.timer ${verb}d; decided by the $([ "$UEP_AUTO_SRC" = pod ] && echo "pod's update setting" || echo "operator's ${_UE_POLICY_FILE}"))"
+        echo "synap heal: automatic updates turned $([ "$verb" = enable ] && echo on || echo off) (synap-update.timer ${verb}d; decided by ${by})"
         _synap_event "$(jq -cn --arg s "auto-update-$([ "$verb" = enable ] && echo on || echo off)" --arg by "$UEP_AUTO_SRC" \
             '{kind: "pod.units", status: $s, by: $by}')" 0 >/dev/null
     else
@@ -8549,7 +8899,7 @@ _res_sample() {
 #
 # CLEAN REQUEST CONTRACT (version 1, deploy/schemas/clean-request.v1.schema.json),
 # written atomically (tmp + rename inside state/clean/) to state/clean/request.json:
-#   {"id":"<uuid>", "action":"prune-build-cache"|"prune-old-images"|"restart-service",
+#   {"id":"<uuid>", "action":"prune-build-cache"|"prune-old-images"|"restart-service"|"update-now",
 #    "service":"<name>" (restart-service only), "requestedBy":"<user id>", "requestedAt":"<ISO>"}
 # Taken (renamed request.taken.json) before anything else, then run under the
 # update lock (waited for up to SYNAP_CLEAN_LOCK_WAIT seconds, 120). The result
@@ -8564,6 +8914,20 @@ _res_sample() {
 #   restart-service    `docker compose restart <service>` for a service of
 #                      _CLEAN_RESTARTABLE only. Never postgres (a restart
 #                      mid-write risks the data) nor postgres-backup.
+#   update-now         pod admin's "Update now" (founder, 21 Dec 2026: nobody
+#                      types a command on the server). The request names NO
+#                      release: the host writes the update request itself
+#                      (state/requests/update.json, the REQUEST CONTRACT above
+#                      _ue_unattended_plan) for the channel ITS policy resolves
+#                      (_ue_policy_effective: the operator's, else the pod's
+#                      chosen one, else .env, else stable). So the backend can
+#                      ask for "the latest release of this pod's channel" and
+#                      nothing else, never a release id of its choosing.
+#                      Refused, nothing written: a pod the operator pinned, a
+#                      channel other than stable|fast (a "source" dev host), an
+#                      update request already waiting. synap-update.path then
+#                      runs it like any request (signature enforced, rollback,
+#                      state/last-update.json with `request: <this id>`).
 # Anything else is refused and runs nothing. Never a volume, a backup or a dump.
 # freedBytes: the free space gained on Docker's data root (df), when measured.
 _CLEAN_RESTARTABLE=" backend backend-worker pod-admin realtime typesense minio redis kratos "
@@ -8623,7 +8987,7 @@ cmd_clean_request() {
         echo -e "${RED}❌ invalid clean request — nothing was run${NC}" >&2; exit 1
     fi
     case "$action" in
-        prune-build-cache|prune-old-images) svc="" ;;
+        prune-build-cache|prune-old-images|update-now) svc="" ;;
         restart-service)
             case "$svc" in postgres|postgres-backup)
                 _clean_record "$id" "$action" refused "${svc} is never restarted from a request: a restart mid-write risks the data" "" "$svc" "$by"
@@ -8634,7 +8998,7 @@ cmd_clean_request() {
                 echo -e "${RED}❌ clean request ${id}: '${svc}' is not a service a request may restart — nothing was run${NC}" >&2; exit 1
             fi ;;
         *)
-            _clean_record "$id" "${action:0:64}" refused "unknown action '${action:0:64}': a clean request is prune-build-cache, prune-old-images or restart-service — nothing was run" "" "" "$by"
+            _clean_record "$id" "${action:0:64}" refused "unknown action '${action:0:64}': a clean request is prune-build-cache, prune-old-images, restart-service or update-now — nothing was run" "" "" "$by"
             echo -e "${RED}❌ clean request ${id}: unknown action '${action}' — nothing was run${NC}" >&2; exit 1 ;;
     esac
     wait="${SYNAP_CLEAN_LOCK_WAIT:-120}"; [[ "$wait" =~ ^[0-9]+$ ]] || wait=120
@@ -8657,8 +9021,36 @@ cmd_clean_request() {
         restart-service)
             out="$(docker compose restart "$svc" 2>&1 </dev/null)" || rc=$?
             if [ "$rc" = 0 ]; then out="${svc} was restarted"; else out="docker compose restart ${svc} failed: $(printf '%s' "$out" | tail -1 | cut -c1-300)"; fi ;;
+        update-now)
+            local ch ureq
+            _ue_policy_effective
+            ch="$UEP_CHANNEL"
+            if [ "$UEP_OPERATOR" = invalid ]; then
+                _clean_record "$id" "$action" refused "this server's update policy (${_UE_POLICY_FILE}) is not valid, so no update starts from here" "" "" "$by"
+                echo -e "${RED}❌ clean request ${id}: update-now refused (invalid ${_UE_POLICY_FILE})${NC}" >&2; exit 1
+            fi
+            if [ "$UEP_PINNED" = true ]; then
+                _clean_record "$id" "$action" refused "this server's operator has pinned its release (${_UE_POLICY_FILE}): no update starts from here" "" "" "$by"
+                echo -e "${RED}❌ clean request ${id}: update-now refused (pinned)${NC}" >&2; exit 1
+            fi
+            case "$ch" in stable|fast) ;; *)
+                _clean_record "$id" "$action" refused "this server follows the '${ch:0:32}' channel, which is not updated from pod admin" "" "" "$by"
+                echo -e "${RED}❌ clean request ${id}: update-now refused (channel ${ch})${NC}" >&2; exit 1 ;;
+            esac
+            if [ -e state/requests/update.json ]; then
+                _clean_record "$id" "$action" refused "an update is already waiting to start" "" "" "$by"
+                echo -e "${RED}❌ clean request ${id}: update-now refused (an update request waits)${NC}" >&2; exit 1
+            fi
+            mkdir -p state/requests
+            ureq="$(jq -cn --arg rel "$ch" --arg id "$id" --arg by "pod admin (${by:-unknown})" --arg at "$(_res_now)" \
+                '{schema: 1, release: $rel, requestedBy: $by, requestedAt: $at, id: $id}')"
+            if (umask 077 && printf '%s\n' "$ureq" > state/requests/.update.json.tmp && mv -f state/requests/.update.json.tmp state/requests/update.json); then
+                out="update to the latest ${ch} release requested: it starts now and its outcome shows as the last update"
+            else
+                rc=1; out="could not write the update request (state/requests/update.json)"
+            fi ;;
     esac
-    if [ "$action" != restart-service ]; then
+    if [ "$action" != restart-service ] && [ "$action" != update-now ]; then
         after="$(_clean_avail "$root")"
         if [ -n "$before" ] && [ -n "$after" ]; then freed=$(( after > before ? after - before : 0 )); fi
     fi
@@ -8679,8 +9071,8 @@ cmd_clean_request() {
 # install; --enable-auto-update turns it on and writes auto:true into
 # state/update-policy.json, so heal never turns it off). Heal then moves the
 # timer only as _heal_auto_update_converge says (on/off from the pod's explicit
-# setting, off from the operator's auto:false, never on from the operator's
-# file). Hosts without
+# setting, on from the pod's default when its owner never chose, off from the
+# operator's auto:false, never on from the operator's file). Hosts without
 # systemd get the cron lines to add by hand.
 _units_have_systemd() { [ -d "${SYNAP_SYSTEMD_RUN_DIR:-/run/systemd/system}" ] && command -v systemctl >/dev/null 2>&1; }
 _units_names() { (cd "$1" 2>/dev/null && ls -1 synap-*.service synap-*.timer synap-*.path 2>/dev/null) || true; }
@@ -9829,6 +10221,7 @@ ${YELLOW}Management:${NC}
   synap restore <backups/postgres/<dir>>        Restore a local dump set
   synap config <action>          The one validated .env writer: get|set|unset|validate|diff|list|edit (synap config help)
   synap apply                    Recreate running services so they see the current .env (guarded; no prune)
+  synap lab preview pod-admin <image>|--reset   LAB pods only: run a pod-admin build before release
   synap doctor [--json]          Read-only health: env drift, compose projects, checkout, release, backups, pgdata
   synap federation <action>      External sign-in: status | connect-cloud | disable
   synap pod-key <action>         This pod's own identity key: ensure | show | enroll --pod-id <id> --code <spr_…>
@@ -10169,6 +10562,10 @@ case "${1:-help}" in
     config)
         shift
         cmd_config "$@"
+        ;;
+    lab)
+        shift
+        cmd_lab "$@"
         ;;
     apply)
         shift

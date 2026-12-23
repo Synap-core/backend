@@ -81,6 +81,8 @@ import { SQL } from "drizzle-orm";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { connectorsRouter } from "./connectors-trpc.js";
+import { resolveCapabilityNangoProviderKeys } from "../services/capabilities/capability-provider-resolution.js";
+import { getConnectionSyncStatus } from "../services/event-sync/connection-sync.js";
 import type { Context } from "../types/context.js";
 
 /** CREATE TABLE from the drizzle definition — columns, types, literal defaults. */
@@ -117,12 +119,29 @@ async function seed(p: {
   hint: string;
   scopes: string[] | null;
   readAt: Date | null;
+  capabilityId?: string;
 }): Promise<string> {
   const id = randomUUID();
   await h.client!.query(
     `insert into secrets (id, user_id, name, type, encrypted_data, iv, auth_tag, capability_id, account_hint, granted_scopes, scopes_source, scopes_read_at)
      values ($1, 'user-1', 'conn', 'api_key', '', '', '', $2, $3, $4, $5, $6)`,
-    [id, randomUUID(), p.hint, p.scopes, p.scopes ? "granted" : null, p.readAt]
+    [
+      id,
+      p.capabilityId ?? randomUUID(),
+      p.hint,
+      p.scopes,
+      p.scopes ? "granted" : null,
+      p.readAt,
+    ]
+  );
+  return id;
+}
+
+async function seedCapability(name: string): Promise<string> {
+  const id = randomUUID();
+  await h.client!.query(
+    `insert into capabilities (id, created_by, name) values ($1, 'user-1', $2)`,
+    [id, name]
   );
   return id;
 }
@@ -130,8 +149,18 @@ async function seed(p: {
 beforeEach(async () => {
   await h.init();
   await h.client!.exec(`drop table if exists "secrets";`);
+  await h.client!.exec(`drop table if exists "capabilities";`);
+  await h.client!.exec(`drop table if exists "tools";`);
+  await h.client!.exec(`drop table if exists "links";`);
   await h.client!.exec(ddlFor(schema.secrets as unknown as PgTable));
+  await h.client!.exec(ddlFor(schema.capabilities as unknown as PgTable));
+  await h.client!.exec(ddlFor(schema.tools as unknown as PgTable));
+  await h.client!.exec(ddlFor(schema.links as unknown as PgTable));
+  vi.mocked(getConnectionSyncStatus).mockImplementation(async () => []);
   h.refreshUnread.mockClear();
+  vi.mocked(resolveCapabilityNangoProviderKeys).mockImplementation(async () => [
+    "github",
+  ]);
 });
 
 describe("connectors.allConnections — what each connection may reach", () => {
@@ -159,6 +188,169 @@ describe("connectors.allConnections — what each connection may reach", () => {
       scopes: null,
       scopesReadAt: null,
     });
+  });
+});
+
+describe("connectors.allConnections — each row is named by its tool", () => {
+  it("names every row by its capability, a connection no broker holds included", async () => {
+    const github = await seedCapability("GitHub");
+    const stripe = await seedCapability("Stripe");
+    // Stripe connects with an API key: no broker provider resolves for it.
+    vi.mocked(resolveCapabilityNangoProviderKeys).mockImplementation(
+      async (capabilityId: string) =>
+        capabilityId === stripe ? [] : ["github"]
+    );
+    await seed({
+      hint: "gh",
+      scopes: null,
+      readAt: null,
+      capabilityId: github,
+    });
+    await seed({
+      hint: "key",
+      scopes: null,
+      readAt: null,
+      capabilityId: stripe,
+    });
+    await seed({ hint: "gone", scopes: null, readAt: null });
+
+    const rows = await caller().allConnections();
+    const by = new Map(rows.map((r) => [r.connectionId, r]));
+    expect(by.get("gh")).toMatchObject({
+      capabilityId: github,
+      capabilityName: "GitHub",
+      providerId: "github",
+    });
+    expect(by.get("key")).toMatchObject({
+      capabilityId: stripe,
+      capabilityName: "Stripe",
+      providerId: null,
+    });
+    // Its capability row is gone: nothing to name it by, said as null.
+    expect(by.get("gone")?.capabilityName).toBeNull();
+  });
+});
+
+/** A tool of `capabilityId`, as an install links it (`member_of`). */
+async function seedTool(
+  capabilityId: string,
+  name: string,
+  metadata: Record<string, unknown> = {}
+): Promise<void> {
+  const toolId = randomUUID();
+  await h.client!.query(
+    `insert into tools (id, name, kind, created_by, metadata) values ($1, $2, 'external', 'user-1', $3::jsonb)`,
+    [toolId, name, JSON.stringify(metadata)]
+  );
+  await h.client!.query(
+    `insert into links (from_type, from_id, to_type, to_id, link_type) values ('tool', $1, 'capability', $2, 'member_of')`,
+    [toolId, capabilityId]
+  );
+}
+
+describe("connectors.allConnections — named by the service the person knows (defect 6)", () => {
+  it("never the broker: Google for the Nango pack, LinkedIn for the Unipile tool", async () => {
+    const google = await seedCapability("Nango — Google Workspace");
+    const unipile = await seedCapability("Unipile — Messaging & LinkedIn");
+    await seedTool(google, "google");
+    await seedTool(unipile, "unipile_linkedin", { service: "linkedin" });
+    vi.mocked(resolveCapabilityNangoProviderKeys).mockImplementation(
+      async (capabilityId: string) =>
+        capabilityId === google ? ["google"] : []
+    );
+    await seed({ hint: "g", scopes: null, readAt: null, capabilityId: google });
+    await seed({
+      hint: "u",
+      scopes: null,
+      readAt: null,
+      capabilityId: unipile,
+    });
+
+    const rows = await caller().allConnections();
+    const by = new Map(rows.map((r) => [r.connectionId, r]));
+    expect(by.get("g")?.sourceName).toBe("Google");
+    expect(by.get("u")?.sourceName).toBe("LinkedIn");
+    for (const r of rows) {
+      expect(r.sourceName).not.toMatch(/nango|unipile/i);
+    }
+  });
+
+  it("a connection whose tool was removed is named, flagged an orphan, and kept", async () => {
+    await seed({ hint: "gone", scopes: null, readAt: null });
+    const rows = await caller().allConnections();
+    const gone = rows.find((r) => r.connectionId === "gone")!;
+    expect(gone).toMatchObject({
+      capabilityName: null,
+      orphan: true,
+      sourceName: "A connection whose tool was removed",
+      ownedByCaller: true,
+    });
+  });
+});
+
+describe("connectors.allConnections — an error says why (defect 8)", () => {
+  const status = (over: Record<string, unknown>) =>
+    ({
+      provider: "google",
+      sourceName: "Google",
+      workspaceId: null,
+      kind: "event",
+      enabled: true,
+      profileSlugs: ["event"],
+      openableProfileSlugs: [],
+      keepSyncing: { enabled: false, available: false },
+      ...over,
+    }) as never;
+
+  it("a failed enabled kind makes the row an error carrying its remedy; a disabled kind's stale failure does not", async () => {
+    const google = await seedCapability("Google Workspace");
+    vi.mocked(resolveCapabilityNangoProviderKeys).mockImplementation(
+      async () => ["google"]
+    );
+    const failing = await seed({
+      hint: "failing",
+      scopes: null,
+      readAt: null,
+      capabilityId: google,
+    });
+    const quiet = await seed({
+      hint: "quiet",
+      scopes: null,
+      readAt: null,
+      capabilityId: google,
+    });
+    vi.mocked(getConnectionSyncStatus).mockImplementation(async () => [
+      status({
+        connectionId: failing,
+        phase: "failed",
+        error: "invalid_grant",
+        failure: { errorClass: "auth", remedy: "reconnect" },
+      }),
+      status({
+        connectionId: failing,
+        kind: "contact",
+        phase: "failed",
+        error: "boom",
+        failure: { errorClass: "unknown", remedy: "our_bug" },
+      }),
+      // Turned off, with a failure from before: history, not the state.
+      status({
+        connectionId: quiet,
+        enabled: false,
+        phase: "failed",
+        error: "old",
+        failure: { errorClass: "unknown", remedy: "our_bug" },
+      }),
+    ]);
+
+    const rows = await caller().allConnections();
+    const by = new Map(rows.map((r) => [r.connectionId, r]));
+    // The most pressing remedy: reconnecting unblocks every kind.
+    expect(by.get("failing")).toMatchObject({
+      status: "error",
+      failure: { remedy: "reconnect" },
+    });
+    expect(by.get("quiet")).toMatchObject({ status: "active", failure: null });
   });
 });
 

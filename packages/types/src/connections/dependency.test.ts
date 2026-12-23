@@ -12,7 +12,11 @@ import {
   classifyDependencyBlocker,
   deriveOpenBlockers,
   parseArmRef,
+  parseReleaseOn,
+  parseSessionBlockerRef,
   planDecisionArms,
+  releaseOnOf,
+  releaseOnWords,
   isBlocked,
   isDependencyEnded,
   isDependencyLinkType,
@@ -582,6 +586,12 @@ describe("serves — a work link, never a dependency", () => {
     expect(isServesPair("entity", "track")).toBe(false);
     expect(isServesPair("session", "session")).toBe(false);
     expect(isServesPair("track", "entity")).toBe(false);
+    // A sub-project serves its parent project, and nothing else.
+    expect(isServesPair("project", "project")).toBe(true);
+    expect(isServesPair("project", "track")).toBe(false);
+    expect(isServesPair("track", "project")).toBe(false);
+    expect(isServesPair("session", "project")).toBe(false);
+    expect(isServesPair("entity", "project")).toBe(false);
   });
   // Rules out "the rule reads every edge it is handed": a serves edge to an
   // open goal must not hold the session up.
@@ -815,5 +825,90 @@ describe("parseArmRef — the door's `<decision id>:<option>` form", () => {
     expect(parseArmRef(ID)).toEqual({ id: ID, option: null });
     expect(parseArmRef(`${ID}:`)).toBeNull();
     expect(parseArmRef(`${ID}: `)).toBeNull();
+  });
+});
+
+describe("releaseOn — a blocked_by edge released by a PR's merge (D6a)", () => {
+  const ID = "44444444-4444-4444-8444-444444444444";
+  const PR = "pr:synap-core/backend#12";
+
+  it("reads a PR in its one spelling (repo lowercased); anything else is refused", () => {
+    expect(parseReleaseOn("pr:Synap-core/Backend#12")).toBe(PR);
+    expect(parseReleaseOn(" pr:Synap-core/backend#12 ")).toBe(PR);
+    for (const bad of [
+      "backend#12",
+      "pr:backend#12",
+      "pr:Synap-core/backend#0",
+      "pr:Synap-core/backend",
+      "main:Synap-core/backend",
+      "job:kit-h",
+      "",
+      12,
+      null,
+    ]) {
+      expect(parseReleaseOn(bad)).toBeNull();
+    }
+    expect(releaseOnOf({ releaseOn: "pr:Synap-core/backend#12" })).toBe(PR);
+    expect(releaseOnOf({ releaseOn: "nope" })).toBeNull();
+    expect(releaseOnOf(null)).toBeNull();
+  });
+
+  it("the door's compact form `<session id>:pr:<owner/name>#<n>`", () => {
+    expect(parseSessionBlockerRef(ID)).toEqual({ id: ID, releaseOn: null });
+    expect(parseSessionBlockerRef(`${ID}:pr:Synap-core/backend#12`)).toEqual({
+      id: ID,
+      releaseOn: PR,
+    });
+    expect(parseSessionBlockerRef(`${ID}:pr:backend#12`)).toBeNull();
+    expect(parseSessionBlockerRef(`${ID}:`)).toBeNull();
+  });
+
+  it("says what it waits on, and that the PR closed", () => {
+    expect(releaseOnWords(PR)).toBe("waits on backend#12 merging");
+    expect(releaseOnWords(PR, true)).toBe(
+      "backend#12 was closed without merging"
+    );
+  });
+
+  // Rules out "a releaseOn edge is cleared by its blocker delivering" (the
+  // rule every other edge follows) and "a replacement takes it over".
+  it("holds while live whatever its blocker did; dropped once its PR closed unmerged", () => {
+    const edge = { ...dep("session", "a", "session", "b"), releaseOn: PR };
+    const delivered = states({ "session:b": { status: "closed" } });
+    expect(
+      deriveOpenBlockers({ kind: "session", id: "a" }, [edge], delivered)
+    ).toEqual([
+      {
+        kind: "session",
+        id: "b",
+        hidden: false,
+        dropped: false,
+        status: "closed",
+        releaseOn: PR,
+      },
+    ]);
+    // The same edge without its PR: the delivered blocker clears it.
+    expect(
+      deriveOpenBlockers(
+        { kind: "session", id: "a" },
+        [dep("session", "a", "session", "b")],
+        delivered
+      )
+    ).toEqual([]);
+    const replaced = [edge, rep("session", "c", "session", "b")];
+    expect(
+      deriveOpenBlockers(
+        { kind: "session", id: "a" },
+        replaced,
+        states({ "session:b": { status: "failed" }, "session:c": {} })
+      )
+    ).toMatchObject([{ id: "b", dropped: false, releaseOn: PR }]);
+    expect(
+      deriveOpenBlockers(
+        { kind: "session", id: "a" },
+        [{ ...edge, releaseClosed: true }],
+        delivered
+      )
+    ).toMatchObject([{ id: "b", dropped: true, releaseOn: PR }]);
   });
 });

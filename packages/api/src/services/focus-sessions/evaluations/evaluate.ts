@@ -45,6 +45,7 @@ import {
 } from "@synap/playbooks";
 import { deriveSlotKeys } from "../slot-keys.js";
 import { loadSessionProcess } from "@synap/jobs/utils/session-process.js";
+import { BACKFILL_GRADE_EVIDENCE } from "@synap/jobs/utils/playbook-scorecard.js";
 import {
   isJudgeRequestRefused,
   judgeSessionCriteria,
@@ -69,7 +70,8 @@ import {
   checkGateFailing,
 } from "../../playbooks/stage-gate.js";
 import {
-  MAX_NON_HUMAN_ATTEMPTS,
+  CLIPPED_MATERIAL_EVIDENCE,
+  criterionAttempts,
   criterionExhaustedNews,
   escalateFailingCriteria,
   listSessionEvaluations,
@@ -131,7 +133,16 @@ export interface EvaluateSessionParams {
    * gate nor advances the step (that would advance twice in one move).
    */
   asGateCheck?: boolean;
+  /** Mark the judge's grades as given late to an old run ({@link BACKFILL_GRADE_EVIDENCE}). */
+  backfill?: boolean;
 }
+
+/**
+ * The most criteria one judge call takes: the IS refuses more (its
+ * `JudgeCriteriaRequestSchema`, `criteria.max(12)`), while a session stores up
+ * to 24 (`MAX_STORED_SESSION_CRITERIA`).
+ */
+export const JUDGE_CRITERIA_PER_CALL = 12;
 
 export interface CriterionRunOutcome {
   key: string;
@@ -163,7 +174,7 @@ export function pendingCriteria(
   criteria: SessionCriterion[],
   rows: readonly Pick<
     SessionEvaluationRow,
-    "criterionKey" | "evaluatorKind" | "verdict"
+    "criterionKey" | "evaluatorKind" | "verdict" | "evidence"
   >[],
   latest: readonly Pick<SessionEvaluationRow, "criterionKey" | "verdict">[]
 ): SessionCriterion[] {
@@ -173,7 +184,7 @@ export function pendingCriteria(
     if (current.get(c.key) === "pass") return false;
     const mine = rows.filter((r) => r.criterionKey === c.key);
     if (mine.some((r) => r.evaluatorKind === "human")) return false;
-    return mine.length < MAX_NON_HUMAN_ATTEMPTS;
+    return criterionAttempts(mine).spentBy === null;
   });
 }
 
@@ -294,7 +305,10 @@ export async function evaluateSession(
   for (const [key, reason] of notReached) {
     results.push({ key, status: "skipped", reason });
   }
-  const exhausted: SessionCriterion[] = [];
+  const exhausted: Array<{
+    criterion: SessionCriterion;
+    by: "attempts" | "clipped";
+  }> = [];
   const record = async (
     c: SessionCriterion,
     verdict: EvaluationVerdict,
@@ -302,7 +316,9 @@ export async function evaluateSession(
       evaluatorId?: string | null;
       evidence?: Record<string, unknown>;
       rationale?: string;
-    }
+    },
+    /** Said with the recorded outcome (why this row did not spend an attempt). */
+    note?: string
   ) => {
     const out = await recordSessionEvaluation({
       sessionId,
@@ -313,10 +329,18 @@ export async function evaluateSession(
       evaluatorKind: c.check.kind,
       ...extra,
     });
-    if (out.status === "recorded" && out.exhausted) exhausted.push(c);
+    if (out.status === "recorded" && out.exhausted) {
+      exhausted.push({ criterion: c, by: out.exhaustedBy ?? "attempts" });
+    }
     results.push(
       out.status === "recorded"
-        ? { key: c.key, status: "recorded", verdict, escalated: false }
+        ? {
+            key: c.key,
+            status: "recorded",
+            verdict,
+            escalated: false,
+            ...(note ? { reason: note } : {}),
+          }
         : {
             key: c.key,
             status: "skipped",
@@ -449,7 +473,20 @@ export async function evaluateSession(
         const m = scoped ? material(MATERIAL_MAX, c) : shared;
         groups.set(m, [...(groups.get(m) ?? []), c]);
       }
-      for (const [first, group] of groups) {
+      const calls = [...groups].flatMap(([m, all]) =>
+        Array.from(
+          { length: Math.ceil(all.length / JUDGE_CRITERIA_PER_CALL) },
+          (_, i) =>
+            [
+              m,
+              all.slice(
+                i * JUDGE_CRITERIA_PER_CALL,
+                (i + 1) * JUDGE_CRITERIA_PER_CALL
+              ),
+            ] as const
+        )
+      );
+      for (const [first, group] of calls) {
         try {
           const judge = (m: string) =>
             judgeSessionCriteria(svc.endpoint, svc.serviceApiKey, {
@@ -484,6 +521,9 @@ export async function evaluateSession(
           // (the same fair budget and the same focus, not a blind cut) and
           // ask ONCE more. Any other failure, or a second refusal, is "the
           // judge could not run" below.
+          // The material the verdicts were given over: the retry's when the
+          // IS refused the first.
+          let sent = first;
           const judgement = await judge(first).catch((err: unknown) => {
             if (!isJudgeRequestRefused(err)) throw err;
             logger.warn(
@@ -493,10 +533,13 @@ export async function evaluateSession(
               },
               `IS refused the judge request; retrying with material capped at ${LEGACY_IS_MATERIAL_MAX}`
             );
-            return judge(
-              material(LEGACY_IS_MATERIAL_MAX, scoped ? group[0] : undefined)
+            sent = material(
+              LEGACY_IS_MATERIAL_MAX,
+              scoped ? group[0] : undefined
             );
+            return judge(sent);
           });
+          const clipped = isClippedMaterial(sent);
           const byKey = new Map(judgement.verdicts.map((v) => [v.key, v]));
           for (const c of group) {
             const v = byKey.get(c.key);
@@ -517,10 +560,30 @@ export async function evaluateSession(
               });
               continue;
             }
-            await record(c, v.verdict, {
-              evaluatorId: judgement.model,
-              rationale: v.rationale,
-            });
+            // `unmeasured` over a cut material: the judge could not see
+            // enough of the work, which is not a check of it. The row is
+            // kept (its rationale is the news) and marked, so it does not
+            // spend one of the agent's attempts (`criterionAttempts`).
+            const overClipped = clipped && v.verdict === "unmeasured";
+            await record(
+              c,
+              v.verdict,
+              {
+                evaluatorId: judgement.model,
+                rationale: v.rationale,
+                ...(overClipped || params.backfill
+                  ? {
+                      evidence: {
+                        ...(overClipped ? CLIPPED_MATERIAL_EVIDENCE : {}),
+                        ...(params.backfill ? BACKFILL_GRADE_EVIDENCE : {}),
+                      },
+                    }
+                  : {}),
+              },
+              overClipped
+                ? "The judge read cut material, so this unmeasured does not spend one of the agent's attempts."
+                : undefined
+            );
           }
         } catch (err) {
           results.push(...judgeCouldNotRun(sessionId, group, err));
@@ -536,7 +599,12 @@ export async function evaluateSession(
       await escalateFailingCriteria({ sessionId, userId })
     );
     for (const r of results) if (escalated.has(r.key)) r.escalated = true;
-  } else if (exhausted.length > 0 && session.channelId) {
+  } else if (
+    exhausted.length > 0 &&
+    session.channelId &&
+    // The news says the criterion stays with the agent: false once it ended.
+    !isTerminalSessionStatus(session.status)
+  ) {
     await postExhaustedNews(session.channelId, session.userId, exhausted);
   }
 
@@ -663,7 +731,10 @@ async function criteriaNotReached(
 async function postExhaustedNews(
   channelId: string,
   userId: string,
-  criteria: readonly SessionCriterion[]
+  criteria: ReadonlyArray<{
+    criterion: SessionCriterion;
+    by: "attempts" | "clipped";
+  }>
 ): Promise<void> {
   try {
     // Loaded on use: the messaging door pulls the room-question graph, which
@@ -672,7 +743,9 @@ async function postExhaustedNews(
       await import("../../messaging/post-message.js");
     await postChannelMessage({
       channelId,
-      content: criteria.map(criterionExhaustedNews).join("\n"),
+      content: criteria
+        .map((e) => criterionExhaustedNews(e.criterion, e.by))
+        .join("\n"),
       userId,
       role: "system",
     });

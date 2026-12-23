@@ -26,7 +26,6 @@
  * read" with Retry on the card that needs it, never a 0.
  */
 
-import { Button } from "@heroui/react";
 import { ChevronRight, CircleCheck, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -347,6 +346,8 @@ export interface CardState {
   /** `error`: the red "!" circle; `warning`: the amber triangle; else a dot in the tone. */
   mark: StatusKind | "error" | "warning";
   words: string;
+  /** Healthy: draw the mark only; the words stay for assistive tech. */
+  quiet?: boolean;
 }
 
 /**
@@ -381,7 +382,7 @@ export function SummaryCard({
   href?: string | null;
   loading?: boolean;
   /** The card's read failed: its words and Retry. */
-  failed?: { words: string; retry: string; onRetry: () => void } | null;
+  failed?: { words: string; onRetry: () => void } | null;
 }) {
   return (
     <div
@@ -409,18 +410,13 @@ export function SummaryCard({
           <div className="h-6 w-12 rounded bg-foreground/10 shimmer-pulse" />
         </div>
       ) : failed ? (
-        <div className="flex items-end justify-between gap-2 self-end">
-          <p className="text-[12px] text-status-down">{failed.words}</p>
-          <Button
-            size="sm"
-            variant="flat"
-            radius="md"
-            className="relative z-10 h-7"
-            onPress={failed.onRetry}
-          >
-            {failed.retry}
-          </Button>
-        </div>
+        <span className="relative z-10 self-end">
+          <ResourceRowError
+            compact
+            message={failed.words}
+            onRetry={failed.onRetry}
+          />
+        </span>
       ) : value !== null ? (
         <p className="self-end text-[20px] font-semibold leading-tight tabular-nums text-foreground sm:text-[22px]">
           {value}
@@ -490,7 +486,9 @@ export function StateMark({ state }: { state: CardState }) {
           aria-hidden
         />
       )}
-      <span className="truncate">{state.words}</span>
+      <span className={state.quiet ? "sr-only" : "truncate"}>
+        {state.words}
+      </span>
     </span>
   );
 }
@@ -523,7 +521,6 @@ export function NowCardView({
           value={null}
           failed={{
             words: t("card.failed"),
-            retry: t("card.retry"),
             onRetry: () => onRetry(body.retry),
           }}
         />
@@ -558,6 +555,8 @@ export function NowCardView({
               ? {
                   mark: TONE_KIND[body.tone],
                   words: body.count !== null ? caption : t(`tone.${body.tone}`),
+                  // Healthy with nothing to count: the dot says it.
+                  quiet: body.count === null && body.tone === "ok",
                 }
               : null
           }

@@ -6,8 +6,9 @@
  *
  * The root gate could not read `onboarding.startState`, so it opened Home
  * instead of guessing (`/home?start=unavailable`). The failure is shown here,
- * never a calm Home; "Try again" re-runs the gate at `/`. The band's other
- * states (progress, next steps, Continue setup) are slice B5's.
+ * never a calm Home; "Try again" re-runs the gate at `/`. While setup is
+ * due, "Continue setup" is the shell's line above every page
+ * (`components/continue-setup-line.tsx`), not a Home band.
  */
 
 import Link from "next/link";

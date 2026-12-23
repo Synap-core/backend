@@ -64,6 +64,7 @@ import {
   OWED_SLOT_CLAUSES,
   owedSlotPredicateIn,
   owedSlotWhere,
+  needsYouClassSince,
   needsYouSlotClassSql,
   SLOT_HAS_ASK_SQL,
   sessionAgentEventClocks,
@@ -74,6 +75,8 @@ import {
 import type { SQL } from "@synap/database";
 import {
   classifyOwedAsk,
+  foldedBehind,
+  withMoreLine,
   NEEDS_YOU_STOPPED_AFTER_MS,
   type NeedsYouFoldCounts,
   type NeedsYouSlotClass,
@@ -514,6 +517,14 @@ export function projectOwedSlots(
   for (const slot of outputs) {
     if (!slot || typeof slot !== "object") continue;
     if (!isOwedSlot(slot, outputs)) continue;
+    // THE rule's class, on the needs-you read. A slot it puts in NO list
+    // (folded under a head still asked, A5 and L6b; parked, A4 check 3) has
+    // no row: the SQL count gives it no class either
+    // (`needsYouSlotClassSql`), and a row with no class would be drawn in
+    // the headline (`owedSlotClassOf`), one card more than the count says
+    // (finding 70f4b9fd).
+    const needsYouClass = facts ? classifyOwedAsk(slot, facts, now) : undefined;
+    if (needsYouClass === null) continue;
     // The invariant (`owedSince` present IFF `owner === 'human'`) is enforced on
     // every write path, but this read must not INVENT a timestamp for a row that
     // predates it or was written around the doors: a slot with no stamp cannot
@@ -538,7 +549,9 @@ export function projectOwedSlots(
       ...(slot.blockedReason !== undefined
         ? { blockedReason: slot.blockedReason }
         : {}),
-      ...(slot.why !== undefined ? { why: slot.why } : {}),
+      // The current head of folded questions says how many wait behind it
+      // (A5), derived here on read so a promoted head says it too.
+      ...withFoldedLine(slot, outputs),
       owedSince,
       ...(slot.claimedDone !== undefined
         ? { claimedDone: slot.claimedDone }
@@ -555,9 +568,7 @@ export function projectOwedSlots(
       ...(slot.askedBy ? { askedBy: slot.askedBy } : {}),
       ...askCauseOf(slot),
       ...unblocksOf(slot),
-      ...(facts
-        ? { needsYouClass: classifyOwedAsk(slot, facts, now) ?? undefined }
-        : {}),
+      ...(needsYouClass ? { needsYouClass } : {}),
       ...(facts?.blocksOpenPr ? { blocksOpenPr: true as const } : {}),
       ...(slot.keptOwedAt ? { keptOwedAt: slot.keptOwedAt } : {}),
       ...(slot.laterUntil ? { laterUntil: slot.laterUntil } : {}),
@@ -566,6 +577,19 @@ export function projectOwedSlots(
     });
   }
   return owed;
+}
+
+/** `why`, plus the "+N more" line when folded questions wait behind it (A5). */
+function withFoldedLine(
+  slot: ExpectedOutput,
+  outputs: readonly ExpectedOutput[]
+): Pick<OwedSlot, "why"> {
+  const n = foldedBehind(
+    slot as unknown as Record<string, unknown>,
+    outputs as unknown as ReadonlyArray<Record<string, unknown>>
+  );
+  if (n === 0) return slot.why !== undefined ? { why: slot.why } : {};
+  return { why: withMoreLine(slot.why, n) };
 }
 
 /** The declared blocker trio, carried as stored (absent fields stay absent). */
@@ -708,10 +732,9 @@ export async function listOwedSlots(
         ]
       : [owedSlotOrder()];
 
-  // The needs-you lens reads each session's agent evidence from ONE grouped
-  // pass (`sessionAgentEventClocks`) over the PAGE, never per session (the
-  // events hypertable is not segmented by session) and never over every
-  // candidate. The page's ids are chosen ONCE, in a CTE with the page's own
+  // The needs-you lens reads each session's agent evidence ONCE for the PAGE
+  // (`sessionAgentEventClocks`), never per session or per slot and never
+  // over every candidate. The page's ids are chosen ONCE, in a CTE with the page's own
   // WHERE, order and limit (`ny_page`); the clocks and the page both read it.
   const pageIds = params.needsYouLens
     ? db.$with("ny_page").as(
@@ -723,10 +746,10 @@ export async function listOwedSlots(
           .limit(limit)
       )
     : undefined;
-  // The clocks feed only the rule's class (`projectOwedSlots`), so they read
-  // `events` and room posts since the stopped clock, as the count does: a
-  // constant time bound on the hypertable that never moves the class. Taken
-  // before the class's own clock, so it can only read MORE rows, never fewer.
+  // The clocks feed only the rule's class (`projectOwedSlots`), so they count
+  // agent events and room posts since the stopped clock, as the count does:
+  // an older one never moves the class. Taken before the class's own clock,
+  // so it can only see MORE, never less.
   const clocks = pageIds
     ? sessionAgentEventClocks(
         "focus_sessions",
@@ -738,6 +761,9 @@ export async function listOwedSlots(
         }
       )
     : undefined;
+  // The lens always has its clocks (`pageIds` is the lens); the class bound
+  // stands in for the type only.
+  const evidence = clocks ?? needsYouClassSince(params.now ?? new Date());
   const fields = {
     id: focusSessions.id,
     title: focusSessions.title,
@@ -754,10 +780,10 @@ export async function listOwedSlots(
           turnInFlight: drizzleSql<boolean>`${sessionTurnInFlightSql("focus_sessions")}`,
           lastAgentActivityAt: drizzleSql<
             Date | string | null
-          >`${sessionLastAgentActivitySql("focus_sessions", clocks)}`,
+          >`${sessionLastAgentActivitySql("focus_sessions", evidence)}`,
           lastAgentWorkAt: drizzleSql<
             Date | string | null
-          >`${sessionLastAgentWorkSql("focus_sessions", clocks)}`,
+          >`${sessionLastAgentWorkSql("focus_sessions", evidence)}`,
         }
       : {}),
   };
@@ -912,10 +938,9 @@ export async function countNeedsYouOwed(
       ? drizzleSql`focus_sessions.id = ANY(${uuidArrayParam(blockingIds)})`
       : drizzleSql`false`;
   // The owing ids are bound ONCE (`ny_owing`), read by the clocks and the
-  // slot pass. The clocks read `events` and room posts only since the
-  // stopped clock (a constant time bound on the hypertable): the class
-  // compares them with nothing older, so it never moves
-  // (`sessionAgentEventClocks` `since`, a session with no start excepted).
+  // slot pass. The clocks count agent events and room posts only since the
+  // stopped clock: the class compares them with nothing older, so it never
+  // moves (`sessionAgentEventClocks` `since`).
   const clocks = sessionAgentEventClocks(
     "focus_sessions",
     drizzleSql`SELECT ny_owing.id FROM ny_owing`,
@@ -1009,7 +1034,10 @@ async function stampOwedSlots(
       ).withBlockedThings(userId, slots)
     : slots;
   const named = await withAskerNames(placed);
-  if (!named.some((s) => s.ask?.lookedAt?.length)) return named;
+  // The hand-back's `show` is named by the same read (`looked-at.ts`).
+  if (!named.some((s) => s.ask?.lookedAt?.length || s.ask?.show?.length)) {
+    return named;
+  }
   const { resolveLookedAtForReader } = await import("./looked-at.js");
   return resolveLookedAtForReader(userId, named);
 }

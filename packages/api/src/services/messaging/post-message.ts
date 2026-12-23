@@ -7,28 +7,15 @@
  * REST `POST /threads/:id/messages` path uses a different hash input + pg-boss
  * autoRespond trigger, so it is intentionally NOT unified here.)
  *
- * ACKNOWLEDGMENT INTEGRITY (C1): a client-perceived failure while the insert LANDED
- * makes an agent re-emit the same post → a duplicate line, and — worse — a SECOND
- * agent turn. Two idempotency modes close this (see `write-door-idempotency.ts`):
- *   - EXPLICIT `idempotencyKey` → the message id is derived from it, so a retry
- *     collapses on the PRIMARY KEY (`ON CONFLICT DO NOTHING`). Caller-owned,
- *     window-less.
- *   - NO key → a short-window CONTENT-equality lookup ((channel, role, content,
- *     user) within `MESSAGE_DEDUP_WINDOW_MS`) catches the fast retry. Deliberately
- *     NARROW: identical message TEXT is a legitimate recurring event (an agent may
- *     honestly post "Done." twice), so this is a tight-window retry guard, NOT a
- *     forever content-hash. The window is why a legit repeat next hour is untouched.
- * On a duplicate hit the AI turn is NOT re-triggered (at-most-once external effect).
- * Both lookups are best-effort — a lookup hiccup degrades to a normal insert.
- *
- * TRIGGER-AI EXEMPTION: a post that TURNS THE AI ON (`triggerAI`) SKIPS the no-key
- * content lookup. Content-dedup cannot tell a landed-but-un-acked retry from a
- * genuinely-distinct turn (two "yes" answers to two agent questions inside the
- * window), and silently dropping a real turn is the worse, un-mitigable harm. Retry
- * safety for a triggering post therefore lives ONLY on the explicit `idempotencyKey`
- * path — a caller that needs at-most-once turn semantics passes a key.
+ * RETRIES: a tool call's retry is held by the write wrapper every MCP tool passes
+ * (`routers/mcp/write-receipt.ts`, `write_receipts`). What stays here is the
+ * EXPLICIT `idempotencyKey` → the message id is derived from it, so a retry
+ * collapses on the PRIMARY KEY (`ON CONFLICT DO NOTHING`); internal callers
+ * (seed-once, comments, process rooms) depend on it. On a duplicate hit the AI turn
+ * is NOT re-triggered (at-most-once external effect).
  */
 
+import type { ResolvedSessionPost } from "./session-post.js";
 import {
   ROUTE_CHOICE_META_KEY,
   SESSION_POST_META_KEY,
@@ -38,6 +25,7 @@ import {
 import { randomUUID } from "crypto";
 import type { SlotAsk } from "@synap/playbooks";
 import type { AskResolvesWhen } from "@synap-core/types/ask";
+import type { AskCost } from "@synap-core/types/ask/envelope";
 import { TRPCError } from "@trpc/server";
 import { isLikelyUUID } from "@synap-core/types/proposals";
 import {
@@ -49,19 +37,16 @@ import {
   MessageCategory,
   RoutedSource,
   computeMessageHash,
-  emitMessageEvent,
+  dispatchMessageEvent,
+  oweMessageEvent,
   and,
   eq,
-  isNull,
-  desc,
-  drizzleSql,
   focusSessions,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import {
   type WriteAckState,
   deterministicUuidFromKey,
-  idempotencyWindowSeconds,
 } from "../../utils/write-door-idempotency.js";
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
 import { notifyRoomPost } from "./notify-room-post.js";
@@ -70,16 +55,9 @@ import {
   roomPostMeta,
   type RoomPostKind,
 } from "./room-post-kind.js";
+import type { AutoRespondSkip } from "../../utils/trigger-auto-respond.js";
 
 const logger = createLogger({ module: "post-message" });
-
-/**
- * Retry window for the no-explicit-key content dedup. Short on purpose: a "failed"
- * call is retried within seconds, while a genuinely-repeated identical message
- * arrives much later — so a narrow window catches the retry without collapsing a
- * legitimate repeat.
- */
-export const MESSAGE_DEDUP_WINDOW_MS = 90 * 1000; // 90 seconds
 
 export interface PostChannelMessageParams {
   channelId: string;
@@ -163,6 +141,18 @@ export interface PostChannelMessageParams {
    */
   sessionPost?: SessionPostMeta;
   /**
+   * Decides the stamp's wake and root INSIDE the insert's transaction
+   * (`ResolvedSessionPost.settle`): the cap reads and the insert share one
+   * transaction and the pair lock. When given, it replaces `sessionPost`.
+   */
+  settleSessionPost?: ResolvedSessionPost["settle"];
+  /**
+   * A HOLDER WAKE note's mark (`messages.metadata.holderWake`): `pending`
+   * until the door reached the agent, then `woken`. SERVER-INTERNAL — written
+   * only by `wakeSessionHolder` (`wake-session-holder.ts`), never from a wire.
+   */
+  holderWake?: "pending";
+  /**
    * ⚠️ NOT written to `messages.sessionId`. That column FKs to `sessions` (the
    * channel-scoped conversation-memory session), whereas `X-Session-Id` carries
    * a FOCUS session id — writing one into the other violates the FK and 500s the
@@ -173,6 +163,19 @@ export interface PostChannelMessageParams {
   sessionId?: string | null;
 }
 
+/**
+ * What `triggerAI` did (present only when the post asked for it): an agent
+ * turn queued, or why none started. Never a silent success: a GROUP room
+ * wakes an agent only when one is named, only a `user` message starts a turn,
+ * an idempotent replay starts nothing new.
+ */
+export type PostAiTurn =
+  | { status: "started" }
+  | {
+      status: "skipped";
+      reason: AutoRespondSkip | "not_a_user_message" | "duplicate_post";
+    };
+
 export interface PostChannelMessageResult {
   success: true;
   messageId: string;
@@ -181,6 +184,8 @@ export interface PostChannelMessageResult {
   ackState: WriteAckState;
   /** Present on a duplicate hit — the prior message id (same as `messageId`). */
   priorMessageId?: string;
+  /** With `triggerAI`: whether an agent turn started, or why not. */
+  aiTurn?: PostAiTurn;
   /**
    * An agent's `question` naming a `slotLabel`: what filing it ON the slot did
    * (`fileRoomQuestionOnSlot`) — `blocked` when the slot now carries the
@@ -197,6 +202,8 @@ export interface PostChannelMessageResult {
     warnings?: string[];
     /** ONE CARD PER QUESTION: the open card this question was filed on instead. */
     deduped?: { key: string | null; label: string; asked: string };
+    /** What asking cost (A9): open questions and asks today, against the soft caps. */
+    askCost?: AskCost;
   };
 }
 
@@ -338,6 +345,9 @@ async function fileSlotQuestion(
       ...("warnings" in filed && filed.warnings?.length
         ? { warnings: filed.warnings }
         : {}),
+      ...("askCost" in filed && filed.askCost
+        ? { askCost: filed.askCost }
+        : {}),
     };
   } catch (err) {
     logger.warn(
@@ -394,7 +404,9 @@ export async function postChannelMessage(
   // An agent's question ABOUT A SLOT must name a slot that exists, or nothing
   // is posted: posting it anyway left the ask attached to nothing
   // (`slot: unknown_label`, live 2026-10-22). See `room-question-slot.ts`.
-  if (agentUserId && params.kind === "question" && params.slotLabel?.trim()) {
+  // EVERY agent question, with a slot or without, meets the escalation stop
+  // (P11) here: dropping `slotLabel` is no way around it.
+  if (agentUserId && params.kind === "question") {
     const { checkRoomQuestionSlot } =
       await import("../focus-sessions/room-question-slot.js");
     const { roomQuestionSlotRefusal } =
@@ -404,6 +416,8 @@ export async function postChannelMessage(
         channelId,
         slotLabel: params.slotLabel,
         userId,
+        agentUserId,
+        ...(params.ask ? { ask: params.ask } : {}),
       }),
       params.slotLabel
     );
@@ -424,128 +438,106 @@ export async function postChannelMessage(
       ? params.idempotencyKey.trim()
       : undefined;
 
-  // ── Idempotency: resolve the message id + detect a prior write ──────────────
-  // Explicit key → deterministic id (PK-level idempotency). No key → best-effort
-  // short-window content lookup. A lookup failure must never block a real insert.
-  let msgId: string;
-  if (explicitKey) {
-    msgId = postedMessageIdFor(channelId, explicitKey);
-  } else if (triggerAI) {
-    // An AI-triggering post is a DELIBERATE invocation, not an accidental retry
-    // — never suppress it as a content-duplicate (a same-text message that turns
-    // the AI on would otherwise be swallowed and the turn dropped). Explicit-key
-    // idempotency still applies above; only the content-window guard is skipped.
-    msgId = randomUUID();
-  } else if (params.comment) {
-    // A COMMENT is keyed by its thread, which the content window cannot see:
-    // "Agreed" on two threads of one document within the window is two
-    // comments, not a retry (every thread shares the object room). Retry
-    // safety for a comment lives on the explicit `idempotencyKey` only.
-    msgId = randomUUID();
-  } else {
-    msgId = randomUUID();
-    try {
-      const [prior] = await db
-        .select({ id: messages.id })
-        .from(messages)
-        .where(
-          and(
-            eq(messages.channelId, channelId),
-            eq(messages.userId, userId),
-            eq(messages.role, roleEnum),
-            eq(messages.content, content),
-            isNull(messages.deletedAt),
-            // In-DB cutoff — a bound JS Date crashes postgres.js 3.4.8 on the pod
-            // image, and this lookup is best-effort so that would silently degrade
-            // to a duplicate insert. Compute the window in SQL instead.
-            drizzleSql`${messages.timestamp} >= now() - (${idempotencyWindowSeconds(MESSAGE_DEDUP_WINDOW_MS)}::int * interval '1 second')`
-          )
-        )
-        .orderBy(desc(messages.timestamp))
-        .limit(1);
-      if (prior) {
-        // A replayed question still files on its slot: the first post may have
-        // named a slot that did not exist yet, and dedup must not swallow the
-        // EFFECT along with the duplicate row. Filing is a re-stamp, so safe.
-        const slot = await fileSlotQuestion(params, prior.id);
-        return {
-          ...duplicateReceipt(prior.id, channelId),
-          ...(slot ? { slot } : {}),
-        };
-      }
-    } catch (err) {
-      // Best-effort — degrade to a normal insert rather than block a real write.
-      logger.warn(
-        { err, channelId },
-        "message dedup lookup failed — inserting"
-      );
-    }
-  }
+  // ── Idempotency: an EXPLICIT key derives the message id (PK-level, so a retry
+  // collapses on ON CONFLICT DO NOTHING; internal callers rely on it). A tool
+  // call's own retry is held by the write wrapper (`routers/mcp/write-receipt.ts`);
+  // this door keeps no content lookup of its own.
+  const msgId = explicitKey
+    ? postedMessageIdFor(channelId, explicitKey)
+    : randomUUID();
 
   const hash = computeMessageHash(msgId, content);
 
   // Insert. For the explicit-key path, ON CONFLICT DO NOTHING makes the retry a
   // no-op; an empty `returning` means the row already existed → duplicate-ignored.
-  const inserted = await db
-    .insert(messages)
-    .values({
-      id: msgId,
-      channelId,
-      role: roleEnum,
-      content,
+  // Keystone fact, owed with the insert (W-b): `message.sent`, in the
+  // insert's own transaction, ONLY when a NEW row landed (the conflict/no-op
+  // owes nothing). This is the MCP/programmatic post door
+  // (`synap_post_message`), so agent/API posts become facts too. No entityId
+  // lookup here (honest absence over a per-post query); the channel is the
+  // subject.
+  const { inserted, owed } = await db.transaction(async (tx) => {
+    const sessionPostStamp =
+      agentUserId && params.settleSessionPost
+        ? await params.settleSessionPost(tx, msgId)
+        : agentUserId
+          ? params.sessionPost
+          : undefined;
+    const inserted = await tx
+      .insert(messages)
+      .values({
+        id: msgId,
+        channelId,
+        role: roleEnum,
+        content,
+        userId,
+        // See `agentUserId` on the params type: without this an agent post is
+        // indistinguishable from its owner's. Hash-safe — `computeMessageHash`
+        // covers (id, content, previousHash) only.
+        authorType: authorTypeForPost({ role, agentUserId }),
+        // `routedSource` must accompany `routedTeammateId` — the UI resolver
+        // (`@synap-core/channels` room-adapters/message.ts:92) requires BOTH or it
+        // renders no attribution at all. DIRECT = this agent posted on its own
+        // behalf (not orchestrator-routed, not mention-summoned).
+        ...(agentUserId
+          ? {
+              routedTeammateId: agentUserId,
+              routedSource: RoutedSource.DIRECT,
+            }
+          : {}),
+        hash,
+        previousHash: "",
+        // The kind is PERSISTED, not only routed: the answer loop has to find
+        // "the agent's open question in this room" later. Agent posts only —
+        // `kind` is ignored on a human's post.
+        ...(agentUserId ||
+        params.comment?.anchor ||
+        params.routeChoice ||
+        params.holderWake
+          ? {
+              metadata: {
+                ...(params.holderWake ? { holderWake: params.holderWake } : {}),
+                ...(params.routeChoice
+                  ? { [ROUTE_CHOICE_META_KEY]: params.routeChoice }
+                  : {}),
+                ...(sessionPostStamp
+                  ? { [SESSION_POST_META_KEY]: sessionPostStamp }
+                  : {}),
+                ...(agentUserId
+                  ? {
+                      [ROOM_POST_META_KEY]: roomPostMeta(
+                        params.kind,
+                        params.slotLabel,
+                        params.providerConfirmationId
+                      ),
+                    }
+                  : {}),
+                ...(params.comment?.anchor
+                  ? { anchor: params.comment.anchor }
+                  : {}),
+              } as (typeof messages.$inferInsert)["metadata"],
+            }
+          : {}),
+        ...(params.comment
+          ? {
+              messageCategory: MessageCategory.COMMENT,
+              parentId: params.comment.parentId ?? null,
+            }
+          : {}),
+      })
+      .onConflictDoNothing({ target: messages.id })
+      .returning({ id: messages.id });
+    if (inserted.length === 0) return { inserted, owed: null };
+    const owed = await oweMessageEvent(tx, {
+      type: "message.sent",
       userId,
-      // See `agentUserId` on the params type: without this an agent post is
-      // indistinguishable from its owner's. Hash-safe — `computeMessageHash`
-      // covers (id, content, previousHash) only.
-      authorType: authorTypeForPost({ role, agentUserId }),
-      // `routedSource` must accompany `routedTeammateId` — the UI resolver
-      // (`@synap-core/channels` room-adapters/message.ts:92) requires BOTH or it
-      // renders no attribution at all. DIRECT = this agent posted on its own
-      // behalf (not orchestrator-routed, not mention-summoned).
-      ...(agentUserId
-        ? {
-            routedTeammateId: agentUserId,
-            routedSource: RoutedSource.DIRECT,
-          }
-        : {}),
-      hash,
-      previousHash: "",
-      // The kind is PERSISTED, not only routed: the answer loop has to find
-      // "the agent's open question in this room" later. Agent posts only —
-      // `kind` is ignored on a human's post.
-      ...(agentUserId || params.comment?.anchor || params.routeChoice
-        ? {
-            metadata: {
-              ...(params.routeChoice
-                ? { [ROUTE_CHOICE_META_KEY]: params.routeChoice }
-                : {}),
-              ...(agentUserId && params.sessionPost
-                ? { [SESSION_POST_META_KEY]: params.sessionPost }
-                : {}),
-              ...(agentUserId
-                ? {
-                    [ROOM_POST_META_KEY]: roomPostMeta(
-                      params.kind,
-                      params.slotLabel,
-                      params.providerConfirmationId
-                    ),
-                  }
-                : {}),
-              ...(params.comment?.anchor
-                ? { anchor: params.comment.anchor }
-                : {}),
-            } as (typeof messages.$inferInsert)["metadata"],
-          }
-        : {}),
-      ...(params.comment
-        ? {
-            messageCategory: MessageCategory.COMMENT,
-            parentId: params.comment.parentId ?? null,
-          }
-        : {}),
-    })
-    .onConflictDoNothing({ target: messages.id })
-    .returning({ id: messages.id });
+      channelId,
+      messageId: msgId,
+      data: { role },
+    });
+    return { inserted, owed };
+  });
+  await dispatchMessageEvent(owed);
 
   if (inserted.length === 0) {
     // Explicit-key retry (or a concurrent double-insert of the same derived id):
@@ -553,21 +545,19 @@ export async function postChannelMessage(
     // re-trigger (at-most-once external effect). The slot filing still runs:
     // it converges (a re-stamp), it is not an external effect.
     const slot = await fileSlotQuestion(params, msgId);
-    return { ...duplicateReceipt(msgId, channelId), ...(slot ? { slot } : {}) };
+    return {
+      ...duplicateReceipt(msgId, channelId),
+      ...(slot ? { slot } : {}),
+      ...(triggerAI
+        ? {
+            aiTurn: {
+              status: "skipped" as const,
+              reason: "duplicate_post" as const,
+            },
+          }
+        : {}),
+    };
   }
-
-  // Keystone fact write: append `message.sent` to the `events` log — reached
-  // ONLY when a NEW row landed (the conflict/no-op path returned above). This is
-  // the MCP/programmatic post door (`synap_post_message`), so agent/API posts
-  // become facts too. No entityId lookup here (honest absence over a per-post
-  // query); the channel is the subject.
-  await emitMessageEvent({
-    type: "message.sent",
-    userId,
-    channelId,
-    messageId: msgId,
-    data: { role },
-  });
 
   if (agentUserId) await claimRoomRun(channelId, agentUserId);
 
@@ -589,6 +579,7 @@ export async function postChannelMessage(
 
   const slot = await fileSlotQuestion(params, msgId);
 
+  let aiTurn: PostAiTurn | undefined;
   if (triggerAI) {
     const { emitChatEvent } =
       await import("../../utils/chat-realtime-broadcast.js");
@@ -624,15 +615,28 @@ export async function postChannelMessage(
     // true }` — reachable straight from the MCP `synap_post_message` tool, which
     // exposes both fields — makes an agent respond to an assistant message, i.e.
     // an agent can trigger a turn on its own (or another agent's) output.
+    // What happened is said back (`aiTurn`), never a silent success: the
+    // caller (an agent) learns that no turn started and why.
     if (roleEnum === MessageRole.USER) {
       const { triggerAutoRespond } =
         await import("../../utils/trigger-auto-respond.js");
-      await triggerAutoRespond({
+      const seen: { outcome?: PostAiTurn } = {};
+      const queued = await triggerAutoRespond({
         channelId,
         userMessageId: msgId,
         content,
         sourceUserId: userId,
+        report: (o) => {
+          seen.outcome = o;
+        },
       });
+      aiTurn =
+        seen.outcome ??
+        (queued
+          ? { status: "started" }
+          : { status: "skipped", reason: "enqueue_failed" });
+    } else {
+      aiTurn = { status: "skipped", reason: "not_a_user_message" };
     }
   }
 
@@ -642,5 +646,6 @@ export async function postChannelMessage(
     channelId,
     ackState: "applied",
     ...(slot ? { slot } : {}),
+    ...(aiTurn ? { aiTurn } : {}),
   };
 }

@@ -18,6 +18,8 @@ import type { ObjectLayerOp } from "./object.js";
 /** Which field holds the text that IS the object, per kind. */
 const OBJECT_TEXT_PATH: Readonly<Record<string, string>> = {
   skill: "body",
+  // A personality is the text agents wear (`instructions`).
+  personality: "instructions",
 };
 
 /**
@@ -58,16 +60,35 @@ export function fenceFrontMatter(text: string): string {
   return `\`\`\`yaml\n${m[1]}\n\`\`\`\n${rest ? `\n${rest}` : ""}`;
 }
 
+/** One run of changed blocks with no unchanged block between them: `[start, end)`. */
+export interface ChangeRunSpan {
+  start: number;
+  end: number;
+}
+
+/**
+ * Where a text changes: each maximal run of changed blocks, by position. A
+ * view draws a per-change control after each run, and a planner turns the same
+ * runs into edits, so both count the same changes.
+ */
+export function changeRunSpans(
+  lines: readonly { op: string }[]
+): ChangeRunSpan[] {
+  const spans: ChangeRunSpan[] = [];
+  let start = -1;
+  lines.forEach((line, i) => {
+    if (line.op === "same") {
+      if (start !== -1) spans.push({ start, end: i });
+      start = -1;
+    } else if (start === -1) start = i;
+  });
+  if (start !== -1) spans.push({ start, end: lines.length });
+  return spans;
+}
+
 /** How many places a text changes: each run of changed blocks is one. */
 export function changeRuns(lines: readonly { op: string }[]): number {
-  let runs = 0;
-  let inRun = false;
-  for (const line of lines) {
-    const changed = line.op !== "same";
-    if (changed && !inRun) runs += 1;
-    inRun = changed;
-  }
-  return runs;
+  return changeRunSpans(lines).length;
 }
 
 /**

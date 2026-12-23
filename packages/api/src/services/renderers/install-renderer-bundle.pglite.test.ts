@@ -142,8 +142,12 @@ import {
 } from "@synap/database/schema";
 import { officialContentHash } from "@synap/jobs/workers/marketplace-source-verify.js";
 import {
+  CELL_BRIDGE_DECLARED_MAX,
+  CELL_BRIDGE_READ_OPS,
+  RENDERER_BUNDLE_DECLARED_READS_MAX,
   cellDeclaresInput,
   cellPresentation,
+  storedDeclaredReads,
 } from "@synap-core/types/cell-bridge";
 import {
   installRendererBundle,
@@ -151,6 +155,7 @@ import {
   RENDERER_BUNDLE_HASH_MISMATCH,
   RENDERER_BUNDLE_INSTALL_RACED,
   RENDERER_BUNDLE_INVALID,
+  RENDERER_BUNDLE_LAB_ONLY,
   RENDERER_BUNDLE_REQUIRES_UNMET,
   RENDERER_BUNDLE_ROOM_NOT_SYNAP,
   installedRendererBundlePart,
@@ -169,6 +174,12 @@ import {
   readRendererHostModules,
   readRendererStatus,
 } from "./read-renderer-bundle.js";
+import { installCellFromDefinition } from "../cells/install-cell-from-definition.js";
+import {
+  resolvePackFallback,
+  subjectContentType,
+} from "@synap-core/types/renderables";
+import { resolveObjectRenderer } from "@synap-core/types/renderer-resolution";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const M0436 = readFileSync(
@@ -797,6 +808,48 @@ describe("kept versions (D7) and requirements", () => {
       installRendererBundle(met, opts("v-z"))
     ).resolves.toMatchObject({ version: "v-z" });
   });
+
+  it("a bundle whose read ops are over a hand-written declaration's 50 and within the read ceiling installs, every cell declaring them all (finding cc552a04)", async () => {
+    // Synap's own bundle reached 62 read ops; every pod refused it with
+    // "`reads` holds at most 50 entries." A bundle's declaration is the set
+    // of read ops it calls: it is held to the read ceiling's size instead.
+    const readOps = Object.keys(CELL_BRIDGE_READ_OPS);
+    expect(RENDERER_BUNDLE_DECLARED_READS_MAX).toBe(readOps.length);
+    expect(readOps.length).toBeGreaterThan(CELL_BRIDGE_DECLARED_MAX + 5);
+    const many = readOps.slice(0, CELL_BRIDGE_DECLARED_MAX + 5);
+    const def = { ...bundle(), requires: { bridgeOps: many } };
+    await expect(
+      installRendererBundle(def, opts("v-many"))
+    ).resolves.toMatchObject({ version: "v-many" });
+    const rows = (
+      await h.client!.query<{ reads: unknown }>(
+        `select reads from widget_definitions`
+      )
+    ).rows;
+    expect(rows.length).toBe(def.cells.length);
+    for (const row of rows) {
+      // Stored whole, and the frame read door reads every one of them back
+      // (a list it could not parse would refuse every read).
+      const declared = storedDeclaredReads(row.reads) ?? [];
+      expect(declared.map((r) => r.op).sort()).toEqual([...many].sort());
+    }
+
+    // The whole ceiling installs too; an op outside it is still refused.
+    await expect(
+      installRendererBundle(
+        { ...bundle(), requires: { bridgeOps: readOps } },
+        opts("v-all")
+      )
+    ).resolves.toMatchObject({ version: "v-all" });
+    expect(
+      reasonOf(
+        await installRendererBundle(
+          { ...bundle(), requires: { bridgeOps: [...many, "pods.teleport"] } },
+          opts("v-out")
+        ).catch((e) => e)
+      )
+    ).toBe(RENDERER_BUNDLE_REQUIRES_UNMET);
+  });
 });
 
 describe("the reads", () => {
@@ -1043,6 +1096,35 @@ describe("kit layers and the live room (frame contract v6)", () => {
     ).toEqual([{ op: "document.room" }, { op: "act" }]);
   });
 
+  it("off a lab a preview declaring a room or person-acting cell is refused as a lab preview, nothing written", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "");
+    for (const op of ["document.room", "chat.send", "act"]) {
+      const err = await installRendererBundle(layered([{ op }]), {
+        userId: "user-1",
+        source: "lab-preview",
+        version: "lab-preview-abc123",
+        labPreview: true,
+      }).catch((e) => e);
+      expect((err as { code?: string }).code).toBe("FORBIDDEN");
+      expect(reasonOf(err)).toBe(RENDERER_BUNDLE_LAB_ONLY);
+    }
+    expect(
+      await count(`select count(*)::int as n from widget_definitions`)
+    ).toBe(0);
+    vi.unstubAllEnvs();
+  });
+
+  it("a forged lab-preview source without the lab flag cannot join a room, even on a lab", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "1");
+    const err = await installRendererBundle(layered([{ op: "chat.send" }]), {
+      userId: "user-1",
+      source: "lab-preview",
+      version: "lab-preview-abc123",
+    }).catch((e: unknown) => e);
+    expect(reasonOf(err)).toBe(RENDERER_BUNDLE_ROOM_NOT_SYNAP);
+    vi.unstubAllEnvs();
+  });
+
   it("a channel's send (chat.send, frame contract 34) is stored from Synap and refused from any other source, nothing written", async () => {
     const err = await installRendererBundle(layered([{ op: "chat.send" }]), {
       userId: "user-1",
@@ -1069,6 +1151,54 @@ describe("kit layers and the live room (frame contract v6)", () => {
         (r) => r.type_key === "cell:synap-renderers:document"
       )?.writes
     ).toEqual([{ op: "chat.send" }]);
+  });
+
+  it("a channel's read mark (chat.markRead, frame contract 37) is stored from Synap and refused from any other source, nothing written", async () => {
+    const err = await installRendererBundle(
+      layered([{ op: "chat.markRead" }]),
+      { userId: "user-1", source: "acme", version: "1.1.0" }
+    ).catch((e: unknown) => e);
+    expect((err as { code?: string }).code).toBe("FORBIDDEN");
+    expect(reasonOf(err)).toBe(RENDERER_BUNDLE_ROOM_NOT_SYNAP);
+    expect((err as { cause?: { cells?: string[] } }).cause?.cells).toEqual([
+      "document",
+    ]);
+    expect(
+      await count(`select count(*)::int as n from widget_definitions`)
+    ).toBe(0);
+    // From Synap: stored on the cell, where the host reads it
+    // (`cellMayMarkRead`) before it marks the page's channel read.
+    await installRendererBundle(
+      layered([{ op: "chat.send" }, { op: "chat.markRead" }]),
+      { userId: "user-1", source: "synap", version: "1.1.0" }
+    );
+    expect(
+      (await cellRows()).find(
+        (r) => r.type_key === "cell:synap-renderers:document"
+      )?.writes
+    ).toEqual([{ op: "chat.send" }, { op: "chat.markRead" }]);
+  });
+
+  it("a frame's dictation (dictate, frame contract 57) is stored from Synap and refused from any other source, nothing written", async () => {
+    const err = await installRendererBundle(layered([{ op: "dictate" }]), {
+      userId: "user-1",
+      source: "acme",
+      version: "1.1.0",
+    }).catch((e: unknown) => e);
+    expect((err as { code?: string }).code).toBe("FORBIDDEN");
+    expect(reasonOf(err)).toBe(RENDERER_BUNDLE_ROOM_NOT_SYNAP);
+    expect(
+      await count(`select count(*)::int as n from widget_definitions`)
+    ).toBe(0);
+    await installRendererBundle(
+      layered([{ op: "chat.send" }, { op: "dictate" }]),
+      { userId: "user-1", source: "synap", version: "1.1.0" }
+    );
+    expect(
+      (await cellRows()).find(
+        (r) => r.type_key === "cell:synap-renderers:document"
+      )?.writes
+    ).toEqual([{ op: "chat.send" }, { op: "dictate" }]);
   });
 
   it("a declared write outside the ceilings is refused as invalid, nothing written", async () => {
@@ -1440,6 +1570,94 @@ describe("declared reads: the bundle's read ops", () => {
     ]);
   });
 
+  // Review of the renderers wave (oversights #2, founder default): a
+  // conversation is read only by Synap's own renderers, as chat.send.
+  it("a conversation's reads (chat.channel / messages / members) install from Synap and are refused from any other source, nothing written", async () => {
+    const chatting = {
+      ...bundle(),
+      requires: {
+        bridgeOps: ["entities.get", "chat.messages", "chat.members"],
+      },
+    };
+    const err = await installRendererBundle(chatting, {
+      userId: "user-1",
+      source: "acme",
+      version: "1.0.0",
+    }).catch((e: unknown) => e);
+    expect((err as { code?: string }).code).toBe("FORBIDDEN");
+    expect(reasonOf(err)).toBe(RENDERER_BUNDLE_ROOM_NOT_SYNAP);
+    expect((err as { cause?: { reads?: string[] } }).cause?.reads).toEqual([
+      "chat.members",
+      "chat.messages",
+    ]);
+    expect(
+      await count(`select count(*)::int as n from widget_definitions`)
+    ).toBe(0);
+    expect(await count(`select count(*)::int as n from renderer_bundles`)).toBe(
+      0
+    );
+    // The same bundle without them installs from that source.
+    await installRendererBundle(
+      { ...bundle(), requires: { bridgeOps: ["entities.get"] } },
+      { userId: "user-1", source: "acme", version: "1.0.0" }
+    );
+    expect(
+      await count(`select count(*)::int as n from widget_definitions`)
+    ).toBe(2);
+    // From Synap: stored as the cells' declared reads.
+    await installRendererBundle(chatting, {
+      userId: "user-1",
+      source: "synap",
+      version: "1.0.1",
+    });
+    const reads = [
+      { op: "chat.members" },
+      { op: "chat.messages" },
+      { op: "entities.get" },
+    ];
+    expect(await readsOf()).toEqual([
+      { type_key: "cell:synap-renderers:board", reads },
+      { type_key: "cell:synap-renderers:entity-card", reads },
+    ]);
+  });
+
+  it("the room's @ / # and its search (chat.mentionables, chat.search, frame contract 37) install only from Synap", async () => {
+    const roomReads = {
+      ...bundle(),
+      requires: {
+        bridgeOps: ["chat.mentionables", "chat.search", "entities.get"],
+      },
+    };
+    const err = await installRendererBundle(roomReads, {
+      userId: "user-1",
+      source: "acme",
+      version: "1.0.0",
+    }).catch((e: unknown) => e);
+    expect((err as { code?: string }).code).toBe("FORBIDDEN");
+    expect(reasonOf(err)).toBe(RENDERER_BUNDLE_ROOM_NOT_SYNAP);
+    expect((err as { cause?: { reads?: string[] } }).cause?.reads).toEqual([
+      "chat.mentionables",
+      "chat.search",
+    ]);
+    expect(
+      await count(`select count(*)::int as n from widget_definitions`)
+    ).toBe(0);
+    await installRendererBundle(roomReads, {
+      userId: "user-1",
+      source: "synap",
+      version: "1.0.0",
+    });
+    const reads = [
+      { op: "chat.mentionables" },
+      { op: "chat.search" },
+      { op: "entities.get" },
+    ];
+    expect(await readsOf()).toEqual([
+      { type_key: "cell:synap-renderers:board", reads },
+      { type_key: "cell:synap-renderers:entity-card", reads },
+    ]);
+  });
+
   it("a bundle that declares no bridge ops: its cells read nothing (never undeclared)", async () => {
     await installRendererBundle(bundle(), {
       userId: "user-1",
@@ -1551,6 +1769,18 @@ describe("declared presentation: a control cell is shown directly", () => {
     ).toBe("content");
   });
 
+  it("stores a page cell's presentation too (frame contract 37: the cell IS the object's page)", async () => {
+    await installRendererBundle(declaring("page"), opts);
+    const config = await configOf(CARD);
+    expect(config).toEqual({ presentation: "page" });
+    expect(cellPresentation({ defaultConfig: config })).toBe("page");
+  });
+
+  it("content is the default: never stored", async () => {
+    await installRendererBundle(declaring("content"), opts);
+    expect(await configOf(CARD)).toEqual({});
+  });
+
   it("an update that drops the declaration drops it from the cell", async () => {
     await installRendererBundle(declaring("control"), opts);
     await installRendererBundle(bundle(), { ...opts, version: "1.0.1" });
@@ -1642,5 +1872,232 @@ describe("installRendererBundle: one hash, and where the time goes", () => {
     expect(Object.keys(h.logs[0]!.obj.phasesMs as object)).not.toContain(
       "writes"
     );
+  });
+});
+
+// ─── A cell made for the command bar (founder, 16 Dec 2026, finding eb0ffc6e) ─
+// The pod keeps a cell's contentKind `command-bar` (and `document`) instead of
+// folding it into `widget`, so the bar a person binds can win over the
+// bundle's: the one resolution draws a bound bar only when the INSTALLED cell's
+// contentKind is `command-bar`. Everything below reads the installed list the
+// way every host does, through `readRendererStatus` over the real rows.
+describe("a cell made for the command bar keeps its kind", () => {
+  const BAR =
+    'import { Card } from "@synap/kit";\nexport default function Bar() { return null; }';
+  /** Today's bundle plus its command bar, named in `defaults["command-bar"]`. */
+  function withBar() {
+    const def = bundle();
+    return {
+      ...def,
+      cells: [
+        ...def.cells,
+        {
+          key: "command-bar",
+          name: "Command bar",
+          code: BAR,
+          sha256: sha(BAR),
+          contentKind: "command-bar",
+          kitImports: ["Card"],
+        },
+      ],
+      defaults: { ...def.defaults, "command-bar": "command-bar" },
+    };
+  }
+  const BUNDLE_BAR = "cell:synap-renderers:command-bar";
+  const SPACE = "11111111-1111-4111-8111-111111111111";
+  const PERSON_BAR = "cell:acme:palette";
+  const kindOf = async (typeKey: string) =>
+    (
+      await h.client!.query<{ content_kind: string }>(
+        `select content_kind from widget_definitions where type_key = $1`,
+        [typeKey]
+      )
+    ).rows[0]?.content_kind;
+  const opts = { userId: "user-1", source: "synap", version: "1.0.0" };
+
+  it("the install keeps `command-bar` on the row and in renderers.status", async () => {
+    await installRendererBundle(withBar(), opts);
+    expect(await kindOf(BUNDLE_BAR)).toBe("command-bar");
+    const status = await readRendererStatus({ workspaceId: null });
+    expect(status.installed.find((c) => c.key === BUNDLE_BAR)).toEqual({
+      key: BUNDLE_BAR,
+      runtime: "frame",
+      contentKind: "command-bar",
+      viewTypes: [],
+    });
+  });
+
+  it("the next install corrects a bar a pod stored as `widget` before the kind existed", async () => {
+    await installRendererBundle(withBar(), opts);
+    // The live state of every pod that installed its bundle before 16 Dec 2026.
+    await h.client!.exec(
+      `update widget_definitions set content_kind = 'widget' where type_key = '${BUNDLE_BAR}'`
+    );
+    expect(await kindOf(BUNDLE_BAR)).toBe("widget");
+    await installRendererBundle(withBar(), { ...opts, version: "1.0.1" });
+    expect(await kindOf(BUNDLE_BAR)).toBe("command-bar");
+  });
+
+  it("a bar a person binds wins over the bundle's, on the stored shape", async () => {
+    await installRendererBundle(withBar(), opts);
+    // A person installs their own palette cell for the bar in their space,
+    // through the cell install door (Hub /cells/install, packages/apply):
+    // the kind it declares is stored only when the pod knows it.
+    await installCellFromDefinition({
+      definition: {
+        key: "palette",
+        code: BAR,
+        contentKind: "command-bar",
+        rendererType: "frame",
+      },
+      name: "Palette",
+      packageSlug: "acme",
+      cellKey: "palette",
+      workspaceId: SPACE,
+      userId: "person-1",
+    });
+    expect(await kindOf(PERSON_BAR)).toBe("command-bar");
+
+    const status = await readRendererStatus({ workspaceId: SPACE });
+    const subject = { kind: "host-slot", slot: "command-bar" } as const;
+    const installed = (key: string) =>
+      status.installed.find((c) => c.key === key);
+    const fallback =
+      resolvePackFallback({
+        contentType: subjectContentType(subject),
+        packs: status.packs,
+        choices: status.choices,
+        installed,
+      })?.ref ?? "builtin";
+    expect(fallback).toEqual({ kind: "cell", cellKey: BUNDLE_BAR, props: {} });
+    const resolve = (bound: string | null) =>
+      resolveObjectRenderer({
+        subject,
+        // The bindings read's answer for a host slot: its `detail` slot is
+        // stored under `entity-detail` (SLOT_TO_CONTENT_KIND), `default` when
+        // nothing is bound.
+        effective: {
+          state: "ok",
+          result: bound
+            ? {
+                "entity-detail": { kind: "cell", cellKey: bound, props: {} },
+                sources: { "entity-detail": "workspace" },
+              }
+            : {
+                "entity-detail": { kind: "builtin" },
+                sources: { "entity-detail": "default" },
+              },
+        },
+        installed,
+        host: { localFallback: () => fallback },
+      });
+
+    expect(resolve(PERSON_BAR)).toEqual({
+      kind: "cell",
+      ref: { kind: "cell", cellKey: PERSON_BAR, props: {} },
+      via: "binding",
+      readFailed: false,
+    });
+    // Nothing bound: the bundle's bar.
+    expect(resolve(null)).toMatchObject({
+      kind: "cell",
+      ref: { cellKey: BUNDLE_BAR },
+      via: "host-fallback",
+    });
+    // The same palette stored as `widget` (the fold) never wins: the bundle's.
+    await h.client!.exec(
+      `update widget_definitions set content_kind = 'widget' where type_key = '${PERSON_BAR}'`
+    );
+    const folded = await readRendererStatus({ workspaceId: SPACE });
+    expect(
+      resolveObjectRenderer({
+        subject,
+        effective: {
+          state: "ok",
+          result: {
+            "entity-detail": { kind: "cell", cellKey: PERSON_BAR, props: {} },
+            sources: { "entity-detail": "workspace" },
+          },
+        },
+        installed: (key) => folded.installed.find((c) => c.key === key),
+        host: { localFallback: () => fallback },
+      })
+    ).toMatchObject({ ref: { cellKey: BUNDLE_BAR }, via: "host-fallback" });
+  });
+});
+
+describe("installRendererBundle as a lab preview (UI loop D1)", () => {
+  const preview = (def: unknown) =>
+    installRendererBundle(def, {
+      userId: "user-1",
+      source: "lab-preview",
+      version: "lab-preview-abc123",
+      labPreview: true,
+    });
+
+  it("is refused on a pod that is not a lab, nothing written", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "");
+    const err = await preview(bundle()).catch((e) => e);
+    expect(reasonOf(err)).toBe(RENDERER_BUNDLE_LAB_ONLY);
+    expect((err as { code?: string }).code).toBe("FORBIDDEN");
+    expect(await count(`select count(*)::int as n from renderer_bundles`)).toBe(
+      0
+    );
+    expect(
+      await count(`select count(*)::int as n from widget_definitions`)
+    ).toBe(0);
+    vi.unstubAllEnvs();
+  });
+
+  it("on a lab installs the bundle, marked lab-preview", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "1");
+    const out = await preview(bundle());
+    expect(out.version).toBe("lab-preview-abc123");
+    const row = await h.client!.query<{ source: string; version: string }>(
+      `select source, version from renderer_bundles where slug = 'synap-renderers'`
+    );
+    expect(row.rows[0]).toEqual({
+      source: "lab-preview",
+      version: "lab-preview-abc123",
+    });
+    vi.unstubAllEnvs();
+  });
+
+  it("on a lab still refuses a source that does not match its sha256", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "1");
+    const def = bundle();
+    def.hostModules.kit = {
+      ...def.hostModules.kit,
+      source: "export const Card = () => 1; export const Board = () => null;",
+    };
+    const err = await preview(def).catch((e) => e);
+    expect(reasonOf(err)).toBe(RENDERER_BUNDLE_HASH_MISMATCH);
+    expect(await count(`select count(*)::int as n from renderer_bundles`)).toBe(
+      0
+    );
+    const cellDef = bundle();
+    cellDef.cells[0] = {
+      ...cellDef.cells[0]!,
+      code: cellDef.cells[0]!.code + "\n// x",
+    };
+    const err2 = await preview(cellDef).catch((e) => e);
+    expect(reasonOf(err2)).toBe(RENDERER_BUNDLE_HASH_MISMATCH);
+    vi.unstubAllEnvs();
+  });
+
+  it("a later official install replaces the preview (the normal sync's path)", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "1");
+    await preview(bundle());
+    const out = await installRendererBundle(bundle(), {
+      userId: "user-1",
+      source: "synap",
+      version: "1.0.0",
+    });
+    expect(out.previousVersion).toBe("lab-preview-abc123");
+    const row = await h.client!.query<{ source: string; version: string }>(
+      `select source, version from renderer_bundles where slug = 'synap-renderers'`
+    );
+    expect(row.rows[0]).toEqual({ source: "synap", version: "1.0.0" });
+    vi.unstubAllEnvs();
   });
 });

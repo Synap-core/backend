@@ -1,0 +1,53 @@
+{
+  "app/(admin)/audit/_lib/activity-section.tsx": {
+    "color": 1
+  },
+  "app/(admin)/components/url-tabs.tsx": {
+    "color": 4
+  },
+  "app/(admin)/components/view-switch.tsx": {
+    "radius": 1
+  },
+  "app/(admin)/keys/_lib/key-modals.tsx": {
+    "color": 1
+  },
+  "app/(admin)/review/_lib/issuer-review.tsx": {
+    "color": 1
+  },
+  "app/(admin)/security/_lib/issuers-section.tsx": {
+    "color": 1
+  },
+  "app/(admin)/security/_lib/secrets-section.tsx": {
+    "color": 1
+  },
+  "app/_lib/access/holder-stack.tsx": {
+    "radius": 1
+  },
+  "app/_lib/access/level-mark.tsx": {
+    "radius": 1
+  },
+  "app/_lib/brand/synap-mark.tsx": {
+    "color": 6
+  },
+  "app/_lib/object/provenance-chips.tsx": {
+    "radius": 1
+  },
+  "app/_lib/tool-install/settings-form.tsx": {
+    "radius": 2
+  },
+  "app/forbidden/page.tsx": {
+    "color": 1
+  },
+  "app/globals.css": {
+    "motion": 1
+  },
+  "app/login/sign-in-card.tsx": {
+    "color": 1
+  },
+  "app/setup/SetupForm.tsx": {
+    "color": 2
+  },
+  "app/start/StartIntentForm.tsx": {
+    "shadow": 1
+  }
+}

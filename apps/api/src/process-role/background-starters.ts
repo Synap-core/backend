@@ -440,31 +440,24 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // `focus_session.closed`, this reactor derives whether the last open
       // blocker just went away and files ONE `session.unblocked` notification.
       api.registerSessionUnblockReactor();
-      // Same close event: a child run working a step of another run (a stage
-      // that `uses` a playbook) hands its outputs to that step and moves the
-      // run on (`stage-child.ts`).
-      api.registerStageChildReactor();
-      // Same close event: a lane closed done hands its delivered outputs to
-      // its parent's slots of the same key, as refs; the parent never closes
-      // by it (`lane-rollup.ts`).
-      api.registerLaneRollupReactor();
+      // The owed run end and close of a session: its lead is woken when a
+      // lane's run ends blocked or failed or the lane ends, and a run that
+      // ended blocked on its person waits for the answer to wake it, each
+      // through a `wake_session` Wait (plan "One wake door", D1a, D4a).
+      api.registerSessionWakeReactor();
+      // (A child run working a step of another run settles that step on its
+      // own Wait now, `settle_stage_child`, registered with the Waits'
+      // effects below: W5a.)
+      // (A lane closed done meets its parent's output on a built-in rule
+      // now, `builtin:lane-delivers-to-parent`, its effect registered with
+      // the reactions' effects below: R5b.)
       // Same seam, entity writes: a `proposed` decision opens ONE owed ask
       // slot for the person; a decision resolved elsewhere retires it.
       api.registerDecisionAskReactor();
-      // Same seam: an item with a `repeat` closed (done or lost) queues its
-      // ONE next item (recurring items, time plan slice 11).
-      api.registerRepeatNextReactor();
-      // "Choose an agent" answered ⇒ the run that owed it is re-dispatched
-      // through the same executor path, idempotently.
-      api.registerAgentChoiceRedispatchReactor();
-      // A run nobody claimed was blocked by the run reaper ⇒ its person is
-      // asked; their answer starts it again, keeps waiting, or stops it.
-      api.registerRunBlockedReactors();
-      // The self-healing card's answer links each agent to its program (D10).
-      api.registerAgentTemplateAnswerReactor();
-      // The pod-care card's answer runs the fix the pod owner picked, one
-      // host action at a time (decision 9c39c3b4).
-      api.registerPodCareAnswerReactor();
+      // (A blocked run's question, and the answers to "Choose an agent",
+      // "Nobody started this run", the self-healing card and the pod-care
+      // card, go through the question kinds on built-in rules now, their
+      // effects registered with the reactions' effects below: R5c.)
       // Same two events (a run closed, a goal moved or its loop switched on):
       // the goal proposes its next run while a required criterion is unmet.
       api.registerGoalLoopReactor();
@@ -484,6 +477,19 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // A proposal's move that leaves an import run with every proposal
       // declined closes that run at once (`import-run-declined-reactor.ts`).
       api.registerImportRunDeclinedReactor();
+      // A fact that changes a needs-you row: one projection job (off unless
+      // the pod setting `needsYouProjection` is true).
+      api.registerNeedsYouProjectionReactor();
+      // A playbook run the pod ran has closed: one job grades its criteria.
+      api.registerEndedRunGradeReactor();
+      // An observation (`dev.*`, `ci.*`) owed by its door: its automation
+      // trigger (rate-limited) and the pod's own sweep of what it acts on.
+      // Only reactors that opt in hear an observation (plan c9b5b7ac D5a).
+      api.registerObservationReactors();
+      // A stored code-host delivery (`inbound_deliveries`, source
+      // `github-app`) is acted on from its row by this handler, in the door's
+      // inline attempt and in the sweeper's retries, whichever process runs it.
+      api.registerCodeHostDeliveryHandler();
       // The reactors @synap/jobs owns: they only enqueue (the worker runs
       // their jobs), and they must see the moves the API makes. Last, as
       // when the pg-boss workers starter registered them, so `all` keeps its
@@ -564,6 +570,26 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           "Failed to start pg-boss (non-fatal, side-effects will be unavailable)"
         );
       }
+    },
+  },
+  {
+    key: "outbox-owed-listener",
+    runsIn: ["all", "worker"],
+    phase: "listening",
+    detached: true,
+    why: "delivers an owed fact right after its commit (migration 0552 NOTIFY) instead of at the sweeper; its reactors register in this phase",
+    async start({ localMode, log }) {
+      if (localMode) return;
+      // Pollers-vs-push plan step 5: the ONE dispatcher of owed facts, on the
+      // background side (the sweeper's own). The claim keeps it exactly-once
+      // beside an inline dispatch and the sweeper, which stays the safety net.
+      const { startOutboxOwedListener } = await import("@synap/events");
+      startOutboxOwedListener().catch((err) => {
+        log.error(
+          { err },
+          "Outbox owed listener failed to start (non-fatal, the sweeper delivers)"
+        );
+      });
     },
   },
   {
@@ -782,6 +808,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         } = await import("@synap/jobs/workers/messaging-sync.js");
         const { registerSessionRecallRunner } =
           await import("@synap/jobs/workers/session-recall-worker.js");
+        const { registerEndedRunGrader } =
+          await import("@synap/jobs/workers/ended-run-grade-worker.js");
         const { registerGoalLoopSweeper, registerSessionLifecycleSweeper } =
           await import("@synap/jobs/workers/focus-session-reaper.js");
         const { registerInboundAttachmentIngestRunner } =
@@ -820,14 +848,21 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/workers/prompt-quality-cron.js");
         const { registerSessionRecapRunner } =
           await import("@synap/jobs/workers/session-recap.js");
+        const { registerNeedsYouProjector, registerNeedsYouShadowTick } =
+          await import("@synap/jobs/workers/needs-you-projection.js");
         const { registerSignalRouter } =
           await import("@synap/jobs/utils/proactive-post.js");
         const { registerSessionCloser, registerStoppedSessionStaler } =
           await import("@synap/jobs/utils/session-close.js");
         const { registerHoldResumeFollowUp, registerAiHeldGateRegrader } =
           await import("@synap/jobs/workers/hold-resume.js");
-        const { registerAskCloser, registerWaitEffect, regradeGateWaitEffect } =
-          await import("@synap/jobs/workers/waits.js");
+        const {
+          registerAskCloser,
+          registerTemplateCurrentReader,
+          registerWaitCoveragePass,
+          registerWaitEffect,
+          regradeGateWaitEffect,
+        } = await import("@synap/jobs/workers/waits.js");
         const { registerReactionEffect } =
           await import("@synap/jobs/utils/reaction-effects.js");
         const { registerReactionSource, registerReactionStateSource } =
@@ -896,12 +931,46 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // dual-run runs the judge once. Unfilled, the Wait stays
         // hold-resume's (`left_to_hold_resume`).
         registerWaitEffect("regrade_gate", regradeGateWaitEffect);
+        // A decision's timeout arm, on time (W5c): its Wait at `answerBy`
+        // settles it through the same door the hourly sweep uses (only the
+        // person's default decides; anything else reminds).
+        registerWaitEffect("settle_arms", api.decisionTimeoutWaitEffect);
+        // A child run that works a step of another run settles that step when
+        // it ends (W5a: its Wait, bound when it starts; it replaced the close
+        // reactor): outputs handed back, the run moved on, or `onFail` taken.
+        registerWaitEffect(
+          "settle_stage_child",
+          api.settleStageChildWaitEffect
+        );
+        // A `blocked_by` link releases itself when its blocker delivers
+        // (R3b: its Wait, bound with the link): the row stays, released with
+        // its reason. A blocker that ended without delivering keeps holding
+        // until the dependent re-plans. Unfilled, the Wait stays waiting.
+        registerWaitEffect("release_link", api.releaseLinkWaitEffect);
+        // THE wake door as a Wait's effect (plan "One wake door"): a Wait
+        // whose `then` is `wake_session` (a hold's `wake`, bound with the
+        // pause) wakes the session's holder through `wakeSessionHolder`,
+        // outside a transaction under the Wait's claim, so a crash after the
+        // resume no longer loses it. Unfilled, the Wait stays waiting.
+        registerWaitEffect("wake_session", api.wakeSessionWaitEffect);
+        // THE RECONCILER's effects and coverage pass (slice 3): a `moot:`
+        // proposal expires with its Wait's id on it (undoable), a stopped
+        // session is marked stale. Every type is OFF until `WAIT_COVERAGE`
+        // switches it on: off logs only, shadow records what it would do.
+        registerWaitEffect("close_proposal", api.closeProposalWaitEffect);
+        registerWaitEffect("stale_session", api.staleSessionWaitEffect);
+        registerWaitCoveragePass((now) => api.coverMootWaits(now));
         // A question's Wait (A7) closes it through THE slot door, in the
         // Wait's own transaction: its `resolvesWhen` happened (retired
         // `resolved`, never an answer written), or it lapsed back to the
         // agent. Unfilled, the Wait stays waiting (`effect_unavailable`).
         registerAskCloser((executor, input) =>
           api.closeAskOnWait(executor, input)
+        );
+        // A Wait on `template:<space>` reads template health, in every role
+        // (the question doors judge it at birth).
+        registerTemplateCurrentReader((workspaceId) =>
+          api.isSpaceTemplateCurrent(workspaceId)
         );
         // The payers' notice when the pulled AI availability changes.
         const { registerAiAvailabilityNotifier } =
@@ -934,6 +1003,22 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         registerReactionEffect(api.closeAskReactionEffect);
         registerReactionEffect(api.runFlowReactionEffect);
         registerReactionEffect(api.startPlaybookReactionEffect);
+        // Recurring items, the close half: a repeating thing closed gets its
+        // ONE next item (`builtin:closed-repeat-makes-next`, time plan slice
+        // 11), through the next-item door.
+        registerReactionEffect(api.createNextOccurrenceReactionEffect);
+        // The question kinds (R5c): a run nobody started asks its person
+        // (`builtin:blocked-run-asks-you`), and every answer reaches the
+        // kind that asked it (`builtin:answer-reaches-its-question`): the
+        // agent chosen re-dispatches the run, a blocked run's choice starts,
+        // keeps or stops it, the self-healing card links each agent, the
+        // pod-care card runs the fix the pod owner picked.
+        registerReactionEffect(api.askReactionEffect);
+        registerReactionEffect(api.routeAnswerReactionEffect);
+        // One card per cause (`builtin:ended-ask-settles-merged`,
+        // `builtin:ended-session-frees-merged`): the asks merged into one
+        // that ended are settled by it, or the next one becomes the card.
+        registerReactionEffect(api.settleMergedAsksReactionEffect);
         // The words of the notices built-in rules send (R5d): a session that
         // ENDED with required criteria still unmet is news its owner is told
         // once, on the phone (`builtin:ended-with-criteria-unmet-told`). The
@@ -993,6 +1078,7 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // Session recall (on start / the sweep floor) delegates to the
         // api-side runner — requested by session synap-68.
         registerSessionRecallRunner((d) => api.runSessionRecall(d));
+        registerEndedRunGrader((d) => api.gradeEndedRun(d));
         // The goal loop's hourly re-check (W4) rides the focus-session
         // reaper's tick: no scheduler of its own.
         registerGoalLoopSweeper(() => api.sweepGoalLoops());
@@ -1091,6 +1177,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           api.NotificationService.create(input)
         );
         registerSessionRecapRunner((input) => api.runSessionRecap(input));
+        registerNeedsYouProjector((fact) => api.projectNeedsYouFact(fact));
+        registerNeedsYouShadowTick(() => api.runNeedsYouShadowTick());
         registerSignalRouter((input) => api.routeSignal(input));
         // The 2-minute IS health cron used to only log a degraded verdict.
         // It now nudges the operator through the SAME connector-health door
@@ -1115,6 +1203,28 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
     phase: "listening",
     why: "once per boot of the background side: a split pod must not notify twice",
     async start({ boss, log }) {
+      // 0530: the agent identity index without the role replaces 0395's once
+      // no place holds two agents (the migration kept 0395's on a pod that
+      // had some; each is shown to its person as a roster cleanup item).
+      // Non-fatal and needs no pg-boss: the code works with either index.
+      void import("@synap/database")
+        .then(({ db, ensureAgentPlaceIndex }) => ensureAgentPlaceIndex(db))
+        .then((r) => {
+          if (r.state === "held")
+            log.warn(
+              { places: r.groups.length },
+              "0530: places still hold several agents of one program; the place index waits until one agent per place is kept"
+            );
+          else if (r.state === "busy")
+            log.warn(
+              "0530: the users table stayed locked; the agent place index swap tries again at the next boot"
+            );
+          else if (r.state === "swapped")
+            log.info("0530: the agent place index replaced 0395's");
+        })
+        .catch((err) =>
+          log.warn({ err }, "0530: the agent place index check failed")
+        );
       if (!boss.started) return;
       const { getBoss } = await import("@synap/jobs");
       const { MESSAGING_WEBHOOK_ENSURE_QUEUE } =

@@ -18,6 +18,8 @@
  *             agree), its readings, host actions and thresholds behind a
  *             disclosure. Host actions write a request the host engine takes
  *             (`requestAction`); the console never runs a host command.
+ *   paused    the old check of paused work (`holdResumeEvaluation`): one
+ *             switch, the pod's own judgement under it (`HoldResumeCard`).
  *
  * No bento is created or drawn here (decision 544dfb81).
  */
@@ -26,6 +28,7 @@ import { addToast } from "@heroui/react";
 import { useEffect } from "react";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { useT } from "../../../lib/i18n/locale-provider";
+import { usePodUpdates } from "../updates/_lib/use-pod-updates";
 import { trpc } from "../../../lib/trpc";
 import { bundleCellPlacement } from "../../_lib/bundle-cell/placement";
 import { PageHeader, PageShell } from "../components/page-header";
@@ -38,6 +41,7 @@ import {
 } from "./_lib/health-page-model";
 import { HealthSections } from "./_lib/health-sections";
 import { MachineSection } from "./_lib/health-view";
+import { HoldResumeCard } from "./_lib/hold-resume";
 import { useHostActions } from "./_lib/use-host-actions";
 
 export default function PodHealthPage() {
@@ -55,6 +59,8 @@ export default function PodHealthPage() {
   }, [machine.isError, machine.error]);
 
   const hostActions = useHostActions();
+  // Whether the pod has a Control Plane link (its operator is told by the CP).
+  const updates = usePodUpdates();
   const save = trpc.podHealth.setThresholds.useMutation({
     onSuccess: () => {
       addToast({ title: t("thresholds.saved"), color: "success" });
@@ -81,10 +87,12 @@ export default function PodHealthPage() {
           state={machineState(machine, () => void machine.refetch())}
           handlers={{
             ...hostActions,
+            cpLinked: updates.data?.cpLinked === true,
             savingThresholds: save.isPending,
             onSaveThresholds: (patch) => save.mutate(patch),
           }}
         />
+        <HoldResumeCard />
       </div>
     </PageShell>
   );

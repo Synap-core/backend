@@ -39,10 +39,12 @@ import {
   type RendererBundleDefaultsRow,
 } from "@synap/database/schema";
 import type { InstalledRenderer } from "@synap-core/types/renderer-resolution";
-import type { RendererPackChoices } from "@synap-core/types/renderables";
-import { grantReadPredicate } from "../../access/grant-read.js";
 import {
   effectiveDefaultPack,
+  type RendererPackChoices,
+} from "@synap-core/types/renderables";
+import { grantReadPredicate } from "../../access/grant-read.js";
+import {
   readRendererPackChoices,
   readRendererPacks,
 } from "./renderer-pack-choices.js";
@@ -195,6 +197,27 @@ export async function readRendererStatus(input: {
  */
 export async function readActiveRendererBundleSlug(): Promise<string | null> {
   return packSlugFor();
+}
+
+/**
+ * The DEFAULT pack's command bar cell (`defaults["command-bar"]`, frame
+ * contract 22) as a full type key (`cell:<slug>:<key>`), or null when no pack
+ * is installed or it names none. The frame read door reads it to tell the
+ * command bar slot's cell (frame contract 39, the pod-wide lens): a pod that
+ * installed its bundle before `command-bar` was a content kind lists that
+ * cell as a `widget`.
+ */
+export async function readDefaultCommandBarCellKey(): Promise<string | null> {
+  const [packs, choices] = await Promise.all([
+    readRendererPacks(),
+    readRendererPackChoices(),
+  ]);
+  const pack = effectiveDefaultPack(packs, choices);
+  const key = (pack?.defaults as Record<string, unknown> | undefined)?.[
+    "command-bar"
+  ];
+  if (!pack || typeof key !== "string" || key.length === 0) return null;
+  return key.startsWith("cell:") ? key : `cell:${pack.slug}:${key}`;
 }
 
 /**

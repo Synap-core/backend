@@ -181,7 +181,7 @@ describe("ImportRunSection — states", () => {
     h.error = new Error("boom");
     const html = draw();
     expect(html).toContain("This import’s items couldn’t be read.");
-    expect(html).toContain("Retry");
+    expect(html).toContain("Try again");
     expect(html).not.toContain("Nothing brought in yet");
   });
 
@@ -423,6 +423,42 @@ describe("ImportRunSection — a run", () => {
     expect(html).toContain("How its 2 folders were handled");
     expect(html).toContain('aria-expanded="false"');
     expect(html).not.toContain("folder note;");
+  });
+});
+
+describe("ImportRunSection — a first import (S3 run 6121331d)", () => {
+  it("says the linked records as a part of what was brought in, and omits a re-import with nothing to list", () => {
+    h.data = run({
+      counts: counts({
+        source: 239,
+        staged: 235,
+        alreadyInPod: 14,
+        emptySkipped: 4,
+        unchanged: 0,
+        unaccounted: 0,
+        surplus: 0,
+      }),
+      reimport: {
+        changed: 0,
+        updated: 0,
+        conflicts: 0,
+        moved: 0,
+        deletedInPod: 0,
+        missing: 0,
+        unchanged: 0,
+        rows: { changed: [], missing: [] },
+      },
+    });
+    const html = draw();
+    // The line's text, its parts' marks taken out.
+    const line = html
+      .match(/<p class="text-\[12\.5px\] text-foreground\/70">(.*?)<\/p>/)?.[1]
+      ?.replace(/<[^>]+>/g, "");
+    expect(line).toBe(
+      "239 items in the source · 235 brought in · 14 of them already in your pod, linked · 4 empty, nothing to import"
+    );
+    expect(html).not.toContain("more than the source listed");
+    expect(html).not.toContain("Changed since the last import");
   });
 });
 

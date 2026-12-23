@@ -42,6 +42,7 @@ import { withConnectionFacts } from "./sync-status-facts.js";
 
 const failed = (connectionId: string) => ({
   provider: "google",
+  sourceName: "Google",
   workspaceId: null,
   kind: "event",
   enabled: true,
@@ -99,6 +100,8 @@ describe("withConnectionFacts", () => {
         url: "https://pod/open/capability/x",
       },
       resolved: true,
+      // The fix was applied after the run failed: a retry is left.
+      remedy: "temporary",
     });
   });
 
@@ -106,9 +109,59 @@ describe("withConnectionFacts", () => {
     rowsFor.proposals = [{ id: "req-1", status: "pending" }];
     const [p] = await withConnectionFacts([failed("a6d38626")]);
     expect(p!.failure?.enableProposalId).toBe("req-1");
+    expect(p!.failure?.remedy).toBe("permission");
     rowsFor.proposals = [{ id: "req-1", status: "rejected" }];
     const [r] = await withConnectionFacts([failed("a6d38626")]);
     expect(r!.failure).not.toHaveProperty("enableProposalId");
     expect(r!.failure).not.toHaveProperty("resolved");
+    // Its enable link is still a door the person can open.
+    expect(r!.failure?.remedy).toBe("permission");
+  });
+
+  it("a permission refusal with no door left is ours (defect 5)", async () => {
+    const row = failed("a6d38626");
+    const { next: _link, enableProposalId: _req, ...bare } = row.failure;
+    const [a] = await withConnectionFacts([{ ...row, failure: bare }]);
+    expect(a!.failure).toEqual({ errorClass: "permission", remedy: "our_bug" });
+  });
+});
+
+describe("a review_ready row reads its phase from the decision (defect 2)", () => {
+  const waiting = (proposalId: string) => ({
+    provider: "google",
+    sourceName: "Google",
+    workspaceId: null,
+    kind: "event",
+    enabled: true,
+    profileSlugs: ["event"],
+    openableProfileSlugs: ["event"],
+    connectionId: "a6d38626",
+    phase: "review_ready" as const,
+    proposalId,
+  });
+
+  it("an APPROVED import is synced, and says it was approved", async () => {
+    rowsFor.proposals = [{ id: "imp-1", status: "approved" }];
+    const [a] = await withConnectionFacts([waiting("imp-1")]);
+    expect(a).toMatchObject({
+      phase: "synced",
+      lastImport: { proposalId: "imp-1", decision: "approved" },
+    });
+  });
+
+  it("a REJECTED import is synced, and says it was declined", async () => {
+    rowsFor.proposals = [{ id: "imp-1", status: "rejected" }];
+    const [a] = await withConnectionFacts([waiting("imp-1")]);
+    expect(a).toMatchObject({
+      phase: "synced",
+      lastImport: { proposalId: "imp-1", decision: "declined" },
+    });
+  });
+
+  it("a PENDING import still waits for review", async () => {
+    rowsFor.proposals = [{ id: "imp-1", status: "pending" }];
+    const [a] = await withConnectionFacts([waiting("imp-1")]);
+    expect(a!.phase).toBe("review_ready");
+    expect(a).not.toHaveProperty("lastImport");
   });
 });

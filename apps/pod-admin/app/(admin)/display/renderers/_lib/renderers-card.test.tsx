@@ -1,9 +1,9 @@
 /**
  * The Renderers card, rendered (react-dom/server) in the states it answers:
- * loading, a failed read (error + Retry, never "Not installed"), not
+ * loading, a failed read (error + Try again, never "Not installed"), not
  * installed (Install), an update (its mark, ONE Update, no Reinstall beside
  * it), an update that needs a newer pod (a door, no Update), a failed updates
- * read (Retry, no Pause/Resume), and a refusal as an ErrorNote with, when the
+ * read (Try again, no Pause/Resume), and a refusal as an ErrorNote with, when the
  * pod is not enrolled, the command that fixes it.
  */
 import { describe, expect, it, vi } from "vitest";
@@ -11,7 +11,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
-  usePathname: () => "/display/renderers",
+  usePathname: () => "/building-blocks/renderers",
 }));
 vi.mock("../../../../../lib/trpc", () => ({ trpc: {} }));
 
@@ -80,10 +80,10 @@ describe("RenderersBody", () => {
   });
 
   // Catches: a failed status read shown as "Not installed" with Install.
-  it("a failed read is an error with Retry, never Not installed", () => {
+  it("a failed read is an error with Try again, never Not installed", () => {
     const out = render({ kind: "failed", onRetry: noop });
     expect(out).toContain("Couldn’t read which renderers this pod has.");
-    expect(out).toContain(">Retry<");
+    expect(out).toContain(">Try again<");
     expect(out).not.toContain(en["renderers.state.none"]);
     expect(out).not.toContain(">Install<");
   });
@@ -156,10 +156,10 @@ describe("RenderersBody", () => {
   });
 
   // Catches: a failed updates read that keeps Pause/Resume and no retry.
-  it("a failed updates read: an error with Retry", () => {
+  it("a failed updates read: an error with Try again", () => {
     const out = render(ready({ updates: "failed", overflow: ["reinstall"] }));
     expect(out).toContain(en["renderers.updates.failed"]);
-    expect(out).toContain(">Retry<");
+    expect(out).toContain(">Try again<");
   });
 
   it("Undo names what it undoes for a screen reader, never by its hash", () => {

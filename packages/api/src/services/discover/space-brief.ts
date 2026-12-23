@@ -23,14 +23,7 @@
  * `{ status: "unavailable" }` — never folded into "this space has none".
  */
 
-import {
-  db,
-  workspaces,
-  propertyDefs,
-  eq,
-  and,
-  isNotNull,
-} from "@synap/database";
+import { db, workspaces, eq } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import {
   readSpaceBrief,
@@ -38,6 +31,10 @@ import {
   resolveSpacePurpose as resolveSpacePurposeLeaf,
   type SpaceBriefSkillRef,
 } from "@synap-core/types/space-brief";
+import {
+  kindRelevanceIn,
+  type SpaceKindFacts,
+} from "@synap-core/types/profiles/space-relevance";
 import type { HubProtocolCaller } from "../../routers/hub-protocol/rest/_shared.js";
 import { resolveProfileDescription } from "../../utils/profile-presentation.js";
 import { spacesWithinRequestGrant } from "../../utils/grant-spaces.js";
@@ -99,7 +96,9 @@ export const BRIEF_BUDGET_BYTES = 2048;
  * here is in bytes too: 240 characters of 'é', '"' or CJK are 480-720 B.
  *
  * Shed order (what goes, first to last), each step named in `trimmed`:
- *   1. the `TRIM_LADDER` rungs below;
+ *   1. the `TRIM_LADDER` rungs below (the playbook list goes before the
+ *      `fetch` hints and anchors); anything shed that then fits again is
+ *      restored from the input (`BACKFILL`);
  *   2. the tail of `fitBrief`: each kind's prose, `skills.when`,
  *      `skills.onDemand`, then kind names from the end (their total kept);
  *   3. the FINAL steps (`FINAL_STEPS`): rule keys and always refs beyond the
@@ -107,7 +106,7 @@ export const BRIEF_BUDGET_BYTES = 2048;
  *      128 B, a root anchor over 200 B, a space name over 120 B); then
  *      persona and last purpose, clipped by bytes.
  * After step 3 every field left is bounded, so the brief always fits: worst
- * case about 1.86 KB (sum in `FINAL_STEPS`; proved by the "floor" test).
+ * case about 1.89 KB (sum in `FINAL_STEPS`; proved by the "floor" test).
  */
 export const BRIEF_ALWAYS_SKILL_CAP = 4;
 export const BRIEF_RULE_KEY_CAP = 6;
@@ -117,6 +116,10 @@ export const BRIEF_REF_BYTE_CAP = 48;
 const BRIEF_SLUG_BYTE_CAP = 128;
 /** Last resort only: a root anchor over this many bytes is dropped. */
 const BRIEF_ANCHOR_BYTE_CAP = 200;
+/** Context anchors with an entity id served in `anchors.contextRefs`. */
+export const BRIEF_CONTEXT_REF_CAP = 8;
+/** Stored `fetch` hints served in `fetch`. */
+export const BRIEF_FETCH_HINT_CAP = 6;
 /** Last resort only: the space name is clipped to this many bytes. */
 const BRIEF_NAME_BYTE_CAP = 120;
 
@@ -126,6 +129,13 @@ interface Unavailable {
   status: "unavailable";
 }
 const UNAVAILABLE: Unavailable = { status: "unavailable" };
+
+/** A stored `fetch` hint, as served (lines clipped to `BRIEF_LINE_CAP`). */
+export interface BuiltFetchHint {
+  kind?: string;
+  query?: string;
+  note?: string;
+}
 
 export interface SpaceBriefKind {
   slug: string;
@@ -160,7 +170,19 @@ export interface BuiltSpaceBrief {
   anchors?: {
     root?: { kind: string; entityId?: string };
     context?: string[];
+    /**
+     * The `context` anchors the pod resolved to ONE entity: `{ kind,
+     * entityId }`, at most `BRIEF_CONTEXT_REF_CAP`. `context` (kind slugs)
+     * stays as it was: published readers join it as strings. Shed before
+     * `context` and before `rules` (`anchors.contextRefs`).
+     */
+    contextRefs?: Array<{ kind: string; entityId: string }>;
   };
+  /**
+   * Where to look before acting (the stored `fetch` hints, at most
+   * `BRIEF_FETCH_HINT_CAP`). Shed before the rule keys (`fetch`).
+   */
+  fetch?: BuiltFetchHint[];
   /**
    * Keys of the rules this space's template installed (the brief's refs).
    * Protected: never shed to fit (bounded by `BRIEF_RULE_KEY_CAP`).
@@ -289,33 +311,16 @@ export interface SpaceBriefWorkspaceRow {
   settings: unknown;
 }
 
-/** Profile ids this workspace extends with an overlay property def. */
-async function readOverlayProfileIds(
-  workspaceId: string
-): Promise<Set<string>> {
-  const rows = await db
-    .selectDistinct({ profileId: propertyDefs.profileId })
-    .from(propertyDefs)
-    .where(
-      and(
-        eq(propertyDefs.workspaceId, workspaceId),
-        isNotNull(propertyDefs.profileId)
-      )
-    );
-  return new Set(rows.flatMap((r) => (r.profileId ? [r.profileId] : [])));
-}
-
 /**
  * PURE: the kinds that live in this space, from the lens-ranked listing.
- * A kind belongs when this workspace OWNS it, OVERLAYS it, or HOLDS entities
- * of it. Order: the onboarding `collect` order first (templates list the root
- * kind first — Brand Library's `brand-identity`), then entity count, then the
- * shared usage rank.
+ * A kind belongs when it is the space's own or used in it (`kindRelevanceIn`,
+ * THE rule the kind lists are labelled by). Order: the onboarding `collect`
+ * order first (templates list the root kind first — Brand Library's
+ * `brand-identity`), then entity count, then the shared usage rank.
  */
 export function selectKeyKinds(
   ranked: ReadonlyArray<RankedProfile<LensProfile>>,
-  workspaceId: string,
-  overlayProfileIds: ReadonlySet<string>,
+  facts: SpaceKindFacts,
   collectOrder: readonly string[]
 ): { kinds: SpaceBriefKind[]; total: number } {
   const order = (slug: string) => {
@@ -324,11 +329,8 @@ export function selectKeyKinds(
   };
   const belongs = ranked.filter((r) => {
     if ((r.profile.profileKind ?? "kind") !== "kind") return false;
-    return (
-      r.profile.workspaceId === workspaceId ||
-      (!!r.profile.id && overlayProfileIds.has(r.profile.id)) ||
-      r.entityCount > 0
-    );
+    const relevance = kindRelevanceIn(r.profile, facts);
+    return relevance === "own" || relevance === "used";
   });
   belongs.sort(
     (a, b) =>
@@ -409,6 +411,24 @@ const shortenKindDescriptions = (b: BuiltSpaceBrief, cap: number): boolean => {
   return changed;
 };
 
+/**
+ * Rungs `fitBrief` restores from the INPUT brief when the ladder overshot and
+ * room remains: each puts back exactly what its rung deleted. Only rungs that
+ * delete a whole, independent section appear here.
+ */
+const BACKFILL: Record<
+  string,
+  (b: BuiltSpaceBrief, o: BuiltSpaceBrief) => boolean
+> = {
+  fetch: (b, o) => !!o.fetch && ((b.fetch = o.fetch), true),
+  "anchors.context": (b, o) =>
+    !!o.anchors?.context &&
+    ((b.anchors = { ...b.anchors, context: o.anchors.context }), true),
+  "anchors.contextRefs": (b, o) =>
+    !!o.anchors?.contextRefs &&
+    ((b.anchors = { ...b.anchors, contextRefs: o.anchors.contextRefs }), true),
+};
+
 const TRIM_LADDER: Array<[string, (b: BuiltSpaceBrief) => boolean]> = [
   [
     "expertise.starters",
@@ -437,13 +457,12 @@ const TRIM_LADDER: Array<[string, (b: BuiltSpaceBrief) => boolean]> = [
   ["expertise", (b) => !!b.expertise && (delete b.expertise, true)],
   // keyKinds already follow collect's order; the list itself is the cheap half.
   ["collect", (b) => !!b.collect && (delete b.collect, true)],
-  [
-    "anchors.context",
-    (b) => !!b.anchors?.context && (delete b.anchors.context, true),
-  ],
-  // The playbook LIST goes before purpose, persona, the root anchor and the
-  // kinds (founder order 2026-09-28): its `total` stays, so the agent knows
-  // to call list_playbooks. `items: []`, not deleted — synap-cli <= de24716
+  // The playbook LIST goes before the authored anchors and `fetch` hints, and
+  // before purpose, persona, the root anchor and the kinds (founder order
+  // 2026-09-28; moved above `fetch` 2026-12-21: the Builder space, 37
+  // playbooks, shed its repo map and fetch hint while 630 B stayed free, yet
+  // the list is one `list_playbooks` call away): its `total` stays, so the
+  // agent knows to call list_playbooks. `items: []`, not deleted — synap-cli <= de24716
   // reads `playbooks.items.length` unguarded.
   [
     "playbooks.items",
@@ -451,6 +470,28 @@ const TRIM_LADDER: Array<[string, (b: BuiltSpaceBrief) => boolean]> = [
       const pb = b.playbooks;
       if (!pb || "status" in pb || pb.items.length === 0) return false;
       pb.items = [];
+      return true;
+    },
+  ],
+  // Below `rules` (protected, never on the ladder) and below the playbook
+  // list: the served `fetch` hints and the context anchors' entity ids go
+  // before the kind-slug list does.
+  ["fetch", (b) => !!b.fetch && (delete b.fetch, true)],
+  [
+    "anchors.contextRefs",
+    (b) => {
+      if (!b.anchors?.contextRefs) return false;
+      delete b.anchors.contextRefs;
+      if (!Object.keys(b.anchors).length) delete b.anchors;
+      return true;
+    },
+  ],
+  [
+    "anchors.context",
+    (b) => {
+      if (!b.anchors?.context) return false;
+      delete b.anchors.context;
+      if (!Object.keys(b.anchors).length) delete b.anchors;
       return true;
     },
   ],
@@ -529,8 +570,8 @@ function clipToFit(
  * Worst case in UTF-8 bytes, keys and punctuation included: workspaceId 53,
  * name 130, purpose "…" 16, persona "…" 16, root anchor 220, rule keys 316 +
  * rulesTotal 30, always refs 315, one kind 184 + keyKindsTotal 33, playbooks
- * 50, `trimmed` with every step name 345, `more` ~147, braces 1: about
- * 1 860 B of 2 048. The "floor" test builds that worst case.
+ * 50, `trimmed` with every step name 375, `more` ~147, braces 1: about
+ * 1 890 B of 2 048. The "floor" test builds that worst case.
  */
 const FINAL_STEPS: Array<
   [string, (b: BuiltSpaceBrief, excess: () => number) => boolean]
@@ -632,6 +673,27 @@ export function fitBrief(
     if (size() <= budget) break;
     if (shed(b)) trimmed.push(name);
   }
+  // Back-fill: a rung can overshoot (it sheds a whole section), so the brief
+  // may fit with room to spare. Put back, most valuable (latest shed) first,
+  // what still fits, copied from the input. Only when the ladder alone made it
+  // fit: past that, a tail step has already shortened other sections.
+  if (size() <= budget) {
+    for (const name of [...trimmed].reverse()) {
+      const restore = BACKFILL[name];
+      if (!restore) continue;
+      const saved = { anchors: b.anchors, fetch: b.fetch };
+      const rest = trimmed.filter((n) => n !== name);
+      restore(b, brief);
+      if (briefBytes({ ...b, trimmed: rest }) <= budget) {
+        trimmed.splice(0, trimmed.length, ...rest);
+      } else {
+        b.anchors = saved.anchors;
+        b.fetch = saved.fetch;
+        if (b.anchors === undefined) delete b.anchors;
+        if (b.fetch === undefined) delete b.fetch;
+      }
+    }
+  }
   // Last resort, one item at a time from the tail: kind prose, then the
   // shed-able half of the declared skills, then list tails (keeping their
   // true totals).
@@ -693,7 +755,7 @@ export function fitBrief(
   }
   if (size() > budget) {
     // Unreachable: after FINAL_STEPS every field is bounded and the worst
-    // case is about 1 860 B (the "floor" test). Kept as a loud guard should a
+    // case is about 1 890 B (the "floor" test). Kept as a loud guard should a
     // new unbounded field be added to the brief without a step for it.
     logger.error(
       { workspaceId: b.workspaceId, bytes: size(), budget },
@@ -787,6 +849,26 @@ export async function buildSpaceBrief(p: {
         .map((a) => a.profileSlug)
     ),
   ];
+  const contextRefs: Array<{ kind: string; entityId: string }> = [];
+  for (const a of stored.anchors ?? []) {
+    if (a.role !== "context" || !a.entityId) continue;
+    if (contextRefs.some((r) => r.entityId === a.entityId)) continue;
+    if (contextRefs.length < BRIEF_CONTEXT_REF_CAP)
+      contextRefs.push({ kind: a.profileSlug, entityId: a.entityId });
+  }
+  const fetchHints: BuiltFetchHint[] = [];
+  for (const f of stored.fetch ?? []) {
+    const kind = line(f.profileSlug, BRIEF_LINE_CAP);
+    const query = line(f.query, BRIEF_LINE_CAP);
+    const note = line(f.note, BRIEF_LINE_CAP);
+    if (!kind && !query) continue;
+    if (fetchHints.length < BRIEF_FETCH_HINT_CAP)
+      fetchHints.push({
+        ...(kind ? { kind } : {}),
+        ...(query ? { query } : {}),
+        ...(note ? { note } : {}),
+      });
+  }
   const anchors =
     rootAnchor || contextKinds.length
       ? {
@@ -801,6 +883,7 @@ export async function buildSpaceBrief(p: {
               }
             : {}),
           ...(contextKinds.length ? { context: contextKinds } : {}),
+          ...(contextRefs.length ? { contextRefs } : {}),
         }
       : undefined;
   const rules = stored.rules?.map((r) => r.key);
@@ -809,19 +892,22 @@ export async function buildSpaceBrief(p: {
   const [keyKinds, playbooks] = await Promise.all([
     (async () => {
       try {
-        const [ranked, overlays] = await Promise.all([
+        // Imported here: the facts read the space contract's playbook set, and
+        // that module reads this one's purpose ladder.
+        const { readSpaceKindFacts } =
+          await import("../profiles/space-relevance.js");
+        const [ranked, facts] = await Promise.all([
           p.ranked ??
             readRankedLensProfiles({
               caller: p.caller,
               userId: p.userId,
               workspaceId: p.workspaceId,
             }),
-          readOverlayProfileIds(p.workspaceId),
+          readSpaceKindFacts({ userId: p.userId }, p.workspaceId),
         ]);
         return selectKeyKinds(
           ranked,
-          p.workspaceId,
-          overlays,
+          facts,
           collect.map((c) => c.kind)
         );
       } catch {
@@ -847,6 +933,7 @@ export async function buildSpaceBrief(p: {
     ...(purpose ? { purpose } : {}),
     ...(persona ? { persona } : {}),
     ...(anchors ? { anchors } : {}),
+    ...(fetchHints.length ? { fetch: fetchHints } : {}),
     ...(rules?.length ? { rules } : {}),
     ...(skills?.length ? { skills } : {}),
     ...(expertise ? { expertise } : {}),

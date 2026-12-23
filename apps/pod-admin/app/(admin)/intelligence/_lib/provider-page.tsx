@@ -23,15 +23,17 @@ import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { trpc } from "../../../../lib/trpc";
 import { loadFailure, notFound } from "../../../_lib/object/load-failure";
 import { consoleFrame } from "../../../_lib/object/views/object-frame";
+import { objectViewsT } from "../../../_lib/object/views/copy";
 import { SectionCard } from "../../components/section-card";
 import {
-  hostOf,
   modelCount,
   modelsToAdd,
   providerRowView,
+  transcriptionPatch,
   withModels,
   type ProviderLike,
 } from "./intelligence-model";
+import { ResourceRowError } from "../../components/resource-row";
 
 const NOUN = "AI provider";
 const FRAME = consoleFrame({
@@ -125,7 +127,7 @@ export function ProviderPage({ providerId }: { providerId: string }) {
       noun: NOUN,
       title: p.name,
       summary: summaryOf(p),
-      status: view.pagePill,
+      status: view.status,
       breadcrumb: FRAME.breadcrumb?.(p.name),
       primaryAction: (
         <Button
@@ -151,20 +153,20 @@ export function ProviderPage({ providerId }: { providerId: string }) {
               ? enable.mutate({ providerId: p.providerId })
               : disable.mutate({ providerId: p.providerId })
           }
-        >
-          <span className="text-[12px] text-foreground/75">
-            {p.enabled ? "On" : "Off"}
-          </span>
-        </Switch>
+          // The switch is the state: no "On" beside it.
+          aria-label={objectViewsT()(
+            p.enabled ? "cap.turnOffAria" : "cap.turnOnAria",
+            { name: p.name }
+          )}
+        />
       ),
     },
     facts: [
       { label: "Order", value: `#${p.priority}` },
       { label: "Key", value: p.hasApiKey ? "Stored" : "None" },
       { label: "Models", value: modelCount(p.models.length) },
-      { label: "Base URL", value: hostOf(p.baseUrl), mono: true },
     ],
-    factColumns: 4,
+    factColumns: 3,
     children: (
       <div className="flex flex-col gap-6">
         {probe ? <ProbeResult probe={probe} /> : null}
@@ -192,6 +194,7 @@ export function ProviderPage({ providerId }: { providerId: string }) {
       ids: [
         { label: "Provider ID", value: p.providerId },
         { label: "Row ID", value: p.id },
+        { label: "Base URL", value: p.baseUrl },
       ],
     },
     danger: [
@@ -233,12 +236,9 @@ export function ProbeResult({ probe }: { probe: Probe }) {
       {modelCount(probe.models.length).toLowerCase()}.
     </p>
   ) : (
-    <p
-      role="alert"
-      className="rounded-medium bg-status-down/[0.06] px-3 py-2.5 text-[12.5px] text-status-down ring-1 ring-inset ring-status-down/30"
-    >
-      It did not answer: {readableError(probe.error) ?? "no reason given"}.
-    </p>
+    <ResourceRowError
+      message={`It did not answer: ${readableError(probe.error) ?? "no reason given"}.`}
+    />
   );
 }
 
@@ -429,11 +429,15 @@ function SettingsCard({
     name?: string;
     baseUrl?: string;
     priority?: number;
+    transcriptionModel?: string;
   }) => void;
 }) {
   const [name, setName] = useState(provider.name);
   const [baseUrl, setBaseUrl] = useState(provider.baseUrl);
   const [order, setOrder] = useState(String(provider.priority));
+  const [transcription, setTranscription] = useState(
+    provider.transcriptionModel ?? ""
+  );
   const priority = Number.parseInt(order, 10);
   const patch = {
     ...(name.trim() && name.trim() !== provider.name
@@ -447,10 +451,14 @@ function SettingsCard({
     priority !== provider.priority
       ? { priority }
       : {}),
+    ...transcriptionPatch(provider.transcriptionModel, transcription),
   };
   const changed = Object.keys(patch).length > 0;
   return (
-    <SectionCard title="Settings" hint="Its name, address and order">
+    <SectionCard
+      title="Settings"
+      hint="Its name, address, order and dictation model"
+    >
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_1fr_8rem]">
         <Input
           label="Name"
@@ -482,6 +490,18 @@ function SettingsCard({
           description="Lower is tried first"
         />
       </div>
+      <Input
+        label="Transcription model"
+        placeholder="whisper-large-v3-turbo"
+        size="sm"
+        variant="bordered"
+        radius="md"
+        value={transcription}
+        onValueChange={setTranscription}
+        isDisabled={isSaving}
+        description="For dictation. Blank: the AI service's default for this provider, if it has one"
+        className="mt-3 sm:max-w-md"
+      />
       <div className="mt-3">
         <Button
           size="sm"

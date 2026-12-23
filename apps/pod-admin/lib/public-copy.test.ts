@@ -23,7 +23,11 @@ vi.mock("next/headers", () => ({
 }));
 
 import { proxy } from "../proxy";
-import { FRAME_CSP_ENV, FRAME_CSP_POLICY } from "./frame-csp";
+import {
+  FRAME_CSP_ENV,
+  FRAME_CSP_POLICY,
+  frameAncestorsRule,
+} from "./frame-csp";
 import {
   PUBLIC_COPY_RESPONSE_HEADERS,
   PUBLIC_PAGE_COPY,
@@ -85,7 +89,9 @@ describe("the proxy on /d/<token>", () => {
     }
     expect(res.headers.get("x-robots-tag")).toMatch(/noindex/);
     expect(res.headers.get("referrer-policy")).toBe("no-referrer");
-    expect(res.headers.get("content-security-policy")).toBe(FRAME_CSP_POLICY);
+    expect(res.headers.get("content-security-policy")).toBe(
+      `${FRAME_CSP_POLICY}; ${frameAncestorsRule(undefined)}`
+    );
   });
 
   it("marks the request for the public providers and drops forged identity", async () => {
@@ -140,6 +146,7 @@ describe("publicCopyLocale: the reader's language from Accept-Language", () => {
 });
 
 describe("the page's metadata", () => {
+  // A cold import of a Next page under a loaded full-suite shard exceeds the 5s default.
   it("never indexed, never followed, never a referrer; the title in the reader's language", async () => {
     const { generateMetadata } = await import("../app/d/[token]/page");
     h.acceptLanguage = "fr-FR,fr;q=0.9,en;q=0.8";
@@ -149,5 +156,5 @@ describe("the page's metadata", () => {
     expect(fr.title).toBe("Copie partagée");
     h.acceptLanguage = "de-DE";
     expect((await generateMetadata()).title).toBe("Shared copy");
-  });
+  }, 30_000);
 });

@@ -28,7 +28,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
-import { SQL } from "drizzle-orm";
+import { SQL, sql } from "drizzle-orm";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { entities } from "../../schema/entities.js";
 import {
@@ -37,9 +37,15 @@ import {
   type RepeatNextDeps,
 } from "./create-next-occurrence.js";
 
-const MIGRATION = join(
+const MIGRATIONS = join(
   dirname(fileURLToPath(import.meta.url)),
-  "../../../migrations/0523_entities_repeat_previous_unique.sql"
+  "../../../migrations"
+);
+const MIGRATION = join(MIGRATIONS, "0523_entities_repeat_previous_unique.sql");
+/** The series index of 0527 (the past-due count reads through it). */
+const SERIES_MIGRATION = join(
+  MIGRATIONS,
+  "0527_entities_repeat_series_idx.sql"
 );
 
 /** CREATE TABLE from the drizzle definition — columns, types and literal defaults. */
@@ -76,6 +82,7 @@ beforeAll(async () => {
   pg = new PGlite();
   await pg.exec(ddlFor(entities as unknown as PgTable));
   await pg.exec(readFileSync(MIGRATION, "utf8"));
+  await pg.exec(readFileSync(SERIES_MIGRATION, "utf8"));
   db = drizzle(pg, { schema: { entities } });
 }, 120_000);
 
@@ -122,22 +129,18 @@ function deps(racers = 1): RepeatNextDeps {
     kindFields: async () => ({ due: "dueDate", lifecycleSlug: "status" }),
     timeZoneOf: async () => "Europe/Paris",
     projectsOf: async () => [],
-    async create(input: RepeatCreateInput) {
+    async create(input: RepeatCreateInput, tx?: unknown) {
       waiting += 1;
       if (waiting >= racers) release();
       await gate;
       const id = randomUUID();
-      await pg.query(
-        `insert into entities (id, user_id, type, title, properties, system_data, status_category)
-         values ($1, $2, $3, $4, $5::jsonb, $6::jsonb, 'open')`,
-        [
-          id,
-          input.userId,
-          input.profileSlug,
-          input.title,
-          JSON.stringify(input.properties),
-          JSON.stringify(input.systemData),
-        ]
+      // Through the caller's transaction when it holds one (the past-due
+      // series lock): PGlite has one connection, so a write outside it waits.
+      await ((tx ?? db) as typeof db).execute(
+        sql`insert into entities (id, user_id, type, title, properties, system_data, status_category)
+            values (${id}, ${input.userId}, ${input.profileSlug}, ${input.title},
+                    ${JSON.stringify(input.properties)}::jsonb,
+                    ${JSON.stringify(input.systemData)}::jsonb, 'open')`
       );
       return { id };
     },
@@ -294,5 +297,102 @@ describe("createNextOccurrence — late items (keep it open, one more)", () => {
       status: "skipped",
       reason: "not_late",
     });
+  });
+});
+
+describe("createNextOccurrence — at most 2 open per series (the founder's pick)", () => {
+  it("a third open item is never made while two are open (a reopened first item)", async () => {
+    // The series: its first item R was reopened (open), its second I2 is
+    // done, its third I3 is open and late. I3's predecessor is closed, so the
+    // cheap check lets it through: only the locked series count refuses it.
+    const r = await seed({
+      due: "2026-11-30",
+      repeat: "FREQ=DAILY",
+      statusCategory: "open",
+      status: "todo",
+    });
+    const i2 = await seed({
+      due: "2026-12-01",
+      repeat: "FREQ=DAILY",
+      statusCategory: "done",
+      systemData: {
+        repeat: {
+          seriesId: r,
+          previousId: r,
+          slot: "2026-12-01",
+          reason: "closed",
+        },
+      },
+    });
+    const i3 = await seed({
+      due: "2026-12-02",
+      repeat: "FREQ=DAILY",
+      statusCategory: "open",
+      status: "todo",
+      systemData: {
+        repeat: {
+          seriesId: r,
+          previousId: i2,
+          slot: "2026-12-02",
+          reason: "closed",
+        },
+      },
+    });
+    expect(
+      await createNextOccurrence(
+        { entityId: i3, reason: "past_due", now: NOW },
+        deps()
+      )
+    ).toEqual({
+      status: "skipped",
+      reason: "series_full",
+      detail: "2 open",
+    });
+    expect(await nextItems(i3)).toHaveLength(0);
+
+    // Once the reopened first item is closed again, the late one gets its one more.
+    await pg.query(
+      `update entities set status_category = 'done' where id = $1`,
+      [r]
+    );
+    expect(
+      await createNextOccurrence(
+        { entityId: i3, reason: "past_due", now: NOW },
+        deps()
+      )
+    ).toMatchObject({
+      status: "created",
+      due: "2026-12-14",
+    });
+  });
+
+  it("concurrent sweeps of one late item still make exactly one next item", async () => {
+    const late = await seed({
+      due: "2026-12-01",
+      repeat: "FREQ=DAILY",
+      statusCategory: "open",
+      status: "todo",
+    });
+    const shared = deps();
+    const results = await Promise.all([
+      createNextOccurrence(
+        { entityId: late, reason: "past_due", now: NOW },
+        shared
+      ),
+      createNextOccurrence(
+        { entityId: late, reason: "past_due", now: NOW },
+        shared
+      ),
+      createNextOccurrence(
+        { entityId: late, reason: "past_due", now: NOW },
+        shared
+      ),
+    ]);
+    expect(await nextItems(late)).toHaveLength(1);
+    expect(results.filter((r) => r.status === "created")).toHaveLength(1);
+    // The losers are refused by the series count or the unique index, never a second row.
+    for (const r of results.filter((x) => x.status !== "created")) {
+      expect(["exists", "skipped"]).toContain(r.status);
+    }
   });
 });

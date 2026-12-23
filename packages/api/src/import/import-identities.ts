@@ -33,7 +33,25 @@
  *      connector records) have no file of their own and fold by name as
  *      before. A pod candidate an earlier keyed import read from a DIFFERENT
  *      file (its `sourcePath`, import-stable-identity) is not a name match
- *      either; a pod entity with no `sourcePath` is unchanged.
+ *      either; a pod entity with no `sourcePath` is unchanged. Unless it is
+ *      that file, MOVED (the vault copied or moved, so read under another
+ *      source): one record of that name and one file of this run hold the
+ *      same non-empty `contentHash`, the note has a body, and the record's
+ *      old path is not in this run. The row links to it, and the record
+ *      takes the new path (`movedFilePatch`).
+ *   5. a row read from its own file and an EARLIER row of this import with no
+ *      file (a record drawn out of another note under the same name, e.g. a
+ *      `[[X]]` mention before file X): the earlier row folds into the file's,
+ *      never the other way round. The file always keeps its body.
+ *   6. a pod entity with no file of its own (no `sourcePath`) is paired by
+ *      NAME with at most ONE file of this import: when several files of
+ *      this import name-match it, the one whose folder fits its `folder`
+ *      best (the most trailing folder names in common), else none. Every
+ *      other file is its own new record (`separate`). Two `Hashguard.md`
+ *      files, a project's folder note and another folder's note, both
+ *      matched one older pod note and its one update mixed the two files:
+ *      the folder note's body was lost (finding 16497771, 18 Dec 2026).
+ * Paths compare in Unicode NFC (a macOS file name is often NFD).
  * A pod link also fills what the row knows and the existing entity lacks (an
  * empty property only — never overwrites) through a visible `update_entity` op.
  *
@@ -41,7 +59,12 @@
  * looked up by the caller.
  */
 
-import type { CompositeProposalOperation } from "@synap-core/types/proposals";
+import {
+  PROPOSAL_ITEM_FILED_OFF,
+  type CompositeProposalOperation,
+  type CompositeUpdateEntityOp,
+  type ProposalItemDisposition,
+} from "@synap-core/types/proposals";
 import {
   extractIdentitySignals,
   isEmptyPropertyValue,
@@ -49,7 +72,14 @@ import {
 } from "@synap/database";
 import { normalizeLinkTargetName } from "./import-items.js";
 import { isUuid } from "@synap-core/types/property-render";
-import { IMPORT_PROVENANCE_PROPERTIES } from "./import-stable-identity.js";
+import {
+  BODY_PENDING,
+  IMPORT_PROVENANCE_PROPERTIES,
+  movedFilePatch,
+  type ImportedEntityNow,
+  type ReimportChangedRow,
+} from "./import-stable-identity.js";
+import { podHoldsFileText } from "./quality-report.js";
 
 /** A same-kind, same-name entity already in the pod. */
 export interface PodIdentityCandidate {
@@ -67,7 +97,7 @@ export interface ImportIdentityDecision {
   matchedBy?: "signal" | "name";
   /** Created as a distinct subject despite a same-name entity. */
   separate?: true;
-  /** Why it was kept separate (the conflicting signal types). */
+  /** Why it was kept separate, or where a linked file moved from. */
   reason?: string;
 }
 
@@ -118,7 +148,11 @@ function podSourcePath(
   properties: Record<string, unknown>
 ): string | undefined {
   const path = properties.sourcePath;
-  return typeof path === "string" && path.length > 0 ? path : undefined;
+  // NFC: a path stored by an earlier run in another Unicode form (NFD from a
+  // macOS file name) is the same file.
+  return typeof path === "string" && path.length > 0
+    ? path.normalize("NFC")
+    : undefined;
 }
 
 /** The row's properties the existing entity lacks (never an overwrite). */
@@ -172,6 +206,78 @@ function baselineForLinked(
   };
 }
 
+/** The folder names of a path, NFC, without empty segments. */
+const folderNames = (path: string): string[] =>
+  path
+    .normalize("NFC")
+    .split("/")
+    .filter((s) => s.length > 0);
+
+/**
+ * How well a file's folder fits a pod entity's `folder`: the number of
+ * trailing folder names they share ("Projects/Hashguard" and "5. Projects/
+ * Started/Hashguard" share one). 0 when the entity has no folder. Pure.
+ */
+function folderFit(file: string, podFolder: unknown): number {
+  if (typeof podFolder !== "string" || !podFolder.trim()) return 0;
+  const ours = folderNames(file).slice(0, -1);
+  const theirs = folderNames(podFolder);
+  let n = 0;
+  while (
+    n < ours.length &&
+    n < theirs.length &&
+    ours[ours.length - 1 - n] === theirs[theirs.length - 1 - n]
+  )
+    n++;
+  return n;
+}
+
+/**
+ * Rule 6: for each pod entity with no file of its own that two or more
+ * files of this import would match by name, the one file it may be paired
+ * with (the best folder fit, when one file fits best), or `undefined` for
+ * none. An entity one file matches is not listed: it links as before. Pure.
+ */
+function filePairsByName(args: {
+  operations: ReadonlyArray<CompositeProposalOperation>;
+  podCandidates: ReadonlyMap<string, PodIdentityCandidate[]>;
+  signalHits: ReadonlyMap<string, PodIdentityCandidate>;
+  sourceByRef?: ReadonlyMap<string, string>;
+}): Map<string, string | undefined> {
+  const claims = new Map<
+    string,
+    { pod: PodIdentityCandidate; files: Array<{ ref: string; file: string }> }
+  >();
+  for (const op of args.operations) {
+    if (op.op !== "create_entity" || !op.title || !op.ref) continue;
+    if (op.existingEntityId || args.signalHits.has(op.ref)) continue;
+    const file = args.sourceByRef?.get(op.ref)?.normalize("NFC");
+    if (file === undefined) continue;
+    const signals = identitySignalsOf(op.properties, op.profileSlug);
+    for (const pod of args.podCandidates.get(key(op.profileSlug, op.title)) ??
+      []) {
+      if (podSourcePath(pod.properties) !== undefined) continue;
+      const verdict = compare(
+        signals,
+        identitySignalsOf(pod.properties, pod.type)
+      );
+      if (verdict !== "compatible") continue;
+      const entry = claims.get(pod.id) ?? { pod, files: [] };
+      entry.files.push({ ref: op.ref, file });
+      claims.set(pod.id, entry);
+    }
+  }
+  const pairs = new Map<string, string | undefined>();
+  for (const [id, { pod, files }] of claims) {
+    if (files.length < 2) continue;
+    const fits = files.map((f) => folderFit(f.file, pod.properties.folder));
+    const best = Math.max(...fits);
+    const atBest = files.filter((_, i) => fits[i] === best);
+    pairs.set(id, best > 0 && atBest.length === 1 ? atBest[0]!.ref : undefined);
+  }
+  return pairs;
+}
+
 export function planImportIdentities(args: {
   operations: CompositeProposalOperation[];
   /** key(kind, title) → visible same-kind same-name pod entities, oldest first. */
@@ -185,6 +291,12 @@ export function planImportIdentities(args: {
    * row, a connector record) folds by name exactly as before.
    */
   sourceByRef?: ReadonlyMap<string, string>;
+  /**
+   * The run's files, ALL of them: path → `importContentHash` of the text.
+   * Sent by a run that names its source root; without it no file is paired
+   * as moved (rule 4).
+   */
+  fileHashByPath?: ReadonlyMap<string, string>;
 }): ImportIdentityPlan {
   const operations: Array<CompositeProposalOperation | null> = [
     ...args.operations,
@@ -208,6 +320,32 @@ export function planImportIdentities(args: {
         source: string | undefined;
       };
   const earlier = new Map<string, Earlier[]>();
+  const pairedFile = filePairsByName(args);
+  const filesPerHash = new Map<string, number>();
+  for (const hash of args.fileHashByPath?.values() ?? [])
+    filesPerHash.set(hash, (filesPerHash.get(hash) ?? 0) + 1);
+  /** Rule 4: the one pod record this row's file was before it moved. */
+  const movedFrom = (
+    op: Extract<CompositeProposalOperation, { op: "create_entity" }>,
+    k: string,
+    source: string | undefined
+  ): { pod: PodIdentityCandidate; path: string } | undefined => {
+    if (source === undefined) return;
+    const hash = args.fileHashByPath?.get(source);
+    if (!hash || filesPerHash.get(hash) !== 1) return;
+    // The hash of an empty note is a hash too: only a body pairs.
+    const body = op.content ?? op.properties?.content;
+    if (typeof body !== "string" || !body.trim()) return;
+    const twins = (args.podCandidates.get(k) ?? []).filter(
+      (c) => c.properties.contentHash === hash
+    );
+    if (twins.length !== 1) return;
+    const path = podSourcePath(twins[0]!.properties);
+    // Its file still here: this one is a copy, not a move.
+    if (path === undefined || path === source) return;
+    if (args.fileHashByPath!.has(path)) return;
+    return { pod: twins[0]!, path };
+  };
   const remember = (k: string, e: Earlier) => {
     const list = earlier.get(k) ?? [];
     list.push(e);
@@ -219,8 +357,9 @@ export function planImportIdentities(args: {
     const k = key(op.profileSlug, op.title);
     if (op.existingEntityId) return;
     const signals = identitySignalsOf(op.properties, op.profileSlug);
-    const source = args.sourceByRef?.get(op.ref);
+    const source = args.sourceByRef?.get(op.ref)?.normalize("NFC");
     const decision: ImportIdentityDecision = { ref: op.ref, title: op.title };
+    const moved = movedFrom(op, k, source);
     const record = (matchedBy: "signal" | "name", target: string) => {
       decision.target = target;
       decision.matchedBy = matchedBy;
@@ -236,16 +375,33 @@ export function planImportIdentities(args: {
     ) => {
       operations[index] = { ...op, existingEntityId: pod.id };
       record(matchedBy, pod.id);
-      const patch = {
+      let title: string | undefined;
+      let patch: Record<string, unknown> = {
         ...missingProperties(op.properties, pod.properties),
         ...baselineForLinked(op.properties, pod.properties),
       };
-      if (Object.keys(patch).length > 0) {
+      if (moved && moved.pod.id === pod.id) {
+        decision.reason = `moved from ${moved.path}`;
+        // Same text: the body is left out of the comparison.
+        const { content: _body, ...properties } = op.properties ?? {};
+        const next = movedFilePatch(
+          { ...op, content: undefined, properties },
+          { hasBodyDocument: false },
+          pod,
+          source!
+        ).patch;
+        title = next.title;
+        patch = { ...patch, ...next.properties };
+      }
+      if (title !== undefined || Object.keys(patch).length > 0) {
         fills.push({
           op: "update_entity",
           ref: `${op.ref}-fill`,
           entityId: pod.id,
-          patch: { properties: patch },
+          patch: {
+            ...(title !== undefined ? { title } : {}),
+            properties: patch,
+          },
         });
       }
       remember(k, { pod, signals, source });
@@ -265,6 +421,52 @@ export function planImportIdentities(args: {
       mergedInto.set(op.ref!, target.ref!);
       record(matchedBy, target.ref!);
     };
+    // The FILE wins (rule 5): this row was read from its own file and the
+    // earlier same-name row was not (a record drawn out of another note, e.g.
+    // a `[[X]]` mention, before file X itself). Folding the file into it kept
+    // the mention's empty body and dropped the file's (S3, 15 Dec 2026: 5
+    // files lost 5,391 characters). The earlier row folds into this one.
+    const foldEarlierIntoThis = (
+      entry: Extract<Earlier, { rowIndex: number }>,
+      matchedBy: "signal" | "name"
+    ) => {
+      const earlierOp = operations[entry.rowIndex] as Extract<
+        CompositeProposalOperation,
+        { op: "create_entity" }
+      >;
+      const extra = missingProperties(
+        earlierOp.properties,
+        op.properties ?? {}
+      );
+      operations[index] =
+        Object.keys(extra).length > 0
+          ? { ...op, properties: { ...(op.properties ?? {}), ...extra } }
+          : op;
+      operations[entry.rowIndex] = null;
+      mergedInto.set(earlierOp.ref!, op.ref!);
+      // Decisions already recorded as folded into the earlier row now name
+      // this one (`foldedInto` reads them).
+      for (const d of [...plan.linkedBySignal, ...plan.matchedByName]) {
+        if (d.target === earlierOp.ref) d.target = op.ref!;
+      }
+      const folded: ImportIdentityDecision = {
+        ref: earlierOp.ref!,
+        // Rows reach here only with a title (the loop skips untitled ones).
+        title: earlierOp.title ?? op.title ?? "",
+        target: op.ref!,
+        matchedBy,
+      };
+      (matchedBy === "signal" ? plan.linkedBySignal : plan.matchedByName).push(
+        folded
+      );
+      const list = earlier.get(k) ?? [];
+      earlier.set(
+        k,
+        list.map((e) =>
+          e === entry ? { rowIndex: index, signals, source } : e
+        )
+      );
+    };
 
     const hit = args.signalHits.get(op.ref);
     if (hit) return linkPod(hit, "signal");
@@ -282,8 +484,18 @@ export function planImportIdentities(args: {
       // `sourcePath`, set by the stable import key).
       const theirs =
         "rowIndex" in e ? e.source : podSourcePath(e.pod.properties);
+      // Rule 6: a pod entity several files match pairs with one file at most.
+      const pairedElsewhere =
+        "pod" in e &&
+        source !== undefined &&
+        pairedFile.has(e.pod.id) &&
+        pairedFile.get(e.pod.id) !== op.ref;
       const otherSource =
-        source !== undefined && theirs !== undefined && theirs !== source;
+        pairedElsewhere ||
+        (source !== undefined &&
+          theirs !== undefined &&
+          theirs !== source &&
+          !("pod" in e && e.pod.id === moved?.pod.id));
       return {
         e,
         verdict:
@@ -295,10 +507,20 @@ export function planImportIdentities(args: {
 
     const pick =
       candidates.find((c) => c.verdict === "same") ??
+      // The record this file was beats any other of its name.
+      candidates.find(
+        (c) =>
+          c.verdict === "compatible" &&
+          "pod" in c.e &&
+          c.e.pod.id === moved?.pod.id
+      ) ??
       candidates.find((c) => c.verdict === "compatible");
     if (pick) {
       const matchedBy = pick.verdict === "same" ? "signal" : "name";
       if ("pod" in pick.e) return linkPod(pick.e.pod, matchedBy);
+      if (source !== undefined && pick.e.source === undefined) {
+        return foldEarlierIntoThis(pick.e, matchedBy);
+      }
       return foldInto(pick.e.rowIndex, matchedBy);
     }
 
@@ -321,8 +543,15 @@ export function planImportIdentities(args: {
     remember(k, { rowIndex: index, signals, source });
   });
 
-  // A folded row's relations land on the row it was folded into.
-  const retarget = (ref: string) => mergedInto.get(ref) ?? ref;
+  // A folded row's relations land on the row it was folded into (through a
+  // chain: a row folded into one that then folded into its file).
+  const retarget = (ref: string) => {
+    let at = ref;
+    for (let hops = 0; hops < 64 && mergedInto.has(at); hops++) {
+      at = mergedInto.get(at)!;
+    }
+    return at;
+  };
   const kept = operations
     .filter((op): op is CompositeProposalOperation => op !== null)
     .map((op) =>
@@ -352,6 +581,12 @@ export interface ImportIdentitiesSummary {
   foldedInFile: number;
   /** Created as distinct subjects despite a same-name entity. */
   separate: number;
+  /**
+   * Records linked by name whose text differs from their file's: the file's
+   * text proposed as an update (`planNameMatchedTextUpdates`), with the
+   * record's text and the file's, as the re-import lists a changed file.
+   */
+  textUpdates?: NameMatchTextRow[];
   rows: {
     matchedByName: ImportIdentityDecision[];
     separate: ImportIdentityDecision[];
@@ -378,4 +613,176 @@ export function summarizeIdentities(
       linkedBySignal: pod(plan.linkedBySignal).slice(0, IDENTITY_LIST_CAP),
     },
   };
+}
+
+/**
+ * Why a name-matched record's text update starts unticked: the record holds
+ * other text the person may have written there (finding 58fee15d).
+ */
+export const NAME_MATCH_TEXT_UNTICKED =
+  "matched by name to an older record whose text differs: the file's text is proposed as an update, unticked; tick it to replace the record's text";
+
+/** One row linked to a pod record by NAME, with the file's text. */
+export interface NameMatchedFile {
+  /** The row's op ref (its file's note). */
+  ref: string;
+  path: string;
+  title: string;
+  /** The file's body, as the import read it. */
+  body: string;
+  /** `importContentHash` of the file's whole text, when known. */
+  contentHash?: string;
+}
+
+/** A name-matched record whose text the import proposes to replace. */
+export interface NameMatchTextRow extends ReimportChangedRow {
+  /** The update's op ref (`<row ref>~text`): its tick in review. */
+  updateRef: string;
+  /** False when the record holds text of its own: the reviewer opts in. */
+  tickedByDefault: boolean;
+}
+
+export interface NameMatchTextPlan {
+  /** One `update_entity` per record whose text differs from its file's. */
+  operations: CompositeUpdateEntityOp[];
+  /** `not_confirmed` per update that starts unticked. */
+  dispositions: Record<string, ProposalItemDisposition>;
+  /** Row refs whose record already holds the file's text. */
+  same: Set<string>;
+  /** Row refs whose file's text is proposed as an update. */
+  proposed: Set<string>;
+  rows: NameMatchTextRow[];
+}
+
+const FILED_OFF: ProposalItemDisposition = {
+  status: "reject",
+  reasonCode: PROPOSAL_ITEM_FILED_OFF,
+};
+
+/** Characters of a text shown in a row (as the re-import's rows). */
+const TEXT_EXCERPT = 200;
+const textExcerpt = (s: string): string | null =>
+  s.trim() ? s.slice(0, TEXT_EXCERPT) : null;
+
+/**
+ * A row linked by NAME to a pod record (rule 2) used to keep the record's
+ * text and drop the file's, flagged as a lost body that refused the whole
+ * import (finding 58fee15d, S3 round 14: three notes). Now the file's text is
+ * proposed as an UPDATE of that record, through the re-import's own write
+ * (`patch.body`: a new version of the record's body document, compare-and-set
+ * on the revision read now; a record whose body is inline gets its `content`
+ * property): never silently.
+ *  - the record already holds the file's text (`podHoldsFileText`): nothing;
+ *  - it holds no text: the update starts ticked (nothing is replaced);
+ *  - it holds other text: the update starts UNTICKED (`not_confirmed`), the
+ *    reviewer opts in, seeing the record's text and the file's;
+ *  - its body document could not be read: nothing is proposed, the row is
+ *    listed (`body_pending`) and stays a lost body.
+ * `current` holds what the caller read of the records (`readChangedEntities`).
+ * Pure.
+ */
+export function planNameMatchedTextUpdates(args: {
+  files: ReadonlyArray<NameMatchedFile>;
+  linkedTo: ReadonlyMap<string, PodIdentityCandidate>;
+  current: ReadonlyMap<string, ImportedEntityNow>;
+}): NameMatchTextPlan {
+  const plan: NameMatchTextPlan = {
+    operations: [],
+    dispositions: {},
+    same: new Set(),
+    proposed: new Set(),
+    rows: [],
+  };
+  for (const file of args.files) {
+    const pod = args.linkedTo.get(file.ref);
+    if (!pod || !file.body.trim()) continue;
+    const fileText = {
+      ...(file.contentHash ? { contentHash: file.contentHash } : {}),
+      body: file.body,
+      title: file.title,
+    };
+    if (podHoldsFileText(fileText, pod) === "same") {
+      plan.same.add(file.ref);
+      continue;
+    }
+    const now = args.current.get(pod.id);
+    if (!now) continue; // not read: stays a lost body
+    const row = {
+      path: file.path,
+      entityId: pod.id,
+      title: now.title ?? pod.title,
+      updateRef: `${file.ref}~text`,
+    };
+    if (now.bodyUnread) {
+      plan.rows.push({
+        ...row,
+        applied: false,
+        tickedByDefault: false,
+        fields: [
+          {
+            field: "body",
+            before: null,
+            after: textExcerpt(file.body),
+            status: "body_pending",
+          },
+        ],
+        reason: BODY_PENDING,
+      });
+      continue;
+    }
+    const inline = now.properties.content;
+    const podText = now.body
+      ? now.body.content
+      : typeof inline === "string"
+        ? inline
+        : "";
+    if (
+      podHoldsFileText(fileText, {
+        title: now.title,
+        properties: now.properties,
+        body: now.body ? now.body.content : null,
+      }) === "same"
+    ) {
+      plan.same.add(file.ref);
+      continue;
+    }
+    const ticked = !podText.trim();
+    plan.operations.push({
+      op: "update_entity",
+      ref: row.updateRef,
+      entityId: pod.id,
+      patch: now.body
+        ? {
+            body: { content: file.body, baseRevision: now.body.revision },
+          }
+        : { properties: { content: file.body } },
+    });
+    if (!ticked) plan.dispositions[row.updateRef] = FILED_OFF;
+    plan.proposed.add(file.ref);
+    plan.rows.push({
+      ...row,
+      applied: true,
+      tickedByDefault: ticked,
+      fields: [
+        {
+          field: "body",
+          before: textExcerpt(podText),
+          after: textExcerpt(file.body),
+          status: "update",
+        },
+      ],
+      ...(ticked ? {} : { reason: NAME_MATCH_TEXT_UNTICKED }),
+    });
+  }
+  return plan;
+}
+
+/** The summary with its name-matched text updates listed (capped). */
+export function withTextUpdates(
+  summary: ImportIdentitiesSummary,
+  rows: ReadonlyArray<NameMatchTextRow>
+): ImportIdentitiesSummary {
+  return rows.length > 0
+    ? { ...summary, textUpdates: rows.slice(0, IDENTITY_LIST_CAP) }
+    : summary;
 }

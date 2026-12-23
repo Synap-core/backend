@@ -100,7 +100,7 @@ export const NAV_OPEN_KEY = "pod-console.nav-open";
 /**
  * The words of the nav: a group, a section, a page of a section's list.
  * Exported for the scope's sidebar (`scope-nav/scope-side-nav.tsx`), which
- * draws Display, Data and Engine with the same words.
+ * draws Views, Pages, Building blocks, Data and Engine with the same words.
  */
 export function useNavWords() {
   const t = useT(CATALOGS);
@@ -270,7 +270,7 @@ export function SideNav() {
     <nav
       aria-label={t("nav.label")}
       className={[
-        "hidden shrink-0 flex-col overflow-y-auto border-r border-foreground/[0.05] px-2 py-3 md:flex",
+        "pa-chrome hidden shrink-0 flex-col overflow-y-auto border-r border-foreground/[0.05] px-2 py-3 md:flex",
         "w-14 lg:w-56 lg:nav-collapsed:w-14",
       ].join(" ")}
     >
@@ -452,7 +452,7 @@ const SECTION_FIT = {
  * A section: its row (the link to its page, its badge) and, when it lists
  * pages, the arrow that opens the list beneath it. The rail shows the row's
  * icon only; the list is for the wide sidebar. Exported for the scope's
- * sidebar, which draws Display, Data and Engine with it (`fit="wide"`).
+ * sidebar, which draws Views, Pages, Building blocks, Data and Engine with it (`fit="wide"`).
  */
 export function SidebarSection({
   view,

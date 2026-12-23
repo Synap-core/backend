@@ -16,6 +16,7 @@
 
 import { getEventRepository } from "@synap/database";
 import { createSynapEvent } from "@synap/types";
+import { DAY_MS } from "@synap-core/types/time";
 import { randomUUID } from "node:crypto";
 
 // ============================================================================
@@ -138,8 +139,9 @@ async function testTimeRangeQuery(userId: string): Promise<{
   console.log(`\n🔍 Testing time-range query...`);
 
   const startTime = Date.now();
-  const results = await eventRepo.getUserStream(userId, {
-    days: 1,
+  const results = await eventRepo.searchEvents({
+    userId,
+    fromDate: new Date(Date.now() - DAY_MS),
     limit: 1000,
   });
   const duration = Date.now() - startTime;

@@ -35,7 +35,12 @@ vi.mock("@synap/database", async (importOriginal) => {
   const { drizzle } = await import("drizzle-orm/pglite");
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
-  return { ...actual, db: drizzle(client) };
+  return {
+    ...actual,
+    // The kind door of the derived decision rows reads `profiles` through the
+    // query builder (`profileSlugRows`).
+    db: drizzle(client, { schema: { profiles: actual.profiles as never } }),
+  };
 });
 
 vi.mock("../services/status/status-facts.js", async (orig) => ({
@@ -125,6 +130,9 @@ import {
   podMembers,
   projectMembers,
   proposals,
+  entities,
+  profiles,
+  entityFacets,
   proposalSnoozes,
   projects,
   events,
@@ -134,6 +142,7 @@ import {
   playbookRuns,
 } from "@synap/database";
 import { signalsRouter } from "./signals.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 
 const USER = "user-1";
 const PROJECT = randomUUID();
@@ -167,6 +176,11 @@ beforeAll(async () => {
     podMembers,
     projectMembers,
     proposals,
+    // An agent's proposed decisions (derived needs-you rows, read
+    // through the kind door: `proposed-decisions.ts`).
+    entities,
+    profiles,
+    entityFacets,
     proposalSnoozes,
     projects,
     events,
@@ -177,6 +191,9 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(pgliteTableDdl(t as unknown as PgTable));
   }
+  // The needs-you clock reads the agent clock's projection (0550): its
+  // table and triggers, from the migrations, as on a pod.
+  await installEventProjections((s) => h.client!.exec(s));
   await q(
     `insert into users (id, name, user_type) values ($1, 'Me', 'human')`,
     [USER]

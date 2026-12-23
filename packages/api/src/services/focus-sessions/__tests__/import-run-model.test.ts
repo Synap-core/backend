@@ -115,3 +115,44 @@ describe("deriveImportRun bounds", () => {
     expect(view.counts.surplus).toBeNull();
   });
 });
+
+describe("deriveImportRun reconcile", () => {
+  it("counts each source item once: linked records are inside what was brought in (S3 run 6121331d)", () => {
+    // 239 files in the source; 4 empty (skipped, named); the other 235
+    // staged. 14 of the records drawn out of them were linked to records the
+    // pod already held: a part of the 235, never a part of the 239 beside it.
+    const ids = Array.from({ length: 235 }, (_, i) => `d${i}`);
+    const view = deriveImportRun({
+      sessionId: "s",
+      facts: { curation: null, manifestIds: ids },
+      docs: ids.map((id) => doc(id)),
+      proposals: [
+        {
+          id: "p",
+          status: "pending",
+          createdAt: new Date(0),
+          sourceDocumentIds: ids,
+          buildGroupKey: null,
+          filesProcessed: 235,
+          filesFailed: 0,
+          filesEmpty: 4,
+          reimportFiles: 239,
+          reimportUnchanged: 0,
+          reimportDeletedInPod: 0,
+          needsAHomeCount: null,
+          hasNeedsAHome: false,
+          linkedByName: 14,
+          linkedBySignal: 0,
+        },
+      ],
+    });
+    expect(view.counts).toMatchObject({
+      source: 239,
+      staged: 235,
+      emptySkipped: 4,
+      alreadyInPod: 14,
+      unaccounted: 0,
+      surplus: 0,
+    });
+  });
+});

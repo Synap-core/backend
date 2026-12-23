@@ -7,6 +7,7 @@
  */
 
 export { registerAuthRoutes } from "./auth.js";
+export { registerOperationsRoutes } from "./operations.js";
 export { registerHealthRoutes } from "./health.js";
 export { registerHealthDependenciesRoutes } from "./health-dependencies.js";
 export { registerUsersRoutes } from "./users.js";
@@ -44,6 +45,7 @@ export { registerBriefsRoutes } from "./briefs.js";
 export { registerDesignsRoutes } from "./designs.js";
 export { registerCommentsRoutes } from "./comments.js";
 export { registerChatRoutes } from "./chat.js";
+export { registerMediaTranscribeRoutes } from "./media-transcribe.js";
 export { registerLibraryRoutes } from "./library.js";
 export { registerToolsRoutes } from "./tools.js";
 export { registerCapabilitiesRoutes } from "./capabilities.js";
@@ -106,6 +108,8 @@ export { registerManifestRoutes } from "./manifest.js";
 export { registerDiscoverRoutes } from "./discover.js";
 export { registerOrientRoutes } from "./orient.js";
 export { registerPodConfigRoutes } from "./pod-config.js";
+export { registerPodPurposeRoutes } from "./pod-purpose.js";
+export { registerRendererBundlesRoutes } from "./renderer-bundles.js";
 export { registerPodAdoptRoutes } from "./pod-adopt.js";
 export { registerFederationRoutes } from "./federation.js";
 export { registerKeysRoutes } from "./keys.js";

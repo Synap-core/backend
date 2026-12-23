@@ -19,8 +19,9 @@
  *   Download a copy    a document only: PDF, Markdown (.md), Print
  *                      (`../export/download-section.tsx`).
  *
- * People by email, and who a record is shared with, are later slices (a link
- * guest needs an account today); nothing here promises them. What the share is NEVER becomes a second
+ * Share with a person (a VIEW with a project, `person-section.tsx`): an email
+ * field and the popover's one filled action, Invite; who can already view
+ * sits below it. Copy link steps down to a flat button there. What the share is NEVER becomes a second
  * status chip (one chip per header): the button's own text says the one
  * thing it carries, "Making the PDF…" while a PDF is being made.
  *
@@ -52,6 +53,12 @@ import {
   useDocumentDownload,
   type DocumentDownload,
 } from "../export/download-section";
+import {
+  PersonSection,
+  usePersonShare,
+  type PersonShare,
+  type PersonSubject,
+} from "./person-section";
 import {
   PublicSection,
   usePublicCopy,
@@ -85,6 +92,8 @@ export interface ShareState {
   download: DocumentDownload | null;
   /** The document's public copy (a document only). */
   publicCopy: PublicCopy | null;
+  /** Share with a person (a view only). */
+  person: PersonShare | null;
   /** What Share last did, for its live region. */
   said: string;
   /** The clipboard refused the link: the popover says so. */
@@ -93,7 +102,10 @@ export interface ShareState {
 }
 
 /** What Copy link did: said once, and a refusal kept as a line. */
-function useLinkShare(): Omit<ShareState, "download" | "publicCopy"> & {
+function useLinkShare(): Omit<
+  ShareState,
+  "download" | "publicCopy" | "person"
+> & {
   /** Say something in Share's live region (the Public copy section's acts). */
   say: (words: string) => void;
 } {
@@ -113,6 +125,19 @@ function useLinkShare(): Omit<ShareState, "download" | "publicCopy"> & {
 
 type ShareChildren = (share: ShareState) => ReactNode;
 
+/** Holds the person section's state, only for a subject that can have one. */
+function WithPerson({
+  subject,
+  say,
+  children,
+}: {
+  subject: PersonSubject;
+  say: (words: string) => void;
+  children: (person: PersonShare) => ReactNode;
+}) {
+  return children(usePersonShare(subject, say));
+}
+
 function DocumentShare({
   documentId,
   children,
@@ -123,11 +148,25 @@ function DocumentShare({
   const download = useDocumentDownload(documentId);
   const link = useLinkShare();
   const publicCopy = usePublicCopy(documentId, link.say);
-  return children({ ...link, download, publicCopy });
+  return children({ ...link, download, publicCopy, person: null });
 }
 
-function LinkShare({ children }: { children: ShareChildren }) {
-  return children({ ...useLinkShare(), download: null, publicCopy: null });
+function LinkShare({
+  subject,
+  children,
+}: {
+  subject: PersonSubject | null;
+  children: ShareChildren;
+}) {
+  const link = useLinkShare();
+  const base = { ...link, download: null, publicCopy: null };
+  return subject ? (
+    <WithPerson subject={subject} say={link.say}>
+      {(person) => children({ ...base, person })}
+    </WithPerson>
+  ) : (
+    children({ ...base, person: null })
+  );
 }
 
 /**
@@ -137,15 +176,18 @@ function LinkShare({ children }: { children: ShareChildren }) {
  */
 export function WithShare({
   documentId,
+  subject = null,
   children,
 }: {
   documentId: string | null;
+  /** The view a person can be invited to read (a view with a project). */
+  subject?: PersonSubject | null;
   children: ShareChildren;
 }) {
   return documentId ? (
     <DocumentShare documentId={documentId}>{children}</DocumentShare>
   ) : (
-    <LinkShare>{children}</LinkShare>
+    <LinkShare subject={subject}>{children}</LinkShare>
   );
 }
 
@@ -168,11 +210,17 @@ export function ShareMenuView({
   link,
   audience,
   share,
+  iconOnly = false,
 }: {
   link: string;
   /** What the link opens, for the audience line. */
   audience: "document" | "page";
   share: ShareState;
+  /**
+   * The icon alone, named by its label: a window control over a page cell
+   * (`page-window.ts`), whose room on the cell's top row is a fixed size.
+   */
+  iconOnly?: boolean;
 }) {
   const t = exportT();
   const label = resolveActionLabel(
@@ -181,7 +229,9 @@ export function ShareMenuView({
     ambientCatalogLocale()
   );
   const linkHeadingId = useId();
-  const { download } = share;
+  const { download, person } = share;
+  // Invite is the popover's one filled action while the person form shows.
+  const inviteFilled = person?.view.kind === "form";
   const running = download?.state.running ?? false;
   return (
     <span className="inline-flex shrink-0" data-share-menu="">
@@ -191,24 +241,43 @@ export function ShareMenuView({
           if (!open) return;
           download?.onOpen();
           share.publicCopy?.onOpen();
+          share.person?.onOpen();
         }}
       >
         <PopoverTrigger>
-          <Button
-            size="sm"
-            variant="bordered"
-            radius="md"
-            startContent={
-              running ? (
+          {iconOnly ? (
+            <Button
+              isIconOnly
+              size="sm"
+              variant="light"
+              radius="full"
+              aria-label={running ? t("share.running") : label}
+              title={label}
+              className="bg-background/80 backdrop-blur-sm"
+            >
+              {running ? (
                 <Spinner size="sm" color="current" aria-hidden />
               ) : (
-                <Share2 className="h-3.5 w-3.5" aria-hidden />
-              )
-            }
-          >
-            {/* While a PDF is being made the button says so; its name is its text. */}
-            {running ? t("share.running") : label}
-          </Button>
+                <Share2 className="h-4 w-4" aria-hidden />
+              )}
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              variant="bordered"
+              radius="md"
+              startContent={
+                running ? (
+                  <Spinner size="sm" color="current" aria-hidden />
+                ) : (
+                  <Share2 className="h-3.5 w-3.5" aria-hidden />
+                )
+              }
+            >
+              {/* While a PDF is being made the button says so; its name is its text. */}
+              {running ? t("share.running") : label}
+            </Button>
+          )}
         </PopoverTrigger>
         <PopoverContent
           aria-label={label}
@@ -236,8 +305,8 @@ export function ShareMenuView({
                 text={link}
                 label={t("share.link.copy")}
                 copiedLabel={t("share.link.copied")}
-                color="primary"
-                variant="solid"
+                color={inviteFilled ? "default" : "primary"}
+                variant={inviteFilled ? "flat" : "solid"}
                 onResult={share.onCopyResult}
               />
               {share.copyFailed && (
@@ -249,6 +318,11 @@ export function ShareMenuView({
                 </p>
               )}
             </section>
+            {person && (
+              <div className="border-t border-foreground/[0.06] pt-4">
+                <PersonSection person={person} />
+              </div>
+            )}
             {share.publicCopy && (
               <div className="border-t border-foreground/[0.06] pt-4">
                 <PublicSection copy={share.publicCopy} />

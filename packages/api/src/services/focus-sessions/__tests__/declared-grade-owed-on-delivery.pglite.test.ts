@@ -229,9 +229,11 @@ describe("a grade declared up front is owed once its output is delivered (W5)", 
 
   it("is idempotent: a second run files no second slot and writes nothing", async () => {
     const id = await start([GRADE]);
+    // Nothing filed, so nothing asked and nothing owed.
     expect(await fileDeclaredGradeSlots(id)).toEqual({
       filed: [],
       outputs: null,
+      askedOwed: [],
     });
     const outputs = await outputsOf(id);
     expect(outputs.filter((o) => o.kind === "criterion")).toHaveLength(1);

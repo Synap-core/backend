@@ -381,7 +381,10 @@ export const PROTECTED_FIELDS_BY_TYPE: Readonly<
   // stamped when it was filed) decide who may approve it (the install rung)
   // and what approving installs. A revise may change its settings
   // (`params`, the setup repair), never repoint it at another package or
-  // widen what it reaches.
+  // widen what it reaches. The card's words (`name`, `description`: the
+  // catalog row's, stamped when it was filed, `marketInstallCardWords`) are
+  // pinned too: the card ("Install the Finance space") must keep naming the
+  // package it installs.
   "capability.install": [
     "slug",
     "kind",
@@ -389,6 +392,8 @@ export const PROTECTED_FIELDS_BY_TYPE: Readonly<
     "version",
     "listingSha256",
     "installReach",
+    "name",
+    "description",
   ],
   "installation.request": [
     "data",
@@ -404,6 +409,13 @@ export const PROTECTED_FIELDS_BY_TYPE: Readonly<
     "definition",
     "catalog",
   ],
+  // An agent's personality ask (decision 689e87e9): WHICH personality it
+  // writes (its row, slug and scope) and, for an edit or an archive, what it
+  // held when filed (`__before`, the side the person compares against) are
+  // pinned; the author agent may still revise the text it proposes.
+  "personality.create": ["slug", "scope"],
+  "personality.update": ["id", "slug", "scope", "__before"],
+  "personality.archive": ["id", "slug", "scope", "__before"],
 };
 
 /**
@@ -436,6 +448,12 @@ const PROTECTED_TYPE_REASON: Readonly<Record<string, string>> = {
     "it is what the person approves: which tool goes on which computer, at which version, with which settings. Withdraw it and ask again.",
   "capability.install":
     "it is what the person approves: which package is installed, from which source, and how far its install reaches. Withdraw it and ask to install the other package.",
+  "personality.create":
+    "it names which personality the person approves making. Withdraw it and propose the other one.",
+  "personality.update":
+    "it names which personality the edit changes and what it held when proposed. Withdraw it and propose the edit again.",
+  "personality.archive":
+    "it names which personality is archived and what it held when proposed. Withdraw it and propose the archive again.",
 };
 
 /**
@@ -484,6 +502,10 @@ export const PROTECTED_ENVELOPE_FIELDS = [
   // could add one would widen a scope the person never saw.
   "requiredToolIds",
   "requiredToolNames",
+  // `__editBase` — the base a governed edit was filed on (`edit-base.ts`):
+  // its approval writes only if the touched fields still hold it. A revise
+  // that could clear it would re-arm the lost update (finding 3e98af1b).
+  "__editBase",
   // `asPerson` / `instanceLabel` (W3): a request the CLI filed AS THE PERSON
   // needs a proof of presence in every mode, and the audit names the computer
   // it came from. A revise that could clear `asPerson` would drop that proof
@@ -498,6 +520,10 @@ export const PROTECTED_ENVELOPE_FIELDS = [
   // agent retire any open question of the person's on approval, with a
   // receipt it invented.
   "askLife",
+  // `keptByPerson`: a person reopened this request after the reconciler closed
+  // it (`proposals.reopen`), so no sweep ends it again. A revise that could
+  // plant it would exempt an agent's own request from every sweep.
+  "keptByPerson",
 ] as const;
 
 /**
@@ -664,6 +690,10 @@ const PROTECTED_FIELD_REASON: Record<
     "it names the computer the request came from, stamped from that computer's own key",
   askLife:
     "it is the question lives the door vetted when it filed the update (server-only); file the update again to change them",
+  keptByPerson:
+    "it records that a person reopened the request, not reviewable content",
+  __editBase:
+    "it is the version the edit was proposed on (server-only); its approval writes only if that version still holds, so propose the edit again to base it on the current one",
 };
 
 export interface ComputeRevisedEnvelopeParams {
@@ -1291,6 +1321,16 @@ export async function mergeProposalRevision(
       isSecretName: (await import("../capabilities/capability-catalog.js"))
         .isSecretParamName,
     });
+    if (existing.targetType === "project" && patch) {
+      const { keepHiddenParent } =
+        await import("../projects/project-parent.js");
+      await keepHiddenParent({
+        before: existing.data,
+        after: merged as Record<string, unknown>,
+        actorId: params.actorId,
+        reader: tx,
+      });
+    }
     // The stamp `computeRevisedEnvelope` derived knows no row; stamped again
     // here against the row this approval writes, at the scope it now targets
     // (a revision may re-target it, or rename the cell it writes), read in
@@ -1462,7 +1502,7 @@ function revisionRefusedMessage(status: string): string {
  * so reopening it is safe — unless a step could NOT be undone. Then part of it
  * is live and approving it again would apply that part twice.
  */
-function assertReopenable(data: unknown): void {
+export function assertReopenable(data: unknown): void {
   const planFailure = (data as { planFailure?: unknown } | null)
     ?.planFailure as
     { compensation?: { notCompensated?: unknown[] } } | undefined;

@@ -20,7 +20,9 @@ import {
   type ConsoleAudience,
   type ConsoleTarget,
 } from "@synap-core/types/console";
+import { objectNavViewApplies } from "@synap-core/types/navigation";
 import { NAV_ITEMS } from "./console-nav";
+import { signInHref } from "./sign-in-href";
 
 /**
  * Landing-site origin. A CONSTANT, deliberately.
@@ -195,6 +197,29 @@ export function openIn(target: ExitTarget): Exit {
 }
 
 /**
+ * The exit of an object-nav address (`{ kind, id, view? }`, a lens door, a
+ * signal's target): its page here, with the `view` it asks for when that view
+ * applies to its kind (`objectNavViewApplies`, the one allowlist): a
+ * session's `room` reads `/open/session/<id>?view=room`, and the session page
+ * opens its room beside on arrival (finding fe236a17: it opened the session
+ * page only). An unknown view is dropped, never forwarded raw.
+ */
+export function objectDoorExit(door: {
+  kind: string;
+  id: string;
+  view?: string;
+}): Exit {
+  return openIn({
+    kind: "object",
+    objectKind: door.kind,
+    id: door.id,
+    ...(objectNavViewApplies(door.kind, door.view)
+      ? { params: { view: door.view! } }
+      : {}),
+  });
+}
+
+/**
  * A marketplace publisher's own page — where a showcase-only listing installs
  * from. The one exit to a third-party origin, so it is its
  * own door: only an https address resolves (the pod already refuses any other
@@ -262,9 +287,9 @@ export function pairLink(podUrl: string, email?: string): string | null {
  *   1. `relay` — ON A PHONE only: the mobile app (`pairLink`: it opens this
  *      pod's sign-in with the email filled in), with its install page beside
  *      it. Absent when the pod has no public https address.
- *   2. `app` — each app the company uses on this pod (a pod app with live
- *      connections, `apps.adminPodApps`), at its own https origin. Only what
- *      the caller could read: a member cannot list the pod's apps.
+ *   2. `app` — each app the company uses on this pod ("Apps your company
+ *      uses": the apps a pod admin approved for everyone, `apps.podApproved`,
+ *      which every member reads), at its own https page.
  *   3. `phone` — the mobile app's install page, when no `relay` door stands.
  *   4. `console` — this pod's console home (signed in) or its sign-in.
  */
@@ -274,12 +299,12 @@ export type JoinedDoor =
   | { kind: "phone"; exit: Exit }
   | { kind: "console"; href: string; signIn: boolean };
 
-/** A pod app as `apps.adminPodApps` lists it (the fields a door reads). */
+/** An app the company uses, as `apps.podApproved` lists it (the fields a door reads). */
 export interface JoinedPodApp {
-  client_id: string;
   name: string;
-  domain: string;
-  live: number;
+  domain: string | null;
+  /** Its own https page, as the pod read it; null = nowhere to open. */
+  href: string | null;
 }
 
 export function joinedDoors({
@@ -300,26 +325,23 @@ export function joinedDoors({
   if (pair) doors.push({ kind: "relay", href: pair });
   const seen = new Set<string>();
   for (const app of apps) {
-    if (app.live <= 0) continue;
-    let origin: string;
-    try {
-      origin = new URL(app.client_id).origin;
-    } catch {
-      continue;
-    }
     // Only a plain https page: `publisherExit` is the one door to an origin
     // that is not ours.
-    const exit = publisherExit(origin);
+    const exit = publisherExit(app.href);
     if (!exit || seen.has(exit.href)) continue;
     seen.add(exit.href);
-    doors.push({ kind: "app", href: exit.href, name: app.name || app.domain });
+    doors.push({
+      kind: "app",
+      href: exit.href,
+      name: app.name || app.domain || new URL(exit.href).host,
+    });
   }
   if (!pair) {
     doors.push({ kind: "phone", exit: web(MOBILE_FALLBACK.href) });
   }
   doors.push({
     kind: "console",
-    href: signedIn ? "/" : "/login?return=/",
+    href: signedIn ? "/" : signInHref("/"),
     signIn: !signedIn,
   });
   return doors;

@@ -38,12 +38,47 @@ export type TemplateApplyStateName =
   /** An apply threw (`failedLayer` says which layer). */
   | "failed";
 
+/**
+ * An extension switched off on a space: exactly what switching it off hid,
+ * paused or took out, so switching it on restores that and nothing else. No
+ * record or link is deleted.
+ */
+export interface TemplatePackOff {
+  at: string;
+  /** The user who switched it off. */
+  by: string;
+  /** Kind slugs and view ids. */
+  hidden: { kinds: string[]; views: string[] };
+  /** Playbook and automation ids. */
+  paused: { playbooks: string[]; automations: string[] };
+  /**
+   * What was taken out, each as `{at, value}`: the value as it was stored and
+   * its place in the list, so switching on puts the list back in its order.
+   */
+  removed: {
+    homeBlocks: unknown[];
+    sidebarItems: unknown[];
+    actionButtons: unknown[];
+  };
+}
+
+/**
+ * An `off` record that does not have the shape above. The extension still
+ * reads as OFF, never as on, and the stored value is kept as it was found.
+ */
+export interface TemplatePackOffUnreadable {
+  unreadable: true;
+  stored: unknown;
+}
+
 /** One overlay pack recorded on a space (legacy `installedPacks[]`). */
 export interface TemplatePackEntry {
   slug: string;
   /** The pack version that CONVERGED; `null` = recorded, not yet earned. */
   version: string | null;
   installedAt: string;
+  /** Present = the extension is switched off on this space. Absent = on. */
+  off?: TemplatePackOff | TemplatePackOffUnreadable;
 }
 
 export interface TemplateState {
@@ -1046,15 +1081,6 @@ export interface WorkspaceSettings {
    */
   linkedAgentId?: string;
 
-  /**
-   * Workspace governance mode, set only by the workspace's person (never
-   * stamped by provisioning; absent = "standard"). An agent never owns a
-   * space. "agent-owned" makes every destructive agent action propose, which
-   * the destructive floor already does unless destructive auto-approval is
-   * turned on.
-   */
-  governanceMode?: "standard" | "agent-owned";
-
   // ─── Per-workspace package enabled/disabled state ────────────────────────────
   /**
    * Package enabled overrides for this workspace.
@@ -1104,12 +1130,8 @@ export interface WorkspaceSettings {
      * at boot. Never read it to make a decision; never write it.
      */
     autoApproveFor?: string[];
-    /** @deprecated Use autoApproveFor instead. Kept for migration reference only. */
-    requireReviewFor?: string[];
     /** @deprecated Use autoApproveFor instead. */
     autoApprove?: boolean;
-    maxAgentsPerUser?: number; // Limit AI agents per user
-    allowAgentCreation?: boolean; // Allow users to create custom agents
     /** When true, any workspace member can create their own twin agent without admin approval. Default: false */
     allowSelfServiceTwin?: boolean;
     /** Who can approve AI proposals. Default: "owner_and_admins" */

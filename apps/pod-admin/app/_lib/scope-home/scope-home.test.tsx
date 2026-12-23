@@ -427,11 +427,11 @@ describe("nothing bound: the invitation, never a default", () => {
     expect(out).not.toContain("Give this space a Home");
   });
 
-  it("a failed Home read says so in plain words, with Retry and Copy details beside it (2 controls)", () => {
+  it("a failed Home read says so in plain words, with Try again and Copy details beside it (2 controls)", () => {
     h.effective = { isLoading: false, error: new Error("boom"), data: null };
     const out = html(<Page scope={project} />);
     expect(out).toContain("The Home couldn’t be read.");
-    expect(out).toContain(en["home.retry"]);
+    expect(out).toContain("Try again");
     expect(out).toContain(en["home.copyDetails"]);
     expect(controls(out)).toBe(2);
     expect(filled(out)).toBe(0);
@@ -528,7 +528,7 @@ describe("the picker (lane H3 prototype)", () => {
     expect(dialog).toContain("Brand already opens on this.");
   });
 
-  it("another choice says what it replaces, and that a view stays in Display", () => {
+  it("another choice says what it replaces, and that a view stays in Views", () => {
     h.effective = attachedHome({
       surface: { type: "view", id: HOME_VIEW },
       body: "bento",
@@ -539,7 +539,7 @@ describe("the picker (lane H3 prototype)", () => {
     );
     const dialog = out.slice(out.indexOf('role="dialog"'));
     expect(dialog).toContain(
-      "Replaces Cockpit for everyone who opens Brand; Cockpit stays in Display."
+      "Replaces Cockpit for everyone who opens Brand; Cockpit stays in Views."
     );
     expect(dialog).toMatch(
       new RegExp(
@@ -603,7 +603,7 @@ describe("the picker (lane H3 prototype)", () => {
     expect(out).not.toContain("Show all 120 views");
     // The paged-read note waits until the list is open: never two show-alls.
     expect(out).not.toContain("Showing");
-    expect(out).not.toContain('href="/display/views"');
+    expect(out).not.toContain('href="/views"');
     expect(out).toContain('type="search"');
     // No words yet: the read carries none; with words it carries them.
     expect(h.viewsAsked.at(-1)).toEqual({
@@ -646,7 +646,7 @@ describe("the picker (lane H3 prototype)", () => {
     expect(out).toContain("View 4");
     expect(out).not.toContain("Show all");
     expect(out).toContain("Showing 5 of 120 views");
-    expect(out).toContain('href="/display/views"');
+    expect(out).toContain('href="/views"');
     h.views = ok({
       items: [{ id: "v0", name: "Only", type: "table" }],
       total: 1,
@@ -673,7 +673,7 @@ describe("the picker (lane H3 prototype)", () => {
     h.views = { isLoading: false, error: new Error("down"), data: undefined };
     const out = html(<Page scope={space} open />);
     expect(out).toContain(en["home.pick.views.failed"]);
-    expect(out).toContain(en["home.pick.views.retry"]);
+    expect(out).toContain("Try again");
     expect(out).not.toContain("has no page or bento yet");
   });
 
@@ -1397,7 +1397,7 @@ describe("a page or a document is a Home too", () => {
     h.docsError = new Error("boom");
     const out = html(<Page scope={space} open />);
     expect(out).toContain(en["home.pick.pages.failed"]);
-    expect(h.presses.has(en["home.pick.views.retry"])).toBe(true);
+    expect(h.presses.has("Try again")).toBe(true);
   });
 
   it("choosing a page is the ONE filled act, and its write is surfaces.attach of a document in the detail slot", async () => {

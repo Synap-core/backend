@@ -21,7 +21,13 @@ import {
   protectedProcedure,
   podAdminProcedure,
   credentialProcedure,
+  assertPodAdmin,
 } from "../trpc.js";
+import {
+  listSources,
+  SourcesInputSchema,
+} from "../services/sources/list-sources.js";
+import { isSignedInPerson } from "../utils/signed-in-person.js";
 import { config, createLogger } from "@synap-core/core";
 import { TRPCError } from "@trpc/server";
 import {
@@ -41,7 +47,14 @@ import {
   readControlPlaneEntitlement,
   readControlPlaneLink,
 } from "@synap/database";
-import { secrets, tools, workspaces } from "@synap/database/schema";
+import {
+  capabilities,
+  links,
+  liveLinkWhere,
+  secrets,
+  tools,
+  workspaces,
+} from "@synap/database/schema";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import {
   describeMessagingService,
@@ -82,12 +95,40 @@ import {
   providerConnectionMap,
 } from "../services/capabilities/capability-catalog.js";
 import { getConnectionSyncStatus } from "../services/event-sync/connection-sync.js";
+import {
+  INTAKE_DRY_RUN_MAX,
+  dryRunConnectionIntake,
+  feedVisibility,
+  readConnectionFeed,
+  readConnectionFeedTrail,
+  readConnectionIntake,
+  rereadConnectionKind,
+  setConnectionIntakeRules,
+} from "../services/capabilities/connection-intake.js";
+import { isAgentCaller } from "../services/library/agent-door.js";
+import {
+  SOURCE_FEED_MAX_LIMIT,
+  SOURCE_FEED_OUTCOMES,
+} from "../services/event-sync/source-feed.js";
+import { AccessContext } from "../access/index.js";
 import { loadProviderSyncKinds } from "../connectors/sync-kinds.js";
+import {
+  IntakeOffersInputSchema,
+  listIntakeOffers,
+} from "../services/sources/intake-offers.js";
+import type { Context } from "../types/context.js";
 import type { SyncConnectorConnection } from "../connectors/SyncConnector.js";
 import { findUserDefaultWorkspaceId } from "../utils/user-default-workspace.js";
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
 import { ASK_INVALID_PREFIX } from "@synap-core/types/ask";
-import { resolveServiceName } from "@synap-core/types/service-marks";
+import {
+  resolveServiceName,
+  sourceDisplayName,
+} from "@synap-core/types/service-marks";
+import {
+  collapseSharedConnections,
+  connectionRowState,
+} from "../services/event-sync/source-connection-rows.js";
 import {
   describeProvideRefusal,
   loadOwedProvideAsk,
@@ -389,6 +430,92 @@ function brokerConfigured(configured: boolean): { configured?: boolean } {
   return { configured };
 }
 
+/** The body of `connectors.providers`, also read by `connectors.intakeOffers`. */
+async function listProviders(ctx: Context & { userId: string }) {
+  // The pod does not know its plan: the broker enforces limits. `tier` says
+  // only who brokers — "managed" (the control plane) or "local".
+  const tier = isControlPlaneBrokered() ? "managed" : "local";
+  const resolved = await resolveBroker("nango");
+
+  if (!resolved.ok) {
+    // Genuinely nothing configured is the ONE state that may render as an
+    // empty list. A configured-but-unreadable broker is a fault, reported as
+    // such — never as "this pod has no connectors".
+    if (resolved.reason === "not-configured") {
+      return {
+        providers: [],
+        connectorLimit: -1,
+        tier,
+        ...brokerConfigured(false),
+        nangoStatus: "ok" as const,
+      };
+    }
+    return {
+      providers: [],
+      connectorLimit: -1,
+      tier,
+      ...brokerConfigured(true),
+      nangoStatus: "error" as const,
+      nangoError: { reason: resolved.reason, message: resolved.error },
+    };
+  }
+
+  const [declared, listed] = await Promise.all([
+    resolved.broker.listIntegrationsResult(),
+    resolved.broker.listConnectionsResult(ctx.userId),
+  ]);
+  if (!declared.ok || !listed.ok) {
+    const fault = !declared.ok
+      ? declared
+      : (listed as Extract<typeof listed, { ok: false }>);
+    return {
+      providers: [],
+      connectorLimit: -1,
+      tier,
+      ...brokerConfigured(true),
+      nangoStatus: "error" as const,
+      nangoError: { reason: fault.reason, message: fault.error },
+    };
+  }
+  const providerConn = providerConnectionMap(listed.connections);
+  // What each connection brings, before connecting. `undefined` = unknown
+  // (template unreadable), `[]` = brings nothing.
+  const syncKindsByProvider = await loadProviderSyncKinds(
+    declared.integrations.map((i) => i.uniqueKey)
+  );
+  // A connection whose install waits for an admin is not "connected": the
+  // same mirror source `connections` annotates its rows from (idempotent;
+  // re-applies only while a provider tool has no verbs yet).
+  const pendingInstall = await mirrorObservedConnections(
+    ctx,
+    resolved.broker,
+    listed.connections
+  );
+  return {
+    providers: annotateProviderPendingInstall(
+      declared.integrations.map((i) => ({
+        id: i.uniqueKey,
+        provider: i.provider,
+        displayName: i.displayName,
+        // The ONE name a surface shows: the service, never the broker
+        // (Sources wave 9783abbc, defect 6).
+        sourceName: sourceDisplayName({
+          provider: i.uniqueKey,
+          capabilityName: i.displayName,
+          fallback: i.provider,
+        }),
+        ...deriveProviderConnection(providerConn, i.uniqueKey),
+        syncKinds: syncKindsByProvider.get(i.uniqueKey),
+      })),
+      pendingInstall
+    ),
+    connectorLimit: -1,
+    tier,
+    ...brokerConfigured(true),
+    nangoStatus: "ok" as const,
+  };
+}
+
 // ─── Router ───────────────────────────────────────────────────────────────────
 
 export const connectorsRouter = router({
@@ -406,83 +533,9 @@ export const connectorsRouter = router({
    * no integration" were the same empty list, so no page could say plainly
    * that the pod has no broker (customers bring their own: decision 31365424).
    */
-  providers: protectedProcedure.input(cpUrlInput).query(async ({ ctx }) => {
-    // The pod does not know its plan: the broker enforces limits. `tier` says
-    // only who brokers — "managed" (the control plane) or "local".
-    const tier = isControlPlaneBrokered() ? "managed" : "local";
-    const resolved = await resolveBroker("nango");
-
-    if (!resolved.ok) {
-      // Genuinely nothing configured is the ONE state that may render as an
-      // empty list. A configured-but-unreadable broker is a fault, reported as
-      // such — never as "this pod has no connectors".
-      if (resolved.reason === "not-configured") {
-        return {
-          providers: [],
-          connectorLimit: -1,
-          tier,
-          ...brokerConfigured(false),
-          nangoStatus: "ok" as const,
-        };
-      }
-      return {
-        providers: [],
-        connectorLimit: -1,
-        tier,
-        ...brokerConfigured(true),
-        nangoStatus: "error" as const,
-        nangoError: { reason: resolved.reason, message: resolved.error },
-      };
-    }
-
-    const [declared, listed] = await Promise.all([
-      resolved.broker.listIntegrationsResult(),
-      resolved.broker.listConnectionsResult(ctx.userId),
-    ]);
-    if (!declared.ok || !listed.ok) {
-      const fault = !declared.ok
-        ? declared
-        : (listed as Extract<typeof listed, { ok: false }>);
-      return {
-        providers: [],
-        connectorLimit: -1,
-        tier,
-        ...brokerConfigured(true),
-        nangoStatus: "error" as const,
-        nangoError: { reason: fault.reason, message: fault.error },
-      };
-    }
-    const providerConn = providerConnectionMap(listed.connections);
-    // What each connection brings, before connecting. `undefined` = unknown
-    // (template unreadable), `[]` = brings nothing.
-    const syncKindsByProvider = await loadProviderSyncKinds(
-      declared.integrations.map((i) => i.uniqueKey)
-    );
-    // A connection whose install waits for an admin is not "connected": the
-    // same mirror source `connections` annotates its rows from (idempotent;
-    // re-applies only while a provider tool has no verbs yet).
-    const pendingInstall = await mirrorObservedConnections(
-      ctx,
-      resolved.broker,
-      listed.connections
-    );
-    return {
-      providers: annotateProviderPendingInstall(
-        declared.integrations.map((i) => ({
-          id: i.uniqueKey,
-          provider: i.provider,
-          displayName: i.displayName,
-          ...deriveProviderConnection(providerConn, i.uniqueKey),
-          syncKinds: syncKindsByProvider.get(i.uniqueKey),
-        })),
-        pendingInstall
-      ),
-      connectorLimit: -1,
-      tier,
-      ...brokerConfigured(true),
-      nangoStatus: "ok" as const,
-    };
-  }),
+  providers: protectedProcedure
+    .input(cpUrlInput)
+    .query(({ ctx }) => listProviders(ctx)),
 
   /**
    * List the user's live connections. A failed read THROWS — an empty array
@@ -1345,6 +1398,47 @@ export const connectorsRouter = router({
   }),
 
   /**
+   * ONE list of the connections the caller may see, over the five stores that
+   * each mean "an outside service sends data in" (broker connections, inbound
+   * webhook sources, token-URL tool webhooks, feed pollers, and the signed-in
+   * person's own GitHub installations). Each row:
+   * `{id, store, provider, name, binding, workspaceId, ownerUserId,
+   * intakes[{type, mode, state, lastArrivalAt}], state, href}`.
+   * `whose: "mine"` (default) = the caller's own; `"everyone"` = pod admin only
+   * (FORBIDDEN otherwise). A store whose read failed is named in `unavailable`:
+   * its rows are missing, not zero. Additive: the doors above are unchanged.
+   */
+  sources: protectedProcedure
+    .input(SourcesInputSchema)
+    .query(async ({ ctx, input }) => {
+      if (input.whose === "everyone") await assertPodAdmin(ctx.userId);
+      return listSources({
+        userId: ctx.userId,
+        access: AccessContext.from(ctx),
+        signedInPerson: isSignedInPerson(ctx),
+        whose: input.whose,
+        ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+      });
+    }),
+
+  /**
+   * Who can bring one INTAKE type in (`mail`, `booking`, or an alias such as
+   * `email.thread`): one list, connected first, then installed, then
+   * installable from the catalog. A source whose read failed is named in
+   * `unavailable`: its offers are missing, not zero.
+   */
+  intakeOffers: protectedProcedure
+    .input(IntakeOffersInputSchema)
+    .query(({ ctx, input }) =>
+      listIntakeOffers({
+        userId: ctx.userId,
+        caller: ctx,
+        intake: input.intake,
+        readProviders: () => listProviders(ctx),
+      })
+    ),
+
+  /**
    * "Keep syncing automatically" for one of the caller's connections
    * (`connectionId` = the registry row id). On mints the connection's `auto`
    * rule from its approved first import; off revokes it. NOT_FOUND for another
@@ -1410,6 +1504,214 @@ export const connectorsRouter = router({
     }),
 
   /**
+   * Intake rules of one of the caller's connections (Sources design S3): per
+   * kind it brings, the person's rules (what it does NOT take, applied before
+   * anything is written) and the rules the tool's author suggests (off until
+   * accepted). `connectionId` is the registry row id; another user's or a
+   * deleted row is NOT_FOUND.
+   */
+  intakeRules: protectedProcedure
+    .input(z.object({ connectionId: z.string().min(1) }))
+    .query(async ({ ctx, input }) => {
+      const outcome = await readConnectionIntake({
+        userId: ctx.userId,
+        connectionId: input.connectionId,
+      });
+      if (!outcome.ok) {
+        throw new TRPCError({ code: "NOT_FOUND", message: outcome.error });
+      }
+      return { provider: outcome.provider, kinds: outcome.kinds };
+    }),
+
+  /**
+   * Replace the caller's intake rules for one kind of one connection (accepting
+   * a suggested rule = sending it in `exclude`). The next run applies them;
+   * nothing already in the pod changes. Invalid rules are BAD_REQUEST, a kind
+   * this connection does not map is BAD_REQUEST, another user's row NOT_FOUND.
+   */
+  setIntakeRules: protectedProcedure
+    .input(
+      z.object({
+        connectionId: z.string().min(1),
+        kind: z.string().min(1),
+        exclude: z.array(z.unknown()).max(50),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const outcome = await setConnectionIntakeRules({
+        userId: ctx.userId,
+        connectionId: input.connectionId,
+        kind: input.kind,
+        exclude: input.exclude,
+      });
+      if (!outcome.ok) {
+        throw new TRPCError({
+          code: outcome.reason === "not_found" ? "NOT_FOUND" : "BAD_REQUEST",
+          message: outcome.error,
+        });
+      }
+      return { kind: outcome.kind, exclude: outcome.exclude };
+    }),
+
+  /**
+   * "Try before saving": one page (at most 50) of the kind read the way its
+   * first import reads it, through the given rules (else the stored ones):
+   * what would come in and what each rule would skip. Writes nothing. A
+   * mutation because it calls the provider, never refetched on its own.
+   */
+  intakeDryRun: protectedProcedure
+    .input(
+      z.object({
+        connectionId: z.string().min(1),
+        kind: z.string().min(1),
+        exclude: z.array(z.unknown()).max(50).optional(),
+        limit: z.number().int().min(1).max(INTAKE_DRY_RUN_MAX).optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const outcome = await dryRunConnectionIntake({
+        userId: ctx.userId,
+        connectionId: input.connectionId,
+        kind: input.kind,
+        ...(input.exclude !== undefined ? { exclude: input.exclude } : {}),
+        ...(input.limit !== undefined ? { limit: input.limit } : {}),
+      });
+      if (!outcome.ok) {
+        throw new TRPCError({
+          code: outcome.reason === "not_found" ? "NOT_FOUND" : "BAD_REQUEST",
+          message: outcome.error,
+        });
+      }
+      const { ok: _ok, ...trial } = outcome;
+      return trial;
+    }),
+
+  /**
+   * "Bring in again from a date": move one kind of the caller's connection
+   * back to `since` and queue a sync (Sources wave 9783abbc S-B), so items a
+   * run passed by (a rate-limited run, a first import cut at its limit) come
+   * in. Only the run position moves (the store's one door); the person's rules
+   * stay. Safe to repeat: writes match by external link. A PERSON's act: an
+   * agent key is refused (FORBIDDEN). Another user's or a deleted row is
+   * NOT_FOUND; a date outside the kind's window, a kind it does not bring or
+   * that is turned off, or one whose first import never ran is BAD_REQUEST;
+   * a kind whose import waits for review is PRECONDITION_FAILED; a run in
+   * progress is CONFLICT.
+   */
+  rereadKind: protectedProcedure
+    .input(
+      z.object({
+        connectionId: z.string().min(1),
+        kind: z.string().min(1),
+        since: z.string().datetime({ offset: true }),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      if (isAgentCaller(ctx)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "Only the person can bring a source's items in again: an agent key cannot.",
+        });
+      }
+      const outcome = await rereadConnectionKind({
+        userId: ctx.userId,
+        connectionId: input.connectionId,
+        kind: input.kind,
+        since: new Date(input.since),
+      });
+      if (!outcome.ok) {
+        throw new TRPCError({
+          code:
+            outcome.reason === "not_found"
+              ? "NOT_FOUND"
+              : outcome.reason === "awaiting_review"
+                ? "PRECONDITION_FAILED"
+                : outcome.reason === "busy"
+                  ? "CONFLICT"
+                  : "BAD_REQUEST",
+          message: outcome.error,
+        });
+      }
+      return {
+        kind: outcome.kind,
+        since: outcome.since,
+        queued: outcome.queued,
+      };
+    }),
+
+  /**
+   * The feed of one of the caller's connections (Sources design S4): one row
+   * per incoming item, newest first — what it was, what it became (created,
+   * updated, merged, waiting for review, skipped by a rule) and where it
+   * landed — plus, per kind, the last run's skips per rule (counts without
+   * rows). `since` defaults to 7 days back and is clamped to 90; `cursor` is
+   * the previous page's `nextCursor`. Another user's or a deleted row is
+   * NOT_FOUND; a kind the connection does not bring, or a cursor this door
+   * did not write, is BAD_REQUEST.
+   */
+  sourceFeed: protectedProcedure
+    .input(
+      z.object({
+        connectionId: z.string().min(1),
+        kind: z.string().min(1).optional(),
+        outcome: z.enum(SOURCE_FEED_OUTCOMES).optional(),
+        since: z.string().datetime({ offset: true }).optional(),
+        cursor: z.string().min(1).max(200).optional(),
+        limit: z.number().int().min(1).max(SOURCE_FEED_MAX_LIMIT).optional(),
+      })
+    )
+    .query(async ({ ctx, input }) => {
+      const outcome = await readConnectionFeed({
+        userId: ctx.userId,
+        connectionId: input.connectionId,
+        visible: feedVisibility(AccessContext.from(ctx)),
+        ...(input.kind !== undefined ? { kind: input.kind } : {}),
+        ...(input.outcome !== undefined ? { outcome: input.outcome } : {}),
+        ...(input.since !== undefined ? { since: new Date(input.since) } : {}),
+        ...(input.cursor !== undefined ? { cursor: input.cursor } : {}),
+        ...(input.limit !== undefined ? { limit: input.limit } : {}),
+      });
+      if (!outcome.ok) {
+        throw new TRPCError({
+          code: outcome.reason === "not_found" ? "NOT_FOUND" : "BAD_REQUEST",
+          message: outcome.error,
+        });
+      }
+      const { ok: _ok, ...page } = outcome;
+      return page;
+    }),
+
+  /**
+   * The trail of one `sourceFeed` row a sync run wrote (`via: "sync"`): the
+   * item's own record, then what was extracted from it and the links between
+   * them. `eventId` and `at` are the row's `id` and `at`. NOT_FOUND for
+   * another user's connection or a row that is not in its feed.
+   */
+  sourceFeedTrail: protectedProcedure
+    .input(
+      z.object({
+        connectionId: z.string().min(1),
+        eventId: z.string().uuid(),
+        at: z.string().datetime({ offset: true }),
+      })
+    )
+    .query(async ({ ctx, input }) => {
+      const outcome = await readConnectionFeedTrail({
+        userId: ctx.userId,
+        connectionId: input.connectionId,
+        eventId: input.eventId,
+        at: new Date(input.at),
+        visible: feedVisibility(AccessContext.from(ctx)),
+      });
+      if (!outcome.ok) {
+        throw new TRPCError({ code: "NOT_FOUND", message: outcome.error });
+      }
+      const { ok: _ok, ...trail } = outcome;
+      return trail;
+    }),
+
+  /**
    * Get external source links for an entity.
    * This is a local DB query — no CP involved.
    */
@@ -1437,16 +1739,28 @@ export const connectorsRouter = router({
    * same meaning it has in `connectors.connections` / `providers` (and the meaning this
    * procedure has always had). `registryConnectionId` is the registry row id, the
    * identity the sync door and connection governance rules key on.
+   * `capabilityName` names the row (the tool it connects); `providerId` is the
+   * broker key, null for a connection no broker holds (token, vault key).
+   * `sourceName` is the ONE name a surface shows (`sourceDisplayName`: the
+   * service the person knows, never the broker; Sources wave 9783abbc,
+   * defect 6). `orphan` = its capability row is gone (a connection whose
+   * tool was removed): offer Remove, never delete it here (founder default 8).
+   * `status` is `error` only when an ENABLED kind failed, and then `failure`
+   * says why as ONE remedy (defect 8); `ownedByCaller` = the caller owns it
+   * (its Source page is theirs to open). One broker connection registered
+   * under several capabilities is ONE row (`registryConnectionIds`, `spaces`).
    * `accountEmail` is not stored on the pod — returned `null`.
    *
    * What each connection may reach: `scopes` = the OAuth scopes its provider
    * granted (`null` = not reported, or not read yet: `scopesReadAt` null),
    * `scopesSource` (`granted`), `scopesReadAt`. Never the requested scopes.
    */
-  allConnections: podAdminProcedure.query(async () => {
+  allConnections: podAdminProcedure.query(async ({ ctx }) => {
     const registry = await db
       .select({
         id: secrets.id,
+        userId: secrets.userId,
+        name: secrets.name,
         capabilityId: secrets.capabilityId,
         accountHint: secrets.accountHint,
         workspaceId: secrets.workspaceId,
@@ -1467,12 +1781,63 @@ export const connectorsRouter = router({
     // sync-status: pod-admin view — every member's rows, behind podAdminProcedure.
     const statuses = await getConnectionSyncStatus({});
 
+    const capabilityIds = [
+      ...new Set(
+        registry.map((r) => r.capabilityId).filter((c): c is string => !!c)
+      ),
+    ];
+    // A row is named by the tool it connects (its capability), never by a
+    // broker key: a token or vault-key connection has no broker provider.
+    const capabilityNames = new Map(
+      capabilityIds.length === 0
+        ? []
+        : (
+            await db
+              .select({ id: capabilities.id, name: capabilities.name })
+              .from(capabilities)
+              .where(inArray(capabilities.id, capabilityIds))
+          ).map((c) => [c.id, c.name] as const)
+    );
     const providerByCapability = new Map<string, string | null>();
-    for (const capabilityId of new Set(
-      registry.map((r) => r.capabilityId).filter((c): c is string => !!c)
+    // A removed capability has no tools left to name a provider: only the
+    // capabilities still here are resolved (an orphan is named from its own
+    // credential, below).
+    for (const capabilityId of capabilityIds.filter((id) =>
+      capabilityNames.has(id)
     )) {
       const keys = await resolveCapabilityNangoProviderKeys(capabilityId);
       providerByCapability.set(capabilityId, keys[0] ?? null);
+    }
+    // The service each capability's tools declare (`metadata.service`), and
+    // their names: what names the source as the person knows it. One read.
+    const toolsByCapability = new Map<
+      string,
+      Array<{ name: string; service: string | null }>
+    >();
+    if (capabilityIds.length > 0) {
+      const memberTools = await db
+        .select({
+          capabilityId: links.toId,
+          name: tools.name,
+          service: drizzleSql<string | null>`${tools.metadata} ->> 'service'`,
+        })
+        .from(links)
+        .innerJoin(tools, eq(drizzleSql`${tools.id}::text`, links.fromId))
+        .where(
+          and(
+            eq(links.fromType, "tool"),
+            eq(links.toType, "capability"),
+            eq(links.linkType, "member_of"),
+            inArray(links.toId, capabilityIds),
+            // A membership that no longer holds names no tool of it.
+            liveLinkWhere()
+          )
+        );
+      for (const t of memberTools) {
+        const list = toolsByCapability.get(t.capabilityId) ?? [];
+        list.push({ name: t.name, service: t.service });
+        toolsByCapability.set(t.capabilityId, list);
+      }
     }
 
     const workspaceIds = [
@@ -1489,26 +1854,57 @@ export const connectorsRouter = router({
       if (ws) workspaceNames.set(workspaceId, ws.name);
     }
 
-    return registry.map((r) => {
+    const rows = registry.map((r) => {
       const runs = statuses.filter((s) => s.connectionId === r.id);
       const lastRunAt = runs
         .map((s) => s.lastRunAt)
         .filter((t): t is string => !!t)
         .sort()
         .pop();
-      const status =
-        r.connectionState === "needs_reauth"
-          ? "needs_reauth"
-          : runs.some((s) => s.phase === "failed")
-            ? "error"
-            : "active";
+      const { status, failure } = connectionRowState(
+        r.connectionState ?? null,
+        runs
+      );
+      const capabilityName = r.capabilityId
+        ? (capabilityNames.get(r.capabilityId) ?? null)
+        : null;
+      const providerId =
+        runs[0]?.provider ??
+        (r.capabilityId ? providerByCapability.get(r.capabilityId) : null) ??
+        null;
+      const tool =
+        (r.capabilityId
+          ? (toolsByCapability.get(r.capabilityId) ?? [])
+          : []
+        ).find((t) => t.service) ??
+        (r.capabilityId
+          ? toolsByCapability.get(r.capabilityId)?.[0]
+          : undefined);
+      const orphan = !!r.capabilityId && !capabilityNames.has(r.capabilityId);
       return {
         connectionId: r.accountHint!,
         registryConnectionId: r.id,
-        providerId:
-          runs[0]?.provider ??
-          (r.capabilityId ? providerByCapability.get(r.capabilityId) : null) ??
-          null,
+        ownerId: r.userId,
+        ownedByCaller: r.userId === ctx.userId,
+        capabilityId: r.capabilityId,
+        /** The tool's name; null only when its capability row is gone. */
+        capabilityName,
+        sourceName: sourceDisplayName({
+          service: tool?.service ?? null,
+          provider: providerId ?? tool?.name ?? null,
+          capabilityName,
+          // A removed capability left only the credential: its own name may
+          // still name the service ("google"), else say what is known.
+          fallback: orphan
+            ? sourceDisplayName({
+                service: r.name,
+                fallback: "A connection whose tool was removed",
+              })
+            : null,
+        }),
+        orphan,
+        failure,
+        providerId,
         workspaceId: r.workspaceId ?? null,
         workspaceName: r.workspaceId
           ? (workspaceNames.get(r.workspaceId) ?? null)
@@ -1525,5 +1921,6 @@ export const connectorsRouter = router({
         createdAt: r.createdAt,
       };
     });
+    return collapseSharedConnections(rows);
   }),
 });

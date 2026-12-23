@@ -11,7 +11,7 @@
  * `space-map` cell of the pod's renderer bundle, `SpaceMap`, as the Map tab
  * drew it before #1755; founder, 9 Dec 2026: "I really wanted to back the
  * map view"); `?layer=` focuses one layer, and an old `?tab=map` link lands
- * on the Home (`spaceTabShown`). Then Overview · Members · API Keys ·
+ * on the Home (`spaceTabShown`). Then Overview · Extensions · Members · API Keys ·
  * Connections · Governance.
  * Tab state encoded in ?tab=... URL param (see UrlTabs); the first tab is
  * the default (`SPACE_TABS`). The Home reads at the project page's width,
@@ -28,21 +28,25 @@
  */
 
 import { Suspense, type ReactNode } from "react";
-import { useParams, useSearchParams } from "next/navigation";
+import Link from "next/link";
+import { redirect, useParams, useSearchParams } from "next/navigation";
 import { trpc } from "../../../../lib/trpc";
+import { Button } from "@heroui/react";
 import { StatusPill } from "../../components/status-pill";
 import { UrlTabs, type UrlTab } from "../../components/url-tabs";
 import { formatRelative } from "@synap-core/types/value-format";
 import { useReplaceParams } from "../../../../lib/use-replace-params";
 import { OverviewTab } from "./_lib/overview-tab";
-import { MembersTab } from "./_lib/members-tab";
-import { ApiKeysTab } from "./_lib/api-keys-tab";
-import { ConnectionsTab } from "./_lib/connections-tab";
-import { GovernanceTab } from "./_lib/governance-tab";
+import { ExtensionsTab } from "./_lib/extensions-tab";
 import { PageFallback, PageShell } from "../../components/page-header";
 import { ResourceRowError } from "../../components/resource-row";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { SpaceMap } from "../../../_lib/space-map/space-map";
+import {
+  HappenedHistory,
+  HappenedSection,
+} from "../../../_lib/happened/happened-section";
+import { DEFAULT_HAPPENED_RANGE } from "../../../_lib/happened/happened-model";
 import { SPACE_MAP_CATALOGS } from "../../../_lib/space-map/copy";
 import { parseMapLayer } from "../../../_lib/space-map/layer";
 import {
@@ -66,9 +70,15 @@ import {
 import { settingsIdentity } from "../../../_lib/identity-mark/identity-mark-model";
 import {
   SPACE_TABS,
+  spaceHistoryHref,
   spacePageWidth,
   spaceTabShown,
   spaceReadMissing,
+  movedTabRedirect,
+  spaceExceptionsHref,
+  spaceKeysHref,
+  spacePeopleHref,
+  spaceSourcesHref,
 } from "./_lib/space-tabs";
 
 // ─── Types ────────────────────────────────────────────────────────────
@@ -128,6 +138,9 @@ function WorkspaceDetailInner() {
   const searchParams = useSearchParams();
   const layer = parseMapLayer(searchParams.get("layer"));
   const tab = searchParams.get("tab");
+  // A tab that moved: its content's home is another page, filtered.
+  const moved = movedTabRedirect(tab, id, searchParams.get("focus"));
+  if (moved) redirect(moved);
   const width = spacePageWidth(tab);
   const t = useT(SPACE_MAP_CATALOGS);
   const th = useT(SCOPE_HOME_CATALOGS);
@@ -218,34 +231,30 @@ function WorkspaceDetailInner() {
                 layer={layer}
               />
             </section>
+            <HappenedSection
+              scope={{ workspaceId: ws.id }}
+              showAllHref={(range) =>
+                spaceHistoryHref(ws.id, range, DEFAULT_HAPPENED_RANGE)
+              }
+            />
           </div>
         )
       ),
+    },
+    history: {
+      key: "history",
+      label: t("space.tab.history"),
+      content: body(ws && <HappenedHistory scope={{ workspaceId: ws.id }} />),
     },
     overview: {
       key: "overview",
       label: t("space.tab.overview"),
       content: body(ws && <OverviewTab ws={ws} />),
     },
-    members: {
-      key: "members",
-      label: t("space.tab.members"),
-      content: body(ws && <MembersTab workspaceId={ws.id} />),
-    },
-    "api-keys": {
-      key: "api-keys",
-      label: t("space.tab.apiKeys"),
-      content: body(ws && <ApiKeysTab workspaceId={ws.id} />),
-    },
-    connections: {
-      key: "connections",
-      label: t("space.tab.connections"),
-      content: body(ws && <ConnectionsTab workspaceId={ws.id} />),
-    },
-    governance: {
-      key: "governance",
-      label: t("space.tab.governance"),
-      content: body(ws && <GovernanceTab ws={ws} />),
+    extensions: {
+      key: "extensions",
+      label: t("space.tab.extensions"),
+      content: body(ws && <ExtensionsTab workspaceId={ws.id} />),
     },
   };
 
@@ -299,6 +308,7 @@ function WorkspaceDetailInner() {
                     <StatusPill
                       kind={status.kind}
                       label={markLabel[status.mark]}
+                      quiet={status.mark === "active"}
                     />
                   ) : null}
                 </div>
@@ -313,7 +323,7 @@ function WorkspaceDetailInner() {
         </div>
 
         {ws ? (
-          <div className="flex items-center gap-2 sm:shrink-0">
+          <div className="flex flex-wrap items-center gap-2 sm:justify-end">
             <span className="text-[11.5px] text-foreground/65">
               {t("space.updated", {
                 when: formatRelative(ws.updatedAt, Date.now(), { locale }),
@@ -326,6 +336,42 @@ function WorkspaceDetailInner() {
                 onSelect={setProject}
               />
             )}
+            <Button
+              as={Link}
+              href={spaceSourcesHref(id)}
+              size="sm"
+              variant="light"
+              radius="md"
+            >
+              {t("space.door.sources")}
+            </Button>
+            <Button
+              as={Link}
+              href={spacePeopleHref(id)}
+              size="sm"
+              variant="light"
+              radius="md"
+            >
+              {t("space.door.people")}
+            </Button>
+            <Button
+              as={Link}
+              href={spaceKeysHref(id)}
+              size="sm"
+              variant="light"
+              radius="md"
+            >
+              {t("space.door.keys")}
+            </Button>
+            <Button
+              as={Link}
+              href={spaceExceptionsHref(id)}
+              size="sm"
+              variant="light"
+              radius="md"
+            >
+              {t("space.door.exceptions")}
+            </Button>
             {homeIsSet && (
               <ChangeHomeButton scope={homeScope} control={homeControl} />
             )}

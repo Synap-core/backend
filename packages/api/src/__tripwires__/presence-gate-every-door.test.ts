@@ -308,6 +308,13 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
     expect(holders('presenceChecked: "oauth.consent",')).toEqual([
       "routers/oauth/consent.ts",
     ]);
+    // An app a pod admin approved for the whole pod (decision 15a58e96): the
+    // consent door connects it with no proof asked of the person, resting on
+    // the admin's approval (`apps.adminApprovePodApp`, which asks its own
+    // proof, `pod_app_approval`).
+    expect(holders('presenceChecked: "oauth.podApproved",')).toEqual([
+      "routers/oauth/consent.ts",
+    ]);
     // The batch door asks the gate ONCE for the whole set, then hands each
     // item to its own body: only it may say a proof was checked that way.
     expect(holders('presenceChecked: "capabilityBatch",')).toEqual([
@@ -361,6 +368,10 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
     "apps.adminRevoke": "only takes power away",
     "apps.adminRemove": "only takes power away",
     "apps.adminRevokeClient": "only takes power away",
+    "apps.adminSetPolicy":
+      "FOUNDER: which apps members may connect (decision 15a58e96); each connection is still its member's own act, or an app the admin approved (apps.adminApprovePodApp)",
+    "apps.adminRevokePodApproval": "only takes power away",
+    "apps.adminUntrustApp": "only takes power away (ends a trust at once)",
     "machines.rename": "a label",
     "machines.revoke": "only takes power away",
     "agentUsers.move":
@@ -430,6 +441,10 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       "FOUNDER: an invitation the invitee redeems with their own sign-in",
     "routers/workspaces/invites.ts regenerateInvite":
       "replaces an invitation link (the old one stops)",
+    "routers/workspaces/invites.ts changeOwner":
+      "FOUNDER: the owner offers the pod to an email; nothing moves until that person accepts with their own sign-in (founder, 15 Dec 2026, asked for a fresh sign-in)",
+    "routers/workspaces/invites.ts setPodAdmin":
+      "FOUNDER: the owner makes or removes a pod admin (owner only, founder 15 Dec 2026)",
   };
 
   /**
@@ -549,6 +564,8 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       "boot seed: the pod's own system skills",
     "services/capabilities/ensure-synap-core.ts":
       "boot seed: the Synap core pack",
+    "services/capabilities/tool-methods.ts":
+      "carryApprovalToAnchor: an update that moves a tool to ways to connect carries the approval a person already gave to the old tool row onto its anchor; only an anchor that is off, never for an acting agent, nothing new turned on (finding f7f51e2e)",
     "routers/hub-protocol/skills.ts":
       'returns the generated "how we work here" row on the IS prompt read (approved: true is part of that returned row, derived from the space contract at read time, never stored): it turns nothing on',
   };
@@ -778,6 +795,12 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       "governanceRulesRouter.revoke only (a cleanup item's undo takes back the rule its request led to: takes power away, revoke is no SENSITIVE_ACTIONS path, and it runs as the person at proposals.revertItem)",
     "routers/proposals.ts":
       "secretsVaultRouter.create only, in proposals.repair's setup arm (a person storing a key they hold; create is no SENSITIVE_ACTIONS path, and the arm refuses an agent or a key and asks a fresh sign-in itself, assertFreshAuthentication)",
+    "services/surfaces/frame-read-ops.ts":
+      "intelligenceRouter.listCommands only (the frame read `intelligence.commands`, frame contract 39: a read of the viewer's commands on their own floor; listCommands is no SENSITIVE_ACTIONS path, registerCustomService is never called here)",
+    "services/surfaces/frame-room-reads.ts":
+      "intelligenceRouter.listCommands only (the frame read `chat.slashables`, frame contract 50: the commands of the room's `/` menu, a read on the viewer's own floor; listCommands is no SENSITIVE_ACTIONS path, registerCustomService is never called here)",
+    "routers/hub-protocol/rest/commands.ts":
+      "intelligenceRouter.runCommand only (Hub POST /commands/:id/run, an AI command run bounded like a chat turn: chat.stream in the run's space, the Synap AI gate, the command and its entities read under the caller's grant; runCommand is no SENSITIVE_ACTIONS path, registerCustomService is never called here)",
   };
 
   it("a server-side caller of a sensitive router names the check it rests on (presenceChecked)", () => {

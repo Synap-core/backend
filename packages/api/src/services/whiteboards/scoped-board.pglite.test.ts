@@ -1,0 +1,550 @@
+/**
+ * The board of a place, through the ONE resolver (`resolveScopedSurface`)
+ * and the place door by place (`placeOnBoard` with `place`), on PGlite with
+ * every @synap/database table and the board index as migration 0573 writes it.
+ *
+ * Rows, each ruling out a wrong outcome:
+ *  - two members of one pod: each gets their OWN pod board (0166's index made
+ *    the second a conflict), and both share ONE space board;
+ *  - `create: false` on a place with no board answers null and writes no row;
+ *  - a person who cannot read the space, a project they cannot see, and a key
+ *    bound to another space are refused, and nothing is made;
+ *  - placing by place on a place with no board makes the board, places on
+ *    it, and the first shape on the empty board is centred on (0, 0); the
+ *    second call lands on the same board.
+ *
+ * Faked: storage (the canvas file), the board's room (`read-board-scene.js`:
+ * the floor reads the real view row, the records start empty), the realtime
+ * bridge (`fetch`), delivery side effects. NEEDS-DOGFOOD: a running realtime
+ * server and the desktop app opening the boards.
+ */
+import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+
+const h = vi.hoisted(() => {
+  const state = {
+    client: null as null | {
+      exec: (sql: string) => Promise<unknown>;
+      query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+    },
+    db: null as unknown,
+    applies: [] as Array<Record<string, any>>,
+    async init(): Promise<unknown> {
+      if (!state.db) {
+        const { PGlite } = await import("@electric-sql/pglite");
+        const { drizzle } = await import("drizzle-orm/pglite");
+        const schema = await import("@synap/database/schema");
+        const client = new PGlite();
+        state.client = client as unknown as typeof state.client;
+        const db = drizzle(client, { schema });
+        (db as unknown as { transaction: unknown }).transaction = async (
+          fn: (tx: unknown) => Promise<unknown>
+        ) => fn(db);
+        state.db = db;
+      }
+      return state.db;
+    },
+    async clientPgModule() {
+      const db = await state.init();
+      return {
+        db,
+        sql: undefined,
+        getDb: async () => db,
+        setCurrentUser: async () => undefined,
+        clearCurrentUser: async () => undefined,
+        closeDatabase: async () => undefined,
+      };
+    },
+  };
+  return state;
+});
+
+const fakeStorage = vi.hoisted(() => ({
+  buildPath: (...parts: string[]) => parts.join("/"),
+  upload: async (key: string, body: Buffer) => ({
+    url: `memory://${key}`,
+    path: key,
+    size: body.length,
+    checksum: "test",
+  }),
+}));
+
+vi.mock("../../../../database/dist/client-pg.js", () => h.clientPgModule());
+vi.mock("../../../../database/src/client-pg.js", () => h.clientPgModule());
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const eventRepository = new Proxy(
+    {},
+    { get: () => async () => ({ id: globalThis.crypto.randomUUID() }) }
+  );
+  const db = await h.init();
+  return {
+    ...actual,
+    db,
+    getDb: async () => db,
+    eventRepository,
+    uploadDocumentVersionSnapshot: async (input: { content: string }) => ({
+      storageUrl: "memory://version",
+      storageKey: "version",
+      size: input.content.length,
+      mimeType: "application/json",
+      checksum: "test",
+      contentPreview: input.content,
+    }),
+  };
+});
+vi.mock("@synap/storage", () => ({ storage: fakeStorage }));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitSideEffects: vi.fn(async () => undefined),
+}));
+vi.mock("@synap/jobs", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getBoss: () => ({ send: async () => undefined }),
+}));
+vi.mock("../../utils/audit-log.js", () => ({
+  auditLog: vi.fn(async () => null),
+}));
+vi.mock("../../utils/domain-mutation.js", () => ({
+  recordDomainMutation: vi.fn(async () => undefined),
+}));
+vi.mock("../../utils/split-brain-service.js", () => ({
+  isPodReadOnly: vi.fn().mockResolvedValue(false),
+}));
+// The board's room: the real view row, an edit floor, empty records.
+vi.mock("./read-board-scene.js", async (orig) => ({
+  ...(await orig<typeof import("./read-board-scene.js")>()),
+  resolveBoardView: async ({ viewId }: { viewId: string }) => {
+    const r = await h.client!.query<{
+      id: string;
+      type: string;
+      workspace_id: string | null;
+      document_id: string | null;
+    }>(`select id, type, workspace_id, document_id from views where id = $1`, [
+      viewId,
+    ]);
+    const row = r.rows[0];
+    if (!row) throw new Error(`no view ${viewId}`);
+    return {
+      view: {
+        id: row.id,
+        type: row.type,
+        workspaceId: row.workspace_id,
+        documentId: row.document_id,
+        yjsRoomId: null,
+      },
+      documentId: row.document_id,
+      roomId: `whiteboard-${row.document_id}`,
+      access: "edit",
+    };
+  },
+  loadBoardRecords: async () => ({
+    records: {},
+    source: "new",
+    asOf: new Date().toISOString(),
+  }),
+}));
+vi.stubGlobal("fetch", async (url: string, init?: { body?: string }) => {
+  if (!String(url).endsWith("/apply"))
+    return new Response("{}", { status: 200 });
+  const body = JSON.parse(init?.body ?? "{}");
+  h.applies.push(body);
+  return new Response(
+    JSON.stringify({
+      roomId: "room",
+      applied: true,
+      target: "stored",
+      put: body.put?.length ?? 0,
+      patched: body.patch?.length ?? 0,
+      removed: body.remove?.length ?? 0,
+      skipped: [],
+    }),
+    { status: 200 }
+  );
+});
+
+import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import * as schema from "@synap/database/schema";
+import {
+  pgliteTableDdl,
+  viewsScopedSurfaceIndexDdl,
+} from "../../__tests__/pglite-ddl.js";
+import {
+  ScopedBoardError,
+  resolveBoardOfPlace,
+  resolveScopedSurface,
+} from "./scoped-board.js";
+import { placeOnBoard } from "./place-on-board.js";
+import { viewReadableWhere } from "../../utils/view-visibility.js";
+import { and, eq } from "drizzle-orm";
+import { views } from "@synap/database/schema";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ALICE = randomUUID();
+const BOB = randomUUID();
+const CAROL = randomUUID(); // a pod member, not in the space
+const DAN = randomUUID(); // a space viewer, in no project
+const SPACE = randomUUID();
+const OTHER_SPACE = randomUUID();
+const PROJECT = randomUUID(); // filed in SPACE
+const PRIVATE_PROJECT = randomUUID(); // Alice's pod-personal project
+const LEGACY_PROJECT = randomUUID(); // in SPACE, its board made before 0573
+const ENTITY = randomUUID();
+
+const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params);
+/** Through the views floor, as the board's room and every list read it. */
+const readableBy = async (userId: string, viewId: string) =>
+  Boolean(
+    await (h.db as typeof import("@synap/database").db).query.views.findFirst({
+      where: and(eq(views.id, viewId), viewReadableWhere(userId, undefined)),
+      columns: { id: true },
+    })
+  );
+/** 0573's UPDATE that exposes existing project boards, as written there. */
+const backfillOf0573 = () => {
+  const sql = readFileSync(
+    join(
+      dirname(fileURLToPath(import.meta.url)),
+      "../../../../database/migrations/0573_views_scoped_surface_per_person_pod.sql"
+    ),
+    "utf8"
+  );
+  const m = sql.match(/UPDATE "views"[\s\S]*?;/);
+  if (!m) throw new Error("0573 has no UPDATE of views");
+  return m[0];
+};
+const boardCount = async () =>
+  Number(
+    (
+      await q<{ n: string }>(
+        `select count(*)::text as n from views where metadata->>'scopedSurface' = 'true'`
+      )
+    ).rows[0]!.n
+  );
+
+beforeAll(async () => {
+  await h.init();
+  const tables = (Object.values(schema) as unknown[]).filter(
+    (v): v is PgTable =>
+      !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
+  );
+  const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
+  for (const t of byName.values()) await h.client!.exec(pgliteTableDdl(t));
+  await h.client!.exec(viewsScopedSurfaceIndexDdl());
+  for (const [id, email] of [
+    [ALICE, "alice@x.test"],
+    [BOB, "bob@x.test"],
+    [CAROL, "carol@x.test"],
+    [DAN, "dan@x.test"],
+  ] as const) {
+    await q(
+      `insert into users (id, email, user_type) values ($1, $2, 'human')`,
+      [id, email]
+    );
+  }
+  for (const id of [SPACE, OTHER_SPACE]) {
+    await q(
+      `insert into workspaces (id, name, owner_id, provisioning_status, settings) values ($1, $2, $3, 'ready', '{}'::jsonb)`,
+      [id, `Space ${id.slice(0, 4)}`, ALICE]
+    );
+  }
+  for (const [user, role] of [
+    [ALICE, "owner"],
+    [BOB, "editor"],
+    [DAN, "viewer"],
+  ] as const) {
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, $4)`,
+      [randomUUID(), SPACE, user, role]
+    );
+  }
+  await q(
+    `insert into projects (id, user_id, workspace_id, name) values ($1, $2, $3, 'Launch')`,
+    [PROJECT, ALICE, SPACE]
+  );
+  await q(
+    `insert into projects (id, user_id, workspace_id, name) values ($1, $2, null, 'Private')`,
+    [PRIVATE_PROJECT, ALICE]
+  );
+  await q(
+    `insert into projects (id, user_id, workspace_id, name) values ($1, $2, $3, 'Legacy')`,
+    [LEGACY_PROJECT, ALICE, SPACE]
+  );
+  // Bob is a member of both shared projects; Dan of none.
+  for (const project of [PROJECT, LEGACY_PROJECT]) {
+    await q(
+      `insert into project_members (id, project_id, user_id, role) values ($1, $2, $3, 'editor')`,
+      [randomUUID(), project, BOB]
+    );
+  }
+  await q(
+    `insert into entities (id, user_id, workspace_id, type, title) values ($1, $2, $3, 'task', 'Acme')`,
+    [ENTITY, ALICE, SPACE]
+  );
+}, 120_000);
+
+beforeEach(() => {
+  h.applies = [];
+});
+
+describe("the board of a place: one resolver", () => {
+  it("two members: each their own pod board, one shared space board", async () => {
+    const alicePod = await resolveBoardOfPlace({
+      userId: ALICE,
+      place: { kind: "pod" },
+    });
+    const bobPod = await resolveBoardOfPlace({
+      userId: BOB,
+      place: { kind: "pod" },
+    });
+    expect(alicePod.created).toBe(true);
+    expect(bobPod.created).toBe(true);
+    expect(alicePod.viewId).toBeTruthy();
+    expect(bobPod.viewId).toBeTruthy();
+    expect(bobPod.viewId).not.toBe(alicePod.viewId);
+    // Each finds their own again, never the other's.
+    const aliceAgain = await resolveBoardOfPlace({
+      userId: ALICE,
+      place: { kind: "pod" },
+    });
+    expect(aliceAgain).toEqual({
+      viewId: alicePod.viewId,
+      title: "whiteboard",
+      created: false,
+      place: { kind: "pod" },
+    });
+
+    const space = { kind: "space" as const, workspaceId: SPACE };
+    const aliceSpace = await resolveBoardOfPlace({
+      userId: ALICE,
+      place: space,
+    });
+    const bobSpace = await resolveBoardOfPlace({ userId: BOB, place: space });
+    expect(aliceSpace.created).toBe(true);
+    expect(bobSpace).toEqual({
+      viewId: aliceSpace.viewId,
+      title: "whiteboard",
+      created: false,
+      place: space,
+    });
+    const owners = await q<{ user_id: string }>(
+      `select user_id from views where id = any($1::uuid[]) order by user_id`,
+      [[alicePod.viewId, bobPod.viewId]]
+    );
+    expect(owners.rows.map((r) => r.user_id).sort()).toEqual(
+      [ALICE, BOB].sort()
+    );
+  });
+
+  it("create: false on a place with no board answers null and writes nothing", async () => {
+    const before = await boardCount();
+    const junction = {
+      kind: "junction" as const,
+      workspaceId: SPACE,
+      projectId: PROJECT,
+    };
+    const look = await resolveBoardOfPlace({
+      userId: ALICE,
+      place: junction,
+      create: false,
+    });
+    expect(look).toEqual({
+      viewId: null,
+      title: null,
+      created: false,
+      place: junction,
+    });
+    expect(await boardCount()).toBe(before);
+    // The same place with create (the default) makes it; a look then finds it.
+    const made = await resolveBoardOfPlace({ userId: ALICE, place: junction });
+    expect(made.created).toBe(true);
+    expect(await boardCount()).toBe(before + 1);
+    const found = await resolveBoardOfPlace({
+      userId: BOB,
+      place: junction,
+      create: false,
+    });
+    expect(found).toEqual({
+      viewId: made.viewId,
+      title: "whiteboard",
+      created: false,
+      place: junction,
+    });
+  });
+
+  it("refuses a place the caller cannot read, and makes nothing", async () => {
+    const before = await boardCount();
+    const refused = async (p: Promise<unknown>) => {
+      const err = await p.then(
+        () => null,
+        (e: unknown) => e
+      );
+      expect(err).toBeInstanceOf(ScopedBoardError);
+      return err as ScopedBoardError;
+    };
+    // Carol is no member of the space.
+    expect(
+      (
+        await refused(
+          resolveScopedSurface({
+            userId: CAROL,
+            type: "whiteboard",
+            place: { kind: "space", workspaceId: SPACE },
+          })
+        )
+      ).reason
+    ).toBe("forbidden");
+    // Bob cannot see Alice's pod-personal project.
+    expect(
+      (
+        await refused(
+          resolveScopedSurface({
+            userId: BOB,
+            type: "whiteboard",
+            place: { kind: "project", projectId: PRIVATE_PROJECT },
+          })
+        )
+      ).reason
+    ).toBe("not_found");
+    // A key bound to another space reaches neither this space nor the pod.
+    for (const place of [
+      { kind: "space" as const, workspaceId: SPACE },
+      { kind: "pod" as const },
+    ]) {
+      expect(
+        (
+          await refused(
+            resolveScopedSurface({
+              userId: ALICE,
+              type: "whiteboard",
+              place,
+              confinedWorkspaceId: OTHER_SPACE,
+            })
+          )
+        ).reason
+      ).toBe("forbidden");
+    }
+    expect(await boardCount()).toBe(before);
+  });
+
+  it("a project's own board is one, shared: a second member resolves it and can read it", async () => {
+    const place = { kind: "project" as const, projectId: PROJECT };
+    const alice = await resolveBoardOfPlace({ userId: ALICE, place });
+    const bob = await resolveBoardOfPlace({ userId: BOB, place });
+    expect(await readableBy(BOB, alice.viewId!)).toBe(true);
+    // Dan sees the project (a space viewer) but is no member of it: the
+    // board is not his to read, so he is refused, not handed its id.
+    await expect(
+      resolveScopedSurface({ userId: DAN, type: "whiteboard", place })
+    ).rejects.toMatchObject({ reason: "forbidden" });
+    expect(alice.created).toBe(true);
+    expect(bob).toEqual({
+      viewId: alice.viewId,
+      title: "whiteboard",
+      created: false,
+      place,
+    });
+    const row = await q<{ exposed_at: unknown; project_id: string }>(
+      `select exposed_at, project_id from views where id = $1`,
+      [alice.viewId]
+    );
+    expect(row.rows[0]!.project_id).toBe(PROJECT);
+    expect(row.rows[0]!.exposed_at).not.toBeNull();
+  });
+});
+
+describe("a project board made before 0573 (per creator, not exposed)", () => {
+  it("is refused to another member until 0573 exposes it; then they resolve and read the same board", async () => {
+    const place = { kind: "project" as const, projectId: LEGACY_PROJECT };
+    // As the previous resolver left it: Alice's board, no exposure.
+    const legacy = randomUUID();
+    await q(
+      `insert into views (id, type, category, name, project_id, user_id, metadata)
+       values ($1, 'whiteboard', 'canvas', 'whiteboard', $2, $3, '{"scopedSurface": true}'::jsonb)`,
+      [legacy, LEGACY_PROJECT, ALICE]
+    );
+    expect(await readableBy(BOB, legacy)).toBe(false);
+    await expect(
+      resolveScopedSurface({ userId: BOB, type: "whiteboard", place })
+    ).rejects.toMatchObject({ reason: "forbidden" });
+
+    // The migration's own backfill statement, as written there.
+    await h.client!.exec(backfillOf0573());
+    const bob = await resolveBoardOfPlace({ userId: BOB, place });
+    expect(bob).toMatchObject({ viewId: legacy, created: false });
+    expect(await readableBy(BOB, legacy)).toBe(true);
+    expect(await readableBy(DAN, legacy)).toBe(false);
+  });
+});
+
+describe("the place door by place", () => {
+  it("the first placement makes the place's board, centred on (0, 0)", async () => {
+    const place = { kind: "space" as const, workspaceId: OTHER_SPACE };
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'owner')`,
+      [randomUUID(), OTHER_SPACE, ALICE]
+    );
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title) values ($1, $2, $3, 'task', 'Beta')`,
+      [randomUUID(), ALICE, OTHER_SPACE]
+    );
+    const entity = (
+      await q<{ id: string }>(
+        `select id from entities where workspace_id = $1`,
+        [OTHER_SPACE]
+      )
+    ).rows[0]!.id;
+    expect(
+      (await resolveBoardOfPlace({ userId: ALICE, place, create: false }))
+        .viewId
+    ).toBeNull();
+
+    const result = await placeOnBoard({
+      place,
+      userId: ALICE,
+      request: { resources: [{ kind: "entity", entityId: entity }] },
+    });
+    const board = await resolveBoardOfPlace({
+      userId: ALICE,
+      place,
+      create: false,
+    });
+    expect(board.viewId).toBeTruthy();
+    expect(result.viewId).toBe(board.viewId);
+    expect(result.created).toMatchObject({ status: "applied" });
+    expect(h.applies).toHaveLength(1);
+    const card = (h.applies[0]!.put as Array<Record<string, any>>).find(
+      (r) => r.typeName === "shape"
+    )!;
+    // A 240 x 160 card, its centre on the origin.
+    expect([card.x, card.y]).toEqual([-120, -80]);
+
+    // A second call lands on the same board, makes no second one.
+    const before = await boardCount();
+    const again = await placeOnBoard({
+      place,
+      userId: ALICE,
+      request: {
+        resources: [{ kind: "entity", entityId: entity }],
+        idempotencyKey: "second",
+      },
+    });
+    expect(again.viewId).toBe(board.viewId);
+    expect(await boardCount()).toBe(before);
+  });
+
+  it("a call that only changes shapes never makes a board", async () => {
+    const before = await boardCount();
+    await expect(
+      placeOnBoard({
+        place: { kind: "project", projectId: PRIVATE_PROJECT },
+        userId: ALICE,
+        request: { remove: ["shape:nothing"] },
+      })
+    ).rejects.toMatchObject({ reason: "not_found" });
+    expect(await boardCount()).toBe(before);
+  });
+});

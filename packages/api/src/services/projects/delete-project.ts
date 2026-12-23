@@ -20,7 +20,8 @@
  *      to the workspace's reviewers or is denied), a pod-personal project is
  *      already owner-only by step 1; an agent always proposes (destructive
  *      floor);
- *   3. delete → audit → side effects.
+ *   3. delete (with its links to its parent and sub-projects, which stay) →
+ *      audit → side effects.
  *
  * Throws `TRPCError` (NOT_FOUND / FORBIDDEN); the REST door maps it with
  * `httpStatusForTrpcError`.
@@ -32,11 +33,14 @@ import {
   EventRepository,
   sql,
   ProjectRepository,
+  holdEchoes,
 } from "@synap/database";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
+import { randomUUID } from "node:crypto";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { auditLog } from "../../utils/audit-log.js";
 import { loadVisibleProject } from "./load-visible-project.js";
+import { removeProjectParentLinks } from "./project-parent.js";
 
 export interface DeleteProjectGovernedInput {
   id: string;
@@ -84,8 +88,36 @@ export async function deleteProjectGoverned(
     };
   }
 
-  const repo = new ProjectRepository(db, new EventRepository(sql));
-  await repo.delete(input.id, input.userId);
+  // The delete and its fact commit together (durable events W-d2). The
+  // fact's id and time are shared by the repository's echo and the owed
+  // fact: the delivery adopts the echo as the ONE events row of that type.
+  const fact = { id: randomUUID(), at: new Date() };
+  const echoes = holdEchoes(new EventRepository(sql));
+  const { owed, parentLinks } = await db.transaction(async (tx) => {
+    const parentLinks = await removeProjectParentLinks(tx, input.id, {
+      userId: input.userId,
+      agentUserId: input.agentUserId,
+    });
+    await new ProjectRepository(tx, echoes.repo).delete(
+      input.id,
+      input.userId,
+      fact
+    );
+    const owed = await oweEvent(tx, {
+      id: fact.id,
+      at: fact.at,
+      subjectType: "project",
+      action: "delete",
+      subjectId: input.id,
+      userId: input.userId,
+      workspaceId: workspaceId ?? null,
+      data: {},
+      delivery: "full",
+    });
+    return { owed, parentLinks };
+  });
+  await echoes.flush();
+  await parentLinks.afterCommit();
 
   auditLog({
     subjectType: "project",
@@ -95,13 +127,7 @@ export async function deleteProjectGoverned(
     userId: input.userId,
     workspaceId,
   });
-  emitSideEffects({
-    subjectType: "project",
-    action: "delete",
-    subjectId: input.id,
-    userId: input.userId,
-    workspaceId,
-  });
+  await dispatchOwed(owed);
 
   return { status: "deleted" };
 }

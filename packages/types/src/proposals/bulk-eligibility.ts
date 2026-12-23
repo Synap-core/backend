@@ -1,26 +1,28 @@
 /**
- * Which pending proposals one "Approve all" press may sweep in: THE rule every
- * bulk surface reads (pod admin's session and set pages, the browser Inbox,
- * Relay groups), so no two of them disagree on what a person approves without
- * pointing at it. Ported from the browser's Inbox select mode
- * (`bulk-decide-model.ts`), with sensitive items added to the own-tick list.
+ * Which pending proposals one "Approve all" press takes: THE rule every bulk
+ * surface reads (pod admin's Review queue, a review set, a session's Proposed
+ * changes), so no two of them disagree on what a person approves without
+ * pointing at it.
  *
  * SELECTABLE: deciding the row from a list is honest at all. It stands for ONE
  * proposal (a question, or a "×N" cluster carrying one sample id, is never in
- * a batch), the viewer may decide it, its own page is not the only place it
- * may be decided (`proposalPageOnlyReason`), and the revision the reader saw
- * is known, so the approval is bound to it (`expectedRevisions`).
+ * a batch), the viewer may decide it, and the revision the reader saw is
+ * known, so the approval is bound to it (`expectedRevisions`).
  *
- * SWEEP (founder default, 4 Dec 2026): one press takes only ordinary writes
- * that can be undone. Each of these stays out and is decided on its own:
- *   · sensitive: the pod asks a proof of presence for it (one proof names one
- *     proposal, never a batch: W3);
- *   · high risk: a removal, or an access or scope grant (severity other than
- *     ordinary);
- *   · irreversible: the pod says approving it can't be undone.
+ * APPROVE ALL TAKES EVERYTHING ELSE (founder, 15 Dec 2026, decision
+ * d3bf0b7b: "we also should remove on the review list the system that say
+ * that some approvals need to be made separately, no, I can approve really
+ * all in one click"). Until then (founder default, 4 Dec 2026) sensitive,
+ * high-risk, irreversible and page-only items were held apart and decided one
+ * by one; they are swept in now. The one item left out is one that needs the
+ * person's INPUT to apply (`proposalNeedsInput`: a choice, a value, a form):
+ * that is not an approval, it is an answer, so it is listed with its door.
  *
- * The rule only decides what a surface OFFERS. Every floor still runs on the
- * pod, per item, whatever a client sends.
+ * Safety stays per item, on the pod: each item applies on its own, bound to
+ * the revision the reader saw; a stale or conflicting one is refused (never
+ * overwritten) and never blocks the others; a sensitive one still asks its
+ * proof of presence. A surface marks an irreversible or high-risk row
+ * (information only).
  *
  * Pure.
  */
@@ -35,57 +37,24 @@ export interface BulkFacts {
   revisionKnown: boolean;
   /** The pod says this viewer may not decide it (`viewerCanReview`). */
   undecidable: boolean;
-  /** Only its own page may decide it (`proposalNeedsItsPage`). */
-  pageOnly: boolean;
-  /** Approving it needs a proof of presence (`sensitiveApprovalReason`). */
-  sensitive: boolean;
-  /** A removal, or an access or scope grant. */
-  highRisk: boolean;
-  /** The pod says approving it can't be undone. */
-  irreversible: boolean;
+  /** Only the person's answer applies it (`proposalNeedsInput`). */
+  needsInput: boolean;
 }
 
-/** Why a row is not swept. Words live with each surface. */
+/** Why a row is not taken. Words live with each surface. */
 export type BulkHoldReason =
-  | "not_a_proposal"
-  | "cluster"
-  | "undecidable"
-  | "page_only"
-  | "not_loaded"
-  | "sensitive"
-  | "high_risk"
-  | "irreversible";
+  "not_a_proposal" | "cluster" | "undecidable" | "needs_input" | "not_loaded";
 
 export type BulkEligibility =
   | { selectable: true; sweep: true }
-  | {
-      selectable: true;
-      sweep: false;
-      reason: Extract<
-        BulkHoldReason,
-        "sensitive" | "high_risk" | "irreversible"
-      >;
-    }
-  | {
-      selectable: false;
-      reason: Exclude<
-        BulkHoldReason,
-        "sensitive" | "high_risk" | "irreversible"
-      >;
-    };
+  | { selectable: false; reason: BulkHoldReason };
 
 export function bulkEligibility(f: BulkFacts): BulkEligibility {
   if (!f.proposalId) return { selectable: false, reason: "not_a_proposal" };
   if (f.count !== 1) return { selectable: false, reason: "cluster" };
   if (f.undecidable) return { selectable: false, reason: "undecidable" };
-  if (f.pageOnly) return { selectable: false, reason: "page_only" };
+  if (f.needsInput) return { selectable: false, reason: "needs_input" };
   if (!f.revisionKnown) return { selectable: false, reason: "not_loaded" };
-  if (f.sensitive)
-    return { selectable: true, sweep: false, reason: "sensitive" };
-  if (f.highRisk)
-    return { selectable: true, sweep: false, reason: "high_risk" };
-  if (f.irreversible)
-    return { selectable: true, sweep: false, reason: "irreversible" };
   return { selectable: true, sweep: true };
 }
 

@@ -4,7 +4,10 @@
  * Display › Views and boards: every saved view of the pod (`views.adminList`,
  * pod admin, every space), its layout, its space, whether this console draws
  * it, and three acts: Open (`/open/view/:id`), Rename (`views.update`) and
- * Delete (`views.delete`).
+ * Delete (`views.delete`). Opened inside a space or a project, the list, its
+ * counts and the "not drawn here" line are that scope's (`useDisplayWhere`,
+ * the rule every Display place reads); the Space chip is the frame's, shared
+ * with the other places.
  *
  * The writes are the person's own, on the doors the apps use: both keep
  * `assertViewAccess`, so a view in a space where the admin may not write is
@@ -27,7 +30,7 @@ import {
   addToast,
 } from "@heroui/react";
 import { keepPreviousData } from "@tanstack/react-query";
-import { Building2, Globe, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
+import { MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
@@ -37,14 +40,16 @@ import { useT } from "../../../../../lib/i18n/locale-provider";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
 import { formatRelative, readableError } from "../../../../../lib/format";
 import { openIn } from "../../../../../lib/open-in";
-import { objectMark } from "../../../../_lib/object/kind-icon";
 import { readRenderersStatus } from "../../../../_lib/object/content/use-object-renderer";
 import { ConfirmModal } from "../../../components/confirm-modal";
 import { FormModal } from "../../../components/form-modal";
 import { FilterChip, ListCard } from "../../../components/list-page";
+import { CardPreview, typeMark } from "../../../components/card-preview";
 import { GALLERY_GRID, GalleryCard } from "../../../components/gallery-card";
 import { ResourceRow } from "../../../components/resource-row";
 import { StatusPill } from "../../../components/status-pill";
+import { viewsCensusInput, whereInput } from "../../_lib/console/display-where";
+import { useDisplayWhere } from "../../_lib/console/use-display-where";
 import { DisplayFilters, useDisplaySearch } from "../../_lib/display-shell";
 import { useDisplayLayout } from "../../_lib/use-display-layout";
 import { CATALOGS } from "./copy";
@@ -53,7 +58,6 @@ import {
   DRAWN_PARAM,
   drawsViewHere,
   layoutOptions,
-  layoutsLine,
   readDrawnFilter,
   viewsFilter,
   type AdminViewRow,
@@ -61,8 +65,6 @@ import {
 } from "./views-model";
 
 const LIMIT = 50;
-/** The Space chip's id for "no space"; a space id is a UUID, so no clash. */
-const POD_WIDE = "pod-wide";
 
 export function ViewsTab() {
   const t = useT(CATALOGS);
@@ -70,27 +72,26 @@ export function ViewsTab() {
   const params = useSearchParams();
   const drawn = readDrawnFilter(params.get(DRAWN_PARAM));
   const query = useDisplaySearch();
-  const [scope, setScope] = useState<string | null>(null);
+  const { where, scoped } = useDisplayWhere();
   const [type, setType] = useState<string | null>(null);
   const [offset, setOffset] = useState(0);
-  // A new search starts the list over (adjusted while rendering, as React
-  // documents for state that follows a value).
-  const [searched, setSearched] = useState(query);
-  if (searched !== query) {
-    setSearched(query);
+  // A new search or another place starts the list over (adjusted while
+  // rendering, as React documents for state that follows a value).
+  const listKey = `${query}\u0000${JSON.stringify(whereInput(where))}`;
+  const [searched, setSearched] = useState(listKey);
+  if (searched !== listKey) {
+    setSearched(listKey);
     setOffset(0);
   }
   const [renaming, setRenaming] = useState<AdminViewRow | null>(null);
   const [deleting, setDeleting] = useState<AdminViewRow | null>(null);
   const { layout } = useDisplayLayout();
 
-  const spaces = trpc.workspaces.adminListAll.useQuery(undefined, {
+  // The scope's census (its counts only): the same read as the sidebar's
+  // count and the "not drawn here" line, so one answer for the three.
+  const census = trpc.views.adminList.useQuery(viewsCensusInput(scoped), {
     staleTime: 60_000,
   });
-  const census = trpc.views.adminList.useQuery(
-    { limit: 1 },
-    { staleTime: 60_000 }
-  );
   const status = trpc.renderers.status.useQuery(undefined, { retry: false });
   const parsed = readRenderersStatus(status.data);
   const statusFailed = status.isError || (!!status.data && !parsed);
@@ -107,15 +108,13 @@ export function ViewsTab() {
     !census.isError &&
     (!parsed || !layoutCounts);
   const matchesNothing = narrow.layouts?.length === 0;
-  const workspaceId =
-    scope === null ? undefined : scope === POD_WIDE ? null : scope;
   const page = trpc.views.adminList.useQuery(
     {
       limit: LIMIT,
       offset,
       ...(query ? { search: query } : {}),
       ...narrow,
-      ...(workspaceId !== undefined ? { workspaceId } : {}),
+      ...whereInput(where),
     },
     {
       enabled: !waitsForDrawn && !matchesNothing,
@@ -133,7 +132,9 @@ export function ViewsTab() {
     [matchesNothing, page.data]
   );
   const total = matchesNothing ? 0 : (page.data?.total ?? null);
-  const filtered = !!query || scope !== null || type !== null || drawn !== null;
+  // The Space chip narrows only when it moves the place off the scope's.
+  const filtered =
+    !!query || where.kind !== scoped.kind || type !== null || drawn !== null;
 
   const invalidate = () => void utils.views.adminList.invalidate();
   const rename = trpc.views.update.useMutation({
@@ -165,50 +166,29 @@ export function ViewsTab() {
   });
 
   const label = (layout: string) => humanizeToken(layout);
-  const notice =
-    undrawn.state === "ready" && undrawn.summary.count > 0 ? (
-      <p className="mb-3 px-1 text-[12.5px] text-foreground/65">
-        {t("notice.undrawn", {
-          n: undrawn.summary.count,
-          layouts: layoutsLine(undrawn.summary.layouts, label, (n) =>
-            t("notice.more", { n })
-          ),
-        })}
-      </p>
-    ) : statusFailed ? (
-      <p className="mb-3 flex items-center gap-2 px-1 text-[12.5px] text-foreground/65">
-        {t("notice.statusFailed")}
-        <Button
-          size="sm"
-          variant="light"
-          radius="md"
-          onPress={() => void status.refetch()}
-        >
-          {t("notice.retry")}
-        </Button>
-      </p>
-    ) : null;
+  const undrawnCount = undrawn.state === "ready" ? undrawn.summary.count : 0;
+  const hasUndrawn = undrawnCount > 0;
+  // The list's `hint`: the sentence and the pager share ONE line (the
+  // hint's paragraph wraps it, so it is inline content, never a block).
+  const notice = hasUndrawn ? (
+    t("notice.undrawn", { n: undrawnCount })
+  ) : statusFailed ? (
+    <span className="inline-flex items-center gap-2">
+      {t("notice.statusFailed")}
+      <Button
+        size="sm"
+        variant="light"
+        radius="md"
+        onPress={() => void status.refetch()}
+      >
+        {t("notice.retry")}
+      </Button>
+    </span>
+  ) : null;
 
   return (
     <>
       <DisplayFilters>
-        <FilterChip
-          label={t("filter.space")}
-          allLabel={t("filter.space.all")}
-          value={scope}
-          onChange={(next) => {
-            setOffset(0);
-            setScope(next);
-          }}
-          options={[
-            { id: POD_WIDE, label: t("filter.space.podWide"), icon: Globe },
-            ...(spaces.data ?? []).map((s) => ({
-              id: s.id,
-              label: s.name,
-              icon: Building2,
-            })),
-          ]}
-        />
         <FilterChip
           label={t("filter.type")}
           allLabel={t("filter.type.all")}
@@ -224,7 +204,7 @@ export function ViewsTab() {
             count: c.count,
           }))}
         />
-        {!statusFailed && (
+        {!statusFailed && (hasUndrawn || drawn !== null) && (
           <FilterChip<DrawnFilter>
             label={t("filter.drawn")}
             allLabel={t("filter.drawn.all")}
@@ -242,6 +222,7 @@ export function ViewsTab() {
 
       <ListCard
         variant="flat"
+        hideTitle
         title={t("list.title")}
         count={total}
         loading={page.isLoading || waitsForDrawn}
@@ -251,7 +232,7 @@ export function ViewsTab() {
         rowCount={rows.length}
         emptyMessage={filtered ? t("list.emptyFiltered") : t("list.empty")}
         skeletonRows={6}
-        above={notice}
+        hint={notice}
         pagination={{
           kind: "offset",
           offset,
@@ -261,7 +242,7 @@ export function ViewsTab() {
         }}
       >
         {layout === "gallery" ? (
-          <div className={GALLERY_GRID}>
+          <ul className={GALLERY_GRID} aria-label={t("list.title")}>
             {rows.map((row) => (
               <ViewCard
                 key={row.id}
@@ -274,9 +255,12 @@ export function ViewsTab() {
                 onDelete={() => setDeleting(row)}
               />
             ))}
-          </div>
+          </ul>
         ) : (
-          <div className="-mx-2 flex flex-col divide-y divide-foreground/[0.05]">
+          <ul
+            className="-mx-2 flex flex-col divide-y divide-foreground/[0.05]"
+            aria-label={t("list.title")}
+          >
             {rows.map((row) => (
               <ViewRowView
                 key={row.id}
@@ -289,7 +273,7 @@ export function ViewsTab() {
                 onDelete={() => setDeleting(row)}
               />
             ))}
-          </div>
+          </ul>
         )}
       </ListCard>
 
@@ -330,14 +314,11 @@ function viewWhere(row: AdminViewRow, podWide: string): string | null {
   return row.workspaceName ?? (row.workspaceId ? null : podWide);
 }
 
+/** A state is a mark: only a view this console cannot show carries one. */
 function ViewMark({ drawn }: { drawn: boolean | null }) {
   const t = useT(CATALOGS);
-  if (drawn === null) return null;
-  return drawn ? (
-    <StatusPill kind="healthy" label={t("mark.drawn")} />
-  ) : (
-    <StatusPill kind="unknown" label={t("mark.app")} />
-  );
+  if (drawn !== false) return null;
+  return <StatusPill kind="unknown" label={t("mark.app")} />;
 }
 
 /** A view in the gallery: its identity card, one door to its page. */
@@ -355,15 +336,16 @@ function ViewCard({
   const t = useT(CATALOGS);
   const name = viewName(row, t("row.untitled"));
   // The view's lens mark: its own icon and colour (kanban, calendar, …).
-  const mark = objectMark("view", { subtype: row.type });
+  const mark = typeMark("view", row.type, humanizeToken(row.type));
   return (
-    <div data-row-id={row.id} className="contents">
+    <li data-row-id={row.id} className="contents">
       <GalleryCard
         href={openIn({ kind: "object", objectKind: "view", id: row.id }).href}
         Icon={mark.Icon}
         color={mark.color}
         title={name}
-        chip={humanizeToken(row.type)}
+        chip={mark.word}
+        preview={<CardPreview mark={mark} />}
         description={[
           viewWhere(row, t("row.podWide")),
           t("row.changed", { when: formatRelative(row.updatedAt) }),
@@ -375,7 +357,7 @@ function ViewCard({
           <ViewMenu name={name} onRename={onRename} onDelete={onDelete} />
         }
       />
-    </div>
+    </li>
   );
 }
 
@@ -440,9 +422,9 @@ function ViewRowView({
   const t = useT(CATALOGS);
   const name = viewName(row, t("row.untitled"));
   const href = openIn({ kind: "object", objectKind: "view", id: row.id }).href;
-  const mark = objectMark("view", { subtype: row.type });
+  const mark = typeMark("view", row.type, humanizeToken(row.type));
   return (
-    <div data-row-id={row.id}>
+    <li data-row-id={row.id}>
       <ResourceRow
         Icon={mark.Icon}
         color={mark.color}
@@ -455,11 +437,9 @@ function ViewRowView({
           .filter(Boolean)
           .join(" · ")}
         status={
-          drawn === null
-            ? undefined
-            : drawn
-              ? { kind: "healthy", label: t("mark.drawn") }
-              : { kind: "unknown", label: t("mark.app") }
+          drawn === false
+            ? { kind: "unknown", label: t("mark.app") }
+            : undefined
         }
         wrap
         actions={
@@ -479,7 +459,7 @@ function ViewRowView({
           </div>
         }
       />
-    </div>
+    </li>
   );
 }
 

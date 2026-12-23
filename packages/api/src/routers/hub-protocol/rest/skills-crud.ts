@@ -21,6 +21,7 @@
  * Routes:
  *   POST   /skills            — create a skill (proposal-gated; optional `requires` tool links)
  *   GET    /skills            — list skills (pod + user + workspace scope)
+ *   GET    /skills/:ref/versions — a skill's or rule's versions (ids only; `detail=full` adds the snapshot)
  *   POST   /skills/:id/approve — approve/revoke skill execution (owner/pod-admin gated; reuses skillsRouter.setApproved)
  *   POST   /skills/:id/dry-run — preview a skill (the one skill door, `runSkill` dryRun — external writes recorded, reads real)
  *   DELETE /skills/:id         — delete a skill (proposal-gated; reuses skillsRouter.delete)
@@ -28,7 +29,7 @@
 
 import { presenceProofSchema } from "@synap-core/types/presence";
 import { z } from "@hono/zod-openapi";
-import { and, db, eq, skills } from "@synap/database";
+import { and, db, desc, eq, skills, skillVersions } from "@synap/database";
 
 import { skillsRouter } from "../../skills.js";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
@@ -191,6 +192,61 @@ export function registerSkillsCrudRoutes(app: HubHono): void {
     responses: {
       200: { description: "Skill list", schema: ListSkillsResponseSchema },
       403: { description: "Forbidden", schema: ErrorSchema },
+      500: { description: "Internal error", schema: ErrorSchema },
+    },
+  });
+
+  const SkillVersionsResponseSchema = z.object({
+    skillId: z.string().uuid(),
+    slug: z.string().nullable(),
+    currentRevision: z.number().int(),
+    versions: z.array(
+      z
+        .object({
+          versionId: z.string().uuid(),
+          revision: z.number().int(),
+          contentHash: z.string(),
+          createdAt: z.string(),
+          authorId: z.string().nullable(),
+          actorAgentId: z.string().nullable(),
+          sessionId: z.string().nullable(),
+          proposalId: z.string().nullable(),
+          reason: z.string().nullable(),
+        })
+        .passthrough()
+    ),
+  });
+
+  registerOpenApi(app, {
+    method: "get",
+    path: "/skills/{ref}/versions",
+    tags: ["Skills"],
+    summary: "List the versions of a skill or rule",
+    description:
+      "The immutable versions of one skill or rule, newest first: id, " +
+      "revision, content hash, author, session, proposal and reason. `ref` is " +
+      "the skill id or its slug (encode `/` as `%2F`). Lean by default; " +
+      "`detail=full` adds each snapshot (name, description, body, code, " +
+      "category, scope, status, approved, metadata); `revision=N` reads one; " +
+      "`limit` is at most 200. Same visibility as loading the skill. " +
+      "Requires hub-protocol.read scope.",
+    request: {
+      params: z.object({ ref: z.string() }),
+      query: z.object({
+        workspaceId: z.string().uuid().optional(),
+        revision: z.string().optional(),
+        detail: z.enum(["lean", "full"]).optional(),
+        limit: z.string().optional(),
+      }),
+    },
+    responses: {
+      200: {
+        description: "The skill's versions",
+        schema: SkillVersionsResponseSchema,
+      },
+      400: { description: "Bad request", schema: ErrorSchema },
+      403: { description: "Forbidden", schema: ErrorSchema },
+      404: { description: "Not found", schema: ErrorSchema },
       500: { description: "Internal error", schema: ErrorSchema },
     },
   });
@@ -422,6 +478,119 @@ export function registerSkillsCrudRoutes(app: HubHono): void {
       return c.json({ skills: result.skills }, 200);
     } catch (err) {
       logger.error({ err }, "skills list failed");
+      return c.json(
+        { error: err instanceof Error ? err.message : "Unknown error" },
+        httpStatusForTrpcError(err)
+      );
+    }
+  });
+
+  // ── GET /skills/:ref/versions ───────────────────────────────────────────
+  // C1: the immutable versions of one skill or rule (`skill_versions`), newest
+  // first. `:ref` is the skill's id or its slug (a slug may hold `/`: the
+  // client encodes it `%2F`, one segment). Lean by default: ids, revision, hash,
+  // who and why. `detail=full` adds the snapshot; `revision=N` reads one. One
+  // read for the page, no per-row query. Same lens as every skill read.
+  app.get("/skills/:ref/versions", async (c) => {
+    if (!hasScope(c.get("scopes") as string[], "hub-protocol.read")) {
+      return c.json(
+        { error: "Insufficient scope: hub-protocol.read required" },
+        403
+      );
+    }
+    const ref = c.req.param("ref");
+    const workspaceId = c.req.query("workspaceId");
+    if (
+      workspaceId !== undefined &&
+      !z.string().uuid().safeParse(workspaceId).success
+    ) {
+      return c.json({ error: "workspaceId query param must be a UUID" }, 400);
+    }
+    const revisionRaw = c.req.query("revision");
+    const revision =
+      revisionRaw === undefined ? undefined : Number(revisionRaw);
+    if (
+      revision !== undefined &&
+      (!Number.isInteger(revision) || revision < 1)
+    ) {
+      return c.json({ error: "revision must be a positive integer" }, 400);
+    }
+    const full = c.req.query("detail") === "full";
+    const limitRaw = Number(c.req.query("limit") ?? 50);
+    const limit = Math.min(
+      Number.isInteger(limitRaw) && limitRaw > 0 ? limitRaw : 50,
+      200
+    );
+    try {
+      const isUuid = z.string().uuid().safeParse(ref).success;
+      const [skill] = await db
+        .select({ id: skills.id, slug: skills.slug, revision: skills.revision })
+        .from(skills)
+        .where(
+          and(
+            isUuid ? eq(skills.id, ref) : eq(skills.slug, ref),
+            visibleSkillsWhere(c.get("userId"), workspaceId || undefined)
+          )
+        )
+        .limit(1);
+      if (!skill) return c.json({ error: "Skill not found" }, 404);
+      const rows = await db
+        .select(
+          full
+            ? {
+                id: skillVersions.id,
+                revision: skillVersions.revision,
+                contentHash: skillVersions.contentHash,
+                createdAt: skillVersions.createdAt,
+                authorId: skillVersions.authorId,
+                actorAgentId: skillVersions.actorAgentId,
+                sessionId: skillVersions.sessionId,
+                proposalId: skillVersions.proposalId,
+                reason: skillVersions.reason,
+                name: skillVersions.name,
+                description: skillVersions.description,
+                body: skillVersions.body,
+                code: skillVersions.code,
+                category: skillVersions.category,
+                scope: skillVersions.scope,
+                status: skillVersions.status,
+                approved: skillVersions.approved,
+                metadata: skillVersions.metadata,
+              }
+            : {
+                id: skillVersions.id,
+                revision: skillVersions.revision,
+                contentHash: skillVersions.contentHash,
+                createdAt: skillVersions.createdAt,
+                authorId: skillVersions.authorId,
+                actorAgentId: skillVersions.actorAgentId,
+                sessionId: skillVersions.sessionId,
+                proposalId: skillVersions.proposalId,
+                reason: skillVersions.reason,
+              }
+        )
+        .from(skillVersions)
+        .where(
+          and(
+            eq(skillVersions.skillId, skill.id),
+            revision === undefined
+              ? undefined
+              : eq(skillVersions.revision, revision)
+          )
+        )
+        .orderBy(desc(skillVersions.revision))
+        .limit(limit);
+      return c.json(
+        {
+          skillId: skill.id,
+          slug: skill.slug,
+          currentRevision: skill.revision,
+          versions: rows.map(({ id, ...rest }) => ({ versionId: id, ...rest })),
+        },
+        200
+      );
+    } catch (err) {
+      logger.error({ err }, "skill versions read failed");
       return c.json(
         { error: err instanceof Error ? err.message : "Unknown error" },
         httpStatusForTrpcError(err)

@@ -171,7 +171,7 @@ describe("/devices/[id] — Set up this computer, one guided step", () => {
 
   it("never set up: step one, the command for its OS, never in backticks; no switch yet", () => {
     const install =
-      ">npm install -g @synap-core/cli@next &amp;&amp; synap waker install</code>";
+      ">npm install -g @synap-core/cli@latest &amp;&amp; synap waker install</code>";
     const linux = render({ waker: null });
     const c = card(linux.html);
     expect(text(c)).toContain("Set up this computer");
@@ -180,7 +180,7 @@ describe("/devices/[id] — Set up this computer, one guided step", () => {
     expect(c).toContain(install);
     expect(text(c)).toContain("To keep it running on a server, run this once:");
     expect(c).toContain(">sudo loginctl enable-linger $USER</code>");
-    expect(c).not.toContain("npx @synap-core/cli@next waker");
+    expect(c).not.toContain("npx @synap-core/cli@latest waker");
     expect(text(c)).not.toContain("`");
     // Step two is not reached: not drawn.
     expect(switchOf(c).tag).toBeNull();
@@ -195,7 +195,9 @@ describe("/devices/[id] — Set up this computer, one guided step", () => {
     expect(mac.page).not.toContain("loginctl");
 
     const win = render({ platform: "win32", waker: null });
-    expect(card(win.html)).toContain(">npx @synap-core/cli@next waker</code>");
+    expect(card(win.html)).toContain(
+      ">npx @synap-core/cli@latest waker</code>"
+    );
     expect(win.page).toContain("On Windows, it can’t start on its own");
     expect(win.page).not.toContain("synap waker install");
   });
@@ -379,6 +381,8 @@ describe("/devices/[id] — Add agent", () => {
       })
     );
     expect(c).toMatch(/role="status"[^>]*>Waiting for Build box…/);
+    // The agent's own mark, never a generic robot.
+    expect(c).toContain("data-agent-mark=");
     expect(text(c)).not.toContain("No key");
   });
 
@@ -611,7 +615,7 @@ describe("/devices/[id] — What it can do", () => {
     expect(page).toMatch(/Change(?! key lifetime)/);
   });
 
-  it("a failed read is a failure with Retry, never “can’t touch anything”", () => {
+  it("a failed read is a failure with Try again, never “can’t touch anything”", () => {
     h.answers.set("machines.adminList", [computer({ key: KEY, agents: [] })]);
     h.answers.delete("access.forHolder");
     const page = text(onTab("settings"));
@@ -847,7 +851,7 @@ describe("/devices/[id] — what each agent runs now", () => {
 });
 
 describe("/devices/[id] — what each agent runs now, when it cannot be read", () => {
-  it("says so under the rows, with Retry, never as nothing running", () => {
+  it("says so under the rows, with Try again, never as nothing running", () => {
     h.answers.set("machines.adminList", [
       computer({
         agents: [
@@ -866,7 +870,7 @@ describe("/devices/[id] — what each agent runs now, when it cannot be read", (
     try {
       const page = text(renderToStaticMarkup(<ComputerPage />));
       expect(page).toContain("What its agents are running couldn’t be read.");
-      expect(page).toContain("Retry");
+      expect(page).toContain("Try again");
     } finally {
       h.failing.delete("focusSessions.list");
     }

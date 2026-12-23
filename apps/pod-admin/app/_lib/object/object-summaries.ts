@@ -9,8 +9,12 @@ import {
   OPEN_SESSION_STATUSES,
   SUSPENDED_SESSION_STATUSES,
 } from "@synap-core/types/focus-sessions";
-import { resolveStatusLabel } from "@synap-core/types/vocabulary";
+import {
+  resolveStatusLabel,
+  resolveWaitKindLabel,
+} from "@synap-core/types/vocabulary";
 import { formatRelative, oneLine } from "../../../lib/format";
+import { readableError } from "./automation/runs-model";
 
 const MAX_SUMMARY = 280;
 
@@ -79,7 +83,7 @@ export function runLine(run: AutomationRunFacts): {
   if (error) {
     return {
       primary,
-      secondary: oneLine(error, 140),
+      secondary: readableError(oneLine(error, 140)),
     };
   }
   const steps = run.stepsCompleted ?? 0;
@@ -114,6 +118,11 @@ export interface SessionFacts {
     | { status: "ok"; lastAgentActivityAt: Date | string | null }
     | { status: "unavailable"; reason: string }
     | null;
+  /**
+   * Who has it (the pod's holder, `session-holder.ts`): when the next move
+   * is the person's, the summary says so, never "an agent last acted".
+   */
+  holder?: { kind: string; waitKind: string | null } | null;
 }
 
 /** One sentence on where a session stands. */
@@ -124,6 +133,10 @@ export function sessionSummary(s: SessionFacts): string {
   }
   if (s.status === "paused") return "Paused — no agent is working on it.";
   if (s.status === "scheduled") return "Scheduled — it hasn’t started yet.";
+  // The person's move (a proposal to review, an answer owed): said as theirs.
+  if (s.holder?.kind === "person" && s.holder.waitKind) {
+    return `Waiting on: ${resolveWaitKindLabel(s.holder.waitKind)}.`;
+  }
   // A FAILED liveness read says nothing about agents — never "none yet".
   if (s.liveness?.status !== "ok") return "In progress.";
   const last = s.liveness.lastAgentActivityAt;

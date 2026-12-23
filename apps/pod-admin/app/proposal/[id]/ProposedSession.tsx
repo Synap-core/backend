@@ -18,7 +18,6 @@
  */
 
 import type { ReactNode } from "react";
-import { Button } from "@heroui/react";
 import {
   ArrowRight,
   Check,
@@ -42,7 +41,7 @@ import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 import { toneMarkClass } from "../../_lib/tone";
 import { ProposedFrame } from "./ProposedFrame";
 import { DEL_CLASS, INS_CLASS } from "./ProposedObject";
-import { SessionUpdateView } from "./SessionUpdateView";
+import { SessionUpdateView, WithdrawReason } from "./SessionUpdateView";
 import { proposalPageT } from "./copy";
 import {
   foldUnchangedRows,
@@ -56,6 +55,7 @@ import {
   type SessionLike,
   type FrameState,
 } from "@synap-core/types/proposals/readings";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
 
 /** The session page's verdict marks (`SessionBody`'s criteria rail). */
 const VERDICT_ICON: Record<
@@ -73,7 +73,7 @@ export function isHiddenRead(error: TrpcErrorLike): boolean {
   return code === "NOT_FOUND" || code === "FORBIDDEN";
 }
 
-/** The line a failed read leaves, with its Try again. */
+/** The line a failed read leaves, with its Retry. */
 export function UnreadLine({
   words,
   onRetry,
@@ -81,23 +81,10 @@ export function UnreadLine({
   words: string;
   onRetry: () => void;
 }) {
-  const t = proposalPageT();
   return (
-    <p
-      data-layer-unread=""
-      className="flex flex-wrap items-center gap-2 text-[12.5px] text-foreground/65"
-    >
-      <span>{words}</span>
-      <Button
-        size="sm"
-        variant="light"
-        data-verb="retry-read"
-        className="h-7 min-w-0 px-2 text-[12.5px]"
-        onPress={onRetry}
-      >
-        {t("object.retry")}
-      </Button>
-    </p>
+    <div data-layer-unread="">
+      <ResourceRowError compact message={words} onRetry={onRetry} />
+    </div>
   );
 }
 
@@ -484,6 +471,9 @@ export function ProposedSession({
           />
         )}
         {layer && <SessionLayer layer={layer} />}
+        {layer && view.retireReason && (
+          <WithdrawReason reason={view.retireReason} />
+        )}
       </div>
     </ProposedFrame>
   );

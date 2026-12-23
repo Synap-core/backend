@@ -54,11 +54,15 @@ import {
   inArray,
   drizzleSql,
   callingKeyAttribution,
+  automations,
+  automationRuns,
+  desc,
+  or,
+  standsDeclinedSql,
 } from "@synap/database";
 import { users } from "@synap/database/schema";
 import { resolveAgentGovernanceDecision } from "@synap/database/agent-governance";
 import { randomUUID } from "crypto";
-import { emitSideEffects } from "@synap/events";
 import { broadcastNotification } from "./realtime-broadcast.js";
 import { createLogger } from "@synap-core/core";
 import { requiredPermissionFor } from "@synap/governance-policy";
@@ -186,33 +190,51 @@ export interface AutomationGovernanceOpts {
 }
 
 /**
- * Governance gate for automation entity writes.
+ * The VERDICT half of {@link checkAutomationWriteOrPropose}: RBAC, the agent
+ * ladder and the confused-deputy guard, read-only. It files nothing: the
+ * proposal and the auto-approve receipt are the gate's side effects, applied
+ * by {@link checkAutomationWriteOrPropose} from this verdict.
  *
- * Returns:
- *   - { granted }  → the caller MAY perform the direct write.
- *   - { proposed } → a PENDING attributed proposal was created; the caller must
- *                    NOT write. The change awaits human review in Reactions.
- *   - { denied }   → RBAC / capabilities forbid the action; the caller must NOT
- *                    write and should surface the reason.
+ * Split out so the automation DRY RUN (`workers/automation-dry-run.ts`) says
+ * whether a step would need approval through the SAME decision the live gate
+ * takes, never a second ladder.
+ *
+ *   - `denied`  → the live gate returns `{ denied }`;
+ *   - `propose` → the live gate files a PENDING proposal for `propose.agentUserId`;
+ *   - `granted` → the live gate returns `{ granted }`, after filing the run's
+ *                 auto-approve receipt for `receiptAgentUserId` when one is set.
  */
-export async function checkAutomationWriteOrPropose(
-  opts: AutomationGovernanceOpts
-): Promise<AutomationGovernanceResult> {
+export type AutomationWriteDecision =
+  | { verdict: "denied"; reason: string }
+  | {
+      verdict: "propose";
+      /** Who the proposal is filed for: `proposeAutomationWrite`'s own fields. */
+      propose: Pick<
+        Parameters<typeof proposeAutomationWrite>[0],
+        "agentUserId" | "subjectUserId" | "policyReason" | "governanceReason"
+      >;
+    }
+  | { verdict: "granted"; receiptAgentUserId?: string };
+
+export async function decideAutomationWrite(
+  opts: Omit<
+    AutomationGovernanceOpts,
+    | "reasoning"
+    | "automationRunId"
+    | "correlationId"
+    | "sessionId"
+    | "openSession"
+    | "stepRunId"
+    | "nodeId"
+  >
+): Promise<AutomationWriteDecision> {
   const {
     ownerId,
     workspaceId,
     subjectType,
     action,
-    data,
-    reasoning,
     policyReason,
     subjectProfileSlug,
-    automationRunId,
-    correlationId,
-    sessionId,
-    openSession,
-    stepRunId,
-    nodeId,
     producerAgentUserId,
   } = opts;
   const governedId = opts.actorAgentUserId || ownerId;
@@ -234,7 +256,7 @@ export async function checkAutomationWriteOrPropose(
       "Automation write denied by RBAC"
     );
     return {
-      denied: true,
+      verdict: "denied",
       reason: rbac.reason || "Permission denied",
     };
   }
@@ -294,6 +316,8 @@ export async function checkAutomationWriteOrPropose(
         subjectType,
         action,
         subjectProfileSlug,
+        // The done/lost and person-only floors, should the force be lifted.
+        lifecycleMove: opts.lifecycleMove,
         // Never auto-execute a write an agent produced into a human-owned
         // automation — the founder's non-negotiable. forcePropose keeps the
         // producer's own deny-floors intact (a floor still denies) while making
@@ -303,6 +327,11 @@ export async function checkAutomationWriteOrPropose(
         // by this AI's change (`AGENT_SET_OFF_AUTOMATION`, a floor), never the
         // scope/identity fallback "Changes its kind" (finding 1ea9774b).
         setOffAutomation: true,
+        // …except a write that stays inside the pod on an optimistic pod
+        // (founder, 17 Dec 2026: only a reaction that reaches OUTSIDE is
+        // gated): the resolver lifts the force there (`setOffFollowsPod`),
+        // and the producer's own ladder decides.
+        setOffFollowsPod: true,
         preferAgentMetadataAutoApproveFor: false,
       });
 
@@ -316,35 +345,36 @@ export async function checkAutomationWriteOrPropose(
           },
           "Automation write denied by PRODUCER agent governance (confused-deputy guard)"
         );
-        return { denied: true, reason: producerGov.reason };
+        return { verdict: "denied", reason: producerGov.reason };
       }
       if (producerGov.decision === "propose") {
-        return proposeAutomationWrite({
-          agentUserId: producerAgentUserId as string,
-          workspaceId,
-          subjectType,
-          action,
-          data,
-          reasoning,
-          // The engine's sentence is the POLICY's words, not the proposer's.
-          policyReason: policyReason ?? producerGov.reason,
-          governanceReason: producerGov.reasonCode,
-          // OWNER FLOOR (0248): this branch is reached only when the automation's
-          // owning principal resolved `not-agent` — i.e. `ownerId` is the HUMAN.
-          subjectUserId: ownerId,
-          automationRunId,
-          correlationId,
-          sessionId,
-          openSession,
-          stepRunId,
-          nodeId,
-        });
+        return {
+          verdict: "propose",
+          propose: {
+            agentUserId: producerAgentUserId as string,
+            // The engine's sentence is the POLICY's words, not the proposer's.
+            policyReason: policyReason ?? producerGov.reason,
+            governanceReason: producerGov.reasonCode,
+            // OWNER FLOOR (0248): this branch is reached only when the automation's
+            // owning principal resolved `not-agent` — i.e. `ownerId` is the HUMAN.
+            subjectUserId: ownerId,
+          },
+        };
       }
-      // `producerGov.decision === "execute"` is impossible under forcePropose;
+      if (producerGov.decision === "execute") {
+        // Reachable only with the force lifted (an internal write on an
+        // optimistic pod, `setOffFollowsPod`):
+        // the producer's ladder applied it, so its receipt is the producer's,
+        // with Undo like any write that agent made directly.
+        return {
+          verdict: "granted",
+          receiptAgentUserId: producerAgentUserId as string,
+        };
+      }
       // `"not-agent"` means the producer is not an agent → fall through to grant.
     }
 
-    return { granted: true };
+    return { verdict: "granted" };
   }
 
   if (gov.decision === "deny") {
@@ -357,25 +387,74 @@ export async function checkAutomationWriteOrPropose(
       },
       "Automation write denied by agent governance policy"
     );
-    return { denied: true, reason: gov.reason };
+    return { verdict: "denied", reason: gov.reason };
   }
 
   if (gov.decision === "propose") {
+    return {
+      verdict: "propose",
+      propose: {
+        agentUserId: governedId,
+        subjectUserId: ownerId,
+        // gov.reason carries the per-branch default (the POLICY's words, never
+        // the proposer's WHY); undefined for the plain default-propose case.
+        policyReason: policyReason ?? gov.reason,
+        // gov.reasonCode is the STRUCTURED companion (the PROPOSE_REASON key, e.g.
+        // "DAILY_WRITE_CEILING") — persisted to `governance_reason` so the review
+        // UI can branch on WHY, exactly as the chat door stamps it in permission-check.
+        governanceReason: gov.reasonCode,
+      },
+    };
+  }
+
+  // gov.decision === "execute": auto-approved → the caller may write directly,
+  // after the RUN's auto-approve receipt is filed (see the helper's contract
+  // for why it is per RUN and not per row).
+  return { verdict: "granted", receiptAgentUserId: governedId };
+}
+
+/**
+ * Governance gate for automation entity writes: {@link decideAutomationWrite}
+ * plus its side effects.
+ *
+ * Returns:
+ *   - { granted }  → the caller MAY perform the direct write.
+ *   - { proposed } → a PENDING attributed proposal was created; the caller must
+ *                    NOT write. The change awaits human review in Reactions.
+ *   - { denied }   → RBAC / capabilities forbid the action; the caller must NOT
+ *                    write and should surface the reason.
+ */
+export async function checkAutomationWriteOrPropose(
+  opts: AutomationGovernanceOpts
+): Promise<AutomationGovernanceResult> {
+  const {
+    workspaceId,
+    subjectType,
+    action,
+    data,
+    reasoning,
+    automationRunId,
+    correlationId,
+    sessionId,
+    openSession,
+    stepRunId,
+    nodeId,
+  } = opts;
+
+  const decision = await decideAutomationWrite(opts);
+
+  if (decision.verdict === "denied") {
+    return { denied: true, reason: decision.reason };
+  }
+
+  if (decision.verdict === "propose") {
     return proposeAutomationWrite({
-      agentUserId: governedId,
-      subjectUserId: ownerId,
+      ...decision.propose,
       workspaceId,
       subjectType,
       action,
       data,
       reasoning,
-      // gov.reason carries the per-branch default (the POLICY's words, never
-      // the proposer's WHY); undefined for the plain default-propose case.
-      policyReason: policyReason ?? gov.reason,
-      // gov.reasonCode is the STRUCTURED companion (the PROPOSE_REASON key, e.g.
-      // "DAILY_WRITE_CEILING") — persisted to `governance_reason` so the review
-      // UI can branch on WHY, exactly as the chat door stamps it in permission-check.
-      governanceReason: gov.reasonCode,
       automationRunId,
       correlationId,
       sessionId,
@@ -385,21 +464,22 @@ export async function checkAutomationWriteOrPropose(
     });
   }
 
-  // gov.decision === "execute": auto-approved → the caller may write directly.
-  // File the RUN's auto-approve receipt first, so an auto-approved automation
-  // write is packaged the same way a proposed one is (see the helper's contract
-  // for why it is per RUN and not per row).
-  await recordAutomationAutoApproveReceipt({
-    agentUserId: governedId,
-    workspaceId,
-    subjectType,
-    action,
-    automationRunId,
-    correlationId,
-    sessionId,
-    stepRunId,
-    nodeId,
-  });
+  // Granted. File the RUN's auto-approve receipt first when the ladder
+  // executed it, so an auto-approved automation write is packaged the same
+  // way a proposed one is.
+  if (decision.receiptAgentUserId) {
+    await recordAutomationAutoApproveReceipt({
+      agentUserId: decision.receiptAgentUserId,
+      workspaceId,
+      subjectType,
+      action,
+      automationRunId,
+      correlationId,
+      sessionId,
+      stepRunId,
+      nodeId,
+    });
+  }
   return { granted: true };
 }
 
@@ -648,7 +728,9 @@ export async function guardProducerEffect(opts: {
 
   // Human principal + agent producer in the chain → govern against the PRODUCER
   // with forcePropose. A floor still denies; everything else becomes a block
-  // (the callers fail closed).
+  // (the callers fail closed). The optimistic pod does NOT lift this force:
+  // these steps are named by a verb id (`entity_facet.attach`, a capability's
+  // own name), not a typed gate door, so no reach can be read for them.
   const producerGov = await resolveAgentGovernanceDecision({
     db,
     agentUserId: producerAgentUserId as string,
@@ -673,20 +755,74 @@ export async function guardProducerEffect(opts: {
 }
 
 /**
+ * OUTWARD STEPS OF AN AGENT'S AUTOMATION (H2 of the Simple/Careful research).
+ *
+ * `guardProducerEffect` covers a PERSON's automation set off by an agent. It
+ * says nothing about a run judged under its AGENT's rules
+ * (`resolveAutomationPrincipal`: an agent's automation the owner never
+ * approved in this exact definition, edited since, asked for by an agent, or
+ * fired by its own agent's event). Such a run executes as its owner (the
+ * webhook resolves the owner's vault references, the channel post is under the
+ * owner's name), so before this guard its outward steps sent with no rung of
+ * the agent's ladder consulted at all: the entity writes of the same run were
+ * judged, the webhook beside them was not.
+ *
+ * Governed here as outward: the keys are on the engine's outward floor
+ * (`NAMED_RULE_ONLY_EVENT_KEYS`) and, since act types, are `send_outside`,
+ * floored at rung 2.52: no rule, not even one naming the send, lets it go
+ * without a person. A
+ * `propose` or `deny` blocks the step and the caller fails closed, exactly as
+ * a capability step of the same run does on a propose verdict (automations
+ * have no interactive review surface).
+ *
+ * `governedAgentUserId` null (a person's own automation, or an agent's one the
+ * owner approved in this exact definition) → `{ proceed }`, unchanged.
+ */
+export async function guardAgentOutwardEffect(opts: {
+  /** The run's governed agent: `RunChainContext.actorAgentUserId`. */
+  governedAgentUserId?: string | null;
+  workspaceId: string;
+  /** An outward key only: each is on the engine's outward floor. */
+  subjectType: "webhook" | "channel_message";
+  action: "send";
+}): Promise<ProducerEffectGuardResult> {
+  const { governedAgentUserId, workspaceId, subjectType, action } = opts;
+  if (!governedAgentUserId) return { proceed: true };
+  const gov = await resolveAgentGovernanceDecision({
+    db,
+    agentUserId: governedAgentUserId,
+    workspaceId,
+    subjectType,
+    action,
+    preferAgentMetadataAutoApproveFor: false,
+  });
+  if (gov.decision === "execute") return { proceed: true };
+  if (gov.decision === "deny") {
+    return { block: true, kind: "deny", reason: gov.reason };
+  }
+  // `propose`, or a governed id that no longer resolves as an agent: fail
+  // closed. The principal resolver named this agent; an unreadable one is not
+  // "the owner".
+  return {
+    block: true,
+    kind: "review",
+    reason: gov.decision === "propose" ? gov.reason : undefined,
+  };
+}
+
+/**
  * Tell the person a NEW proposal is waiting: the realtime `proposal:created`
- * nudge plus the side-effect event. The Reactions queue itself is DB-driven,
+ * nudge (the `proposal.created` FACT is owed by `insertPendingProposal`, in the
+ * insert's transaction). The Reactions queue itself is DB-driven,
  * so a failed broadcast never blocks governance — it is logged, not thrown.
- * (The api's `notifyProposalCreatedOrdered` is the twin; jobs cannot import it.)
  * Callers skip it on a dedup hit: the existing row already announced itself.
  */
 async function announceProposal(p: {
   proposalId: string;
   userId: string;
-  workspaceId: string | null | undefined;
   targetType: string;
   targetId: string | null | undefined;
   changeType: string;
-  correlationId: string | null | undefined;
 }): Promise<void> {
   try {
     await broadcastNotification({
@@ -712,25 +848,12 @@ async function announceProposal(p: {
       "proposal:created broadcast failed (the queue is DB-driven; continuing)"
     );
   }
-  emitSideEffects({
-    subjectType: "proposal",
-    action: "created",
-    subjectId: p.proposalId,
-    userId: p.userId,
-    workspaceId: p.workspaceId,
-    data: {
-      proposalStatus: "created",
-      targetType: p.targetType,
-      changeType: p.changeType,
-      correlationId: p.correlationId,
-    },
-  });
 }
 
 /**
  * Create a PENDING proposal attributed to the owning agent and surface it in
  * the Reactions queue. Mirrors createPendingProposal's persisted shape
- * (status=pending, agentUserId, TTL, broadcast, emitSideEffects) so automation
+ * (status=pending, agentUserId, TTL, broadcast, the owed `proposal.created`) so automation
  * proposals are indistinguishable from chat-AI proposals in the queue.
  */
 async function proposeAutomationWrite(opts: {
@@ -921,6 +1044,8 @@ async function proposeAutomationWrite(opts: {
     createdBy: agentUserId,
     agentUserId,
     subjectUserId,
+    // Who `proposal.created` is by: the matcher reads it as the producer.
+    factUserId: agentUserId,
     focusProjectId,
     correlationId: resolvedCorrelationId,
     sessionId: sessionId ?? null,
@@ -931,16 +1056,14 @@ async function proposeAutomationWrite(opts: {
 
   // Supplementary realtime nudge — the Reactions queue itself is DB-driven, so
   // a broadcast failure must never block governance. Skipped on a dedup hit: the
-  // pre-existing row already broadcast + emitted these when it was first created.
+  // pre-existing row already broadcast these when it was first created.
   if (!deduped) {
     await announceProposal({
       proposalId: proposal.id,
       userId: agentUserId,
-      workspaceId,
       targetType: singularType,
       targetId,
       changeType: action,
-      correlationId: resolvedCorrelationId,
     });
   }
 
@@ -989,6 +1112,15 @@ async function proposeAutomationWrite(opts: {
  * claim already serialises one event per rule, so this only races across two
  * DIFFERENT events about one subject inside the same instant (accepted; a
  * second card is visible and rejectable, never a silent double run).
+ *
+ * A NO HOLDS UNTIL THE THING CHANGES. A rule on a clock that picked the subject
+ * itself (`pickedByRule`) offers whatever it finds each time, so a declined
+ * thing came back every week and took a place from another. When the rule's
+ * LAST card for this playbook and this thing is a person's no and the thing is
+ * as it was at the no (`standsDeclinedSql`), nothing is filed (`declined`).
+ * Never for a run a person starts by hand, a rule an event starts (a new event is a new occasion), nor for a
+ * run with no thing or one fixed thing (a weekly report, a safety check): those
+ * repeat on purpose.
  */
 export async function proposeRulePlaybookRun(opts: {
   ownerId: string;
@@ -1021,26 +1153,73 @@ export async function proposeRulePlaybookRun(opts: {
   batchId?: string;
   /** The kind or role the batch's subjects are (`data.profileSlug`) — for its words. */
   batchSubjectKind?: string;
-}): Promise<{ proposalId: string; deduped: boolean; coalesced?: boolean }> {
+  /** The rule found the subject itself (a query, a loop), nothing named it. */
+  pickedByRule?: boolean;
+  /** The agent that asked for this run, when one did. */
+  requestedByAgentUserId?: string | null;
+}): Promise<{
+  proposalId: string;
+  deduped: boolean;
+  coalesced?: boolean;
+  declined?: boolean;
+}> {
   const { workspaceId, automationId, playbookName, subjectId } = opts;
 
-  const [pending] = await db
-    .select({ id: proposals.id })
+  const pendingWhere = eq(proposals.status, ProposalStatus.PENDING);
+  const sameAct = or(
+    ...(opts.playbookId
+      ? [
+          drizzleSql`${proposals.data}->'data'->>'playbookId' = ${opts.playbookId}`,
+        ]
+      : []),
+    ...(playbookName
+      ? [
+          drizzleSql`${proposals.data}->'data'->>'playbookName' = ${playbookName}`,
+        ]
+      : [])
+  );
+  const mindsDeclines = opts.pickedByRule === true && subjectId !== null;
+  // WHO STARTED THE RUN: a clock run names nobody. A person's "Run now" (or
+  // rerun) is by hand, so an earlier no does not hold it back; an agent that
+  // asks for the run is not that person. The rule must be on a clock too: an
+  // event's run can name nobody either, and each event is a new occasion.
+  const notByHand = drizzleSql`EXISTS (
+    SELECT 1 FROM ${automationRuns} r JOIN ${automations} a ON a.id = r.automation_id
+     WHERE r.id = ${opts.automationRunId ?? null} AND a.trigger_type = 'cron'
+       AND (COALESCE(r.triggered_by, 'system') IN ('system', 'automation') OR ${opts.requestedByAgentUserId ?? null}::text IS NOT NULL))`;
+  const [last] = await db
+    .select({
+      id: proposals.id,
+      status: proposals.status,
+      declined: mindsDeclines
+        ? drizzleSql<boolean>`(${standsDeclinedSql()} AND ${notByHand})`
+        : drizzleSql<boolean>`false`,
+    })
     .from(proposals)
     .where(
       and(
         eq(proposals.workspaceId, workspaceId),
         eq(proposals.targetType, "playbook"),
         eq(proposals.proposalType, "run"),
-        eq(proposals.status, ProposalStatus.PENDING),
+        mindsDeclines ? or(pendingWhere, sameAct) : pendingWhere,
         drizzleSql`${proposals.data}->>'automationId' = ${automationId}`,
         // A subject already pending alone, or already inside a batch proposal.
         drizzleSql`(coalesce(${proposals.data}->'data'->>'subjectId', '') = ${subjectId ?? ""}
           OR coalesce(${proposals.data}->'data'->'subjectIds', '[]'::jsonb) @> jsonb_build_array(${subjectId ?? ""}::text))`
       )
     )
+    // A waiting card answers first, else the last one filed.
+    .orderBy(
+      desc(drizzleSql`(${proposals.status} = ${ProposalStatus.PENDING})`),
+      desc(proposals.createdAt)
+    )
     .limit(1);
-  if (pending) return { proposalId: pending.id, deduped: true };
+  if (last?.status === ProposalStatus.PENDING) {
+    return { proposalId: last.id, deduped: true };
+  }
+  if (last?.declined) {
+    return { proposalId: last.id, deduped: true, declined: true };
+  }
 
   // ONE batch, ONE proposal: under a lock on (rule, batch), join the batch's
   // pending proposal if one exists — else file it below, still under the lock,
@@ -1296,11 +1475,9 @@ async function fileRulePlaybookRunProposal(
         announceProposal({
           proposalId: proposal.id,
           userId: ownerId,
-          workspaceId,
           targetType: "playbook",
           targetId,
           changeType: "run",
-          correlationId,
         });
   return { proposalId: proposal.id, deduped, announce };
 }

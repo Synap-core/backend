@@ -50,7 +50,9 @@ import { tools } from "./tools/index.js";
 import { toolUntimed } from "./define-tool.js";
 import { effectiveToolCall } from "./call-tool-name.js";
 import {
+  DEADLINE_HEADER,
   type HubGuardExemption,
+  parseClientDeadlineMs,
   REQUEST_TIMEOUT,
   runGuarded,
   TOO_MANY_IN_FLIGHT,
@@ -102,6 +104,7 @@ import {
   loadEntityUsage,
   usageByWorkspace,
 } from "../../services/discover/usage-aggregate.js";
+import { podScopeForInstructions } from "../../services/pod-purpose/pod-purpose.js";
 
 /** Workspaces named individually before collapsing to a summary count. */
 const GROUNDING_WS_LIMIT = 12;
@@ -180,7 +183,9 @@ export function formatGrounding(
 
 /** Exported for the usage-aggregate parity test only. */
 export async function buildGrounding(
-  userId: string
+  userId: string,
+  /** The pod's purpose line, which leads the instructions and so takes room. */
+  scopeLine?: string
 ): Promise<string | undefined> {
   try {
     const memberRows = await db
@@ -189,7 +194,7 @@ export async function buildGrounding(
       .where(eq(workspaceMembers.userId, userId));
     const wsIds = memberRows.map((r) => r.workspaceId);
     // Best-effort project names — grounding is cheap (one extra query, no join).
-    // Projects lead: a project is a company/initiative (the primary lens).
+    // Projects lead: the work the person has going.
     const projRows = await db
       .select({ name: projects.name })
       .from(projects)
@@ -205,8 +210,8 @@ export async function buildGrounding(
       (projNames.length === 0
         ? ""
         : projNames.length <= 6
-          ? `Projects (commitments): ${projNames.join(", ")}. `
-          : `${projNames.length} projects (commitments). `);
+          ? `Projects: ${projNames.join(", ")}. `
+          : `${projNames.length} projects. `);
     if (wsIds.length === 0) {
       if (!projPart) return undefined;
       return `${projPart}No workspaces yet. Tools default to pod-wide scope.`;
@@ -230,7 +235,7 @@ export async function buildGrounding(
       formatGrounding(
         projPart,
         named.map((w) => ({ ...w, n: counts.get(w.id)?.count ?? 0 })),
-        groundingBudgetBytes()
+        groundingBudgetBytes(undefined, scopeLine)
       ) || undefined
     );
   } catch {
@@ -668,8 +673,13 @@ mcpHttpApp.post("/", async (c) => {
   // (it lands in the server's `instructions`). Fetch it ONLY for initialize — a
   // tools/call request would otherwise pay 2 DB queries for instructions no one
   // re-reads. (Stateless mode rebuilds the server per request, hence the gate.)
+  // What this pod is for (R4) leads the instructions: read at initialize
+  // only, best-effort (a failed read says "unset", today's words).
+  const scopeLine = isInitialize
+    ? (await podScopeForInstructions()).line
+    : undefined;
   const grounding = isInitialize
-    ? await buildGrounding(effectiveUserId)
+    ? await buildGrounding(effectiveUserId, scopeLine)
     : undefined;
   // An ENTRY key's instructions name only the tools it lists (V1 D4). Read at
   // initialize only — the one request whose `instructions` a client reads.
@@ -707,7 +717,9 @@ mcpHttpApp.post("/", async (c) => {
       keyType: keyRecord.keyType,
       linkedUserId: keyRecord.linkedUserId,
       isAgent,
-    }
+    },
+    // R4: what this pod is for, first in the instructions.
+    scopeLine
   );
   await server.connect(transport);
 
@@ -782,6 +794,10 @@ mcpHttpApp.post("/", async (c) => {
       key: UNCOUNTED_KEY_TYPES.has(keyRecord.keyType) ? null : keyRecord.id,
       route: `MCP ${rpc?.method ?? "?"}${toolName ? ` ${toolName}` : ""}`,
       exemption: mcpCallExemption(toolName, called?.args ?? {}),
+      // The caller's budget (the control plane's hop): a timed call answers
+      // before it, a guarded write answers `pending` (write-requests.ts).
+      clientDeadlineMs: parseClientDeadlineMs(c.req.header(DEADLINE_HEADER)),
+      signal: c.req.raw.signal,
     },
     () => mcpCall(),
     {

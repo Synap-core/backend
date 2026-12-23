@@ -50,6 +50,24 @@
  * text marked where it applies, one line saying who asked, the bar on the
  * page; no request frame around it, no Read · Source switch (the source
  * would be the document as it is, not as the change leaves it).
+ *
+ * A PAST VERSION (versions plan b24e4f1a, Track 2 slice 4): `?at=<ref>`
+ * reads that version and `?compare=<ref>` compares two
+ * (`_lib/object/time/version-reading.tsx`), in the body's place, READ-ONLY:
+ * the editor is not mounted, no Source switch, no change drawn over it, and
+ * one bar says which version it is with Back to working copy. The header
+ * carries the release mark ("Released: 2"), a door to that release.
+ *
+ * NOT CREATED YET (founder, 15 Dec 2026: a pending create opens on the object
+ * page): a waiting create of a document opens here, on the id its filer
+ * reserved (`proposalOpenTarget`), before any row exists. With no document
+ * under the id and a create of it waiting, the page is that document not
+ * created yet: its proposed name, a "Not created yet" mark, and the request
+ * drawn in place of the body (the proposed document, read-only, through the
+ * request's own body and its one bar, decided whole). Approved here, the
+ * document is read again and the page becomes it, the decided line above.
+ * Refused here, the line says so and the document stays absent. While the
+ * reads that say which are answering, the page waits: no "not found" flashes.
  */
 
 import { useState } from "react";
@@ -76,8 +94,13 @@ import {
   RenderedObject,
   useDrawsCell,
 } from "../../_lib/object/content/rendered-object";
-import { RendererSwitch } from "../../_lib/object/content/renderer-switch";
+import { DocumentLook } from "../../_lib/look-picker/look-picker";
 import { TimeDoor } from "../../_lib/object/time/time-panel";
+import { ReleaseBadge } from "../../_lib/object/time/release-badge";
+import { useCanRelease } from "../../_lib/object/time/use-document-versions";
+import { useVersionAddress } from "../../_lib/object/time/use-version-address";
+import { isPastAddress } from "../../_lib/object/time/version-address";
+import { VersionReading } from "../../_lib/object/time/version-reading";
 import { ShareMenu } from "../../_lib/object/share/share-menu";
 import { EDITABLE_DOCUMENT_TYPES } from "../../_lib/object/content/use-object-renderer";
 import type { ObjectCrumb } from "../../_lib/object/object-header";
@@ -86,7 +109,14 @@ import { OpenFailure, OpenLoading, OpenObject, openWidth } from "../open-shell";
 import {
   ProposedChangesDoor,
   useProposedChanges,
+  type ProposedChanges,
 } from "../../_lib/object/proposed/proposed-changes";
+import {
+  proposedDocumentTitle,
+  uncreatedDocument,
+  type PendingChange,
+} from "../../_lib/object/proposed/proposed-changes-model";
+import { InlineDocumentEditProvider } from "../../_lib/object/proposed/inline-document-edit";
 import { BounceView } from "./bounce-view";
 import { openT } from "../copy";
 import { readerLayout } from "../reader-model";
@@ -132,8 +162,26 @@ export function DocumentView({
   });
   // How the body shows: Read by default, Source from the bar's switch.
   const [mode, setMode] = useState<DocumentMode>("read");
+  // A past version named by the address (`?at=`, `?compare=`): read-only.
+  const version = useVersionAddress();
+  const past = isPastAddress(version.address);
+  // Make release on a past version: only who the pod lets release.
+  const mayRelease = useCanRelease(past ? id : null);
 
   if (query.isLoading) return <OpenLoading label="Loading document…" />;
+  // No row under this id: a create of it may be waiting (its filer reserved
+  // the id). Only then is anything more read; the page of a document that
+  // exists reads what it read before.
+  if (query.error?.data?.code === "NOT_FOUND") {
+    return (
+      <MissingDocument
+        id={id}
+        proposed={proposed}
+        documentFetching={query.isFetching}
+        breadcrumb={breadcrumb}
+      />
+    );
+  }
   const content = documentContent(query.error, query.data);
   const media =
     content.kind === "file" ? documentFileMedia(id, content.mimeType) : null;
@@ -152,6 +200,8 @@ export function DocumentView({
         id={id}
         failure={fail ?? couldNotLoad("Document")}
         breadcrumb={breadcrumb}
+        onRetry={() => void query.refetch()}
+        retrying={query.isFetching}
       />
     );
   }
@@ -180,19 +230,28 @@ export function DocumentView({
   // scrolls inside, never a box at the prose frame: Synap's editor (the
   // browser's document page, its measure and table of contents), and a
   // stored HTML page, run FULL SIZE by default (founder, 4 Dec 2026).
-  const editorPage = editable && editorDraws;
+  const editorPage = editable && editorDraws && !past;
   // A change shown on a text document is drawn in the reader's place, the
   // document with its marks at the prose measure (the editor is not mounted
   // while it waits on you), so the page reads as a document, not a fill.
-  const changeShown = proposed.open;
+  const changeShown = proposed.open && !past;
   const page = (editorPage && !changeShown) || content.kind === "page";
   const title = doc.title?.trim() || "Untitled document";
+  // A waiting text edit is drawn INSIDE the bundle's editor (frame contract
+  // 54, plan 8516bc85 slice 2) when this page's editor draws the document:
+  // a text the editor opens, a bundle with a document cell, no past version.
+  // No bundle, an HTML page or a past version keeps today's diff page (an
+  // older cell, or a hunk the frame cannot place, falls back below it).
+  const inlineEdit = editorPage
+    ? { subject: editorSubject, workspaceId, title }
+    : null;
   // Read · Source on the title row, only where there is a source to show
   // (a stored page's HTML, a text's Markdown): Read is the default. Never
   // under Synap's editor: its edits go through the live room and this page
   // reads the document once, so its Source would show the text as it was
   // when the page opened, as if it were current.
-  const source = editorPage || changeShown ? null : documentSource(content);
+  const source =
+    editorPage || changeShown || past ? null : documentSource(content);
   // The full-window reader when the body draws here; the card otherwise.
   const reader = readerLayout("document", { drawn, page });
   const showing: DocumentMode = source ? mode : "read";
@@ -237,18 +296,22 @@ export function DocumentView({
           : null,
         // The renderer drawing a text document, and the door to pick
         // another or the reader (absent when nothing can draw it here),
-        // then Share (in the card; the reader's bar draws its own: one
+        // with "Change look…" (the Look picker: the look saved for
+        // everyone), then Share (in the card; the reader's bar draws its own: one
         // Share either way), then the Time door: its requests, versions and
         // comments beside.
         secondaryActions: (
           <>
             {editable && (
-              <RendererSwitch
+              <DocumentLook
                 subject={editorSubject}
                 workspaceId={workspaceId}
+                title={title}
+                readBody={readBody}
               />
             )}
             {!reader && <ShareMenu documentId={id} />}
+            <ReleaseBadge documentId={id} />
             <TimeDoor documentId={id} />
           </>
         ),
@@ -275,33 +338,183 @@ export function DocumentView({
         ],
       }}
     >
+      {past ? (
+        <VersionReading
+          documentId={id}
+          address={version.address}
+          go={version.go}
+          canRelease={mayRelease.can}
+          title={title}
+          viewerId={null}
+        />
+      ) : (
+        <InlineDocumentEditProvider value={inlineEdit}>
+          <ProposedChangesDoor changes={proposed}>
+            {/* Source stays a switch away without tearing Read down: the read
+                body stays mounted (hidden), so a running page or the editor
+                keeps its state and its own scroll when the reader comes back. */}
+            <div hidden={showing === "source"} data-document-read="">
+              {media ? (
+                <MediaView
+                  media={media}
+                  alt={mediaAlt(doc.title, null)}
+                  size="full"
+                />
+              ) : editable ? (
+                <RenderedObject
+                  subject={editorSubject}
+                  workspaceId={workspaceId}
+                  title={title}
+                  roomDocumentId={id}
+                  fill={editorPage}
+                  fallback={() => readBody}
+                />
+              ) : (
+                readBody
+              )}
+            </div>
+            {showing === "source" && source && (
+              <DocumentSourceBody prepared={source} />
+            )}
+          </ProposedChangesDoor>
+        </InlineDocumentEditProvider>
+      )}
+    </OpenObject>
+  );
+}
+
+/**
+ * No row under the document's id (`documents.get` answered NOT_FOUND). The
+ * page reads the request it names that the waiting list no longer holds
+ * (decided here, or by `?change=`): the same cache entry its decided line
+ * reads, and only here, never on the page of a document that exists. A
+ * create of this id waits or was decided: the document not created yet
+ * (`uncreatedDocument`); the reads that say which still answer: a wait;
+ * nothing would create it: the named card, as for any document the reader
+ * cannot read.
+ */
+function MissingDocument({
+  id,
+  proposed,
+  documentFetching,
+  breadcrumb,
+}: {
+  id: string;
+  proposed: ProposedChanges;
+  /** The document is being read again (right after a create approved here). */
+  documentFetching: boolean;
+  breadcrumb?: ObjectCrumb[];
+}) {
+  const namedId = proposed.justDecidedId ?? proposed.decidedChangeId;
+  const named = trpc.proposals.get.useQuery(
+    { proposalId: namedId ?? "" },
+    { enabled: namedId !== null }
+  );
+  const uncreated = uncreatedDocument({
+    documentId: id,
+    missing: true,
+    documentFetching,
+    waiting:
+      proposed.read.status === "ok"
+        ? { status: "ok", items: proposed.read.items }
+        : { status: proposed.read.status },
+    named:
+      namedId === null
+        ? { status: "off" }
+        : named.isLoading
+          ? { status: "loading" }
+          : {
+              status: "ok",
+              change: (named.data ?? null) as unknown as
+                (PendingChange & { status?: unknown }) | null,
+            },
+  });
+  const workspaceId =
+    uncreated.kind === "uncreated"
+      ? (uncreated.change.workspaceId ?? null)
+      : null;
+  // The space the create files it in (the same door the page reads).
+  const spaces = trpc.workspaces.list.useQuery(undefined, {
+    enabled: Boolean(workspaceId),
+    retry: false,
+  });
+  if (uncreated.kind === "loading")
+    return <OpenLoading label="Loading document…" />;
+  if (uncreated.kind === "none")
+    return <BounceView type="document" id={id} viewerIsPodAdmin={false} />;
+  return (
+    <UncreatedDocumentPage
+      id={id}
+      change={uncreated.change}
+      waiting={uncreated.waiting}
+      proposed={proposed}
+      spaceName={
+        workspaceId
+          ? (spaces.data ?? []).find((row) => row.id === workspaceId)?.name
+          : undefined
+      }
+      breadcrumb={breadcrumb}
+    />
+  );
+}
+
+/**
+ * A document not created yet: the one a waiting create would write under this
+ * id (`uncreatedDocument`). Its proposed name and a mark that says it, then
+ * the request in place of the body (the proposed document, read-only, and its
+ * one bar: decided whole); "Show as it is now" says the document does not
+ * exist yet. Decided without being applied (refused, undone), the request's
+ * decided line and one sentence: the document was not created. The bar's
+ * Share holds this page's link only (no Download a copy), and there is no
+ * time door and no renderer switch: there is no document to copy, version or
+ * draw yet.
+ */
+function UncreatedDocumentPage({
+  id,
+  change,
+  waiting,
+  proposed,
+  spaceName,
+  breadcrumb,
+}: {
+  id: string;
+  change: PendingChange;
+  waiting: boolean;
+  proposed: ProposedChanges;
+  spaceName?: string;
+  breadcrumb?: ObjectCrumb[];
+}) {
+  const t = openT();
+  const title = proposedDocumentTitle(change) ?? t("document.untitled");
+  return (
+    <OpenObject
+      width={openWidth({ header: { kind: "document" } })}
+      // The proposed document reads at the reader's measure, as an edit does.
+      reader={readerLayout("document", { drawn: true, page: false })}
+      header={{
+        kind: "document",
+        title,
+        breadcrumb,
+        // Said in words, never by a colour alone.
+        status: {
+          kind: "unknown",
+          label: waiting
+            ? t("document.notCreated.mark")
+            : t("document.notCreated.markDecided"),
+        },
+      }}
+      facts={spaceName ? [{ label: "Space", value: spaceName }] : []}
+      advanced={{ ids: [{ label: "Document id", value: id }] }}
+    >
       <ProposedChangesDoor changes={proposed}>
-        {/* Source stays a switch away without tearing Read down: the read
-            body stays mounted (hidden), so a running page or the editor
-            keeps its state and its own scroll when the reader comes back. */}
-        <div hidden={showing === "source"} data-document-read="">
-          {media ? (
-            <MediaView
-              media={media}
-              alt={mediaAlt(doc.title, null)}
-              size="full"
-            />
-          ) : editable ? (
-            <RenderedObject
-              subject={editorSubject}
-              workspaceId={workspaceId}
-              title={title}
-              roomDocumentId={id}
-              fill={editorPage}
-              fallback={() => readBody}
-            />
-          ) : (
-            readBody
-          )}
-        </div>
-        {showing === "source" && source && (
-          <DocumentSourceBody prepared={source} />
-        )}
+        <p
+          data-document-not-created={waiting ? "waiting" : "decided"}
+          className="text-[13.5px] text-foreground/75"
+        >
+          {waiting
+            ? t("document.notCreated.waiting")
+            : t("document.notCreated.decided")}
+        </p>
       </ProposedChangesDoor>
     </OpenObject>
   );

@@ -105,6 +105,87 @@ describe("reconcileInstalledPacks", () => {
     );
   });
 
+  it.each([
+    [
+      "readable",
+      {
+        at: "t",
+        by: "u",
+        hidden: { kinds: [], views: [] },
+        paused: { playbooks: [], automations: [] },
+        removed: { homeBlocks: [], sidebarItems: [], actionButtons: [] },
+      },
+      undefined,
+    ],
+    ["malformed", null, expect.stringContaining("cannot be read")],
+  ])(
+    "a switched-off extension (%s record) is not read, applied or recorded",
+    async (_n, off, reason) => {
+      playbooksMock.mockResolvedValue({ results: [], missing: [], failed: [] });
+      const out = await reconcileInstalledPacks({
+        workspaceId: "ws-f",
+        ownerId: "u",
+        settings: {
+          template: {
+            slug: "foundation",
+            version: "h-1",
+            state: "active",
+            at: "t",
+            packs: [
+              { slug: "business-model", version: "h-1", installedAt: "t", off },
+            ],
+          },
+        },
+        resolve,
+        catalog: null,
+      });
+      expect(out).toEqual([
+        {
+          slug: "business-model",
+          status: "off",
+          ...(reason ? { reason } : {}),
+        },
+      ]);
+      expect(resolve).not.toHaveBeenCalled();
+      expect(reconcileMock).not.toHaveBeenCalled();
+      expect(playbooksMock).not.toHaveBeenCalled();
+      expect(writeMock).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    ["the pod was served by the catalog", true, null, "skipped"],
+    ["the pack records a catalog version", false, "h-1", "skipped"],
+    ["the catalog never served either", false, null, "reconciled"],
+  ])(
+    "the pack's built-in copy, when %s",
+    async (_n, catalogReached, version, status) => {
+      playbooksMock.mockResolvedValue({ results: [], missing: [], failed: [] });
+      const out = await reconcileInstalledPacks({
+        workspaceId: "ws-f",
+        ownerId: "u",
+        settings: {
+          packageSlug: "foundation",
+          installedPacks: [
+            { slug: "business-model", version, installedAt: "t0" },
+          ],
+        },
+        resolve: async () =>
+          ({
+            source: "bundle",
+            catalogReached,
+            workspaceDefinition: { profiles: [] },
+            packageDefinition: { playbooks: [] },
+          }) as never,
+        catalog: null,
+      });
+      expect(out.map((o) => o.status)).toEqual([status]);
+      const applied = status === "reconciled" ? 1 : 0;
+      expect(reconcileMock).toHaveBeenCalledTimes(applied);
+      expect(playbooksMock).toHaveBeenCalledTimes(applied);
+    }
+  );
+
   it("WITHHOLDS the version when a playbook failed to converge", async () => {
     playbooksMock.mockResolvedValue({
       results: [],
@@ -152,6 +233,35 @@ describe("reconcileInstalledPacks", () => {
     const bm = out.find((o) => o.slug === "business-model");
     expect(bm?.status).toBe("partial");
     expect(bm?.playbooks?.proposed).toBe(1);
+  });
+
+  it("WITHHOLDS the version when the pack adds a trigger to a playbook, and says what waits", async () => {
+    playbooksMock.mockResolvedValue({
+      results: [
+        {
+          playbookId: "pb-1",
+          name: "Business Model (GRP)",
+          kind: "held",
+          applied: [],
+          ownerOwned: [],
+          held: ["activators"],
+        },
+      ],
+      missing: [],
+      failed: [],
+    });
+    const out = await reconcileInstalledPacks({
+      workspaceId: "ws-f",
+      ownerId: "u",
+      settings: SETTINGS,
+      resolve,
+      catalog: null,
+    });
+    expect(writeMock).not.toHaveBeenCalled();
+    expect(out.find((o) => o.slug === "business-model")).toMatchObject({
+      status: "partial",
+      playbooks: { held: ["Business Model (GRP).activators"] },
+    });
   });
 });
 

@@ -71,6 +71,14 @@ export function applyEntityEdits(
  *  - relation op `status:'reject'` → DROPPED.
  *  - CASCADE: a facet whose `contextRef` points at a rejected entity is dropped
  *    from a KEPT entity op (else pass 1.5's `resolveCompositeRef` throws).
+ *  - an import's `create_project` / `create_view` op (keyed by its `ref`)
+ *    `status:'reject'` → DROPPED (unticked in review, decision 99b638b1).
+ *    CASCADE: an entity filed into a dropped project (`projectRef`) is filed
+ *    into none; a view pinned to it is dropped; a project whose subject was
+ *    rejected keeps no subject; a fixed list loses its rejected members.
+ *  - an `update_entity` op (keyed by its `ref`) `status:'reject'` → DROPPED:
+ *    the record is left as it is (an import's name-matched text update is
+ *    filed unticked, finding 58fee15d).
  *
  * Pure/DB-free. Entity/relation item refs are computed IDENTICALLY to
  * `buildProposalGraph` so a `$relN`/`$opN`/`ref` disposition maps to the same op.
@@ -96,6 +104,18 @@ export function applyGraphDispositions(
       rejectedAliases.add(entityOp.existingEntityId);
   });
 
+  // An import's proposed projects a reviewer unticked (or that were filed
+  // unticked, `not_confirmed`): dropped, and so is everything only they hold.
+  const rejectedProjects = new Set<string>();
+  for (const op of operations) {
+    if (
+      op.op === "create_project" &&
+      dispositions[op.ref]?.status === "reject"
+    ) {
+      rejectedProjects.add(op.ref);
+    }
+  }
+
   // Pass B — rebuild the op list applying reject/edit + cascade.
   let relOrdinal = 0;
   const filtered: CompositeProposalOperation[] = [];
@@ -118,7 +138,45 @@ export function applyGraphDispositions(
           next = { ...next, facets: keptFacets };
         }
       }
+      // Filed into a project that will not be made: filed into none.
+      if (next.projectRef && rejectedProjects.has(next.projectRef)) {
+        const { projectRef: _dropped, ...rest } = next;
+        next = rest;
+      }
       filtered.push(next);
+      return;
+    }
+    if (op.op === "create_project") {
+      if (rejectedProjects.has(op.ref)) return; // unticked
+      // Its subject (the folder note) was left out: the project has none.
+      if (op.subjectRef && rejectedAliases.has(op.subjectRef)) {
+        const { subjectRef: _dropped, ...rest } = op;
+        filtered.push(rest);
+        return;
+      }
+      filtered.push(op);
+      return;
+    }
+    if (op.op === "create_view") {
+      if (dispositions[op.ref]?.status === "reject") return; // unticked
+      // A view pinned to a project that will not be made goes with it.
+      if (op.projectRef && rejectedProjects.has(op.projectRef)) return;
+      if (op.entityRefs?.some((r) => rejectedAliases.has(r))) {
+        filtered.push({
+          ...op,
+          entityRefs: op.entityRefs.filter((r) => !rejectedAliases.has(r)),
+        });
+        return;
+      }
+      filtered.push(op);
+      return;
+    }
+    if (op.op === "update_entity") {
+      // An import's update of an existing record (a name-matched note's text,
+      // filed unticked, finding 58fee15d; a re-import's changed file) that
+      // the reviewer left out, or that was filed unticked: not written.
+      if (dispositions[op.ref]?.status === "reject") return;
+      filtered.push(op);
       return;
     }
     if (op.op === "create_relation") {

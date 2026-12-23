@@ -59,11 +59,15 @@ const PAUSED = "44444444-4444-4444-8444-444444444444";
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params).then((r) => r.rows);
 
-const caller = (userId: string) =>
+/** A person signed in (the default), or an agent's key acting for them. */
+const caller = (userId: string, signedIn = true) =>
   focusSessionsRouter.createCaller({
     db,
     authenticated: true,
     userId,
+    ...(signedIn
+      ? { session: { id: "s" } }
+      : { keyType: "hub_inbound", agentUserId: ON_MAC }),
   } as never);
 
 const roster = async (id: string): Promise<string[]> =>
@@ -84,18 +88,30 @@ async function reasonOf(call: Promise<unknown>): Promise<unknown> {
   }
 }
 
-/** A code session (no playbook) of `owner`, handed to `agentIds`. */
-async function session(owner = USER, agentIds: string[] = [OLD]) {
+/**
+ * A code session of `owner`, handed to `agentIds`: no playbook, and it
+ * declares the pull request it makes (with no code deliverable it would be
+ * general work: `generalSession`).
+ */
+async function session(
+  owner = USER,
+  agentIds: string[] = [OLD],
+  outputs: unknown[] = [{ kind: "pull_request", label: "PR" }]
+) {
   const id = randomUUID();
   await q(
     `insert into focus_sessions
        (id, user_id, title, goal, status, origin, expected_outputs, criteria, metadata, agent_ids, progress, started_at, updated_at)
      values ($1, $2, 'Hand-off', 'Ship the hand-off', 'active', 'user',
-             '[]'::jsonb, '[]'::jsonb, '{}'::jsonb, $3, 0, now(), now())`,
-    [id, owner, agentIds]
+             $4::jsonb, '[]'::jsonb, '{}'::jsonb, $3, 0, now(), now())`,
+    [id, owner, agentIds, JSON.stringify(outputs)]
   );
   return id;
 }
+
+/** A session with no playbook and no code deliverable: general work. */
+const generalSession = () =>
+  session(USER, [OLD], [{ kind: "document", label: "Plan" }]);
 
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
@@ -146,6 +162,14 @@ describe("focusSessions.attachAgent — THE route's refusal on a person's door",
     ).toBe("wrong_work");
   });
 
+  it("general work (no playbook, no code deliverable) fits a computer that takes no code work (founder, 17 Dec 2026)", async () => {
+    const id = await generalSession();
+    await expect(
+      caller(USER).attachAgent({ id, agentId: ON_MAC })
+    ).resolves.toMatchObject({ added: true, removed: false });
+    expect(await roster(id)).toEqual([OLD, ON_MAC]);
+  });
+
   it("a paused agent is refused, typed `paused`; nothing written", async () => {
     const id = await session();
     await expect(
@@ -166,7 +190,7 @@ describe("focusSessions.attachAgent — THE route's refusal on a person's door",
     expect(await roster(id)).toEqual([OLD, ON_MAC]);
   });
 
-  // The work type is what the session's PLAYBOOK declares (decision
+  // A playbook run's work type is what its PLAYBOOK declares (decision
   // 6b4012f0), read through the join: never inferred from the session.
   async function onPlaybook(id: string, work: "code" | "work-folder") {
     const playbookId = randomUUID();
@@ -214,6 +238,19 @@ describe("focusSessions.attachAgent — THE route's refusal on a person's door",
   });
 });
 
+describe("focusSessions.attachAgent — a person's act, signed in", () => {
+  it("an agent's key is refused, nothing written: it asks through its own door", async () => {
+    const id = await session();
+    await expect(
+      caller(USER, false).attachAgent({ id, agentId: NEW, removeAgentId: OLD })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      caller(USER, false).attachAgent({ id, agentId: NEW })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await roster(id)).toEqual([OLD]);
+  });
+});
+
 describe("focusSessions.attachAgent — removeAgentId hands over in one act", () => {
   it("the new agent on, the one nobody runs off", async () => {
     const id = await session();
@@ -235,5 +272,94 @@ describe("focusSessions.attachAgent — removeAgentId hands over in one act", ()
     await expect(
       caller(USER).attachAgent({ id, agentId: NEW, removeAgentId: NEW })
     ).resolves.toEqual({ agentIds: [OLD, NEW], added: true, removed: false });
+  });
+});
+
+/**
+ * THE ROLE travels with the hand (founder, 15 Dec 2026): a person's hand may
+ * name the role the agent wears for this work (a personality they can wear).
+ * Stored with its hand time in the same write (`metadata.handedRole`,
+ * `markHandedAtSql`), cleared when the agent comes off the roster.
+ */
+describe("focusSessions.attachAgent — the role the agent wears (role)", () => {
+  beforeAll(async () => {
+    await q(
+      `insert into personalities (id, slug, name, instructions, skills, scope, owner_user_id, origin)
+       values ($1, 'reviewer', 'Reviewer', 'Review it', ARRAY['code-review'], 'pod', null, 'system'),
+              ($2, 'scout', 'Scout', 'Look around', ARRAY[]::text[], 'person', $3, 'person')`,
+      [randomUUID(), randomUUID(), USER]
+    );
+  });
+  const meta = async (id: string) =>
+    (
+      await q<{ metadata: Record<string, Record<string, string>> }>(
+        `select metadata from focus_sessions where id = $1`,
+        [id]
+      )
+    )[0]!.metadata;
+
+  it("stores the role with the hand time, in one write", async () => {
+    const id = await session();
+    await expect(
+      caller(USER).attachAgent({ id, agentId: NEW, role: "reviewer" })
+    ).resolves.toMatchObject({ added: true });
+    const m = await meta(id);
+    expect(m.handedRole).toEqual({ [NEW]: "reviewer" });
+    expect(Object.keys(m.handedAt ?? {})).toEqual([NEW]);
+  });
+
+  it("a role nobody can wear is refused, typed UNKNOWN_ROLE; nothing written", async () => {
+    const id = await session();
+    expect(
+      await reasonOf(
+        caller(USER).attachAgent({ id, agentId: NEW, role: "ghost-role" })
+      )
+    ).toBe("UNKNOWN_ROLE");
+    expect(await roster(id)).toEqual([OLD]);
+    expect(await meta(id)).toEqual({});
+  });
+
+  it("the person's own role is wearable too", async () => {
+    const id = await session();
+    await caller(USER).attachAgent({ id, agentId: NEW, role: "scout" });
+    expect((await meta(id)).handedRole).toEqual({ [NEW]: "scout" });
+  });
+
+  it("handed again in another role: the role and its hand time move; the same role writes nothing", async () => {
+    const id = await session();
+    await caller(USER).attachAgent({ id, agentId: NEW, role: "reviewer" });
+    await q(
+      `update focus_sessions set metadata = jsonb_set(metadata, '{handedAt}', $2::jsonb) where id = $1`,
+      [id, JSON.stringify({ [NEW]: "2026-01-01T00:00:00.000Z" })]
+    );
+    await caller(USER).attachAgent({ id, agentId: NEW, role: "reviewer" });
+    expect((await meta(id)).handedAt).toEqual({
+      [NEW]: "2026-01-01T00:00:00.000Z",
+    });
+    await caller(USER).attachAgent({ id, agentId: NEW, role: "scout" });
+    const m = await meta(id);
+    expect(m.handedRole).toEqual({ [NEW]: "scout" });
+    expect(m.handedAt![NEW]).not.toBe("2026-01-01T00:00:00.000Z");
+    expect(await roster(id)).toEqual([OLD, NEW]);
+  });
+
+  it("the agent a hand-over takes off loses its role; the new one wears its own", async () => {
+    const id = await session(USER, []);
+    await caller(USER).attachAgent({ id, agentId: OLD, role: "reviewer" });
+    await caller(USER).attachAgent({
+      id,
+      agentId: NEW,
+      removeAgentId: OLD,
+      role: "scout",
+    });
+    expect(await roster(id)).toEqual([NEW]);
+    expect((await meta(id)).handedRole).toEqual({ [NEW]: "scout" });
+  });
+
+  it("the last role going leaves no key behind", async () => {
+    const id = await session(USER, []);
+    await caller(USER).attachAgent({ id, agentId: OLD, role: "reviewer" });
+    await caller(USER).attachAgent({ id, agentId: NEW, removeAgentId: OLD });
+    expect(await meta(id)).not.toHaveProperty("handedRole");
   });
 });

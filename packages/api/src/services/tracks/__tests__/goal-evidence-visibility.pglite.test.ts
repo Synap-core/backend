@@ -24,6 +24,7 @@
  */
 
 import { describe, it, expect, beforeAll, vi } from "vitest";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -91,6 +92,8 @@ vi.mock("../../links/links-service.js", () => ({
 }));
 
 vi.mock("@synap/events", () => ({
+  // The goal's facts are OWED and delivered (durable-events E2, FULL).
+  oweAndDispatch: async () => null,
   emitSideEffects: async () => {},
 }));
 
@@ -331,6 +334,9 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
+  // The needs-you clock reads the agent clock's projection (0550): its
+  // table and triggers, from the migrations, as on a pod.
+  await installEventProjections((s) => h.client!.exec(s));
   await h.client!.exec(`
     create table project_tracks (
       id uuid primary key default gen_random_uuid(),
@@ -453,7 +459,8 @@ describe("D-6 — what backs a goal's criteria is the owner's, the judge's and t
   });
 });
 
-describe("who works each criterion: the sessions that serve it, under the session read rule", () => {
+describe("who works each criterion: the sessions that carry its key, under the session read rule", () => {
+  // An edge written before the session's own criteria were the one record.
   async function serve(sessionId: string, trackId: string, key: string) {
     await q(
       `insert into links (id, workspace_id, from_type, from_id, to_type, to_id, link_type, created_by, metadata)
@@ -466,7 +473,7 @@ describe("who works each criterion: the sessions that serve it, under the sessio
     const g = await goal("Served goal");
     const theirs = await fileRun(g, RUNNER, ["copy"]);
     const mine = await fileRun(g, OWNER, ["copy"]);
-    await serve(theirs, g, "copy");
+    // Said twice (its criteria and an older edge): named once.
     await serve(mine, g, "copy");
 
     const owner = await read(g, person(OWNER));
@@ -475,6 +482,11 @@ describe("who works each criterion: the sessions that serve it, under the sessio
       { sessionId: mine, title: TITLE, status: "active" },
     ]);
     expect(owner.pages!.servedBy).toEqual([]);
+    // An older edge alone still names its session while it is open.
+    await serve(mine, g, "pages");
+    expect((await read(g, person(OWNER))).pages!.servedBy).toEqual([
+      { sessionId: mine, title: TITLE, status: "active" },
+    ]);
 
     const runner = await read(g, person(RUNNER));
     expect(runner.copy!.servedBy).toEqual([

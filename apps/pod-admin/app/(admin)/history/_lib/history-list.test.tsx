@@ -16,6 +16,8 @@ const h = vi.hoisted(() => ({
   routerCalls: 0,
   state: {} as Record<string, unknown>,
   input: null as unknown,
+  activityInput: null as unknown,
+  activityState: {} as Record<string, unknown>,
   search: "",
 }));
 
@@ -25,10 +27,19 @@ vi.mock("next/navigation", () => ({
     return useMemo(() => ({ push: () => undefined }), []);
   },
   useSearchParams: () => new URLSearchParams(h.search),
+  usePathname: () => "/history",
 }));
 
 vi.mock("../../../../lib/trpc", () => ({
   trpc: {
+    activity: {
+      list: {
+        useInfiniteQuery: (input: unknown) => {
+          h.activityInput = input;
+          return h.activityState;
+        },
+      },
+    },
     proposals: {
       list: {
         useInfiniteQuery: (input: unknown) => {
@@ -110,10 +121,10 @@ describe("HistoryList: one hook count in every state", () => {
 });
 
 describe("HistoryList: a failed read is not an empty history", () => {
-  it("a failed first read says so, with Retry", () => {
+  it("a failed first read says so, with Try again", () => {
     const out = draw("failed");
     expect(out).toContain("Couldn’t load the history.");
-    expect(out).toContain("Retry");
+    expect(out).toContain("Try again");
     expect(out).not.toContain(en.empty);
   });
 
@@ -144,36 +155,85 @@ describe("HistoryList: a failed read is not an empty history", () => {
   it("a failed refresh keeps the last rows and says they are the last read", () => {
     const out = draw("refresh failed");
     expect(out).toContain(en.refreshFailed);
-    expect(out).toContain("Retry");
+    expect(out).toContain("Try again");
     expect(out).toContain("Léa 1");
   });
 });
 
 describe("History's error boundary", () => {
-  it("keeps the page's header and offers Retry, not the app-wide error", () => {
+  it("keeps the page's header and offers Try again, not the app-wide error", () => {
     const out = renderToStaticMarkup(
       <HistoryError error={new Error("boom")} retry={() => undefined} />
     );
     expect(out).toContain(en.title);
     expect(out).toContain(en.failed);
-    expect(out).toContain("Retry");
+    expect(out).toContain("Try again");
   });
 });
 
 describe("History narrowed to one record (its history line's Show all)", () => {
   const E = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  const act = (i: number, over: Record<string, unknown> = {}) => ({
+    id: `proposal:p-${i}`,
+    source: "proposal",
+    occurredAt: `2026-12-1${i}T09:00:00.000Z`,
+    actor: { kind: "agent", id: "a1", name: "Scout" },
+    action: "update",
+    verb: "Updated",
+    title: `Léa ${i}`,
+    object: { kind: "entity", id: E, name: null },
+    proposalId: `p-${i}`,
+    project: null,
+    session: null,
+    outcome: "succeeded",
+    undo: null,
+    error: null,
+    ...over,
+  });
 
-  it("?entity= reads only the requests about that record, and says so", () => {
-    h.state = STATES.rows!;
+  it("?entity= reads the history line's own read, all time by default, and says so", () => {
+    h.activityState = {
+      ...READ,
+      data: { pages: [{ items: [act(1), act(2)], nextCursor: null }] },
+    };
     h.search = `entity=${E}`;
+    h.input = null;
     const out = renderToStaticMarkup(<HistoryPage />);
-    expect(h.input).toMatchObject({
-      status: "all",
+    // One number, one source: `activity.list({ subject })`, never
+    // `proposals.list`, and no bound unless a range is picked.
+    expect(h.activityInput).toEqual({
       subject: { kind: "entity", id: E },
+      limit: 50,
     });
+    expect(h.input).toBeNull();
+    expect(out).toContain("Léa 1");
+    expect(out).toContain("Léa 2");
     expect(out).toContain(en.narrowed);
     expect(out).toContain(`href="/open/entity/${E}"`);
     expect(out).toContain('href="/history"');
+  });
+
+  it("a range bounds the read with since and until, cut in the zone", () => {
+    h.activityState = {
+      ...READ,
+      data: { pages: [{ items: [], nextCursor: null }] },
+    };
+    h.search = `entity=${E}&range=last-7-days`;
+    renderToStaticMarkup(<HistoryPage />);
+    const input = h.activityInput as { since?: string; until?: string };
+    expect(typeof input.since).toBe("string");
+    expect(typeof input.until).toBe("string");
+    expect(
+      (Date.parse(input.until!) - Date.parse(input.since!)) / 86_400_000
+    ).toBeGreaterThanOrEqual(6.9);
+  });
+
+  it("a failed read is never an empty history", () => {
+    h.activityState = { ...READ, isError: true, data: undefined };
+    h.search = `entity=${E}`;
+    const out = renderToStaticMarkup(<HistoryPage />);
+    expect(out).toContain(en.failed);
+    h.search = "";
   });
 
   it("without it, or with a malformed id, the whole history", () => {

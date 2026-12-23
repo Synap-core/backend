@@ -170,6 +170,8 @@ function asRun<T>(
     key?: string;
     conv?: string;
     state?: string;
+    verdict?: string;
+    reason?: string;
   },
   fn: () => Promise<T>
 ): Promise<T> {
@@ -177,6 +179,8 @@ function asRun<T>(
   const headers: Record<string, string> = {
     "x-synap-runner": "synap-worker/1.13.1",
     ...(o.session ? { "x-synap-session": o.session } : {}),
+    ...(o.verdict ? { "x-synap-run-verdict": o.verdict } : {}),
+    ...(o.reason ? { "x-synap-run-reason": encodeURIComponent(o.reason) } : {}),
   };
   return runWithCallingKey(key, () =>
     runWithClientKey(
@@ -211,6 +215,7 @@ beforeAll(async () => {
   client = new PGlite();
   for (const t of allSchemaTables()) {
     if (t === (schema.sessionRunners as unknown)) continue;
+    if (t === (schema.eventOutbox as unknown)) continue;
     await client.exec(pgliteTableDdl(t));
   }
   // The real table: its primary key is what the claim and the stamps upsert on.
@@ -221,6 +226,11 @@ beforeAll(async () => {
     "0389_session_runners_model.sql",
     "0497_session_runners_run_end.sql",
     "0510_session_runners_fence.sql",
+    "0537_session_runners_verdict_reason.sql",
+    "0538_session_runners_fence_actor.sql",
+    "0557_session_runners_reason_code.sql",
+    // The outbox as shipped (its dedupe index): a run's end owes its fact.
+    "0502_event_outbox.sql",
   ])
     await client.exec(migration(f));
   // The derived DDL carries no index: the roster enrolment's
@@ -512,6 +522,48 @@ describe("a replaced run stays replaced", () => {
     }
   });
 
+  it("a replaced run's late end keeps its verdict and reason off its row: the session reads the stop, not the run's own word", async () => {
+    const s = await session();
+    const old = proc("laptop");
+    await claim(s, old);
+    await q(
+      `update session_runners set last_seen_at = now() - interval '10 minutes' where session_id = $1`,
+      [s]
+    );
+    await claim(s, proc("devbox"));
+    await asRun(
+      {
+        proc: old,
+        session: s,
+        state: "ended",
+        verdict: "blocked",
+        reason: "nobody answered",
+      },
+      () => reportRunnerState({ personId: OWNER, agentUserId: AGENT })
+    );
+    const rows = await q<{
+      fenced_at: string | null;
+      verdict: string | null;
+      verdict_reason: string | null;
+    }>(
+      `select fenced_at, verdict, verdict_reason from session_runners where session_id = $1 and process_key = $2`,
+      [s, old]
+    );
+    expect(rows.length).toBeGreaterThan(0);
+    for (const r of rows) {
+      expect(r.fenced_at).not.toBeNull();
+      expect(r.verdict).toBeNull();
+      expect(r.verdict_reason).toBeNull();
+    }
+    // Nor does it reach the event chain: a replaced run owes no run_ended.
+    expect(
+      await q(
+        `select id from event_outbox where subject_key = $1 and type = 'focus_session.run_ended.completed'`,
+        [`focus_session:${s}`]
+      )
+    ).toEqual([]);
+  });
+
   it("the poll reply names the caller's replaced runs, never another key's", async () => {
     const s = await session();
     const old = proc("laptop");
@@ -520,7 +572,7 @@ describe("a replaced run stays replaced", () => {
     await claim(s, p);
     expect(
       await asRun({ proc: proc("poll") }, () => fencedProcessesAmong([old, p]))
-    ).toEqual([old]);
+    ).toEqual([{ process: old, cause: "run" }]);
     expect(
       await asRun({ proc: proc("poll"), key: KEY_2 }, () =>
         fencedProcessesAmong([old, p])
@@ -635,6 +687,106 @@ describe("who else fences", () => {
       kind: "handoff",
       by: "handoff",
       epoch: null,
+    });
+  });
+
+  it("a CHILD ACT fences with its cause and who did it (0538): the poll says why, the write is refused in its words", async () => {
+    const s = await session([AGENT]);
+    const mine = proc("laptop");
+    await row({ session: s, proc: mine, epoch: 1, seenSecondsAgo: 5 });
+    expect(
+      await detachSessionAgent({
+        sessionId: s,
+        agentId: AGENT,
+        userId: OWNER,
+        fence: { cause: "stop", actor: { userId: OWNER } },
+      })
+    ).toMatchObject({ status: "detached", removed: true, fenced: 1 });
+    const [who] = await q<{
+      fenced_by: string;
+      fenced_by_user_id: string | null;
+      fenced_by_agent_id: string | null;
+    }>(
+      `select fenced_by, fenced_by_user_id, fenced_by_agent_id from session_runners where session_id = $1 and process_key = $2`,
+      [s, mine]
+    );
+    expect(who).toEqual({
+      fenced_by: "stop",
+      fenced_by_user_id: OWNER,
+      fenced_by_agent_id: null,
+    });
+    expect(
+      await asRun({ proc: proc("poll") }, () => fencedProcessesAmong([mine]))
+    ).toEqual([{ process: mine, cause: "stop" }]);
+    const refused = await asRun({ proc: mine, session: s }, () =>
+      assertRunNotFenced().then(
+        () => null,
+        (e: unknown) => e
+      )
+    );
+    expect(refused).toBeInstanceOf(RunSupersededError);
+    expect((refused as Error).message).toMatch(
+      /replaced \(the person stopped this run at .*\)\. Stop now/
+    );
+  });
+
+  it("a fence that recorded no cause is named without one: never guessed as `closed`", async () => {
+    const s = await session([AGENT]);
+    const mine = proc("laptop");
+    await row({ session: s, proc: mine, epoch: 1, seenSecondsAgo: 5 });
+    await q(
+      `update session_runners set fenced_at = now(), fenced_by = null where session_id = $1 and process_key = $2`,
+      [s, mine]
+    );
+    expect(
+      await asRun({ proc: proc("poll") }, () => fencedProcessesAmong([mine]))
+    ).toEqual([{ process: mine }]);
+  });
+
+  it("a later row of a run a child act fenced carries WHO fenced it too, not only why (0538)", async () => {
+    const s = await session([AGENT]);
+    const mine = proc("laptop");
+    await row({ session: s, proc: mine, epoch: 1, seenSecondsAgo: 5 });
+    await detachSessionAgent({
+      sessionId: s,
+      agentId: AGENT,
+      userId: OWNER,
+      fence: { cause: "stop", actor: { userId: OWNER, agentUserId: AGENT_2 } },
+    });
+    // The stopped run calls again, naming a conversation it had not named.
+    await asRun({ proc: mine, session: s, conv: randomUUID() }, () =>
+      reportRunnerState({ personId: OWNER, agentUserId: AGENT })
+    );
+    const rows = await q<{
+      fenced_by: string | null;
+      fenced_by_user_id: string | null;
+      fenced_by_agent_id: string | null;
+    }>(
+      `select fenced_by, fenced_by_user_id, fenced_by_agent_id from session_runners where session_id = $1 and process_key = $2`,
+      [s, mine]
+    );
+    expect(rows.length).toBe(2);
+    for (const r of rows) {
+      expect(r).toEqual({
+        fenced_by: "stop",
+        fenced_by_user_id: OWNER,
+        fenced_by_agent_id: AGENT_2,
+      });
+    }
+  });
+
+  it("a wholesale roster replace that also brings an agent fences the dropped one as a reassign, with who", async () => {
+    const s = await session([AGENT]);
+    const mine = proc("laptop");
+    await row({ session: s, proc: mine, epoch: 1, seenSecondsAgo: 5 });
+    await writeSessionPatch(db(), {
+      sessionId: s,
+      set: { agentIds: [AGENT_2] },
+      actor: workUnitActorOf(OWNER, null),
+    });
+    expect(await fenceOf(s, mine)).toEqual({
+      fenced_by: "reassign",
+      run_epoch: 1,
     });
   });
 

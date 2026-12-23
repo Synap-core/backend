@@ -32,7 +32,8 @@ import { addToast, Button } from "@heroui/react";
 import Link from "next/link";
 import { useState } from "react";
 import { trpc } from "../../../../lib/trpc";
-import { ExitLink } from "../../../../lib/exit-link";
+import { PRIMARY_CLASS } from "../../../../lib/exit-link";
+import { BesideFirstLink } from "../../beside/beside-door";
 import { openIn } from "../../../../lib/open-in";
 import { formatRelative, formatTimestamp } from "../../../../lib/format";
 import { FactsGrid } from "../facts-grid";
@@ -58,6 +59,7 @@ import { BoxRunSection, boxRunFacts } from "./box-run-section";
 import { RenderedObject } from "../content/rendered-object";
 import type { FrameAnchor } from "../content/use-frame-context";
 import { objectViewsT } from "./copy";
+import { personError } from "../../person-error";
 
 /** The anchor a run's page cell reads: the run by the table it lives in. */
 export function runFrameAnchor(target: RunAddress): FrameAnchor {
@@ -137,7 +139,7 @@ export function useRunDetail(target: RunAddress | null) {
         utils.automations.listPage.invalidate(),
       ]);
     } catch (err) {
-      setActError(err instanceof Error ? err.message : "That didn’t work.");
+      setActError(personError(err, "That didn’t work."));
     }
   }
 
@@ -293,17 +295,23 @@ export function RunDetailBody({
         </section>
       )}
       {/* A run's room is where its story was told (a chat turn's
-          conversation, a rule's run channel). It reads on its own console
-          page; replying stays in the app. */}
+          conversation, a rule's run channel). It opens beside the page
+          first, else on its own page (side panel first, 16 Dec 2026). */}
       {run.channelId && (
-        <ExitLink
-          exit={openIn({
-            kind: "object",
-            objectKind: "channel",
-            id: run.channelId,
-          })}
-          label="Read the conversation"
-        />
+        <BesideFirstLink
+          kind="channel"
+          id={run.channelId}
+          href={
+            openIn({
+              kind: "object",
+              objectKind: "channel",
+              id: run.channelId,
+            }).href
+          }
+          className={PRIMARY_CLASS}
+        >
+          Read the conversation
+        </BesideFirstLink>
       )}
       {/* A summary is markdown, often with object markers (an agent's
           "[[entity:…|Ana]]"): drawn by the one renderer, each marker a link

@@ -16,10 +16,15 @@ import { SPACE_MAP_CATALOGS } from "../../../../_lib/space-map/copy";
 
 import {
   SPACE_TABS,
+  spaceHistoryHref,
   spacePageWidth,
   spaceReadMissing,
   spaceTabHref,
   spaceTabShown,
+  movedTabRedirect,
+  spaceExceptionsHref,
+  spaceKeysHref,
+  spacePeopleHref,
 } from "./space-tabs";
 
 const { en, fr } = SPACE_MAP_CATALOGS;
@@ -31,11 +36,9 @@ describe("the space page's tabs", () => {
   it("open on the Home, keep every tab but the Map", () => {
     expect(SPACE_TABS[0]).toBe("home");
     expect([...SPACE_TABS].sort()).toEqual([
-      "api-keys",
-      "connections",
-      "governance",
+      "extensions",
+      "history",
       "home",
-      "members",
       "overview",
     ]);
   });
@@ -61,6 +64,15 @@ describe("the space page's tabs", () => {
       /<SpaceMap\s+anchor=\{\{ kind: "workspace", id: ws\.id \}\}/
     );
     expect(home.indexOf("<ScopeHome")).toBeLessThan(home.indexOf("<SpaceMap"));
+    // What happened is the Home's LAST section (Hub order: the past after
+    // the present), its "Show all" the History tab on the same range.
+    expect(home.indexOf("<SpaceMap")).toBeLessThan(
+      home.indexOf("<HappenedSection")
+    );
+    expect(home).toContain("spaceHistoryHref(ws.id, range");
+    expect(page).toContain(
+      "<HappenedHistory scope={{ workspaceId: ws.id }} />"
+    );
     expect(home).toContain("layer={layer}");
     expect(page).toContain('parseMapLayer(searchParams.get("layer"))');
     // An old map link stays on this page (no redirect to Data any more).
@@ -101,33 +113,28 @@ describe("the space page's width follows the tab shown", () => {
 
 describe("a link to one tab of a space", () => {
   it("names the tab, the first one by omitting ?tab=", () => {
-    expect(spaceTabHref("w1", "members")).toBe("/workspaces/w1?tab=members");
+    expect(spaceTabHref("w1", "overview")).toBe("/workspaces/w1?tab=overview");
     expect(spaceTabHref("w1", "home")).toBe("/workspaces/w1");
   });
 
-  it("“Members, keys & governance” on the Spaces page opens Members, not the map", () => {
-    const list = source("../../page.tsx");
-    expect(list).toContain('router.push(spaceTabHref(ws.id, "members"))');
-    // The button's own push, right before its words (a row still opens the
-    // space on its map: that push stays).
-    const button = list.slice(
-      0,
-      list.indexOf("Members, keys &amp; governance")
+  it("the History tab keeps the Happened range, the default by omission", () => {
+    expect(spaceHistoryHref("w1", "last-7-days", "last-7-days")).toBe(
+      "/workspaces/w1?tab=history"
     );
-    expect(button.slice(button.lastIndexOf("onPress="))).toContain(
-      'spaceTabHref(ws.id, "members")'
+    expect(spaceHistoryHref("w1", "this-month", "last-7-days")).toBe(
+      "/workspaces/w1?tab=history&range=this-month"
     );
   });
 });
 
 describe("a space read that brought no space", () => {
-  it("is not found when it answered NOT_FOUND or nothing: no Retry", () => {
+  it("is not found when it answered NOT_FOUND or nothing: no Try again", () => {
     expect(spaceReadMissing(null)).toBe(true);
     expect(spaceReadMissing(undefined)).toBe(true);
     expect(spaceReadMissing({ data: { code: "NOT_FOUND" } })).toBe(true);
   });
 
-  it("failed on any other error: Retry, never “not found”", () => {
+  it("failed on any other error: Try again, never “not found”", () => {
     for (const code of ["INTERNAL_SERVER_ERROR", "FORBIDDEN", "TIMEOUT"]) {
       expect(spaceReadMissing({ data: { code } })).toBe(false);
     }
@@ -135,7 +142,7 @@ describe("a space read that brought no space", () => {
     expect(spaceReadMissing({ data: null })).toBe(false);
   });
 
-  it("the page offers Retry only on a failure, and says it in its words", () => {
+  it("the page offers Try again only on a failure, and says it in its words", () => {
     const page = source("../page.tsx");
     expect(page).toContain("spaceReadMissing(wsQuery.error)");
     expect(page).toContain(
@@ -151,7 +158,7 @@ describe("the space page says every word through its catalog", () => {
     expect(catalogProblems(SPACE_MAP_CATALOGS)).toEqual([]);
     const fr = createT("fr", SPACE_MAP_CATALOGS);
     expect(fr("map.tab")).toBe("Carte");
-    expect(fr("space.tab.members")).toBe("Membres");
+    expect(fr("space.door.people")).toBe("Personnes");
   });
 
   it("no English label is written in the page", () => {
@@ -166,11 +173,9 @@ describe("the space page says every word through its catalog", () => {
       expect(page).not.toContain(word);
     }
     for (const key of [
+      "space.tab.history",
       "space.tab.overview",
-      "space.tab.members",
-      "space.tab.apiKeys",
-      "space.tab.connections",
-      "space.tab.governance",
+      "space.tab.extensions",
       "space.tabs.label",
     ]) {
       expect(page).toContain(`t("${key}")`);
@@ -205,5 +210,51 @@ describe("the space page says every word through its catalog", () => {
     expect(page).toContain("PROJECT_PARAM");
     expect(page).toContain("filterApplies(spaceTabShown(tab), home.state)");
     expect(page).toContain("projectFilter={projectFilter}");
+  });
+});
+
+describe("a tab that moved is a door to its one home, filtered", () => {
+  it("each old ?tab= link goes there", () => {
+    expect(movedTabRedirect("connections", "w 1")).toBe("/sources?space=w%201");
+    expect(movedTabRedirect("members", "w1")).toBe("/members?space=w1");
+    expect(movedTabRedirect("api-keys", "w1")).toBe("/keys?space=w1");
+    expect(movedTabRedirect("api-keys", "w1", "k1")).toBe(
+      "/keys?space=w1&focus=k1"
+    );
+    expect(movedTabRedirect("governance", "w1")).toBe("/approvals?space=w1");
+    for (const gone of ["connections", "members", "api-keys", "governance"]) {
+      expect(SPACE_TABS).not.toContain(gone);
+    }
+  });
+
+  it("any other tab value stays on the page", () => {
+    for (const raw of [null, undefined, "", "overview", "map", "nope"]) {
+      expect(movedTabRedirect(raw, "w1")).toBeNull();
+    }
+  });
+
+  it("the page redirects through it and offers the four doors", () => {
+    const page = source("../page.tsx");
+    expect(page).toContain(
+      'movedTabRedirect(tab, id, searchParams.get("focus"))'
+    );
+    for (const door of [
+      ["spaceSourcesHref", "space.door.sources"],
+      ["spacePeopleHref", "space.door.people"],
+      ["spaceKeysHref", "space.door.keys"],
+      ["spaceExceptionsHref", "space.door.exceptions"],
+    ]) {
+      expect(page).toContain(`href={${door[0]}(id)}`);
+      expect(page).toContain(`t("${door[1]}")`);
+    }
+    expect(spacePeopleHref("w1")).toBe("/members?space=w1");
+    expect(spaceKeysHref("w1")).toBe("/keys?space=w1");
+    expect(spaceExceptionsHref("w1")).toBe("/approvals?space=w1");
+  });
+
+  it("the Overview draws no raw settings", () => {
+    const overview = source("./overview-tab.tsx");
+    expect(overview).not.toContain("JSON.stringify");
+    expect(overview).not.toContain("<pre");
   });
 });

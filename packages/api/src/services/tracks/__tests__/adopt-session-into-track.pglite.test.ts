@@ -78,7 +78,14 @@ vi.mock("../../focus-sessions/block-guidelines.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   guidanceForBlockedSlots: vi.fn(async () => undefined),
 }));
-vi.mock("@synap/events", () => ({ emitSideEffects: async () => undefined }));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitSideEffects: async () => undefined,
+  // The asks a write owed (none here) are delivered after its commit.
+  dispatchOwed: async () => 0,
+  // A track's post-commit fact: faked, no outbox here.
+  oweAndDispatch: async () => null,
+}));
 
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";

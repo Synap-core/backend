@@ -15,7 +15,11 @@
  * ```
  */
 
-import { HubApiError } from "./errors.js";
+import {
+  HubApiError,
+  HubOutcomeUnknownError,
+  HubWritePendingError,
+} from "./errors.js";
 
 /**
  * Retry backoff tuning for `fetchWithRetry`.
@@ -28,17 +32,66 @@ const RETRY_BASE_DELAY_MS = 1_000;
 const RETRY_MAX_BACKOFF_MS = 10_000;
 const MAX_RETRY_AFTER_MS = 30_000;
 
-/**
- * Methods that mutate server state — the only ones that get an
- * `Idempotency-Key`. GET/HEAD never do: the header is meaningless (and
- * potentially harmful, if a caching layer ever keyed on it) for a read.
- */
+/** Methods that mutate server state: never re-sent once they may have landed. */
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+/**
+ * Network error codes that mean the request never left this machine (no
+ * connection was made), so re-sending a write cannot duplicate it. Anything
+ * else (a timeout, a reset, a torn response) may have reached the pod.
+ */
+const FAILED_BEFORE_SEND_CODES = new Set([
+  "ECONNREFUSED",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "UND_ERR_CONNECT_TIMEOUT",
+]);
+
+/** True when `err` (or a cause in its chain) says no connection was made. */
+function failedBeforeSend(err: unknown): boolean {
+  let cur: unknown = err;
+  for (let depth = 0; cur && depth < 5; depth++) {
+    const code = (cur as { code?: unknown }).code;
+    if (typeof code === "string" && FAILED_BEFORE_SEND_CODES.has(code)) {
+      return true;
+    }
+    cur = (cur as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
+/**
+ * Statuses that say nothing about whether a write landed: the pod's request
+ * timeout answers 503 after its handler wrote, and an edge answers 502/504/408
+ * while the pod keeps working.
+ */
+const OUTCOME_UNKNOWN_STATUSES = new Set([408, 502, 503, 504]);
+
+/**
+ * The caller's budget for a write, in ms: the pod answers 202 `pending` before
+ * it runs out instead of letting this client hang up on a write that goes on
+ * (backend `hub-request-guard.ts`, `DEADLINE_HEADER`).
+ */
+const DEADLINE_HEADER = "X-Synap-Deadline-Ms";
+
+/** One guarded write read back by its id (`GET /api/hub/operations/:id`). */
+export interface HubOperation {
+  operationId: string;
+  /** `lost`: its request died before it ended; it may or may not have landed. */
+  status: "running" | "done" | "failed" | "lost";
+  /** The write's own answer, once it ended. */
+  answer?: { status: number; contentType: string | null; body: unknown };
+}
+
+const PENDING_POLL_START_MS = 1_000;
+const PENDING_POLL_MAX_MS = 5_000;
 
 /**
  * Combine a caller's `AbortSignal` with this attempt's timeout signal.
  *
- * SAME PORTABILITY CLASS AS `newIdempotencyKey` ABOVE, found while fixing it —
+ * SAME PORTABILITY CLASS AS the old Idempotency-Key minting (`crypto`), found while fixing it —
  * but NOT, unlike that one, a live bug. Stated precisely so nobody cites this
  * as a fixed outage: `AbortSignal.any` is Node **20.3+** / Chrome 116+ /
  * Safari 17.4+, while this package's header claims "Node.js >= 18, browsers,
@@ -83,42 +136,6 @@ function combineAbortSignals(
 }
 
 /**
- * Mint an `Idempotency-Key`.
- *
- * `crypto` is a global on Node >= 19, browsers, Deno and Bun — but NOT on
- * Node 18, and not in every embedded JS host: Raycast's extension runtime
- * threw `crypto is not defined` here, taking down every mutating call in the
- * extension. This package is zero-dependency and must stay bundler-safe for
- * browsers, so `node:crypto` is not an option; probe the global instead and
- * degrade. The key only has to be UNIQUE per request (the server dedupes on
- * it) — it is never a secret and never authenticates anything, so the
- * non-cryptographic last resort is correct rather than merely tolerable.
- */
-function newIdempotencyKey(): string {
-  const webCrypto = (globalThis as { crypto?: Partial<Crypto> }).crypto;
-  if (typeof webCrypto?.randomUUID === "function") {
-    return webCrypto.randomUUID();
-  }
-  if (typeof webCrypto?.getRandomValues === "function") {
-    const bytes = webCrypto.getRandomValues(new Uint8Array(16));
-    bytes[6] = (bytes[6] & 0x0f) | 0x40; // version 4
-    bytes[8] = (bytes[8] & 0x3f) | 0x80; // RFC 4122 variant
-    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(
-      ""
-    );
-    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(
-      12,
-      16
-    )}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-  }
-  const rand = () =>
-    Math.floor(Math.random() * 0xffffffff)
-      .toString(16)
-      .padStart(8, "0");
-  return `${Date.now().toString(16).padStart(12, "0")}-${rand()}-${rand()}`;
-}
-
-/**
  * Same 4xx-is-terminal rule as `isRetryableHubError` in
  * @synap/intelligence-client (408/429 are 4xx by number but temporal by
  * meaning — the request can succeed later with the same payload). Not
@@ -133,6 +150,16 @@ function isRetryableStatus(status: number): boolean {
 }
 
 /** Parse `Retry-After` (delay-seconds or HTTP-date) into a millisecond delay. */
+/** A 503 the pod answered `WRITE_LOOKUP_FAILED`: it sent nothing (`outcome: "not_sent"`). */
+async function isWriteLookupFailed(res: Response): Promise<boolean> {
+  if (res.status !== 503) return false;
+  const body = (await res
+    .clone()
+    .json()
+    .catch(() => null)) as { code?: unknown } | null;
+  return body?.code === "WRITE_LOOKUP_FAILED";
+}
+
 function parseRetryAfterMs(header: string | null): number | null {
   if (!header) return null;
   const seconds = Number(header);
@@ -341,6 +368,12 @@ export interface HubRestClientConfig {
    * 5xx — never on 4xx, never on a caller-provided abort. Set to 1 to disable.
    */
   maxAttempts?: number;
+  /**
+   * How long a write that answered 202 `pending` is followed through
+   * `GET /operations/:id` before the call throws `HubWritePendingError`
+   * (default: 60000). The pod keeps running it either way.
+   */
+  pendingWaitMs?: number;
 }
 
 function normalizeUrl(url: string): string {
@@ -422,6 +455,7 @@ export class HubRestClient {
   private readonly readTimeoutMs: number;
   private readonly writeTimeoutMs: number;
   private readonly maxAttempts: number;
+  private readonly pendingWaitMs: number;
   readonly workspaceId: string | undefined;
 
   /** Cached from GET /users/me — avoids repeated identity calls. */
@@ -438,6 +472,7 @@ export class HubRestClient {
     this.readTimeoutMs = config.readTimeoutMs ?? this.timeoutMs;
     this.writeTimeoutMs = config.writeTimeoutMs ?? this.timeoutMs;
     this.maxAttempts = Math.max(1, config.maxAttempts ?? 3);
+    this.pendingWaitMs = Math.max(0, config.pendingWaitMs ?? 60_000);
   }
 
   /** User id for the current API key (Hub REST requires userId on several GETs). */
@@ -460,16 +495,30 @@ export class HubRestClient {
    * the IS's `ISHubClient` (which reuses the protected entry points rather than
    * re-implementing fetch).
    *
-   * Mutating methods (POST/PUT/PATCH/DELETE) carry an `Idempotency-Key` header
-   * so a write the pod already committed — but whose response this client
-   * never saw (network drop, timeout) — is not silently re-applied by a
-   * retry. The key is generated ONCE per logical call, here, before the
-   * attempt loop: every retry of THIS request reuses it (so the server's
-   * idempotency cache recognizes the replay as the same request), while the
-   * next call to `request()` gets a fresh one (so two distinct writes are
-   * never coalesced). Generating a new key per attempt instead of per call
-   * would silence the whole mechanism. A caller-supplied key passed via
-   * `extraHeaders` always wins over the generated one.
+   * A WRITE (POST/PUT/PATCH/DELETE) is re-sent only when it cannot have
+   * reached the pod: a connection that was never made
+   * (`FAILED_BEFORE_SEND_CODES`) or a 429 (the rate limiter refuses before any
+   * handler runs). After a timeout, a reset or a 408/502/503/504 it throws
+   * `HubOutcomeUnknownError` instead, and another 5xx is returned to the
+   * caller as terminal: the pod's idempotency cache is per process and keeps a
+   * response only once the first request has finished, so re-sending a write
+   * still running there ran it twice (findings 3cbfd0fa, 26aa479c). Reads keep
+   * the full retry policy.
+   *
+   * THE WRITE PROTOCOL (backend `guarded-write.ts`): a write carries
+   * `X-Synap-Deadline-Ms` (its per-attempt timeout), so the pod answers 202
+   * `pending` + `operationId` before this client hangs up; that answer, and a
+   * 409 `IN_PROGRESS` that names an operation, are followed to the write's own
+   * answer (`settleWrite`) or end in `HubWritePendingError`. A 503
+   * `WRITE_LOOKUP_FAILED` means NOTHING was sent: it is retried like a 429.
+   * A 422 `IDEMPOTENCY_KEY_REUSED` is terminal (`HubApiError.code`).
+   *
+   * The client mints no `Idempotency-Key`: a write is never re-sent once it
+   * may have reached the pod, so a key per call protected nothing and cost
+   * the pod a durable write receipt for every write. A caller that can name
+   * its write stably (an agent turn + tool call) passes its own key via
+   * `extraHeaders`; the pod's write receipts then answer a retry with the
+   * first write's result.
    */
   private async fetchWithRetry(
     method: string,
@@ -489,15 +538,27 @@ export class HubRestClient {
     const headers: Record<string, string> = extraHeaders
       ? { ...this.headers, ...extraHeaders }
       : { ...this.headers };
+    const isWrite = MUTATING_METHODS.has(method.toUpperCase());
     if (
-      MUTATING_METHODS.has(method.toUpperCase()) &&
-      !headers["Idempotency-Key"] &&
-      !headers["idempotency-key"]
+      isWrite &&
+      !Object.keys(headers).some(
+        (h) => h.toLowerCase() === DEADLINE_HEADER.toLowerCase()
+      )
     ) {
-      headers["Idempotency-Key"] = newIdempotencyKey();
+      headers[DEADLINE_HEADER] = String(perAttemptTimeout);
     }
+    const outcomeUnknown = (statusCode?: number, cause?: unknown) =>
+      new HubOutcomeUnknownError({
+        method: method.toUpperCase(),
+        path,
+        idempotencyKey:
+          headers["Idempotency-Key"] ?? headers["idempotency-key"],
+        statusCode,
+        cause,
+      });
 
     let lastError: unknown;
+    let lastNotSent: Response | null = null;
     let retryAfterMs: number | null = null;
     for (let attempt = 0; attempt < this.maxAttempts; attempt++) {
       if (attempt > 0) {
@@ -514,7 +575,27 @@ export class HubRestClient {
           body: body !== undefined ? JSON.stringify(body) : undefined,
           signal: combined,
         });
-        if (!isRetryableStatus(res.status)) return res; // ok or terminal 4xx — caller decides
+        if (!isRetryableStatus(res.status)) {
+          // ok or terminal 4xx — caller decides; a write the pod took as
+          // pending is followed to its answer first.
+          return isWrite
+            ? await this.settleWrite(res, method, path, signal)
+            : res;
+        }
+        // 503 WRITE_LOOKUP_FAILED: the pod sent nothing, so a re-send is safe.
+        const notSent = isWrite && (await isWriteLookupFailed(res));
+        if (notSent) {
+          // Only the last refusal is kept for the final error: free the rest.
+          void lastNotSent?.body?.cancel().catch(() => undefined);
+          lastNotSent = res;
+        }
+        if (isWrite && res.status !== 429 && !notSent) {
+          // The write reached the pod: never re-send it from here.
+          if (OUTCOME_UNKNOWN_STATUSES.has(res.status)) {
+            throw outcomeUnknown(res.status);
+          }
+          return res; // another 5xx: terminal, the caller reads its body
+        }
         if (res.status === 429 || res.status === 503) {
           const honored = parseRetryAfterMs(res.headers.get("retry-after"));
           if (honored !== null && honored > MAX_RETRY_AFTER_MS) {
@@ -527,14 +608,147 @@ export class HubRestClient {
           }
           retryAfterMs = honored;
         }
+        if (!notSent) void res.body?.cancel().catch(() => undefined);
         lastError = new Error(`HTTP ${res.status}`); // 5xx/408/429 — retry until exhausted
       } catch (err) {
         if (signal?.aborted) throw err; // caller asked to abort — honor it
         if (err instanceof HubApiError) throw err; // Retry-After too long — give up now
-        lastError = err; // network/abort-timeout — retry
+        if (err instanceof HubOutcomeUnknownError) throw err;
+        if (err instanceof HubWritePendingError) throw err;
+        if (isWrite && !failedBeforeSend(err)) {
+          throw outcomeUnknown(undefined, err);
+        }
+        lastError = err; // network/abort-timeout, or a write never sent — retry
       }
     }
+    if (lastNotSent) throw await this.toHubError(lastNotSent);
     throw lastError;
+  }
+
+  /**
+   * A guarded write the pod answered 202 `pending` (or a twin 409
+   * `IN_PROGRESS` that names the operation): follow it through
+   * `GET /operations/:id` until it ends, and return the write's OWN answer as
+   * a Response (its status and body), so every typed entry point reads it as
+   * if the first call had answered. Still running after `pendingWaitMs`:
+   * `HubWritePendingError`. `lost` (its request died first): the outcome is
+   * unknown. Any other response is returned untouched.
+   */
+  private async settleWrite(
+    res: Response,
+    method: string,
+    path: string,
+    signal?: AbortSignal
+  ): Promise<Response> {
+    if (res.status !== 202 && res.status !== 409) return res;
+    const peek = (await res
+      .clone()
+      .json()
+      .catch(() => null)) as {
+      outcome?: unknown;
+      code?: unknown;
+      operationId?: unknown;
+    } | null;
+    const operationId =
+      typeof peek?.operationId === "string" ? peek.operationId : null;
+    const pending =
+      res.status === 202
+        ? peek?.outcome === "pending"
+        : peek?.code === "IN_PROGRESS";
+    if (!pending || !operationId) return res;
+    // The 202/409 body was read through a clone: release the original.
+    void res.body?.cancel().catch(() => undefined);
+
+    const give = (code: "pending" | "unknown", cause?: unknown): never => {
+      throw code === "pending"
+        ? new HubWritePendingError({
+            method: method.toUpperCase(),
+            path,
+            operationId,
+          })
+        : new HubOutcomeUnknownError({
+            method: method.toUpperCase(),
+            path,
+            cause,
+          });
+    };
+    const until = Date.now() + this.pendingWaitMs;
+    const honored = parseRetryAfterMs(res.headers.get("retry-after"));
+    let delay = Math.min(honored ?? PENDING_POLL_START_MS, PENDING_POLL_MAX_MS);
+    for (;;) {
+      const left = until - Date.now();
+      if (left <= 0) return give("pending");
+      await new Promise((r) => setTimeout(r, Math.min(delay, left)));
+      if (signal?.aborted) throw signal.reason ?? new Error("aborted");
+      // The operation id is known: a failed poll (404, 5xx, network) never
+      // hides it. The write is running or done, so end as pending with the id.
+      // The poll never waits past the deadline: its budget is what is left.
+      let op: HubOperation;
+      try {
+        const budget = until - Date.now();
+        if (budget <= 0) return give("pending");
+        op = await this.pollOperation(operationId, budget, signal);
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        return give("pending");
+      }
+      if (op.status === "lost") {
+        return give("unknown", new Error(`operation ${operationId} was lost`));
+      }
+      if ((op.status === "done" || op.status === "failed") && op.answer) {
+        const { status, contentType, body } = op.answer;
+        const text =
+          body === null || body === undefined
+            ? ""
+            : typeof body === "string"
+              ? body
+              : JSON.stringify(body);
+        const noBody = status === 204 || status === 205 || status === 304;
+        return new Response(noBody ? null : text, {
+          status,
+          headers: { "Content-Type": contentType ?? "application/json" },
+        });
+      }
+      delay = Math.min(Math.round(delay * 1.5), PENDING_POLL_MAX_MS);
+    }
+  }
+
+  /** One poll of `getOperation`, bounded by `budgetMs` (retries included). */
+  private async pollOperation(
+    operationId: string,
+    budgetMs: number,
+    signal?: AbortSignal
+  ): Promise<HubOperation> {
+    const bounded = combineAbortSignals(signal, AbortSignal.timeout(budgetMs));
+    const res = await this.fetchWithRetry(
+      "GET",
+      `/api/hub/operations/${encodeURIComponent(operationId)}`,
+      undefined,
+      bounded,
+      budgetMs
+    );
+    if (!res.ok) {
+      void res.body?.cancel().catch(() => undefined);
+      throw new HubApiError(`HTTP ${res.status}`, res.status);
+    }
+    return this.parseBody<HubOperation>(res);
+  }
+
+  /**
+   * Read a guarded write that answered `pending` (`GET /api/hub/operations/:id`):
+   * `running`, `done` / `failed` with the write's own answer, or `lost`.
+   * A 404 (no such operation for this caller) throws `HubApiError`.
+   */
+  async getOperation(
+    operationId: string,
+    signal?: AbortSignal
+  ): Promise<HubOperation> {
+    return this.request<HubOperation>(
+      "GET",
+      `/api/hub/operations/${encodeURIComponent(operationId)}`,
+      undefined,
+      signal
+    );
   }
 
   /** Build a HubApiError from a non-ok Response (reads the JSON error body). */

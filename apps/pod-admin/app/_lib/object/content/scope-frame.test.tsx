@@ -9,7 +9,7 @@
  *     to THE frame read door with the project's id, in the project's own
  *     space (else the first space it spans); a page never sends one;
  *   - it does not run on a failed context read: the failure names the step
- *     and offers Retry, and no frame is built.
+ *     and offers Try again, and no frame is built.
  */
 import { describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
@@ -391,7 +391,7 @@ describe("a project reads with the project lens", () => {
 });
 
 describe("a frame that draws a space or a project, when its context read failed", () => {
-  it("names the step and offers Retry, and builds no frame", () => {
+  it("names the step and offers Try again, and builds no frame", () => {
     h.answer = { data: undefined, isError: true, error: { message: "boom" } };
     const out = html(
       <ModuleFrame
@@ -404,7 +404,7 @@ describe("a frame that draws a space or a project, when its context read failed"
     );
     expect(out).not.toContain("<iframe");
     expect(out).toContain("Couldn’t read what this shows.");
-    expect(out).toContain("Retry");
+    expect(out).toContain("Try again");
   });
 
   it("asks the pod for the scope it draws", () => {

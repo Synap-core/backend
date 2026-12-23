@@ -8,77 +8,47 @@
  *    running, as `reviveStaleSession` does;
  *  - a session whose step waited on tools: the step is checked again
  *    (`recheckStageTools`, the stage runner);
- *  - a session whose hold ASKED to wake on its resume (`hold.wake`): the agent
- *    working it is woken once, told why it resumed and what it waited on
- *    (`wakeSessionHolder`). A hold without it wakes nobody, as before. A hold
- *    on a dev fact says WHICH fact ended it (`holdEndedNote`): a merge
- *    or a close in one line; a red run with its page, and where it broke
- *    (failing job, step, log tail) fenced as untrusted data.
+ *
+ * A session whose hold ASKED to wake on its resume (`hold.wake`) is woken by
+ * its hold's wake Wait (`wake_session`, bound with the pause in
+ * `bindHoldWaits`), never from here: this follow-up runs after the resume
+ * commits, at most once, and a crash in between lost the wake.
+ * {@link holdWakeInput} is what that Wait tells the agent: why it resumed and
+ * what it waited on; a hold on a dev fact says WHICH fact ended it
+ * (`holdEndedNote`): a merge or a close in one line; a red run with its page,
+ * and where it broke (failing job, step, log tail) fenced as untrusted data.
  */
 import type { RecordedHold } from "@synap-core/types/lifecycle";
 import { holdEndedNote, type HoldEnded } from "@synap-core/types";
-import { createLogger } from "@synap-core/core";
 import { refreshGoalJudgements } from "../tracks/goal-review-notice.js";
 import { reviveStaleRuns } from "../focus-sessions/revive-stale-session.js";
-import {
-  wakeSessionHolder,
-  type WakeSessionHolderResult,
-} from "../focus-sessions/wake-session-holder.js";
-
-const logger = createLogger({ module: "hold-resume-follow-up" });
+import type { WakeSessionHolderInput } from "../focus-sessions/wake-session-holder.js";
 
 export async function holdResumeFollowUp(resumed: {
   subjectType: string;
   subjectId: string;
   from: string;
-  /** The hold that resumed (`wake` included), as recorded when it paused. */
-  hold?: RecordedHold | null;
-  /** The transition that recorded that hold: the wake's operation key. */
-  holdTransitionId?: string | null;
-  /** Why it resumed (what moved), as the resume move records it. */
-  reason?: string | null;
-  /** A dev hold's ending fact (a merge, a close, a red run and where it broke). */
-  ended?: HoldEnded | null;
 }): Promise<void> {
-  try {
-    if (resumed.subjectType === "track") {
-      await refreshGoalJudgements(resumed.subjectId);
-    } else if (
-      resumed.subjectType === "focus_session" &&
-      resumed.from === "stale"
-    ) {
-      await reviveStaleRuns(resumed.subjectId);
-    }
-    // A session whose step waited on tools (its install request was answered):
-    // the step is checked again (`recheckStageTools`, never throws).
-    if (resumed.subjectType === "focus_session") {
-      const { recheckStageTools } =
-        await import("../playbooks/stage-runner.js");
-      await recheckStageTools(resumed.subjectId);
-    }
-  } finally {
-    // Last, so the agent wakes to a session whose runs and step are already
-    // back; and in `finally`, because the resume has already happened: a
-    // follow-up above that throws makes the job retry, and the retry finds
-    // nothing held, so a wake skipped here would be lost for good. The wake
-    // itself never throws (`wakeHolderOnResume`); the error above still does.
-    if (
-      resumed.subjectType === "focus_session" &&
-      resumed.hold?.wake === true
-    ) {
-      await wakeHolderOnResume({
-        sessionId: resumed.subjectId,
-        hold: resumed.hold,
-        holdTransitionId: resumed.holdTransitionId ?? null,
-        reason: resumed.reason ?? null,
-        ended: resumed.ended ?? null,
-      });
-    }
+  if (resumed.subjectType === "track") {
+    await refreshGoalJudgements(resumed.subjectId);
+  } else if (
+    resumed.subjectType === "focus_session" &&
+    resumed.from === "stale"
+  ) {
+    await reviveStaleRuns(resumed.subjectId);
+  }
+  // A session whose step waited on tools (its install request was answered):
+  // the step is checked again (`recheckStageTools`, never throws).
+  if (resumed.subjectType === "focus_session") {
+    const { recheckStageTools } = await import("../playbooks/stage-runner.js");
+    await recheckStageTools(resumed.subjectId);
   }
 }
 
 /** What the pauser said it waited on, as one line of data for the woken agent. */
-function waitedOnLine(hold: RecordedHold): string | null {
+function waitedOnLine(
+  hold: Pick<RecordedHold, "on" | "ref" | "reason" | "until">
+): string | null {
   const parts = [
     `waited on: ${hold.on}${hold.ref ? ` (${hold.ref})` : ""}`,
     hold.until && "moves" in hold.until
@@ -92,63 +62,39 @@ function waitedOnLine(hold: RecordedHold): string | null {
 }
 
 /**
- * Wake the session's holder for a resume its hold asked to wake on. Runs
- * AFTER the resume committed: a wake that fails is logged as an error with
- * its reason (and said in the room by the dispatch door), and never undoes
- * the resume. A wake that throws is the same fact, not swallowed into an
- * empty result: it is logged as a failure and the resume stands.
+ * What a hold's wake tells the session's holder (`wakeSessionHolder`'s
+ * input): the pod's line (it resumed, why, and what ended a dev hold), what
+ * the pauser said it waited on, and a failed run's log as fenced evidence.
+ * One resume of one pause is one operation: `idempotencyKey` is the hold
+ * Wait's (`hold-resume-wake:<transition that recorded the hold>`).
  */
-export async function wakeHolderOnResume(p: {
+export function holdWakeInput(p: {
   sessionId: string;
-  hold: RecordedHold;
-  holdTransitionId: string | null;
+  hold: Pick<RecordedHold, "on" | "ref" | "reason" | "until">;
+  idempotencyKey: string;
+  /** Why it resumed, as the resume move recorded it (what moved). */
   reason: string | null;
   ended?: HoldEnded | null;
-}): Promise<WakeSessionHolderResult> {
-  // One resume of one pause: the transition that recorded the hold, else the
-  // pause's own start (a hold recorded once has one `since`).
-  const operation = p.holdTransitionId ?? `${p.sessionId}:${p.hold.since}`;
+}): WakeSessionHolderInput {
   // What ended a dev hold: the pod's line, and the failed run's log as data.
   const note = p.ended ? holdEndedNote(p.ended) : null;
-  let result: WakeSessionHolderResult;
-  try {
-    result = await wakeSessionHolder({
-      sessionId: p.sessionId,
-      reason: [
-        `This session resumed. ${p.reason?.trim() || "What it waited on is over."}`,
-        note?.line,
-      ]
-        .filter(Boolean)
-        .join(" "),
-      context: waitedOnLine(p.hold),
-      ...(note?.untrusted
-        ? {
-            evidence: {
-              text: note.untrusted,
-              source: "the failed run log",
-            },
-          }
-        : {}),
-      idempotencyKey: `hold-resume-wake:${operation}`,
-    });
-  } catch (err) {
-    result = {
-      status: "failed",
-      message: err instanceof Error ? err.message : String(err),
-    };
-  }
-  const log = {
+  return {
     sessionId: p.sessionId,
-    holdTransitionId: p.holdTransitionId,
-    result,
+    reason: [
+      `This session resumed. ${p.reason?.trim() || "What it waited on is over."}`,
+      note?.line,
+    ]
+      .filter(Boolean)
+      .join(" "),
+    context: waitedOnLine(p.hold),
+    ...(note?.untrusted
+      ? {
+          evidence: {
+            text: note.untrusted,
+            source: "the failed run log",
+          },
+        }
+      : {}),
+    idempotencyKey: p.idempotencyKey,
   };
-  if (result.status === "failed") {
-    logger.error(
-      log,
-      "hold resume: waking the session's agent FAILED — the resume stands"
-    );
-  } else {
-    logger.info(log, "hold resume: the session's agent wake");
-  }
-  return result;
 }

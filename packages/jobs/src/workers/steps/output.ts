@@ -33,25 +33,35 @@ import {
   canonicalLifecycleOptionKey,
 } from "@synap/database";
 import type { SQL } from "@synap/database";
-import { MessageRole, MessageAuthorType } from "@synap/database/schema";
+import {
+  ChannelType,
+  MessageRole,
+  MessageAuthorType,
+} from "@synap/database/schema";
 import type { ExpectedOutput } from "@synap/playbooks";
 import { emitSideEffects } from "@synap/events";
 import { causeOfAutomationChain } from "@synap-core/types/lifecycle";
 import { resolveAuthoredVaultRefs } from "../../utils/authored-vault-refs.js";
 import {
   checkAutomationWriteOrPropose,
+  guardAgentOutwardEffect,
   guardProducerEffect,
   PolicyBlockedError,
 } from "../../utils/automation-governance.js";
+import { writeKeepingDeclines } from "../../utils/own-write-on-declined.js";
 import { advanceSessionStageViaSlot } from "../../utils/stage-advance.js";
 import { refuseUndeclaredStage } from "../../utils/stage-declared.js";
 import { sessionOutcomeDoor } from "../../utils/session-outcome-door.js";
+import { executeMoveNamedStep } from "./move-named.js";
 import {
   lifecycleSlugOf,
   moveStatusFromAutomation,
   resolveAutomationRoleTarget,
 } from "../../utils/lifecycle-move.js";
-import { observationDoor } from "../../utils/observation-door.js";
+import {
+  observationDoor,
+  triggerIsUnverifiedSource,
+} from "../../utils/observation-door.js";
 import { deterministicUuidV5 } from "../../utils/deterministic-uuid.js";
 import {
   assertAgentWakeBudget,
@@ -90,6 +100,9 @@ const PRODUCER_REVIEWED_OUTPUT_TYPES = new Set<string>([
   "complete_outcome",
   "post_evidence",
   "reevaluate_criterion",
+  // move_named: each move goes through moveStatusFromAutomation and each
+  // append through writeEntityFieldsGoverned, both with the producer ladder.
+  "move_named",
   "webhook",
   "channel_message",
   "notification",
@@ -100,6 +113,28 @@ const PRODUCER_REVIEWED_OUTPUT_TYPES = new Set<string>([
   "relation_create",
   "record_observation",
 ]);
+
+/**
+ * The fail-closed backstop over {@link PRODUCER_REVIEWED_OUTPUT_TYPES}: throws
+ * when a distinct agent producer is in the chain and the output type was never
+ * classified. Shared with the automation DRY RUN.
+ */
+export function assertProducerReviewedOutputType(
+  outputType: string,
+  producerAgentUserId: string | null | undefined,
+  ownerId: string
+): void {
+  if (
+    typeof producerAgentUserId === "string" &&
+    producerAgentUserId.length > 0 &&
+    producerAgentUserId !== ownerId &&
+    !PRODUCER_REVIEWED_OUTPUT_TYPES.has(outputType)
+  ) {
+    throw new Error(
+      `output type "${outputType}" has no confused-deputy classification and cannot auto-execute with an agent in the trigger chain (fail-closed backstop). Classify it in PRODUCER_REVIEWED_OUTPUT_TYPES.`
+    );
+  }
+}
 
 /**
  * What an `entity_update` step did with the lifecycle status it carried, for
@@ -113,6 +148,174 @@ function statusMoveReport(
   return move.status === "proposed"
     ? { statusMove: "proposed", statusProposalId: move.proposalId }
     : { statusMove: move.status };
+}
+
+/**
+ * THE governed field write of an automation step: the governance gate
+ * (`checkAutomationWriteOrPropose`, with the producer ladder), then the
+ * repository write (validation, property index, workspace lens) and the
+ * automation-context event. Shared by `entity_update` and `move_named`
+ * (`steps/move-named.ts`), so the two never fork a write path. A denial
+ * throws `PolicyBlockedError`; a proposal writes nothing.
+ */
+export async function writeEntityFieldsGoverned(p: {
+  entityId: string;
+  properties: Record<string, unknown>;
+  title?: string;
+  description?: string;
+  ownerId: string;
+  actingUserId: string;
+  workspaceId: string;
+  automationContext: RunChainContext;
+  attribution?: { nodeId?: string; stepRunId?: string };
+  producerAgentUserId?: string | null;
+  openRunSession?: () => Promise<string | undefined>;
+  /** What the step is doing, for the proposal's sentence ("updating an entity"). */
+  doing: string;
+  /** The step named in a denial ("entity_update"). */
+  deniedLabel: string;
+}): Promise<
+  { status: "proposed"; proposalId: string } | { status: "updated" }
+> {
+  const {
+    entityId,
+    properties,
+    title,
+    description,
+    ownerId,
+    actingUserId,
+    workspaceId,
+    automationContext,
+    attribution,
+    producerAgentUserId,
+    openRunSession,
+  } = p;
+  // Look up the target entity's profile slug so profile-scoped governance
+  // rules (e.g. "note=auto, lead=propose") can match on UPDATE the same way
+  // they already do on CREATE. `entities.type` IS the profile slug — it's
+  // populated from `profile.slug` at create time (entity-repository.ts) and
+  // used as the profile-slug filter elsewhere (e.g. `eq(entities.type, profileSlug)`
+  // in listEntities). Entity-not-found just leaves this undefined, which the
+  // gate treats as "no profile match" — never a hard failure.
+  const [targetEntity] = await db
+    .select({ type: entities.type })
+    .from(entities)
+    .where(eq(entities.id, entityId))
+    .limit(1);
+
+  // Governed — same gate as entity_create above.
+  const gate = await checkAutomationWriteOrPropose({
+    ownerId,
+    actorAgentUserId: automationContext.actorAgentUserId,
+    workspaceId,
+    subjectType: "entity",
+    action: "update",
+    // Carry title/description in the gate payload too — otherwise an
+    // automation write that gets PROPOSED loses them at approval time
+    // (the executor reads them from `data`), which is the "gate stored
+    // only {id}" defect this repo has already been bitten by.
+    data: {
+      entityId,
+      properties,
+      ...(title !== undefined ? { title } : {}),
+      ...(description !== undefined ? { description } : {}),
+    },
+    policyReason: automationProposedSentence(p.doing),
+    subjectProfileSlug: targetEntity?.type,
+    automationRunId: automationContext.automationRunId,
+    correlationId: automationContext.rootRunId,
+    sessionId: automationContext.focusSessionId,
+    openSession: openRunSession,
+    stepRunId: attribution?.stepRunId,
+    nodeId: attribution?.nodeId,
+    producerAgentUserId,
+  });
+  if ("denied" in gate) {
+    throw new PolicyBlockedError(
+      "deny",
+      `${p.deniedLabel} denied by governance: ${gate.reason}`
+    );
+  }
+  if ("proposed" in gate) {
+    return { status: "proposed", proposalId: gate.proposalId };
+  }
+
+  // Route through EntityRepository so validation, entity_property_index
+  // reindex, and the workspace-scoped property lens (Phase 2) all run.
+  // `skipEvent: true` prevents double-emission — we emit our own
+  // automation-context event via emitSideEffects() below, which carries
+  // the automationContext metadata the repo doesn't know about.
+  const entityRepo = new EntityRepository(db, eventRepository);
+  await writeKeepingDeclines(entityId, { properties, title }, () =>
+    entityRepo.update(
+      entityId,
+      {
+        properties,
+        ...(title !== undefined ? { title } : {}),
+        ...(description !== undefined ? { description } : {}),
+        workspaceId,
+        skipEvent: true,
+      },
+      actingUserId
+    )
+  );
+
+  await emitSideEffects({
+    subjectType: "entity",
+    action: "update",
+    subjectId: entityId,
+    userId: ownerId,
+    workspaceId,
+    data: {
+      updatedProperties: Object.keys(properties),
+      ...(title !== undefined ? { titleChanged: true } : {}),
+    },
+    cause: causeOfAutomationChain(automationContext),
+  });
+  return { status: "updated" };
+}
+
+/**
+ * The `entity_create` empty-guard and idempotency read (`config.dedupeBy`):
+ * the skip output when the step must not create, or null. Read-only; shared
+ * with the automation DRY RUN so a preview skips exactly what a run skips.
+ */
+export async function entityCreateDedupeSkip(input: {
+  dedupeBy: string | undefined;
+  properties: Record<string, unknown>;
+  profileSlug: string;
+  workspaceId: string;
+}): Promise<Record<string, unknown> | null> {
+  const { dedupeBy, properties, profileSlug, workspaceId } = input;
+  if (!dedupeBy) return null;
+  const rawVal = properties[dedupeBy];
+  const dedupeStr = rawVal == null ? "" : String(rawVal).trim();
+  if (!dedupeStr) {
+    return {
+      status: "skipped",
+      reason: `empty ${dedupeBy} — not creating`,
+    };
+  }
+  const [existing] = await db
+    .select({ id: entities.id })
+    .from(entities)
+    .where(
+      and(
+        or(eq(entities.workspaceId, workspaceId), isNull(entities.workspaceId)),
+        eq(entities.type, profileSlug),
+        isNull(entities.deletedAt),
+        drizzleSql`${entities.properties}->>${dedupeBy} = ${dedupeStr}`
+      )
+    )
+    .limit(1);
+  if (existing) {
+    return {
+      status: "skipped",
+      reason: "duplicate",
+      entityId: existing.id,
+    };
+  }
+  return null;
 }
 
 export async function executeOutputStep(
@@ -173,16 +376,11 @@ export async function executeOutputStep(
   // confused-deputy posture has been reviewed (see PRODUCER_REVIEWED_OUTPUT_TYPES).
   // Fires only when a distinct agent producer is present, so human/system/cron
   // triggers and owner-authored automations are byte-unchanged.
-  if (
-    typeof producerAgentUserId === "string" &&
-    producerAgentUserId.length > 0 &&
-    producerAgentUserId !== ownerId &&
-    !PRODUCER_REVIEWED_OUTPUT_TYPES.has(data.outputType)
-  ) {
-    throw new Error(
-      `output type "${data.outputType}" has no confused-deputy classification and cannot auto-execute with an agent in the trigger chain (fail-closed backstop). Classify it in PRODUCER_REVIEWED_OUTPUT_TYPES.`
-    );
-  }
+  assertProducerReviewedOutputType(
+    data.outputType,
+    producerAgentUserId,
+    ownerId
+  );
 
   switch (data.outputType) {
     case "entity_create": {
@@ -227,39 +425,13 @@ export async function executeOutputStep(
       // conversation) never creates duplicates. We skip BEFORE the governance gate,
       // so a duplicate isn't even proposed. Pod-scoped profiles (bookmark is one)
       // can live with workspaceId NULL, so match either.
-      const dedupeBy = config.dedupeBy as string | undefined;
-      if (dedupeBy) {
-        const rawVal = properties[dedupeBy];
-        const dedupeStr = rawVal == null ? "" : String(rawVal).trim();
-        if (!dedupeStr) {
-          return {
-            status: "skipped",
-            reason: `empty ${dedupeBy} — not creating`,
-          };
-        }
-        const [existing] = await db
-          .select({ id: entities.id })
-          .from(entities)
-          .where(
-            and(
-              or(
-                eq(entities.workspaceId, workspaceId),
-                isNull(entities.workspaceId)
-              ),
-              eq(entities.type, profileSlug),
-              isNull(entities.deletedAt),
-              drizzleSql`${entities.properties}->>${dedupeBy} = ${dedupeStr}`
-            )
-          )
-          .limit(1);
-        if (existing) {
-          return {
-            status: "skipped",
-            reason: "duplicate",
-            entityId: existing.id,
-          };
-        }
-      }
+      const duplicate = await entityCreateDedupeSkip({
+        dedupeBy: config.dedupeBy as string | undefined,
+        properties,
+        profileSlug,
+        workspaceId,
+      });
+      if (duplicate) return duplicate;
 
       // Governed by the same policy as chat-AI writes (see automation-governance.ts):
       // auto-approve, or a PENDING proposal attributed to the owning agent.
@@ -546,93 +718,33 @@ export async function executeOutputStep(
         }
       }
 
-      // Look up the target entity's profile slug so profile-scoped governance
-      // rules (e.g. "note=auto, lead=propose") can match on UPDATE the same way
-      // they already do on CREATE. `entities.type` IS the profile slug — it's
-      // populated from `profile.slug` at create time (entity-repository.ts) and
-      // used as the profile-slug filter elsewhere (e.g. `eq(entities.type, profileSlug)`
-      // in listEntities). Entity-not-found just leaves this undefined, which the
-      // gate treats as "no profile match" — never a hard failure.
-      const [targetEntity] = await db
-        .select({ type: entities.type })
-        .from(entities)
-        .where(eq(entities.id, entityId))
-        .limit(1);
-
-      // Governed — same gate as entity_create above.
-      const gate = await checkAutomationWriteOrPropose({
+      // The ONE governed field write of an automation (shared with
+      // `move_named`): gate, repository write, automation-context event.
+      const write = await writeEntityFieldsGoverned({
+        entityId,
+        properties,
+        ...(title !== undefined ? { title } : {}),
+        ...(description !== undefined ? { description } : {}),
         ownerId,
-        actorAgentUserId: automationContext.actorAgentUserId,
+        actingUserId,
         workspaceId,
-        subjectType: "entity",
-        action: "update",
-        // Carry title/description in the gate payload too — otherwise an
-        // automation write that gets PROPOSED loses them at approval time
-        // (the executor reads them from `data`), which is the "gate stored
-        // only {id}" defect this repo has already been bitten by.
-        data: {
-          entityId,
-          properties,
-          ...(title !== undefined ? { title } : {}),
-          ...(description !== undefined ? { description } : {}),
-        },
-        policyReason: automationProposedSentence("updating an entity"),
-        subjectProfileSlug: targetEntity?.type,
-        automationRunId: automationContext.automationRunId,
-        correlationId: automationContext.rootRunId,
-        sessionId: automationContext.focusSessionId,
-        openSession: openRunSession,
-        stepRunId: attribution?.stepRunId,
-        nodeId: attribution?.nodeId,
+        automationContext,
+        attribution,
         producerAgentUserId,
+        openRunSession,
+        doing: "updating an entity",
+        deniedLabel: "entity_update",
       });
-      if ("denied" in gate) {
-        throw new PolicyBlockedError(
-          "deny",
-          `entity_update denied by governance: ${gate.reason}`
-        );
-      }
-      if ("proposed" in gate) {
+      if (write.status === "proposed") {
         // SAFETY: a proposal was created — do NOT direct-write. The change
         // awaits human review, attributed to the owning agent. A status move
         // this step made (or proposed) is said too, never hidden.
         return {
           status: "proposed",
-          proposalId: gate.proposalId,
+          proposalId: write.proposalId,
           ...statusMoveReport(statusMove),
         };
       }
-
-      // Route through EntityRepository so validation, entity_property_index
-      // reindex, and the workspace-scoped property lens (Phase 2) all run.
-      // `skipEvent: true` prevents double-emission — we emit our own
-      // automation-context event via emitSideEffects() below, which carries
-      // the automationContext metadata the repo doesn't know about.
-      const entityRepo = new EntityRepository(db, eventRepository);
-      await entityRepo.update(
-        entityId,
-        {
-          properties,
-          ...(title !== undefined ? { title } : {}),
-          ...(description !== undefined ? { description } : {}),
-          workspaceId,
-          skipEvent: true,
-        },
-        actingUserId
-      );
-
-      await emitSideEffects({
-        subjectType: "entity",
-        action: "update",
-        subjectId: entityId,
-        userId: ownerId,
-        workspaceId,
-        data: {
-          updatedProperties: Object.keys(properties),
-          ...(title !== undefined ? { titleChanged: true } : {}),
-        },
-        cause: causeOfAutomationChain(automationContext),
-      });
 
       // finding d8186ad1: a status move that was PROPOSED while the other
       // properties applied is still a proposal — the step says so (and which
@@ -648,6 +760,34 @@ export async function executeOutputStep(
         };
       }
       return { status: "updated", entityId };
+    }
+
+    case "move_named": {
+      // Decision a74280cf: the records a text names on its keyed lines
+      // (`steps/move-named.ts`); every write through the governed doors.
+      return executeMoveNamedStep(config, {
+        ownerId,
+        actingUserId,
+        workspaceId,
+        automationContext,
+        attribution,
+        producerAgentUserId,
+        openRunSession,
+        writeFields: ({ entityId, properties }) =>
+          writeEntityFieldsGoverned({
+            entityId,
+            properties,
+            ownerId,
+            actingUserId,
+            workspaceId,
+            automationContext,
+            attribution,
+            producerAgentUserId,
+            openRunSession,
+            doing: "updating an entity",
+            deniedLabel: "move_named",
+          }),
+      });
     }
 
     case "webhook": {
@@ -671,6 +811,23 @@ export async function executeOutputStep(
           webhookGuard.kind === "deny"
             ? `webhook denied by producer-agent governance (confused-deputy guard): ${webhookGuard.reason ?? "denied"}`
             : `webhook cannot auto-execute: an agent produced this trigger, so a human-owned automation may not POST to an external URL with the owner's credentials ungoverned (confused-deputy guard).`
+        );
+      }
+      // OUTWARD STEP OF AN AGENT'S AUTOMATION (H2): a run judged under its
+      // agent's rules never sends on its own (`webhook.send` is a send
+      // outside, floored at rung 2.52). Before any URL or vault work.
+      const webhookOutward = await guardAgentOutwardEffect({
+        governedAgentUserId: automationContext.actorAgentUserId,
+        workspaceId,
+        subjectType: "webhook",
+        action: "send",
+      });
+      if ("block" in webhookOutward) {
+        throw new PolicyBlockedError(
+          webhookOutward.kind,
+          webhookOutward.kind === "deny"
+            ? `webhook denied by the governance of the agent this automation runs for: ${webhookOutward.reason ?? "denied"}`
+            : `webhook not sent: this automation runs under its agent's rules, and a webhook reaches outside the pod. A person approves this automation before it sends.`
         );
       }
 
@@ -1054,6 +1211,36 @@ export async function executeOutputStep(
         throw new Error(
           "channel_message could not resolve a target channel (no channelId/channelEntityRef/channelType, and no automation run channel)"
         );
+      }
+
+      // OUTWARD STEP OF AN AGENT'S AUTOMATION (H2): a post into an EXTERNAL
+      // channel leaves the pod (the bound platform delivers it), so a run
+      // judged under its agent's rules never posts there on its own
+      // (`channel_message.send` is a send outside, floored at rung 2.52). A
+      // post into a pod channel is internal and unchanged. Read only for such
+      // a run.
+      if (automationContext.actorAgentUserId) {
+        const dest = await db.query.channels.findFirst({
+          where: eq(channels.id, channelId),
+          columns: { channelType: true },
+        });
+        // An unreadable destination is not "internal": fail closed.
+        if (!dest || dest.channelType === ChannelType.EXTERNAL) {
+          const channelOutward = await guardAgentOutwardEffect({
+            governedAgentUserId: automationContext.actorAgentUserId,
+            workspaceId,
+            subjectType: "channel_message",
+            action: "send",
+          });
+          if ("block" in channelOutward) {
+            throw new PolicyBlockedError(
+              channelOutward.kind,
+              channelOutward.kind === "deny"
+                ? `channel_message denied by the governance of the agent this automation runs for: ${channelOutward.reason ?? "denied"}`
+                : `channel_message not posted: this automation runs under its agent's rules, and its channel is an outside one. A person approves this automation before it posts there.`
+            );
+          }
+        }
       }
 
       // Tag proactive channel messages so the feed can identify their type
@@ -1590,12 +1777,23 @@ export async function executeOutputStep(
           : {}),
         ownerId,
         workspaceId,
+        // A trigger from a source with only a shared secret makes the fact
+        // `asserted`, whoever owns the automation (an agent's own flow too),
+        // and so does a chain that passed through one (an earlier hop that
+        // was not an observation carried the mark on).
+        ...(triggerIsUnverifiedSource(context.trigger?.payload) ||
+        automationContext.unverified
+          ? { unverifiedSource: true as const }
+          : {}),
         automationContext: {
           automationRunId: automationContext.automationRunId,
           automationId: automationContext.automationId,
           chainDepth: automationContext.chainDepth,
           rootRunId: automationContext.rootRunId,
           chainAutomationIds: automationContext.chainAutomationIds,
+          ...(automationContext.unverified
+            ? { unverified: true as const }
+            : {}),
           // The author names the fact's actor and its hop's producer
           // (attribution: unchanged by the owner's approval, 0466).
           actorAgentUserId:
@@ -1781,12 +1979,17 @@ export async function executeOutputStep(
       delete rest.status;
       delete rest.entityId;
       delete rest.facetSlug;
-      return dispatchOutputVerb(
-        "entity_facet.update",
-        { ...rest, facetId: target.facetId, properties },
-        workspaceId,
-        actingUserId,
-        producerAgentUserId
+      return writeKeepingDeclines(
+        target.entityId,
+        { facetId: target.facetId, properties },
+        () =>
+          dispatchOutputVerb(
+            "entity_facet.update",
+            { ...rest, facetId: target.facetId, properties },
+            workspaceId,
+            actingUserId,
+            producerAgentUserId
+          )
       );
     }
 

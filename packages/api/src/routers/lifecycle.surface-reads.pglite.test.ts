@@ -16,6 +16,7 @@
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 
 vi.setConfig({ testTimeout: 120_000 });
 
@@ -165,6 +166,7 @@ beforeAll(async () => {
       await h.client!.exec(`create schema if not exists "${cfg.schema}";`);
     await h.client!.exec(ddlFor(t as PgTable));
   }
+  await installEventProjections((sql) => h.client!.exec(sql));
   await q(
     `insert into users (id, name, email, user_type) values ($1,'Me','me@x.io','human')`,
     [USER]

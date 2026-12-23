@@ -38,6 +38,7 @@ import {
 } from "@synap/events";
 import { causeOfAutomationChain } from "@synap-core/types/lifecycle";
 import { checkAutomationWriteOrPropose } from "./automation-governance.js";
+import { writeKeepingDeclines } from "./own-write-on-declined.js";
 import { automationMovesSentence } from "@synap-core/types/proposals";
 
 export type AutomationStatusMoveResult =
@@ -150,31 +151,34 @@ export async function resolveAutomationRoleTarget(input: {
   });
 }
 
-export async function moveStatusFromAutomation(input: {
-  ownerId: string;
+/**
+ * The READ half of {@link moveStatusFromAutomation}: resolve the target,
+ * check the rule's condition, normalise and classify the option. Writes
+ * nothing and governs nothing. Answers the move to govern, or the verdict
+ * that ends it before governance (`refused`, `conflict`, `unchanged`).
+ *
+ * Shared with the automation DRY RUN (`workers/automation-dry-run.ts`), so a
+ * preview says "would move from X to Y" through the same reads the live move
+ * makes.
+ */
+export type PlannedAutomationStatusMove =
+  | { status: "refused"; code: string; reason: string }
+  | { status: "conflict"; expectedFrom: string | null; actual: string | null }
+  | { status: "unchanged"; current: string }
+  | {
+      status: "move";
+      target: Extract<ResolveTargetResult, { ok: true }>["target"];
+      to: string;
+      lifecycleMove: NonNullable<ReturnType<typeof classifyStatusMove>>;
+    };
+
+export async function planStatusMoveFromAutomation(input: {
   workspaceId: string;
   entityId: string;
-  /** A ROLE's status: the facet it names (absent = the kind's status). */
   facetId?: string | null;
   to: string;
-  /**
-   * The status the rule says the thing must be at (its condition). Another
-   * value answers `conflict` before anything is governed or written; absent =
-   * the value read now (still compare-and-set).
-   */
   expectedFrom?: string;
-  reason?: string;
-  automationContext?: SideEffectPayload["automationContext"] & {
-    focusSessionId?: string | null;
-    /** The authoring agent: the ladder judges it. */
-    actorAgentUserId?: string | null;
-  };
-  stepRunId?: string;
-  nodeId?: string;
-  producerAgentUserId?: string | null;
-  /** Opens the run's session when the move is PROPOSED (decision d475fb8c R9). */
-  openSession?: () => Promise<string | undefined>;
-}): Promise<AutomationStatusMoveResult> {
+}): Promise<PlannedAutomationStatusMove> {
   const resolved = await resolveStatusMoveTarget(db, {
     entityId: input.entityId,
     facetId: input.facetId ?? null,
@@ -213,6 +217,37 @@ export async function moveStatusFromAutomation(input: {
   if (target.current === to) {
     return { status: "unchanged", current: to };
   }
+  return { status: "move", target, to, lifecycleMove };
+}
+
+export async function moveStatusFromAutomation(input: {
+  ownerId: string;
+  workspaceId: string;
+  entityId: string;
+  /** A ROLE's status: the facet it names (absent = the kind's status). */
+  facetId?: string | null;
+  to: string;
+  /**
+   * The status the rule says the thing must be at (its condition). Another
+   * value answers `conflict` before anything is governed or written; absent =
+   * the value read now (still compare-and-set).
+   */
+  expectedFrom?: string;
+  reason?: string;
+  automationContext?: SideEffectPayload["automationContext"] & {
+    focusSessionId?: string | null;
+    /** The authoring agent: the ladder judges it. */
+    actorAgentUserId?: string | null;
+  };
+  stepRunId?: string;
+  nodeId?: string;
+  producerAgentUserId?: string | null;
+  /** Opens the run's session when the move is PROPOSED (decision d475fb8c R9). */
+  openSession?: () => Promise<string | undefined>;
+}): Promise<AutomationStatusMoveResult> {
+  const planned = await planStatusMoveFromAutomation(input);
+  if (planned.status !== "move") return planned;
+  const { target, to, lifecycleMove } = planned;
   const ctx = input.automationContext;
   const gate = await checkAutomationWriteOrPropose({
     ownerId: input.ownerId,
@@ -254,21 +289,28 @@ export async function moveStatusFromAutomation(input: {
   if ("proposed" in gate) {
     return { status: "proposed", proposalId: gate.proposalId };
   }
-  const result = await applyStatusMove(db, {
-    target,
-    expectedFrom: target.current,
-    to,
-    actor: { kind: "system", userId: input.ownerId },
-    sessionId: ctx?.focusSessionId ?? null,
-    reason: input.reason ?? null,
-    lensWorkspaceId: input.workspaceId,
-    // ONE CHAIN (reactions plan R2): the move carries the run's own link as
-    // THE cause record (`by: "automation"`), stored on the transition. The
-    // reactions engine continues the chain from it, and the dispatcher hands
-    // the same cause to the matcher (a retried delivery reads it off the
-    // outbox row), so a loop through both engines stops at one cap.
-    ...(ctx ? { cause: causeOfAutomationChain(ctx) } : {}),
-  });
+  const change = {
+    status: to,
+    properties: { [target.lifecycle.propertySlug]: to },
+    facetId: target.facetId,
+  };
+  const result = await writeKeepingDeclines(target.entityId, change, () =>
+    applyStatusMove(db, {
+      target,
+      expectedFrom: target.current,
+      to,
+      actor: { kind: "system", userId: input.ownerId },
+      sessionId: ctx?.focusSessionId ?? null,
+      reason: input.reason ?? null,
+      lensWorkspaceId: input.workspaceId,
+      // ONE CHAIN (reactions plan R2): the move carries the run's own link as
+      // THE cause record (`by: "automation"`), stored on the transition. The
+      // reactions engine continues the chain from it, and the dispatcher hands
+      // the same cause to the matcher (a retried delivery reads it off the
+      // outbox row), so a loop through both engines stops at one cap.
+      ...(ctx ? { cause: causeOfAutomationChain(ctx) } : {}),
+    })
+  );
   if (result.status === "moved") {
     await dispatchLifecycleTransition(result.transition.transitionId);
   }

@@ -20,6 +20,8 @@ export const en = {
   "session.stage": "Moves to the step",
   "session.completes": "Marks done",
   "session.withdraws": "Withdraws",
+  // The agent's own words for a withdrawal (untrusted text, drawn plain).
+  "session.retireReason": "Why",
   "session.outputs": "Outputs",
   "session.criteria": "What counts as done",
   "session.goal": "Files it into the goal",
@@ -87,7 +89,6 @@ export const en = {
   "read.loading": "Reading the request…",
   "read.signIn.title": "Signing you in",
   "read.signIn": "You’re signed out. Taking you to sign in…",
-  "read.retry": "Try again",
   "html.reading.label": "Read this change as",
   "html.reading.lines": "Lines",
   // One line on the one frame: the new page runs with no data door until it
@@ -233,7 +234,6 @@ export const en = {
   "pack.readFailed": "This pack’s items couldn’t be read",
   "pack.readFailedHint":
     "Nothing in it is shown as fine. The raw request is under Advanced.",
-  "pack.retry": "Try again",
   "object.hidden":
     "You can’t open this {obj}, so only what this request would set is shown.",
   "object.hiddenAny":
@@ -242,7 +242,6 @@ export const en = {
     "The rest of this {obj} couldn’t be read, so only what this request changes is shown.",
   "object.failedAny":
     "What this changes couldn’t be read, so only what this request changes is shown.",
-  "object.retry": "Try again",
   "object.now": "Now",
   "object.markAdd": "Added:",
   "object.markChange": "Changed:",
@@ -257,11 +256,28 @@ export const en = {
     "The document couldn’t be read, so only the parts this request changes are shown.",
   "doc.driftedRegion":
     "This part no longer reads as it did when it was asked, so it is shown on its own.",
+  // A document edit decided change by change (`document-hunks-model.ts`).
+  "hunk.label": "Change {i} of {n}",
+  "hunk.willApply": "Will apply",
+  "hunks.approveAll": "Approve all",
+  "hunks.rejectAll": "Reject all",
+  "hunks.approveSelected":
+    "{n, plural, one {Approve this change} other {Approve # selected}}",
+  "hunks.counts":
+    "{accepted} to apply · {rejected} left out · {undecided} to decide",
+  "hunks.decideRest":
+    "{n, plural, one {Decide the other change first, or approve all.} other {Decide the # other changes first, or approve all.}}",
+  "hunks.unexpressible":
+    "One of these changes can only be approved with the rest: approve all, or reject all.",
+  "hunks.allLeftOut":
+    "Every change is left out: reject all to close the request. Approve all would still apply them.",
   // The one line a decided document request shows (design §3.4).
   "decided.approvedByYou": "Approved by you",
   "decided.approvedBy": "Approved by {who}",
   "decided.approvedByRule": "Approved by a standing rule",
   "decided.approvedByYourRule": "Approved by your rule “{rule}”",
+  // Approved with some of its items left out (a board change's shapes).
+  "decided.kept": "Kept {kept} of {of}",
   "decided.undoRule": "Undo rule",
   "decided.editRule": "Edit rule",
   "decided.ruleUndone": "Rule taken back",
@@ -292,7 +308,7 @@ export const en = {
   "record.otherItem": "Another item (not named here)",
   // On the object, a request whose change draws nothing: its rows by name,
   // and its own page, never the verbs over an empty view.
-  "emptyChange.text": "This change can’t be drawn here.",
+  "emptyChange.text": "This change can’t be shown here.",
   "emptyChange.fields": "It changes: {fields}",
   "emptyChange.door": "See the request",
   "live.changed": "What changed",
@@ -329,9 +345,42 @@ export const en = {
   "playbook.start.invalid":
     "{when}: not a valid start, the step will not apply",
   "playbook.steps": "{n, plural, one {# step} other {# steps}}",
+  // A vault import reviewed in the order of the act (decision 99b638b1):
+  // its projects, its views, then its records, one step at a time.
+  "vault.steps": "Steps",
+  "vault.stepOf": "Step {n} of {total}",
+  "vault.step.records": "Records",
+  "vault.next": "Next",
+  "vault.projects.lead": "Tick the folders to make into projects.",
+  "vault.views.lead":
+    "Tick the views to make. Each lists what this import brings in, and the next import adds to it.",
+  "vault.signal.frontmatter": "Its note says it is a project",
+  "vault.signal.folder-note": "It has a folder note",
+  "vault.signal.folder": "Only its folder",
+  "vault.notes": "{n, plural, one {# note} other {# notes}}",
+  "vault.reuses": "Reuses the project {name}",
+  "vault.lists.kind": "Lists {kind}",
+  "vault.lists.folder": "Lists the folder {folder}",
+  "vault.lists.project": "Lists the project {project}",
+  "vault.records": "{n, plural, one {# record} other {# records}}",
+  "vault.projectLeftOut": "Its project is left out.",
+  // An import's review: its quality line, the count on Approve, and why a
+  // card was changed.
+  "import.quality.findings": "{n, plural, one {# finding} other {# findings}}",
+  "import.changedBy": "Why the import changed this",
+  "import.approveCount": "Approve {ticked} of {total}",
+  "vault.showAll": "Show all {n}",
+  // The confirm sheet an app opens in a popup (`sheet-model.ts`).
+  "confirmSheet.sentBack": "Your answer was sent back. This window closes.",
+  "confirmSheet.close": "You can close this window.",
+  "confirmSheet.changed": "This request changed; review it again.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
+  "confirmSheet.changed": "Cette demande a changé\u00a0: relisez-la.",
+  "confirmSheet.sentBack":
+    "Votre réponse a été renvoyée. Cette fenêtre se ferme.",
+  "confirmSheet.close": "Vous pouvez fermer cette fenêtre.",
   "deferredWrites.count":
     "{n, plural, one {# écriture} many {# d’écritures} other {# écritures}}",
   "deferredWrites.showAll":
@@ -343,6 +392,7 @@ export const fr: Catalog<typeof en> = {
   "session.stage": "Passe à l’étape",
   "session.completes": "Marque comme fait",
   "session.withdraws": "Retire",
+  "session.retireReason": "Pourquoi",
   "session.outputs": "Livrables",
   "session.criteria": "Ce qui compte comme fini",
   "session.goal": "La classe dans l’objectif",
@@ -407,7 +457,6 @@ export const fr: Catalog<typeof en> = {
   "read.loading": "Lecture de la demande…",
   "read.signIn.title": "Connexion",
   "read.signIn": "Votre compte n’est plus connecté. Ouverture de la connexion…",
-  "read.retry": "Réessayer",
   "html.reading.label": "Lire ce changement comme",
   "html.reading.lines": "Lignes",
   "html.afterNote":
@@ -548,7 +597,6 @@ export const fr: Catalog<typeof en> = {
   "pack.readFailed": "Les éléments de ce lot n’ont pas pu être lus",
   "pack.readFailedHint":
     "Rien n’y est présenté comme correct. La demande brute est sous Avancé.",
-  "pack.retry": "Réessayer",
   "object.hidden":
     "Vous ne pouvez pas ouvrir {objG, select, f {cette {obj}} m {{objV, select, yes {cet {obj}} other {ce {obj}}}} other {cet élément}} : seul ce que cette demande définirait est affiché.",
   "object.failed":
@@ -557,7 +605,6 @@ export const fr: Catalog<typeof en> = {
     "Vous ne pouvez pas ouvrir ce que cette demande modifie : seul ce qu’elle définirait est affiché.",
   "object.failedAny":
     "Ce que cette demande modifie n’a pas pu être lu : seul ce qu’elle change est affiché.",
-  "object.retry": "Réessayer",
   "object.now": "Maintenant",
   "object.markAdd": "Ajouté :",
   "object.markChange": "Modifié :",
@@ -572,10 +619,25 @@ export const fr: Catalog<typeof en> = {
     "Le document n’a pas pu être lu : seules les parties que cette demande modifie sont affichées.",
   "doc.driftedRegion":
     "Cette partie a changé depuis la demande : elle est affichée à part.",
+  "hunk.label": "Modification {i} sur {n}",
+  "hunk.willApply": "Sera appliquée",
+  "hunks.approveAll": "Tout approuver",
+  "hunks.rejectAll": "Tout rejeter",
+  "hunks.approveSelected":
+    "{n, plural, one {Approuver cette modification} other {Approuver les # sélectionnées}}",
+  "hunks.counts":
+    "{accepted} à appliquer · {rejected, plural, one {# laissée de côté} other {# laissées de côté}} · {undecided} à décider",
+  "hunks.decideRest":
+    "{n, plural, one {Décidez d’abord l’autre modification, ou approuvez tout.} other {Décidez d’abord les # autres modifications, ou approuvez tout.}}",
+  "hunks.unexpressible":
+    "L’une de ces modifications ne peut être approuvée qu’avec les autres\u00a0: approuvez tout, ou rejetez tout.",
+  "hunks.allLeftOut":
+    "Toutes les modifications sont laissées de côté\u00a0: rejetez tout pour clore la demande. Tout approuver les appliquerait quand même.",
   "decided.approvedByYou": "Approuvé par vous",
   "decided.approvedBy": "Approuvé par {who}",
   "decided.approvedByRule": "Approuvé par une règle permanente",
   "decided.approvedByYourRule": "Approuvé par votre règle «\u00a0{rule}\u00a0»",
+  "decided.kept": "{kept} sur {of} gardées",
   "decided.undoRule": "Annuler la règle",
   "decided.editRule": "Modifier la règle",
   "decided.ruleUndone": "Règle retirée",
@@ -629,6 +691,27 @@ export const fr: Catalog<typeof en> = {
   "playbook.start.invalid":
     "{when}\u00a0: démarrage invalide, l’étape ne s’appliquera pas",
   "playbook.steps": "{n, plural, one {# étape} other {# étapes}}",
+  "vault.steps": "Étapes",
+  "vault.stepOf": "Étape {n} sur {total}",
+  "vault.step.records": "Fiches",
+  "vault.next": "Suivant",
+  "vault.projects.lead": "Cochez les dossiers à transformer en projets.",
+  "vault.views.lead":
+    "Cochez les vues à créer. Chacune liste ce que cet import apporte, et le prochain import la complète.",
+  "vault.signal.frontmatter": "Sa note dit que c’est un projet",
+  "vault.signal.folder-note": "Il a une note de dossier",
+  "vault.signal.folder": "Seulement son dossier",
+  "vault.notes": "{n, plural, one {# note} other {# notes}}",
+  "vault.reuses": "Réutilise le projet {name}",
+  "vault.lists.kind": "Liste\u00a0: {kind}",
+  "vault.lists.folder": "Liste le dossier {folder}",
+  "vault.lists.project": "Liste le projet {project}",
+  "vault.records": "{n, plural, one {# fiche} other {# fiches}}",
+  "vault.projectLeftOut": "Son projet est laissé de côté.",
+  "import.quality.findings": "{n, plural, one {# constat} other {# constats}}",
+  "import.changedBy": "Pourquoi l’import a modifié cette fiche",
+  "import.approveCount": "Approuver {ticked} sur {total}",
+  "vault.showAll": "Tout afficher ({n})",
 };
 
 /** The catalog keys of a decided request's one-line outcome. */
@@ -666,7 +749,6 @@ export const alwaysEn = {
   "sheet.changeLater": "Change it later in Approvals",
   "sheet.loading": "Reading what this rule would cover…",
   "sheet.failed": "What this rule would cover couldn’t be read.",
-  "sheet.retry": "Try again",
   "sheet.none": "No standing rule fits this change. Decide it here.",
   "sheet.refused": "No rule can skip this: {sentence}",
   "never.trigger": "Always reject…",
@@ -698,7 +780,6 @@ export const alwaysFr: Catalog<typeof alwaysEn> = {
   "sheet.changeLater": "Modifiable ensuite dans Approbations",
   "sheet.loading": "Lecture de ce que cette règle couvrirait…",
   "sheet.failed": "Ce que cette règle couvrirait n’a pas pu être lu.",
-  "sheet.retry": "Réessayer",
   "sheet.none":
     "Aucune règle permanente ne convient à ce changement. Décidez-le ici.",
   "sheet.refused": "Aucune règle ne peut éviter ceci\u00a0: {sentence}",

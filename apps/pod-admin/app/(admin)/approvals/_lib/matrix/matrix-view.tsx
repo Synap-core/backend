@@ -25,12 +25,11 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import {
   AGENT_MATRIX_LIMITS,
-  MATRIX_MARKS,
+  matrixMarkMode,
   type AgentMatrix,
   type MatrixAgentRow,
   type MatrixMark,
 } from "@synap-core/types/agent-matrix";
-import { resolveMatrixMarkLabel } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../../lib/trpc";
 import { agentHref } from "../../../../../lib/console-nav";
 import { useT } from "../../../../../lib/i18n/locale-provider";
@@ -50,8 +49,8 @@ import {
 import { ResourceRowError } from "../../../components/resource-row";
 import { AgentList, PodDefaultLine } from "./agent-list";
 import { en, fr } from "./copy";
+import { VerdictMark } from "../../../components/verdict-mark";
 import { MatrixGrid } from "./matrix-grid";
-import { toneTextClass } from "./mark-tone";
 import { WhyDrawer, type WhyTarget } from "./why-drawer";
 
 const CATALOGS = { en, fr };
@@ -299,17 +298,8 @@ function Legend() {
       className="flex flex-wrap items-center gap-4 text-[12px] text-foreground/70"
     >
       {LEGEND.map((mark) => (
-        <li key={mark} className="flex items-center gap-1.5">
-          <span
-            aria-hidden
-            className={[
-              "text-[14px]",
-              toneTextClass(MATRIX_MARKS[mark].tone),
-            ].join(" ")}
-          >
-            {MATRIX_MARKS[mark].glyph}
-          </span>
-          {resolveMatrixMarkLabel(mark)}
+        <li key={mark}>
+          <VerdictMark mode={matrixMarkMode(mark)} />
         </li>
       ))}
       <li className="flex items-center gap-1.5">

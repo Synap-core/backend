@@ -105,6 +105,12 @@ const AGENT_COLUMN_NOT_OWNER_ACTOR = new Map<string, string>([
   // A log of what happened, not an owned object.
   ["events", "log: the actor of the event"],
   ["server_faults", "log: the caller of the failed request"],
+  // 0555: which principal posted a copy of a fact (corroboration); the copy's
+  // person is `user_id`, the agent is provenance of that copy.
+  [
+    "observation_key_copies",
+    "provenance: the agent whose copy of the fact was recorded",
+  ],
 ]);
 
 /** SQL names of every schema table with an `agent_user_id` column. */

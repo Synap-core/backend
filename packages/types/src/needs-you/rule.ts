@@ -214,6 +214,14 @@ export interface NeedsYouSlotFacts {
    * on the slot because an owed ask has exactly one person.
    */
   laterUntil?: unknown;
+  /**
+   * Filed PARKED (A4 check 3, `ExpectedOutput.parkedAt`): a routine question
+   * waiting on a machine fact. Still owed, in no list: no card, no push; the
+   * session read counts it ("N parked").
+   */
+  parkedAt?: unknown;
+  /** Folded under a head question of the same session (A5): `{ key }`. */
+  foldedInto?: unknown;
 }
 
 /** The session facts the rule reads, measured by the pod in one batched read. */
@@ -235,6 +243,15 @@ export interface NeedsYouSessionFacts {
    * activity clock stands in (an older reader).
    */
   lastAgentWorkAt?: Date | string | null;
+  /**
+   * The session's newest worker run ENDED (it said so, or it was replaced)
+   * and no runner of it is live (`sessionRunEnded`, the liveness read's
+   * runner facts; finding 6a5973e9). Working's clock then counts for nothing:
+   * the run's own closing posts, inside the window, are not an agent at
+   * work. A turn in flight still is. Absent = not measured (a reader that
+   * does not read the runners, the SQL twin): the window reading stands.
+   */
+  runEnded?: boolean;
   /** The floor for a session no agent has touched yet. */
   startedAt: Date | string | null;
   /**
@@ -353,7 +370,8 @@ export type NeedsYouSessionClass = "stopped" | "working" | "live";
 /**
  * Stopped (ended — the terminal set — or no agent evidence for 7 days, the
  * start counting as evidence), working (a turn in flight, or agent evidence
- * of work inside the working window), else live. A session with NO readable
+ * of work inside the working window unless the newest run ended:
+ * {@link needsYouAgentWorking}), else live. A session with NO readable
  * clock at all (no agent evidence and no start — a legacy row) is never
  * called stopped: an unreadable clock fails toward keeping, as `askFate` does.
  */
@@ -378,19 +396,25 @@ export function needsYouSessionClass(
 }
 
 /**
- * Working's clock alone: a turn in flight, or agent evidence of WORK inside
- * the working window (`lastAgentWorkAt`; absent = not measured, then the
+ * Working's clock alone: a turn in flight; else not while the newest run
+ * ended (`runEnded`, when measured); else agent evidence of WORK inside the
+ * working window (`lastAgentWorkAt`; absent = not measured, then the
  * activity clock stands in). THE answer to "is an agent at work on it" for
  * every reader that draws one: the rule above and the card's
- * `sessionUnitInput` (`agentAtWork`), so the two can never fork.
+ * `sessionUnitInput` (`agentAtWork`), so the two can never fork on the facts
+ * they are given.
  */
 export function needsYouAgentWorking(
-  session: Pick<NeedsYouSessionFacts, "turnInFlight" | "lastAgentWorkAt"> & {
+  session: Pick<
+    NeedsYouSessionFacts,
+    "turnInFlight" | "lastAgentWorkAt" | "runEnded"
+  > & {
     lastAgentActivityAt?: NeedsYouSessionFacts["lastAgentActivityAt"];
   },
   now: Date | number = Date.now()
 ): boolean {
   if (session.turnInFlight) return true;
+  if (session.runEnded === true) return false;
   const at = now instanceof Date ? now.getTime() : now;
   const work = timeOf(
     session.lastAgentWorkAt === undefined
@@ -398,6 +422,124 @@ export function needsYouAgentWorking(
       : session.lastAgentWorkAt
   );
   return work !== null && work >= at - NEEDS_YOU_WORKING_WINDOW_MS;
+}
+
+/** A slot still waiting on the person, by its plain facts (A5 fold). */
+function isStillAsked(o: {
+  owner?: unknown;
+  answer?: unknown;
+  retiredAt?: unknown;
+  status?: unknown;
+}): boolean {
+  return (
+    o.owner === "human" &&
+    o.answer === undefined &&
+    !o.retiredAt &&
+    o.status !== "done"
+  );
+}
+
+const foldKeyOf = (o: { foldedInto?: unknown }): string | null => {
+  const f = o.foldedInto as { key?: unknown } | null | undefined;
+  return f && typeof f.key === "string" && f.key ? f.key : null;
+};
+
+/**
+ * FOLDED AND HIDDEN (A5, lead decision 14 Dec): a question folded under a
+ * head (`foldedInto.key`) has no card while that head is still asked, nor
+ * while an EARLIER question folded under the same head is (the earliest
+ * becomes the head when the head closes: one card at a time, never auto-
+ * answered). Reads only the session's own slots; the SQL twin is
+ * `foldedHiddenSql` (@synap/database `needs-you-predicate.ts`).
+ */
+export function isFoldedHidden(
+  slot: {
+    foldedInto?: unknown;
+    owedSince?: unknown;
+    label?: unknown;
+  },
+  slots: ReadonlyArray<Record<string, unknown> | null | undefined>
+): boolean {
+  const head = foldKeyOf(slot);
+  if (!head) return false;
+  const since = typeof slot.owedSince === "string" ? slot.owedSince : "";
+  const label = typeof slot.label === "string" ? slot.label : "";
+  for (const o of slots) {
+    if (!o || o === slot || !isStillAsked(o)) continue;
+    if (o.key === head) return true;
+    if (foldKeyOf(o) !== head) continue;
+    const s = typeof o.owedSince === "string" ? o.owedSince : "";
+    const l = typeof o.label === "string" ? o.label : "";
+    if (s < since || (s === since && l < label)) return true;
+  }
+  return false;
+}
+
+/**
+ * How many folded questions wait behind THIS one (A5): the "+N more" a
+ * surface says on the current head, DERIVED from the session's slots (lead,
+ * 14 Dec: never stored, so a promoted head says it and an old one does not).
+ * A folded question waits behind its head while that head is still asked,
+ * else behind the earliest still-asked question folded under the same head.
+ * 0 for a slot that is not still asked or is itself hidden. Pure.
+ */
+export function foldedBehind(
+  slot: Record<string, unknown>,
+  slots: ReadonlyArray<Record<string, unknown> | null | undefined>
+): number {
+  if (!isStillAsked(slot) || isFoldedHidden(slot, slots)) return 0;
+  const all = slots.filter(
+    (o): o is Record<string, unknown> => !!o && isStillAsked(o)
+  );
+  const order = (a: Record<string, unknown>, b: Record<string, unknown>) => {
+    const sa = typeof a.owedSince === "string" ? a.owedSince : "";
+    const sb = typeof b.owedSince === "string" ? b.owedSince : "";
+    if (sa !== sb) return sa < sb ? -1 : 1;
+    const la = typeof a.label === "string" ? a.label : "";
+    const lb = typeof b.label === "string" ? b.label : "";
+    return la < lb ? -1 : la > lb ? 1 : 0;
+  };
+  let n = 0;
+  for (const f of all) {
+    const head = foldKeyOf(f);
+    if (!head || f === slot || !isFoldedHidden(f, slots)) continue;
+    const original = all.find((o) => o.key === head);
+    const behind =
+      original ?? all.filter((o) => foldKeyOf(o) === head).sort(order)[0];
+    if (behind === slot) n += 1;
+  }
+  return n;
+}
+
+/** The "+N more" line the owed projection adds to a head's `why` (A5). */
+const MORE_LINE_RE =
+  /\n*\+\d+ more questions? from this agent: open the session\.$/;
+
+/**
+ * `why` with the head's "+N more" line set to `n` (none at 0): the owed
+ * projection's, on read. Any line a client echoed back is replaced. Pure.
+ */
+export function withMoreLine(why: string | undefined, n: number): string {
+  const base = (why ?? "").replace(MORE_LINE_RE, "");
+  if (n <= 0) return base;
+  const line = `+${n} more ${n === 1 ? "question" : "questions"} from this agent: open the session.`;
+  return base ? `${base}\n\n${line}` : line;
+}
+
+/**
+ * `why` without a "+N more" line (review of #2014, F6): the line is derived
+ * on read, never stored, so a write that copied a card's `why` back drops it.
+ * `undefined` stays `undefined`; a `why` with no such line is returned as is.
+ * Pure.
+ */
+export function stripMoreLine<W extends string | undefined | null>(why: W): W {
+  if (typeof why !== "string" || !MORE_LINE_RE.test(why)) return why;
+  return why.replace(MORE_LINE_RE, "") as W;
+}
+
+/** Filed parked (A4 check 3): a non-empty `parkedAt` stamp. */
+export function isParked(slot: { parkedAt?: unknown }): boolean {
+  return typeof slot.parkedAt === "string" && slot.parkedAt.length > 0;
 }
 
 /**
@@ -414,6 +556,16 @@ export function classifyOwedAsk(
 ): NeedsYouSlotClass | null {
   if (!isOwed(slot, session.expectedOutputs)) return null;
   if (isPlannedSessionStatus(session.status)) return null;
+  // Parked (A4 check 3): owed, but no card until its fact or its lapse.
+  if (isParked(slot)) return null;
+  // Folded under an open head (A5): no card until it is the head.
+  if (
+    isFoldedHidden(
+      slot,
+      (session.expectedOutputs ?? []) as ReadonlyArray<Record<string, unknown>>
+    )
+  )
+    return null;
   if (!needsYouHasRealAsker(slot)) return "from_system";
   const at = now instanceof Date ? now.getTime() : now;
   // The person's own Later wins until its time, like a request's

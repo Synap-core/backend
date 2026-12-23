@@ -6,6 +6,8 @@
  *  - a fact a producer posts (`pr:` / `main:` / `job:`): `holdSettled`, over
  *    the owner's recorded facts; `ai:available`: `aiHoldMet`, over the pod's
  *    own availability reading;
+ *  - `template:<space>`: the pod's own reading, now, of whether that space is
+ *    current with its template;
  *  - another thing's move: {@link subjectWaitMet} (the hold-resume rule: a
  *    move after the wait began that `holdWokenBy` accepts, or the thing
  *    already stands where the wait wants it);
@@ -18,6 +20,7 @@
  * never "not met": an empty read and a missing one are different facts.
  */
 import {
+  UNTIL_TO_ENDED,
   holdWaitSlotMatches,
   holdWokenBy,
   parseHoldMovesRef,
@@ -62,10 +65,13 @@ export function subjectWaitMet(
   const ref = parseHoldMovesRef(until.moves);
   if (!ref) return null;
   const sinceMs = Date.parse(since);
+  const ended = until.to === UNTIL_TO_ENDED;
   const woke = log.find(
     (m) =>
       Date.parse(m.recordedAt) > sinceMs &&
-      holdWokenBy(until, { ...ref, to: m.to, category: m.category })
+      (ended
+        ? isTerminalLifecycleCategory(m.category as LifecycleCategory)
+        : holdWokenBy(until, { ...ref, to: m.to, category: m.category }))
   );
   if (woke) return { by: "moved", move: woke };
   const latest = log.at(-1);
@@ -79,7 +85,7 @@ function standsWhereWaitWants(
   until: { to?: string },
   latest: { to: string; category: string }
 ): boolean {
-  return until.to != null
+  return until.to != null && until.to !== UNTIL_TO_ENDED
     ? until.to === latest.to || until.to === latest.category
     : isTerminalLifecycleCategory(latest.category as LifecycleCategory);
 }
@@ -95,8 +101,10 @@ export interface WaitAnswerSession {
 /**
  * THE RULE of a wait on the person's answer: `answered` when the slot (its key
  * or label) of a session the wait's OWNER owns carries an answer by that owner
- * (a relayed answer is the person's words too); `ended` when that session
- * ended (closed, cancelled, failed) without one, or when the slot itself was
+ * (a relayed answer is the person's words too), or that owner's attestation
+ * ("I did this" on an act ask, `attestedAt`: the deed is the answer);
+ * `ended` when that session ended (closed, cancelled, failed) without one,
+ * or when the slot itself was
  * RETIRED without one (`retiredAt`: it closed on its own when its
  * `resolvesWhen` happened, it lapsed, its asker withdrew it, its parameter
  * arrived by another door), since nobody will answer it now; else null.
@@ -117,14 +125,19 @@ export function answerWaitMet(
         key?: unknown;
         label?: unknown;
         answer?: { answeredAt?: unknown; answeredBy?: unknown } | null;
+        attestedAt?: unknown;
+        attestedBy?: unknown;
         retiredAt?: unknown;
       }>)
     : [];
   const named = slots.filter((slot) => holdWaitSlotMatches(slot, slotName));
+  // The owner's "I did this" on an act ask (`attestedAt`) is its answer too.
   const answered = named.some(
     (slot) =>
-      typeof slot.answer?.answeredAt === "string" &&
-      slot.answer.answeredBy === session.userId
+      (typeof slot.answer?.answeredAt === "string" &&
+        slot.answer.answeredBy === session.userId) ||
+      (typeof slot.attestedAt === "string" &&
+        slot.attestedBy === session.userId)
   );
   if (answered) return "answered";
   // `!= null`, as the owed floor reads it (`isDeliverableOutstanding`).
@@ -179,6 +192,13 @@ export interface WaitFacts {
   session?: WaitAnswerSession | null;
   /** The proposal a `proposal:` names. */
   proposal?: WaitProposal | null;
+  /**
+   * Why the proposal a `moot:` names has nothing left to decide (a stable
+   * code), or null while it has.
+   */
+  moot?: string | null;
+  /** Is the space a `template:` names current with its template, now? */
+  templateCurrent?: boolean;
 }
 
 /** A Wait as the evaluator reads it (a `WaitRecord` is one). */
@@ -200,7 +220,9 @@ export type WaitMet =
   | { by: "ai" }
   | { by: "moved" | "stands"; move: WaitSubjectMove }
   | { by: "answered" | "ended" }
-  | { by: "decided" };
+  | { by: "decided" }
+  | { by: "moot"; reason: string }
+  | { by: "template" };
 
 function read<T>(value: T | undefined, name: keyof WaitFacts): T {
   if (value === undefined) {
@@ -262,6 +284,14 @@ export function waitMet(wait: WaitToJudge, facts: WaitFacts): WaitMet | null {
       );
       return met;
     }
+    case "moot": {
+      const reason = read(facts.moot, "moot");
+      return reason ? { by: "moot", reason } : null;
+    }
+    case "template":
+      return read(facts.templateCurrent, "templateCurrent")
+        ? { by: "template" }
+        : null;
     case "wait": {
       if (target.ref.kind === "answer") {
         const by = answerWaitMet(

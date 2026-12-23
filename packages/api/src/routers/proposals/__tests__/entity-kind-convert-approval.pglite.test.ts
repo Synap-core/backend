@@ -116,6 +116,7 @@ import {
   users,
   type db as DatabaseHandle,
   lifecycleTransitionOutbox,
+  eventOutbox,
 } from "@synap/database";
 import { registerEntityExecutors } from "../executors/entity.js";
 import { proposalExecRegistry } from "../execution-registry.js";
@@ -151,6 +152,7 @@ async function freshDb() {
   const client = new PGlite();
   for (const table of [
     lifecycleTransitionOutbox,
+    eventOutbox,
     entities,
     relations,
     entityFacets,

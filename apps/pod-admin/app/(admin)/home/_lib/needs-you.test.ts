@@ -93,9 +93,10 @@ describe("buildNeedsYou ok-collapse", () => {
       ],
     });
     expect(result.rows.map((r) => r.key)).toEqual(["review_backlog"]);
+    // Our line for a check that passes, never the server's sentence.
     expect(result.passing).toEqual([
-      { key: "stuck_runs", headline: "No stuck runs" },
-      { key: "failed_flows", headline: "No flow failed in the last 7 days" },
+      { key: "stuck_runs", headline: "No run is stuck" },
+      { key: "failed_flows", headline: "Nothing failed recently" },
     ]);
   });
 
@@ -122,7 +123,7 @@ describe("buildNeedsYou ok-collapse", () => {
 });
 
 describe("buildNeedsYou unknown and malformed sections", () => {
-  it("renders an unknown key with the server headline and no link", () => {
+  it("says an unknown key in one plain line, the server's words behind Details", () => {
     const { rows } = buildNeedsYou({
       sections: [section("brand_new_check", "degraded", {}, "Something new")],
     });
@@ -130,7 +131,8 @@ describe("buildNeedsYou unknown and malformed sections", () => {
       {
         key: "brand_new_check",
         tone: "degraded",
-        headline: "Something new",
+        headline: "A check needs a look",
+        details: "Something new",
         action: { kind: "none" },
         items: [],
       },
@@ -150,14 +152,15 @@ describe("buildNeedsYou unknown and malformed sections", () => {
     ]);
   });
 
-  it("falls back to the server headline, linked to the section's page, when its detail drifted", () => {
+  it("falls back to the plain line, linked to the section's page, when its detail drifted", () => {
     const { rows } = buildNeedsYou({
       sections: [
         section("review_backlog", "attention", { pending: "15" }, "15 pending"),
       ],
     });
     expect(rows[0]).toMatchObject({
-      headline: "15 pending",
+      headline: "A check needs a look",
+      details: "15 pending",
       action: {
         kind: "link",
         label: "Open requests",
@@ -172,7 +175,8 @@ describe("buildNeedsYou unknown and malformed sections", () => {
         section("quality_by_prompt_version", "attention", {}, "Quality dipped"),
       ],
     }).rows;
-    expect(row.headline).toBe("Quality dipped");
+    expect(row.headline).toBe("A check needs a look");
+    expect(row.details).toBe("Quality dipped");
     expect(row.action).toEqual({
       kind: "link",
       // The page's name mid-sentence, its acronym kept.
@@ -215,6 +219,34 @@ describe("the pod's resources (plan P3, G10)", () => {
   });
 });
 
+describe("no operator sentence on the face", () => {
+  const raw = "3 slug(s) held by more than one active profile row";
+
+  it("says a record-type finding plainly, the server's words behind Details", () => {
+    const [row] = buildNeedsYou({
+      sections: [section("schema_contract", "attention", {}, raw)],
+    }).rows;
+    expect(row.headline).toBe("Some built-in record types need a look");
+    expect(row.secondary).toBeUndefined();
+    expect(row.details).toBe(raw);
+  });
+
+  it("keeps a console error digest off the face", () => {
+    const [row] = buildNeedsYou({
+      sections: [
+        section(
+          "resources",
+          "attention",
+          { available: true, alerts: [], consoleRenderErrors: {} },
+          "The console is failing page renders, last error digest 3f9a1c2e"
+        ),
+      ],
+    }).rows;
+    expect(row.headline).toBe("Some pages of this console are failing to show");
+    expect(row.details).toContain("3f9a1c2e");
+  });
+});
+
 describe("buildNeedsYou link building", () => {
   it("sends the review backlog to Review with a plain headline", () => {
     const [row] = buildNeedsYou({ sections: [backlog] }).rows;
@@ -226,7 +258,7 @@ describe("buildNeedsYou link building", () => {
     });
   });
 
-  it("counts verbs not turned on and sends them to Marketplace → Tools (D5)", () => {
+  it("counts tools not turned on and sends them to Marketplace → Tools (D5)", () => {
     const [row] = buildNeedsYou({
       sections: [
         section("capabilities", "attention", {
@@ -235,10 +267,8 @@ describe("buildNeedsYou link building", () => {
         }),
       ],
     }).rows;
-    expect(row.headline).toBe("4 installed verbs not turned on");
-    expect(row.secondary).toBe(
-      "In 1 capability. Anything that calls them is refused until you turn them on."
-    );
+    expect(row.headline).toBe("4 installed tools are off");
+    expect(row.secondary).toBe("Nothing can use them until you turn them on.");
     expect(row.action).toEqual({
       kind: "link",
       label: "Turn on in Tools",
@@ -246,7 +276,7 @@ describe("buildNeedsYou link building", () => {
     });
   });
 
-  it("falls back to the server headline for an older pod's container count", () => {
+  it("keeps an older pod's container count behind Details", () => {
     const [row] = buildNeedsYou({
       sections: [
         section(
@@ -257,7 +287,8 @@ describe("buildNeedsYou link building", () => {
         ),
       ],
     }).rows;
-    expect(row.headline).toBe(
+    expect(row.headline).toBe("A check needs a look");
+    expect(row.details).toBe(
       "3 capability(ies) approved, 13 awaiting approval"
     );
   });
@@ -298,12 +329,13 @@ describe("buildNeedsYou link building", () => {
   });
 
   it("sends nobody to another app when a moved section's detail drifted", () => {
-    // `failed_flows` with no `failingFlows` falls back to the server headline,
+    // `failed_flows` with no `failingFlows` falls back to the plain line,
     // and no page here names its flows: no link, rather than another app.
     const [row] = buildNeedsYou({
       sections: [section("failed_flows", "degraded", {}, "Flows are failing")],
     }).rows;
-    expect(row.headline).toBe("Flows are failing");
+    expect(row.headline).toBe("A check needs a look");
+    expect(row.details).toBe("Flows are failing");
     expect(row.action).toEqual({ kind: "none" });
   });
 
@@ -449,10 +481,14 @@ describe("buildNeedsYou link building", () => {
   it("lets failing peers expand in place", () => {
     const [sync] = buildNeedsYou({
       sections: [],
-      syncErrors: [{ id: "peer/1", label: "Laptop", error: "x" }],
+      syncErrors: [
+        { id: "peer/1", label: "Laptop", error: "The peer did not answer." },
+      ],
     }).rows;
-    expect(sync.action).toEqual({ kind: "expand", label: "Show peers" });
-    expect(sync.items).toEqual([{ id: "peer/1", label: "Laptop", meta: "x" }]);
+    expect(sync.action).toEqual({ kind: "expand", label: "Show pods" });
+    expect(sync.items).toEqual([
+      { id: "peer/1", label: "Laptop", meta: "The peer did not answer." },
+    ]);
   });
 });
 

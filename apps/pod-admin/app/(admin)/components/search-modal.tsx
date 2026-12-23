@@ -22,9 +22,8 @@
  * itself. Selection lands on the receiver with `?focus=<id>` so it can scroll
  * the row into view + apply the temporary highlight ring. Two routes are
  * decided per row: a PENDING issuer is a decision and goes to Review, and a
- * workspace-scoped API key goes to `/workspaces/<id>?tab=api-keys&focus=<id>`
- * (the pod-wide Keys list skips workspace keys, so focusing one there would
- * show nothing).
+ * workspace-scoped API key goes to `/keys?space=<id>&focus=<id>`, the Keys
+ * list filtered to its space.
  *
  * A member only searches what they can open — proposals, in Review. The
  * other categories' reads are admin procedures and are never sent.
@@ -72,6 +71,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { useOpenHref } from "../../_lib/beside/beside-door";
+import type { DoorClick } from "../../_lib/beside/beside-model";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import {
   useEffect,
@@ -136,6 +137,7 @@ import {
 import { useDebounced } from "../../_lib/picker/picker";
 import { useConsoleRole } from "./side-nav-role";
 import type { ConsoleRole } from "../../../lib/route-policy";
+import { ResourceRowError } from "./resource-row";
 
 interface SearchModalProps {
   isOpen: boolean;
@@ -349,7 +351,8 @@ export function usePodSearch({
   // they authored (`scope-conditions.ts`), which is every proposal they may
   // already review. `null` would have meant pod-wide only.
   const proposalsQuery = trpc.proposals.list.useQuery(
-    { status: "all", limit: 100 },
+    // A result is a title and a status, never a body.
+    { status: "all", limit: 100, detail: "summary" },
     { enabled: can("proposal"), staleTime: 15_000 }
   );
 
@@ -683,6 +686,13 @@ export function usePodSearch({
 
 // ─── Component ─────────────────────────────────────────────────────
 
+/**
+ * @deprecated Use the one ⌘K bar: `@synap-core/react/command-bar`, or the
+ * `command-bar` renderer cell (decision 9974ccc7, founder 22 Dec 2026).
+ * Kept until its ideas move into the one bar; no new features here.
+ * It still opens as the fallback while the bar cell starts or when it failed
+ * (`_lib/command-bar/resolved-command-bar.tsx`).
+ */
 export function SearchModal({
   isOpen,
   onClose,
@@ -744,12 +754,13 @@ export function SearchModal({
   } = usePodSearch({ active: isOpen && !attached, query });
 
   const typed = query.trim();
+  const openHref = useOpenHref();
   const routes = useIntentRoutes({
     active: isOpen,
     query,
     attachment: attach.file,
     onGo: (href) => {
-      router.push(href);
+      openHref(href);
       onClose();
     },
     // Words typed while the note was being saved are not the note: kept.
@@ -776,11 +787,11 @@ export function SearchModal({
   const highlight = useRowHighlight(rows, typed);
   const activeIdx = highlight.activeIdx;
 
-  function take(row: IntentRow<SearchResult> | undefined) {
+  function take(row: IntentRow<SearchResult> | undefined, click?: DoorClick) {
     // While the bar listens or writes, nothing is taken.
     if (!row || listening || !canTake(row, settling)) return;
     if (row.kind === "find") {
-      router.push(row.result.href);
+      openHref(row.result.href, click);
       onClose();
     } else if (row.kind === "process" && row.how.act === "page") {
       router.push(processHref(role, row.process.id));
@@ -966,7 +977,7 @@ export function SearchModal({
                               id={optionId(idx)}
                               result={r}
                               active={idx === activeIdx}
-                              onSelect={() => take(rows[idx])}
+                              onSelect={(_, click) => take(rows[idx], click)}
                               onHover={() => highlight.hover(rows[idx]!)}
                             />
                           );
@@ -984,22 +995,16 @@ export function SearchModal({
             <RouteSaid routes={routes} onDoor={onClose} />
 
             {findFailed && (
-              <div
-                role="status"
-                className="flex items-center justify-between gap-3 border-t border-foreground/[0.06] px-4 py-2 text-[11px] text-foreground/75"
-              >
-                <span>
-                  {findErrored
-                    ? "Couldn’t search your objects."
-                    : `Couldn’t search: ${failedFind.join(", ")}.`}
-                </span>
-                <button
-                  type="button"
-                  className="underline underline-offset-2"
-                  onClick={retryFind}
-                >
-                  Retry
-                </button>
+              <div className="border-t border-foreground/[0.06] px-4 py-2">
+                <ResourceRowError
+                  compact
+                  message={
+                    findErrored
+                      ? "Couldn’t search your objects."
+                      : `Couldn’t search: ${failedFind.join(", ")}.`
+                  }
+                  onRetry={retryFind}
+                />
               </div>
             )}
 
@@ -1028,7 +1033,7 @@ export function SearchRow({
   id: string;
   result: SearchResult;
   active: boolean;
-  onSelect: (r: SearchResult) => void;
+  onSelect: (r: SearchResult, click: DoorClick) => void;
   onHover: () => void;
 }) {
   const meta = categoryMeta(result.category);
@@ -1041,7 +1046,7 @@ export function SearchRow({
       id={id}
       role="option"
       aria-selected={active}
-      onClick={() => onSelect(result)}
+      onClick={(click) => onSelect(result, click)}
       onMouseEnter={onHover}
       className={[
         "cursor-pointer",

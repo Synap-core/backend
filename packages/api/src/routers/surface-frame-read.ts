@@ -7,7 +7,8 @@
  * A host forwards each `window.synap.query(op, params)` of a frame here with
  * the surface the frame draws (`{kind:"cell", typeKey}`,
  * `{kind:"document", id}`, `{kind:"draft", draftId}` for the caller's own
- * unsaved draft, `{kind:"board", documentId}`, `{kind:"proposal",
+ * unsaved draft, `{kind:"board", documentId}`, `{kind:"room", channelId}`
+ * for a pod app's room of one conversation, `{kind:"proposal",
  * proposalId}` for a pending cell proposal run in review, or
  * `{kind:"cell-version", cellId, version}` for a kept version of a cell,
  * previewed) and its lens (`workspaceId`, used for a cell or a draft; a
@@ -36,6 +37,9 @@ export const frameReadInput = z.object({
     // A pod app's board (`<SynapBoard>`): the whiteboard view on this
     // document, read as the caller, answering only the board's read set.
     z.object({ kind: z.literal("board"), documentId: z.string().uuid() }),
+    // A pod app's room: ONE conversation, read as the caller, answering only
+    // the room's read set (each channel read pinned to this channel).
+    z.object({ kind: z.literal("room"), channelId: z.string().uuid() }),
     // A cell someone proposed, run in review: only the reads its pending
     // `cell/define` proposal declares, as the caller, who may see it.
     z.object({ kind: z.literal("proposal"), proposalId: z.string().uuid() }),
@@ -67,6 +71,14 @@ export const frameReadInput = z.object({
    */
   projectFilter: z.string().uuid().nullable().optional(),
   /**
+   * The host's POD-WIDE lens (frame contract 39): the command bar's host
+   * stamps it on `find.things` or `search.records` to read the viewer's whole
+   * floor instead of the page's space. Only `true` counts; any other surface
+   * or op, or with a project lens or filter, is refused (`cause.reasonCode:
+   * "FRAME_POD_LENS_REFUSED"`). A frame never sends it: its host does.
+   */
+  podWide: z.boolean().optional(),
+  /**
    * A review surface only (a proposal, a cell version): the viewer chose
    * "Run with my data" after the permissions card. Absent or false: the pod
    * serves no real row to a review frame (403, `cause.reasonCode:
@@ -93,6 +105,23 @@ const TRPC_CODE = {
   429: "TOO_MANY_REQUESTS",
 } as const;
 
+/**
+ * A refusal of the frame read door as the tRPC error its client gets: the
+ * HTTP class as `code`, the machine reason as `cause.reasonCode`, which the
+ * error formatter forwards as `data.reasonCode` (a frame host reads it,
+ * `cellBridgeErrorCode`: an undeclared read stays loud, never "not yours").
+ */
+export function frameReadTrpcError(err: FrameReadError): TRPCError {
+  return new TRPCError({
+    code: TRPC_CODE[err.status],
+    message: err.message,
+    cause: {
+      reasonCode: err.code,
+      ...(err.missing ? { missing: err.missing } : {}),
+    },
+  });
+}
+
 export const surfaceFrameReadRouter = router({
   frameRead: protectedProcedure
     .input(frameReadInput)
@@ -100,13 +129,7 @@ export const surfaceFrameReadRouter = router({
       try {
         return await frameRead(ctx, input);
       } catch (err) {
-        if (err instanceof FrameReadError) {
-          throw new TRPCError({
-            code: TRPC_CODE[err.status],
-            message: err.message,
-            cause: { reasonCode: err.code },
-          });
-        }
+        if (err instanceof FrameReadError) throw frameReadTrpcError(err);
         throw err;
       }
     }),

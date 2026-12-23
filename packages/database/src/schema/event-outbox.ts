@@ -50,13 +50,32 @@ export interface OwedEventPayload {
   /** The `events.source` (`api`, `intelligence`, `system`...). */
   source?: string | null;
   /**
+   * The fan-out's top-level `origin` (`side-effects.ts`): `sync` = a bulk
+   * mirror, which webhooks and most reactors skip and the matcher takes only
+   * for a rule that opts in. Absent = an ordinary write.
+   */
+  origin?: "sync" | "merge";
+  /**
    * `shadow` (plan E2): the door's older fire-and-forget emit still runs, so
    * the fan-out reaches the automation matcher alone (it dedupes on this
    * row's id) and every other reactor stays with the older emit. `full`:
    * this row is the only emit. Stored per row, so a row owed in shadow is
    * delivered in shadow whatever a later deploy says.
+   *
+   * `log` (W-b, lead decision 15 Dec): a fact the catalog keeps `reach:
+   * "log"`. Its delivery appends the ONE `events` row, retried like any
+   * other, and reaches NO reactor: no automation, webhook or fan-out. The
+   * one exception, named in events `owed-events.ts`: a message fact
+   * (`message.sent` / `message.received`) indexes its message for search.
+   *
+   * `signal` (plan decision E2): a `projection-signal` (sync progress, a
+   * refresh hint). No `events` row; the fan-out only. Merged per subject per
+   * minute: the minute's first signal is delivered inline, every later one
+   * folds into ONE trailing row due at the minute's end that carries the
+   * latest payload (`foldEventOutboxSignal`), so the final state is never
+   * dropped and a subject sees at most two deliveries a minute.
    */
-  delivery: "shadow" | "full";
+  delivery: "shadow" | "full" | "log" | "signal";
   /**
    * The request's write context at owe time that the reactors must act
    * under, recorded so the inline dispatch and a sweep retry act the SAME
@@ -67,6 +86,58 @@ export interface OwedEventPayload {
    */
   probe?: boolean;
   automationRun?: boolean;
+  /**
+   * The `events` row's first-class columns beyond the fact's own (an agent
+   * run's telemetry, 0131, and its request chain): stored at owe time so the
+   * ONE row the delivery appends carries them, inline or on a sweep. Absent
+   * for every fact that carries none.
+   */
+  columns?: OwedEventColumns;
+  /**
+   * An OBSERVATION's producer context (`dev.*` / `ci.*`, plan c9b5b7ac D5a),
+   * recorded at owe time for the same reason as the acting context above:
+   * its follow-up reactors run after the request is gone. `grant`: the
+   * posting key's grant, re-entered around the sweep it starts.
+   * `triggerProducerUserId`: who the automation trigger names as the
+   * causal-chain producer when it is not the acting agent (an automation
+   * step names its owner). `waitRef`: the Wait key the fact answers, in the
+   * one `until_ref` spelling. Absent on every other fact.
+   */
+  grant?: { scopes: unknown[]; clientId: string | null } | null;
+  triggerProducerUserId?: string | null;
+  /**
+   * How far the pod trusts the observation (`system` > `keyed` > `asserted`,
+   * 0555), derived by the observation writer: reactors may require a level.
+   */
+  trust?: string | null;
+  /** The observation's fact key (0555): the trigger hop fingerprints on it. */
+  factKey?: string | null;
+  waitRef?: string | null;
+  /**
+   * The space the FAN-OUT routes on (workspace-scoped automations) when it
+   * is not the fact's own space (`workspace_id`, the read floor of its
+   * `events` row): an owner-only record written from a space's lens names
+   * no space, and its trigger hop still routes on the lens (#2196). Absent =
+   * the row's `workspace_id`.
+   */
+  routeWorkspaceId?: string | null;
+}
+
+/** An agent run's telemetry columns on its `events` row (0131). */
+export interface OwedEventColumns {
+  isAgent?: boolean;
+  agentType?: string;
+  model?: string;
+  provider?: string;
+  costUsd?: number | null;
+  tokensIn?: number;
+  tokensOut?: number;
+  tokensTotal?: number;
+  latencyMs?: number;
+  toolCount?: number;
+  runStatus?: string;
+  finishReason?: string;
+  correlationId?: string;
 }
 
 export const eventOutbox = pgTable(

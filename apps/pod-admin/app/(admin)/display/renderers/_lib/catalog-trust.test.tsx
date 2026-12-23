@@ -4,7 +4,7 @@
  * Held when the signature paused installs, Not signed yet only on the exact
  * sentence the pod gives with no trust anchor; any other sentence (report
  * mode, a check that did not verify) shows with no mark. Also the card's
- * failed read: an error with Retry, never a mark.
+ * failed read: an error with Try again, never a mark.
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -122,7 +122,7 @@ describe("Signed means verified", () => {
 });
 
 describe("CatalogTrustBody", () => {
-  it("shows a failed read as an error with Retry, never a mark", () => {
+  it("shows a failed read as an error with Try again, never a mark", () => {
     const out = renderToStaticMarkup(
       <CatalogTrustBody state={{ kind: "failed", onRetry: () => {} }} />
     );

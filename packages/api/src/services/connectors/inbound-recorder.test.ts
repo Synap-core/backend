@@ -1,9 +1,9 @@
 /**
- * Focused test for the keystone additive fact write: `recordInboundMessage`
- * must append a `message.received` observation to the `events` log (via
- * `emitMessageObservation`) exactly when a NEW `messages` row lands, and must
- * NOT do so on an idempotent-conflict re-delivery (the `onConflictDoNothing`
- * no-op path).
+ * Focused test for the keystone fact: `recordInboundMessage` must OWE a
+ * `message.received` fact (via `oweMessageEvent`, in the insert's own
+ * transaction, W-b) exactly when a NEW `messages` row lands, then dispatch it
+ * after commit, and must NOT owe one on an idempotent-conflict re-delivery
+ * (the `onConflictDoNothing` no-op path).
  *
  * `db` and its collaborators are mocked so this exercises `recordInboundMessage`
  * itself without a real database.
@@ -12,7 +12,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const {
-  emitMessageObservation,
+  oweMessageEvent,
+  dispatchMessageEvent,
   emitSideEffects,
   getBossSend,
   channelsFindFirst,
@@ -46,10 +47,18 @@ const {
     },
     insert: vi.fn().mockReturnValue(insertChain),
     update: vi.fn().mockReturnValue(updateChain),
+    // The insert and its owed fact run in ONE transaction (W-b).
+    transaction: async (
+      fn: (tx: unknown) => Promise<unknown>
+    ): Promise<unknown> => fn(db),
   };
 
   return {
-    emitMessageObservation: vi.fn(),
+    oweMessageEvent: vi.fn(async (..._args: unknown[]) => ({
+      door: "outbox",
+      owed: "owed-1",
+    })),
+    dispatchMessageEvent: vi.fn(async (..._args: unknown[]) => undefined),
     emitSideEffects: vi.fn().mockResolvedValue(undefined),
     getBossSend: vi.fn().mockResolvedValue(undefined),
     channelsFindFirst,
@@ -89,11 +98,21 @@ vi.mock("@synap/database", async (importOriginal) => ({
     FAILED: "failed",
   },
   resolveIdentity: vi.fn(),
+  oweMessageEvent: (...args: unknown[]) => oweMessageEvent(...args),
+  dispatchMessageEvent: (...args: unknown[]) => dispatchMessageEvent(...args),
 }));
 
-vi.mock("@synap/events", () => ({
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: (...args: unknown[]) => emitSideEffects(...args),
   getBoss: () => ({ send: (...args: unknown[]) => getBossSend(...args) }),
+  // The fan-out fact is owed in the insert's transaction (W-b): faked here.
+  oweEvent: async (_tx: unknown, fact: { subjectType: string }) => ({
+    id: "owed-fact-1",
+    type: `${fact.subjectType}.owed`,
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 0,
 }));
 
 vi.mock("@synap/jobs/workers/inbound-attachment-worker.js", () => ({
@@ -133,11 +152,6 @@ vi.mock("@synap-core/core", async (importOriginal) => ({
   }),
 }));
 
-vi.mock("../../utils/emit-message-observation.js", () => ({
-  emitMessageObservation: (...args: unknown[]) =>
-    emitMessageObservation(...args),
-}));
-
 import { recordInboundMessage } from "./inbound-recorder.js";
 
 const EXISTING_CHANNEL = {
@@ -171,15 +185,24 @@ beforeEach(() => {
   updateChain.where.mockResolvedValue(undefined);
 });
 
-describe("recordInboundMessage — message.received observation", () => {
-  it("appends a message.received observation when a NEW message row is inserted", async () => {
+/** The fact args of the one owe (its second argument; the first is the tx). */
+const owedArgs = () =>
+  oweMessageEvent.mock.calls[0]![1] as {
+    data: Record<string, unknown>;
+    timestamp?: Date;
+    entityId?: string | null;
+  };
+
+describe("recordInboundMessage — message.received fact", () => {
+  it("owes a message.received fact in the insert's transaction when a NEW message row is inserted", async () => {
     insertChain.returning.mockResolvedValue([{ id: "msg-1" }]);
 
     const result = await recordInboundMessage({ ...BASE_ARGS });
 
     expect(result.recorded).toBe(true);
-    expect(emitMessageObservation).toHaveBeenCalledTimes(1);
-    expect(emitMessageObservation).toHaveBeenCalledWith(
+    expect(oweMessageEvent).toHaveBeenCalledTimes(1);
+    expect(oweMessageEvent).toHaveBeenCalledWith(
+      db,
       expect.objectContaining({
         type: "message.received",
         channelId: "chan-1",
@@ -187,9 +210,14 @@ describe("recordInboundMessage — message.received observation", () => {
         userId: "user-1",
       })
     );
+    // Delivered after commit.
+    expect(dispatchMessageEvent).toHaveBeenCalledWith({
+      door: "outbox",
+      owed: "owed-1",
+    });
 
-    // Never copies the message body into the observation's `data`.
-    const call = emitMessageObservation.mock.calls[0][0];
+    // Never copies the message body into the fact's `data`.
+    const call = owedArgs();
     expect(JSON.stringify(call.data)).not.toContain("hello there");
     // Stamps the fact with a real occurrence time (backfill-replay honesty).
     expect(call.timestamp).toBeInstanceOf(Date);
@@ -209,7 +237,7 @@ describe("recordInboundMessage — message.received observation", () => {
 
     await recordInboundMessage({ ...BASE_ARGS });
 
-    const call = emitMessageObservation.mock.calls[0][0];
+    const call = owedArgs();
     expect(call.entityId).toBeUndefined();
     expect(call.data.entityId).toBeUndefined();
   });
@@ -224,11 +252,11 @@ describe("recordInboundMessage — message.received observation", () => {
 
     await recordInboundMessage({ ...BASE_ARGS });
 
-    const call = emitMessageObservation.mock.calls[0][0];
+    const call = owedArgs();
     expect(call.entityId).toBe("ent-1");
   });
 
-  it("does NOT append an observation on an idempotent-conflict re-delivery", async () => {
+  it("does NOT owe a fact on an idempotent-conflict re-delivery", async () => {
     // onConflictDoNothing no-op → empty `.returning()` result.
     insertChain.returning.mockResolvedValue([]);
     // Re-SELECT of the surviving row (existing insert already claimed the hash).
@@ -237,6 +265,6 @@ describe("recordInboundMessage — message.received observation", () => {
     const result = await recordInboundMessage({ ...BASE_ARGS });
 
     expect(result.recorded).toBe(false);
-    expect(emitMessageObservation).not.toHaveBeenCalled();
+    expect(oweMessageEvent).not.toHaveBeenCalled();
   });
 });

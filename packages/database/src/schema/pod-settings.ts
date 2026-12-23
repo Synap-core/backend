@@ -19,6 +19,8 @@
  */
 import { pgTable, uuid, jsonb, timestamp } from "drizzle-orm/pg-core";
 import type { AiBillingInput } from "@synap-core/types/ai-availability";
+import type { PodPurpose } from "@synap-core/types/pod-purpose";
+import type { TranscriptionSetting } from "@synap-core/types/dictation";
 
 export interface PodIntelligenceDefaults {
   /**
@@ -242,10 +244,69 @@ export interface OfficialCatalogSignature {
  * signed-in pod admin (`apps.adminSetPolicy`), never by an agent or a key.
  */
 export interface PodAppsPolicySetting {
-  allowUnverified: boolean;
+  /**
+   * The switch before `mode` (kept, and still read: absent = `all`, false =
+   * `synap_only`). A pod that stored `mode` reads `mode`.
+   */
+  allowUnverified?: boolean;
+  /**
+   * Which apps members may connect (founder, 15 Dec 2026, decision
+   * 15a58e96): any app (`all`), Synap apps only (`synap_only`), or only the
+   * apps a pod admin approved for the whole pod (`approved_only`, which also
+   * covers self-registering MCP clients such as claude.ai, by redirect host).
+   * Absent: derived (`services/pod-app-policy.ts` `readPodAppPolicy`).
+   */
+  mode?: PodAppsMode;
+  /** Apps a pod admin approved for the whole pod. */
+  approved?: PodAppApproval[];
+  /**
+   * Apps a pod admin marked trusted (founder, 20 Dec 2026): a trusted app may
+   * send the person to the pod's own confirm sheet and hear the result. It
+   * never holds the approve verb; only a person's tap approves.
+   */
+  trusted?: PodAppTrust[];
   /** User id of the pod admin who last changed it. */
   changedBy: string;
   changedAt: string;
+}
+
+/**
+ * One app a pod admin marked trusted, per pod, revocable. Names the app by its
+ * exact OAuth `client_id` (never a redirect host). It holds only for the
+ * description document it was given on (`documentSha256`): a changed document
+ * makes trust lapse until an admin trusts it again.
+ */
+export interface PodAppTrust {
+  clientId: string;
+  documentSha256: string;
+  trustedBy: string;
+  trustedAt: string;
+}
+
+export type PodAppsMode = "all" | "synap_only" | "approved_only";
+
+/**
+ * One app approved for the whole pod: every member connects it with no
+ * consent screen, within `template` ∩ what that member may give ∩ their own
+ * spaces. Names the app by its OAuth `client_id`, or (a self-registering
+ * client, whose id is minted per registration) by the host its redirect URI
+ * points at.
+ */
+export interface PodAppApproval {
+  clientId: string | null;
+  redirectHost: string | null;
+  /** The name it gives itself, as text, when approved. */
+  name: string | null;
+  /** What it may do: grant permissions, held in each member's own spaces. */
+  template: { permissions: string[] };
+  /**
+   * sha256 of its description document when approved: a different document
+   * makes the approval lapse (the screen shows again) until an admin looks
+   * again. null for an app with no document (approved by redirect host).
+   */
+  documentSha256: string | null;
+  approvedBy: string;
+  approvedAt: string;
 }
 
 /**
@@ -372,13 +433,76 @@ export interface PresenceSensitivitySetting {
   changedAt: string;
 }
 
+/**
+ * Who handed this pod over, and when (founder, 15 Dec 2026, "Change the
+ * owner"): the old owner, now an admin who manages the pod for its owner.
+ * Written ONLY by `handOverPodOwnership` (services/pod-ownership-handover.ts),
+ * in the transaction that moves the ownership; read by "end managed service"
+ * (Lane D2) and pod admin's People page. Absent = never handed over.
+ */
+export interface PodManagedMark {
+  /** The old owner, now a pod admin. */
+  userId: string;
+  /** ISO time of the hand-over. */
+  since: string;
+  /** The owner it was handed to. */
+  ownerUserId: string;
+  /** The ownership invite that carried it. */
+  inviteId: string | null;
+}
+
 export interface PodSettingsBlob {
+  managedBy?: PodManagedMark;
+  /**
+   * What the pod is for (R4): personal, or a team pod for one company or
+   * project. Written ONLY by `setPodPurpose` (api services/pod-purpose), a
+   * pod admin's act in person; read by every connected AI through
+   * `podScopeText` (`@synap-core/types/pod-purpose`). Absent = not set.
+   */
+  purpose?: PodPurpose;
+  /**
+   * Run the needs-you projector (api `services/signals/attention-projection`).
+   * Absent = off.
+   */
+  needsYouProjection?: boolean;
+  /**
+   * The projector's last backfill, sweep and comparison with today's needs-you
+   * read (api `attention-projection/shadow.ts`). Counts, user and session ids
+   * only. An operator reads it here; clearing `backfilledAt` re-runs the
+   * backfill at the next tick.
+   */
+  needsYouShadow?: Record<string, unknown>;
   presence?: PresenceModeSetting;
   presenceSensitivity?: PresenceSensitivitySetting;
   machineDefaults?: PodMachineDefaults;
   podApps?: PodAppsPolicySetting;
+  /**
+   * A managed pod gave every member's Synap AI its default reach once
+   * (`backfillManagedPodSynapAiReach`, services/synap-ai-ceiling.ts): when,
+   * and how many were given it or kept their own. Absent = not run.
+   */
+  synapAiDefaultReach?: { backfilledAt: string; granted: number; kept: number };
+  /**
+   * One limit per AI (founder decision 5): the one-shot fold
+   * (`foldAgentLimitsIntoGrants`, utils/agent-limit.ts) stamped when every
+   * agent's rung 1 started reading its key grant, and which agents stay on
+   * their stored capabilities (their key grant reaches a write those refuse).
+   * Absent = not folded: rung 1 reads capabilities, as before.
+   */
+  agentLimitFold?: {
+    foldedAt: string;
+    folded: number;
+    heldByCapabilities: string[];
+    /** Agents whose rung 1 reads their key grant (judged; see agent-limit.ts). */
+    judged?: string[];
+  };
   intelligenceDefaults?: PodIntelligenceDefaults;
   proactiveDefaults?: PodProactiveDefaults;
+  /**
+   * The Pod Console theme file (`consoleTheme` router): the admin's own text,
+   * kept as written. pod-admin validates and re-serialises it on every read.
+   */
+  consoleTheme?: { css: string; updatedAt: string; updatedBy: string | null };
   catalogSyncStamps?: Record<string, CatalogSyncStamp>;
   /**
    * Search collection → the index version this pod last fully reindexed at
@@ -419,6 +543,14 @@ export interface PodSettingsBlob {
   onboardingMilestones?: OnboardingMilestonesSetting;
   onboardingMilestonesSync?: OnboardingMilestonesSync;
   /**
+   * The dictation engines' order and the cloud switch (WP6 S1): pointers to
+   * engines, never copies. Written only by a signed-in pod admin
+   * (`transcription.setSettings`, under a row lock); read through
+   * `readTranscriptionSettings` (`@synap-core/types/dictation`). Absent = no
+   * order, cloud allowed.
+   */
+  transcription?: TranscriptionSetting;
+  /**
    * The reactions compile pass's memory (api
    * `services/reactions/reaction-rules-compile.ts`): which rule row each
    * reaction produced, and whether the pass retired it — what tells the
@@ -426,6 +558,24 @@ export interface PodSettingsBlob {
    */
   reactionRules?: {
     rules: Record<string, { ruleId: string; retired?: true }>;
+  };
+  /**
+   * The owner's ask to switch hold-resume's evaluation off (jobs
+   * `workers/hold-resume.ts`, `holdResumeSwitch`): `off`, any case, asks it;
+   * it takes only once the pod went 7 days with no paused thing lacking a
+   * Wait. Anything else, or unset, keeps it on.
+   */
+  holdResumeEvaluation?: string;
+  /**
+   * The last change of {@link PodSettingsBlob.holdResumeEvaluation} through
+   * its door (api `services/waits/hold-resume-evaluation.ts`), written in the
+   * same update as the value.
+   */
+  holdResumeEvaluationChange?: {
+    by: string;
+    at: string;
+    from: "on" | "off";
+    to: "on" | "off";
   };
   [k: string]: unknown;
 }

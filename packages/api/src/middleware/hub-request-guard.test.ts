@@ -11,7 +11,11 @@ import { streamSSE } from "hono/streaming";
 import { toolUntimed } from "../routers/mcp/define-tool.js";
 import {
   classifyHubRestRequest,
+  DEADLINE_HEADER,
+  guardPolicy,
   hubRequestGuardMiddleware,
+  parseClientDeadlineMs,
+  requestBudgetMs,
   inFlightCount,
   REQUEST_TIMEOUT,
   resetHubInFlightForTests,
@@ -88,7 +92,7 @@ describe("hub request guard", () => {
     expect(took).toBeLessThan(350);
     // No internals: only the fixed fields.
     expect(Object.keys(body).sort()).toEqual(
-      ["code", "error", "message", "reasonCode", "timeoutMs"].sort()
+      ["code", "error", "message", "outcome", "reasonCode", "timeoutMs"].sort()
     );
   });
 
@@ -207,6 +211,13 @@ describe("what is exempt", () => {
     expect(classifyHubRestRequest("POST", "/api/hub/files/e1/transcribe")).toBe(
       "model"
     );
+    // A computer's waker: only its long-poll is untimed, its poll is guarded.
+    expect(
+      classifyHubRestRequest("GET", "/api/hub/computers/me/wakes/wait")
+    ).toBe("long_poll");
+    expect(
+      classifyHubRestRequest("GET", "/api/hub/computers/me/wakes")
+    ).toBeNull();
     // Ordinary requests are guarded; the method matters.
     expect(classifyHubRestRequest("GET", "/api/hub/events")).toBeNull();
     expect(classifyHubRestRequest("GET", "/api/hub/files")).toBeNull();
@@ -268,5 +279,53 @@ describe("what is exempt", () => {
     expect(await Promise.all(polls)).toEqual(["answered", "answered"]);
     delete process.env.SYNAP_HUB_REQUEST_TIMEOUT_MS;
     delete process.env.SYNAP_HUB_MAX_IN_FLIGHT_PER_KEY;
+  });
+});
+
+describe("the caller's deadline (X-Synap-Deadline-Ms)", () => {
+  beforeEach(() => {
+    resetHubInFlightForTests();
+    process.env.SYNAP_HUB_REQUEST_TIMEOUT_MS = "5000";
+  });
+  afterEach(() => {
+    delete process.env.SYNAP_HUB_REQUEST_TIMEOUT_MS;
+  });
+
+  it("parses a positive whole number of ms, capped; anything else is no deadline", () => {
+    expect(parseClientDeadlineMs("20000")).toBe(20_000);
+    expect(parseClientDeadlineMs(" 1500 ")).toBe(1_500);
+    expect(parseClientDeadlineMs("99999999")).toBe(10 * 60_000);
+    for (const bad of [undefined, null, "", "0", "-5", "1.5", "soon"])
+      expect(parseClientDeadlineMs(bad as string | undefined)).toBeNull();
+  });
+
+  it("a timed request answers before the caller's budget (less the reply margin); an untimed one stays untimed but hands its write the budget", () => {
+    const timed = guardPolicy(null);
+    expect(requestBudgetMs(timed, null)).toEqual({
+      guardMs: 5_000,
+      budgetMs: 5_000,
+    });
+    expect(requestBudgetMs(timed, 3_000)).toEqual({
+      guardMs: 2_000,
+      budgetMs: 2_000,
+    });
+    expect(requestBudgetMs(guardPolicy("model"), 3_000)).toEqual({
+      guardMs: null,
+      budgetMs: 2_000,
+    });
+    expect(requestBudgetMs(guardPolicy("model"), null)).toEqual({
+      guardMs: null,
+      budgetMs: null,
+    });
+  });
+
+  it("on Hub REST the header shortens the timeout: 503 before the caller gives up, not at 5 s", async () => {
+    const started = Date.now();
+    const res = await app(gate()).request("/api/hub/slow", {
+      headers: { "x-test-key": "k1", [DEADLINE_HEADER]: "1200" },
+    });
+    expect(res.status).toBe(503);
+    expect(((await res.json()) as { timeoutMs: number }).timeoutMs).toBe(200);
+    expect(Date.now() - started).toBeLessThan(380);
   });
 });

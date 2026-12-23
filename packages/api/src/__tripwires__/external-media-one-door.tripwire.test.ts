@@ -21,8 +21,10 @@ import { stripComments } from "../../../../scripts/strip-comments.mjs";
  * `acquireMediaBytes` with `as: copy`, as the two media copies do).
  *
  *   fetcher = an exported async function PARSED from the fetcher modules
- *             (remote-fetch.ts, fetch-image.ts, fetch-video.ts,
- *             acquire-media-bytes.ts: never a hand list; `export async
+ *             (remote-fetch.ts, fetch-video.ts, acquire-media-bytes.ts:
+ *             never a hand list; `fetch-image.ts` left the list when its dead
+ *             `fetchExternalImage` was deleted: it holds image bounds and
+ *             types only, no fetcher; `export async
  *             function f` and `export const f = async ...`), or any value import
  *             (static, re-export or dynamic) of one of those module paths, so
  *             `import * as rf` and `import { fetchGuardedBytes as g }` are
@@ -45,7 +47,7 @@ import { stripComments } from "../../../../scripts/strip-comments.mjs";
  *     that shape and would not have been flagged; the pre-change inbound
  *     runner, one file, IS flagged when its old text is scanned);
  *   - only static text: a fetcher reached by a computed name, `eval`, a
- *     string-built import path, or a module outside the four fetcher modules
+ *     string-built import path, or a module outside the three fetcher modules
  *     (a raw `fetch()` + `storage.upload`) is invisible;
  *   - a BARREL re-export alias across files: `export { fetchGuardedBytes as
  *     grab } from "./remote-fetch.js"` in an index, `grab` imported from that
@@ -54,6 +56,7 @@ import { stripComments } from "../../../../scripts/strip-comments.mjs";
  *   - fetch in file A, store in file B (the granularity above);
  *   - a BACKTICK dynamic import (`import(\`./remote-fetch.js\`)`): the
  *     module pattern reads quoted paths only;
+ *   - a fetcher ADDED back to `fetch-image.ts` (no longer a fetcher module);
  *   - a raw `safePublicFetch` / `webGet` and a raw `storage.upload` (neither
  *     is a fetcher nor in the store pattern): `services/library/page-html.ts`
  *     (:51, a page's HTML) and `services/library/light-read-deps.ts` (:140,
@@ -79,7 +82,6 @@ const SRC = join(process.cwd(), "src");
 const MEDIA_COPY = join(SRC, "services", "media-copy");
 const FETCHER_MODULES = [
   "remote-fetch",
-  "fetch-image",
   "fetch-video",
   "acquire-media-bytes",
 ] as const;
@@ -175,7 +177,7 @@ describe("tripwire G2: outside media enter through one door", () => {
     expect(names).toEqual(
       expect.arrayContaining([
         "fetchGuardedBytes",
-        "fetchExternalImage",
+        "openGuardedMedia",
         "fetchExternalVideoToSink",
         "acquireMediaBytes",
       ])
@@ -196,8 +198,8 @@ export function sync() {}`)
     const aliased = `import { fetchGuardedBytes as grab } from "../media-copy/remote-fetch.js";
       const got = await grab(url, opts);
       await storeDocumentFromBuffer({ buffer: got.bytes });`;
-    const namespaced = `import * as rf from "../media-copy/fetch-image.js";
-      await rf.fetchExternalImage(url);
+    const namespaced = `import * as rf from "../media-copy/fetch-video.js";
+      await rf.fetchExternalVideoToSink(url, sink, opts);
       await storage.uploadStream(key, body, {});`;
     expect(flags(aliased)).toBe(true);
     expect(flags(namespaced)).toBe(true);

@@ -146,6 +146,9 @@ x-backend-env: &backend-env
   # here at it; empty = the engine is off and the pdf.* verbs say so.
   # STIRLING_URL set by hand points at an engine elsewhere (operator config).
   STIRLING_URL: ${STIRLING_URL:-${SYNAP_PDF_ENGINE:+http://stirling-pdf:8080}}
+  # UI lab pod marker (`isLabPod()`): written only by the control plane's lab
+  # provisioning (see env.schema). Empty = a normal pod.
+  SYNAP_LAB_POD: ${SYNAP_LAB_POD:-}
   # Library reads & media copies. Empty = the code's default (shared-utils
   # envInt): video copy 1 GiB, 4 light reads at once, 60-min job expiry,
   # 200 AI / billed reads per person per 24h.
@@ -545,6 +548,9 @@ services:
       # enforce (default) | report-only | off. Rollback: set it to off and
       # restart this container.
       POD_ADMIN_FRAME_CSP: ${POD_ADMIN_FRAME_CSP:-enforce}
+      # Origins that may frame the console besides itself, space-separated.
+      # Empty = the Hub (https://hub.synap.live).
+      POD_ADMIN_FRAME_ANCESTORS: ${POD_ADMIN_FRAME_ANCESTORS:-}
     # The console never takes more than this from the pod's host; above it the
     # kernel stops the console alone (restart: always brings it back) and the
     # backend keeps running. POD_ADMIN_MEM_LIMIT in deploy/.env raises it.
@@ -729,6 +735,14 @@ services:
     # the founder's pod an unbounded events read planned in 134-530 ms on a
     # fresh connection and no statistic showed it. A statistic, not sizing:
     # it changes no memory and no plan.
+    # pg_stat_statements.max: how many statements it keeps (default 5000).
+    # On the founder's pod the 5000 were full and 763 deallocations evicted
+    # ~5% each in 10 days (measured 17 Dec 2026), so an hourly or daily
+    # statement was gone before a window closed and could not be measured.
+    # About 0.4 KB of shared memory per entry (PG 15 pgssEntry, inferred):
+    # 20000 costs ~8 MB, beside shared_buffers in GB. Its query texts live
+    # in a file in pg_stat_tmp (12 MB at 5000 there), not in memory. A
+    # postmaster setting: it applies when the update recreates Postgres.
     command:
       [
         "postgres",
@@ -738,6 +752,8 @@ services:
         "shared_preload_libraries=timescaledb,pg_stat_statements",
         "-c",
         "pg_stat_statements.track_planning=on",
+        "-c",
+        "pg_stat_statements.max=20000",
       ]
     volumes:
       - postgres_data:/home/postgres/pgdata

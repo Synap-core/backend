@@ -289,15 +289,19 @@ await db.select().from(eventsTable).where(eq(eventsTable.id, id)).limit(1);`,
       ).toHaveLength(1);
     });
 
-    it("counts a constant SQL bound, not a correlated one; ignores a DELETE", () => {
+    it("counts a constant SQL bound, not a correlated one or the clock; ignores a DELETE", () => {
       const tpl = (bound: string) =>
         `${IMPORTS}const p = drizzleSql\`EXISTS (SELECT 1 FROM events e WHERE e.subject_id = \${id} AND ${bound})\`;`;
-      expect(
-        sitesIn(
-          tpl("e.timestamp >= now() - interval '1 day'"),
-          "events-unbounded"
-        )
-      ).toHaveLength(0);
+      // The clock is no constant to the planner: every chunk is planned and
+      // dropped only at startup (176 ms against 1.2 ms bound by a parameter,
+      // founder's pod, 19 Dec 2026).
+      for (const clock of [
+        "e.timestamp >= now() - interval '1 day'",
+        "e.timestamp >= NOW() - (${days}::int * interval '1 day')",
+        "e.timestamp > current_timestamp - interval '1 hour'",
+        "e.timestamp >= (now() - make_interval(days => 7))",
+      ])
+        expect(sitesIn(tpl(clock), "events-unbounded"), clock).toHaveLength(1);
       expect(
         sitesIn(tpl("e.timestamp >= ${since}"), "events-unbounded")
       ).toHaveLength(0);
@@ -316,6 +320,207 @@ await db.select().from(eventsTable).where(eq(eventsTable.id, id)).limit(1);`,
           "events-unbounded"
         )
       ).toHaveLength(0);
+    });
+  });
+
+  describe("events-unbounded: the clock in every form (backend#2251 review)", () => {
+    const tpl = (bound: string) =>
+      `${IMPORTS}const p = drizzleSql\`EXISTS (SELECT 1 FROM events e WHERE e.subject_id = \${id} AND ${bound})\`;`;
+    const chain = (bound: string) =>
+      `${IMPORTS}await db.select({ s: events.id }).from(events).where(and(eq(events.subjectId, id), ${bound}));`;
+    const at = (src: string) => sitesIn(src, "events-unbounded");
+
+    // Each of these read the clock, so TimescaleDB plans every chunk. Under
+    // the detector of main 2a68a20b every one of them was counted as bounded.
+    const CLOCK_FORMS = [
+      // 1. the reversed form
+      "now() - interval '1 day' < e.timestamp",
+      "(now() - interval '1 day') <= e.timestamp",
+      "date_trunc('day', now()) <= e.timestamp",
+      // 2. nested parentheses
+      "e.timestamp >= ((now() - interval '1 day'))",
+      "e.timestamp >= (((now()) - interval '1 day'))",
+      // 3. a clock inside a function, or the quoted spelling
+      "e.timestamp >= date_trunc('day', now())",
+      "e.timestamp >= date_trunc('day', now() AT TIME ZONE 'UTC') - interval '2 day'",
+      "e.timestamp >= greatest(now() - interval '1 day', ${floor})",
+      "e.timestamp >= greatest(${floor}, now() - interval '1 day')",
+      "e.timestamp >= coalesce(${since}, now())",
+      "e.timestamp >= 'now'::timestamptz - interval '1 day'",
+      "e.timestamp >= ('now'::timestamptz - interval '1 day')",
+      // the other quoted special values the clock pattern lists
+      "e.timestamp >= 'today'::date",
+      "e.timestamp >= date_trunc('day', 'tomorrow'::timestamptz)",
+      "'yesterday'::timestamptz <= e.timestamp",
+    ];
+    it.each(CLOCK_FORMS)("flags a clock bound: %s", (bound) => {
+      expect(at(tpl(bound)), bound).toHaveLength(1);
+    });
+
+    it("flags every clock spelling, bare or wrapped", () => {
+      for (const clock of [
+        "now()",
+        "current_timestamp",
+        "CURRENT_TIMESTAMP(3)",
+        "localtimestamp",
+        "clock_timestamp()",
+        "statement_timestamp()",
+        "transaction_timestamp()",
+        "current_date",
+      ]) {
+        expect(at(tpl(`e.timestamp >= ${clock}`)), clock).toHaveLength(1);
+        expect(
+          at(tpl(`e.timestamp >= date_trunc('day', ${clock})`)),
+          clock
+        ).toHaveLength(1);
+        expect(at(tpl(`${clock} <= e.timestamp`)), clock).toHaveLength(1);
+      }
+    });
+
+    it("flags a quoted 'now' bound written in a drizzle chain", () => {
+      expect(
+        at(
+          chain(
+            "drizzleSql`timestamp >= 'now'::timestamptz - interval '1 day'`"
+          )
+        )
+      ).toHaveLength(1);
+    });
+
+    it("does NOT flag a constant bound, in any of those shapes", () => {
+      for (const bound of [
+        "e.timestamp >= ${since}",
+        "${since} <= e.timestamp",
+        "${since} < e.timestamp",
+        "(${since}) <= e.timestamp",
+        "e.timestamp >= ((${since}))",
+        "e.timestamp >= date_trunc('day', ${since}::timestamptz)",
+        "e.timestamp >= date_trunc('day', '2026-01-01'::timestamptz)",
+        "e.timestamp >= greatest(${a}, ${b})",
+        "date_trunc('day', ${since}) <= e.timestamp",
+        // the clock on ANOTHER clause is not the bound's operand
+        "e.timestamp >= ${since} AND e.created_at < now()",
+        "now() > e.created_at AND e.timestamp >= ${since}",
+      ])
+        expect(at(tpl(bound)), bound).toHaveLength(0);
+      expect(at(chain("gte(events.timestamp, since)"))).toHaveLength(0);
+      expect(
+        at(chain("drizzleSql`timestamp >= '2026-01-01'::timestamptz`"))
+      ).toHaveLength(0);
+    });
+
+    // The blind spots read-patterns.mjs's header lists, pinned as they are
+    // today: each one reads the clock, yet is counted as bounded. Closing one
+    // turns its line red here: then move it out of the header's "does NOT
+    // see" list and into CLOCK_FORMS.
+    it("the stated blind spots are still counted as bounded (header (a), (b), (c), OR)", () => {
+      const blind: Array<[string, string]> = [
+        [
+          "(a) a clock in a drizzle chain",
+          chain("gte(events.timestamp, drizzleSql`now() - interval '1 day'`)"),
+        ],
+        [
+          "(a) a clock in a chained template",
+          chain("drizzleSql`${events.timestamp} >= now() - interval '1 day'`"),
+        ],
+        [
+          "(b) a clock held in a TS variable",
+          `${IMPORTS}const cutoff = drizzleSql\`now() - interval '1 day'\`;\nconst p = drizzleSql\`EXISTS (SELECT 1 FROM events e WHERE e.subject_id = \${id} AND e.timestamp >= \${cutoff})\`;`,
+        ],
+        [
+          "(c) pg_catalog.now()",
+          tpl("e.timestamp >= pg_catalog.now() - interval '1 day'"),
+        ],
+        [
+          "(c) CAST('now' AS timestamptz)",
+          tpl("e.timestamp >= CAST('now' AS timestamptz) - interval '1 day'"),
+        ],
+        [
+          "a constant bound on one side of OR",
+          tpl("(e.timestamp >= ${since} OR e.type = 'x')"),
+        ],
+      ];
+      for (const [name, src] of blind) expect(at(src), name).toHaveLength(0);
+    });
+
+    it("does NOT flag now() on a column that is not the events hypertable", () => {
+      const other = (where: string) =>
+        `${IMPORTS}const p = drizzleSql\`SELECT 1 FROM focus_sessions fs WHERE ${where}\`;`;
+      for (const where of [
+        "fs.created_at >= now() - interval '1 day'",
+        "now() - interval '1 day' < fs.created_at",
+        "fs.created_at >= date_trunc('day', now())",
+        "fs.timestamp >= ((now() - interval '1 day'))",
+      ])
+        expect(at(other(where)), where).toHaveLength(0);
+    });
+
+    it("flags a clock hidden in a CASE branch, in both directions", () => {
+      for (const bound of [
+        "e.timestamp >= CASE WHEN ${x} THEN ${a} ELSE now() END",
+        "e.timestamp >= CASE WHEN ${x} THEN now() ELSE ${a} END",
+        "e.timestamp >= CASE WHEN ${x} THEN ${a} ELSE (CASE WHEN ${y} THEN ${b} ELSE now() END) END",
+        "CASE WHEN ${x} THEN ${a} ELSE now() END <= e.timestamp",
+        "CASE WHEN ${x} THEN now() ELSE ${a} END < e.timestamp",
+      ])
+        expect(at(tpl(bound)), bound).toHaveLength(1);
+      // a CASE of constants, with a clock on ANOTHER clause, is a bound
+      for (const bound of [
+        "e.timestamp >= CASE WHEN ${x} THEN ${a} ELSE ${b} END AND e.created_at < now()",
+        "CASE WHEN ${x} THEN ${a} ELSE ${b} END <= e.timestamp",
+      ])
+        expect(at(tpl(bound)), bound).toHaveLength(0);
+    });
+
+    it("an apostrophe or a now() inside a SQL comment changes nothing", () => {
+      const sql = (body: string) =>
+        `${IMPORTS}const p = drizzleSql\`SELECT 1 FROM events e WHERE e.subject_id = \${id}\n AND ${body}\`;`;
+      for (const body of [
+        // quote parity: the apostrophe must not swallow the later now()
+        "e.timestamp >= ${since} -- don't widen\n AND e.created_at < now()",
+        "e.timestamp >= ${since} /* don't */ AND e.created_at < now()",
+        // a comment that names the old clock bound
+        "e.timestamp >= ${since} -- was now() - interval '1 day'",
+        "e.timestamp >= ${since} /* was now() */",
+        "e.timestamp >= /* was now() */ ${since}",
+        // the reverse direction
+        "e.created_at < now() AND -- don't\n ${since} <= e.timestamp",
+        "e.created_at < now() AND /* don't */ ${since} <= e.timestamp",
+        "-- now() was here\n ${since} <= e.timestamp",
+      ])
+        expect(at(sql(body)), body).toHaveLength(0);
+      // a comment does not hide a real clock bound
+      for (const body of [
+        "e.timestamp >= now() -- ok\n - interval '1 day'",
+        "e.timestamp >= /* c */ now() - interval '1 day'",
+        "now() /* don't */ - interval '1 day' < e.timestamp",
+      ])
+        expect(at(sql(body)), body).toHaveLength(1);
+    });
+
+    it("a constant bound ends at GROUP / ORDER / LIMIT / HAVING", () => {
+      for (const tail of [
+        "GROUP BY date_trunc('day', now())",
+        "ORDER BY now()",
+        "LIMIT greatest(1, extract(epoch from now())::int)",
+        "GROUP BY 1 HAVING max(e.created_at) < now()",
+      ])
+        expect(
+          at(
+            `${IMPORTS}const p = drizzleSql\`SELECT 1 FROM events e WHERE e.subject_id = \${id} AND e.timestamp >= \${since} ${tail}\`;`
+          ),
+          tail
+        ).toHaveLength(0);
+    });
+
+    it("sees the genuine site the old detector missed (summarizeAgentRuns' nested date_trunc bound)", () => {
+      const src = `${IMPORTS}const q = \`
+        SELECT 1 FROM events
+        WHERE type = 'x' AND user_id = $1
+          AND timestamp >= ((date_trunc('day', now() AT TIME ZONE 'UTC')
+                             - make_interval(days => $2::int - 1)) AT TIME ZONE 'UTC')\${wsClause}
+        GROUP BY 1\`;`;
+      expect(at(src)).toHaveLength(1);
     });
   });
 
@@ -363,9 +568,70 @@ const ended = drizzleSql\`EXISTS (
           "key-cast-to-text"
         )
       ).toHaveLength(1);
+    });
+
+    // 22 Dec 2026: `.from(links).innerJoin(focusSessions, <pk::text = link
+    // column>)` probes the JOINED table by a cast key, a scan of every session
+    // per probe (the parent-session read: 43 ms, 0.1 ms as a key probe).
+    it("flags a join that probes focus_sessions by its key cast to text", () => {
+      const n = (code: string) =>
+        sitesIn(`${IMPORTS}${code}`, "key-cast-to-text").length;
+      expect(
+        n(
+          "q.from(links).innerJoin(focusSessions, eq(drizzleSql`${focusSessions.id}::text`, links.fromId));"
+        )
+      ).toBe(1);
+      expect(
+        n(
+          "q.from(links).innerJoin(focusSessions, drizzleSql`${links.fromId} = ${focusSessions.id}::text`);"
+        )
+      ).toBe(1);
+      // The condition written in a `const`, resolved in its own scope: a
+      // fixed `join` in another function does not hide the bad one.
+      expect(
+        n(`function a() {
+  const join = eq(focusSessions.id, uuidFromTextSql(drizzleSql\`\${links.fromId}\`));
+  return q.from(links).innerJoin(focusSessions, join);
+}
+function b() {
+  const join = eq(drizzleSql\`\${focusSessions.id}::text\`, links.toId);
+  return q.from(links).innerJoin(focusSessions, join);
+}`)
+      ).toBe(1);
+      expect(
+        n(
+          "const u = drizzleSql`SELECT 1 FROM ${links} JOIN ${focusSessions} ON ${focusSessions.id}::text = ${links.fromId} WHERE 1 = 1`;"
+        )
+      ).toBe(1);
+    });
+
+    it("passes the key-probe fix and a cast on the DRIVING table", () => {
+      const n = (code: string) =>
+        sitesIn(`${IMPORTS}${code}`, "key-cast-to-text").length;
+      expect(
+        n(
+          "q.from(links).innerJoin(focusSessions, eq(focusSessions.id, uuidFromTextSql(drizzleSql`${links.fromId}`)));"
+        )
+      ).toBe(0);
+      expect(
+        n(
+          "const u = drizzleSql`SELECT 1 FROM ${links} JOIN ${focusSessions} ON ${focusSessions.id} = ${uuidFromTextSql(drizzleSql`${links.fromId}`)}`;"
+        )
+      ).toBe(0);
+      // `links` is probed by its own (from_type, from_id) index here.
+      expect(
+        n(
+          "q.from(focusSessions).innerJoin(links, eq(links.fromId, drizzleSql`${focusSessions.id}::text`));"
+        )
+      ).toBe(0);
+    });
+
+    // Scope, measured: only focus_sessions (JOINED_KEY_CAST_TABLES). The same
+    // join into a small table (tools, skills, …) is not reported.
+    it("does not report a joined-key cast on a table outside the scope", () => {
       expect(
         sitesIn(
-          `${IMPORTS}q.innerJoin(focusSessions, eq(drizzleSql\`\${focusSessions.id}::text\`, links.fromId));`,
+          `${IMPORTS}q.from(links).innerJoin(tools, eq(drizzleSql\`\${tools.id}::text\`, links.toId));`,
           "key-cast-to-text"
         )
       ).toHaveLength(0);
@@ -819,7 +1085,9 @@ const FIXED: Array<{
 
 /** One real offender per pattern the scan must keep seeing (fix it: pin another). */
 const KNOWN_POSITIVE: Record<ReadPattern, string> = {
-  "events-unbounded": "packages/database/src/repositories/event-repository.ts",
+  // event-repository.ts was the pin until the events read door (batch B1) moved
+  // its readers; hold-resume.ts is the last batch's (E), so it stays.
+  "events-unbounded": "packages/jobs/src/workers/hold-resume.ts",
   // session-interactions.ts was the pin until backend#1381 fixed it (now in FIXED).
   "key-cast-to-text":
     "packages/api/src/services/diagnose/automation-dispatch.ts",
@@ -827,9 +1095,11 @@ const KNOWN_POSITIVE: Record<ReadPattern, string> = {
     "packages/database/src/repositories/proposal-repository.ts",
   // The room load is the one justified reader of `working_state` (a marker).
   "document-working-state": "packages/realtime/src/yjs-server.ts",
-  // Correct by luck: proposal_snoozes has no `id` (allowlisted with why).
+  // Correct by luck: focus_sessions has no `session_id` (allowlisted with
+  // why). expire-lapsed-proposals.ts was the pin until its Later read became
+  // a join (fix/access-refusals-lifetime).
   "subquery-unqualified-column":
-    "packages/api/src/services/proposals/expire-lapsed-proposals.ts",
+    "packages/jobs/src/utils/automation-parent-settle.ts",
 };
 
 describe("read-patterns: the scan reaches the tree (non-vacuity)", () => {

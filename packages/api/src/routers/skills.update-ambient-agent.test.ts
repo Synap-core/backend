@@ -31,6 +31,8 @@ vi.mock("@synap/database", async (importOriginal) => {
       },
     }),
     query: { skills: { findFirst: async () => h.existing } },
+    // A write and its owed fact share one transaction (durable events).
+    transaction: async (fn: (tx: unknown) => unknown) => fn(db),
   };
   return { ...actual, db, getDb: async () => db };
 });
@@ -45,6 +47,13 @@ vi.mock("../utils/audit-log.js", () => ({ auditLog: () => undefined }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: () => undefined,
+  oweEvent: async () => ({
+    id: "owed-1",
+    at: new Date(),
+    type: "x",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 1,
 }));
 vi.mock("../services/skills/template-skills.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -100,7 +109,12 @@ describe("skills.update — agent body rewrite without agentUserId in the input"
     );
 
     expect(h.permCalls).toHaveLength(1);
-    expect(h.permCalls[0]).toMatchObject({ agentUserId: AGENT });
+    // Asked to hold the edit; this stub grants it anyway, and the write still
+    // never leaves unreviewed words approved.
+    expect(h.permCalls[0]).toMatchObject({
+      agentUserId: AGENT,
+      forcePropose: true,
+    });
     expect(h.sets).toHaveLength(1);
     expect(h.sets[0]).toMatchObject({
       body: "# rewritten by an agent",

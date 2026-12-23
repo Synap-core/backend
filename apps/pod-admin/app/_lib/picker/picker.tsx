@@ -304,6 +304,7 @@ export function PickerRow({
   name,
   meta,
   tag,
+  tags,
   onPress,
   rowRef,
 }: {
@@ -313,6 +314,11 @@ export function PickerRow({
   meta: string;
   /** A short mark at the row's end (e.g. "Suggested"). */
   tag?: string;
+  /**
+   * Several short marks at the row's end, in order, after `tag` (the Look
+   * picker's "Suggested" and "Current" on one row). Empty strings are dropped.
+   */
+  tags?: readonly string[];
   onPress: () => void;
   rowRef?: (el: HTMLButtonElement | null) => void;
 }) {
@@ -339,6 +345,13 @@ export function PickerRow({
         <span className="truncate text-tiny text-foreground/65">{meta}</span>
       </span>
       {tag && <span className="text-tiny text-primary">{tag}</span>}
+      {tags?.map((mark) =>
+        mark ? (
+          <span key={mark} className="text-tiny text-primary">
+            {mark}
+          </span>
+        ) : null
+      )}
       {selected && (
         <Check
           className="h-4 w-4 shrink-0 text-primary"

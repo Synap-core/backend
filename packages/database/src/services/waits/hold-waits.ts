@@ -14,13 +14,22 @@
  *  2. THE REVIEW WAIT, when the hold has a `reviewBy`: `until
  *     date:<reviewBy>`, `then: notify` (`signal: review_due`). It fires once,
  *     at review time; the resume Wait goes on waiting.
+ *  3. THE WAKE WAIT, when a session's hold asked to wake its agent (`wake`,
+ *     wave "One wake door"): `until focus_session:<id>` reaches `active`,
+ *     `then: wake_session` (the api's handler calls `wakeSessionHolder` under
+ *     the key `hold-resume-wake:<transition that recorded the hold>`). Its own
+ *     origin ({@link HOLD_WAKE_WAIT_ORIGIN}): it fires when the pause has
+ *     ENDED, which a hold's Wait reads as `left_pause`. The same safety lapse
+ *     as the resume Wait, nothing on its lapse. Durable: a crash after the
+ *     resume commits leaves it waiting, and the next fact or the safety net
+ *     fires it (the resume follow-up's wake was at most once).
  *
- * Both: `since` = the hold's `since` (the look-back reads facts against it),
- * `origin` = `hold`, owner = the move's person; a role's pause is its own
- * (`subject_part` = `facet:<id>`). A hold with NO `until` makes no Wait at
- * all: nothing resumes it, and its review stays the status watcher's (which
- * reads `reviewBy` off the hold, as today), so a reaper's `stale` writes no
- * row.
+ * All: `since` = the hold's `since` (the look-back reads facts against it),
+ * `origin` = `hold` (the wake Wait: `hold_wake`), owner = the move's person; a
+ * role's pause is its own (`subject_part` = `facet:<id>`). A hold with NO
+ * `until` makes no Wait at all: nothing resumes it, and its review stays the
+ * status watcher's (which reads `reviewBy` off the hold, as today), so a
+ * reaper's `stale` writes no row.
  *
  * {@link bindHoldWaits} runs inside every pause door's transaction, just
  * before the transitions are owed (`applyStatusMove`, `setSessionStatus`,
@@ -77,8 +86,27 @@ type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 const DAY_MS = 86_400_000;
 
-/** The `origin` of every Wait a hold makes. */
+/** The `origin` of every Wait a hold makes, but its wake. */
 export const HOLD_WAIT_ORIGIN = "hold";
+
+/**
+ * The `origin` of a hold's WAKE Wait (see the header): judged by its effect,
+ * never against the hold, since it fires once the pause is over.
+ */
+export const HOLD_WAKE_WAIT_ORIGIN = "hold_wake";
+
+/** The key a hold's wake runs under: one resume of one pause, one wake. */
+export function holdWakeKey(holdTransitionId: string): string {
+  return `hold-resume-wake:${holdTransitionId}`;
+}
+
+/** Does this hold ask to wake the agent working its session (`hold.wake`)? */
+function holdWakes(
+  subjectType: string,
+  hold: Pick<RecordedHold, "wake">
+): boolean {
+  return subjectType === "focus_session" && hold.wake === true;
+}
 
 /**
  * How long a resume Wait waits before it says "still waiting" and ends: a
@@ -117,6 +145,8 @@ export interface HoldWaitSubject {
   userId: string;
   workspaceId: string | null;
   cause?: TransitionCause | null;
+  /** The transition that recorded the hold: its wake's key. */
+  holdTransitionId?: string | null;
 }
 
 /** A role's pause waits as a part of its entity (`subject_part`). */
@@ -130,6 +160,8 @@ export function holdWaitPart(
 export interface HoldWaitInputs {
   resume: CreateWaitInput;
   review: CreateWaitInput | null;
+  /** A session's hold with `wake` (and the transition that recorded it). */
+  wake: CreateWaitInput | null;
 }
 
 const validDate = (iso: string | null | undefined): Date | null => {
@@ -171,6 +203,9 @@ export function holdWaitInputs(
     origin: HOLD_WAIT_ORIGIN,
   };
   const reviewBy = validDate(hold.reviewBy);
+  const safetyLapse = new Date(
+    since.getTime() + HOLD_RESUME_SAFETY_LAPSE_DAYS * DAY_MS
+  );
   return {
     resume: {
       ...base,
@@ -180,9 +215,7 @@ export function holdWaitInputs(
           ? "regrade_gate"
           : "resume",
       },
-      lapsesAt: new Date(
-        since.getTime() + HOLD_RESUME_SAFETY_LAPSE_DAYS * DAY_MS
-      ),
+      lapsesAt: safetyLapse,
       onLapse: HOLD_STILL_WAITING_SIGNAL,
     },
     review: reviewBy
@@ -194,13 +227,45 @@ export function holdWaitInputs(
           onLapse: null,
         }
       : null,
+    wake:
+      subject.holdTransitionId && holdWakes(subject.subjectType, hold)
+        ? {
+            ...base,
+            origin: HOLD_WAKE_WAIT_ORIGIN,
+            until: {
+              moves: `focus_session:${subject.subjectId}`,
+              to: "active",
+            },
+            then: {
+              kind: "wake_session",
+              params: {
+                idempotencyKey: holdWakeKey(subject.holdTransitionId),
+                // What the woken agent is told it waited on, and what the
+                // handler reads to say what ended a dev hold.
+                hold: {
+                  on: hold.on,
+                  ref: hold.ref ?? null,
+                  reason: hold.reason ?? null,
+                  until,
+                  since: hold.since,
+                },
+              },
+            },
+            lapsesAt: safetyLapse,
+            onLapse: null,
+          }
+        : null,
   };
 }
 
 const sameTime = (a: Date | null, b: Date | null | undefined) =>
   (a?.getTime() ?? null) === (b?.getTime() ?? null);
 
-/** Is this Wait the one this input makes (same until, effect, since, lapse)? */
+/**
+ * Is this Wait the one this input makes (same until, effect, since, lapse,
+ * and operation key: a re-hold keeps `since` and `until` but is another
+ * pause's wake)?
+ */
 function waitIsInput(wait: WaitRecord, input: CreateWaitInput): boolean {
   const until = waitUntilOf(input.until);
   return (
@@ -208,6 +273,7 @@ function waitIsInput(wait: WaitRecord, input: CreateWaitInput): boolean {
     wait.untilRef === until.ref &&
     wait.untilTo === until.to &&
     wait.then.kind === input.then.kind &&
+    wait.then.params?.idempotencyKey === input.then.params?.idempotencyKey &&
     sameTime(wait.since, input.since) &&
     sameTime(wait.lapsesAt, input.lapsesAt)
   );
@@ -278,6 +344,8 @@ interface Bound {
   /** The resume Wait's id and the review Wait's, when bound. */
   waitId: string | null;
   reviewWaitId: string | null;
+  /** The wake Wait's id (not stamped on the hold: judged by its effect). */
+  wake: string | null;
   created: number;
   /** Waits that already stood (any state: an ended review is not raised twice). */
   existed: number;
@@ -313,15 +381,17 @@ async function bindOne(
   const bound: Bound = {
     waitId: null,
     reviewWaitId: null,
+    wake: null,
     created: 0,
     existed: 0,
     invalid: [],
   };
   const kept = new Set<string>();
-  const plan: Array<["waitId" | "reviewWaitId", CreateWaitInput]> = [
+  const plan: Array<["waitId" | "reviewWaitId" | "wake", CreateWaitInput]> = [
     ["waitId", made.resume],
   ];
   if (made.review) plan.push(["reviewWaitId", made.review]);
+  if (made.wake) plan.push(["wake", made.wake]);
   const same = new Map<string, WaitRecord>();
   for (const [key, input] of plan) {
     const hit =
@@ -363,7 +433,55 @@ async function bindOne(
   return bound;
 }
 
-/** The hold Waits of these things, in any state, in one read (the subject index). */
+/**
+ * A hold a door already bound (its Waits' ids are on it) that asks to wake:
+ * only its missing wake Wait is made (a pause bound before the wake Wait
+ * existed). Its other Waits are never read again here, so a live resume Wait
+ * is never cancelled by a re-bind. Null when the hold makes no wake Wait.
+ */
+async function bindWakeOnly(
+  tx: Db | Tx,
+  subject: HoldWaitSubject,
+  hold: RecordedHold,
+  known: readonly WaitRecord[],
+  now: Date
+): Promise<Bound | null> {
+  const wake = holdWaitInputs(subject, hold)?.wake;
+  if (!wake) return null;
+  const bound: Bound = {
+    waitId: hold.waitId ?? null,
+    reviewWaitId: hold.reviewWaitId ?? null,
+    wake: null,
+    created: 0,
+    existed: 0,
+    invalid: [],
+  };
+  const hit = known.find(
+    (w) =>
+      w.origin === HOLD_WAKE_WAIT_ORIGIN &&
+      w.subjectType === subject.subjectType &&
+      w.subjectId === subject.subjectId &&
+      waitIsInput(w, wake)
+  );
+  if (hit) {
+    bound.wake = hit.id;
+    bound.existed++;
+    return bound;
+  }
+  const r = await createWait(tx, wake, now);
+  if (r.status === "invalid") bound.invalid.push(r.message);
+  else {
+    bound.wake = r.wait.id;
+    if (r.status === "created") bound.created++;
+    else bound.existed++;
+  }
+  return bound;
+}
+
+/**
+ * The hold Waits of these things (the wake Wait included, so a new pause
+ * cancels the old pause's), in any state, in one read (the subject index).
+ */
 async function holdWaitsOf(
   tx: Db | Tx,
   subjects: ReadonlyArray<{
@@ -383,7 +501,7 @@ async function holdWaitsOf(
       and(
         inArray(waits.subjectType, types),
         inArray(waits.subjectId, ids),
-        eq(waits.origin, HOLD_WAIT_ORIGIN)
+        inArray(waits.origin, [HOLD_WAIT_ORIGIN, HOLD_WAKE_WAIT_ORIGIN])
       )
     );
   return rows
@@ -447,8 +565,10 @@ export async function lockHeldSubject(
         .where(eq(playbookRuns.id, subject.subjectId))
         .for("update");
       return;
+    // A proposal, a slot or a link (links plan L3) never pauses.
     case "proposal":
     case "slot":
+    case "link":
       return;
   }
 }
@@ -487,6 +607,7 @@ export async function bindHoldWaits(
         userId: t.userId,
         workspaceId: t.workspaceId ?? null,
         cause: t.cause ?? null,
+        holdTransitionId: t.transitionId,
       },
       t.hold,
       known,
@@ -553,19 +674,52 @@ export async function holdsWithoutWaits(
   const unbound: CurrentHold[] = [];
   const ended: CurrentHold[] = [];
   for (const h of live) {
-    const part = holdWaitPart(h.facetId);
-    const resume = known.filter(
-      (w) =>
-        w.subjectType === h.subjectType &&
-        w.subjectId === h.subjectId &&
-        w.subjectPart === part &&
-        w.then.kind !== HOLD_REVIEW_SIGNAL.kind &&
-        holdStillWaits(h, w) === "same"
-    );
+    const resume = resumeWaitsOfHold(h, known);
     if (resume.some((w) => w.state === "waiting")) continue;
     (resume.length > 0 ? ended : unbound).push(h);
   }
   return { withUntil: live.length, unbound, ended };
+}
+
+/** A hold's resume Waits (any state) among `known`, by the evaluator's own rule. */
+function resumeWaitsOfHold(
+  h: CurrentHold,
+  known: readonly WaitRecord[]
+): WaitRecord[] {
+  const part = holdWaitPart(h.facetId);
+  return known.filter(
+    (w) =>
+      w.subjectType === h.subjectType &&
+      w.subjectId === h.subjectId &&
+      w.subjectPart === part &&
+      w.origin === HOLD_WAIT_ORIGIN &&
+      w.then.kind !== HOLD_REVIEW_SIGNAL.kind &&
+      holdStillWaits(h, w) === "same"
+  );
+}
+
+/**
+ * Each hold's WAITING resume Wait, by transition id, in one read (the
+ * subject index), matched by the evaluator's own rule ({@link
+ * holdStillWaits}): a hold that carries no `waitId` (recorded before W2 and
+ * backfilled, or bound late) is found by `since` and `until`. A hold with
+ * none waiting is absent. hold-resume reads it so a Wait-served hold is
+ * never resumed or graded beside its Wait unclaimed (W-off).
+ */
+export async function waitingResumeWaitsOf(
+  db: Db | Tx,
+  holds: readonly CurrentHold[]
+): Promise<Map<string, WaitRecord>> {
+  const out = new Map<string, WaitRecord>();
+  if (holds.length === 0) return out;
+  const known = await holdWaitsOf(db, holds);
+  for (const h of holds) {
+    const waiting = resumeWaitsOfHold(h, known).find(
+      (w) => w.state === "waiting"
+    );
+    if (waiting) out.set(h.transitionId, waiting);
+  }
+  return out;
 }
 
 export interface HoldWaitBackfillCounts {
@@ -623,31 +777,31 @@ export async function backfillHoldWaits(
       // the thing since. Under the thing's own lock, the hold that stands now
       // is read again; one that is not the listed one, or that a door already
       // bound, is left alone (binding a stale hold would cancel the live
-      // hold's Waits).
+      // hold's Waits). A bound hold that asks to wake gains only the wake
+      // Wait a pause bound before the wake Wait existed lacks (its resume no
+      // longer wakes by itself); its own Waits are left as they are.
       await lockHeldSubject(tx, h);
       const [standing] = await listHolds(tx, { subjects: [h] }, now);
       if (
         !standing ||
         standing.transitionId !== h.transitionId ||
-        standing.hold.waitId ||
-        standing.hold.reviewWaitId
+        ((standing.hold.waitId || standing.hold.reviewWaitId) &&
+          !holdWakes(standing.subjectType, standing.hold))
       ) {
         return "moved" as const;
       }
       const known = await holdWaitsOf(tx, [h]);
-      return bindOne(
-        tx,
-        {
-          subjectType: h.subjectType,
-          subjectId: h.subjectId,
-          facetId: h.facetId,
-          userId: h.userId,
-          workspaceId: h.workspaceId,
-        },
-        h.hold,
-        known,
-        now
-      );
+      const subject: HoldWaitSubject = {
+        subjectType: h.subjectType,
+        subjectId: h.subjectId,
+        facetId: h.facetId,
+        userId: h.userId,
+        workspaceId: h.workspaceId,
+        holdTransitionId: h.transitionId,
+      };
+      return standing.hold.waitId || standing.hold.reviewWaitId
+        ? bindWakeOnly(tx, subject, standing.hold, known, now)
+        : bindOne(tx, subject, h.hold, known, now);
     });
     if (bound === "moved") {
       moved++;

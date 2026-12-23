@@ -206,6 +206,11 @@ describe("external-agent executor — dispatch through the stored binding", () =
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // The column's default (`state = 'active'`): the fixture's DDL emits
+    // none, and every reader of these links reads live rows only (L7a).
+    await h.client!.exec(
+      `alter table links alter column state set default 'active'`
+    );
     // A question's slot write binds its Wait (A6): `waits` and `events`.
     await h.client!.exec(pgliteWaitsDdl());
     await q(

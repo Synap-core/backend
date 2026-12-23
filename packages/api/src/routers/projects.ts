@@ -6,6 +6,7 @@
  */
 
 import { z } from "zod";
+import { hostedOnSchema } from "../services/projects/hosted-on.js";
 import { router, podProcedure, podAdminProcedure } from "../trpc.js";
 import {
   projects,
@@ -31,7 +32,7 @@ import {
 } from "../schemas/visual-identity.js";
 import { checkPermissionOrPropose } from "../utils/permission-check.js";
 import { auditLog } from "../utils/audit-log.js";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { paginatedInput, buildPaginatedResponse } from "../utils/pagination.js";
 import { ownerPrivateVisibleWhere } from "../utils/user-visible-where.js";
 import { projectMemberBranch } from "../access/project-visibility.js";
@@ -46,6 +47,10 @@ import { createProjectGoverned } from "../services/projects/create-project.js";
 import { readAdminProjectList } from "../services/projects/admin-list.js";
 import { updateProjectGoverned } from "../services/projects/update-project.js";
 import { deleteProjectGoverned } from "../services/projects/delete-project.js";
+import {
+  familyFields,
+  readProjectFamilies,
+} from "../services/projects/project-parent.js";
 import { fileEntitiesGoverned } from "../services/projects/file-entities.js";
 import {
   listProjectOutputs,
@@ -193,8 +198,15 @@ export const projectsRouter = router({
         items.map((p) => p.id),
         ctx.userId
       );
+      const families = await readProjectFamilies(
+        items.map((p) => p.id),
+        ctx.userId
+      );
       const withSubject = items.map((p) => ({
         ...p,
+        // Its parent project and its direct sub-projects, each only when the
+        // reader can see it ({id, name, status}).
+        ...familyFields(families.get(p.id)),
         subject: subjects.get(p.id) ?? null,
         // Additive: the CLOSED rollup category the free-text `phase` maps onto,
         // resolved from the project's own copied stages. Sent from here so a
@@ -285,8 +297,13 @@ export const projectsRouter = router({
         usedWorkspaceIds,
         ctx.userId
       );
+      const family = (await readProjectFamilies([project.id], ctx.userId)).get(
+        project.id
+      );
       return {
         project,
+        // Same two fields `list` carries.
+        ...familyFields(family),
         subject: subjects.get(project.id) ?? null,
         // Same additive rollup field `list` carries — see there.
         phaseCategory: resolveProjectPhaseCategory(
@@ -529,6 +546,11 @@ export const projectsRouter = router({
          */
         usedWorkspaceIds: z.array(z.string().uuid()).max(50).optional(),
         /**
+         * The project this one sits inside. The caller must be able to edit it;
+         * at most 4 levels. The link gives nobody access.
+         */
+        parentProjectId: z.string().uuid().optional(),
+        /**
          * Agent gravity evidence: existing entity ids that would belong to this
          * project. Below the pod's evidence count (`governance.project_evidence_min`,
          * caller-visible ids) an AGENT's create is filed for review, marked;
@@ -568,6 +590,7 @@ export const projectsRouter = router({
         icon: input.icon,
         homeWorkspaceId: input.homeWorkspaceId,
         usedWorkspaceIds: input.usedWorkspaceIds,
+        parentProjectId: input.parentProjectId,
         evidenceEntityIds: input.evidenceEntityIds,
         ...(input.reasoning ? { reasoning: input.reasoning } : {}),
       });
@@ -673,8 +696,19 @@ export const projectsRouter = router({
          * clears it; omitted = untouched. Governed with the rest of the patch.
          */
         mainGoalId: z.string().uuid().nullable().optional(),
+        /**
+         * The project this one sits inside. `null` clears it; omitted =
+         * untouched. No loops, at most 4 levels; it gives nobody access.
+         */
+        parentProjectId: z.string().uuid().nullable().optional(),
         settings: z.record(z.string(), z.unknown()).optional(),
         metadata: z.record(z.string(), z.unknown()).optional(),
+        /**
+         * The link to the project that lives in another pod (a team pod):
+         * `metadata.hostedOn`, merged so no other key is lost. `null` removes
+         * it; omitted = untouched. A pointer, never a copy (`hosted-on.ts`).
+         */
+        hostedOn: hostedOnSchema.nullable().optional(),
         /**
          * WHY this change, in the caller's words — shown to the reviewer when
          * the gate files a proposal. Not part of the patch: never stored on the
@@ -834,40 +868,55 @@ export const projectsRouter = router({
         return { status: "proposed" as const, proposalId: perm.proposalId };
       }
 
-      const result = await setProjectAutomationMembership({
-        db,
-        projectId: input.projectId,
-        automationId: input.automationId,
-        // The EDGE belongs to the project's workspace, not the caller's lens —
-        // it is what scopes the edge for every later read.
-        workspaceId: project.workspaceId,
-        member: input.member,
-        actingUserId: ctx.userId,
+      // The edge and its fact commit together (durable events W-d, E-β2): a
+      // composition change IS a project update — without its fact it was
+      // audited but invisible to the event spine, so nothing downstream
+      // (feeds, detectors, cache invalidation) could see an automation join
+      // or leave a container. `update` owes it; this door must too.
+      const out = await db.transaction(async (tx) => {
+        const set = await setProjectAutomationMembership({
+          db: tx,
+          projectId: input.projectId,
+          automationId: input.automationId,
+          // The EDGE belongs to the project's workspace, not the caller's
+          // lens — it is what scopes the edge for every later read.
+          workspaceId: project.workspaceId,
+          member: input.member,
+          actingUserId: ctx.userId,
+        });
+        if (!set.ok) return set;
+        return {
+          ok: true as const,
+          owed: await oweEvent(tx, {
+            subjectType: "project",
+            action: "update",
+            subjectId: input.projectId,
+            userId: ctx.userId,
+            workspaceId: project.workspaceId ?? null,
+            agentUserId: ctx.agentUserId ?? null,
+            sessionId: ctx.sessionId ?? null,
+            data: {},
+            delivery: "full",
+          }),
+        };
       });
-      if (!result.ok) {
-        throw new TRPCError({ code: "NOT_FOUND", message: result.reason });
+      if (!out.ok) {
+        throw new TRPCError({ code: "NOT_FOUND", message: out.reason });
       }
+      const { owed } = out;
 
-      auditLog({
+      // The audit row IS the fact's one events row (same type, the owed id).
+      await auditLog({
         subjectType: "project",
         action: "update",
         phase: "completed",
         subjectId: input.projectId,
         userId: ctx.userId,
         workspaceId: project.workspaceId ?? undefined,
+        id: owed.id,
+        timestamp: owed.at,
       });
-
-      // A composition change IS a project update — without this it was audited
-      // but invisible to the event spine, so nothing downstream (feeds,
-      // detectors, cache invalidation) could see an automation join or leave a
-      // container. `update` emits it; this door must too.
-      emitSideEffects({
-        subjectType: "project",
-        action: "update",
-        subjectId: input.projectId,
-        userId: ctx.userId,
-        workspaceId: project.workspaceId ?? undefined,
-      });
+      await dispatchOwed(owed);
 
       return { status: "updated" as const };
     }),

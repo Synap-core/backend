@@ -19,7 +19,6 @@ export const en = {
   "analyze.scope.reactions": "Analyze its reactions only",
   "analyze.reading": "Checking for an analysis",
   "analyze.failed": "Couldn’t check the analysis",
-  "analyze.retry": "Retry",
   "analyze.live": "Analyzing…",
   "analyze.openRun": "Open run",
   "analyze.review": "Review the pack",
@@ -90,6 +89,7 @@ export const en = {
   "reading.databaseSize": "Database size",
   "reading.eventLoop": "Request delay",
   "reading.backup": "Last backup",
+  "reading.vaultKey": "Vault key",
   "reading.search": "Search",
   "reading.console": "Console",
 
@@ -123,9 +123,9 @@ export const en = {
   "detail.backup.stale": "Last backup {when}, older than a day",
   "detail.backup.failed": "The last backup, or a check of the data, failed",
   "detail.backup.never": "No backup yet",
+  "detail.vaultKey": "Missing: webhook signing secrets are kept in plain text",
   "detail.search.ready": "Answering",
-  "detail.search.notReady":
-    "Not answering. The host restarts it by itself; if it stays down, run synap doctor on the host",
+  "detail.search.notReady": "Not answering. The host restarts it by itself",
   "detail.search.degraded":
     "Answering, but its index refuses some records ({collections}). The next update reindexes them",
   "detail.console.ok": "Answering",
@@ -164,7 +164,9 @@ export const en = {
   "action.restart.run": "Restart…",
   "action.readings.title": "Readings stopped",
   "action.readings.body":
-    "The host writes its readings every 2 minutes, with its heal timer. On the machine that hosts the pod, run this:",
+    "The host writes its readings every 2 minutes, with its heal timer. It has stopped, so it no longer heals or updates the pod by itself, and nothing on this screen can restart it.",
+  "action.readings.linked":
+    "The host writes its readings every 2 minutes, with its heal timer. It has stopped, so it no longer heals or updates the pod by itself. Your Synap operator is notified automatically.",
 
   "confirm.restart.title": "Restart {service}?",
   "confirm.restart.body":
@@ -187,6 +189,27 @@ export const en = {
     "The host is getting ready after an update. Try again in a few minutes.",
   "error.generic": "The request wasn’t sent. Try again.",
 
+  "holdResume.title": "The old check of paused work",
+  "holdResume.hint":
+    "Before Waits, a check every few minutes resumed paused work. Once no paused thing has lacked a Wait for {days, plural, one {# day} other {# days}}, it can stop.",
+  "holdResume.failed": "Couldn’t read this setting.",
+  "holdResume.aria": "Keep the old check of paused work running",
+  "holdResume.on": "On",
+  "holdResume.asked":
+    "You asked to switch it off. It stays on until the pod’s own check passes.",
+  "holdResume.off": "Off",
+  "holdResume.why.not_asked": "You haven’t asked to switch it off.",
+  "holdResume.why.too_young":
+    "The pod hasn’t counted paused work without a Wait for {days, plural, one {# day} other {# days}} yet.",
+  "holdResume.why.gap":
+    "A daily count was missed in the last {days, plural, one {# day} other {# days}}, and a missing count is not a clean one.",
+  "holdResume.why.not_zero":
+    "Some paused work lacked a Wait in the last {days, plural, one {# day} other {# days}}.",
+  "holdResume.why.clean":
+    "No paused work lacked a Wait for {days, plural, one {# day} other {# days}}.",
+  "holdResume.switchedOff": "Asked to switch the old check off",
+  "holdResume.switchedOn": "The old check stays on",
+  "holdResume.notChanged": "Couldn’t change this setting",
   "thresholds.show": "Change thresholds",
   "thresholds.hide": "Hide thresholds",
   "thresholds.hint":
@@ -224,7 +247,6 @@ export const fr: Catalog<typeof en> = {
   "analyze.scope.reactions": "Analyser seulement ses réactions",
   "analyze.reading": "Recherche d’une analyse",
   "analyze.failed": "Impossible de vérifier l’analyse",
-  "analyze.retry": "Réessayer",
   "analyze.live": "Analyse en cours…",
   "analyze.openRun": "Ouvrir l’exécution",
   "analyze.review": "Examiner le lot",
@@ -301,6 +323,7 @@ export const fr: Catalog<typeof en> = {
   "reading.databaseSize": "Taille de la base de données",
   "reading.eventLoop": "Délai des requêtes",
   "reading.backup": "Dernière sauvegarde",
+  "reading.vaultKey": "Clé du coffre",
   "reading.search": "Recherche",
   "reading.console": "Console",
 
@@ -336,9 +359,10 @@ export const fr: Catalog<typeof en> = {
   "detail.backup.failed":
     "La dernière sauvegarde, ou une vérification des données, a échoué",
   "detail.backup.never": "Aucune sauvegarde pour l’instant",
+  "detail.vaultKey":
+    "Absente : les secrets de signature des webhooks restent en clair",
   "detail.search.ready": "Répond",
-  "detail.search.notReady":
-    "Ne répond pas. L’hôte la redémarre de lui-même ; si elle reste en panne, lancez synap doctor sur l’hôte",
+  "detail.search.notReady": "Ne répond pas. L’hôte la redémarre de lui-même",
   "detail.search.degraded":
     "Répond, mais son index refuse certains éléments ({collections}). La prochaine mise à jour les réindexe",
   "detail.console.ok": "Répond",
@@ -378,7 +402,9 @@ export const fr: Catalog<typeof en> = {
   "action.restart.run": "Redémarrer…",
   "action.readings.title": "Mesures interrompues",
   "action.readings.body":
-    "L’hôte écrit ses mesures toutes les 2 minutes, avec son minuteur de réparation. Sur la machine qui héberge le pod, lancez :",
+    "L’hôte écrit ses mesures toutes les 2 minutes, avec son minuteur de réparation. Il s’est arrêté : il ne répare ni ne met plus à jour le pod de lui-même, et rien sur cet écran ne peut le relancer.",
+  "action.readings.linked":
+    "L’hôte écrit ses mesures toutes les 2 minutes, avec son minuteur de réparation. Il s’est arrêté : il ne répare ni ne met plus à jour le pod de lui-même. Votre opérateur Synap est prévenu automatiquement.",
 
   "confirm.restart.title": "Redémarrer {service} ?",
   "confirm.restart.body":
@@ -402,6 +428,27 @@ export const fr: Catalog<typeof en> = {
     "L’hôte se prépare après une mise à jour. Réessayez dans quelques minutes.",
   "error.generic": "La demande n’a pas été envoyée. Réessayez.",
 
+  "holdResume.title": "L’ancienne vérification du travail en pause",
+  "holdResume.hint":
+    "Avant les Attentes, une vérification toutes les quelques minutes reprenait le travail en pause. Quand plus rien en pause n’a manqué d’Attente pendant {days, plural, one {# jour} other {# jours}}, elle peut s’arrêter.",
+  "holdResume.failed": "Impossible de lire ce réglage.",
+  "holdResume.aria": "Garder l’ancienne vérification du travail en pause",
+  "holdResume.on": "Activée",
+  "holdResume.asked":
+    "Vous avez demandé de l’arrêter. Elle reste active tant que la vérification du pod ne passe pas.",
+  "holdResume.off": "Arrêtée",
+  "holdResume.why.not_asked": "Vous n’avez pas demandé de l’arrêter.",
+  "holdResume.why.too_young":
+    "Le pod n’a pas encore compté le travail en pause sans Attente pendant {days, plural, one {# jour} other {# jours}}.",
+  "holdResume.why.gap":
+    "Un comptage quotidien a manqué au cours {days, plural, one {du dernier jour} other {des # derniers jours}}, et un comptage manquant n’est pas un comptage propre.",
+  "holdResume.why.not_zero":
+    "Du travail en pause a manqué d’Attente au cours {days, plural, one {du dernier jour} other {des # derniers jours}}.",
+  "holdResume.why.clean":
+    "Aucun travail en pause n’a manqué d’Attente pendant {days, plural, one {# jour} other {# jours}}.",
+  "holdResume.switchedOff": "Arrêt de l’ancienne vérification demandé",
+  "holdResume.switchedOn": "L’ancienne vérification reste active",
+  "holdResume.notChanged": "Impossible de modifier ce réglage",
   "thresholds.show": "Modifier les seuils",
   "thresholds.hide": "Masquer les seuils",
   "thresholds.hint":
