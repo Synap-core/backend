@@ -10,7 +10,7 @@ import {
   INTAKE_FILTERS,
   offerDoor,
   offerOpenDoor,
-  serviceFamilyOf,
+  sameServiceFamily,
   offersView,
   onlySpace,
   packageRefOf,
@@ -144,8 +144,10 @@ describe("the grid on one service's tools (?service=)", () => {
     expect(
       gridTools(tools, { intake: null, query: "", service: null })
     ).toHaveLength(3);
-    expect(serviceFamilyOf("google-mail")).toBe("google");
-    expect(serviceFamilyOf("Slack")).toBe("slack");
+    expect(sameServiceFamily("google", "google-mail")).toBe(true);
+    expect(sameServiceFamily("google", "Gmail")).toBe(false);
+    expect(sameServiceFamily("slack", "Slack")).toBe(true);
+    expect(sameServiceFamily("google", "slack")).toBe(false);
   });
 });
 

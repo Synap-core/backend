@@ -206,13 +206,21 @@ export function offerOpenDoor(
 }
 
 /**
- * A service's family, as far as the marks door knows it: its canonical id's
- * first word (`google-mail` is `google`). Stands in for `resolveServiceFamily`
- * (not on this base): swap it in once that lands.
+ * The names a service answers to: the raw id's first word (`google-mail` is
+ * `google`), its canonical mark id (`gmail`) and that id's first word. Stands
+ * in for `resolveServiceFamily` (not on this base): swap it in once it lands.
  */
-export function serviceFamilyOf(raw: string): string {
-  const id = normalizeServiceId(raw) ?? raw.trim().toLowerCase();
-  return id.split("-")[0]!;
+function familyNames(raw: string): Set<string> {
+  const word = (v: string) => v.split("-")[0]!;
+  const lower = raw.trim().toLowerCase();
+  const id = normalizeServiceId(lower);
+  return new Set([word(lower), ...(id ? [id, word(id)] : [])]);
+}
+
+/** Two service ids that are one family, as far as the marks door tells. */
+export function sameServiceFamily(a: string, b: string): boolean {
+  const names = familyNames(b);
+  return [...familyNames(a)].some((n) => names.has(n));
 }
 
 /** What the grid's tools half draws for the read of `connectors.intakeOffers`. */
@@ -270,11 +278,11 @@ export function gridTools(
   filter: { intake: string | null; query: string; service?: string | null }
 ): OfferInput[] {
   const q = filter.query.trim().toLowerCase();
-  const family = filter.service ? serviceFamilyOf(filter.service) : null;
+  const family = filter.service ?? null;
   return offers.filter(
     (o) =>
       (!filter.intake || o.intakes.includes(filter.intake)) &&
-      (!family || serviceFamilyOf(o.providerId ?? o.key) === family) &&
+      (!family || sameServiceFamily(family, o.providerId ?? o.key)) &&
       (!q ||
         o.name.toLowerCase().includes(q) ||
         o.key.toLowerCase().includes(q))
