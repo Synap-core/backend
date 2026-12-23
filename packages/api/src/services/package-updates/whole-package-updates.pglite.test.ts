@@ -121,8 +121,11 @@ vi.mock("./space-update-preview.js", () => ({
     unread: "stubbed",
   }),
 }));
-vi.mock("../../utils/domain-mutation.js", () => ({
-  recordDomainMutation: async () => null,
+// The facts are owed for real, in the renames' own transaction; delivering
+// them is the outbox's (its own suite).
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  dispatchOwed: async (owed: unknown[]) => owed.length,
 }));
 vi.mock("../template-apply/propose.js", () => ({
   admitTemplateApply: async () => ({ ok: true }),
@@ -589,8 +592,17 @@ describe("the names a person takes", () => {
   });
 
   it("another person than the one who made them takes all of them", async () => {
+    await q(`delete from event_outbox`);
     await update((await choices()).map((c) => c.id));
     expect(await names()).toEqual(NEW);
+    // The space's and the view's facts are recorded with the renames.
+    const { rows } = await q(
+      `select type, payload->>'subjectId' as subject_id from event_outbox order by type`
+    );
+    expect(rows).toEqual([
+      { type: "view.update.completed", subject_id: VIEW },
+      { type: "workspace.update.completed", subject_id: WS_BRAND },
+    ]);
     expect(h.installCalls).toEqual([
       expect.objectContaining({ itemChoicesMade: true }),
     ]);

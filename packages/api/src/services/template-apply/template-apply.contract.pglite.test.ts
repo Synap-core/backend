@@ -296,6 +296,8 @@ vi.mock("../../utils/split-brain-service.js", () => ({
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/events")>()),
   emitSideEffects: async () => {},
+  // Owed for real, in the write's transaction; delivery is the outbox's.
+  dispatchOwed: async () => 0,
 }));
 vi.mock("@synap/storage", () => ({ storage: {} }));
 vi.mock("../playbooks/playbook-activators.js", () => ({
@@ -2177,6 +2179,15 @@ describe("a template installed fresh takes over items another one holds", () => 
       `select id, workspace_id from views where name = 'Campaigns'`
     );
     expect(rows).toEqual([{ id: VIEW_ID, workspace_id: spaceId }]);
+    // Its fact is recorded with the move, once, as its own update door does.
+    expect(
+      (
+        await q(
+          `select type, workspace_id from event_outbox where payload->>'subjectId' = $1`,
+          [VIEW_ID]
+        )
+      ).rows
+    ).toEqual([{ type: "view.update.completed", workspace_id: spaceId }]);
     expect((await theSpace(NEW)).state).toMatchObject({
       state: "active",
       version: "h-new",

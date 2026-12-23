@@ -290,6 +290,58 @@ export function assertItemChoices(
     });
 }
 
+/** The ticked renames, all or none, with the facts they owe. */
+async function renameTicked(
+  userId: string,
+  names: readonly TemplateNameChange[],
+  spaceOf: ReadonlyMap<string, string>
+): Promise<void> {
+  if (names.length === 0) return;
+  const {
+    db,
+    applyTemplateNames,
+    isUniqueViolation,
+    TemplateNameMovedError,
+    WorkspaceIdentityConflictError,
+  } = await import("@synap/database");
+  const { dispatchOwed, oweEvent } = await import("@synap/events");
+  const { owed } = await applyTemplateNames(db, names, {
+    userId,
+    // The facts the space's and the view's own update doors owe. A kind's and
+    // a playbook's update have none in the fact catalog.
+    owe: async (tx, wrote) => {
+      const facts = [];
+      for (const n of wrote) {
+        if (n.what !== "space" && n.what !== "view") continue;
+        facts.push(
+          await oweEvent(tx, {
+            subjectType: n.what === "space" ? "workspace" : "view",
+            action: "update",
+            subjectId: n.rowId,
+            userId,
+            workspaceId: spaceOf.get(n.id) ?? null,
+            data: { id: n.rowId, name: n.to },
+            delivery: "full",
+          })
+        );
+      }
+      return facts;
+    },
+  }).catch((err: unknown) => {
+    // A name taken in between reads like a moved row: review again.
+    const message =
+      err instanceof TemplateNameMovedError
+        ? err.message
+        : err instanceof WorkspaceIdentityConflictError ||
+            isUniqueViolation(err)
+          ? "One of the new names was just taken. Review the update again. Nothing was renamed."
+          : null;
+    if (message === null) throw err;
+    throw new TRPCError({ code: "CONFLICT", message, cause: err });
+  });
+  await dispatchOwed(owed ?? []);
+}
+
 /**
  * Write the ticked names and moves. Every rename lands, or none does. The
  * moves then run one by one: one that stops leaves the earlier ones done, and
@@ -312,55 +364,14 @@ export async function applyItemChoices(input: {
       return true;
     })
   );
-  const {
-    db,
-    applyTemplateNames,
-    rememberDeclinedItems,
-    TemplateNameMovedError,
-  } = await import("@synap/database");
-  let wrote: TemplateNameChange[];
-  try {
-    wrote = await applyTemplateNames(db, names);
-  } catch (err) {
-    // A unique name taken in between reads like a moved row: review again.
-    const taken = (err as { code?: string; cause?: { code?: string } }) ?? {};
-    if (
-      err instanceof TemplateNameMovedError ||
-      (taken.code ?? taken.cause?.code) === "23505"
-    )
-      throw new TRPCError({
-        code: "CONFLICT",
-        message:
-          err instanceof TemplateNameMovedError
-            ? err.message
-            : "One of the new names was just taken. Review the update again. Nothing was renamed.",
-        cause: err,
-      });
-    throw err;
-  }
+  await renameTicked(input.userId, names, spaceOf);
+  const { db, rememberDeclinedItems } = await import("@synap/database");
   for (const { workspaceId, items } of input.spaces)
     await rememberDeclinedItems(db, workspaceId, {
       offered: items.names
         .filter((n) => n.outcome === "offered")
         .map((n) => n.id),
       ticked,
-    });
-  const { recordDomainMutation } =
-    await import("../../utils/domain-mutation.js");
-  const SUBJECT = {
-    space: "workspace",
-    kind: "profile",
-    view: "view",
-    playbook: "playbook",
-  } as const;
-  for (const n of wrote)
-    await recordDomainMutation({
-      subjectType: SUBJECT[n.what],
-      action: "update",
-      subjectId: n.rowId,
-      userId: input.userId,
-      workspaceId: spaceOf.get(n.id) ?? null,
-      data: { id: n.rowId, name: n.to, previousName: n.from },
     });
   const warnings: string[] = [];
   for (const { workspaceId, items } of input.spaces)
@@ -374,18 +385,6 @@ export async function applyItemChoices(input: {
           ticked,
         }))
       );
-      await recordDomainMutation({
-        subjectType: move.what,
-        action: "update",
-        subjectId: move.rowId,
-        userId: input.userId,
-        workspaceId,
-        data: {
-          id: move.rowId,
-          name: move.to,
-          movedFromWorkspaceId: move.fromSpaceId,
-        },
-      });
     }
   return warnings;
 }

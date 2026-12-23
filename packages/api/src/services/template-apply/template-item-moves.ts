@@ -25,7 +25,6 @@ import {
   readMarketSource,
 } from "../capabilities/market-source.js";
 import { INSTALLED_BY_PACKAGE_KEY } from "../automations/server-metadata.js";
-import { applyMoveToSpace, moveOutlook } from "../move-to-space.js";
 import { LINK_ROLE } from "../playbooks/playbook-automation-links.js";
 import { planPlaybookReconcile } from "../playbooks/playbook-market-source.js";
 import {
@@ -33,6 +32,12 @@ import {
   findTemplatePlaybookRow,
   playbookNameStamp,
 } from "../playbooks/template-playbook-names.js";
+
+/**
+ * The move door, loaded only when something moves: it reaches the routers, and
+ * every template install runs this file.
+ */
+const moveDoor = () => import("../move-to-space.js");
 
 type Bag = Record<string, unknown>;
 const bag = (v: unknown): Bag =>
@@ -188,16 +193,19 @@ export async function planItemMoves(
     if (stays) settled.push(...linked.map((a) => carryId(a.id)));
     const mine = stays ? [] : linked.filter((a) => !a.comes(item.movedFrom));
     // Asked as the person: what they may do, and what it would cost.
-    const outlook = (leave: string[]) =>
-      userId && workspaceId && !stays
-        ? moveOutlook({
-            userId,
-            objectType: what,
-            objectId: hit.row.id,
-            workspaceId,
-            leave,
-          })
-        : Promise.resolve({ refused: null, warnings: [] as string[] });
+    const outlook = async (
+      leave: string[]
+    ): Promise<{ refused: string | null; warnings: string[] }> => {
+      if (!userId || !workspaceId || stays)
+        return { refused: null, warnings: [] };
+      return (await moveDoor()).moveOutlook({
+        userId,
+        objectType: what,
+        objectId: hit.row.id,
+        workspaceId,
+        leave,
+      });
+    };
     const all = mine.map((a) => a.id);
     const base = await outlook(all);
     const own: TemplateItemMove["own"] = [];
@@ -432,7 +440,9 @@ async function linkedAutomations(playbookId: string, spaceId: string) {
 /**
  * Take one ticked item over, as the person who ticked it. The move first, then
  * its new publisher and name in one write: stopped in between, it is here and
- * still the old template's, so it is offered again and finishes.
+ * still the old template's, so it is offered again and finishes. A view owes
+ * its fact with that write, as its own update door does; a playbook's update
+ * has none in the fact catalog.
  */
 export async function takeOverItem(
   move: TemplateItemMove,
@@ -452,7 +462,9 @@ export async function takeOverItem(
     move.fromSpaceId === workspaceId
       ? []
       : (
-          await applyMoveToSpace({
+          await (
+            await moveDoor()
+          ).applyMoveToSpace({
             userId,
             objectType: move.what,
             objectId: move.rowId,
@@ -493,25 +505,41 @@ export async function takeOverItem(
     return warnings;
   }
   const taken = drizzleSql`${views.metadata} || jsonb_build_object('installedByPackage', ${packageSlug}::text)`;
-  await db
-    .update(views)
-    .set({
-      metadata: named
-        ? drizzleSql`CASE WHEN ${views.name} = ${move.from} THEN ${taken} || jsonb_build_object('nameFromTemplate', ${move.to}::text) ELSE ${taken} END`
-        : taken,
-      ...(named
-        ? {
-            name: drizzleSql`CASE WHEN ${views.name} = ${move.from} THEN ${move.to} ELSE ${views.name} END`,
-          }
-        : {}),
-      updatedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(views.id, move.rowId),
-        drizzleSql`${views.metadata} ->> 'installedByPackage' = ${move.fromTemplate}`
+  const { dispatchOwed, oweEvent } = await import("@synap/events");
+  const owed = await db.transaction(async (tx) => {
+    const [view] = await tx
+      .update(views)
+      .set({
+        metadata: named
+          ? drizzleSql`CASE WHEN ${views.name} = ${move.from} THEN ${taken} || jsonb_build_object('nameFromTemplate', ${move.to}::text) ELSE ${taken} END`
+          : taken,
+        ...(named
+          ? {
+              name: drizzleSql`CASE WHEN ${views.name} = ${move.from} THEN ${move.to} ELSE ${views.name} END`,
+            }
+          : {}),
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(views.id, move.rowId),
+          drizzleSql`${views.metadata} ->> 'installedByPackage' = ${move.fromTemplate}`
+        )
       )
-    );
+      .returning({ name: views.name });
+    // Another update of the same template took it over first.
+    if (!view) return null;
+    return oweEvent(tx, {
+      subjectType: "view",
+      action: "update",
+      subjectId: move.rowId,
+      userId,
+      workspaceId,
+      data: { id: move.rowId, name: view.name },
+      delivery: "full",
+    });
+  });
+  if (owed) await dispatchOwed(owed);
   return warnings;
 }
 

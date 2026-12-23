@@ -923,16 +923,16 @@ function SpaceChanges({
 }) {
   return (
     <section className="flex flex-col gap-2" data-space-changes>
-      <h3 className="text-[14px] font-medium tracking-tight text-foreground">
+      <h3 className="type-row-title font-medium tracking-tight text-foreground">
         {t("space.title", { name: space.name })}
       </h3>
       <dl className="flex flex-col gap-3 rounded-lg bg-foreground/[0.02] p-4 ring-1 ring-inset ring-foreground/10">
         {space.changes.map((change) => (
           <div key={change.path} className="flex flex-col gap-0.5">
-            <dt className="text-[12px] text-foreground/65">{change.label}</dt>
+            <dt className="type-meta text-foreground/65">{change.label}</dt>
             {(Array.isArray(change.after) ? change.after : [change.after]).map(
               (line) => (
-                <dd key={String(line)} className="text-[13px] text-foreground">
+                <dd key={String(line)} className="type-caption text-foreground">
                   {String(line)}
                 </dd>
               )
@@ -942,13 +942,13 @@ function SpaceChanges({
       </dl>
       {space.choices && space.choices.length > 0 && (
         <fieldset className="flex flex-col gap-1.5" disabled={disabled}>
-          <legend className="pb-1 text-[12.5px] text-foreground/75">
+          <legend className="pb-1 type-meta text-foreground/75">
             {t("space.choices")}
           </legend>
           {space.choices.map((choice) => (
             <label
               key={choice.id}
-              className="flex w-fit items-start gap-2 text-[13px] text-foreground"
+              className="flex w-fit items-start gap-2 type-caption text-foreground"
             >
               <input
                 type="checkbox"
@@ -959,7 +959,7 @@ function SpaceChanges({
               <span className="flex flex-col">
                 {choice.label}
                 {choice.note && (
-                  <span className="text-[12px] text-foreground/65">
+                  <span className="type-meta text-foreground/65">
                     {choice.note}
                   </span>
                 )}
@@ -967,7 +967,7 @@ function SpaceChanges({
             </label>
           ))}
           {space.choices.some((c) => c.id.startsWith("move:")) && (
-            <p className="pt-1 text-[12px] text-foreground/65">
+            <p className="pt-1 type-meta text-foreground/65">
               {t("space.moves")}
             </p>
           )}

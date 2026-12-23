@@ -1021,10 +1021,14 @@ export async function applyPackagePostWorkspace(
       }
     }
     result.playbooks = pbs;
-    // The template's name and key, on the rows that hold them: no rename.
+    // The template's name and key, on the rows it found here (one it just
+    // created was born with them): no rename.
     const { readTemplateNames, stampTemplateNames } =
       await import("@synap/database");
-    if (packageSlug)
+    if (
+      packageSlug &&
+      pbs.some((p) => (p as { status?: string }).status === "reused")
+    )
       await stampTemplateNames(
         db,
         await readTemplateNames(db, {
