@@ -44,6 +44,33 @@ export const en = {
   "goal.tabs.aria": "What this goal shows",
   "goal.tab.progress": "Progress",
   "goal.menu.giveHome": "Give it a Home",
+  // The next move of a criterion (concept 3adcbe61, slice 4).
+  "goal.next.see": "See the next step",
+  "goal.next.how": "How to move it",
+  "goal.next.judge":
+    "{named, select, yes {Waits on {name} to accept it.} other {Waits on the goal’s judge to accept it.}}",
+  "goal.next.working": "Someone works on it, in a session you can’t open.",
+  "goal.next.declared": "This goal names it for this check",
+  "goal.next.suggested": "Its words match this check",
+  "goal.next.runs":
+    "{n, plural, =0 {You have not finished a run of it yet} one {You finished one run of it} other {You finished # runs of it}}",
+  "goal.next.checked":
+    "{n, plural, =0 {nobody checked the result} one {one was checked} other {# were checked}}",
+  "goal.next.needsRecord": "It works on a record you choose on its page.",
+  "goal.next.others":
+    "{n, plural, one {# other playbook} other {# other playbooks}}",
+  "goal.next.none": "No playbook fits this check yet.",
+  "goal.next.noneHuman":
+    "No playbook fits this check yet. A person judges it: start a session for it, and judge it there.",
+  "goal.next.noneOutside":
+    "No playbook fits this check. Someone outside decides it: record their answer.",
+  "goal.next.startPlain": "Start a session",
+  "goal.next.startNamed": "Start {name}",
+  "goal.next.mayNot":
+    "You can read this goal, but not start work in its space.",
+  "goal.next.failed": "The playbooks for this check couldn’t be loaded.",
+  "goal.next.busy": "That session works on something else.",
+  "goal.next.another": "Start another for this check",
 };
 
 export const fr: Catalog<typeof en> = {
@@ -84,6 +111,34 @@ export const fr: Catalog<typeof en> = {
   "goal.tabs.aria": "Ce que montre cet objectif",
   "goal.tab.progress": "Avancement",
   "goal.menu.giveHome": "Lui donner un accueil",
+  "goal.next.see": "Voir la prochaine étape",
+  "goal.next.how": "Comment le faire avancer",
+  "goal.next.judge":
+    "{named, select, yes {En attente de l’accord de {name}.} other {En attente de l’accord du juge de l’objectif.}}",
+  "goal.next.working":
+    "Quelqu’un y travaille, dans une session que vous ne pouvez pas ouvrir.",
+  "goal.next.declared": "Cet objectif le désigne pour ce critère",
+  "goal.next.suggested": "Ses mots correspondent à ce critère",
+  "goal.next.runs":
+    "{n, plural, =0 {Vous n’en avez encore terminé aucune exécution} one {Vous en avez terminé une exécution} other {Vous en avez terminé # exécutions}}",
+  "goal.next.checked":
+    "{n, plural, =0 {personne n’a vérifié le résultat} one {une a été vérifiée} other {# ont été vérifiées}}",
+  "goal.next.needsRecord":
+    "Il travaille sur une fiche que vous choisissez sur sa page.",
+  "goal.next.others":
+    "{n, plural, one {# autre playbook} other {# autres playbooks}}",
+  "goal.next.none": "Aucun playbook ne convient encore à ce critère.",
+  "goal.next.noneHuman":
+    "Aucun playbook ne convient encore à ce critère. Une personne en juge : démarrez une session, puis jugez-le là.",
+  "goal.next.noneOutside":
+    "Aucun playbook ne convient à ce critère. Quelqu’un d’extérieur en décide : notez sa réponse.",
+  "goal.next.startPlain": "Démarrer une session",
+  "goal.next.startNamed": "Démarrer {name}",
+  "goal.next.mayNot":
+    "Vous pouvez lire cet objectif, mais pas démarrer de travail dans son espace.",
+  "goal.next.failed": "Les playbooks de ce critère n’ont pas pu être chargés.",
+  "goal.next.busy": "Cette session travaille sur autre chose.",
+  "goal.next.another": "En démarrer une autre pour ce critère",
 };
 
 export const GOAL_WORK_CATALOGS = { en, fr };

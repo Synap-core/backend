@@ -30,7 +30,10 @@
  * `tracks.acceptCriterion`, `tracks.setStatus` (with `expectedStatus`),
  * `tracks.reopen`. Editing the goal, staffing it and its loop are not on
  * this page. Its pillars and KPI sit among the header facts
- * (`goal-standing.tsx`, founder 9 Dec 2026). The goals MAP is the project's
+ * (`goal-standing.tsx`, founder 9 Dec 2026). Under each open criterion of an
+ * open goal: who works on it, or the playbook that can move it and Start
+ * (`goal-criterion-next.tsx`); the first of them holds the page's filled
+ * button (`nextCriterion`). The goals MAP is the project's
  * Goals page, not this one.
  */
 
@@ -87,6 +90,11 @@ import {
   type GoalSectionKey,
 } from "../goal-sections-model";
 import {
+  criterionMove,
+  nextCriterion,
+  type NextCriterion,
+} from "../goal-next-model";
+import {
   GOAL_TABS,
   goalHomeAct,
   goalTabs,
@@ -108,6 +116,7 @@ import { isGoalPage } from "../../lens/hrefs";
 import { SCOPE_HOME_CATALOGS } from "../../scope-home/copy";
 import { GoalRollup, useGoalStanding } from "./goal-standing";
 import { GoalMoving, GoalNeedsYou, useGoalSessions } from "./goal-work";
+import { CriterionNext } from "./goal-criterion-next";
 import { GoalGallery } from "./goal-gallery";
 import { GoalProgress } from "./goal-progress";
 import { GOAL_WORK_CATALOGS } from "./goal-work-copy";
@@ -264,10 +273,12 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
 
   // ONE derivation of what the page shows and its one filled button.
   const ready = sessions.status === "ready" ? sessions : null;
+  const next = nextCriterion(view.criteria);
   const layout = goalPageLayout({
     status: goal.status,
     criteria: { met: view.count.met, total: view.count.total },
     mayDeclare: view.declare !== null,
+    next,
     sessions: ready
       ? {
           total: ready.rows.length,
@@ -278,6 +289,7 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
   });
   const closed = layout.state === "closed";
   const { tabs, shown } = goalTabs({ home: home.state, closed, asked });
+  const criterionLeads = layout.primary?.kind === "criterion";
 
   const startGoalWork = async () => {
     try {
@@ -390,6 +402,14 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
     }
     if (!tabs || !primary) return undefined;
     if (primary.kind === "start") return startButton;
+    // Its button is in its row, on Progress: from the Home, the way there.
+    if (primary.kind === "criterion") {
+      return shown === "progress" ? undefined : (
+        <Button size="sm" radius="md" color="primary" onPress={toProgress}>
+          {t("goal.next.see")}
+        </Button>
+      );
+    }
     if (primary.kind === "ask") {
       const verb = resolveActionLabel(
         ASK_VERB_KEY[primary.reason],
@@ -422,6 +442,30 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
             view={view}
             onJudge={judge}
             onOpenSession={openSession}
+            work={
+              closed
+                ? null
+                : {
+                    goalId: id,
+                    projectId: goal.projectId,
+                    next,
+                    leads: criterionLeads,
+                    judgeName:
+                      (view.header.ownerJudges
+                        ? view.header.owner
+                        : view.header.judge
+                      )?.name ?? null,
+                    judgedByPerson: new Set(
+                      goal.criteria
+                        .filter((c) => c.check.kind === "human")
+                        .map((c) => c.key)
+                    ),
+                    onStarted: (sessionId) => {
+                      void refresh();
+                      openSession(sessionId);
+                    },
+                  }
+            }
           />
         );
       case "needs-you":
@@ -440,7 +484,9 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
             sessions={sessions}
             onOpen={openSession}
             nothingWaits={
-              layout.state === "moving" && ready?.work.asks.length === 0
+              layout.state === "moving" &&
+              ready?.work.asks.length === 0 &&
+              next?.act !== "accept"
             }
           />
         );
@@ -700,10 +746,24 @@ function GoalHome({
 
 // ── Done when ───────────────────────────────────────────────────────────────
 
+/** What the rows of an open goal need to offer their next move. */
+interface CriterionWork {
+  goalId: string;
+  projectId: string;
+  /** The criterion the page leads with, shown open. */
+  next: NextCriterion | null;
+  /** Its button is the page's one filled button. */
+  leads: boolean;
+  judgeName: string | null;
+  judgedByPerson: ReadonlySet<string>;
+  onStarted: (sessionId: string) => void;
+}
+
 function DoneWhen({
   view,
   onJudge,
   onOpenSession,
+  work,
 }: {
   view: GoalView;
   onJudge: (
@@ -712,6 +772,8 @@ function DoneWhen({
     note?: string
   ) => Promise<unknown>;
   onOpenSession: (id: string) => void;
+  /** `null`: a closed goal, nothing is next. */
+  work: CriterionWork | null;
 }) {
   const { doneWhen, criteria, count, period, dropConditions } = view;
   const t = useT(GOAL_WORK_CATALOGS);
@@ -752,6 +814,7 @@ function DoneWhen({
               row={row}
               onJudge={onJudge}
               onOpenSession={onOpenSession}
+              work={work}
             />
           ))}
         </ol>
@@ -779,6 +842,7 @@ function CriterionItem({
   row,
   onJudge,
   onOpenSession,
+  work,
 }: {
   row: GoalCriterionRow;
   onJudge: (
@@ -787,7 +851,15 @@ function CriterionItem({
     note?: string
   ) => Promise<unknown>;
   onOpenSession: (id: string) => void;
+  work: CriterionWork | null;
 }) {
+  const t = useT(GOAL_WORK_CATALOGS);
+  const move = work ? criterionMove(row) : null;
+  const isNext = work?.next?.key === row.key;
+  const filled = isNext && work?.leads === true;
+  // The next one is open at rest; the others are one press away.
+  const [shown, setShown] = useState(false);
+  const open = isNext || shown;
   // The note the judge is writing: sending back (what should change) or
   // accepting an outside decision (who or what decided it).
   const [asking, setAsking] = useState<"send_back" | "source" | null>(null);
@@ -816,6 +888,40 @@ function CriterionItem({
         {row.aboutMethod && <span>{GOAL_VIEW_COPY.aboutMethod}</span>}
         {!row.required && <span>{GOAL_VIEW_COPY.optional}</span>}
         {row.currentValue && <span>{row.currentValue}</span>}
+        {move?.kind === "start" && row.servedByLabel && (
+          <span>{row.servedByLabel}</span>
+        )}
+        {move?.kind === "working" &&
+          (move.session ? (
+            <button
+              type="button"
+              onClick={() => onOpenSession(move.session!.sessionId)}
+              className="underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            >
+              {row.servedByLabel}
+            </button>
+          ) : (
+            <span>{t("goal.next.working")}</span>
+          ))}
+        {move?.kind === "judge" && (
+          <span>
+            {t("goal.next.judge", {
+              named: work?.judgeName ? "yes" : "no",
+              name: work?.judgeName ?? "",
+            })}
+          </span>
+        )}
+        {move?.kind === "start" && !isNext && (
+          <button
+            type="button"
+            aria-expanded={shown}
+            aria-label={`${t("goal.next.how")}: ${row.statement}`}
+            onClick={() => setShown(!shown)}
+            className="underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          >
+            {t("goal.next.how")}
+          </button>
+        )}
       </div>
       {row.acceptance && (
         <p className="text-[12.5px] text-foreground/80">
@@ -852,41 +958,57 @@ function CriterionItem({
           )}
         </div>
       )}
-      {(row.judgeable || row.acceptWithSource) && asking === null && (
-        <div className="flex flex-wrap gap-2">
-          {row.judgeable && (
-            <>
-              <Button
-                size="sm"
-                radius="md"
-                variant="flat"
-                isLoading={busy}
-                onPress={() => void run("accepted")}
-              >
-                Accept
-              </Button>
-              <Button
-                size="sm"
-                radius="md"
-                variant="flat"
-                onPress={() => setAsking("send_back")}
-              >
-                Send back
-              </Button>
-            </>
-          )}
-          {row.acceptWithSource && (
-            <Button
-              size="sm"
-              radius="md"
-              variant="flat"
-              onPress={() => setAsking("source")}
-            >
-              {GOAL_VIEW_COPY.acceptWithSource}
-            </Button>
-          )}
-        </div>
+      {work && move?.kind === "start" && open && asking === null && (
+        <CriterionNext
+          goalId={work.goalId}
+          projectId={work.projectId}
+          row={row}
+          judgedByPerson={work.judgedByPerson.has(row.key)}
+          primary={filled}
+          onStarted={work.onStarted}
+          onAcceptWithSource={
+            row.acceptWithSource ? () => setAsking("source") : undefined
+          }
+        />
       )}
+      {(row.judgeable || (row.acceptWithSource && !(work && open))) &&
+        asking === null && (
+          <div className="flex flex-wrap gap-2">
+            {row.judgeable && (
+              <>
+                <Button
+                  size="sm"
+                  radius="md"
+                  {...(filled
+                    ? { color: "primary" as const }
+                    : { variant: "flat" as const })}
+                  isLoading={busy}
+                  onPress={() => void run("accepted")}
+                >
+                  {resolveActionLabel("accept", "imperative")}
+                </Button>
+                <Button
+                  size="sm"
+                  radius="md"
+                  variant="flat"
+                  onPress={() => setAsking("send_back")}
+                >
+                  Send back
+                </Button>
+              </>
+            )}
+            {row.acceptWithSource && (
+              <Button
+                size="sm"
+                radius="md"
+                variant="flat"
+                onPress={() => setAsking("source")}
+              >
+                {GOAL_VIEW_COPY.acceptWithSource}
+              </Button>
+            )}
+          </div>
+        )}
       {asking && (
         <div className="flex flex-col gap-2">
           <Textarea
