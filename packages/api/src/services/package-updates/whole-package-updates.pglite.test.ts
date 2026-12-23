@@ -89,23 +89,6 @@ vi.mock("@synap/database", async (importOriginal) => {
     },
   };
 });
-// Two invented templates that make the same subtype: no two real ones do today.
-vi.mock("@synap-core/workspace-templates", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("@synap-core/workspace-templates")>();
-  const twin = (slug: string) => ({
-    meta: { slug },
-    workspace: { subtype: "shared-look" },
-  });
-  return {
-    ...actual,
-    listWorkspaceTemplates: () => [
-      ...actual.listWorkspaceTemplates(),
-      twin("shared-look"),
-      twin("its-twin"),
-    ],
-  };
-});
 vi.mock("../capabilities/resolve-workspace-template.js", () => ({
   resolveWorkspaceTemplate: async (slug: string) => ({
     source: "cache",
@@ -191,6 +174,7 @@ vi.mock("../capabilities/reconcile-capabilities-to-templates.js", () => ({
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { db } from "@synap/database";
+import { listWorkspaceTemplates } from "@synap-core/workspace-templates";
 import type { Context } from "../../types/context.js";
 import { getPackageUpdatePlan, listPackageUpdates } from "./plan.js";
 import { listInstalledPackages } from "./standing.js";
@@ -451,9 +435,9 @@ describe("one rule, every installed kind", () => {
     });
 
     it("is offered nothing, with why, when several do", async () => {
-      expect(await legacy("shared-look")).toMatchObject([
+      expect(await legacy("crm")).toMatchObject([
         {
-          slug: "shared-look",
+          slug: "crm",
           hasUpdate: null,
           reason: expect.stringContaining("More than one template"),
           workspaceIds: [],
@@ -461,16 +445,30 @@ describe("one rule, every installed kind", () => {
       ]);
     });
 
+    it("no real template is offered to a space of a subtype it shares", async () => {
+      const bySubtype = new Map<string, string[]>();
+      for (const t of listWorkspaceTemplates()) {
+        const s = t.workspace.subtype;
+        if (s) bySubtype.set(s, [...(bySubtype.get(s) ?? []), t.meta.slug]);
+      }
+      const shared = [...bySubtype].filter(([, slugs]) => slugs.length > 1);
+      expect(shared.map(([s]) => s)).toContain("crm");
+      for (const [subtype] of shared)
+        expect(await legacy(subtype), subtype).toMatchObject([
+          { hasUpdate: null, workspaceIds: [] },
+        ]);
+    });
+
     it("a subtype a start saved as the template is still a guess; an install's is not", async () => {
       const saved = async (extra: object, key: string | null) => {
-        await legacy("shared-look");
+        await legacy("crm");
         await q(
-          `update workspaces set package_slug = 'shared-look', provisioning_proposal_id = $2, settings = $1::jsonb`,
+          `update workspaces set package_slug = 'crm', provisioning_proposal_id = $2, settings = $1::jsonb`,
           [
             JSON.stringify({
-              workspaceSubtype: "shared-look",
+              workspaceSubtype: "crm",
               template: {
-                slug: "shared-look",
+                slug: "crm",
                 version: "h-0",
                 state: "active",
               },
@@ -483,12 +481,18 @@ describe("one rule, every installed kind", () => {
           (p) => p.kind === "workspace"
         );
       };
-      expect(await saved({}, null)).toMatchObject([
-        { hasUpdate: null, workspaceIds: [] },
-      ]);
       for (const [extra, key] of [
-        [{}, "shared-look"],
-        [{ templateId: "shared-look" }, null],
+        [{}, null],
+        // Made by the extension, in the days it made spaces of its own.
+        [{}, "networking"],
+        [{ templateId: "business-developer" }, null],
+      ] as const)
+        expect(await saved(extra, key)).toMatchObject([
+          { hasUpdate: null, workspaceIds: [] },
+        ]);
+      for (const [extra, key] of [
+        [{}, "crm"],
+        [{ templateId: "crm" }, null],
       ] as const)
         expect(await saved(extra, key)).toMatchObject([
           { hasUpdate: true, workspaceIds: [WS_OPS] },

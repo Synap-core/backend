@@ -81,18 +81,8 @@ vi.mock("@synap-core/workspace-templates", async (importOriginal) => {
   });
   const actual =
     await importOriginal<typeof import("@synap-core/workspace-templates")>();
-  // Two invented templates of one subtype: no two real ones share one today.
-  const twin = (slug: string) => ({
-    meta: { slug },
-    workspace: { subtype: "shared-look" },
-  });
   return {
     ...actual,
-    listWorkspaceTemplates: () => [
-      ...actual.listWorkspaceTemplates(),
-      twin("shared-look"),
-      twin("its-twin"),
-    ],
     getWorkspaceTemplate: (slug: string) => ({
       meta: { slug },
       dependencies: [],
@@ -268,12 +258,12 @@ describe("a pod the catalog has served", () => {
 
   it("leaves a space known only by its subtype", async () => {
     await listed("other", "Other view");
-    const id = await spaceBySubtype("crm");
+    const id = await spaceBySubtype("content-os");
 
     await reconcileWorkspacesToTemplates();
 
     expect(await viewsOf(id)).toEqual([]);
-    expect(said(id)).toEqual(["crm"]);
+    expect(said(id)).toEqual(["content-os"]);
   });
 
   it("leaves an extension with no recorded version", async () => {
@@ -329,8 +319,8 @@ describe("a space known only by its old subtype", () => {
   };
 
   it("is still served, and its subtype is not saved as its template", async () => {
-    await listed("crm", "Catalog view");
-    const id = await spaceBySubtype("crm");
+    await listed("content-os", "Catalog view");
+    const id = await spaceBySubtype("content-os");
 
     await reconcileWorkspacesToTemplates();
 
@@ -338,9 +328,10 @@ describe("a space known only by its old subtype", () => {
     expect(await savedAs(id)).toEqual({ package_slug: null, slug: null });
   });
 
-  it("is left alone when several templates make that subtype", async () => {
-    await listed("shared-look", "A guess");
-    const id = await spaceBySubtype("shared-look");
+  it("is left alone when several real templates declare that subtype", async () => {
+    // `crm` is the subtype of CRM, and of the extensions that made spaces.
+    await listed("crm", "A guess");
+    const id = await spaceBySubtype("crm");
 
     await reconcileWorkspacesToTemplates();
 

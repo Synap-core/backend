@@ -16,17 +16,18 @@ import { listWorkspaceTemplates } from "@synap-core/workspace-templates";
 export interface TemplateGuess {
   /** The subtype, read as a template's slug. */
   slug: string;
-  /** More than one template makes spaces of this subtype. */
+  /** More than one template declares this subtype. */
   several: boolean;
 }
 
-/** How many templates make a space of this subtype (an extension makes none). */
+/**
+ * How many templates declare this subtype. Extensions count: today they are
+ * added to a space, but they made spaces of their own before (`networking` and
+ * `business-developer` made spaces of the subtype `crm`).
+ */
 const templatesMaking = (subtype: string): number =>
-  listWorkspaceTemplates().filter(
-    (t) =>
-      t.workspace.subtype === subtype &&
-      !t.dependencies?.some((d) => d.relation === "compose")
-  ).length;
+  listWorkspaceTemplates().filter((t) => t.workspace.subtype === subtype)
+    .length;
 
 /** `null` = the space has no template, or one that an install wrote. */
 export function templateGuessOf(space: {
@@ -45,12 +46,15 @@ export function templateGuessOf(space: {
   const guess = { slug: subtype, several: templatesMaking(subtype) > 1 };
   if (!state?.slug) return guess;
   // A saved slug: an install, an adoption or a build leaves its key, its
-  // template id or its mark beside it. A start left the slug alone. It only
-  // matters when another template fits as well.
+  // template id or its mark beside it, and they name the SAME template. A start
+  // left the slug alone, or beside the key of the template that really made the
+  // space. It only matters when another template fits as well.
   const installed =
-    !!space.provisioningProposalId ||
-    !!settings.proposalId ||
-    !!settings.templateId ||
-    !!state.builtByTemplate;
+    !!state.builtByTemplate ||
+    [
+      space.provisioningProposalId,
+      settings.proposalId,
+      settings.templateId,
+    ].includes(state.slug);
   return state.slug === subtype && guess.several && !installed ? guess : null;
 }
