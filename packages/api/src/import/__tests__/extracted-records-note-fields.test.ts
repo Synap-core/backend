@@ -86,15 +86,20 @@ describe("an explanation is kept only when the note states it", () => {
 
 describe("a description beside a body", () => {
   const description = "A reference video saved for later viewing.";
+  // A claim of its own, so the record stays a Knowledge.
+  const ek_claim = "Matter is made of fermions";
 
   it("is dropped when the note does not state it", () => {
-    const v = review({ content: "Twelve of them.", description });
+    const v = review({ content: "Twelve of them.", ek_claim, description });
     expect(v.properties).not.toHaveProperty("description");
     expect(v.inventedFields).toEqual(["description"]);
   });
 
   it("stays when it is all the record says", () => {
-    expect(review({ description }).properties).toEqual({ description });
+    expect(review({ ek_claim, description }).properties).toEqual({
+      ek_claim,
+      description,
+    });
   });
 });
 
