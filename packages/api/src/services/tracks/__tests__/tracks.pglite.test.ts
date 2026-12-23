@@ -1182,6 +1182,159 @@ describe("Project Path — sessions born inside a track", () => {
   });
 });
 
+describe("a GOAL TEMPLATE (project scope, no stages) is copied, never run", () => {
+  const HOME = randomUUID();
+  const TEMPLATE = randomUUID();
+  const TOO_MANY = randomUUID();
+  const CHECKS = [
+    {
+      key: "on-message",
+      statement: "The headline says what {offer} is",
+      check: { kind: "judge", hint: "Read it as a buyer of {offer}" },
+    },
+    {
+      key: "posts-out",
+      statement: "Posts are published",
+      check: {
+        kind: "capability",
+        capability: "measure.check",
+        params: {
+          op: "lifecycle.board",
+          params: { profileSlug: "post", column: "published" },
+          threshold: 3,
+        },
+      },
+    },
+  ];
+
+  beforeAll(async () => {
+    await q(
+      `insert into projects (id, user_id, workspace_id, name, status) values ($1, $2, null, 'Templates', 'active')`,
+      [HOME, USER]
+    );
+    for (const [id, name, criteria] of [
+      [TEMPLATE, "Create a landing page", CHECKS],
+      [
+        TOO_MANY,
+        "Six checks",
+        Array.from({ length: 6 }, (_, i) => ({ ...CHECKS[0], key: `c${i}` })),
+      ],
+    ] as const) {
+      await q(
+        `insert into playbooks (id, workspace_id, created_by, name, goal_template, params, input_strategy, channel_spec, expected_outputs, stages, criteria, version, executor, status, scope, metadata, created_at, updated_at)
+         values ($1, null, $2, $3, 'A visitor understands {offer}', $4::jsonb, '{"kind":"none"}', '{}', '[]', '[]', $5::jsonb, 4, 'is-agent', 'active', 'project', '{}', now(), now())`,
+        [
+          id,
+          USER,
+          name,
+          JSON.stringify([
+            {
+              name: "offer",
+              label: "What it offers",
+              type: "text",
+              required: true,
+            },
+          ]),
+          JSON.stringify(criteria),
+        ]
+      );
+    }
+  });
+
+  const start = (extra: object = {}, actor: typeof human = human) =>
+    startTrack({
+      projectId: HOME,
+      playbookId: TEMPLATE,
+      params: { offer: "Synap" },
+      actor,
+      ...extra,
+    });
+
+  it("copies the end state and the checks, keeps no method, and says where it came from", async () => {
+    const res = await start();
+    if (res.status === "proposed") throw new Error("unreachable");
+    expect(res.status).toBe("started");
+    // The loop runs a goal's METHOD: none, so never the template itself.
+    expect(res.track.playbookId).toBeNull();
+    expect(res.track.definitionSnapshot).toMatchObject({
+      playbookId: TEMPLATE,
+      version: 4,
+    });
+    expect(res.track.methodVersion).toBe("4");
+    expect(res.track.endState).toBe("A visitor understands Synap");
+    expect(res.track.criteria).toMatchObject([
+      {
+        key: "on-message",
+        statement: "The headline says what Synap is",
+        check: { hint: "Read it as a buyer of Synap" },
+      },
+      {
+        key: "posts-out",
+        // The count reads this goal's project, not the whole pod.
+        check: {
+          params: {
+            threshold: 3,
+            params: { profileSlug: "post", trackId: res.track.id },
+          },
+        },
+      },
+    ]);
+  });
+
+  it("a second start under the same name finds the first goal, even after the template changed", async () => {
+    const [first] = await trackRows(HOME);
+    await q(
+      `update playbooks set goal_template = 'Something else', version = 5 where id = $1`,
+      [TEMPLATE]
+    );
+    const again = await start();
+    if (again.status === "proposed") throw new Error("unreachable");
+    expect(again.status).toBe("exists");
+    expect(again.track.id).toBe(first!.id);
+    // A template update never changes a live goal.
+    expect(again.track.endState).toBe("A visitor understands Synap");
+    // A goal of ANOTHER origin asking for the name is still refused.
+    await expect(
+      startTrack({
+        projectId: HOME,
+        name: "Create a landing page",
+        actor: human,
+      })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+
+  it("still counts as a use of the template", async () => {
+    expect(await countProjectsUsingMethods([TEMPLATE], human)).toEqual(
+      new Map([[TEMPLATE, 1]])
+    );
+  });
+
+  it("refuses a start that leaves a required answer out, and a template with too many checks", async () => {
+    await expect(start({ name: "No answer", params: {} })).rejects.toThrow(
+      /What it offers/
+    );
+    await expect(start({ name: "Six", playbookId: TOO_MANY })).rejects.toThrow(
+      /2 to 5/
+    );
+  });
+
+  it("what the caller says wins over the template", async () => {
+    const res = await start({ name: "Mine", endState: "My own words" });
+    if (res.status === "proposed") throw new Error("unreachable");
+    expect(res.track.endState).toBe("My own words");
+    expect(res.track.criteria).toHaveLength(2);
+  });
+
+  it("an AGENT's proposal carries the very text the goal will hold", async () => {
+    const res = await start({ name: "By an agent" }, agent as typeof human);
+    expect(res.status).toBe("proposed");
+    const data = h.permCalls.at(-1)!.data as Record<string, unknown>;
+    expect(data).toMatchObject({ playbookId: TEMPLATE });
+    expect(data.endState).toBeTruthy();
+    expect((data.criteria as unknown[]).length).toBe(2);
+  });
+});
+
 describe("a live track's identity is its NAME (0317) — a method can run twice", () => {
   const NAMED = randomUUID();
   const liveCount = async () =>

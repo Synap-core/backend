@@ -137,6 +137,11 @@ import {
 import type { ActivityActor } from "@synap-core/types/activity";
 import { trackRepository } from "./track-repo.js";
 import {
+  goalContentFromTemplate,
+  goalStartedFrom,
+  isGoalTemplate,
+} from "./goal-template.js";
+import {
   agentSwitchesLoopOn,
   hasTrackGoalInput,
   isGoalJudge,
@@ -617,6 +622,9 @@ export function buildTrackSnapshot(playbook: Playbook) {
       Array.isArray(playbook.params) ? playbook.params : []
     ),
     version: playbook.version,
+    // Where the goal came from. A goal template is copied, not run, so its
+    // goal has no `playbook_id`: this is then the only record of it.
+    playbookId: playbook.id,
   };
 }
 
@@ -825,15 +833,19 @@ export async function countProjectsUsingMethods(
   if (ids.length === 0) return new Map();
   const db = await getDb();
   const access = AccessContext.from(actor);
+  // The method, or the goal template it was copied from (`goalStartedFrom`).
+  const startedFrom = drizzleSql<
+    string | null
+  >`coalesce(${projectTracks.playbookId}::text, ${projectTracks.definitionSnapshot} ->> 'playbookId')`;
   const rows = await db
     .select({
-      playbookId: projectTracks.playbookId,
+      playbookId: startedFrom,
       n: drizzleSql<number>`count(distinct ${projectTracks.projectId})`,
     })
     .from(projectTracks)
     .where(
       and(
-        inArray(projectTracks.playbookId, ids),
+        inArray(startedFrom, ids),
         ne(projectTracks.status, "archived"),
         // A key's grant narrows the count like any read of these rows (a
         // scoped key reads `GET /playbooks/:id` through the seams).
@@ -849,7 +861,7 @@ export async function countProjectsUsingMethods(
         )
       )
     )
-    .groupBy(projectTracks.playbookId);
+    .groupBy(startedFrom);
   return new Map(
     rows
       .filter((r): r is { playbookId: string; n: number } => !!r.playbookId)
@@ -889,6 +901,9 @@ export interface StartTrackInput {
    * The METHOD — optional (work model W1, 2026-10-11): a track is a goal;
    * stages are optional. Absent/null ⇒ a stage-less track,
    * and `name` is then required (there is no method name to default to).
+   * A project-scoped playbook with NO stages is a GOAL TEMPLATE: its end
+   * state and checks are copied onto the goal, which keeps no method
+   * (`goal-template.ts`).
    */
   playbookId?: string | null;
   /** Display name. Absent ⇒ the method's name (required with no method). */
@@ -897,7 +912,8 @@ export interface StartTrackInput {
    * Initial answers to the method's declared params (0274). Validated against
    * the method (`resolveTrackParams`): a mistyped value or an undeclared key
    * refuses. A required param left out is NOT refused — it is owed on the
-   * stage session that needs it.
+   * stage session that needs it. A goal template has no stage session, so
+   * there it IS refused (`goalContentFromTemplate`).
    */
   params?: Record<string, unknown>;
   /** Where the track is heading, one line (0302). */
@@ -1112,10 +1128,17 @@ export async function startTrack(
   // to the author. The parsed input rides the proposal; the replay resolves
   // it again, as the approving person (who thereby confirms the kind).
   // A loop the start does not name takes the birth default (W4, OFF).
+  // A goal template's end state and checks are copied here, before
+  // governance: the person reviews, and the replay writes, this very text. What the
+  // caller says itself wins over the template.
+  const template = playbook && isGoalTemplate(playbook) ? playbook : null;
+  const said = pickTrackGoalInput(input as unknown as Record<string, unknown>);
+  const copied =
+    template && !("endState" in said && "criteria" in said)
+      ? goalContentFromTemplate(template, trackParams, trackId)
+      : {};
   const goalInput = withBirthLoopDefault(
-    parseTrackGoalInput(
-      pickTrackGoalInput(input as unknown as Record<string, unknown>)
-    )
+    parseTrackGoalInput({ ...copied, ...said })
   );
   const goalPatch = resolveTrackGoalPatch(
     null,
@@ -1218,7 +1241,8 @@ export async function startTrack(
     {
       id: trackId,
       projectId: project.id,
-      playbookId: playbook?.id ?? null,
+      // The METHOD the goal runs: none for a goal template (copied above).
+      playbookId: template ? null : (playbook?.id ?? null),
       name: trackName,
       // A stage-less track pins nothing: the column defaults (`{}` / "1").
       definitionSnapshot: snapshot ?? {},
@@ -1460,8 +1484,9 @@ function assertNameHeldBySameMethod(
   live: ProjectTrack,
   playbook: { id: string; name: string } | null
 ): void {
-  // Same method — or both method-less: the live track IS the one asked for.
-  if (live.playbookId === (playbook?.id ?? null)) return;
+  // Same method or goal template — or neither: the live track IS the one
+  // asked for.
+  if (goalStartedFrom(live) === (playbook?.id ?? null)) return;
   throw new TRPCError({
     code: "CONFLICT",
     message: playbook

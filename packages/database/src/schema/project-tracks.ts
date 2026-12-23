@@ -91,6 +91,11 @@ export interface ProjectTrackDefinitionSnapshot {
   /** The method's declared params (0274) — what `project_tracks.params` answers. */
   params?: unknown;
   version?: number;
+  /**
+   * The playbook it was started from. The only record of it for a goal copied
+   * from a goal template, whose `playbook_id` is empty.
+   */
+  playbookId?: string;
 }
 
 /**
