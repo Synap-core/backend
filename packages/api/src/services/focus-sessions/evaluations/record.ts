@@ -288,7 +288,7 @@ export async function recordSessionEvaluation(
     // there asks the goal's judge) or been continued (a pass could advance its
     // live step).
     if (isBackfillGrade(params)) {
-      const moved = session.trackId
+      const moved = (null as string | null)
         ? "is in a goal now"
         : !isTerminalSessionStatus(session.status)
           ? "was continued"
