@@ -224,6 +224,14 @@ const START_NOW_INPUT = z
  * (`@synap-core/types`, `document-heuristic.ts`) applies, in words. One copy
  * for both doors that take a body (`synap_create_entity`, `synap_capture`).
  */
+/** `fromAnswer` on the two doors an agent records a decision through (B5). */
+const FROM_ANSWER_INPUT = z
+  .object({ messageId: z.string() })
+  .optional()
+  .describe(
+    "Decision only: the id of the person's room message, or of your question they answered. Files it ACCEPTED as theirs, their words kept."
+  );
+
 const LONG_FORM_BODY_RULE =
   "A long-form body (600+ characters, or 2+ headings, a code fence, 3+ list items or 4+ paragraphs)";
 
@@ -1698,6 +1706,7 @@ export function toolDefinitions() {
           .describe(
             "Why you are making this write, in the person's words — shown to the human who reviews it. One line."
           ),
+        fromAnswer: FROM_ANSWER_INPUT,
       }),
     }),
     defineTool({
@@ -5589,6 +5598,7 @@ export function toolDefinitions() {
           .describe(
             "Optional: the session this write belongs to. Left out, it is attributed automatically; send it only to choose between two or more open sessions of yours, or to join one another conversation started. A session that isn't yours is ignored, not an error."
           ),
+        fromAnswer: FROM_ANSWER_INPUT,
       }),
     }),
 

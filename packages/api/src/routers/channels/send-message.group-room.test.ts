@@ -570,6 +570,8 @@ describe("chat.sendMessage — anchored comment in a silent GROUP room", () => {
 
     expect(out).toEqual({ messageId: expect.any(String), channelId: CHANNEL });
     expect(m.inserted[0]?.metadata).toEqual({
+      // A session room: the pod stamps what the person typed there.
+      typedByPerson: true,
       turnContext: { anchor: resolved },
       anchor,
     });
@@ -627,7 +629,7 @@ describe("chat.sendMessage — a plain comment in a CAPTURE room", () => {
       })
     );
     // The note rides the TURN only; the stored comment carries none of it.
-    expect(m.inserted[0]?.metadata).toBeUndefined();
+    expect(m.inserted[0]?.metadata).toEqual({ typedByPerson: true });
   });
 
   it("a plain comment in a room that is not a capture room stays silent", async () => {

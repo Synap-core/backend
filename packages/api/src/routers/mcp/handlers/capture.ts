@@ -373,6 +373,29 @@ const captureHandler = async (
     });
   }
 
+  // `fromAnswer` files ONE decision through the typed door, or nothing: any
+  // other lane would propose it, asking the person what they just answered.
+  if (args.fromAnswer) {
+    const route = routeSingleEntityCapture({
+      entities: captureEntities as Parameters<
+        typeof routeSingleEntityCapture
+      >[0]["entities"],
+      relationCount: captureRelations.length,
+      planStepCount: capturePlanStepCount,
+      text: captureNormalizedText,
+    });
+    if (
+      args.validate === true ||
+      args.global === true ||
+      route.route !== "typed-create" ||
+      route.args.profileSlug !== "decision"
+    ) {
+      const { refuseCitedAnswer } =
+        await import("../../../services/decisions/cited-answer-decision.js");
+      return ok({ ...refuseCitedAnswer("FROM_ANSWER_ONE_DECISION") });
+    }
+  }
+
   // ══ STRUCTURED / GRAPH BRANCH ═══════════════════════════════════════════
   // Reaches the SAME core `POST /api/hub/capture/graph` calls — the mature,
   // idempotent `submitCaptureGraph` (within-batch collapse → identity dedup →
@@ -848,8 +871,10 @@ const captureHandler = async (
           // The typed door files into a project only for a truthy id.
           projectId: captureProjectId ?? undefined,
           ...(args.summary ? { reasoning: args.summary } : {}),
+          ...(args.fromAnswer ? { fromAnswer: args.fromAnswer } : {}),
         },
       });
+      if (created.status === "refused") return ok(created);
       const createReceipt = (created.writeReceipt ?? {}) as {
         state?: "pending" | "applied" | "partial" | "no_effect";
         projectId?: string;

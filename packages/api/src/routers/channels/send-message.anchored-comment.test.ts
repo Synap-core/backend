@@ -223,6 +223,8 @@ describe("chat.sendMessage anchored comment", () => {
     });
     // The persisted message carries the same server-built context + the anchor.
     expect(m.inserted[0]?.metadata).toEqual({
+      // A session room: the pod stamps what the person typed there.
+      typedByPerson: true,
       turnContext: { anchor: resolved },
       anchor,
     });
@@ -244,7 +246,8 @@ describe("chat.sendMessage anchored comment", () => {
 
     expect(m.plan).not.toHaveBeenCalled();
     expect(m.trigger).not.toHaveBeenCalled();
-    expect(m.inserted[0]).not.toHaveProperty("metadata");
+    // Only the person-typed stamp of a session room: no anchor, no context.
+    expect(m.inserted[0]?.metadata).toEqual({ typedByPerson: true });
   });
 });
 

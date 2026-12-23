@@ -145,7 +145,12 @@ const REPLY_CONVERSES =
 const PROJECT_HOSTED_ON =
   "a project can link to another pod, or to one project there (`hostedOn`, projects.metadata.hostedOn; plan team-pod-link); the `sample` description is tightened to pay for it, after the manifest was frozen";
 
+const FROM_ANSWER =
+  "a decision recorded from the person's own answer is filed as theirs, not asked again (needs-you B5), after the manifest was frozen";
+
 const ACCEPTED: Record<string, string> = {
+  "synap_capture.properties.fromAnswer": FROM_ANSWER,
+  "synap_create_entity.properties.fromAnswer": FROM_ANSWER,
   "synap_update_project.properties.hostedOn": PROJECT_HOSTED_ON,
   "synap_update_project.properties.sample.description": PROJECT_HOSTED_ON,
   "synap_post_message.properties.cause.description": REPLY_CONVERSES,

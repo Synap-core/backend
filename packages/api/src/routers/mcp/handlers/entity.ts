@@ -168,6 +168,46 @@ async function supersedeHintFor(
 }
 
 /**
+ * `fromAnswer`: the decision is filed from the person's own answer
+ * (`cited-answer-decision.ts`), in the answer's session, never through the
+ * caller's lens or placement. A refusal writes nothing and names its code.
+ */
+async function decisionFromCitedAnswer(
+  ctx: McpToolContext
+): Promise<Record<string, unknown>> {
+  const { args, userId, agentUserId, sessionId } = ctx;
+  const { fileDecisionFromAnswer, refuseCitedAnswer } =
+    await import("../../../services/decisions/cited-answer-decision.js");
+  if (
+    args.profileSlug !== "decision" ||
+    args.facets ||
+    args.expectedLabel !== undefined
+  ) {
+    return { ...refuseCitedAnswer("FROM_ANSWER_ONE_DECISION") };
+  }
+  const filed = await fileDecisionFromAnswer({
+    userId,
+    agentUserId,
+    sessionId,
+    messageId: args.fromAnswer.messageId,
+    title: args.title,
+    properties: args.properties,
+    description: args.description,
+    content: args.content,
+  });
+  if (filed.status !== "created") return { ...filed };
+  return {
+    ...filed,
+    writeReceipt: {
+      state: "applied",
+      effectiveWorkspaceId: filed.workspaceId,
+      ...(filed.projectId ? { projectId: filed.projectId } : {}),
+    },
+    note: "Filed as the person's accepted decision, with their words: nothing is asked of them.",
+  };
+}
+
+/**
  * The typed create door's whole answer (entity id or proposal, `writeReceipt`,
  * `placement`, `resolution`) as data. `synap_create_entity` wraps it in `ok()`;
  * `synap_capture` calls it for a payload of exactly one plain entity, so a
@@ -195,6 +235,8 @@ export async function createEntityData(
     // `workspaceId` (that is a rung-1 placement pin and would workspace-pin
     // pod-scope kinds — the four-door bug).
     const profileSlug: string = args.profileSlug;
+    // A decision the person just answered: filed as theirs, never re-asked.
+    if (args.fromAnswer) return decisionFromCitedAnswer(ctx);
     const result = await lensCaller.entities.createEntity({
       userId,
       profileSlug,

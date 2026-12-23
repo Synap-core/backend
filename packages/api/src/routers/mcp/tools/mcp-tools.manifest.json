@@ -728,6 +728,16 @@
             "description": "Why you are making this write, in the person's words — shown to the human who reviews it. One line.",
             "type": "string"
           },
+          "fromAnswer": {
+            "type": "object",
+            "properties": {
+              "messageId": {
+                "type": "string"
+              }
+            },
+            "required": ["messageId"],
+            "description": "Decision only: the id of the person's room message, or of your question they answered. Files it ACCEPTED as theirs, their words kept."
+          },
           "supersedes": {
             "description": "Failed proposal id",
             "type": "string"
@@ -6443,6 +6453,16 @@
           "sessionId": {
             "description": "Optional: the session this write belongs to. Left out, it is attributed automatically; send it only to choose between two or more open sessions of yours, or to join one another conversation started. A session that isn't yours is ignored, not an error.",
             "type": "string"
+          },
+          "fromAnswer": {
+            "type": "object",
+            "properties": {
+              "messageId": {
+                "type": "string"
+              }
+            },
+            "required": ["messageId"],
+            "description": "Decision only: the id of the person's room message, or of your question they answered. Files it ACCEPTED as theirs, their words kept."
           },
           "supersedes": {
             "description": "Failed proposal id",
