@@ -7,18 +7,19 @@
  *
  *   header   title, one line ("12 sources bring data in · 1 needs you"),
  *            ONE filled button, "Add a source"
- *   filters  ONE row: search · what comes in · state · space · whose (admins)
- *   cards    needs-you first; each a door to the connection's page
+ *   filters  ONE row: search · what comes in · state · space · Show (admins)
+ *   rows     needs-you first; ONE per service (Google once, however many
+ *            connections it holds), each a door to its service page; an
+ *            address that names no service is its own row
  *
  * It reads `connectors.sources` (one list over the five stores, both lenses;
- * slice U2), `sourceConfigs.list` (only for the older pollers' drawer),
- * `workspaces.list` (space names) and, when a GitHub account is listed,
- * `preferences.codeHostConnections` (its repositories, for its card). A failed read says so with Retry, never an
- * empty list; a store that could not be read is named above the list.
+ * slices U2, R2a), `workspaces.list` (space names). It draws `services[]`, never `sources[]`.
+ * A failed read says so with Retry, never an empty list; a store that could
+ * not be read is named above the list.
  */
 
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { Button } from "@heroui/react";
 import {
   AlertTriangle,
@@ -27,7 +28,7 @@ import {
   PauseCircle,
   XCircle,
 } from "lucide-react";
-import { useMemo, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useMemo, type ComponentType, type ReactNode } from "react";
 import {
   resolveObjectIdentity,
   resolveObjectNoun,
@@ -53,31 +54,25 @@ import {
   ResourceRowError,
   ResourceRowSkeleton,
 } from "../../components/resource-row";
-import { SegmentedChoice } from "../../components/segmented-choice";
 import { useFocusRow } from "../../components/use-focus-row";
 import { StatusPill } from "../../components/status-pill";
 import { useConsoleRole } from "../../components/side-nav-role";
 import { ServiceMark } from "../../../_lib/object/service-mark";
-import { SourceConfigDrawer } from "./source-config-drawer";
-import type { SourceConfigRow } from "./source-config-model";
 import { SOURCE_LIST_CATALOGS } from "./source-list-copy";
-import {
-  codeHostBindingMessage,
-  repositoryCount,
-} from "./github-account-model";
 import {
   CARD_STATES,
   RAW_KIND,
-  buildCards,
+  buildServiceCards,
   filterCards,
   filterValues,
   needsYou,
   pickParam,
   type CardState,
-  type SourceCard,
-  type SourceRowInput,
+  type ServiceCard,
+  type ServiceInput,
   type Whose,
 } from "./source-list-model";
+import { serviceKeyOfConnection } from "./service-page-model";
 
 /** The Add a source step flow. */
 export const ADD_A_SOURCE_HREF = "/sources/add";
@@ -95,7 +90,6 @@ const STATE_MARK: Record<
 
 export function SourcesList({ footer }: { footer?: ReactNode }) {
   const t = useT(SOURCE_LIST_CATALOGS);
-  const router = useRouter();
   const params = useSearchParams();
   const replaceParams = useReplaceParams();
   const isAdmin = useConsoleRole() === "admin";
@@ -117,11 +111,6 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
     }
   );
   const read = whose === "everyone" ? all : mine;
-  const configs = trpc.sourceConfigs.list.useQuery(undefined, {
-    staleTime: 60_000,
-    retry: false,
-    enabled: isAdmin,
-  });
   const spaces = trpc.workspaces.list.useQuery(undefined, {
     staleTime: 60_000,
     retry: false,
@@ -129,7 +118,6 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
   useReauthOnUnauthorized(mine.error, all.error);
 
   const search = useDebouncedQuery();
-  const [openConfig, setOpenConfig] = useState<string | null>(null);
 
   const spaceNames = useMemo(
     () => new Map((spaces.data ?? []).map((s) => [s.id, s.name] as const)),
@@ -137,42 +125,26 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
   );
   const cards = useMemo(
     () =>
-      buildCards({
-        sources: (read.data?.sources ?? []) as SourceRowInput[],
-        mineIds: new Set((mine.data?.sources ?? []).map((r) => r.id)),
+      buildServiceCards({
+        services: (read.data?.services ?? []) as ServiceInput[],
+        mineIds: new Set(
+          (mine.data?.services ?? []).flatMap((e) =>
+            e.connections.map((c) => c.id)
+          )
+        ),
         spaceNames,
       }),
     [read.data, mine.data, spaceNames]
-  );
-  // A GitHub account's card counts its repositories: the person's own
-  // installations (the same read and cache as its page and Settings ›
-  // Review), read only when such a card exists. Not read or failed: the
-  // card says "GitHub account" and no number.
-  const hasCodeHost = cards.some((c) => c.store === "code_host");
-  const codeHost = trpc.preferences.codeHostConnections.useQuery(undefined, {
-    staleTime: 30_000,
-    retry: false,
-    enabled: hasCodeHost,
-  });
-  const repoCounts = useMemo(
-    () =>
-      new Map<string, ReturnType<typeof repositoryCount>>(
-        (codeHost.data?.connections ?? []).map(
-          (c) =>
-            [
-              `code_host:${c.installationId}`,
-              repositoryCount(c.repositories),
-            ] as const
-        )
-      ),
-    [codeHost.data]
   );
   const unavailable = read.data?.unavailable ?? [];
   const unavailableLine = t("unavailable", {
     stores: unavailable.map((u) => t(`store.${u}`)).join(", "),
   });
 
-  const values = useMemo(() => filterValues(cards), [cards]);
+  const values = useMemo(
+    () => filterValues(cards, spaceNames),
+    [cards, spaceNames]
+  );
   const kind = pickParam(
     params.get("kind"),
     values.kinds.map(([k]) => k)
@@ -190,7 +162,23 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
   const failed = mine.isError || (whose === "everyone" && all.isError);
   const loading = read.isLoading;
   const ready = !failed && !loading;
-  // `?focus=<connectionId>` (from ⌘K or a rule that names a connection): its card is scrolled to and ringed.
+  // `?focus=<id>` (from ⌘K or a rule that names a connection): the row of the
+  // SERVICE that holds it is scrolled to and ringed, so a connection id is
+  // first turned into its service's key.
+  const focus = params.get("focus");
+  const focusKey =
+    ready && focus
+      ? serviceKeyOfConnection(
+          read.data?.services ?? [],
+          read.data?.sources ?? [],
+          focus
+        )
+      : null;
+  useEffect(() => {
+    if (focus && focusKey && focusKey !== focus) {
+      replaceParams((q) => q.set("focus", focusKey));
+    }
+  }, [focus, focusKey, replaceParams]);
   useFocusRow({ ready, attribute: "data-source-card" });
   const attention = cards.filter(needsYou).length;
   const moving = cards.filter((c) => c.state === "needs_moving").length;
@@ -265,27 +253,25 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
               className=""
             />
           }
-          tabs={
-            isAdmin ? (
-              <SegmentedChoice<Whose>
-                radio
-                ariaLabel={t("filter.whose")}
-                options={[
-                  { key: "mine", label: t("filter.whoseMine") },
-                  { key: "everyone", label: t("filter.whoseEveryone") },
-                ]}
-                active={whose}
-                onSelect={(next) =>
-                  replaceParams((q) => {
-                    if (next === "mine") q.delete("whose");
-                    else q.set("whose", next);
-                  })
-                }
-              />
-            ) : undefined
-          }
           filters={
             <>
+              {isAdmin && (
+                // ONE chip, a menu of two values (decision afab5911): members
+                // only ever see their own, so only an admin is asked.
+                <FilterChip<Whose>
+                  label={t("filter.whose")}
+                  allLabel={null}
+                  param="whose"
+                  value={whose}
+                  defaultValue="mine"
+                  clearable={false}
+                  showCount={false}
+                  options={[
+                    { id: "mine", label: t("filter.whoseMine") },
+                    { id: "everyone", label: t("filter.whoseEveryone") },
+                  ]}
+                />
+              )}
               {kindOptions.length > 0 && (
                 <FilterChip
                   label={t("filter.kind")}
@@ -367,37 +353,13 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
       ) : (
         <ul aria-label={t("list.label")} className="flex flex-col gap-2">
           {shown.map((card) => (
-            <li key={card.id}>
-              <SourceCardView
-                card={card}
-                repositories={repoCounts.get(card.id) ?? null}
-                onOpen={
-                  card.href
-                    ? () => router.push(card.href!)
-                    : () => setOpenConfig(card.id.replace(/^config:/, ""))
-                }
-              />
+            <li key={card.key}>
+              <ServiceRow card={card} />
             </li>
           ))}
         </ul>
       )}
 
-      {isAdmin && configs.isError && (
-        <div className="mt-3">
-          <ResourceRowError
-            message={t("failedPollers")}
-            onRetry={() => void configs.refetch()}
-          />
-        </div>
-      )}
-      <SourceConfigDrawer
-        row={
-          ((configs.data ?? []) as SourceConfigRow[]).find(
-            (c) => c.id === openConfig
-          ) ?? null
-        }
-        onClose={() => setOpenConfig(null)}
-      />
       {footer && <div className="mt-8">{footer}</div>}
     </PageShell>
   );
@@ -430,41 +392,31 @@ function Invitation() {
   );
 }
 
-/** One connection: its mark, name and binding, what comes in, ONE state, its last arrival. */
-function SourceCardView({
-  card,
-  repositories,
-  onOpen,
-}: {
-  card: SourceCard;
-  /** A GitHub account's repositories (`repositoryCount`); null = not known. */
-  repositories: number | "all" | null;
-  onOpen: () => void;
-}) {
+/**
+ * One service: its mark, name, what comes in, the worst state of its
+ * connections, how many there are and the last arrival. Its connections are
+ * on its page, never here.
+ */
+function ServiceRow({ card }: { card: ServiceCard }) {
   const t = useT(SOURCE_LIST_CATALOGS);
-  const codeHostBinding =
-    card.store === "code_host" ? codeHostBindingMessage(repositories) : null;
-  const binding = codeHostBinding
-    ? codeHostBinding.key === "card.codeHostRepos"
-      ? t(codeHostBinding.key, { n: codeHostBinding.n })
-      : t(codeHostBinding.key)
-    : card.state === "needs_moving"
-      ? t("card.poller")
-      : (card.workspaceName ?? (card.mine ? null : t("card.notMine")));
   const arrival = card.lastArrival
     ? t("card.lastArrival", { when: formatRelative(card.lastArrival) })
     : t("card.noArrival");
-  const body = (
-    <>
+  return (
+    <Link
+      href={card.href}
+      data-source-card={card.key}
+      className="flex w-full items-center gap-3 rounded-medium p-3 text-left ring-1 ring-inset ring-foreground/10 bg-foreground/[0.02] transition-colors hover:bg-content2/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+    >
       <ServiceMark service={card.service} size={24} decorative />
       <span className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="flex min-w-0 items-baseline gap-2">
           <span className="truncate text-[13.5px] font-medium text-foreground">
             {card.name}
           </span>
-          {binding && (
+          {card.kind === "service" && (
             <span className="truncate text-[12px] text-foreground/65">
-              {binding}
+              {t("card.connections", { n: card.connectionCount })}
             </span>
           )}
         </span>
@@ -484,23 +436,7 @@ function SourceCardView({
         />
         <span className="text-[11.5px] text-foreground/65">{arrival}</span>
       </span>
-    </>
-  );
-  const className =
-    "flex w-full items-center gap-3 rounded-medium p-3 text-left ring-1 ring-inset ring-foreground/10 bg-foreground/[0.02] transition-colors hover:bg-content2/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
-  return card.href ? (
-    <Link href={card.href} className={className} data-source-card={card.id}>
-      {body}
     </Link>
-  ) : (
-    <button
-      type="button"
-      onClick={onOpen}
-      className={className}
-      data-source-card={card.id}
-    >
-      {body}
-    </button>
   );
 }
 
