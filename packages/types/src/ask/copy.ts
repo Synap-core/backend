@@ -18,6 +18,8 @@ export const en = {
   "ask.no": "No",
   "ask.didThis": "I did this",
   "ask.notMine": "Not mine",
+  "ask.nextTime": "Next time: {line}",
+  "ask.automateNextTime": "Automate this next time",
   "ask.notMineReceipt": "Not mine: {label}",
   "ask.refuseReason": "Tell the agent why (optional)",
   "ask.refuseConsequence":
@@ -183,6 +185,8 @@ export const fr: Catalog<typeof en> = {
   "ask.no": "Non",
   "ask.didThis": "Je l’ai fait",
   "ask.notMine": "Pas pour moi",
+  "ask.nextTime": "La prochaine fois : {line}",
+  "ask.automateNextTime": "Automatiser la prochaine fois",
   "ask.notMineReceipt": "Pas pour moi : {label}",
   "ask.refuseReason": "Dites à l’agent pourquoi (facultatif)",
   "ask.refuseConsequence":
