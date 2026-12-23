@@ -68,7 +68,7 @@ export const en = {
   "ask.record.untitled": "Untitled",
   "ask.record.sameName": "Already here with this name",
   "ask.record.makeRole":
-    "Already here as {objV, select, yes {an {obj}} other {a {obj}}}. Make them {roleV, select, yes {an {role}} other {a {role}}} and start?",
+    "“{name}” is already here as {objV, select, yes {an {obj}} other {a {obj}}}. Make them {roleV, select, yes {an {role}} other {a {role}}} and start?",
   "ask.record.use": "Use “{name}”",
   "ask.record.isItThem":
     "“{name}” is already here as {objV, select, yes {an {obj}} other {a {obj}}}. Is it them?",
@@ -221,7 +221,7 @@ export const fr: Catalog<typeof en> = {
   "ask.record.untitled": "Sans titre",
   "ask.record.sameName": "Déjà ici avec ce nom",
   "ask.record.makeRole":
-    "Déjà ici : {obj}. Lui donner le rôle {roleV, select, yes {d’{role}} other {de {role}}} et démarrer ?",
+    "« {name} » est déjà ici ({obj}). Lui donner le rôle {roleV, select, yes {d’{role}} other {de {role}}} et démarrer ?",
   "ask.record.use": "Utiliser « {name} »",
   "ask.record.isItThem": "« {name} » est déjà ici ({obj}). Est-ce bien cela ?",
   "ask.record.isItThemRole":

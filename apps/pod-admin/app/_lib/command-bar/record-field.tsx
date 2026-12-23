@@ -41,6 +41,8 @@ interface Row {
   id: string;
   name: string;
   meta: string;
+  /** What to know before choosing it: a full line, never cut like `meta`. */
+  asks?: string;
   answer: RecordAnswer;
 }
 
@@ -108,8 +110,10 @@ export function RecordField({
     return {
       id: r.id,
       name: r.title?.trim() || untitled,
-      meta: t("ask.record.makeRole", {
+      meta: resolveObjectNoun(r.kind),
+      asks: t("ask.record.makeRole", {
         ...kind,
+        name: r.title?.trim() || untitled,
         role: noun.obj,
         roleV: noun.objV,
       }),
@@ -128,7 +132,8 @@ export function RecordField({
     return {
       id: r.id,
       name: t("ask.record.use", { name: title }),
-      meta:
+      meta: resolveObjectNoun(r.kind),
+      asks:
         r.fit === "needs_role"
           ? t("ask.record.isItThemRole", {
               ...kind,
@@ -257,6 +262,14 @@ export function RecordField({
                     : t("ask.record.noMatch")}
               </p>
             )}
+          {rows.map(
+            (r) =>
+              r.asks && (
+                <p key={r.id} className="type-meta text-foreground/80">
+                  {r.asks}
+                </p>
+              )
+          )}
           {known?.waiting && (
             <p className="type-meta text-foreground/65">
               {t("ask.record.waiting", { name })}

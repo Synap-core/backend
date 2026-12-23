@@ -558,8 +558,8 @@ describe("the playbook works on a record this goal does not name", () => {
     await press("Start");
     await type("Ada Lovelace");
     expect(host.textContent).not.toContain("Nothing has this name yet");
-    expect(rows()[0]!.textContent).toContain(
-      "Already here as a person. Make them a lead and start?"
+    expect(host.textContent).toContain(
+      "“Ada Lovelace” is already here as a person. Make them a lead and start?"
     );
     await act(async () => rows()[0]!.click());
     await send();
@@ -586,9 +586,12 @@ describe("the playbook works on a record this goal does not name", () => {
     await type("Helene");
     expect(host.textContent).not.toContain("Nothing has this name yet");
     expect(rows().map((r) => r.textContent)).toEqual([
-      "Use “Hélène”“Hélène” is already here as a person. Is it them? Start also makes them a lead.",
+      "Use “Hélène”Person",
       "Create “Helene” anywayNew lead",
     ]);
+    expect(host.textContent).toContain(
+      "“Hélène” is already here as a person. Is it them? Start also makes them a lead."
+    );
     expect(button("Start")!.disabled).toBe(true);
     await choose("Use “Hélène”");
     await send();
