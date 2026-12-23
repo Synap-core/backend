@@ -2,7 +2,7 @@
 
 # Events
 
-The pod's fact catalog: the 187 event types its doors emit or log. 97 reach reactions and webhooks, 92 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
+The pod's fact catalog: the 189 event types its doors emit or log. 99 reach reactions and webhooks, 94 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
 
 ## Catalog
 
@@ -45,6 +45,8 @@ The pod's fact catalog: the 187 event types its doors emit or log. 97 reach reac
 | `focus_session.grant_capability.completed`    | Capability granted to a session | A capability was granted to a session.                                                                               | `focus_session`: the session      | fan-out | no       | `capabilityId`, `capabilityKind`                                                                                                             |
 | `focus_session.agent_handed.completed`        | Handed to an agent              | A session was handed to an agent: put on its agents, or handed again in another role.                                | `focus_session`: the session      | fan-out | yes      | `agentUserId`, `handedAt`, `rehanded`, `role`, `sessionId`, `viaProposalId`                                                                  |
 | `focus_session.run_ended.completed`           | Run ended                       | A worker's run on a session ended and said how: its verdict, its reason and its exit.                                | `focus_session`: the session      | fan-out | yes      | `agentUserId`, `endedAt`, `exitCode`, `launchedBy`, `personAskOpen`, `reason`, `sessionId`, `verdict`                                        |
+| `focus_session.blocked.completed`             | Session blocked                 | Something stopped a session: what, why, the fix and who can lift it.                                                 | `focus_session`: the session      | fan-out | yes      | `agentUserId`, `blockId`, `liftedBy`, `openedAt`, `sessionId`, `what`                                                                        |
+| `focus_session.block_lifted.completed`        | Block lifted                    | What stopped a session no longer holds, and how it ended.                                                            | `focus_session`: the session      | fan-out | yes      | `blockId`, `cause`, `liftedAt`, `sessionId`                                                                                                  |
 | `focus_session.update.completed`              | Session updated                 | A session's fields changed (title, goal, outputs…).                                                                  | `focus_session`: the session      | log     | no       | `fields`                                                                                                                                     |
 | `github.pass_minted`                          | GitHub pass handed to a run     | A live run of a session got a GitHub token narrowed to the repositories its person allowed (never the token itself). | `focus_session`: the session      | log     | no       | `agentUserId`, `epoch`, `expiresAt`, `process`, `repositories`                                                                               |
 
