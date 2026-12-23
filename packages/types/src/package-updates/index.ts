@@ -410,6 +410,12 @@ export interface PackageUpdatePlan {
     choices?: PackageUpdateItemChoice[];
   }>;
   /**
+   * Read for the owner of one space (`packageUpdates.getForSpace`): what this
+   * update changes for every space, one line each. Their yes leaves it, and it
+   * waits for a pod admin. Absent = read as a pod admin.
+   */
+  forAdmin?: string[];
+  /**
    * The choice the pod recommends per `both` field, keyed `<rowId>:<field>`:
    * `catalog` when the pod's edit is already inside the catalog's text,
    * `combine` when the two edits merge without overlapping. Absent = no
@@ -464,6 +470,20 @@ export const applyPackageUpdateInputSchema = z.object({
 });
 export type ApplyPackageUpdateInput = z.input<
   typeof applyPackageUpdateInputSchema
+>;
+
+/** The owner of a space accepts the update of its template, in it alone. */
+export const spacePackageUpdateInputSchema = z.object({
+  workspaceId: z.string().uuid(),
+  slug: z.string().min(1),
+});
+export const applySpacePackageUpdateInputSchema =
+  spacePackageUpdateInputSchema.extend({
+    expectedVersion: z.string().min(1),
+    acceptItems: applyPackageUpdateInputSchema.shape.acceptItems,
+  });
+export type ApplySpacePackageUpdateInput = z.input<
+  typeof applySpacePackageUpdateInputSchema
 >;
 
 /**
@@ -678,7 +698,14 @@ export function deriveWholePackageNeeds(dataChanges = 0): PackageUpdateNeeds {
   return dataChanges > 0 ? "consent" : "review";
 }
 
-/** The pod path that opens one update's review page. */
-export function packageUpdateReviewPath(slug: string): string {
-  return `/open/update/${encodeURIComponent(slug)}`;
+/**
+ * The pod path that opens one update's review page; with `workspaceId`, the
+ * one its space's owner accepts.
+ */
+export function packageUpdateReviewPath(
+  slug: string,
+  workspaceId?: string
+): string {
+  const path = `/open/update/${encodeURIComponent(slug)}`;
+  return workspaceId ? `${path}?space=${workspaceId}` : path;
 }

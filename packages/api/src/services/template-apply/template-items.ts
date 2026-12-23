@@ -17,7 +17,10 @@ import {
   applyTemplateNames,
   db,
   eq,
+  inArray,
   isUniqueViolation,
+  ownKind,
+  profiles,
   readTemplateNames,
   readTemplateState,
   rememberDeclinedItems,
@@ -123,6 +126,45 @@ export async function readSpaceTemplateItems(
       definition: layerOne,
       playbooks: layerTwo.playbooks,
     }),
+  };
+}
+
+/**
+ * What the owner of one space may take of it: every change but the name of a
+ * kind other spaces read, which is a pod admin's.
+ */
+export async function ownItems(
+  items: TemplateItems,
+  workspaceId: string
+): Promise<{ items: TemplateItems; forAdmin: string[] }> {
+  const kinds = items.names.filter(
+    (n) => n.what === "kind" && n.outcome === "offered"
+  );
+  if (kinds.length === 0) return { items, forAdmin: [] };
+  const own = new Set(
+    (
+      await db
+        .select({
+          id: profiles.id,
+          scope: profiles.scope,
+          workspaceId: profiles.workspaceId,
+          entityScope: profiles.entityScope,
+        })
+        .from(profiles)
+        .where(
+          inArray(
+            profiles.id,
+            kinds.map((k) => k.rowId)
+          )
+        )
+    )
+      .filter((k) => ownKind(k, workspaceId))
+      .map((k) => k.id)
+  );
+  const shared = kinds.filter((k) => !own.has(k.rowId));
+  return {
+    items: { ...items, names: items.names.filter((n) => !shared.includes(n)) },
+    forAdmin: shared.map((k) => `Kind "${k.from}" becomes "${k.to}"`),
   };
 }
 

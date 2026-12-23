@@ -1,0 +1,544 @@
+/**
+ * THE OWNER OF A SPACE accepts its template's update, without being a pod
+ * admin, on a real engine: the door, the plan, the template apply and layer
+ * one's reconcile are real; layer two's applier records what it is handed,
+ * and the catalog is served from a map.
+ */
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+
+const h = vi.hoisted(() => {
+  const state = {
+    client: null as null | {
+      exec: (sql: string) => Promise<unknown>;
+      query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+    },
+    db: null as unknown,
+    catalog: new Map<string, Record<string, unknown>>(),
+    /** What layer 2 was handed. */
+    layerTwo: [] as Array<Record<string, unknown>>,
+    /** Changes to records the engine says are pending. */
+    pending: [] as Array<Record<string, unknown>>,
+    async init(): Promise<unknown> {
+      if (!state.db) {
+        const { PGlite } = await import("@electric-sql/pglite");
+        const { drizzle } = await import("drizzle-orm/pglite");
+        const schema = await import("@synap/database/schema");
+        const client = new PGlite();
+        state.client = client as unknown as typeof state.client;
+        const db = drizzle(client, { schema });
+        // PGlite is ONE connection: run a transaction body on the same handle
+        // (atomicity is not under test).
+        (db as unknown as { transaction: unknown }).transaction = async (
+          fn: (tx: unknown) => Promise<unknown>
+        ) => fn(db);
+        state.db = db;
+      }
+      return state.db;
+    },
+    async clientPgModule() {
+      const db = await state.init();
+      return {
+        db,
+        sql: undefined,
+        getDb: async () => db,
+        setCurrentUser: async () => undefined,
+        clearCurrentUser: async () => undefined,
+        closeDatabase: async () => undefined,
+      };
+    },
+  };
+  return state;
+});
+
+vi.mock("../../../../database/dist/client-pg.js", () => h.clientPgModule());
+vi.mock("../../../../database/src/client-pg.js", () => h.clientPgModule());
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const eventRepository = new Proxy(
+    {},
+    { get: () => async () => ({ id: globalThis.crypto.randomUUID() }) }
+  );
+  const db = await h.init();
+  // The repositories' own event store is bound to a real connection.
+  const { EventRepository } =
+    actual as unknown as typeof import("@synap/database");
+  vi.spyOn(EventRepository.prototype, "append").mockImplementation(
+    async (event) => event as never
+  );
+  return {
+    ...actual,
+    db,
+    getDb: async () => db,
+    eventRepository,
+    getCatalogSyncStamps: async () => ({}),
+    withAdvisoryLock: async (_k1: string, _k2: string, fn: () => unknown) =>
+      fn(),
+    pendingTemplateDataChanges: async () => h.pending,
+  };
+});
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitSideEffects: vi.fn(async () => undefined),
+  getBoss: () => ({ send: async () => null }),
+}));
+vi.mock("@synap/jobs", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getBoss: () => ({ send: async () => undefined }),
+}));
+vi.mock("@synap/storage", () => ({ storage: {} }));
+vi.mock("../capabilities/resolve-workspace-template.js", () => ({
+  resolveWorkspaceTemplate: async (slug: string) => h.catalog.get(slug) ?? null,
+}));
+vi.mock("../package-apply-post-workspace.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  applyPackagePostWorkspace: async (input: {
+    body: Record<string, unknown>;
+  }) => {
+    h.layerTwo.push(input.body);
+    return {};
+  },
+}));
+vi.mock("../../utils/tier-check.js", () => ({
+  assertPackageTierAccess: async () => undefined,
+}));
+vi.mock("../../utils/chat-realtime-broadcast.js", () => ({
+  emitChatEvent: () => undefined,
+}));
+vi.mock("../../utils/audit-log.js", () => ({
+  auditLog: vi.fn(async () => null),
+}));
+vi.mock("../../utils/domain-mutation.js", () => ({
+  recordDomainMutation: vi.fn(async () => undefined),
+}));
+vi.mock("../../utils/split-brain-service.js", () => ({
+  isPodReadOnly: vi.fn().mockResolvedValue(false),
+}));
+vi.mock("../playbooks/playbook-activators.js", () => ({
+  convergePlaybookActivatorsSafely: async () => undefined,
+}));
+
+import { runWithActingAgent } from "@synap/database";
+import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
+import { applyOwnSpaceUpdate, getOwnSpaceUpdatePlan } from "./owner-update.js";
+import { syncSpaceUpdateNotices } from "./space-update-notices.js";
+import { listSpacePackages } from "./standing.js";
+
+const CP = "https://cp.example.test";
+process.env.CONTROL_PLANE_URL = CP;
+
+const ANN = randomUUID();
+const BOB = randomUUID();
+const EVE = randomUUID();
+const MINE = randomUUID();
+const THEIRS = randomUUID();
+const DEAL = randomUUID();
+const STAGE = randomUUID();
+const q = async <T = Record<string, unknown>>(sql: string, p?: unknown[]) =>
+  (await h.client!.query<T>(sql, p)).rows;
+
+/** What only this space reads, and what every space does. */
+const IN_THE_SPACE = {
+  workspaceName: "Clients",
+  workspaceSubtype: "crm",
+  profiles: [
+    {
+      slug: "deal",
+      displayName: "Deal",
+      properties: [{ slug: "budget", label: "Budget", valueType: "number" }],
+    },
+    {
+      slug: "sponsor",
+      displayName: "Sponsor",
+      scope: "workspace",
+      profileKind: "role",
+      entityScope: "workspace",
+      properties: [],
+    },
+  ],
+  views: [{ name: "All deals", type: "table", scopeProfileSlug: "deal" }],
+};
+const FOR_EVERY_SPACE = {
+  ...IN_THE_SPACE,
+  profiles: [
+    {
+      ...IN_THE_SPACE.profiles[0]!,
+      properties: [
+        ...IN_THE_SPACE.profiles[0]!.properties,
+        {
+          slug: "stage",
+          label: "Stage",
+          valueType: "string",
+          enumValues: ["new", "won"],
+        },
+      ],
+      lifecycle: {
+        property: "stage",
+        options: [
+          { key: "new", label: "New", category: "open" },
+          { key: "won", label: "Won", category: "done" },
+        ],
+      },
+    },
+    IN_THE_SPACE.profiles[1]!,
+    { slug: "invoice", displayName: "Invoice", properties: [] },
+  ],
+};
+const publish = (definition: object, more: object = {}) =>
+  h.catalog.set("crm", {
+    source: "cache",
+    version: "h-2",
+    dependencies: [],
+    workspaceDefinition: definition,
+    packageDefinition: { _meta: { slug: "crm" }, ...definition, ...more },
+  });
+
+beforeAll(async () => {
+  await h.init();
+  await h.client!.exec(pgliteAllTablesDdl());
+  // The one-row rules the real tables have.
+  await h.client!.exec(
+    `create unique index if not exists one_grant on space_access (object_type, object_id, workspace_id)`
+  );
+  await h.client!.exec(
+    `create unique index if not exists one_link on profile_properties (profile_id, property_def_id)`
+  );
+}, 180_000);
+
+beforeEach(async () => {
+  h.layerTwo.length = 0;
+  h.pending.length = 0;
+  await h.client!.exec(
+    `delete from notifications; delete from profile_relations; delete from relation_defs; delete from space_access; delete from views; delete from profile_properties; delete from property_defs; delete from profiles; delete from workspace_members; delete from workspaces; delete from cp_catalog_cache; delete from users;`
+  );
+  for (const id of [ANN, BOB, EVE])
+    await q(
+      `insert into users (id, email, name, user_type) values ($1,$2,'P','human')`,
+      [id, `${id}@x.test`]
+    );
+  for (const [id, owner, slug] of [
+    [MINE, ANN, "crm"],
+    [THEIRS, BOB, "other"],
+  ] as const) {
+    await q(
+      `insert into workspaces (id, name, owner_id, package_slug, provisioning_proposal_id, settings) values ($1,$2,$3,$4,$4,$5::jsonb)`,
+      [
+        id,
+        `Space of ${slug}`,
+        owner,
+        slug,
+        JSON.stringify({
+          packageSlug: slug,
+          template: { slug, version: "h-1", state: "active" },
+        }),
+      ]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+      [randomUUID(), id, owner]
+    );
+  }
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'editor')`,
+    [randomUUID(), MINE, EVE]
+  );
+  await q(
+    `insert into cp_catalog_cache (source, kind, slug, name, version) values ($1,'template','crm','CRM','h-2')`,
+    [CP]
+  );
+  // A kind every space uses, with its own list of choices.
+  await q(
+    `insert into profiles (id, slug, display_name, scope, profile_kind, entity_scope, is_active, ui_hints) values ($1,'deal','Deal','system','kind','pod',true,'{}'::jsonb)`,
+    [DEAL]
+  );
+  await q(
+    `insert into property_defs (id, slug, value_type, profile_id, constraints, ui_hints) values ($1,'stage','string',$2,'{"enum":["new"]}'::jsonb,'{}'::jsonb)`,
+    [STAGE, DEAL]
+  );
+  await q(
+    `insert into profile_properties (profile_id, property_def_id, required, display_order, is_lifecycle) values ($1,$2,false,0,false)`,
+    [DEAL, STAGE]
+  );
+  publish(IN_THE_SPACE);
+});
+
+const as = (userId: string) => ({ userId });
+const at = { workspaceId: MINE, slug: "crm" };
+const accept = (userId = ANN) =>
+  applyOwnSpaceUpdate(as(userId), {
+    ...at,
+    expectedVersion: "h-2",
+    acceptItems: [],
+  });
+/** Every row another space reads. */
+const everySpaces = async () => ({
+  kinds: await q(
+    `select * from profiles where workspace_id is distinct from $1 or entity_scope <> 'workspace' order by slug`,
+    [MINE]
+  ),
+  fields: await q(
+    `select * from property_defs where workspace_id is null order by slug`
+  ),
+  links: await q(
+    `select l.* from profile_properties l join property_defs d on d.id = l.property_def_id where d.workspace_id is null`
+  ),
+  spaces: await q(`select * from workspaces where id <> $1`, [MINE]),
+  capabilities: await q(`select id from capabilities`),
+  relations: await q(`select * from profile_relations`),
+  grants: await q(`select * from space_access`),
+});
+const mine = async () => ({
+  fields: (
+    await q<{ slug: string }>(
+      `select slug from property_defs where workspace_id = $1 order by slug`,
+      [MINE]
+    )
+  ).map((r) => r.slug),
+  kinds: (
+    await q<{ slug: string }>(
+      `select slug from profiles where workspace_id = $1 order by slug`,
+      [MINE]
+    )
+  ).map((r) => r.slug),
+  views: (
+    await q<{ name: string }>(
+      `select name from views where workspace_id = $1 order by name`,
+      [MINE]
+    )
+  ).map((r) => r.name),
+});
+const offered = async () =>
+  (await listSpacePackages()).find((p) => p.slug === "crm")!.hasUpdate;
+
+describe("the owner of a space accepts its update", () => {
+  it("one that stays in the space: read, applied, and offered no more", async () => {
+    const before = await everySpaces();
+    const plan = await getOwnSpaceUpdatePlan(as(ANN), at);
+    expect(plan.forAdmin).toEqual([]);
+    expect(plan.spaces!.map((s) => s.workspaceId)).toEqual([MINE]);
+    expect((await accept()).status).toBe("applied");
+    expect(await mine()).toEqual({
+      fields: ["budget"],
+      kinds: ["sponsor"],
+      views: ["All deals"],
+    });
+    expect(await everySpaces()).toEqual(before);
+    expect(await offered()).toBe(false);
+  });
+
+  it("one that reaches further: their part lands, nothing every space reads is written, and the rest is said and stays offered", async () => {
+    publish(FOR_EVERY_SPACE, {
+      capabilities: [{ templateKey: "gmail" }],
+      playbooks: [{ name: "Follow up", goalTemplate: "Write back" }],
+    });
+    h.pending = [
+      {
+        opKey: "x",
+        description: "Dates become days",
+        affected: 3,
+        destructive: false,
+      },
+    ];
+    const before = await everySpaces();
+    const plan = await getOwnSpaceUpdatePlan(as(ANN), at);
+    expect(plan.dataChanges).toBeUndefined();
+    expect([...plan.forAdmin!].sort()).toEqual([
+      'Capability "Gmail"',
+      "Choices of Stage (Deal), a kind other spaces use",
+      "Dates become days",
+      'Kind "Invoice", which every space can use',
+      'Path of "Deal", a kind other spaces use',
+    ]);
+    const done = await accept();
+    expect(done).toMatchObject({ status: "applied" });
+    expect((done as { warning?: string }).warning).toContain("pod admin");
+    expect(await mine()).toEqual({
+      fields: ["budget"],
+      kinds: ["sponsor"],
+      views: ["All deals"],
+    });
+    expect(await everySpaces()).toEqual(before);
+    expect(h.layerTwo).toHaveLength(1);
+    expect(h.layerTwo[0]!.capabilities).toBeUndefined();
+    expect(h.layerTwo[0]!.playbooks).toHaveLength(1);
+    expect(await offered()).toBe(true);
+  });
+
+  it.each([
+    [
+      "a path",
+      {
+        lifecycle: {
+          property: "stage",
+          options: [
+            { key: "new", label: "New", category: "open" },
+            { key: "won", label: "Won", category: "done" },
+          ],
+        },
+        properties: [{ slug: "stage", label: "Stage", valueType: "string" }],
+      },
+      {},
+      'Path of "Deal", a kind other spaces use',
+    ],
+    [
+      "a new name",
+      {},
+      {
+        profiles: [
+          IN_THE_SPACE.profiles[0]!,
+          {
+            slug: "offer",
+            displayName: "Proposal",
+            formerNames: ["Offer"],
+            scope: "shared",
+            properties: [],
+          },
+        ],
+      },
+      'Kind "Offer" becomes "Proposal"',
+    ],
+    [
+      "a link every space reads",
+      {},
+      {
+        entityLinks: [
+          {
+            sourceProfileSlug: "deal",
+            targetProfileSlug: "deal",
+            type: "follows",
+          },
+        ],
+      },
+      'Link from "Deal" to "Deal", which every space reads',
+    ],
+    [
+      "a kind another space shares with others",
+      {},
+      {
+        profiles: [
+          IN_THE_SPACE.profiles[0]!,
+          {
+            slug: "report",
+            displayName: "Report",
+            scope: "shared",
+            properties: [],
+          },
+        ],
+      },
+      'Kind "Report", which every space can use',
+    ],
+  ])(
+    "on a kind other spaces use, %s waits for a pod admin",
+    async (_what, deal, more, line) => {
+      await q(
+        `update property_defs set constraints = '{"enum":["new","won"],"enumOptions":[{"key":"new","label":"New","category":"open"},{"key":"won","label":"Won","category":"done"}]}'::jsonb where id = $1`,
+        [STAGE]
+      );
+      await q(
+        `insert into relation_defs (id, slug, display_name) values ($1,'follows','Follows')`,
+        [randomUUID()]
+      );
+      await q(
+        `insert into profiles (id, slug, display_name, scope, workspace_id, profile_kind, entity_scope, is_active, ui_hints) values ($1,'report','Report','shared',$2,'kind','pod',true,'{}'::jsonb)`,
+        [randomUUID(), THEIRS]
+      );
+      // Made in this space, and shared with every other.
+      const offer = randomUUID();
+      await q(
+        `insert into profiles (id, slug, display_name, scope, workspace_id, profile_kind, entity_scope, is_active, ui_hints) values ($1,'offer','Offer','shared',$2,'kind','pod',true,'{}'::jsonb)`,
+        [offer, MINE]
+      );
+      await q(
+        `insert into space_access (object_type, object_id, workspace_id) values ('profile',$1,$2)`,
+        [offer, MINE]
+      );
+      publish({
+        ...IN_THE_SPACE,
+        profiles: [
+          { ...IN_THE_SPACE.profiles[0]!, ...deal },
+          IN_THE_SPACE.profiles[1]!,
+        ],
+        ...more,
+      });
+      const before = await everySpaces();
+      expect((await getOwnSpaceUpdatePlan(as(ANN), at)).forAdmin).toEqual([
+        line,
+      ]);
+      await accept();
+      expect(await everySpaces()).toEqual(before);
+      expect(await offered()).toBe(true);
+    }
+  );
+
+  it("the look of a shared kind, and whose name it holds, are left as they are", async () => {
+    await q(
+      `insert into profiles (id, slug, display_name, scope, workspace_id, profile_kind, entity_scope, is_active, ui_hints) values ($1,'offer','Offer','shared',$2,'kind','pod',true,'{}'::jsonb)`,
+      [randomUUID(), MINE]
+    );
+    await q(
+      `insert into space_access (object_type, object_id, workspace_id) select 'profile', id, $1 from profiles where slug = 'offer'`,
+      [MINE]
+    );
+    publish({
+      ...IN_THE_SPACE,
+      profiles: [
+        { ...IN_THE_SPACE.profiles[0]!, presentation: { card: "wide" } },
+        {
+          slug: "offer",
+          displayName: "Offer",
+          scope: "shared",
+          properties: [],
+        },
+      ],
+    });
+    const before = await everySpaces();
+    await accept();
+    expect(await everySpaces()).toEqual(before);
+    expect((await mine()).fields).toEqual(["budget"]);
+  });
+
+  it("their notice is settled, even while a part waits for a pod admin", async () => {
+    publish(FOR_EVERY_SPACE);
+    await syncSpaceUpdateNotices();
+    await accept();
+    expect(
+      await q(`select status from notifications where user_id = $1`, [ANN])
+    ).toEqual([{ status: "read" }]);
+  });
+
+  it.each([
+    ["another space's owner", () => as(BOB)],
+    ["an editor of this space", () => as(EVE)],
+    [
+      "an agent of its owner",
+      () => ({ ...as(ANN), agentUserId: randomUUID() }),
+    ],
+  ])("%s is refused, and nothing is written", async (_who, ctx) => {
+    const before = [await everySpaces(), await mine()];
+    for (const call of [
+      () => getOwnSpaceUpdatePlan(ctx(), at),
+      () => applyOwnSpaceUpdate(ctx(), { ...at, expectedVersion: "h-2" }),
+    ]) {
+      const err = await call().catch((e: Error) => e);
+      expect((err as Error).message).toContain("Only the owner of this space");
+      expect((err as Error).message).not.toContain("Space of crm");
+    }
+    expect([await everySpaces(), await mine()]).toEqual(before);
+  });
+
+  it("a credential acting as an agent is refused too", async () => {
+    await expect(
+      runWithActingAgent(randomUUID(), () => accept())
+    ).rejects.toThrow("Only the owner of this space");
+  });
+
+  it("a template their space does not hold, or a version it no longer is: nothing", async () => {
+    await expect(
+      getOwnSpaceUpdatePlan(as(ANN), { ...at, slug: "other" })
+    ).rejects.toThrow("No update waits");
+    await expect(
+      applyOwnSpaceUpdate(as(ANN), { ...at, expectedVersion: "h-1" })
+    ).rejects.toThrow("The catalog moved");
+    expect(await mine()).toEqual({ fields: [], kinds: [], views: [] });
+  });
+});

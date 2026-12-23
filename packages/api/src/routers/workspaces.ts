@@ -1941,6 +1941,8 @@ export async function installTemplateFromCatalog(
     proposalId?: string;
     /** See `ApplyTemplateInput.itemChoicesMade`. */
     itemChoicesMade?: boolean;
+    /** See `ApplyTemplateInput.withinSpace`. */
+    withinSpace?: { workspaceId: string; held: readonly string[] };
   }
 ): Promise<TemplateDoorReply> {
   const { pkg, body, version } = await resolveCatalogTemplateBody(
@@ -1957,6 +1959,7 @@ export async function installTemplateFromCatalog(
     // The server resolved this body from the catalog: its version names it.
     catalogVersion: version,
     itemChoicesMade: input.itemChoicesMade,
+    withinSpace: input.withinSpace,
     identity: {
       packageSlug: input.slug,
       proposalId: input.proposalId,

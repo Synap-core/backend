@@ -322,6 +322,17 @@ describe("packageUpdateOpenPath — the links the CLI and agents print", () => {
     );
   });
 
+  it("with a space, to that space's own page for its owner", () => {
+    expect(packageUpdateOpenPath(["update", "crm"], WS)).toBe(
+      `/workspaces/${WS}/updates/crm`
+    );
+    // Not a space: the pod admin's page, never an address made of it.
+    for (const other of ["../x", ["a", "b"], undefined])
+      expect(packageUpdateOpenPath(["update", "crm"], other)).toBe(
+        "/marketplace/updates/crm"
+      );
+  });
+
   it("sends /open/updates to Marketplace › Updates", () => {
     expect(packageUpdateOpenPath(["updates"])).toBe("/marketplace?tab=updates");
   });

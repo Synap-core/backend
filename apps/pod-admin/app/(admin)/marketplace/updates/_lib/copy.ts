@@ -63,6 +63,10 @@ export const en = {
     "The catalog changed this package again since you opened the page. Nothing was written.",
   "review.conflict.reload": "Reload the update",
   "review.trail": "Updates",
+  "review.trail.space": "This space",
+  "forAdmin.title": "For the pod’s admin",
+  "forAdmin.note":
+    "Other spaces use these too, so your update leaves them as they are. A pod admin who is in this space can take them.",
   "review.summary.choose":
     "The catalog changed this {kind}, and it was also edited on your pod. Choose what to keep.",
   "review.summary.consent":
@@ -203,6 +207,7 @@ export const en = {
   "receipt.openRequest": "Open the request",
   "receipt.next": "Next update",
   "receipt.all": "Back to updates",
+  "receipt.space": "Open the space",
   "receipt.undo": "Undo update",
   "receipt.undoing": "Undoing…",
   "receipt.undone": "Undone. {name} is back to what it was.",
@@ -295,6 +300,10 @@ export const fr: Catalog<typeof en> = {
     "Le catalogue a encore changé ce paquet depuis l’ouverture de la page. Rien n’a été écrit.",
   "review.conflict.reload": "Recharger la mise à jour",
   "review.trail": "Mises à jour",
+  "review.trail.space": "Cet espace",
+  "forAdmin.title": "Pour l’administrateur du pod",
+  "forAdmin.note":
+    "D’autres espaces s’en servent aussi : votre mise à jour les laisse tels quels. Un administrateur du pod membre de cet espace peut les accepter.",
   "review.summary.choose":
     "Le catalogue a changé cet élément ({kind}), et il a aussi été modifié sur votre pod. Choisissez ce que vous gardez.",
   "review.summary.consent":
@@ -443,6 +452,7 @@ export const fr: Catalog<typeof en> = {
   "receipt.openRequest": "Ouvrir la demande",
   "receipt.next": "Mise à jour suivante",
   "receipt.all": "Retour aux mises à jour",
+  "receipt.space": "Ouvrir l’espace",
   "receipt.undo": "Annuler la mise à jour",
   "receipt.undoing": "Annulation…",
   "receipt.undone": "Annulé. {name} est revenu à ce qu’il était.",

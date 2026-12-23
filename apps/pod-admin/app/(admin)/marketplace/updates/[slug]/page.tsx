@@ -98,6 +98,33 @@ const FRAME_CATALOGS = { en: installEn, fr: installFr };
 /** The Updates tab, where "Not now" and "Back to updates" go. */
 const UPDATES_HREF = navHref("marketplace", { tab: "updates" });
 
+/**
+ * The page is one space's when its route names it (`/workspaces/<id>/updates/
+ * <slug>`): its owner reads and accepts it in that space alone, and leaves
+ * for the space, not for the pod's list of updates.
+ */
+function useSpace() {
+  const { id } = useParams<{ id?: string }>() ?? {};
+  return id
+    ? { space: id, backHref: `/open/workspace/${encodeURIComponent(id)}` }
+    : { space: undefined, backHref: UPDATES_HREF };
+}
+
+function useCrumbs(last?: string) {
+  const t = useT(CATALOGS);
+  const { space, backHref } = useSpace();
+  return [
+    space
+      ? { label: navLabel("workspaces"), href: navHref("workspaces") }
+      : { label: navLabel("marketplace"), href: navHref("marketplace") },
+    {
+      label: space ? t("review.trail.space") : t("review.trail"),
+      href: backHref,
+    },
+    ...(last ? [{ label: last }] : []),
+  ];
+}
+
 function decodeSegment(value: string): string {
   try {
     return decodeURIComponent(value);
@@ -118,8 +145,11 @@ function PackageUpdate() {
   const t = useT(CATALOGS);
   const params = useParams<{ slug: string }>();
   const slug = decodeSegment(params?.slug ?? "");
-  const plan = usePackageUpdatePlan(slug);
-  const list = usePackageUpdateList();
+  const { space, backHref } = useSpace();
+  const crumbs = useCrumbs();
+  const plan = usePackageUpdatePlan(slug, { space });
+  // The pod's list and its queue are an admin's.
+  const list = usePackageUpdateList({ enabled: !space });
 
   useEffect(() => {
     if (plan.error) redirectToLoginIfUnauthorized(plan.error);
@@ -147,12 +177,7 @@ function PackageUpdate() {
   }
   return (
     <PageShell className="flex flex-col gap-4">
-      <Breadcrumbs
-        crumbs={[
-          { label: navLabel("marketplace"), href: navHref("marketplace") },
-          { label: t("review.trail"), href: UPDATES_HREF },
-        ]}
-      />
+      <Breadcrumbs crumbs={crumbs} />
       {updateFailureOf(plan.error) === "gone" ? (
         <div className="flex flex-col items-start gap-2 rounded-lg bg-foreground/[0.02] p-4 ring-1 ring-inset ring-foreground/10">
           <p className="text-[13px] font-medium text-foreground">
@@ -162,10 +187,10 @@ function PackageUpdate() {
             {t("review.gone.body")}
           </p>
           <Link
-            href={UPDATES_HREF}
+            href={backHref}
             className="rounded-sm text-[12.5px] text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
           >
-            {t("review.gone.back")}
+            {space ? t("receipt.space") : t("review.gone.back")}
           </Link>
         </div>
       ) : (
@@ -200,6 +225,8 @@ function ReviewUpdate({
 }) {
   const t = useT(CATALOGS);
   const tf = useT(FRAME_CATALOGS);
+  const { space } = useSpace();
+  const breadcrumb = useCrumbs(plan.name);
   const { holds } = useUpdateHolds();
   const [chosen, setChosen] = useState<Record<string, ChoiceId>>(() =>
     initialChoices(plan)
@@ -215,7 +242,7 @@ function ReviewUpdate({
     hasNews(plan) ? "news" : "reviewUpdate"
   );
   const [stopping, setStopping] = useState(false);
-  const apply = useApplyPackageUpdate();
+  const apply = useApplyPackageUpdate(space);
   const detach = useDetachPackage();
 
   const decision = decisionOf(plan, chosen, edits, accepted);
@@ -270,11 +297,7 @@ function ReviewUpdate({
     ),
     title: plan.name,
     summary: finished ? null : reviewSummary(t, group, kindWord, plan),
-    breadcrumb: [
-      { label: navLabel("marketplace"), href: navHref("marketplace") },
-      { label: t("review.trail"), href: UPDATES_HREF },
-      { label: plan.name },
-    ],
+    breadcrumb,
     primaryAction: queue && <Queue queue={queue} />,
   };
 
@@ -437,6 +460,23 @@ function ReviewUpdate({
           }
         />
       ))}
+
+      {/* Its owner's page: what reaches other spaces is not theirs to accept. */}
+      {plan.forAdmin && plan.forAdmin.length > 0 && (
+        <section className="flex flex-col gap-2" data-for-admin>
+          <h3 className="type-row-title font-medium tracking-tight text-foreground">
+            {t("forAdmin.title")}
+          </h3>
+          <div className="flex flex-col gap-2 rounded-lg bg-foreground/[0.02] p-4 ring-1 ring-inset ring-foreground/10">
+            <ul className="flex flex-col gap-1 type-caption text-foreground">
+              {plan.forAdmin.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+            <p className="type-meta text-foreground/65">{t("forAdmin.note")}</p>
+          </div>
+        </section>
+      )}
 
       {/* The change: each changed field, with its choice. */}
       {plan.rows.map((row) => {
@@ -838,6 +878,7 @@ function DecisionBar({
   onStop: () => void;
 }) {
   const t = useT(CATALOGS);
+  const { backHref } = useSpace();
   const blocked = decision.blocked !== null;
   const line =
     decision.blocked === "choices"
@@ -903,13 +944,7 @@ function DecisionBar({
             {t("bar.stop")}
           </Button>
         )}
-        <Button
-          as={Link}
-          href={UPDATES_HREF}
-          size="sm"
-          variant="flat"
-          radius="md"
-        >
+        <Button as={Link} href={backHref} size="sm" variant="flat" radius="md">
           {t("bar.notNow")}
         </Button>
         <Button
@@ -1003,6 +1038,7 @@ function Receipt({
   next: string | null;
 }) {
   const t = useT(CATALOGS);
+  const { space, backHref } = useSpace();
   const undo = useUndoPackageUpdate();
   const [undone, setUndone] = useState<
     "undone" | "proposed" | "conflict" | "expired" | "failed" | null
@@ -1019,8 +1055,8 @@ function Receipt({
       {t("receipt.next")}
     </Button>
   ) : (
-    <Button as={Link} href={UPDATES_HREF} size="sm" color="primary" radius="md">
-      {t("receipt.all")}
+    <Button as={Link} href={backHref} size="sm" color="primary" radius="md">
+      {space ? t("receipt.space") : t("receipt.all")}
     </Button>
   );
 

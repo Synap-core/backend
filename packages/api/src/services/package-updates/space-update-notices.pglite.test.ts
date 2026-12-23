@@ -66,16 +66,26 @@ const SPACE = randomUUID();
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
-const space = (
+const seat = (space: string, user: string, role: string) =>
+  q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,$4)`,
+    [randomUUID(), space, user, role]
+  );
+/** A space with its owner in it; `private_` = no pod admin is. */
+const space = async (
   id: string,
   owner: string,
   name: string,
-  template: Record<string, unknown>
-) =>
-  q(
+  template: Record<string, unknown>,
+  private_ = false
+) => {
+  await q(
     `insert into workspaces (id, name, owner_id, settings) values ($1,$2,$3,$4::jsonb)`,
     [id, name, owner, JSON.stringify({ template, keep: "me" })]
   );
+  await seat(id, owner, "owner");
+  if (!private_) await seat(id, ADMIN, "editor");
+};
 const at = "2026-12-20T00:00:00.000Z";
 const catalog = async (slug: string, version: string) => {
   await q(`delete from cp_catalog_cache where slug = $1`, [slug]);
@@ -109,8 +119,14 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await h.client!.exec(
-    `delete from notifications; delete from workspaces; delete from cp_catalog_cache;`
+    `delete from notifications; delete from workspace_members; delete from workspaces; delete from cp_catalog_cache; delete from pod_members; delete from users;`
   );
+  for (const id of [OWNER, OTHER, ADMIN])
+    await q(
+      `insert into users (id, email, name, user_type) values ($1,$2,'P','human')`,
+      [id, `${id}@x.test`]
+    );
+  await q(`select 1`);
   await space(SPACE, OWNER, "Clients", {
     slug: "crm",
     version: "h-1",
@@ -122,7 +138,9 @@ beforeEach(async () => {
 
 /** The pod's admins: the seats of its Pod Admin space. */
 const admins = async (...ids: string[]) => {
-  await q(`delete from workspace_members`);
+  await q(
+    `delete from workspace_members where workspace_id in (select id from workspaces where system_slug = 'pod-admin')`
+  );
   await q(`delete from workspaces where system_slug = 'pod-admin'`);
   const id = randomUUID();
   await q(
@@ -245,6 +263,7 @@ describe("updates that wait on spaces", () => {
   });
 
   it("an admin who leaves is told no more, and a new one is told", async () => {
+    await seat(SPACE, OTHER, "editor");
     await catalog("crm", "h-2");
     await syncSpaceUpdateNotices();
     await admins(OTHER);
@@ -258,6 +277,107 @@ describe("updates that wait on spaces", () => {
         .filter((n) => n.status === "unread")
         .map((n) => n.user_id)
     ).toEqual([OTHER]);
+  });
+
+  describe("a private space no pod admin is in", () => {
+    const PRIVATE = randomUUID();
+    const wait = async (owner = OTHER) => {
+      await accept("h-1");
+      await space(
+        PRIVATE,
+        owner,
+        "Journal",
+        { slug: "brand-library", version: "h-1", state: "active", at },
+        true
+      );
+      await catalog("brand-library", "h-2");
+    };
+    const said = async () =>
+      (
+        await q<{ user_id: string; title: string; body: string; url: string }>(
+          `select user_id, title, body, workspace_url as url from notifications where status = 'unread' order by title`
+        )
+      ).rows;
+
+    it("its owner is told by its name, with the door to it; the admins are not", async () => {
+      await wait();
+      expect(await syncSpaceUpdateNotices()).toEqual({ ...NOTHING, sent: 1 });
+      expect(await said()).toEqual([
+        expect.objectContaining({
+          user_id: OTHER,
+          title: '"Journal" has an update waiting',
+          url: expect.stringMatching(
+            new RegExp(`/open/update/brand-library\\?space=${PRIVATE}$`)
+          ),
+        }),
+      ]);
+      expect(await syncSpaceUpdateNotices()).toEqual(NOTHING);
+    });
+
+    it("beside one the admins can act on: each is said once, to one of them", async () => {
+      await wait();
+      await catalog("crm", "h-2");
+      expect(await syncSpaceUpdateNotices()).toEqual({ ...NOTHING, sent: 2 });
+      expect((await said()).map((n) => [n.user_id, n.title])).toEqual([
+        [OTHER, '"Journal" has an update waiting'],
+        [ADMIN, "1 space has an update waiting"],
+      ]);
+    });
+
+    it("an owner who is a pod admin gets the grouped notice alone", async () => {
+      await wait(ADMIN);
+      await catalog("crm", "h-2");
+      expect(await syncSpaceUpdateNotices()).toEqual({ ...NOTHING, sent: 1 });
+      expect((await said()).map((n) => [n.user_id, n.title])).toEqual([
+        [ADMIN, "2 spaces have an update waiting"],
+      ]);
+    });
+
+    it.each([
+      [
+        "left the space",
+        () =>
+          q(`delete from workspace_members where workspace_id = $1`, [PRIVATE]),
+      ],
+      [
+        "was removed from the pod",
+        () =>
+          q(
+            `insert into pod_members (id, user_id, pod_role, removed_at) values ($1,$2,'member',now())`,
+            [randomUUID(), OTHER]
+          ),
+      ],
+    ])(
+      "an owner who %s: said to the admins, without the space's name",
+      async (_how, gone) => {
+        await wait();
+        await syncSpaceUpdateNotices();
+        await gone();
+        expect(await syncSpaceUpdateNotices()).toEqual({
+          ...NOTHING,
+          sent: 1,
+          closed: 1,
+        });
+        const [notice, ...others] = await said();
+        expect(others).toEqual([]);
+        expect(notice).toMatchObject({
+          user_id: ADMIN,
+          title: "1 private space has no owner who can accept an update",
+        });
+        expect(JSON.stringify(notice)).not.toContain("Journal");
+        // Beside a space they can act on, it is said in the same notice.
+        await catalog("crm", "h-2");
+        await syncSpaceUpdateNotices();
+        expect(await said()).toEqual([
+          expect.objectContaining({
+            title: "1 space has an update waiting",
+            body: expect.stringContaining(
+              "1 private space has no owner who can accept."
+            ),
+          }),
+        ]);
+      }
+    );
   });
 
   it("a start and a sync at the same moment leave one notice", async () => {

@@ -11,7 +11,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { trpc } from "../../../../../lib/trpc";
 import { useMemo } from "react";
-import type { PackageUpdateRowKind } from "./contract";
+import type { ApplyPackageUpdateInput, PackageUpdateRowKind } from "./contract";
 import { updateHolds } from "./updates-model";
 
 /** Every installed package compared with the catalog, one row each. */
@@ -44,18 +44,36 @@ export function useUpdateHolds({ enabled = true }: { enabled?: boolean } = {}) {
 /** One update, field by field (`packageUpdates.get`). */
 export function usePackageUpdatePlan(
   slug: string,
-  { enabled = true }: { enabled?: boolean } = {}
+  {
+    enabled = true,
+    /** The space whose owner reads it; none = a pod admin. */
+    space,
+  }: { enabled?: boolean; space?: string } = {}
 ) {
-  return trpc.packageUpdates.get.useQuery(
+  const asAdmin = trpc.packageUpdates.get.useQuery(
     { slug },
-    { enabled: enabled && !!slug, retry: false }
+    { enabled: enabled && !!slug && !space, retry: false }
   );
+  const asOwner = trpc.packageUpdates.getForSpace.useQuery(
+    { slug, workspaceId: space ?? "" },
+    { enabled: enabled && !!slug && !!space, retry: false }
+  );
+  return space ? asOwner : asAdmin;
 }
 
-export function useApplyPackageUpdate() {
+export function useApplyPackageUpdate(space?: string) {
   const utils = trpc.useUtils();
   // `applyUpdate`: tRPC reserves `apply` as a procedure name.
-  return trpc.packageUpdates.applyUpdate.useMutation({
+  return useMutation({
+    mutationFn: (input: ApplyPackageUpdateInput) =>
+      space
+        ? utils.client.packageUpdates.applyForSpace.mutate({
+            workspaceId: space,
+            slug: input.slug,
+            expectedVersion: input.expectedVersion,
+            ...(input.acceptItems ? { acceptItems: input.acceptItems } : {}),
+          })
+        : utils.client.packageUpdates.applyUpdate.mutate(input),
     onSettled: () => {
       void utils.workspaces.templateHealth.invalidate();
       return utils.packageUpdates.invalidate();

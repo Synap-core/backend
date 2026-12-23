@@ -141,6 +141,8 @@ export interface ComposeOntoBaseInput {
    * pack could never reconcile nor show drift.
    */
   overlay?: { slug?: string; version?: string };
+  /** See `ReconcileOptions.withinSpace`. */
+  withinSpace?: boolean;
 }
 
 /**
@@ -233,6 +235,7 @@ export async function composeOntoBaseWorkspace(
       ...(stampIdentity ? { packageSlug: input.packageSlug } : {}),
       installedByPackage: overlaySlug,
       stampNames: true,
+      ...(input.withinSpace ? { withinSpace: true } : {}),
     });
     if (overlaySlug) {
       // The VERSION is not recorded here: layer 2 has not run. The entry

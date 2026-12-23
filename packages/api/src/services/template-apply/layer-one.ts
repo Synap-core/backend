@@ -85,6 +85,11 @@ export interface LayerOneInput {
    * is re-synced, its own capabilities kept (merged, not replaced).
    */
   adoptWorkspaceId?: string;
+  /**
+   * The owner of this space accepts its update: only this space is written
+   * (`ReconcileOptions.withinSpace`), and only when the template is held by it.
+   */
+  withinSpace?: string;
 }
 
 export interface LayerOneResult {
@@ -277,6 +282,16 @@ export async function applyLayerOne(
             (definition as { workspaceName?: string }).workspaceName,
         });
 
+    if (
+      input.withinSpace &&
+      (!target.found || target.workspaceId !== input.withinSpace)
+    )
+      throw new TRPCError({
+        code: "CONFLICT",
+        message:
+          "This space no longer holds this template. Nothing was written.",
+      });
+
     // ── No space: build one ───────────────────────────────────────────────
     if (!target.found) {
       // A create builds the CALLER's definition, so it stamps only the
@@ -371,6 +386,12 @@ export async function applyLayerOne(
       return { workspaceId, created: false, outcome: "unchanged", action };
 
     if (action.kind === "resume-layer1") {
+      if (input.withinSpace)
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message:
+            "This space's first setup did not finish: a pod admin finishes it. Nothing was written.",
+        });
       const result = await createWorkspaceFromDefinition({
         definition,
         dependencyProfiles: await resolveDependencyProfiles(definition, {
@@ -429,6 +450,7 @@ export async function applyLayerOne(
         // An adopted space keeps the capabilities it had before it was this
         // template's; a later update converges them to the template.
         ...(action.reason === "adopt" ? { mergeCapabilities: true } : {}),
+        ...(input.withinSpace ? { withinSpace: true } : {}),
       });
     } catch (err) {
       // The space exists: record the layer-1 failure honestly, then surface

@@ -81,6 +81,8 @@ export interface ResolvePropertyTargetsOptions {
   profileMap: Record<string, string>;
   profileRepo: ProfileRepository;
   propDefRepo: PropertyDefRepository;
+  /** Kinds other spaces read: only this space's own fields on them are written. */
+  onlyOverlaysOf?: ReadonlySet<string>;
   /** Compute the diff without writing (reconcile's `dryRun`). */
   dryRun?: boolean;
 }
@@ -178,6 +180,8 @@ export async function resolvePropertyTargetProfiles(
     // Already pointed somewhere (this pass on an earlier boot, the legacy
     // seeder, or an operator edit) — never overwrite, never thrash.
     if (live.targetProfileId) continue;
+    if (live.workspaceId == null && opts.onlyOverlaysOf?.has(entry.profile))
+      continue;
 
     if (opts.dryRun) {
       report.set.push(entry);

@@ -64,6 +64,7 @@ import {
 } from "./standing.js";
 import {
   itemChoices,
+  ownItems,
   readSpaceTemplateItems,
 } from "../template-apply/template-items.js";
 import { spaceUpdatePreviewRows } from "./space-update-preview-rows.js";
@@ -257,7 +258,9 @@ export async function spaceDataChanges(
  */
 async function spaceChanges(
   p: InstalledPackage,
-  hasDataChanges: boolean
+  hasDataChanges: boolean,
+  /** Read for the space's owner: what it leaves for a pod admin goes here. */
+  forAdmin?: string[]
 ): Promise<NonNullable<PackageUpdatePlan["spaces"]>> {
   if (p.workspaceIds.length === 0 || !p.latestVersion) return [];
   const { db, inArray, workspaces } = await import("@synap/database");
@@ -274,23 +277,26 @@ async function spaceChanges(
     .where(inArray(workspaces.id, p.workspaceIds));
   const out: NonNullable<PackageUpdatePlan["spaces"]> = [];
   for (const ws of spaces) {
-    const rows = spaceUpdatePreviewRows(
-      await previewSpaceTemplateUpdate({
-        userId: ws.ownerId,
-        workspaceId: ws.id,
-        slug: p.slug,
-        installedVersion: p.installedVersion,
-        targetVersion: p.latestVersion,
-        body: (resolved?.packageDefinition ?? {}) as unknown as Record<
-          string,
-          unknown
-        >,
-      })
-    );
+    const preview = await previewSpaceTemplateUpdate({
+      userId: ws.ownerId,
+      workspaceId: ws.id,
+      slug: p.slug,
+      installedVersion: p.installedVersion,
+      targetVersion: p.latestVersion,
+      body: (resolved?.packageDefinition ?? {}) as unknown as Record<
+        string,
+        unknown
+      >,
+      withinSpace: !!forAdmin,
+    });
+    forAdmin?.push(...(preview.forAdmin ?? []));
+    const rows = spaceUpdatePreviewRows(preview);
     // Not read is not "none": then the page has no boxes, sends no list, and
     // the update stays offered.
     const choices = await readSpaceTemplateItems(p.slug, ws.id)
-      .then(({ items }) => itemChoices(items))
+      .then(async ({ items }) =>
+        itemChoices(forAdmin ? (await ownItems(items, ws.id)).items : items)
+      )
       .catch((err: unknown) => {
         logger.warn(
           { err, slug: p.slug, workspaceId: ws.id },
@@ -315,9 +321,14 @@ async function spaceChanges(
   return out;
 }
 
-/** A whole-package update: its versions, what it changes, its data changes. */
-async function wholePackagePlan(
-  p: InstalledPackage
+/**
+ * A whole-package update: its versions, what it changes, its data changes.
+ * `forOwner`: read for the owner of its one space, with what waits for a pod
+ * admin beside it (`owner-update.ts`).
+ */
+export async function wholePackagePlan(
+  p: InstalledPackage,
+  forOwner?: { forAdmin: string[] }
 ): Promise<PackageUpdatePlan> {
   if (p.hasUpdate !== true) {
     throw new TRPCError({
@@ -330,9 +341,14 @@ async function wholePackagePlan(
             : `Cannot compare "${p.slug}" with the catalog: ${p.reason ?? "unknown reason"}`,
     });
   }
-  const items = p.kind === "workspace" ? await spaceDataChanges(p.slug) : [];
+  // Records of every space: never the owner of one's to agree to.
+  const items =
+    p.kind === "workspace" && !forOwner ? await spaceDataChanges(p.slug) : [];
+  const forAdmin = forOwner ? [...forOwner.forAdmin] : undefined;
   const spaces =
-    p.kind === "workspace" ? await spaceChanges(p, items.length > 0) : [];
+    p.kind === "workspace"
+      ? await spaceChanges(p, items.length > 0, forAdmin)
+      : [];
   // A renderer bundle's release notes: what the newest version brings.
   const notes =
     p.kind === "renderer-bundle"
@@ -351,6 +367,7 @@ async function wholePackagePlan(
     ...(notes.length > 0 ? { notes } : {}),
     ...(actions ? { actions } : {}),
     ...(p.kind === "workspace" ? { spaces } : {}),
+    ...(forAdmin ? { forAdmin: [...new Set(forAdmin)] } : {}),
     rows: [],
     ...(items.length > 0
       ? {

@@ -199,6 +199,12 @@ export interface ReconcileOptions {
    */
   stampNames?: boolean;
   /**
+   * The space's owner accepts this, not a pod admin: nothing another space
+   * reads is written (`ownKind`). What the template would change there is
+   * listed in `report.heldForAdmin`, for a pod admin.
+   */
+  withinSpace?: boolean;
+  /**
    * Flow-persist validator for seeded automations: returns an error message, or
    * null when the flow may be stored. INJECTED because this package has no
    * `@synap-core/types` dependency — callers in `@synap/api` pass
@@ -260,6 +266,30 @@ export interface InstallLayerReport {
   message?: string;
 }
 
+/** Something other spaces read too, that a pass within one space left alone. */
+export interface HeldForAdmin {
+  what: "kind" | "choices" | "path" | "link";
+  profile: string;
+  /** The field (`choices`, `path`) or the other kind (`link`). */
+  slug?: string;
+}
+
+/**
+ * Only this space reads this kind. A shared or system one is read by others,
+ * and so is one of this space whose records are pod-wide.
+ */
+export const ownKind = (
+  kind: {
+    scope: string;
+    workspaceId: string | null;
+    entityScope: string | null;
+  },
+  workspaceId: string
+): boolean =>
+  kind.scope === "workspace" &&
+  kind.workspaceId === workspaceId &&
+  kind.entityScope === "workspace";
+
 export interface ReconcileReport {
   workspaceId: string;
   dryRun: boolean;
@@ -269,6 +299,8 @@ export interface ReconcileReport {
    * This pass writes none of them, accepted or not.
    */
   names?: TemplateNameChange[];
+  /** `withinSpace` only: what waits for a pod admin. Empty = nothing. */
+  heldForAdmin?: HeldForAdmin[];
   /**
    * The space brief's three-way convergence (`settings.onboarding`). Absent
    * when this reconcile does not own the brief (no identity: a compose
@@ -677,6 +709,9 @@ export async function reconcileWorkspaceFromDefinition(
     relationDefs: { created: [], skipped: [] },
   };
 
+  const held: HeldForAdmin[] = [];
+  if (opts.withinSpace) report.heldForAdmin = held;
+
   // ── 1. Settings merge (capabilities / subtype) ─────────────────────────────
   // `workspaceVisibility` is not here on purpose: a template chooses it for the
   // space it CREATES (`createWorkspaceFromDefinition`). From then on it is the
@@ -803,6 +838,8 @@ export async function reconcileWorkspaceFromDefinition(
   const installer = opts.installedByPackage ?? opts.packageSlug;
   const profileMap: Record<string, string> = {};
   const foreignProfileSlugs = new Set<string>();
+  /** `withinSpace`: kinds other spaces read; only this space's fields on them. */
+  const sharedProfileSlugs = new Set<string>();
   for (const profile of definition.profiles ?? []) {
     // Same normalization as the create door — through the ONE shared, typed,
     // case-insensitive door. A local uppercase-keyed map here is what silently
@@ -848,7 +885,7 @@ export async function reconcileWorkspaceFromDefinition(
     // create-from-definition): resolve-and-share an existing profile (grant, or
     // promote a same-user workspace profile to shared) rather than mint a
     // duplicate; a profileKind mismatch is a CONFLICT that skips the merge.
-    const resolution = await resolveProfileForApply(profileRepo, {
+    const wanted = {
       slug: profile.slug,
       declaredScope: scope,
       declaredScopeExplicit: profile.scope !== undefined,
@@ -856,6 +893,34 @@ export async function reconcileWorkspaceFromDefinition(
       declaredKind: profile.profileKind,
       workspaceId,
       actorUserId: userId,
+    };
+    if (opts.withinSpace) {
+      const would = await resolveProfileForApply(profileRepo, {
+        ...wanted,
+        dryRun: true,
+      });
+      // A new kind is a role of this space, or says it stays in it; the
+      // doctrine's default for a kind is the whole pod.
+      const staysHere =
+        would.createScope === "workspace" &&
+        (profile.entityScope ??
+          (profile.profileKind === "role" ? "workspace" : "pod")) ===
+          "workspace";
+      // One another space shares is only used where that was granted already.
+      const usableHere =
+        !!would.profile &&
+        (await profileRepo.getBySlugForWorkspace(profile.slug, workspaceId))
+          ?.id === would.profile.id;
+      if (
+        !would.conflict &&
+        (would.promoted || (would.profile ? !usableHere : !staysHere))
+      ) {
+        held.push({ what: "kind", profile: profile.slug });
+        continue;
+      }
+    }
+    const resolution = await resolveProfileForApply(profileRepo, {
+      ...wanted,
       dryRun,
     });
     if (resolution.conflict) {
@@ -943,6 +1008,9 @@ export async function reconcileWorkspaceFromDefinition(
       }
     }
     profileMap[profile.slug] = resolved.id;
+    /** What this pass may write on the kind itself, not only on its fields here. */
+    const mayWriteKind = !opts.withinSpace || ownKind(resolved, workspaceId);
+    if (!mayWriteKind) sharedProfileSlugs.add(profile.slug);
 
     // Presentation (how the kind's entities are drawn). `ui_hints` is create-only on
     // this door, so an EXISTING profile only learns a presentation the catalog
@@ -951,7 +1019,7 @@ export async function reconcileWorkspaceFromDefinition(
     // gates it — this pass runs every boot and the comparator is the stored
     // value itself (IS DISTINCT FROM), so there is no stamp to outrun.
     const presentation = declaredProfilePresentation(profile);
-    if (presentation && !dryRun) {
+    if (presentation && !dryRun && mayWriteKind) {
       if (await setProfilePresentation(dbConn, resolved.id, presentation))
         (report.profiles.presentations ??= []).push(profile.slug);
     }
@@ -1117,7 +1185,13 @@ export async function reconcileWorkspaceFromDefinition(
               !liveEnum ||
               merged.length !== liveEnum.length ||
               merged.some((v, idx) => v !== liveEnum[idx]);
-            if (changed) {
+            if (changed && !mayWriteKind && live.workspaceId !== workspaceId) {
+              held.push({
+                what: "choices",
+                profile: profile.slug,
+                slug: prop.slug,
+              });
+            } else if (changed) {
               if (!dryRun) {
                 // Write the STORED TRUTH. This is the key
                 // `property-validation-service` enforces and every picker
@@ -1192,15 +1266,23 @@ export async function reconcileWorkspaceFromDefinition(
     // (and a system kind like `deal` on a first one), so it is declared too —
     // but never replaces a lifecycle it already has (`keepExisting`: a reused
     // one keeps its own; appending to it is the overlay path, deferred C9).
-    if (lifecycleFolded && profile.lifecycle && dryRun) {
+    if (lifecycleFolded && profile.lifecycle && (dryRun || !mayWriteKind)) {
       const links = await profilePropRepo.getByProfile(resolved.id);
-      if (!links.some((l) => l.isLifecycle))
+      if (links.some((l) => l.isLifecycle)) {
+        // It has one: a reused kind keeps its own.
+      } else if (!mayWriteKind)
+        held.push({
+          what: "path",
+          profile: profile.slug,
+          slug: profile.lifecycle.property,
+        });
+      else
         report.properties.lifecycles!.declared.push({
           profile: profile.slug,
           property: profile.lifecycle.property,
         });
     }
-    if (lifecycleFolded && profile.lifecycle && !dryRun) {
+    if (lifecycleFolded && profile.lifecycle && !dryRun && mayWriteKind) {
       const declared = await declareLifecycle(dbConn, {
         profileId: resolved.id,
         propertySlug: profile.lifecycle.property,
@@ -1259,7 +1341,12 @@ export async function reconcileWorkspaceFromDefinition(
     // person gave another field is kept and said. Reported, never fatal, and
     // never a reason to withhold the template stamp (a refusal is an
     // authoring error the next template version fixes).
-    if (!dryRun && (resolvedProperties ?? []).some((p) => p.role)) {
+    // On a kind others read they are set by the pod's own start, not here.
+    if (
+      !dryRun &&
+      mayWriteKind &&
+      (resolvedProperties ?? []).some((p) => p.role)
+    ) {
       await applyTemplatePropertyRoles(
         dbConn,
         {
@@ -1289,6 +1376,7 @@ export async function reconcileWorkspaceFromDefinition(
     profileMap,
     profileRepo,
     propDefRepo,
+    onlyOverlaysOf: sharedProfileSlugs,
     dryRun,
   });
 
@@ -1447,9 +1535,22 @@ export async function reconcileWorkspaceFromDefinition(
       link.required,
       requiredByTemplate
     );
+    // A link of a pod-wide relation is read in every space.
+    const linkIsShared =
+      !!opts.withinSpace &&
+      !!existingDef &&
+      existingDef.workspaceId !== workspaceId;
     if (existingEdge) {
       if (!mark.changed) {
         report.entityLinks.skipped.push(key);
+        continue;
+      }
+      if (linkIsShared) {
+        held.push({
+          what: "link",
+          profile: link.sourceProfileSlug,
+          slug: link.targetProfileSlug,
+        });
         continue;
       }
       report.entityLinks.updated.push(key);
@@ -1468,6 +1569,14 @@ export async function reconcileWorkspaceFromDefinition(
       continue;
     }
 
+    if (linkIsShared) {
+      held.push({
+        what: "link",
+        profile: link.sourceProfileSlug,
+        slug: link.targetProfileSlug,
+      });
+      continue;
+    }
     report.entityLinks.added.push(key);
     if (!dryRun) {
       // REUSE the def that already resolves in this lens — never mint a
@@ -2044,6 +2153,7 @@ export async function reconcileWorkspaceFromDefinition(
     workspaceId,
     profileMap,
     foreignProfileSlugs,
+    onlyOverlaysOf: sharedProfileSlugs,
     propDefRepo,
     relDefRepo,
     dryRun,
@@ -2071,7 +2181,13 @@ export async function reconcileWorkspaceFromDefinition(
     template: definition,
   });
   report.names = names.changes;
-  if (opts.stampNames && !dryRun) await stampTemplateNames(dbConn, names);
+  if (opts.stampNames && !dryRun)
+    await stampTemplateNames(dbConn, {
+      ...names,
+      unstamped: opts.withinSpace
+        ? names.unstamped.filter((s) => s.what !== "kind")
+        : names.unstamped,
+    });
 
   const lifecycles = report.properties.lifecycles;
   if (lifecycles && lifecycles.refused.length > 0) {

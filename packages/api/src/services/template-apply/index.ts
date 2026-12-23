@@ -48,6 +48,7 @@ import { declaresLayerTwo } from "./layer-two-keys.js";
 import { planTemplateApply, type TemplateApplyAction } from "./plan.js";
 import { resolveTarget } from "./resolve-target.js";
 import { itemsWaiting, readTemplateItems } from "./template-items.js";
+import { heldForAdminLines } from "../package-updates/space-update-preview-rows.js";
 
 export { planTemplateApply, type TemplateApplyAction } from "./plan.js";
 export { resolveTarget, findLegacyWorkspaceMatch } from "./resolve-target.js";
@@ -108,6 +109,12 @@ export interface ApplyTemplateInput {
    * offered, with its tick boxes.
    */
   itemChoicesMade?: boolean;
+  /**
+   * The owner of this space accepts its update, not a pod admin: nothing
+   * other spaces read is written. `held` is what the caller already left for
+   * a pod admin; with what layer 1 leaves, it keeps the update offered.
+   */
+  withinSpace?: { workspaceId: string; held: readonly string[] };
   /**
    * The server resolved `definition` from the catalog itself (installFrom-
    * Catalog, adopt, a catalog install): the catalog's version names it, and
@@ -409,6 +416,7 @@ export async function applyTemplate(
         targetWorkspaceId: input.targetWorkspaceId,
         packageSlug: identity.packageSlug,
         packageVersion: version,
+        withinSpace: !!input.withinSpace,
         deferCreate: true,
       });
 
@@ -444,6 +452,7 @@ export async function applyTemplate(
       onProgress: input.onProgress,
       adoptWorkspaceId: input.adoptWorkspaceId,
       catalogSource: input.catalogSource,
+      withinSpace: input.withinSpace?.workspaceId,
     });
     workspaceId = layerOne.workspaceId;
     outcome = layerOne.outcome;
@@ -504,10 +513,16 @@ export async function applyTemplate(
   // What layer 1 itself did not converge (a template lifecycle the re-sync or
   // the compose could not declare): the finisher withholds the stamp for it,
   // like a layer-2 item that did not land.
-  const layerOneFailures = lifecycleRefusalLines(
+  const layerOneReport =
     layerOne?.reconciled ??
-      (core.status === "composed" ? core.reconcile : undefined)
-  );
+    (core.status === "composed" ? core.reconcile : undefined);
+  const layerOneFailures = [
+    ...lifecycleRefusalLines(layerOneReport),
+    ...[
+      ...heldForAdminLines(layerOneReport?.heldForAdmin, definition),
+      ...(input.withinSpace?.held ?? []),
+    ].map((line) => `Waits for a pod admin: ${line}`),
+  ];
   const finish = async (rest: FinishInput) => {
     const waiting =
       input.itemChoicesMade || outcome === "unchanged" || !identity.packageSlug
@@ -597,6 +612,8 @@ export async function applyTemplate(
       // agent's own body and keeps the agent's governance.
       if (actor.approved) posture = {};
     }
+    // A capability is the whole pod's, whatever space its template names.
+    if (body && input.withinSpace) body = { ...body, capabilities: undefined };
     if (body && (input.alwaysRunLayerTwo || declaresLayerTwo(body)))
       layer2 = await runLayerTwo(body, posture);
     finished = await finish({
