@@ -252,7 +252,7 @@ describe("the pod's own engine", () => {
   it("not switched on: absent, and the words say who switches it on", () => {
     expect(view(true, [])).toMatchObject({ podEngine: null });
     expect(view(false, [])).toMatchObject({ podEngine: null });
-    expect(en["setup.podEngineOff"]).toMatch(/runs this pod’s server/);
+    expect(en["setup.podEngineOff"]).toMatch(/admin has to switch that on/);
   });
 });
 
