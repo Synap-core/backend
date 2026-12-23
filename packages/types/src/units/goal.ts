@@ -690,6 +690,44 @@ function currentGrade<T extends GoalEvaluationRowLike>(
   return asked?.verdict === "pass" ? asked : latest;
 }
 
+/** The start of the week a grade was given in (`operationWeekStart`). */
+const weekOf = (at: Date | string): number =>
+  operationWeekStart(new Date(ms(at))).getTime();
+
+/**
+ * The row an OPERATION's criterion stands on: the current one of the latest
+ * week it was graded in. Every week is judged for itself, so an older week's
+ * pass or person's grade never speaks for a newer one.
+ */
+function currentWeekGrade<T extends GoalEvaluationRowLike>(
+  c: AskedCriterion,
+  rows: readonly T[]
+): T | null {
+  const week = Math.max(...rows.map((r) => weekOf(r.createdAt)));
+  return currentGrade(
+    c,
+    rows.filter((r) => weekOf(r.createdAt) === week)
+  );
+}
+
+/**
+ * The pass an operation's judge said yes to: the one it stood on when they
+ * decided. `null` = there was none (a decision about an outside fact). Read,
+ * not stored: a judge accepts only a waiting claim, or an outside decision
+ * while nothing passes (`goalAcceptanceRefusal`).
+ */
+function passAccepted<T extends GoalEvaluationRowLike>(
+  c: AskedCriterion,
+  rows: readonly T[],
+  decidedAt: number
+): T | null {
+  const then = currentWeekGrade(
+    c,
+    rows.filter((r) => ms(r.createdAt) <= decidedAt)
+  );
+  return then?.verdict === "pass" ? then : null;
+}
+
 /** Who the derivation must know to tell an acceptance from a claim. */
 export interface GoalDerivationContext {
   /**
@@ -701,11 +739,12 @@ export interface GoalDerivationContext {
    */
   judgeId: string | null;
   /**
-   * An OPERATION's current period (R6): it is judged again every period, so an
-   * acceptance from before it does not speak for a new pass of another check.
-   * Absent = not an operation: an acceptance stands until the work regresses.
+   * An OPERATION (R6) is judged again every week: a yes speaks for the week of
+   * the pass it accepted, whenever it is given, so a pass of another check in
+   * a later week waits for its own, however long. Absent or false: a yes
+   * stands until the work regresses.
    */
-  periodFrom?: Date;
+  operation?: boolean;
 }
 
 /**
@@ -733,7 +772,9 @@ export function deriveGoalCriteria(
         .filter((e) => e.criterionKey === c.key)
         .map((e) => ({ ...e, run: r }))
     );
-    const current = currentGrade(c, rows);
+    const current = ctx.operation
+      ? currentWeekGrade(c, rows)
+      : currentGrade(c, rows);
     const sameCheck = current !== null && gradedAsAsked(c, current);
     const differs =
       current?.checkedAs && current.checkedAs !== "unrecorded" && !sameCheck
@@ -793,14 +834,15 @@ export function deriveGoalCriteria(
         current !== null &&
         current.verdict !== "pass" &&
         ms(current.createdAt) > decidedAt;
-      // An operation's new period: last week's yes was not about this pass.
-      const periodFrom = ctx.periodFrom?.getTime() ?? null;
+      // An operation: that yes was about the week it answered, not this pass.
+      const answered = passAccepted(c, rows, decidedAt);
       const claimedAgain =
-        periodFrom !== null &&
-        decidedAt < periodFrom &&
+        ctx.operation === true &&
         current?.verdict === "pass" &&
         !sameCheck &&
-        ms(current.createdAt) >= periodFrom;
+        ms(current.createdAt) > decidedAt &&
+        weekOf(current.createdAt) !==
+          weekOf(answered?.createdAt ?? decision.at);
       if (!regressed && !claimedAgain) {
         return { ...base, mark: "met", acceptanceState: "accepted" };
       }
@@ -818,7 +860,13 @@ export function deriveGoalCriteria(
     }
 
     if (current?.verdict === "pass") {
-      if (!sameCheck) {
+      // An operation's week counts its judge's own grade, whatever it checked.
+      const judged =
+        ctx.operation === true &&
+        current.evaluatorKind === "human" &&
+        ctx.judgeId !== null &&
+        current.evaluatorId === ctx.judgeId;
+      if (!sameCheck && !judged) {
         return { ...base, mark: "claimed", acceptanceState: "waiting" };
       }
       if (current.evaluatorKind === "human") {
@@ -890,9 +938,10 @@ export function goalClaimedKeys(
  * → `not_met`; else (one not graded this period, or no required criterion)
  * `unmeasured`. The run's grade counts as it stands — a period is assessed,
  * never a claim waiting on the judge — when it is of the check the goal asks
- * now. A pass of ANOTHER check counts once the goal's judge says so in the
- * same period: their own grade, or their acceptance; until then the criterion
- * is `unmeasured`.
+ * now. A pass of ANOTHER check counts once the goal's judge says so: their own
+ * grade in the period, or their acceptance, which counts for the week of the
+ * pass it accepts, whenever it is given (a decision about an outside fact,
+ * with no pass, counts by its own date). Until then it is `unmeasured`.
  */
 export const OPERATION_PERIOD_MARKS = ["met", "not_met", "unmeasured"] as const;
 export type OperationPeriodMark = (typeof OPERATION_PERIOD_MARKS)[number];
@@ -930,20 +979,20 @@ export function operationPeriodReading(
   let failing = false;
   let unmeasured = required.length === 0;
   for (const c of required) {
+    const within = (at: Date | string) => ms(at) >= from && ms(at) < to;
     const rows = runs
       .filter((r) => r.criterionKeys.includes(c.key))
-      .flatMap((r) =>
-        r.evaluations.filter((e) => {
-          const at = ms(e.createdAt);
-          return e.criterionKey === c.key && at >= from && at < to;
-        })
-      );
-    const current = currentGrade(c, rows);
+      .flatMap((r) => r.evaluations.filter((e) => e.criterionKey === c.key));
+    const current = currentGrade(
+      c,
+      rows.filter((e) => within(e.createdAt))
+    );
     const decision = c.acceptance ?? null;
     const decidedAt = decision ? ms(decision.at) : 0;
-    // The judge's yes of this period: it stands until the work fails after it.
+    // The judge's yes to THIS period: it stands until the work fails after it.
     const accepted =
-      decision?.decision === "accepted" && decidedAt >= from && decidedAt < to;
+      decision?.decision === "accepted" &&
+      within(passAccepted(c, rows, decidedAt)?.createdAt ?? decision.at);
     const failed =
       current?.verdict === "fail" &&
       !(accepted && ms(current.createdAt) <= decidedAt);

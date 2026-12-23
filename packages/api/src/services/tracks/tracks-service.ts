@@ -2523,7 +2523,7 @@ export interface TrackFiling {
   /** The method's DECLARED params, as pinned — what `params` answers. */
   methodParams: unknown;
   /** The goal itself — whose criteria the run may name (`goal-run-criteria.ts`). */
-  goal: Pick<ProjectTrack, "id" | "name" | "userId" | "criteria">;
+  goal: Pick<ProjectTrack, "id" | "name" | "userId" | "criteria" | "workKind">;
 }
 
 /**

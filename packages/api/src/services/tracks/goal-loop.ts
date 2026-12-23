@@ -202,6 +202,7 @@ export async function runGoalLoop(goalId: string): Promise<GoalLoopRunResult> {
   const runs = runsOf.get(track.id) ?? [];
   const states = deriveGoalCriteria(readAskedCriteria(track.criteria), runs, {
     judgeId,
+    operation: track.workKind === "operation",
   });
   const counts = await loopProposalCounts({
     author: GOAL_LOOP_AUTHOR,

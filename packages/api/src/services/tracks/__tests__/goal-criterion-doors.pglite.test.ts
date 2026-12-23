@@ -428,6 +428,12 @@ describe("a pass meets the goal by itself only against the goal's own check", ()
       actor: { userId: USER },
     });
     expect((await marks(trackId)).cov).toBe("claimed");
+    // Nor does taking the key off and adding it back harder.
+    const edit = (criteria: unknown[]) =>
+      setTrackDirection({ trackId, criteria, actor: { userId: USER } });
+    await edit([DOCS, { ...DOCS, key: "legal" }]);
+    await edit([cov(99), DOCS]);
+    expect((await marks(trackId)).cov).toBe("claimed");
     // The stamp is the pod's own: no view hands it to a client to send back.
     expect((await viewOf(trackId)).criteria[0]).not.toHaveProperty(
       "askedSince"
@@ -461,6 +467,15 @@ describe("an operation is judged again every week", () => {
 
     await aWeekLater(trackId);
     expect(await week()).toEqual(["unmeasured", "met"]);
+    await run();
+    expect(await week()).toEqual(["unmeasured", "claimed"]);
+    // Not answered that week, it still waits the next one: the older yes was
+    // not about it. The late yes is that week's, never the new one's.
+    await aWeekLater(trackId);
+    expect(await week()).toEqual(["unmeasured", "claimed"]);
+    expect((await accept(trackId)).status).toBe("updated");
+    expect(await week()).toEqual(["unmeasured", "met"]);
+    // A new pass of the same check does not borrow it.
     await run();
     expect(await week()).toEqual(["unmeasured", "claimed"]);
     expect((await accept(trackId)).status).toBe("updated");
