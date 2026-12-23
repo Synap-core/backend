@@ -22,6 +22,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  listableEntityWhere,
   views,
 } from "@synap/database";
 import { profiles, userResourceState } from "@synap/database/schema";
@@ -157,7 +158,9 @@ export async function readRecentOpened(
                 entityIdColumn: entities.id,
                 ownerColumn: entities.userId,
                 userId,
-              })
+              }),
+              // A LIST a person browses: no probe or demo row (the listing rule).
+              listableEntityWhere()
             )
           ),
     viewIds.length === 0
