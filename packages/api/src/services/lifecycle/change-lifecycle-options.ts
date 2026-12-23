@@ -84,10 +84,14 @@ async function loadDef(propertyDefId: string) {
 /** The kinds whose lifecycle the def is. */
 async function kindsOf(
   profileIds: readonly string[]
-): Promise<Array<{ slug: string; displayName: string }>> {
+): Promise<Array<{ slug: string; displayName: string; scope: string }>> {
   if (profileIds.length === 0) return [];
   return db
-    .select({ slug: profiles.slug, displayName: profiles.displayName })
+    .select({
+      slug: profiles.slug,
+      displayName: profiles.displayName,
+      scope: profiles.scope,
+    })
     .from(profiles)
     .where(inArray(profiles.id, [...profileIds]));
 }
@@ -166,7 +170,7 @@ export async function proposeLifecycleOptionsChange(params: {
   // stay the person's): removing or re-keying one is refused in plain words.
   const kept = new Set(plan.options.map((o) => o.key));
   const lost = lostNeededStates(
-    kinds.map((k) => k.slug),
+    kinds.filter((k) => k.scope === "system").map((k) => k.slug),
     plan.slug,
     kept
   );

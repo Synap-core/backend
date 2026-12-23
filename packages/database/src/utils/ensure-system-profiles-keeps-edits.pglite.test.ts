@@ -26,6 +26,7 @@ vi.mock("../client-pg.js", async (importOriginal) => {
 
 import {
   ensureSystemProfiles as startOnce,
+  ensureDevplaneProfiles,
   SYSTEM_PROFILE_PROPERTY_LINKS,
 } from "./ensure-system-profiles.js";
 
@@ -288,5 +289,51 @@ describe("a start keeps what a person did to a built-in type", () => {
         )
       );
     expect([row.displayOrder, row.required]).toEqual([99, true]);
+  }, 120_000);
+
+  it("a kind's scope and its create-menu setting, once set by a person, are not set back", async () => {
+    const note = await profile("note");
+    const other = note.entityScope === "pod" ? "workspace" : "pod";
+    await db
+      .update(schema.profiles)
+      .set({ entityScope: other })
+      .where(eq(schema.profiles.id, note.id));
+    const file = await profile("file");
+    await db
+      .update(schema.profiles)
+      .set({ uiHints: { ...(file.uiHints ?? {}), hideFromCreate: false } })
+      .where(eq(schema.profiles.id, file.id));
+    await ensureSystemProfiles();
+    expect((await profile("note")).entityScope).toBe(other);
+    expect((await profile("file")).uiHints.hideFromCreate).toBe(false);
+  }, 120_000);
+
+  it("a machine-written field a person made editable stays editable", async () => {
+    const [def] = await db
+      .select()
+      .from(schema.propertyDefs)
+      .where(eq(schema.propertyDefs.slug, "sentiment"));
+    expect(def).toBeDefined();
+    await db
+      .update(schema.propertyDefs)
+      .set({ uiHints: { ...(def.uiHints ?? {}), readOnly: false } })
+      .where(eq(schema.propertyDefs.id, def.id));
+    await ensureSystemProfiles();
+    const [after] = await db
+      .select()
+      .from(schema.propertyDefs)
+      .where(eq(schema.propertyDefs.id, def.id));
+    expect(after.uiHints.readOnly).toBe(false);
+  }, 120_000);
+
+  it("DevPlane: a field a person took off a type stays off", async () => {
+    await ensureDevplaneProfiles();
+    await ensureDevplaneProfiles();
+    const p = await profile("devplane_cron");
+    expect(await linked(p.id, "cronDescription")).toBeDefined();
+    await unlink("devplane_cron", "cronDescription");
+    await ensureDevplaneProfiles();
+    await ensureDevplaneProfiles();
+    expect(await has("devplane_cron", "cronDescription")).toBe(false);
   }, 120_000);
 });

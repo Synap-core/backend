@@ -936,6 +936,131 @@ function keepTheirWords<D extends { constraints?: unknown; uiHints?: unknown }>(
   return { ...desired, constraints: dc, uiHints: dh };
 }
 
+/**
+ * Link the fields Synap declares on built-in types, as a start does it, for
+ * the core pass and the DevPlane pass alike. A start puts back only what
+ * Synap needs and brings in only what is NEW to the pod: a field a person took
+ * off stays off, and a difference we cannot prove is theirs or ours is left as
+ * it is. What the pod has been given is recorded on the profile
+ * (`systemFieldsGiven`): a declared field that is neither linked nor on that
+ * record is new and arrives; one on the record that is not linked was removed
+ * and stays removed; a pod with no record yet cannot tell, so a missing field
+ * waits, unless Synap needs it (`neededSystemFields`). Every declared field is
+ * recorded as judged, written as the start goes, so a start that fails midway
+ * resumes. An existing link is never rewritten; a difference in its
+ * `required`, default or order waits and is reported.
+ */
+async function linkDeclaredFields(input: {
+  profileRepo: ProfileRepository;
+  profilePropertyRepo: ProfilePropertyRepository;
+  links: ReadonlyArray<{
+    profileSlug: string;
+    propertySlugs: Array<{
+      slug: string;
+      required?: boolean;
+      defaultValue?: unknown;
+      displayOrder: number;
+    }>;
+  }>;
+  createdProfiles: ReadonlyMap<string, string>;
+  newProfileSlugs: ReadonlySet<string>;
+  resolveDefId: (profileSlug: string, propSlug: string) => string | undefined;
+}): Promise<{
+  linksCreated: number;
+  linksWaiting: NonNullable<EnsureSystemProfilesResult["linksWaiting"]>;
+}> {
+  const { profileRepo, profilePropertyRepo, createdProfiles } = input;
+  let linksCreated = 0;
+  const linksWaiting: NonNullable<EnsureSystemProfilesResult["linksWaiting"]> =
+    [];
+  const before = new Map<string, Set<string> | null>();
+  const given = new Map<string, Set<string>>();
+  for (const link of input.links) {
+    if (before.has(link.profileSlug)) continue;
+    if (!createdProfiles.has(link.profileSlug)) continue;
+    const hints = ((await profileRepo.getBySlug(link.profileSlug))?.uiHints ??
+      {}) as Record<string, unknown>;
+    const raw = hints[SYSTEM_FIELDS_GIVEN_KEY];
+    before.set(
+      link.profileSlug,
+      Array.isArray(raw)
+        ? new Set(raw.filter((x): x is string => typeof x === "string"))
+        : null
+    );
+    given.set(link.profileSlug, new Set());
+  }
+  const record = async (profileSlug: string) => {
+    const stamp = before.get(profileSlug) ?? null;
+    const next = new Set([...(stamp ?? []), ...given.get(profileSlug)!]);
+    const stored = ((await profileRepo.getBySlug(profileSlug))?.uiHints ??
+      {}) as Record<string, unknown>;
+    const raw = stored[SYSTEM_FIELDS_GIVEN_KEY];
+    const have = new Set(
+      Array.isArray(raw)
+        ? raw.filter((x): x is string => typeof x === "string")
+        : []
+    );
+    if (next.size === have.size && [...next].every((x) => have.has(x))) return;
+    await profileRepo.update(createdProfiles.get(profileSlug)!, {
+      uiHints: { ...stored, [SYSTEM_FIELDS_GIVEN_KEY]: [...next].sort() },
+    });
+  };
+
+  for (const link of input.links) {
+    const profileId = createdProfiles.get(link.profileSlug);
+    if (!profileId) continue;
+    const isNew = input.newProfileSlugs.has(link.profileSlug);
+    const stamp = before.get(link.profileSlug) ?? null;
+    const done = given.get(link.profileSlug)!;
+    const linkedBy = new Map(
+      (await profilePropertyRepo.getByProfile(profileId)).map((l) => [
+        l.propertyDefId,
+        l,
+      ])
+    );
+    const needed = neededSystemFields(link.profileSlug);
+
+    for (const prop of link.propertySlugs) {
+      const propertyDefId = input.resolveDefId(link.profileSlug, prop.slug);
+      if (!propertyDefId) continue;
+      done.add(prop.slug);
+      const have = linkedBy.get(propertyDefId);
+      if (have) {
+        const parts: string[] = [];
+        if (have.required !== (prop.required || false)) parts.push("required");
+        if (
+          JSON.stringify(have.defaultValue ?? null) !==
+          JSON.stringify(prop.defaultValue ?? null)
+        )
+          parts.push("default");
+        if (have.displayOrder !== prop.displayOrder) parts.push("order");
+        if (parts.length > 0)
+          linksWaiting.push({
+            profileSlug: link.profileSlug,
+            field: prop.slug,
+            parts,
+          });
+        continue;
+      }
+      const arrives =
+        isNew ||
+        needed.has(prop.slug) ||
+        (stamp !== null && !stamp.has(prop.slug));
+      if (!arrives) continue;
+      await profilePropertyRepo.link({
+        profileId,
+        propertyDefId,
+        required: prop.required || false,
+        defaultValue: prop.defaultValue,
+        displayOrder: prop.displayOrder,
+      });
+      linksCreated++;
+    }
+    await record(link.profileSlug);
+  }
+  return { linksCreated, linksWaiting };
+}
+
 function sortKeys(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(sortKeys);
   if (v && typeof v === "object") {
@@ -2515,10 +2640,9 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
         : "workspace";
       if (existing) {
         createdProfiles.set(profile.slug, existing.id);
-        // Backfill entityScope on existing profiles (idempotent)
-        if (existing.entityScope !== expectedScope) {
-          await profileRepo.update(existing.id, { entityScope: expectedScope });
-        }
+        // The entity scope is Synap's to set ONCE, when the kind is created.
+        // Every earlier start already put it right, so a scope that differs
+        // now was changed by a person (the governed scope door): it stays.
         // Repair only the known system-owned Knowledge copy. A custom
         // description is user configuration, so leave it entirely untouched.
         if (profile.slug === "knowledge") {
@@ -2742,6 +2866,9 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
       const parentId = createdProfiles.get(parentSlug);
       if (profileId && parentId) {
         try {
+          // Fill-only: a kind a person re-parented keeps its parent.
+          if ((await profileRepo.getBySlug(profile.slug))?.parentProfileId)
+            continue;
           await profileRepo.update(profileId, { parentProfileId: parentId });
         } catch {
           // Ignore if already set
@@ -2749,21 +2876,19 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
       }
     }
 
-    // Third pass: backfill hideFromCreate flag on system-only profiles (idempotent)
+    // Third pass: hideFromCreate on system-only profiles. Set ONCE, when the
+    // kind is created: every earlier start already hid them, so a kind that
+    // shows in create now was shown by a person, and stays shown.
     const HIDE_FROM_CREATE_SLUGS = ["file", "anchor"];
     for (const slug of HIDE_FROM_CREATE_SLUGS) {
       const profileId = createdProfiles.get(slug);
       if (!profileId) continue;
       const existing = await profileRepo.getBySlug(slug);
-      if (
-        existing &&
-        !(existing.uiHints as Record<string, unknown>)?.hideFromCreate
-      ) {
+      if (!existing) continue;
+      const hints = (existing.uiHints ?? {}) as Record<string, unknown>;
+      if (newProfileSlugs.has(slug) && !hints.hideFromCreate) {
         await profileRepo.update(profileId, {
-          uiHints: {
-            ...(existing.uiHints as Record<string, unknown>),
-            hideFromCreate: true,
-          },
+          uiHints: { ...hints, hideFromCreate: true },
         });
       }
     }
@@ -2862,107 +2987,22 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
     // was removed and stays removed; a pod with no list yet (its first start
     // under this rule) cannot tell, so a missing field waits, unless Synap
     // needs it (`neededSystemFields`). An existing link is never rewritten.
-    // What each profile held before THIS start (read once: a profile may have
-    // several link groups below, and none may see another's stamp).
-    const fieldsBefore = new Map<string, { stamp: Set<string> | null }>();
-    const fieldsGiven = new Map<string, Set<string>>();
-    const linksWaiting: NonNullable<
-      EnsureSystemProfilesResult["linksWaiting"]
-    > = [];
-    for (const link of SYSTEM_PROFILE_PROPERTY_LINKS) {
-      if (fieldsBefore.has(link.profileSlug)) continue;
-      if (!createdProfiles.has(link.profileSlug)) continue;
-      const hints = ((await profileRepo.getBySlug(link.profileSlug))?.uiHints ??
-        {}) as Record<string, unknown>;
-      const raw = hints[SYSTEM_FIELDS_GIVEN_KEY];
-      fieldsBefore.set(link.profileSlug, {
-        stamp: Array.isArray(raw)
-          ? new Set(raw.filter((x): x is string => typeof x === "string"))
-          : null,
-      });
-      fieldsGiven.set(link.profileSlug, new Set());
-    }
-    // The record is written as the start goes, one profile group at a time, so
-    // a start that fails midway resumes without taking a field it already
-    // judged for a new one.
-    const recordGiven = async (profileSlug: string) => {
-      const { stamp } = fieldsBefore.get(profileSlug)!;
-      const next = new Set([
-        ...(stamp ?? []),
-        ...fieldsGiven.get(profileSlug)!,
-      ]);
-      const stored = ((await profileRepo.getBySlug(profileSlug))?.uiHints ??
-        {}) as Record<string, unknown>;
-      const raw = stored[SYSTEM_FIELDS_GIVEN_KEY];
-      const have = new Set(
-        Array.isArray(raw)
-          ? raw.filter((x): x is string => typeof x === "string")
-          : []
-      );
-      if (next.size === have.size && [...next].every((x) => have.has(x)))
-        return;
-      await profileRepo.update(createdProfiles.get(profileSlug)!, {
-        uiHints: { ...stored, [SYSTEM_FIELDS_GIVEN_KEY]: [...next].sort() },
-      });
-    };
-
-    for (const link of SYSTEM_PROFILE_PROPERTY_LINKS) {
-      const profileId = createdProfiles.get(link.profileSlug);
-      if (!profileId) continue;
-
-      const isNew = newProfileSlugs.has(link.profileSlug);
-      const { stamp } = fieldsBefore.get(link.profileSlug)!;
-      const given = fieldsGiven.get(link.profileSlug)!;
-      const existingLinks = await profilePropertyRepo.getByProfile(profileId);
-      const linkedBy = new Map(existingLinks.map((l) => [l.propertyDefId, l]));
-      const needed = neededSystemFields(link.profileSlug);
-
-      for (const prop of link.propertySlugs) {
-        const propertyDefId =
-          (link.profileSlug === "knowledge"
-            ? knowledgeScopedDefIds.get(prop.slug)
-            : ownScopedDefIds.get(link.profileSlug)?.get(prop.slug)) ??
-          createdPropertyDefs.get(prop.slug);
-        if (!propertyDefId) continue;
-
-        // Every declared field is recorded as judged at this start, whether it
-        // is linked, arrives, or waits: the next start must not call it new.
-        given.add(prop.slug);
-        const have = linkedBy.get(propertyDefId);
-        if (have) {
-          const parts: string[] = [];
-          if (have.required !== (prop.required || false))
-            parts.push("required");
-          if (
-            JSON.stringify(have.defaultValue ?? null) !==
-            JSON.stringify(prop.defaultValue ?? null)
-          )
-            parts.push("default");
-          if (have.displayOrder !== prop.displayOrder) parts.push("order");
-          if (parts.length > 0)
-            linksWaiting.push({
-              profileSlug: link.profileSlug,
-              field: prop.slug,
-              parts,
-            });
-          continue;
-        }
-        const arrives =
-          isNew ||
-          needed.has(prop.slug) ||
-          (stamp !== null && !stamp.has(prop.slug));
-        if (!arrives) continue;
-        await profilePropertyRepo.link({
-          profileId,
-          propertyDefId,
-          required: prop.required || false,
-          defaultValue: prop.defaultValue,
-          displayOrder: prop.displayOrder,
-        });
-        linksCreated++;
-      }
-      await recordGiven(link.profileSlug);
-    }
+    // A start puts back only what Synap needs and brings in only what is NEW to
+    // this pod (see `linkDeclaredFields`); the Devplane pass uses the same one.
+    const linkResult = await linkDeclaredFields({
+      profileRepo,
+      profilePropertyRepo,
+      links: SYSTEM_PROFILE_PROPERTY_LINKS,
+      createdProfiles,
+      newProfileSlugs,
+      resolveDefId: (profileSlug, propSlug) =>
+        (profileSlug === "knowledge"
+          ? knowledgeScopedDefIds.get(propSlug)
+          : ownScopedDefIds.get(profileSlug)?.get(propSlug)) ??
+        createdPropertyDefs.get(propSlug),
+    });
+    linksCreated += linkResult.linksCreated;
+    const linksWaiting = linkResult.linksWaiting;
 
     // ── RETIREMENT PASS ──────────────────────────────────────────────────
     // The link loop above is ADDITIVE ONLY: it links every slug the seed
@@ -3620,6 +3660,7 @@ export async function ensureDevplaneProfiles(): Promise<EnsureSystemProfilesResu
     ];
 
     const createdProfiles = new Map<string, string>();
+    const newDevplaneSlugs = new Set<string>();
 
     for (const profile of devplaneProfiles) {
       const existing = await profileRepo.getBySlug(profile.slug);
@@ -3635,6 +3676,7 @@ export async function ensureDevplaneProfiles(): Promise<EnsureSystemProfilesResu
           origin: "core",
         });
         createdProfiles.set(profile.slug, created.id);
+        newDevplaneSlugs.add(profile.slug);
         profilesCreated++;
       }
     }
@@ -3813,32 +3855,21 @@ export async function ensureDevplaneProfiles(): Promise<EnsureSystemProfilesResu
       }
     }
 
-    for (const link of profilePropertyLinks) {
-      const profileId = createdProfiles.get(link.profileSlug);
-      if (!profileId) continue;
-
-      for (const prop of link.propertySlugs) {
-        const propertyDefId = createdPropertyDefs.get(prop.slug);
-        if (!propertyDefId) continue;
-
-        const existingLinks = await profilePropertyRepo.getByProfile(profileId);
-        const linkExists = existingLinks.some(
-          (l) => l.propertyDefId === propertyDefId
-        );
-
-        // An existing link is the pod's: never rewritten at a start.
-        if (!linkExists) {
-          await profilePropertyRepo.link({
-            profileId,
-            propertyDefId,
-            required: prop.required ?? false,
-            defaultValue: prop.defaultValue,
-            displayOrder: prop.displayOrder,
-          });
-          linksCreated++;
-        }
-      }
-    }
+    // The same rule as the core kinds: a DevPlane field a person took off a
+    // type stays off; one new to the pod arrives.
+    const devplaneNew = new Set(
+      [...createdProfiles.keys()].filter((slug) => newDevplaneSlugs.has(slug))
+    );
+    const linkResult = await linkDeclaredFields({
+      profileRepo,
+      profilePropertyRepo,
+      links: profilePropertyLinks,
+      createdProfiles,
+      newProfileSlugs: devplaneNew,
+      resolveDefId: (_profileSlug, propSlug) =>
+        createdPropertyDefs.get(propSlug),
+    });
+    linksCreated += linkResult.linksCreated;
 
     const totalCreated = profilesCreated + propertiesCreated + linksCreated;
 
