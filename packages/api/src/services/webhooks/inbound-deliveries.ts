@@ -44,38 +44,6 @@ export const INBOUND_DELIVERIES_DEFAULT_LIMIT = 20;
 export type InboundDeliveryState =
   "delivered" | "retrying" | "failed" | "nothing_reacted";
 
-const CURSOR_AT_RE =
-  /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(?:\.\d{1,6})?(Z|[+-](\d{2})(?::?(\d{2}))?)$/;
-
-/**
- * Is `at` a real `timestamptz` text? The shape alone let `2026-13-45 99:99:99Z`
- * through to the `::timestamptz` cast, where Postgres refused it as a 500: the
- * door answers 400 instead (a cursor it never wrote).
- */
-export function isRealCursorAt(at: string): boolean {
-  const m = CURSOR_AT_RE.exec(at);
-  if (!m) return false;
-  const [y, mo, d, h, mi, s] = m.slice(1, 7).map(Number) as [
-    number,
-    number,
-    number,
-    number,
-    number,
-    number,
-  ];
-  const day = new Date(Date.UTC(y, mo - 1, d));
-  if (
-    day.getUTCFullYear() !== y ||
-    day.getUTCMonth() !== mo - 1 ||
-    day.getUTCDate() !== d
-  )
-    return false;
-  if (h > 23 || mi > 59 || s > 59) return false;
-  if (m[8] !== undefined && (Number(m[8]) > 15 || Number(m[9] ?? 0) > 59))
-    return false;
-  return true;
-}
-
 /** The keyset of the last row read: its arrival (full precision) and id. */
 export interface InboundDeliveriesCursor {
   at: string;

@@ -39,7 +39,6 @@ import {
   SOURCE_FEED_DEFAULT_LIMIT,
   SOURCE_FEED_MAX_LIMIT,
   UUID_RE,
-  type Key,
   beforeCursor,
   decodeFeedCursor,
   encodeFeedCursor,
@@ -77,29 +76,6 @@ export type SourceItemsResult =
   | ({ ok: true } & SourceItemsPage)
   | { ok: false; reason: "not_found" | "bad_cursor"; error: string };
 
-/**
- * The cursor: the feed's (time, id) key plus the window's `since` (ms), as
- * `<feed cursor>.<since ms>` (base64url holds no dot). A cursor without the
- * suffix (written before it existed) reads the default window.
- */
-export function encodeItemsCursor(key: Key, since: Date): string {
-  return `${encodeFeedCursor(key)}.${since.getTime()}`;
-}
-
-export function decodeItemsCursor(
-  cursor: string
-): { key: Key; sinceMs: number | null } | null {
-  const dot = cursor.lastIndexOf(".");
-  if (dot < 0) {
-    const key = decodeFeedCursor(cursor);
-    return key ? { key, sinceMs: null } : null;
-  }
-  const ms = cursor.slice(dot + 1);
-  const key = decodeFeedCursor(cursor.slice(0, dot));
-  if (!key || !/^\d{1,15}$/.test(ms)) return null;
-  return { key, sinceMs: Number(ms) };
-}
-
 export async function readSourceItems(input: {
   sourceConfigId: string;
   access: AccessContext;
@@ -114,31 +90,13 @@ export async function readSourceItems(input: {
     error: "Source not found",
   } as const;
   if (!UUID_RE.test(input.sourceConfigId)) return notFound;
-  const now = input.now ?? new Date();
-  const paged = input.cursor ? decodeItemsCursor(input.cursor) : null;
-  if (input.cursor && !paged) {
+  const cursor = input.cursor ? decodeFeedCursor(input.cursor) : null;
+  if (input.cursor && !cursor) {
     return {
       ok: false,
       reason: "bad_cursor",
       error: "This cursor is not valid",
     };
-  }
-  const cursor = paged?.key ?? null;
-  // A later page reads the window its first page read: the cursor carries
-  // `since`, so a cursor alone never widens it, and a `since` that disagrees
-  // with it is refused (the pages would not be one list).
-  if (paged?.sinceMs != null && input.since) {
-    const asked = input.since.getTime();
-    if (
-      asked !== paged.sinceMs &&
-      feedSince(input.since, now).getTime() !== paged.sinceMs
-    ) {
-      return {
-        ok: false,
-        reason: "bad_cursor",
-        error: "This cursor was issued for a different `since`",
-      };
-    }
   }
   const sdb = scopedDb(input.access);
 
@@ -170,10 +128,7 @@ export async function readSourceItems(input: {
   }
 
   // (3) The items' events, bounded in time, newest first, keyset-paged.
-  const since =
-    paged?.sinceMs != null
-      ? new Date(paged.sinceMs)
-      : feedSince(input.since, now);
+  const since = feedSince(input.since, input.now ?? new Date());
   const limit = Math.max(
     1,
     Math.min(input.limit ?? SOURCE_FEED_DEFAULT_LIMIT, SOURCE_FEED_MAX_LIMIT)
@@ -216,7 +171,7 @@ export async function readSourceItems(input: {
   const last = page[page.length - 1];
   const nextCursor =
     rows.length > limit && last
-      ? encodeItemsCursor({ us: BigInt(last.us), id: last.id }, since)
+      ? encodeFeedCursor({ us: BigInt(last.us), id: last.id })
       : null;
 
   // (4) The entities in ONE read, what the caller may list; the rest is left out.
