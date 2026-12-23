@@ -59,6 +59,7 @@ vi.mock("@synap/storage", async (importOriginal) => ({
 
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "../schema/index.js";
+import { ProfileRepository } from "../repositories/profile-repository.js";
 import { pgliteTableDdl } from "../testing/pglite-table-ddl.js";
 import { reconcileWorkspaceFromDefinition } from "./reconcile-workspace-from-definition.js";
 import {
@@ -687,6 +688,46 @@ describe("a pod start asks first", () => {
         `select id from views where workspace_id = $1 and type = 'table'`,
         [id]
       )
+    ).toEqual([]);
+  });
+
+  it("a new board on a type the person deleted is left out, and the rest of the update lands", async () => {
+    const id = await space();
+    const kept = { slug: "victor", displayName: "victor", properties: [] };
+    const gone = { slug: "whiskey", displayName: "whiskey", properties: [] };
+    const V1 = { profiles: [kept, gone] };
+    await pass(id, V1, { accepted: "install" });
+    const [row] = await q<{ id: string }>(
+      `select id from profiles where slug = 'whiskey'`
+    );
+    await new ProfileRepository(h.db as never).delete(row!.id);
+
+    const V2 = {
+      ...V1,
+      views: [
+        { name: "Gone board", type: "kanban", scopeProfileSlug: "whiskey" },
+        // On a type no template of the pod declares any more.
+        { name: "Lost board", type: "kanban", scopeProfileSlug: "nowhere" },
+        { name: "Kept board", type: "kanban", scopeProfileSlug: "victor" },
+      ],
+      layoutConfig: {
+        sidebarItems: [
+          { kind: "profile", profileSlug: "whiskey" },
+          { kind: "profile", profileSlug: "victor" },
+        ],
+      },
+    };
+    await pass(id, V2);
+    const report = await pass(id, V2, { accepted: "update" });
+    expect(report.views).toMatchObject({
+      added: ["Kept board"],
+      deferred: ["Gone board", "Lost board"],
+    });
+    // The steps after the views ran too.
+    expect(report.layout.sidebarItemsAdded).toEqual(["profile:victor"]);
+    expect(templateWaits(report)).toEqual([]);
+    expect(
+      await q(`select id from profiles where slug = 'whiskey' and is_active`)
     ).toEqual([]);
   });
 

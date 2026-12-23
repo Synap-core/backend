@@ -1070,6 +1070,8 @@ export async function reconcileWorkspaceFromDefinition(
     }
     if (resolution.conflict) {
       report.profiles.conflicts.push(resolution.conflict);
+      // A type somebody deleted: nothing is made to show it.
+      if (resolution.conflict.retired) leftOutSlugs.add(profile.slug);
       // Never overlay onto (or mutate) a different-kind profile — skip entirely.
       continue;
     }
@@ -1677,6 +1679,13 @@ export async function reconcileWorkspaceFromDefinition(
         );
   }
 
+  const resolveProfileId = async (slug: string): Promise<string | null> => {
+    if (profileMap[slug]) return profileMap[slug];
+    const p = await profileRepo.getBySlugForWorkspace(slug, workspaceId);
+    if (p) profileMap[slug] = p.id;
+    return p?.id ?? null;
+  };
+
   // ── 3. Views — find-or-create by name (bento/flow deferred) ─────────────────
   const installedBy = installer ? { installedByPackage: installer } : {};
   const viewNameStamp = (metadata: unknown): string | null => {
@@ -1719,6 +1728,19 @@ export async function reconcileWorkspaceFromDefinition(
     if (existing) {
       hold(viewKey);
       report.views.skipped.push(view.name);
+      continue;
+    }
+    // No type of the view is on this space: there is nothing for it to show,
+    // and creating it would stop the pass half way.
+    const kindsHere = await Promise.all(viewKinds.map(resolveProfileId));
+    if (
+      viewKinds.length > 0 &&
+      !viewKinds.some(
+        (slug, i) =>
+          kindsHere[i] || (dryRun && report.profiles.added.includes(slug))
+      )
+    ) {
+      report.views.deferred.push(view.name);
       continue;
     }
     if (!mayAdd(viewKey, "other", `View "${view.name}"`)) continue;
@@ -1801,12 +1823,6 @@ export async function reconcileWorkspaceFromDefinition(
   // not restated in definition.profiles (e.g. pod-wide system profiles).
   const relDefRepo = new RelationDefRepository(dbConn);
   const profileRelRepo = new ProfileRelationRepository(dbConn);
-  const resolveProfileId = async (slug: string): Promise<string | null> => {
-    if (profileMap[slug]) return profileMap[slug];
-    const p = await profileRepo.getBySlugForWorkspace(slug, workspaceId);
-    if (p) profileMap[slug] = p.id;
-    return p?.id ?? null;
-  };
   // Who asks for a required link: the template this pass binds, else the one
   // the space is already stamped with.
   const requiredByTemplate = opts.packageSlug ?? ws.packageSlug ?? null;
