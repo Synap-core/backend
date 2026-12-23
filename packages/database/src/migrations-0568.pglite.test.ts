@@ -16,6 +16,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const read = (file: string) =>
   readFileSync(resolve(HERE, "../migrations", file), "utf8");
 const M0568 = read("0568_needs_you_items.sql");
+const M0569 = read("0569_needs_you_items_cause_key.sql");
 const BASELINE = read("0000_baseline_schema.sql");
 const AT = BASELINE.indexOf("-- 0568: needs-you as one table");
 /** The baseline's own block for this table. */
@@ -48,9 +49,10 @@ async function shape(statements: string[]) {
 describe("migration 0568 — needs_you_items", { timeout: 60_000 }, () => {
   it("a booted pod (twice) and a fresh install get the Drizzle table", async () => {
     expect(AT).toBeGreaterThan(-1);
-    const booted = await shape([M0568, M0568]);
-    const fresh = await shape([BASELINE_BLOCK, M0568]);
-    const baselineOnly = await shape([BASELINE_BLOCK]);
+    const booted = await shape([M0568, M0568, M0569]);
+    const fresh = await shape([BASELINE_BLOCK, M0568, M0569]);
+    // The later column (0569) is added on top: its own test covers its block.
+    const baselineOnly = await shape([BASELINE_BLOCK, M0569]);
     expect(fresh).toEqual(booted);
     expect(baselineOnly).toEqual(booted);
 
@@ -62,7 +64,7 @@ describe("migration 0568 — needs_you_items", { timeout: 60_000 }, () => {
       }))
       .sort((a, b) => a.column_name.localeCompare(b.column_name));
     expect(booted.columns).toEqual(declared);
-    // The primary key and the three indexes.
-    expect(booted.indexes).toHaveLength(4);
+    // The primary key and the four indexes (the fourth is 0569's).
+    expect(booted.indexes).toHaveLength(5);
   });
 });

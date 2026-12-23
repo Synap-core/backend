@@ -250,6 +250,10 @@ import {
 } from "./compute-lease-sweeper.js";
 import { handleSessionRecap, SESSION_RECAP_QUEUE } from "./session-recap.js";
 import {
+  handleNeedsYouProjection,
+  NEEDS_YOU_PROJECTION_QUEUE,
+} from "./needs-you-projection.js";
+import {
   handleConnectionSyncApproval,
   CONNECTION_SYNC_APPROVAL_QUEUE,
 } from "./connection-sync-approval.js";
@@ -483,6 +487,8 @@ const ALL_QUEUES = [
   // Compute leases: release each machine at its time to live (every 5 min).
   COMPUTE_LEASE_SWEEPER_QUEUE,
   SESSION_RECAP_QUEUE,
+  // Needs-you projection (on-demand, by its reactor; runner slot, IoC).
+  NEEDS_YOU_PROJECTION_QUEUE,
   CONNECTION_SYNC_APPROVAL_QUEUE,
   // When we last spoke to someone: on demand (reactor) + the daily sweep.
   INTERACTION_NOTE_QUEUE,
@@ -1319,6 +1325,13 @@ export async function registerAllWorkers(): Promise<void> {
     handleSessionRecap(job)
   );
   logger.info("Registered worker: session-recap");
+
+  // Needs-you projection (on-demand): one job per fact that changes a row.
+  // One job at a time, so two facts of one session never recompute at once.
+  await boss.work(NEEDS_YOU_PROJECTION_QUEUE, async ([job]: any[]) =>
+    handleNeedsYouProjection(job)
+  );
+  logger.info("Registered worker: needs-you-projection");
 
   // Connection sync approval (on-demand) — enqueued by the reactor for every
   // proposal.approved; mints a connection's auto rule when its sync import is
