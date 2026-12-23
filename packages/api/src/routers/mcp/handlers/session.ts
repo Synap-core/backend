@@ -2189,6 +2189,7 @@ export const sessionHandlers = {
           summary: result.summary,
           reviewPath: result.reviewPath,
           reviewUrl: result.reviewUrl,
+          ...(result.goalCriteria ? { goalCriteria: result.goalCriteria } : {}),
           // The filing was proposed on its own beside this proposal.
           ...(result.filing ? { filing: result.filing } : {}),
           // The criteria change, filed on its own beside this proposal.
@@ -2256,6 +2257,8 @@ export const sessionHandlers = {
           // The echo, never the whole row (`session-write-echo.ts`): what
           // changed reads off it, what is still owed rides `nudges`.
           session: sessionWriteEcho(result.session),
+          // Filed into a goal, naming none of its criteria: the open ones.
+          ...(result.goalCriteria ? { goalCriteria: result.goalCriteria } : {}),
           // The rest applied; the criteria change was filed on its own
           // (`updateSplittingCriteria`): what applied and what waits, said.
           ...(result.criteriaChange

@@ -2874,6 +2874,13 @@ export interface GoalCriterionClaim {
 	/** The evaluation's evidence (links, files, numbers) — `null` when none. */
 	evidence: Record<string, unknown> | null;
 	note: string | null;
+	/**
+	 * `false` = the run passed another check than the one this criterion asks
+	 * now, so the pass waits on the judge. Absent from an older pod.
+	 */
+	sameCheck?: boolean;
+	/** What the run checked instead (`null` = same check, not known, or withheld). */
+	checkedAs?: string | null;
 	/** ISO-8601. */
 	at: string;
 }
@@ -9831,6 +9838,23 @@ declare const sessionEvaluations: import("drizzle-orm/pg-core").PgTableWithColum
 			isPrimaryKey: false;
 			name: "created_at";
 			notNull: true;
+			tableName: "session_evaluations";
+		}, {}, {}>;
+		criterion: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgJsonb";
+			data: unknown;
+			dataType: "json";
+			driverParam: unknown;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "criterion";
+			notNull: false;
 			tableName: "session_evaluations";
 		}, {}, {}>;
 		criterionKey: import("drizzle-orm/pg-core").PgColumn<{
@@ -19189,11 +19213,12 @@ export interface SessionCriterion {
 	/** The key of the session output this criterion checks (absent = none named). */
 	outputKey?: string;
 	/**
-	 * Copied from the session's GOAL (the start named its key), so a pass here
-	 * moves the goal. Not the playbook's: its scorecard leaves it out, and a
-	 * playbook criterion under the same key wins (`mergeCriteria`).
+	 * Copied from this GOAL (its id; the start named the key). It counts for
+	 * that goal only: a session moved to another one still carries it, and the
+	 * other goal does not read it. Not the playbook's: its scorecard leaves it
+	 * out, and a playbook criterion under the same key wins (`mergeCriteria`).
 	 */
-	fromGoal?: true;
+	fromGoal?: string;
 }
 /**
  * The normalized shape the Phase-1 adapters produce from builtin IS tools,
@@ -57261,6 +57286,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				dedupCandidates?: SessionTwinCandidate[] | undefined;
 				expectedOutputs: unknown;
 				goal: string;
+				goalCriteria?: string | undefined;
 				id: string;
 				metadata: unknown;
 				oneLivePerSubject: boolean;
@@ -57447,6 +57473,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				history: {
 					attempt: number;
 					createdAt: Date;
+					criterion: unknown;
 					criterionKey: string;
 					evaluatorId: string | null;
 					evaluatorKind: "capability" | "evidence" | "human" | "judge";
@@ -57572,6 +57599,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				evaluation: {
 					attempt: number;
 					createdAt: Date;
+					criterion: unknown;
 					criterionKey: string;
 					evaluatorId: string | null;
 					evaluatorKind: "capability" | "evidence" | "human" | "judge";
@@ -57586,6 +57614,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				evaluations?: {
 					attempt: number;
 					createdAt: Date;
+					criterion: unknown;
 					criterionKey: string;
 					evaluatorId: string | null;
 					evaluatorKind: "capability" | "evidence" | "human" | "judge";
@@ -58077,7 +58106,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						params?: Record<string, unknown> | undefined;
 					};
 					checkKind?: "certified" | "decided_outside" | "handed_over" | "judged" | "learning" | "measured" | undefined;
-					fromGoal?: true | undefined;
+					fromGoal?: string | undefined;
 					key: string;
 					outputKey?: string | undefined;
 					required?: boolean | undefined;
@@ -58958,7 +58987,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							params?: Record<string, unknown> | undefined;
 						};
 						checkKind?: "certified" | "decided_outside" | "handed_over" | "judged" | "learning" | "measured" | undefined;
-						fromGoal?: true | undefined;
+						fromGoal?: string | undefined;
 						key: string;
 						outputKey?: string | undefined;
 						required?: boolean | undefined;
@@ -66746,7 +66775,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						params?: Record<string, unknown> | undefined;
 					};
 					checkKind?: "certified" | "decided_outside" | "handed_over" | "judged" | "learning" | "measured" | undefined;
-					fromGoal?: true | undefined;
+					fromGoal?: string | undefined;
 					key: string;
 					outputKey?: string | undefined;
 					required?: boolean | undefined;
@@ -67202,7 +67231,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							params?: Record<string, unknown> | undefined;
 						};
 						checkKind?: "certified" | "decided_outside" | "handed_over" | "judged" | "learning" | "measured" | undefined;
-						fromGoal?: true | undefined;
+						fromGoal?: string | undefined;
 						key: string;
 						outputKey?: string | undefined;
 						required?: boolean | undefined;
@@ -68279,7 +68308,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						params?: Record<string, unknown> | undefined;
 					};
 					checkKind?: "certified" | "decided_outside" | "handed_over" | "judged" | "learning" | "measured" | undefined;
-					fromGoal?: true | undefined;
+					fromGoal?: string | undefined;
 					key: string;
 					outputKey?: string | undefined;
 					required?: boolean | undefined;
@@ -68736,7 +68765,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							params?: Record<string, unknown> | undefined;
 						};
 						checkKind?: "certified" | "decided_outside" | "handed_over" | "judged" | "learning" | "measured" | undefined;
-						fromGoal?: true | undefined;
+						fromGoal?: string | undefined;
 						key: string;
 						outputKey?: string | undefined;
 						required?: boolean | undefined;
@@ -78518,7 +78547,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						params?: Record<string, unknown> | undefined;
 					};
 					checkKind?: "certified" | "decided_outside" | "handed_over" | "judged" | "learning" | "measured" | undefined;
-					fromGoal?: true | undefined;
+					fromGoal?: string | undefined;
 					key: string;
 					outputKey?: string | undefined;
 					required?: boolean | undefined;
@@ -78608,7 +78637,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						params?: Record<string, unknown> | undefined;
 					};
 					checkKind?: "certified" | "decided_outside" | "handed_over" | "judged" | "learning" | "measured" | undefined;
-					fromGoal?: true | undefined;
+					fromGoal?: string | undefined;
 					key: string;
 					outputKey?: string | undefined;
 					required?: boolean | undefined;
@@ -80935,7 +80964,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								params?: Record<string, unknown> | undefined;
 							};
 							checkKind?: "certified" | "decided_outside" | "handed_over" | "judged" | "learning" | "measured" | undefined;
-							fromGoal?: true | undefined;
+							fromGoal?: string | undefined;
 							key: string;
 							outputKey?: string | undefined;
 							required?: boolean | undefined;
@@ -81392,7 +81421,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									params?: Record<string, unknown> | undefined;
 								};
 								checkKind?: "certified" | "decided_outside" | "handed_over" | "judged" | "learning" | "measured" | undefined;
-								fromGoal?: true | undefined;
+								fromGoal?: string | undefined;
 								key: string;
 								outputKey?: string | undefined;
 								required?: boolean | undefined;

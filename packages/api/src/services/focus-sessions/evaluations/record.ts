@@ -316,6 +316,8 @@ export async function recordSessionEvaluation(
         userId: session.userId,
         workspaceId: session.workspaceId,
         criterionKey,
+        // What this grade is about, as the session carries it now.
+        criterion: { statement: criterion.statement, check: criterion.check },
         attempt: prior.length + 1,
         verdict: params.verdict,
         evaluatorKind,

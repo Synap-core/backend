@@ -93,10 +93,10 @@ export const sessionCriterionSchema = z
       })
       .optional(),
     /**
-     * Copied from the session's goal (`goal-run-criteria.ts`). Accepted so a
+     * The goal it was copied from (`goal-run-criteria.ts`). Accepted so a
      * client that sends the whole stored list back keeps the mark.
      */
-    fromGoal: z.literal(true).optional(),
+    fromGoal: z.string().uuid().optional(),
   })
   .superRefine((c, ctx) => {
     // R5: the declared meaning must fit the check that carries it.

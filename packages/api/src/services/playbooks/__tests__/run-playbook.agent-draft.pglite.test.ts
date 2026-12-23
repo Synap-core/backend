@@ -259,7 +259,7 @@ describe("a run names the goal criterion it works on", () => {
           statement: "All 12 pages migrated",
           check: { kind: "judge" },
           required: false,
-          fromGoal: true,
+          fromGoal: trackId,
         },
       ],
     });

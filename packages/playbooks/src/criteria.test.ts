@@ -190,11 +190,11 @@ describe("a criterion copied from the goal (fromGoal)", () => {
     ...ok,
     statement: "The goal's wording",
     required: false,
-    fromGoal: true as const,
+    fromGoal: "goal-1",
   };
 
   it("survives the reader, and never comes from a playbook", () => {
-    expect(readCriteria([goalCopy])[0]!.fromGoal).toBe(true);
+    expect(readCriteria([goalCopy])[0]!.fromGoal).toBe("goal-1");
     expect(collectPlaybookCriteria({ criteria: [goalCopy] })).toEqual([
       { ...ok, statement: "The goal's wording", required: false },
     ]);

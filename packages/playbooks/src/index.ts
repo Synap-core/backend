@@ -1972,11 +1972,12 @@ export interface SessionCriterion {
   /** The key of the session output this criterion checks (absent = none named). */
   outputKey?: string;
   /**
-   * Copied from the session's GOAL (the start named its key), so a pass here
-   * moves the goal. Not the playbook's: its scorecard leaves it out, and a
-   * playbook criterion under the same key wins (`mergeCriteria`).
+   * Copied from this GOAL (its id; the start named the key). It counts for
+   * that goal only: a session moved to another one still carries it, and the
+   * other goal does not read it. Not the playbook's: its scorecard leaves it
+   * out, and a playbook criterion under the same key wins (`mergeCriteria`).
    */
-  fromGoal?: true;
+  fromGoal?: string;
 }
 
 function optionalString(v: unknown): string | undefined {
@@ -2048,7 +2049,9 @@ function readCriteriaUpTo(raw: unknown, cap: number): SessionCriterion[] {
       ...(checkKind ? { checkKind } : {}),
       ...(about ? { about } : {}),
       ...(outputKey ? { outputKey } : {}),
-      ...(e.fromGoal === true ? { fromGoal: true as const } : {}),
+      ...(typeof e.fromGoal === "string" && e.fromGoal
+        ? { fromGoal: e.fromGoal }
+        : {}),
     });
   }
   return out;
@@ -2188,9 +2191,9 @@ function readLessonLines(raw: unknown): string[] {
  * first, then the template's under keys not already taken (keys are unique
  * within a session; the caller's wording wins). The ONE merge rule — the direct
  * create and the approved-proposal create both use it. One exception: a copy
- * of the GOAL's criterion (`fromGoal`, never required) yields to the
- * template's own, so naming a goal key never loosens the playbook's check. The
- * key stays, so a pass still moves the goal.
+ * of the GOAL's criterion (`fromGoal`) yields to the template's own, so naming
+ * a goal key never loosens the playbook's check. A pass then counts for the
+ * goal by itself only when the two checks are the same.
  */
 export function mergeCriteria(
   own: readonly SessionCriterion[],

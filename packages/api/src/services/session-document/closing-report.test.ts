@@ -135,6 +135,28 @@ function applyAll(doc: string, input: ClosingReportInput): string {
   return out;
 }
 
+describe("a goal's criterion the session was started for", () => {
+  it("did not pass: the Outcome says it, and its row is the goal's, not an optional extra", () => {
+    const line =
+      'The goal\'s criterion this session was started for did not pass: "It ships" (failed).';
+    const sections = buildClosingReportSections({
+      ...FIXTURE,
+      criteria: [
+        {
+          key: "ship",
+          statement: "It ships",
+          required: false,
+          check: { kind: "human" },
+          fromGoal: "goal-1",
+        },
+      ],
+      goalNotPassed: line,
+    });
+    expect(sections[0]!.body).toContain(line);
+    expect(sections[1]!.body).toContain("It ships (the goal's)");
+  });
+});
+
 describe("buildClosingReportSections — structured, deterministic", () => {
   const sections = buildClosingReportSections(FIXTURE);
 

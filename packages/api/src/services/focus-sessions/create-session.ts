@@ -51,6 +51,7 @@ import {
 } from "../agent-identity-service.js";
 import type { ExpectedOutput, SessionCriterion } from "@synap/playbooks";
 import {
+  readCriteria,
   collectPlaybookCriteria,
   criteriaOverflow,
   describeParamTypeError,
@@ -63,6 +64,7 @@ import {
   storedSessionCriteriaSchema,
 } from "../../schemas/session-criteria.js";
 import {
+  goalChecksDifferLine,
   goalCriteriaNotCarriedLine,
   openGoalCriteriaLine,
   pickGoalCriteria,
@@ -470,7 +472,7 @@ export interface CreateFocusSessionParams {
   /**
    * WHICH of its goal's criteria this session works on, by key
    * (`goal-run-criteria.ts`): copied onto the session under the same key, so a
-   * pass moves the goal, and never required here. The goal is `trackId`'s, or
+   * pass counts for the goal, and never required here. The goal is `trackId`'s, or
    * the parent's when inherited; without one, or for a key the goal does not
    * declare, the start is refused.
    */
@@ -635,8 +637,10 @@ export type CreateFocusSessionResult =
        */
       offers?: StartOffersRead;
       /**
-       * One line, for an AI start door (`offerStartContext`): the goal's open
-       * criteria when this session carries none (`openGoalCriteriaLine`).
+       * One line about the goal's criteria: a key this session checks
+       * differently than the goal (`goalChecksDifferLine`), or named on a
+       * retry and not carried; for an AI start door (`offerStartContext`), the
+       * open ones when it carries none (`openGoalCriteriaLine`).
        */
       goalCriteria?: string;
       /** Present iff a `subjectRef` was given: what it resolved to. */
@@ -948,7 +952,18 @@ export async function createFocusSession(
           : [])
       ),
     });
-    if (existing) return { status: "created", session: existing };
+    // A retry changes nothing: the named goal criteria it lacks are said.
+    const ignored = goalCriteriaNotCarriedLine(
+      params.goalCriterionKeys,
+      existing?.criteria
+    );
+    if (existing) {
+      return {
+        status: "created",
+        session: existing,
+        ...(ignored ? { goalCriteria: ignored } : {}),
+      };
+    }
   }
 
   // If `templateId` is a real Playbook id, this session IS a playbook run: wire
@@ -1371,17 +1386,20 @@ export async function createFocusSession(
   const sessionCriteria = playbook
     ? mergeCriteria(criteria, collectPlaybookCriteria(playbook))
     : criteria;
-  // The goal's open criteria, told to an AI start that carries none of them.
-  const openCriteria = async (carried: unknown) => {
-    const line = params.offerStartContext
-      ? await openGoalCriteriaLine(goalOfRun, carried)
-      : undefined;
+  // What the start says about its goal's criteria: a key it checks differently
+  // than the goal does; to an AI start that carries none, the open ones.
+  const goalCriteriaSaid = async (carried: unknown) => {
+    const line =
+      goalChecksDifferLine(goalOfRun, readCriteria(carried)) ??
+      (params.offerStartContext
+        ? await openGoalCriteriaLine(goalOfRun, carried)
+        : undefined);
     return line ? { goalCriteria: line } : {};
   };
   if ("proposalId" in perm) {
     return {
       status: "proposed",
-      ...(await openCriteria(sessionCriteria)),
+      ...(await goalCriteriaSaid(sessionCriteria)),
       proposalId: perm.proposalId,
       proposalType: perm.proposalType,
       message: proposedMessageFor(
@@ -2084,7 +2102,7 @@ export async function createFocusSession(
     status: "created",
     session: sessionOut,
     ...(offers ? { offers } : {}),
-    ...(await openCriteria(sessionOut.criteria)),
+    ...(await goalCriteriaSaid(sessionOut.criteria)),
     ...(handOffs.length > 0 ? { handOffs } : {}),
     ...(warnings.length > 0 ? { warnings } : {}),
     ...(blockGuidelines ? { blockGuidelines } : {}),

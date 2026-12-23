@@ -1074,6 +1074,12 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "evaluator_kind",
     addedBy: "0267_session_criteria_and_evaluations.sql",
   },
+  // What a grade graded (0571): every evaluation read and write names it.
+  {
+    table: "session_evaluations",
+    column: "criterion",
+    addedBy: "0571_session_evaluations_criterion.sql",
+  },
 
   // The ONE tools list of a playbook (0419): every playbook read selects it
   // and every run turn resolves its tools from it. `required_intents` (0291)

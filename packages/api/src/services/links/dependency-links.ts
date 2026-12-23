@@ -542,7 +542,7 @@ export const SERVES_CYCLE_ERROR =
 
 /** The refusal for a `serves` edge that names a criterion. */
 export const SERVES_CRITERION_ERROR =
-  "A serves link names no criterion. Say which of its goal's criteria a session works on with goalCriterionKeys, on its start or update_session: a pass there moves the goal.";
+  "A serves link names no criterion. Say which of its goal's criteria a session works on with goalCriterionKeys, on its start or update_session: a pass there counts for the goal.";
 
 /**
  * The `serves` checks the generic floor does not make, on CREATE, after the

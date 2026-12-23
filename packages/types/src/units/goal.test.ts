@@ -17,6 +17,7 @@ import {
   pullRequestWaitingOn,
   WAITING_ON_REFS_MAX,
   readGoalCriterionAcceptance,
+  sameCriterionCheck,
   type GoalCriterionAcceptance,
   type GoalRunFacts,
 } from "./goal.js";
@@ -71,13 +72,128 @@ const row = (
   rationale,
 });
 
+/**
+ * Runs whose grades were made against the criterion as given, unless a row
+ * says otherwise (`checkedAs`): what the pod reads off each grade.
+ */
+const gradedAgainst = (
+  c: Parameters<typeof deriveGoalCriteria>[0][number],
+  runs: GoalRunFacts[]
+): GoalRunFacts[] =>
+  runs.map((r) => ({
+    ...r,
+    evaluations: r.evaluations.map((e) => ({
+      checkedAs: { statement: c.statement, check: c.check },
+      ...e,
+    })),
+  }));
+
 /** The goal's judge in these fixtures (the owner, who also ran "a"). */
 const JUDGE = "user-1";
 const markOf = (
   c: Parameters<typeof deriveGoalCriteria>[0][number],
   runs: GoalRunFacts[],
   judgeId: string | null = JUDGE
-) => deriveGoalCriteria([c], runs, { judgeId })[0]!;
+) => deriveGoalCriteria([c], gradedAgainst(c, runs), { judgeId })[0]!;
+
+describe("a pass counts by itself only against the check the goal asks now", () => {
+  const coverage = (threshold: number) => ({
+    key: "cov",
+    statement: "Coverage holds",
+    check: {
+      kind: "capability" as const,
+      capability: "measure.check",
+      params: { op: "coverage", threshold },
+    },
+  });
+  const at = (threshold: number, when: string, verdict: "pass" | "fail") => ({
+    ...row("cov", verdict, "capability", when),
+    checkedAs: coverage(threshold),
+  });
+  const stands = (evaluations: GoalRunFacts["evaluations"]) =>
+    markOf(coverage(90), [run({ criterionKeys: ["cov"], evaluations })]);
+
+  it("the goal's own check passed → met; an easier one under the same key → a claim that says what was checked", () => {
+    expect(stands([at(90, T1, "pass")])).toMatchObject({
+      mark: "met",
+      claim: { sameCheck: true, checkedAs: null },
+    });
+    expect(stands([at(50, T1, "pass")])).toMatchObject({
+      mark: "claimed",
+      acceptanceState: "waiting",
+      claim: { sameCheck: false, checkedAs: "Coverage holds" },
+    });
+    // An evidence check's bar is its words.
+    expect(
+      markOf(measured, [
+        run({
+          evaluations: [
+            {
+              ...row("pages", "pass", "evidence", T1, "ci"),
+              checkedAs: { ...measured, statement: "Half the pages migrated" },
+            },
+          ],
+        }),
+      ]).mark
+    ).toBe("claimed");
+  });
+
+  it("the judge's own grade of another check is not their word on this one; a grade of something unknown neither", () => {
+    const pass = row("signoff", "pass", "human", T1, JUDGE);
+    expect(markOf(byPerson, [run({ evaluations: [pass] })]).mark).toBe("met");
+    for (const checkedAs of [
+      { ...byPerson, statement: "A draft exists" },
+      null,
+    ])
+      expect(
+        markOf(byPerson, [run({ evaluations: [{ ...pass, checkedAs }] })]).mark
+      ).toBe("claimed");
+  });
+
+  it("an easier pass never takes a met criterion back, nor hides a failure of its own check", () => {
+    expect(stands([at(90, T0, "pass"), at(50, T2, "pass")]).mark).toBe("met");
+    // Failed at 90, then passed at 50: claimed, never met.
+    expect(stands([at(90, T0, "fail"), at(50, T2, "pass")]).mark).toBe(
+      "claimed"
+    );
+    expect(stands([at(50, T0, "pass"), at(90, T2, "fail")]).mark).toBe(
+      "not_met"
+    );
+  });
+
+  it("the same check written in another key order, or with its evidence key left out, is the same", () => {
+    const c = coverage(90);
+    expect(
+      sameCriterionCheck("cov", c, {
+        ...c,
+        check: { ...c.check, params: { threshold: 90, op: "coverage" } },
+      })
+    ).toBe(true);
+    expect(
+      sameCriterionCheck("pages", measured, {
+        ...measured,
+        check: { kind: "evidence", evidenceKey: "pages" },
+      })
+    ).toBe(true);
+  });
+
+  it("an operation's week is met only by the check it asks", () => {
+    const week = { from: new Date(T0), to: new Date("2026-10-27T00:00:00Z") };
+    const read = (threshold: number) =>
+      operationPeriodReading(
+        [coverage(90)],
+        [
+          run({
+            criterionKeys: ["cov"],
+            evaluations: [at(threshold, T1, "pass")],
+          }),
+        ],
+        week
+      ).mark;
+    expect(read(90)).toBe("met");
+    expect(read(50)).toBe("unmeasured");
+  });
+});
 
 describe("deriveGoalCriteria — one mark per criterion", () => {
   it("no run ever carried it → not_started; an open run carries it → under_way; a closed one → not_met", () => {
@@ -234,6 +350,8 @@ describe("deriveGoalCriteria — one mark per criterion", () => {
       sessionId: "run-7",
       evaluationId: "ev-1",
       evaluatorKind: "judge",
+      sameCheck: true,
+      checkedAs: null,
       note: "Warm, on brand",
       at: T1,
     });
@@ -589,7 +707,9 @@ describe("R6 — an operation is read per period", () => {
   it("met when every required criterion's grade IN the period passes", () => {
     const r = operationPeriodReading(
       criteria,
-      [run({ evaluations: [row("tone", "pass", "judge", T1)] })],
+      gradedAgainst(judged, [
+        run({ evaluations: [row("tone", "pass", "judge", T1)] }),
+      ]),
       week
     );
     expect(r).toEqual({

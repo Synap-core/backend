@@ -247,13 +247,13 @@ export async function runGoalLoop(goalId: string): Promise<GoalLoopRunResult> {
       endState: readEndState(track.endState),
       unmet: carried,
     }),
-    // By the SAME key, as any start that names them. A run that follows a
-    // playbook is held by the playbook's criteria; one that follows none has
-    // only these to say what done means, so they stay required as the goal
-    // has them.
+    // By the SAME key, as any start that names them, but required as the goal
+    // has them, with a playbook too: this run exists to pass them. Optional,
+    // it could close with one never checked, and the loop would never see it
+    // fail twice.
     criteria: carried.map((c) => ({
-      ...asRunCriterion(c),
-      ...(templateId ? {} : { required: c.required !== false }),
+      ...asRunCriterion(c, track.id),
+      required: c.required !== false,
     })),
     // WHO works it and HOW (plan v5 T2): the goal's agent delegate is on the
     // proposed run's roster, so approving the run hands it to that agent (the

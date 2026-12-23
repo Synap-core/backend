@@ -235,7 +235,7 @@ const RunPlaybookBodySchema = z.object({
   goalCriterionKeys: goalCriterionKeysSchema
     .optional()
     .describe(
-      "Keys of that goal's criteria the run works on: copied onto its session, never required there, so a pass moves the goal. Needs trackId; an unknown key is refused with the valid ones."
+      "Keys of that goal's criteria the run works on: copied onto its session, never required there, so a pass counts for the goal (a claim its judge decides, unless someone else's measured check passed the goal's own). Needs trackId; an unknown key is refused with the valid ones."
     ),
   handToAgentId: z
     .string()

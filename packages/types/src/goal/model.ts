@@ -409,9 +409,18 @@ export interface GoalCriterionClaimView {
 const ACCEPTANCE_THE_MARK_SAYS = new Set(["accepted", "waiting"]);
 
 function claimView(
-  claim: GoalCriterionClaim | null | undefined
+  claim: GoalCriterionClaim | null | undefined,
+  locale?: Locale
 ): GoalCriterionClaimView | null {
   if (!claim) return null;
+  // What the judge must know before accepting: the run passed another check.
+  const checked = claim.checkedAs?.trim();
+  const otherCheck =
+    claim.sameCheck !== false
+      ? null
+      : checked
+        ? goalT(locale)("goal.criterion.claim.otherCheck", { checked })
+        : goalT(locale)("goal.criterion.claim.otherCheckUnknown");
   const who = claim.byName?.trim() || "someone";
   return {
     by: `${resolveGoalCriterionMarkLabel("claimed")} by ${who}`,
@@ -422,7 +431,7 @@ function claimView(
         }
       : null,
     evidence: readEvidenceDetail(claim.evidence),
-    note: claim.note?.trim() || null,
+    note: [otherCheck, claim.note?.trim()].filter(Boolean).join(" ") || null,
     at: claim.at ?? null,
   };
 }
@@ -478,7 +487,9 @@ export function goalCriterionRows(
           }
         : null,
       claim:
-        c.mark === "claimed" || c.mark === "met" ? claimView(c.claim) : null,
+        c.mark === "claimed" || c.mark === "met"
+          ? claimView(c.claim, locale)
+          : null,
       judgeable: judge && c.mark === "claimed",
       acceptWithSource:
         judge &&

@@ -214,7 +214,7 @@ describe("a criterion copied from the run's goal is not the playbook's", () => {
         required: false,
         check: { kind: "judge" },
         about: "method",
-        fromGoal: true,
+        fromGoal: randomUUID(),
       },
     ]);
     expect(withGoal).toEqual(without);

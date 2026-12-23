@@ -2312,7 +2312,7 @@ export const focusSessionsRouter = router({
         trackStage: z.string().min(1).max(120).nullish(),
         /**
          * WHICH of its goal's criteria it works on, by key: copied onto the
-         * session, never required there, so a pass moves the goal
+         * session, never required there, so a pass counts for the goal
          * (`goal-run-criteria.ts`). An unknown key is refused.
          */
         goalCriterionKeys: goalCriterionKeysSchema.optional(),
@@ -2441,6 +2441,7 @@ export const focusSessionsRouter = router({
         ...(result.blockerLinks ? { blockerLinks: result.blockerLinks } : {}),
         ...(result.playbooks ? { playbooks: result.playbooks } : {}),
         ...(result.adopted ? { adopted: result.adopted } : {}),
+        ...(result.goalCriteria ? { goalCriteria: result.goalCriteria } : {}),
         ...(result.targets ? { targets: result.targets } : {}),
         // Born into a stage that moves the subject: what the move did.
         ...(result.subjectMove ? { subjectMove: result.subjectMove } : {}),
@@ -2876,12 +2877,15 @@ export const focusSessionsRouter = router({
           })
         : undefined;
 
+      let goalNotes: string[] = [];
       if (patch.goalCriterionKeys?.length) {
-        patch.criteria = (await criteriaWithGoalKeys({
+        const named = await criteriaWithGoalKeys({
           session: existing,
           patch,
           userId: ctx.userId,
-        })) as typeof patch.criteria;
+        });
+        patch.criteria = named.criteria as typeof patch.criteria;
+        goalNotes = named.notes;
       }
 
       // Build only the fields that were supplied
@@ -3195,7 +3199,10 @@ export const focusSessionsRouter = router({
         // What a stage advance did to the subject, when the stage asked for a
         // move: moved, waiting on a person, skipped or failed, with why.
         ...(subjectMove ? { subjectMove } : {}),
+        // A named goal criterion that was not simply added: what was done.
+        ...(goalNotes.length > 0 ? { warnings: goalNotes } : {}),
       } as FocusSession & {
+        warnings?: string[];
         follow?: FollowOutcome;
         targets?: SessionTargetsWrite;
         subjectMove?: StageSubjectStatusOutcome;

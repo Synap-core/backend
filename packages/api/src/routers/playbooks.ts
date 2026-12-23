@@ -86,6 +86,7 @@ import type {
 } from "@synap/database/schema";
 import {
   collectPlaybookCriteria,
+  mergeCriteria,
   resolveStageCategory,
   type PlaybookStageCategory,
 } from "@synap/playbooks";
@@ -106,6 +107,7 @@ import {
   sessionCriteriaSchema,
 } from "../schemas/session-criteria.js";
 import {
+  goalChecksDifferLine,
   goalCriteriaNotCarriedLine,
   openGoalCriteriaLine,
   pickGoalCriteria,
@@ -3428,7 +3430,7 @@ export const playbooksRouter = router({
         trackStage: z.string().min(1).max(120).optional(),
         /**
          * WHICH of that goal's criteria the run works on, by key: copied onto
-         * the run's session, never required there, so a pass moves the goal
+         * the run's session, never required there, so a pass counts for it
          * (`goal-run-criteria.ts`). Needs `trackId`; an unknown key is refused
          * with the goal's own.
          */
@@ -3813,20 +3815,18 @@ export const playbooksRouter = router({
           actor: { userId: ctx.userId },
         });
         filedProjectId = filed.projectId;
-        pickGoalCriteria(filed.goal, goalKeys);
-        // An agent's run that names none is told which are open.
-        if (
-          input.agentUserId &&
-          !approvedReplay &&
-          playbook.executor !== "generate"
-        ) {
+        const carried = mergeCriteria(
+          pickGoalCriteria(filed.goal, goalKeys),
+          collectPlaybookCriteria(playbook)
+        );
+        // A key the playbook checks differently than the goal is said; an
+        // agent's run that names none is told which are open.
+        if (playbook.executor !== "generate") {
           goalCriteriaLine =
-            goalKeys.length > 0
-              ? undefined
-              : await openGoalCriteriaLine(
-                  filed.goal,
-                  collectPlaybookCriteria(playbook)
-                );
+            goalChecksDifferLine(filed.goal, carried) ??
+            (input.agentUserId && !approvedReplay
+              ? await openGoalCriteriaLine(filed.goal, carried)
+              : undefined);
         }
       } else if (goalKeys.length > 0) {
         pickGoalCriteria(null, goalKeys);

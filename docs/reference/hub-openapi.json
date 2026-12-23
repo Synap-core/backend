@@ -23365,8 +23365,8 @@
                                           "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
                                         },
                                         "fromGoal": {
-                                          "type": "boolean",
-                                          "enum": [true]
+                                          "type": "string",
+                                          "format": "uuid"
                                         }
                                       },
                                       "required": ["key", "statement", "check"],
@@ -24788,8 +24788,8 @@
                                     "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
                                   },
                                   "fromGoal": {
-                                    "type": "boolean",
-                                    "enum": [true]
+                                    "type": "string",
+                                    "format": "uuid"
                                   }
                                 },
                                 "required": ["key", "statement", "check"],
@@ -29339,8 +29339,8 @@
                                           "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
                                         },
                                         "fromGoal": {
-                                          "type": "boolean",
-                                          "enum": [true]
+                                          "type": "string",
+                                          "format": "uuid"
                                         }
                                       },
                                       "required": ["key", "statement", "check"],
@@ -30762,8 +30762,8 @@
                                     "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
                                   },
                                   "fromGoal": {
-                                    "type": "boolean",
-                                    "enum": [true]
+                                    "type": "string",
+                                    "format": "uuid"
                                   }
                                 },
                                 "required": ["key", "statement", "check"],
@@ -40071,7 +40071,7 @@
                       "maxLength": 80
                     },
                     "maxItems": 12,
-                    "description": "Keys of that goal's criteria the run works on: copied onto its session, never required there, so a pass moves the goal. Needs trackId; an unknown key is refused with the valid ones."
+                    "description": "Keys of that goal's criteria the run works on: copied onto its session, never required there, so a pass counts for the goal (a claim its judge decides, unless someone else's measured check passed the goal's own). Needs trackId; an unknown key is refused with the valid ones."
                   },
                   "handToAgentId": {
                     "type": "string",

@@ -549,9 +549,12 @@ export type UpdateFocusSessionResult =
       work?: WorkProtocol;
       /**
        * Parts of the patch the pod did not keep, while the rest was proposed:
-       * today the questions the escalation stop took out (P11).
+       * the questions the escalation stop took out (P11), and a named goal
+       * criterion that was not simply added (`criteriaWithGoalKeys`).
        */
       warnings?: string[];
+      /** The goal's open criteria, when an agent filed it into one and named none. */
+      goalCriteria?: string;
     }
   | {
       status: "updated";
@@ -561,6 +564,8 @@ export type UpdateFocusSessionResult =
        */
       criteriaChange?: CriteriaChangeOutcome;
       session: typeof focusSessions.$inferSelect;
+      /** The goal's open criteria, when an agent filed it into one and named none. */
+      goalCriteria?: string;
       /**
        * What the patch's `completeOutput` did — present only when the patch
        * carried one. It MUST cross this boundary: the governance floor that
@@ -3034,6 +3039,61 @@ function withoutStoppedItems(
 export async function updateFocusSession(
   params: UpdateFocusSessionParams
 ): Promise<UpdateFocusSessionResult> {
+  const goalNotes: string[] = [];
+  const result = await applySessionUpdate(params, goalNotes);
+  if (result.status !== "updated" && result.status !== "proposed") {
+    return result;
+  }
+  const goalCriteria = await adoptionGoalCriteria(params, result);
+  return {
+    ...result,
+    ...(goalNotes.length > 0
+      ? { warnings: [...(result.warnings ?? []), ...goalNotes] }
+      : {}),
+    ...(goalCriteria ? { goalCriteria } : {}),
+  };
+}
+
+/**
+ * An agent that files a session into a goal and names none of its criteria is
+ * told the open ones, as a start is. Never fails the update that landed.
+ */
+async function adoptionGoalCriteria(
+  params: UpdateFocusSessionParams,
+  result: Extract<UpdateFocusSessionResult, { status: "updated" | "proposed" }>
+): Promise<string | undefined> {
+  const { trackId } = params;
+  if (!params.agentUserId || !trackId || params.goalCriterionKeys?.length) {
+    return undefined;
+  }
+  try {
+    const [row] = await db
+      .select({ criteria: focusSessions.criteria })
+      .from(focusSessions)
+      .where(eq(focusSessions.id, params.sessionId))
+      .limit(1);
+    const { adoptedGoalCriteriaLine } =
+      await import("../tracks/goal-run-criteria.js");
+    return await adoptedGoalCriteriaLine({
+      trackId,
+      userId: params.userId,
+      sessionCriteria: row?.criteria,
+      pending: !(result.status === "updated" && result.trackFiling),
+    });
+  } catch (err) {
+    logger.warn(
+      { err, sessionId: params.sessionId },
+      "adoption: the goal's open criteria were not read"
+    );
+    return undefined;
+  }
+}
+
+async function applySessionUpdate(
+  params: UpdateFocusSessionParams,
+  /** What the goal criteria this patch named did, beside being added. */
+  goalNotes: string[]
+): Promise<UpdateFocusSessionResult> {
   const { sessionId, userId, agentUserId } = params;
 
   // Load scoped by the operator userId — the floor that stops an agent key
@@ -3131,12 +3191,13 @@ export async function updateFocusSession(
       const { criteriaWithGoalKeys } =
         await import("../tracks/goal-run-criteria.js");
       try {
-        const criteria = await criteriaWithGoalKeys({
+        const named = await criteriaWithGoalKeys({
           session: existing,
           patch: { ...rest, goalCriterionKeys },
           userId,
         });
-        params = { ...rest, criteria };
+        goalNotes.push(...named.notes);
+        params = { ...rest, criteria: named.criteria };
       } catch (err) {
         if (!(err instanceof TRPCError)) throw err;
         return { status: "denied", reason: err.message };

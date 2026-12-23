@@ -1708,8 +1708,8 @@ export interface HubSessionCriterion {
   about?: "result" | "method";
   /** The key of the session output this criterion checks (absent = none named). */
   outputKey?: string;
-  /** Copied from the session's goal: a pass moves the goal. */
-  fromGoal?: true;
+  /** The goal (its id) this was copied from: it counts for that goal only. */
+  fromGoal?: string;
 }
 
 /**

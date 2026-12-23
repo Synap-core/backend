@@ -1864,7 +1864,7 @@
             "type": "string"
           },
           "goalCriterionKeys": {
-            "description": "Keys of its goal's criteria this work is on. Copied onto the session, never required there; a pass moves the goal.",
+            "description": "Keys of its goal's criteria this work is on: copied onto the session, not required there. Your own pass is a CLAIM the goal's judge decides; a check for a person needs the person.",
             "type": "array",
             "items": {
               "type": "string"
@@ -2607,7 +2607,7 @@
             "type": ["string", "null"]
           },
           "goalCriterionKeys": {
-            "description": "ADD criteria of its goal this session works on, by key; never required here, a pass moves the goal.",
+            "description": "ADD criteria of its goal this session works on, by key (not required here). Your pass is a claim the goal's judge decides.",
             "type": "array",
             "items": {
               "type": "string"

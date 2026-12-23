@@ -38,7 +38,10 @@ import {
   sessionEvidenceSchema,
   storedSessionCriteriaSchema,
 } from "../../../schemas/session-criteria.js";
-import { criteriaWithGoalKeys } from "../../../services/tracks/goal-run-criteria.js";
+import {
+  adoptedGoalCriteriaLine,
+  criteriaWithGoalKeys,
+} from "../../../services/tracks/goal-run-criteria.js";
 import {
   db,
   eq,
@@ -582,7 +585,7 @@ const CreateBodySchema = z
     trackStage: z.string().min(1).max(120).optional(),
     /**
      * WHICH of its goal's criteria it works on, by key: copied onto the
-     * session, never required there, so a pass moves the goal. The goal is
+     * session, never required there, so a pass counts for it. The goal is
      * `trackId`'s or the parent's; an unknown key is refused with its own.
      */
     goalCriterionKeys: goalCriterionKeysSchema.optional(),
@@ -2824,12 +2827,19 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       delete patch.outcomes;
       // The goal's criteria it now works on join the same list. A bad key or a
       // session in no goal throws the refusal (400).
+      let goalNotes: string[] = [];
+      // Filed into a goal by an agent, naming none of its criteria: told below.
+      const adoptedInto = patch.goalCriterionKeys?.length
+        ? null
+        : (patch.trackId ?? null);
       if (patch.goalCriterionKeys?.length) {
-        patch.criteria = (await criteriaWithGoalKeys({
+        const named = await criteriaWithGoalKeys({
           session: existing,
           patch,
           userId,
-        })) as typeof patch.criteria;
+        });
+        patch.criteria = named.criteria as typeof patch.criteria;
+        goalNotes = named.notes;
       }
       delete patch.goalCriterionKeys;
       // Criteria ride on only when they DIFFER from the stored list — the
@@ -2951,6 +2961,24 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         patch.agentUserId !== undefined
           ? resolvedAgentUserId
           : await resolveCaptureActorUserId(c, resolvedAgentUserId);
+      const goalCriteriaOfAdoption = async (
+        pending: boolean
+      ): Promise<{ goalCriteria?: string }> => {
+        if (!agentUserId || !adoptedInto) return {};
+        // Said beside a filing already decided: a failed read never fails it.
+        try {
+          const line = await adoptedGoalCriteriaLine({
+            trackId: adoptedInto,
+            userId,
+            sessionCriteria: existing.criteria,
+            pending,
+          });
+          return line ? { goalCriteria: line } : {};
+        } catch (err) {
+          logger.warn({ err, id }, "the goal's open criteria were not read");
+          return {};
+        }
+      };
 
       // W4: what a pause waits on, and when it happened — refused up front.
       const moveRefusal = sessionMoveRefusal(
@@ -3244,6 +3272,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
               summary: filing.summary,
               reviewPath: filing.reviewPath,
               reviewUrl: filing.reviewUrl,
+              ...(await goalCriteriaOfAdoption(true)),
               ...(handOffs.length > 0 ? { handOffs } : {}),
               session: null,
             });
@@ -3382,7 +3411,10 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
           reviewPath: perm.reviewPath,
           reviewUrl: perm.reviewUrl,
           ...(filing ? { filing } : {}),
-          ...(outcomeWarnings.length > 0 ? { warnings: outcomeWarnings } : {}),
+          ...(outcomeWarnings.length + goalNotes.length > 0
+            ? { warnings: [...outcomeWarnings, ...goalNotes] }
+            : {}),
+          ...(await goalCriteriaOfAdoption(true)),
           ...(deduped.length > 0 ? { deduped } : {}),
           session: null,
         });
@@ -3795,8 +3827,11 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         )
       );
 
+      warnings.push(...goalNotes);
+
       return c.json({
         ...updated,
+        ...(await goalCriteriaOfAdoption(!trackFiling)),
         ...(warnings.length > 0 ? { warnings } : {}),
         ...(deduped.length > 0 ? { deduped } : {}),
         // Which hand-offs to other agents this patch asked for, and which are

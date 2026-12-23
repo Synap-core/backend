@@ -46,12 +46,14 @@ import { readCriteria, type SessionCriterion } from "@synap/playbooks";
 import {
   checkGoalCriteriaCount,
   deriveGoalCriteria,
+  sameCriterionCheck,
   goalInReview,
   operationPeriodReading,
   operationWeekStart,
   isTrackUncertainty,
   isTrackWorkKind,
   readGoalCriterionAcceptance,
+  type CriterionCheckContract,
   type GoalCriterionAcceptance,
   type GoalCriterionClaim,
   type GoalCriterionServer,
@@ -257,13 +259,7 @@ export function readEndState(raw: unknown): string | null {
 /** Same statement and same check: a decision about it still describes it. */
 function sameCriterionContract(a: SessionCriterion, b: SessionCriterion) {
   return (
-    a.statement === b.statement &&
-    a.check.kind === b.check.kind &&
-    (a.check.capability ?? null) === (b.check.capability ?? null) &&
-    (a.check.evidenceKey ?? null) === (b.check.evidenceKey ?? null) &&
-    // A measure's bar is part of the contract (P8).
-    JSON.stringify(a.check.params ?? null) ===
-      JSON.stringify(b.check.params ?? null) &&
+    sameCriterionCheck(a.key, a, b) &&
     (a.required !== false) === (b.required !== false)
   );
 }
@@ -498,6 +494,7 @@ export async function loadGoalRuns(
             id: sessionEvaluations.id,
             sessionId: sessionEvaluations.sessionId,
             criterionKey: sessionEvaluations.criterionKey,
+            criterion: sessionEvaluations.criterion,
             verdict: sessionEvaluations.verdict,
             evaluatorKind: sessionEvaluations.evaluatorKind,
             evaluatorId: sessionEvaluations.evaluatorId,
@@ -523,13 +520,41 @@ export async function loadGoalRuns(
           sessionId: s.id,
           ownerId: s.userId,
           open: !isTerminalSessionStatus(s.status),
-          criterionKeys: readCriteria(s.criteria).map((c) => c.key),
+          criterionKeys: criteriaForGoal(s.criteria, track.id).map(
+            (c) => c.key
+          ),
           authors: runAuthors(s),
-          evaluations: rowsBySession.get(s.id) ?? [],
+          evaluations: (rowsBySession.get(s.id) ?? []).map((e) => ({
+            ...e,
+            checkedAs: checkedAsOf(
+              e.criterion ??
+                readCriteria(s.criteria).find((c) => c.key === e.criterionKey)
+            ),
+          })),
         }))
     );
   }
   return { sessions, runsOf };
+}
+
+/**
+ * The criteria a session carries that count for THIS goal: its own (any key it
+ * shares with the goal) and the copies of this goal's, never a copy of another
+ * goal's it was in before.
+ */
+function criteriaForGoal(raw: unknown, trackId: string): SessionCriterion[] {
+  return readCriteria(raw).filter((c) => !c.fromGoal || c.fromGoal === trackId);
+}
+
+/** What a grade was made against, read tolerantly (`null` = not known). */
+function checkedAsOf(raw: unknown): CriterionCheckContract | null {
+  const c = raw as Partial<CriterionCheckContract> | null | undefined;
+  return typeof c?.statement === "string" &&
+    typeof c.check === "object" &&
+    c.check !== null &&
+    typeof c.check.kind === "string"
+    ? { statement: c.statement, check: c.check }
+    : null;
 }
 
 /** Who did a run's work: its owner, its agents, the model that ran it. */
@@ -593,9 +618,11 @@ const sqlList = (values: readonly string[]) =>
  * pick, never every run a goal ever had. Three queries for any number of
  * goals:
  *   · the OPEN runs, whole (under way, what they owe, their proposals);
- *   · per goal, criterion and kind of row, the LATEST evaluation on a run
- *     that carries that criterion — human, measured (evidence, capability),
- *     other — with its run's owner, agents and title: the derivation's
+ *   · per goal, criterion, kind of row and CHECK graded, the LATEST
+ *     evaluation on a run that carries that criterion — human, measured
+ *     (evidence, capability), other — with its run's owner, agents and title
+ *     (per check, because a pass of another check than the goal's never hides
+ *     one of its own: `currentGrade`): the derivation's
  *     current row is the latest human row else the latest row
  *     (`latestEvaluationPerCriterion`), its value the latest measured row,
  *     so no older row can change a mark;
@@ -626,6 +653,9 @@ export async function loadGoalRunsForRead(
   const rank = drizzleSql`(CASE WHEN e.evaluator_kind = 'human' THEN 0
       WHEN e.evaluator_kind IN ('evidence', 'capability') THEN 1
       ELSE 2 END)`;
+  // What the row graded; an older row reads as what its session carries.
+  const checkGraded = drizzleSql`coalesce(e.criterion, jsonb_build_object(
+      'statement', carried.c->'statement', 'check', carried.c->'check'))`;
   const [openSessions, carriedRaw, latestRaw] = await Promise.all([
     selectGoalSessions(
       tracks.map((t) => t.id),
@@ -642,15 +672,17 @@ export async function loadGoalRunsForRead(
           WHERE s.track_id IN (${sqlList(graded)})
             AND s.status IN (${terminal})
             AND c->>'key' IS NOT NULL
+            AND coalesce(c->>'fromGoal', s.track_id::text) = s.track_id::text
         `)
       : Promise.resolve([]),
     graded.length > 0
       ? db.execute(drizzleSql`
-          SELECT DISTINCT ON (s.track_id, e.criterion_key, ${rank})
+          SELECT DISTINCT ON (s.track_id, e.criterion_key, ${rank}, ${checkGraded})
                  s.track_id AS "trackId",
                  e.id AS "id",
                  e.session_id AS "sessionId",
                  e.criterion_key AS "criterionKey",
+                 ${checkGraded} AS "criterion",
                  e.verdict AS "verdict",
                  e.evaluator_kind AS "evaluatorKind",
                  e.evaluator_id AS "evaluatorId",
@@ -664,11 +696,17 @@ export async function loadGoalRunsForRead(
                  nullif(s.metadata->>'modelId', '') AS "modelId"
           FROM ${sessionEvaluations} e
           JOIN ${focusSessions} s ON s.id = e.session_id
+          JOIN LATERAL (
+            SELECT t.c FROM jsonb_array_elements(
+              CASE WHEN jsonb_typeof(s.criteria) = 'array'
+                   THEN s.criteria ELSE '[]'::jsonb END
+            ) WITH ORDINALITY AS t(c, ord)
+            WHERE t.c->>'key' = e.criterion_key
+            ORDER BY t.ord LIMIT 1
+          ) carried ON
+            coalesce(carried.c->>'fromGoal', s.track_id::text) = s.track_id::text
           WHERE s.track_id IN (${sqlList(graded)})
-            AND jsonb_typeof(s.criteria) = 'array'
-            AND s.criteria @> jsonb_build_array(
-                  jsonb_build_object('key', e.criterion_key))
-          ORDER BY s.track_id, e.criterion_key, ${rank},
+          ORDER BY s.track_id, e.criterion_key, ${rank}, ${checkGraded},
                    e.created_at DESC, e.attempt DESC NULLS LAST
         `)
       : Promise.resolve([]),
@@ -679,6 +717,7 @@ export async function loadGoalRunsForRead(
     id: string;
     sessionId: string;
     criterionKey: string;
+    criterion: unknown;
     verdict: GoalRunFacts["evaluations"][number]["verdict"];
     evaluatorKind: GoalRunFacts["evaluations"][number]["evaluatorKind"];
     evaluatorId: string | null;
@@ -703,7 +742,7 @@ export async function loadGoalRunsForRead(
       sessionId: s.id,
       ownerId: s.userId,
       open: true,
-      criterionKeys: readCriteria(s.criteria).map((c) => c.key),
+      criterionKeys: criteriaForGoal(s.criteria, s.trackId).map((c) => c.key),
       authors: runAuthors(s),
       evaluations: [],
     });
@@ -735,6 +774,7 @@ export async function loadGoalRunsForRead(
       rationale: r.rationale,
       attempt: r.attempt ?? undefined,
       createdAt: r.createdAt,
+      checkedAs: checkedAsOf(r.criterion),
     });
   }
   for (const track of tracks) runsOf.set(track.id, []);
@@ -935,6 +975,8 @@ export async function loadTrackGoalFacts(
           ? (evidenceOf.get(c.evaluationId) ?? null)
           : null,
       note: shown ? c.note : null,
+      sameCheck: c.sameCheck,
+      checkedAs: shown ? c.checkedAs : null,
       at: c.at,
     };
   };
@@ -1053,7 +1095,10 @@ async function readCriterionServers(
   const [carryingRows, linkedRows] = await Promise.all([carrying, linked]);
   const rows = [
     ...carryingRows.flatMap((r) =>
-      readCriteria(r.criteria).map((c) => ({ ...r, criterionKey: c.key }))
+      criteriaForGoal(r.criteria, r.trackId!).map((c) => ({
+        ...r,
+        criterionKey: c.key,
+      }))
     ),
     ...linkedRows,
   ].sort(

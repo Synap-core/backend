@@ -9,9 +9,11 @@
  * Stubbed: governance (grants, or proposes on demand), the lineage edge, room
  * mint, realtime emit, notifications.
  *
+ * The checks that must match, the update doors, a move and the close:
+ * `tracks/__tests__/goal-criterion-doors.pglite.test.ts`.
  * NOT covered here: the run door (`run-playbook.agent-draft.pglite.test.ts`),
- * the playbook scorecard (`playbook-scorecard.pglite.test.ts`, @synap/jobs),
- * and the tRPC / Hub PATCH wrappers (typecheck; same `criteriaWithGoalKeys`).
+ * and the playbook scorecard (`playbook-scorecard.pglite.test.ts`,
+ * @synap/jobs).
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -197,7 +199,7 @@ describe("a session that names a goal criterion moves the goal", () => {
     });
     expect(await criteriaOf(session.id)).toEqual([
       OWN,
-      { ...PAGES, required: false, about: "method", fromGoal: true },
+      { ...PAGES, required: false, about: "method", fromGoal: trackId },
     ]);
     expect(await marks(trackId)).toEqual({
       pages: "under_way",
@@ -322,7 +324,7 @@ describe("a copied criterion never holds the run", () => {
     expect(stored.find((c) => c.key === "pages")).toEqual(strict);
     expect(stored.find((c) => c.key === "links")).toMatchObject({
       required: false,
-      fromGoal: true,
+      fromGoal: trackId,
     });
   });
 

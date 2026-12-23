@@ -2881,7 +2881,7 @@ export function toolDefinitions() {
             .array(z.string())
             .optional()
             .describe(
-              "Keys of its goal's criteria this work is on. Copied onto the session, never required there; a pass moves the goal."
+              "Keys of its goal's criteria this work is on: copied onto the session, not required there. Your own pass is a CLAIM the goal's judge decides; a check for a person needs the person."
             )
         ),
         trackStage: groupedInput(
@@ -3252,7 +3252,7 @@ export function toolDefinitions() {
           .array(z.string())
           .optional()
           .describe(
-            "ADD criteria of its goal this session works on, by key; never required here, a pass moves the goal."
+            "ADD criteria of its goal this session works on, by key (not required here). Your pass is a claim the goal's judge decides."
           ),
         trackStage: groupedInput(
           "sessions",

@@ -363,24 +363,27 @@ describe("runGoalLoop — proposes the next run", () => {
     );
     // W4: carried, they check the goal through this run, not a run output.
     expect(
-      asRunCriterion({
-        key: "k",
-        statement: "S",
-        check: { kind: "judge" },
-        outputKey: "deck",
-        about: "result",
-        acceptance: null,
-      })
+      asRunCriterion(
+        {
+          key: "k",
+          statement: "S",
+          check: { kind: "judge" },
+          outputKey: "deck",
+          about: "result",
+          acceptance: null,
+        },
+        id
+      )
     ).toEqual({
       key: "k",
       statement: "S",
       check: { kind: "judge" },
       about: "method",
       required: false,
-      fromGoal: true,
+      fromGoal: id,
     });
-    // No playbook: these are all that says what done means, so what the goal
-    // requires stays required.
+    // The loop's run exists to pass them: what the goal requires stays
+    // required (with a playbook too, below).
     expect(
       (data.criteria as Array<{ required?: boolean }>).map((c) => c.required)
     ).toEqual([true, true, false]);

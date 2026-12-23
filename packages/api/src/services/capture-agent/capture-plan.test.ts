@@ -86,6 +86,16 @@ describe("validatePlanOperations", () => {
     );
   });
 
+  it("a planned session that names goal criteria is told it cannot, never stripped in silence", () => {
+    const step = { op: "create_session", ref: "s3", goal: "x" };
+    expect(messages([{ ...step, goalCriterionKeys: ["cov"] }])).toEqual([
+      expect.stringMatching(
+        /cannot name its goal's criteria \(goalCriterionKeys\).*update_session/
+      ),
+    ]);
+    expect(messages([step])).toEqual([]);
+  });
+
   it("reports EVERY problem at once: unknown ref, both ref+id, over-long title, empty goal, bad UUID", () => {
     const out = messages([
       {
