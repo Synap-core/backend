@@ -1150,6 +1150,21 @@ describe("a pod start asks first", () => {
       }
     );
 
+    it("on a space older than the record, a changed Home tile is still asked about after a start", async () => {
+      const id = await space();
+      const t = def("said-tile", 1);
+      await pass(id, t, { accepted: "install" });
+      await edit(id, "said-tile");
+      await forget(id);
+      // The start writes the first record; the template did not even change.
+      await pass(id, t);
+      const report = await pass(id, t, { accepted: "update" });
+      expect((await said(id, "said-tile")).home).toEqual([{ title: "Mine" }]);
+      expect(templateWaits(report)).toContain(
+        'Home block "Mine" becomes "Dev"'
+      );
+    });
+
     it("a Home tile the person took away is not put back in another's place", async () => {
       const id = await space();
       await pass(id, def("said-gone", 1), { accepted: "install" });

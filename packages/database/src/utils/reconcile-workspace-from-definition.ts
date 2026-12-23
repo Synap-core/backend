@@ -601,6 +601,8 @@ export function pairChangedTiles(input: {
   template: ReadonlyArray<Record<string, unknown>>;
   /** The record; absent on a space older than it. */
   given: Record<string, string> | undefined;
+  /** Tiles nobody could tell about on an earlier pass. */
+  unsure?: readonly string[];
 }): Array<{ was: Record<string, unknown>; now: Record<string, unknown> }> {
   const keyOf = (b: Record<string, unknown>) =>
     templateItemKey.home(homeTileKey(b));
@@ -631,7 +633,10 @@ export function pairChangedTiles(input: {
     const inPlace = (list: typeof same) =>
       list.filter((b) => placeOf(b) === placeOf(now));
     const ours = same.filter((b) => !!given && keyOf(b) in given);
-    const others = lost ? inPlace(same.filter((b) => !ours.includes(b))) : [];
+    const others =
+      lost || input.unsure?.includes(keyOf(now))
+        ? inPlace(same.filter((b) => !ours.includes(b)))
+        : [];
     const fits =
       ours.length === 1 ? ours : ours.length > 1 ? inPlace(ours) : others;
     if (fits.length !== 1) return [];
@@ -2467,6 +2472,7 @@ export async function reconcileWorkspaceFromDefinition(
           live: baseBlocks,
           template: overlayWidgetBlocks,
           given: record?.given,
+          unsure: record?.unsure,
         })) {
           const key = templateItemKey.home(homeTileKey(now));
           const line = tileChangeWords(was, now);

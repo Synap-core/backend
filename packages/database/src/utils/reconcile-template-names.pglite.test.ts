@@ -252,6 +252,11 @@ describe("a template renames what it named", () => {
     await q(
       `update workspaces set settings = jsonb_set(settings, '{layout,defaultView}', '"Apps"')`
     );
+    // The space's Home has the board's name, as Client work's does.
+    await q(
+      `insert into views (id, workspace_id, user_id, name, type, config, metadata) values ($1,$2,$3,'Apps','bento','{}','{"homeScope":"workspace"}')`,
+      [randomUUID(), WS, USER]
+    );
     const viewId = (await layout()).sidebarItems[0].viewId;
     expect(viewId).toBeTruthy();
 
