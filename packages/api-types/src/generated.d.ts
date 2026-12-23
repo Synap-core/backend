@@ -35864,6 +35864,52 @@ export interface ExtensionItem {
 	/** Present = an older row matched by its name, not by who installed it. */
 	matchedByName?: true;
 }
+interface ScratchHomeFirstStep {
+  type: string;
+  typeName: string;
+  title: string;
+  body: string;
+  button: string;
+}
+interface ScratchHomeType {
+  slug: string;
+  name: string;
+  icon: string | null;
+  count: number;
+}
+interface ScratchHomeRecord {
+  id: string;
+  title: string;
+  type: string;
+  status: string | null;
+  date: string | null;
+}
+interface ScratchHomeExtension {
+  slug: string;
+  name: string;
+  icon: string | null;
+  state: "on" | "off";
+  installedAt: string | null;
+  firstStep: ScratchHomeFirstStep | null;
+  types: ScratchHomeType[];
+  recent: ScratchHomeRecord[];
+}
+interface ScratchDefaultHome {
+  extensions: ScratchHomeExtension[];
+  own: { types: ScratchHomeType[]; firstStep: ScratchHomeFirstStep | null };
+  available:
+    | {
+        status: "ok";
+        items: Array<{
+          slug: string;
+          name: string;
+          description: string | null;
+        }>;
+      }
+    | { status: "unavailable" };
+}
+
+
 export interface SpaceExtension {
 	slug: string;
 	name: string;
@@ -82778,6 +82824,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				proposalId?: undefined;
 				status: "deleted";
 			};
+		}>;
+		defaultHome: import("@trpc/server").TRPCQueryProcedure<{
+			input: { workspaceId: string };
+			meta: object;
+			output: ScratchDefaultHome;
 		}>;
 		extensions: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
