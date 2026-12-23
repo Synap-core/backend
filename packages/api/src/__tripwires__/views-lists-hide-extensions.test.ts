@@ -80,6 +80,11 @@ const READERS: Record<string, Reader> = {
     lists: 1,
     why: "the views anchored to a thing; the other names surfaces by id",
   },
+  "packages/api/src/services/surfaces/frame-launcher-reads.ts": {
+    reads: 1,
+    lists: 1,
+    why: "the command bar's Recent: the views the person opened",
+  },
   // ── The helper and the switch ────────────────────────────────────────────
   "packages/api/src/services/extensions/hidden.ts": {
     reads: 2,

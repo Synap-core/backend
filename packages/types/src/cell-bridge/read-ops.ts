@@ -407,6 +407,15 @@ export const CELL_BRIDGE_READ_OPS = {
   // and agents not in it yet), both one object by its id.
   "sessions.outputs": ["id"],
   "chat.memberCandidates": ["channelId"],
+  // The command bar AT REST (frame contract 58): the PERSON's own, never the
+  // page's space. `attention.needsYouCount`: how much waits on them and the
+  // first of it (`CellBridgeNeedsYouCountAnswer`); `resources.recentOpened`:
+  // what they OPENED last, not what changed (`user_resource_state`: entities
+  // and views; `CellBridgeRecentOpenedAnswer`); `launcher.get`: their pins
+  // and apps (`CellBridgeLauncherAnswer`).
+  "attention.needsYouCount": [],
+  "resources.recentOpened": ["limit", "kinds"],
+  "launcher.get": [],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 /** The most messages one `chat.messages` page carries. */
@@ -468,6 +477,10 @@ export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
     "files.image",
     "sessions.outputs",
     "chat.memberCandidates",
+    // Frame contract 58: what the person opened, pinned and connected is
+    // theirs. A third-party pack or a generated cell never reads it.
+    "resources.recentOpened",
+    "launcher.get",
   ]);
 
 /** True only for a read a Synap bundle alone may make. */
@@ -780,7 +793,65 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "files.image": "unaffected",
   "sessions.outputs": "unaffected",
   "chat.memberCandidates": "unaffected",
+  // The person's own (frame contract 58): never a set of the page's records.
+  "attention.needsYouCount": "unaffected",
+  "resources.recentOpened": "unaffected",
+  "launcher.get": "unaffected",
 };
+
+/** The most records one `resources.recentOpened` answers, and its default. */
+export const RECENT_OPENED_MAX = 8;
+export const RECENT_OPENED_DEFAULT = 5;
+/** The kinds whose opens the pod records today (`resourceState.open`). */
+export const RECENT_OPENED_KINDS = ["entity", "view"] as const;
+/** The most apps one `launcher.get` answers. */
+export const LAUNCHER_APPS_MAX = 30;
+
+/** `attention.needsYouCount`: the badge's own number and its first row. */
+export interface CellBridgeNeedsYouCountAnswer {
+  count: number;
+  top?: { id: string; kind: string; title: string };
+  /** `count` is a floor: a part of the read hit its scan cap. */
+  truncated?: true;
+  /** Parts this key's grant does not let it read: `count` leaves them out. */
+  withheld?: string[];
+}
+
+export interface CellBridgeRecentOpenedItem {
+  kind: (typeof RECENT_OPENED_KINDS)[number];
+  id: string;
+  title: string;
+  /** An entity's kind slug. */
+  profileSlug?: string;
+  lastOpenedAt: string;
+}
+
+export interface CellBridgeRecentOpenedAnswer {
+  items: CellBridgeRecentOpenedItem[];
+}
+
+export interface CellBridgeLauncherPin {
+  /** A kind's surface (`id` = its slug), a saved view of it, or a document. */
+  kind: "kind" | "view" | "document";
+  id: string;
+  title: string;
+}
+
+export interface CellBridgeLauncherApp {
+  kind: "app" | "website";
+  /** An app's public id, or a website's entity id. */
+  id: string;
+  title: string;
+  url: string;
+}
+
+export interface CellBridgeLauncherAnswer {
+  /** In the person's own rail order. */
+  pins: CellBridgeLauncherPin[];
+  apps: CellBridgeLauncherApp[];
+  /** `apps` is not all of them. */
+  truncated?: true;
+}
 
 /**
  * One space's part of a project read: the op's own one-space answer, or the

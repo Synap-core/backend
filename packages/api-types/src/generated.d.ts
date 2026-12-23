@@ -8931,6 +8931,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"trackId",
 		"limit"
 	];
+	readonly "attention.needsYouCount": readonly [
+	];
 	readonly "automations.get": readonly [
 		"id"
 	];
@@ -9092,6 +9094,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "kinds.map": readonly [
 	];
+	readonly "launcher.get": readonly [
+	];
 	readonly "lens.page": readonly [
 		"since"
 	];
@@ -9171,6 +9175,10 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"type",
 		"limit",
 		"offset"
+	];
+	readonly "resources.recentOpened": readonly [
+		"limit",
+		"kinds"
 	];
 	readonly "search.records": readonly [
 		"query",
