@@ -571,8 +571,14 @@ function operationKeyMessages(op: CompositeProposalOperation): string[] {
 
 /**
  * The key check alone, for a batch with no step `validatePlanOperations` has
- * to look at (entities and relations only). Run at submit, dry run and
- * revision; NEVER at apply, so a proposal stored before this still applies.
+ * to look at (entities and relations only).
+ *
+ * Runs at submit, at the dry run and at a REVISION of a stored proposal's
+ * operations (`mergeProposalRevision` → `validateCompositeOperations`), never
+ * at apply. So a proposal stored with a key refused today can still be
+ * approved as it is, but its operations cannot be revised until the reviser
+ * takes that key out (the refusal names it). A summary-only revision is not
+ * checked.
  */
 export function planOperationKeyProblems(
   operations: CompositeProposalOperation[]
