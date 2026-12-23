@@ -95,6 +95,8 @@ export const SCHEDULED_ONLY_QUEUES: ReadonlySet<string> = new Set([
   "morning-brief",
   "notification-cleanup",
   "onboarding-milestones",
+  "perf-retention",
+  "perf-snapshot",
   "playbook-lessons.scan",
   "playbook-run-reaper",
   "pod-health-check",

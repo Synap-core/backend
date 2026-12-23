@@ -15,6 +15,8 @@ import {
   COMMAND_BAR_MESSAGE_FIELDS,
   COMMAND_BAR_PAGE_FIELDS,
   COMMAND_BAR_PAGES_MAX,
+  COMMAND_BAR_HOST_ITEM_FIELDS,
+  COMMAND_BAR_HOST_ITEMS_MAX,
   FRAME_COMMAND_BAR_MESSAGE_TYPES,
   CELL_FRAME_INPUTS,
   CELL_FRAME_PROPOSED_DECISIONS,
@@ -156,6 +158,8 @@ import {
  * op `dictate`, which `live` already carries).
  * 58 adds the reads of the command bar at rest (`attention.needsYouCount`,
  * `resources.recentOpened`, `launcher.get`).
+ * 59 adds the show message's `items`, the frame's item message and from 59
+ * also an item's fields and the most items a show carries (`commandBarItem`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -215,6 +219,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   57: "a0bc716625dd153b9c0b37ba74078664990c870b14e10025140556fbd8353438",
   // 58: the test's own shape code run with tsx on the merge (the Mac runs no tests).
   58: "28b16290b6214e4ab7f48db8df6f818d3800cbc32c37e02bd2d05dfcad1f9b1e",
+  // 59: the test's own shape code run with tsx on the merge (the Mac runs no tests).
+  59: "367bfcf2fd389a3bb411a9d2b0e18a683a8c0fb00ed6f61bcd261e15aeeb73e5",
 };
 
 describe("the frame contract's version", () => {
@@ -279,6 +285,10 @@ describe("the frame contract's version", () => {
             ...FRAME_DICTATED_REASONS,
             FRAME_DICTATED_MAX,
           ],
+          commandBarItem: [
+            ...COMMAND_BAR_HOST_ITEM_FIELDS,
+            COMMAND_BAR_HOST_ITEMS_MAX,
+          ],
         })
       )
       .digest("hex");
@@ -323,6 +333,12 @@ describe("the frame contract's version", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(54);
     expect(CELL_FRAME_INPUTS).toContain("proposed-edit");
     expect(CELL_FRAME_PROPOSED_DECISIONS).toEqual(["accept", "reject"]);
+  });
+
+  it("is at least 59 from host items on (the bar draws the host's own places and actions)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(59);
+    expect(COMMAND_BAR_MESSAGE_FIELDS).toContain("items");
+    expect(FRAME_COMMAND_BAR_MESSAGE_TYPES).toContain("synap:command-bar:item");
   });
 
   it("is at least 29 from the count door on (entities.count: the list's params, no page)", () => {

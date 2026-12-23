@@ -290,6 +290,47 @@ describe("an open ask", () => {
   });
 });
 
+describe("an act's next time", () => {
+  const PROPOSAL = "6f1c2c1e-0000-4000-8000-0000000000aa";
+  const card = (nextTime?: { line: string; proposalId?: string }) => {
+    const { slot } = openRead() as Extract<EmbedAskRead, { state: "open" }>;
+    const act = {
+      ...slot,
+      ask: { mode: "act", steps: ["Press Update"], nextTime } as Ask,
+    };
+    buttons.length = 0;
+    return renderToStaticMarkup(
+      <AskAnswer
+        slot={act}
+        live={act}
+        onSettled={() => {}}
+        onClose={() => {}}
+      />
+    );
+  };
+  const DOOR = `href="/proposal/${PROPOSAL}"`;
+
+  it("with a proposal: the line, and one door to its page; no new button", () => {
+    const plain = card();
+    const before = buttons.length;
+    expect(text(plain)).toContain("Press Update");
+    expect(plain).not.toContain("data-ask-next-time");
+
+    const html = card({ line: "A rule at night", proposalId: PROPOSAL });
+    expect(text(html)).toContain("Next time: A rule at night");
+    expect(text(html)).toContain("Automate this next time");
+    expect(html.split(DOOR)).toHaveLength(2);
+    expect(buttons).toHaveLength(before);
+  });
+
+  it("with no proposal: the line alone", () => {
+    const html = card({ line: "A rule at night" });
+    expect(text(html)).toContain("Next time: A rule at night");
+    expect(text(html)).not.toContain("Automate this next time");
+    expect(html).not.toContain("/proposal/");
+  });
+});
+
 describe("the receipt and the live region", () => {
   const url = `/open/session/${SESSION}`;
   const frame = (receipt: AskReceipt | null, read: EmbedAskRead) => {

@@ -7,6 +7,14 @@
 import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
+  // Pod admin's own items in the ⌘K bar (frame contract 59, `host-items.ts`).
+  "item.theme.light": "Switch to light mode",
+  "item.theme.dark": "Switch to dark mode",
+  "item.theme.system": "Use the device’s light or dark mode",
+  "item.theme.group": "Appearance",
+  "item.theme.keywords": "theme,appearance,mode,light,dark",
+  "item.apps": "Your apps",
+  "item.pinned": "Pinned",
   "group.open": "Open",
   "group.startWork": "Start work",
   "group.keep": "Keep",
@@ -38,6 +46,7 @@ export const en = {
   "route.run.blocked": "{name} can’t run yet.",
   "route.run.notStarted": "{name} did not start.",
   "route.run.failed": "Couldn’t run the process.",
+  "route.session.alreadyOpen": "{name} is already open with the same words.",
   "route.session.failed": "Couldn’t start the session.",
   "route.keep.done": "Kept as a note in your pod.",
   "route.keep.already": "Already in your pod: it matched a note you kept.",
@@ -96,11 +105,24 @@ export const en = {
     "The pod’s AI budget is used up: nothing was written down.",
   "voice.refused.notConfigured":
     "Dictation is not set up on this pod: nothing was written down.",
+  "voice.refused.cloudOff":
+    "Cloud engines are off for this pod, and it has no speech engine of its own: nothing was written down.",
+  "voice.refused.engineBusy":
+    "The pod is writing down another recording: nothing was written down. Try again in a moment.",
+  "voice.refused.engineDown":
+    "The pod’s speech engine is not answering: nothing was written down. Try again later.",
   "voice.refused.other": "Couldn’t write down what you said. Try again.",
   "voice.empty": "The pod heard no words in the recording.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
+  "item.theme.light": "Passer en mode clair",
+  "item.theme.dark": "Passer en mode sombre",
+  "item.theme.system": "Suivre le mode clair ou sombre de l’appareil",
+  "item.theme.group": "Apparence",
+  "item.theme.keywords": "thème,apparence,mode,clair,sombre",
+  "item.apps": "Vos applications",
+  "item.pinned": "Épinglé",
   "group.open": "Ouvrir",
   "group.startWork": "Démarrer un travail",
   "group.keep": "Garder",
@@ -133,6 +155,7 @@ export const fr: Catalog<typeof en> = {
   "route.run.blocked": "{name} ne peut pas encore être lancé.",
   "route.run.notStarted": "{name} n’a pas démarré.",
   "route.run.failed": "Impossible de lancer le processus.",
+  "route.session.alreadyOpen": "{name} est déjà ouverte avec les mêmes mots.",
   "route.session.failed": "Impossible de démarrer la session.",
   "route.keep.done": "Gardée comme note dans votre pod.",
   "route.keep.already":
@@ -196,6 +219,12 @@ export const fr: Catalog<typeof en> = {
     "Le budget IA du pod est épuisé : rien n’a été écrit.",
   "voice.refused.notConfigured":
     "La dictée n’est pas configurée sur ce pod : rien n’a été écrit.",
+  "voice.refused.cloudOff":
+    "Les moteurs cloud sont désactivés pour ce pod, et il n’a pas son propre moteur de dictée : rien n’a été écrit.",
+  "voice.refused.engineBusy":
+    "Le pod écrit un autre enregistrement : rien n’a été écrit. Réessayez dans un instant.",
+  "voice.refused.engineDown":
+    "Le moteur de dictée du pod ne répond pas : rien n’a été écrit. Réessayez plus tard.",
   "voice.refused.other": "Impossible d’écrire ce que vous avez dit. Réessayez.",
   "voice.empty": "Le pod n’a entendu aucun mot dans l’enregistrement.",
 };

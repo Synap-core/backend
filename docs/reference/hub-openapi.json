@@ -1443,6 +1443,19 @@
                     },
                     "maxItems": 7
                   },
+                  "nextTime": {
+                    "type": "object",
+                    "properties": {
+                      "line": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "proposalId": { "type": "string", "format": "uuid" }
+                    },
+                    "required": ["line"],
+                    "additionalProperties": false
+                  },
                   "lookedAt": {
                     "type": "array",
                     "items": {
@@ -8062,6 +8075,19 @@
                     },
                     "maxItems": 7
                   },
+                  "nextTime": {
+                    "type": "object",
+                    "properties": {
+                      "line": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "proposalId": { "type": "string", "format": "uuid" }
+                    },
+                    "required": ["line"],
+                    "additionalProperties": false
+                  },
                   "lookedAt": {
                     "type": "array",
                     "items": {
@@ -8925,6 +8951,19 @@
                       "maxLength": 200
                     },
                     "maxItems": 7
+                  },
+                  "nextTime": {
+                    "type": "object",
+                    "properties": {
+                      "line": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "proposalId": { "type": "string", "format": "uuid" }
+                    },
+                    "required": ["line"],
+                    "additionalProperties": false
                   },
                   "lookedAt": {
                     "type": "array",
@@ -19200,7 +19239,8 @@
                     "language": { "type": "string" },
                     "durationMs": { "type": "number" },
                     "model": { "type": "string" },
-                    "provider": { "type": "string" }
+                    "provider": { "type": ["string", "null"] },
+                    "engineId": { "type": "string" }
                   },
                   "required": ["text", "model", "provider"]
                 }
@@ -21090,7 +21130,7 @@
       "post": {
         "tags": ["Capabilities"],
         "summary": "Apply a capability template",
-        "description": "Instantiates a set of {vault secrets · tools · skills} from a config descriptor (inline `definition` or a seed `templateKey`) + `params`. `{{param}}` placeholders are interpolated; each tool/skill is created through the governed routers (proposal-gated — proposal ids are surfaced in `proposals`). Requires hub-protocol.write scope.",
+        "description": "Instantiates a set of {vault secrets · tools · skills} from a config descriptor (inline `definition` or a seed `templateKey`) + `params`. `{{param}}` placeholders are interpolated; each tool/skill is created through the governed routers (proposal-gated — proposal ids are surfaced in `proposals`). An agent's re-apply that changes what an approved skill says, runs or reaches is proposed (`status: \"proposed\"` and a `note` on that skill): the approved version stays in use until a person approves it. Requires hub-protocol.write scope.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -22078,6 +22118,22 @@
                                               "maxLength": 200
                                             },
                                             "maxItems": 7
+                                          },
+                                          "nextTime": {
+                                            "type": "object",
+                                            "properties": {
+                                              "line": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 200
+                                              },
+                                              "proposalId": {
+                                                "type": "string",
+                                                "format": "uuid"
+                                              }
+                                            },
+                                            "required": ["line"],
+                                            "additionalProperties": false
                                           },
                                           "lookedAt": {
                                             "type": "array",
@@ -23191,6 +23247,22 @@
                                                     "maxLength": 200
                                                   },
                                                   "maxItems": 7
+                                                },
+                                                "nextTime": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "line": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 200
+                                                    },
+                                                    "proposalId": {
+                                                      "type": "string",
+                                                      "format": "uuid"
+                                                    }
+                                                  },
+                                                  "required": ["line"],
+                                                  "additionalProperties": false
                                                 },
                                                 "lookedAt": {
                                                   "type": "array",
@@ -24665,6 +24737,22 @@
                                                   "maxLength": 200
                                                 },
                                                 "maxItems": 7
+                                              },
+                                              "nextTime": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "line": {
+                                                    "type": "string",
+                                                    "minLength": 1,
+                                                    "maxLength": 200
+                                                  },
+                                                  "proposalId": {
+                                                    "type": "string",
+                                                    "format": "uuid"
+                                                  }
+                                                },
+                                                "required": ["line"],
+                                                "additionalProperties": false
                                               },
                                               "lookedAt": {
                                                 "type": "array",
@@ -28093,6 +28181,22 @@
                                             },
                                             "maxItems": 7
                                           },
+                                          "nextTime": {
+                                            "type": "object",
+                                            "properties": {
+                                              "line": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 200
+                                              },
+                                              "proposalId": {
+                                                "type": "string",
+                                                "format": "uuid"
+                                              }
+                                            },
+                                            "required": ["line"],
+                                            "additionalProperties": false
+                                          },
                                           "lookedAt": {
                                             "type": "array",
                                             "items": {
@@ -29205,6 +29309,22 @@
                                                     "maxLength": 200
                                                   },
                                                   "maxItems": 7
+                                                },
+                                                "nextTime": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "line": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 200
+                                                    },
+                                                    "proposalId": {
+                                                      "type": "string",
+                                                      "format": "uuid"
+                                                    }
+                                                  },
+                                                  "required": ["line"],
+                                                  "additionalProperties": false
                                                 },
                                                 "lookedAt": {
                                                   "type": "array",
@@ -30679,6 +30799,22 @@
                                                   "maxLength": 200
                                                 },
                                                 "maxItems": 7
+                                              },
+                                              "nextTime": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "line": {
+                                                    "type": "string",
+                                                    "minLength": 1,
+                                                    "maxLength": 200
+                                                  },
+                                                  "proposalId": {
+                                                    "type": "string",
+                                                    "format": "uuid"
+                                                  }
+                                                },
+                                                "required": ["line"],
+                                                "additionalProperties": false
                                               },
                                               "lookedAt": {
                                                 "type": "array",
@@ -37542,6 +37678,22 @@
                                         },
                                         "maxItems": 7
                                       },
+                                      "nextTime": {
+                                        "type": "object",
+                                        "properties": {
+                                          "line": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 200
+                                          },
+                                          "proposalId": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                          }
+                                        },
+                                        "required": ["line"],
+                                        "additionalProperties": false
+                                      },
                                       "lookedAt": {
                                         "type": "array",
                                         "items": {
@@ -38892,6 +39044,22 @@
                                         "maxLength": 200
                                       },
                                       "maxItems": 7
+                                    },
+                                    "nextTime": {
+                                      "type": "object",
+                                      "properties": {
+                                        "line": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "proposalId": {
+                                          "type": "string",
+                                          "format": "uuid"
+                                        }
+                                      },
+                                      "required": ["line"],
+                                      "additionalProperties": false
                                     },
                                     "lookedAt": {
                                       "type": "array",
@@ -40365,7 +40533,7 @@
       "post": {
         "tags": ["Playbooks"],
         "summary": "Run a playbook",
-        "description": "Launches a playbook via its executor. Governed: an agent launch gets 202 `status: 'proposed'`. A playbook that depends on skills not enabled yet returns `status: 'blocked'` with `unenabledSkills` and `enableProposals` — nothing ran. While you already have a live run of the playbook on `subjectId` (or an agent's draft of it waiting for you), it returns `status: 'already_running'` with that run's `session`, its `run` (null for a draft) and a `reason` (`live_run` | `draft_awaiting_acceptance`) — nothing started; pass `startAnother: true` to start a second run. Same door as MCP synap_start_session with launch: true.",
+        "description": "Launches a playbook via its executor. Governed: an agent launch gets 202 `status: 'proposed'`. A playbook that depends on skills not enabled yet returns `status: 'blocked'` with `unenabledSkills` and `enableProposals` — nothing ran. While you already have a live run of the playbook on `subjectId`, or with no subject on the goal criteria `goalCriterionKeys` names (or an agent's draft of it waiting for you), it returns `status: 'already_running'` with that run's `session`, its `run` (null for a draft) and a `reason` (`live_run` | `draft_awaiting_acceptance`) — nothing started; pass `startAnother: true` to start a second run. Same door as MCP synap_start_session with launch: true.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -40785,7 +40953,7 @@
                   },
                   "startAnother": {
                     "type": "boolean",
-                    "description": "Start a second run even though one of this playbook is live on the subject. Without it, a live run (or an agent's draft of it waiting for you) comes back as status already_running with its session, and nothing starts."
+                    "description": "Start a second run even though one of this playbook is live on the subject, or with no subject on the same goal criteria. Without it, a live run (or an agent's draft of it waiting for you) comes back as status already_running with its session, and nothing starts."
                   }
                 }
               }
@@ -50233,6 +50401,22 @@
                                   },
                                   "maxItems": 7
                                 },
+                                "nextTime": {
+                                  "type": "object",
+                                  "properties": {
+                                    "line": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "proposalId": {
+                                      "type": "string",
+                                      "format": "uuid"
+                                    }
+                                  },
+                                  "required": ["line"],
+                                  "additionalProperties": false
+                                },
                                 "lookedAt": {
                                   "type": "array",
                                   "items": {
@@ -52895,6 +53079,22 @@
                                     "maxLength": 200
                                   },
                                   "maxItems": 7
+                                },
+                                "nextTime": {
+                                  "type": "object",
+                                  "properties": {
+                                    "line": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "proposalId": {
+                                      "type": "string",
+                                      "format": "uuid"
+                                    }
+                                  },
+                                  "required": ["line"],
+                                  "additionalProperties": false
                                 },
                                 "lookedAt": {
                                   "type": "array",
@@ -55161,6 +55361,22 @@
                                   },
                                   "maxItems": 7
                                 },
+                                "nextTime": {
+                                  "type": "object",
+                                  "properties": {
+                                    "line": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "proposalId": {
+                                      "type": "string",
+                                      "format": "uuid"
+                                    }
+                                  },
+                                  "required": ["line"],
+                                  "additionalProperties": false
+                                },
                                 "lookedAt": {
                                   "type": "array",
                                   "items": {
@@ -57824,6 +58040,22 @@
                                   },
                                   "maxItems": 7
                                 },
+                                "nextTime": {
+                                  "type": "object",
+                                  "properties": {
+                                    "line": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "proposalId": {
+                                      "type": "string",
+                                      "format": "uuid"
+                                    }
+                                  },
+                                  "required": ["line"],
+                                  "additionalProperties": false
+                                },
                                 "lookedAt": {
                                   "type": "array",
                                   "items": {
@@ -59473,6 +59705,22 @@
                               "maxLength": 200
                             },
                             "maxItems": 7
+                          },
+                          "nextTime": {
+                            "type": "object",
+                            "properties": {
+                              "line": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "proposalId": {
+                                "type": "string",
+                                "format": "uuid"
+                              }
+                            },
+                            "required": ["line"],
+                            "additionalProperties": false
                           },
                           "lookedAt": {
                             "type": "array",
@@ -66790,7 +67038,7 @@
       "patch": {
         "tags": ["Rules"],
         "summary": "Edit a rule (governed)",
-        "description": "Governed full-shape edit — the same door `skills.updateRule` calls. Send the rule as it should be stored: `intent` and `scope` are required and REPLACE the stored ones; `expiresAt` / `sentence` are three-state (a value sets, `null` clears, absent keeps the stored one); `draft: false` (the default) activates a draft by recompiling it. A `{status:\"proposed\", proposalId}` body is a SUCCESS (HTTP 200) — an agent's edit is queued for review and nothing changes until a person approves it. A rule the caller cannot see is a 404. `{status:\"denied\"}` (with `failure.clause` when the compiler refused) is a 403.",
+        "description": "Governed full-shape edit — the same door `skills.updateRule` calls. Send the rule as it should be stored: `intent` and `scope` are required and REPLACE the stored ones; `expiresAt` / `sentence` are three-state (a value sets, `null` clears, absent keeps the stored one); `draft: false` (the default) activates a draft by recompiling it. A `{status:\"proposed\", proposalId}` body is a SUCCESS (HTTP 200) — an agent's edit is queued for review and the approved version stays in use until a person approves it. A rule the caller cannot see is a 404. `{status:\"denied\"}` (with `failure.clause` when the compiler refused) is a 403.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -67032,7 +67280,8 @@
                       "properties": {
                         "status": { "type": "string", "enum": ["proposed"] },
                         "proposalId": { "type": "string" },
-                        "scopeNote": { "type": "string" }
+                        "scopeNote": { "type": "string" },
+                        "note": { "type": "string" }
                       },
                       "required": ["status", "proposalId"]
                     }

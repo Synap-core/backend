@@ -35,6 +35,8 @@ export type VoiceDoorStatus =
       engines?: readonly DictationEngine[];
       /** The engine dictation uses now. */
       defaultEngineId?: string | null;
+      /** There is no engine because cloud engines are off for this pod. */
+      cloudOff?: true;
     };
 
 function isEngine(value: unknown): value is DictationEngine {
@@ -59,6 +61,7 @@ export function voiceDoorStatus(
     available?: unknown;
     engines?: unknown;
     defaultEngineId?: unknown;
+    reason?: unknown;
   };
   if (typeof answer.available !== "boolean") return { state: "failed" };
   return {
@@ -70,6 +73,7 @@ export function voiceDoorStatus(
     ...(typeof answer.defaultEngineId === "string"
       ? { defaultEngineId: answer.defaultEngineId }
       : {}),
+    ...(answer.reason === "cloud_off" ? { cloudOff: true as const } : {}),
   };
 }
 
@@ -105,8 +109,25 @@ export function recordingRefusal(recording: { size: number }): Words | null {
   return null;
 }
 
-/** The transcription door's refusal, in words. */
-export function transcribeRefusal(status: number): Words {
+/**
+ * The transcription door's refusal, in words. The body's `code` first
+ * (`media-transcribe.ts` lists them): one status covers several causes.
+ */
+export function transcribeRefusal(status: number, body?: unknown): Words {
+  const code =
+    body && typeof body === "object"
+      ? (body as { code?: unknown }).code
+      : undefined;
+  switch (code) {
+    case "transcription_not_configured":
+      return { key: "voice.refused.notConfigured" };
+    case "cloud_off":
+      return { key: "voice.refused.cloudOff" };
+    case "engine_busy":
+      return { key: "voice.refused.engineBusy" };
+    case "engine_down":
+      return { key: "voice.refused.engineDown" };
+  }
   switch (status) {
     case 401:
       return { key: "voice.refused.signIn" };
@@ -116,8 +137,6 @@ export function transcribeRefusal(status: number): Words {
       return { key: "voice.refused.type" };
     case 429:
       return { key: "voice.refused.budget" };
-    case 503:
-      return { key: "voice.refused.notConfigured" };
     default:
       return { key: "voice.refused.other" };
   }

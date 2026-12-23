@@ -302,6 +302,7 @@ beforeAll(async () => {
   await h.client!.exec(migration("0537_session_runners_verdict_reason.sql"));
   await h.client!.exec(migration("0538_session_runners_fence_actor.sql"));
   await h.client!.exec(migration("0557_session_runners_reason_code.sql"));
+  await h.client!.exec(migration("0572_session_blocks.sql"));
   // The event outbox as shipped (its dedupe index): a run's end owes its
   // fact there, keyed on the run.
   await h.client!.exec(`DROP TABLE IF EXISTS "event_outbox"`);
