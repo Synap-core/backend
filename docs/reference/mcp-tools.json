@@ -3878,10 +3878,7 @@
                       "type": "string",
                       "enum": ["confirm", "choose", "form", "act", "provide"]
                     },
-                    "prompt": {
-                      "description": "confirm: the question",
-                      "type": "string"
-                    },
+                    "prompt": { "type": "string" },
                     "yes": {
                       "description": "confirm: {label?, description?, recommended?}",
                       "type": "object"
@@ -3908,7 +3905,7 @@
                     "url": { "type": "string" },
                     "steps": { "type": "array", "items": { "type": "string" } },
                     "nextTime": {
-                      "description": "act: {line, proposalId?}, how to automate it next time",
+                      "description": "act: how to automate it: {line, proposalId?}",
                       "type": "object"
                     },
                     "provide": {
@@ -4476,10 +4473,7 @@
                       "type": "string",
                       "enum": ["confirm", "choose", "form", "act", "provide"]
                     },
-                    "prompt": {
-                      "description": "confirm: the question",
-                      "type": "string"
-                    },
+                    "prompt": { "type": "string" },
                     "yes": {
                       "description": "confirm: {label?, description?, recommended?}",
                       "type": "object"
@@ -4506,7 +4500,7 @@
                     "url": { "type": "string" },
                     "steps": { "type": "array", "items": { "type": "string" } },
                     "nextTime": {
-                      "description": "act: {line, proposalId?}, how to automate it next time",
+                      "description": "act: how to automate it: {line, proposalId?}",
                       "type": "object"
                     },
                     "provide": {
@@ -5476,10 +5470,7 @@
                 "type": "string",
                 "enum": ["confirm", "choose", "form", "act", "provide"]
               },
-              "prompt": {
-                "description": "confirm: the question",
-                "type": "string"
-              },
+              "prompt": { "type": "string" },
               "yes": {
                 "description": "confirm: {label?, description?, recommended?}",
                 "type": "object"
@@ -5506,7 +5497,7 @@
               "url": { "type": "string" },
               "steps": { "type": "array", "items": { "type": "string" } },
               "nextTime": {
-                "description": "act: {line, proposalId?}, how to automate it next time",
+                "description": "act: how to automate it: {line, proposalId?}",
                 "type": "object"
               },
               "provide": {
@@ -7602,10 +7593,7 @@
                               "provide"
                             ]
                           },
-                          "prompt": {
-                            "description": "confirm: the question",
-                            "type": "string"
-                          },
+                          "prompt": { "type": "string" },
                           "yes": {
                             "description": "confirm: {label?, description?, recommended?}",
                             "type": "object"
@@ -7635,7 +7623,7 @@
                             "items": { "type": "string" }
                           },
                           "nextTime": {
-                            "description": "act: {line, proposalId?}, how to automate it next time",
+                            "description": "act: how to automate it: {line, proposalId?}",
                             "type": "object"
                           },
                           "provide": {
@@ -7850,10 +7838,7 @@
                       "type": "string",
                       "enum": ["confirm", "choose", "form", "act", "provide"]
                     },
-                    "prompt": {
-                      "description": "confirm: the question",
-                      "type": "string"
-                    },
+                    "prompt": { "type": "string" },
                     "yes": {
                       "description": "confirm: {label?, description?, recommended?}",
                       "type": "object"
@@ -7880,7 +7865,7 @@
                     "url": { "type": "string" },
                     "steps": { "type": "array", "items": { "type": "string" } },
                     "nextTime": {
-                      "description": "act: {line, proposalId?}, how to automate it next time",
+                      "description": "act: how to automate it: {line, proposalId?}",
                       "type": "object"
                     },
                     "provide": {
@@ -8277,10 +8262,7 @@
                               "provide"
                             ]
                           },
-                          "prompt": {
-                            "description": "confirm: the question",
-                            "type": "string"
-                          },
+                          "prompt": { "type": "string" },
                           "yes": {
                             "description": "confirm: {label?, description?, recommended?}",
                             "type": "object"
@@ -8310,7 +8292,7 @@
                             "items": { "type": "string" }
                           },
                           "nextTime": {
-                            "description": "act: {line, proposalId?}, how to automate it next time",
+                            "description": "act: how to automate it: {line, proposalId?}",
                             "type": "object"
                           },
                           "provide": {
@@ -8579,10 +8561,7 @@
                       "type": "string",
                       "enum": ["confirm", "choose", "form", "act", "provide"]
                     },
-                    "prompt": {
-                      "description": "confirm: the question",
-                      "type": "string"
-                    },
+                    "prompt": { "type": "string" },
                     "yes": {
                       "description": "confirm: {label?, description?, recommended?}",
                       "type": "object"
@@ -8609,7 +8588,7 @@
                     "url": { "type": "string" },
                     "steps": { "type": "array", "items": { "type": "string" } },
                     "nextTime": {
-                      "description": "act: {line, proposalId?}, how to automate it next time",
+                      "description": "act: how to automate it: {line, proposalId?}",
                       "type": "object"
                     },
                     "provide": {
@@ -13648,10 +13627,7 @@
                 "type": "string",
                 "enum": ["confirm", "choose", "form", "act", "provide"]
               },
-              "prompt": {
-                "description": "confirm: the question",
-                "type": "string"
-              },
+              "prompt": { "type": "string" },
               "yes": {
                 "description": "confirm: {label?, description?, recommended?}",
                 "type": "object"
@@ -13678,7 +13654,7 @@
               "url": { "type": "string" },
               "steps": { "type": "array", "items": { "type": "string" } },
               "nextTime": {
-                "description": "act: {line, proposalId?}, how to automate it next time",
+                "description": "act: how to automate it: {line, proposalId?}",
                 "type": "object"
               },
               "provide": {
