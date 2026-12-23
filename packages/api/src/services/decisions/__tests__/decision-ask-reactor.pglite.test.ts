@@ -29,6 +29,7 @@ const h = vi.hoisted(() => ({
   notified: [] as Array<Record<string, unknown>>,
   closed: [] as Array<Record<string, unknown>>,
   asked: [] as Array<Record<string, unknown>>,
+  roomLines: [] as string[],
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -101,6 +102,17 @@ vi.mock("../../focus-sessions/complete-session.js", () => ({
     return { session: { id: p.sessionId } };
   },
 }));
+// The key's channel floor has its own suite; here the room is readable.
+vi.mock("../../../utils/channel-visibility.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  canUserSeeChannel: async () => true,
+}));
+vi.mock("../../messaging/post-message.js", () => ({
+  postChannelMessage: async (p: { content: string }) => {
+    h.roomLines.push(p.content);
+    return { messageId: "m" };
+  },
+}));
 vi.mock("../decision-entity-door.js", () => ({
   createDecisionEntity: async () => {
     throw new Error("must not CREATE — the slot names its decision");
@@ -119,9 +131,12 @@ import {
   focusSessions,
   entities,
   podSettings,
+  messages,
   eventOutbox,
   lifecycleTransitionOutbox,
 } from "@synap/database";
+import { readFileSync } from "node:fs";
+import { citedAnswerProperties } from "../cited-answer.js";
 import { decisionAskReactor } from "../decision-ask-reactor.js";
 import { retireUnaskedDecisionAsks } from "../retire-unasked-decision-asks.js";
 import { answerExpectedOutput } from "../../focus-sessions/answer-slot.js";
@@ -229,6 +244,7 @@ describe("a proposed decision asks the person (W3)", () => {
       focusSessions,
       entities,
       podSettings,
+      messages,
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
@@ -242,6 +258,136 @@ describe("a proposed decision asks the person (W3)", () => {
     h.notified.length = 0;
     h.closed.length = 0;
     h.asked.length = 0;
+    h.roomLines.length = 0;
+  });
+
+  // ── Recorded from the person's answer (`cited-answer.ts`, B5) ────────────
+
+  async function room(agent = AGENT) {
+    const id = await session();
+    const channelId = randomUUID();
+    await q(
+      `update focus_sessions set channel_id = $2, agent_ids = $3 where id = $1`,
+      [id, channelId, `{${agent}}`]
+    );
+    return { sessionId: id, channelId };
+  }
+  async function said(
+    channelId: string,
+    content: string,
+    userId = OWNER,
+    authorType = "human"
+  ) {
+    const id = randomUUID();
+    await q(
+      `insert into messages (id, channel_id, role, author_type, content, user_id, timestamp)
+       values ($1, $2, 'user', $3, $4, $5, now())`,
+      [id, channelId, authorType, content, userId]
+    );
+    return id;
+  }
+  const cite = (fromAnswer: { messageId?: string; quote?: string }) =>
+    citedAnswerProperties({ userId: OWNER, agentUserId: AGENT, fromAnswer });
+  async function record(fromAnswer: { messageId?: string; quote?: string }) {
+    const cited = await cite(fromAnswer);
+    if (cited.status !== "cited") throw new Error(cited.reasonCode);
+    return decision(cited.properties);
+  }
+  const tap = (sessionId: string, confirmed: boolean) =>
+    answerExpectedOutput({
+      sessionId,
+      userId: OWNER,
+      expectedLabel: "Pricing model",
+      text: confirmed ? "Yes" : "No",
+      messageId: null,
+      value: { type: "confirm", confirmed },
+    });
+
+  it("a cited message: ONE confirm card with the words the pod read, nothing decided", async () => {
+    const { sessionId, channelId } = await room();
+    const messageId = await said(channelId, "Go per seat");
+    const id = await record({ messageId });
+    await fire(id, "create");
+    const slots = await slotsCarrying(id);
+    expect(slots).toHaveLength(1);
+    expect(slots[0]).toMatchObject({
+      sessionId,
+      why: "From a room message under your name: “Go per seat”",
+      ask: {
+        mode: "confirm",
+        prompt: "Pricing model",
+        yes: { label: "Accept" },
+        no: { label: "Not what I said" },
+      },
+    });
+    expect(h.updates).toEqual([]);
+  });
+
+  it("a terminal quote: the card says the agent relays it; Accept by the person accepts", async () => {
+    const sid = await session();
+    const id = await record({ quote: "per seat for now" });
+    await fire(id, "create", sid);
+    const [slot] = await slotsCarrying(id);
+    expect(slot!.why).toBe(
+      "Your words, as the agent relays them: “per seat for now”"
+    );
+    expect(h.updates).toEqual([]);
+    await tap(sid, true);
+    expect(h.updates).toEqual([
+      expect.objectContaining({
+        id,
+        properties: expect.objectContaining({ decisionStatus: "accepted" }),
+      }),
+    ]);
+    expect(h.roomLines).toEqual([]);
+  });
+
+  it("“Not what I said” rejects it and says so in the session room", async () => {
+    const { sessionId, channelId } = await room();
+    const id = await record({ messageId: await said(channelId, "not sure") });
+    await fire(id, "create");
+    await tap(sessionId, false);
+    expect(h.updates[0]!.properties.decisionStatus).toBe("rejected");
+    expect(h.roomLines).toEqual([
+      "Not what I said. The decision “Pricing model” is rejected.",
+    ]);
+  });
+
+  it("a message id written by hand that holds no words of theirs is shown as relayed", async () => {
+    const sid = await session();
+    const { channelId } = await room();
+    const messageId = await said(channelId, "agent text", OWNER, "ai_agent");
+    const id = await decision({
+      decisionStatus: "proposed",
+      answerMessageId: messageId,
+      answerQuote: "I agree",
+    });
+    await fire(id, "create", sid);
+    const [slot] = await slotsCarrying(id);
+    expect(slot!.why).toBe("Your words, as the agent relays them: “I agree”");
+  });
+
+  it("refuses another person's message, and a room the agent is not on", async () => {
+    const mine = await room();
+    const theirs = await said(mine.channelId, "yes", randomUUID());
+    expect(await cite({ messageId: theirs })).toMatchObject({
+      reasonCode: "FROM_ANSWER_NOT_THE_PERSONS",
+    });
+    const other = await room("33333333-3333-4333-8333-333333333333");
+    expect(
+      await cite({ messageId: await said(other.channelId, "yes") })
+    ).toMatchObject({ reasonCode: "FROM_ANSWER_ROOM_NOT_YOURS" });
+  });
+
+  it("tripwire: the citing module writes no status but `proposed`", () => {
+    const src = readFileSync(
+      new URL("../cited-answer.ts", import.meta.url),
+      "utf8"
+    );
+    expect(src).not.toContain("decision-entity-door");
+    expect(
+      [...src.matchAll(/decisionStatus:\s*"(\w+)"/g)].map((m) => m[1])
+    ).toEqual(["proposed"]);
   });
 
   it("homes the ask in the writing session, as a choose with the recommendation marked", async () => {

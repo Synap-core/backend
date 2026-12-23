@@ -220,9 +220,10 @@ export function useDictation({
           signal: abort.signal,
         }
       );
-      if (!res.ok) said = transcribeRefusal(res.status);
+      const answer: unknown = await res.json().catch(() => null);
+      if (!res.ok) said = transcribeRefusal(res.status, answer);
       else {
-        text = transcriptOf(await res.json().catch(() => null));
+        text = transcriptOf(answer);
         if (text === null) said = { key: "voice.empty" };
       }
     } catch {

@@ -25,6 +25,10 @@ export const MEMBER_CONSOLE_CATALOGS: readonly string[] = [
   "app/_lib/approval-progress/copy.ts",
   "app/proposal/[id]/copy.ts",
   "app/open/copy.ts",
+  // The invited member's setup.
+  "app/welcome/_lib/copy.ts",
+  // "Keep your access", drawn on `/welcome` for a member (and on `/start/access`).
+  "app/_lib/keep-access/copy.ts",
   // The changes waiting on an object, decided on its `/open` page.
   "app/_lib/object/proposed/copy.ts",
   // The rate-limit sentence every page shows (`lib/kratos-flow`).
@@ -43,6 +47,8 @@ export const MEMBER_CONSOLE_CATALOG_ROOTS: readonly string[] = [
   "app/(admin)/settings/review",
   "app/proposal",
   "app/open",
+  "app/welcome",
+  "app/_lib/keep-access",
   "app/_lib/request",
   "app/_lib/object/proposed",
 ];

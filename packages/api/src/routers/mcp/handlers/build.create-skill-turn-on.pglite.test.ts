@@ -493,10 +493,24 @@ describe("an agent's code skill is born ON only when it reaches nothing", () => 
   });
 });
 
-describe("an agent's edit that switches its skill off", () => {
-  it("files one turn-on request (an edited skill never sits off unseen)", async () => {
+describe("an agent's edit of what its skill runs", () => {
+  it("while the skill is on: held, the skill stays on as approved", async () => {
     const reply = await agentCreates({ name: "triple_it", code: PURE });
     expect(await approvedOf(reply.id)).toBe(true);
+
+    const res = await agentUpdates({
+      id: reply.id,
+      code: `const r = await callProvider("gmail_api", "GET", "/x");\nreturn r;`,
+    });
+
+    expect(res).toMatchObject({ status: "proposed" });
+    expect(await approvedOf(reply.id)).toBe(true);
+    expect(await enableRequestsFor(reply.id)).toHaveLength(0);
+  });
+
+  it("while the skill is off: applied, one turn-on request (it never sits off unseen)", async () => {
+    const reply = await agentCreates({ name: "quadruple_it", code: PURE });
+    await q(`update skills set approved = false where id = $1`, [reply.id]);
     expect(await enableRequestsFor(reply.id)).toHaveLength(0);
 
     await agentUpdates({

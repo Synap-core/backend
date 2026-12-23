@@ -132,7 +132,7 @@ beforeEach(() => {
 });
 
 describe("synap_update_skill", () => {
-  it("an agent's body rewrite goes through the gate and lands UNAPPROVED", async () => {
+  it("an agent's body rewrite asks the gate to hold it, and never lands approved", async () => {
     const r = await call({ slug: "biz/house-style", body: "# new" }, AGENT);
 
     expect(JSON.parse(r.text)).toEqual({
@@ -143,6 +143,7 @@ describe("synap_update_skill", () => {
     expect(h.permCalls[0]).toMatchObject({
       subjectType: "skill",
       action: "update",
+      forcePropose: true,
     });
     expect(h.sets).toHaveLength(1);
     expect(h.sets[0]).toMatchObject({ body: "# new", approved: false });
@@ -156,6 +157,7 @@ describe("synap_update_skill", () => {
       status: "proposed",
       skillId: SKILL_ID,
       proposalId: "prop-1",
+      note: expect.stringContaining("the approved version stays in use"),
     });
     expect(h.sets).toHaveLength(0);
   });

@@ -46,14 +46,21 @@ type InviteResultItem = {
 export function AddPeopleModal({
   isOpen,
   onClose,
+  spaceId = null,
 }: {
   isOpen: boolean;
   onClose: () => void;
+  /** Opened from a space's people: that space is already picked. */
+  spaceId?: string | null;
 }) {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<"admin" | "editor" | "viewer">("editor");
-  const [scope, setScope] = useState<"pod" | "workspaces">("pod");
-  const [selectedWs, setSelectedWs] = useState<Set<string>>(new Set());
+  const [scope, setScope] = useState<"pod" | "workspaces">(
+    spaceId ? "workspaces" : "pod"
+  );
+  const [selectedWs, setSelectedWs] = useState<Set<string>>(
+    () => new Set(spaceId ? [spaceId] : [])
+  );
   const [error, setError] = useState<string | null>(null);
   const [results, setResults] = useState<InviteResultItem[] | null>(null);
   const [sending, setSending] = useState(false);
@@ -139,8 +146,8 @@ export function AddPeopleModal({
   function handleClose() {
     setEmail("");
     setRole("editor");
-    setScope("pod");
-    setSelectedWs(new Set());
+    setScope(spaceId ? "workspaces" : "pod");
+    setSelectedWs(new Set(spaceId ? [spaceId] : []));
     setError(null);
     setResults(null);
     setSending(false);

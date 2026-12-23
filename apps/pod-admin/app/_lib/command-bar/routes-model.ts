@@ -29,6 +29,7 @@ import {
   isCredentialFieldName,
   playbookParamFieldType,
 } from "@synap-core/types/ask";
+import { isStrongWordMatch } from "@synap-core/types/processes";
 import { humanizeToken } from "@synap-core/types/vocabulary";
 
 import { uploadRefusal, type SentFile, type Words } from "./attach-model";
@@ -39,13 +40,6 @@ import { readableError } from "../../../lib/format";
 export const ROUTE_MIN_CHARS = 2;
 /** A note's title is its first line, cut here; the whole text is its body. */
 export const NOTE_TITLE_MAX = 80;
-/**
- * A process is offered only when at least this many of the person's
- * words are found in it (the match door reads its name, description and
- * triggers together; it does not say which). One shared word is how most
- * processes match most sentences.
- */
-export const STRONG_MATCH_TERMS = 2;
 
 /**
  * Whether a session started from the input's words lands in a space that can
@@ -163,12 +157,7 @@ export function leadingProcess<P extends ProcessMatchLike>(
 ): P | null {
   const best = matches?.[0];
   if (!best) return null;
-  const named = new Set(
-    best.signals
-      .filter((s) => s.type === "intent")
-      .flatMap((s) => s.terms ?? [])
-  );
-  return named.size >= STRONG_MATCH_TERMS ? best : null;
+  return isStrongWordMatch(best.signals) ? best : null;
 }
 
 // ─── The list ───────────────────────────────────────────────────────────────
