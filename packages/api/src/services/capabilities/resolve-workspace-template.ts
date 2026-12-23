@@ -182,18 +182,25 @@ async function fetchFullDefinitionResilient(
 }
 
 /**
- * The Control Plane serves `_meta: {slug}`: a template's tags are only on its
- * catalog row. Put them back on the definition, where the pack rule
- * (`isPackDefinition`, D8) reads them, as the frozen bundle does. `_meta` is
- * never part of a content hash, and the version is the row's own.
+ * The Control Plane serves `_meta: {slug}`: a template's name and tags are only
+ * on its catalog row. Put them back on the definition: the pack rule
+ * (`isPackDefinition`, D8) reads the tags, and an extension is called by its
+ * own name (its `workspaceName` is its base space's). `_meta` is never part of
+ * a content hash, and the version is the row's own.
  */
-function withCatalogTags(
+function withCatalogRow(
   definition: PackageDefinitionOutput,
-  rowTags: string[] | null
+  row: { name: string; tags: string[] | null }
 ): PackageDefinitionOutput {
-  if (!rowTags?.length) return definition;
-  const tags = [...new Set([...(definition._meta?.tags ?? []), ...rowTags])];
-  return { ...definition, _meta: { ...definition._meta, tags } };
+  const tags = [
+    ...new Set([...(definition._meta?.tags ?? []), ...(row.tags ?? [])]),
+  ];
+  const _meta = {
+    ...definition._meta,
+    ...(row.name ? { name: row.name } : {}),
+    ...(tags.length ? { tags } : {}),
+  };
+  return { ...definition, _meta };
 }
 
 function fromBundle(slug: string): ResolvedWorkspaceTemplate | null {
@@ -338,6 +345,7 @@ async function resolveOfficialTemplate(
         source: cpCatalogCache.source,
         version: cpCatalogCache.version,
         definition: cpCatalogCache.definition,
+        name: cpCatalogCache.name,
         tags: cpCatalogCache.tags,
         retiredAt: cpCatalogCache.retiredAt,
       })
@@ -379,7 +387,7 @@ async function resolveOfficialTemplate(
           ? fetched
           : null;
       if (admitted) {
-        const packageDefinition = withCatalogTags(admitted, row.tags);
+        const packageDefinition = withCatalogRow(admitted, row);
         return {
           source: "cache",
           version: row.version ?? undefined,
