@@ -57,6 +57,11 @@ import { createPendingProposal } from "../../utils/permission-check.js";
 import type { Context } from "../../types/context.js";
 import type { InstalledPackage } from "./standing.js";
 import {
+  acceptBaseDefaults,
+  BASE_DEFAULTS_NAME,
+  BASE_DEFAULTS_SLUG,
+} from "../template-apply/base-defaults.js";
+import {
   applyItemChoices,
   assertItemChoices,
   readSpaceTemplateItems,
@@ -203,6 +208,16 @@ export async function applyWholeUpdateAsPerson(
     return { status: "applied", receipt };
   }
 
+  if (pkg.slug === BASE_DEFAULTS_SLUG && pkg.kind === "workspace") {
+    for (const workspaceId of pkg.workspaceIds)
+      await acceptBaseDefaults({
+        workspaceId,
+        userId,
+        version: input.expectedVersion,
+      });
+    return { status: "applied", receipt: null };
+  }
+
   if (pkg.kind === "workspace") {
     // Read before the first write: what the person ticked must still be
     // offered, or nothing runs.
@@ -270,6 +285,14 @@ async function fileWholePackageUpdate(
   input: WholeInput
 ): Promise<PackageUpdateApplyResult> {
   if (pkg.kind === "workspace") {
+    // Its filing door installs a template: these are none.
+    if (pkg.slug === BASE_DEFAULTS_SLUG)
+      throw packageUpdateRefusal(
+        "FORBIDDEN",
+        "NEEDS_PERSON",
+        `Only a person accepts ${BASE_DEFAULTS_NAME}, on pod admin: ${packageUpdateReviewPath(pkg.slug)}. Nothing was filed.`,
+        { reviewUrl: packageUpdateReviewPath(pkg.slug) }
+      );
     if (input.acceptItems?.length) {
       throw packageUpdateRefusal(
         "FORBIDDEN",

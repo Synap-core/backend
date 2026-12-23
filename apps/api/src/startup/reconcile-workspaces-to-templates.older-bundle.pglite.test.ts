@@ -125,7 +125,7 @@ vi.mock("@synap/api", async () => ({
   readOverlayLedger: () => [],
   applyTemplateRules: async () => [],
   templateRulesConverged: () => true,
-  reconcileBaseDefaults: h.base,
+  noteBaseDefaultsAtStart: h.base,
   finishBootConvergence: async () => ({
     versionStamped: true,
     packsRecorded: 0,

@@ -62,6 +62,7 @@ import {
   toStanding,
   type InstalledPackage,
 } from "./standing.js";
+import { BASE_DEFAULTS_SLUG } from "../template-apply/base-defaults.js";
 import {
   itemChoices,
   readSpaceTemplateItems,
@@ -289,15 +290,19 @@ async function spaceChanges(
     );
     // Not read is not "none": then the page has no boxes, sends no list, and
     // the update stays offered.
-    const choices = await readSpaceTemplateItems(p.slug, ws.id)
-      .then(({ items }) => itemChoices(items))
-      .catch((err: unknown) => {
-        logger.warn(
-          { err, slug: p.slug, workspaceId: ws.id },
-          "package updates: what the person may rename could not be read"
-        );
-        return undefined;
-      });
+    const choices = await (
+      p.slug === BASE_DEFAULTS_SLUG // they name nothing a space holds
+        ? Promise.resolve([])
+        : readSpaceTemplateItems(p.slug, ws.id).then(({ items }) =>
+            itemChoices(items)
+          )
+    ).catch((err: unknown) => {
+      logger.warn(
+        { err, slug: p.slug, workspaceId: ws.id },
+        "package updates: what the person may rename could not be read"
+      );
+      return undefined;
+    });
     out.push({
       workspaceId: ws.id,
       name: ws.name,
