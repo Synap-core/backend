@@ -110,6 +110,7 @@ export * from "./utils/resolve-or-create-agent-proposal-session.js";
 export * from "./utils/agent-proposal-session-memo.js";
 export * from "./utils/insert-pending-proposal.js";
 export * from "./utils/proposal-transition.js";
+export * from "./utils/declined-offer.js";
 export * from "./utils/proposal-moot.js";
 export {
   entityUpdateAlreadyHeld,

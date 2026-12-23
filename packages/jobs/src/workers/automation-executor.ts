@@ -127,7 +127,10 @@ import {
   executeSelectStep,
   isWorkflowGuardBlocked,
 } from "./steps/control-flow.js";
-import { isPolicyBlocked } from "../utils/automation-governance.js";
+import {
+  isPolicyBlocked,
+  keepDeclinesThroughRun,
+} from "../utils/automation-governance.js";
 import { executeMessagesQueryStep } from "./steps/messages-query.js";
 import {
   executeRunsQueryStep,
@@ -2787,17 +2790,20 @@ export async function handleAutomationExecute(job: {
   try {
     // No person is present in a run (0466): a step that reaches a router door
     // as the owner can never stand for the owner's approval.
+    // Its own writes on a thing a person declined are not news about it.
     await runInsideAutomationRun(() =>
-      executeAutomationFlow({
-        automationId,
-        runId,
-        workspaceId,
-        ownerId: automation.createdBy,
-        payload: (run.triggerPayload as Record<string, unknown>) ?? {},
-        automationContext,
-        completedNodeIds,
-        producerAgentUserId,
-      })
+      keepDeclinesThroughRun(automation, () =>
+        executeAutomationFlow({
+          automationId,
+          runId,
+          workspaceId,
+          ownerId: automation.createdBy,
+          payload: (run.triggerPayload as Record<string, unknown>) ?? {},
+          automationContext,
+          completedNodeIds,
+          producerAgentUserId,
+        })
+      )
     );
   } catch (err) {
     // A governance policy-block (or workflow-guard precondition halt) that escaped

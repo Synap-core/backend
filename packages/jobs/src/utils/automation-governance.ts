@@ -54,10 +54,16 @@ import {
   inArray,
   drizzleSql,
   callingKeyAttribution,
+  automations,
+  desc,
+  or,
+  standsDeclinedSql,
+  declinedDataSql,
 } from "@synap/database";
 import { users } from "@synap/database/schema";
 import { resolveAgentGovernanceDecision } from "@synap/database/agent-governance";
 import { randomUUID } from "crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { emitSideEffects } from "@synap/events";
 import { broadcastNotification } from "./realtime-broadcast.js";
 import { createLogger } from "@synap-core/core";
@@ -1123,6 +1129,15 @@ async function proposeAutomationWrite(opts: {
  * claim already serialises one event per rule, so this only races across two
  * DIFFERENT events about one subject inside the same instant (accepted; a
  * second card is visible and rejectable, never a silent double run).
+ *
+ * A NO HOLDS UNTIL THE THING CHANGES. A rule on a clock that picked the subject
+ * itself (`pickedByRule`) offers whatever it finds each time, so a declined
+ * thing came back every week and took a place from another. When the rule's
+ * LAST card for this playbook and this thing is a person's no and the thing is
+ * as it was at the no (`standsDeclinedSql`), nothing is filed (`declined`).
+ * Never for a rule an event starts (a new event is a new occasion), nor for a
+ * run with no thing or one fixed thing (a weekly report, a safety check): those
+ * repeat on purpose.
  */
 export async function proposeRulePlaybookRun(opts: {
   ownerId: string;
@@ -1155,26 +1170,68 @@ export async function proposeRulePlaybookRun(opts: {
   batchId?: string;
   /** The kind or role the batch's subjects are (`data.profileSlug`) — for its words. */
   batchSubjectKind?: string;
-}): Promise<{ proposalId: string; deduped: boolean; coalesced?: boolean }> {
+  /** The rule found the subject itself (a query, a loop), nothing named it. */
+  pickedByRule?: boolean;
+}): Promise<{
+  proposalId: string;
+  deduped: boolean;
+  coalesced?: boolean;
+  declined?: boolean;
+}> {
   const { workspaceId, automationId, playbookName, subjectId } = opts;
 
-  const [pending] = await db
-    .select({ id: proposals.id })
+  const pendingWhere = eq(proposals.status, ProposalStatus.PENDING);
+  const sameAct = or(
+    ...(opts.playbookId
+      ? [
+          drizzleSql`${proposals.data}->'data'->>'playbookId' = ${opts.playbookId}`,
+        ]
+      : []),
+    ...(playbookName
+      ? [
+          drizzleSql`${proposals.data}->'data'->>'playbookName' = ${playbookName}`,
+        ]
+      : [])
+  );
+  const mindsDeclines = opts.pickedByRule === true && subjectId !== null;
+  const [last] = await db
+    .select({
+      id: proposals.id,
+      status: proposals.status,
+      declined: mindsDeclines
+        ? drizzleSql<boolean>`(${standsDeclinedSql()} AND EXISTS (SELECT 1 FROM ${automations} a WHERE a.id = ${automationId} AND a.trigger_type = 'cron'))`
+        : drizzleSql<boolean>`false`,
+    })
     .from(proposals)
     .where(
       and(
         eq(proposals.workspaceId, workspaceId),
         eq(proposals.targetType, "playbook"),
         eq(proposals.proposalType, "run"),
-        eq(proposals.status, ProposalStatus.PENDING),
+        mindsDeclines ? or(pendingWhere, sameAct) : pendingWhere,
         drizzleSql`${proposals.data}->>'automationId' = ${automationId}`,
         // A subject already pending alone, or already inside a batch proposal.
         drizzleSql`(coalesce(${proposals.data}->'data'->>'subjectId', '') = ${subjectId ?? ""}
           OR coalesce(${proposals.data}->'data'->'subjectIds', '[]'::jsonb) @> jsonb_build_array(${subjectId ?? ""}::text))`
       )
     )
+    // A waiting card answers first, else the last one filed.
+    .orderBy(
+      desc(drizzleSql`(${proposals.status} = ${ProposalStatus.PENDING})`),
+      desc(proposals.createdAt)
+    )
     .limit(1);
-  if (pending) return { proposalId: pending.id, deduped: true };
+  if (last?.status === ProposalStatus.PENDING) {
+    return { proposalId: last.id, deduped: true };
+  }
+  // Declined, and only this run itself has touched the thing since.
+  if (
+    last &&
+    (last.declined ||
+      (mindsDeclines && standingDeclines.getStore()?.has(last.id)))
+  ) {
+    return { proposalId: last.id, deduped: true, declined: true };
+  }
 
   // ONE batch, ONE proposal: under a lock on (rule, batch), join the batch's
   // pending proposal if one exists — else file it below, still under the lock,
@@ -1205,6 +1262,65 @@ export async function proposeRulePlaybookRun(opts: {
   const filed = await fileRulePlaybookRunProposal(opts, db);
   await filed.announce();
   return { proposalId: filed.proposalId, deduped: filed.deduped };
+}
+
+/** The declines that stood when the current run of a rule started. */
+const standingDeclines = new AsyncLocalStorage<ReadonlySet<string>>();
+
+/**
+ * Run one pass of a rule so that ITS OWN writes never reopen a no: the declines
+ * that stand when it starts still stand for its filing check, and are stamped
+ * again with what the pass wrote. Only for a rule on a clock that asks before
+ * it starts a playbook; any other runs untouched.
+ */
+export async function keepDeclinesThroughRun<T>(
+  automation: { id: string; triggerType: string; flowDefinition: unknown },
+  run: () => Promise<T>
+): Promise<T> {
+  const nodes = (automation.flowDefinition as { nodes?: unknown } | null)
+    ?.nodes;
+  const asks =
+    automation.triggerType === "cron" &&
+    Array.isArray(nodes) &&
+    nodes.some(
+      (n: { type?: string; data?: { mode?: string } }) =>
+        n.type === "playbook_run" && n.data?.mode === "propose"
+    );
+  if (!asks) return run();
+  const standing = (
+    await db
+      .select({ id: proposals.id })
+      .from(proposals)
+      .where(
+        and(
+          eq(proposals.targetType, "playbook"),
+          eq(proposals.proposalType, "run"),
+          drizzleSql`${proposals.data}->>'automationId' = ${automation.id}`,
+          standsDeclinedSql()
+        )
+      )
+  ).map((row) => row.id);
+  if (standing.length === 0) return run();
+  try {
+    return await standingDeclines.run(new Set(standing), run);
+  } finally {
+    try {
+      await db
+        .update(proposals)
+        .set({ data: declinedDataSql() })
+        .where(
+          and(
+            inArray(proposals.id, standing),
+            eq(proposals.status, ProposalStatus.REJECTED)
+          )
+        );
+    } catch (err) {
+      logger.warn(
+        { err, automationId: automation.id },
+        "declined cards not re-stamped: a thing this run wrote on may be offered again"
+      );
+    }
+  }
 }
 
 /**
