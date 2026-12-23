@@ -331,6 +331,7 @@ export function disconnectRefusalOf(
  */
 export function isCodeHostProvider(id: string | null | undefined): boolean {
   if (!id) return false;
+  return false;
   const key = id.toLowerCase();
   return (
     key === "github" ||
