@@ -146,9 +146,9 @@ export interface ComposeOntoBaseInput {
 /**
  * The overlay definition with the base workspace's SHELL removed — what a pack
  * may layer onto a workspace that has its own template identity. The settings
- * step of `reconcileWorkspaceFromDefinition` overwrites `workspaceSubtype` /
- * `workspaceVisibility` unconditionally and a `layoutConfig.primarySurface`
- * REPLACES the live one; from an overlay each would rewrite the base's identity.
+ * step of `reconcileWorkspaceFromDefinition` overwrites `workspaceSubtype`
+ * unconditionally (never `workspaceVisibility`: only a creation sets it) and a
+ * `layoutConfig.primarySurface` REPLACES the live one; from an overlay each would rewrite the base's identity.
  * Profiles, views, links, sidebar items, capabilities stay additive. Pure.
  */
 export function overlayDefinitionForIdentifiedBase(
