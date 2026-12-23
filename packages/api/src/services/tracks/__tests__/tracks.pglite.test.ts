@@ -2052,6 +2052,102 @@ describe("reopenTrack — a closed goal comes back as a NEW version (R8)", () =>
     expect(again.track.id).toBe(reopened.track.id);
   });
 
+  it("opens on what the closed version opened on: its Home is carried over, and the old goal keeps it", async () => {
+    const started = await startTrack({
+      projectId: REOPEN,
+      name: "Make the landing page",
+      actor: human,
+    });
+    if (started.status === "proposed") throw new Error("unreachable");
+    const oldId = started.track.id;
+    const home = randomUUID();
+    const pinned = randomUUID();
+    // Through the doors that write a Home and a pinned view on a pod.
+    const { setScopeHome } = await import("../../surfaces/scope-home.js");
+    const { insertAttachment } = await import("../../surfaces/attach.js");
+    const oldGoal = { kind: "track" as const, id: oldId };
+    await setScopeHome({
+      anchor: oldGoal,
+      choice: { kind: "view", viewId: home, title: "The page" },
+      userId: USER,
+    });
+    await insertAttachment({
+      anchor: oldGoal,
+      surface: { type: "view", id: pinned },
+      workspaceId: null,
+      createdBy: USER,
+      meta: {},
+    });
+    await setTrackStatus({
+      trackId: oldId,
+      status: "completed",
+      verdict: "met",
+      actor: human,
+    });
+    const reopened = await reopenTrack({ trackId: oldId, actor: human });
+    if (reopened.status === "proposed") throw new Error("unreachable");
+    const attached = async (goalId: string) =>
+      (
+        await q<{ to_id: string; slot: string | null; label: string | null }>(
+          `select to_id, metadata->>'slot' as slot, metadata->>'label' as label
+             from links where from_type = 'track' and from_id = $1 and link_type = 'attaches'
+             order by to_id`,
+          [goalId]
+        )
+      ).rows;
+    expect(await attached(reopened.track.id)).toEqual([
+      { to_id: home, slot: "detail", label: "The page" },
+    ]);
+    expect(await attached(oldId)).toHaveLength(2);
+  });
+
+  it("a Home that cannot be carried over undoes the reopen: no half-made goal, and a retry works", async () => {
+    const started = await startTrack({
+      projectId: REOPEN,
+      name: "Make the pricing page",
+      actor: human,
+    });
+    if (started.status === "proposed") throw new Error("unreachable");
+    const oldId = started.track.id;
+    const home = randomUUID();
+    const { setScopeHome } = await import("../../surfaces/scope-home.js");
+    await setScopeHome({
+      anchor: { kind: "track", id: oldId },
+      choice: { kind: "view", viewId: home },
+      userId: USER,
+    });
+    await setTrackStatus({
+      trackId: oldId,
+      status: "completed",
+      verdict: "met",
+      actor: human,
+    });
+    const newer = async () =>
+      (
+        await q<{ id: string }>(
+          `select id from project_tracks where name = 'Make the pricing page' and id <> $1`,
+          [oldId]
+        )
+      ).rows;
+    await h.client!.exec(`
+      create or replace function fail_home_copy() returns trigger
+        language plpgsql as $$ begin raise exception 'home copy failed (test)'; end $$;
+      create trigger fail_home_copy before insert on links
+        for each row when (new.link_type = 'attaches') execute function fail_home_copy();
+    `);
+    try {
+      await expect(
+        reopenTrack({ trackId: oldId, actor: human })
+      ).rejects.toThrow();
+    } finally {
+      await h.client!.exec(`drop trigger if exists fail_home_copy on links`);
+    }
+    expect(await newer()).toEqual([]);
+    const reopened = await reopenTrack({ trackId: oldId, actor: human });
+    expect(reopened.status).toBe("started");
+    expect(await newer()).toHaveLength(1);
+  });
+
   it("refuses a live goal (nothing to reopen) and an old version already replaced", async () => {
     const live = await startTrack({
       projectId: REOPEN,

@@ -601,12 +601,20 @@ function foldScheduleOrRefuse(
 }
 
 /**
+ * This write is a pod start's own (a template or capability reconcile), with
+ * nobody accepting anything: its activator pass may start nothing. Set on the
+ * context by those passes only; no client can.
+ */
+const startPassOf = (ctx: unknown): { atStart?: true } =>
+  (ctx as { atStart?: boolean }).atStart === true ? { atStart: true } : {};
+
+/**
  * Converge a playbook's activator rules after its definition or status landed
  * — through the ONE non-fatal wrapper (`convergePlaybookActivatorsSafely`).
  */
 async function convergeActivatorsAfterWrite(
   playbookId: string,
-  actor: { userId: string; agentUserId?: string | null }
+  actor: { userId: string; agentUserId?: string | null; atStart?: true }
 ): Promise<void> {
   const { convergePlaybookActivatorsSafely } =
     await import("../services/playbooks/playbook-activators.js");
@@ -2645,6 +2653,7 @@ export const playbooksRouter = router({
         await convergeActivatorsAfterWrite(created.id, {
           userId: ctx.userId,
           agentUserId: input.agentUserId,
+          ...startPassOf(ctx),
         });
 
         // W6 Layer-2 context skill — persist the AI-generated "how to run this
@@ -3129,6 +3138,7 @@ export const playbooksRouter = router({
         await convergeActivatorsAfterWrite(updated.id, {
           userId: ctx.userId,
           agentUserId: input.agentUserId,
+          ...startPassOf(ctx),
         });
       }
 

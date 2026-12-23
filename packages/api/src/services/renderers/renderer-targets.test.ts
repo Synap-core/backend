@@ -143,12 +143,23 @@ describe("isPerObjectBindingKind", () => {
   it("a document's look is the surface in its own detail slot, shared: no personal look", () => {
     expect(RENDERER_TARGETS.document.store).toBe("attaches");
     expect(perObjectTargetOfSubjectKind("document")).toBeNull();
-    expect(ATTACHED_LOOK_TARGET_KINDS).toEqual(["document"]);
+    expect(ATTACHED_LOOK_TARGET_KINDS).toEqual(["document", "track"]);
     expect(rendererTargetProblem("document", "detail", "workspace")).toBeNull();
     expect(rendererTargetProblem("document", "card", "workspace")).toMatch(
       /Its slots: detail/
     );
     expect(rendererTargetProblem("document", "detail", "user")).toMatch(
+      /Its scopes: workspace, pod/
+    );
+  });
+});
+
+describe("a goal's Home (`track`)", () => {
+  it("is read by target, never by the subject kind: `track` stays an entity kind's slug (Music)", () => {
+    expect(RENDERER_TARGETS.track.store).toBe("attaches");
+    expect(perObjectTargetOfSubjectKind("track")).toBeNull();
+    expect(isPerObjectBindingKind("track")).toBe(false);
+    expect(rendererTargetProblem("track", "detail", "user")).toMatch(
       /Its scopes: workspace, pod/
     );
   });

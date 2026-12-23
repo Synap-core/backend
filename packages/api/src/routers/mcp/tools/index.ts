@@ -1290,7 +1290,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "See where each workspace stands with its template — the pod's template-update radar. Per workspace: `drifted` (true = there is a step to take: a newer version, or a last update that did not finish); `state` (the last update: `active` done · `building` in progress · `awaiting-approval` its parts wait on the proposals in `awaitingApproval` · `partial`, `layer-2-not-run` or `failed` not finished); `applyWarning` (the pod's one sentence for what is left to do — relay it as is); `pendingDataChanges` (`{count, sentences, needsPodAdmin}` or null: the update changes existing data and waits for a PERSON to agree — never you; tell them what changes, in its sentences, and that they run `synap templates update <slug>` themselves, a pod owner or admin when `needsPodAdmin`); `updateProposal` (`{id}` or null: an update of this space is already proposed — point the person to that proposal, never file another); plus `installedVersion`, `latestVersion`, `warnings` and `lifecycle`: `current`, `retired` (`replacedBy` names the replacement, `retiredReason` says why; move it with `synap_retire_workspace`), `unlisted` (no longer in the catalog) or `unknown` (the catalog could not be fully read — never treat it as unlisted). The update path is synap_apply_package_update (CLI: `synap templates update <slug>`): an agent's call becomes a proposal the person approves; data changes always need the person. Never re-apply a space that is `awaiting-approval` or has an `updateProposal`: the person's approval comes first. Read-only; scoped to the caller's own workspaces.",
+        "See where each workspace stands with its template — the pod's template-update radar. Per workspace: `drifted` (true = there is a step to take: a newer version, or a last update that did not finish); `state` (the last update: `active` done · `building` in progress · `awaiting-approval` its parts wait on the proposals in `awaitingApproval` · `partial`, `layer-2-not-run` or `failed` not finished); `applyWarning` (the pod's one sentence for what is left to do — relay it as is); `pendingDataChanges` (`{count, sentences, needsPodAdmin}` or null: the update changes existing data and waits for a PERSON to agree — never you; tell them what changes, in its sentences, and that they run `synap templates update <slug>` themselves, a pod owner or admin when `needsPodAdmin`); `updateProposal` (`{id}` or null: an update of this space is already proposed — point the person to that proposal, never file another); plus `installedVersion`, `latestVersion`, `warnings` and `lifecycle`: `current`, `retired` (`replacedBy` names the replacement, `retiredReason` says why; move it with `synap_retire_workspace`), `unlisted` (not offered to new pods) or `unknown` (the catalog could not be fully read — never treat it as unlisted). The update path is synap_apply_package_update (CLI: `synap templates update <slug>`): an agent's call becomes a proposal the person approves; data changes always need the person. Never re-apply a space that is `awaiting-approval` or has an `updateProposal`: the person's approval comes first. Read-only; scoped to the caller's own workspaces.",
       input: z.object({
         driftedOnly: z
           .boolean()
@@ -6624,24 +6624,22 @@ export function toolDefinitions() {
       // `workspaces.setPrimarySurface`: the workspace/update gate (ADMIN floor).
       access: fence.WRITE,
       annotations: {
-        title: "Set a space or project Home",
+        title: "Set a space, project or goal Home",
         readOnlyHint: false,
         destructiveHint: false,
         openWorldHint: false,
       },
       description:
-        'Set what a Space or a Project opens on, its Home: a view (viewId: a bento, board or whiteboard), a document (documentId: a markdown or HTML page, shown full page), a cell (cellKey, from synap_list_cells; a space only), a website (url; with podAppClientId for a pod app; a space only), or clear:true for none. Name the space (workspaceId) or the project (projectId), and exactly one page. A view, document or cell that cannot open is refused before anything is filed. Same Home as synap_attach_surface with slot "detail". Governed: an agent always proposes — `proposed` is success.',
+        'Set what a Space, Project or goal opens on, its Home: a view (viewId: a bento, board or whiteboard), a document (documentId: a markdown or HTML page, shown full page), a cell (cellKey, from synap_list_cells; a space only), a website (url; with podAppClientId for a pod app; a space only), or clear:true for none. Name one of workspaceId, projectId, trackId (a goal) and one page; one that cannot open is refused before filing. Same Home as synap_attach_surface with slot "detail". Governed: an agent always proposes — `proposed` is success.',
       input: z.object({
-        workspaceId: z
-          .string()
-          .optional()
-          .describe("The space (workspace UUID). Not with projectId."),
+        workspaceId: z.string().optional().describe("The space (UUID)."),
         projectId: z
           .string()
           .optional()
           .describe(
-            "The project (UUID) instead of a space: its Home is a view, a document or none."
+            "The project (UUID) instead: its Home is a view, a document or none."
           ),
+        trackId: z.string().optional().describe("The goal, like projectId."),
         viewId: z
           .string()
           .optional()

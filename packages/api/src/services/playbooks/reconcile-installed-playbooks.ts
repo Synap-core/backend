@@ -30,6 +30,7 @@
  */
 
 import type { Context } from "../../types/context.js";
+import { readPlaybookProcess } from "../../schemas/playbook-process.js";
 import { planPlaybookReconcile } from "./playbook-market-source.js";
 import {
   findArchivedTemplatePlaybookRow,
@@ -41,7 +42,14 @@ import type { TemplateNameChange } from "@synap/database";
 export interface InstalledPlaybookReconcileResult {
   playbookId: string;
   name: string;
-  kind: "up-to-date" | "updated" | "adopted" | "foreign" | "proposed";
+  kind:
+    | "up-to-date"
+    | "updated"
+    | "adopted"
+    | "foreign"
+    | "proposed"
+    /** `atStart` only: it changes when the playbook starts, so it all waits. */
+    | "held";
   applied: string[];
   ownerOwned: string[];
   /**
@@ -63,6 +71,12 @@ export async function reconcileInstalledPlaybook(args: {
   packageVersion: string | null;
   installedAt: string;
   dryRun?: boolean;
+  /**
+   * A pod start, nobody accepting anything: a change to when the playbook
+   * starts (which compiles into live automations) is not written. The row and
+   * its baseline stay, so the update a person accepts still brings it.
+   */
+  atStart?: boolean;
 }): Promise<InstalledPlaybookReconcileResult> {
   const plan = planPlaybookReconcile(args);
   const base = {
@@ -72,13 +86,21 @@ export async function reconcileInstalledPlaybook(args: {
     ownerOwned: plan.ownerOwned,
     held: plan.held,
   };
+  if (args.atStart && changesWhatStartsIt(args.row, plan.patch)) {
+    return {
+      ...base,
+      applied: [],
+      held: [...plan.held, "activators"],
+      kind: "held",
+    };
+  }
   const needsWrite = Object.keys(plan.patch).length > 0 || !!plan.metadata;
   if (plan.kind === "foreign" || !needsWrite || args.dryRun) {
     // Nothing to write — but the declared activators may still owe a rule (a
     // denied/failed compile on an earlier pass, a rule its owner deleted).
     // Converge them; the write path below does it inside `playbooks.update`.
     if (plan.kind !== "foreign" && !args.dryRun) {
-      await convergeActivators(base.playbookId, args.ctx);
+      await convergeActivators(base.playbookId, args.ctx, args.atStart);
     }
     return { ...base, kind: plan.kind };
   }
@@ -99,13 +121,40 @@ export async function reconcileInstalledPlaybook(args: {
   return { ...base, kind: plan.kind };
 }
 
+/**
+ * Would writing `patch` make `playbooks.update` compile activators? It does on
+ * any `subjectProfile` write (they live inside it); with none before or after,
+ * and no retired schedule to fold into one, there is nothing to compile.
+ */
+function changesWhatStartsIt(
+  row: Record<string, unknown>,
+  patch: Record<string, unknown>
+): boolean {
+  if (!("subjectProfile" in patch)) return false;
+  return (
+    (row.schedule !== null && row.schedule !== undefined) ||
+    [row.subjectProfile, patch.subjectProfile].some((sp) => {
+      const p = readPlaybookProcess(sp);
+      return p.activatorsInvalid || p.activators.length > 0;
+    })
+  );
+}
+
 /** Non-fatal (the ONE wrapper): an activator pass never fails the reconcile. */
-async function convergeActivators(playbookId: string, ctx: Context) {
+async function convergeActivators(
+  playbookId: string,
+  ctx: Context,
+  atStart?: boolean
+) {
   const userId = ctx.userId;
   if (!userId) return; // no actor to attribute a rule to — the next write converges
   const { convergePlaybookActivatorsSafely } =
     await import("./playbook-activators.js");
-  await convergePlaybookActivatorsSafely({ playbookId, userId });
+  await convergePlaybookActivatorsSafely({
+    playbookId,
+    userId,
+    ...(atStart ? { atStart } : {}),
+  });
 }
 
 export interface WorkspacePlaybooksReconcileReport {
@@ -131,7 +180,7 @@ export interface WorkspacePlaybooksReconcileReport {
  * A `proposed` row is a change QUEUED for review, not applied — counting it as
  * converged advanced the stamp and re-filed the proposal every boot. A
  * `missing` playbook was never created, so it is not converged either (an
- * owner-archived one is not missing). Every
+ * owner-archived one is not missing), and a `held` one waits for a person. Every
  * stamping caller (the installed-packs ledger, the boot base-template pass)
  * asks this one predicate.
  */
@@ -147,13 +196,14 @@ export function playbookReportConverged(
     !report.moves?.length &&
     report.failed.length === 0 &&
     report.missing.length === 0 &&
-    report.results.every((r) => r.kind !== "proposed")
+    report.results.every((r) => r.kind !== "proposed" && r.kind !== "held")
   );
 }
 
 /**
  * Reconcile every playbook a template declares into ONE workspace. `workspaceId`
- * null = the pod-wide rows (a pack's project-scope methods).
+ * null = the pod-wide rows (a pack's project-scope methods). Its callers are
+ * the pod-start passes (a space's template, its packs), so it runs `atStart`.
  */
 export async function reconcileWorkspacePlaybooksToTemplate(args: {
   workspaceId: string | null;
@@ -179,6 +229,8 @@ export async function reconcileWorkspacePlaybooksToTemplate(args: {
     userId: args.userId,
     workspaceId: args.workspaceId,
     workspaceRole: "owner",
+    // Read by `playbooks.update`: its activator pass starts nothing.
+    atStart: true,
   } as unknown as Context;
 
   const { planItemMoves, withoutItemsElsewhere } =
@@ -235,6 +287,7 @@ export async function reconcileWorkspacePlaybooksToTemplate(args: {
           packageVersion: args.packageVersion,
           installedAt: args.installedAt,
           dryRun: args.dryRun,
+          atStart: true,
         })
       );
     } catch (err) {

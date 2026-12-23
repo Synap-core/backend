@@ -39,6 +39,17 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db: pg, getDb: async () => pg };
 });
 
+const doors = vi.hoisted(() => ({
+  create: vi.fn(async (_i: Record<string, unknown>) => ({
+    status: "denied",
+    reason: "spied",
+  })),
+}));
+vi.mock("../rules/create.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  createRuleGoverned: doors.create,
+}));
+
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import type { PlaybookActivator } from "@synap/playbooks";
 import {
@@ -46,6 +57,11 @@ import {
   playbookLinkCycleMessage,
   resolveLinkedPlaybooks,
 } from "./playbook-links.js";
+
+import {
+  applyPlaybookActivators,
+  convergePlaybookActivatorsSafely,
+} from "./playbook-activators.js";
 
 const WS = "55555555-5555-4555-8555-555555555555";
 const WS2 = "66666666-6666-4666-8666-666666666666";
@@ -169,6 +185,33 @@ describe("resolveLinkedPlaybooks — the playbook a link names", () => {
     );
     expect(podWide.get("Ship a change")?.id).toBe(ids.shipPod);
     expect(podWide.has("Announce")).toBe(false);
+  });
+});
+
+describe("writing a playbook starts no other playbook's trigger", () => {
+  // A create, a rename, an install and the replay of an approval all end in
+  // this one pass. The person said yes to THIS playbook only.
+  it("not a link to it in its own space, nor one of the same name in another", async () => {
+    const elsewhere = await playbook({
+      name: "Elsewhere",
+      workspaceId: WS2,
+      after: ["Announce"],
+    });
+    doors.create.mockClear();
+    for (const id of [ids.ship!, ids.announce!, ids.other!]) {
+      await convergePlaybookActivatorsSafely({ playbookId: id, userId: "u" });
+    }
+    // Announce's own link compiles on its own write, and nothing else does.
+    const started = doors.create.mock.calls.map(
+      (c) => (c[0].seed as { template: string }).template
+    );
+    expect(started).toEqual([`playbook-activator:${ids.announce}`]);
+
+    // Its own save is what completes a link that waited.
+    doors.create.mockClear();
+    await applyPlaybookActivators({ playbookId: elsewhere, userId: "u" });
+    expect(doors.create).toHaveBeenCalledTimes(1);
+    await h.client!.query(`delete from playbooks where id = $1`, [elsewhere]);
   });
 });
 
