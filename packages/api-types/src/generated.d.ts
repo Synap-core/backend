@@ -29428,7 +29428,7 @@ export type ReadyToClose = {
 		title: string;
 	}>;
 } | Unavailable;
-export type SessionEvaluationRow = typeof sessionEvaluations.$inferSelect;
+export type SessionEvaluationRow = Omit<typeof sessionEvaluations.$inferSelect, "criterion">;
 export interface SessionEvaluationSummary {
 	criteria: SessionCriterion[];
 	/** The CURRENT row per criterion (human wins), for criteria still declared. */
@@ -57471,21 +57471,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				criteria: SessionCriterion[];
 				evaluations: SessionEvaluationRow[];
-				history: {
-					attempt: number;
-					createdAt: Date;
-					criterion: unknown;
-					criterionKey: string;
-					evaluatorId: string | null;
-					evaluatorKind: "capability" | "evidence" | "human" | "judge";
-					evidence: unknown;
-					id: string;
-					rationale: string | null;
-					sessionId: string;
-					userId: string;
-					verdict: "fail" | "pass" | "unmeasured";
-					workspaceId: string | null;
-				}[];
+				history: SessionEvaluationRow[];
 				verdict: SessionVerdict;
 			};
 		}>;
@@ -57597,36 +57583,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				criteria?: SessionCriterion[] | undefined;
-				evaluation: {
-					attempt: number;
-					createdAt: Date;
-					criterion: unknown;
-					criterionKey: string;
-					evaluatorId: string | null;
-					evaluatorKind: "capability" | "evidence" | "human" | "judge";
-					evidence: unknown;
-					id: string;
-					rationale: string | null;
-					sessionId: string;
-					userId: string;
-					verdict: "fail" | "pass" | "unmeasured";
-					workspaceId: string | null;
-				};
-				evaluations?: {
-					attempt: number;
-					createdAt: Date;
-					criterion: unknown;
-					criterionKey: string;
-					evaluatorId: string | null;
-					evaluatorKind: "capability" | "evidence" | "human" | "judge";
-					evidence: unknown;
-					id: string;
-					rationale: string | null;
-					sessionId: string;
-					userId: string;
-					verdict: "fail" | "pass" | "unmeasured";
-					workspaceId: string | null;
-				}[] | undefined;
+				evaluation: SessionEvaluationRow;
+				evaluations?: SessionEvaluationRow[] | undefined;
 				resumed: boolean;
 				verdict?: SessionVerdict | undefined;
 			};

@@ -444,7 +444,8 @@ describe("every update door names, refuses and says the same", () => {
         const row = await focusSessionsRouter
           .createCaller({ userId: USER, authenticated: true } as never)
           .update({ id, goalCriterionKeys });
-        return { warnings: row.warnings };
+        // Beside the row, like `follow`: the door's inferred type is the row.
+        return { warnings: (row as { warnings?: string[] }).warnings };
       } catch (err) {
         return { error: (err as Error).message };
       }

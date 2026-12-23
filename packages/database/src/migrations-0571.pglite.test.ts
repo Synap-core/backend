@@ -41,9 +41,7 @@ describe("0571 — a grade keeps what it graded", () => {
 
   it("the baseline and the boot check hold it too", () => {
     const baseline = read("0000_baseline_schema.sql");
-    const at = baseline.indexOf(
-      'CREATE TABLE IF NOT EXISTS "session_evaluations" ('
-    );
+    const at = baseline.indexOf('TABLE IF NOT EXISTS "session_evaluations" (');
     expect(at).toBeGreaterThan(0);
     expect(baseline.slice(at, baseline.indexOf(");", at))).toMatch(
       /"criterion"\s+jsonb/

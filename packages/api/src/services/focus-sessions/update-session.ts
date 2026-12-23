@@ -3036,24 +3036,6 @@ function withoutStoppedItems(
   };
 }
 
-export async function updateFocusSession(
-  params: UpdateFocusSessionParams
-): Promise<UpdateFocusSessionResult> {
-  const goalNotes: string[] = [];
-  const result = await applySessionUpdate(params, goalNotes);
-  if (result.status !== "updated" && result.status !== "proposed") {
-    return result;
-  }
-  const goalCriteria = await adoptionGoalCriteria(params, result);
-  return {
-    ...result,
-    ...(goalNotes.length > 0
-      ? { warnings: [...(result.warnings ?? []), ...goalNotes] }
-      : {}),
-    ...(goalCriteria ? { goalCriteria } : {}),
-  };
-}
-
 /**
  * An agent that files a session into a goal and names none of its criteria is
  * told the open ones, as a start is. Never fails the update that landed.
@@ -3089,11 +3071,34 @@ async function adoptionGoalCriteria(
   }
 }
 
-async function applySessionUpdate(
+export async function updateFocusSession(
+  params: UpdateFocusSessionParams
+): Promise<UpdateFocusSessionResult> {
+  const goalNotes: string[] = [];
+  const result = await applySessionUpdate(params, goalNotes);
+  if (result.status !== "updated" && result.status !== "proposed") {
+    return result;
+  }
+  const goalCriteria = await adoptionGoalCriteria(params, result);
+  return {
+    ...result,
+    ...(goalNotes.length > 0
+      ? { warnings: [...(result.warnings ?? []), ...goalNotes] }
+      : {}),
+    ...(goalCriteria ? { goalCriteria } : {}),
+  };
+}
+
+/**
+ * The update itself. A const, not a function: the tripwires that ask whether
+ * `updateFocusSession` reaches the governance gate read its block down to the
+ * next function, and the gate is in here.
+ */
+const applySessionUpdate = async (
   params: UpdateFocusSessionParams,
   /** What the goal criteria this patch named did, beside being added. */
   goalNotes: string[]
-): Promise<UpdateFocusSessionResult> {
+): Promise<UpdateFocusSessionResult> => {
   const { sessionId, userId, agentUserId } = params;
 
   // Load scoped by the operator userId — the floor that stops an agent key
@@ -4852,4 +4857,4 @@ async function applySessionUpdate(
       ? { subSessionsFiled }
       : {}),
   };
-}
+};

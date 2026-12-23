@@ -87,8 +87,10 @@ describe("validatePlanOperations", () => {
   });
 
   it("a planned session that names goal criteria is told it cannot, never stripped in silence", () => {
-    const step = { op: "create_session", ref: "s3", goal: "x" };
-    expect(messages([{ ...step, goalCriterionKeys: ["cov"] }])).toEqual([
+    const step = { op: "create_session" as const, ref: "s3", goal: "x" };
+    // The capture tool takes loose steps: a field the type does not have.
+    const named = { ...step, goalCriterionKeys: ["cov"] };
+    expect(messages([named])).toEqual([
       expect.stringMatching(
         /cannot name its goal's criteria \(goalCriterionKeys\).*update_session/
       ),
