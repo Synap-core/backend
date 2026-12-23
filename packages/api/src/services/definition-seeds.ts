@@ -46,9 +46,10 @@ import {
   EntityRepository,
   RelationRepository,
   ProfileRepository,
-  ONBOARDING_SCAFFOLD_SYSTEM_DATA,
+  onboardingSeedSystemData,
   seedRefAliasIndex,
 } from "@synap/database";
+import { sql as drizzleSql } from "drizzle-orm";
 import { inheritRelationWorkspaceId } from "../lib/relation-workspace-inherit.js";
 
 export interface DefinitionSeedEntity {
@@ -128,7 +129,10 @@ export async function applyDefinitionSeeds(opts: {
     profileIds = new Map(accessible.map((p) => [p.slug, p.id]));
   }
 
-  // Existing rows with a seed's (kind, title): this workspace or pod-wide.
+  // Existing rows of a seed: by the installer's own mark (the template's key,
+  // which survives a rename and a delete), else by (kind, title) for rows made
+  // before the mark. This workspace or pod-wide.
+  const seedKeys = Array.from(new Set(seeds.map((s) => seedKey(s))));
   const existing = await database.query.entities.findMany({
     where: and(
       eq(entities.userId, userId),
@@ -137,7 +141,13 @@ export async function applyDefinitionSeeds(opts: {
         entities.type,
         Array.from(new Set(seeds.map((s) => s.profileSlug)))
       ),
-      inArray(entities.title, Array.from(new Set(seeds.map((s) => s.title))))
+      or(
+        inArray(entities.title, Array.from(new Set(seeds.map((s) => s.title)))),
+        inArray(
+          drizzleSql<string>`${entities.systemData} ->> 'seedKey'`,
+          seedKeys
+        )
+      )
     ),
     columns: {
       id: true,
@@ -145,16 +155,24 @@ export async function applyDefinitionSeeds(opts: {
       title: true,
       workspaceId: true,
       deletedAt: true,
+      systemData: true,
     },
   });
   // Prefer a live row over a deleted one, then this workspace over pod-wide.
   const rank = (r: (typeof existing)[number]) =>
     (r.deletedAt ? 2 : 0) + (r.workspaceId === workspaceId ? 0 : 1);
+  // A row carrying the installer's mark answers to its mark alone (its title
+  // may be a person's now); an unmarked row answers to its title.
+  const markOf = (r: (typeof existing)[number]) =>
+    (r.systemData as { seedKey?: unknown } | null)?.seedKey;
   const byKey = new Map<string, (typeof existing)[number]>();
+  const byMark = new Map<string, (typeof existing)[number]>();
   for (const r of existing) {
-    const k = `${r.type}:${r.title}`;
-    const prev = byKey.get(k);
-    if (!prev || rank(r) < rank(prev)) byKey.set(k, r);
+    const mark = markOf(r);
+    const map = typeof mark === "string" ? byMark : byKey;
+    const k = typeof mark === "string" ? mark : `${r.type}:${r.title}`;
+    const prev = map.get(k);
+    if (!prev || rank(r) < rank(prev)) map.set(k, r);
   }
 
   // Ref resolution: the ONE ladder (refKey | kind:title | unique bare title),
@@ -169,7 +187,7 @@ export async function applyDefinitionSeeds(opts: {
   for (const s of seeds) {
     const key = seedKey(s);
     const refKey = s.refKey ?? key;
-    const found = byKey.get(key);
+    const found = byMark.get(key) ?? byKey.get(key);
     let id: string | undefined;
     if (found) {
       result.entitiesAdopted++;
@@ -196,7 +214,7 @@ export async function applyDefinitionSeeds(opts: {
             profileId,
             title: s.title,
             properties: s.properties,
-            systemData: ONBOARDING_SCAFFOLD_SYSTEM_DATA,
+            systemData: onboardingSeedSystemData(key),
             workspaceId,
             userId,
             createdByKind: "system",
@@ -212,6 +230,7 @@ export async function applyDefinitionSeeds(opts: {
           title: s.title,
           workspaceId,
           deletedAt: null,
+          systemData: null,
         });
         result.entitiesCreated++;
       } catch (err) {

@@ -1,0 +1,658 @@
+/**
+ * A TEMPLATE UPDATE LOSES NO EDIT (level 3 of the templates' proof, pod
+ * document 7e26ea14-a795-4f32-b34b-ef398b6d8288).
+ *
+ * One pod, the REAL schema (every migration, on PGlite), the real doors:
+ *   0. an install and a first start: the system types, the conversions, the
+ *      startup hooks, all of them, in the order of `deploy/docker-compose.yml`
+ *      (`backend-migrate`) and `apps/api/src/index.ts`;
+ *   1. install each template as it is published today (`live`);
+ *   2. make every edit of `template-edits/edits.ts` on its space;
+ *   3. the catalog moves to the new version (`next`) and the pod STARTS
+ *      (the same start again): nobody accepted anything;
+ *   4. a person accepts the update (`applyPackageUpdate`), boxes as the page has
+ *      them, or all empty;
+ *   5. another pod installs the new version new. What nobody had edited must
+ *      read on the updated space as it reads there.
+ * After 3 and after 4: every edit is still there. After 3, the space gained
+ * nothing but new types and new fields. After both, nobody can read more.
+ *
+ * A row marked `red` must be red (see `edits.ts`): an unexpected green fails.
+ *
+ * Stubbed: the network, the job queue, realtime and side-effect fan-out.
+ * NOT covered: connectors, skills and cells a template needs (left out of the
+ * fixtures), the doors that make the edits (written on the rows), a
+ * concurrent start, and an older pod's data.
+ */
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+import { writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  CONVERSION_MANIFEST,
+  db,
+  ensureSystemProfiles,
+  ProfileRepository,
+  runConversions,
+  sql as podSql,
+} from "@synap/database";
+import { officialCatalogUrl } from "@synap/jobs/workers/cp-catalog-sync.js";
+import { runStartupHooks } from "../../startup-hooks.js";
+import { BOOT_CONVERSION_OPTIONS } from "../boot-status.js";
+import { installTemplateFromCatalog } from "../../../../../packages/api/src/routers/workspaces.js";
+import { getPackageUpdatePlan } from "../../../../../packages/api/src/services/package-updates/plan.js";
+import { applyPackageUpdate } from "../../../../../packages/api/src/services/package-updates/apply.js";
+import { listInstalledPackages } from "../../../../../packages/api/src/services/package-updates/standing.js";
+import type { Context } from "../../../../../packages/api/src/types/context.js";
+import { redOf, type EditRow, type WholeSpaceRed } from "./edits.js";
+import { openPod, q } from "./pod-database.js";
+import {
+  beyondTypesAndFields,
+  changes,
+  knownTypes,
+  make,
+  notRefreshed,
+  photograph,
+  say,
+  see,
+  stable,
+  templateBody,
+  wider,
+  type Space,
+} from "./harness.js";
+
+const OWNER = randomUUID();
+/** Set by the test file: the rows this pod carries. */
+let rows: EditRow[] = [];
+let templates: string[] = [];
+/** The rows' templates with what each one requires, first. */
+let needed: string[] = [];
+function withRequired(): string[] {
+  const out: string[] = [];
+  const add = (slug: string) => {
+    if (out.includes(slug)) return;
+    const deps = (templateBody(slug, "live").dependencies ?? []) as Array<{
+      slug: string;
+    }>;
+    deps.forEach((d) => add(d.slug));
+    out.push(slug);
+  };
+  templates.forEach(add);
+  return out;
+}
+
+/** One pod start, in the order `index.ts` runs it. */
+async function start(): Promise<void> {
+  const summary = await runConversions(
+    podSql,
+    CONVERSION_MANIFEST,
+    BOOT_CONVERSION_OPTIONS
+  );
+  for (const f of summary.results.filter((x) => x.status === "error")) {
+    // As a real start: a fatal one stops it, an advisory one is said.
+    if ((f.severity ?? "fatal") === "fatal")
+      throw new Error(`conversion ${f.opKey}: ${f.error}`);
+    notes.push(`start: advisory conversion ${f.opKey}: ${f.error}`);
+  }
+  await runStartupHooks();
+}
+
+async function catalogServes(which: "live" | "next"): Promise<void> {
+  for (const slug of needed) {
+    const body = templateBody(slug, which);
+    await q(
+      `delete from cp_catalog_cache where kind = 'template' and slug = $1`,
+      [slug]
+    );
+    await q(
+      `insert into cp_catalog_cache (source, kind, slug, name, version, definition)
+       values ($1,'template',$2,$3,$4,$5::jsonb)`,
+      [
+        officialCatalogUrl(),
+        slug,
+        String(body.workspaceName),
+        // A catalog version is a content hash; only its prefix matters here.
+        `h-${which}`,
+        JSON.stringify(body),
+      ]
+    );
+  }
+}
+
+const spaces = new Map<string, Space>();
+type Moment = "start" | "update";
+interface Seen {
+  edit?: string;
+  moment: Moment;
+  kept: boolean;
+  was?: string;
+  now?: string;
+}
+const seen = new Map<EditRow, Partial<Record<Moment, Seen>>>();
+const refused = new Map<EditRow, string>();
+const whole = new Map<
+  string,
+  { beyond: string[]; widerAtStart: string[]; widerAtUpdate: string[] }
+>();
+/** Fields the new version adds to a type the old one had: `type.field`. */
+function newFieldsOf(slug: string): string[] {
+  type Body = {
+    profiles?: Array<{ slug: string; properties?: Array<{ slug: string }> }>;
+  };
+  const live = new Map(
+    ((templateBody(slug, "live") as Body).profiles ?? []).map((p) => [
+      p.slug,
+      new Set((p.properties ?? []).map((f) => f.slug)),
+    ])
+  );
+  return ((templateBody(slug, "next") as Body).profiles ?? []).flatMap((p) =>
+    (p.properties ?? [])
+      .filter((f) => live.has(p.slug) && !live.get(p.slug)!.has(f.slug))
+      .map((f) => `${p.slug}.${f.slug}`)
+  );
+}
+/** New fields the start did not bring: it did not do its work on the space. */
+const notBrought = new Map<string, string[]>();
+/** Templates whose first install said it did not finish, and why. */
+const unfinished = new Map<string, string>();
+/**
+ * The interrupted trial: the first yes stops half way (no playbook can be
+ * written), then a second yes. Whether each happened, per template.
+ */
+let stopFirstYes = false;
+const stopped = new Map<string, boolean>();
+const finishedAfterStop = new Map<string, boolean>();
+/** The new version's own playbooks that the space does not have. */
+async function newPlaybooksMissing(slug: string): Promise<string[]> {
+  const names = (which: "live" | "next") =>
+    (
+      (templateBody(slug, which).playbooks ?? []) as Array<{ name: string }>
+    ).map((p) => p.name);
+  const old = new Set(names("live"));
+  const have = new Set(
+    (
+      await q<{ name: string }>(
+        `select name from playbooks where workspace_id = $1`,
+        [spaces.get(slug)!.id]
+      )
+    ).map((p) => p.name)
+  );
+  return names("next").filter((n) => !old.has(n) && !have.has(n));
+}
+async function playbooksRefuse(on: boolean): Promise<void> {
+  await q(`drop trigger if exists trial_stop on playbooks`);
+  if (!on) return;
+  await q(`create or replace function trial_stop() returns trigger language plpgsql
+           as $$ begin raise exception 'the pod stopped here'; end $$`);
+  await q(`create trigger trial_stop before insert or update on playbooks
+           for each row execute function trial_stop()`);
+}
+/** The same, for the new version on a new pod. */
+const newUnfinished = new Map<string, string>();
+const refreshed = new Map<string, { owed: number; missing: string[] }>();
+/** Names written although their box was left empty. */
+const writtenAnyway: string[] = [];
+/** What the new version lists and a new pod does not have (level 2). */
+const promised = new Map<string, string[]>();
+function promisedButAbsent(
+  slug: string,
+  on: Map<string, string>,
+  types: ReadonlySet<string>
+): string[] {
+  type Named = { name?: string; slug?: string; displayName?: string };
+  const body = templateBody(slug, "next") as Record<string, Named[]> & {
+    profiles?: Array<{ slug: string; properties?: Named[] }>;
+  };
+  return [
+    ...(body.views ?? []).map((v) => `board ${v.name ?? v.displayName}`),
+    ...(body.playbooks ?? []).map((p) => `playbook ${p.name}`),
+    ...(body.automations ?? []).map((a) => `automation ${a.name}`),
+    ...(body.profiles ?? []).map((p) => `type ${p.slug}`),
+    // A system type is every space's: the space holds no grant of its own.
+  ].filter((k) => !on.has(k) && !types.has(k.replace(/^type /, "")));
+}
+/** Templates whose accepted update did not finish, and why. */
+const broken = new Map<string, string>();
+const notes: string[] = [];
+
+async function lookAt(
+  moment: Moment,
+  wanted: Map<EditRow, string>
+): Promise<void> {
+  for (const [row, was] of wanted) {
+    const now = stable(await see(spaces.get(row.template)!, row.edit));
+    seen.set(row, {
+      ...seen.get(row),
+      [moment]: { moment, kept: now === was, was, now },
+    });
+  }
+}
+
+/** A new pod after its install and first start: before any template. */
+async function birth(): Promise<void> {
+  await openPod();
+  await q(
+    `insert into users (id, email, name) values ($1, 'o@x.test', 'Ada')`,
+    [OWNER]
+  );
+  const podAdmin = randomUUID();
+  await q(
+    `insert into workspaces (id, name, owner_id, system_slug, settings) values ($1,'Pod Admin',$2,'pod-admin','{}'::jsonb)`,
+    [podAdmin, OWNER]
+  );
+  await q(
+    `insert into workspace_members (workspace_id, user_id, role) values ($1,$2,'owner')`,
+    [podAdmin, OWNER]
+  );
+
+  await ensureSystemProfiles();
+  await start();
+}
+
+async function photos(): Promise<Map<string, Map<string, string>>> {
+  const out = new Map<string, Map<string, string>>();
+  for (const slug of templates)
+    out.set(slug, await photograph(spaces.get(slug)!));
+  return out;
+}
+
+/** Install every template the rows need, as a person told to retry does. */
+async function installAll(
+  which: "live" | "next",
+  said: Map<string, string>
+): Promise<void> {
+  await catalogServes(which);
+  for (const slug of needed) {
+    let reply = await installTemplateFromCatalog({ userId: OWNER }, { slug });
+    if (reply.warning) {
+      said.set(slug, reply.warning);
+      reply = await installTemplateFromCatalog({ userId: OWNER }, { slug });
+      if (reply.warning)
+        notes.push(`install ${which} ${slug}, again: ${reply.warning}`);
+    }
+    const profiles = new ProfileRepository(db as never);
+    spaces.set(slug, {
+      q,
+      id: reply.workspaceId,
+      owner: OWNER,
+      retireType: (id) => profiles.delete(id),
+    });
+  }
+}
+
+/**
+ * How the person answers the boxes. `page`: as pod admin sends them when they
+ * just press the button, the suggested ones ticked. `none`: every box empty.
+ */
+let boxes: "page" | "none" = "page";
+/** Boxes left empty, `template → what would have changed name`. */
+const leftEmpty = new Map<string, Array<{ from: string; to: string }>>();
+async function answers(
+  slug: string
+): Promise<{ acceptItems: string[]; acceptDataChanges: string[] }> {
+  const plan = await getPackageUpdatePlan(slug);
+  // The changes to existing records: the page cannot go on without a yes.
+  const acceptDataChanges = (plan.dataChanges?.items ?? [])
+    .filter((c) => !c.destructive)
+    .map((c) => c.id);
+  notes.push(...acceptDataChanges.map((id) => `records ${slug}: yes to ${id}`));
+  const offered = (plan.spaces ?? []).flatMap((x) => x.choices ?? []);
+  notes.push(
+    ...offered.map(
+      (c) => `box ${slug}: ${c.suggested ? "[x]" : "[ ]"} ${c.label}`
+    )
+  );
+  if (boxes === "page")
+    return {
+      acceptItems: offered.filter((c) => c.suggested).map((c) => c.id),
+      acceptDataChanges,
+    };
+  const names = offered.flatMap((c) => {
+    const m = /"([^"]+)" becomes "([^"]+)"/.exec(c.label);
+    return m ? [{ from: m[1]!, to: m[2]! }] : [];
+  });
+  if (names.length > 0) leftEmpty.set(slug, names);
+  return { acceptItems: [], acceptDataChanges };
+}
+
+async function play(): Promise<void> {
+  // Nothing outside answers: a start and an update must not depend on it.
+  vi.stubGlobal("fetch", async () => {
+    throw new Error("no network in this test");
+  });
+  await birth();
+
+  // 1. Install what is published today.
+  await installAll("live", unfinished);
+  // A pod of today: its starting records were made before the installer began
+  // to mark them with the template's key.
+  await q(
+    `update entities set system_data = system_data - 'seedKey' where system_data ? 'seedKey'`
+  );
+  const installed = await photos();
+
+  // 2. The person's edits, all on the same used pod.
+  const wanted = new Map<EditRow, string>();
+  for (const row of rows) {
+    const space = spaces.get(row.template)!;
+    try {
+      await make(space, row.edit);
+      wanted.set(row, stable(await see(space, row.edit)));
+    } catch (err) {
+      refused.set(row, (err as Error).message);
+    }
+  }
+  const known = await knownTypes(q);
+  const edited = await photos();
+
+  // 3. The catalog moved; the pod starts.
+  await catalogServes("next");
+  await start();
+  await lookAt("start", wanted);
+  const started = await photos();
+  for (const slug of templates)
+    notBrought.set(
+      slug,
+      newFieldsOf(slug).filter((f) => !started.get(slug)!.has(`field ${f}`))
+    );
+
+  // 4. A person accepts.
+  const ctx = {
+    db,
+    authenticated: true,
+    userId: OWNER,
+  } as unknown as Context;
+  const standing = async (slug: string) =>
+    (await listInstalledPackages()).find(
+      (p) => p.kind === "workspace" && p.slug === slug
+    );
+  if (stopFirstYes) {
+    await playbooksRefuse(true);
+    for (const slug of templates) {
+      const pkg = await standing(slug);
+      let said = "";
+      if (pkg?.hasUpdate === true)
+        try {
+          const reply = await applyPackageUpdate(ctx, {
+            slug,
+            expectedVersion: pkg.latestVersion!,
+            ...(await answers(slug)),
+          });
+          said = (reply as { warning?: string }).warning ?? "";
+        } catch (err) {
+          said = (err as Error).message;
+        }
+      stopped.set(
+        slug,
+        said !== "" && (await newPlaybooksMissing(slug)).length > 0
+      );
+      notes.push(`first yes ${slug}, stopped: ${said || "it finished"}`);
+    }
+    await playbooksRefuse(false);
+  }
+  for (const slug of needed) {
+    const pkg = await standing(slug);
+    if (pkg?.hasUpdate !== true) {
+      notes.push(
+        `update ${slug}: none offered after the start (${pkg?.installedVersion} → ${pkg?.latestVersion}${pkg?.reason ? `, ${pkg.reason}` : ""})`
+      );
+      try {
+        await installTemplateFromCatalog(
+          { userId: OWNER },
+          { slug, workspaceId: spaces.get(slug)!.id }
+        );
+      } catch (err) {
+        broken.set(slug, (err as Error).message);
+      }
+      continue;
+    }
+    try {
+      const reply = await applyPackageUpdate(ctx, {
+        slug,
+        expectedVersion: pkg.latestVersion!,
+        ...(await answers(slug)),
+      });
+      const warning = (reply as { warning?: string }).warning;
+      if (warning) notes.push(`update ${slug}: ${warning}`);
+    } catch (err) {
+      broken.set(slug, (err as Error).message);
+    }
+  }
+  if (stopFirstYes)
+    for (const slug of templates)
+      finishedAfterStop.set(
+        slug,
+        (await newPlaybooksMissing(slug)).length === 0
+      );
+  await lookAt("update", wanted);
+  const updated = await photos();
+  for (const slug of templates)
+    for (const { from, to } of leftEmpty.get(slug) ?? []) {
+      const says = (m: Map<string, string>) =>
+        [...m].some(([k, v]) => k.endsWith(` ${to}`) || v.includes(`"${to}"`));
+      if (says(updated.get(slug)!) && !says(started.get(slug)!))
+        writtenAnyway.push(`${slug}: "${from}" became "${to}"`);
+    }
+
+  // 5. Another pod installs the new version new: what an update owes a space.
+  await birth();
+  await installAll("next", newUnfinished);
+  const fresh = await photos();
+  for (const slug of templates) {
+    refreshed.set(
+      slug,
+      notRefreshed({
+        installed: installed.get(slug)!,
+        edited: edited.get(slug)!,
+        updated: updated.get(slug)!,
+        fresh: fresh.get(slug)!,
+      })
+    );
+    promised.set(
+      slug,
+      promisedButAbsent(slug, fresh.get(slug)!, await knownTypes(q))
+    );
+  }
+
+  for (const slug of templates)
+    whole.set(slug, {
+      beyond: beyondTypesAndFields(
+        changes(edited.get(slug)!, started.get(slug)!),
+        known
+      ),
+      widerAtStart: wider(edited.get(slug)!, started.get(slug)!, known),
+      widerAtUpdate: wider(edited.get(slug)!, updated.get(slug)!, known),
+    });
+  report();
+}
+
+/** The table a person reads, in the log and in a file beside it. */
+function report(): void {
+  const word = (s: Seen | undefined, mark: string | undefined) =>
+    !s ? "?" : `${s.kept ? "kept" : "LOST"}${mark ? ` [${mark}]` : ""}`;
+  const lines = [
+    "| Template | Edit | After a start | After the update |",
+    "|---|---|---|---|",
+    ...rows.map((row) => {
+      const s = seen.get(row);
+      return refused.has(row)
+        ? `| ${row.template} | ${say(row.edit)} | NOT MADE: ${refused.get(row)} | |`
+        : `| ${row.template} | ${say(row.edit)} | ${word(s?.start, redOf(row).start)} | ${word(s?.update, redOf(row).update)} |`;
+    }),
+    "",
+    ...[...whole].flatMap(([slug, w]) => [
+      `## ${slug}: what the start changed beyond new types and fields (${w.beyond.length})`,
+      ...w.beyond,
+      `## ${slug}: read by more people after the start`,
+      ...w.widerAtStart,
+      `## ${slug}: read by more people after the update`,
+      ...w.widerAtUpdate,
+    ]),
+    "",
+    "## New fields the start did not bring",
+    ...[...notBrought].map(
+      ([slug, missing]) =>
+        `${slug}: ${missing.length} of ${newFieldsOf(slug).length} ${missing.join(", ")}`
+    ),
+    "",
+    "## First installs that did not finish",
+    ...[...unfinished].map(([slug, why]) => `${slug}: ${why}`),
+    "",
+    "## New version on a new pod: installs that did not finish",
+    ...[...newUnfinished].map(([slug, why]) => `${slug}: ${why}`),
+    "## New version on a new pod: listed but absent",
+    ...[...promised].flatMap(([slug, a]) => a.map((x) => `${slug}: ${x}`)),
+    "",
+    "## What the update owed and did not bring",
+    ...[...refreshed].flatMap(([slug, { owed, missing }]) => [
+      `${slug}: ${missing.length} of ${owed}`,
+      ...missing.map((m) => `  ${m.slice(0, 700)}`),
+    ]),
+    "",
+    "## Written although the box was empty",
+    ...writtenAnyway,
+    "",
+    "## Stopped, then finished by a second yes",
+    ...[...stopped].map(
+      ([slug, was]) =>
+        `${slug}: stopped ${was}, finished ${finishedAfterStop.get(slug)}`
+    ),
+    "",
+    "## Updates that did not finish",
+    ...[...broken].map(([slug, why]) => `${slug}: ${why}`),
+    "",
+    "## Notes",
+    ...notes,
+  ];
+  const text = lines.join("\n");
+  const file =
+    process.env.TEMPLATE_EDITS_REPORT ?? join(tmpdir(), "template-edits.md");
+  try {
+    writeFileSync(file, text);
+  } catch {
+    // The log below carries it too.
+  }
+  process.stdout.write(`\nTEMPLATE-EDITS-REPORT\n${text}\nEND-REPORT\n`);
+}
+
+/** Red while marked; green when not. */
+function judge(ok: boolean, mark: string | undefined, detail: string): void {
+  if (mark)
+    expect(
+      ok,
+      `This now holds: remove its mark "${mark}" from template-edits/edits.ts.`
+    ).toBe(false);
+  else expect(ok, detail).toBe(true);
+}
+
+/**
+ * The trial of one pod: the test file mocks its connection, and says which
+ * rows it carries and what is still broken on the whole space.
+ */
+export function trial(
+  theRows: EditRow[],
+  wholeSpaceRed: Record<string, WholeSpaceRed>,
+  opts: { stopFirstYes?: boolean; boxes?: "page" | "none" } = {}
+): void {
+  boxes = opts.boxes ?? "page";
+  stopFirstYes = opts.stopFirstYes ?? false;
+  rows = theRows;
+  templates = [...new Set(rows.map((r) => r.template))];
+  needed = withRequired();
+  beforeAll(play, 600_000);
+
+  describe.each(templates)("%s: a person's edits", (slug) => {
+    describe.each(rows.filter((r) => r.template === slug))(
+      "$edit.do $edit",
+      (row) => {
+        it("was made", () => {
+          expect(refused.get(row)).toBeUndefined();
+        });
+        it.each(["start", "update"] as const)(
+          "is kept after the %s",
+          (moment) => {
+            const s = seen.get(row)?.[moment];
+            expect(s, "the edit was not made").toBeDefined();
+            judge(
+              s!.kept,
+              redOf(row)[moment],
+              `${say(row.edit)}: ${s!.was} → ${s!.now}`
+            );
+          }
+        );
+      }
+    );
+
+    it("the first install finishes", () => {
+      judge(
+        !unfinished.has(slug),
+        wholeSpaceRed[slug]?.installFinishes,
+        unfinished.get(slug) ?? ""
+      );
+    });
+
+    it.runIf(stopFirstYes)("a stopped yes is finished by a second one", () => {
+      expect(stopped.get(slug), "the first yes was not stopped").toBe(true);
+      expect(finishedAfterStop.get(slug)).toBe(true);
+    });
+
+    it("the new version installs whole on a new pod", () => {
+      judge(
+        !newUnfinished.has(slug),
+        wholeSpaceRed[slug]?.newInstallFinishes,
+        newUnfinished.get(slug) ?? ""
+      );
+      expect(promised.get(slug)).toEqual([]);
+    });
+
+    it.runIf(boxes === "page")(
+      "the update brings all that nobody had edited",
+      () => {
+        const { missing } = refreshed.get(slug)!;
+        judge(
+          missing.length === 0,
+          wholeSpaceRed[slug]?.updateBringsAll,
+          missing.join("\n")
+        );
+      }
+    );
+
+    it.runIf(boxes === "none")("a box left empty is not written", () => {
+      if (wholeSpaceRed[slug]?.offersNames)
+        expect(leftEmpty.get(slug), "no name was offered").toBeDefined();
+      expect(writtenAnyway.filter((w) => w.startsWith(`${slug}:`))).toEqual([]);
+    });
+
+    it("a start still brings the new fields", () => {
+      // Otherwise "nothing was lost" would only say that nothing ran.
+      expect(notBrought.get(slug)).toEqual([]);
+    });
+
+    it("the accepted update finishes", () => {
+      judge(
+        !broken.has(slug),
+        wholeSpaceRed[slug]?.updateFinishes,
+        broken.get(slug) ?? ""
+      );
+    });
+
+    it("a start adds only new types and new fields", () => {
+      const { beyond } = whole.get(slug)!;
+      judge(
+        beyond.length === 0,
+        wholeSpaceRed[slug]?.startAddsOnlyTypesAndFields,
+        beyond.join("\n")
+      );
+    });
+
+    it("nobody can read more, after the start nor after the update", () => {
+      const { widerAtStart, widerAtUpdate } = whole.get(slug)!;
+      judge(
+        widerAtStart.length + widerAtUpdate.length === 0,
+        wholeSpaceRed[slug]?.accessNeverWider,
+        [...widerAtStart, ...widerAtUpdate].join("\n")
+      );
+    });
+  });
+}

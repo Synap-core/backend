@@ -348,13 +348,17 @@ async function finishTemplateApplyOutcome(
     (current) => {
       const now = new Date().toISOString();
       // The hold covers the space's own stamp on an update, and a pack's
-      // version only when the pack is already recorded (its update — a
-      // pack's first install converts nothing).
+      // version only when the pack is already recorded WITH a version (its
+      // update). A first install converts nothing: compose records the pack
+      // (without a version) during that same install, so a recorded slug alone
+      // is not an update.
       const versionHeld = !!hold && !!pendingVersionStamp && !built;
       const packHeld =
         !!hold &&
         !!pendingPack &&
-        !!current?.packs?.some((p) => p.slug === pendingPack.slug);
+        !!current?.packs?.some(
+          (p) => p.slug === pendingPack.slug && !!p.version
+        );
       const pack =
         pendingPack && packHeld
           ? { slug: pendingPack.slug, version: undefined, started: false }

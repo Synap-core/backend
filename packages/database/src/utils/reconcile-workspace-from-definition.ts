@@ -1766,7 +1766,9 @@ export async function reconcileWorkspaceFromDefinition(
     const kept = pathStart && !pathStart.take ? pathStart.value : undefined;
     const firstStatus =
       kept !== undefined
-        ? profile.lifecycle?.options.some((o) => o.key === kept)
+        ? profile.lifecycle?.options.some(
+            (o) => (o as { key?: unknown }).key === kept
+          )
           ? (kept as string)
           : undefined
         : profile.lifecycle &&
