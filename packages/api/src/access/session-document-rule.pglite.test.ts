@@ -76,13 +76,8 @@ import {
   sql,
   type SQL,
 } from "drizzle-orm";
-import {
-  getTableConfig,
-  QueryBuilder,
-  type PgTable,
-} from "drizzle-orm/pg-core";
+import { QueryBuilder } from "drizzle-orm/pg-core";
 import { db, grantOfScope, runWithGrant } from "@synap/database";
-import * as schema from "@synap/database/schema";
 import { artifacts, documents, focusSessions } from "@synap/database/schema";
 import { AccessContext, scopedDb } from "./index.js";
 import {
@@ -90,18 +85,8 @@ import {
   sessionReadableWhere,
   type SessionReader,
 } from "./session-visibility.js";
+import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = <T = unknown>(text: string, params?: unknown[]) =>
   h.client!.query<T>(text, params);
 
@@ -174,11 +159,7 @@ const names = (ids: string[]) =>
     .sort();
 
 beforeAll(async () => {
-  const tables = (Object.values(schema) as unknown[]).filter(
-    (v): v is PgTable =>
-      !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
-  );
-  for (const t of tables) await h.client!.exec(ddlFor(t));
+  await h.client!.exec(pgliteAllTablesDdl());
 
   for (const id of [OWNER, MEMBER, COLLEAGUE, PROJ_ONLY, GUEST, OUTSIDER]) {
     await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
