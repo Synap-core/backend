@@ -422,17 +422,16 @@ async function homeExtension(
     types: [],
     recent: [],
   };
-  if (isPackOff(pack)) {
-    const off = pack.off;
-    return {
-      extension,
-      brought: off && !("unreadable" in off) ? off.hidden.kinds : [],
-      types: [],
-    };
-  }
+  const off = pack.off;
+  if (off && !("unreadable" in off))
+    return { extension, brought: off.hidden.kinds, types: [] };
   let types: KindRow[] = [];
   try {
     types = await broughtBy(r, space, pack.slug, templates);
+    // An off record that cannot be read names nothing it hid: what the
+    // template brought is still the extension's, never the space's own.
+    if (isPackOff(pack))
+      return { extension, brought: types.map((t) => t.slug), types: [] };
     const first = firstStepOf(r, template, types);
     if (first) {
       extension.firstStep = first.step;

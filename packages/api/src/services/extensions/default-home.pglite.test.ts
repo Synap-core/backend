@@ -149,6 +149,7 @@ const PACKS = [
     ...pack("events", 2),
     off: {
       at: "2026-01-05T00:00:00.000Z",
+      by: OWNER,
       hidden: { kinds: ["event"], views: [] },
       paused: { playbooks: [], automations: [] },
       removed: { homeBlocks: [], sidebarItems: [], actionButtons: [] },
@@ -236,7 +237,7 @@ async function seed() {
         inDays(o.updated ?? -10),
       ]
     );
-  // A shared row filed here is the OWNER's alone: a viewer may not read it.
+  // A shared row filed here: the space's members read it, no one else does.
   await record("hidden", "Secret grant", "grant", { podWide: true, home: WS });
   await record("soon", "Due soon", "grant", { updated: -9 });
   await record("later", "Due later", "grant", { updated: -1 });
@@ -392,9 +393,30 @@ describe("workspaces.defaultHome", () => {
     });
   });
 
+  it("never passes an off extension's types as own when its record is unreadable", async () => {
+    await setPacks([
+      pack("venues", 1),
+      { ...pack("events", 2), off: { at: "2026-01-05T00:00:00.000Z" } },
+      pack("grants", 3),
+    ]);
+    const { extensions, own } = await read(OWNER);
+    expect(extensions[1]).toMatchObject({ state: "off", types: [] });
+    expect(own.types.map((t) => t.slug)).toEqual(["supplier"]);
+  });
+
+  // A pod-visible space opens to a pod user who is not a member. A shared row
+  // filed for it is read by its members only (`home-space-visibility.ts`).
   it("hides from a reader's counts and recents what they may not read", async () => {
-    const [grants] = (await read(VIEWER)).extensions;
-    expect(grants!.types[0]!.count).toBe(4);
+    await q(
+      `update workspaces set settings = settings || '{"workspaceVisibility":"pod_visible"}'::jsonb where id = $1`,
+      [WS]
+    );
+    const [grants] = (await read(STRANGER)).extensions;
+    expect(grants!.types.map((t) => [t.slug, t.count])).toEqual([
+      ["grant", 4],
+      // Worn by a shared person, through a facet of a space they are not in.
+      ["backer", 0],
+    ]);
     expect(grants!.recent.map((r) => r.title)).toEqual([
       "Due soon",
       "Due later",
