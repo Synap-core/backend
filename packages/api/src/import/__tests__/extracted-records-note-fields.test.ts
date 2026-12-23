@@ -95,6 +95,14 @@ describe("a description beside a body", () => {
     expect(v.inventedFields).toEqual(["description"]);
   });
 
+  it("is dropped the same when a retype lifts it off the fields", () => {
+    // No claim: the record becomes a note, which declares no `description`.
+    const v = review({ content: "Twelve of them.", description });
+    expect(v.retypedFrom).toBe("knowledge");
+    expect(v.description).toBeUndefined();
+    expect(v.inventedFields).toEqual(["description"]);
+  });
+
   it("stays when it is all the record says", () => {
     expect(review({ ek_claim, description }).properties).toEqual({
       ek_claim,

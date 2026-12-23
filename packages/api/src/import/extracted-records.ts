@@ -1456,6 +1456,7 @@ export function reviewExtractedRecord(
   // Rule 8 reads the whole note, what it says outside its body included.
   const noteText = `${context.noteHeader ?? ""}\n${source.collapsed}`;
   // A retyped record keeps what its new kind declares.
+  let lifted: string | undefined;
   const target = retypedFrom ? context.kinds?.get(slug) : undefined;
   if (target) {
     const fitted = fieldsForKind(
@@ -1464,7 +1465,7 @@ export function reviewExtractedRecord(
       context.kinds?.get(record.slug)
     );
     properties = fitted.properties;
-    description = description ?? fitted.description;
+    if (!description) description = lifted = fitted.description;
   }
   let urlKey: string | undefined;
   if (URL_KINDS.has(slug)) {
@@ -1490,6 +1491,16 @@ export function reviewExtractedRecord(
   });
   properties = invention.properties;
   const inventedFields = invention.dropped;
+  // A `description` field lifted off the properties by a retype meets the same
+  // rule as one that stayed: beside a body, only when the note states it.
+  if (
+    lifted &&
+    content &&
+    !mostlyStated(lifted, new Set(foldedWords(noteText).map(singular)))
+  ) {
+    description = undefined;
+    inventedFields.push("description");
+  }
 
   const ownFields = Object.entries(properties).some(
     ([k, v]) => !isBookkeepingKey(k) && !isEmptyValue(v)
