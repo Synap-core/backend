@@ -432,11 +432,21 @@ describe("mergeTemplateState + legacyMirror", () => {
 
   it("withPack: undefined keeps the version, a version replaces it, installedAt is the first", () => {
     let packs = withPack(undefined, { slug: "a" }, "t1");
-    expect(packs).toEqual([{ slug: "a", version: null, installedAt: "t1" }]);
+    expect(packs).toEqual([
+      { slug: "a", version: null, installedAt: "t1", firstInstall: true },
+    ]);
+    // Recording it again with no version keeps it a first install in progress.
+    packs = withPack(packs, { slug: "a" }, "t1b");
+    expect(packs[0]).toMatchObject({ firstInstall: true });
     packs = withPack(packs, { slug: "a", version: "1.0" }, "t2");
     expect(packs).toEqual([{ slug: "a", version: "1.0", installedAt: "t1" }]);
     packs = withPack(packs, { slug: "a" }, "t3");
     expect(packs).toEqual([{ slug: "a", version: "1.0", installedAt: "t1" }]);
+  });
+
+  it("withPack: an old pack recorded without a version is NOT a first install", () => {
+    const old = [{ slug: "a", version: null, installedAt: "t0" }];
+    expect(withPack(old, { slug: "a" }, "t1")).toEqual(old);
   });
 });
 

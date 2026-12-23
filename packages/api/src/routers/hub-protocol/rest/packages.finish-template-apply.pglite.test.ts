@@ -453,47 +453,70 @@ describe("the ONE finisher writes the stamp and active only on convergence", () 
     expect(await ledger()).toMatchObject({ version: "h-g", installedAt: "t0" });
   });
 
-  it("(3b) a pack's FIRST install is not held by a pending data change; its update is", async () => {
-    const { id } = await space();
+  it("(3b) a pack's first install (and its resume) is not held by a pending data change; an old unversioned pack and a normal update are", async () => {
     h.pending = [
       { opKey: "x.change", destructive: false, affected: 1, counts: {} },
     ];
-    try {
-      const pendingPack = { slug: "grants2", version: "h-1" };
-      const ledger = async () =>
-        (
-          (await space()).settings.installedPacks as Array<{
-            slug: string;
-            version?: string;
-          }>
-        ).find((p) => p.slug === "grants2")!;
-      // As compose leaves it DURING the first install: recorded, no version.
-      await q(
-        `update workspaces set settings = (settings - 'template') || '{"installedPacks":[{"slug":"grants2","version":"","installedAt":"t0"}]}'::jsonb where id = $1`,
-        [id]
+    const converged = { playbooks: [{ name: "Grant", status: "created" }] };
+    const notYet = {
+      playbooks: [
+        { name: "Grant", status: "proposed", proposalId: randomUUID() },
+      ],
+    };
+    const record = async (id: string, packs: unknown[]) =>
+      q(
+        `update workspaces set settings = (settings - 'template') || $2::jsonb where id = $1`,
+        [id, JSON.stringify({ installedPacks: packs })]
       );
-      const first = await finishTemplateApply({
+    const entry = async (id: string, slug: string) =>
+      (
+        (
+          (await q(`select settings from workspaces where id = $1`, [id]))
+            .rows[0] as any
+        ).settings.installedPacks as Array<{ slug: string; version?: string }>
+      ).find((p) => p.slug === slug)!;
+    const finish = async (
+      id: string,
+      version: string,
+      post: Record<string, unknown>
+    ) =>
+      finishTemplateApply({
         workspaceId: id,
         userId: OWNER,
         built: false,
-        pendingPack,
+        pendingPack: { slug: "pk", version },
         definition: {},
-        post: { playbooks: [{ name: "Grant", status: "created" }] },
+        post,
       });
-      expect(first.state).toBe("converged");
-      expect((await ledger()).version).toBe("h-1");
+    try {
+      // First install: compose recorded the pack (flagged), version pending.
+      const a = (await space()).id;
+      await record(a, [
+        { slug: "pk", version: "", installedAt: "t0", firstInstall: true },
+      ]);
+      expect((await finish(a, "h-1", converged)).state).toBe("converged");
+      expect((await entry(a, "pk")).version).toBe("h-1");
 
-      // The same pack, now carrying a version: this is an update, and waits.
-      const update = await finishTemplateApply({
-        workspaceId: id,
-        userId: OWNER,
-        built: false,
-        pendingPack: { slug: "grants2", version: "h-2" },
-        definition: {},
-        post: { playbooks: [{ name: "Grant", status: "created" }] },
-      });
-      expect((await ledger()).version).not.toBe("h-2");
-      expect(update.state).not.toBe("failed");
+      // First install, RESUMED: the first try did not converge, the second does.
+      const b = (await space()).id;
+      await record(b, [
+        { slug: "pk", version: "", installedAt: "t0", firstInstall: true },
+      ]);
+      await finish(b, "h-1", notYet);
+      expect((await finish(b, "h-1", converged)).state).toBe("converged");
+      expect((await entry(b, "pk")).version).toBe("h-1");
+
+      // An OLD pack recorded without a version is a real update: held.
+      const c = (await space()).id;
+      await record(c, [{ slug: "pk", version: "", installedAt: "t0" }]);
+      await finish(c, "h-2", converged);
+      expect((await entry(c, "pk")).version).toBeFalsy();
+
+      // A normal update (a version, no flag): held.
+      const d = (await space()).id;
+      await record(d, [{ slug: "pk", version: "h-1", installedAt: "t0" }]);
+      await finish(d, "h-2", converged);
+      expect((await entry(d, "pk")).version).toBe("h-1");
     } finally {
       h.pending = [];
     }

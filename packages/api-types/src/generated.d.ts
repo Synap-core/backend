@@ -5848,6 +5848,12 @@ export interface TemplatePackEntry {
 	/** The pack version that CONVERGED; `null` = recorded, not yet earned. */
 	version: string | null;
 	installedAt: string;
+	/**
+	 * Set when the pack was recorded by its FIRST install and no version has been
+	 * earned yet (cleared when one is). Tells an install in progress from an old
+	 * pack recorded without a version, which an update must hold for consent.
+	 */
+	firstInstall?: true;
 	/** Present = the extension is switched off on this space. Absent = on. */
 	off?: TemplatePackOff | TemplatePackOffUnreadable;
 }
