@@ -22,6 +22,30 @@ export const CAPTURE_DRY_RUN_NOT_CHECKED = [
   "governance: whether the write auto-applies or is proposed, and whether an agent's person is a member of the space",
 ] as const;
 
+const NOT_WRITTEN =
+  "NOT written — fix every problem below, then re-send without `validate`.";
+
+/**
+ * The `invalid` answer when the call itself is wrong (a key nothing reads, a
+ * ref to nothing) and the dry run could not start: the same verdict fields,
+ * with the sentences in `problems`.
+ */
+export function captureDryRunRefusal(input: {
+  problems: string[];
+  entityCount: number;
+  relationCount: number;
+}) {
+  return {
+    status: "invalid" as const,
+    dryRun: true as const,
+    message: NOT_WRITTEN,
+    entityCount: input.entityCount,
+    relationCount: input.relationCount,
+    error: input.problems.join("; "),
+    problems: input.problems,
+  };
+}
+
 export function captureDryRunReply(checked: DryRunResult) {
   const invalidEntities = [
     ...checked.invalidEntities,
@@ -44,7 +68,7 @@ export function captureDryRunReply(checked: DryRunResult) {
     dryRun: true as const,
     message: clean
       ? "Validated — NOTHING was written. Re-send the same call without `validate` to write it."
-      : "NOT written — fix every problem below, then re-send without `validate`.",
+      : NOT_WRITTEN,
     entityCount: checked.entityCount,
     relationCount: checked.relationCount,
     ...(relationsFailed.length ? { relationsFailed } : {}),

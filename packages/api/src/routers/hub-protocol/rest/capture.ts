@@ -37,7 +37,10 @@ import {
   describeDegradedCapture,
 } from "../../../services/capture-agent/capture-degraded-guidance.js";
 import type { AiFailureClass } from "../../../utils/ai-failure.js";
-import { captureDryRunReply } from "../../../services/capture-agent/capture-dry-run-reply.js";
+import {
+  captureDryRunRefusal,
+  captureDryRunReply,
+} from "../../../services/capture-agent/capture-dry-run-reply.js";
 import {
   dryRunCaptureGraph,
   submitCaptureGraph,
@@ -1673,7 +1676,10 @@ export function registerCaptureRoutes(app: HubHono): void {
    * Relations reference entities by their `ref` (resolved to real ids on approve).
    *
    * `validate: true` is the dry run `synap_capture` runs: every validator, no
-   * write. 200 with `status: "valid" | "invalid"`; a malformed body stays a 400.
+   * write. Whatever it finds is a 200 with `status: "valid" | "invalid"`. A 400
+   * is only a body this route cannot read: no JSON or nothing to capture, a
+   * step that is not an object, a `validate` that is not a boolean, a malformed
+   * `projectId`, `source` or `rawSource`. Access refusals keep their status.
    */
   app.post("/capture/graph", async (c) => {
     if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
@@ -1761,27 +1767,6 @@ export function registerCaptureRoutes(app: HubHono): void {
         return c.json({ error: `${key}[${bad}] must be an object` }, 400);
       }
     }
-    // A teaching skill needs its `slug` — the ONE authoring rule
-    // `synap_create_skill` applies — and every key sent must be one the
-    // operations builder reads (checked on the RAW items: it drops the rest).
-    const inputProblems = [
-      ...captureSkillStepProblems(planArrays.skills),
-      ...captureInputKeyProblems({
-        entities: body.entities,
-        relations: Array.isArray(body.relations) ? body.relations : [],
-        plan: planArrays,
-      }),
-    ];
-    if (inputProblems.length > 0) {
-      return c.json(
-        {
-          ...(body.validate ? { status: "invalid", dryRun: true } : {}),
-          error: inputProblems.join("; "),
-          problems: inputProblems,
-        },
-        400
-      );
-    }
     if (
       body.source &&
       !GRAPH_WRITE_SOURCES.has(body.source as GraphWriteSource)
@@ -1814,53 +1799,73 @@ export function registerCaptureRoutes(app: HubHono): void {
     const acting = await resolveActingContext(c, body);
     if (!acting.ok) return c.json({ error: acting.error }, acting.status);
     const { userId, workspaceId } = acting;
+    const entities = body.entities;
+    const relations = Array.isArray(body.relations) ? body.relations : [];
+    const dryRunScope = {
+      workspaceId: workspaceId ?? null,
+      projectId: body.projectId ?? null,
+      sessionId: body.sessionId ?? null,
+    };
+    // A problem with the call itself: a 400 on a real send, the dry run's own
+    // `invalid` answer when the caller asked for one.
+    const refuseCall = (
+      problems: string[],
+      extra: Record<string, unknown> = {}
+    ) =>
+      body.validate
+        ? c.json({
+            ...captureDryRunRefusal({
+              problems,
+              entityCount: entities.length,
+              relationCount: relations.length,
+            }),
+            scope: dryRunScope,
+            ...extra,
+          })
+        : c.json({ error: problems.join("; "), ...extra }, 400);
+    // A teaching skill needs its `slug` — the ONE authoring rule
+    // `synap_create_skill` applies — and every key sent must be one the
+    // operations builder reads (checked on the RAW items: it drops the rest).
+    const inputProblems = [
+      ...captureSkillStepProblems(planArrays.skills),
+      ...captureInputKeyProblems({ entities, relations, plan: planArrays }),
+    ];
+    if (inputProblems.length > 0)
+      return refuseCall(inputProblems, { problems: inputProblems });
     // Entity ref + profileSlug presence stays door-local (REST requires both
     // together); the ref set built here also feeds the binding check below.
     const refs = new Set<string>();
-    for (const e of body.entities) {
-      if (!e.ref || !e.profileSlug) {
-        return c.json(
-          { error: "each entity needs a `ref` and a `profileSlug`" },
-          400
-        );
-      }
+    for (const e of entities) {
+      if (!e.ref || !e.profileSlug)
+        return refuseCall(["each entity needs a `ref` and a `profileSlug`"]);
       refs.add(e.ref);
     }
-    const relations = Array.isArray(body.relations) ? body.relations : [];
     // SHARED: ref-uniqueness + dangling-relation (fail loud — a dangling ref
     // would silently drop the link at materialization time). Rendered with this
     // door's exact wording + 400 shape.
     const refReport = validateCaptureGraphRefs(body.entities, relations);
     if (refReport) {
-      return c.json(
-        {
-          // Every problem at once; `issues` + `declaredRefs` are additive.
-          error: refReport.issues
-            .map((issue) =>
-              issue.kind === "duplicate-ref"
-                ? `duplicate entity ref: ${issue.ref}`
-                : `relation references an unknown ref: ${issue.sourceRef} -> ${issue.targetRef}`
-            )
-            .join("; "),
-          issues: refReport.issues,
-          declaredRefs: refReport.declaredRefs,
-        },
-        400
+      // Every problem at once; `issues` + `declaredRefs` are additive.
+      return refuseCall(
+        refReport.issues.map((issue) =>
+          issue.kind === "duplicate-ref"
+            ? `duplicate entity ref: ${issue.ref}`
+            : `relation references an unknown ref: ${issue.sourceRef} -> ${issue.targetRef}`
+        ),
+        { issues: refReport.issues, declaredRefs: refReport.declaredRefs }
       );
     }
     const bindings = Array.isArray(body.bindings) ? body.bindings : [];
     for (const b of bindings) {
       if (!b.externalChannelId || !b.entityRef) {
-        return c.json(
-          { error: "each binding needs `externalChannelId` and `entityRef`" },
-          400
-        );
+        return refuseCall([
+          "each binding needs `externalChannelId` and `entityRef`",
+        ]);
       }
       if (!refs.has(b.entityRef)) {
-        return c.json(
-          { error: `binding references an unknown entity ref: ${b.entityRef}` },
-          400
-        );
+        return refuseCall([
+          `binding references an unknown entity ref: ${b.entityRef}`,
+        ]);
       }
     }
 
@@ -1881,7 +1886,7 @@ export function registerCaptureRoutes(app: HubHono): void {
         const checked = await dryRunCaptureGraph(db, {
           userId,
           workspaceId: workspaceId ?? null,
-          entities: body.entities,
+          entities,
           relations,
           bindingCount: bindings.length,
           ...(planStepCount > 0
@@ -1894,11 +1899,7 @@ export function registerCaptureRoutes(app: HubHono): void {
         });
         return c.json({
           ...captureDryRunReply(checked),
-          scope: {
-            workspaceId: workspaceId ?? null,
-            projectId: body.projectId ?? null,
-            sessionId: body.sessionId ?? null,
-          },
+          scope: dryRunScope,
         });
       } catch (err) {
         logger.error({ err, userId }, "POST /capture/graph dry run failed");

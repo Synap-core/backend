@@ -128,6 +128,65 @@ describe("POST /capture/graph { validate: true }", () => {
     expect(h.submit).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [
+      "a key the builder drops",
+      {
+        entities: [{ ...graph.entities[0], confidence: 1 }, graph.entities[1]],
+      },
+      /`confidence`/,
+    ],
+    [
+      "a skill with no slug",
+      { skills: [{ ref: "s", name: "S", body: "B", scope: "pod" }] },
+      /slug is required/,
+    ],
+    [
+      "an entity with no kind",
+      { entities: [{ ref: "a", title: "Alpha" }], relations: [] },
+      /`profileSlug`/,
+    ],
+    [
+      "a relation to nothing",
+      { relations: [{ ...graph.relations[0], targetRef: "ghost" }] },
+      /unknown ref: a -> ghost/,
+    ],
+    [
+      "a binding to nothing",
+      { bindings: [{ externalChannelId: "c", entityRef: "ghost" }] },
+      /unknown entity ref: ghost/,
+    ],
+  ])(
+    "answers 200 invalid for %s; a real send stays a 400",
+    async (_n, bad, said) => {
+      const dry = await post({ ...graph, ...bad, validate: true });
+      expect(dry.status).toBe(200);
+      expect(dry.body).toMatchObject({
+        status: "invalid",
+        dryRun: true,
+        message: expect.stringMatching(/^NOT written/),
+        entityCount: expect.any(Number),
+        relationCount: expect.any(Number),
+        scope: { workspaceId: WORKSPACE_ID },
+        problems: [expect.stringMatching(said)],
+      });
+      const real = await post({ ...graph, ...bad });
+      expect(real.status).toBe(400);
+      expect(real.body.error).toMatch(said);
+      expect(real.body).not.toHaveProperty("dryRun");
+      expect(h.submit).not.toHaveBeenCalled();
+      expect(h.stage).not.toHaveBeenCalled();
+    }
+  );
+
+  it("a body it cannot read stays a 400", async () => {
+    expect((await post({ validate: true })).status).toBe(400);
+    expect(
+      (await post({ ...graph, validate: true, sessions: ["s1"] })).status
+    ).toBe(400);
+    expect(h.dryRun).not.toHaveBeenCalled();
+  });
+
   it("refuses a `validate` that is not a boolean instead of filing", async () => {
     const out = await post({ ...graph, validate: "true" });
     expect(out.status).toBe(400);
