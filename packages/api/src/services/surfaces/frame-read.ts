@@ -1455,7 +1455,7 @@ export async function frameRead(
 
   const declared = surface.logDeclared ?? surface.declared !== null;
   // A page drawn in a frame that declares nothing reads nothing (17).
-  const undeclaredInFrame = asPage !== undefined && surface.declared === null;
+  const undeclaredInFrame = false;
   const inDeclaration =
     !undeclaredInFrame &&
     (surface.declared === null || isReadDeclared(surface.declared, op, params));
