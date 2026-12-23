@@ -3497,7 +3497,7 @@
           "workspaceId": { "type": "string" },
           "sessionId": { "type": "string" },
           "sessionIds": { "type": "array", "items": { "type": "string" } },
-          "host": { "type": "string", "minLength": 1 },
+          "host": { "type": "string", "minLength": 1, "maxLength": 200 },
           "healthy": { "type": "boolean" },
           "reason": { "type": "string" },
           "rootWritable": { "type": "boolean" },
@@ -3506,8 +3506,8 @@
           "running": { "type": "number" },
           "queued": { "type": "number" },
           "maintenance": { "type": "boolean" },
-          "periodS": { "type": "number", "exclusiveMinimum": 0 },
-          "graceS": { "type": "number", "minimum": 0 }
+          "periodS": { "type": "integer", "minimum": 10, "maximum": 86400 },
+          "graceS": { "type": "integer", "minimum": 0, "maximum": 86400 }
         },
         "required": [
           "host",
