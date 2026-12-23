@@ -68,6 +68,11 @@ import {
   listWorkspaceTemplateHealth,
 } from "../template-health.js";
 import { queryCatalogCache } from "../capabilities/catalog-cache-query.js";
+import {
+  __resetLeftAtStartForTest,
+  leaveAsIsAtStart,
+  templatesStartSection,
+} from "../template-apply/start-left-as-is.js";
 
 type ColumnLike = {
   name: string;
@@ -282,6 +287,34 @@ describe("template health — lifecycle", () => {
     const row = await healthOf(WS_PLAIN);
     expect(row.attached).toBe(false);
     expect(row.lifecycle).toBeNull();
+  });
+});
+
+describe("a template the last start left as it is", () => {
+  it("is said on that space only, and counted for the start results", async () => {
+    try {
+      for (const slug of ["ecosystem", "base"])
+        leaveAsIsAtStart({
+          workspaceId: WS_CURRENT,
+          slug,
+          resolved: { source: "bundle", catalogReached: true },
+          recordedVersion: null,
+        });
+      const { warnings, applyWarning } = await healthOf(WS_CURRENT);
+      // `base` is no space's template: the start results carry it.
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toMatch(/last start left "ecosystem" as it is/);
+      expect(applyWarning).toBeNull();
+      expect((await healthOf(WS_PLAIN)).warnings).toEqual([]);
+      expect(templatesStartSection()).toEqual({
+        leftAsIs: [
+          { slug: "ecosystem", spaces: 1 },
+          { slug: "base", spaces: 1 },
+        ],
+      });
+    } finally {
+      __resetLeftAtStartForTest();
+    }
   });
 });
 

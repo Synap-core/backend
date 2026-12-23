@@ -27,8 +27,9 @@
  * lands in `cp_catalog_cache` (synced every 10 min) and converges here on the
  * NEXT boot — no Docker redeploy required. On any cache miss / CP-down the
  * resolver falls back to the frozen `@synap-core/workspace-templates` bundle the
- * pod was built with, so an OFFLINE boot is BYTE-IDENTICAL to reading the bundle
- * directly (what this hook did before). This is the SAME door
+ * pod was built with. This pass applies that bundle only where the catalog never
+ * served the pod or the space (`leaveAsIsAtStart`): it may be months older than
+ * what the space has, and a start never goes back. This is the SAME door
  * the one template apply (`applyTemplate`) uses for an install or update.
  *
  * Idempotent + additive + non-fatal:
@@ -70,6 +71,7 @@ import {
   applyTemplateRules,
   templateRulesConverged,
   reconcileBaseDefaults,
+  leaveAsIsAtStart,
   finishBootConvergence,
   overlayDefinitionForIdentifiedBase,
   type ResolvedWorkspaceTemplate,
@@ -115,12 +117,28 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
   // converges a workspace frozen at an old seed version to base's CURRENT prompts
   // on the next boot, and is a cheap no-op once converged. This is what fixes the
   // seed-version freeze at deploy time (every boot syncs every workspace).
-  const baseTemplate = await resolveWorkspaceTemplate("base");
+  const baseTemplate = await resolveWorkspaceTemplate("base", {
+    atStart: true,
+  });
   if (baseTemplate) {
     // The one base-defaults door (`template-apply/base-defaults.ts`), shared
     // with birth: only base's operational carriers cross into a space.
     let baseReconciled = 0;
+    let baseLeftAsIs = 0;
     for (const ws of rows) {
+      if (
+        leaveAsIsAtStart({
+          workspaceId: ws.id,
+          slug: "base",
+          resolved: baseTemplate,
+          recordedVersion: readTemplateState(ws.settings, {
+            packageSlug: ws.packageSlug,
+          })?.version,
+        })
+      ) {
+        baseLeftAsIs++;
+        continue;
+      }
       const outcome = await reconcileBaseDefaults({
         workspaceId: ws.id,
         userId: ws.ownerId,
@@ -129,7 +147,12 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
       if (outcome === "reconciled") baseReconciled++;
     }
     logger.info(
-      { baseReconciled, total: rows.length, version: baseTemplate.version },
+      {
+        baseReconciled,
+        baseLeftAsIs,
+        total: rows.length,
+        version: baseTemplate.version,
+      },
       "Universal base-defaults reconcile pass complete"
     );
   } else {
@@ -182,7 +205,10 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
   for (const ws of rows) {
     const key = templateKeyOf(ws);
     if (!key || resolvedByKey.has(key)) continue;
-    resolvedByKey.set(key, await resolveWorkspaceTemplate(key));
+    resolvedByKey.set(
+      key,
+      await resolveWorkspaceTemplate(key, { atStart: true })
+    );
   }
 
   // Sync lookup for the deps-first ordering, backed by the pre-resolved map.
@@ -208,6 +234,7 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
   );
 
   let versionHeld = 0;
+  let leftAsIs = 0;
 
   for (const { ws, subtype: templateKey } of ordered) {
     // No subtype (e.g. a bare "personal" workspace) or no template resolves for
@@ -215,6 +242,23 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
     const resolved = templateKey ? resolvedByKey.get(templateKey) : undefined;
     if (!templateKey || !resolved) {
       skipped++;
+      continue;
+    }
+    if (
+      leaveAsIsAtStart({
+        workspaceId: ws.id,
+        slug: templateKey,
+        resolved,
+        recordedVersion: readTemplateState(ws.settings, {
+          packageSlug: ws.packageSlug,
+        })?.version,
+      })
+    ) {
+      leftAsIs++;
+      logger.warn(
+        { workspaceId: ws.id, templateKey },
+        "Space left as it is: the catalog did not give its template, and the built-in copy may be older"
+      );
       continue;
     }
 
@@ -424,7 +468,8 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
   // advances only when that converged.
   const packMemo = new Map<string, Promise<ResolvedWorkspaceTemplate | null>>();
   const resolvePack = (slug: string) => {
-    if (!packMemo.has(slug)) packMemo.set(slug, resolveWorkspaceTemplate(slug));
+    if (!packMemo.has(slug))
+      packMemo.set(slug, resolveWorkspaceTemplate(slug, { atStart: true }));
     return packMemo.get(slug)!;
   };
   // The catalog standing, read ONCE, says WHY an overlay did not resolve
@@ -495,6 +540,7 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
     {
       reconciled,
       skipped,
+      leftAsIs,
       failed,
       archivedSkipped,
       versionHeld,

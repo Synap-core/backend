@@ -52,6 +52,7 @@ import { createLogger } from "@synap-core/core";
 import { candidateSlugs } from "./skills/template-skills.js";
 import { isPodAdmin } from "../utils/workspace-role.js";
 import { officialCatalogCondition } from "./capabilities/catalog-cache-query.js";
+import { leftAsIsWarnings } from "./template-apply/start-left-as-is.js";
 import { SOURCE_ID_PATTERN } from "@synap-core/types/marketplace-source";
 import {
   requiredLinkDebtByWorkspace,
@@ -1008,7 +1009,10 @@ export interface TemplateStepFields {
   pendingDataChanges: PendingDataChanges | null;
   /** An agent's pending update of this space. `null` = none. */
   updateProposal: TemplateUpdateProposal | null;
-  /** Row warnings about the step itself (a read that could not be checked). */
+  /**
+   * Row warnings about the step itself: a read that could not be checked, a
+   * template the last start left as it is (`leaveAsIsAtStart`).
+   */
   stepWarnings: string[];
 }
 
@@ -1044,10 +1048,12 @@ export async function templateStepsByWorkspace(
       awaitingApproval,
       pendingDataChanges,
       updateProposal: proposalByWs.get(r.id) ?? null,
-      stepWarnings:
-        dataChanges.unchecked && pendingDataChanges
+      stepWarnings: [
+        ...(dataChanges.unchecked && pendingDataChanges
           ? [DATA_CHANGES_UNCHECKED_WARNING]
-          : [],
+          : []),
+        ...leftAsIsWarnings(r.id),
+      ],
     });
   }
   return out;
