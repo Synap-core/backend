@@ -74,6 +74,7 @@ import {
   pickGoalPlacementInput,
 } from "../../../services/tracks/goal-placement.js";
 import { trackRepository } from "../../../services/tracks/track-repo.js";
+import { approvedGoalHome } from "../../../services/tracks/goal-home.js";
 import { readTrackFromEntity } from "../../../services/tracks/goal-source-entity.js";
 import { loadVisibleProject } from "../../../services/projects/load-visible-project.js";
 import { assertWorkspaceWrite } from "../../../utils/workspace-write-access.js";
@@ -188,6 +189,9 @@ export function registerTrackExecutors(): void {
         // Its parent goal and pillars: written after the birth through THE
         // dependency door, which re-checks every floor now.
         ...pickGoalPlacementInput(data),
+        // The sub-project it opens, as the person read it: checked again as
+        // the approver, then written with the goal.
+        approvedHome: approvedGoalHome(data.home),
         // The agent the proposal's COLUMN names, for the attribution.
         approval: {
           proposalId: input.proposalId,

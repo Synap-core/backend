@@ -1,0 +1,514 @@
+/**
+ * THE SUB-PROJECT A GOAL TEMPLATE OPENS, through the REAL tRPC start, the REAL
+ * project write and the REAL `track/create` approval, on PGlite.
+ *
+ * Rows rule out:
+ *   - a home beside the chosen project, or without its spaces or its goal;
+ *   - a second home for the same thing, and a goal put silently in a project
+ *     that may only share the name;
+ *   - a project left alone when the goal cannot be written;
+ *   - an agent opening or picking a home with no yes, or a yes that did not
+ *     show it; a yes given before another home was opened;
+ *   - a space the person cannot use, told after the start or attached anyway;
+ *   - a person let round the review their own project creates get.
+ *
+ * Governance is stubbed (what is not forced to review is granted): its own
+ * suites prove it. Cannot see: two connections waiting on the project tree
+ * (`project-parent-locks.live.test.ts`).
+ */
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+
+vi.setConfig({ testTimeout: 60_000 });
+
+const h = vi.hoisted(() => ({
+  db: undefined as unknown,
+  filed: [] as Array<{ data: Record<string, unknown> }>,
+  owed: [] as Array<Record<string, unknown>>,
+  projectCreate: "execute" as "execute" | "propose",
+}));
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const mocked = {
+    ...actual,
+    getDb: async () => h.db,
+    EventRepository: class {
+      async append() {}
+    },
+  };
+  Object.defineProperty(mocked, "db", { get: () => h.db, enumerable: true });
+  return mocked;
+});
+vi.mock("../../../utils/permission-check.js", () => ({
+  checkPermissionOrPropose: async (args: {
+    forcePropose?: boolean;
+    data: Record<string, unknown>;
+  }) => {
+    if (!args.forcePropose) return { granted: true };
+    h.filed.push(args);
+    return {
+      proposalId: `proposal-${h.filed.length}`,
+      proposalType: "create",
+      reviewUrl: "",
+    };
+  },
+  previewPermissionDecision: async () => ({ decision: h.projectCreate }),
+  proposedMessageFor: (_t: string, fallback: string) => fallback,
+}));
+vi.mock("../../../utils/audit-log.js", () => ({ auditLog: () => {} }));
+vi.mock("@synap/events", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { captureOwedFacts } = await import("../../../__tests__/owed-facts.js");
+  return {
+    ...actual,
+    ...captureOwedFacts(actual, (fact) =>
+      h.owed.push(fact as unknown as Record<string, unknown>)
+    ),
+    emitSideEffects: async () => undefined,
+    dispatchOwed: async () => 0,
+  };
+});
+
+import { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import * as schema from "@synap/database/schema";
+import {
+  linksUniqueEdgeDdl,
+  pgliteAllTablesDdl,
+} from "../../../__tests__/pglite-ddl.js";
+import { proposalExecRegistry } from "../../../routers/proposals/execution-registry.js";
+import { registerTrackExecutors } from "../../../routers/proposals/executors/track.js";
+import { tracksRouter } from "../../../routers/tracks.js";
+import { PROJECT_DEPTH_ERROR } from "../../projects/project-parent.js";
+
+/** Edits every space but Content. */
+const U = randomUUID();
+/** Edits the project's space, not Brand. */
+const V = randomUUID();
+const AGENT = randomUUID();
+const W = randomUUID();
+const BRAND = randomUUID();
+const CONTENT = randomUUID();
+const TEMPLATE = randomUUID();
+
+let client: PGlite;
+const q = async <T = Record<string, unknown>>(
+  sql: string,
+  params: unknown[] = []
+) => (await client.query<T>(sql, params)).rows;
+
+const caller = (userId = U, agent = false) =>
+  tracksRouter.createCaller({
+    authenticated: true,
+    userId,
+    ...(agent ? { agentUserId: AGENT, isHubProtocol: true } : {}),
+  } as never);
+
+type StartInput = Parameters<ReturnType<typeof caller>["start"]>[0];
+const start = (
+  projectId: string,
+  purpose: string,
+  more: Partial<StartInput> = {},
+  as = caller()
+) =>
+  as.start({ projectId, playbookId: TEMPLATE, params: { purpose }, ...more });
+
+async function project(name: string, parentId?: string): Promise<string> {
+  const id = randomUUID();
+  await q(
+    `insert into projects (id, user_id, workspace_id, name, slug, status) values ($1,$2,$3,$4,$5,'active')`,
+    [id, U, W, name, id]
+  );
+  if (parentId) {
+    await q(
+      `insert into links (id, from_type, from_id, to_type, to_id, link_type, metadata, state) values ($1,'project',$2,'project',$3,'serves','{"primary":true}'::jsonb,'active')`,
+      [randomUUID(), id, parentId]
+    );
+  }
+  return id;
+}
+
+/** The active sub-projects of a project, by name. */
+const homesIn = (parentId: string) =>
+  q<{ id: string; name: string; metadata: Record<string, unknown> }>(
+    `select p.id, p.name, p.metadata from projects p join links l on l.from_id = p.id::text
+      where l.link_type = 'serves' and l.to_id = $1 order by p.name`,
+    [parentId]
+  );
+const goalsIn = (projectId: string) =>
+  q<{ id: string; name: string; end_state: string }>(
+    `select id, name, end_state from project_tracks where project_id = $1 order by name`,
+    [projectId]
+  );
+const spacesOf = async (projectId: string) =>
+  (
+    await q<{ to_id: string }>(
+      `select to_id from links where from_type = 'project' and from_id = $1 and link_type = 'uses'`,
+      [projectId]
+    )
+  )
+    .map((r) => r.to_id)
+    .sort();
+
+/** Approve what was filed last, through the real executor. */
+async function approve(as = U) {
+  const { data } = h.filed.at(-1)!;
+  const proposalId = randomUUID();
+  await q(
+    `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, status, data, created_by) values ($1,$2,'track',$3,'create','pending',$4::jsonb,$5)`,
+    [proposalId, W, data.id, JSON.stringify({ data }), AGENT]
+  );
+  return proposalExecRegistry.resolveExact("track/create")!.execute({
+    proposal: {
+      id: proposalId,
+      workspaceId: W,
+      targetId: data.id,
+      agentUserId: AGENT,
+      // JSONB round trip, as the stored row.
+      data: JSON.parse(JSON.stringify({ data })),
+    },
+    userId: as,
+    input: { proposalId },
+    deps: {
+      db: h.db,
+      reportProposalOutcome: () => {},
+      emitProposalReviewed: () => {},
+    },
+  } as never);
+}
+
+const setUses = (uses: string[]) =>
+  q(
+    `update playbooks set metadata = jsonb_set(metadata, '{goal,subProject,uses}', $1::jsonb) where id = $2`,
+    [JSON.stringify(uses), TEMPLATE]
+  );
+
+beforeAll(async () => {
+  registerTrackExecutors();
+  client = new PGlite();
+  await client.exec(pgliteAllTablesDdl());
+  await client.exec(linksUniqueEdgeDdl());
+  h.db = drizzle(client, { schema });
+  for (const id of [U, V]) {
+    await q(
+      `insert into users (id, email, name, user_type) values ($1,$2,'n','human')`,
+      [id, `${id}@example.test`]
+    );
+    await q(
+      `insert into pod_members (id, user_id, pod_role) values ($1,$2,'member')`,
+      [randomUUID(), id]
+    );
+  }
+  await q(
+    `insert into users (id, email, name, user_type, created_by_user_id) values ($1,$2,'a','agent',$3)`,
+    [AGENT, `${AGENT}@example.test`, U]
+  );
+  for (const [id, name, slug, members] of [
+    [W, "Builder", "builder", { [U]: "admin", [V]: "admin" }],
+    [BRAND, "Brand", "brand-library", { [U]: "admin", [V]: "viewer" }],
+    [CONTENT, "Content", "content-os", { [U]: "viewer" }],
+  ] as const) {
+    await q(
+      `insert into workspaces (id, name, owner_id, workspace_type, package_slug, settings) values ($1,$2,$3,'team',$4,'{}'::jsonb)`,
+      [id, name, randomUUID(), slug]
+    );
+    for (const [userId, role] of Object.entries(members)) {
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,$4)`,
+        [randomUUID(), id, userId, role]
+      );
+    }
+  }
+  await q(
+    `insert into playbooks (id, name, status, scope, version, workspace_id, created_by, stages, goal_template, params, criteria, metadata, subject_profile)
+     values ($1,'Create a landing page','active','project',1,$2,$3,'[]'::jsonb,$4,$5::jsonb,$6::jsonb,$7::jsonb,'{}'::jsonb)`,
+    [
+      TEMPLATE,
+      W,
+      U,
+      "A visitor of the {purpose} page can act on it.",
+      JSON.stringify([
+        {
+          name: "purpose",
+          type: "text",
+          label: "What is the page for?",
+          required: true,
+        },
+      ]),
+      JSON.stringify([
+        { key: "live", statement: "It is live.", check: { kind: "judge" } },
+        { key: "clear", statement: "It is clear.", check: { kind: "human" } },
+      ]),
+      JSON.stringify({
+        goal: {
+          subProject: {
+            name: "{project}: {purpose} page",
+            uses: ["brand-library"],
+          },
+        },
+      }),
+    ]
+  );
+});
+
+beforeEach(async () => {
+  h.filed.length = 0;
+  h.owed.length = 0;
+  h.projectCreate = "execute";
+  await setUses(["brand-library"]);
+});
+
+describe("opening the home", () => {
+  it("the sub-project opens in the chosen project, with its spaces and its goal", async () => {
+    const synap = await project("Synap");
+    const before = await caller().homePreview({
+      projectId: synap,
+      playbookId: TEMPLATE,
+      params: { purpose: "Pricing" },
+    });
+    expect(before).toEqual({
+      opens: {
+        name: "Synap: Pricing page",
+        inside: { id: synap, name: "Synap" },
+      },
+      existing: [],
+      isHome: false,
+      spaces: [{ id: BRAND, name: "Brand" }],
+      unusableSpaces: [],
+    });
+    expect(await homesIn(synap)).toEqual([]);
+
+    const started = await start(synap, "Pricing");
+    const [home, ...others] = await homesIn(synap);
+    expect(others).toEqual([]);
+    expect(home).toMatchObject({
+      name: "Synap: Pricing page",
+      metadata: {
+        goalHome: { playbookId: TEMPLATE, answers: { purpose: "Pricing" } },
+      },
+    });
+    expect(started).toMatchObject({
+      status: "started",
+      home: { projectId: home!.id, name: home!.name, opened: true },
+      track: { projectId: home!.id },
+    });
+    expect(await spacesOf(home!.id)).toEqual([W, BRAND].sort());
+    const [goal] = await goalsIn(home!.id);
+    expect(goal).toMatchObject({
+      name: "Create a landing page",
+      end_state: "A visitor of the Pricing page can act on it.",
+    });
+    expect(await goalsIn(synap)).toEqual([]);
+    expect(
+      await q(
+        `select principal_id, role from track_participants where track_id = $1`,
+        [goal!.id]
+      )
+    ).toEqual([{ principal_id: U, role: "owner" }]);
+    expect(
+      h.owed
+        .filter((f) => f.action === "create")
+        .map((f) => f.subjectType)
+        .sort()
+    ).toEqual(["link", "project", "track"]);
+  });
+
+  it("the project rules hold: too deep is refused, and nothing is written", async () => {
+    const top = await project("Deep");
+    const second = await project("Deep two", top);
+    const third = await project("Deep three", second);
+    const fourth = await project("Deep four", third);
+    await expect(start(fourth, "Docs")).rejects.toThrow(PROJECT_DEPTH_ERROR);
+    expect(await homesIn(fourth)).toEqual([]);
+  });
+
+  it("the goal cannot be written: no project, no link and no event are left", async () => {
+    const synap = await project("Atomic");
+    const count = async () =>
+      q(
+        `select (select count(*)::int from projects) as p, (select count(*)::int from links) as l`
+      );
+    const before = await count();
+    await client.exec(`
+      create function refuse_goal() returns trigger language plpgsql as
+        $$ begin raise exception 'goal write failed'; end $$;
+      create trigger refuse_goal before insert on project_tracks
+        for each row execute function refuse_goal();`);
+    try {
+      await expect(start(synap, "Pricing")).rejects.toThrow();
+    } finally {
+      await client.exec(
+        `drop trigger refuse_goal on project_tracks; drop function refuse_goal();`
+      );
+    }
+    expect(await count()).toEqual(before);
+    expect(
+      await q(`select id from event_outbox where subject_type = 'project'`)
+    ).toEqual([]);
+    // Nothing holds the name: the same start works.
+    await start(synap, "Pricing");
+    expect(await homesIn(synap)).toHaveLength(1);
+  });
+});
+
+describe("the home that is already there", () => {
+  it("the same template and answer: said first, then the person chooses", async () => {
+    const synap = await project("Reuse");
+    await start(synap, "Pricing");
+    const [home] = await homesIn(synap);
+    // Renamed since: it is still that home.
+    await q(`update projects set name = 'The price page' where id = $1`, [
+      home!.id,
+    ]);
+
+    await expect(start(synap, " pricing ")).rejects.toThrow(
+      /A home may already be there: "The price page"/
+    );
+    expect(await homesIn(synap)).toHaveLength(1);
+    expect(await goalsIn(home!.id)).toHaveLength(1);
+
+    // Into it, as a second goal.
+    expect(
+      await start(synap, "Pricing", {
+        name: "Second goal",
+        home: { projectId: home!.id },
+      })
+    ).toMatchObject({ home: { projectId: home!.id, opened: false } });
+    expect((await goalsIn(home!.id)).map((g) => g.name)).toEqual([
+      "Create a landing page",
+      "Second goal",
+    ]);
+    // Or a new one, under its own name.
+    await start(synap, "Pricing", {
+      home: { open: true, name: "Pricing for teams" },
+    });
+    expect((await homesIn(synap)).map((p) => p.name)).toEqual([
+      "Pricing for teams",
+      "The price page",
+    ]);
+    // A project that was not offered is not a home.
+    await expect(
+      start(synap, "Pricing", { home: { projectId: await project("Other") } })
+    ).rejects.toThrow("is not a home of");
+  });
+
+  it("the chosen project is that home: the goal goes in it", async () => {
+    const synap = await project("Inside");
+    await start(synap, "Pricing");
+    const [home] = await homesIn(synap);
+    await q(`update projects set name = 'Synap' where id = $1`, [home!.id]);
+    await start(home!.id, "Pricing", { name: "Second goal" });
+    expect(await homesIn(home!.id)).toEqual([]);
+    expect(await goalsIn(home!.id)).toHaveLength(2);
+  });
+
+  it("another answer is another home", async () => {
+    const synap = await project("Two pages");
+    await start(synap, "Pricing");
+    await start(synap, "Launch");
+    expect((await homesIn(synap)).map((p) => p.name)).toEqual([
+      "Two pages: Launch page",
+      "Two pages: Pricing page",
+    ]);
+  });
+
+  it("only the same name: offered as such, never taken", async () => {
+    const synap = await project("Namesake");
+    const twin = await project("Namesake: Pricing page", synap);
+    await expect(start(synap, "Pricing")).rejects.toThrow("only the same name");
+    await expect(
+      start(synap, "Pricing", { home: { open: true } })
+    ).rejects.toThrow("has that name already");
+    expect(await goalsIn(twin)).toEqual([]);
+    expect(await homesIn(synap)).toHaveLength(1);
+  });
+});
+
+describe("an agent's start", () => {
+  it("is a request that shows the home and the goal, and writes both once approved", async () => {
+    const synap = await project("Asked");
+    expect(await start(synap, "Pricing", {}, caller(U, true))).toMatchObject({
+      status: "proposed",
+    });
+    expect(await homesIn(synap)).toEqual([]);
+    expect(h.filed.at(-1)!.data).toMatchObject({
+      name: "Create a landing page",
+      endState: "A visitor of the Pricing page can act on it.",
+      home: {
+        says: 'Opens the sub-project "Asked: Pricing page" in "Asked", and the goal goes in it. It uses Brand.',
+      },
+    });
+    await approve();
+    const [home] = await homesIn(synap);
+    expect(home!.name).toBe("Asked: Pricing page");
+    expect(await goalsIn(home!.id)).toHaveLength(1);
+    expect(await spacesOf(home!.id)).toEqual([W, BRAND].sort());
+  });
+
+  it("into a home that exists: the request says which", async () => {
+    const synap = await project("Asked again");
+    await start(synap, "Pricing");
+    const [home] = await homesIn(synap);
+    expect(
+      await start(
+        synap,
+        "Pricing",
+        { name: "Second goal", home: { projectId: home!.id } },
+        caller(U, true)
+      )
+    ).toMatchObject({ status: "proposed" });
+    expect(h.filed.at(-1)!.data.home).toMatchObject({
+      says: 'Goes into the existing home "Asked again: Pricing page".',
+    });
+    await approve();
+    expect(await goalsIn(home!.id)).toHaveLength(2);
+    expect(await homesIn(synap)).toHaveLength(1);
+  });
+
+  it("a home opened since: the yes writes nothing", async () => {
+    const synap = await project("Late");
+    await start(synap, "Pricing", {}, caller(U, true));
+    await start(synap, "Pricing");
+    const [home] = await homesIn(synap);
+    await q(`update projects set name = 'The price page' where id = $1`, [
+      home!.id,
+    ]);
+    await expect(approve()).rejects.toThrow("was opened since this was asked");
+    expect(await homesIn(synap)).toHaveLength(1);
+    expect(await goalsIn(home!.id)).toHaveLength(1);
+  });
+
+  it("an approver who cannot edit a space it uses: nothing is written", async () => {
+    const synap = await project("Approver");
+    await start(synap, "Pricing", {}, caller(U, true));
+    await expect(approve(V)).rejects.toThrow('You cannot edit "Brand"');
+    expect(await homesIn(synap)).toEqual([]);
+  });
+});
+
+describe("a space the goal needs", () => {
+  it("that the person cannot use is said before the start, and never attached", async () => {
+    const synap = await project("Spaces");
+    await setUses(["brand-library", "content-os", "never-installed"]);
+    await expect(start(synap, "Pricing")).rejects.toThrow(
+      /Content Os \(you cannot edit it\); Never Installed \(it is not installed/i
+    );
+    expect(await homesIn(synap)).toEqual([]);
+
+    await start(synap, "Pricing", { home: { withoutSpaces: true } });
+    const [home] = await homesIn(synap);
+    expect(await spacesOf(home!.id)).toEqual([W, BRAND].sort());
+  });
+});
+
+describe("a person whose project creates are reviewed", () => {
+  it("is reviewed here too", async () => {
+    const synap = await project("Reviewed");
+    h.projectCreate = "propose";
+    expect(await start(synap, "Pricing")).toMatchObject({
+      status: "proposed",
+    });
+    expect(await homesIn(synap)).toEqual([]);
+  });
+});

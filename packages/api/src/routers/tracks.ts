@@ -36,6 +36,7 @@ import {
   reopenTrack,
   startOperationFrom,
   acceptGoalCriterion,
+  previewGoalHome,
   startStageSession,
   startTrack,
   type TrackActor,
@@ -49,6 +50,7 @@ import {
 } from "../services/tracks/convert-to-goal.js";
 import { trackGoalInputSchema } from "../services/tracks/goal-content.js";
 import { goalPlacementInputSchema } from "../services/tracks/goal-placement.js";
+import { goalHomeChoiceSchema } from "../services/tracks/goal-home.js";
 import { GOAL_ACCEPTANCE_DECISIONS } from "@synap-core/types/units";
 import {
   changeTrackParticipants,
@@ -187,6 +189,22 @@ export const tracksRouter = router({
     }),
 
   /**
+   * The sub-project a goal template would open, the homes that may already be
+   * there and the spaces it cannot use: shown before the start. Reads only.
+   */
+  homePreview: podProcedure
+    .input(
+      z.object({
+        projectId: z.string().uuid(),
+        playbookId: z.string().uuid(),
+        params: params.optional(),
+      })
+    )
+    .query(({ ctx, input }) =>
+      previewGoalHome({ ...input, actor: actorOf(ctx) })
+    ),
+
+  /**
    * Start a track on a project — a goal; the method (a project-scoped
    * playbook) is optional (W1). Idempotent per live name.
    */
@@ -202,6 +220,8 @@ export const tracksRouter = router({
           direction: z.string().max(280).optional(),
           /** The number it steers by (0302) — a whole KPI: label + target. */
           kpi: trackKpiInputSchema.optional(),
+          /** The choice of home, for a template that opens a sub-project. */
+          home: goalHomeChoiceSchema.optional(),
           reasoning,
         })
         // What the goal holds (0345): end state, criteria (none or 2–5),
@@ -216,6 +236,7 @@ export const tracksRouter = router({
       if (result.status === "proposed") return result;
       return {
         status: result.status,
+        ...(result.home ? { home: result.home } : {}),
         track: await loadWrittenTrackView(result.track, ctx),
       };
     }),

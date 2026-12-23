@@ -5904,7 +5904,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "OPTIONAL, legacy: UUID of a project-scoped playbook (a method with stages). Omit it — a track needs no method."
+            "Optional: a goal template (a project-scoped playbook): its end state and checks are copied."
           ),
         name: z
           .string()
@@ -5915,14 +5915,12 @@ export function toolDefinitions() {
         params: z
           .record(z.string(), z.unknown())
           .optional()
-          .describe(
-            "Only with a playbookId: answers to the method's declared params, by param name. A mistyped value or an unknown name is refused; params with no method are refused."
-          ),
+          .describe("Only with a playbookId: answers to its params, by name."),
         direction: z
           .string()
           .optional()
           .describe(
-            "Optional: where the track is heading, ONE line in the person's words. May be non-verifiable — the verifiable part is each session's outcomes."
+            "Optional: where it is heading, ONE line in the person's words."
           ),
         kpi: z
           .looseObject({
@@ -5933,7 +5931,13 @@ export function toolDefinitions() {
           })
           .optional()
           .describe(
-            "Optional number the track steers by: { label, unit?, target, current? } (numbers). Only if the person names one; never invent a metric."
+            "Optional number it steers by. Only if the person names one."
+          ),
+        home: z
+          .looseObject({})
+          .optional()
+          .describe(
+            "Only when a start asks: the person's choice, { projectId } | { open: true, name } | { withoutSpaces: true }."
           ),
         ...TRACK_GOAL_INPUT,
         ...TRACK_PLACEMENT_INPUT,

@@ -478,6 +478,9 @@ export interface WriteGovernedProjectInput {
   sessionId?: string | null;
 }
 
+/** The project's own insert transaction. */
+export type ProjectWriteTx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+
 /**
  * Step 4 of `createProjectGoverned` on its own: insert → subject bind → audit →
  * `project.create` side effects. The ONE project write.
@@ -487,9 +490,15 @@ export interface WriteGovernedProjectInput {
  * its own executor, so running the `project.create` gate again would
  * re-propose an approved spawn. Every other caller uses `createProjectGoverned`.
  */
-export async function writeGovernedProject(
+export async function writeGovernedProject<T = undefined>(
   db: Db,
-  input: WriteGovernedProjectInput
+  input: WriteGovernedProjectInput & {
+    /**
+     * What is born WITH the project, in its own transaction (a goal and the
+     * home it opens): both commit or neither. Not run for a deduped name.
+     */
+    within?: (tx: ProjectWriteTx, project: CreatedRow) => Promise<T>;
+  }
 ): Promise<
   | { status: "deduped"; projectId: string; row: CreatedRow }
   | {
@@ -497,6 +506,8 @@ export async function writeGovernedProject(
       projectId: string;
       row: CreatedRow;
       subjectBound?: boolean;
+      /** What `within` returned. */
+      within?: T;
     }
 > {
   const { userId, workspaceId } = input;
@@ -505,7 +516,7 @@ export async function writeGovernedProject(
   // delivery adopts the echo as the ONE events row of that type.
   const fact = { id: randomUUID(), at: new Date() };
   const echoes = holdEchoes(new EventRepository(sql));
-  const { row, owed, parentMove } = await db.transaction(async (tx) => {
+  const { row, owed, parentMove, within } = await db.transaction(async (tx) => {
     if (input.parentProjectId) await lockProjectTree(tx);
     const created = await new ProjectRepository(tx, echoes.repo).create(
       {
@@ -531,7 +542,12 @@ export async function writeGovernedProject(
     );
     // Idempotent reuse (exact-name match inside the repo) owes nothing.
     if (created.deduped) {
-      return { row: created, owed: null, parentMove: undefined };
+      return {
+        row: created,
+        owed: null,
+        parentMove: undefined,
+        within: undefined,
+      };
     }
     // Born in its place, or not at all.
     const parentMove = input.parentProjectId
@@ -556,7 +572,8 @@ export async function writeGovernedProject(
       data: {},
       delivery: "full",
     });
-    return { row: created, owed: owedFact, parentMove };
+    const within = await input.within?.(tx, created);
+    return { row: created, owed: owedFact, parentMove, within };
   });
   await echoes.flush();
 
@@ -602,5 +619,6 @@ export async function writeGovernedProject(
     projectId: row.id,
     row,
     ...(subjectBound !== undefined ? { subjectBound } : {}),
+    ...(within !== undefined ? { within } : {}),
   };
 }
