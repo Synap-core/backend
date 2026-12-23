@@ -77,6 +77,8 @@ const NO_VERSION: Record<string, string> = {
     "stamps metadata.sourceCapability",
   "api:services/move-to-space.ts":
     "moves a playbook to another space (workspace_id only)",
+  "api:services/package-apply-post-workspace.ts":
+    "clears metadata.marketSource.grantsOwed once the permissions are wired",
 };
 
 const WRITE_CALL = /\.(insert|update)\(\s*(playbooks|playbooksTable)\s*\)/g;
