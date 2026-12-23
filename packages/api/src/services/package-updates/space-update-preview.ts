@@ -17,7 +17,7 @@
  *     reconcile writes (a template update replaces the list);
  *   - automations: the row layer 2 overwrites (`judgeTemplateAutomation`):
  *     its description, trigger, flow and status become the template's;
- *   - playbooks: the three-way merge layer 2 runs (`planPlaybookReconcile`);
+ *   - playbooks: the three-way merge layer 2 runs (`planInstalledPlaybook`);
  *   - names: the one naming rule (`template-item-name.ts`),
  *     read once for the tick boxes, these lines and the apply
  *     (`template-apply/template-items.ts`).
@@ -47,7 +47,8 @@ import {
   judgeTemplateAutomation,
   type DeclaredAutomation,
 } from "../automations/template-automation-row.js";
-import { planPlaybookReconcile } from "../playbooks/playbook-market-source.js";
+import { readMovedSchedules } from "../automations/moved-schedules.js";
+import { planInstalledPlaybook } from "../playbooks/template-triggers.js";
 import {
   findArchivedTemplatePlaybookRow,
   findTemplatePlaybookRow,
@@ -163,7 +164,7 @@ async function playbookChanges(
         out.playbooksAdded.push(p.name);
       continue;
     }
-    const plan = planPlaybookReconcile({
+    const plan = await planInstalledPlaybook({
       row: row as unknown as Record<string, unknown>,
       templateElement: p,
       packageSlug,
@@ -174,7 +175,11 @@ async function playbookChanges(
       continue;
     }
     if (plan.applied.length > 0)
-      out.playbooksUpdated.push({ name: p.name, fields: plan.applied });
+      out.playbooksUpdated.push({
+        name: p.name,
+        fields: plan.applied,
+        ...(plan.toolsAdded.length > 0 ? { toolsAdded: plan.toolsAdded } : {}),
+      });
     if (plan.ownerOwned.length > 0)
       out.playbooksKept.push({ name: p.name, fields: plan.ownerOwned });
   }
@@ -260,6 +265,7 @@ export async function previewSpaceTemplateUpdate(input: {
       playbooks: layerTwo.playbooks,
       capabilities: layers.layerTwo.capabilities,
       automations: layerTwo.automations,
+      rules: layers.layerTwo.rules,
     });
     const playbooks = await withSureFormerNames(layerTwo.playbooks ?? []);
     const { automations } = await withLivePlaybookNames(layerTwo, {
@@ -291,7 +297,19 @@ export async function previewSpaceTemplateUpdate(input: {
         kind: name.kind(l.profile),
         field: name.property(l.profile, l.property),
       })),
-      alsoChanged: report.alsoChanged,
+      alsoChanged: [
+        ...report.alsoChanged,
+        ...(
+          await readMovedSchedules({
+            workspaceId: input.workspaceId,
+            packageSlug: input.slug,
+            automations,
+            playbooks,
+          })
+        )
+          .filter((m) => !m.edited)
+          .map((m) => m.label),
+      ],
       layerTwo: await layerTwoLines(layers.layerTwo, input),
       ...(await playbookChanges(
         input.workspaceId,

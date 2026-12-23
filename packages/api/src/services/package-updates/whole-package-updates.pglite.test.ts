@@ -926,6 +926,7 @@ describe("the names a person takes", () => {
       playbooks: h.playbooks,
       capabilities: undefined,
       automations: undefined,
+      rules: undefined,
     });
     const ids = items.names.map((n) => n.id);
     expect(ids).toHaveLength(3);
@@ -1271,6 +1272,7 @@ describe("a skill the new version lets more people or agents use", () => {
         playbooks: undefined,
         capabilities: [{ templateKey: "gmail" }],
         automations: undefined,
+        rules: undefined,
       });
     const answer = async (ids: string[]) =>
       applyItemChoices({

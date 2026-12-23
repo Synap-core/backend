@@ -666,8 +666,11 @@ export async function applyPackagePostWorkspace(
     const {
       db,
       eq,
+      drizzleSql,
       playbooks: playbooksTable,
     } = await import("@synap/database");
+    const { readMarketSource } =
+      await import("./capabilities/market-source.js");
     const caller = playbooksRouter.createCaller(ctx as never);
     const pbs: unknown[] = [];
     // Package identity for the playbook source-link (`metadata.marketSource`).
@@ -680,7 +683,8 @@ export async function applyPackagePostWorkspace(
     // reuse itself (and the grants just ensured) stands.
     const reconcileReusedPlaybook = async (
       playbookId: string,
-      p: NonNullable<PackagePostWorkspaceBody["playbooks"]>[number]
+      p: NonNullable<PackagePostWorkspaceBody["playbooks"]>[number],
+      grant: (added: string[]) => Promise<void>
     ): Promise<{
       scope: string;
       reconcile?: Pick<
@@ -703,6 +707,7 @@ export async function applyPackagePostWorkspace(
           packageSlug,
           packageVersion,
           installedAt: new Date().toISOString(),
+          grant,
         });
         return {
           scope: r.applied.includes("scope") ? (p.scope ?? rowScope) : rowScope,
@@ -728,6 +733,17 @@ export async function applyPackagePostWorkspace(
         };
       }
     };
+    /** Every permission the template gives a playbook, once. */
+    const wireGrants = async (playbookId: string, grants: string[]) => {
+      await grantPlaybookLinks(playbookId, grants, workspaceId);
+      if (packageSlug && grants.length > 0)
+        await db
+          .update(playbooksTable)
+          .set({
+            metadata: drizzleSql`${playbooksTable.metadata} #- '{marketSource,grantsOwed}'`,
+          })
+          .where(eq(playbooksTable.id, playbookId));
+    };
     for (const p of body.playbooks) {
       try {
         if (workspaceId) {
@@ -748,17 +764,27 @@ export async function applyPackagePostWorkspace(
             continue;
           }
           if (existing) {
-            // Reuse still ensures grants idempotently — a re-applied package
-            // must not leave a pre-existing playbook's grants unwired.
-            await grantPlaybookLinks(
-              existing.id,
-              governanceGrantsOf(p),
-              workspaceId
-            );
+            // All of them when an install stopped before wiring any, or when
+            // no package identity says what was given before. Else only what
+            // this update adds: one a person took away stays away.
+            const owed =
+              !packageSlug || !!readMarketSource(existing.metadata)?.grantsOwed;
+            if (owed) await wireGrants(existing.id, governanceGrantsOf(p));
             // A re-install / version update REACHES the reused row: converge its
             // managed fields to this definition (3-way merge; owner edits are
             // reported, never overwritten). Before this, reuse-by-name meant a fixed template never reached a pod.
-            const reused = await reconcileReusedPlaybook(existing.id, p);
+            const reused = await reconcileReusedPlaybook(
+              existing.id,
+              p,
+              async (added) => {
+                if (!owed)
+                  await grantPlaybookLinks(
+                    existing.id,
+                    capabilityEntriesOf(added),
+                    workspaceId
+                  );
+              }
+            );
             // A reconcile that only FILED a proposal, or threw, did not
             // converge the row: say so at the item's top level, the one field
             // the stamp rule reads (`postWorkspaceLayersConverged`). Reported
@@ -837,6 +863,9 @@ export async function applyPackagePostWorkspace(
                 installedAt: new Date().toISOString(),
                 name: p.name,
                 key: p.key,
+                ...(governanceGrantsOf(p).length > 0
+                  ? { grantsOwed: true as const }
+                  : {}),
               })
             : p.metadata,
           status: p.status as PlaybookCreateInput["status"],
@@ -865,11 +894,7 @@ export async function applyPackagePostWorkspace(
           proposalId?: string;
         };
         if (rr.playbook?.id) {
-          await grantPlaybookLinks(
-            rr.playbook.id,
-            governanceGrantsOf(p),
-            workspaceId
-          );
+          await wireGrants(rr.playbook.id, governanceGrantsOf(p));
         }
         pbs.push({
           name: p.name,
@@ -910,6 +935,7 @@ export async function applyPackagePostWorkspace(
         await convergePlaybookActivatorsSafely({
           playbookId,
           userId,
+          triggers: "keep",
           ...(agentUserId ? { agentUserId } : {}),
         });
       }
@@ -953,6 +979,20 @@ export async function applyPackagePostWorkspace(
       await import("@synap/database");
     const known: string[] = [];
     let allKnown = true;
+    /**
+     * On the record as soon as it is written: after an apply that stops half
+     * way, one a person deletes is known as theirs, not as new.
+     */
+    const gaveIt = async (a: { key?: string; name: string }) => {
+      if (!workspaceId || !installedByPackage) return;
+      const { db } = await import("@synap/database");
+      await addTemplateGiven(db, {
+        workspaceId,
+        packageSlug: installedByPackage,
+        keys: [templateItemKey.automation(a)],
+        listed: false,
+      });
+    };
     // The package this apply installs (`_meta.slug`; an added source's is
     // `<source>/<slug>`), stamped on every automation it creates or reuses as
     // `metadata.installedByPackage` — what lets that same package re-install
@@ -1036,6 +1076,7 @@ export async function applyPackagePostWorkspace(
           ) {
             await stampInstalledByPackage(existing.id, installedByPackage);
             await stampAsInstalled(existing.id);
+            await gaveIt(a);
           }
           autos.push(
             (updated as { status?: string } | undefined)?.status === "proposed"
@@ -1077,6 +1118,7 @@ export async function applyPackagePostWorkspace(
         if (installedByPackage && created.status !== "proposed" && created.id) {
           await stampInstalledByPackage(created.id, installedByPackage);
           await stampAsInstalled(created.id);
+          await gaveIt(a);
         }
         autos.push(
           created.status === "proposed"
@@ -1138,6 +1180,45 @@ export async function applyPackagePostWorkspace(
         listed: allKnown,
       });
     }
+  }
+
+  // ── Schedules the template moved into a playbook ────────────────────────
+  if (workspaceId && body._meta?.slug && body.playbooks?.length) {
+    const packageSlug = body._meta.slug;
+    const { readMovedSchedules, startsOnItsSchedule } =
+      await import("./automations/moved-schedules.js");
+    const { addTemplateGiven, db } = await import("@synap/database");
+    const moved: unknown[] = [];
+    for (const m of await readMovedSchedules({
+      workspaceId,
+      packageSlug,
+      automations: body.automations,
+      playbooks: body.playbooks,
+    })) {
+      // Never both off: the old one stops only once the new one is on.
+      if (m.edited || !(await startsOnItsSchedule(m.playbookId))) continue;
+      const { automationsRouter } = await import("../routers/automations.js");
+      const res = (await automationsRouter
+        .createCaller(ctx as never)
+        .update({ id: m.automationId, status: "paused" })) as {
+        status?: string;
+        proposalId?: string;
+      };
+      const proposed = res?.status === "proposed";
+      if (!proposed)
+        await addTemplateGiven(db, {
+          workspaceId,
+          packageSlug,
+          keys: [m.key],
+          listed: false,
+        });
+      moved.push({
+        name: m.label,
+        status: proposed ? "proposed" : "updated",
+        ...(proposed ? { proposalId: res.proposalId } : {}),
+      });
+    }
+    if (moved.length > 0) result.movedSchedules = moved;
   }
 
   // ── Loops ───────────────────────────────────────────────────────────────

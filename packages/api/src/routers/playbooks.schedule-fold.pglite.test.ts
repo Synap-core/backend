@@ -322,4 +322,45 @@ describe("the write door folds a retired schedule input", () => {
       }),
     ]);
   });
+
+  it("a loop's automation the person deleted stays deleted, on a space with a record or without; a new one arrives", async () => {
+    const loop = (...names: string[]) =>
+      createLoopFromDefinition(
+        {
+          key: "watch",
+          name: "Watch",
+          playbooks: [
+            { ref: "watch", name: "Watch it", goalTemplate: "Watch" },
+          ],
+          triggers: names.map((name) => ({
+            name,
+            trigger: { type: "event", eventType: "entity.create.completed" },
+            playbookRef: "watch",
+          })),
+        },
+        {},
+        CTX as unknown as Context,
+        "ops"
+      );
+    const names = async () =>
+      (
+        (await q(`select name from automations order by name`)).rows as Array<{
+          name: string;
+        }>
+      ).map((r) => r.name);
+    await loop("A record");
+    expect(await names()).toEqual(["A record"]);
+    await q(`delete from automations`);
+    const again = await loop("A record", "B new");
+    expect(await names()).toEqual(["B new"]);
+    expect(again.created.triggers[0]).toMatchObject({
+      status: "skipped",
+      reason: expect.stringMatching(/you deleted/),
+    });
+
+    await q(`delete from automations`);
+    await q(`update workspaces set settings = settings - 'templateGiven'`);
+    for (const _ of [1, 2]) await loop("A record");
+    expect(await names()).toEqual([]);
+  });
 });

@@ -531,6 +531,7 @@ export async function applyTemplate(
               capabilities: layerTwo.capabilities,
               automations: layerTwo.automations as
                 DeclaredAutomation[] | undefined,
+              rules: layerTwo.rules,
             })
           );
     return finishWithTruth(
