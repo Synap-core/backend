@@ -9,19 +9,25 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ConnectorsDoubleState } from "./__tests__/trpc-double";
+import type {
+  CodeHostDoubleState,
+  ConnectorsDoubleState,
+} from "./__tests__/trpc-double";
 
 const h = vi.hoisted(() => ({
   state: null as unknown as ConnectorsDoubleState,
+  codeHost: null as unknown as CodeHostDoubleState,
   buttons: new Map<string, () => void>(),
 }));
 
 vi.mock("../../../lib/trpc", async () => {
-  const { connectorsTrpcDouble } = await import("./__tests__/trpc-double");
+  const { connectorsTrpcDouble, codeHostTrpcDouble } =
+    await import("./__tests__/trpc-double");
   return {
     trpc: {
       useUtils: () => ({}),
       connectors: connectorsTrpcDouble(() => h.state),
+      preferences: codeHostTrpcDouble(() => h.codeHost),
     },
   };
 });
@@ -46,18 +52,23 @@ vi.mock("@heroui/react", async (importOriginal) => {
   return { ...real, Button };
 });
 
-import { connectorsDoubleState } from "./__tests__/trpc-double";
+import {
+  codeHostDoubleState,
+  connectorsDoubleState,
+} from "./__tests__/trpc-double";
 import { ProviderConnectSection, useProviderConnect } from "./provider-connect";
 import type { CardConnectionState } from "./provider-connect-model";
 
 function Host({
   cardState = null,
   admin = false,
+  provider = "google",
 }: {
   cardState?: CardConnectionState;
   admin?: boolean;
+  provider?: string;
 }) {
-  const connect = useProviderConnect("google", { cardState });
+  const connect = useProviderConnect(provider, { cardState });
   return connect ? (
     <ProviderConnectSection
       connect={connect}
@@ -93,6 +104,7 @@ const answer = (
 
 beforeEach(() => {
   h.state = connectorsDoubleState();
+  h.codeHost = codeHostDoubleState();
   h.buttons.clear();
 });
 
@@ -270,5 +282,70 @@ describe("the press", () => {
     press!();
     expect(open).toHaveBeenCalledTimes(1);
     expect(h.state.sessionCalls).toEqual([{ providerId: "google" }]);
+  });
+});
+
+describe("GitHub: the verified code-host connection, never 'not offered'", () => {
+  // The broker lists NO GitHub row (it does not offer it on purpose).
+  beforeEach(() => {
+    h.state.providers = answer([
+      {
+        id: "google",
+        provider: "google",
+        displayName: "Google",
+        connected: false,
+      },
+    ]);
+  });
+
+  it.each(["github", "github-app"])(
+    "%s, nothing connected: offers Connect GitHub",
+    (provider) => {
+      h.codeHost.connections = [];
+      const html = render({ provider });
+      expect(html).toContain('data-provider-connect="not_connected"');
+      const page = text(html);
+      expect(page).toContain("Connect GitHub");
+      expect(page).not.toContain("Not offered");
+      expect(page).not.toContain("can’t be connected on this pod yet");
+    }
+  );
+
+  it("a verified installation listed reads connected", () => {
+    h.codeHost.connections = [{ installationId: "42" }];
+    const html = render({ provider: "github" });
+    expect(html).toContain('data-provider-connect="connected"');
+    expect(text(html)).toContain("Your GitHub account is connected.");
+  });
+
+  it("a failed read is a failed read, not 'not offered' nor 'not connected'", () => {
+    h.codeHost.failed = true;
+    const html = render({ provider: "github" });
+    expect(html).toContain('data-provider-connect="failed"');
+    expect(text(html)).not.toContain("Not offered");
+    expect(text(html)).not.toContain("Connect GitHub");
+  });
+
+  it("the press asks the pod for the authorize URL and goes there; no broker session", () => {
+    h.codeHost.connections = [];
+    h.codeHost.startAnswer = {
+      authorizeUrl: "https://github.com/login/oauth/x",
+    };
+    render({ provider: "github" });
+    const press = h.buttons.get("Connect GitHub");
+    expect(press, "the Connect button was rendered").toBeTypeOf("function");
+    const assign = vi.fn();
+    vi.stubGlobal("window", { location: { assign }, open: vi.fn() });
+    press!();
+    expect(h.codeHost.startCalls).toBe(1);
+    expect(assign).toHaveBeenCalledWith("https://github.com/login/oauth/x");
+    expect(h.state.sessionCalls).toEqual([]);
+  });
+
+  it("another provider is untouched: google not in the rows is still 'not offered'", () => {
+    h.state.providers = answer([]);
+    expect(render({ provider: "google" })).toContain(
+      'data-provider-connect="not_offered"'
+    );
   });
 });

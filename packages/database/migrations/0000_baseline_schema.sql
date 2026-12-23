@@ -7710,3 +7710,31 @@ CREATE UNIQUE INDEX IF NOT EXISTS "uq_session_blocks_open"
   ON "session_blocks" ("session_id", "block_key") WHERE "lifted_at" IS NULL;
 CREATE INDEX IF NOT EXISTS "idx_session_blocks_session"
   ON "session_blocks" ("session_id");
+
+-- 0574: code_host_landings — the space each of a person's GitHub installations
+-- brings its facts into (Sources, slice BE5). Mirrors 0574_code_host_landings.sql.
+CREATE TABLE IF NOT EXISTS "code_host_landings" (
+  "user_id"         text NOT NULL,
+  "installation_id" text NOT NULL,
+  "workspace_id"    uuid NOT NULL,
+  "created_at"      timestamptz NOT NULL DEFAULT now(),
+  "updated_at"      timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT "code_host_landings_pk" PRIMARY KEY ("user_id", "installation_id")
+);
+
+CREATE INDEX IF NOT EXISTS "code_host_landings_workspace_idx"
+  ON "code_host_landings" ("workspace_id");
+
+-- Guarded by to_regclass: the migration tests run slices of this file on a
+-- partial schema with no workspaces table.
+DO $$
+BEGIN
+  IF to_regclass('workspaces') IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conname = 'code_host_landings_workspace_id_workspaces_id_fk'
+  ) THEN
+    ALTER TABLE "code_host_landings"
+      ADD CONSTRAINT "code_host_landings_workspace_id_workspaces_id_fk"
+      FOREIGN KEY ("workspace_id") REFERENCES "workspaces"("id") ON DELETE CASCADE;
+  END IF;
+END $$;
