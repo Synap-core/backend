@@ -27,6 +27,10 @@ import {
 import { PROPOSAL_KEPT_KEY } from "@synap-core/types/proposals/ended";
 import { isUniqueViolation } from "./pg-errors.js";
 import {
+  hasProposalFactDoor,
+  oweProposalCreated,
+} from "./proposal-fact-door.js";
+import {
   endedByNoPersonSet,
   NOT_PARTLY_APPLIED,
   transitionProposal,
@@ -98,9 +102,9 @@ export function proposalProjectExplicitOnly(data: unknown): boolean {
  * both layers import it, and the hand-mirrored INSERT that used to live in
  * automation-governance.ts (with its documented drift risk) is deleted.
  *
- * This function OWNS only the INSERT. Each caller keeps its own post-insert
+ * This function OWNS the INSERT and the `proposal.created` it owes. Each caller keeps its own post-insert
  * side effects (createPendingProposal → notifyProposalCreated; proposeAutomation
- * Write → its automation-specific broadcast + emitSideEffects) because those
+ * Write → its automation-specific broadcast) because those
  * differ between the two paths and are not part of the persisted-row fork.
  */
 
@@ -116,6 +120,11 @@ export interface InsertPendingProposalInput {
   data: Record<string, unknown>;
   /** Author of the row. Callers resolve their own fallback before calling. */
   createdBy: string | null;
+  /**
+   * Who `proposal.created` is by, when not the row's subject (an automation
+   * write is by its agent). Not a column.
+   */
+  factUserId?: string | null;
   /** The HUMAN userId that filed this proposal (NULL for agent-authored rows). */
   proposedByUserId?: string | null;
   /**
@@ -1027,6 +1036,14 @@ async function insertPendingProposalRow(
     return proposal!;
   };
 
+  // The row and its `proposal.created` commit together (`proposal-fact-door`).
+  // A dedup hit returned above, so it owes nothing.
+  const insertOwed = async (ex: typeof db | DbTx) => {
+    const proposal = await insertRow(ex);
+    await oweProposalCreated(ex, proposal, input.factUserId);
+    return proposal;
+  };
+
   try {
     if (supersedesEarlierVersions(input)) {
       // One savepoint for the row and the versions it replaces: both land or
@@ -1036,13 +1053,15 @@ async function insertPendingProposalRow(
       // the same call at runtime. Narrowed to one member because TS cannot
       // call a union of two generic signatures.
       return await (executor as typeof db).transaction(async (tx) => {
-        const proposal = await insertRow(tx);
+        const proposal = await insertOwed(tx);
         const superseded = await supersedeEarlierVersions(tx, proposal);
         return { proposal, deduped: false, superseded };
       });
     }
     return {
-      proposal: await insertRow(executor),
+      proposal: hasProposalFactDoor()
+        ? await (executor as typeof db).transaction(insertOwed)
+        : await insertRow(executor),
       deduped: false,
       superseded: [],
     };

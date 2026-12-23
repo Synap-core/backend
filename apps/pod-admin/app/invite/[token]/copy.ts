@@ -26,6 +26,11 @@ export const en = {
     "{inviter} invited you to own this pod. You’ll become the owner of {where}, and {inviter} will stay as an admin.",
   "owner.joined": "You now own {where}",
   "owner.thisPod": "this pod",
+  // Synap Cloud is not offered, and the admin meant it to be (or it broke).
+  "cloud.off.turned_off":
+    "Synap Cloud sign-in is turned off on this pod by its admin. Use {passkey, select, yes {a passkey or a password} other {a password}} instead.",
+  "cloud.off.sign_in_unavailable":
+    "Synap Cloud sign-in isn’t working on this pod right now. Use {passkey, select, yes {a passkey or a password} other {a password}} instead.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -46,6 +51,10 @@ export const fr: Catalog<typeof en> = {
     "{inviter} vous invite à devenir propriétaire de ce pod. Vous deviendrez propriétaire de {where}, et {inviter} restera administrateur.",
   "owner.joined": "Vous êtes propriétaire de {where}",
   "owner.thisPod": "ce pod",
+  "cloud.off.turned_off":
+    "La connexion Synap Cloud est désactivée sur ce pod par son administrateur. Utilisez à la place {passkey, select, yes {une clé d’accès ou un mot de passe} other {un mot de passe}}.",
+  "cloud.off.sign_in_unavailable":
+    "La connexion Synap Cloud ne fonctionne pas sur ce pod pour le moment. Utilisez à la place {passkey, select, yes {une clé d’accès ou un mot de passe} other {un mot de passe}}.",
 };
 
 /** The invite page's translator, in the ambient catalog locale. */

@@ -47,6 +47,24 @@ describe("palette.search params", () => {
 });
 
 describe("paletteSearchAnswer", () => {
+  it("keeps a kind's count, 0 included, and leaves an unread one absent", () => {
+    const a = paletteSearchAnswer({
+      rows: [],
+      kinds: [
+        { slug: "task", name: "Tasks", score: 1, count: 12 },
+        { slug: "person", name: "People", score: 1, count: 0 },
+        { slug: "finding", name: "Findings", score: 1 },
+        { slug: "note", name: "Notes", score: 1, count: "3" },
+      ],
+      sources: [{ source: "counts", state: "failed", error: "down" }],
+    });
+    expect(a.kinds.map((k) => k.count)).toEqual([12, 0, undefined, undefined]);
+    expect(a.kinds[2]).not.toHaveProperty("count");
+    expect(a.sources).toEqual([
+      { source: "counts", state: "failed", error: "down" },
+    ]);
+  });
+
   const good = {
     kinds: [{ slug: "finding", name: "Findings", score: 1, extra: "x" }],
     rows: [

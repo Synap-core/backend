@@ -663,6 +663,11 @@ const CreateBodySchema = z
      */
     forceCreate: z.boolean().optional(),
     /**
+     * Keep an agent's start the person's DRAFT until they accept it. Without
+     * it an agent's session is born open (founder decision 6207d8da).
+     */
+    draft: z.boolean().optional(),
+    /**
      * The agent this start is governed as, for a key that is not itself an
      * agent: the first-party IS naming the persona it runs (PATCH's rule,
      * `hubActingAgent`). Only an agent of the key's person, and on a
@@ -2605,6 +2610,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         blockedBySessionIds: body.blockedBySessionIds ?? [],
         targets: body.targets,
         forceCreate: body.forceCreate,
+        ...(body.draft === true ? { draft: true } : {}),
       });
 
       if (result.status === "deduped") {

@@ -447,5 +447,26 @@
  *      on 53 refuses the unknown input name, so it holds the bundle. From 54
  *      the shape also holds the declarable inputs' new name and the decision
  *      words (`CELL_FRAME_PROPOSED_DECISIONS`).
+ *  55  a view takes the host's search and stage filter (plan dedcc7ab,
+ *      decision 3a603738; `CellFrameViewNarrow`): `views.execute` gains
+ *      `search` and `statuses` (a list param already), `lifecycle.board`
+ *      gains `search`, and the init context gains `narrow` (a change
+ *      arrives as a `synap:update`, no reload). They NARROW the saved view:
+ *      the pod ANDs them onto its stored filters inside the same access
+ *      scope; never a replace, never a widen. A bundle that sends them
+ *      needs 55: an older host drops the params and shows the whole view,
+ *      so it holds the bundle. (Renumbered from 54: #2410 took 54 first.)
+ *  57  a microphone for any module frame (`frame-dictation.ts`; founder, Dec
+ *      2026: dictation in the room): the live op `dictate` a cell declares
+ *      in its `writes` (only a renderer bundle from Synap stores it). The
+ *      HOST owns the microphone and the pod's transcription door; the frame
+ *      is told `synap:dictation` (`available` or `unavailable`, once it has
+ *      started and on a change), asks with `synap:dictate` (`start`, `stop`,
+ *      `cancel`; or `synap:dictation:ask` to be told the state again, for a frame
+ *      that mounted after the host's first one), and hears `synap:dictated` (`listening`, `transcribing`,
+ *      then `idle` with the words to add, or `error` with a reason). The
+ *      vocabulary is the command bar's 52, moved to one shared file. A bundle
+ *      that declares `dictate` needs 57: an older host does not know the op
+ *      and never answers, so it holds the bundle. (Renumbered from 55: main took 55 for the view narrow, #2471 takes 56.)
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 54;
+export const CELL_BRIDGE_CONTRACT_VERSION = 57;

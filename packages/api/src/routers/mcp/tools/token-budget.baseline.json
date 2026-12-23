@@ -34,6 +34,7 @@
     "synap_define_kind": {"chars": 5279},
     "synap_define_relation": {"chars": 1723},
     "synap_define_role": {"chars": 2252},
+    "synap_delete_document": {"chars": 1328},
     "synap_delete_entity": {"chars": 1412},
     "synap_detach_facet": {"chars": 1416},
     "synap_diagnose": {"chars": 4287},

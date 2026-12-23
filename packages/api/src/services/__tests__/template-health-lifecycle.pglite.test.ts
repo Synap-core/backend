@@ -246,7 +246,13 @@ describe("template health — lifecycle", () => {
   it("absent after a COMPLETE sync is `unlisted`", async () => {
     const row = await healthOf(WS_GONE);
     expect(row.lifecycle).toBe("unlisted");
-    expect(row.warnings[0]).toMatch(/no longer in the catalog/);
+    // Also true of a template only taken off the public list, which a pod that
+    // has it cannot tell from a removed one.
+    expect(row.warnings[0]).toMatch(
+      /is no longer offered to new pods\. Yours keeps working; the catalog has no new versions of it\.$/
+    );
+    // A start can still apply the pod's bundled copy, so never "no updates".
+    expect(row.warnings[0]).not.toMatch(/no updates/);
   });
 
   it.each(["partial", "unreachable", "empty", "misconfigured"])(

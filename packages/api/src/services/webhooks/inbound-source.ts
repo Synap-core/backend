@@ -114,7 +114,7 @@ function toSource(row: InboundWebhookSourceRow): InboundWebhookSource {
 const newSecret = () => randomBytes(32).toString("hex");
 
 /** The vault row of a source's secret: named for the source, bound to its id. */
-function sourceSecretLabel(id: string, name: string) {
+export function sourceSecretLabel(id: string, name: string) {
   return {
     name: `Webhook source "${name}" signing secret`,
     description: `Verifies the signature of deliveries to this pod's inbound webhook source ${id}.`,

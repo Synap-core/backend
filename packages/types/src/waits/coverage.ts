@@ -32,7 +32,7 @@ export type WaitCoverage =
 
 export const WAIT_COVERAGE: Record<OpenThingKind, WaitCoverage> = {
   "proposal.ephemeral": { waits: true, mode: "off" },
-  "proposal.objectWork": { waits: true, mode: "off" },
+  "proposal.objectWork": { waits: true, mode: "shadow" },
   "proposal.curatorial": {
     waits: false,
     reason: "A merge (are these the same record) is unhurried and never ages.",

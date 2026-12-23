@@ -67,6 +67,10 @@ import {
   SESSION_RECALL_SWEEP_QUEUE,
 } from "./session-recall-worker.js";
 import {
+  ENDED_RUN_GRADE_QUEUE,
+  handleEndedRunGrade,
+} from "./ended-run-grade-worker.js";
+import {
   handlePlaybookRunReaper,
   PLAYBOOK_RUN_REAPER_QUEUE,
 } from "./playbook-run-reaper.js";
@@ -429,6 +433,8 @@ const ALL_QUEUES = [
   // reaches every start door by derivation (session-recall-worker.ts).
   SESSION_RECALL_QUEUE,
   SESSION_RECALL_SWEEP_QUEUE,
+  // An ended playbook run's criteria, graded once (ended-run-grade-worker.ts).
+  ENDED_RUN_GRADE_QUEUE,
   PLAYBOOK_RUN_REAPER_QUEUE,
   CHAT_TURN_REAPER_QUEUE,
   "relation-backfill",
@@ -934,6 +940,13 @@ export async function registerAllWorkers(): Promise<void> {
     await handleSessionRecallSweep();
   });
   logger.info("Registered workers: session-recall, session-recall-sweep");
+
+  // Ended-run grading (on-demand): the api-side reactor on a session's close
+  // enqueues it; the api-side runner (IoC slot) grades the run once.
+  await boss.work(ENDED_RUN_GRADE_QUEUE, async ([job]: any[]) =>
+    handleEndedRunGrade(job)
+  );
+  logger.info("Registered worker: ended-run-grade");
 
   // Session titler (cron: every 10min — names sessions nobody named)
   await boss.work(SESSION_TITLER_QUEUE, async () => {

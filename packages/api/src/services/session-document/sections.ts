@@ -138,7 +138,7 @@ export function serializeSection(input: SectionInput): string {
     if (key !== "id") attributes[key] = attributeValue(value);
   }
   const title = input.title.replace(/[\r\n]+/g, " ").trim();
-  const body = input.body.replace(/\s+$/, "");
+  const body = input.body.trimEnd();
   return [
     serializeSectionOpener(colons, attributes),
     `## ${title}`,
@@ -169,7 +169,7 @@ export function upsertSectionInMarkdown(
     );
     return { markdown: lines.join("\n"), replaced: true };
   }
-  const head = markdown.replace(/\s+$/, "");
+  const head = markdown.trimEnd();
   return {
     markdown: head ? `${head}\n\n${block}\n` : `${block}\n`,
     replaced: false,
@@ -252,7 +252,7 @@ export function upsertHeadingBlockInMarkdown(
   }
   const block = [`## ${title}`, ...(body ? ["", body] : [])];
   if (at.length === 0) {
-    const head = markdown.replace(/\s+$/, "");
+    const head = markdown.trimEnd();
     return {
       markdown: head
         ? `${head}\n\n${block.join("\n")}\n`
