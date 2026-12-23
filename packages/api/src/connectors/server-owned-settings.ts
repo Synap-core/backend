@@ -55,6 +55,9 @@ export const SERVER_OWNED_WORKSPACE_SETTINGS_KEYS = [
   "proposalId",
   "installedPacks",
   "actionPlacements",
+  // Which of Synap's defaults the space accepted and was given: without it an
+  // update would bring back what a person removed (`base-defaults.ts`).
+  "baseDefaults",
   // Space health ignores (`settings.healthIgnores[<finding key | check id>] =
   // { reason }`, read by `space-health.ts`). Written ONLY by
   // `workspaces.setHealthIgnore` (governed: an agent proposes, the person

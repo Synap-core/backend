@@ -53,6 +53,11 @@ import {
   readTemplateItems,
   templateLayersFor,
 } from "../template-apply/template-items.js";
+import {
+  BASE_DEFAULTS_SLUG,
+  readBaseDefaultsChanges,
+} from "../template-apply/base-defaults.js";
+import { resolveWorkspaceTemplate } from "../capabilities/resolve-workspace-template.js";
 import { templateWords } from "./space-update-preview-rows.js";
 import type {
   ReplacedAutomation,
@@ -155,6 +160,33 @@ async function playbookChanges(
   return out;
 }
 
+/** Synap's defaults, by the same read the accept runs. */
+async function baseDefaultsChanges(input: {
+  userId: string;
+  workspaceId: string;
+}): Promise<SpaceUpdateChanges> {
+  const base = await resolveWorkspaceTemplate(BASE_DEFAULTS_SLUG);
+  if (!base) throw new Error("Synap's defaults could not be read");
+  const c = await readBaseDefaultsChanges({ ...input, base });
+  return {
+    kindsAdded: [],
+    fieldsAdded: [],
+    fieldsLeft: [],
+    viewsAdded: [],
+    linksAdded: c.relationDefsAdded,
+    documentsAdded: [],
+    automationsAdded: c.automationsAdded,
+    // Only one nobody changed is updated.
+    automationsUpdated: c.automationsUpdated,
+    automationsReplaced: [],
+    commandsAdded: c.commandsAdded,
+    capabilitiesRemoved: [],
+    playbooksAdded: [],
+    playbooksUpdated: [],
+    playbooksKept: [],
+  };
+}
+
 /**
  * Read what approving `slug`'s update changes on `workspaceId`. Never throws:
  * a part that fails makes the whole preview `unread`, with why.
@@ -173,6 +205,8 @@ export async function previewSpaceTemplateUpdate(input: {
     targetVersion: input.targetVersion,
   };
   try {
+    if (input.slug === BASE_DEFAULTS_SLUG)
+      return { ...head, changes: await baseDefaultsChanges(input) };
     const layers = await templateLayersFor(input);
     const layerOne = layers.layerOne as unknown as WorkspaceDefinitionInput;
     const layerTwo = layers.layerTwo as unknown as {

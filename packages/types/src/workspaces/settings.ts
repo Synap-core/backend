@@ -1022,6 +1022,21 @@ export interface WorkspaceSettings {
    */
   template?: TemplateState;
 
+  /**
+   * Synap's defaults on this space (`template-apply/base-defaults.ts`, its one
+   * writer): the version accepted (`null` = one waits, none was recorded) and
+   * the names of what the space was given, so one a person removed is never
+   * brought back. Server-owned.
+   */
+  baseDefaults?: {
+    version: string | null;
+    given: {
+      automations: string[];
+      commands: string[];
+      relationDefs: string[];
+    };
+  };
+
   // ─── Provenance & provisioning status ────────────────────────────────────────
   /** Who/what created this workspace: user, control-plane provisioning, or plugin seed */
   createdBy?: "user" | "provisioning" | "plugin";
