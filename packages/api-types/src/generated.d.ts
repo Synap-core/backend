@@ -70553,6 +70553,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				grant: AgentGithubPushGrant | null;
 			};
 		}>;
+		setCodeHostSpace: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				installationId: string;
+				workspaceId: string;
+			};
+			meta: object;
+			output: {
+				installationId: string;
+				workspaceId: string;
+			};
+		}>;
 		setCompanionMode: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				mode: "builtin" | "headless" | "terminal" | null;
