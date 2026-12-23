@@ -20,6 +20,8 @@
  *             (`requestAction`); the console never runs a host command.
  *   paused    the old check of paused work (`holdResumeEvaluation`): one
  *             switch, the pod's own judgement under it (`HoldResumeCard`).
+ *   needs-you the projection's switch and its last comparison
+ *             (`NeedsYouProjectionCard`).
  *
  * No bento is created or drawn here (decision 544dfb81).
  */
@@ -42,6 +44,7 @@ import {
 import { HealthSections } from "./_lib/health-sections";
 import { MachineSection } from "./_lib/health-view";
 import { HoldResumeCard } from "./_lib/hold-resume";
+import { NeedsYouProjectionCard } from "./_lib/needs-you-projection";
 import { useHostActions } from "./_lib/use-host-actions";
 
 export default function PodHealthPage() {
@@ -93,6 +96,7 @@ export default function PodHealthPage() {
           }}
         />
         <HoldResumeCard />
+        <NeedsYouProjectionCard />
       </div>
     </PageShell>
   );

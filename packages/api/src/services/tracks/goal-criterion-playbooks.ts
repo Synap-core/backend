@@ -42,7 +42,6 @@ import {
   type PlaybookScorecard,
 } from "@synap/jobs/utils/playbook-scorecard.js";
 import { isStrongWordMatch } from "@synap-core/types/processes";
-import { readGoalTemplate } from "../../schemas/goal-template.js";
 import { AccessContext } from "../../access/context.js";
 import { scopedDb } from "../../access/scoped-db.js";
 import { loadProjectSubjects } from "../../utils/project-subject.js";
@@ -54,6 +53,7 @@ import { resolvePlaybookRunWriteWorkspace } from "../playbooks/resolve-playbook-
 import { playbookDescriptionPreview } from "../playbooks/playbook-search-text.js";
 import { readGoalCriteria } from "./goal-content.js";
 import { primaryWorkerPlaybookOf } from "./goal-loop.js";
+import { movedByOf, playbookNamed } from "./goal-moved-by.js";
 import { goalStartedFrom } from "./goal-template.js";
 import { getTrack, type TrackActor } from "./tracks-service.js";
 
@@ -106,13 +106,6 @@ export interface CriterionPlaybooks {
 interface MatchedPlaybook {
   id: string;
   signals: ReadonlyArray<{ type: string; terms?: readonly string[] }>;
-}
-
-/** The names a goal template says move `key`; an unreadable one names none. */
-function movedByNames(metadata: unknown, key: string): string[] {
-  const read = readGoalTemplate(metadata);
-  const movedBy = "goal" in read ? read.goal?.movedBy : undefined;
-  return movedBy && Object.hasOwn(movedBy, key) ? movedBy[key]! : [];
 }
 
 /** `null` = no such goal for this reader. An unknown key throws NOT_FOUND. */
@@ -186,7 +179,10 @@ export async function readCriterionPlaybooks(input: {
         : null,
     }),
   ]);
-  const names = movedByNames(template?.metadata, criterion.key);
+  const movedBy = movedByOf(template?.metadata);
+  const names = Object.hasOwn(movedBy, criterion.key)
+    ? [...movedBy[criterion.key]!]
+    : [];
   const strong = matched.filter((m) => isStrongWordMatch(m.signals));
   const ids = [
     ...(runPlaybookId ? [runPlaybookId] : []),
@@ -201,14 +197,7 @@ export async function readCriterionPlaybooks(input: {
           where: and(eq(playbooks.status, "active"), or(named, byId)),
         })
       : [];
-  // A name can be held in several spaces: the goal's own space first, then a
-  // pod-wide one.
-  const near = (p: Playbook) =>
-    p.workspaceId === home ? 0 : p.workspaceId === null ? 1 : 2;
-  const ofName = (name: string) =>
-    rows
-      .filter((p) => p.name === name)
-      .sort((a, b) => near(a) - near(b) || a.id.localeCompare(b.id))[0];
+  const ofName = (name: string) => playbookNamed(rows, name, home);
   const ofId = (id: string | null) => rows.find((p) => p.id === id);
   const picked = new Map<
     string,

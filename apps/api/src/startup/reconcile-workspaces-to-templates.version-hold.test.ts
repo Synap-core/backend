@@ -113,6 +113,7 @@ vi.mock("@synap/api", () => ({
   isSuperseded: () => false,
   noteBaseDefaultsAtStart: async () => "current",
   leaveAsIsAtStart: () => false,
+  templateGuessOf: () => null,
   finishBootConvergence: h.finishBootConvergence,
 }));
 
