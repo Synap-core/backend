@@ -41,20 +41,20 @@ export const en = {
   "route.run.generated": "{name} drafted something for your review.",
   "route.run.alreadyRunning": "{name} is already running.",
   "route.run.draft":
-    "{name} is created as a draft. It starts once it is accepted in its session.",
+    "{name} is created as a draft. It starts once it is accepted in its job.",
   "route.run.skipped": "{name} did not start: no record was ready for it.",
   "route.run.blocked": "{name} can’t run yet.",
   "route.run.notStarted": "{name} did not start.",
   "route.run.failed": "Couldn’t run the process.",
   "route.session.alreadyOpen": "{name} is already open with the same words.",
-  "route.session.failed": "Couldn’t start the session.",
+  "route.session.failed": "Couldn’t start the job.",
   "route.keep.done": "Kept as a note in your pod.",
   "route.keep.already": "Already in your pod: it matched a note you kept.",
   "route.keep.proposed": "The note waits for approval before it is saved.",
   "route.keep.none": "The note was not saved.",
   "route.keep.failed": "Couldn’t keep the note.",
   "route.door.request": "Open the request",
-  "route.door.session": "Open the session",
+  "route.door.session": "Open the job",
   "route.door.note": "Open the note",
   "ask.title": "{name} needs",
   "ask.run": "Run",
@@ -66,6 +66,23 @@ export const en = {
   "ask.record.create": "Create “{name}”",
   "ask.record.updated": "Updated {when}",
   "ask.record.untitled": "Untitled",
+  "ask.record.sameName": "Already here with this name",
+  "ask.record.makeRole":
+    "Already here as {objV, select, yes {an {obj}} other {a {obj}}}. Make them {roleV, select, yes {an {role}} other {a {role}}} and start?",
+  "ask.record.another": "Create another “{name}”",
+  "ask.record.second": "A second {obj} with the same name",
+  "ask.record.waiting":
+    "A new “{name}” already waits for approval. Creating another makes two.",
+  "ask.record.elsewhere":
+    "Kept in another space, so a run here can’t use it: {names}.",
+  "ask.record.unchecked":
+    "Couldn’t fully check whether this name is already here.",
+  "ask.record.justMade": "Just created",
+  "ask.record.made": "“{name}” was created, but the job did not start.",
+  "ask.record.madeTwin":
+    "“{name}” was created, and looks like one that was already here. Choose which one to start with.",
+  "ask.record.found":
+    "{n, plural, =0 {Nothing found} one {# result} other {# results}}",
   "ask.record.none":
     "Nothing here yet. Type a name to create {objV, select, yes {an {obj}} other {a {obj}}}.",
   "ask.record.noMatch": "Nothing has this name yet.",
@@ -74,6 +91,10 @@ export const en = {
   "ask.record.failed": "The records couldn’t be loaded.",
   "route.record.proposed":
     "“{name}” waits for approval. Start again once it is created.",
+  "route.record.roleProposed":
+    "Giving “{name}” this role waits for approval. Start again once it is approved.",
+  "route.record.roleFailed":
+    "Couldn’t give “{name}” this role. Nothing was started.",
   "route.record.failed": "Couldn’t create “{name}”. Nothing was started.",
   // A file attached to the input: it rides on the two routes only.
   "attach.add": "Attach a file",
@@ -165,14 +186,14 @@ export const fr: Catalog<typeof en> = {
   "route.run.generated": "{name} a rédigé un brouillon à relire.",
   "route.run.alreadyRunning": "{name} est déjà en cours.",
   "route.run.draft":
-    "{name} est créé en brouillon. Il démarre une fois accepté dans sa session.",
+    "{name} est créé en brouillon. Il démarre une fois accepté dans son travail.",
   "route.run.skipped":
     "{name} n’a pas démarré : aucun enregistrement n’était prêt.",
   "route.run.blocked": "{name} ne peut pas encore être lancé.",
   "route.run.notStarted": "{name} n’a pas démarré.",
   "route.run.failed": "Impossible de lancer le processus.",
-  "route.session.alreadyOpen": "{name} est déjà ouverte avec les mêmes mots.",
-  "route.session.failed": "Impossible de démarrer la session.",
+  "route.session.alreadyOpen": "{name} est déjà ouvert avec les mêmes mots.",
+  "route.session.failed": "Impossible de démarrer le travail.",
   "route.keep.done": "Gardée comme note dans votre pod.",
   "route.keep.already":
     "Déjà dans votre pod : elle correspond à une note que vous avez gardée.",
@@ -181,7 +202,7 @@ export const fr: Catalog<typeof en> = {
   "route.keep.none": "La note n’a pas été enregistrée.",
   "route.keep.failed": "Impossible de garder la note.",
   "route.door.request": "Ouvrir la demande",
-  "route.door.session": "Ouvrir la session",
+  "route.door.session": "Ouvrir le travail",
   "route.door.note": "Ouvrir la note",
   "ask.title": "{name} a besoin de",
   "ask.run": "Lancer",
@@ -192,6 +213,23 @@ export const fr: Catalog<typeof en> = {
   "ask.record.create": "Créer « {name} »",
   "ask.record.updated": "Modifié {when}",
   "ask.record.untitled": "Sans titre",
+  "ask.record.sameName": "Déjà ici avec ce nom",
+  "ask.record.makeRole":
+    "Déjà ici : {obj}. Lui donner le rôle « {role} » et démarrer ?",
+  "ask.record.another": "Créer un autre « {name} »",
+  "ask.record.second": "Un doublon de même nom : {obj}",
+  "ask.record.waiting":
+    "Un nouveau « {name} » attend déjà une approbation. En créer un autre en ferait deux.",
+  "ask.record.elsewhere":
+    "Dans un autre espace, donc inutilisable ici : {names}.",
+  "ask.record.unchecked":
+    "Impossible de vérifier entièrement si ce nom est déjà pris.",
+  "ask.record.justMade": "Vient d’être créé",
+  "ask.record.made": "« {name} » a été créé, mais le travail n’a pas démarré.",
+  "ask.record.madeTwin":
+    "« {name} » a été créé et ressemble à un élément déjà présent. Choisissez avec lequel démarrer.",
+  "ask.record.found":
+    "{n, plural, =0 {Aucun résultat} one {# résultat} other {# résultats}}",
   "ask.record.none":
     "Rien ici pour l’instant. Tapez un nom pour créer {objG, select, f {une {obj}} m {un {obj}} other {un élément ({obj})}}.",
   "ask.record.noMatch": "Rien ne porte encore ce nom.",
@@ -200,6 +238,10 @@ export const fr: Catalog<typeof en> = {
   "ask.record.failed": "Les fiches n’ont pas pu être chargées.",
   "route.record.proposed":
     "« {name} » attend une approbation. Recommencez une fois la fiche créée.",
+  "route.record.roleProposed":
+    "Donner ce rôle à « {name} » attend une approbation. Recommencez une fois approuvé.",
+  "route.record.roleFailed":
+    "Impossible de donner ce rôle à « {name} ». Rien n’a démarré.",
   "route.record.failed": "Impossible de créer « {name} ». Rien n’a démarré.",
   "attach.add": "Joindre un fichier",
   "attach.remove": "Retirer {name}",

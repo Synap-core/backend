@@ -19,6 +19,7 @@ import { Button } from "@heroui/react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { GOAL_VIEW_COPY, type GoalCriterionRow } from "@synap-core/types/goal";
+import { readDuplicateCheck } from "@synap-core/types/proposals";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import {
   nounParams,
@@ -43,10 +44,12 @@ import {
   type ProcessInput,
   type RecordAnswer,
   type RecordNeed,
+  type RecordOffer,
   type RouteOutcome,
 } from "../../command-bar/routes-model";
 import {
   leadPlaybook,
+  passedOver,
   playbookMove,
   type CriterionPlaybookLike,
 } from "../goal-next-model";
@@ -86,6 +89,7 @@ export function CriterionNext({
   primary,
   onStarted,
   onAcceptWithSource,
+  onAsking,
 }: {
   goalId: string;
   projectId: string;
@@ -98,6 +102,8 @@ export function CriterionNext({
   onStarted: (sessionId: string) => void;
   /** Its judge records an outside decision here (`row.acceptWithSource`). */
   onAcceptWithSource?: () => void;
+  /** Its start form opened or closed: the page keeps to that one job. */
+  onAsking?: (open: boolean) => void;
 }) {
   const t = useT(GOAL_WORK_CATALOGS);
   const read = trpc.tracks.criterionPlaybooks.useQuery(
@@ -107,13 +113,16 @@ export function CriterionNext({
   const run = trpc.playbooks.run.useMutation();
   const create = trpc.focusSessions.create.useMutation();
   const createRecord = trpc.entities.create.useMutation();
+  const attachRole = trpc.entities.attachFacet.useMutation();
   const [asking, setAsking] = useState<{
     playbook: Playbook;
     inputs: ProcessInput[];
   } | null>(null);
-  // Records made here, by what they were made as: when the start then fails,
-  // trying again uses the one that exists, never a second one.
-  const made = useRef(new Map<string, string>());
+  // What a try left of the record: when the start fails after it was made,
+  // the form says it exists and has it chosen, so none is made twice.
+  const [offer, setOffer] = useState<
+    (RecordOffer & { playbookId: string }) | null
+  >(null);
   const [said, setSaid] = useState<Said | null>(null);
   /**
    * The door answered with an open session that is NOT on this criterion:
@@ -126,7 +135,11 @@ export function CriterionNext({
   const taking = useRef(false);
   const [leaving, setLeaving] = useState(false);
   const pending =
-    run.isPending || create.isPending || createRecord.isPending || leaving;
+    run.isPending ||
+    create.isPending ||
+    createRecord.isPending ||
+    attachRole.isPending ||
+    leaving;
   // The button a person pressed gives way to an answer or to the questions:
   // the keyboard's place moves to what took it, never back to the page's top.
   const box = useRef<HTMLDivElement>(null);
@@ -136,6 +149,12 @@ export function CriterionNext({
     moveFocus.current = false;
     if (!box.current?.contains(document.activeElement)) box.current?.focus();
   }, [said, asking]);
+  const formOpen = asking !== null;
+  useEffect(() => {
+    if (!formOpen) return;
+    onAsking?.(true);
+    return () => onAsking?.(false);
+  }, [formOpen, onAsking]);
 
   if (read.isLoading) return <ResourceRowSkeleton count={1} />;
   if (read.isError || !read.data) {
@@ -150,6 +169,7 @@ export function CriterionNext({
   const { playbooks, subjectId } = read.data;
   const lead = leadPlaybook<Playbook>(playbooks);
   const others = playbooks.filter((p) => p.id !== lead?.id);
+  const passed = passedOver<Playbook>(playbooks);
 
   const say = (outcome: RouteOutcome) => {
     if (outcome.kind !== "said") return;
@@ -177,37 +197,28 @@ export function CriterionNext({
   };
 
   /**
-   * The record the run is about: the one chosen, or a new one made now.
-   * `null` = none yet, and why was said (it waits for approval, or failed).
+   * The record the run is about: the one chosen (given the role first when it
+   * lacks it), or a new one made now. `null` = none yet, and why was said: it
+   * waits for approval, it failed, or the pod says the new one looks like one
+   * that was here, and the person chooses.
    */
   const recordFor = async (
+    playbook: Playbook,
     need: RecordNeed,
     answer: RecordAnswer
-  ): Promise<string | null> => {
-    if ("id" in answer) return answer.id;
-    const name = answer.create;
-    const key = `${need.kind}\n${name}`;
-    const before = made.current.get(key);
-    if (before) return before;
-    try {
-      const out = await createRecord.mutateAsync({
-        profileSlug: need.kind,
-        title: name,
-        ...(need.scope === "workspace"
-          ? { targetWorkspaceId: need.workspaceId }
-          : { homeWorkspaceId: need.workspaceId }),
-      });
-      const id = (out as { entity?: { id?: string } | null }).entity?.id;
-      if (id) {
-        made.current.set(key, id);
-        return id;
-      }
-      const proposalId = (out as { proposalId?: string | null }).proposalId;
+  ): Promise<{ id: string; madeAs?: string } | null> => {
+    if ("id" in answer) return { id: answer.id };
+    const attaching = "attach" in answer;
+    const name = attaching ? answer.name : answer.create;
+    const waits = (
+      key: "route.record.proposed" | "route.record.roleProposed",
+      proposalId?: string | null
+    ) => {
       setAsking(null);
       say({
         kind: "said",
         tone: "wait",
-        message: { key: "route.record.proposed", vars: { name } },
+        message: { key, vars: { name } },
         ...(proposalId
           ? {
               door: {
@@ -217,8 +228,64 @@ export function CriterionNext({
             }
           : {}),
       });
+      return null;
+    };
+    try {
+      if (attaching) {
+        const worn = await attachRole.mutateAsync({
+          entityId: answer.attach,
+          profileSlug: need.kind,
+          workspaceId: need.workspaceId,
+        });
+        return worn.status === "proposed"
+          ? waits(
+              "route.record.roleProposed",
+              (worn as { proposalId?: string | null }).proposalId
+            )
+          : { id: answer.attach };
+      }
+      const out = await createRecord.mutateAsync({
+        profileSlug: need.kind,
+        title: name,
+        ...(need.scope === "workspace"
+          ? { targetWorkspaceId: need.workspaceId }
+          : { homeWorkspaceId: need.workspaceId }),
+      });
+      const id = (out as { entity?: { id?: string } | null }).entity?.id;
+      if (!id) {
+        return waits(
+          "route.record.proposed",
+          (out as { proposalId?: string | null }).proposalId
+        );
+      }
+      // The ones the person was already shown beside it are answered for.
+      const twins = (readDuplicateCheck(out)?.candidates ?? []).filter(
+        (c) =>
+          c.ref === "record" &&
+          !c.sample &&
+          c.id !== id &&
+          !answer.beside.includes(c.id)
+      );
+      if (twins.length === 0) return { id, madeAs: name };
+      setOffer({
+        playbookId: playbook.id,
+        note: { key: "ask.record.madeTwin", name },
+        rows: [
+          { id, title: name, kind: need.kind, made: true },
+          ...twins.map((c) => ({
+            id: c.id,
+            title: c.title ?? name,
+            kind: c.kind,
+            made: false,
+          })),
+        ],
+        pick: null,
+      });
     } catch (err) {
-      const failed = failedOutcome(err, "route.record.failed");
+      const failed = failedOutcome(
+        err,
+        attaching ? "route.record.roleFailed" : "route.record.failed"
+      );
       if (failed.kind === "said") failed.message.vars = { name };
       say(failed);
     }
@@ -232,27 +299,57 @@ export function CriterionNext({
     record?: { need: RecordNeed; answer: RecordAnswer }
   ) =>
     take(async () => {
-      const subject = record
-        ? await recordFor(record.need, record.answer)
-        : playbook.subjectId;
-      if (record && !subject) return null;
-      const answer = await run.mutateAsync({
-        playbookId: playbook.id,
-        trackId: goalId,
-        projectId,
-        goalCriterionKeys: [row.key],
-        ...(playbook.workspaceId ? { workspaceId: playbook.workspaceId } : {}),
-        ...(subject ? { subjectId: subject } : {}),
-        ...(params ? { params } : {}),
-        ...(startAnother ? { startAnother } : {}),
-        reasoning: row.statement,
-      });
+      const about = record
+        ? await recordFor(playbook, record.need, record.answer)
+        : null;
+      if (record && !about) return null;
+      const subject = about?.id ?? playbook.subjectId;
+      // The start did not happen, the record did: said, and chosen next time.
+      const keepMade = () => {
+        if (!record || !about?.madeAs) return;
+        setOffer({
+          playbookId: playbook.id,
+          note: { key: "ask.record.made", name: about.madeAs },
+          rows: [
+            {
+              id: about.id,
+              title: about.madeAs,
+              kind: record.need.kind,
+              made: true,
+            },
+          ],
+          pick: about.id,
+        });
+      };
+      const answer = await run
+        .mutateAsync({
+          playbookId: playbook.id,
+          trackId: goalId,
+          projectId,
+          goalCriterionKeys: [row.key],
+          ...(playbook.workspaceId
+            ? { workspaceId: playbook.workspaceId }
+            : {}),
+          ...(subject ? { subjectId: subject } : {}),
+          ...(params ? { params } : {}),
+          ...(startAnother ? { startAnother } : {}),
+          reasoning: row.statement,
+        })
+        .catch((err: unknown) => {
+          keepMade();
+          throw err;
+        });
       const outcome = runOutcome(playbook.name, answer);
       if (outcome.kind === "go") return outcome.to.id;
+      if (outcome.tone === "fail") keepMade();
       setAsking(null);
       say(outcome);
       if (answer.status === "already_running" && "goalCriteria" in answer) {
-        setAnother(() => () => void start(playbook, params, true, record));
+        const again =
+          record && subject
+            ? { need: record.need, answer: { id: subject } }
+            : undefined;
+        setAnother(() => () => void start(playbook, params, true, again));
       }
       return null;
     }, "route.run.failed");
@@ -322,7 +419,7 @@ export function CriterionNext({
     const need = how.act === "ask" ? recordNeed(how.inputs) : null;
     return need ? (
       <p className="text-foreground/65">
-        {t("goal.next.asksRecord", nounParams(resolveNoun(need.kind)))}
+        {t("goal.next.asksRecord", { ...nounParams(resolveNoun(need.kind)) })}
       </p>
     ) : null;
   };
@@ -373,6 +470,7 @@ export function CriterionNext({
             setAsking(null);
           }}
           quiet={!primary}
+          recordOffer={offer?.playbookId === asking.playbook.id ? offer : null}
         />
         {said && <SaidLine said={said} />}
       </div>
@@ -427,6 +525,14 @@ export function CriterionNext({
           </Button>
         )}
       </div>
+      {passed && (
+        <p className="type-meta text-foreground/65">
+          {t(`goal.next.passed.${passed.what}`, {
+            name: passed.playbook.name,
+            label: passed.label,
+          })}
+        </p>
+      )}
       {said && <SaidLine said={said} />}
       {another && (
         <div className="flex flex-wrap items-center gap-3 type-meta text-foreground/75">

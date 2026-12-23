@@ -78,6 +78,8 @@ export interface CriterionRecord {
   kind: string;
   /** `pod`: shared by every space. `workspace`: kept in the run's space. */
   scope: "pod" | "workspace";
+  /** `kind` is a role: a record that exists can be given it. */
+  role: boolean;
 }
 
 export interface CriterionPlaybook {
@@ -289,6 +291,7 @@ export async function readCriterionPlaybooks(input: {
     return {
       kind,
       scope: known.entityScope === "workspace" ? "workspace" : "pod",
+      role: known.profileKind === "role",
     };
   };
   // The run door takes a subject that is pod-wide or lives in the run's space.

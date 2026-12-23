@@ -62,6 +62,7 @@ import {
   type ProcessMatchLike,
   type RouteOutcome,
   type RecordAnswer,
+  type RecordOffer,
 } from "./routes-model";
 
 const MATCH_DEBOUNCE_MS = 250;
@@ -706,6 +707,7 @@ export function ProcessAskForm({
   onSubmit,
   onBack: back,
   quiet = false,
+  recordOffer = null,
 }: {
   name: string;
   inputs: ProcessInput[];
@@ -715,10 +717,16 @@ export function ProcessAskForm({
   onBack: () => void;
   /** The page's one filled button is elsewhere. */
   quiet?: boolean;
+  /** What the last try left of the record field: put first, and said. */
+  recordOffer?: RecordOffer | null;
 }) {
   const t = useT(COMMAND_BAR_CATALOGS);
   const [values, setValues] = useState<Record<string, unknown>>({});
   const [record, setRecord] = useState<RecordAnswer | null>(null);
+  useEffect(() => {
+    if (recordOffer)
+      setRecord(recordOffer.pick ? { id: recordOffer.pick } : null);
+  }, [recordOffer]);
   const set = (input: string, value: unknown) =>
     setValues((v) => ({ ...v, [input]: value }));
   const ready = inputs.every(
@@ -763,8 +771,9 @@ export function ProcessAskForm({
       {inputs.map((i, idx) =>
         i.field === "record" && i.record ? (
           <RecordField
-            key={i.name}
+            key={`${i.name}${recordOffer?.rows[0]?.id ?? ""}`}
             need={i.record}
+            offer={recordOffer}
             value={record}
             onChange={setRecord}
             autoFocus={idx === 0}

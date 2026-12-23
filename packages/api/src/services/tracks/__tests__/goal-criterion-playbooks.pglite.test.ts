@@ -246,8 +246,16 @@ describe("tracks.criterionPlaybooks", () => {
     const id = await goal("Visits happen.", { playbookId: template });
     const read = (await ask(OWNER, id)).playbooks;
     expect(read.map((p) => [p.name, p.blocked, p.record])).toEqual([
-      ["Visit a house", "record", { kind: "house", scope: "workspace" }],
-      ["Greet a visitor", "record", { kind: "visitor", scope: "pod" }],
+      [
+        "Visit a house",
+        "record",
+        { kind: "house", scope: "workspace", role: false },
+      ],
+      [
+        "Greet a visitor",
+        "record",
+        { kind: "visitor", scope: "pod", role: false },
+      ],
       ["Repair that house", "record", null],
     ]);
     // Who may not start there is told that, not asked for a record.

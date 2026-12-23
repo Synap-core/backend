@@ -12,6 +12,7 @@ import type { GoalCriterionRow } from "@synap-core/types/goal";
 import type { GoalCriterionServer } from "@synap-core/types/units";
 import {
   processAct,
+  unaskableInput,
   type RecordNeed,
   type ProcessInput,
   type ProcessMatchLike,
@@ -125,6 +126,23 @@ export function playbookMove(p: CriterionPlaybookLike): PlaybookMove {
       ...(how.act === "ask" ? how.inputs : []),
     ],
   };
+}
+
+/**
+ * The playbook this page has to pass over because it asks for something its
+ * form cannot give yet, with what that is: the first one the pod puts before
+ * the lead (any, when none leads). Said on the page, never only left out.
+ */
+export function passedOver<P extends CriterionPlaybookLike>(
+  playbooks: readonly P[]
+): { playbook: P; label: string; what: "record" | "secret" } | null {
+  for (const playbook of playbooks) {
+    const how = playbookMove(playbook);
+    if (how.act !== "blocked") return null;
+    const input = how.why === "input" ? unaskableInput(playbook.params) : null;
+    if (input) return { playbook, ...input };
+  }
+  return null;
 }
 
 /**
