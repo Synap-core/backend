@@ -19,12 +19,17 @@ import {
   orderedRoles,
 } from "../../../_lib/access/roles";
 
-export function useRolesData(opts: { people?: boolean } = {}) {
+export function useRolesData(
+  opts: { people?: boolean; enabled?: boolean } = {}
+) {
+  const enabled = opts.enabled !== false;
   const stored = trpc.grantRoles.list.useQuery(undefined, {
     staleTime: 30_000,
+    enabled,
   });
   const held = trpc.grantRoles.holders.useQuery(undefined, {
     staleTime: 30_000,
+    enabled,
   });
   const members = trpc.workspaces.listPodMembers.useQuery(undefined, {
     staleTime: 60_000,

@@ -16,6 +16,9 @@ import {
   accessLevelMark,
   accessMatrix,
   areaLevelLabel,
+  areaLevelsOfPermissions,
+  memberRolePermissions,
+  MEMBER_ROLES,
   whoCan,
   withinSpace,
   type AccessAreaId,
@@ -23,13 +26,24 @@ import {
   type AccessMatrixCell,
   type AccessMatrixHolder,
   type AreaLevel,
+  type GrantRole,
   type HolderKind,
   type WhoCanQuery,
   type WhoCanRow,
 } from "@synap-core/types/grants";
-import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
+import {
+  resolveMemberRoleLabel,
+  resolveObjectNounPlural,
+} from "@synap-core/types/vocabulary";
 import type { Locale, TFunction } from "@synap-core/types/i18n";
 import { agentHref, computerHref, navHref } from "../../../../lib/console-nav";
+import {
+  roleHref,
+  roleLevels,
+  roleName,
+  type RoleHoldState,
+  type RolesT,
+} from "../../../_lib/access/roles";
 import { appHref } from "../../applications/_lib/app-inventory";
 import type { en } from "./copy";
 
@@ -43,6 +57,14 @@ export const TYPE_PARAM = "type";
 export const LEVEL_PARAM = "level";
 export const ASK_PARAM = "ask";
 export const SPACE_PARAM = "space";
+export const GROUP_PARAM = "group";
+
+/** How the grid's rows are grouped (`?group=role`; Type is the default). */
+export type GroupBy = "type" | "role";
+
+export function groupByOf(raw: string | null): GroupBy {
+  return raw === "role" ? "role" : "type";
+}
 
 /** Groups that open folded (design 4A: Keys and Members start folded). */
 export const FOLDED_AT_START: readonly HolderKind[] = ["key", "member"];
@@ -166,15 +188,35 @@ export interface AccessGridRow {
   readonly key: string;
   readonly isGroup: boolean;
   readonly expanded?: boolean;
-  /** 1 = a type's group, 2 = a holder, 3 = an agent under its computer. */
+  /** 1 = a group, 2 = a holder or a role, 3 = an agent under its computer. */
   readonly level: 1 | 2 | 3;
-  readonly kind: HolderKind;
+  /** The holder's type; null on a role's row. */
+  readonly kind: HolderKind | null;
   /** The group's words, or the holder's name (content, as written). */
   readonly label: string;
   /** Groups: how many holders it holds. */
   readonly count: number;
   readonly holder: AccessMatrixHolder | null;
   readonly cells: Readonly<Record<AccessAreaId, AccessMatrixCell>> | null;
+  /** A role's row: what the role allows, drawn in its cells, and its door. */
+  readonly role?: RoleLine | null;
+  /**
+   * A holder that moved from its role: how, and the areas whose cell differs
+   * from the role's (empty = the difference is where it applies).
+   */
+  readonly differs?: {
+    readonly state: Exclude<RoleHoldState, "holds">;
+    readonly areas: readonly AccessAreaId[];
+  } | null;
+}
+
+export interface RoleLine {
+  /** Null = the role's levels are not one set (or could not be read). */
+  readonly levels: Readonly<Record<AccessAreaId, AreaLevel>> | null;
+  /** The role's page, or People for a person's role; null = none. */
+  readonly href: string | null;
+  readonly line?: string;
+  readonly tag?: string | null;
 }
 
 export const groupKey = (kind: HolderKind) => `group:${kind}`;
@@ -220,14 +262,256 @@ export function gridRows(
   return rows;
 }
 
-export function toggleFolded(
-  folded: ReadonlySet<HolderKind>,
-  kind: HolderKind
-): Set<HolderKind> {
+export function toggleFolded<K>(folded: ReadonlySet<K>, key: K): Set<K> {
   const next = new Set(folded);
-  if (next.has(kind)) next.delete(kind);
-  else next.add(kind);
+  if (next.has(key)) next.delete(key);
+  else next.add(key);
   return next;
+}
+
+// ─── Grouped by role ─────────────────────────────────────────────────────
+
+/** The role `access.list` names beside a holder (never derived here). */
+export type HolderRole =
+  | {
+      readonly source: "grant";
+      readonly id: string;
+      readonly name: string;
+      readonly state: RoleHoldState;
+    }
+  | { readonly source: "pod"; readonly role: string }
+  | { readonly source: "space"; readonly role: string };
+
+export type RoledHolder = AccessMatrixHolder & {
+  readonly role?: HolderRole | null;
+};
+
+export interface RoleGroup<
+  H extends RoledHolder = RoledHolder,
+> extends RoleLine {
+  readonly key: string;
+  readonly label: string;
+  readonly holders: readonly H[];
+}
+
+const NO_ROLE_KEY = "role:none";
+
+/** A person's role, highest first (the pod's own, then a space's). */
+const PEOPLE_ORDER: readonly string[] = [
+  "pod:owner",
+  "pod:admin",
+  ...MEMBER_ROLES.map((r) => `space:${r}`),
+  "pod:member",
+];
+
+/** The pod's owner and admins hold everything (`memberGrantsOf`). */
+const POD_ADMIN_ROLES: readonly string[] = ["owner", "admin"];
+
+function personRoleLevels(role: {
+  source: "pod" | "space";
+  role: string;
+}): Record<AccessAreaId, AreaLevel> | null {
+  if (role.source === "pod")
+    return POD_ADMIN_ROLES.includes(role.role)
+      ? areaLevelsOfPermissions(["*"])
+      : null;
+  return MEMBER_ROLES.some((r) => r === role.role)
+    ? areaLevelsOfPermissions(memberRolePermissions(role.role))
+    : null;
+}
+
+function personRoleWord(
+  t: WhoCanT,
+  role: { source: "pod" | "space"; role: string },
+  spaceChosen: boolean,
+  locale?: Locale
+): string {
+  if (role.source === "pod" && role.role === "member")
+    return t("role.podMember");
+  const word = resolveMemberRoleLabel(role.role, locale);
+  // With a space chosen, "Owner" alone would read as the space's owner.
+  return role.source === "pod" && spaceChosen
+    ? t("role.ofPod", { role: word })
+    : word;
+}
+
+/**
+ * The holders under the role each one holds: grant roles first (in `roles`'
+ * order: built-in, then custom), then people's roles, then "No role". Only
+ * roles someone here holds.
+ */
+export function roleGroups<H extends RoledHolder>(
+  t: WhoCanT,
+  tr: RolesT,
+  holders: readonly H[],
+  roles: readonly GrantRole[],
+  opts: { readonly spaceChosen: boolean; readonly locale?: Locale }
+): RoleGroup<H>[] {
+  const groups = new Map<string, RoleGroup<H> & { holders: H[] }>();
+  const rank = new Map<string, number>();
+  for (const h of holders) {
+    const role = h.role ?? null;
+    const key = !role
+      ? NO_ROLE_KEY
+      : role.source === "grant"
+        ? `role:grant:${role.id}`
+        : `role:${role.source}:${role.role}`;
+    let group = groups.get(key);
+    if (!group) {
+      if (!role) {
+        group = {
+          key,
+          label: t("role.none"),
+          levels: null,
+          href: null,
+          holders: [],
+        };
+        rank.set(key, 3);
+      } else if (role.source === "grant") {
+        const at = roles.findIndex((r) => r.id === role.id);
+        const def = at === -1 ? null : roles[at]!;
+        group = {
+          key,
+          label: def ? roleName(tr, def) : role.name,
+          levels: def ? roleLevels(def) : null,
+          href: def ? roleHref(def.id) : null,
+          holders: [],
+        };
+        rank.set(key, def ? at / (roles.length + 1) : 1);
+      } else {
+        group = {
+          key,
+          label: personRoleWord(t, role, opts.spaceChosen, opts.locale),
+          levels: personRoleLevels(role),
+          href: navHref("members"),
+          holders: [],
+        };
+        const at = PEOPLE_ORDER.indexOf(`${role.source}:${role.role}`);
+        rank.set(key, 2 + (at === -1 ? 0.99 : at / 100));
+      }
+      groups.set(key, group);
+    }
+    group.holders.push(h);
+  }
+  return [...groups.values()]
+    .sort(
+      (a, b) =>
+        rank.get(a.key)! - rank.get(b.key)! || a.label.localeCompare(b.label)
+    )
+    .map((g) => ({
+      ...g,
+      holders: g.holders.sort(
+        (a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)
+      ),
+    }));
+}
+
+function differsFrom(
+  h: RoledHolder,
+  cells: Record<AccessAreaId, AccessMatrixCell>,
+  levels: RoleLine["levels"]
+): AccessGridRow["differs"] {
+  if (h.role?.source !== "grant" || h.role.state === "holds") return null;
+  return {
+    state: h.role.state,
+    areas: levels
+      ? ACCESS_AREAS.map((a) => a.id).filter((id) => {
+          const cell = cells[id];
+          return !cell.unread && cell.level !== levels[id];
+        })
+      : [],
+  };
+}
+
+/** Role mode's rows: a role's row carrying its levels, its holders under it. */
+export function roleRows(
+  groups: readonly RoleGroup[],
+  folded: ReadonlySet<string>
+): AccessGridRow[] {
+  const rows: AccessGridRow[] = [];
+  for (const g of groups) {
+    const open = !folded.has(g.key);
+    rows.push({
+      key: g.key,
+      isGroup: true,
+      expanded: open,
+      level: 1,
+      kind: null,
+      label: g.label,
+      count: g.holders.length,
+      holder: null,
+      cells: null,
+      role: { levels: g.levels, href: g.href },
+    });
+    if (!open) continue;
+    // The shared matrix's cells (an unread area stays unread).
+    const cellsOf = new Map(
+      accessMatrix(g.holders)
+        .groups.flatMap((k) => k.rows)
+        .map((r) => [r.holder, r.cells] as const)
+    );
+    for (const h of g.holders) {
+      const cells = cellsOf.get(h)!;
+      rows.push({
+        key: `${h.kind}:${h.id}`,
+        isGroup: false,
+        level: 2,
+        kind: h.kind,
+        label: h.name,
+        count: 0,
+        holder: h,
+        cells,
+        differs: differsFrom(h, cells, g.levels),
+      });
+    }
+  }
+  return rows;
+}
+
+/** A section of the Roles page: its roles, one row each. */
+export interface RoleSection {
+  readonly key: string;
+  readonly label: string;
+  readonly roles: readonly (RoleLine & {
+    readonly key: string;
+    readonly name: string;
+  })[];
+}
+
+/** The Roles page's rows: the same grid, role rows only, under its sections. */
+export function roleOnlyRows(
+  sections: readonly RoleSection[],
+  folded: ReadonlySet<string>
+): AccessGridRow[] {
+  return sections.flatMap((s): AccessGridRow[] => {
+    if (s.roles.length === 0) return [];
+    const open = !folded.has(s.key);
+    const head: AccessGridRow = {
+      key: s.key,
+      isGroup: true,
+      expanded: open,
+      level: 1,
+      kind: null,
+      label: s.label,
+      count: s.roles.length,
+      holder: null,
+      cells: null,
+    };
+    return [
+      head,
+      ...(open ? s.roles : []).map(({ key, name, ...role }): AccessGridRow => ({
+        key,
+        isGroup: false,
+        level: 2,
+        kind: null,
+        label: name,
+        count: 0,
+        holder: null,
+        cells: null,
+        role,
+      })),
+    ];
+  });
 }
 
 /** An area's name (the panel's catalog), passed in by the page. */
