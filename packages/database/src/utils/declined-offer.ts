@@ -92,7 +92,7 @@ export function declinedDataSql(): SQL {
  */
 export function standsDeclinedSql(): SQL<boolean> {
   return sql<boolean>`COALESCE(${proposals.status} = ${ProposalStatus.REJECTED} AND ${proposals.reviewedBy} IS NOT NULL AND CASE
-    WHEN ${proposals.data} ->> ${DECLINED_STATE_KEY}::text IS NOT NULL
+    WHEN ${proposals.data} ->> ${DECLINED_STATE_KEY}::text = 'x'
       THEN ${proposals.data} ->> ${DECLINED_STATE_KEY}::text = ${thingStateSql(cardSubjectSql)}
     ELSE (SELECT GREATEST(e.updated_at, (SELECT max(f.updated_at) FROM ${entityFacets} f WHERE f.entity_id = e.id)) <= ${proposals.reviewedAt}
             FROM ${entities} e WHERE e.id = ${uuidFromTextSql(cardSubjectSql)})
