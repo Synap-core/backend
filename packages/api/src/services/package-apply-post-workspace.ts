@@ -838,7 +838,10 @@ export async function applyPackagePostWorkspace(
             // no package identity says what was given before. Else only what
             // this update adds: one a person took away stays away.
             const owed =
-              !packageSlug || !!readMarketSource(existing.metadata)?.grantsOwed;
+              !packageSlug ||
+              !!readMarketSource(
+                existing.metadata as Record<string, unknown> | null
+              )?.grantsOwed;
             if (owed) await wireGrants(existing.id, governanceGrantsOf(p));
             // A re-install / version update REACHES the reused row: converge its
             // managed fields to this definition (3-way merge; owner edits are

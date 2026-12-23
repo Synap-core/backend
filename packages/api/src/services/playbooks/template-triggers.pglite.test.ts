@@ -281,6 +281,64 @@ describe("an update of what starts a playbook", () => {
     expect((await plan(id, at("0 11 * * *"))).asks).toBeDefined();
   });
 
+  it("a zone the pod's save kept is no edit: the new hour comes, in that zone", async () => {
+    const { id } = await installed();
+    await q(
+      `update playbooks set subject_profile = jsonb_set(subject_profile, '{activators,0,timezone}', '"UTC"')`
+    );
+    const p = await plan(id);
+    expect(p.applied.sort()).toEqual(["description", "subjectProfile"]);
+    expect(p.ownerOwned).toEqual([]);
+    expect(p.asks).toBeUndefined();
+    expect(p.patch.subjectProfile).toMatchObject({
+      activators: [{ cron: "0 10 * * *", timezone: "UTC" }],
+    });
+    // Paused by a person: asked, like any other.
+    await q(
+      `update skills set metadata = jsonb_set(metadata, '{rule,draft}', 'true')`
+    );
+    expect((await plan(id)).asks).toMatchObject({ label: LABEL });
+  });
+
+  it("nor is a status field it kept", async () => {
+    const { id } = await installed();
+    const lead = (cron: string) => ({
+      ...at(cron, { status: "outreach" }),
+      subjectProfile: { profileSlug: "lead" },
+    });
+    const { subjectProfile } = projectPlaybookDefinition(
+      lead("0 9 * * *")
+    ) as Record<string, unknown>;
+    await q(
+      `update playbooks set subject_profile = $1::jsonb || '{"statusProperty":"leadStage"}'::jsonb,
+         metadata = jsonb_set(metadata, '{marketSource,baseline,subjectProfile}', $1::jsonb)`,
+      [JSON.stringify(subjectProfile)]
+    );
+    const p = await plan(id, lead("0 10 * * *"));
+    expect(p.applied).toEqual(["subjectProfile"]);
+    expect(p.patch.subjectProfile).toMatchObject({
+      statusProperty: "leadStage",
+    });
+  });
+
+  it("a person changed the hour in the playbook: asked, and only when the template's changed", async () => {
+    const { id } = await installed();
+    await q(
+      `update playbooks set subject_profile = jsonb_set(subject_profile, '{activators,0,cron}', '"0 18 * * *"')`
+    );
+    const words = { ...V1, description: "New words" };
+    expect((await plan(id, words)).asks).toBeUndefined();
+    const p = await plan(id);
+    expect(p.applied).toEqual(["description"]);
+    expect(p.asks).toMatchObject({ label: LABEL });
+    await answer({ playbooks: [V2] }, true);
+    const yes = await plan(id);
+    expect(yes.takesTriggers).toBe(true);
+    expect(yes.patch.subjectProfile).toMatchObject({
+      activators: [{ cron: "0 10 * * *" }],
+    });
+  });
+
   it("one the template declares born paused is not a person's pause", async () => {
     const { id } = await installed();
     await q(

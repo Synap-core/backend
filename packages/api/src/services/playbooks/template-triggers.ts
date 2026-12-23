@@ -1,6 +1,6 @@
 /**
  * What starts a template's playbook, when a template update changes it and a
- * person changed, paused or deleted the automation behind it. Theirs wins: the
+ * person changed it, or paused or deleted the automation behind it. Theirs wins: the
  * update keeps it and offers the template's with an unticked box.
  *
  * Kept as ONE field of the playbook (`subjectProfile`), not rule by rule: a
@@ -27,6 +27,7 @@ import {
 } from "./playbook-activators.js";
 import {
   planPlaybookReconcile,
+  readMarketSource,
   type PlaybookReconcilePlan,
 } from "./playbook-market-source.js";
 
@@ -84,13 +85,27 @@ export type InstalledPlaybookPlan = PlaybookReconcilePlan & {
 
 /** The ONE plan of an installed playbook: the preview, the boxes, the writes. */
 export async function planInstalledPlaybook(
-  args: Omit<Parameters<typeof planPlaybookReconcile>[0], "keepTriggers">
+  args: Omit<
+    Parameters<typeof planPlaybookReconcile>[0],
+    "keepTriggers" | "takeTriggers"
+  >
 ): Promise<InstalledPlaybookPlan> {
   const plan = planPlaybookReconcile(args);
-  if (!("subjectProfile" in plan.patch)) return plan;
-  const answer = startsPrint(plan.patch.subjectProfile);
+  // Edited in the playbook itself: the merge keeps it, and the template's is
+  // offered when it changed too.
+  const edited = plan.ownerOwned.includes("subjectProfile");
+  const taken = edited
+    ? planPlaybookReconcile({ ...args, takeTriggers: true })
+    : plan;
+  if (!("subjectProfile" in taken.patch)) return plan;
+  const answer = startsPrint(taken.patch.subjectProfile);
   if (answer === startsPrint(args.row.subjectProfile)) return plan;
-  if (!(await startsAreTheirs(args.row))) return plan;
+  if (edited) {
+    const before = readMarketSource(
+      args.row.metadata as Record<string, unknown> | null
+    )?.baseline.subjectProfile;
+    if (answer === startsPrint(before)) return plan;
+  } else if (!(await startsAreTheirs(args.row))) return plan;
 
   const name = (args.templateElement as { name?: string }).name ?? "";
   const key = templateItemKey.trigger(name);
@@ -103,7 +118,7 @@ export async function planInstalledPlaybook(
         .limit(1)
     : [];
   const given = ws?.settings?.templateGiven?.[args.packageSlug]?.given;
-  if (given?.[key] === answer) return { ...plan, takesTriggers: true };
+  if (given?.[key] === answer) return { ...taken, takesTriggers: true };
   return {
     ...planPlaybookReconcile({ ...args, keepTriggers: true }),
     asks: {
