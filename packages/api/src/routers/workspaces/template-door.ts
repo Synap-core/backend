@@ -80,6 +80,7 @@ export interface TrpcTemplateApplyInput {
   identity: ApplyTemplateInput["identity"];
   catalogVersion?: ApplyTemplateInput["catalogVersion"];
   sentDefinition?: ApplyTemplateInput["sentDefinition"];
+  itemChoicesMade?: ApplyTemplateInput["itemChoicesMade"];
   /** Written into the space's settings only where the key is absent. */
   settingsFill?: Record<string, unknown>;
   /** Written into a space built just now (absent keys only, like above). */
@@ -285,6 +286,7 @@ export async function applyTemplateForTrpc(
       identity,
       catalogVersion: input.catalogVersion,
       sentDefinition: input.sentDefinition,
+      itemChoicesMade: input.itemChoicesMade,
       onProgress: (step, pct, label) =>
         emitChatEvent({
           event: "workspace:creation_progress",

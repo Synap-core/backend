@@ -195,6 +195,23 @@ export async function createEntityData(
     // `workspaceId` (that is a rung-1 placement pin and would workspace-pin
     // pod-scope kinds — the four-door bug).
     const profileSlug: string = args.profileSlug;
+    // A decision from the person's answer: proposed with their words, for
+    // their one tap (`cited-answer.ts`).
+    let properties = args.properties;
+    if (args.fromAnswer) {
+      const { citedAnswerProperties, refuseCitedAnswer } =
+        await import("../../../services/decisions/cited-answer.js");
+      const cited =
+        profileSlug === "decision"
+          ? await citedAnswerProperties({
+              userId,
+              agentUserId,
+              fromAnswer: args.fromAnswer,
+            })
+          : refuseCitedAnswer("FROM_ANSWER_INVALID");
+      if (cited.status === "refused") return { ...cited };
+      properties = { ...args.properties, ...cited.properties };
+    }
     const result = await lensCaller.entities.createEntity({
       userId,
       profileSlug,
@@ -206,7 +223,7 @@ export async function createEntityData(
       // SEND it, so an agent had to make a second create_document call and
       // wire it up by hand. Forwarded here = long-text → document in ONE call.
       ...(args.content ? { content: args.content } : {}),
-      properties: args.properties,
+      properties,
       // A project-pinned MCP URL (?projectId=) auto-injects args.projectId, so
       // entities the agent creates are filed into its project focus.
       ...(args.projectId ? { projectId: args.projectId } : {}),

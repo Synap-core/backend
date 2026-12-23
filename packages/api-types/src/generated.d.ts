@@ -5718,6 +5718,18 @@ export interface TemplateState {
 	 */
 	needsSetup?: string[];
 	packs?: TemplatePackEntry[];
+	/** The template built this space (a space it only adopted says nothing). */
+	builtByTemplate?: true;
+	/**
+	 * Choices of an update the person left unticked (`name:<what>:<row id>`):
+	 * offered again, never ticked for them.
+	 */
+	declinedItems?: string[];
+	/**
+	 * The name the template last gave this space (`template-item-name.ts`).
+	 * A space whose name differs from it was renamed by a person.
+	 */
+	nameFromTemplate?: string;
 	/**
 	 * The template data changes (conversion opKeys) the last stamp is HELD for
 	 * (TEMPLATE-LIFECYCLE Contract C): layer 1 and layer 2 converged, but a
@@ -17276,6 +17288,15 @@ export interface CapabilityActionChanges {
 	removed: string[];
 	breaking: CapabilityActionBreak[];
 }
+/** One change of a space update the person takes or leaves (a tick box). */
+export interface PackageUpdateItemChoice {
+	/** Sent back in `acceptItems` when ticked. */
+	id: string;
+	label: string;
+	note?: string;
+	/** Start ticked: the template named it and nobody changed it since. */
+	suggested: boolean;
+}
 /** `GET /package-updates/:slug` / `packageUpdates.get`. */
 export interface PackageUpdatePlan {
 	slug: string;
@@ -17316,6 +17337,22 @@ export interface PackageUpdatePlan {
 		items: PackageDataChange[];
 		needsPodAdmin: boolean;
 	};
+	/**
+	 * Space template only: what the update changes on each space that holds it
+	 * (added, renamed, updated, and the person's own edits it keeps), the same
+	 * lines an agent's request shows. A space that could not be read says so in
+	 * its lines, never an empty list.
+	 */
+	spaces?: Array<{
+		changes: ProposalReviewChange[];
+		/**
+		 * Changes to what the space already holds (a new name), each the person's
+		 * to take: written only when its id is sent in `acceptItems`.
+		 */
+		choices?: PackageUpdateItemChoice[];
+		name: string;
+		workspaceId: string;
+	}>;
 	/**
 	 * The choice the pod recommends per `both` field, keyed `<rowId>:<field>`:
 	 * `catalog` when the pod's edit is already inside the catalog's text,
@@ -18345,6 +18382,34 @@ export interface PropertyTargetResolutionReport {
 		reason: PropertyTargetUnresolvedReason;
 	}>;
 }
+/** One name the template changed: a choice for the person, or theirs, kept. */
+export interface TemplateNameChange {
+	/** `name:<what>:<row id>`: what the person ticks. */
+	id: string;
+	rowId: string;
+	what: "kind" | "playbook" | "space" | "view";
+	/** The kind's slug; the view's or playbook's template name; the space's id. */
+	key: string;
+	from: string;
+	to: string;
+	/**
+	 *   offered — the person may take it. Nothing writes it untaken;
+	 *   yours   — the person's own name, kept;
+	 *   taken   — something else here already has the new name, kept.
+	 */
+	outcome: "offered" | "taken" | "yours";
+	/**
+	 * The template CREATED the row, nobody changed its name since and nobody
+	 * said no before: the page may offer it ticked. False when that cannot be
+	 * told (a row older than the stamps, one the template only adopted), or when
+	 * other spaces use the kind.
+	 */
+	suggested: boolean;
+	/** The person left this unticked in an earlier update. */
+	declined?: true;
+	/** A kind other spaces use too: how many. */
+	otherSpaces?: number;
+}
 /**
  * INSTALL LAYER — one axis of "did this install fully land?".
  *
@@ -18388,6 +18453,11 @@ export interface ReconcileReport {
 	settings: {
 		merged: string[];
 	};
+	/**
+	 * Names the template changed, for the person to take (`template-names.ts`).
+	 * This pass writes none of them, accepted or not.
+	 */
+	names?: TemplateNameChange[];
 	/**
 	 * The space brief's three-way convergence (`settings.onboarding`). Absent
 	 * when this reconcile does not own the brief (no identity: a compose
@@ -21172,6 +21242,67 @@ declare const OperationalEventTypes: {
 			readonly type: "focus_session";
 		};
 		readonly type: "focus_session.agent_handed.completed";
+		readonly waitable: true;
+	};
+	readonly FOCUS_SESSION_BLOCKED: {
+		readonly class: "fact";
+		readonly description: "Something stopped a session: what, why, the fix and who can lift it.";
+		readonly domain: "Focus sessions";
+		readonly label: "Session blocked";
+		readonly payload: import("zod").ZodObject<{
+			agentUserId: import("zod").ZodNullable<import("zod").ZodString>;
+			blockId: import("zod").ZodString;
+			fix: import("zod").ZodNullable<import("zod").ZodObject<{
+				door: import("zod").ZodString;
+				label: import("zod").ZodString;
+			}, import("zod/v4/core").$strip>>;
+			liftedBy: import("zod").ZodString;
+			openedAt: import("zod").ZodString;
+			sessionId: import("zod").ZodString;
+			what: import("zod").ZodString;
+			why: import("zod").ZodUnion<readonly [
+				import("zod").ZodObject<{
+					code: import("zod").ZodString;
+				}, import("zod/v4/core").$strip>,
+				import("zod").ZodObject<{
+					reason: import("zod").ZodString;
+				}, import("zod/v4/core").$strip>
+			]>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "focus_session.blocked.completed";
+		readonly waitable: true;
+	};
+	readonly FOCUS_SESSION_BLOCK_LIFTED: {
+		readonly class: "fact";
+		readonly description: "What stopped a session no longer holds, and how it ended.";
+		readonly domain: "Focus sessions";
+		readonly label: "Block lifted";
+		readonly payload: import("zod").ZodObject<{
+			blockId: import("zod").ZodString;
+			cause: import("zod").ZodEnum<{
+				cleared_by_fact: "cleared_by_fact";
+				door_used: "door_used";
+				handed_elsewhere: "handed_elsewhere";
+				run_done: "run_done";
+				run_started: "run_started";
+				session_ended: "session_ended";
+			}>;
+			liftedAt: import("zod").ZodString;
+			sessionId: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "focus_session.block_lifted.completed";
 		readonly waitable: true;
 	};
 	readonly FOCUS_SESSION_CAPABILITY_GRANTED: {
@@ -29274,6 +29405,24 @@ export interface InboundWebhookSource {
 	inboundPath: string;
 	/** The full payload URL, or null when the pod has no `PUBLIC_URL`. */
 	inboundUrl: string | null;
+}
+export type InboundDeliveryState = "delivered" | "failed" | "nothing_reacted" | "retrying";
+/** The keyset of the last row read: its arrival (full precision) and id. */
+export interface InboundDeliveriesCursor {
+	at: string;
+	id: string;
+}
+export interface InboundDeliveryItem {
+	id: string;
+	/** The sender's event type (`push`), or null when it sent none. */
+	event: string | null;
+	deliveryId: string | null;
+	receivedAt: Date;
+	state: InboundDeliveryState;
+	attempts: number;
+	lastError: string | null;
+	/** When the sweeper tries again; only while `retrying`. */
+	nextTryAt: Date | null;
 }
 export interface PromoteDocumentVersionResult {
 	documentId: string;
@@ -37707,6 +37856,10 @@ export interface ReimportChangedRow extends ReimportRow {
 	/** Why some or all of it is not written. */
 	reason?: string;
 }
+export interface ReimportMovedRow extends ReimportRow {
+	/** The path the file was imported from before. */
+	from: string;
+}
 /** What the reviewer is shown about a re-run (proposal `data.reimport`). */
 export interface ReimportSummary {
 	provider: string;
@@ -37728,9 +37881,7 @@ export interface ReimportSummary {
 		changed: ReimportChangedRow[];
 		deletedInPod: ReimportRow[];
 		missing: ReimportRow[];
-		moved: Array<ReimportRow & {
-			from: string;
-		}>;
+		moved: ReimportMovedRow[];
 	};
 }
 export interface ImportIdentityDecision {
@@ -41806,6 +41957,46 @@ export type StartStageSessionResult = ({
 	reviewUrl?: string;
 	stageKey: string | null;
 })) & StageSessionDomainOutcome;
+/**
+ * Why a playbook cannot start from this goal, or `null` when it can:
+ *   record     it works on a record this goal does not name;
+ *   no_space   nothing says which space it would run in (a pod-wide playbook,
+ *              a project in no space);
+ *   no_access  the reader may not write in the space it would run in.
+ */
+export type CriterionPlaybookBlock = "no_access" | "no_space" | "record";
+export interface CriterionPlaybook {
+	id: string;
+	name: string;
+	/** When to use it, in its author's words. */
+	description: string | null;
+	why: "declared" | "goal" | "suggested";
+	/** Its declared params: what a start must answer. */
+	params: unknown;
+	/** The space a start from here lands in. */
+	workspaceId: string | null;
+	/** The record a start from here is about: the goal's subject, where it fits. */
+	subjectId: string | null;
+	blocked: CriterionPlaybookBlock | null;
+	/**
+	 * The READER's own runs of it (sessions are owner-private): ended, and of
+	 * those the ones somebody or something graded, a goal's check included.
+	 */
+	runs: {
+		checked: number;
+		ended: number;
+	};
+}
+export interface CriterionPlaybooks {
+	criterionKey: string;
+	playbooks: CriterionPlaybook[];
+	/**
+	 * The goal's subject (its project's), for a session started with no
+	 * playbook. That start is always open to who can read the goal: a session is
+	 * their own, placed in the goal's space only where they may write.
+	 */
+	subjectId: string | null;
+}
 export type ChangeTrackParticipantsResult = {
 	participants: TrackParticipant[];
 	status: "updated";
@@ -62461,6 +62652,22 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				workspaceId: string | null;
 			}, "secret" | "secretRef">[];
 		}>;
+		adminListInboundDeliveries: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				cursor?: {
+					at: string;
+					id: string;
+				} | undefined;
+				id: string;
+				limit?: number | undefined;
+				workspaceId: string;
+			};
+			meta: object;
+			output: {
+				nextCursor: InboundDeliveriesCursor | null;
+				rows: InboundDeliveryItem[];
+			};
+		}>;
 		adminListInboundSources: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				workspaceId: string;
@@ -66995,6 +67202,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		applyUpdate: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				acceptDataChanges?: string[] | undefined;
+				acceptItems?: string[] | undefined;
 				choices?: Record<string, "catalog" | "combine" | "mine" | {
 					value: unknown;
 				}> | undefined;
@@ -79306,6 +79514,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: "exists" | "started";
 				track: TrackView;
 			};
+		}>;
+		criterionPlaybooks: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				criterionKey: string;
+				id: string;
+			};
+			meta: object;
+			output: CriterionPlaybooks;
 		}>;
 		get: import("@trpc/server").TRPCQueryProcedure<{
 			input: {

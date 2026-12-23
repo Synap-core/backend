@@ -112,6 +112,18 @@ export interface TemplateState {
    */
   needsSetup?: string[];
   packs?: TemplatePackEntry[];
+  /** The template built this space (a space it only adopted says nothing). */
+  builtByTemplate?: true;
+  /**
+   * Choices of an update the person left unticked (`name:<what>:<row id>`):
+   * offered again, never ticked for them.
+   */
+  declinedItems?: string[];
+  /**
+   * The name the template last gave this space (`template-item-name.ts`).
+   * A space whose name differs from it was renamed by a person.
+   */
+  nameFromTemplate?: string;
   /**
    * The template data changes (conversion opKeys) the last stamp is HELD for
    * (TEMPLATE-LIFECYCLE Contract C): layer 1 and layer 2 converged, but a

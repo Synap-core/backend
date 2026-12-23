@@ -5,7 +5,7 @@
     "packages/types/src/fact-catalog (payload schemas)",
     "packages/types/src/events/unified.ts (naming grammar)"
   ],
-  "eventCount": 187,
+  "eventCount": 189,
   "events": [
     {
       "key": "ENTITY_CREATED",
@@ -2641,6 +2641,111 @@
           "personAskOpen",
           "endedAt"
         ],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "FOCUS_SESSION_BLOCKED",
+      "type": "focus_session.blocked.completed",
+      "label": "Session blocked",
+      "domain": "Focus sessions",
+      "description": "Something stopped a session: what, why, the fix and who can lift it.",
+      "subject": { "type": "focus_session", "id": "the session" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": true,
+      "filterKeys": [
+        "agentUserId",
+        "blockId",
+        "liftedBy",
+        "openedAt",
+        "sessionId",
+        "what"
+      ],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": { "type": "string" },
+          "blockId": { "type": "string" },
+          "what": { "type": "string" },
+          "why": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": { "code": { "type": "string" } },
+                "required": ["code"]
+              },
+              {
+                "type": "object",
+                "properties": { "reason": { "type": "string" } },
+                "required": ["reason"]
+              }
+            ]
+          },
+          "fix": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "door": { "type": "string" },
+                  "label": { "type": "string" }
+                },
+                "required": ["door", "label"]
+              },
+              { "type": "null" }
+            ]
+          },
+          "liftedBy": { "type": "string" },
+          "agentUserId": { "type": ["string", "null"] },
+          "openedAt": { "type": "string" }
+        },
+        "required": [
+          "sessionId",
+          "blockId",
+          "what",
+          "why",
+          "fix",
+          "liftedBy",
+          "agentUserId",
+          "openedAt"
+        ],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "FOCUS_SESSION_BLOCK_LIFTED",
+      "type": "focus_session.block_lifted.completed",
+      "label": "Block lifted",
+      "domain": "Focus sessions",
+      "description": "What stopped a session no longer holds, and how it ended.",
+      "subject": { "type": "focus_session", "id": "the session" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": true,
+      "filterKeys": ["blockId", "cause", "liftedAt", "sessionId"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": { "type": "string" },
+          "blockId": { "type": "string" },
+          "cause": {
+            "type": "string",
+            "enum": [
+              "door_used",
+              "run_started",
+              "run_done",
+              "handed_elsewhere",
+              "session_ended",
+              "cleared_by_fact"
+            ]
+          },
+          "liftedAt": { "type": "string" }
+        },
+        "required": ["sessionId", "blockId", "cause", "liftedAt"],
         "additionalProperties": {}
       }
     },
