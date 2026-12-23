@@ -6482,20 +6482,6 @@ export interface WorkspaceSettings {
 		given: Record<string, string>;
 		unsure: string[];
 	}>;
-	/**
-	 * Synap's defaults on this space (`template-apply/base-defaults.ts`, its one
-	 * writer): the version accepted (`null` = one waits, none was recorded) and
-	 * the names of what the space was given, so one a person removed is never
-	 * brought back. Server-owned.
-	 */
-	baseDefaults?: {
-		given: {
-			automations: string[];
-			commands: string[];
-			relationDefs: string[];
-		};
-		version: string | null;
-	};
 	/** Who/what created this workspace: user, control-plane provisioning, or plugin seed */
 	createdBy?: "plugin" | "provisioning" | "user";
 	/** ISO timestamp when provisioning started (set immediately on workspace creation) */
@@ -18326,25 +18312,22 @@ export interface PropertyRelationResolutionReport {
 	}>;
 }
 /**
- * Why a pass left an item the template declares and the space does not hold:
- *   removed — the template gave it, so a person removed it;
- *   unsure  — the space is older than the record: new or removed, not known;
- *   waits   — new, and only an update a person accepts brings it;
- *   access  — it exists elsewhere on the pod, and using it here would widen
- *             who reaches it.
- */
-export type TemplateItemLeft = "access" | "removed" | "unsure" | "waits";
-/**
- * One pass's reading: what the space held before it, what the pass added
- * (would add, in a dry run) and what it left. The value is a state's label, ""
- * for anything else and for a label that is not the template's.
+ * One pass's reading: what the space held before it, and what the pass added
+ * (would add, in a dry run). The value is a state's label, "" for anything
+ * else and for a label that is not the template's.
  */
 export interface TemplateItemsSeen {
 	held: Record<string, string>;
 	added: Record<string, string>;
-	left: Record<string, {
-		label: string;
-		why: TemplateItemLeft;
+	/**
+	 * Declared, not here, and not brought: a kind that lives in another space
+	 * (reaching it is not having been given it), a block whose view is gone.
+	 */
+	absent: string[];
+	/** The template's views and the names it gave them before. */
+	views: ReadonlyArray<{
+		formerNames: readonly string[];
+		name: string;
 	}>;
 }
 export interface TemplatePropertyRolesReport {
@@ -18531,6 +18514,15 @@ export interface ReconcileReport {
 		 * keystone knowingly fails to dedup — surfaced, never silent.
 		 */
 		deferred: string[];
+		/**
+		 * Declared kinds and roles that exist on the pod and this space cannot
+		 * use, left that way (see `ReconcileOptions.shareExisting`). Absent = none.
+		 */
+		leftOut?: Array<{
+			name: string;
+			reason: "limited-to-a-space" | "not-in-this-space";
+			slug: string;
+		}>;
 		/**
 		 * Profiles whose `uiHints.presentation` this run wrote (new or changed),
 		 * through `setProfilePresentation`. Absent when none moved.
@@ -18734,10 +18726,8 @@ export interface ReconcileReport {
 		created: string[];
 		skipped: string[];
 	};
-	/** Held before this pass, added by it, and left with why. */
+	/** What the space held of the template before this pass, and what it added. */
 	items: TemplateItemsSeen;
-	/** Changes to what the space holds that wait for a yes, one line each. */
-	waiting: string[];
 	/**
 	 * Relation defs seeded create-if-missing (keyed on `slug`), carrying full
 	 * metadata (description/isDirectional/uiHints). DISTINCT from `entityLinks`,
