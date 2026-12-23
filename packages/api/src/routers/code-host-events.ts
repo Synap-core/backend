@@ -97,9 +97,6 @@ codeHostEventsRouter.post(
       );
     }
 
-    // The exact bytes the CP hashed, before any parse.
-    const bytes = Buffer.from(await c.req.arrayBuffer());
-
     const payload = await verifyCpJwtWithTrust<Record<string, unknown>>(token, {
       pinnedIssuer: config.server.controlPlaneUrl,
       audience,
@@ -110,6 +107,10 @@ codeHostEventsRouter.post(
     if (!payload || !claims.success) {
       return c.json({ error: "Invalid or expired token" }, 401);
     }
+    // The token is checked BEFORE the body is read: a caller with no valid
+    // token never makes the pod buffer a (up to 26 MB) body. Then the exact
+    // bytes the CP hashed are read, before any parse.
+    const bytes = Buffer.from(await c.req.arrayBuffer());
     const bodySha256 = createHash("sha256").update(bytes).digest("hex");
     if (!sameHex(bodySha256, claims.data.bodySha256)) {
       logger.warn(

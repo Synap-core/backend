@@ -20,6 +20,7 @@ import { z } from "zod";
 import { router, protectedProcedure } from "../trpc.js";
 import { TRPCError } from "@trpc/server";
 import { db, eq, and, or, isNull, inArray, desc } from "@synap/database";
+import { DELIVERY_FACTS_METADATA_KEY } from "../services/delivery-facts/read-declared-delivery-facts.js";
 import { resolveOrCreateContainer } from "../services/capabilities/container-address.js";
 import {
   capabilities,
@@ -63,6 +64,16 @@ function zeroCounts(): {
 } {
   return { connections: 0, skills: 0, builtins: 0 };
 }
+
+/**
+ * Marks a `capabilityContainers.create` caller context as THE capability
+ * definition applier (`create-from-definition.ts`), the one writer of
+ * `metadata.deliveryFacts` (the event map of a delivery source). A Symbol: no
+ * HTTP body or JSON can carry it.
+ */
+export const CAPABILITY_DEFINITION_APPLIER: unique symbol = Symbol(
+  "capabilityContainers.definitionApplier"
+);
 
 export const capabilityContainersRouter = router({
   /** Capability containers visible to the caller, each with part counts. */
@@ -254,6 +265,19 @@ export const capabilityContainersRouter = router({
     )
     .mutation(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
+      if (
+        input.metadata &&
+        DELIVERY_FACTS_METADATA_KEY in input.metadata &&
+        (ctx as unknown as Record<symbol, unknown>)[
+          CAPABILITY_DEFINITION_APPLIER
+        ] !== true
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "The event map of a source comes only from an installed package.",
+        });
+      }
       const perm = await checkPermissionOrPropose({
         userId,
         agentUserId: input.agentUserId,

@@ -130,7 +130,10 @@ import {
 } from "./capability-drift.js";
 import { definitionInputMapProblems } from "./intent-input.js";
 import { loadIntentInput } from "./intent-registry.js";
-import { capabilityContainersRouter } from "../../routers/capability-containers.js";
+import {
+  CAPABILITY_DEFINITION_APPLIER,
+  capabilityContainersRouter,
+} from "../../routers/capability-containers.js";
 import type { Context } from "../../types/context.js";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import { requireServerManager } from "../../utils/workspace-role.js";
@@ -1918,9 +1921,12 @@ export async function createCapabilityFromDefinition(
   //    name within scope; parts attach as `tool|skill --member_of--> capability`
   //    via the GOVERNED container router (addPart is itself idempotent —
   //    re-apply never duplicates a member).
-  const containersCaller = capabilityContainersRouter.createCaller(
-    ctx as never
-  );
+  // Marked as THE applier: the one caller `containers.create` lets carry a
+  // delivery source's event map (`metadata.deliveryFacts`).
+  const containersCaller = capabilityContainersRouter.createCaller({
+    ...(ctx as object),
+    [CAPABILITY_DEFINITION_APPLIER]: true,
+  } as never);
   let container: CreateCapabilityResult["created"]["container"] = null;
   // ADDRESS-first resolution lives in ONE place (`findContainerByAddress`) —
   // this door, `capabilityContainers.create` and the proposal executor all read
