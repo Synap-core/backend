@@ -91,6 +91,7 @@ import {
   writeTemplateState,
 } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
+import { appliedPackageVersion } from "../applied-package-version.js";
 import { composeOntoBaseWorkspace } from "../compose-overlay.js";
 import { applyTemplate } from "./index.js";
 import { applyLayerOne } from "./layer-one.js";
@@ -201,13 +202,14 @@ const shareRecipe = (workspaceId: string) =>
   );
 
 describe("an update that left something out", () => {
+  const bodyOf = (slug: string, version: string) => ({
+    workspaceName: `Space ${slug}`,
+    _meta: { slug, version },
+    ...withRecipe,
+  });
   const update = (slug: string, version: string, onto?: string) =>
     applyTemplate({
-      definition: {
-        workspaceName: `Space ${slug}`,
-        _meta: { slug, version },
-        ...withRecipe,
-      } as never,
+      definition: bodyOf(slug, version) as never,
       actor: { userId: OWNER },
       source: "test",
       ...(onto ? { targetWorkspaceId: onto } : {}),
@@ -232,8 +234,9 @@ describe("an update that left something out", () => {
     await shareRecipe(workspaceId);
     const second = await update("waits", "v-2");
     expect(second.warning).toBeNull();
+    // The version of the body that was applied, never the caller's label.
     expect(await stateOf(workspaceId)).toMatchObject({
-      version: "v-2",
+      version: appliedPackageVersion(bodyOf("waits", "v-2")),
       state: "active",
     });
   });
