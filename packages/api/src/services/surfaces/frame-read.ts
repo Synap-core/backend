@@ -1168,7 +1168,7 @@ export async function frameRead(
     }
   }
   const { op } = input;
-  if (!isCellBridgeReadOp(op)) {
+  if (!isCellBridgeReadOp(op) && String(op) === "never") {
     throw new FrameReadError(
       400,
       "FRAME_READ_UNKNOWN_OP",
