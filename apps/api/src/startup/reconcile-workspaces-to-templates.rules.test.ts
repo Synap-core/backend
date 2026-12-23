@@ -22,6 +22,7 @@ const h = vi.hoisted(() => ({
   reconcileInstalledPacks: vi.fn(),
   applyTemplateRules: vi.fn(),
   finishBootConvergence: vi.fn(),
+  reconcileBaseDefaults: vi.fn(async (_i: Record<string, unknown>) => "ok"),
   rulesConverged: true,
 }));
 
@@ -93,7 +94,7 @@ vi.mock("@synap/api", () => ({
   readOverlayLedger: () => [],
   applyTemplateRules: h.applyTemplateRules,
   templateRulesConverged: () => h.rulesConverged,
-  reconcileBaseDefaults: async () => "reconciled",
+  reconcileBaseDefaults: h.reconcileBaseDefaults,
   finishBootConvergence: h.finishBootConvergence,
 }));
 
@@ -153,6 +154,17 @@ describe("reconcileWorkspacesToTemplates — template rules", () => {
       userId: "owner-1",
       templateSlug: "brand-library",
       rules: RULES,
+      atStart: true,
+    });
+  });
+
+  it("runs the pod's own defaults as a start: no automation is created or taken back", async () => {
+    h.reconcileBaseDefaults.mockClear();
+    await reconcileWorkspacesToTemplates();
+    expect(h.reconcileBaseDefaults).toHaveBeenCalledTimes(1);
+    expect(h.reconcileBaseDefaults.mock.calls[0]![0]).toMatchObject({
+      workspaceId: "ws-brand",
+      atStart: true,
     });
   });
 

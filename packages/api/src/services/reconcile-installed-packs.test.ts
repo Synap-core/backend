@@ -201,6 +201,35 @@ describe("reconcileInstalledPacks", () => {
     expect(bm?.status).toBe("partial");
     expect(bm?.playbooks?.proposed).toBe(1);
   });
+
+  it("WITHHOLDS the version when the pack adds a trigger to a playbook, and says what waits", async () => {
+    playbooksMock.mockResolvedValue({
+      results: [
+        {
+          playbookId: "pb-1",
+          name: "Business Model (GRP)",
+          kind: "held",
+          applied: [],
+          ownerOwned: [],
+          held: ["activators"],
+        },
+      ],
+      missing: [],
+      failed: [],
+    });
+    const out = await reconcileInstalledPacks({
+      workspaceId: "ws-f",
+      ownerId: "u",
+      settings: SETTINGS,
+      resolve,
+      catalog: null,
+    });
+    expect(writeMock).not.toHaveBeenCalled();
+    expect(out.find((o) => o.slug === "business-model")).toMatchObject({
+      status: "partial",
+      playbooks: { held: ["Business Model (GRP).activators"] },
+    });
+  });
 });
 
 // The skip says WHY, from the same standing template health reports — and a
