@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   BOARD_PLACEMENT_META_KEYS,
   BOARD_SHAPE_TYPES,
+  PLACED_ASSET_ID_PREFIX,
   PLACED_SHAPE_ID_PREFIX,
   PlaceOnBoardRequestSchema,
   boardPlacementContext,
@@ -88,6 +89,8 @@ describe("frozen persisted names", () => {
       cell: "cell",
       sticky: "sticky",
       artboard: "artboard",
+      // synap-app `BoardCardShapeUtil.type` (S2a): new, frozen from here on.
+      boardCard: "boardCard",
       synapFrame: "synap-frame",
     });
     expect(BOARD_PLACEMENT_META_KEYS).toEqual({
@@ -99,6 +102,7 @@ describe("frozen persisted names", () => {
     expect(boardRoomId("d1")).toBe("whiteboard-d1");
     expect(boardStoreMapName("d1")).toBe("tl_map_d1");
     expect(PLACED_SHAPE_ID_PREFIX).toBe("shape:synap-placed-");
+    expect(PLACED_ASSET_ID_PREFIX).toBe("asset:synap-placed-");
   });
 });
 
