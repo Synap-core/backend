@@ -12,7 +12,7 @@
  */
 
 import { db, proposals, waits, and, eq, inArray } from "@synap/database";
-import { UNDECIDED_PROPOSAL_STATUSES } from "@synap-core/types/proposals";
+import { UNDECIDED_PROPOSAL_STATUSES } from "@synap-core/types/proposals/attention";
 import { RECONCILER_WAIT_ORIGIN } from "@synap-core/types/waits";
 import { SHADOW_WOULD_CLOSE } from "../../../proposals/close-moot-proposal.js";
 import type {
