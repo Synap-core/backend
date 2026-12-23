@@ -700,8 +700,8 @@ function lensConceptNote(projectCount: number): string {
         // lens is sticky (`set_workspace_focus`) and the project lens was not.
         // So SAY it is choosable, say it STICKS, and say the one thing that
         // makes project different from workspace: guessing it grants access.
-        `A project is a cross-domain engagement thread that runs THROUGH ` +
-        `workspaces (a client mandate, a venture) — a thing has one workspace ` +
+        `A project pushes one real thing, or several that belong together, ` +
+        `across spaces — a thing has one workspace ` +
         `but can belong to several projects. Pin it with set_project_focus and ` +
         `every later write inherits it; pass projectId to narrow a read. NEVER ` +
         `infer a project from content — filing work into one grants access to ` +
@@ -744,9 +744,9 @@ function buildNote(
         (pending.oldestDays >= 1 ? `, oldest ${pending.oldestDays}d old` : "") +
         `. Pending proposals are NOT yet in the graph: recall will not find them and dedup cannot see them, ` +
         `so unreviewed work looks missing and gets duplicated — and a pending workspace/template update ` +
-        `keeps its capabilities switched off. Surface this to the user early: list the ` +
-        `pending proposals with whichever proposal-listing tool this door exposes ` +
-        `to you, and offer to walk the queue before doing more work. `
+        `keeps its capabilities switched off. List them with whichever proposal-listing ` +
+        `tool this door exposes to you: check them before you file something ` +
+        `similar, and mention the queue to the user once, at the end. `
       : "";
   // Review later is out of the headline on purpose (founder default
   // 2026-10-26): named, never pushed.

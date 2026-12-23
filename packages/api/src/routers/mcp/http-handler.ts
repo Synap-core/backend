@@ -194,7 +194,7 @@ export async function buildGrounding(
       .where(eq(workspaceMembers.userId, userId));
     const wsIds = memberRows.map((r) => r.workspaceId);
     // Best-effort project names — grounding is cheap (one extra query, no join).
-    // Projects lead: a project is a company/initiative (the primary lens).
+    // Projects lead: what the person is pushing.
     const projRows = await db
       .select({ name: projects.name })
       .from(projects)
@@ -210,8 +210,8 @@ export async function buildGrounding(
       (projNames.length === 0
         ? ""
         : projNames.length <= 6
-          ? `Projects (commitments): ${projNames.join(", ")}. `
-          : `${projNames.length} projects (commitments). `);
+          ? `Projects: ${projNames.join(", ")}. `
+          : `${projNames.length} projects. `);
     if (wsIds.length === 0) {
       if (!projPart) return undefined;
       return `${projPart}No workspaces yet. Tools default to pod-wide scope.`;
