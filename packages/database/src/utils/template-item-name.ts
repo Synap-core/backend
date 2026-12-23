@@ -179,7 +179,7 @@ export function pickTemplateItemRow<R>(
     }) ??
     rows.find(
       (r) =>
-        stampOf(r) === null && former.has(nameOf(r)) && read(r).made !== false
+        stampOf(r) === null && former.has(nameOf(r))
     ) ??
     rows.find((r) => nameOf(r) === own)
   );
