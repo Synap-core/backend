@@ -38,7 +38,6 @@ import {
   drizzleSql,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
-import { emitSideEffects } from "@synap/events";
 
 const logger = createLogger({ module: "librarian-archiver" });
 
@@ -213,7 +212,7 @@ export async function handleLibrarianArchiver(): Promise<void> {
       const ageDays = Math.floor(
         (now.getTime() - project.createdAt.getTime()) / DAY_MS
       );
-      const { proposal } = await insertPendingProposal({
+      await insertPendingProposal({
         // Pass the project's own workspace (may be null for pod-wide projects) —
         // same convention pod-hygiene-near-dup uses for its owner-reviewed rows.
         workspaceId: project.workspaceId,
@@ -226,26 +225,6 @@ export async function handleLibrarianArchiver(): Promise<void> {
         proposedByUserId: null,
         // OWNER FLOOR (0248): the project owner IS the subject here.
         subjectUserId: project.userId,
-      });
-
-      // Mirror createPendingProposal's proposal.created side-effect so the inbox
-      // sees the row. Fire-and-forget — never fail the scan on notification error.
-      void emitSideEffects({
-        subjectType: "proposal",
-        action: "created",
-        subjectId: proposal.id,
-        userId: project.userId,
-        workspaceId: project.workspaceId ?? undefined,
-        data: {
-          proposalStatus: "created",
-          targetType: "project",
-          changeType: "archive",
-        },
-      }).catch((err) => {
-        logger.warn(
-          { err, proposalId: proposal.id, projectId: project.id },
-          "librarian.project-archiver: emitSideEffects failed (non-fatal)"
-        );
       });
 
       created += 1;

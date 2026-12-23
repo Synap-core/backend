@@ -58,7 +58,6 @@ import {
 import { users } from "@synap/database/schema";
 import { resolveAgentGovernanceDecision } from "@synap/database/agent-governance";
 import { randomUUID } from "crypto";
-import { emitSideEffects } from "@synap/events";
 import { broadcastNotification } from "./realtime-broadcast.js";
 import { createLogger } from "@synap-core/core";
 import { requiredPermissionFor } from "@synap/governance-policy";
@@ -808,19 +807,17 @@ export async function guardAgentOutwardEffect(opts: {
 
 /**
  * Tell the person a NEW proposal is waiting: the realtime `proposal:created`
- * nudge plus the side-effect event. The Reactions queue itself is DB-driven,
+ * nudge (the `proposal.created` FACT is owed by `insertPendingProposal`, in the
+ * insert's transaction). The Reactions queue itself is DB-driven,
  * so a failed broadcast never blocks governance — it is logged, not thrown.
- * (The api's `notifyProposalCreatedOrdered` is the twin; jobs cannot import it.)
  * Callers skip it on a dedup hit: the existing row already announced itself.
  */
 async function announceProposal(p: {
   proposalId: string;
   userId: string;
-  workspaceId: string | null | undefined;
   targetType: string;
   targetId: string | null | undefined;
   changeType: string;
-  correlationId: string | null | undefined;
 }): Promise<void> {
   try {
     await broadcastNotification({
@@ -846,25 +843,12 @@ async function announceProposal(p: {
       "proposal:created broadcast failed (the queue is DB-driven; continuing)"
     );
   }
-  emitSideEffects({
-    subjectType: "proposal",
-    action: "created",
-    subjectId: p.proposalId,
-    userId: p.userId,
-    workspaceId: p.workspaceId,
-    data: {
-      proposalStatus: "created",
-      targetType: p.targetType,
-      changeType: p.changeType,
-      correlationId: p.correlationId,
-    },
-  });
 }
 
 /**
  * Create a PENDING proposal attributed to the owning agent and surface it in
  * the Reactions queue. Mirrors createPendingProposal's persisted shape
- * (status=pending, agentUserId, TTL, broadcast, emitSideEffects) so automation
+ * (status=pending, agentUserId, TTL, broadcast, the owed `proposal.created`) so automation
  * proposals are indistinguishable from chat-AI proposals in the queue.
  */
 async function proposeAutomationWrite(opts: {
@@ -1055,6 +1039,8 @@ async function proposeAutomationWrite(opts: {
     createdBy: agentUserId,
     agentUserId,
     subjectUserId,
+    // Who `proposal.created` is by: the matcher reads it as the producer.
+    factUserId: agentUserId,
     focusProjectId,
     correlationId: resolvedCorrelationId,
     sessionId: sessionId ?? null,
@@ -1065,16 +1051,14 @@ async function proposeAutomationWrite(opts: {
 
   // Supplementary realtime nudge — the Reactions queue itself is DB-driven, so
   // a broadcast failure must never block governance. Skipped on a dedup hit: the
-  // pre-existing row already broadcast + emitted these when it was first created.
+  // pre-existing row already broadcast these when it was first created.
   if (!deduped) {
     await announceProposal({
       proposalId: proposal.id,
       userId: agentUserId,
-      workspaceId,
       targetType: singularType,
       targetId,
       changeType: action,
-      correlationId: resolvedCorrelationId,
     });
   }
 
@@ -1430,11 +1414,9 @@ async function fileRulePlaybookRunProposal(
         announceProposal({
           proposalId: proposal.id,
           userId: ownerId,
-          workspaceId,
           targetType: "playbook",
           targetId,
           changeType: "run",
-          correlationId,
         });
   return { proposalId: proposal.id, deduped, announce };
 }

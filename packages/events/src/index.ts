@@ -117,6 +117,7 @@ export {
   dispatchFreshOwedEvents,
   MESSAGE_FACT_DOOR,
   WAIT_FACT_DOOR,
+  PROPOSAL_FACT_DOOR,
   type OwedFact,
   type OwedEvent,
   type OweExecutor,

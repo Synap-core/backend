@@ -466,18 +466,6 @@ describe("scanAutomationHealth — the review item reaches a human", () => {
     expect(mockNotifyPodWideProposal).not.toHaveBeenCalled();
   });
 
-  it("emits the proposal.created side effect", async () => {
-    queueScan({ candidates: [automationRow({ id: "a1" })] });
-    await scanAutomationHealth({ now: NOW });
-    expect(mockEmitSideEffects).toHaveBeenCalledWith(
-      expect.objectContaining({
-        subjectType: "proposal",
-        action: "created",
-        subjectId: "advisory-1",
-      })
-    );
-  });
-
   it("stores the criteria so a finding stays reproducible after a retune", async () => {
     queueScan({ candidates: [automationRow({ id: "a1" })] });
     await scanAutomationHealth({ now: NOW, minAgeDays: 21 });
