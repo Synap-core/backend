@@ -270,20 +270,22 @@ onboarded CRM (pipeline + 4 accounts). Want to onboard the others now, or later?
 
 ## Goals and sub-projects; blockers → sessions
 
-**The test: a project generates something. A goal is one sentence that becomes
-true, with its criteria. A sub-project is where a parent project meets a space:
-one parent project, one home space.** A workspace never stands for a project, a
-goal or a method.
+**A project or a sub-project is the home of all the work on a big thing, opened
+once, for as long as there is work. A goal is what should become true, with its
+criteria, reached once or kept every week.** A new wish is a new goal in that
+home, never a new project. A small thing needs no project: a playbook and a
+session. A workspace never stands for a project, a goal or a method.
 
-- **A sub-project** ("Synap: landing page": parent Synap, home Builder) is
+- **A sub-project** is a smaller project inside another, living in one home
+  space ("Synap: landing page": parent Synap, home Builder):
   `synap_create_project` with `parentProjectId` and its home `workspaceId` (or
   `synap_update_project`; null clears the parent). It has its own goals, may use
   other spaces, and follows the same gravity rule as any project. At most 4 levels.
   The link gives nobody access. Give it a full name ("Synap: landing page"): a
   project's name is unique among yours.
 - **Extension or sub-project?** An extension adds what a space can do (types,
-  playbooks, tools) and does not end: Music gains Creation. A sub-project is one
-  thing made with it: "Album one".
+  playbooks, tools): Music gains Creation. A sub-project is the home of the work
+  on one thing made with it: "Album one".
 
 - **A lasting goal the project pursues** ("grow the newsletter", "the
   build") is a **goal** (a _track_ in tool names; say "goal" to the person): `synap_list_tracks` → none? `synap_start_track`
