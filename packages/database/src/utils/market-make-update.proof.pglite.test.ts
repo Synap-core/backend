@@ -169,7 +169,7 @@ describe("an installed pod takes the software path", () => {
   beforeAll(async () => {
     const { toPackageDefinition } = (await import("../../../../../synap-app/packages/workspace-templates/src/define.js" as string)) as any;
     const d = toPackageDefinition("builder-workspace");
-    next = { profiles: d.profiles.filter((p: any) => ["devplane_app", "devplane_feature"].includes(p.slug)), views: d.views.filter((v: any) => ["devplane_app", "devplane_feature"].includes(v.scopeProfileSlug)), intent: d.intent, workspaceSubtype: d.workspaceSubtype };
+    next = { profiles: d.profiles.filter((p: any) => ["devplane_app", "devplane_feature"].includes(p.slug)), views: d.views.filter((v: any) => ["devplane_app", "devplane_feature"].includes(v.scopeProfileSlug)), intent: d.intent, workspaceSubtype: d.workspaceSubtype, layoutConfig: d.layoutConfig };
   });
 
   it("records keep their state; the path, the type and the board arrive; the core app kind is untouched", async () => {
@@ -218,5 +218,32 @@ describe("an installed pod takes the software path", () => {
     const report = await apply(next);
     expect(report.properties.lifecycles?.kept).toContainEqual({ profile: "devplane_app", property: "appStatus", existing: "phase" });
     expect((await lifecycleOf("devplane_app"))?.propertySlug).toBe("phase");
+  });
+
+  it("HAZARD: a state label the person changed is written over; a board, side menu entry or field they removed comes back", async () => {
+    await apply(next);
+    const id = await appId();
+    const defOf = async () => (await q<any>(`select id, constraints from property_defs where slug = 'appStatus' and profile_id = $1`, [id]))[0];
+    const def = await defOf();
+    const options = def.constraints.enumOptions.map((o: any) => (o.key === "active" ? { ...o, label: "In production" } : o)).concat([{ key: "beta", label: "Beta", category: "active" }]);
+    await q(`update property_defs set constraints = $2::jsonb where id = $1`, [def.id, JSON.stringify({ ...def.constraints, enumOptions: options, enum: options.map((o: any) => o.key) })]);
+    const board = (await q<any>(`select id from views where name = 'Software board'`))[0].id;
+    await q(`delete from views where id = $1`, [board]);
+    const settings = (await q<any>(`select settings from workspaces where id = $1`, [WS]))[0].settings;
+    const before = settings.layout?.sidebarItems ?? [];
+    settings.layout.sidebarItems = before.filter((i: any) => i.label !== "Software");
+    await q(`update workspaces set settings = $2::jsonb where id = $1`, [WS, JSON.stringify(settings)]);
+    const field = (await q<any>(`select id from property_defs where slug = 'softwareType' and profile_id = $1`, [id]))[0].id;
+    await q(`delete from profile_properties where property_def_id = $1`, [field]);
+    await q(`delete from property_defs where id = $1`, [field]);
+
+    const report = await apply(next);
+    const after = (await defOf()).constraints.enumOptions;
+    console.log("PROOF hazard", JSON.stringify({ before: before.map((i: any) => i.label), options: after, views: report.views.added, sidebar: report.layout.sidebarItemsAdded, fields: report.properties.added }));
+    expect(after.find((o: any) => o.key === "active").label).toBe("Live");
+    expect(after.some((o: any) => o.key === "beta")).toBe(true);
+    expect(report.views.added).toEqual(["Software board"]);
+    expect(report.layout.sidebarItemsAdded.length).toBeGreaterThan(0);
+    expect(report.properties.added).toContainEqual({ profile: "devplane_app", slug: "softwareType" });
   });
 });

@@ -221,8 +221,8 @@ beforeAll(async () => {
 }, 120_000);
 
 const NEW: Record<string, string[]> = {
-  "builder-workspace": ["Landing page", "Build a website", "Ask outsiders what they understood"],
-  "research-base": ["Expert panel", "Turn an outline into questions"],
+  "builder-workspace": ["Landing page", "Build a website"],
+  "research-base": ["Expert panel"],
   "design-system": ["Explore and draw a screen's UX"],
 };
 const definitionOf = async (slug: string) =>
@@ -273,5 +273,20 @@ describe("the new playbooks reach an installed pod", () => {
     console.log("PROOF same name row", JSON.stringify({ description: row.description, goal: row.goal_template, scope: row.scope, work: row.work, subject: row.subject_profile, stages: row.stages.map((s: any) => s.key), criteria: row.criteria.length }));
     expect(row.description).toBe("Ours");
     expect(row.stages.map((s: any) => s.key)).toEqual(["ours"]);
+  });
+
+  it("HAZARD: at a restart, with nobody accepting, a same-name Expert panel is filled", async () => {
+    await q(`delete from playbooks`);
+    const id = randomUUID();
+    await q(
+      `insert into playbooks (id, workspace_id, created_by, name, description, goal_template, params, input_strategy, channel_spec, expected_outputs, stages, criteria, status, executor, metadata, version)
+       values ($1,$2,$3,'Expert panel','Ours','Our goal','[]'::jsonb,'{"kind":"none"}'::jsonb,'{}'::jsonb,'[]'::jsonb,'[{"key":"ours","name":"Ours","category":"planned"}]'::jsonb,'[]'::jsonb,'active','is-agent','{}'::jsonb,1)`,
+      [id, WS, OWNER]
+    );
+    const report = await reconcileWorkspacePlaybooksToTemplate({ workspaceId: WS, userId: OWNER, templatePlaybooks: (await definitionOf("research-base")).playbooks.filter((p: any) => p.name === "Expert panel"), packageSlug: "research-base", packageVersion: "h", installedAt: new Date().toISOString() });
+    console.log("PROOF boot adopts", JSON.stringify(report.results));
+    expect(report.results[0]!.kind).toBe("adopted");
+    expect(report.results[0]!.ownerOwned).toEqual(expect.arrayContaining(["description", "goalTemplate", "stages"]));
+    expect(report.results[0]!.applied).toContain("subjectProfile");
   });
 });
