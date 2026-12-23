@@ -111,3 +111,17 @@ describe("POST /connectors/tool-execute — session provenance", () => {
     });
   });
 });
+
+describe("POST /connectors/tool-execute — path length", () => {
+  beforeEach(() => {
+    calls.length = 0;
+  });
+
+  it("takes a path of 2048 characters and refuses a longer one", async () => {
+    const at = await post({ ...BASE, path: "/" + "a".repeat(2047) });
+    expect(at.status).toBe(200);
+    const over = await post({ ...BASE, path: "/" + "a".repeat(2048) });
+    expect(over.status).toBe(400);
+    expect(calls).toHaveLength(1);
+  });
+});

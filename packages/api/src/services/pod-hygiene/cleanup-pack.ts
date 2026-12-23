@@ -106,7 +106,6 @@ import {
   resolveSessionTitle,
   type SessionStatus,
 } from "@synap-core/types/focus-sessions";
-import { emitSideEffects } from "@synap/events";
 import { discardProposalSourceBlob } from "../../utils/store-entity-source-blob.js";
 import { markProposalNotificationsActioned } from "../../notifications/mark-proposal-notifications-actioned.js";
 import { sessionKindWhere } from "../focus-sessions/session-kind.js";
@@ -1003,18 +1002,6 @@ export async function fileCleanupPacks(
           subjectUserId: ownerUserId,
         });
         newPackId = proposal.id;
-        void emitSideEffects({
-          subjectType: "proposal",
-          action: "created",
-          subjectId: proposal.id,
-          userId: ownerUserId,
-          data: { proposalStatus: "created", targetType: "pod_hygiene" },
-        }).catch((err) => {
-          logger.warn(
-            { err, proposalId: proposal.id },
-            "cleanup-pack: emitSideEffects failed (non-fatal)"
-          );
-        });
         filed += 1;
       } catch (err) {
         logger.error(

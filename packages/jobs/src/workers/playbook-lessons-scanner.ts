@@ -66,7 +66,6 @@ import {
   ProposalStatus,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
-import { emitSideEffects } from "@synap/events";
 import {
   MAX_WHAT_WORKED_PARTS,
   readCriteria,
@@ -811,23 +810,6 @@ export const playbookLessonsDbDeps: PlaybookLessonsScanDeps = {
       },
       db
     );
-
-    void emitSideEffects({
-      subjectType: "proposal",
-      action: "created",
-      subjectId: proposal.id,
-      userId: playbook.userId,
-      data: {
-        proposalStatus: "created",
-        targetType: PLAYBOOK_TARGET_TYPE,
-        changeType: PLAYBOOK_UPDATE_PROPOSAL_TYPE,
-      },
-    }).catch((err) => {
-      logger.warn(
-        { err, proposalId: proposal.id },
-        "playbook-lessons-scanner: emitSideEffects failed (non-fatal)"
-      );
-    });
 
     logger.info(
       {

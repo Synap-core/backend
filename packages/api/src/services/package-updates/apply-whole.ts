@@ -62,7 +62,7 @@ import {
   readSpaceTemplateItems,
 } from "../template-apply/template-items.js";
 import { pendingSpaceDataChanges } from "./plan.js";
-import { packageUpdateRefusal } from "./refusals.js";
+import { askThatClosesOnUpdate, packageUpdateRefusal } from "./refusals.js";
 import { previewSpaceTemplateUpdate } from "./space-update-preview.js";
 
 type WholeInput = Pick<
@@ -337,7 +337,7 @@ async function fileSpaceUpdate(
         .map((c) => c.opKey)
         .join(
           ", "
-        )}), which only a person agrees to. A person applies it on pod admin: ${packageUpdateReviewPath(pkg.slug)}. Nothing was filed.`,
+        )}), which only a person agrees to. A person applies it on pod admin: ${packageUpdateReviewPath(pkg.slug)}. Nothing was filed. ${askThatClosesOnUpdate(pkg.workspaceIds)}`,
       { reviewUrl: packageUpdateReviewPath(pkg.slug) }
     );
   }

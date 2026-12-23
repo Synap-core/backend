@@ -339,7 +339,10 @@ function refusal(
   errorClass: FailureErrorClass,
   message: string
 ): TriggerProviderActionResult {
-  const text = message.replace(/[.\s]+$/, "");
+  // Trailing dots and spaces dropped, read in one pass from the end.
+  let end = message.length;
+  while (end > 0 && /[.\s]/.test(message[end - 1]!)) end--;
+  const text = message.slice(0, end);
   return {
     success: false,
     status,

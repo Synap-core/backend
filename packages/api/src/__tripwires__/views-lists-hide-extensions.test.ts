@@ -110,6 +110,10 @@ const READERS: Record<string, Reader> = {
     reads: 1,
     why: "the view that owns a document, for its title and its access",
   },
+  "packages/api/src/services/document-delete/delete-document.ts": {
+    reads: 1,
+    why: "the view whose canvas a document is, by document id: a refusal to delete it, hidden or not",
+  },
   "packages/api/src/utils/composite-update-caller.ts": {
     reads: 1,
     why: "the row a write names",

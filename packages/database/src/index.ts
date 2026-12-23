@@ -703,6 +703,11 @@ export {
   type ReactionLogRow,
   type ReactionOutcome,
 } from "./services/lifecycle/reaction-log.js";
+export {
+  registerProposalFactDoor,
+  type ProposalCreatedFact,
+  type ProposalFactDoor,
+} from "./utils/proposal-fact-door.js";
 // THE one write door of `waits` (Waits plan W1, tripwire `wait-one-door`).
 export {
   cancelWait,
