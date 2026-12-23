@@ -469,9 +469,6 @@ export async function takeOverItem(
             objectType: move.what,
             objectId: move.rowId,
             workspaceId,
-            leave: move.own
-              .filter((a) => !to.ticked.has(a.id))
-              .map((a) => a.rowId),
           })
         ).warnings;
   // Renamed only while it has the name that was shown.
