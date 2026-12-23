@@ -460,6 +460,11 @@ export interface PodSettingsBlob {
    * `podScopeText` (`@synap-core/types/pod-purpose`). Absent = not set.
    */
   purpose?: PodPurpose;
+  /**
+   * Run the needs-you projector (api `services/signals/attention-projection`).
+   * Absent = off.
+   */
+  needsYouProjection?: boolean;
   presence?: PresenceModeSetting;
   presenceSensitivity?: PresenceSensitivitySetting;
   machineDefaults?: PodMachineDefaults;

@@ -478,7 +478,7 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // declined closes that run at once (`import-run-declined-reactor.ts`).
       api.registerImportRunDeclinedReactor();
       // A fact that changes a needs-you row: one projection job (off unless
-      // NEEDS_YOU_PROJECTION=on).
+      // the pod setting `needsYouProjection` is true).
       api.registerNeedsYouProjectionReactor();
       // An observation (`dev.*`, `ci.*`) owed by its door: its automation
       // trigger (rate-limited) and the pod's own sweep of what it acts on.

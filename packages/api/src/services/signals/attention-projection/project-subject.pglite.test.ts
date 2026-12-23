@@ -1,71 +1,37 @@
 /**
  * The projector through the REAL needs-you reads on PGlite: a session fact
  * files one row, the same fact again changes nothing, and the fact that clears
- * the ask settles the row. `needs_you_items` comes from its migrations.
+ * the ask settles the row.
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
 
 const h = vi.hoisted(() => ({
   client: null as null | {
     exec: (sql: string) => Promise<unknown>;
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
-  tables: [] as unknown[],
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const { PGlite } = await import("@electric-sql/pglite");
   const { drizzle } = await import("drizzle-orm/pglite");
-  const { is } = await import("drizzle-orm");
-  const { PgTable } = await import("drizzle-orm/pg-core");
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
-  h.tables = Object.values(actual).filter((v) => is(v, PgTable));
   const schema = await import("@synap/database/schema");
   const pg = drizzle(client, { schema });
   return { ...actual, db: pg, getDb: async () => pg };
 });
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { projectFact } from "./project-subject.js";
 
 const ME = "user-me";
 const LABEL = "Pick the plan";
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const pk = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    const def = [
-      "created_at",
-      "updated_at",
-      "timestamp",
-      "started_at",
-    ].includes(c.name)
-      ? " default now()"
-      : "";
-    return `"${c.name}" ${type}${pk}${def}`;
-  });
-  const schema = cfg.schema ? `"${cfg.schema}".` : "";
-  return `create table if not exists ${schema}"${cfg.name}" (${cols.join(", ")});`;
-}
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
-const migration = (file: string) =>
-  readFileSync(
-    new URL(`../../../../../database/migrations/${file}`, import.meta.url),
-    "utf8"
-  );
-
 const items = async () =>
   (
     await q<{
@@ -93,14 +59,7 @@ const outputs = (slotStatus: string) =>
   ]);
 
 beforeAll(async () => {
-  await h.client!.exec(migration("0568_needs_you_items.sql"));
-  await h.client!.exec(migration("0569_needs_you_items_cause_key.sql"));
-  for (const t of h.tables) {
-    const cfg = getTableConfig(t as PgTable);
-    if (cfg.schema)
-      await h.client!.exec(`create schema if not exists "${cfg.schema}";`);
-    await h.client!.exec(ddlFor(t as PgTable));
-  }
+  await h.client!.exec(pgliteAllTablesDdl());
 }, 60_000);
 
 describe("needs-you projector: a session's facts", { timeout: 60_000 }, () => {

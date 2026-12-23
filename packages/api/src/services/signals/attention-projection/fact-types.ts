@@ -6,12 +6,14 @@
  * fact changes rows no projector reads yet: listed so the gap is written down,
  * never enqueued.
  */
+import { FOCUS_SESSION_CLOSED_EVENT_TYPE } from "../../focus-sessions/close-event.js";
+
 export type AttentionSubjectKind = "session" | "pending";
 
 export const ATTENTION_FACT_TYPES = {
   "focus_session.transition.completed": "session",
   "focus_session.stage_changed.completed": "session",
-  "focus_session.closed.completed": "session",
+  [FOCUS_SESSION_CLOSED_EVENT_TYPE]: "session",
   "focus_session.slot_asked.completed": "session",
   "focus_session.slot_answered.completed": "session",
   "focus_session.question_withdrawn.completed": "session",

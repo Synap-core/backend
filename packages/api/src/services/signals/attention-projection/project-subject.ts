@@ -27,6 +27,7 @@ import {
   proposals,
 } from "@synap/database";
 import { NEEDS_YOU_PRIORITIES } from "@synap-core/types/needs-you";
+import { isUuid } from "@synap-core/types/property-render";
 import { resolveScope } from "../../../utils/scope-filter.js";
 import { listSessionsAwaitingReview } from "../../projects/project-needs-you.js";
 import { listNeedsYouOwed } from "../needs-you-owed.js";
@@ -45,8 +46,6 @@ const SESSION_KINDS = [
   "session-review",
 ] as const satisfies readonly SignalKind[];
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 export interface AttentionFact {
   /** `<subjectType>.<action>.completed`. */
   factType: string;
@@ -64,7 +63,7 @@ export async function sessionOfFact(
   // A slot's subject id is `<session id>/<slot key>`.
   const id =
     subjectType === "slot" ? fact.subjectId.split("/")[0]! : fact.subjectId;
-  if (!UUID.test(id)) return null;
+  if (!isUuid(id)) return null;
   if (subjectType === "proposal") {
     const [row] = await db
       .select({ sessionId: proposals.sessionId })
@@ -165,7 +164,7 @@ export async function projectSession(
   if (diff.insert.length + diff.update.length + diff.settle.length === 0)
     return;
   const now = new Date();
-  const openedFactId = factId && UUID.test(factId) ? factId : null;
+  const openedFactId = isUuid(factId) ? factId : null;
   await db.transaction(async (tx) => {
     for (const row of diff.insert) {
       // A key settled before and owed again reopens its row.
