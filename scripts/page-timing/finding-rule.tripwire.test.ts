@@ -77,15 +77,17 @@ describe("page-timing finding rule", () => {
   });
 
   it("noisy nights are excluded from the baseline", () => {
-    // 4 calm nights (1000) + 3 noisy nights at 9000. Counted, the median of 7
-    // would be 9000 and 2000 would look fine; excluded, 2000 is regressed.
+    // 4 calm nights (1000) + 4 noisy nights at 9000. Counted, the last 7 are
+    // 3 calm + 4 noisy, the median is 9000 and 2000 would look fine; excluded,
+    // the baseline is 1000 (4 valid nights, the minimum) and 2000 is regressed.
     const history = [
       ...calm(4),
       ok(5, 9000, true),
       ok(6, 9000, true),
       ok(7, 9000, true),
+      ok(8, 9000, true),
     ];
-    const r = judgeKey(history, ok(8, 2000));
+    const r = judgeKey(history, ok(9, 2000));
     expect(r.baselineMs).toBe(1000);
     expect(r.verdict).toBe("regressed-unconfirmed");
   });
