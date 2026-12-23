@@ -247,6 +247,29 @@ export function goalCriteriaNotCarriedLine(
   return `This open session does not carry ${missing.join(", ")} yet: add with update_session goalCriterionKeys.`;
 }
 
+/** The goal's criteria nobody has met and nobody waits on its judge for. THROWS. */
+export async function openGoalCriteria(
+  goal: GoalOfRun
+): Promise<GoalCriterion[]> {
+  const criteria = readGoalCriteria(goal.criteria);
+  if (criteria.length === 0) return [];
+  const [{ runsOf }, judgeId] = await Promise.all([
+    loadGoalRunsForRead([goal]),
+    loadGoalJudge(goal),
+  ]);
+  const markOf = new Map(
+    deriveGoalCriteria(
+      readAskedCriteria(goal.criteria),
+      runsOf.get(goal.id) ?? [],
+      { judgeId, operation: goal.workKind === "operation" }
+    ).map((s) => [s.key, s.mark])
+  );
+  return criteria.filter((c) => {
+    const mark = markOf.get(c.key);
+    return mark !== "met" && mark !== "claimed";
+  });
+}
+
 /**
  * The one line a start under a goal gets when it carries none of the goal's
  * criteria: which are open (not met, not waiting on the judge), by key.
@@ -267,21 +290,7 @@ export async function openGoalCriteriaLine(
   );
   if (criteria.some((c) => carried.has(c.key))) return undefined;
   try {
-    const [{ runsOf }, judgeId] = await Promise.all([
-      loadGoalRunsForRead([goal]),
-      loadGoalJudge(goal),
-    ]);
-    const markOf = new Map(
-      deriveGoalCriteria(
-        readAskedCriteria(goal.criteria),
-        runsOf.get(goal.id) ?? [],
-        { judgeId, operation: goal.workKind === "operation" }
-      ).map((s) => [s.key, s.mark])
-    );
-    const open = criteria.filter((c) => {
-      const mark = markOf.get(c.key);
-      return mark !== "met" && mark !== "claimed";
-    });
+    const open = await openGoalCriteria(goal);
     if (open.length === 0) return undefined;
     const list = open
       .map((c) => {

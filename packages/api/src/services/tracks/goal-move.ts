@@ -31,6 +31,7 @@ import {
   inArray,
   isNull,
   links,
+  listableEntityWhere,
   liveLinkWhere,
   or,
   personsOfOwners,
@@ -40,6 +41,7 @@ import {
   relations,
   trackParticipants,
   users,
+  uuidFromTextSql,
 } from "@synap/database";
 import {
   LIVE_PROJECT_TRACK_STATUSES,
@@ -172,7 +174,7 @@ async function movedGoals(root: ProjectTrack): Promise<ProjectTrack[]> {
       .from(links)
       .innerJoin(
         projectTracks,
-        drizzleSql`${projectTracks.id}::text = ${links.fromId}`
+        eq(projectTracks.id, uuidFromTextSql(drizzleSql`${links.fromId}`))
       )
       .where(
         and(
@@ -316,7 +318,7 @@ export async function previewGoalMove(input: {
     .from(links)
     .innerJoin(
       projectTracks,
-      drizzleSql`${projectTracks.id}::text = ${links.toId}`
+      eq(projectTracks.id, uuidFromTextSql(drizzleSql`${links.toId}`))
     )
     .where(
       and(
@@ -447,11 +449,13 @@ export async function previewGoalMove(input: {
   // delivered slot only names one of those. Counted in the database: a goal's
   // records have no bound.
   const filedHere = and(
+    // As the project's own page counts them: no probe row, its own demo rows.
+    listableEntityWhere({ projectLens: fromId }),
     or(
       inArray(
-        drizzleSql`${entities.id}::text`,
+        entities.id,
         db
-          .select({ id: artifacts.refId })
+          .select({ id: uuidFromTextSql(drizzleSql`${artifacts.refId}`) })
           .from(artifacts)
           .where(
             and(
@@ -461,12 +465,13 @@ export async function previewGoalMove(input: {
           )
       ),
       inArray(
-        drizzleSql`${entities.id}::text`,
+        entities.id,
         db
-          .select({ id: links.toId })
+          .select({ id: uuidFromTextSql(drizzleSql`${links.toId}`) })
           .from(links)
           .where(
             and(
+              liveLinkWhere(),
               eq(links.fromType, "session"),
               eq(links.linkType, "produced"),
               eq(links.toType, "entity"),

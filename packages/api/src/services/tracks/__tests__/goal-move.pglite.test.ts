@@ -338,6 +338,17 @@ describe("what a move would change", () => {
     await record(mine, { artifact: true });
     await record(mine, { link: true, artifact: true });
     await record(mine, { link: true }, { filed: false });
+    // Made by mistake and released since, and a probe's row: neither counts.
+    const released = await record(mine, { link: true });
+    await q(
+      `update links set state = 'released' where to_id = $1 and link_type = 'produced'`,
+      [released]
+    );
+    const probe = await record(mine, { link: true });
+    await q(
+      `update entities set system_data = '{"probe":true}'::jsonb where id = $1`,
+      [probe]
+    );
     const unseen = await record(
       theirs,
       { link: true },

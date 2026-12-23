@@ -6,14 +6,13 @@
  * global 10MB default, every clip between 10MB and 25MB was refused FIRST by
  * this middleware with an un-coded 413 — the route's cap was unreachable.
  *
- * Driven through the real middleware with a declared Content-Length (the only
- * thing it reads). Negative control: drop the `/api/media/transcribe` clause
- * from `isBulkMedia` in `security.ts` — the 20MB case goes RED. Verified when
- * this was written.
+ * Driven through the real middleware with a declared Content-Length. Negative
+ * control: drop the `/api/media/transcribe` line from `LARGER_BODY_LIMITS_MB`
+ * in `security.ts` — the 20MB case goes RED. Verified when this was written.
  *
  * NOT covered: the route's own ceiling (see `media-transcribe.test.ts` in
- * packages/api), and a body sent without Content-Length (this middleware does
- * not see those at all).
+ * packages/api), and a body sent without Content-Length
+ * (`security.streamed-body-limit.test.ts`).
  */
 
 import { Hono } from "hono";
@@ -81,7 +80,7 @@ describe("requestSizeLimit — a corpus import gets the budget its schema declar
   // `POST /api/hub/import/enqueue-corpus` validates 48MB of text
   // (AnalyzeLargeImportSchema). Behind the 10MB default every corpus over a
   // fifth of that budget was refused here with a 413 first (a founder's
-  // Obsidian vault). Negative control: drop the `isCorpusImport` clause.
+  // Obsidian vault). Negative control: drop its line from the table.
   beforeAll(async () => {
     process.env.DATABASE_URL ??=
       "postgresql://synap:test@localhost:5432/synap_test";
