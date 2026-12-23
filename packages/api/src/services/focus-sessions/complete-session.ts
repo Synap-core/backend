@@ -367,8 +367,7 @@ async function loadAgentOpenQuestions(
       and(
         eq(messages.channelId, channelId),
         eq(messages.routedTeammateId, agentUserId),
-        ...openRoomQuestionConditions(messages),
-        isNotSlotCopy(messages)
+        ...openRoomQuestionConditions(messages)
       )
     )
     .orderBy(asc(messages.timestamp))

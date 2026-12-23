@@ -123,7 +123,6 @@ export function openRoomQuestionIn(channelId: AnyPgColumn | SQL): SQL {
     SELECT 1 FROM ${messages} AS ${drizzleSql.identifier("open_question")}
     WHERE ${q.channelId} = ${channelId}
       AND ${and(...openRoomQuestionConditions(q as unknown as MessagesTable))}
-      AND ${isNotSlotCopy(q as unknown as MessagesTable)}
   )`;
 }
 
