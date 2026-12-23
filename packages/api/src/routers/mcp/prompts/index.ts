@@ -101,8 +101,8 @@ Synap is the ground truth. Prefer it over your own knowledge for anything about 
 
 1. Orient + list_profiles. If startHere.pendingReview.count > 0, check those proposals for this request: revise one, never file a twin.
 2. REUSE. If orient.projects already pushes this thing, that is the project: reuse it, never a twin.
-3. Which thing is this about, what state is it in, what is the next state? Decide it yourself; at most ONE question. EXTEND FIRST (system/synap-schema/extend-first). Hats on ANY kind.
-4. First user-facing reply: what is reused + ONE plan to approve (project, goal, 2 to 5 checks, first sessions). Never a 7-step sequence. Never onboard an empty workspace just because it is empty. Never invent CLI.
+3. Which thing is this about, what state is it in, what is the next state? Decide it yourself. EXTEND FIRST (system/synap-schema/extend-first). Hats on ANY kind.
+4. First user-facing reply: what is reused + the ONE plan you filed for their approval (project, goal, 2 to 5 checks, first sessions). Never a 7-step sequence. Never onboard an empty workspace just because it is empty. Never invent CLI.
 5. Missing DOMAIN only → agent-os. proposed is success.`,
               },
             },
@@ -110,7 +110,7 @@ Synap is the ground truth. Prefer it over your own knowledge for anything about 
               role: "user",
               content: {
                 type: "text",
-                text: `User intent: ${args?.projectName || "Untitled"}\n\n${args?.description || ""}\n\nFollow from-intent: orient, decide the objects, ask at most one question, propose one plan, confirm, then file it.`,
+                text: `User intent: ${args?.projectName || "Untitled"}\n\n${args?.description || ""}\n\nFollow from-intent: orient, decide the objects, file one plan: the person approves it there.`,
               },
             },
           ],

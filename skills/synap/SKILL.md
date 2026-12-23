@@ -45,7 +45,7 @@ The user's Synap pod: source of truth. Tool names below are stems; your door may
 
 1. **Recall first.** `get_*` a known id, else `ask`, before you create.
 2. **`proposed` is success**: go on, never retry; hand over `reviewSetUrl`.
-3. **First ask yourself: which thing is this about, what state is it in, what is the next state?** Reuse, else ONE plan the person approves, after at most one question (guide `from-intent`). Multi-step work: `start_session`; for a goal (TRACK): `list_tracks`, else `start_track`, then `start_session` + `trackId`. Its reply (`workLoop`) and any refusal name your next move.
+3. **First ask yourself: which thing is this about, what state is it in, what is the next state?** Reuse, else file ONE plan: the person approves it there (guide `from-intent`). Multi-step work: `start_session`; for a goal (TRACK): `list_tracks`, else `start_track`, then `start_session` + `trackId`. Its reply (`workLoop`) and any refusal name your next move.
 
 **One space per domain**; projects filter it (`file_into_project`, `project_use_workspace`).
 

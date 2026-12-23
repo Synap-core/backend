@@ -4697,7 +4697,7 @@ export function toolDefinitions() {
           ),
       }),
     }),
-    // ── Playbooks (reusable session templates) ──────────────────────────────
+    // ── Playbooks ────────────────────────────────────────────────────────────
     defineTool({
       name: "synap_list_playbooks",
       group: "build",
