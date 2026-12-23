@@ -289,7 +289,7 @@ describe("GET /agent-templates — the installed templates a computer runs", () 
     expect(bySlug.get("claude-code")).toMatchObject({ home: HOME });
   });
 
-  it("serves each template's logo id and way to connect, null where it declares none (0574)", async () => {
+  it("serves each template's logo id and way to connect, null where it declares none (0575)", async () => {
     const body = (await (await get("computer", "/agent-templates")).json()) as {
       templates: Lean[];
     };

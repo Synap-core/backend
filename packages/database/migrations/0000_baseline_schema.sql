@@ -2636,7 +2636,7 @@ CREATE INDEX IF NOT EXISTS idx_users_agent_template
 -- One row per AI program, installed pod-wide by the catalog kind `agent`.
 -- `tool_profile` + `tool_groups`: 0407. The run fields and `tried_hash` /
 -- `tried_at`: 0496. `home`: 0512. `official`: 0526.
--- `mark`, `connect`: 0574.
+-- `mark`, `connect`: 0575.
 
 CREATE TABLE IF NOT EXISTS "agent_templates" (
   "id"           uuid    PRIMARY KEY DEFAULT gen_random_uuid(),

@@ -1,4 +1,4 @@
--- 0574: the logo and the way to connect of an agent template (agents as
+-- 0575: the logo and the way to connect of an agent template (agents as
 -- marketplace templates).
 --
 --   agent_templates.mark    — the service-marks id of its logo

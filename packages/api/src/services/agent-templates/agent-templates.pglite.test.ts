@@ -543,7 +543,7 @@ describe("0526 — whether an installed template is Synap's own (finding e538c0b
   });
 });
 
-describe("0574 — the logo and the way to connect", () => {
+describe("0575 — the logo and the way to connect", () => {
   const CONNECT = {
     needsComputer: true,
     address: "both",

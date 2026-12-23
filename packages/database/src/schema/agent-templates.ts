@@ -107,12 +107,12 @@ export const agentTemplates = pgTable(
     home: jsonb("home").$type<AgentTemplateHome | null>(),
     /**
      * The service-marks id of its logo (`@synap-core/types/service-marks`);
-     * null = the template's slug (0574).
+     * null = the template's slug (0575).
      */
     mark: text("mark"),
     /**
      * How a person connects it: copy text, never run by the pod; null = not
-     * declared (0574).
+     * declared (0575).
      */
     connect: jsonb("connect").$type<AgentTemplateConnect | null>(),
     /**

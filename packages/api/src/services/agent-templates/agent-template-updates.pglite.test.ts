@@ -791,7 +791,7 @@ describe("the same-program split of the person-only fields (D3)", () => {
   });
 });
 
-describe("0574 — connect is copy text, mark is a name (decision: official applies, a stranger's waits)", () => {
+describe("0575 — connect is copy text, mark is a name (decision: official applies, a stranger's waits)", () => {
   const CONNECT = {
     needsComputer: false,
     address: "managed",
