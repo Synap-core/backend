@@ -320,3 +320,54 @@ export function disconnectRefusalOf(
 ): "disconnect.gone" | "disconnect.failed" {
   return code === "NOT_FOUND" ? "disconnect.gone" : "disconnect.failed";
 }
+
+/**
+ * GitHub is ONE source, connected through the Control Plane's VERIFIED
+ * code-host connection (the person signs in to GitHub, the CP checks the
+ * installation is theirs; finding 63c42dc7), never through a broker row the
+ * pod chooses: the broker does not offer GitHub on purpose, so a lookup of
+ * its rows would read "not offered". Every GitHub provider key the catalog
+ * may name (`github`, `github-app`, …) takes this path.
+ */
+export function isCodeHostProvider(id: string | null | undefined): boolean {
+  if (!id) return false;
+  const key = id.toLowerCase();
+  return (
+    key === "github" ||
+    key.startsWith("github-") ||
+    normalizeServiceId(id) === "github"
+  );
+}
+
+/** `preferences.codeHostConnections`' read, only what this reads. */
+export type CodeHostRead =
+  | { state: "loading" }
+  | { state: "failed" }
+  | { state: "read"; connections: readonly { installationId: string }[] };
+
+/**
+ * The view of GitHub: a verified installation listed is connected, none is
+ * not connected, and a failed read is never "not connected" nor "not offered".
+ */
+export function codeHostConnectView(read: CodeHostRead): ProviderConnectView {
+  if (read.state === "loading") return { kind: "loading" };
+  if (read.state === "failed") return { kind: "failed" };
+  return read.connections.length > 0
+    ? { kind: "connected", connectionId: null }
+    : { kind: "not_connected" };
+}
+
+/**
+ * A refused start of the code-host connect, by the pod's codes: a Control
+ * Plane without its GitHub sign-in set up answers 503 CODE_HOST_NOT_CONFIGURED
+ * (tRPC SERVICE_UNAVAILABLE), said plainly; anything else could not be opened.
+ */
+export function codeHostStartRefusalOf(
+  code: string | null | undefined,
+  reasonCode: string | null | undefined
+): "start.refused.codeHostNotConfigured" | "start.failed" {
+  return reasonCode === "CODE_HOST_NOT_CONFIGURED" ||
+    (code === "SERVICE_UNAVAILABLE" && !reasonCode)
+    ? "start.refused.codeHostNotConfigured"
+    : "start.failed";
+}

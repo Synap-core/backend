@@ -73,6 +73,7 @@ import {
   templateRulesConverged,
   reconcileBaseDefaults,
   leaveAsIsAtStart,
+  templateGuessOf,
   finishBootConvergence,
   overlayDefinitionForIdentifiedBase,
   type ResolvedWorkspaceTemplate,
@@ -90,6 +91,7 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
       ownerId: workspaces.ownerId,
       settings: workspaces.settings,
       packageSlug: workspaces.packageSlug,
+      provisioningProposalId: workspaces.provisioningProposalId,
       archivedAt: workspaces.archivedAt,
     })
     .from(workspaces);
@@ -226,6 +228,17 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
       skipped++;
       continue;
     }
+    // Known only by its old subtype: nothing here saves that as its template.
+    // A person accepting the update does (`templateGuessOf`).
+    const guess = templateGuessOf(ws);
+    if (guess?.several) {
+      skipped++;
+      logger.warn(
+        { workspaceId: ws.id, subtype: guess.slug },
+        "Space left as it is: several templates make a space of its subtype, so none can be named as its own"
+      );
+      continue;
+    }
     if (
       leaveAsIsAtStart({
         workspaceId: ws.id,
@@ -342,7 +355,9 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
         definition: isOverlay
           ? overlayDefinitionForIdentifiedBase(definition)
           : definition,
-        packageSlug: templateKey,
+        ...(guess
+          ? { installedByPackage: templateKey }
+          : { packageSlug: templateKey }),
         createdInPass,
       });
       // A template lifecycle layer 1 could not declare (the `campaign` kind
@@ -373,6 +388,7 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
         packageSlug: ws.packageSlug,
       });
       if (
+        !guess &&
         playbooksConverged &&
         rulesConverged &&
         layerOneConverged &&
