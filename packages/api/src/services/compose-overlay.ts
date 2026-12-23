@@ -36,6 +36,7 @@ import {
   isPackOff,
   upsertPack,
   withPack,
+  hasTemplateRecord,
   reconcileWorkspaceFromDefinition,
   type ReconcileReport,
   type TemplatePackEntry,
@@ -211,6 +212,11 @@ export async function composeOntoBaseWorkspace(
   const overlaySlug = input.overlay?.slug ?? input.packageSlug;
   const recordPack = !!overlaySlug && overlaySlug !== baseIdentity;
 
+  // Composed before, at a version: this is an update, not a first install.
+  const landedBefore = stampIdentity
+    ? baseIdentity !== null && !!baseState?.version
+    : !!baseState?.packs?.some((p) => p.slug === overlaySlug && !!p.version);
+
   try {
     await assertWorkspaceWrite(db, userId, {
       workspaceId: baseWs.id,
@@ -221,6 +227,16 @@ export async function composeOntoBaseWorkspace(
       baseState?.packs?.some((p) => p.slug === overlaySlug && isPackOff(p))
     )
       throw new ExtensionOffError(overlaySlug!, baseWs.id);
+    // Before the first write: one that stops half way is offered again. With no
+    // version nothing records its end, so nothing records its start.
+    const tracked = recordPack && !stampIdentity && !!input.overlay?.version;
+    if (tracked)
+      await upsertPack(
+        db,
+        composeTargetWorkspaceId,
+        { slug: overlaySlug!, started: true },
+        { userId }
+      );
     const report = await reconcileWorkspaceFromDefinition({
       validateFlow: unfilteredAiFanoutError,
       workspaceId: composeTargetWorkspaceId,
@@ -232,7 +248,11 @@ export async function composeOntoBaseWorkspace(
       mergeCapabilities: true,
       ...(stampIdentity ? { packageSlug: input.packageSlug } : {}),
       installedByPackage: overlaySlug,
-      stampNames: true,
+      // The first time this package lands here brings all of it.
+      accepted:
+        landedBefore || hasTemplateRecord(baseWs.settings, overlaySlug)
+          ? "update"
+          : "install",
     });
     if (overlaySlug) {
       // The VERSION is not recorded here: layer 2 has not run. The entry

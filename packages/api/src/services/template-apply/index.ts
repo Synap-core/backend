@@ -18,7 +18,7 @@
  * no space to report on — with the typed errors the doors already map.
  */
 import {
-  lifecycleRefusalLines,
+  layerOneUnconvergedLines,
   type WorkspaceDefinitionInput,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
@@ -45,8 +45,10 @@ import {
 import { appliedPackageVersion } from "../applied-package-version.js";
 import { applyLayerOne, type LayerOneResult } from "./layer-one.js";
 import { declaresLayerTwo } from "./layer-two-keys.js";
+import { failedItemLines } from "../capabilities/install-layers.js";
 import { planTemplateApply, type TemplateApplyAction } from "./plan.js";
 import { resolveTarget } from "./resolve-target.js";
+import type { DeclaredAutomation } from "../automations/template-automation-row.js";
 import { itemsWaiting, readTemplateItems } from "./template-items.js";
 
 export { planTemplateApply, type TemplateApplyAction } from "./plan.js";
@@ -502,24 +504,33 @@ export async function applyTemplate(
   // outcome is the pack's — never recorded as the base's own (the finisher).
   const overlay = core.status === "composed" && !core.reconcile.identityStamped;
   // What layer 1 itself did not converge (a template lifecycle the re-sync or
-  // the compose could not declare): the finisher withholds the stamp for it,
+  // the compose could not declare, a kind it left out): the finisher withholds the stamp for it,
   // like a layer-2 item that did not land.
-  const layerOneFailures = lifecycleRefusalLines(
+  const layerOneFailures = layerOneUnconvergedLines(
     layerOne?.reconciled ??
       (core.status === "composed" ? core.reconcile : undefined)
   );
+  /** What this apply left for the person to choose, one line each. */
+  let waiting: string[] = [];
   const finish = async (rest: FinishInput) => {
-    const waiting =
-      input.itemChoicesMade || outcome === "unchanged" || !identity.packageSlug
+    const layerTwo = (layerOne?.packageDefinition ??
+      callerBody) as LayerTwoBody;
+    waiting =
+      input.itemChoicesMade ||
+      outcome === "unchanged" ||
+      // Just made: it has everything, and nothing of a person's.
+      outcome === "created" ||
+      !identity.packageSlug
         ? []
         : itemsWaiting(
             await readTemplateItems({
               workspaceId,
               packageSlug: identity.packageSlug,
               definition: layerOne?.resyncedDefinition ?? definition,
-              playbooks: (
-                (layerOne?.packageDefinition ?? callerBody) as LayerTwoBody
-              ).playbooks,
+              playbooks: layerTwo.playbooks,
+              capabilities: layerTwo.capabilities,
+              automations: layerTwo.automations as
+                DeclaredAutomation[] | undefined,
             })
           );
     return finishWithTruth(
@@ -616,7 +627,14 @@ export async function applyTemplate(
           workspaceId,
           finished,
           identity.packageSlug,
-          overlay
+          overlay,
+          [
+            ...layerOneFailures,
+            ...waiting,
+            ...failedItemLines(
+              layer2.status === "applied" ? layer2.post : undefined
+            ),
+          ]
         )
       : finished?.held
         ? dataChangesHeldSentence(identity.packageSlug)
@@ -657,7 +675,9 @@ export async function unfinishedWarning(
   finished: Pick<FinishTemplateApplyResult, "state">,
   slug: string | undefined,
   /** An overlay pack: the base's record is not its own — never read. */
-  overlay = false
+  overlay = false,
+  /** What layer 1 did not converge: said when the space's record is not read. */
+  reasons: readonly string[] = []
 ): Promise<string | null> {
   let read: string | null = null;
   // Nothing read (an overlay, or a read that threw) is never "none pending".
@@ -672,6 +692,8 @@ export async function unfinishedWarning(
     );
   }
   if (read) return read;
+  if (reasons.length > 0)
+    return `Not finished: part of ${slug ?? "the template"} did not apply (${reasons.join("; ")}).`;
   if (finished.state === "awaiting-approval")
     return unread
       ? "Waiting for approval of the proposals this update filed."

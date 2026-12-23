@@ -37,6 +37,17 @@ const h = vi.hoisted(() => ({
   filedProposalId: "",
 }));
 
+// The space is a stand-in here: what the re-sync leaves for a person has its
+// own suites (`template-given.pglite.test.ts`, `whole-package-updates`).
+vi.mock("../../../services/template-apply/template-items.js", async (o) => ({
+  ...(await o<Record<string, unknown>>()),
+  readTemplateItems: async () => ({
+    names: [],
+    left: [],
+    settled: [],
+    unread: null,
+  }),
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const schema = await import("@synap/database/schema");

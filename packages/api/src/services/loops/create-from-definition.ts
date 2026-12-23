@@ -38,6 +38,7 @@ import { resolveComposedPlaybooks } from "@synap/playbooks";
 import { playbooksRouter } from "../../routers/playbooks.js";
 import { automationsRouter } from "../../routers/automations.js";
 import { createLinks } from "../links/links-service.js";
+import { isPackagesPlaybook } from "../playbooks/template-playbook-names.js";
 import { playbookRunNodeLabel } from "@synap-core/types/automations";
 import { interpolateDeep } from "../_shared/interpolate.js";
 import { cronTriggerRefusal, withScheduleActivators } from "./cron-triggers.js";
@@ -118,6 +119,9 @@ export function resolveLoopApplySource(
   return agentUserId ? "agent" : "user";
 }
 
+const NAME_TAKEN =
+  "you already have a playbook of this name: it is left as it is";
+
 /**
  * Apply a `LoopDefinition` (or a templateKey-loaded one), instantiating its
  * {playbooks · triggers} for the acting user/workspace in `ctx`.
@@ -125,7 +129,9 @@ export function resolveLoopApplySource(
 export async function createLoopFromDefinition(
   rawDef: LoopDefinition,
   params: Record<string, unknown>,
-  ctx: Context
+  ctx: Context,
+  /** The package this loop comes with: a playbook it installed is known too. */
+  packageSlug?: string
 ): Promise<CreateLoopResult> {
   const userId = ctx.userId;
   if (!userId) throw new Error("createLoopFromDefinition: missing userId");
@@ -196,7 +202,7 @@ export async function createLoopFromDefinition(
       // non-archived only, oldest-wins. Peek closes the common case; create's
       // 23505 recovery closes the concurrent race.
       const [existing] = await db
-        .select({ id: playbooksTable.id })
+        .select({ id: playbooksTable.id, metadata: playbooksTable.metadata })
         .from(playbooksTable)
         .where(
           and(
@@ -207,6 +213,22 @@ export async function createLoopFromDefinition(
         )
         .orderBy(asc(playbooksTable.createdAt), asc(playbooksTable.id))
         .limit(1);
+      const known =
+        existing &&
+        ((existing.metadata as { loopKey?: unknown } | null)?.loopKey ===
+          def.key ||
+          (packageSlug && isPackagesPlaybook(existing, packageSlug)));
+      if (existing && !known) {
+        // Not this loop's: left as it is, and nothing here starts it.
+        createdPlaybooks.push({
+          ref: pb.ref,
+          status: "skipped",
+          playbookId: null,
+          proposalId: null,
+          reason: NAME_TAKEN,
+        });
+        continue;
+      }
       if (existing) {
         playbookIdByRef.set(pb.ref, existing.id);
         createdPlaybooks.push({
@@ -259,7 +281,11 @@ export async function createLoopFromDefinition(
         // (schemas/playbook-definition.ts) carries `criteria` + `metadata`, and a
         // door that validated them must not drop them here.
         criteria: (pb as { criteria?: PlaybookCreateCriteria }).criteria,
-        metadata: (pb as { metadata?: Record<string, unknown> }).metadata,
+        // `loopKey`: how a later apply knows this playbook for the loop's.
+        metadata: {
+          ...(pb as { metadata?: Record<string, unknown> }).metadata,
+          loopKey: def.key,
+        },
         subjectProfile: pb.subjectProfile,
         schedule: pb.schedule,
         executor: pb.executor ?? "is-agent",
@@ -329,7 +355,8 @@ export async function createLoopFromDefinition(
           ? "its playbook already exists: its existing schedule (activator or automation) stands"
           : pbStatus === "created" || pbStatus === "proposed"
             ? null
-            : "its playbook was not created");
+            : (createdPlaybooks.find((p) => p.ref === trig.playbookRef)
+                ?.reason ?? "its playbook was not created"));
       createdTriggers.push({
         name: trig.name,
         status: refusal ? "skipped" : "folded",
@@ -347,6 +374,7 @@ export async function createLoopFromDefinition(
         automationId: null,
         proposalId: null,
         reason:
+          createdPlaybooks.find((p) => p.ref === trig.playbookRef)?.reason ??
           "its playbook was proposed or not created: an automation needs its id",
       });
       continue;

@@ -342,7 +342,11 @@ describe("a template update reaches an existing space's playbooks", () => {
     });
     expect(
       report.results.find((r) => r.name === "Qualify a lead")
-    ).toMatchObject({ kind: "held", applied: [], held: ["activators"] });
+    ).toMatchObject({
+      kind: "held",
+      applied: [],
+      held: ["stages", "subjectProfile"],
+    });
     expect(playbookReportConverged({ ...report, missing: [] })).toBe(false);
     expect((await rowsByName()).get("Qualify a lead")).toEqual(before);
     expect(h.converged).toEqual([]);
@@ -455,35 +459,81 @@ describe("a template update reaches an existing space's playbooks", () => {
     expect(rows.get("Old review")).toHaveLength(1);
   });
 
-  it("a pod start that writes a playbook through `playbooks.update` still starts nothing", async () => {
-    const def = {
-      name: "No trigger",
-      goalTemplate: "Work",
-      subjectProfile: { profileSlug: "deal" },
-    };
+  it("a pod start writes no text the template changed; one that is as the template says counts as reached", async () => {
+    const def = { name: "No trigger", goalTemplate: "Work" };
     const id = await insertInstalled(def);
+    const before = await fullRow(id);
     h.converged = [];
-    h.atStart = [];
+    const start = (goalTemplate: string) =>
+      reconcileWorkspacePlaybooksToTemplate({
+        workspaceId: WS,
+        userId: OWNER,
+        templatePlaybooks: [{ ...def, goalTemplate }],
+        packageSlug: SLUG,
+        packageVersion: "h-v2",
+        installedAt: new Date().toISOString(),
+      });
+    const report = await start("Work harder");
+    expect(report.failed).toEqual([]);
+    expect(report.results[0]).toMatchObject({
+      kind: "held",
+      applied: [],
+      held: ["goalTemplate"],
+    });
+    expect(playbookReportConverged(report)).toBe(false);
+    expect(await fullRow(id)).toEqual(before);
+    expect(h.converged).toEqual([]);
+    expect(playbookReportConverged(await start("Work"))).toBe(true);
+  });
+
+  it("a person's own playbook with the template's name: no start and no update touches it, and none is made beside it", async () => {
+    const id = randomUUID();
+    await q(
+      `insert into playbooks (id, workspace_id, created_by, name, goal_template, status, executor, metadata, version)
+       values ($1,$2,$3,'Expert panel','My own way','active','is-agent','{}'::jsonb,1)`,
+      [id, WS, OWNER]
+    );
+    const before = await fullRow(id);
+    const panel = {
+      name: "Expert panel",
+      goalTemplate: "Ask the experts",
+      description: "Ask several experts",
+      grants: ["search"],
+      activators: [{ on: "created", mode: "run" }],
+    };
+    h.converged = [];
     const report = await reconcileWorkspacePlaybooksToTemplate({
       workspaceId: WS,
       userId: OWNER,
-      templatePlaybooks: [
-        {
-          ...def,
-          subjectProfile: { profileSlug: "deal", statusProperty: "dealStage" },
-        },
-      ],
+      templatePlaybooks: [panel],
       packageSlug: SLUG,
-      packageVersion: "h-v2",
+      packageVersion: "h-v3",
       installedAt: new Date().toISOString(),
     });
-    expect(report.failed).toEqual([]);
-    expect(report.results[0]).toMatchObject({
-      kind: "updated",
-      applied: ["subjectProfile"],
+    expect(report.results[0]).toMatchObject({ kind: "yours", applied: [] });
+    // Nothing waits for it: the update can finish.
+    expect(playbookReportConverged(report)).toBe(true);
+
+    const res = await buildApp().request("/packages/apply", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        _meta: { slug: SLUG, version: "h-v3" },
+        workspaceName: "CRM",
+        profiles: [{ slug: "deal", displayName: "Deal" }],
+        playbooks: [panel],
+      }),
     });
-    expect(h.atStart).toEqual([id]);
+    const body = (await res.json()) as { playbooks?: unknown[] };
+    expect(res.status, JSON.stringify(body)).toBe(201);
+    expect(body.playbooks).toEqual([{ name: "Expert panel", status: "yours" }]);
+    expect(await fullRow(id)).toEqual(before);
+    expect((await rowsByName()).get("Expert panel")).toHaveLength(1);
+    expect(
+      (await q(`select * from links where from_id = $1`, [id])).rows
+    ).toEqual([]);
     expect(h.converged).toEqual([]);
+    await q(`delete from playbooks where id = $1`, [id]);
   });
 
   it("a link declared before the playbook it follows is compiled once that one is installed", async () => {

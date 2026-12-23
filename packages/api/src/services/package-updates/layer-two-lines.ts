@@ -1,0 +1,272 @@
+/**
+ * What an accepted update writes on a space beyond its types, views,
+ * automations and playbooks (each has its own rows): one line per item, by
+ * name, so the person reads it before their yes.
+ *
+ * One reader per layer-2 kind, required by the type: a kind added to
+ * `LAYER_TWO_KEYS` without one stops the build. A kind whose applier decides
+ * item by item (rules, skills) is asked in its own dry run; what it would leave
+ * as it is has no line.
+ */
+import {
+  and,
+  capabilities,
+  cpCatalogCache,
+  db,
+  eq,
+  inArray,
+  isNull,
+  ne,
+  or,
+  playbooks,
+  widgetDefinitions,
+  workspaces,
+  type WorkspaceSettings,
+} from "@synap/database";
+import { humanizeToken, resolveObjectNoun } from "@synap-core/types/vocabulary";
+
+import { deepEqual } from "../capabilities/market-source.js";
+import { packageCellTypeKey } from "../cells/install-cell-from-definition.js";
+import type { ActionPlacement } from "../package-apply-post-workspace.js";
+import {
+  applyTemplateRules,
+  readTemplateRules,
+} from "../rules/template-rules.js";
+import { applyTemplateSkills } from "../skills/template-skills.js";
+import type { LayerTwoKey } from "../template-apply/layer-two-keys.js";
+import { capabilityUpdateActions } from "./capability-actions.js";
+import { catalogCapability } from "./skill-reach.js";
+
+export interface LayerTwoLines {
+  /** Added, or brought up to date where nobody's edit is at stake. */
+  applied: string[];
+  /** The space's own copy differs, and the template's takes its place. */
+  replaced: string[];
+}
+
+interface At {
+  workspaceId: string;
+  userId: string;
+  slug: string;
+}
+type Item = Record<string, unknown>;
+type Reader = (items: unknown[], at: At) => Promise<Partial<LayerTwoLines>>;
+
+const text = (v: unknown): string | undefined =>
+  typeof v === "string" && v.trim() ? v.trim() : undefined;
+const itemOf = (v: unknown): Item =>
+  v && typeof v === "object" ? (v as Item) : { key: v };
+/** What the template calls an item, else its key as words. */
+const nameOf = (v: unknown): string => {
+  const i = itemOf(v);
+  const name =
+    text(i.label) ?? text(i.name) ?? text(itemOf(i.definition ?? {}).name);
+  return name ?? humanizeToken(text(i.templateKey) ?? text(i.key) ?? "");
+};
+const line = (kind: string, name: string, more = ""): string =>
+  `${resolveObjectNoun(kind)} "${name}"${more}`;
+const UP_TO_DATE = ": brought up to date";
+
+/** Does the version applied differ from the capability set up here? */
+async function movesCapability(
+  slug: string,
+  item: unknown,
+  containerIds: string[]
+): Promise<boolean> {
+  const definition =
+    (itemOf(item).definition as Record<string, unknown> | undefined) ??
+    (await catalogCapability(slug));
+  // Not compared is not "nothing changes".
+  if (!definition) return true;
+  const { added, changed, removed } = await capabilityUpdateActions(
+    containerIds,
+    definition
+  );
+  return added.length + changed.length + removed.length > 0;
+}
+
+const READERS: Record<LayerTwoKey, Reader | "has its own rows"> = {
+  automations: "has its own rows",
+  playbooks: "has its own rows",
+
+  capabilities: async (items, at) => {
+    const keyOf = (v: unknown) => {
+      const i = itemOf(v);
+      return text(i.templateKey) ?? text(itemOf(i.definition ?? {}).key) ?? "";
+    };
+    const keys = items.map(keyOf);
+    const [held, named] = await Promise.all([
+      db
+        .select({ id: capabilities.id, key: capabilities.templateKey })
+        .from(capabilities)
+        .where(
+          and(
+            inArray(capabilities.templateKey, keys),
+            or(
+              isNull(capabilities.workspaceId),
+              eq(capabilities.workspaceId, at.workspaceId)
+            )
+          )
+        ),
+      db
+        .select({ slug: cpCatalogCache.slug, name: cpCatalogCache.name })
+        .from(cpCatalogCache)
+        .where(
+          and(
+            eq(cpCatalogCache.kind, "capability"),
+            inArray(cpCatalogCache.slug, keys)
+          )
+        ),
+    ]);
+    const applied: string[] = [];
+    for (const [n, item] of items.entries()) {
+      const here = held.filter((c) => c.key === keys[n]).map((c) => c.id);
+      if (here.length > 0 && !(await movesCapability(keys[n]!, item, here)))
+        continue;
+      applied.push(
+        line(
+          "capability",
+          named.find((c) => c.slug === keys[n])?.name ?? nameOf(item),
+          here.length > 0 ? UP_TO_DATE : ""
+        )
+      );
+    }
+    return { applied };
+  },
+
+  // A loop reuses the playbooks that are here: with all of them, it adds none.
+  loops: async (items, at) => {
+    const rows = await db
+      .select({ name: playbooks.name })
+      .from(playbooks)
+      .where(
+        and(
+          eq(playbooks.workspaceId, at.workspaceId),
+          ne(playbooks.status, "archived")
+        )
+      );
+    const here = new Set(rows.map((r) => r.name.toLowerCase()));
+    const complete = (item: unknown): boolean => {
+      const declared = itemOf(itemOf(item).definition ?? {}).playbooks;
+      return (
+        Array.isArray(declared) &&
+        declared.length > 0 &&
+        declared.every((p) =>
+          here.has((text(itemOf(p).name) ?? "").toLowerCase())
+        )
+      );
+    };
+    return {
+      applied: items
+        .filter((item) => !complete(item))
+        .map((item) => line("loop", nameOf(item))),
+    };
+  },
+
+  cells: async (items, at) => {
+    const out: LayerTwoLines = { applied: [], replaced: [] };
+    const keyOf = (v: unknown) =>
+      packageCellTypeKey(at.slug, text(itemOf(v).key) ?? "");
+    const held = await db
+      .select({
+        typeKey: widgetDefinitions.typeKey,
+        code: widgetDefinitions.rendererSource,
+      })
+      .from(widgetDefinitions)
+      .where(
+        and(
+          eq(widgetDefinitions.workspaceId, at.workspaceId),
+          inArray(widgetDefinitions.typeKey, items.map(keyOf))
+        )
+      );
+    for (const item of items) {
+      const row = held.find((c) => c.typeKey === keyOf(item));
+      if (!row) out.applied.push(line("cell", nameOf(item)));
+      else if (row.code !== itemOf(item).code)
+        out.replaced.push(line("cell", nameOf(item)));
+    }
+    return out;
+  },
+
+  actionPlacements: async (items, at) => {
+    // The applier pulls every layer-2 door: loaded only for a template that
+    // declares one.
+    const { placementKey, resolvePlacementRow } =
+      await import("../package-apply-post-workspace.js");
+    const out: LayerTwoLines = { applied: [], replaced: [] };
+    const [ws] = await db
+      .select({ settings: workspaces.settings })
+      .from(workspaces)
+      .where(eq(workspaces.id, at.workspaceId))
+      .limit(1);
+    const stored = ((ws?.settings as WorkspaceSettings | null)
+      ?.actionPlacements ?? []) as ActionPlacement[];
+    for (const item of items as ActionPlacement[]) {
+      const row = await resolvePlacementRow(item, at.workspaceId);
+      const next = row ? { ...item, ref: row.id } : item;
+      const now = stored.find((s) => placementKey(s) === placementKey(next));
+      if (!now) out.applied.push(line("action", nameOf(item)));
+      else if (!deepEqual(now, next))
+        out.replaced.push(line("action", nameOf(item)));
+    }
+    return out;
+  },
+
+  rules: async (items, at) => {
+    const said = new Map(
+      readTemplateRules(items).map((r) => [r.key, r.intent])
+    );
+    const outcomes = await applyTemplateRules({
+      workspaceId: at.workspaceId,
+      userId: at.userId,
+      templateSlug: at.slug,
+      rules: items,
+      dryRun: true,
+    });
+    return {
+      applied: outcomes.flatMap((o) =>
+        o.status === "created" || o.status === "updated"
+          ? [
+              line(
+                "rule",
+                said.get(o.key) ?? o.key,
+                o.status === "updated" ? UP_TO_DATE : ""
+              ),
+            ]
+          : []
+      ),
+    };
+  },
+
+  skills: async (items, at) => {
+    const outcomes = await applyTemplateSkills({
+      workspaceId: at.workspaceId,
+      userId: at.userId,
+      skills: items,
+      dryRun: true,
+    });
+    return {
+      applied: outcomes.flatMap((o) =>
+        o.status === "linked"
+          ? [line("skill", humanizeToken(o.slug.split("/").pop()!))]
+          : []
+      ),
+    };
+  },
+};
+
+export async function layerTwoLines(
+  body: Record<string, unknown>,
+  at: At
+): Promise<LayerTwoLines> {
+  const out: LayerTwoLines = { applied: [], replaced: [] };
+  for (const [key, read] of Object.entries(READERS)) {
+    const items = body[key];
+    if (typeof read === "string" || !Array.isArray(items) || !items.length)
+      continue;
+    const { applied = [], replaced = [] } = await read(items, at);
+    out.applied.push(...applied);
+    out.replaced.push(...replaced);
+  }
+  return out;
+}

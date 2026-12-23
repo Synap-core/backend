@@ -75,7 +75,21 @@ vi.mock("./capabilities/resolve-workspace-template.js", () => ({
 
 import { allSchemaTables, pgliteSchemaDdl } from "../__tests__/pglite-ddl.js";
 import { applyPackagePostWorkspace } from "./package-apply-post-workspace.js";
+import {
+  applyItemChoices,
+  readTemplateItems,
+} from "./template-apply/template-items.js";
+import {
+  AS_INSTALLED_KEY,
+  automationFingerprint,
+} from "./automations/server-metadata.js";
 import { previewSpaceTemplateUpdate } from "./package-updates/space-update-preview.js";
+import { spaceUpdatePreviewRows } from "./package-updates/space-update-preview-rows.js";
+import {
+  failedItemLines,
+  postWorkspaceLayersConverged,
+} from "./capabilities/install-layers.js";
+import { RUNS_THEIRS } from "./automations/template-automation-row.js";
 
 const PERSON = randomUUID();
 const WS = randomUUID();
@@ -192,6 +206,280 @@ describe("a template re-apply keeps an existing automation's status", () => {
   it("a new automation is born with the template's status", async () => {
     await apply(automation(1, "draft"), "created");
     expect((await row()).status).toBe("draft");
+  });
+
+  it("the row carries the fingerprint of what the package wrote: a person's edit no longer matches it, a pause still does", async () => {
+    const install = (definition: Record<string, unknown>) =>
+      applyPackagePostWorkspace({
+        workspaceId: WS,
+        userId: PERSON,
+        body: {
+          automations: [definition],
+          _meta: { slug: "acme/pack" },
+        } as never,
+      });
+    const untouched = async () => {
+      const { rows } = await q<{
+        name: string;
+        description: string | null;
+        trigger_type: string;
+        trigger_config: unknown;
+        flow_definition: unknown;
+        metadata: Record<string, unknown>;
+      }>(`select * from automations`);
+      const r = rows[0]!;
+      expect(r.metadata[AS_INSTALLED_KEY]).toBeTruthy();
+      return (
+        r.metadata[AS_INSTALLED_KEY] ===
+        automationFingerprint({
+          name: r.name,
+          description: r.description,
+          triggerType: r.trigger_type,
+          triggerConfig: r.trigger_config,
+          flowDefinition: r.flow_definition,
+        })
+      );
+    };
+    await install(automation(1));
+    expect(await untouched()).toBe(true);
+    await q(`update automations set status = 'paused'`);
+    expect(await untouched()).toBe(true);
+    await q(
+      `update automations set trigger_config = '{"eventPattern":"mine"}'::jsonb`
+    );
+    expect(await untouched()).toBe(false);
+  });
+
+  describe("an update keeps what a person did to an automation", () => {
+    const install = (version: 1 | 2) =>
+      applyPackagePostWorkspace({
+        workspaceId: WS,
+        userId: PERSON,
+        body: {
+          automations: [automation(version)],
+          _meta: { slug: "acme/pack" },
+        } as never,
+      });
+    const names = async () =>
+      (await q<{ name: string }>(`select name from automations`)).rows.map(
+        (r) => r.name
+      );
+    const EDIT = `update automations set trigger_config = '{"eventPattern":"mine"}'::jsonb`;
+    const choices = (automations = [automation(2)]) =>
+      readTemplateItems({
+        workspaceId: WS,
+        packageSlug: "acme/pack",
+        definition: {},
+        playbooks: [],
+        capabilities: undefined,
+        automations: automations as never,
+      });
+    const answer = async (tick: boolean) => {
+      const items = await choices();
+      const ids = tick ? items.left.map((l) => l.id) : [];
+      await applyItemChoices({
+        userId: PERSON,
+        ids,
+        spaces: [{ workspaceId: WS, packageSlug: "acme/pack", items }],
+      });
+      return items.left.map((l) => l.why);
+    };
+
+    it("untouched: the update reaches it", async () => {
+      await install(1);
+      await install(2);
+      expect(await names()).toEqual(["Weekly digest"]);
+    });
+
+    it("edited: kept, and replaced only when ticked", async () => {
+      await install(1);
+      await q(EDIT);
+      await install(2);
+      expect((await row()).trigger_config.eventPattern).toBe("mine");
+      expect(await answer(false)).toEqual(["edited"]);
+      await install(2);
+      expect((await row()).trigger_config.eventPattern).toBe("mine");
+      await answer(true);
+      await install(2);
+      expect((await row()).name).toBe("Weekly digest");
+      expect((await row()).trigger_config.eventPattern).toBe(
+        "entity.update.completed"
+      );
+    });
+
+    it("written before the pod kept what it wrote: kept, and asked about", async () => {
+      await install(1);
+      await q(`update automations set metadata = metadata - 'asInstalled'`);
+      await install(2);
+      expect(await names()).toEqual(["Digest"]);
+      expect(await answer(false)).toEqual(["maybe-edited"]);
+    });
+
+    it("deleted: not brought back, unless ticked", async () => {
+      await install(1);
+      await q(`delete from automations`);
+      await install(2);
+      expect(await names()).toEqual([]);
+      expect(await answer(true)).toEqual(["removed"]);
+      await install(2);
+      expect(await names()).toEqual(["Weekly digest"]);
+    });
+
+    it("a person's own of the same name is left alone, with no box", async () => {
+      await q(
+        `insert into automations (id, workspace_id, name, trigger_type, trigger_config, flow_definition, status, metadata, created_by)
+         values ($1,$2,'Weekly digest','event','{"eventPattern":"mine"}','{"nodes":[],"edges":[]}','active','{}',$3)`,
+        [randomUUID(), WS, PERSON]
+      );
+      await install(2);
+      const mine = await row();
+      expect(mine.trigger_config.eventPattern).toBe("mine");
+      expect((await choices()).left).toEqual([]);
+      const { rows } = await q<{ metadata: unknown }>(
+        `select metadata from automations`
+      );
+      expect(rows[0]!.metadata).toEqual({});
+    });
+
+    it.each([
+      // Written, and stopped before the pod recorded what it wrote.
+      [
+        "after it was written",
+        async () => {
+          const [before] = (
+            await q<{ mark: string }>(
+              `select metadata->>'asInstalled' as mark from automations`
+            )
+          ).rows;
+          await install(2);
+          await q(
+            `update automations set metadata = jsonb_set(metadata, '{asInstalled}', to_jsonb($1::text))`,
+            [before!.mark]
+          );
+        },
+      ],
+      // Ticked, and stopped before the template's own apply ran.
+      [
+        "after its box was ticked",
+        async () => {
+          await q(
+            `update automations set trigger_config = '{"eventPattern":"first edit"}'::jsonb`
+          );
+          expect(await answer(true)).toEqual(["edited"]);
+        },
+      ],
+    ])(
+      "an update stopped %s: what the person changes before the second yes stays",
+      async (_when, stop) => {
+        await install(1);
+        await stop();
+        await q(EDIT);
+        await install(2);
+        expect((await row()).trigger_config.eventPattern).toBe("mine");
+        expect((await choices()).left.map((l) => l.why)).toEqual(["edited"]);
+      }
+    );
+
+    it("one missing on a space older than the record is asked about", async () => {
+      await q(
+        `update workspaces set settings = '{"templateGiven":{"acme/pack":{"given":{},"unsure":[]}}}'::jsonb`
+      );
+      await install(2);
+      expect(await names()).toEqual([]);
+      expect(await answer(false)).toEqual(["unsure"]);
+      expect((await choices()).left.map((l) => l.why)).toEqual(["removed"]);
+    });
+  });
+
+  describe("an automation that runs a playbook of the same template", () => {
+    const runs = (playbookName: string) => ({
+      ...automation(1),
+      flowDefinition: {
+        nodes: [
+          {
+            id: "run",
+            type: "playbook_run",
+            position: { x: 0, y: 0 },
+            data: { playbookName },
+          },
+        ],
+        edges: [],
+      },
+    });
+    const install = (playbookName: string) =>
+      applyPackagePostWorkspace({
+        workspaceId: WS,
+        userId: PERSON,
+        body: {
+          playbooks: [{ name: "Produce", goalTemplate: "Produce it" }],
+          automations: [runs(playbookName)],
+          _meta: { slug: "acme/pack" },
+        } as never,
+      });
+
+    it("is created with it, on the first install", async () => {
+      const bag = await install("Produce");
+      expect(bag.playbooks).toMatchObject([{ status: "created" }]);
+      expect(bag.automations, JSON.stringify(bag.automations)).toMatchObject([
+        { status: "created" },
+      ]);
+      expect(failedItemLines(bag)).toEqual([]);
+    });
+
+    it("is left out when that playbook is the person's own, and the page says why", async () => {
+      await q(
+        `insert into playbooks (id, workspace_id, created_by, name, goal_template, status, executor, metadata, version)
+         values ($1,$2,$3,'Produce','My own way','active','is-agent','{}'::jsonb,1)`,
+        [randomUUID(), WS, PERSON]
+      );
+      const say = async (body: Record<string, unknown>) =>
+        spaceUpdatePreviewRows(
+          await previewSpaceTemplateUpdate({
+            userId: PERSON,
+            workspaceId: WS,
+            slug: "acme/pack",
+            installedVersion: null,
+            targetVersion: "2.0.0",
+            body,
+          })
+        )!.find((r) => r.path === "updatePreview.automationsRunTheirs")?.after;
+      const declared = {
+        playbooks: [{ name: "Produce", goalTemplate: "Produce it" }],
+        automations: [runs("Produce")],
+      };
+      expect(await say(declared)).toEqual(["Digest"]);
+      // The same for one the template names and does not declare.
+      expect(await say({ automations: declared.automations })).toEqual([
+        "Digest",
+      ]);
+
+      // At the first install, and at every update after it.
+      for (const pass of ["install", "update"]) {
+        const bag = await install("Produce");
+        expect(bag.automations, pass).toEqual([
+          { name: "Digest", status: "kept", message: RUNS_THEIRS },
+        ]);
+        expect((await q(`select id from automations`)).rows, pass).toEqual([]);
+        // Nothing waits for it: the update can finish.
+        expect(postWorkspaceLayersConverged(bag), pass).toBe(true);
+      }
+
+      // Told by what the row records, not by its name.
+      await q(
+        `update playbooks set metadata = '{"marketSource":{"packageSlug":"acme/pack","packageVersion":"1","installedAt":"x","baseline":{"name":"Produce"}}}'::jsonb`
+      );
+      expect((await install("Produce")).automations).toMatchObject([
+        { status: "created" },
+      ]);
+    });
+
+    it("one that cannot be created is named in the result, with why", async () => {
+      const bag = await install("Nowhere");
+      expect(failedItemLines(bag)).toEqual([
+        expect.stringMatching(/^automations:Digest: .*Nowhere/s),
+      ]);
+      expect((await q(`select id from automations`)).rows).toEqual([]);
+    });
   });
 
   it("the space update preview announces no status change", async () => {

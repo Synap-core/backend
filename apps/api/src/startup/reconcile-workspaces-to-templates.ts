@@ -57,8 +57,9 @@ import {
   workspaces,
   reconcileWorkspaceFromDefinition,
   readTemplateState,
-  lifecycleRefusalLines,
+  layerOneUnconvergedLines,
   templateNamesOffered,
+  templateWaits,
   type WorkspaceDefinitionInput,
 } from "@synap/database";
 import {
@@ -71,7 +72,9 @@ import {
   readOverlayLedger,
   applyTemplateRules,
   templateRulesConverged,
-  reconcileBaseDefaults,
+  baseDefaultsVersion,
+  isSuperseded,
+  noteBaseDefaultsAtStart,
   leaveAsIsAtStart,
   finishBootConvergence,
   overlayDefinitionForIdentifiedBase,
@@ -108,35 +111,31 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
   let skipped = 0;
   let failed = 0;
 
-  // ── Universal first-party defaults (the `base` template) ────────────────────
-  // BEFORE the domain (subtype) pass below: reconcile EVERY workspace to the
-  // first-party `base` template — the report automation + default commands +
-  // relation defs. The subtype pass only reaches workspaces WITH a canonical
-  // template (bare "personal" workspaces `continue` past it), so universal
-  // operational defaults must ride their OWN subtype-independent pass. The
-  // automation step refreshes the report automation only where nobody changed it
-  // (`atStart`): one that is missing, edited or paused stays as it is.
+  // ── Synap's defaults (the `base` template) ──────────────────────────────────
+  // A start applies none of them (founder, 23 Dec 2026): it records where each
+  // space stands, and a space they would change waits for its person on Updates.
+  // Every space, templated or not.
   const baseTemplate = await resolveWorkspaceTemplate("base");
   if (baseTemplate) {
-    // The one base-defaults door (`template-apply/base-defaults.ts`), shared
-    // with birth: only base's operational carriers cross into a space.
-    let baseReconciled = 0;
+    const stands = { current: 0, waiting: 0, failed: 0 };
+    const older = isSuperseded(baseDefaultsVersion(baseTemplate), rows);
     for (const ws of rows) {
-      const outcome = await reconcileBaseDefaults({
-        workspaceId: ws.id,
-        userId: ws.ownerId,
-        base: baseTemplate,
-        atStart: true,
-      });
-      if (outcome === "reconciled") baseReconciled++;
+      stands[
+        await noteBaseDefaultsAtStart({
+          workspaceId: ws.id,
+          userId: ws.ownerId,
+          base: baseTemplate,
+          older,
+        })
+      ]++;
     }
     logger.info(
-      { baseReconciled, total: rows.length, version: baseTemplate.version },
-      "Universal base-defaults reconcile pass complete"
+      { ...stands, total: rows.length },
+      "Synap's defaults: where each space stands"
     );
   } else {
     logger.warn(
-      "Base template unresolved — universal operational defaults NOT reconciled this boot"
+      "Base template unresolved: where each space stands with Synap's defaults was not recorded this start"
     );
   }
 
@@ -215,6 +214,9 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
   let versionHeld = 0;
   let leftAsIs = 0;
 
+  // What this start creates is new to every space: any of them that declares it
+  // gets it. What existed before is never shared further by a start.
+  const createdInPass = new Set<string>();
   for (const { ws, subtype: templateKey } of ordered) {
     // No subtype (e.g. a bare "personal" workspace) or no template resolves for
     // it (cache miss AND not in the frozen bundle) → nothing to converge to.
@@ -247,12 +249,10 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
       // narrow it; this pass used to stamp it after a layer-1 reconcile that
       // explicitly did NOT look at playbooks, so template_health reported
       // "in sync" while a template's playbook stages / scope never arrived.
-      // Fix chosen: WIDEN the comparator to what the stamp claims — converge the
-      // template's playbooks (source-linked 3-way merge; unstamped rows are
-      // adopted; owner edits reported, never overwritten) and stamp the version
-      // ONLY when that converged. No comparator version is needed because this
-      // pass is not stamp-gated: it runs every boot, so a stamp an older, blinder
-      // pass wrote is re-checked on the next boot.
+      // The comparator covers what the stamp claims: the template's playbooks
+      // are COMPARED here (what it changed waits for a person's yes, a person's
+      // own playbook is left alone), and the version is stamped only when
+      // nothing waits. This pass is not stamp-gated: it runs every boot.
       const playbookReport = await reconcileWorkspacePlaybooksToTemplate({
         workspaceId: ws.id,
         userId: ws.ownerId,
@@ -281,14 +281,10 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
         );
       }
 
-      // TEMPLATE RULES — same door as the install path
-      // (`applyPackagePostWorkspace` → `applyTemplateRules`), three-way
-      // stamped per rule (`metadata.rule.seed`): untouched rows take template
-      // updates, owner edits are kept (conflicts reported), owner deletions
-      // are never reinstalled. This is how a pod installed BEFORE its template
-      // shipped rules receives them — on the next boot, not only on install.
-      // Rules are part of the whole-template hash, so a pass that did not
-      // converge them withholds the version stamp exactly like playbooks do.
+      // TEMPLATE RULES — the install path's door, read only at a start: a rule
+      // the template added or changed is `held` for the update a person
+      // accepts. Rules are part of the whole-template hash, so one that waits
+      // withholds the version stamp exactly like a playbook does.
       // Its own try: a failed rules read must not cost the space its
       // profile/brief reconcile below — it only withholds the stamp.
       let ruleOutcomes: Awaited<ReturnType<typeof applyTemplateRules>>;
@@ -340,17 +336,19 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
           ? overlayDefinitionForIdentifiedBase(definition)
           : definition,
         packageSlug: templateKey,
+        createdInPass,
       });
       // A template lifecycle layer 1 could not declare (the `campaign` kind
       // two spaces reuse, 2026-12-07: no lifecycle on the pod while health
       // read "current") did not converge: it withholds the stamp exactly like
       // playbooks and rules do, and the next boot tries again.
-      const lifecycleRefusals = lifecycleRefusalLines(report);
-      const lifecyclesConverged = lifecycleRefusals.length === 0;
-      if (!lifecyclesConverged) {
+      // So does a kind it declares that this space does not use.
+      const layerOneLines = layerOneUnconvergedLines(report);
+      const layerOneConverged = layerOneLines.length === 0;
+      if (!layerOneConverged) {
         logger.warn(
-          { workspaceId: ws.id, templateKey, lifecycles: lifecycleRefusals },
-          "Template lifecycles did not converge — packageVersion stamp withheld"
+          { workspaceId: ws.id, templateKey, notConverged: layerOneLines },
+          "Template layer 1 did not converge — packageVersion stamp withheld"
         );
       }
 
@@ -370,10 +368,11 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
       if (
         playbooksConverged &&
         rulesConverged &&
-        lifecyclesConverged &&
-        // A rename waits for an update a person accepts: stamping the version
+        layerOneConverged &&
+        // What waits for an update a person accepts: stamping the version
         // would hide that update.
         templateNamesOffered(report).length === 0 &&
+        templateWaits(report, current?.declinedItems).length === 0 &&
         resolved.version &&
         resolved.version !== current?.version
       ) {
@@ -479,6 +478,7 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
         ownerId: ws.ownerId,
         settings: ws.settings as Record<string, unknown> | null,
         resolve: resolvePack,
+        createdInPass,
         catalog: overlayCatalog,
       });
       const notable = outcomes.filter(

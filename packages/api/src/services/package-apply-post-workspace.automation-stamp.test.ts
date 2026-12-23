@@ -30,11 +30,14 @@ vi.mock("../routers/hub-protocol/utils.js", () => ({
 vi.mock("./automations/server-metadata.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   stampInstalledByPackage: h.stamp,
+  // Its own test runs on a database (`….automation-status.pglite.test.ts`).
+  stampAsInstalled: async () => undefined,
 }));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   return {
     ...actual,
+    addTemplateGiven: async () => undefined,
     db: {
       select: () => ({
         from: () => ({
@@ -45,6 +48,7 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
+import { automationFingerprint } from "./automations/server-metadata.js";
 import { applyPackagePostWorkspace } from "./package-apply-post-workspace.js";
 
 const WS = "11111111-1111-4111-8111-111111111111";
@@ -83,8 +87,18 @@ describe("automations carry the package that installed them", () => {
   });
 
   it("stamps a reused automation (the stamp keeps a first installer's)", async () => {
+    // As the package left it: nobody edited it, so the update reaches it.
+    const row = {
+      id: "a9",
+      name: "Digest",
+      description: null,
+      triggerType: "cron",
+      triggerConfig: {},
+      flowDefinition: { nodes: [], edges: [] },
+    };
+    const asInstalled = automationFingerprint(row);
     h.existingAutomation = [
-      { id: "a9", metadata: { templateKey: "crm.digest" } },
+      { ...row, metadata: { templateKey: "crm.digest", asInstalled } },
     ];
     await applyPackagePostWorkspace({
       workspaceId: WS,
@@ -93,6 +107,7 @@ describe("automations carry the package that installed them", () => {
     });
     expect(metadataOf(h.update)).toEqual({
       templateKey: "crm.digest",
+      asInstalled,
       kind: "digest",
     });
     expect(h.stamp).toHaveBeenCalledWith("a9", "acme/crm-pack");

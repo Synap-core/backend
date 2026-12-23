@@ -138,7 +138,7 @@ export interface FinishTemplateApplyInput {
    */
   layerTwoFailed?: { error: unknown };
   /**
-   * What LAYER 1 did not converge, one line each (`lifecycleRefusalLines`:
+   * What LAYER 1 did not converge, one line each (`layerOneUnconvergedLines`:
    * a template lifecycle the re-sync could not declare). Non-empty = not
    * converged, exactly like a layer-2 item that errored: no stamp, the space
    * is recorded `partial` with these lines among its `failures`, and health
@@ -357,7 +357,7 @@ async function finishTemplateApplyOutcome(
         !!current?.packs?.some((p) => p.slug === pendingPack.slug);
       const pack =
         pendingPack && packHeld
-          ? { slug: pendingPack.slug, version: undefined }
+          ? { slug: pendingPack.slug, version: undefined, started: false }
           : pendingPack;
       if (versionHeld || packHeld) held = hold!;
       versionWasHeld = versionHeld;
@@ -384,7 +384,16 @@ async function finishTemplateApplyOutcome(
       if (input.overlay)
         return converged && pack
           ? { packs: withPack(current?.packs, pack, now), ...holdRecord }
-          : null;
+          : // It ended, and what is left waits on the person: not "stopped".
+            pack && landed.failures.length === 0 && needsSetup.length === 0
+            ? {
+                packs: withPack(
+                  current?.packs,
+                  { slug: pack.slug, started: false },
+                  now
+                ),
+              }
+            : null;
       if (converged) {
         // A space another door is still building stays "building" unless
         // this apply built it.

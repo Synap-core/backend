@@ -79,6 +79,8 @@ export interface TemplatePackEntry {
   installedAt: string;
   /** Present = the extension is switched off on this space. Absent = on. */
   off?: TemplatePackOff | TemplatePackOffUnreadable;
+  /** An apply of it began and has not finished: accepted again, it does. */
+  started?: true;
 }
 
 export interface TemplateState {
@@ -1021,6 +1023,35 @@ export interface WorkspaceSettings {
    * `installedPacks`) until W6 folds them in. Server-owned.
    */
   template?: TemplateState;
+
+  /**
+   * What each template or extension gave the space, by package slug
+   * (`utils/template-given.ts`, @synap/database, its one writer). `given`: item
+   * key to a state's label, "" for anything else. `unsure`: declared by the
+   * template and not on a space older than the record, so nobody can tell new
+   * from removed. Server-owned.
+   */
+  templateGiven?: Record<
+    string,
+    { given: Record<string, string>; unsure: string[] }
+  >;
+
+  /**
+   * Synap's defaults on this space (`template-apply/base-defaults.ts`, its one
+   * writer): the version accepted (`null` = one waits, none was recorded) and
+   * the names of what the space was given, so one a person removed is never
+   * brought back. Server-owned.
+   */
+  baseDefaults?: {
+    version: string | null;
+    /** Versions the pod moved past: never offered again after a rollback. */
+    superseded?: string[];
+    given: {
+      automations: string[];
+      commands: string[];
+      relationDefs: string[];
+    };
+  };
 
   // ─── Provenance & provisioning status ────────────────────────────────────────
   /** Who/what created this workspace: user, control-plane provisioning, or plugin seed */

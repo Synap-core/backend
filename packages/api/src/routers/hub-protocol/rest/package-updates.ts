@@ -285,7 +285,10 @@ export function registerPackageUpdatesRoutes(app: HubHono): void {
     try {
       const denied = await refuseNonAdmin(c.get("userId") as string);
       if (denied) return c.json({ error: denied }, 403);
-      return c.json(await listPackageUpdates(), 200);
+      return c.json(
+        await listPackageUpdates({ userId: c.get("userId") as string }),
+        200
+      );
     } catch (err) {
       const e = errorBody(err, "list");
       return c.json(e.body, e.status);
@@ -325,7 +328,12 @@ export function registerPackageUpdatesRoutes(app: HubHono): void {
     try {
       const denied = await refuseNonAdmin(c.get("userId") as string);
       if (denied) return c.json({ error: denied }, 403);
-      return c.json(await getPackageUpdatePlan(c.req.param("slug")), 200);
+      return c.json(
+        await getPackageUpdatePlan(c.req.param("slug"), {
+          userId: c.get("userId") as string,
+        }),
+        200
+      );
     } catch (err) {
       const e = errorBody(err, "get");
       return c.json(e.body, e.status);

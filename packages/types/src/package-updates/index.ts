@@ -410,6 +410,11 @@ export interface PackageUpdatePlan {
     choices?: PackageUpdateItemChoice[];
   }>;
   /**
+   * Capability only: its skills the new version lets more people or agents use,
+   * each the person's to take, like a space's `choices`. Absent = not read.
+   */
+  choices?: PackageUpdateItemChoice[];
+  /**
    * The choice the pod recommends per `both` field, keyed `<rowId>:<field>`:
    * `catalog` when the pod's edit is already inside the catalog's text,
    * `combine` when the two edits merge without overlapping. Absent = no
