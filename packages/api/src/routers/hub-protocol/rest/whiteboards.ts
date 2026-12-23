@@ -298,6 +298,7 @@ const BoardResolveRequestDoc = zOpenapi
 const BoardResolveReplyDoc = zOpenapi
   .object({
     viewId: zOpenapi.string().nullable(),
+    documentId: zOpenapi.string().nullable(),
     title: zOpenapi.string().nullable(),
     created: zOpenapi.boolean(),
     place: BoardPlaceDoc,
