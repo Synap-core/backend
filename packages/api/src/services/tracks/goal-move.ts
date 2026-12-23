@@ -33,6 +33,7 @@ import {
   links,
   listableEntityWhere,
   liveLinkWhere,
+  notInArray,
   or,
   personsOfOwners,
   projects,
@@ -42,6 +43,7 @@ import {
   trackParticipants,
   users,
   uuidFromTextSql,
+  type SQL,
 } from "@synap/database";
 import {
   LIVE_PROJECT_TRACK_STATUSES,
@@ -62,7 +64,8 @@ import { visibleProposalIds } from "../../utils/proposal-visibility.js";
 import { callerPrincipal } from "../surfaces/frame-read.js";
 import { mayEditProject } from "../projects/project-parent.js";
 import { readGoalCriteria } from "./goal-content.js";
-import { inGoals, planGoalMove } from "./goal-move-plan.js";
+import { GOAL_HOME_KEY } from "./goal-home-input.js";
+import { inGoals, planGoalMove, type GoalMovePlan } from "./goal-move-plan.js";
 import { loadTrackForWrite, type TrackActor } from "./tracks-service.js";
 
 export const GOAL_MOVE_SAME_PROJECT_ERROR =
@@ -117,6 +120,24 @@ export type GoalMoveBlocker =
   /** People whose sessions would move to a project they cannot see. */
   | { kind: "session_owners_without_access"; people: number };
 
+/** The links a move cuts, as its reader may be told. */
+export interface GoalMoveCuts {
+  /** Goals that stay behind and that a moved goal serves. */
+  parentGoals: Named[];
+  /** Spaces a moved goal advances and the new project does not use. */
+  spaces: { total: number; named: Named[] };
+  /** A moved goal is the main goal of the project it leaves. */
+  mainGoal: boolean;
+}
+
+/** Who sees the work before and after, of all the people of the pod. */
+export interface GoalMovePeople {
+  /** They see the project it leaves and not the one it goes to. */
+  lose: number;
+  /** They see the project it goes to and not the one it leaves. */
+  gain: number;
+}
+
 export interface GoalMovePreview {
   goal: Named;
   from: Named;
@@ -130,7 +151,10 @@ export interface GoalMovePreview {
     notVisible: number;
     /** Of `total`: those of other people and their agents. */
     others: number;
-    /** The people they belong to who cannot see the new project. */
+    /**
+     * The people they and the sub-sessions belong to who cannot see the new
+     * project.
+     */
     ownersWithoutAccess: number;
   };
   /**
@@ -138,14 +162,7 @@ export interface GoalMovePreview {
    * follow their parent.
    */
   subSessions: GoalMoveCount & { open: number };
-  cut: {
-    /** Goals that stay in the old project and that a moved goal serves. */
-    parentGoals: Named[];
-    /** Spaces a moved goal advances and the new project does not use. */
-    spaces: { total: number; named: Named[] };
-    /** A moved goal is the main goal of the old project: it will have none. */
-    mainGoal: boolean;
-  };
+  cut: GoalMoveCuts;
   /** Checks that name the old project: they keep counting there. */
   checksOnOldProject: Array<{ goalId: string; key: string; statement: string }>;
   /** Workers enabled on a moved goal. */
@@ -156,12 +173,12 @@ export interface GoalMovePreview {
   recordsFiled: GoalMoveCount;
   /** Surfaces attached to a moved goal. */
   homeSurfaces: number;
-  people: {
-    /** They see the old project and not the new one. */
-    lose: number;
-    /** They see the new project and not the old one. */
-    gain: number;
-  };
+  people: GoalMovePeople;
+  /**
+   * The project it leaves was opened by a goal template and is left with no
+   * goal: said, with what to do. `null` = not the case.
+   */
+  leftEmpty: string | null;
   /** Empty = nothing known stands in the way. */
   blockers: GoalMoveBlocker[];
   /** What this answer does not cover, in words. */
@@ -193,6 +210,171 @@ async function seenBy(
       )
     );
   return new Set(rows.map((r) => r.id));
+}
+
+/** The sessions a plan moves. */
+export const movingSessions = (
+  plan: Pick<GoalMovePlan, "goalIds" | "subSessionIds">,
+  also: readonly string[] = []
+): SQL =>
+  or(
+    inGoals(plan.goalIds),
+    inArray(focusSessions.id, [...plan.subSessionIds, ...also])
+  )!;
+
+/** The links `plan` cuts, named for who may see what they name. */
+export async function goalMoveCuts(
+  plan: GoalMovePlan,
+  actor: TrackActor,
+  keyWorkspaceId: string | null | undefined
+): Promise<GoalMoveCuts> {
+  const cutTo = (toType: "track" | "workspace") => [
+    ...new Set(plan.cuts.filter((c) => c.toType === toType).map((c) => c.toId)),
+  ];
+  const parentGoals = await db
+    .select({ id: projectTracks.id, name: projectTracks.name })
+    .from(projectTracks)
+    .where(inArray(projectTracks.id, cutTo("track")));
+  const spaces = cutTo("workspace");
+  // Named by the project pages' own reader (the spaces this person sees), for
+  // the spaces the calling key reaches: that reader does not know the key.
+  const principal = callerPrincipal({
+    userId: actor.userId,
+    agentUserId: actor.agentUserId,
+    keyWorkspaceId,
+  });
+  const reached: string[] = [];
+  for (const id of spaces) {
+    if (await canRead(principal, { workspace: id })) reached.push(id);
+  }
+  return {
+    parentGoals,
+    spaces: {
+      total: spaces.length,
+      named: (await hydrateUsedWorkspaces(db, reached, actor.userId)).map(
+        (w) => ({ id: w.id, name: w.name })
+      ),
+    },
+    mainGoal: plan.mainGoalId !== null,
+  };
+}
+
+/**
+ * Who gains and who loses sight of the work, and the people a move would shut
+ * out of their own: those with a seat on a moved goal, and those whose
+ * sessions move, sub-sessions included. An agent's session is its person's;
+ * an id that stands for nobody is not a person who loses access.
+ */
+export async function goalMoveAccess(p: {
+  fromId: string;
+  toId: string;
+  goalIds: string[];
+  sessions: SQL;
+}): Promise<{
+  people: GoalMovePeople;
+  ownersWithout: number;
+  blockers: GoalMoveBlocker[];
+}> {
+  const { fromId, toId } = p;
+  const seats = await db
+    .selectDistinct({ id: trackParticipants.principalId })
+    .from(trackParticipants)
+    .where(
+      and(
+        inArray(trackParticipants.trackId, p.goalIds),
+        eq(trackParticipants.principalKind, "person")
+      )
+    );
+  const owners = await db
+    .selectDistinct({ id: focusSessions.userId })
+    .from(focusSessions)
+    .where(and(p.sessions, notProbeSession));
+  const personOf = await personsOfOwners(
+    db,
+    owners.map((o) => o.id)
+  );
+  const sessionOwners = [
+    ...new Set(owners.map((o) => personOf.get(o.id))),
+  ].filter((id): id is string => !!id);
+  const humans = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.userType, "human"));
+  const reach = new Map<string, Set<string>>();
+  // ponytail: one read per person of the pod; one set-based read if a pod ever
+  // has hundreds.
+  for (const id of new Set([
+    ...humans.map((u) => u.id),
+    ...seats.map((s) => s.id),
+    ...sessionOwners,
+  ])) {
+    reach.set(id, await seenBy(id, [fromId, toId]));
+  }
+  const without = (people: string[]) =>
+    people.filter((id) => !reach.get(id)!.has(toId)).length;
+  const humanReach = humans.map((u) => reach.get(u.id)!);
+  const seatsWithout = without(seats.map((s) => s.id));
+  const ownersWithout = without(sessionOwners);
+  return {
+    people: {
+      lose: humanReach.filter((s) => s.has(fromId) && !s.has(toId)).length,
+      gain: humanReach.filter((s) => !s.has(fromId) && s.has(toId)).length,
+    },
+    ownersWithout,
+    blockers: [
+      ...(seatsWithout > 0
+        ? [{ kind: "seats_without_access" as const, people: seatsWithout }]
+        : []),
+      ...(ownersWithout > 0
+        ? [
+            {
+              kind: "session_owners_without_access" as const,
+              people: ownersWithout,
+            },
+          ]
+        : []),
+    ],
+  };
+}
+
+export const GOAL_MOVE_LEFT_EMPTY =
+  "The sub-project it leaves was opened for a goal and has none left: archive it if you no longer need it.";
+
+/** Is the project a goal leaves a template's home with nothing left in it? */
+export async function goalMoveLeftEmpty(
+  projectId: string,
+  goalIds: string[],
+  sessions: SQL
+): Promise<string | null> {
+  const [project] = await db
+    .select({ status: projects.status, metadata: projects.metadata })
+    .from(projects)
+    .where(eq(projects.id, projectId));
+  if (project?.status !== "active" || !project.metadata?.[GOAL_HOME_KEY])
+    return null;
+  const [goal] = await db
+    .select({ id: projectTracks.id })
+    .from(projectTracks)
+    .where(
+      and(
+        eq(projectTracks.projectId, projectId),
+        notInArray(projectTracks.id, goalIds)
+      )
+    )
+    .limit(1);
+  if (goal) return null;
+  const [session] = await db
+    .select({ id: focusSessions.id })
+    .from(focusSessions)
+    .where(
+      and(
+        eq(focusSessions.projectId, projectId),
+        notProbeSession,
+        drizzleSql`not coalesce((${sessions}), false)`
+      )
+    )
+    .limit(1);
+  return session ? null : GOAL_MOVE_LEFT_EMPTY;
 }
 
 /** Does `value` hold `id` as a string, at any depth? */
@@ -305,32 +487,6 @@ export async function previewGoalMove(input: {
   const othersSessions = sessions.filter(
     (s) => s.userId !== actor.userId && personOf.get(s.userId) !== me
   );
-  const sessionOwners = [
-    ...new Set(othersSessions.map((s) => personOf.get(s.userId))),
-  ].filter((id): id is string => !!id);
-
-  const cutTo = (toType: "track" | "workspace") => [
-    ...new Set(plan.cuts.filter((c) => c.toType === toType).map((c) => c.toId)),
-  ];
-  const parentGoals = await db
-    .select({ id: projectTracks.id, name: projectTracks.name })
-    .from(projectTracks)
-    .where(inArray(projectTracks.id, cutTo("track")));
-  const cutSpaces = cutTo("workspace");
-  // Named by the project pages' own reader (the spaces this person sees), for
-  // the spaces the calling key reaches: that reader does not know the key.
-  const principal = callerPrincipal({
-    userId: actor.userId,
-    agentUserId: actor.agentUserId,
-    keyWorkspaceId: input.keyWorkspaceId,
-  });
-  const reached: string[] = [];
-  for (const id of cutSpaces) {
-    if (await canRead(principal, { workspace: id })) reached.push(id);
-  }
-  const cutSpaceNames = (
-    await hydrateUsedWorkspaces(db, reached, actor.userId)
-  ).map(named);
 
   const liveNames = moved.filter((g) =>
     LIVE_PROJECT_TRACK_STATUSES.some((s) => s === g.status)
@@ -347,42 +503,18 @@ export async function previewGoalMove(input: {
     );
   const taken = new Set(there.map((g) => nameKey(g.name)));
 
-  const seats = await db
-    .selectDistinct({ id: trackParticipants.principalId })
-    .from(trackParticipants)
-    .where(
-      and(
-        inArray(trackParticipants.trackId, ids),
-        eq(trackParticipants.principalKind, "person")
-      )
-    );
-  const humans = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(eq(users.userType, "human"));
-  const reach = new Map<string, Set<string>>();
-  // ponytail: one read per person of the pod; one set-based read if a pod ever
-  // has hundreds.
-  for (const id of new Set([
-    ...humans.map((u) => u.id),
-    ...seats.map((s) => s.id),
-    ...sessionOwners,
-  ])) {
-    reach.set(id, await seenBy(id, [fromId, toProjectId]));
-  }
-  const without = (people: string[]) =>
-    people.filter((id) => !reach.get(id)!.has(toProjectId)).length;
-  const humanReach = humans.map((u) => reach.get(u.id)!);
+  const moving = movingSessions(plan);
+  const access = await goalMoveAccess({
+    fromId,
+    toId: toProjectId,
+    goalIds: ids,
+    sessions: moving,
+  });
 
   const theirSessions = db
     .select({ id: focusSessions.id })
     .from(focusSessions)
-    .where(
-      and(
-        or(inGoals(ids), inArray(focusSessions.id, plan.subSessionIds)),
-        notProbeSession
-      )
-    );
+    .where(and(moving, notProbeSession));
   const waiting = and(
     eq(proposals.status, ProposalStatus.PENDING),
     or(
@@ -446,12 +578,7 @@ export async function previewGoalMove(input: {
                 db
                   .select({ id: drizzleSql<string>`${focusSessions.id}::text` })
                   .from(focusSessions)
-                  .where(
-                    or(
-                      inGoals(ids),
-                      inArray(focusSessions.id, plan.subSessionIds)
-                    )
-                  )
+                  .where(moving)
               )
             )
           )
@@ -506,8 +633,6 @@ export async function previewGoalMove(input: {
     workers: listedWorkers - visibleWorkers.length,
   };
 
-  const seatsWithout = without(seats.map((s) => s.id));
-  const ownersWithout = without(sessionOwners);
   return {
     goal: named(track),
     from: named(from),
@@ -518,18 +643,14 @@ export async function previewGoalMove(input: {
       open: sum(sessions, "open"),
       notVisible: sessionTotal - readableSessions!.n,
       others: sum(othersSessions, "total"),
-      ownersWithoutAccess: ownersWithout,
+      ownersWithoutAccess: access.ownersWithout,
     },
     subSessions: {
       total: subs!.total,
       open: subs!.open,
       notVisible: subs!.total - subs!.visible,
     },
-    cut: {
-      parentGoals,
-      spaces: { total: cutSpaces.length, named: cutSpaceNames },
-      mainGoal: plan.mainGoalId !== null,
-    },
+    cut: await goalMoveCuts(plan, actor, input.keyWorkspaceId),
     checksOnOldProject: moved.flatMap((g) =>
       readGoalCriteria(g.criteria)
         .filter((c) => names(c.check.params, fromId))
@@ -542,27 +663,13 @@ export async function previewGoalMove(input: {
       notVisible: records!.n - readableRecords!.n,
     },
     homeSurfaces: surfaces!.n,
-    people: {
-      lose: humanReach.filter((s) => s.has(fromId) && !s.has(toProjectId))
-        .length,
-      gain: humanReach.filter((s) => !s.has(fromId) && s.has(toProjectId))
-        .length,
-    },
+    people: access.people,
+    leftEmpty: await goalMoveLeftEmpty(fromId, ids, moving),
     blockers: [
       ...liveNames
         .filter((g) => taken.has(nameKey(g.name)))
         .map((g) => ({ kind: "name_taken" as const, goal: named(g) })),
-      ...(seatsWithout > 0
-        ? [{ kind: "seats_without_access" as const, people: seatsWithout }]
-        : []),
-      ...(ownersWithout > 0
-        ? [
-            {
-              kind: "session_owners_without_access" as const,
-              people: ownersWithout,
-            },
-          ]
-        : []),
+      ...access.blockers,
     ],
     leftOut: goalMoveLeftOut(unseen),
     fingerprint: plan.fingerprint,

@@ -17,19 +17,21 @@
  * they are rebuilt after the commit, and only then run again. One that cannot
  * be rebuilt stays paused, is named to the person, and can be tried again
  * ({@link rebuildMovedWorkers}): never running in both projects, never
- * silently in none.
+ * silently in none. What was paused is kept on the worker, not on the move:
+ * a second move or an undo does not forget it.
  *
  * THE UNDO is the same move, back, plus the links the first one cut. What was
  * started in the goal since goes back with it: the person is told how much
- * first. It is refused only when something the move touched was itself moved
- * or removed since.
+ * first. A session someone filed in another goal of that project since stays
+ * there, and the undo says so. It is refused only when something the move
+ * touched left the project or was removed since.
  *
  * NOT SEEN, stated: a session filed in the goal by a write that read its
  * project before the move and commits after it keeps the old project. The
  * window is one request; the undo and a second move both carry it.
  */
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import {
   and,
@@ -42,13 +44,13 @@ import {
   inArray,
   isNull,
   needsYouItems,
+  notInArray,
   or,
   projects,
   projectTracks,
   proposals,
   setAutomationStatus,
   skills,
-  type SQL,
 } from "@synap/database";
 import {
   LIVE_PROJECT_TRACK_STATUSES,
@@ -63,6 +65,7 @@ import {
   sessionReadableWhere,
 } from "../../access/session-visibility.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
+import { ownSessionRoomWhere } from "../focus-sessions/move-session-workspace.js";
 import { dropEdgeIn, insertEdgeIn } from "../links/dependency-links.js";
 import type { LinkWrite } from "../links/links-service.js";
 import {
@@ -73,12 +76,27 @@ import {
 import { listEnabledWorkers } from "../playbooks/workers.js";
 import { mayEditProject } from "../projects/project-parent.js";
 import { readRuleAutomationIds } from "../rules/lineage.js";
-import { previewGoalMove, type GoalMovePreview } from "./goal-move.js";
 import {
-  inGoals,
+  goalMoveAccess,
+  goalMoveCuts,
+  goalMoveLeftEmpty,
+  movingSessions,
+  previewGoalMove,
+  type GoalMoveBlocker,
+  type GoalMoveCount,
+  type GoalMoveCuts,
+  type GoalMovePeople,
+  type GoalMovePreview,
+} from "./goal-move.js";
+import {
+  goalTree,
+  LEFT_PAUSED_KEY,
+  movedWorkers,
   planGoalMove,
+  subSessions,
   type CutLink,
   type GoalMovePlan,
+  type MovedWorker,
   type MoveReader,
 } from "./goal-move-plan.js";
 import {
@@ -110,9 +128,11 @@ const some = (n: number, one: string, many = `${one}s`) =>
 
 /** `project_tracks.metadata` keys. Read by this file only. */
 const LAST_MOVE_KEY = "lastMove" as const;
-const WORKERS_KEY = "workersToRebuild" as const;
-/** `focus_sessions.metadata` key: the last move that carried the session. */
-const SESSION_MOVE_KEY = "goalMove" as const;
+/**
+ * `focus_sessions.metadata` key: every move that carried the session and was
+ * not undone. A list: a sub-goal moved out and back keeps its parent's.
+ */
+const SESSION_MOVES_KEY = "goalMoves" as const;
 
 interface GoalMoveRecord {
   id: string;
@@ -123,13 +143,8 @@ interface GoalMoveRecord {
   sessions: number;
   cuts: CutLink[];
   mainGoalId: string | null;
-}
-
-interface WorkerToRebuild {
-  ruleId: string;
-  playbookId: string;
-  /** What the move paused: run again once the worker is rebuilt. */
-  automationIds: string[];
+  /** The request it was approved from. */
+  proposalId: string | null;
 }
 
 function recordOf(
@@ -139,11 +154,6 @@ function recordOf(
     LAST_MOVE_KEY
   ];
   return raw && typeof raw === "object" ? (raw as GoalMoveRecord) : null;
-}
-
-function workersOf(track: Pick<ProjectTrack, "metadata">): WorkerToRebuild[] {
-  const raw = (track.metadata as Record<string, unknown> | null)?.[WORKERS_KEY];
-  return Array.isArray(raw) ? (raw as WorkerToRebuild[]) : [];
 }
 
 // ── the one write ───────────────────────────────────────────────────────────
@@ -171,7 +181,8 @@ interface Applied {
 /**
  * Write a plan: every row it names now sits in `plan.toId`. `carry` adds
  * sessions the plan does not reach (an undo's: what the move brought and was
- * taken out of the goal since). `mark` stamps each session, `null` clears it.
+ * taken out of the goal since). The sessions gain the mark of a move, or lose
+ * the one of the move undone.
  */
 async function applyPlan(
   tx: Tx,
@@ -180,17 +191,13 @@ async function applyPlan(
     userId: string;
     agentUserId?: string | null;
     proposalId?: string | null;
-    mark: string | null;
-    carry?: SQL;
+    mark: { add: string } | { remove: string };
+    carry?: readonly string[];
     paused: ReadonlyMap<string, string[]>;
   }
 ): Promise<Applied> {
   const { fromId, toId, goalIds } = plan;
-  const moving = or(
-    inGoals(goalIds),
-    inArray(focusSessions.id, plan.subSessionIds),
-    p.carry
-  )!;
+  const moving = movingSessions(plan, p.carry);
   const movingIds = tx
     .select({ id: focusSessions.id })
     .from(focusSessions)
@@ -214,7 +221,8 @@ async function applyPlan(
             .select({ id: focusSessions.channelId })
             .from(focusSessions)
             .where(moving)
-        )
+        ),
+        ownSessionRoomWhere(movingIds)
       )
     );
   const aboutGoal = inArray(
@@ -291,8 +299,16 @@ async function applyPlan(
     await tx
       .update(skills)
       .set({
-        // Its rule's scope names the project too, when it was given one.
-        metadata: drizzleSql`jsonb_set(case when ${skills.metadata}->'rule'->'scope'->>'projectId' = ${fromId} then jsonb_set(${skills.metadata}, '{rule,scope,projectId}', to_jsonb(${toId}::text)) else ${skills.metadata} end, '{rule,seed,key}', to_jsonb(${key}::text))`,
+        // Its rule's scope names the project too, when it was given one. What
+        // an earlier move left paused stays to run again.
+        metadata: drizzleSql`jsonb_set(case when ${skills.metadata}->'rule'->'scope'->>'projectId' = ${fromId} then jsonb_set(${skills.metadata}, '{rule,scope,projectId}', to_jsonb(${toId}::text)) else ${skills.metadata} end, '{rule,seed,key}', to_jsonb(${key}::text)) || jsonb_build_object(${LEFT_PAUSED_KEY}::text, ${JSON.stringify(
+          [
+            ...new Set([
+              ...(worker.leftPaused ?? []),
+              ...(p.paused.get(worker.ruleId) ?? []),
+            ]),
+          ]
+        )}::jsonb)`,
       })
       .where(eq(skills.id, worker.ruleId));
   }
@@ -305,14 +321,14 @@ async function applyPlan(
     });
   }
 
-  // Last: `moving` reads the marks this rewrites.
   const moved = await tx
     .update(focusSessions)
     .set({
       projectId: toId,
-      metadata: p.mark
-        ? drizzleSql`coalesce(${focusSessions.metadata}, '{}'::jsonb) || jsonb_build_object(${SESSION_MOVE_KEY}::text, ${p.mark}::text)`
-        : drizzleSql`coalesce(${focusSessions.metadata}, '{}'::jsonb) - ${SESSION_MOVE_KEY}::text`,
+      metadata:
+        "add" in p.mark
+          ? drizzleSql`coalesce(${focusSessions.metadata}, '{}'::jsonb) || jsonb_build_object(${SESSION_MOVES_KEY}::text, coalesce(${focusSessions.metadata}->${SESSION_MOVES_KEY}::text, '[]'::jsonb) || to_jsonb(${p.mark.add}::text))`
+          : drizzleSql`case when ${focusSessions.metadata} ? ${SESSION_MOVES_KEY}::text then ${focusSessions.metadata} || jsonb_build_object(${SESSION_MOVES_KEY}::text, (${focusSessions.metadata}->${SESSION_MOVES_KEY}::text) - ${p.mark.remove}::text) else ${focusSessions.metadata} end`,
     })
     .where(moving)
     .returning({ id: focusSessions.id });
@@ -338,16 +354,6 @@ async function runningNow(plan: GoalMovePlan): Promise<Map<string, string[]>> {
   }
   return out;
 }
-
-const toRebuild = (
-  plan: GoalMovePlan,
-  paused: ReadonlyMap<string, string[]>
-): WorkerToRebuild[] =>
-  plan.workers.map(({ ruleId, playbookId }) => ({
-    ruleId,
-    playbookId,
-    automationIds: paused.get(ruleId) ?? [],
-  }));
 
 /** A name taken between the check and the write: the index is the arbiter. */
 function nameTaken(err: unknown): boolean {
@@ -404,24 +410,34 @@ export interface PausedWorker {
 
 const REBUILT = new Set(["updated", "unchanged", "reactivated"]);
 
+/** A worker still to rebuild, and what to run again once it is. */
+type LeftPaused = MovedWorker & { leftPaused: string[] };
+
+const stillPaused = (workers: MovedWorker[]): LeftPaused[] =>
+  workers.filter((w): w is LeftPaused => w.leftPaused !== null);
+
+/** The workers of a goal and its sub-goals a move left paused. */
+export async function rebuildWorkersOf(
+  track: Pick<ProjectTrack, "id" | "projectId">,
+  userId: string
+): Promise<PausedWorker[]> {
+  const goals = await goalTree(db, track.projectId, [track.id]);
+  return rebuildMovedWorkers({ goalIds: goals.map((g) => g.id), userId });
+}
+
 /**
  * Rebuild the workers a move left paused, from their new key, then let them
  * run. Safe to call again: it takes up what is still to do. Returns those
  * that stay paused, each with why.
  */
-export async function rebuildMovedWorkers(p: {
-  trackId: string;
+async function rebuildMovedWorkers(p: {
+  goalIds: string[];
   userId: string;
 }): Promise<PausedWorker[]> {
-  const [row] = await db
-    .select({ metadata: projectTracks.metadata })
-    .from(projectTracks)
-    .where(eq(projectTracks.id, p.trackId))
-    .limit(1);
-  const todo = row ? workersOf(row) : [];
+  const todo = stillPaused(await movedWorkers(db, p.goalIds));
   if (todo.length === 0) return [];
 
-  const left: Array<WorkerToRebuild & { why: string }> = [];
+  const left: Array<LeftPaused & { why: string }> = [];
   for (const playbookId of new Set(todo.map((w) => w.playbookId))) {
     const mine = todo.filter((w) => w.playbookId === playbookId);
     let why = "it could not be rebuilt";
@@ -441,9 +457,9 @@ export async function rebuildMovedWorkers(p: {
     }
     for (const worker of mine) {
       const outcome = outcomes.find((o) => o.ruleId === worker.ruleId);
-      // Turned off by a person before the move: nothing ran, nothing to run.
-      if (outcome?.status === "owner_choice") continue;
-      if (!outcome || !REBUILT.has(outcome.status)) {
+      // Turned off by a person: nothing to run.
+      const off = outcome?.status === "owner_choice";
+      if (!off && (!outcome || !REBUILT.has(outcome.status))) {
         left.push({
           ...worker,
           why:
@@ -453,27 +469,22 @@ export async function rebuildMovedWorkers(p: {
         });
         continue;
       }
-      if (worker.automationIds.length > 0) {
+      if (!off && worker.leftPaused.length > 0) {
         await setAutomationStatus(db, {
           from: "paused",
           to: "active",
-          where: inArray(automations.id, worker.automationIds),
+          where: inArray(automations.id, worker.leftPaused),
         });
       }
+      await db
+        .update(skills)
+        .set({
+          metadata: drizzleSql`${skills.metadata} - ${LEFT_PAUSED_KEY}::text`,
+        })
+        .where(eq(skills.id, worker.ruleId));
     }
   }
 
-  await db
-    .update(projectTracks)
-    .set({
-      metadata:
-        left.length === 0
-          ? drizzleSql`${projectTracks.metadata} - ${WORKERS_KEY}::text`
-          : drizzleSql`${projectTracks.metadata} || jsonb_build_object(${WORKERS_KEY}::text, ${JSON.stringify(
-              left.map(({ why: _why, ...w }) => w)
-            )}::jsonb)`,
-    })
-    .where(eq(projectTracks.id, p.trackId));
   if (left.length === 0) return [];
   const seen = new Map(
     (
@@ -488,16 +499,18 @@ export async function rebuildMovedWorkers(p: {
 
 /** The rebuild after a move: a failure is told, never undoes the move. */
 async function rebuildAfter(
-  trackId: string,
-  userId: string,
-  count: number
+  plan: GoalMovePlan,
+  userId: string
 ): Promise<PausedWorker[]> {
-  if (count === 0) return [];
+  if (plan.workers.length === 0) return [];
   try {
-    return await rebuildMovedWorkers({ trackId, userId });
+    return await rebuildMovedWorkers({ goalIds: plan.goalIds, userId });
   } catch (err) {
-    logger.error({ err, trackId }, "a moved goal's workers were not rebuilt");
-    return Array.from({ length: count }, () => ({
+    logger.error(
+      { err, trackId: plan.rootId },
+      "a moved goal's workers were not rebuilt"
+    );
+    return Array.from({ length: plan.workers.length }, () => ({
       name: null,
       why: "it could not be rebuilt",
     }));
@@ -506,7 +519,10 @@ async function rebuildAfter(
 
 // ── the move ────────────────────────────────────────────────────────────────
 
-/** The preview in one line, for the person who reviews an agent's request. */
+/**
+ * The preview in one line, for the person who reviews an agent's request. It
+ * names no project: `goal-move-words.ts` says the new one to who sees it.
+ */
 export function goalMoveSays(p: GoalMovePreview): string {
   const moves = [
     some(p.sessions.total, "session"),
@@ -518,7 +534,7 @@ export function goalMoveSays(p: GoalMovePreview): string {
   ].join(", ");
   const cuts = p.cut.parentGoals.length + p.cut.spaces.total;
   return [
-    `Moves this goal to another project, with ${moves}.`,
+    `With ${moves}.`,
     `${some(p.recordsFiled.total, "record")} stay${p.recordsFiled.total === 1 ? "s" : ""} where ${p.recordsFiled.total === 1 ? "it is" : "they are"}.`,
     ...(cuts > 0 ? [`${some(cuts, "link")} cut.`] : []),
     ...(p.checksOnOldProject.length > 0
@@ -529,20 +545,18 @@ export function goalMoveSays(p: GoalMovePreview): string {
     ...(p.people.lose > 0
       ? [`${some(p.people.lose, "person", "people")} will no longer see it.`]
       : []),
+    ...(p.leftEmpty ? [p.leftEmpty] : []),
   ].join(" ");
 }
 
-function blockersInWords(p: GoalMovePreview): string {
-  return p.blockers
-    .map((b) =>
-      b.kind === "name_taken"
-        ? `"${p.to.name}" already has a goal named "${b.goal.name.trim()}": rename one first`
-        : b.kind === "seats_without_access"
-          ? `${some(b.people, "person", "people")} with a seat on the goal cannot see "${p.to.name}"`
-          : `${some(b.people, "person", "people")} whose sessions would move cannot see "${p.to.name}"`
-    )
-    .join("; ");
-}
+const blockersInWords = (blockers: GoalMoveBlocker[], to: string): string[] =>
+  blockers.map((b) =>
+    b.kind === "name_taken"
+      ? `"${to}" already has a goal named "${b.goal.name.trim()}": rename one first`
+      : b.kind === "seats_without_access"
+        ? `${some(b.people, "person", "people")} with a seat on the goal cannot see "${to}"`
+        : `${some(b.people, "person", "people")} whose sessions would move cannot see "${to}"`
+  );
 
 export interface GoalMoved {
   status: "moved";
@@ -550,6 +564,28 @@ export interface GoalMoved {
   goals: number;
   /** Workers that stay paused until rebuilt: `tracks.rebuildWorkers`. */
   pausedWorkers: PausedWorker[];
+  /** An undo's: sessions that stay in the goal they were filed in since. */
+  stayed: number;
+  /** The sub-project it left has no goal any more: what to do. */
+  leftEmpty: string | null;
+}
+
+/**
+ * The move a request asked for, when an approval already wrote it and could
+ * not close the request: what is left is to say so. `null` = not done.
+ */
+export async function finishedMove(
+  track: ProjectTrack,
+  proposalId: string,
+  userId: string
+): Promise<Pick<GoalMoved, "status" | "pausedWorkers"> | null> {
+  const record = recordOf(track);
+  if (record?.proposalId !== proposalId || record.toId !== track.projectId)
+    return null;
+  return {
+    status: "moved",
+    pausedWorkers: await rebuildWorkersOf(track, userId),
+  };
 }
 
 export async function moveGoal(input: {
@@ -568,7 +604,9 @@ export async function moveGoal(input: {
     throw conflict(GOAL_MOVE_CHANGED_ERROR);
   }
   if (preview.blockers.length > 0) {
-    throw badRequest(`This goal cannot move: ${blockersInWords(preview)}.`);
+    throw badRequest(
+      `This goal cannot move: ${blockersInWords(preview.blockers, preview.to.name).join("; ")}.`
+    );
   }
   const { track, project } = await loadTrackForWrite(trackId, actor);
 
@@ -588,7 +626,6 @@ export async function moveGoal(input: {
       data: {
         id: track.id,
         name: track.name,
-        // No project's name here: a reviewer may not see the new one.
         move: {
           toProjectId,
           fingerprint: input.fingerprint,
@@ -633,7 +670,7 @@ export async function moveGoal(input: {
         userId: actor.userId,
         agentUserId,
         proposalId: input.approval?.proposalId,
-        mark: moveId,
+        mark: { add: moveId },
         paused,
       });
       const record: GoalMoveRecord = {
@@ -644,15 +681,13 @@ export async function moveGoal(input: {
         sessions: applied.sessions,
         cuts: plan.cuts,
         mainGoalId: plan.mainGoalId,
+        proposalId: input.approval?.proposalId ?? null,
       };
       await tx
         .update(projectTracks)
         .set({
           metadata: drizzleSql`coalesce(${projectTracks.metadata}, '{}'::jsonb) || ${JSON.stringify(
-            {
-              [LAST_MOVE_KEY]: record,
-              [WORKERS_KEY]: toRebuild(plan, paused),
-            }
+            { [LAST_MOVE_KEY]: record }
           )}::jsonb`,
         })
         .where(eq(projectTracks.id, track.id));
@@ -676,11 +711,9 @@ export async function moveGoal(input: {
     status: "moved",
     goals: done.plan.goals.length,
     sessions: done.sessions,
-    pausedWorkers: await rebuildAfter(
-      track.id,
-      actor.userId,
-      done.plan.workers.length
-    ),
+    pausedWorkers: await rebuildAfter(done.plan, actor.userId),
+    stayed: 0,
+    leftEmpty: preview.leftEmpty,
   };
 }
 
@@ -692,6 +725,17 @@ export interface GoalMoveUndoPreview {
   sessions: number;
   /** Started in the goal since the move: it goes back too. */
   newWork: { goals: number; sessions: number };
+  /**
+   * Sessions someone filed in another goal of the project since, with their
+   * sub-sessions: they stay there. Named for who may open them.
+   */
+  staying: GoalMoveCount & { named: Array<{ id: string; name: string }> };
+  /** Links made since the move that do not hold in the old project. */
+  cut: GoalMoveCuts;
+  /** Who sees the work now and will not, and the other way round. */
+  people: GoalMovePeople;
+  /** The sub-project it leaves has no goal any more: what to do. */
+  leftEmpty: string | null;
   /** Why it cannot be undone, each in words. Empty = it can. */
   refusals: string[];
   /** Workers the move left paused, still to rebuild. */
@@ -701,7 +745,7 @@ export interface GoalMoveUndoPreview {
 
 /** Sessions the move carried, wherever they are now. */
 const carriedBy = (moveId: string) =>
-  drizzleSql`${focusSessions.metadata}->>${SESSION_MOVE_KEY} = ${moveId}`;
+  drizzleSql`coalesce(${focusSessions.metadata}->${SESSION_MOVES_KEY}::text, '[]'::jsonb) @> to_jsonb(${moveId}::text)`;
 
 /** What the move touched that was itself moved or removed since, in words. */
 async function touchedSince(
@@ -822,33 +866,102 @@ async function loadUndo(trackId: string, actor: TrackActor) {
   return { track, project, record, back };
 }
 
-const planUndo = (reader: MoveReader, record: GoalMoveRecord, rootId: string) =>
-  planGoalMove(reader, {
+interface UndoPlan extends GoalMovePlan {
+  /** Sessions the move brought that no moved goal holds now: they go back. */
+  carried: string[];
+  /** Those filed in another goal since, with their sub-sessions: they stay. */
+  staying: string[];
+}
+
+async function planUndo(
+  reader: MoveReader,
+  record: GoalMoveRecord,
+  rootId: string
+): Promise<UndoPlan> {
+  const plan = await planGoalMove(reader, {
     rootId,
     goalIds: record.goals.map((g) => g.id),
     fromId: record.toId,
     toId: record.fromId,
   });
+  const loose = await reader
+    .select({ id: focusSessions.id, trackId: focusSessions.trackId })
+    .from(focusSessions)
+    .where(
+      and(
+        carriedBy(record.id),
+        eq(focusSessions.projectId, record.toId),
+        or(
+          isNull(focusSessions.trackId),
+          notInArray(focusSessions.trackId, plan.goalIds)
+        )
+      )
+    );
+  const refiled = loose.filter((s) => s.trackId).map((s) => s.id);
+  const staying = [
+    ...refiled,
+    ...(await subSessions(
+      reader,
+      record.toId,
+      inArray(focusSessions.id, refiled)
+    )),
+  ].sort();
+  const known = new Set([...staying, ...plan.subSessionIds]);
+  const carried = loose
+    .map((s) => s.id)
+    .filter((id) => !known.has(id))
+    .sort();
+  return {
+    ...plan,
+    carried,
+    staying,
+    fingerprint: createHash("sha256")
+      .update(JSON.stringify([plan.fingerprint, carried, staying]))
+      .digest("hex"),
+  };
+}
 
 /** What undoing the goal's last move would do, and what stands in the way. */
 export async function previewUndoGoalMove(input: {
   trackId: string;
   actor: TrackActor;
+  /** The one space the calling key is bound to, when it is bound. */
+  keyWorkspaceId?: string | null;
 }): Promise<GoalMoveUndoPreview> {
-  const { track, record, back } = await loadUndo(input.trackId, input.actor);
+  const { actor } = input;
+  const { track, record, back } = await loadUndo(input.trackId, actor);
   const plan = await planUndo(db, record, track.id);
-  const moving = or(
-    inGoals(plan.goalIds),
-    inArray(focusSessions.id, plan.subSessionIds),
-    carriedBy(record.id)
-  );
+  const moving = movingSessions(plan, plan.carried);
   const [sessions] = await db
     .select({
       total: drizzleSql<number>`count(*)::int`,
-      fresh: drizzleSql<number>`(count(*) filter (where ${focusSessions.metadata}->>${SESSION_MOVE_KEY} is distinct from ${record.id}))::int`,
+      fresh: drizzleSql<number>`(count(*) filter (where not ${carriedBy(record.id)}))::int`,
     })
     .from(focusSessions)
     .where(moving);
+  const stayingSeen = await db
+    .select({
+      id: focusSessions.id,
+      title: focusSessions.title,
+      goal: focusSessions.goal,
+    })
+    .from(focusSessions)
+    .where(
+      and(
+        inArray(focusSessions.id, plan.staying),
+        sessionReadableWhere({
+          userId: actor.userId,
+          roster: rosterReadFor(actor),
+          lens: input.keyWorkspaceId ?? undefined,
+        })
+      )
+    );
+  const access = await goalMoveAccess({
+    fromId: record.toId,
+    toId: record.fromId,
+    goalIds: plan.goalIds,
+    sessions: moving,
+  });
   const liveNames = plan.goals
     .filter((g) => LIVE_PROJECT_TRACK_STATUSES.some((s) => s === g.status))
     .map((g) => g.name.trim().toLowerCase());
@@ -871,13 +984,22 @@ export async function previewUndoGoalMove(input: {
       sessions: sessions!.fresh,
     },
     refusals: [
-      ...(await touchedSince(db, record, input.actor)),
+      ...(await touchedSince(db, record, actor)),
       ...taken.map(
         (g) =>
           `"${back.name}" now has a goal named "${g.name}": rename one first.`
       ),
+      ...blockersInWords(access.blockers, back.name).map((b) => `${b}.`),
     ],
-    pausedWorkers: workersOf(track).length,
+    staying: {
+      total: plan.staying.length,
+      notVisible: plan.staying.length - stayingSeen.length,
+      named: stayingSeen.map((s) => ({ id: s.id, name: s.title ?? s.goal })),
+    },
+    cut: await goalMoveCuts(plan, actor, input.keyWorkspaceId),
+    people: access.people,
+    leftEmpty: await goalMoveLeftEmpty(record.toId, plan.goalIds, moving),
+    pausedWorkers: stillPaused(plan.workers).length,
     fingerprint: plan.fingerprint,
   };
 }
@@ -888,6 +1010,7 @@ export async function undoGoalMove(input: {
   /** The undo preview's. */
   fingerprint: string;
   actor: TrackActor;
+  keyWorkspaceId?: string | null;
 }): Promise<GoalMoved> {
   const { actor } = input;
   const { track, project, record } = await loadUndo(input.trackId, actor);
@@ -915,8 +1038,8 @@ export async function undoGoalMove(input: {
       }
       const applied = await applyPlan(tx, plan, {
         userId: actor.userId,
-        mark: null,
-        carry: carriedBy(record.id),
+        mark: { remove: record.id },
+        carry: plan.carried,
         paused,
       });
       for (const cut of record.cuts) {
@@ -941,9 +1064,7 @@ export async function undoGoalMove(input: {
       await tx
         .update(projectTracks)
         .set({
-          metadata: drizzleSql`(${projectTracks.metadata} - ${LAST_MOVE_KEY}::text) || ${JSON.stringify(
-            { [WORKERS_KEY]: toRebuild(plan, paused) }
-          )}::jsonb`,
+          metadata: drizzleSql`${projectTracks.metadata} - ${LAST_MOVE_KEY}::text`,
         })
         .where(eq(projectTracks.id, track.id));
       const owed = await moveFact(tx, {
@@ -965,10 +1086,8 @@ export async function undoGoalMove(input: {
     status: "moved",
     goals: done.plan.goals.length,
     sessions: done.sessions,
-    pausedWorkers: await rebuildAfter(
-      track.id,
-      actor.userId,
-      done.plan.workers.length
-    ),
+    pausedWorkers: await rebuildAfter(done.plan, actor.userId),
+    stayed: preview.staying.total,
+    leftEmpty: preview.leftEmpty,
   };
 }

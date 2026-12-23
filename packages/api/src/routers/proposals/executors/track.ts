@@ -288,18 +288,23 @@ export function registerTrackExecutors(): void {
             message: "The move in this proposal is not readable.",
           });
         }
-        const { moveGoal } =
+        const { finishedMove, moveGoal } =
           await import("../../../services/tracks/goal-move-apply.js");
-        const moved = await moveGoal({
-          trackId,
-          toProjectId,
-          fingerprint,
-          actor,
-          approval: {
-            proposalId: input.proposalId,
-            agentUserId: proposal.agentUserId ?? null,
-          },
-        });
+        // Moved by an approval that could not close this request: only close
+        // it. The workers it left paused are tried again.
+        const done = await finishedMove(track, input.proposalId, userId);
+        const moved =
+          done ??
+          (await moveGoal({
+            trackId,
+            toProjectId,
+            fingerprint,
+            actor,
+            approval: {
+              proposalId: input.proposalId,
+              agentUserId: proposal.agentUserId ?? null,
+            },
+          }));
         // The goal moved; a worker that could not follow yet is said.
         if (moved.status === "moved") {
           refusals.push(

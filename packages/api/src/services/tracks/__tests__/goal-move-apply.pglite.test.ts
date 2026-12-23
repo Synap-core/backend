@@ -12,9 +12,10 @@
  *     that runs over something moved or removed since;
  *   - a worker left running in the old project, or silently in none.
  *
- * Stubbed: the gate (what is not forced to review is granted) and the worker
- * rebuild (`applyPlaybookActivators`, its suites prove it): what is asserted
- * is what it is given and what is done with its answer. So is the count of a
+ * Stubbed: the gate (what is not forced to review is granted) and, but for one
+ * test that enables and rebuilds a worker for real, the worker rebuild
+ * (`applyPlaybookActivators`, its suites prove it): what is asserted is what
+ * it is given and what is done with its answer. So is the count of a
  * worker's pending approvals, which nothing here reads. Cannot see: two
  * connections racing on the move's lock.
  */
@@ -29,6 +30,8 @@ const h = vi.hoisted(() => ({
   owed: [] as Array<Record<string, unknown>>,
   rebuilds: [] as string[],
   outcome: "updated" as string,
+  /** Rebuild the workers for real. */
+  real: false,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -56,25 +59,34 @@ vi.mock("../../../utils/permission-check.js", async (importOriginal) => ({
     return { proposalId: "p", proposalType: "update", reviewUrl: "" };
   },
 }));
-vi.mock("../../playbooks/playbook-activators.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  applyPlaybookActivators: async (p: { playbookId: string }) => {
-    h.rebuilds.push(p.playbookId);
-    const rows = await q<{ id: string; metadata: any }>(
-      `select id, metadata from skills where metadata->'rule'->'seed'->>'template' = $1`,
-      [`playbook-worker:${p.playbookId}`]
-    );
-    return {
-      playbookId: p.playbookId,
-      status: "applied",
-      outcomes: rows.map((r) => ({
-        key: r.metadata.rule.seed.key,
-        ruleId: r.id,
-        status: h.outcome,
-      })),
-    };
-  },
-}));
+vi.mock("../../playbooks/playbook-activators.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("../../playbooks/playbook-activators.js")
+    >();
+  return {
+    ...actual,
+    applyPlaybookActivators: async (
+      p: Parameters<typeof actual.applyPlaybookActivators>[0]
+    ) => {
+      h.rebuilds.push(p.playbookId);
+      if (h.real) return actual.applyPlaybookActivators(p);
+      const rows = await q<{ id: string; metadata: any }>(
+        `select id, metadata from skills where metadata->'rule'->'seed'->>'template' = $1`,
+        [`playbook-worker:${p.playbookId}`]
+      );
+      return {
+        playbookId: p.playbookId,
+        status: "applied",
+        outcomes: rows.map((r) => ({
+          key: r.metadata.rule.seed.key,
+          ruleId: r.id,
+          status: h.outcome,
+        })),
+      };
+    },
+  };
+});
 vi.mock("@synap/events", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const { captureOwedFacts } = await import("../../../__tests__/owed-facts.js");
@@ -90,6 +102,7 @@ vi.mock("@synap/events", async (importOriginal) => {
 
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
+import { eq } from "drizzle-orm";
 import * as schema from "@synap/database/schema";
 import {
   linksUniqueEdgeDdl,
@@ -97,6 +110,9 @@ import {
 } from "../../../__tests__/pglite-ddl.js";
 import { proposalExecRegistry } from "../../../routers/proposals/execution-registry.js";
 import { registerTrackExecutors } from "../../../routers/proposals/executors/track.js";
+import { enrichProposalsForDisplay } from "../../../routers/proposals/display.js";
+import { mergeProposalRevision } from "../../proposals/proposals-service.js";
+import { enableWorker } from "../../playbooks/workers.js";
 import { tracksRouter } from "../../../routers/tracks.js";
 import {
   workerEnablementKey,
@@ -115,6 +131,10 @@ const V = randomUUID();
 const AGENT = randomUUID();
 const OLD_SPACE = randomUUID();
 const NEW_SPACE = randomUUID();
+/** Sees the old space only. */
+const OLD_ONLY = randomUUID();
+/** Sees the new space only. */
+const NEW_ONLY = randomUUID();
 /** Used by the old project only. */
 const CUT_SPACE = randomUUID();
 
@@ -170,17 +190,24 @@ const link = (
   );
 async function session(
   trackId: string | null,
-  opts: { projectId?: string; title?: string; userId?: string } = {}
+  opts: {
+    projectId?: string;
+    title?: string;
+    userId?: string;
+    /** Works in this room, which is not its own. */
+    borrows?: string;
+  } = {}
 ): Promise<string> {
   const id = randomUUID();
-  const room = randomUUID();
+  const room = opts.borrows ?? randomUUID();
   const projectId = opts.projectId ?? FROM;
   const userId = opts.userId ?? U;
-  await q(`insert into channels (id, user_id, project_id) values ($1,$2,$3)`, [
-    room,
-    userId,
-    projectId,
-  ]);
+  if (!opts.borrows) {
+    await q(
+      `insert into channels (id, user_id, project_id, context_object_type, context_object_id) values ($1,$2,$3,'focus_session',$4)`,
+      [room, userId, projectId, id]
+    );
+  }
   await q(
     `insert into focus_sessions (id, user_id, project_id, track_id, status, title, goal, channel_id, metadata) values ($1,$2,$3,$4,'active',$5,'g',$6,'{}'::jsonb)`,
     [id, userId, projectId, trackId, opts.title ?? "S", room]
@@ -251,9 +278,9 @@ const linksFrom = async (id: string) =>
     )
   ).map((r) => r.l);
 
-const move = async (id: string, as = caller()) => {
-  const { fingerprint } = await as.movePreview({ id, toProjectId: TO });
-  return as.move({ id, toProjectId: TO, fingerprint });
+const move = async (id: string, as = caller(), toProjectId = TO) => {
+  const { fingerprint } = await as.movePreview({ id, toProjectId });
+  return as.move({ id, toProjectId, fingerprint });
 };
 const undo = async (id: string) => {
   const { fingerprint } = await caller().undoMovePreview({ id });
@@ -323,10 +350,11 @@ beforeAll(async () => {
   await client.exec(pgliteAllTablesDdl());
   await client.exec(linksUniqueEdgeDdl());
   await client.exec(
-    `create unique index uniq_project_tracks_live_name on project_tracks (project_id, lower(btrim(name))) where status in ('proposed','agreed','ready','active','paused');`
+    `create unique index uniq_project_tracks_live_name on project_tracks (project_id, lower(btrim(name))) where status in ('proposed','agreed','ready','active','paused');
+     create unique index on playbook_automations (playbook_id, automation_id);`
   );
   h.db = drizzle(client, { schema });
-  for (const id of [U, V]) {
+  for (const id of [U, V, OLD_ONLY, NEW_ONLY]) {
     await q(
       `insert into users (id, email, name, user_type) values ($1,$2,'n','human')`,
       [id, `${id}@example.test`]
@@ -352,6 +380,8 @@ beforeAll(async () => {
     for (const [userId, role] of [
       [U, "admin"],
       [V, vRole],
+      ...(id === OLD_SPACE ? [[OLD_ONLY, "admin"]] : []),
+      ...(id === NEW_SPACE ? [[NEW_ONLY, "admin"]] : []),
     ]) {
       await q(
         `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,$4)`,
@@ -366,6 +396,7 @@ beforeEach(async () => {
   h.owed.length = 0;
   h.rebuilds.length = 0;
   h.outcome = "updated";
+  h.real = false;
   FROM = await project("Synap", OLD_SPACE);
   TO = await project("Synap: whiteboard", NEW_SPACE);
   await link(["project", FROM], "uses", ["workspace", CUT_SPACE]);
@@ -388,7 +419,14 @@ describe("the move", () => {
         toProjectId: TO,
         fingerprint: seen.fingerprint,
       })
-    ).toEqual({ status: "moved", goals: 2, sessions: 3, pausedWorkers: [] });
+    ).toEqual({
+      status: "moved",
+      goals: 2,
+      sessions: 3,
+      pausedWorkers: [],
+      stayed: 0,
+      leftEmpty: null,
+    });
 
     for (const id of [w.root, w.child])
       expect(await projectOf("project_tracks", id)).toBe(TO);
@@ -474,6 +512,52 @@ describe("the move", () => {
     await expect(go()).resolves.toMatchObject({ status: "moved" });
   });
 
+  it("a room it borrowed stays with whoever it is about", async () => {
+    const root = await goal("Borrows");
+    const host = await session(await goal("Host"));
+    const [{ room }] = (await q<{ room: string }>(
+      `select channel_id as room from focus_sessions where id = $1`,
+      [host]
+    )) as [{ room: string }];
+    const guest = await session(root, { borrows: room });
+    await move(root);
+    expect(await projectOf("focus_sessions", guest)).toBe(TO);
+    expect(await projectOf("channels", room)).toBe(FROM);
+  });
+
+  it("the owner of a sub-session who cannot see the new project stands in the way", async () => {
+    const root = await goal("Has a helper");
+    const parent = await session(root);
+    const sub = await session(null, { userId: OLD_ONLY });
+    await link(["session", sub], "spawned_from", ["session", parent]);
+    const seen = await caller().movePreview({ id: root, toProjectId: TO });
+    expect(seen.blockers).toEqual([
+      { kind: "session_owners_without_access", people: 1 },
+    ]);
+    await expect(move(root)).rejects.toThrow(
+      "1 person whose sessions would move cannot see"
+    );
+  });
+
+  it("a template's sub-project left empty is said, with what to do", async () => {
+    await q(
+      `update projects set metadata = '{"goalHome":{"playbookId":"p","answers":{}}}'::jsonb where id = $1`,
+      [FROM]
+    );
+    const root = await goal("Only goal");
+    const other = await goal("Another");
+    const seen = () => caller().movePreview({ id: root, toProjectId: TO });
+    expect((await seen()).leftEmpty).toBeNull();
+    await q(`delete from project_tracks where id = $1`, [other]);
+    expect((await seen()).leftEmpty).toContain("archive it");
+    expect(await move(root)).toMatchObject({
+      leftEmpty: expect.stringContaining("archive it"),
+    });
+    expect(
+      await q(`select status from projects where id = $1`, [FROM])
+    ).toEqual([{ status: "active" }]);
+  });
+
   it("what stands in the way is refused in words", async () => {
     const root = await goal("Twin");
     await goal("twin ", TO);
@@ -486,21 +570,34 @@ describe("the move", () => {
 });
 
 describe("an agent's move", () => {
-  const approve = async (as = U) => {
+  /** The request filed last, as the pod stores it. */
+  const stored = async () => {
     const { data } = h.filed.at(-1)!;
     const proposalId = randomUUID();
     await q(
-      `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, status, data, created_by) values ($1,$2,'track',$3,'update','pending',$4::jsonb,$5)`,
-      [proposalId, OLD_SPACE, data.id, JSON.stringify({ data }), AGENT]
+      `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, status, data, created_by, agent_user_id, subject_user_id) values ($1,$2,'track',$3,'update','pending',$4::jsonb,$5,$5,$6)`,
+      [
+        proposalId,
+        OLD_SPACE,
+        data.id,
+        JSON.stringify({ changeType: "update", data }),
+        AGENT,
+        U,
+      ]
     );
+    return proposalId;
+  };
+  const rowOf = async (id: string) =>
+    (
+      await (h.db as ReturnType<typeof drizzle>)
+        .select()
+        .from(schema.proposals)
+        .where(eq(schema.proposals.id, id))
+    )[0]!;
+  const approve = async (as = U, id?: string) => {
+    const proposalId = id ?? (await stored());
     return proposalExecRegistry.resolveExact("track/update")!.execute({
-      proposal: {
-        id: proposalId,
-        workspaceId: OLD_SPACE,
-        targetId: data.id,
-        agentUserId: AGENT,
-        data: JSON.parse(JSON.stringify({ data })),
-      },
+      proposal: await rowOf(proposalId),
       userId: as,
       input: { proposalId },
       deps: {
@@ -520,7 +617,7 @@ describe("an agent's move", () => {
     expect(await state()).toBe(before);
     expect(h.filed.at(-1)!.data.move).toMatchObject({
       toProjectId: TO,
-      says: "Moves this goal to another project, with 2 sessions, 1 sub-session, 1 sub-goal. 1 record stays where it is. 2 links cut.",
+      says: "With 2 sessions, 1 sub-session, 1 sub-goal. 1 record stays where it is. 2 links cut. 1 person will no longer see it.",
     });
     // An approver who cannot edit the new project moves nothing.
     await expect(approve(V)).rejects.toMatchObject({ code: "FORBIDDEN" });
@@ -528,6 +625,68 @@ describe("an agent's move", () => {
     await approve();
     expect(await projectOf("project_tracks", w.root)).toBe(TO);
     expect(await projectOf("focus_sessions", w.sub)).toBe(TO);
+  });
+
+  it("its reader is told the new project's name, or that they cannot see it; never an id", async () => {
+    const w = await whole();
+    await move(w.root, caller(U, true));
+    const id = await stored();
+    const read = async (userId: string) =>
+      (await enrichProposalsForDisplay([await rowOf(id)], userId))[0]!;
+    const mine = await read(U);
+    expect(mine.review.summary).toBe(
+      'Move "Whiteboard" to "Synap: whiteboard"'
+    );
+    expect(JSON.stringify(mine)).toContain("1 sub-session");
+    expect(JSON.stringify(mine)).not.toContain(TO);
+    const theirs = await read(OLD_ONLY);
+    expect(theirs.review.summary).toBe(
+      'Move "Whiteboard" to a project you cannot see'
+    );
+    expect(JSON.stringify(theirs)).not.toContain(TO);
+    expect(JSON.stringify(theirs)).not.toContain("Synap: whiteboard");
+
+    // An edit of what they read keeps the move as it was asked.
+    await mergeProposalRevision({
+      proposalId: id,
+      actorId: U,
+      actingAgentUserId: AGENT,
+      patch: {
+        kind: "envelope",
+        fields: {
+          data: (mine.request as { data: Record<string, unknown> }).data,
+        },
+      },
+    } as never);
+    const { data } = (await rowOf(id)).data as {
+      data: Record<string, unknown>;
+    };
+    expect(data.move).toEqual(h.filed.at(-1)!.data.move);
+    expect(data.movesTo).toBeUndefined();
+  });
+
+  it("moved, but the request could not be closed: the next try only closes it", async () => {
+    const w = await whole();
+    await move(w.root, caller(U, true));
+    const id = await stored();
+    await client.exec(`
+      create function refuse_close() returns trigger language plpgsql as
+        $$ begin raise exception 'close failed'; end $$;
+      create trigger refuse_close before update on proposals
+        for each row when (new.status is distinct from old.status) execute function refuse_close();`);
+    try {
+      await expect(approve(U, id)).rejects.toThrow();
+    } finally {
+      await client.exec(
+        `drop trigger refuse_close on proposals; drop function refuse_close();`
+      );
+    }
+    expect(await projectOf("project_tracks", w.root)).toBe(TO);
+    expect((await rowOf(id)).status).toBe("pending");
+    const before = await state();
+    await approve(U, id);
+    expect((await rowOf(id)).status).toBe("approved");
+    expect(await state()).toBe(before);
   });
 
   it("approved after something changed: nothing moves", async () => {
@@ -600,6 +759,71 @@ describe("the undo", () => {
     expect(await state()).toBe(before);
   });
 
+  it("a session filed in another goal since stays there, with its sub-session, and is said", async () => {
+    const w = await whole();
+    await move(w.root);
+    const other = await goal("Their other goal", TO);
+    for (const id of [w.mine, w.theirs]) {
+      await q(
+        `update focus_sessions set track_id = $1, title = $2 where id = $3`,
+        [other, id === w.mine ? "Mine" : "Theirs", id]
+      );
+    }
+    const seen = await caller().undoMovePreview({ id: w.root });
+    expect(seen).toMatchObject({
+      sessions: 0,
+      refusals: [],
+      staying: { total: 3, notVisible: 1 },
+    });
+    expect(seen.staying.named.map((s) => s.name).sort()).toEqual([
+      "Mine",
+      "Sub",
+    ]);
+    expect(await undo(w.root)).toMatchObject({ sessions: 0, stayed: 3 });
+    expect(await projectOf("project_tracks", w.root)).toBe(FROM);
+    for (const id of [w.mine, w.theirs, w.sub])
+      expect(await projectOf("focus_sessions", id)).toBe(TO);
+  });
+
+  it("says who loses sight of it and which newer links it cuts, and refuses to shut a seat out", async () => {
+    const w = await whole();
+    await move(w.root);
+    const newer = await goal("Newer parent", TO);
+    await link(["track", w.root], "serves", ["track", newer]);
+    const seen = await caller().undoMovePreview({ id: w.root });
+    expect(seen).toMatchObject({
+      people: { lose: 1, gain: 1 },
+      cut: { parentGoals: [{ id: newer }], spaces: { total: 0 } },
+      refusals: [],
+    });
+    await q(
+      `insert into track_participants (track_id, principal_kind, principal_id, role) values ($1,'person',$2,'member')`,
+      [w.root, NEW_ONLY]
+    );
+    const { refusals } = await caller().undoMovePreview({ id: w.root });
+    expect(refusals).toEqual([
+      '1 person with a seat on the goal cannot see "Synap".',
+    ]);
+  });
+
+  it("a sub-goal moved out and back does not stand in its way", async () => {
+    const w = await whole();
+    const before = await state();
+    await move(w.root);
+    const OTHER = await project("Aside", OLD_SPACE);
+    await move(w.child, caller(), OTHER);
+    expect(
+      (await caller().undoMovePreview({ id: w.root })).refusals
+    ).not.toEqual([]);
+    await undo(w.child);
+    expect((await caller().undoMovePreview({ id: w.root })).refusals).toEqual(
+      []
+    );
+    await undo(w.root);
+    await q(`delete from projects where id = $1`, [OTHER]);
+    expect(await state()).toBe(before);
+  });
+
   it("another main goal named since stands", async () => {
     const w = await whole();
     await move(w.root);
@@ -668,5 +892,71 @@ describe("the workers", () => {
     h.rebuilds.length = 0;
     await caller().rebuildWorkers({ id: root });
     expect(h.rebuilds).toEqual([]);
+  });
+
+  it("one still paused is not forgotten by a second move or an undo", async () => {
+    const root = await goal("Stuck twice");
+    const child = await goal("Its sub-goal");
+    await link(["track", child], "serves", ["track", root]);
+    const [a, b] = [await worker(root), await worker(child)];
+    h.outcome = "failed";
+    await move(root);
+    await move(child, caller(), await project("Third", OLD_SPACE));
+    await expect(undo(root)).rejects.toThrow("cannot be undone");
+    await undo(child);
+    expect(await undo(root)).toMatchObject({
+      pausedWorkers: [{ name: "Weekly" }, { name: "Weekly" }],
+    });
+    for (const w of [a, b])
+      expect(await automationStatus(w.automationId)).toBe("paused");
+    h.outcome = "updated";
+    expect(await caller().rebuildWorkers({ id: root })).toEqual({
+      pausedWorkers: [],
+    });
+    for (const w of [a, b])
+      expect(await automationStatus(w.automationId)).toBe("active");
+  });
+
+  it("the real rebuild: it runs in the new project, and in the old one again after the undo", async () => {
+    h.real = true;
+    const root = await goal("For real");
+    const playbookId = randomUUID();
+    await q(
+      `insert into playbooks (id, name, status, workspace_id, subject_profile, created_by, goal_template, stages, params) values ($1,'Weekly look','active',$2,$3::jsonb,$4,'Look at the week','[]'::jsonb,'[]'::jsonb)`,
+      [
+        playbookId,
+        OLD_SPACE,
+        JSON.stringify({
+          activators: [{ on: "schedule", cron: "0 9 * * 1", mode: "run" }],
+        }),
+        U,
+      ]
+    );
+    const enabled = await enableWorker({
+      userId: U,
+      playbookId,
+      activatorKey: "schedule:0 9 * * 1",
+      trackId: root,
+    });
+    expect(enabled, JSON.stringify(enabled)).toMatchObject({
+      status: "enabled",
+    });
+    const runs = async () => {
+      const rows = await q<{ status: string; body: string }>(
+        `select a.status, a::text as body from automations a join links l on l.to_id = a.id::text
+          where l.link_type = 'activates' and l.state = 'active' and l.from_id = $1`,
+        [(enabled as { ruleId: string }).ruleId]
+      );
+      expect(rows).toHaveLength(1);
+      return {
+        status: rows[0]!.status,
+        in: [FROM, TO].filter((id) => rows[0]!.body.includes(id)),
+      };
+    };
+    expect(await runs()).toEqual({ status: "active", in: [FROM] });
+    expect(await move(root)).toMatchObject({ pausedWorkers: [] });
+    expect(await runs()).toEqual({ status: "active", in: [TO] });
+    expect(await undo(root)).toMatchObject({ pausedWorkers: [] });
+    expect(await runs()).toEqual({ status: "active", in: [FROM] });
   });
 });

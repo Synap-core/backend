@@ -68,7 +68,15 @@ export interface MovedWorker {
   key: string;
   /** Listed as a worker: its playbook still declares one. */
   listed: boolean;
+  /**
+   * What an earlier move paused and nobody rebuilt yet, `null` when none did.
+   * It sits on the worker's rule: whatever moves next, it is not forgotten.
+   */
+  leftPaused: string[] | null;
 }
+
+/** `skills.metadata` key of {@link MovedWorker.leftPaused}. */
+export const LEFT_PAUSED_KEY = "pausedByMove" as const;
 
 export interface GoalMovePlan {
   rootId: string;
@@ -86,7 +94,7 @@ export interface GoalMovePlan {
 }
 
 /** The goals and every goal of their project that serves one, at any depth. */
-async function goalTree(
+export async function goalTree(
   reader: MoveReader,
   projectId: string,
   roots: readonly string[]
@@ -140,14 +148,14 @@ export const inGoals = (goalIds: readonly string[]): SQL =>
   inArray(focusSessions.trackId, [...goalIds]);
 
 /**
- * The sub-sessions, at any depth, of the goals' sessions that sit in the same
+ * The sub-sessions, at any depth, of these sessions that sit in the same
  * project and in no goal: they follow their parent. One filed in another goal
  * or another project was placed there, and stays.
  */
-async function subSessions(
+export async function subSessions(
   reader: MoveReader,
   projectId: string,
-  goalIds: readonly string[]
+  roots: SQL
 ): Promise<string[]> {
   const found = new Set<string>();
   const childrenOf = (parents: SQL) =>
@@ -175,7 +183,7 @@ async function subSessions(
       reader
         .select({ id: drizzleSql<string>`${focusSessions.id}::text` })
         .from(focusSessions)
-        .where(inGoals(goalIds))
+        .where(roots)
     )
   );
   while (rows.length > 0) {
@@ -266,7 +274,7 @@ async function cutLinks(
 }
 
 /** The workers enabled on these goals, of any playbook, seen or not. */
-async function movedWorkers(
+export async function movedWorkers(
   reader: MoveReader,
   goalIds: readonly string[]
 ): Promise<MovedWorker[]> {
@@ -277,6 +285,9 @@ async function movedWorkers(
       playbookId: playbooks.id,
       key: drizzleSql<string>`${seed}->>'key'`,
       listed: drizzleSql<boolean>`${hasWorkersWhere()}`,
+      leftPaused: drizzleSql<
+        string[] | null
+      >`${skills.metadata}->${LEFT_PAUSED_KEY}::text`,
     })
     .from(skills)
     .innerJoin(
@@ -316,7 +327,7 @@ export async function planGoalMove(
 ): Promise<GoalMovePlan> {
   const goals = await goalTree(reader, p.fromId, p.goalIds);
   const goalIds = goals.map((g) => g.id);
-  const subSessionIds = await subSessions(reader, p.fromId, goalIds);
+  const subSessionIds = await subSessions(reader, p.fromId, inGoals(goalIds));
   const cuts = await cutLinks(reader, p.fromId, p.toId, goalIds);
   const workers = await movedWorkers(reader, goalIds);
   const [from] = await reader

@@ -53,7 +53,7 @@ import { previewGoalMove } from "../services/tracks/goal-move.js";
 import {
   moveGoal,
   previewUndoGoalMove,
-  rebuildMovedWorkers,
+  rebuildWorkersOf,
   undoGoalMove,
 } from "../services/tracks/goal-move-apply.js";
 import { goalRunsOf } from "../services/playbooks/workers.js";
@@ -328,7 +328,11 @@ export const tracksRouter = router({
   undoMovePreview: podProcedure
     .input(z.object({ id: z.string().uuid() }))
     .query(({ ctx, input }) =>
-      previewUndoGoalMove({ trackId: input.id, actor: actorOf(ctx) })
+      previewUndoGoalMove({
+        trackId: input.id,
+        actor: actorOf(ctx),
+        keyWorkspaceId: ctx.keyWorkspaceId,
+      })
     ),
 
   /** Take the goal's last move back, as `undoMovePreview` said. */
@@ -339,6 +343,7 @@ export const tracksRouter = router({
         trackId: input.id,
         fingerprint: input.fingerprint,
         actor: actorOf(ctx),
+        keyWorkspaceId: ctx.keyWorkspaceId,
       })
     ),
 
@@ -348,10 +353,7 @@ export const tracksRouter = router({
     .mutation(async ({ ctx, input }) => {
       const { track } = await loadTrackForWrite(input.id, actorOf(ctx));
       return {
-        pausedWorkers: await rebuildMovedWorkers({
-          trackId: track.id,
-          userId: ctx.userId,
-        }),
+        pausedWorkers: await rebuildWorkersOf(track, ctx.userId),
       };
     }),
 
