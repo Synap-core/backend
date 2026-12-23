@@ -593,7 +593,7 @@ export function decisionOf(
 export function applyInput(
   plan: Pick<
     PackageUpdatePlan,
-    "slug" | "latestVersion" | "rows" | "dataChanges"
+    "slug" | "latestVersion" | "rows" | "dataChanges" | "spaces"
   >,
   chosen: Readonly<Record<string, ChoiceId>>,
   edits: Readonly<Record<string, string>>,
@@ -607,6 +607,10 @@ export function applyInput(
       choice === "edit" ? { value: edits[key] ?? editStart(field) } : choice;
   }
   const consentable = consentableDataChanges(plan);
+  const archived = (plan.spaces ?? [])
+    .flatMap((s) => s.archivable ?? [])
+    .map((i) => i.id)
+    .filter((id) => accepted.has(id));
   return {
     slug: plan.slug,
     expectedVersion: plan.latestVersion ?? "",
@@ -619,6 +623,8 @@ export function applyInput(
             .map((c) => c.id),
         }
       : {}),
+    // Playbooks the template removed: archived only when ticked.
+    ...(archived.length > 0 ? { archiveItems: archived } : {}),
   };
 }
 

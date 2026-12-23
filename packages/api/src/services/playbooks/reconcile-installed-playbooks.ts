@@ -118,6 +118,11 @@ export interface WorkspacePlaybooksReconcileReport {
   failed: Array<{ name: string; error: string }>;
   /** Names the template changed. This pass writes none: a rename is `offered`. */
   names?: TemplateNameChange[];
+  /**
+   * Playbooks this template takes over from another one, still there: they
+   * wait for an accepted update, so the stamp does too.
+   */
+  moves?: string[];
 }
 
 /**
@@ -133,12 +138,13 @@ export interface WorkspacePlaybooksReconcileReport {
 export function playbookReportConverged(
   report: Pick<
     WorkspacePlaybooksReconcileReport,
-    "results" | "failed" | "missing" | "names"
+    "results" | "failed" | "missing" | "names" | "moves"
   >
 ): boolean {
   return (
     // A rename waits for an accepted update: a stamp would hide that update.
     !(report.names ?? []).some((n) => n.outcome === "offered") &&
+    !report.moves?.length &&
     report.failed.length === 0 &&
     report.missing.length === 0 &&
     report.results.every((r) => r.kind !== "proposed")
@@ -175,6 +181,17 @@ export async function reconcileWorkspacePlaybooksToTemplate(args: {
     workspaceRole: "owner",
   } as unknown as Context;
 
+  if (args.workspaceId) {
+    const { planItemMoves } =
+      await import("../template-apply/template-items.js");
+    report.moves = (
+      await planItemMoves({
+        workspaceId: args.workspaceId,
+        packageSlug: args.packageSlug,
+        playbooks: args.templatePlaybooks,
+      })
+    ).map((m) => m.name);
+  }
   report.names = await convergeTemplatePlaybookNames({
     ctx,
     workspaceId: args.workspaceId,

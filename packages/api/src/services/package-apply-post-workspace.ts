@@ -628,6 +628,15 @@ export async function applyPackagePostWorkspace(
   if (body.playbooks?.length && workspaceId) {
     const { convergeTemplatePlaybookNames } =
       await import("./playbooks/template-playbook-names.js");
+    const { applyItemMoves } =
+      await import("./template-apply/template-items.js");
+    // Playbooks that come from another template, taken over with their runs.
+    await applyItemMoves({
+      userId,
+      workspaceId,
+      packageSlug: body._meta?.slug,
+      playbooks: body.playbooks,
+    });
     await convergeTemplatePlaybookNames({
       ctx: ctx as never,
       workspaceId,

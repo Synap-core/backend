@@ -393,6 +393,11 @@ export interface PackageUpdatePlan {
     workspaceId: string;
     name: string;
     changes: ProposalReviewChange[];
+    /**
+     * Playbooks the template no longer ships that nobody changed here. The
+     * person may archive each (`archiveItems`); not named, it stays.
+     */
+    archivable?: Array<{ id: string; name: string }>;
   }>;
   /**
    * The choice the pod recommends per `both` field, keyed `<rowId>:<field>`:
@@ -440,6 +445,8 @@ export const applyPackageUpdateInputSchema = z.object({
   choices: z.record(z.string(), packageUpdateChoiceSchema).default({}),
   /** A space update's data changes the person agreed to (by id). */
   acceptDataChanges: z.array(z.string()).optional(),
+  /** Ids of `spaces[].archivable` the person chose to archive. */
+  archiveItems: z.array(z.string().uuid()).max(200).optional(),
 });
 export type ApplyPackageUpdateInput = z.input<
   typeof applyPackageUpdateInputSchema

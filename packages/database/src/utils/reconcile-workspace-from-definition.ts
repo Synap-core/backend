@@ -125,6 +125,7 @@ import {
   decideTemplateName,
   pickTemplateItemRow,
   readFormerNames,
+  viewNameStamp,
   type TemplateNameChange,
 } from "./template-item-name.js";
 import { findWorkspaceIdentityConflict } from "./workspace-identity.js";
@@ -356,7 +357,17 @@ export interface ReconcileReport {
      */
     relations?: PropertyRelationResolutionReport;
   };
-  views: { added: string[]; skipped: string[]; deferred: string[] };
+  views: {
+    added: string[];
+    skipped: string[];
+    deferred: string[];
+    /**
+     * Views that come from another template (`movedFrom`) and that a pass
+     * nobody accepted did not create: the accepted apply takes over the
+     * installed one, and a copy made here would be its double.
+     */
+    awaiting?: string[];
+  };
   /**
    * Template documents (`utils/template-documents.ts`, the installer the create
    * door shares), keyed on `metadata.templateDocument.slug` in the space.
@@ -1334,12 +1345,6 @@ export async function reconcileWorkspaceFromDefinition(
   // Not `marketSource`: the updates list would read each view as a package.
   const installer = opts.installedByPackage ?? opts.packageSlug;
   const installedBy = installer ? { installedByPackage: installer } : {};
-  const viewNameStamp = (metadata: unknown): string | null => {
-    const s = (metadata as Record<string, unknown> | null)?.[
-      VIEW_NAME_STAMP_KEY
-    ];
-    return typeof s === "string" ? s : null;
-  };
   const spaceViews =
     normalizedViews.length > 0
       ? await dbConn.query.views.findMany({
@@ -1396,6 +1401,14 @@ export async function reconcileWorkspaceFromDefinition(
         }
         reportName({ ...change, outcome: applyNames ? "renamed" : "offered" });
       }
+      continue;
+    }
+    if (
+      (view as { movedFrom?: unknown }).movedFrom &&
+      !opts.applyNames &&
+      !dryRun
+    ) {
+      (report.views.awaiting ??= []).push(view.name);
       continue;
     }
     report.views.added.push(view.name);

@@ -61,6 +61,7 @@ import {
   toStanding,
   type InstalledPackage,
 } from "./standing.js";
+import { planRemovedItems } from "../template-apply/template-items.js";
 import { spaceUpdatePreviewRows } from "./space-update-preview-rows.js";
 import { readRendererBundleUpdateNotes } from "../renderers/renderer-bundle-updates.js";
 import {
@@ -285,9 +286,19 @@ async function spaceChanges(
         overlay: own !== null && own !== p.slug,
       })
     );
+    const archivable = (
+      await planRemovedItems({
+        workspaceId: ws.id,
+        packageSlug: p.slug,
+        template: resolved?.packageDefinition,
+      })
+    ).filter((i) => i.state === "offer");
     out.push({
       workspaceId: ws.id,
       name: ws.name,
+      ...(archivable.length > 0
+        ? { archivable: archivable.map(({ id, name }) => ({ id, name })) }
+        : {}),
       changes: (rows ?? []).filter(
         (r) =>
           // The page shows the versions, and the changes to records, itself.

@@ -26,6 +26,12 @@ export const FORMER_NAMES_MAX = 10;
 export const KIND_NAME_STAMP_KEY = "nameFromCatalog";
 export const VIEW_NAME_STAMP_KEY = "nameFromTemplate";
 
+/** The name the template last gave a view, off its metadata. */
+export function viewNameStamp(metadata: unknown): string | null {
+  const s = (metadata as Record<string, unknown> | null)?.[VIEW_NAME_STAMP_KEY];
+  return typeof s === "string" ? s : null;
+}
+
 /** Names compare as the pod's own unique name indexes do. */
 export const templateNameKey = (name: string): string =>
   name.trim().toLowerCase();
@@ -119,9 +125,19 @@ export interface TemplateNameChange {
  * carries them would never be offered.
  */
 export function templateNamesOffered(
-  report: { names?: readonly TemplateNameChange[] } | null | undefined
+  report:
+    | {
+        names?: readonly TemplateNameChange[];
+        views?: { awaiting?: readonly string[] };
+      }
+    | null
+    | undefined
 ): string[] {
-  return (report?.names ?? [])
-    .filter((n) => n.outcome === "offered")
-    .map((n) => `${n.what}: ${n.from} → ${n.to}`);
+  return [
+    ...(report?.names ?? [])
+      .filter((n) => n.outcome === "offered")
+      .map((n) => `${n.what}: ${n.from} → ${n.to}`),
+    // A view that comes from another template (`movedFrom`), same wait.
+    ...(report?.views?.awaiting ?? []).map((v) => `view: ${v}`),
+  ];
 }

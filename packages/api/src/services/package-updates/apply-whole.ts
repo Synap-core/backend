@@ -56,13 +56,20 @@ import { reconcileCapabilitiesToTemplates } from "../capabilities/reconcile-capa
 import { createPendingProposal } from "../../utils/permission-check.js";
 import type { Context } from "../../types/context.js";
 import type { InstalledPackage } from "./standing.js";
+import { resolveWorkspaceTemplate } from "../capabilities/resolve-workspace-template.js";
+import {
+  archiveRemovedItems,
+  assertArchivable,
+  planRemovedItems,
+  type RemovedBySpace,
+} from "../template-apply/template-items.js";
 import { pendingSpaceDataChanges } from "./plan.js";
 import { packageUpdateRefusal } from "./refusals.js";
 import { previewSpaceTemplateUpdate } from "./space-update-preview.js";
 
 type WholeInput = Pick<
   ApplyPackageUpdateInput,
-  "expectedVersion" | "acceptDataChanges"
+  "expectedVersion" | "acceptDataChanges" | "archiveItems"
 >;
 
 /** The door name an agent's space update is filed under (`data.via`). */
@@ -96,6 +103,22 @@ async function runAgreedDataChanges(
       message: `A change to existing records failed (${failed?.opKey ?? "unknown"}: ${failed?.error ?? "no detail"}), so the template was not applied. The changes that ran are done and will not run again.`,
     });
   }
+}
+
+/** What each space still holds of the items the template removed. */
+async function removedItemsOf(pkg: InstalledPackage): Promise<RemovedBySpace> {
+  const template = (await resolveWorkspaceTemplate(pkg.slug))
+    ?.packageDefinition;
+  return Promise.all(
+    pkg.workspaceIds.map(async (workspaceId) => ({
+      workspaceId,
+      items: await planRemovedItems({
+        workspaceId,
+        packageSlug: pkg.slug,
+        template,
+      }),
+    }))
+  );
 }
 
 /** The update the caller saw still waits, at the version it saw. */
@@ -199,6 +222,10 @@ export async function applyWholeUpdateAsPerson(
   }
 
   if (pkg.kind === "workspace") {
+    // Read before the first write: what the person ticked must still be
+    // offered, or nothing runs.
+    const removed = await removedItemsOf(pkg);
+    assertArchivable(input.archiveItems ?? [], removed);
     await runAgreedDataChanges(pkg.slug, input.acceptDataChanges);
     // Dynamic import: the workspaces router pulls a large graph, and it
     // imports services that import this module's neighbours.
@@ -211,6 +238,11 @@ export async function applyWholeUpdateAsPerson(
       );
       if (reply.warning) warnings.push(reply.warning);
     }
+    await archiveRemovedItems({
+      userId,
+      ids: input.archiveItems ?? [],
+      spaces: await removedItemsOf(pkg),
+    });
   } else if (pkg.kind === "capability") {
     const report = await reconcileCapabilitiesToTemplates({
       dryRun: false,
@@ -243,6 +275,14 @@ async function fileWholePackageUpdate(
   input: WholeInput
 ): Promise<PackageUpdateApplyResult> {
   if (pkg.kind === "workspace") {
+    if (input.archiveItems?.length) {
+      throw packageUpdateRefusal(
+        "FORBIDDEN",
+        "NEEDS_PERSON",
+        `Only a person chooses which removed playbooks of "${pkg.slug}" to archive, on pod admin: ${packageUpdateReviewPath(pkg.slug)}. Nothing was filed.`,
+        { reviewUrl: packageUpdateReviewPath(pkg.slug) }
+      );
+    }
     return fileSpaceUpdate(userId, agentUserId, pkg, input.expectedVersion);
   }
   if (pkg.kind === RENDERER_BUNDLE_KIND) {

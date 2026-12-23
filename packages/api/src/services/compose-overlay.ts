@@ -26,6 +26,7 @@
  *     layering, never a destructive overwrite, never a second workspace.
  */
 
+import { applyItemMoves } from "./template-apply/template-items.js";
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 import {
   db,
@@ -221,6 +222,13 @@ export async function composeOntoBaseWorkspace(
       baseState?.packs?.some((p) => p.slug === overlaySlug && isPackOff(p))
     )
       throw new ExtensionOffError(overlaySlug!, baseWs.id);
+    // As the re-sync does: a view the extension takes over is never doubled.
+    await applyItemMoves({
+      userId,
+      workspaceId: composeTargetWorkspaceId,
+      packageSlug: overlaySlug,
+      views: definition.views,
+    });
     const report = await reconcileWorkspaceFromDefinition({
       validateFlow: unfilteredAiFanoutError,
       workspaceId: composeTargetWorkspaceId,

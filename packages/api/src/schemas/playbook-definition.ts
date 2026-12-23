@@ -470,6 +470,8 @@ export const packagePlaybookDefinitionSchema = playbookDefinitionSchema
       .min(1)
       .max(FORMER_NAMES_MAX)
       .optional(),
+    /** The template (slug) this playbook came from: the installed one is taken over. */
+    movedFrom: z.string().trim().min(1).max(200).optional(),
   })
   .superRefine((def, ctx) => {
     // A package travels to other pods: an agent id or a playbook id names

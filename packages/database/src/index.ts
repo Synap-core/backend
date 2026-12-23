@@ -466,6 +466,7 @@ export {
   readFormerNames,
   templateNameKey,
   templateNamesOffered,
+  viewNameStamp,
   type TemplateNameChange,
 } from "./utils/template-item-name.js";
 export {

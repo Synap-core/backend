@@ -141,6 +141,11 @@ import {
   stampPlaybookMarketSource,
 } from "../../../services/playbooks/playbook-market-source.js";
 import {
+  archiveRemovedItems,
+  planItemMoves,
+  planRemovedItems,
+} from "../../../services/template-apply/template-items.js";
+import {
   playbookReportConverged,
   reconcileWorkspacePlaybooksToTemplate,
 } from "../../../services/playbooks/reconcile-installed-playbooks.js";
@@ -206,13 +211,17 @@ const V2_PLAYBOOKS = [
 async function insertInstalled(
   def: Record<string, unknown>,
   live: Record<string, unknown> = {},
-  status = "active"
+  status = "active",
+  at: { workspaceId: string; packageSlug: string } = {
+    workspaceId: WS,
+    packageSlug: SLUG,
+  }
 ): Promise<string> {
   const id = randomUUID();
   const projected = projectPlaybookDefinition(def) as Record<string, unknown>;
   const row = { ...projected, ...live };
   const metadata = stampPlaybookMarketSource({}, projected, {
-    packageSlug: SLUG,
+    packageSlug: at.packageSlug,
     packageVersion: "h-v1",
     installedAt: "2026-09-01T00:00:00.000Z",
   });
@@ -221,7 +230,7 @@ async function insertInstalled(
      values ($1,$2,$3,$4,$5,$6,$7::jsonb,'{"kind":"none"}'::jsonb,'{}'::jsonb,'[]'::jsonb,$8::jsonb,'[]'::jsonb,$9,'is-agent',$10::jsonb,$11::jsonb,1)`,
     [
       id,
-      WS,
+      at.workspaceId,
       OWNER,
       def.name,
       (row.description as string | undefined) ?? null,
@@ -458,5 +467,152 @@ describe("a template update reaches an existing space's playbooks", () => {
     expect(rows.get("Mon tri")!.map((r) => r.id)).toEqual([ids.qualify]);
     expect(rows.has("Weekly pipeline")).toBe(false);
     expect(rows.has("Sort a lead")).toBe(false);
+  });
+});
+
+describe("a playbook that changes template, or leaves one", () => {
+  const MARKETING = randomUUID();
+  const CAMPAIGN = {
+    name: "Run a campaign",
+    description: "Run it",
+    goalTemplate: "The campaign ran",
+  };
+  const TAKEN = {
+    ...CAMPAIGN,
+    description: "Run it and measure it",
+    movedFrom: "marketing-campaign",
+  };
+  const from = { workspaceId: MARKETING, packageSlug: "marketing-campaign" };
+  let campaign = "";
+  const apply = (playbooks: unknown[]) =>
+    buildApp().request("/packages/apply", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        _meta: { slug: SLUG, version: "h-v4" },
+        workspaceName: "CRM",
+        profiles: [{ slug: "deal", displayName: "Deal" }],
+        playbooks,
+      }),
+    });
+  const campaigns = async () =>
+    (
+      await q(
+        `select id, workspace_id, description, goal_template, metadata from playbooks
+          where lower(name) = 'run a campaign' and status <> 'archived'`
+      )
+    ).rows as Array<Record<string, any>>;
+
+  beforeAll(async () => {
+    await q(
+      `insert into workspaces (id, name, owner_id, package_slug, settings) values ($1,'Marketing',$2,'marketing-campaign','{}'::jsonb)`,
+      [MARKETING, OWNER]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+      [randomUUID(), MARKETING, OWNER]
+    );
+    // Installed by Marketing; the person rewrote its goal.
+    campaign = await insertInstalled(
+      CAMPAIGN,
+      { goalTemplate: "Our own goal" },
+      "active",
+      from
+    );
+  });
+
+  it("nobody accepted: it stays where it is, no second one, and the stamp waits", async () => {
+    const boot = await reconcileWorkspacePlaybooksToTemplate({
+      workspaceId: WS,
+      userId: OWNER,
+      templatePlaybooks: [TAKEN],
+      packageSlug: SLUG,
+      packageVersion: "h-v4",
+      installedAt: new Date().toISOString(),
+    });
+    expect(boot.moves).toEqual(["Run a campaign"]);
+    expect(playbookReportConverged(boot)).toBe(false);
+    expect(await campaigns()).toMatchObject([{ workspace_id: MARKETING }]);
+  });
+
+  it("an accepted update takes over the same playbook, with the person's edit, and keeps updating it", async () => {
+    const res = await apply([TAKEN]);
+    expect(res.status, await res.clone().text()).toBe(201);
+    expect(await campaigns()).toMatchObject([
+      {
+        id: campaign, // the same row: its runs point at it
+        workspace_id: WS,
+        goal_template: "Our own goal",
+        description: "Run it and measure it",
+        metadata: { marketSource: { packageSlug: SLUG } },
+      },
+    ]);
+    // Once taken over there is nothing left to move.
+    expect(
+      await planItemMoves({
+        workspaceId: WS,
+        packageSlug: SLUG,
+        playbooks: [TAKEN],
+      })
+    ).toEqual([]);
+  });
+
+  it("a person's own playbook of that name, elsewhere, is never taken", async () => {
+    const OTHER = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1,'Mine',$2,'{}'::jsonb)`,
+      [OTHER, OWNER]
+    );
+    const id = await insertInstalled(
+      { ...CAMPAIGN, name: "Mine" },
+      {},
+      "active",
+      {
+        workspaceId: OTHER,
+        packageSlug: "x",
+      }
+    );
+    await q(`update playbooks set metadata = '{}'::jsonb where id = $1`, [id]);
+    expect(
+      await planItemMoves({
+        workspaceId: WS,
+        packageSlug: SLUG,
+        playbooks: [{ ...TAKEN, name: "Mine" }],
+      })
+    ).toEqual([]);
+  });
+
+  it("a removed playbook: unedited is offered, edited is kept, the person's own is not listed; only a ticked one is archived", async () => {
+    const quiet = await insertInstalled({ name: "Quiet", goalTemplate: "g" });
+    const edited = await insertInstalled(
+      { name: "Edited", goalTemplate: "g" },
+      { goalTemplate: "mine" }
+    );
+    const own = await insertInstalled({ name: "Own", goalTemplate: "g" });
+    await q(`update playbooks set metadata = '{}'::jsonb where id = $1`, [own]);
+    const items = await planRemovedItems({
+      workspaceId: WS,
+      packageSlug: SLUG,
+      template: {
+        removedItems: { playbooks: ["Quiet", "Edited", "Own", "Never there"] },
+      },
+    });
+    expect(items.map((i) => [i.id, i.state])).toEqual([
+      [quiet, "offer"],
+      [edited, "edited"],
+    ]);
+    const spaces = [{ workspaceId: WS, items }];
+    await expect(
+      archiveRemovedItems({ userId: OWNER, ids: [quiet, edited], spaces })
+    ).rejects.toThrow(/Nothing was archived/);
+    const statusOf = async (id: string) =>
+      (
+        (await q(`select status from playbooks where id = $1`, [id]))
+          .rows[0] as { status: string }
+      ).status;
+    expect(await statusOf(quiet)).toBe("active");
+    await archiveRemovedItems({ userId: OWNER, ids: [quiet], spaces });
+    expect(await statusOf(quiet)).toBe("archived");
+    expect(await statusOf(edited)).toBe("active");
   });
 });

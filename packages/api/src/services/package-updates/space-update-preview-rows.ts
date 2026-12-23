@@ -36,6 +36,14 @@ export interface SpaceUpdateChanges {
   playbooksKept: Array<{ name: string; fields: string[] }>;
   /** Names the template changed. Absent on a preview stored before it was read. */
   names?: TemplateNameChange[];
+  /** Items taken over from another template. */
+  itemsMoved?: Array<{ what: "playbook" | "view"; name: string; from: string }>;
+  /** Items the template removed, all kept unless the person archives one. */
+  itemsRemoved?: Array<{
+    what: "playbook" | "view";
+    name: string;
+    state: "offer" | "edited" | "no-archive";
+  }>;
   /** `kind.field` whose list of choices the update changes. */
   choicesChanged?: string[];
   /** Kinds that get their path (the field that says where a record stands). */
@@ -134,6 +142,27 @@ export function spaceUpdatePreviewRows(
     if (items.length === 0) continue;
     changed = true;
     row(path, label, items);
+  }
+  if (c.itemsMoved?.length) {
+    changed = true;
+    row(
+      "itemsMoved",
+      "Moved into this template, with their history",
+      c.itemsMoved.map(
+        (m) => `${NAME_NOUN[m.what]} "${m.name}", from ${m.from}`
+      )
+    );
+  }
+  if (c.itemsRemoved?.length) {
+    changed = true;
+    row(
+      "itemsRemoved",
+      "No longer in the template (kept, and no longer updated)",
+      c.itemsRemoved.map(
+        (i) =>
+          `${NAME_NOUN[i.what]} "${i.name}"${i.state === "edited" ? ": you changed it" : ""}`
+      )
+    );
   }
   if (c.pathsAdded?.length) {
     changed = true;

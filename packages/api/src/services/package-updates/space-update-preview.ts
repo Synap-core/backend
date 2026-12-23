@@ -50,6 +50,10 @@ import {
   findTemplatePlaybookRow,
 } from "../playbooks/template-playbook-names.js";
 import type { Context } from "../../types/context.js";
+import {
+  planItemMoves,
+  planRemovedItems,
+} from "../template-apply/template-items.js";
 import type {
   ReplacedAutomation,
   SpaceUpdateChanges,
@@ -210,13 +214,32 @@ export async function previewSpaceTemplateUpdate(input: {
       apply: false,
       readOnly: true,
     });
+    const moves = await planItemMoves({
+      workspaceId: input.workspaceId,
+      packageSlug: input.slug,
+      playbooks: layerTwo.playbooks,
+      views: layerOne.views,
+    });
+    const removed = await planRemovedItems({
+      workspaceId: input.workspaceId,
+      packageSlug: input.slug,
+      template: layerTwo,
+    });
+    const taken = (what: "playbook" | "view") =>
+      new Set(moves.filter((m) => m.what === what).map((m) => m.name));
+    const playbooks = await playbookChanges(
+      input.workspaceId,
+      layerTwo.playbooks ?? [],
+      input.slug,
+      input.targetVersion
+    );
     const changes: SpaceUpdateChanges = {
       kindsAdded: report.profiles.added,
       fieldsAdded: report.properties.added.map((p) => `${p.profile}.${p.slug}`),
       fieldsLeft: report.properties.conflicts.map(
         (p) => `${p.profile}.${p.slug}`
       ),
-      viewsAdded: report.views.added,
+      viewsAdded: report.views.added.filter((v) => !taken("view").has(v)),
       linksAdded: report.entityLinks.added,
       documentsAdded: report.documents.added,
       ...(await automationChanges(
@@ -232,12 +255,20 @@ export async function previewSpaceTemplateUpdate(input: {
         kind: l.profile,
         field: l.property,
       })),
-      ...(await playbookChanges(
-        input.workspaceId,
-        layerTwo.playbooks ?? [],
-        input.slug,
-        input.targetVersion
-      )),
+      ...playbooks,
+      playbooksAdded: playbooks.playbooksAdded.filter(
+        (p) => !taken("playbook").has(p)
+      ),
+      itemsMoved: moves.map((m) => ({
+        what: m.what,
+        name: m.name,
+        from: m.fromSpaceName,
+      })),
+      itemsRemoved: removed.map(({ what, name, state }) => ({
+        what,
+        name,
+        state,
+      })),
     };
     return { ...head, changes };
   } catch (err) {

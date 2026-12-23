@@ -408,7 +408,21 @@ function ReviewUpdate({
 
       {/* A space's update: what it adds, renames and keeps, before it runs. */}
       {plan.spaces?.map((space) => (
-        <SpaceChanges key={space.workspaceId} t={t} space={space} />
+        <SpaceChanges
+          key={space.workspaceId}
+          t={t}
+          space={space}
+          ticked={accepted}
+          disabled={busy}
+          onTick={(id, on) =>
+            setAccepted((prev) => {
+              const next = new Set(prev);
+              if (on) next.add(id);
+              else next.delete(id);
+              return next;
+            })
+          }
+        />
       ))}
 
       {/* The change: each changed field, with its choice. */}
@@ -893,9 +907,15 @@ function DecisionBar({
 function SpaceChanges({
   t,
   space,
+  ticked,
+  disabled,
+  onTick,
 }: {
   t: TFunction<typeof en>;
   space: NonNullable<PackageUpdatePlan["spaces"]>[number];
+  ticked: ReadonlySet<string>;
+  disabled: boolean;
+  onTick: (id: string, on: boolean) => void;
 }) {
   return (
     <section className="flex flex-col gap-2" data-space-changes>
@@ -916,6 +936,26 @@ function SpaceChanges({
           </div>
         ))}
       </dl>
+      {space.archivable && (
+        <fieldset className="flex flex-col gap-1.5" disabled={disabled}>
+          <legend className="pb-1 text-[12.5px] text-foreground/75">
+            {t("space.archive")}
+          </legend>
+          {space.archivable.map((item) => (
+            <label
+              key={item.id}
+              className="flex w-fit items-center gap-2 text-[13px] text-foreground"
+            >
+              <input
+                type="checkbox"
+                checked={ticked.has(item.id)}
+                onChange={(e) => onTick(item.id, e.target.checked)}
+              />
+              {item.name}
+            </label>
+          ))}
+        </fieldset>
+      )}
     </section>
   );
 }

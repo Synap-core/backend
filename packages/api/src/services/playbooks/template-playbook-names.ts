@@ -31,7 +31,10 @@ const nameOf = (element: unknown): string | undefined => {
 };
 
 /** The name THIS package last gave the row, or null. */
-function nameStampOf(row: Playbook, packageSlug: string | undefined) {
+export function playbookNameStamp(
+  row: Playbook,
+  packageSlug: string | undefined
+) {
   const source = readMarketSource(
     row.metadata as Record<string, unknown> | null
   );
@@ -90,7 +93,7 @@ async function pick(
     .limit(100)) as Playbook[];
   return pickTemplateItemRow(rows, { name, formerNames }, (row) => ({
     name: row.name,
-    stamp: nameStampOf(row, ref.packageSlug),
+    stamp: playbookNameStamp(row, ref.packageSlug),
   }));
 }
 
@@ -144,7 +147,7 @@ export async function convergeTemplatePlaybookNames(input: {
     const source = readMarketSource(metadata);
     // Another package's playbook is never renamed by this one.
     if (source && source.packageSlug !== packageSlug) continue;
-    const stamp = nameStampOf(row, packageSlug);
+    const stamp = playbookNameStamp(row, packageSlug);
     const decision = decideTemplateName({
       live: row.name,
       declared: to,

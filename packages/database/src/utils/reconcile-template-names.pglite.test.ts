@@ -212,6 +212,22 @@ describe("a template renames what it named", () => {
   });
 });
 
+describe("a view that comes from another template", () => {
+  it("is not made by a pass nobody accepted, which says it waits", async () => {
+    const moved = {
+      ...BEFORE,
+      views: [
+        ...BEFORE.views,
+        { name: "Campaigns", type: "whiteboard", movedFrom: "marketing" },
+      ],
+    };
+    expect(templateNamesOffered(await run(moved))).toEqual(["view: Campaigns"]);
+    expect(await viewNames()).toEqual(["Apps"]);
+    await run(moved, { applyNames: true });
+    expect(await viewNames()).toEqual(["Apps", "Campaigns"]);
+  });
+});
+
 describe("a type and a path arrive on a kind that has records", () => {
   it("adds both, previews the path, and leaves a record with no value as it is", async () => {
     const [kind] = await q<{ id: string }>(`select id from profiles`);

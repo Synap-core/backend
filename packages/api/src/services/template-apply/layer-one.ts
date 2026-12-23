@@ -36,6 +36,7 @@ import { reopenFailedLayerTwo } from "../template-apply-finisher.js";
 import { resolveDependencyProfiles } from "../dependency-profiles.js";
 import { applyDeclaredStartPage } from "../workspace-start-page.js";
 import { reconcileBaseDefaults } from "./base-defaults.js";
+import { applyItemMoves } from "./template-items.js";
 import {
   planTemplateApply,
   RESYNC_FAILED_STEP,
@@ -419,6 +420,14 @@ export async function applyLayerOne(
       definition) as WorkspaceDefinitionInput;
     let report: ReconcileReport;
     try {
+      // Views that come from another template first: the re-sync then finds
+      // them here, and makes no second one.
+      await applyItemMoves({
+        userId,
+        workspaceId,
+        packageSlug,
+        views: resyncDefinition.views,
+      });
       report = await reconcileWorkspaceFromDefinition({
         validateFlow: unfilteredAiFanoutError,
         workspaceId,
