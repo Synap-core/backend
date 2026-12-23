@@ -76,6 +76,8 @@ type ColumnLike = {
 function defaultFor(c: ColumnLike, type: string): string {
   if (!c.hasDefault) return "";
   const d = c.default;
+  // An array column (the outbox's `delivered`) defaults to the empty array.
+  if (type.endsWith("[]")) return " default '{}'";
   if (typeof d === "number" || typeof d === "boolean") return ` default ${d}`;
   if (typeof d === "string") return ` default '${d.replace(/'/g, "''")}'`;
   if (d && typeof d === "object" && !("queryChunks" in d)) {
