@@ -1494,10 +1494,11 @@ export const onboardingRouter = router({
       // The last recordable step finishes pod admin's journey: `start:done`
       // is the journey's own status, so the pod sets it here, never a client
       // (founder, 7 Nov 2026: onboarding ends after the access step).
-      const finishes =
-        nextStartStep(
-          deriveStartSteps({ ...afterFacts, journeyStatus: "completed" })
-        ) === null;
+      // Read under `active`: a `completed` status marks every step done (a
+      // finished journey has nothing left), which would finish on any step.
+      const finishes = deriveStartSteps(afterFacts)
+        .filter((s) => s.id !== "start:done")
+        .every((s) => s.done);
 
       const journey = await saveJourney({
         userId: ctx.userId,
