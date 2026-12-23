@@ -8267,6 +8267,8 @@ declare const COMPOSITE_VIEW_TYPES: readonly [
 	"kanban",
 	"gallery",
 	"calendar",
+	"graph",
+	"timeline",
 	"pipeline",
 	"bento"
 ];
@@ -56555,6 +56557,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				agentIds?: string[] | undefined;
 				blockedBySessionIds?: string[] | undefined;
 				channelId?: string | undefined;
+				draft?: boolean | undefined;
 				expectedOutputs?: {
 					answer?: {
 						answeredAt: string;
@@ -67945,6 +67948,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				agentIds?: string[] | undefined;
 				agentType?: string | undefined;
 				agentUserId?: string | undefined;
+				draft?: boolean | undefined;
 				goalOverride?: string | undefined;
 				handToAgentId?: string | undefined;
 				onMissingRequired?: "owe" | "refuse" | undefined;
