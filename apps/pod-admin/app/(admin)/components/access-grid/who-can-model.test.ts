@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   ACCESS_AREAS,
@@ -12,6 +14,7 @@ import {
   FOLDED_AT_START,
   cellView,
   gridRows,
+  kindWord,
   holderHref,
   readQuestion,
   shownHolders,
@@ -255,5 +258,31 @@ describe("Who can … ?", () => {
       "mac",
       "mac-device",
     ]);
+  });
+});
+
+describe("the group words (founder, 22 Dec 2026)", () => {
+  it("says People and Connected apps, the vocabulary's nouns, in both languages", () => {
+    const groups = (locale?: "fr") =>
+      gridRows(t, shownHolders(POD, null), new Set(), locale)
+        .filter((r) => r.isGroup)
+        .map((r) => r.label);
+    expect(groups()).toContain("People");
+    expect(groups()).not.toContain("Members");
+    expect(groups("fr")).toContain("Personnes");
+    expect(kindWord(t, "app")).toBe("Connected apps");
+    expect(kindWord(t, "app", "fr")).toBe("Apps connectées");
+  });
+});
+
+describe("Who can do what is a full page (founder, 22 Dec 2026)", () => {
+  it("draws the grid on the wide page, with no card around it", () => {
+    const page = readFileSync(
+      fileURLToPath(new URL("../../access/page.tsx", import.meta.url)),
+      "utf8"
+    );
+    expect(page).toContain("<AccessGrid");
+    expect(page).toContain('<PageShell width="wide">');
+    expect(page).not.toContain("SectionCard");
   });
 });

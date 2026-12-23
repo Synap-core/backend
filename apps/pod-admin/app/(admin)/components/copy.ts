@@ -71,11 +71,7 @@ export const en = {
   "search.short": "Search",
   "search.aria": "Open search (⌘K)",
   "user.menu": "Account menu",
-  "user.menu.codes": "Account menu: recovery codes not saved",
-  "user.menu.first-way": "Account menu: no way to confirm it’s you yet",
-  "user.menu.second-way": "Account menu: only one way to confirm it’s you",
-  "user.menu.this-device":
-    "Account menu: you can set up a passkey on this device",
+  "user.menu.keepAccess": "Account menu: keep your access",
   "user.signedIn": "Signed in",
   "role.admin": "Administrator",
   "role.member": "Member",
@@ -86,10 +82,7 @@ export const en = {
   "operations.failed": "Couldn’t change what you see",
   "operations.failedHint": "Nothing changed. Try again.",
   "user.security": "Security",
-  "user.mark.codes": "Save recovery codes",
-  "user.mark.first-way": "Add a way in",
-  "user.mark.second-way": "Add a second way in",
-  "user.mark.this-device": "Set up this device",
+  "user.mark.keepAccess": "Keep your access",
   "user.connections": "My connections",
   "user.devices": "My devices",
   "user.notifications": "My notifications",
@@ -127,8 +120,10 @@ export const en = {
   // due (`continue-setup-line.tsx`). Each step's name is its own message.
   "setup.line": "Setup isn’t finished. Step {n} of {of}: {step}",
   "setup.step.intent": "Choose what Synap runs first",
-  "setup.step.access": "Keep two ways to confirm it’s you",
-  "setup.step.defaults": "Check your pod’s defaults",
+  "setup.step.tools": "Add your tools",
+  "setup.step.projects": "Start your first projects",
+  "setup.step.apps": "The apps you can use now",
+  "setup.step.access": "Keep your access",
   "setup.continue": "Continue setup",
 } as const;
 
@@ -188,13 +183,7 @@ export const fr: Catalog<typeof en> = {
   "search.short": "Rechercher",
   "search.aria": "Ouvrir la recherche (⌘K)",
   "user.menu": "Menu du compte",
-  "user.menu.codes": "Menu du compte : codes de secours non enregistrés",
-  "user.menu.first-way":
-    "Menu du compte : aucun moyen de confirmer que c’est vous",
-  "user.menu.second-way":
-    "Menu du compte : un seul moyen de confirmer que c’est vous",
-  "user.menu.this-device":
-    "Menu du compte : vous pouvez configurer une clé d’accès sur cet appareil",
+  "user.menu.keepAccess": "Menu du compte : gardez votre accès",
   "user.signedIn": "Compte connecté",
   "role.admin": "Administrateur",
   "role.member": "Membre",
@@ -205,10 +194,7 @@ export const fr: Catalog<typeof en> = {
   "operations.failed": "Impossible de changer ce que vous voyez",
   "operations.failedHint": "Rien n’a changé. Réessayez.",
   "user.security": "Sécurité",
-  "user.mark.codes": "Enregistrez vos codes de secours",
-  "user.mark.first-way": "Ajoutez un moyen",
-  "user.mark.second-way": "Ajoutez un deuxième moyen",
-  "user.mark.this-device": "Configurer cet appareil",
+  "user.mark.keepAccess": "Gardez votre accès",
   "user.connections": "Mes connexions",
   "user.devices": "Mes appareils",
   "user.notifications": "Mes notifications",
@@ -245,8 +231,10 @@ export const fr: Catalog<typeof en> = {
   "setup.line":
     "La configuration n’est pas terminée. Étape {n} sur {of}\u00a0: {step}",
   "setup.step.intent": "Choisir ce que Synap lance en premier",
-  "setup.step.access": "Garder deux moyens de confirmer que c’est vous",
-  "setup.step.defaults": "Vérifier les réglages par défaut de votre pod",
+  "setup.step.tools": "Ajouter vos outils",
+  "setup.step.projects": "Lancer vos premiers projets",
+  "setup.step.apps": "Les apps que vous pouvez utiliser maintenant",
+  "setup.step.access": "Garder votre accès",
   "setup.continue": "Reprendre la configuration",
 };
 

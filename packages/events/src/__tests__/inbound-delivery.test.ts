@@ -57,6 +57,9 @@ import {
   dispatchDueInboundDeliveries,
   INBOUND_NO_WORKSPACE,
   N8N_INBOX_SOURCE,
+  CODE_HOST_EVENTS_SOURCE,
+  inboundSourceHandlerMissing,
+  registerInboundSourceHandler,
 } from "../inbound-delivery.js";
 
 function row(over: Record<string, unknown> = {}) {
@@ -225,5 +228,66 @@ describe("dispatchInboundDelivery", () => {
     );
     expect(await dispatchInboundDelivery("row-n")).toBe(false);
     expect(h.settled[0]).toMatchObject({ complete: false });
+  });
+
+  describe("a door with its own act (github-app)", () => {
+    const codeHostRow = () =>
+      row({
+        id: "row-c",
+        subscriptionId: null,
+        source: CODE_HOST_EVENTS_SOURCE,
+        workspaceId: null,
+      });
+
+    it("runs the door's handler FROM the row, fans nothing out, settles complete", async () => {
+      const seen: unknown[] = [];
+      registerInboundSourceHandler(CODE_HOST_EVENTS_SOURCE, async (r) => {
+        seen.push(r.id);
+      });
+      h.rows.set("row-c", codeHostRow());
+      expect(await dispatchInboundDelivery("row-c")).toBe(true);
+      expect(seen).toEqual(["row-c"]);
+      expect(h.fanned).toEqual([]);
+      expect(h.settled).toEqual([
+        { id: "row-c", delivered: [], complete: true, error: null },
+      ]);
+    });
+
+    it("a handler's note settles complete with the reason", async () => {
+      registerInboundSourceHandler(
+        CODE_HOST_EVENTS_SOURCE,
+        async () => "issues opened maps to no fact: stored only"
+      );
+      h.rows.set("row-c", codeHostRow());
+      expect(await dispatchInboundDelivery("row-c")).toBe(true);
+      expect(h.settled[0]).toMatchObject({
+        complete: true,
+        error: "issues opened maps to no fact: stored only",
+      });
+    });
+
+    it("a handler that throws leaves the row owed, never settled as 'no space'", async () => {
+      registerInboundSourceHandler(CODE_HOST_EVENTS_SOURCE, async () => {
+        throw new Error("write failed");
+      });
+      h.rows.set("row-c", codeHostRow());
+      expect(await dispatchInboundDelivery("row-c")).toBe(false);
+      expect(h.settled).toEqual([
+        { id: "row-c", delivered: [], complete: false, error: "write failed" },
+      ]);
+    });
+
+    it("a source with no handler in this process stays owed", async () => {
+      h.rows.set(
+        "row-x",
+        row({ id: "row-x", subscriptionId: null, source: "unregistered-door" })
+      );
+      expect(await dispatchInboundDelivery("row-x")).toBe(false);
+      expect(h.settled[0]).toMatchObject({
+        complete: false,
+        error: inboundSourceHandlerMissing("unregistered-door"),
+      });
+      expect(h.fanned).toEqual([]);
+    });
   });
 });

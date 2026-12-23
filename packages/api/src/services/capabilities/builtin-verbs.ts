@@ -80,6 +80,7 @@ import type { SQL } from "drizzle-orm";
 import type { Context } from "../../context.js";
 import { measureCheckParams } from "./measure-check.js";
 import { runMeasureCheck } from "./measure-check-read.js";
+import { perfReportParams } from "../perf/perf-report-params.js";
 // Type-only imports (erased at runtime). The heavy access layer + the channel
 // util are LAZY-imported inside the read/write handlers (mirroring how
 // channelCreateHandler lazy-imports channelsRouter), so this module's load graph
@@ -4127,6 +4128,22 @@ const podHealthReadSectionHandler: BuiltinVerbHandler = async (params, ctx) => {
   return readHealthSection(ctx.userId, section);
 };
 
+/**
+ * perf.report — what the pod measured of its own load over a window (default
+ * the last hour): Postgres statement time and calls with the top statements
+ * and their normalized text, MCP tool timings, and the window before it for
+ * deltas (`services/perf/perf-report.ts`). It exists because on 22 Dec 2026
+ * that measurement took root SSH and the pod's own agents could not make it.
+ *
+ * READ-ONLY (READ_ONLY_BUILTIN_VERBS): it writes nothing. Not an
+ * authorization claim: the read refuses anyone but the pod's owner or an
+ * admin (or an agent acting for one), and any key with limited access.
+ */
+const perfReportHandler: BuiltinVerbHandler = async (params, ctx) => {
+  const { readPerfReportForCaller } = await import("../perf/perf-report.js");
+  return readPerfReportForCaller(ctx.userId, params);
+};
+
 // ── Config REVISION half — playbook + automation ─────────────────────────────
 //
 // The substrate could BUILD config (playbook.create / automation.create) but
@@ -5841,6 +5858,7 @@ export const BUILTIN_VERBS: Record<string, BuiltinVerbHandler> = {
   "automation.recommend_health": automationRecommendHealthHandler,
   // One pod health section, as synap_diagnose type:<section> reads it.
   "pod_health.read_section": podHealthReadSectionHandler,
+  "perf.report": perfReportHandler,
   // Config REVISION (see the section above): the substrate could build a
   // playbook/automation but never revise one, and an agent-authored automation
   // no person approved is born `draft` with no door to switch it on.
@@ -5958,6 +5976,7 @@ export const BUILTIN_VERB_PARAM_SCHEMAS: Record<
     governanceRecommendTightenPostureParams,
   "automation.recommend_health": automationRecommendHealthParams,
   "pod_health.read_section": podHealthReadSectionParams,
+  "perf.report": perfReportParams,
   "playbook.update": playbookUpdateParams,
   "automation.update": automationUpdateParams,
   "automation.activate": automationActivateParams,
@@ -6106,6 +6125,10 @@ export const READ_ONLY_BUILTIN_VERBS: ReadonlySet<string> = new Set([
   // itself (owner or admin, full access; a narrowed limit gets `withheld`),
   // so read-only here is "no mutation → auto-run", never an authorization.
   "pod_health.read_section",
+  // perf.report — pod-wide statement and tool timings (`readPerfReport`);
+  // writes nothing. Gated in its read (owner or admin, full access), so
+  // read-only here is "no mutation → auto-run", never an authorization.
+  "perf.report",
   // library.add_status — reads the caller's own add job (still running when
   // library.add answered) and the library through the caller's floor. The
   // count was taken when the job closed: it writes nothing. library.add

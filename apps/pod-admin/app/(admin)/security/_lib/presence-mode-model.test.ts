@@ -146,6 +146,8 @@ describe("turningOnAsks: ask first unless the person already has two ways in", (
     totp = false,
     recoveryCodes = 0
   ) => ({
+    cloudLinked: null,
+    hasPassword: null,
     passkeys,
     enforce: true,
     deviceKeys,
@@ -177,6 +179,8 @@ describe("turningOnAsks: ask first unless the person already has two ways in", (
 
 describe("warnsTwoWays: the card warns only on a READ count below two, while ON", () => {
   const one = {
+    cloudLinked: null,
+    hasPassword: null,
     enforce: true,
     passkeys: 1,
     deviceKeys: 0,
