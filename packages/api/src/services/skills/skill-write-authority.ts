@@ -44,9 +44,6 @@ export async function holdsSkillAuthority(
 export const SKILL_AUTHORITY_MESSAGE =
   "Only the skill's author, or a pod admin (the space's owner for a space skill), can change a skill other people's agents load.";
 
-export const SKILL_EDIT_APPROVAL_AUTHORITY_MESSAGE =
-  "Only a pod admin (the space's owner for a space skill) can approve a change to what this skill runs. Nothing was changed: the approved version stays in use.";
-
 export const POD_SKILL_PUBLISH_MESSAGE =
   "Only a pod admin can publish a pod-wide skill: every agent of the pod reads it. Save it for your space (scope: workspace) or as your own skill (scope: user).";
 

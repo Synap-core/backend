@@ -40,6 +40,7 @@ import {
   createLinks,
   deleteLink,
 } from "../services/links/links-service.js";
+import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
 import { requireUserId } from "../utils/user-scoped.js";
 import { visibleSkillsWhere } from "../services/skills/visibility.js";
 import {
@@ -47,7 +48,6 @@ import {
   defaultSkillScope,
   holdsSkillAuthority,
   POD_SKILL_PUBLISH_MESSAGE,
-  SKILL_EDIT_APPROVAL_AUTHORITY_MESSAGE,
 } from "../services/skills/skill-write-authority.js";
 import { alwaysSkillBudgetWarningsOnEdit } from "../services/skills/template-skills.js";
 import { ruleNotExpiredWhere } from "../services/rules/expiry.js";
@@ -66,6 +66,7 @@ import {
 import { gateCapabilityExecution } from "../services/capabilities/gate-capability-execution.js";
 import {
   APPROVED_VERSION_IN_USE_NOTE,
+  SKILL_EDIT_APPROVAL_AUTHORITY_MESSAGE,
   agentEditHold,
   isPersonApprovedSkillEdit,
   skillEditNeedsApproval,
@@ -1176,6 +1177,12 @@ export const skillsRouter = router({
       // asks a person, as `skills.update` does. The proposal IS that one-field
       // `skill/update`, so its approval replays there and nothing else moves.
       const actingAgentUserId = getActingAgentUserId() ?? ctx.agentUserId;
+      // The gate below runs for an agent only: every key is held to its grant.
+      await assertKeyMayWrite({
+        subjectType: "skill",
+        action: "update",
+        workspaceId: row.workspaceId,
+      });
       if (actingAgentUserId && row.approved) {
         const patch = { [RULE_METADATA_KEY]: next };
         const needsApproval = await skillEditNeedsApproval({

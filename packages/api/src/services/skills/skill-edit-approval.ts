@@ -25,6 +25,9 @@ type Bag = Record<string, unknown>;
 export const APPROVED_VERSION_IN_USE_NOTE =
   "This edit is proposed, not live: the approved version stays in use until a person approves it.";
 
+export const SKILL_EDIT_APPROVAL_AUTHORITY_MESSAGE =
+  "Only a pod admin (the space's owner for a space skill) can approve a change to what this skill runs. Nothing was changed: the approved version stays in use.";
+
 /**
  * Marks a caller context as the replay of an edit a PERSON approved as filed
  * (`skill/update`, a composite's `update_skill`): the approval IS the approval

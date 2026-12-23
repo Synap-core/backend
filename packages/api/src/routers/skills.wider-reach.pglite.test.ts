@@ -135,6 +135,8 @@ import { APPROVED_VERSION_IN_USE_NOTE } from "../services/skills/skill-edit-appr
 
 const USER = randomUUID();
 const AGENT = randomUUID();
+/** A second agent: one agent's newer edit REPLACES its own pending one. */
+const OTHER_AGENT = randomUUID();
 const ADMIN = randomUUID();
 const MEMBER = randomUUID();
 
@@ -142,7 +144,8 @@ const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
 /** A door call as an agent key makes it: the acting agent is ambient. */
-const asAgent = <T>(fn: () => Promise<T>) => runWithActingAgent(AGENT, fn);
+const asAgent = <T>(fn: () => Promise<T>, agent = AGENT) =>
+  runWithActingAgent(agent, fn);
 
 const skills = (userId = USER) =>
   skillsRouter.createCaller({
@@ -258,8 +261,9 @@ beforeAll(async () => {
       ($1, 'u@x.test', 'Ada', 'human', null),
       ($2, 'a@x.test', 'Scout', 'agent', $1),
       ($3, 'd@x.test', 'Dana', 'human', null),
-      ($4, 'b@x.test', 'Bo', 'human', null)`,
-    [USER, AGENT, ADMIN, MEMBER]
+      ($4, 'b@x.test', 'Bo', 'human', null),
+      ($5, 'e@x.test', 'Ranger', 'agent', $1)`,
+    [USER, AGENT, ADMIN, MEMBER, OTHER_AGENT]
   );
   await q(
     `insert into governance_rules (id, principal_kind, scope_kind, target_kind, target_pattern, verdict, created_by)
@@ -477,14 +481,14 @@ describe("skills.update under an auto rule", () => {
     });
   });
 
-  it("of two pending edits, the second approval is refused as stale and says so", async () => {
+  it("of two agents' pending edits, the second approval is refused as stale and says so", async () => {
     const id = await seedSkill();
     const [one, two] = [
       await proposalId(
         await asAgent(() => skills().update({ id, body: "# one" }))
       ),
       await proposalId(
-        await asAgent(() => skills().update({ id, body: "# two" }))
+        await asAgent(() => skills().update({ id, body: "# two" }), OTHER_AGENT)
       ),
     ];
     await approve(one);
@@ -710,13 +714,20 @@ describe("the rule edit door under an auto rule", () => {
     expect(after.metadata.strength).toBe("must");
   });
 
-  it("of two pending edits, the second approval is refused as stale and says so", async () => {
+  it("of two agents' pending edits, the second approval is refused as stale and says so", async () => {
     const id = await seedRule();
-    const file = async (intent: string) =>
+    const file = async (intent: string, agent: string) =>
       proposalId(
-        await asAgent(() => skills().updateRule(editRule(id, { intent })))
+        await asAgent(
+          () => skills().updateRule(editRule(id, { intent })),
+          agent
+        )
       );
-    const [one, two] = [await file("One."), await file("Two.")];
+    const [one, two] = [
+      await file("One.", AGENT),
+      await file("Two.", OTHER_AGENT),
+    ];
+    expect(await pendingFor(id)).toHaveLength(2);
     await approve(one);
     await expect(approve(two)).rejects.toThrow(
       /this rule changed since the edit was proposed .* Not overwritten/
