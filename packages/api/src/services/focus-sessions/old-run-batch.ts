@@ -51,7 +51,6 @@ export async function planOldRunBatch(): Promise<OldRunPlan> {
     // never asked, the longest unasked first, so one that always times out
     // does not come back in every batch.
     .orderBy(
-      drizzleSql`${claimOfRow} IS NOT NULL`,
       drizzleSql`${claimOfRow} ->> 'at'`,
       desc(focusSessions.closedAt)
     );
