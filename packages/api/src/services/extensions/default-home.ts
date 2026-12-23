@@ -25,11 +25,7 @@ import {
   ProfileRepository,
   type TemplatePackEntry,
 } from "@synap/database";
-import {
-  cpCatalogCache,
-  entities,
-  entityPropertyIndex,
-} from "@synap/database/schema";
+import { entities, entityPropertyIndex } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
 import { withArticle } from "@synap-core/types/automations";
 import { TERMINAL_LIFECYCLE_CATEGORIES } from "@synap-core/types/lifecycle";

@@ -198,9 +198,9 @@ async function seed() {
     `insert into profiles (id, slug, display_name, scope, entity_scope, is_active) values ($1,'person','Person','system','pod',true)`,
     [id.person]
   );
-  for (const [key, slug, type, kind] of [
-    ["deadline", "deadline", "date", "grant"],
-    ["stage", "stage", "string", "booking"],
+  for (const [key, slug, type] of [
+    ["deadline", "deadline", "date"],
+    ["stage", "stage", "string"],
   ])
     await q(
       `insert into property_defs (id, slug, value_type) values ($1,$2,$3)`,
