@@ -14,6 +14,12 @@
  *    refused; a viewer of the space changes nothing (their request is filed
  *    for the owner, as for a project's Home); a stranger does not find it;
  *  - an agent's choice is a pending proposal, nothing written;
+ *  - APPROVING an agent's choice replaces the Home the goal had (one, not two);
+ *  - a Home the reader cannot open is SAID (never "no Home"), with nothing
+ *    that names it; one whose view was deleted is no Home;
+ *  - a project with NO SPACE has no role for the gate to judge: only its owner
+ *    sets, replaces or clears its Home and its goals', on every door and on
+ *    approval; someone who sees it, and an agent of theirs, is refused;
  *  - the Home is read BY TARGET: an entity of a kind whose slug is `track`
  *    (the Music template's) is never taken for a goal.
  */
@@ -97,6 +103,13 @@ import {
 import { surfacesRouter } from "../../routers/surfaces.js";
 import { profilesRouter } from "../../routers/profiles.js";
 import { setProjectHome } from "./project-home.js";
+import { applyApprovedSurfaceLink, replaceSlot } from "./attach.js";
+import { applyCreateSurface } from "./create.js";
+import {
+  proposalExecRegistry,
+  type ProposalExecutorArgs,
+} from "../../routers/proposals/execution-registry.js";
+import { registerSurfaceExecutors } from "../../routers/proposals/executors/surface.js";
 
 const OWNER = randomUUID();
 const VIEWER = randomUUID();
@@ -112,6 +125,9 @@ const COCKPIT = randomUUID();
 const PINNED = randomUUID();
 const GUEST_VIEW = randomUUID();
 const SONG = randomUUID();
+const P_FREE = randomUUID(); // OWNER's project, in no space; GUEST views it
+const GOAL_FREE = randomUUID();
+const GUEST_VIEW_2 = randomUUID();
 
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -181,9 +197,20 @@ beforeAll(async () => {
     [P, OWNER, W]
   );
   await q(
-    `insert into project_members (id, project_id, user_id, role) values (gen_random_uuid(), $1, $2, 'viewer')`,
-    [P, GUEST]
+    `insert into projects (id, user_id, workspace_id, name, status, created_at, updated_at)
+     values ($1, $2, null, 'Personal', 'active', now(), now())`,
+    [P_FREE, OWNER]
   );
+  await q(
+    `insert into project_members (id, project_id, user_id, role)
+     values (gen_random_uuid(), $1, $3, 'viewer'), (gen_random_uuid(), $2, $3, 'viewer')`,
+    [P, P_FREE, GUEST]
+  );
+  await q(
+    `insert into project_tracks (id, project_id, user_id, name, status) values ($1, $2, $3, 'Write the book', 'active')`,
+    [GOAL_FREE, P_FREE, OWNER]
+  );
+  registerSurfaceExecutors();
   await q(
     `insert into project_tracks (id, project_id, user_id, name, status)
      values ($1, $3, $4, 'Landing page', 'active'), ($2, $3, $4, 'Pricing', 'active')`,
@@ -194,6 +221,7 @@ beforeAll(async () => {
     [COCKPIT, W, OWNER, "Cockpit"],
     [PINNED, W, OWNER, "Pinned"],
     [GUEST_VIEW, null, GUEST, "Guest's own"],
+    [GUEST_VIEW_2, null, GUEST, "Guest's other"],
   ] as const) {
     await q(
       `insert into views (id, workspace_id, user_id, name, type, category) values ($1, $2, $3, $4, 'bento', 'structured')`,
@@ -284,6 +312,39 @@ describe("a goal owns ONE Home (its detail slot), on the real gate", () => {
     expect(await homeOf(GOAL_2)).toEqual([]);
   });
 
+  it("approving it replaces the Home the goal had: one, never two", async () => {
+    await setHome(surfaces(OWNER), COCKPIT, GOAL_2);
+    const filed = await setHome(surfaces(OWNER, AGENT), BOARD, GOAL_2);
+    expect(filed).toMatchObject({ status: "proposed" });
+    expect(await homeOf(GOAL_2)).toEqual([COCKPIT]);
+    const { rows } = await q<Record<string, unknown>>(
+      `select * from proposals where id = $1`,
+      [(filed as { proposalId: string }).proposalId]
+    );
+    const row = rows[0]!;
+    await proposalExecRegistry.resolveExact("surface/attach")!.execute({
+      proposal: {
+        id: row.id,
+        targetType: row.target_type,
+        targetId: row.target_id,
+        proposalType: row.proposal_type,
+        workspaceId: row.workspace_id ?? null,
+        agentUserId: row.agent_user_id,
+        subjectUserId: row.subject_user_id,
+        sessionId: null,
+        projectId: null,
+        sourceMessageId: null,
+        data: row.data,
+      },
+      payload: row.data,
+      userId: OWNER,
+      input: { proposalId: row.id },
+      ctx: {},
+      deps: { reportProposalOutcome: () => {}, emitProposalReviewed: () => {} },
+    } as unknown as ProposalExecutorArgs);
+    expect(await homeOf(GOAL_2)).toEqual([BOARD]);
+  });
+
   it("clearing takes the Home off", async () => {
     await setHome(surfaces(OWNER), BOARD, GOAL_2);
     const outcome = await setProjectHome(
@@ -328,4 +389,154 @@ describe("the Home is read by target, never by the slug `track`", () => {
       "entity-detail": { surface: { type: "view", id: BOARD } },
     });
   });
+});
+
+describe("a Home the reader cannot open is said, never read as no Home", () => {
+  const readLook = (userId: string) =>
+    profilesRouter
+      .createCaller({
+        authenticated: true,
+        userId,
+        workspaceId: null,
+      } as never)
+      .getEffectiveRenderers({ target: { kind: "track", id: GOAL_2 } });
+
+  it("the page's read and the find door both say so, naming nothing", async () => {
+    await replaceSlot({
+      anchor: { kind: "track", id: GOAL_2 },
+      slot: "detail",
+      surface: { type: "view", id: GUEST_VIEW },
+      workspaceId: W,
+      userId: GUEST,
+      label: "Secret plan",
+    });
+    const look = (await readLook(OWNER)).attached;
+    expect(look).toEqual({
+      "entity-detail": { surface: null, body: "hidden", hidden: true },
+      "entity-card": null,
+    });
+    const found = await surfaces(OWNER).forObject({
+      kind: "track",
+      id: GOAL_2,
+    });
+    expect(found.homeHidden).toBe(true);
+    for (const answer of [look, found]) {
+      expect(JSON.stringify(answer)).not.toContain(GUEST_VIEW);
+      expect(JSON.stringify(answer)).not.toContain("Secret plan");
+    }
+    // Its own person opens it.
+    expect((await readLook(GUEST)).attached).toMatchObject({
+      "entity-detail": { surface: { type: "view", id: GUEST_VIEW } },
+    });
+    const own = await surfaces(GUEST).forObject({ kind: "track", id: GOAL_2 });
+    expect(own.homeHidden).toBeUndefined();
+  });
+
+  it("one whose view was deleted is no Home", async () => {
+    await q(`delete from views where id = $1`, [GUEST_VIEW]);
+    expect((await readLook(OWNER)).attached).toEqual({
+      "entity-detail": null,
+      "entity-card": null,
+    });
+    const found = await surfaces(OWNER).forObject({
+      kind: "track",
+      id: GOAL_2,
+    });
+    expect(found.homeHidden).toBeUndefined();
+  });
+});
+
+describe("a project in no space: only who can edit it changes a Home", () => {
+  const view = { type: "view" as const, id: GUEST_VIEW_2 };
+  const homeOfAnchor = async (kind: string, id: string) =>
+    (
+      await q<{ to_id: string }>(
+        `select to_id from links where from_type = $1 and from_id = $2
+           and link_type = 'attaches' and metadata->>'slot' = 'detail'`,
+        [kind, id]
+      )
+    ).rows.map((r) => r.to_id);
+
+  it.each([
+    ["project", P_FREE],
+    ["track", GOAL_FREE],
+  ] as const)(
+    "a %s: someone who only views it cannot set, make, replace or clear one, nor can their agent",
+    async (kind, id) => {
+      const anchor = { kind, id };
+      const forbidden = { code: "FORBIDDEN" };
+      // They do see it: the refusal is about writing.
+      await expect(surfaces(GUEST).forObject(anchor)).resolves.toBeTruthy();
+      const set = { anchor, surface: view, slot: "detail" };
+      await expect(surfaces(GUEST).attach(set)).rejects.toMatchObject(
+        forbidden
+      );
+      await expect(surfaces(GUEST, AGENT).attach(set)).rejects.toMatchObject(
+        forbidden
+      );
+      await expect(
+        surfaces(GUEST).create({
+          anchor,
+          body: "document",
+          title: "Mine",
+          spec: { content: "Hello" },
+          slot: "detail",
+        })
+      ).rejects.toMatchObject(forbidden);
+      // One that is there is not theirs to clear.
+      await replaceSlot({
+        anchor,
+        slot: "detail",
+        surface: view,
+        workspaceId: null,
+        userId: OWNER,
+      });
+      await expect(
+        surfaces(GUEST).detach({ anchor, surface: view })
+      ).rejects.toMatchObject(forbidden);
+      expect(await homeOfAnchor(kind, id)).toEqual([view.id]);
+      // A request filed before, by someone without the right, does not land.
+      for (const applied of [
+        await applyApprovedSurfaceLink({
+          action: "detach",
+          data: { anchor, surface: view },
+          ownerUserId: GUEST,
+          proposalId: randomUUID(),
+        }),
+        await applyApprovedSurfaceLink({
+          action: "attach",
+          data: set,
+          ownerUserId: GUEST,
+          proposalId: randomUUID(),
+        }),
+        await applyCreateSurface({
+          ownerUserId: GUEST,
+          data: {
+            anchor,
+            body: "document",
+            surfaceId: randomUUID(),
+            name: "Mine",
+            spec: { content: "Hello" },
+            slot: "detail",
+            replaceSlot: true,
+          },
+          proposalId: randomUUID(),
+        }),
+      ]) {
+        expect(applied).toMatchObject({
+          ok: false,
+          why: expect.stringMatching(/Only someone who can edit the project/),
+        });
+      }
+      expect(await homeOfAnchor(kind, id)).toEqual([view.id]);
+      // Its owner replaces it, then clears it.
+      const board = { type: "view" as const, id: BOARD };
+      await expect(
+        surfaces(OWNER).attach({ anchor, surface: board, slot: "detail" })
+      ).resolves.toMatchObject({ status: "attached" });
+      expect(await homeOfAnchor(kind, id)).toEqual([BOARD]);
+      await surfaces(OWNER).detach({ anchor, surface: board });
+      expect(await homeOfAnchor(kind, id)).toEqual([]);
+    }
+  );
 });

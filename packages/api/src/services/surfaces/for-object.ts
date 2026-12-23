@@ -91,7 +91,12 @@ import { readBoundRenderer } from "../renderers/renderer-target-checks.js";
 import { RENDERER_TARGETS } from "../renderers/renderer-targets.js";
 import { NOT_AN_EMPTY_AUTO_BOARD } from "../../utils/view-visibility.js";
 import { countHiddenViews, viewsShownWhere } from "../extensions/hidden.js";
-import { readAttachedSurfaces, SURFACE_SOURCE_LIMIT } from "./attach.js";
+import {
+  readAttachedSurfaces,
+  SURFACE_SOURCE_LIMIT,
+  hasHome,
+  hasUnseenHome,
+} from "./attach.js";
 
 export interface SurfacesForObjectContext {
   userId: string;
@@ -179,10 +184,14 @@ export async function surfacesForObject(
             : String(result.reason),
       });
   });
+  const homeHidden =
+    !rows.some((r) => r.relation === "home") &&
+    (await hasUnseenHome(access, loaded.anchor));
   return {
     rows: dedupe(rows),
     unavailable,
     ...(hidden > 0 ? { hiddenByExtensions: hidden } : {}),
+    ...(homeHidden ? { homeHidden: true as const } : {}),
   };
 }
 
@@ -313,10 +322,7 @@ function sourcesFor(
 ): Source[] {
   const { anchor } = loaded;
   // Read FIRST: `dedupe` keeps the first row naming a surface.
-  const isScope =
-    anchor.kind === "workspace" ||
-    anchor.kind === "project" ||
-    anchor.kind === "track";
+  const isScope = hasHome(anchor);
   const out: Source[] = [
     {
       source: "attaches",

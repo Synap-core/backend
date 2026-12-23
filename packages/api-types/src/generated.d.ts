@@ -8320,6 +8320,11 @@ export interface AttachedLook {
 	cellKey?: string;
 	props?: Record<string, unknown>;
 	title?: string;
+	/**
+	 * A Home is set that the reader cannot open: `surface` null, body `hidden`,
+	 * and nothing that names it.
+	 */
+	hidden?: true;
 }
 /**
  * What `profiles.getEffectiveRenderers` answers as `attached` when the host
@@ -35756,6 +35761,11 @@ export interface SurfacesForObject {
 	}[];
 	/** Views left out: the extension that brought them is switched off. */
 	hiddenByExtensions?: number;
+	/**
+	 * A space, project or goal HAS a Home, and this reader cannot open it: not
+	 * "no Home". Setting another one replaces it for everyone.
+	 */
+	homeHidden?: true;
 }
 declare const ATTACHABLE_SURFACE_TYPES: readonly [
 	"view",

@@ -284,7 +284,15 @@ export type RendererResolution =
       readFailed: boolean;
     }
   | { kind: "builtin"; readFailed: boolean }
-  | { kind: "none"; readFailed: boolean };
+  | {
+      kind: "none";
+      readFailed: boolean;
+      /**
+       * A Home IS set, but this reader cannot open it: never "no Home". Only
+       * the fact, never which surface it is.
+       */
+      hidden?: true;
+    };
 
 // ── The object's own look: its attached surfaces ──────────────────────────
 
@@ -309,7 +317,19 @@ export interface AttachedLook {
   cellKey?: string;
   props?: Record<string, unknown>;
   title?: string;
+  /**
+   * A Home is set that the reader cannot open: `surface` null, body `hidden`,
+   * and nothing that names it.
+   */
+  hidden?: true;
 }
+
+/** The look of a Home its reader cannot open. */
+export const HIDDEN_LOOK: AttachedLook = {
+  surface: null,
+  body: "hidden",
+  hidden: true,
+};
 
 /**
  * What `profiles.getEffectiveRenderers` answers as `attached` when the host
@@ -486,6 +506,7 @@ const SURFACE_TYPES: readonly string[] = ["view", "document", "cell_instance"];
 
 function readLook(value: unknown): AttachedLook | null {
   if (!isRecord(value) || typeof value.body !== "string") return null;
+  if (value.hidden === true) return HIDDEN_LOOK;
   const s = value.surface;
   const surface =
     isRecord(s) &&
@@ -589,6 +610,9 @@ function resolveObjectPage(
   // it has no rung 1 and reads the binding under that slot.
   const isKindHome = subject.kind === "home" && subject.of === "profile";
   const slot = isKindHome ? KIND_HOME_SLOT : PAGE_SLOT;
+  if (isHome && look?.hidden) {
+    return { kind: "none", readFailed: false, hidden: true };
+  }
   if (look && !isKindHome) {
     const ref = lookCell(look);
     if (ref) {
@@ -1952,6 +1976,16 @@ export const RENDERER_RESOLUTION_CASES: readonly RendererResolutionCase[] = [
       via: "attached-surface",
       readFailed: false,
     },
+  },
+  {
+    name: "home: one the reader cannot open is said, never drawn as no Home (the host's fallback)",
+    input: {
+      subject: home("project"),
+      effective: pageAnswer({ look: HIDDEN_LOOK }),
+      installed: [boardCell],
+      localFallback: cellRef(boardCell.key),
+    },
+    expected: { kind: "none", readFailed: false, hidden: true },
   },
   {
     name: "home: a view left in a project's home binding is no Home",

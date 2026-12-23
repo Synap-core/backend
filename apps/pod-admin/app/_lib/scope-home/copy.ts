@@ -104,6 +104,15 @@ export const en = {
   "home.undrawable.titled": "“{title}”",
   "home.undrawable.neutral": "The current Home",
   "home.undrawable.choose": "Choose another Home",
+  "home.hidden.title":
+    "{kind, select, project {This project has a Home you can’t open} goal {This goal has a Home you can’t open} other {This space has a Home you can’t open}}",
+  "home.hidden.body":
+    "Someone chose it, and it isn’t shared with you. Ask them for access, or choose another one for everyone.",
+  "home.hidden.replace.title": "Replace a Home you can’t open?",
+  "home.hidden.replace.body":
+    "You can’t see what {name} opens on now. Your choice replaces it for everyone. What it was is not deleted.",
+  "home.hidden.replace.confirm": "Replace the Home",
+  "home.pick.current.hidden": "one you can’t open",
   "home.failedRead": "The Home couldn’t be read.",
   "home.copyDetails": "Copy details",
   "home.open": "Open {title}",
@@ -207,6 +216,16 @@ export const fr: Catalog<typeof en> = {
   "home.undrawable.titled": "« {title} »",
   "home.undrawable.neutral": "L’accueil actuel",
   "home.undrawable.choose": "Choisir un autre accueil",
+  "home.hidden.title":
+    "{kind, select, project {Ce projet a un accueil que vous ne pouvez pas ouvrir} goal {Cet objectif a un accueil que vous ne pouvez pas ouvrir} other {Cet espace a un accueil que vous ne pouvez pas ouvrir}}",
+  "home.hidden.body":
+    "Quelqu’un l’a choisi, et il n’est pas partagé avec vous. Demandez-lui l’accès, ou choisissez-en un autre pour tout le monde.",
+  "home.hidden.replace.title":
+    "Remplacer un accueil que vous ne pouvez pas ouvrir ?",
+  "home.hidden.replace.body":
+    "Vous ne voyez pas sur quoi {name} s’ouvre aujourd’hui. Votre choix le remplace pour tout le monde. Ce qu’il était n’est pas supprimé.",
+  "home.hidden.replace.confirm": "Remplacer l’accueil",
+  "home.pick.current.hidden": "un accueil que vous ne pouvez pas ouvrir",
   "home.failedRead": "L’accueil n’a pas pu être lu.",
   "home.copyDetails": "Copier les détails",
   "home.open": "Ouvrir {title}",

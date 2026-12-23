@@ -47,6 +47,7 @@ import {
   attachmentMetaProblem,
   insertAttachment,
   replaceSlot,
+  homeWriteRefusal,
   isOneLookSlot,
   slotBodyProblem,
   surfaceShapeProblem,
@@ -198,6 +199,12 @@ export async function createSurface(
     null
   );
   if (anchorRefusal) return refuse(anchorRefusal.status, anchorRefusal.error);
+  const homeRefusal = await homeWriteRefusal(
+    input.anchor,
+    input.slot,
+    actor.userId
+  );
+  if (homeRefusal) return homeRefusal;
   const anchorWs = await anchorWorkspaceId(input.anchor);
   const bodyWs = spec.workspaceId ?? anchorWs;
   const bodyProblem = await bodySpaceProblem(
@@ -362,6 +369,12 @@ export async function applyCreateSurface(input: {
       why: `${anchorRefusal.error}. The object must still exist and be visible to the proposal's owner.`,
     };
   }
+  const homeRefusal = await homeWriteRefusal(
+    anchor,
+    d.slot as string | undefined,
+    owner
+  );
+  if (homeRefusal) return { ok: false, why: homeRefusal.error };
   const bodyWs =
     typeof d.bodyWorkspaceId === "string" ? d.bodyWorkspaceId : null;
   const bodyProblem = await bodySpaceProblem(body, spec, bodyWs, owner);

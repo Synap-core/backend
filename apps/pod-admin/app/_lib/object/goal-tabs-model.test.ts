@@ -11,7 +11,12 @@ describe("goalHomeAct — what ⋯ offers", () => {
     expect(goalHomeAct("unbound")).toBe("give");
     expect(goalHomeAct("surface")).toBe("change");
     expect(goalHomeAct("cell")).toBe("change");
-    for (const unknown of ["failed", "loading", "undrawable"] as const) {
+    for (const unknown of [
+      "failed",
+      "loading",
+      "undrawable",
+      "hidden",
+    ] as const) {
       expect(goalHomeAct(unknown)).toBeNull();
     }
   });
@@ -28,7 +33,7 @@ describe("goalTabs — a goal opens on its Home, with Progress one tab away", ()
   });
 
   it("a Home: opens on it; the address names the other tab", () => {
-    for (const home of ["cell", "surface", "undrawable"] as const) {
+    for (const home of ["cell", "surface", "undrawable", "hidden"] as const) {
       expect(at(home)).toEqual({ tabs: true, shown: "home" });
       expect(at(home, { asked: "progress" }).shown).toBe("progress");
       expect(at(home, { asked: "map" }).shown).toBe("home");

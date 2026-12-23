@@ -125,7 +125,9 @@ export function handleFrameLink(
       own.toProgress();
       return action;
     }
-    const progress = new URL(action.href);
+    // On the console's own address: the pod's `/open` keeps no `?tab=`.
+    const to = new URL(action.href);
+    const progress = new URL(to.pathname, env.ownOrigins()[0] ?? to.origin);
     progress.searchParams.set("tab", "progress");
     env.newTab(progress.toString());
     return { ...action, href: progress.toString() };

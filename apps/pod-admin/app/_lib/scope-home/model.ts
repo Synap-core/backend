@@ -14,6 +14,8 @@
  *               space or the project
  *   surface     a view (a page, a bento) or a document opens as the Home
  *   unbound     nothing is bound: the invitation
+ *   hidden      a Home is set that this reader cannot open: said, never the
+ *               invitation, and replacing it is asked first
  *   undrawable  a cell is the Home that pod admin cannot draw here
  *               (`isDrawableHomeCell`): EXPLAIN with "Choose another Home",
  *               never a dead block and never another surface in its place
@@ -59,6 +61,7 @@ export type HomeState =
       body: string;
       title: string | null;
     }
+  | { state: "hidden" }
   | { state: "unbound" };
 
 /**
@@ -126,6 +129,9 @@ export function homeState(read: ObjectRendererState): HomeState {
       failure: { step: "resolve" },
       ...(read.retry ? { retry: read.retry } : {}),
     };
+  }
+  if (resolution.kind === "none" && resolution.hidden) {
+    return { state: "hidden" };
   }
   return { state: "unbound" };
 }

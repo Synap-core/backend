@@ -121,6 +121,11 @@ export interface SurfacesForObject {
   unavailable: { source: string; error: string }[];
   /** Views left out: the extension that brought them is switched off. */
   hiddenByExtensions?: number;
+  /**
+   * A space, project or goal HAS a Home, and this reader cannot open it: not
+   * "no Home". Setting another one replaces it for everyone.
+   */
+  homeHidden?: true;
 }
 
 // ── The write contract: create, attach, detach ──────────────────────────────

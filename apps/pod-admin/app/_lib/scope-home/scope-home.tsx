@@ -28,6 +28,7 @@ import { FileText, LayoutGrid, Plus, Share2, Sparkles } from "lucide-react";
 import { humanizeToken } from "@synap-core/types/vocabulary";
 import type { HomeOwnerKind } from "@synap-core/types/renderer-resolution";
 import type { LookScope } from "../../(admin)/display/_lib/kind-looks/kind-looks-model";
+import { ConfirmModal } from "../../(admin)/components/confirm-modal";
 import { SegmentedChoice } from "../../(admin)/components/segmented-choice";
 import { useLookWrite } from "../../(admin)/display/_lib/kind-looks/use-look-write";
 import { viewBindingRender } from "@synap-core/types/renderer-resolution";
@@ -281,6 +282,10 @@ export function ScopeHome({
           subject="cell"
         />
       );
+    case "hidden":
+      return (
+        <Undrawable scope={scope} control={control} quiet={quiet} hidden />
+      );
     case "undrawable":
       return (
         <Undrawable
@@ -388,27 +393,31 @@ function Undrawable({
   control,
   title = null,
   quiet = false,
+  hidden = false,
 }: {
   scope: HomeScope;
   control: HomeControl;
   title?: string | null;
   quiet?: boolean;
+  /** A Home is set that this reader cannot open: the same EXPLAIN, its words. */
+  hidden?: boolean;
 }) {
   const t = useT(SCOPE_HOME_CATALOGS);
   const access = homeAccessOf(scope, control.write);
   const waiting = control.write.state.kind === "proposed";
   const name = useCurrentHomeName(title);
+  const heading = hidden
+    ? t("home.hidden.title", { kind: homeNoun(scope) })
+    : t("home.undrawable.title", { kind: homeNoun(scope) });
   return (
     <section
-      aria-label={t("home.undrawable.title", { kind: homeNoun(scope) })}
+      aria-label={heading}
       className="flex flex-col items-start gap-3 rounded-lg bg-content2 px-4 py-4"
     >
       <div className="flex flex-col gap-1">
-        <h2 className="text-small font-medium text-foreground">
-          {t("home.undrawable.title", { kind: homeNoun(scope) })}
-        </h2>
+        <h2 className="text-small font-medium text-foreground">{heading}</h2>
         <p className="max-w-prose text-small text-foreground/70">
-          {t("home.undrawable", { name })}
+          {hidden ? t("home.hidden.body") : t("home.undrawable", { name })}
         </p>
         {waiting && (
           <p role="status" className="text-small text-foreground/70">
@@ -917,7 +926,9 @@ function HomePickerBody({
           ? home.title
             ? home.title
             : t("home.pick.current.undrawable")
-          : null;
+          : home.state === "hidden"
+            ? t("home.pick.current.hidden")
+            : null;
   // A project's (or a goal's) views are listed under the space's name, when
   // the reader has it.
   const spaceName =
@@ -955,6 +966,12 @@ function HomePickerBody({
     />
   );
 
+  // Replacing a Home the reader cannot open is asked first: they cannot know
+  // what they would take away. Any other write runs at once.
+  const [asking, setAsking] = useState<(() => void) | null>(null);
+  const send = (run: () => void) =>
+    home.state === "hidden" ? setAsking(() => run) : run();
+
   // The act this selection owns: the footer's ONE filled button.
   let act: ReactNode = null;
   let why: string | null = null;
@@ -985,7 +1002,7 @@ function HomePickerBody({
         color="primary"
         isDisabled={write.pending || isCurrent}
         isLoading={write.pending}
-        onPress={() => void write.choose(homeChoice)}
+        onPress={() => send(() => void write.choose(homeChoice))}
       >
         {t("home.pick.set")}
       </Button>
@@ -997,7 +1014,7 @@ function HomePickerBody({
         color="primary"
         isDisabled={write.pending}
         isLoading={write.pending}
-        onPress={() => void write.startWhiteboard()}
+        onPress={() => send(() => void write.startWhiteboard())}
       >
         {t("home.pick.whiteboard.start")}
       </Button>
@@ -1283,6 +1300,19 @@ function HomePickerBody({
           act={act}
         />
       )}
+      <ConfirmModal
+        isOpen={asking !== null}
+        onClose={() => setAsking(null)}
+        onConfirm={() => {
+          asking?.();
+          setAsking(null);
+        }}
+        title={t("home.hidden.replace.title")}
+        consequence={t("home.hidden.replace.body", { name: scope.name })}
+        confirmLabel={t("home.hidden.replace.confirm")}
+        confirmColor="warning"
+        cancelLabel={t("home.pick.cancel")}
+      />
     </>
   );
 }

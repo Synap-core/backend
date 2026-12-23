@@ -543,10 +543,18 @@ describe("a goal's Home that links to its own goal goes to Progress, never to it
     expect(beside).not.toHaveBeenCalled();
   });
 
-  it("a new tab opens on Progress", () => {
+  it("a link to another surface of the same goal opens that surface", () => {
+    const { e, calls, toProgress } = own();
+    const href = `${POD}/open/track/${GOAL}?surface=${OTHER_GOAL}`;
+    handleFrameLink({ source: FRAME, data: link(href) }, FRAME, e);
+    expect(toProgress).not.toHaveBeenCalled();
+    expect(calls).toEqual([`here ${href}`]);
+  });
+
+  it("a new tab opens on Progress, on the console's address (the pod's drops the tab)", () => {
     const { e, calls, toProgress } = own();
     handleFrameLink(
-      { source: FRAME, data: link(`${CONSOLE}/open/track/${GOAL}`, true) },
+      { source: FRAME, data: link(`${POD}/open/track/${GOAL}`, true) },
       FRAME,
       e
     );

@@ -1688,6 +1688,53 @@ describe("reopenTrack — a closed goal comes back as a NEW version (R8)", () =>
     expect(await attached(oldId)).toHaveLength(2);
   });
 
+  it("a Home that cannot be carried over undoes the reopen: no half-made goal, and a retry works", async () => {
+    const started = await startTrack({
+      projectId: REOPEN,
+      name: "Make the pricing page",
+      actor: human,
+    });
+    if (started.status === "proposed") throw new Error("unreachable");
+    const oldId = started.track.id;
+    const home = randomUUID();
+    const { setScopeHome } = await import("../../surfaces/scope-home.js");
+    await setScopeHome({
+      anchor: { kind: "track", id: oldId },
+      choice: { kind: "view", viewId: home },
+      userId: USER,
+    });
+    await setTrackStatus({
+      trackId: oldId,
+      status: "completed",
+      verdict: "met",
+      actor: human,
+    });
+    const newer = async () =>
+      (
+        await q<{ id: string }>(
+          `select id from project_tracks where name = 'Make the pricing page' and id <> $1`,
+          [oldId]
+        )
+      ).rows;
+    await h.client!.exec(`
+      create or replace function fail_home_copy() returns trigger
+        language plpgsql as $$ begin raise exception 'home copy failed (test)'; end $$;
+      create trigger fail_home_copy before insert on links
+        for each row when (new.link_type = 'attaches') execute function fail_home_copy();
+    `);
+    try {
+      await expect(
+        reopenTrack({ trackId: oldId, actor: human })
+      ).rejects.toThrow();
+    } finally {
+      await h.client!.exec(`drop trigger if exists fail_home_copy on links`);
+    }
+    expect(await newer()).toEqual([]);
+    const reopened = await reopenTrack({ trackId: oldId, actor: human });
+    expect(reopened.status).toBe("started");
+    expect(await newer()).toHaveLength(1);
+  });
+
   it("refuses a live goal (nothing to reopen) and an old version already replaced", async () => {
     const live = await startTrack({
       projectId: REOPEN,

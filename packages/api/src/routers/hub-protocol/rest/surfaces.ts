@@ -93,6 +93,7 @@ const SurfaceRowSchema = z.object({
 const SurfacesResponseSchema = z.object({
   rows: z.array(SurfaceRowSchema),
   unavailable: z.array(z.object({ source: z.string(), error: z.string() })),
+  homeHidden: z.literal(true).optional(),
 });
 
 const InspectQuerySchema = z.object({

@@ -49,6 +49,7 @@ type EntityRead = {
 type GoalRead = { name?: string | null };
 type ProcessRead = { playbook?: { name?: string | null } };
 type ProjectRead = { project?: { name?: string | null } };
+type SpacesRead = ReadonlyArray<{ id: string; name?: string | null }>;
 type DocumentRead = { document?: { title?: string | null } };
 
 interface AnchorIdentity {
@@ -98,7 +99,12 @@ function useAnchorIdentity(anchor: HostedAnchor): AnchorIdentity {
     { documentId: id },
     { enabled: kind === "document", retry: false }
   );
+  const spaces = trpc.workspaces.list.useQuery(undefined, {
+    enabled: kind === "workspace",
+    retry: false,
+  });
   const read = {
+    workspace: spaces,
     entity,
     session,
     track: goal,
@@ -107,6 +113,8 @@ function useAnchorIdentity(anchor: HostedAnchor): AnchorIdentity {
     document,
   }[kind];
   const named: Record<SurfaceAnchorHostType, string | null | undefined> = {
+    workspace: (spaces.data as SpacesRead | undefined)?.find((s) => s.id === id)
+      ?.name,
     entity: (entity.data as EntityRead | undefined)?.entity?.title,
     session: session.data ? resolveSessionTitle(session.data as never) : null,
     track: (goal.data as GoalRead | undefined)?.name,
@@ -141,12 +149,14 @@ function useAnchorIdentity(anchor: HostedAnchor): AnchorIdentity {
 
 /**
  * The relations a `?surface=` link may open: a surface attached to the object,
- * or a document filed as a session's output (the link the pod returns on
+ * the Home of a space, a project or a goal (the same attachment, listed as
+ * `home`: the link the pod returns on setting one points at it), or a document filed as a session's output (the link the pod returns on
  * create points at it). The rest (`body`, `renders`, `exposed`...) are not
  * pages of their own here.
  */
 const OPENABLE_RELATIONS: ReadonlySet<string> = new Set([
   "attached",
+  "home",
   "session-output",
 ]);
 
@@ -212,7 +222,10 @@ export function AttachedSurfaceView({
     { label: name, href: back },
     { label: row.title.trim() || t("surfaces.untitled") },
   ];
-  return row.body === "document" || row.body === "html" ? (
+  // `app`: a Home that is a website or an app is a link document.
+  return row.body === "document" ||
+    row.body === "html" ||
+    row.body === "app" ? (
     <DocumentView id={row.id} breadcrumb={breadcrumb} />
   ) : row.body === "cell" && row.cellKey ? (
     <CellView id={row.cellKey} breadcrumb={breadcrumb} />
