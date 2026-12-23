@@ -24,6 +24,7 @@ import {
   readTemplateState,
   reconcileWorkspaceFromDefinition,
   templateItemChoiceId,
+  templateItemKey,
   type TemplateItemLeft,
   type WorkspaceDefinitionInput,
   rememberDeclinedItems,
@@ -33,6 +34,11 @@ import {
   type TemplateNameChange,
   type TemplateNamesSource,
 } from "@synap/database";
+import { stampAsInstalled } from "../automations/server-metadata.js";
+import {
+  judgeTemplateAutomation,
+  type DeclaredAutomation,
+} from "../automations/template-automation-row.js";
 import { dispatchOwed, oweEvent } from "@synap/events";
 import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates";
 
@@ -61,6 +67,8 @@ export interface LeftItem {
   key: string;
   why: TemplateItemLeft;
   label: string;
+  /** An automation the space holds: a yes lets the template replace it. */
+  rowId?: string;
   /** They were asked before and left it. */
   declined: boolean;
 }
@@ -75,7 +83,8 @@ export interface SpaceTemplateItems {
 async function readLeftItems(
   workspaceId: string,
   packageSlug: string | undefined,
-  definition: TemplateNamesSource
+  definition: TemplateNamesSource,
+  automations: readonly DeclaredAutomation[]
 ): Promise<
   Pick<TemplateItems, "left" | "settled"> & { declined: Set<string> }
 > {
@@ -100,6 +109,24 @@ async function readLeftItems(
   const declined = new Set(readTemplateState(ws.settings)?.declinedItems);
   const idOf = (key: string) => templateItemChoiceId(workspaceId, key);
   const here = { ...items.held, ...items.added };
+  const rowOf = new Map<string, string>();
+  for (const automation of automations) {
+    const key = templateItemKey.automation(automation);
+    const { row, verdict } = await judgeTemplateAutomation({
+      workspaceId,
+      packageSlug,
+      automation,
+    });
+    if (verdict === "theirs") continue;
+    if (["create", "replace", "same"].includes(verdict)) here[key] = "";
+    else {
+      items.left[key] = {
+        why: verdict as TemplateItemLeft,
+        label: `Automation "${automation.name}"`,
+      };
+      if (row) rowOf.set(key, row.id);
+    }
+  }
   return {
     left: Object.entries(items.left).map(([key, { why, label }]) => ({
       id: idOf(key),
@@ -107,6 +134,7 @@ async function readLeftItems(
       why,
       label,
       declined: declined.has(idOf(key)),
+      ...(rowOf.has(key) ? { rowId: rowOf.get(key) } : {}),
     })),
     settled: Object.keys(here).map(idOf),
     declined,
@@ -118,14 +146,16 @@ export async function readTemplateItems(input: {
   packageSlug: string | undefined;
   /** Layer 1's definition: the space's name, its kinds and views. */
   definition: TemplateNamesSource;
-  /** Layer 2's playbooks and capabilities. */
+  /** Layer 2's playbooks, capabilities and automations. */
   playbooks: readonly unknown[] | undefined;
   capabilities: readonly unknown[] | undefined;
+  automations: readonly DeclaredAutomation[] | undefined;
 }): Promise<TemplateItems> {
   const { declined, ...left } = await readLeftItems(
     input.workspaceId,
     input.packageSlug,
-    input.definition
+    input.definition,
+    input.automations ?? []
   );
   const reach = (
     await readTemplateSkillReach(input.workspaceId, input.capabilities)
@@ -167,10 +197,11 @@ export async function templateLayersFor(input: {
 }): Promise<{
   overlay: boolean;
   layerOne: TemplateNamesSource & Record<string, unknown>;
-  layerTwo: { playbooks?: unknown[]; capabilities?: unknown[] } & Record<
-    string,
-    unknown
-  >;
+  layerTwo: {
+    playbooks?: unknown[];
+    capabilities?: unknown[];
+    automations?: DeclaredAutomation[];
+  } & Record<string, unknown>;
 }> {
   const { resolveWorkspaceTemplate } =
     await import("../capabilities/resolve-workspace-template.js");
@@ -212,6 +243,7 @@ export async function readSpaceTemplateItems(
       definition: layerOne,
       playbooks: layerTwo.playbooks,
       capabilities: layerTwo.capabilities,
+      automations: layerTwo.automations,
     }),
   };
 }
@@ -259,13 +291,18 @@ const LEFT_NOTE: Record<TemplateItemLeft, string> = {
   access:
     "It is already on your pod, in another space: tick it to let the people of this space use it too",
   waits: "New in the template",
+  edited: "You changed it: tick it to replace yours with the template's",
+  "maybe-edited":
+    "It may hold your changes: tick it to replace it with the template's",
 };
 
 /** What an apply without choices leaves for the person, one line each. */
 export function itemsWaiting(items: TemplateItems): string[] {
   const settled = new Set(
     [
-      ...items.left.filter((l) => l.why === "removed" || l.declined),
+      ...items.left.filter(
+        (l) => l.why === "removed" || l.why === "edited" || l.declined
+      ),
       ...items.reach.filter((r) => r.declined),
     ].map((l) => l.id)
   );
@@ -361,6 +398,9 @@ export async function applyItemChoices(input: {
   );
   await renameTicked(input.userId, names, spaceOf);
   for (const { workspaceId, packageSlug, items } of input.spaces) {
+    // Replaced by the template's own apply, which reads the mark.
+    for (const l of items.left)
+      if (l.rowId && ticked.has(l.id)) await stampAsInstalled(l.rowId);
     if (items.left.length > 0)
       await answerTemplateItems(db, {
         workspaceId,

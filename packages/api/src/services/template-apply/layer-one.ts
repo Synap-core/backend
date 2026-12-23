@@ -286,6 +286,7 @@ export async function applyLayerOne(
         workspaceId,
         packageSlug,
         seen: { ...items, added: {}, left: {} },
+        install: true,
       });
     } catch (err) {
       logger.warn(

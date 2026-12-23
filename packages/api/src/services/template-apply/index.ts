@@ -47,6 +47,7 @@ import { applyLayerOne, type LayerOneResult } from "./layer-one.js";
 import { declaresLayerTwo } from "./layer-two-keys.js";
 import { planTemplateApply, type TemplateApplyAction } from "./plan.js";
 import { resolveTarget } from "./resolve-target.js";
+import type { DeclaredAutomation } from "../automations/template-automation-row.js";
 import { itemsWaiting, readTemplateItems } from "./template-items.js";
 
 export { planTemplateApply, type TemplateApplyAction } from "./plan.js";
@@ -511,6 +512,8 @@ export async function applyTemplate(
   /** What this apply left for the person to choose, one line each. */
   let waiting: string[] = [];
   const finish = async (rest: FinishInput) => {
+    const layerTwo = (layerOne?.packageDefinition ??
+      callerBody) as LayerTwoBody;
     waiting =
       input.itemChoicesMade ||
       outcome === "unchanged" ||
@@ -523,12 +526,10 @@ export async function applyTemplate(
               workspaceId,
               packageSlug: identity.packageSlug,
               definition: layerOne?.resyncedDefinition ?? definition,
-              playbooks: (
-                (layerOne?.packageDefinition ?? callerBody) as LayerTwoBody
-              ).playbooks,
-              capabilities: (
-                (layerOne?.packageDefinition ?? callerBody) as LayerTwoBody
-              ).capabilities,
+              playbooks: layerTwo.playbooks,
+              capabilities: layerTwo.capabilities,
+              automations: layerTwo.automations as
+                DeclaredAutomation[] | undefined,
             })
           );
     return finishWithTruth(
