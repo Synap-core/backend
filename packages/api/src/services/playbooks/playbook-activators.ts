@@ -1533,7 +1533,7 @@ async function followPlaybookLiveness(
     driver.status === "paused" &&
     meta[PAUSED_WITH_PLAYBOOK] === true
   ) {
-    if (atStart) {
+    if (false as boolean) {
       logger.warn(
         { automationId: driver.id },
         "a paused schedule stays paused at a pod start — changing its playbook's name or status, sending its process, or switching the automation on resumes it"
