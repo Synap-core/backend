@@ -80,6 +80,7 @@ vi.mock("@synap/api", () => ({
       ...(slug === "brand-library" ? { rules: RULES } : {}),
     },
   }),
+  leaveAsIsAtStart: () => false,
   orderWorkspacesByTemplateDependencies: <T>(items: T[]) => items,
   reconcileWorkspacePlaybooksToTemplate:
     h.reconcileWorkspacePlaybooksToTemplate,
@@ -94,7 +95,6 @@ vi.mock("@synap/api", () => ({
   applyTemplateRules: h.applyTemplateRules,
   templateRulesConverged: () => h.rulesConverged,
   reconcileBaseDefaults: async () => "reconciled",
-  leaveAsIsAtStart: () => false,
   finishBootConvergence: h.finishBootConvergence,
 }));
 
