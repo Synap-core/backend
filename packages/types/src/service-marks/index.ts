@@ -612,6 +612,58 @@ const BROKER_PREFIX = new RegExp(
   "i"
 );
 
+/**
+ * A capability name with a leading broker removed ("Nango - Google Calendar"
+ * is "Google Calendar"); the name itself when it leads with none; `null` when
+ * blank. The ONE rule for a package's own name.
+ */
+export function stripConnectionBroker(
+  capabilityName: string | null | undefined
+): string | null {
+  const named = (capabilityName ?? "").trim();
+  if (!named) return null;
+  return BROKER_PREFIX.exec(named)?.[1]?.trim() || named;
+}
+
+/** Words a hand-made hook's name may add after the service's own name. */
+const HOOK_NAME_FILLER = new Set([
+  "webhook",
+  "webhooks",
+  "hook",
+  "hooks",
+  "changes",
+  "events",
+  "event",
+  "alerts",
+  "notifications",
+  "updates",
+  "activity",
+]);
+
+/**
+ * The service a hand-made hook's NAME says it is for, or `null`. Rule: the
+ * name is a service's name or alias, optionally followed only by filler words
+ * ("GitHub", "GitHub changes", "Google Calendar events" join; "Linear
+ * regression alerts" does not, because "regression" is not filler).
+ */
+export function resolveServiceIdForHookName(
+  name: string | null | undefined
+): ServiceId | null {
+  const words = (name ?? "")
+    .toLowerCase()
+    .split(/[^a-z0-9.]+/)
+    .filter(Boolean);
+  while (words.length > 1 && HOOK_NAME_FILLER.has(words[words.length - 1]!)) {
+    words.pop();
+  }
+  if (words.length === 0) return null;
+  return (
+    normalizeServiceId(words.join(" ")) ??
+    normalizeServiceId(words.join("-")) ??
+    normalizeServiceId(words.join("_"))
+  );
+}
+
 /** Does `text` name a broker (as a whole word)? */
 export function namesConnectionBroker(
   text: string | null | undefined
@@ -645,11 +697,8 @@ export function sourceDisplayName(source: {
       credentialRef: source.credentialRef,
     });
   if (id) return SERVICE_MARKS[id].name;
-  const named = (source.capabilityName ?? "").trim();
-  if (named) {
-    const stripped = BROKER_PREFIX.exec(named)?.[1]?.trim();
-    return stripped || named;
-  }
+  const packageName = stripConnectionBroker(source.capabilityName);
+  if (packageName) return packageName;
   const fallback = source.fallback?.trim();
   if (fallback) return fallback;
   const provider = (source.provider ?? "").trim();

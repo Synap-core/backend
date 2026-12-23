@@ -83,6 +83,10 @@ const OTHER = randomUUID();
 const ADMIN = randomUUID();
 const W1 = randomUUID();
 const W2 = randomUUID();
+const CAP_LINEAR = randomUUID();
+const ACC_BROKER = randomUUID();
+const HOOK_REGRESSION = randomUUID();
+const HOOK_LINEAR = randomUUID();
 const CAP_GOOGLE = randomUUID(); // the account package, named "Google"
 const CAP_SHEETS = randomUUID(); // a key package whose tool names google
 const TOOL_SHEETS = randomUUID();
@@ -145,6 +149,15 @@ beforeAll(async () => {
     [ACC_A, ACC_B, ACC_OTHER, MEMBER, W1, OTHER, CAP_GOOGLE]
   );
   await q(
+    `insert into capabilities (id, created_by, name) values ($1, $2, 'Linear')`,
+    [CAP_LINEAR, MEMBER]
+  );
+  await q(
+    `insert into secrets (id, user_id, name, type, capability_id, account_hint, created_at) values
+       ($1, $2, 'conn', 'api_key', $3, '7f3a9c1e-brk-conn-id', '2026-12-06T00:00:00Z')`,
+    [ACC_BROKER, MEMBER, CAP_LINEAR]
+  );
+  await q(
     `insert into secrets (id, user_id, name, type, capability_id, created_at) values
        ($1, $2, 'google · 91624f', 'api_key', $3, '2026-12-04T00:00:00Z')`,
     [KEY, MEMBER, CAP_SHEETS]
@@ -158,8 +171,20 @@ beforeAll(async () => {
     `insert into webhook_subscriptions (id, user_id, workspace_id, name, direction, event_types, secret, active) values
        ($1, $4, $5, 'GitHub changes', 'inbound', '{}', 'sek', true),
        ($2, $4, $5, 'Weekly sync hook', 'inbound', '{}', 'sek', true),
-       ($3, $6, $7, 'GitHub from the other', 'inbound', '{}', 'sek', true)`,
-    [HOOK_GH, HOOK_PLAIN, HOOK_OTHER, MEMBER, W1, OTHER, W2]
+       ($3, $6, $7, 'GitHub from the other', 'inbound', '{}', 'sek', true),
+       ($8, $4, $5, 'Linear regression alerts', 'inbound', '{}', 'sek', true),
+       ($9, $4, $5, 'Linear', 'inbound', '{}', 'sek', true)`,
+    [
+      HOOK_GH,
+      HOOK_PLAIN,
+      HOOK_OTHER,
+      MEMBER,
+      W1,
+      OTHER,
+      W2,
+      HOOK_REGRESSION,
+      HOOK_LINEAR,
+    ]
   );
 }, 120_000);
 
@@ -199,7 +224,7 @@ describe("connectors.sources services: one entry per service", () => {
     expect(g.name).toBe("Google");
     const accounts = g.connections.filter((c) => c.kind === "account");
     expect(accounts.map((c) => c.id).sort()).toEqual([ACC_A, ACC_B].sort());
-    expect(accounts.map((c) => c.accountHint).sort()).toEqual([
+    expect(accounts.map((c) => c.account).sort()).toEqual([
       "ann@x.test",
       "bob@x.test",
     ]);
@@ -247,10 +272,42 @@ describe("connectors.sources services: one entry per service", () => {
         ["webhook", HOOK_GH],
       ].sort()
     );
-    expect(
-      gh[0]!.connections.find((c) => c.kind === "account")!.accountHint
-    ).toBe("acme");
+    expect(gh[0]!.connections.find((c) => c.kind === "account")!.account).toBe(
+      "acme"
+    );
     expect(res.sources.find((r) => r.id === HOOK_GH)!.provider).toBe("github");
+  });
+
+  it("a mirrored broker account exposes no account label, never the broker's connection id", async () => {
+    const res = await caller(MEMBER).sources({});
+    const linear = res.services.find((s) => s.provider === "linear")!;
+    const acc = linear.connections.find((c) => c.id === ACC_BROKER)!;
+    expect(acc.kind).toBe("account");
+    expect(acc.account).toBeNull();
+    expect(JSON.stringify(res.services)).not.toContain("7f3a9c1e-brk-conn-id");
+  });
+
+  it("an admin reading everyone sees no other member's account label", async () => {
+    h.admins.add(ADMIN);
+    const res = await caller(ADMIN).sources({ whose: "everyone" });
+    const labels = res.services.flatMap((s) =>
+      s.connections.map((c) => c.account)
+    );
+    expect(labels.every((a) => a === null)).toBe(true);
+  });
+
+  it('a hook joins a service only by its whole name: "Linear" joins, "Linear regression alerts" does not', async () => {
+    const res = await caller(MEMBER).sources({});
+    const linear = res.services.find((s) => s.provider === "linear")!;
+    expect(linear.connections.map((c) => c.id)).toContain(HOOK_LINEAR);
+    expect(linear.connections.map((c) => c.id)).not.toContain(HOOK_REGRESSION);
+    expect(
+      res.services.find((s) => s.key === `address:${HOOK_REGRESSION}`)
+    ).toBeDefined();
+    // The plain row's provider is exactly as before.
+    expect(res.sources.find((r) => r.id === HOOK_REGRESSION)!.provider).toBe(
+      "linear"
+    );
   });
 
   it("a webhook naming no service is its own address entry", async () => {

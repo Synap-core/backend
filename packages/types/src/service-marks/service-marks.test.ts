@@ -11,6 +11,8 @@ import {
   namesConnectionBroker,
   serviceOwnsUrl,
   sourceDisplayName,
+  resolveServiceIdForHookName,
+  stripConnectionBroker,
   type ServiceMarkDef,
 } from "./index.js";
 
@@ -290,5 +292,24 @@ describe("service families", () => {
     expect(resolveServiceFamily("gcal")).toBe("google");
     expect(resolveServiceFamily("github")).toBe("github");
     expect(resolveServiceFamily("nope")).toBeNull();
+  });
+});
+
+describe("hook names and broker prefixes", () => {
+  it("a hook joins a service only by its whole name plus filler words", () => {
+    expect(resolveServiceIdForHookName("GitHub")).toBe("github");
+    expect(resolveServiceIdForHookName("Github changes")).toBe("github");
+    expect(resolveServiceIdForHookName("Linear regression alerts")).toBeNull();
+    expect(resolveServiceIdForHookName("Weekly sync hook")).toBeNull();
+    expect(resolveServiceIdForHookName("")).toBeNull();
+  });
+  it("a package name loses a leading broker only", () => {
+    expect(stripConnectionBroker("Nango - Google Calendar")).toBe(
+      "Google Calendar"
+    );
+    expect(stripConnectionBroker("Google Calendar sync")).toBe(
+      "Google Calendar sync"
+    );
+    expect(stripConnectionBroker("  ")).toBeNull();
   });
 });

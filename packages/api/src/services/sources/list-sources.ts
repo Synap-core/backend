@@ -65,10 +65,11 @@ import {
 import { resolveIntakeType } from "@synap-core/types/capability-intents";
 import { remedyWaits } from "@synap-core/types/failures";
 import {
-  CONNECTION_BROKERS,
   normalizeServiceId,
   resolveServiceFamily,
   resolveServiceIdFor,
+  resolveServiceIdForHookName,
+  stripConnectionBroker,
   resolveServiceName,
   sourceDisplayName,
 } from "@synap-core/types/service-marks";
@@ -152,8 +153,11 @@ export const ServiceConnectionSchema = z.object({
   kind: z.enum(CONNECTION_KINDS),
   /** What this way in is: its package for a key, the service for an account, the hook's own name. */
   name: z.string(),
-  /** The account it signs in as (the stored hint), when it has one. */
-  accountHint: z.string().nullable(),
+  /**
+   * The account it signs in as, only when the row holds a real label (an
+   * email or a login) and the caller owns it; never a broker's connection id.
+   */
+  account: z.string().nullable(),
   binding: z.string().nullable(),
   workspaceId: z.string().nullable(),
   ownerUserId: z.string().nullable(),
@@ -217,6 +221,8 @@ type ReadRow = SourceRow & {
   capabilityId?: string | null;
   /** The package's own name (broker prefix removed): what a key is called. */
   packageName?: string | null;
+  /** A hand-made hook: the service its NAME says (`services[]` only; `provider` is unchanged). */
+  groupProvider?: string | null;
 };
 
 export type SourceReader = (scope: SourcesScope) => Promise<ReadRow[]>;
@@ -322,18 +328,6 @@ async function syncToolsByCapability(
     out.set(m.capabilityId, entry);
   }
   return out;
-}
-
-const BROKER_LEAD = new RegExp(
-  `^\\s*(?:${Object.keys(CONNECTION_BROKERS).join("|")})\\s*[\u2014\u2013:|-]\\s*(.+)$`,
-  "i"
-);
-
-/** A package's own name: a leading broker removed ("Nango - Google Calendar" is "Google Calendar"). */
-function packageNameOf(capabilityName: string): string | null {
-  const named = capabilityName.trim();
-  if (!named) return null;
-  return BROKER_LEAD.exec(named)?.[1]?.trim() || named;
 }
 
 export const readConnections: SourceReader = async (scope) => {
@@ -484,7 +478,7 @@ export const readConnections: SourceReader = async (scope) => {
         : {}),
       accountHint: head.accountHint,
       capabilityId: head.capabilityId ?? null,
-      packageName: capName ? packageNameOf(capName) : null,
+      packageName: stripConnectionBroker(capName),
     };
   });
 };
@@ -518,7 +512,7 @@ export const readWebhookSubscriptions: SourceReader = async (scope) => {
           : undefined
       )
     );
-  return rows.map((r): SourceRow => {
+  return rows.map((r): ReadRow => {
     const state: SourceState = r.active ? "live" : "paused";
     return {
       id: r.id,
@@ -527,6 +521,9 @@ export const readWebhookSubscriptions: SourceReader = async (scope) => {
       // service only when its own name says which ("GitHub changes" is
       // github): the rule is the name, never a guess.
       provider: resolveServiceIdFor({ provider: r.name }) ?? GENERIC_PROVIDER,
+      // `services[]` joins a hook to a service only on a stricter rule (the
+      // name is the service's name plus filler), never on its first word.
+      groupProvider: resolveServiceIdForHookName(r.name) ?? GENERIC_PROVIDER,
       name: r.name,
       // The path carries the row id only; the secret is never read here.
       binding: inboundWebhookAddress(r.id).path,
@@ -836,11 +833,35 @@ export async function listSources(
     .filter((r) => r.store !== "tool_webhook" || !merged.has(r.id));
   return {
     sources: kept.map(
-      ({ keyToolIds, accountHint, capabilityId, packageName, ...row }) => row
+      ({
+        keyToolIds,
+        accountHint,
+        capabilityId,
+        packageName,
+        groupProvider,
+        ...row
+      }) => row
     ),
-    services: groupByService(kept),
+    services: groupByService(kept, scope.userId),
     unavailable,
   };
+}
+
+/** An email-shaped hint (a label a person recognises), not a broker's id. */
+const EMAIL_SHAPED = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * The account a connection signs in as, for a person to read. A code host's
+ * login is one. A mirrored broker account's hint is the broker's connection
+ * id: shown only if it is an email. Another member's label never shows, an
+ * admin's `everyone` read included.
+ */
+function accountLabelOf(row: ReadRow, callerId: string): string | null {
+  if (row.ownerUserId !== callerId) return null;
+  const hint = row.accountHint?.trim();
+  if (!hint) return null;
+  if (row.store === "code_host") return hint;
+  return row.store === "connection" && EMAIL_SHAPED.test(hint) ? hint : null;
 }
 
 const connectionKindOf = (row: ReadRow): ConnectionKind =>
@@ -860,12 +881,19 @@ const connectionKindOf = (row: ReadRow): ConnectionKind =>
  * from the rows the caller may see, so grouping widens nothing. First-seen
  * order, so the list does not move.
  */
-function groupByService(rows: readonly ReadRow[]): ServiceEntry[] {
+function groupByService(
+  rows: readonly ReadRow[],
+  callerId: string
+): ServiceEntry[] {
   const entries = new Map<string, ServiceEntry>();
   for (const row of rows) {
     // One row per service FAMILY (the marks declare it once): Gmail, Calendar
     // and a Google account are one Google; each connection keeps its own mark.
-    const family = resolveServiceFamily(row.provider);
+    const provider =
+      row.store === "webhook_subscription"
+        ? (row.groupProvider ?? GENERIC_PROVIDER)
+        : row.provider;
+    const family = resolveServiceFamily(provider);
     const known = family !== null;
     const kind = connectionKindOf(row);
     const key = known
@@ -876,12 +904,12 @@ function groupByService(rows: readonly ReadRow[]): ServiceEntry[] {
     const connection: ServiceConnection = {
       id: row.id,
       store: row.store,
-      provider: row.provider,
+      provider,
       kind,
       // A key is its package, never its vault id; an account is the service's
       // own name; a hook or a feed keeps the name it was given.
       name: kind === "key" ? (row.packageName ?? row.name) : row.name,
-      accountHint: row.accountHint ?? null,
+      account: accountLabelOf(row, callerId),
       binding: row.binding,
       workspaceId: row.workspaceId,
       ownerUserId: row.ownerUserId,
