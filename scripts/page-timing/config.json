@@ -1,0 +1,41 @@
+{
+  "pod": "https://ui-lab-main.pod.synap.live",
+  "allowlist": ["https://ui-lab-main.pod.synap.live"],
+  "runs": 3,
+  "refs": {
+    "htmlDocumentId": "REPLACE-with-the-seeded-reference-html-page-id",
+    "reviewIds": "REPLACE-with-the-fixed-proposal-ids-comma-separated"
+  },
+  "pages": [
+    {
+      "key": "html-page",
+      "variant": "cold",
+      "route": "/open/document/{htmlDocumentId}",
+      "signal": {
+        "kind": "last-frame-read",
+        "mountedMessage": "synap:mounted"
+      },
+      "timeoutMs": 60000
+    },
+    {
+      "key": "approval",
+      "variant": "cold",
+      "route": "/review?ids={reviewIds}",
+      "signal": {
+        "kind": "aria-busy-gone",
+        "contentSelector": "main section, main [role=region]"
+      },
+      "timeoutMs": 60000
+    },
+    {
+      "key": "home",
+      "variant": "cold",
+      "route": "/home",
+      "signal": {
+        "kind": "aria-busy-gone",
+        "contentSelector": "main section, main [role=region]"
+      },
+      "timeoutMs": 60000
+    }
+  ]
+}
