@@ -1496,6 +1496,25 @@ export async function stampSessionUpdate(args: {
 }
 
 /**
+ * The `project --uses--> space` edge a goal filing wrote, on the receipt that
+ * already holds the session's columns: one Undo takes both back. Best effort,
+ * like {@link stampSessionUpdate}: unrecorded, the edge outlives an Undo.
+ */
+export async function recordTrackFilingLink(
+  proposalId: string,
+  linkId: string
+): Promise<void> {
+  try {
+    await stampMaterialized({ proposalId, record: { linkIds: [linkId] } });
+  } catch (err) {
+    logger.error(
+      { err, proposalId, linkId },
+      "goal filing: the project's space edge was NOT recorded for its undo"
+    );
+  }
+}
+
+/**
  * Stamp what an AUTO-APPROVED create actually wrote onto its receipt — the
  * create-side twin of `stampEntityUpdate`. The document patch door stamps its
  * receipt's `documentEdit` through it too (the same best-effort contract).

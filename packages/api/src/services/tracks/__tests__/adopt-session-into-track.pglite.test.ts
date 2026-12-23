@@ -95,6 +95,8 @@ import { proposalExecRegistry } from "../../../routers/proposals/execution-regis
 import { buildProposalSummary } from "../../../utils/permission-check.js";
 import { countTrackSessionsByStage } from "../tracks-service.js";
 import { getProjectPath } from "../../projects/project-path.js";
+import { planProposalRevert } from "../../../routers/proposals/revert.js";
+import { revertProposalCreations } from "../../proposals/revert-creations.js";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -194,7 +196,11 @@ const rowOf = async (id: string) =>
     )
   ).rows[0]!;
 
-async function approve(sessionId: string, gate: Record<string, unknown>) {
+async function approve(
+  sessionId: string,
+  gate: Record<string, unknown>,
+  proposalId: string = randomUUID()
+) {
   const executor = proposalExecRegistry.resolveExact("focus_session/update")!;
   return executor.execute({
     proposal: {
@@ -209,7 +215,7 @@ async function approve(sessionId: string, gate: Record<string, unknown>) {
     },
     payload: null,
     userId: USER,
-    input: { proposalId: randomUUID() },
+    input: { proposalId },
     deps: {
       reportProposalOutcome: () => undefined,
       emitProposalReviewed: () => undefined,
@@ -494,5 +500,95 @@ describe("a step that names a DOMAIN", () => {
       [projectId, wsId]
     );
     expect(uses.rows[0]!.n).toBe(1);
+  });
+});
+
+describe("Undo of a filing from a space the project did not list", () => {
+  const listed = async (projectId: string, wsId: string) =>
+    (
+      await q<{ n: number }>(
+        `select count(*)::int as n from links where from_id = $1 and to_id = $2 and link_type = 'uses'`,
+        [projectId, wsId]
+      )
+    ).rows[0]!.n;
+
+  /** Filed by an approved request, from the session's own space; then undone. */
+  async function fileThenUndo(
+    between?: (projectId: string, wsId: string) => Promise<unknown>,
+    before?: (projectId: string, wsId: string) => Promise<unknown>
+  ) {
+    const projectId = await seedProject();
+    const trackId = await seedTrack(projectId);
+    const wsId = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, created_at, updated_at) values ($1, 'Sales', $2, now(), now())`,
+      [wsId, USER]
+    );
+    await before?.(projectId, wsId);
+    const sessionId = await seedSession(null, wsId);
+    await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      trackId,
+    });
+    const gate = permSpy.mock.calls.at(-1)![0].data as Record<string, unknown>;
+    const proposalId = randomUUID();
+    await q(
+      `insert into proposals (id, target_type, target_id, proposal_type, data, status, created_by, subject_user_id, created_at, updated_at)
+       values ($1, 'focus_session', $2, 'update', $3::jsonb, 'approved', $4, $5, now(), now())`,
+      [proposalId, sessionId, JSON.stringify({ data: gate }), AGENT, USER]
+    );
+    await approve(sessionId, gate, proposalId);
+    expect((await rowOf(sessionId)).track_id).toBe(trackId);
+    expect(await listed(projectId, wsId)).toBe(1);
+    await between?.(projectId, wsId);
+
+    const { data } = (
+      await q<{ data: Record<string, unknown> }>(
+        `select data from proposals where id = $1`,
+        [proposalId]
+      )
+    ).rows[0]!;
+    const plan = planProposalRevert({
+      status: "approved",
+      targetType: "focus_session",
+      targetId: sessionId,
+      proposalType: "update",
+      data,
+    });
+    if (plan.kind !== "delete-creations")
+      throw new Error(`not undoable: ${JSON.stringify(plan)}`);
+    await revertProposalCreations({
+      proposal: { id: proposalId, workspaceId: null, sessionId: null, data },
+      plan,
+      userId: USER,
+    } as never);
+    expect(await rowOf(sessionId)).toMatchObject({
+      track_id: null,
+      project_id: null,
+    });
+    return listed(projectId, wsId);
+  }
+
+  it("takes the session out, and the space off the project's list", async () => {
+    expect(await fileThenUndo()).toBe(0);
+  });
+
+  it("leaves the space listed when other work of the project sits there since", async () => {
+    expect(
+      await fileThenUndo((projectId, wsId) => seedSession(projectId, wsId))
+    ).toBe(1);
+  });
+
+  it("leaves a space the project listed before", async () => {
+    expect(
+      await fileThenUndo(undefined, (projectId, wsId) =>
+        q(
+          `insert into links (id, from_type, from_id, to_type, to_id, link_type, created_by, metadata, created_at) values ($1, 'project', $2, 'workspace', $3, 'uses', $4, '{}'::jsonb, now())`,
+          [randomUUID(), projectId, wsId, USER]
+        )
+      )
+    ).toBe(1);
   });
 });

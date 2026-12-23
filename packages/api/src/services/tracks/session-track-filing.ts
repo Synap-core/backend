@@ -179,14 +179,19 @@ export async function resolveSessionTrackFiling(params: {
  * After the filing LANDED: stamp `project --uses--> <the session's space>`
  * through the one `uses` door, so the project lists the space its adopted
  * work lives in. Skipped for an unfile, a session in no space, and the
- * project's own home. Returns whether a stamp was written (`false` also when
- * the stamp failed — logged; the filing itself stands).
+ * project's own home. Returns whether the project lists the space (`false`
+ * also when the stamp failed — logged; the filing itself stands).
+ *
+ * `receiptId`: the receipt or approved proposal this filing landed on, when it
+ * carries an Undo. An edge written HERE is recorded on it, so the Undo takes
+ * back exactly what the filing added.
  */
 export async function stampTrackFilingUses(args: {
   filing: SessionTrackFiling;
   sessionWorkspaceId: string | null;
   projectId: string | null;
   userId: string;
+  receiptId?: string | null;
 }): Promise<boolean> {
   const { filing, sessionWorkspaceId, projectId } = args;
   if (
@@ -205,6 +210,11 @@ export async function stampTrackFilingUses(args: {
       workspaceId: sessionWorkspaceId,
       userId: args.userId,
     });
+    if (res.linked && res.linkId && args.receiptId) {
+      const { recordTrackFilingLink } =
+        await import("../proposals/stamp-materialized.js");
+      await recordTrackFilingLink(args.receiptId, res.linkId);
+    }
     return res.linked;
   } catch (err) {
     logger.warn(

@@ -211,6 +211,7 @@ import {
   resolveRunChoice,
   handedToLine,
 } from "../services/playbooks/run-playbook.js";
+import { runGoalFilingLine } from "../services/playbooks/run-goal-filing.js";
 import {
   alreadyRunningMessage,
   findLiveRunOfGoalCriteria,
@@ -4120,6 +4121,8 @@ export const playbooksRouter = router({
       });
       const { run, session, parentLink, skipped, held, heldBecause, handedTo } =
         started;
+      const goalFiling =
+        "goalFiling" in started ? started.goalFiling : undefined;
 
       // A live run was found by the spine (the read above raced it, or a
       // concurrent start won the insert): nothing started, the live run is
@@ -4181,11 +4184,13 @@ export const playbooksRouter = router({
           message:
             "Playbook run created as a draft. It belongs to the person and does not start until they accept it in their sessions." +
             (heldBecause ? ` ${PRE_APPROVAL_HELD_LINE[heldBecause]}` : "") +
-            handedToLine(handedTo),
+            handedToLine(handedTo) +
+            runGoalFilingLine(goalFiling),
           proposalId: null as string | null,
           ...(goalCriteriaLine ? { goalCriteria: goalCriteriaLine } : {}),
           ...(parentLink ? { parentLink } : {}),
           ...(handedTo ? { handedTo } : {}),
+          ...(goalFiling ? { goalFiling } : {}),
           ...(runnerOffer ? { runnerOffer } : {}),
         };
       }
@@ -4194,11 +4199,17 @@ export const playbooksRouter = router({
         run,
         session,
         status: "running" as const,
-        message: "Playbook run started" + handedToLine(handedTo),
+        message:
+          "Playbook run started" +
+          handedToLine(handedTo) +
+          (goalFiling
+            ? `${handedTo ? "" : "."}${runGoalFilingLine(goalFiling)}`
+            : ""),
         proposalId: null as string | null,
         ...(goalCriteriaLine ? { goalCriteria: goalCriteriaLine } : {}),
         ...(parentLink ? { parentLink } : {}),
         ...(handedTo ? { handedTo } : {}),
+        ...(goalFiling ? { goalFiling } : {}),
         ...(runnerOffer ? { runnerOffer } : {}),
       };
     }),

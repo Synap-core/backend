@@ -10,17 +10,14 @@
  * artifacts) — so such an update is never stamped and revert says it cannot be
  * undone.
  *
- * A GOAL (track) filing is undoable only when it writes no `uses` stamp
- * (founder D1 + wave lead decision a', 2026-10-29): filing a session that sits
- * in a space other than the goal's project home stamps `project --uses-->
- * space` (`stampTrackFilingUses`), and an Undo cannot take that index edge
- * back, so that filing stays unundoable. A session in no space, or in the
- * project's home space, writes no stamp: its filing is the `trackId` /
- * `trackStage` columns (and `projectId` when the session had none), which the
- * row patch restores exactly. The caller says which case it is
- * (`trackFilingWithoutUses`, decided by {@link trackFilingStampsUses});
- * without that word a track filing is never undoable — the executor and the
- * pending-row prediction never pass it.
+ * A GOAL (track) filing is undoable wherever the session sits. Its columns are
+ * `trackId` / `trackStage` (and `projectId` when the session had none), which
+ * the row patch restores. Filing a session that sits in a space other than the
+ * goal's project home also stamps `project --uses--> space`
+ * (`stampTrackFilingUses`): when THIS filing wrote that edge, the door records
+ * its id on the same receipt ({@link recordTrackFilingLink},
+ * `stamp-materialized.ts`) and the Undo takes it back, unless something else
+ * needs it since (`safe-revert.ts`).
  *
  * ALLOWLIST, fail-closed: a key this file does not name makes the update
  * unundoable, so a field added to the session update later can never be
@@ -45,7 +42,7 @@ const PLAIN_UNDO_COLUMNS = [
   "criteria",
 ] as const;
 
-/** A goal filing's columns: restored only for a filing with no `uses` stamp. */
+/** A goal filing's columns. */
 const TRACK_FILING_UNDO_COLUMNS = ["trackId", "trackStage"] as const;
 
 /** The session columns an Undo restores (the `row_patch` allowlist). */
@@ -61,17 +58,21 @@ export type SessionUndoColumn = (typeof SESSION_UNDO_COLUMNS)[number];
  * undoable: the columns, plus identity and display keys that change nothing.
  * `goal` rides the payload only when the caller changes it, and
  * `previousGoal` is the goal at filing time that the executor compares
- * against (`session-update-goal.ts`). `sessionName` is display-only. Neither
+ * against (`session-update-goal.ts`). The `...Name` keys are display-only. Neither
  * is written to the row. The stamp records only the columns that actually
  * changed.
  */
 const UNDOABLE_KEYS: ReadonlySet<string> = new Set<string>([
   ...PLAIN_UNDO_COLUMNS,
+  ...TRACK_FILING_UNDO_COLUMNS,
   "id",
   "sessionId",
   "userId",
   "agentUserId",
   "projectName",
+  "trackName",
+  "stageName",
+  "trackProjectName",
   "sessionName",
   "previousGoal",
   // The open sub-sessions a filing carries (`session-tree-filing.ts`): each
@@ -83,32 +84,18 @@ const UNDOABLE_KEYS: ReadonlySet<string> = new Set<string>([
   "expectedStage",
 ]);
 
-const TRACK_FILING_KEYS: ReadonlySet<string> = new Set<string>(
-  TRACK_FILING_UNDO_COLUMNS
-);
-
 /** True when every defined key of `patch` is one an Undo can restore or ignore. */
-export function isUndoableSessionPatch(
-  patch: object,
-  opts: {
-    /** The patch's goal filing writes no `uses` stamp ({@link trackFilingStampsUses}). */
-    trackFilingWithoutUses?: boolean;
-  } = {}
-): boolean {
+export function isUndoableSessionPatch(patch: object): boolean {
   return Object.entries(patch).every(
-    ([key, value]) =>
-      value === undefined ||
-      UNDOABLE_KEYS.has(key) ||
-      (opts.trackFilingWithoutUses === true && TRACK_FILING_KEYS.has(key))
+    ([key, value]) => value === undefined || UNDOABLE_KEYS.has(key)
   );
 }
 
 /**
  * Would filing a session in `sessionWorkspaceId` into this goal stamp
  * `project --uses--> space`? The ONE condition `stampTrackFilingUses` writes
- * under, and what decides whether the filing can be undone (above) and so
- * whether an agent's own filing may be applied on a receipt
- * (`own-organise.ts`). An unfile stamps nothing.
+ * under, and what decides whether an agent's own filing may be applied on a
+ * receipt (`own-organise.ts`). An unfile stamps nothing.
  */
 export function trackFilingStampsUses(
   filing: {
