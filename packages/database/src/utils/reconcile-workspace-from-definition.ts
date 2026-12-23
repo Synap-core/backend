@@ -1602,9 +1602,8 @@ export async function reconcileWorkspaceFromDefinition(
           const optionsChanged =
             !!mergedOptions &&
             stableStringify(mergedOptions) !==
-              stableStringify(
-                normalizeEnumOptions(liveConstraints?.enumOptions) ?? null
-              );
+              // A plain list of keys reads as options that say nothing more.
+              stableStringify(liveOptions ?? null);
           if (tplEnum && tplEnum.length) {
             const merged = (
               mergedOptions ??
