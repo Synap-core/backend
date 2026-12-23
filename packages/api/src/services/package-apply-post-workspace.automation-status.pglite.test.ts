@@ -93,6 +93,7 @@ import { previewSpaceTemplateUpdate } from "./package-updates/space-update-previ
 import { spaceUpdatePreviewRows } from "./package-updates/space-update-preview-rows.js";
 import {
   failedItemLines,
+  leftOutLines,
   postWorkspaceLayersConverged,
 } from "./capabilities/install-layers.js";
 import { RUNS_THEIRS } from "./automations/template-automation-row.js";
@@ -395,29 +396,19 @@ describe("a template re-apply keeps an existing automation's status", () => {
     it.each(AUTOMATION_DOORS)(
       "an apply that stops half way: one taken away (%s) before the second yes stays away",
       async (door) => {
-        // The second one stops the whole apply, once the first is written.
-        const second = {
-          ...automation(2),
-          key: "pack.second",
-          name: "Second",
-          get metadata(): undefined {
-            throw new Error("the pod stopped here");
-          },
-        };
-        const both = (last: unknown) =>
-          applyPackagePostWorkspace({
-            workspaceId: WS,
-            userId: PERSON,
-            body: {
-              automations: [automation(1), last],
-              _meta: { slug: "acme/pack" },
-            } as never,
-          });
-        await expect(both(second)).rejects.toThrow(/stopped here/);
+        // The pod stops once the automations are written, before it records
+        // that all of them are.
+        await h.client!.exec(
+          `create function trial_stop() returns trigger language plpgsql as $$ begin raise exception 'the pod stopped here'; end $$;
+           create trigger trial_stop before update on workspaces for each row
+             when ((new.settings #> '{templateGiven,acme/pack,given}') ? 'automations:') execute function trial_stop()`
+        );
+        await expect(install(1)).rejects.toThrow();
         expect(await names()).toEqual(["Digest"]);
         await removeAutomations(PERSON, door);
-        await both({ ...automation(1), key: "pack.second", name: "Second" });
-        expect(await names()).toEqual(["Second"]);
+        await h.client!.exec(`drop trigger trial_stop on workspaces`);
+        await install(1);
+        expect(await names()).toEqual([]);
       }
     );
 
@@ -513,6 +504,49 @@ describe("a template re-apply keeps an existing automation's status", () => {
         { status: "created" },
       ]);
     });
+
+    it.each(AUTOMATION_DOORS)(
+      "a button on an automation the person took away (%s) is left out and named, and the rest arrives",
+      async (door) => {
+        const send = () =>
+          applyPackagePostWorkspace({
+            workspaceId: WS,
+            userId: PERSON,
+            body: {
+              automations: [automation(1)],
+              actionPlacements: [
+                {
+                  profileSlug: "deal",
+                  surface: "entity-detail",
+                  kind: "automation",
+                  ref: "Digest",
+                  label: "Send it",
+                },
+              ],
+              skills: ["system/none/none"],
+              _meta: { slug: "acme/pack" },
+            } as never,
+          });
+        expect((await send()).buttons).toBeUndefined();
+        await removeAutomations(PERSON, door);
+        const bag = await send();
+        expect(bag.buttons).toEqual([
+          {
+            name: "Send it",
+            status: "kept",
+            message:
+              door === "archive"
+                ? "its automation is archived"
+                : "its automation was deleted",
+          },
+        ]);
+        expect(leftOutLines(bag)).toEqual([
+          expect.stringMatching(/^Button "Send it" left out: its automation/),
+        ]);
+        // What comes after the buttons still ran.
+        expect(bag).toHaveProperty("skills");
+      }
+    );
 
     it("one that cannot be created is named in the result, with why", async () => {
       const bag = await install("Nowhere");
