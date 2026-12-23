@@ -972,7 +972,14 @@ describe("stage workers (work model L4)", () => {
   });
 
   /** What `workers.enable` writes for a project: the worker namespace. */
-  async function enableForProject(projectId: string) {
+  const enableForProject = (projectId: string) =>
+    enableFor({ projectId }, { projectId });
+  const enableForSession = (sessionId: string) =>
+    enableFor({ projectId: null, parentSessionId: sessionId }, { sessionId });
+  async function enableFor(
+    scope: { projectId: string | null; parentSessionId?: string },
+    filing: { projectId?: string; sessionId?: string }
+  ) {
     const decl = activatorRuleDecl({
       activator: TWO[1] as never,
       playbookId: PB,
@@ -980,18 +987,22 @@ describe("stage workers (work model L4)", () => {
       profileSlug: "post",
       statusProperty: "post-status",
       subject: { profileKind: "kind", lifecycleProperty: null },
-      scope: { projectId },
+      scope,
     }) as { key: string; intent: string; sentence: unknown };
     await createRuleGoverned({
       userId: "user-1",
       intent: decl.intent,
-      scope: { kind: "workspace", workspaceId: "ws-1", projectId },
+      scope: {
+        kind: "workspace",
+        workspaceId: "ws-1",
+        ...(scope.projectId ? { projectId: scope.projectId } : {}),
+      },
       sentence: decl.sentence,
       seed: {
         template: workerSeedTemplate(PB),
         key: workerEnablementKey({
           activatorKey: "enters_status:published",
-          projectId,
+          ...filing,
         }),
         hash: templateRuleHash(decl),
       },
@@ -1060,6 +1071,75 @@ describe("stage workers (work model L4)", () => {
       reason: "disabled by a person — left off",
     });
     expect((rule.metadata.rule as Row).draft).toBe(true);
+  });
+
+  describe.each([
+    ["project", () => enableForProject("proj-1"), "@project:proj-1"],
+    ["session", () => enableForSession("sess-1"), "@session:sess-1"],
+  ])("a %s enablement at a pod start", (_scope, enable, suffix) => {
+    const start = () =>
+      applyPlaybookActivators({
+        playbookId: PB,
+        userId: "user-1",
+        atStart: true,
+      });
+    /** What the pass said of the enablement, and whether it wrote its rule. */
+    const outcomeOf = async (
+      pass: () => ReturnType<typeof run>,
+      id: string
+    ) => {
+      vi.mocked(updateRuleGoverned).mockClear();
+      const { outcomes } = await pass();
+      return {
+        status: outcomes.find(
+          (o) => o.key === `enters_status:published${suffix}`
+        )?.status,
+        written: vi
+          .mocked(updateRuleGoverned)
+          .mock.calls.some(([c]) => c.ruleId === id),
+      };
+    };
+    beforeEach(() => {
+      compiled.asCompiled = true;
+    });
+
+    it("one this module had switched off is not switched back on", async () => {
+      setPlaybook(TWO);
+      await run();
+      const rule = await enable();
+      setPlaybook([TWO[0]]);
+      await run();
+      expect((rule.metadata.rule as Row).draft).toBe(true);
+
+      setPlaybook(TWO);
+      expect(await outcomeOf(start, rule.id)).toEqual({
+        status: "held",
+        written: false,
+      });
+      expect((rule.metadata.rule as Row).draft).toBe(true);
+      expect(await outcomeOf(run, rule.id)).toEqual({
+        status: "reactivated",
+        written: true,
+      });
+    });
+
+    it("one whose automation a person deleted or changed is not recompiled; an untouched one is", async () => {
+      setPlaybook(TWO);
+      await run();
+      const rule = await enable();
+      setPlaybook([TWO[0], { ...TWO[1], mode: "propose" }]);
+
+      compiled.asCompiled = false;
+      expect(await outcomeOf(start, rule.id)).toEqual({
+        status: "held",
+        written: false,
+      });
+      compiled.asCompiled = true;
+      expect(await outcomeOf(start, rule.id)).toEqual({
+        status: "updated",
+        written: true,
+      });
+    });
   });
 });
 
