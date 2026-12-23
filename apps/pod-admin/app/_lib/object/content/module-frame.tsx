@@ -101,7 +101,7 @@ import {
   type FrameRead,
   type FrameSurface,
 } from "./frame-read-door";
-import { heldPagesFilter, notePageStart } from "./page-starts";
+import type { PageStarts } from "./page-starts";
 import { useFrameLinkDoor } from "./frame-link-door";
 import { useFrameHotkeyDoor, useFrameHotkeys } from "./frame-hotkey-door";
 import { useFrameModuleDoor } from "./frame-module-door";
@@ -283,13 +283,11 @@ export function createModuleFrameHost(options: {
    */
   pageInit?: CellFramePageInit | null;
   /**
-   * The HTML pages this browser does not start by itself on a board, and
-   * where the board's notes of a page's start go (`page-starts.ts`).
+   * The HTML pages this browser does not start by itself, and where the notes
+   * of a page's start go: ONLY for Synap's own board (`keepsPageStarts`).
+   * Absent: the frame is told of none and its notes go nowhere.
    */
-  pageStarts?: {
-    held: () => Record<string, unknown>;
-    note: (meta: unknown) => void;
-  };
+  pageStarts?: PageStarts;
   /**
    * What the frame is about (frame contract v3): its fields ride `synap:init`
    * and answer `SynapWidget.context()`. A failed read answers its error;
@@ -1105,6 +1103,7 @@ export function ModuleFrame({
   readOnly = false,
   bundleSlug,
   pageInit,
+  pageStarts,
   narrow,
 }: {
   code: string;
@@ -1185,6 +1184,8 @@ export function ModuleFrame({
   readOnly?: boolean;
   /** A page cell's place, for its init (`createModuleFrameHost`). */
   pageInit?: CellFramePageInit | null;
+  /** Synap's own board only (`createModuleFrameHost`); a stable value. */
+  pageStarts?: PageStarts;
   /**
    * The host's search and stage filter on the view it draws (frame contract
    * 54). Kept OUT of the frame's identity: a change is posted to the running
@@ -1383,10 +1384,7 @@ export function ModuleFrame({
       theme: () => themeRef.current,
       locale: () => localeRef.current,
       narrow: () => narrowRef.current,
-      pageStarts: {
-        held: () => heldPagesFilter(),
-        note: (meta) => notePageStart(meta),
-      },
+      ...(pageStarts ? { pageStarts } : {}),
       context: {
         value: frameContext.state === "ready" ? frameContext.context : null,
         answer: frameContextAnswer(frameContext),
@@ -1459,6 +1457,7 @@ export function ModuleFrame({
     readSurfaceKey,
     readOnly,
     pageInitKey,
+    pageStarts,
   ]);
 
   // A fresh start of the same cell: a new run of the frame.

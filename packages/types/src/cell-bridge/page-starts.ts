@@ -4,9 +4,12 @@
  * endless loop stops the board, and would again on every opening.
  *
  * The board says which page it starts and, once that page answered, that it
- * did (`synap:context-update` meta, no new message). The host keeps the ones
- * that never answered in the reader's own browser, and hands them to the next
- * run as its filter `heldPages`: the board shows those as a still card.
+ * did (`synap:context-update` meta, no new message). The host counts the
+ * starts that were never answered, per person, in the reader's own browser.
+ * One is not a freeze: the tab may have been closed or reloaded meanwhile. Two
+ * in a row hold the page: the next run is handed it as the filter `heldPages`
+ * and the board shows it as a still card. One answer forgets it, and so do 30
+ * days.
  *
  * A note only ever keeps a page from starting by itself: it gives no access
  * and reads nothing. Pure.
@@ -41,18 +44,62 @@ export function parsePageStart(meta: unknown): PageStartNote | null {
     : null;
 }
 
-/** The held pages after one note, newest last. */
-export function heldPagesAfter(
-  held: readonly string[],
-  note: PageStartNote
-): string[] {
-  const rest = held.filter((id) => id !== note.page);
-  return note.state === "answered"
-    ? rest
-    : [...rest, note.page].slice(-HELD_PAGES_MAX);
+/** Starts never answered, in a row, before a page is held. */
+export const PAGE_HELD_AFTER = 2;
+/** How long a start that was never answered is remembered. */
+export const PAGE_STARTS_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** Per page: its starts never answered in a row, and when the last one was. */
+export type PageStartMemory = Record<
+  string,
+  { unanswered: number; at: number }
+>;
+
+/** What storage holds, checked: anything malformed or too old is dropped. */
+export function readPageStarts(value: unknown, now: number): PageStartMemory {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value as Record<string, Record<string, unknown> | null>)
+      .flatMap(([page, entry]) => {
+        const unanswered = entry?.unanswered;
+        const at = entry?.at;
+        return UUID.test(page) &&
+          typeof unanswered === "number" &&
+          typeof at === "number" &&
+          now - at < PAGE_STARTS_KEEP_MS
+          ? [[page, { unanswered, at }] as const]
+          : [];
+      })
+      .sort((a, b) => a[1].at - b[1].at)
+      .slice(-HELD_PAGES_MAX)
+  );
 }
 
-/** A list of page ids from storage or a filter; anything else is no page. */
+/** The memory after one note. */
+export function pageStartsAfter(
+  memory: PageStartMemory,
+  note: PageStartNote,
+  now: number
+): PageStartMemory {
+  const { [note.page]: before, ...rest } = memory;
+  if (note.state === "answered") return rest;
+  return readPageStarts(
+    {
+      ...rest,
+      [note.page]: { unanswered: (before?.unanswered ?? 0) + 1, at: now },
+    },
+    now
+  );
+}
+
+/** The pages not to start by themselves. */
+export function heldPagesOf(memory: PageStartMemory): string[] {
+  return Object.keys(memory).filter(
+    (page) => memory[page]!.unanswered >= PAGE_HELD_AFTER
+  );
+}
+
+/** The filter's list of page ids; anything else is no page. */
 export function readHeldPages(value: unknown): string[] {
   return Array.isArray(value)
     ? value

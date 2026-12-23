@@ -2,40 +2,69 @@
 import { describe, expect, it } from "vitest";
 import {
   HELD_PAGES_MAX,
-  heldPagesAfter,
+  PAGE_STARTS_KEEP_MS,
+  heldPagesOf,
   pageStartMeta,
+  pageStartsAfter,
   parsePageStart,
   readHeldPages,
+  readPageStarts,
+  type PageStartMemory,
 } from "./index.js";
 
 const id = (n: number) =>
   `${String(n).padStart(8, "0")}-1111-4111-8111-111111111111`;
+const NOW = 1_800_000_000_000;
 
-describe("a page that never answered is held", () => {
-  it("starting holds it, answering lets it go: one clean run is enough", () => {
-    let held: string[] = [];
-    const say = (n: number, state: "starting" | "answered") => {
-      held = heldPagesAfter(
-        held,
-        parsePageStart(pageStartMeta({ page: id(n), state }))!
-      );
-    };
-    say(1, "starting");
-    say(1, "answered");
-    say(2, "starting");
-    expect(held).toEqual([id(2)]);
-    say(2, "starting");
-    expect(held).toEqual([id(2)]);
-    say(2, "answered");
-    expect(held).toEqual([]);
+function memory() {
+  let held: PageStartMemory = {};
+  return {
+    say(n: number, state: "starting" | "answered", at = NOW) {
+      const note = parsePageStart(pageStartMeta({ page: id(n), state }))!;
+      held = pageStartsAfter(held, note, at);
+    },
+    held: () => heldPagesOf(held),
+    all: () => held,
+  };
+}
+
+describe("a page that keeps not answering is held", () => {
+  it("one unanswered start is no freeze (a closed tab), two in a row are", () => {
+    const m = memory();
+    m.say(1, "starting");
+    expect(m.held()).toEqual([]);
+    m.say(1, "starting");
+    expect(m.held()).toEqual([id(1)]);
+  });
+
+  it("an answer in between starts the count again, and one lets a held page go", () => {
+    const m = memory();
+    m.say(1, "starting");
+    m.say(1, "answered");
+    m.say(1, "starting");
+    expect(m.held()).toEqual([]);
+    m.say(1, "starting");
+    m.say(1, "answered");
+    expect(m.all()).toEqual({});
+  });
+
+  it("is forgotten after 30 days", () => {
+    const m = memory();
+    m.say(1, "starting");
+    m.say(1, "starting");
+    const kept = JSON.parse(JSON.stringify(m.all()));
+    const late = NOW + PAGE_STARTS_KEEP_MS;
+    expect(heldPagesOf(readPageStarts(kept, late - 1))).toEqual([id(1)]);
+    expect(readPageStarts(kept, late)).toEqual({});
   });
 
   it("keeps the newest only, so a browser never fills up", () => {
-    let held: string[] = [];
+    const m = memory();
     for (let n = 0; n < HELD_PAGES_MAX + 5; n += 1)
-      held = heldPagesAfter(held, { page: id(n), state: "starting" });
-    expect(held).toHaveLength(HELD_PAGES_MAX);
-    expect(held.at(-1)).toBe(id(HELD_PAGES_MAX + 4));
+      m.say(n, "starting", NOW + n);
+    expect(Object.keys(m.all())).toHaveLength(HELD_PAGES_MAX);
+    expect(m.all()[id(0)]).toBeUndefined();
+    expect(m.all()[id(HELD_PAGES_MAX + 4)]).toBeDefined();
   });
 
   it("anything that is not a page's id and a known state is no note", () => {
@@ -48,6 +77,13 @@ describe("a page that never answered is held", () => {
     ])
       expect(parsePageStart(meta)).toBeNull();
     expect(readHeldPages([id(1), 4, "x", null])).toEqual([id(1)]);
-    expect(readHeldPages({ 0: id(1) })).toEqual([]);
+    for (const stored of [
+      null,
+      [id(1)],
+      { x: { unanswered: 2, at: NOW } },
+      { [id(1)]: null },
+      { [id(1)]: { unanswered: "2", at: NOW } },
+    ])
+      expect(readPageStarts(stored, NOW)).toEqual({});
   });
 });

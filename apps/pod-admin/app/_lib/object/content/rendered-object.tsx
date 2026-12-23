@@ -46,7 +46,7 @@
  * as it is where the change belongs.
  */
 
-import { useMemo, type ReactNode } from "react";
+import { useMemo, type ComponentProps, type ReactNode } from "react";
 import { Button } from "@heroui/react";
 import type {
   AttachedSurfaceRef,
@@ -76,6 +76,8 @@ import {
   type ModuleCellSource,
 } from "./markdown-model";
 import { HtmlFrame, NotRun } from "./html-frame";
+import { keepsPageStarts, pageStartsOf, type PageStarts } from "./page-starts";
+import { trpc } from "../../../../lib/trpc";
 import { humanizeBytes } from "../../../../lib/format";
 import { moduleFrameAnchor } from "./use-frame-context";
 import {
@@ -240,6 +242,7 @@ export function ModuleCell({
   local,
   bundleSlug,
   pageInit,
+  pageStarts,
   narrow,
 }: {
   source: ModuleCellSource;
@@ -300,6 +303,8 @@ export function ModuleCell({
   bundleSlug?: string;
   /** A page cell's place, for its init (`ModuleFrame`). */
   pageInit?: CellFramePageInit | null;
+  /** Synap's own board only (`page-starts.ts`). */
+  pageStarts?: PageStarts;
   /** The host's search and stage filter (`ModuleFrame`): not part of the frame's key. */
   narrow?: CellFrameViewNarrow | null;
 }) {
@@ -368,10 +373,37 @@ export function ModuleCell({
           readOnly={localHost.readOnly}
           {...(!local && bundleSlug ? { bundleSlug } : {})}
           {...(pageInit ? { pageInit } : {})}
+          {...(pageStarts ? { pageStarts } : {})}
           {...(narrow ? { narrow } : {})}
         />
       );
   }
+}
+
+/**
+ * Synap's own board: a `ModuleCell` whose frame keeps the notes of its pages'
+ * starts for the person reading (`page-starts.ts`). It waits to know who that
+ * is; when that read fails the board runs without the notes.
+ */
+function BoardCell(props: ComponentProps<typeof ModuleCell>) {
+  const me = trpc.users.me.useQuery(undefined, { staleTime: 300_000 });
+  const userId = me.data?.id;
+  const pageStarts = useMemo(
+    () => (userId ? pageStartsOf(userId) : undefined),
+    [userId]
+  );
+  if (me.isLoading)
+    return (
+      <>
+        {props.cover ?? (
+          <RendererSkeleton
+            fill={props.fill}
+            subject={props.subject ?? "cell"}
+          />
+        )}
+      </>
+    );
+  return <ModuleCell {...props} {...(pageStarts ? { pageStarts } : {})} />;
 }
 
 /**
@@ -585,9 +617,17 @@ export function CellByKey({
     );
   }
   if (!source) return <>{fallback}</>;
+  const Cell = keepsPageStarts({
+    cellKey,
+    row: query.data,
+    review: !!review,
+    local: !!query.local,
+  })
+    ? BoardCell
+    : ModuleCell;
   return (
     <div className="flex flex-col gap-2">
-      <ModuleCell
+      <Cell
         source={source}
         identity={{ ...identity, typeKey: cellKey }}
         workspaceId={workspaceId}

@@ -901,9 +901,14 @@ export {
 export {
   HELD_PAGES_FILTER,
   HELD_PAGES_MAX,
-  heldPagesAfter,
+  PAGE_HELD_AFTER,
+  PAGE_STARTS_KEEP_MS,
+  heldPagesOf,
   pageStartMeta,
+  pageStartsAfter,
   parsePageStart,
   readHeldPages,
+  readPageStarts,
+  type PageStartMemory,
   type PageStartNote,
 } from "./page-starts.js";

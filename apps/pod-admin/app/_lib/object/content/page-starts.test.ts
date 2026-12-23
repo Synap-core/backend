@@ -1,14 +1,23 @@
 /**
- * A page that never answered on a board is held at the next opening, through
- * the REAL frame host: the board's note goes in with `synap:context-update`,
- * and the next frame's `synap:init` carries it as the filter `heldPages`.
+ * Pages held in this browser: who keeps notes (Synap's own installed board and
+ * no other cell), for whom (one person's record is not another's), after what
+ * (two unanswered starts in a row, never one), and through the REAL frame
+ * host: the note goes in with `synap:context-update`, the next frame's
+ * `synap:init` carries the filter `heldPages`. A frame given no part in it is
+ * told of no page and changes none.
  */
 import { describe, expect, it } from "vitest";
-import { PAGE_STARTS_KEY, heldPagesFilter, notePageStart } from "./page-starts";
+import {
+  BOARD_CELL_KEY,
+  keepsPageStarts,
+  pageStartsKey,
+  pageStartsOf,
+  type PageStarts,
+} from "./page-starts";
 import { createModuleFrameHost } from "./module-frame";
 
 const PAGE = "11111111-1111-4111-8111-111111111111";
-const OTHER = "22222222-2222-4222-8222-222222222222";
+const DAY = 24 * 60 * 60 * 1000;
 
 function memory() {
   const items = new Map<string, string>();
@@ -19,47 +28,80 @@ function memory() {
     removeItem: (k: string) => void items.delete(k),
   };
 }
-const starting = (page: string) => ({ pageStart: { page, state: "starting" } });
-const answered = (page: string) => ({ pageStart: { page, state: "answered" } });
+const starting = { pageStart: { page: PAGE, state: "starting" } };
+const answered = { pageStart: { page: PAGE, state: "answered" } };
 
-describe("pages held in this browser", () => {
-  it("a start is kept until the page answered; other meta changes nothing", () => {
+describe("who keeps notes", () => {
+  const board = {
+    cellKey: BOARD_CELL_KEY,
+    row: { trustLevel: "installed" },
+    review: false,
+    local: false,
+  };
+  it("Synap's own board, as installed", () => {
+    expect(keepsPageStarts(board)).toBe(true);
+  });
+  it("no other cell, none in review, none whose code changed after its install, no local pack", () => {
+    for (const other of [
+      { ...board, cellKey: "cell:acme:whiteboard" },
+      { ...board, cellKey: "cell:synap-renderers:document" },
+      { ...board, row: { trustLevel: "generated" } },
+      { ...board, row: undefined },
+      { ...board, review: true },
+      { ...board, local: true },
+    ])
+      expect(keepsPageStarts(other)).toBe(false);
+  });
+});
+
+describe("one person's record", () => {
+  it("two people on one browser do not share it", () => {
     const store = memory();
-    notePageStart(starting(PAGE), store);
-    notePageStart({ mapSelection: null }, store);
-    expect(heldPagesFilter(store)).toEqual({ heldPages: [PAGE] });
-    notePageStart(starting(OTHER), store);
-    notePageStart(answered(OTHER), store);
-    expect(heldPagesFilter(store)).toEqual({ heldPages: [PAGE] });
-    notePageStart(answered(PAGE), store);
-    expect(heldPagesFilter(store)).toEqual({});
-    expect(store.items.has(PAGE_STARTS_KEY)).toBe(false);
+    const marie = pageStartsOf("marie", store);
+    marie.note(starting);
+    marie.note(starting);
+    expect(marie.held()).toEqual({ heldPages: [PAGE] });
+    const paul = pageStartsOf("paul", store);
+    expect(paul.held()).toEqual({});
+    paul.note(answered);
+    expect(marie.held()).toEqual({ heldPages: [PAGE] });
   });
 
-  it("a broken or missing storage holds nothing, and never throws", () => {
+  it("is forgotten after 30 days", () => {
     const store = memory();
-    store.setItem(PAGE_STARTS_KEY, "{not json");
-    expect(heldPagesFilter(store)).toEqual({});
-    expect(heldPagesFilter(null)).toEqual({});
-    expect(() => notePageStart(starting(PAGE), null)).not.toThrow();
+    let now = 1_800_000_000_000;
+    const marie = pageStartsOf("marie", store, () => now);
+    marie.note(starting);
+    marie.note(starting);
+    now += 29 * DAY;
+    expect(marie.held()).toEqual({ heldPages: [PAGE] });
+    now += DAY;
+    expect(marie.held()).toEqual({});
+  });
+
+  it("other meta changes nothing; a broken or missing storage holds nothing and never throws", () => {
+    const store = memory();
+    pageStartsOf("marie", store).note({ mapSelection: null });
+    expect(store.items.size).toBe(0);
+    store.setItem(pageStartsKey("marie"), "{not json");
+    expect(pageStartsOf("marie", store).held()).toEqual({});
+    expect(pageStartsOf("marie", null).held()).toEqual({});
+    expect(() => pageStartsOf("marie", null).note(starting)).not.toThrow();
   });
 });
 
 describe("the frame host carries it", () => {
-  /** One run of a board's frame: what its init carried, and a way to post. */
-  async function run(store: ReturnType<typeof memory>) {
+  /** One run of a frame: what its init carried, and a way to post. */
+  async function run(pageStarts?: PageStarts) {
     const posted: Array<Record<string, unknown>> = [];
     const frame = { postMessage: () => {} };
     const host = createModuleFrameHost({
       frameWindow: () => frame,
       client: {} as never,
       lens: { workspaceId: "w1" },
-      identity: { typeKey: "cell:synap-renderers:whiteboard", viewId: "v1" },
+      identity: { typeKey: BOARD_CELL_KEY, viewId: "v1" },
       theme: () => "dark",
-      pageStarts: {
-        held: () => heldPagesFilter(store),
-        note: (meta) => notePageStart(meta, store),
-      },
+      ...(pageStarts ? { pageStarts } : {}),
     });
     const send = (data: unknown, ports: unknown[] = []) =>
       host({ source: frame, origin: "null", data, ports });
@@ -76,16 +118,29 @@ describe("the frame host carries it", () => {
     };
   }
 
-  it("held at the next run when it never answered, free after one clean run", async () => {
+  it("a tab closed during a start accuses nobody; two unanswered in a row hold the page; one clean run frees it", async () => {
+    const marie = pageStartsOf("marie", memory());
+    const first = await run(marie);
+    await first.say(starting);
+    // The tab went, or the board stopped: nothing more came.
+    const second = await run(marie);
+    expect(second.held).toEqual([]);
+    await second.say(starting);
+    const third = await run(marie);
+    expect(third.held).toEqual([PAGE]);
+    await third.say(starting);
+    await third.say(answered);
+    expect((await run(marie)).held).toEqual([]);
+  });
+
+  it("a frame with no part in it is told of no page, and its notes go nowhere", async () => {
     const store = memory();
-    const first = await run(store);
-    expect(first.held).toEqual([]);
-    await first.say(starting(PAGE));
-    // The board stopped here: nothing more came.
-    const second = await run(store);
-    expect(second.held).toEqual([PAGE]);
-    await second.say(starting(PAGE));
-    await second.say(answered(PAGE));
-    expect((await run(store)).held).toEqual([]);
+    const marie = pageStartsOf("marie", store);
+    marie.note(starting);
+    marie.note(starting);
+    const other = await run();
+    expect(other.held).toEqual([]);
+    await other.say(answered);
+    expect(marie.held()).toEqual({ heldPages: [PAGE] });
   });
 });
