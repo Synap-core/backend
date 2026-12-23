@@ -182,7 +182,7 @@ async function agentEdits(documentId: string, find: string, replace: string) {
       userId: USER,
       agentUserId: AGENT,
       documentId,
-      ops: [{ op: "replace_text", find, replace }],
+      ops: [{ op: "replace_text", old: find, new: replace }],
     })
   );
 }
