@@ -6472,6 +6472,17 @@ export interface WorkspaceSettings {
 	 */
 	template?: TemplateState;
 	/**
+	 * What each template or extension gave the space, by package slug
+	 * (`utils/template-given.ts`, @synap/database, its one writer). `given`: item
+	 * key to a state's label, "" for anything else. `unsure`: declared by the
+	 * template and not on a space older than the record, so nobody can tell new
+	 * from removed. Server-owned.
+	 */
+	templateGiven?: Record<string, {
+		given: Record<string, string>;
+		unsure: string[];
+	}>;
+	/**
 	 * Synap's defaults on this space (`template-apply/base-defaults.ts`, its one
 	 * writer): the version accepted (`null` = one waits, none was recorded) and
 	 * the names of what the space was given, so one a person removed is never
@@ -18316,6 +18327,33 @@ export interface PropertyRelationResolutionReport {
 		reason: PropertyRelationRefusedReason;
 	}>;
 }
+/**
+ * Why a pass left an item the template declares and the space does not hold:
+ *   removed — the template gave it, so a person removed it;
+ *   unsure  — the space is older than the record: new or removed, not known;
+ *   waits   — new, and only an update a person accepts brings it;
+ *   access  — it exists elsewhere on the pod, and using it here would widen
+ *             who reaches it.
+ */
+export type TemplateItemLeft = "access" | "removed" | "unsure" | "waits";
+/**
+ * One pass's reading: what the space held before it, what the pass added
+ * (would add, in a dry run) and what it left. The value is a state's label, ""
+ * for anything else and for a label that is not the template's.
+ */
+export interface TemplateItemsSeen {
+	held: Record<string, string>;
+	added: Record<string, string>;
+	left: Record<string, {
+		label: string;
+		why: TemplateItemLeft;
+	}>;
+	/** The template's views and the names it gave them before. */
+	views: ReadonlyArray<{
+		formerNames: readonly string[];
+		name: string;
+	}>;
+}
 export interface TemplatePropertyRolesReport {
 	declared: Array<{
 		profile: string;
@@ -18500,6 +18538,15 @@ export interface ReconcileReport {
 		 * keystone knowingly fails to dedup — surfaced, never silent.
 		 */
 		deferred: string[];
+		/**
+		 * Declared kinds and roles that exist on the pod and this space cannot
+		 * use, left that way (see `ReconcileOptions.accepted`). Absent = none.
+		 */
+		leftOut?: Array<{
+			name: string;
+			reason: "limited-to-a-space" | "not-in-this-space";
+			slug: string;
+		}>;
 		/**
 		 * Profiles whose `uiHints.presentation` this run wrote (new or changed),
 		 * through `setProfilePresentation`. Absent when none moved.
@@ -18703,6 +18750,15 @@ export interface ReconcileReport {
 		created: string[];
 		skipped: string[];
 	};
+	/** Held before this pass, added by it, and left with why. */
+	items: TemplateItemsSeen;
+	/** Changes to what the space holds that wait for a yes, one line each. */
+	waiting: string[];
+	/**
+	 * What an accepted pass brings or changes that no other list of this report
+	 * names, one line each: a dry run's are shown to the person before their yes.
+	 */
+	alsoChanged: string[];
 	/**
 	 * Relation defs seeded create-if-missing (keyed on `slug`), carrying full
 	 * metadata (description/isDirectional/uiHints). DISTINCT from `entityLinks`,
