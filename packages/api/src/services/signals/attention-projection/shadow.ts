@@ -8,7 +8,9 @@
  *      session leaves it unstamped, so the next tick retries.
  *   2. SWEEP, on every later tick: rows that move without a fact (a runner's
  *      liveness, the nobody-running window, the 7-day review-later fold).
- *      BOUND: every session with an open row, plus at most
+ *      BOUND: at most {@link SWEEP_OPEN_LIMIT} sessions with an open row, the
+ *      longest unprojected first (a bigger pod rolls through over several
+ *      ticks), plus at most
  *      {@link SWEEP_RECENT_LIMIT} unfinished sessions updated in the last
  *      {@link SWEEP_RECENT_DAYS} days or heard from a runner in the last day.
  *   3. COMPARE, per user: today's read (`signals.needsYou`, the router itself)
@@ -23,8 +25,10 @@
 import { createLogger } from "@synap-core/core";
 import {
   and,
+  asc,
   db,
   desc,
+  drizzleSql,
   eq,
   focusSessions,
   getDb,
@@ -55,6 +59,7 @@ const logger = createLogger({ module: "needs-you-shadow" });
 /** The pod setting that holds the last results. */
 export const NEEDS_YOU_SHADOW_SETTING = "needsYouShadow";
 
+export const SWEEP_OPEN_LIMIT = 500;
 export const SWEEP_RECENT_LIMIT = 300;
 /** One day past the 7-day review-later fold. */
 export const SWEEP_RECENT_DAYS = 8;
@@ -151,12 +156,30 @@ export async function backfillNeedsYouItems(): Promise<
   return { ...(await projectAll(ids)), users: users.length };
 }
 
+/** The open-row sessions longest unprojected, one past the cap. */
+async function stalestOpenSessions(limit: number): Promise<string[]> {
+  const rows = await db
+    .select({ sessionId: needsYouItems.sessionId })
+    .from(needsYouItems)
+    .where(
+      and(
+        isNull(needsYouItems.settledAt),
+        inArray(needsYouItems.kind, [...SESSION_KINDS])
+      )
+    )
+    .groupBy(needsYouItems.sessionId)
+    .orderBy(asc(drizzleSql`min(${needsYouItems.projectedAt})`))
+    .limit(limit + 1);
+  return rows.flatMap((r) => (r.sessionId ? [r.sessionId] : []));
+}
+
 export async function sweepNeedsYouItems(
-  now: Date = new Date()
-): Promise<ProjectionRun & { truncated: boolean }> {
+  now: Date = new Date(),
+  openLimit: number = SWEEP_OPEN_LIMIT
+): Promise<ProjectionRun & { truncated: boolean; openCapped: boolean }> {
   const since = (days: number) => new Date(now.getTime() - days * DAY_MS);
   const [open, recent, heard] = await Promise.all([
-    sessionsWithOpenRows(),
+    stalestOpenSessions(openLimit),
     db
       .select({ id: focusSessions.id })
       .from(focusSessions)
@@ -177,10 +200,28 @@ export async function sweepNeedsYouItems(
   const moved = [
     ...new Set([...heard, ...recent].flatMap((r) => (r.id ? [r.id] : []))),
   ];
-  return {
-    ...(await projectAll([...open, ...moved.slice(0, SWEEP_RECENT_LIMIT)])),
-    truncated: moved.length > SWEEP_RECENT_LIMIT,
-  };
+  const openCapped = open.length > openLimit;
+  if (openCapped)
+    logger.info({ cap: openLimit }, "needs_you.sweep_open_capped");
+  const taken = open.slice(0, openLimit);
+  const run = await projectAll([
+    ...taken,
+    ...moved.slice(0, SWEEP_RECENT_LIMIT),
+  ]);
+  // An unchanged (or failed) session writes nothing: stamp the ones taken, or
+  // the same ones would be the stalest at every tick.
+  if (taken.length > 0) {
+    await db
+      .update(needsYouItems)
+      .set({ projectedAt: new Date() })
+      .where(
+        and(
+          inArray(needsYouItems.sessionId, taken),
+          isNull(needsYouItems.settledAt)
+        )
+      );
+  }
+  return { ...run, truncated: moved.length > SWEEP_RECENT_LIMIT, openCapped };
 }
 
 /**
@@ -351,7 +392,7 @@ export interface NeedsYouShadowState {
   /** null = the next tick backfills. */
   backfilledAt?: string | null;
   backfill?: ProjectionRun & { users: number };
-  sweep?: ProjectionRun & { truncated: boolean };
+  sweep?: ProjectionRun & { truncated: boolean; openCapped: boolean };
   shadow?: ShadowResult;
 }
 

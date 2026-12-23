@@ -27,7 +27,12 @@ vi.mock("@synap/database", async (importOriginal) => {
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { writePodSettingsKey } from "../../media-copy/backfill-media-copy.js";
 import { NEEDS_YOU_PROJECTION_SETTING } from "./reactor.js";
-import { compareNeedsYouShadow, runNeedsYouShadowTick } from "./shadow.js";
+import {
+  compareNeedsYouShadow,
+  runNeedsYouShadowTick,
+  sweepNeedsYouItems,
+  SWEEP_OPEN_LIMIT,
+} from "./shadow.js";
 
 const ME = "user-me";
 const SESSION = randomUUID();
@@ -117,5 +122,26 @@ describe("needs-you shadow", { timeout: 60_000 }, () => {
     const [row] = await items();
     expect(row!.settled_at).not.toBeNull();
     expect(state!.shadow).toMatchObject({ onlyLive: 0, onlyTable: 0 });
+  });
+
+  it("caps the open-row sessions a sweep takes, stalest first", async () => {
+    expect(SWEEP_OPEN_LIMIT).toBe(500);
+    // Rows of sessions that no longer exist: a swept one settles.
+    for (const [key, age] of [
+      ["new", "1 day"],
+      ["old", "3 days"],
+      ["mid", "2 days"],
+    ]) {
+      await q(
+        `insert into needs_you_items (attention_key, user_id, kind, session_id, title, signal, needs_you_class, occurred_at, projected_at)
+         values ($1, $2, 'owed-slot', gen_random_uuid(), 't', '{}'::jsonb, 'needs_you', now(), now() - $3::interval)`,
+        [key, ME, age]
+      );
+    }
+    expect((await sweepNeedsYouItems(new Date(), 2)).openCapped).toBe(true);
+    const open = await q<{ attention_key: string }>(
+      `select attention_key from needs_you_items where settled_at is null`
+    );
+    expect(open.rows).toEqual([{ attention_key: "new" }]);
   });
 });
