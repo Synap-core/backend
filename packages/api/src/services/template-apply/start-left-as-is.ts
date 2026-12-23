@@ -31,7 +31,8 @@ export function leaveAsIsAtStart(input: {
 }): boolean {
   const { workspaceId, slug, resolved, recordedVersion } = input;
   if (resolved.source !== "bundle") return false;
-  if (!resolved.catalogReached && !recordedVersion) return false;
+  // Only a KNOWN "never served" may use the built-in copy: absent = not asked.
+  if (resolved.catalogReached === false && !recordedVersion) return false;
   const spaces = leftAtStart.get(slug) ?? new Set<string>();
   leftAtStart.set(slug, spaces.add(workspaceId));
   return true;

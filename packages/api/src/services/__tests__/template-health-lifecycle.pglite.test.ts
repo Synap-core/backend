@@ -295,7 +295,8 @@ describe("a template the last start left as it is", () => {
       leaveAsIsAtStart({
         workspaceId: WS_CURRENT,
         slug: "ecosystem",
-        resolved: { source: "bundle", catalogReached: true },
+        // Not told whether the catalog ever served the pod: the safe answer.
+        resolved: { source: "bundle" },
         recordedVersion: null,
       });
       const { warnings, applyWarning } = await healthOf(WS_CURRENT);

@@ -7,7 +7,7 @@
  * applied it to every space: deleted views and kinds came back.
  *
  * Real: the boot pass, the template resolver over the pglite catalog cache, the
- * rule (`leaveAsIsAtStart`) and layer 1. Stubbed: the built-in copy, the
+ * rule (`leaveAsIsAtStart`), layer 1 and the extensions pass. Stubbed: the built-in copy, the
  * catalog's HTTP answer, and the passes beside layer 1.
  */
 import {
@@ -73,13 +73,14 @@ vi.mock("../../../../packages/database/dist/client-pg.js", () =>
 vi.mock("../../../../packages/database/src/client-pg.js", () =>
   h.clientPgModule()
 );
-vi.mock("@synap-core/workspace-templates", () => {
+vi.mock("@synap-core/workspace-templates", async (importOriginal) => {
   const body = (slug: string) => ({
     workspaceName: slug,
     ...h.content("Built-in view"),
     playbooks: [],
   });
   return {
+    ...(await importOriginal<object>()),
     getWorkspaceTemplate: (slug: string) => ({
       meta: { slug },
       dependencies: [],
@@ -88,6 +89,14 @@ vi.mock("@synap-core/workspace-templates", () => {
     toWorkspaceDefinition: (slug: string) => ({ definition: body(slug) }),
   };
 });
+// The extensions pass calls it directly.
+vi.mock(
+  "../../../../packages/api/src/services/playbooks/reconcile-installed-playbooks.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    reconcileWorkspacePlaybooksToTemplate: h.playbooks,
+  })
+);
 vi.mock("@synap/api", async () => ({
   resolveWorkspaceTemplate: (
     await vi.importActual<
@@ -107,7 +116,11 @@ vi.mock("@synap/api", async () => ({
   orderWorkspacesByTemplateDependencies: <T>(items: T[]) => items,
   reconcileWorkspacePlaybooksToTemplate: h.playbooks,
   playbookReportConverged: () => true,
-  reconcileInstalledPacks: async () => [],
+  reconcileInstalledPacks: (
+    await vi.importActual<
+      typeof import("../../../../packages/api/src/services/reconcile-installed-packs.js")
+    >("../../../../packages/api/src/services/reconcile-installed-packs.js")
+  ).reconcileInstalledPacks,
   resolveTemplateCatalog: async () => null,
   readOverlayLedger: () => [],
   applyTemplateRules: async () => [],
@@ -133,19 +146,30 @@ const q = async <T = Record<string, unknown>>(
   params?: unknown[]
 ) => (await h.client!.query<T>(sql, params)).rows;
 
-async function space(slug: string, version: string | null): Promise<string> {
+const space = (slug: string, version: string | null) =>
+  spaceWith(slug, {
+    packageSlug: slug,
+    ...(version ? { packageVersion: version } : {}),
+  });
+
+/** A space known only by its subtype: installed before spaces had a slug. */
+const spaceBySubtype = (slug: string) =>
+  spaceWith(null, { workspaceSubtype: slug });
+
+/** A space with no template of its own, and one extension with no version. */
+const spaceWithExtension = (slug: string) =>
+  spaceWith(null, {
+    installedPacks: [{ slug, version: null, installedAt: "t0" }],
+  });
+
+async function spaceWith(
+  slug: string | null,
+  settings: Record<string, unknown>
+): Promise<string> {
   const id = randomUUID();
   await q(
-    `insert into workspaces (id, name, owner_id, package_slug, settings) values ($1,$2,$3,$2,$4::jsonb)`,
-    [
-      id,
-      slug,
-      OWNER,
-      JSON.stringify({
-        packageSlug: slug,
-        ...(version ? { packageVersion: version } : {}),
-      }),
-    ]
+    `insert into workspaces (id, name, owner_id, package_slug, settings) values ($1,'Space',$2,$3,$4::jsonb)`,
+    [id, OWNER, slug, JSON.stringify(settings)]
   );
   await q(
     `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
@@ -155,11 +179,11 @@ async function space(slug: string, version: string | null): Promise<string> {
 }
 
 /** A template the catalog lists; its body is inline only when `view` is given. */
-const listed = (slug: string, view?: string) =>
+const listed = (slug: string, view?: string, source = CATALOG) =>
   q(
     `insert into cp_catalog_cache (source, kind, slug, name, version, definition) values ($1,'template',$2,$2,'h-new',$3::jsonb)`,
     [
-      CATALOG,
+      source,
       slug,
       view
         ? JSON.stringify({
@@ -199,7 +223,9 @@ beforeEach(async () => {
   for (const t of ["views", "workspace_members", "workspaces"])
     await q(`delete from ${t}`);
   await q(`delete from cp_catalog_cache`);
-  h.playbooks.mockReset().mockResolvedValue({ failed: [], results: [] });
+  h.playbooks
+    .mockReset()
+    .mockResolvedValue({ failed: [], results: [], missing: [] });
   h.base.mockReset().mockResolvedValue("reconciled");
   __resetLeftAtStartForTest();
 });
@@ -220,6 +246,36 @@ describe("a pod the catalog has served", () => {
     expect(h.playbooks).not.toHaveBeenCalled();
     // Synap's own defaults are not in the catalog: the built-in copy is theirs.
     expect(h.base).toHaveBeenCalledTimes(1);
+    expect(said(id)).toEqual(["crm"]);
+  });
+
+  it("leaves a space known only by its subtype", async () => {
+    await listed("other", "Other view");
+    const id = await spaceBySubtype("crm");
+
+    await reconcileWorkspacesToTemplates();
+
+    expect(await viewsOf(id)).toEqual([]);
+    expect(said(id)).toEqual(["crm"]);
+  });
+
+  it("leaves an extension with no recorded version", async () => {
+    await listed("other", "Other view");
+    const id = await spaceWithExtension("grants");
+
+    await reconcileWorkspacesToTemplates();
+
+    expect(await viewsOf(id)).toEqual([]);
+    expect(said(id)).toEqual(["grants"]);
+  });
+
+  it("still counts as served after the catalog's address changed", async () => {
+    await listed("crm", "Former view", "https://former.example.test");
+    const id = await space("crm", null);
+
+    await reconcileWorkspacesToTemplates();
+
+    expect(await viewsOf(id)).toEqual([]);
     expect(said(id)).toEqual(["crm"]);
   });
 
@@ -246,7 +302,7 @@ describe("a pod the catalog has served", () => {
   });
 });
 
-describe("a pod with no catalog row", () => {
+describe("a pod Synap's catalog never served", () => {
   it("sets a space up from the built-in copy when nothing else ever served it", async () => {
     const id = await space("crm", null);
 
@@ -257,8 +313,26 @@ describe("a pod with no catalog row", () => {
     expect(said(id)).toEqual([]);
   });
 
+  it("sets an extension up from the built-in copy", async () => {
+    const id = await spaceWithExtension("grants");
+
+    await reconcileWorkspacesToTemplates();
+
+    expect(await viewsOf(id)).toEqual(["Built-in view"]);
+    expect(said(id)).toEqual([]);
+  });
+
+  it("is not served by a source a person added", async () => {
+    await listed("crm", "Their view", "acme");
+    const id = await space("crm", null);
+
+    await reconcileWorkspacesToTemplates();
+
+    expect(await viewsOf(id)).toEqual(["Built-in view"]);
+  });
+
   it("leaves a space that records a catalog version (the older copy, a newer space)", async () => {
-    // The cache is keyed by the catalog's address: a changed address reads empty.
+    // The cache can be emptied; the space still knows a catalog wrote it.
     const id = await space("crm", "h-1");
 
     await reconcileWorkspacesToTemplates();

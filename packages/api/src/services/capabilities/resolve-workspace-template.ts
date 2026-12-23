@@ -46,7 +46,10 @@
 
 import { db, and, eq } from "@synap/database";
 import { cpCatalogCache } from "@synap/database/schema";
-import { officialCatalogCondition } from "./catalog-cache-query.js";
+import {
+  officialCatalogAtAnyAddress,
+  officialCatalogCondition,
+} from "./catalog-cache-query.js";
 import { admitOfficialDefinition } from "./official-catalog-trust.js";
 import {
   getWorkspaceTemplate,
@@ -65,8 +68,8 @@ export interface ResolvedWorkspaceTemplate {
   version?: string;
   /**
    * Bundle, read with `atStart`, only: has the official catalog ever served
-   * this pod a template? Then the bundle may be older than what a space has
-   * (`leaveAsIsAtStart`).
+   * this pod a template? Unless it is known that it never did, the bundle may
+   * be older than what a space has (`leaveAsIsAtStart`).
    */
   catalogReached?: boolean;
   dependencies: NonNullable<PackageDefinitionOutput["dependencies"]>;
@@ -210,7 +213,7 @@ function fromBundle(slug: string): ResolvedWorkspaceTemplate | null {
 /**
  * Has the official catalog ever served this pod a template? The sync never
  * empties the cache (a failed or empty answer keeps its rows), so one row,
- * retired or not, is proof. A failed read answers yes: "could not read" is
+ * retired or not, from this address or a former one, is proof. A failed read answers yes: "could not read" is
  * never "never reached".
  */
 async function hasReachedCatalog(): Promise<boolean> {
@@ -219,7 +222,7 @@ async function hasReachedCatalog(): Promise<boolean> {
       .select({ id: cpCatalogCache.id })
       .from(cpCatalogCache)
       .where(
-        and(officialCatalogCondition(), eq(cpCatalogCache.kind, "template"))
+        and(officialCatalogAtAnyAddress(), eq(cpCatalogCache.kind, "template"))
       )
       .limit(1);
     return rows.length > 0;
