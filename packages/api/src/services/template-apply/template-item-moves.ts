@@ -267,14 +267,18 @@ export async function planItemMoves(
         )) as Held<Playbook>[]
     );
     for (const item of movedPlaybooks) {
-      const mine = workspaceId
-        ? await findTemplatePlaybookRow({
-            workspaceId,
-            packageSlug,
-            element: item.element,
-          })
+      const mine:
+        Awaited<ReturnType<typeof findTemplatePlaybookRow>> | undefined =
+        workspaceId
+          ? await findTemplatePlaybookRow({
+              workspaceId,
+              packageSlug,
+              element: item.element,
+            })
+          : undefined;
+      const owner: string | undefined = mine
+        ? readMarketSource(bag(mine.metadata))?.packageSlug
         : undefined;
-      const owner = mine && readMarketSource(bag(mine.metadata))?.packageSlug;
       if (mine && owner === packageSlug && workspaceId)
         settled.push(
           `move:playbook:${mine.id}`,
