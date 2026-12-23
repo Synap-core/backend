@@ -34,7 +34,6 @@ vi.mock("../../../lib/trpc", () => {
         if (key === "useUtils") return () => door("utils");
         if (key === "useQuery")
           return (_input: unknown, opts?: { enabled?: boolean }) =>
-            // eslint-disable-next-line react-hooks/rules-of-hooks
             useQuery({
               queryKey: [path],
               enabled: opts?.enabled,

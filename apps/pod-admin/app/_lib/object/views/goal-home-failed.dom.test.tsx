@@ -75,7 +75,6 @@ vi.mock("../../../../lib/trpc", () => {
           return () => ({ isPending: false, mutateAsync: async () => ({}) });
         if (key === "useQuery" && path === "profiles.getEffectiveRenderers") {
           return (_input: unknown, opts: { enabled?: boolean }) =>
-            // eslint-disable-next-line react-hooks/rules-of-hooks
             useQuery({
               queryKey: [path],
               enabled: opts.enabled,
