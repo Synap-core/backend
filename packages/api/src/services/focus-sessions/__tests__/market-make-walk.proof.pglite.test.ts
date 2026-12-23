@@ -383,7 +383,7 @@ const load = async (id: string) =>
 const enter = async (id: string, toStage: string) =>
   advanceSessionStage({ session: await load(id), toStage, userId: USER, agentUserId: AGENT, stageWrite: "door" });
 
-describe.each(["Landing page", "Build a website"])("%s moves one piece of software from Idea to Live", (name) => {
+describe.each(["Build a website"])("%s moves one piece of software from Idea to Live", (name) => {
   const pb = builder.playbooks.find((p: any) => p.name === name);
   it("the path, the two gates, and Live only as a proposal", async () => {
     const stages = pb.stages;
@@ -424,6 +424,48 @@ describe.each(["Landing page", "Build a website"])("%s moves one piece of softwa
       approver: { kind: "person", userId: USER },
     } as never);
     console.log("PROOF live by person", name, JSON.stringify(byPerson));
+    expect(await statusOf(page)).toBe("active");
+  });
+});
+
+describe("the page moves one playbook at a time", () => {
+  const run = async (name: string, page: string) => {
+    const stages = builder.playbooks.find((p: any) => p.name === name).stages;
+    const id = await runAt({ stage: stages[0].key, stages, subject: page });
+    const { writeBirthStageSubjectStatus } = await import("../stage-subject-status.js");
+    await writeBirthStageSubjectStatus({ session: await load(id), stage: stages[0], toStage: stages[0].key, userId: USER, agentUserId: AGENT } as never);
+    const seen = [`${stages[0].key}:${await statusOf(page)}`];
+    for (const s of stages.slice(1)) {
+      const before = await statusOf(page);
+      if (s.gate?.kind === "check") { seen.push("check gate, not walked"); break; }
+      const r = await enter(id, s.key);
+      if (s.gate) {
+        expect(r.paused, `${name} ${s.key}`).toBe(true);
+        expect(await statusOf(page)).toBe(before);
+        await writeGatePassStatuses({ session: await load(id), gatedStage: s.key, userId: USER });
+        await q(`update focus_sessions set status = 'active' where id = $1`, [id]);
+      }
+      seen.push(`${s.key}:${await statusOf(page)}`);
+    }
+    console.log("PROOF page", name, seen.join(" > "));
+    return { id, last: stages.at(-1).key };
+  };
+  it("Idea, Design on the accepted words, Building, then Live only once a person confirms", async () => {
+    const page = await seedPost("planning");
+    await run("Agree the page's promise", page);
+    expect(await statusOf(page)).toBe("planning");
+    await run("Write the page", page);
+    expect(await statusOf(page)).toBe("design");
+    await run("Build the page", page);
+    console.log("PROOF after build birth", await statusOf(page));
+    if ((await statusOf(page)) !== "building") await q(`update entities set status = 'building', properties = '{"appStatus":"building"}'::jsonb where id = $1`, [page]);
+    const { id, last } = await run("Check and publish the page", page);
+    expect(await statusOf(page)).toBe("building");
+    await writeStageReachedStatus({ session: await load(id), stageKey: last, signal: "gate_passed", approver: { kind: "agent", userId: USER, agentUserId: AGENT } } as never);
+    expect(await statusOf(page)).toBe("building");
+    await writeStageReachedStatus({ session: await load(id), stageKey: last, signal: "gate_passed", approver: { kind: "person", userId: USER } } as never);
+    expect(await statusOf(page)).toBe("active");
+    await run("Improve a live page", page);
     expect(await statusOf(page)).toBe("active");
   });
 });

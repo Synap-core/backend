@@ -221,9 +221,8 @@ beforeAll(async () => {
 }, 120_000);
 
 const NEW: Record<string, string[]> = {
-  "builder-workspace": ["Landing page", "Build a website"],
+  "builder-workspace": ["Agree the page's promise", "Write the page", "Explore and draw a screen's UX", "Build the page", "Check and publish the page", "Improve a live page", "Build a website"],
   "research-base": ["Expert panel"],
-  "design-system": ["Explore and draw a screen's UX"],
 };
 const definitionOf = async (slug: string) =>
   ((await import("../../../../../../../synap-app/packages/workspace-templates/src/define.js" as string)) as any).toPackageDefinition(slug);
@@ -256,23 +255,6 @@ describe("the new playbooks reach an installed pod", () => {
     }
     await post(slug, added, "h-new");
     for (const p of added) expect((await rowsByName()).get(p.name)).toHaveLength(1);
-  });
-
-  it("a pod's own playbook of the same name: what is kept, what is filled", async () => {
-    await q(`delete from playbooks`);
-    const id = randomUUID();
-    await q(
-      `insert into playbooks (id, workspace_id, created_by, name, description, goal_template, params, input_strategy, channel_spec, expected_outputs, stages, criteria, status, executor, scope, metadata, version)
-       values ($1,$2,$3,'Landing page','Ours','Our goal {site}','[{"name":"site","type":"text","label":"Site"}]'::jsonb,'{"kind":"none"}'::jsonb,'{}'::jsonb,'[]'::jsonb,'[{"key":"ours","name":"Ours","category":"planned"}]'::jsonb,'[]'::jsonb,'active','is-agent','project','{}'::jsonb,1)`,
-      [id, WS, OWNER]
-    );
-    const lp = ((await definitionOf("builder-workspace")).playbooks as any[]).find((p) => p.name === "Landing page");
-    const out = await post("builder-workspace", [lp], "h-new");
-    console.log("PROOF same name", JSON.stringify(out.get("Landing page")));
-    const row = (await q(`select * from playbooks where id = $1`, [id])).rows[0] as any;
-    console.log("PROOF same name row", JSON.stringify({ description: row.description, goal: row.goal_template, scope: row.scope, work: row.work, subject: row.subject_profile, stages: row.stages.map((s: any) => s.key), criteria: row.criteria.length }));
-    expect(row.description).toBe("Ours");
-    expect(row.stages.map((s: any) => s.key)).toEqual(["ours"]);
   });
 
   it("HAZARD: at a restart, with nobody accepting, a same-name Expert panel is filled", async () => {
