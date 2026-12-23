@@ -6482,6 +6482,20 @@ export interface WorkspaceSettings {
 		given: Record<string, string>;
 		unsure: string[];
 	}>;
+	/**
+	 * Synap's defaults on this space (`template-apply/base-defaults.ts`, its one
+	 * writer): the version accepted (`null` = one waits, none was recorded) and
+	 * the names of what the space was given, so one a person removed is never
+	 * brought back. Server-owned.
+	 */
+	baseDefaults?: {
+		given: {
+			automations: string[];
+			commands: string[];
+			relationDefs: string[];
+		};
+		version: string | null;
+	};
 	/** Who/what created this workspace: user, control-plane provisioning, or plugin seed */
 	createdBy?: "plugin" | "provisioning" | "user";
 	/** ISO timestamp when provisioning started (set immediately on workspace creation) */
@@ -18312,13 +18326,26 @@ export interface PropertyRelationResolutionReport {
 	}>;
 }
 /**
- * One pass's reading: what the space held before it, and what the pass added
- * (would add, in a dry run). The value is a state's label, "" for anything
- * else and for a label that is not the template's.
+ * Why a pass left an item the template declares and the space does not hold:
+ *   removed — the template gave it, so a person removed it;
+ *   unsure  — the space is older than the record: new or removed, not known;
+ *   waits   — new, and only an update a person accepts brings it;
+ *   access  — it exists elsewhere on the pod, and using it here would widen
+ *             who reaches it.
+ */
+export type TemplateItemLeft = "access" | "removed" | "unsure" | "waits";
+/**
+ * One pass's reading: what the space held before it, what the pass added
+ * (would add, in a dry run) and what it left. The value is a state's label, ""
+ * for anything else and for a label that is not the template's.
  */
 export interface TemplateItemsSeen {
 	held: Record<string, string>;
 	added: Record<string, string>;
+	left: Record<string, {
+		label: string;
+		why: TemplateItemLeft;
+	}>;
 }
 export interface TemplatePropertyRolesReport {
 	declared: Array<{
@@ -18707,8 +18734,10 @@ export interface ReconcileReport {
 		created: string[];
 		skipped: string[];
 	};
-	/** What the space held of the template before this pass, and what it added. */
+	/** Held before this pass, added by it, and left with why. */
 	items: TemplateItemsSeen;
+	/** Changes to what the space holds that wait for a yes, one line each. */
+	waiting: string[];
 	/**
 	 * Relation defs seeded create-if-missing (keyed on `slug`), carrying full
 	 * metadata (description/isDirectional/uiHints). DISTINCT from `entityLinks`,
@@ -41892,6 +41921,46 @@ export type StartStageSessionResult = ({
 	reviewUrl?: string;
 	stageKey: string | null;
 })) & StageSessionDomainOutcome;
+/**
+ * Why a playbook cannot start from this goal, or `null` when it can:
+ *   record     it works on a record this goal does not name;
+ *   no_space   nothing says which space it would run in (a pod-wide playbook,
+ *              a project in no space);
+ *   no_access  the reader may not write in the space it would run in.
+ */
+export type CriterionPlaybookBlock = "no_access" | "no_space" | "record";
+export interface CriterionPlaybook {
+	id: string;
+	name: string;
+	/** When to use it, in its author's words. */
+	description: string | null;
+	why: "declared" | "goal" | "suggested";
+	/** Its declared params: what a start must answer. */
+	params: unknown;
+	/** The space a start from here lands in. */
+	workspaceId: string | null;
+	/** The record a start from here is about: the goal's subject, where it fits. */
+	subjectId: string | null;
+	blocked: CriterionPlaybookBlock | null;
+	/**
+	 * The READER's own runs of it (sessions are owner-private): ended, and of
+	 * those the ones somebody or something graded, a goal's check included.
+	 */
+	runs: {
+		checked: number;
+		ended: number;
+	};
+}
+export interface CriterionPlaybooks {
+	criterionKey: string;
+	playbooks: CriterionPlaybook[];
+	/**
+	 * The goal's subject (its project's), for a session started with no
+	 * playbook. That start is always open to who can read the goal: a session is
+	 * their own, placed in the goal's space only where they may write.
+	 */
+	subjectId: string | null;
+}
 export type ChangeTrackParticipantsResult = {
 	participants: TrackParticipant[];
 	status: "updated";
@@ -79393,6 +79462,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: "exists" | "started";
 				track: TrackView;
 			};
+		}>;
+		criterionPlaybooks: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				criterionKey: string;
+				id: string;
+			};
+			meta: object;
+			output: CriterionPlaybooks;
 		}>;
 		get: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
