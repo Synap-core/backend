@@ -226,10 +226,10 @@ const START_NOW_INPUT = z
  */
 /** `fromAnswer` on the two doors an agent records a decision through (B5). */
 const FROM_ANSWER_INPUT = z
-  .object({ messageId: z.string() })
+  .object({ messageId: z.string().optional(), quote: z.string().optional() })
   .optional()
   .describe(
-    "Decision only: the id of the person's room message, or of your question they answered. Files it ACCEPTED as theirs, their words kept."
+    "Decision: their answer (message id, else their words). One tap confirms."
   );
 
 const LONG_FORM_BODY_RULE =
@@ -1633,7 +1633,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Create a SINGLE typed entity — no relations parameter exists here. Use when you already know the exact profileSlug + fields: the structured, deterministic sibling of synap_capture (which parses free text). Discover slugs with synap_list_profiles; synap_ask first to avoid duplicates. A same-kind record, or one of your own pending proposals, with the same name or identity does not block: the create is filed as a proposal and the person decides (keep both, use the existing one, fill its empty fields), so reuse the existing id when it is the same thing, and say in `reasoning` why a twin is separate. Placeholder person/company titles (e.g. 'Not publicly disclosed', 'unknown') are rejected. To create an entity TOGETHER WITH its edge to another entity in one reviewable unit, use synap_capture instead, passing both `entities` and `relations` — synap_link_entities cannot target an entity this call just proposed (its id isn't live until approved). A `decision` you create is born `proposed`: the person's to accept or reject, on the decision itself. With real alternatives it ASKS them to choose: pass `decisionOptions` + `recommendedOption`, and `sourceSessionId`. Never create a decision for an answered confirm/choose — the pod already filed it (`slot.decisionId`).",
+        "Create a SINGLE typed entity — no relations parameter exists here. Use when you already know the exact profileSlug + fields: synap_capture parses free text. synap_ask first to avoid duplicates. A same-kind record, or one of your own pending proposals, with the same name or identity does not block: the create is filed as a proposal and the person decides (keep both, use the existing one, fill its empty fields), so reuse the existing id when it is the same thing, and say in `reasoning` why a twin is separate. Placeholder person/company titles (e.g. 'Not publicly disclosed', 'unknown') are rejected. To create an entity WITH an edge, use synap_capture (`entities` + `relations`): synap_link_entities cannot target one still proposed. A `decision` you create is born `proposed`: the person's to accept or reject, on the decision itself. With real alternatives it ASKS them to choose: pass `decisionOptions` + `recommendedOption`, and `sourceSessionId`. Never create a decision for an answered confirm/choose — the pod already filed it (`slot.decisionId`).",
       input: z.object({
         profileSlug: z
           .string()
@@ -5127,16 +5127,16 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "THE write door for everything worth remembering, in whatever shape you have it: never classify first, send as much structure as you have.\n" +
-        "• `text` alone → free text, AI-structured into the right entities (the raw text is kept as provenance).\n" +
+        "THE write door for everything worth remembering, never classify first, send the structure you have.\n" +
+        "• `text` alone → free text, AI-structured into the right entities (kept as provenance).\n" +
         "• `entities[]` → you already know the kind + fields (discover slugs with synap_list_profiles). `ref` is optional for a single entity.\n" +
-        "• `entities[]` + `relations[]` → a graph. Refs let you link things that don't exist yet; the whole graph is ONE reviewable proposal, so nothing half-lands. To link something that already exists, give it a `ref` plus `existingEntityId`.\n" +
+        "• `entities[]` + `relations[]` → a graph. Refs let you link things that don't exist yet; the whole graph is ONE reviewable proposal. To link something that already exists, give it a `ref` plus `existingEntityId`.\n" +
         '• + a whole DOMAIN (`kinds[]`, `lifecycles[]`, `playbooks[]`, `views[]`, `skills[]`, `automations[]`…: group `tools:build`) or a CONNECTED PLAN (`projects[]`, `tracks[]`, `sessions[]`, `documents[]`, `links[]`: group `tools:tracks`) in the SAME call: ONE proposal, refs across all of it, applied all-or-none. Objects that reference each other never go in separate `synap_create_*` calls. How: synap_load_skill("system/synap/from-intent").\n' +
         "Call it AFTER learning something durable, unasked. Placement uses EXISTING spaces only. A key limited to spaces files a plan too: a step outside them is refused at filing (class `permission`, the step named), nothing filed. `global:true` stores a pod-wide runbook (text only).\n" +
         "DEDUP signals: the property keys `email`, `phone`, `website`, `linkedinUrl`, `twitterHandle`, `githubUsername`, spelled exactly; a URL under another key (e.g. `url`) duplicates the entity.\n" +
         "\n" +
         'EXAMPLES: synap_load_skill("system/synap/multi-entity-capture").\n' +
-        'ALWAYS returns the same receipt: { status, scope: { workspaceId, projectId, sessionId }, writeReceipt }. `status: "proposed"` is SUCCESS, not an error — writeReceipt.reviewUrl is a clickable link you MUST surface as a markdown link in your reply, e.g. "Queued that for your review: [Review proposal](<reviewUrl>)" — never report a proposed write as simply done, and never withhold the link.\n`status: "partial"` means the entities landed but at least one `relations[]` edge did NOT — the failed edges are named in `relationsFailed[]` with a reason. Do not report a partial capture as done: say which edges did not land. Usual cause: a `type` naming no relation def; re-send those edges with a real slug.\n' +
+        'ALWAYS returns the same receipt: { status, scope: { workspaceId, projectId, sessionId }, writeReceipt }. `status: "proposed"` is SUCCESS: you MUST give writeReceipt.reviewUrl as a markdown link, and never report it as done.\n`status: "partial"` means the entities landed but at least one `relations[]` edge did NOT — the failed edges are named in `relationsFailed[]` with a reason. Do not report a partial capture as done: say which edges did not land. Usual cause: a `type` naming no relation def; re-send those edges with a real slug.\n' +
         'A REJECTION is a CORRECT outcome — do not retry it: `status: "rejected"` with reason "already-known" (a lone entity carrying nothing but identity signals that already resolve to an existing one — its id is returned; re-send with content / extra properties / relations to ENRICH it instead), "no-durable-content" (nothing storable was sent). When the AI structurer is DOWN the text lane no longer rejects — it saves your text as a plain unstructured note and returns `degraded: true` with a `degradedNotice`: the note LANDED, but it is NOT the person/task/decision it describes, so relay that notice to the user instead of reporting a normal capture.',
       input: z.object({
         text: z

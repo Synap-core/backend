@@ -6,24 +6,17 @@
  *   - `sessionPost` — a coordination post's sender, target and wake
  *                     (`./session-post.ts`);
  *   - `routeChoice` — the "who should answer?" chip, which starts a turn on
- *                     the message it names when tapped (`./route-choice.ts`);
- *   - `typedByPerson` — the person typed this in a session room through their
- *                     own chat door: what an agent may cite as their answer
- *                     (`decisions/cited-answer-decision.ts` in the api).
- * A caller that could send one could forge a question, a sender, a chip or
- * the person's own words.
+ *                     the message it names when tapped (`./route-choice.ts`).
+ * A caller that could send one could forge a question, a sender or a chip.
  */
 import { ROOM_POST_META_KEY } from "../ask/room-post.js";
 import { ROUTE_CHOICE_META_KEY } from "./route-choice.js";
 import { SESSION_POST_META_KEY } from "./session-post.js";
 
-export const PERSON_TYPED_META_KEY = "typedByPerson" as const;
-
 export const SERVER_OWNED_MESSAGE_META_KEYS = [
   ROOM_POST_META_KEY,
   SESSION_POST_META_KEY,
   ROUTE_CHOICE_META_KEY,
-  PERSON_TYPED_META_KEY,
 ] as const;
 
 /**

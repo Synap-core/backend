@@ -13,8 +13,6 @@ import { protectedProcedure } from "../../trpc.js";
 
 import { getPodCallback } from "../../utils/pod-callback.js";
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
-import { SESSION_ROOM_CONTEXT_TYPE } from "@synap/database/channel-visibility";
-import { PERSON_TYPED_META_KEY } from "@synap-core/types/agents";
 
 import { aiRateLimitMiddleware } from "../../middleware/ai-rate-limit.js";
 import {
@@ -534,12 +532,6 @@ export const sendMessageProcedure = protectedProcedure
             seq: ++socketTurnSeq,
           }
         : { type };
-    // The person typed it in a session room: what an agent may later cite as
-    // their answer (`cited-answer-decision.ts`). Never an agent's turn.
-    const typedByPerson =
-      channel.contextObjectType === SESSION_ROOM_CONTEXT_TYPE &&
-      !ctx.agentUserId &&
-      !ctx.outsideAgentTurn;
     const userMessage = {
       id: userMessageId,
       channelId,
@@ -550,13 +542,9 @@ export const sendMessageProcedure = protectedProcedure
       hash: userMessageHash,
       sessionId: activeSessionId ?? undefined,
       ephemeral: input.ephemeral ?? false,
-      ...(outgoingTurnContext ||
-      input.metadata?.anchor ||
-      ctx.outsideAgentTurn ||
-      typedByPerson
+      ...(outgoingTurnContext || input.metadata?.anchor || ctx.outsideAgentTurn
         ? {
             metadata: {
-              ...(typedByPerson ? { [PERSON_TYPED_META_KEY]: true } : {}),
               ...(outgoingTurnContext
                 ? { turnContext: outgoingTurnContext }
                 : {}),

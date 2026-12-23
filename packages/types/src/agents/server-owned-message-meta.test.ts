@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  PERSON_TYPED_META_KEY,
   ROUTE_CHOICE_META_KEY,
   SERVER_OWNED_MESSAGE_META_KEYS,
   SESSION_POST_META_KEY,
@@ -9,14 +8,9 @@ import {
 import { ROOM_POST_META_KEY } from "../ask/index.js";
 
 describe("withoutServerOwnedMessageMeta", () => {
-  it("names the four stamps only the pod writes", () => {
+  it("names the three stamps only the pod writes", () => {
     expect([...SERVER_OWNED_MESSAGE_META_KEYS].sort()).toEqual(
-      [
-        PERSON_TYPED_META_KEY,
-        ROOM_POST_META_KEY,
-        ROUTE_CHOICE_META_KEY,
-        SESSION_POST_META_KEY,
-      ].sort()
+      [ROOM_POST_META_KEY, ROUTE_CHOICE_META_KEY, SESSION_POST_META_KEY].sort()
     );
   });
 
@@ -28,7 +22,6 @@ describe("withoutServerOwnedMessageMeta", () => {
       },
       [ROOM_POST_META_KEY]: { kind: "question", answer: { text: "yes" } },
       [SESSION_POST_META_KEY]: { intent: "handoff", wake: true },
-      [PERSON_TYPED_META_KEY]: true,
       agentType: "meta",
       anchor: { proposalId: "p" },
     };

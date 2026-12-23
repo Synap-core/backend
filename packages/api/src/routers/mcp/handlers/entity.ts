@@ -168,46 +168,6 @@ async function supersedeHintFor(
 }
 
 /**
- * `fromAnswer`: the decision is filed from the person's own answer
- * (`cited-answer-decision.ts`), in the answer's session, never through the
- * caller's lens or placement. A refusal writes nothing and names its code.
- */
-async function decisionFromCitedAnswer(
-  ctx: McpToolContext
-): Promise<Record<string, unknown>> {
-  const { args, userId, agentUserId, sessionId } = ctx;
-  const { fileDecisionFromAnswer, refuseCitedAnswer } =
-    await import("../../../services/decisions/cited-answer-decision.js");
-  if (
-    args.profileSlug !== "decision" ||
-    args.facets ||
-    args.expectedLabel !== undefined
-  ) {
-    return { ...refuseCitedAnswer("FROM_ANSWER_ONE_DECISION") };
-  }
-  const filed = await fileDecisionFromAnswer({
-    userId,
-    agentUserId,
-    sessionId,
-    messageId: args.fromAnswer.messageId,
-    title: args.title,
-    properties: args.properties,
-    description: args.description,
-    content: args.content,
-  });
-  if (filed.status !== "created") return { ...filed };
-  return {
-    ...filed,
-    writeReceipt: {
-      state: "applied",
-      effectiveWorkspaceId: filed.workspaceId,
-      ...(filed.projectId ? { projectId: filed.projectId } : {}),
-    },
-    note: "Filed as the person's accepted decision, with their words: nothing is asked of them.",
-  };
-}
-
-/**
  * The typed create door's whole answer (entity id or proposal, `writeReceipt`,
  * `placement`, `resolution`) as data. `synap_create_entity` wraps it in `ok()`;
  * `synap_capture` calls it for a payload of exactly one plain entity, so a
@@ -235,8 +195,23 @@ export async function createEntityData(
     // `workspaceId` (that is a rung-1 placement pin and would workspace-pin
     // pod-scope kinds — the four-door bug).
     const profileSlug: string = args.profileSlug;
-    // A decision the person just answered: filed as theirs, never re-asked.
-    if (args.fromAnswer) return decisionFromCitedAnswer(ctx);
+    // A decision from the person's answer: proposed with their words, for
+    // their one tap (`cited-answer.ts`).
+    let properties = args.properties;
+    if (args.fromAnswer) {
+      const { citedAnswerProperties, refuseCitedAnswer } =
+        await import("../../../services/decisions/cited-answer.js");
+      const cited =
+        profileSlug === "decision"
+          ? await citedAnswerProperties({
+              userId,
+              agentUserId,
+              fromAnswer: args.fromAnswer,
+            })
+          : refuseCitedAnswer("FROM_ANSWER_INVALID");
+      if (cited.status === "refused") return { ...cited };
+      properties = { ...args.properties, ...cited.properties };
+    }
     const result = await lensCaller.entities.createEntity({
       userId,
       profileSlug,
@@ -248,7 +223,7 @@ export async function createEntityData(
       // SEND it, so an agent had to make a second create_document call and
       // wire it up by hand. Forwarded here = long-text → document in ONE call.
       ...(args.content ? { content: args.content } : {}),
-      properties: args.properties,
+      properties,
       // A project-pinned MCP URL (?projectId=) auto-injects args.projectId, so
       // entities the agent creates are filed into its project focus.
       ...(args.projectId ? { projectId: args.projectId } : {}),

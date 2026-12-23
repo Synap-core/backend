@@ -550,9 +550,10 @@ export const SYSTEM_PROFILE_PROPERTY_LINKS: ReadonlyArray<{
       // applies (api `decision-timeout.ts`); one an agent set only reminds.
       { slug: "answerBy", required: false, displayOrder: 19 },
       { slug: "defaultOption", required: false, displayOrder: 20 },
-      // The message a decision recorded from the person's own answer cites
-      // (api `cited-answer-decision.ts`): one answer files one decision.
+      // What a decision recorded from the person's answer came from
+      // (api `cited-answer.ts`).
       { slug: "answerMessageId", required: false, displayOrder: 21 },
+      { slug: "answerQuote", required: false, displayOrder: 22 },
     ],
   },
   // Question — what the user is investigating.
@@ -1882,6 +1883,12 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
         valueType: PropertyValueType.STRING,
         constraints: {},
         uiHints: { label: "Their answer (message)", inputType: "text" },
+      },
+      {
+        slug: "answerQuote",
+        valueType: PropertyValueType.STRING,
+        constraints: { maxLength: 5000 },
+        uiHints: { label: "Their answer", inputType: "text" },
       },
       // The timeout arm of a decision (see the decision link list above).
       {

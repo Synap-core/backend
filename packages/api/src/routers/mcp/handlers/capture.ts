@@ -373,8 +373,8 @@ const captureHandler = async (
     });
   }
 
-  // `fromAnswer` files ONE decision through the typed door, or nothing: any
-  // other lane would propose it, asking the person what they just answered.
+  // `fromAnswer` rides ONE decision through the typed door, or nothing is
+  // written: the other lanes would drop the person's words.
   if (args.fromAnswer) {
     const route = routeSingleEntityCapture({
       entities: captureEntities as Parameters<
@@ -391,8 +391,8 @@ const captureHandler = async (
       route.args.profileSlug !== "decision"
     ) {
       const { refuseCitedAnswer } =
-        await import("../../../services/decisions/cited-answer-decision.js");
-      return ok({ ...refuseCitedAnswer("FROM_ANSWER_ONE_DECISION") });
+        await import("../../../services/decisions/cited-answer.js");
+      return ok({ ...refuseCitedAnswer("FROM_ANSWER_INVALID") });
     }
   }
 

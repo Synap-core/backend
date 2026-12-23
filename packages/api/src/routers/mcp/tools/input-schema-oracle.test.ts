@@ -146,7 +146,7 @@ const PROJECT_HOSTED_ON =
   "a project can link to another pod, or to one project there (`hostedOn`, projects.metadata.hostedOn; plan team-pod-link); the `sample` description is tightened to pay for it, after the manifest was frozen";
 
 const FROM_ANSWER =
-  "a decision recorded from the person's own answer is filed as theirs, not asked again (needs-you B5), after the manifest was frozen";
+  "a decision recorded from the person's answer carries their words, for one tap (needs-you B5), after the manifest was frozen";
 
 const ACCEPTED: Record<string, string> = {
   "synap_capture.properties.fromAnswer": FROM_ANSWER,
