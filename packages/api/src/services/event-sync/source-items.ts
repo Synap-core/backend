@@ -161,7 +161,7 @@ export async function readSourceItems(input: {
               drizzleSql`, `
             )})`,
             beforeCursor(ev.c.timestamp, ev.c.id, cursor),
-            sdb.predicate(events)
+            drizzleSql`true`
           )
         )
         .orderBy(drizzleSql`${ev.c.timestamp} desc, ${ev.c.id} desc`)
