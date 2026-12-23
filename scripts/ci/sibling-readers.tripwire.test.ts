@@ -171,7 +171,7 @@ describe("no file reads GitHub content outside the pins", () => {
     "packages/api/src/__tripwires__/ratchet-base.test.ts":
       "clones throwaway repositories it builds in os.tmpdir(), never a sibling or GitHub",
     "apps/api/src/middleware/security.streamed-body-limit.test.ts":
-      "its \"clone\" is Request.clone(), one of the ways a handler reads a body; no repository",
+      "reads a request body with Request.clone(), never a repository",
     "scripts/ci/security-audit.mjs":
       "reads THIS repository (Synap-core/backend) at the event's base sha (its lockfile and audit config), never a sibling",
   };
