@@ -35,7 +35,7 @@ import { recordObservation } from "./record-observation.js";
 export function checkObservationDoor(input: {
   type: string;
   subjectId: string;
-  subjectType: string;
+  subjectType?: string;
   data: unknown;
   occurredAt?: unknown;
 }):
