@@ -9724,6 +9724,12 @@
           "description": "Optional: the spaces (workspace ids) this project runs through — its parts of the job. Each is linked like synap_project_use_workspace, once the project exists."
         },
         {
+          "name": "parentProjectId",
+          "type": "string",
+          "required": false,
+          "description": "Project it sits inside (max 4 levels)."
+        },
+        {
           "name": "colorSlot",
           "type": "number",
           "required": false,
@@ -9765,6 +9771,10 @@
             "type": "array",
             "items": { "type": "string" }
           },
+          "parentProjectId": {
+            "description": "Project it sits inside (max 4 levels).",
+            "type": "string"
+          },
           "colorSlot": {
             "description": "Optional: the project's colour as an identity-palette slot 1–12 (never a hex).",
             "type": "number",
@@ -9792,7 +9802,7 @@
         "readOnlyHint": true,
         "openWorldHint": false
       },
-      "description": "List the projects (cross-cutting initiatives) you can see, pod-wide, newest first — call this to find a project id before reading, updating or linking it. Each row: id, name, description, status, phase, phaseCategory (legacy label; method position lives on tracks: synap_list_tracks), targetDate, homeWorkspaceId, usedWorkspaceIds (domains it runs through) and its subject. Paginated: { items, pagination: { hasMore, limit, offset } }. Full read: synap_get_project.",
+      "description": "List the projects (cross-cutting initiatives) you can see, pod-wide, newest first — call this to find a project id before reading, updating or linking it. Each row: id, name, description, status, phase, phaseCategory (legacy label; method position lives on tracks: synap_list_tracks), targetDate, homeWorkspaceId, usedWorkspaceIds (domains it runs through), parent, children (sub-projects) and its subject. Paginated: { items, pagination: { hasMore, limit, offset } }. Full read: synap_get_project.",
       "parameters": [
         {
           "name": "status",
@@ -9847,7 +9857,7 @@
         "readOnlyHint": true,
         "openWorldHint": false
       },
-      "description": "Read one project: name, description, home workspace, usedWorkspaces (the uses INDEX; not an ACL), mainGoal, and pillars: each used space with its purpose, goals and derived health; rootHealth is the worst. Call after orient.",
+      "description": "Read one project: name, description, home workspace, usedWorkspaces (the uses INDEX; not an ACL), mainGoal, parent, children (sub-projects), and pillars: each used space with its purpose, goals and derived health; rootHealth is the worst. Call after orient.",
       "parameters": [
         {
           "name": "projectId",
@@ -11447,13 +11457,13 @@
           "name": "phase",
           "type": "string | null",
           "required": false,
-          "description": "Legacy lifecycle label (free text, ≤120 chars). Superseded by tracks for method position: use synap_list_tracks / synap_advance_track. null clears it; omit to leave it."
+          "description": "Legacy label (≤120 chars); a method's position is on its track (synap_list_tracks). null clears."
         },
         {
           "name": "targetDate",
           "type": "string | null",
           "required": false,
-          "description": "Deadline as an ISO-8601 date (e.g. '2026-12-15'). null clears it; omit to leave it."
+          "description": "Deadline, ISO-8601 (e.g. '2026-12-15'); null clears."
         },
         {
           "name": "sample",
@@ -11472,6 +11482,12 @@
           "type": "string | null",
           "required": false,
           "description": "One of its live goals; null clears it."
+        },
+        {
+          "name": "parentProjectId",
+          "type": "string | null",
+          "required": false,
+          "description": "Project it sits inside; null clears."
         },
         {
           "name": "hostedOn",
@@ -11503,11 +11519,11 @@
             "enum": ["active", "archived", "completed"]
           },
           "phase": {
-            "description": "Legacy lifecycle label (free text, ≤120 chars). Superseded by tracks for method position: use synap_list_tracks / synap_advance_track. null clears it; omit to leave it.",
+            "description": "Legacy label (≤120 chars); a method's position is on its track (synap_list_tracks). null clears.",
             "type": ["string", "null"]
           },
           "targetDate": {
-            "description": "Deadline as an ISO-8601 date (e.g. '2026-12-15'). null clears it; omit to leave it.",
+            "description": "Deadline, ISO-8601 (e.g. '2026-12-15'); null clears.",
             "type": ["string", "null"]
           },
           "sample": {
@@ -11520,6 +11536,10 @@
           },
           "mainGoalId": {
             "description": "One of its live goals; null clears it.",
+            "type": ["string", "null"]
+          },
+          "parentProjectId": {
+            "description": "Project it sits inside; null clears.",
             "type": ["string", "null"]
           },
           "hostedOn": {

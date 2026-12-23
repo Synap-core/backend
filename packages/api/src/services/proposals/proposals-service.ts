@@ -1321,6 +1321,16 @@ export async function mergeProposalRevision(
       isSecretName: (await import("../capabilities/capability-catalog.js"))
         .isSecretParamName,
     });
+    if (existing.targetType === "project" && patch) {
+      const { keepHiddenParent } =
+        await import("../projects/project-parent.js");
+      await keepHiddenParent({
+        before: existing.data,
+        after: merged as Record<string, unknown>,
+        actorId: params.actorId,
+        reader: tx,
+      });
+    }
     // The stamp `computeRevisedEnvelope` derived knows no row; stamped again
     // here against the row this approval writes, at the scope it now targets
     // (a revision may re-target it, or rename the cell it writes), read in
