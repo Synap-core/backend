@@ -41,6 +41,28 @@ describe("the host event contract", () => {
     ).toEqual({ contract: true, ok: true });
   });
 
+  it("bounds what arms the silence Wait", () => {
+    for (const bad of [
+      { periodS: 0 },
+      { periodS: 5 },
+      { periodS: 10_000_000 },
+      { periodS: 120.5 },
+      { graceS: -1 },
+      { graceS: 10_000_000 },
+      { host: "" },
+      { host: "   " },
+      { host: "x".repeat(201) },
+    ]) {
+      expect(
+        checkHostPayload("host.health", { ...HEALTH, ...bad }),
+        JSON.stringify(bad)
+      ).toMatchObject({ contract: true, ok: false });
+    }
+    expect(
+      checkHostPayload("host.health", { ...HEALTH, periodS: 10, graceS: 0 })
+    ).toEqual({ contract: true, ok: true });
+  });
+
   it("refuses a host.health that lacks what the pod reads", () => {
     const { periodS: _p, ...noPeriod } = HEALTH;
     const res = checkHostPayload("host.health", noPeriod);

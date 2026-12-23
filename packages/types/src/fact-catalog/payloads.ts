@@ -772,7 +772,7 @@ export const HostHealthPayload = ObservationPayload.extend({
   // The pod stamps `subjectRef` AFTER the door checks this, so a producer omits it.
   subjectRef: z.string().optional(),
   /** The computer's name (`devbox`). */
-  host: z.string().min(1),
+  host: z.string().trim().min(1).max(200),
   healthy: z.boolean(),
   reason: z.string().optional(),
   rootWritable: z.boolean(),
@@ -781,8 +781,9 @@ export const HostHealthPayload = ObservationPayload.extend({
   running: z.number().optional(),
   queued: z.number().optional(),
   maintenance: z.boolean(),
-  periodS: z.number().positive(),
-  graceS: z.number().nonnegative(),
+  /** The longest gap between posts, in seconds (bounded: it arms the silence Wait). */
+  periodS: z.number().int().min(10).max(86_400),
+  graceS: z.number().int().min(0).max(86_400),
 });
 
 /** `host.silent.completed` — the pod heard nothing from a host past its period plus grace. */
