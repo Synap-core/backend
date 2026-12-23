@@ -41953,12 +41953,19 @@ export type StartStageSessionResult = ({
 })) & StageSessionDomainOutcome;
 /**
  * Why a playbook cannot start from this goal, or `null` when it can:
- *   record     it works on a record this goal does not name;
+ *   record     it works on a record this goal does not name: a start names
+ *              one, of the kind `record` says when there is one to choose;
  *   no_space   nothing says which space it would run in (a pod-wide playbook,
  *              a project in no space);
  *   no_access  the reader may not write in the space it would run in.
  */
 export type CriterionPlaybookBlock = "no_access" | "no_space" | "record";
+/** The record a start must name: its kind, and where a new one is kept. */
+export interface CriterionRecord {
+	kind: string;
+	/** `pod`: shared by every space. `workspace`: kept in the run's space. */
+	scope: "pod" | "workspace";
+}
 export interface CriterionPlaybook {
 	id: string;
 	name: string;
@@ -41972,6 +41979,12 @@ export interface CriterionPlaybook {
 	/** The record a start from here is about: the goal's subject, where it fits. */
 	subjectId: string | null;
 	blocked: CriterionPlaybookBlock | null;
+	/**
+	 * With `blocked: "record"`: the kind of record a start can be given. `null`
+	 * when none can: the playbook is kept for one record, or this reader's
+	 * space has no such kind.
+	 */
+	record: CriterionRecord | null;
 	/**
 	 * The READER's own runs of it (sessions are owner-private): ended, and of
 	 * those the ones somebody or something graded, a goal's check included.

@@ -19,6 +19,13 @@ const h = vi.hoisted(() => ({
   creates: [] as unknown[],
   answer: null as unknown,
   made: null as unknown,
+  /** The records the list answers, by the title filter it was sent. */
+  records: [] as Array<{ id: string; title: string }>,
+  recordsFailed: false,
+  lists: [] as Array<Record<string, unknown>>,
+  recordCreates: [] as unknown[],
+  recordMade: null as unknown,
+  runFails: false,
 }));
 
 vi.mock("../../../../lib/trpc", () => ({
@@ -39,7 +46,39 @@ vi.mock("../../../../lib/trpc", () => ({
           isPending: false,
           mutateAsync: async (input: unknown) => {
             h.runs.push(input);
+            if (h.runFails) throw new Error("The pod is busy");
             return h.answer;
+          },
+        }),
+      },
+    },
+    entities: {
+      list: {
+        useQuery: (input: {
+          limit: number;
+          filters?: Array<{ value: string }>;
+        }) => {
+          h.lists.push(input);
+          const words = (input.filters?.[0]?.value ?? "").toLowerCase();
+          const found = h.records.filter((r) =>
+            r.title.toLowerCase().includes(words)
+          );
+          return {
+            data: h.recordsFailed
+              ? undefined
+              : { items: found.slice(0, input.limit), total: found.length },
+            isError: h.recordsFailed,
+            isFetching: false,
+            refetch: async () => {},
+          };
+        },
+      },
+      create: {
+        useMutation: () => ({
+          isPending: false,
+          mutateAsync: async (input: unknown) => {
+            h.recordCreates.push(input);
+            return h.recordMade;
           },
         }),
       },
@@ -144,6 +183,12 @@ beforeEach(() => {
   h.readFailed = false;
   h.runs.length = 0;
   h.creates.length = 0;
+  h.records = [];
+  h.recordsFailed = false;
+  h.lists.length = 0;
+  h.recordCreates.length = 0;
+  h.recordMade = { status: "created", entity: { id: "new-record" } };
+  h.runFails = false;
   h.made = { id: "plain-session" };
   h.answer = {
     status: "running",
@@ -324,6 +369,156 @@ describe("why it is offered", () => {
     show();
     expect(host.textContent).toContain(en["goal.next.ofGoal"]);
     expect(host.textContent).not.toContain(en["goal.next.declared"]);
+  });
+});
+
+describe("the playbook works on a record this goal does not name", () => {
+  const NEEDS = {
+    ...PLAYBOOK,
+    subjectId: null,
+    blocked: "record",
+    record: { kind: "lead", scope: "pod" },
+  };
+  const rows = () => [
+    ...host.querySelectorAll<HTMLButtonElement>('[role="radio"]'),
+  ];
+  const choose = async (words: string) => {
+    const row = rows().find((r) => r.textContent!.includes(words));
+    expect(row, words).toBeTruthy();
+    await act(async () => row!.click());
+  };
+  const type = async (words: string) => {
+    const input = host.querySelector("input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value"
+      )!.set!.call(input, words);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 300));
+    });
+  };
+  /** The form's own Start, a submit. */
+  const send = async () => {
+    await act(async () => {
+      button("Start")!.click();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+  };
+  beforeEach(() => {
+    h.read = reads([NEEDS]);
+    h.records = [
+      { id: "r1", title: "Ada" },
+      { id: "r2", title: "Grace" },
+    ];
+  });
+
+  it("Start asks which one, among those the run can take, and sends nothing before", async () => {
+    show();
+    await press("Start");
+    expect(h.runs).toEqual([]);
+    expect(h.lists.at(-1)).toMatchObject({
+      profileSlug: "lead",
+      workspaceId: "space-1",
+      includePodWide: true,
+    });
+    expect(rows()).toHaveLength(2);
+    expect(button("Start")!.disabled).toBe(true);
+    expect(filled()).toBe(1);
+    await choose("Grace");
+    await send();
+    expect(h.recordCreates).toEqual([]);
+    expect(h.runs).toEqual([
+      expect.objectContaining({
+        subjectId: "r2",
+        trackId: GOAL,
+        goalCriterionKeys: ["live"],
+      }),
+    ]);
+    expect(started).toHaveBeenCalledWith("new-session");
+  });
+
+  it("a new name is created by the normal door, then the run is about it", async () => {
+    show();
+    await press("Start");
+    await type("Katherine");
+    await choose("Create “Katherine”");
+    expect(h.recordCreates).toEqual([]);
+    await send();
+    expect(h.recordCreates).toEqual([
+      { profileSlug: "lead", title: "Katherine", homeWorkspaceId: "space-1" },
+    ]);
+    expect(h.runs).toEqual([
+      expect.objectContaining({ subjectId: "new-record" }),
+    ]);
+  });
+
+  it("a kind each space keeps for itself is created in the run's space", async () => {
+    h.read = reads([
+      { ...NEEDS, record: { kind: "lead", scope: "workspace" } },
+    ]);
+    show();
+    await press("Start");
+    await type("Katherine");
+    await choose("Create “Katherine”");
+    await send();
+    expect(h.recordCreates).toEqual([
+      { profileSlug: "lead", title: "Katherine", targetWorkspaceId: "space-1" },
+    ]);
+  });
+
+  it("a name that exists is chosen, never offered as new; typing again drops the choice", async () => {
+    show();
+    await press("Start");
+    await type("ada");
+    expect(rows().map((r) => r.textContent)).toHaveLength(1);
+    expect(host.textContent).not.toContain("Create “");
+    await choose("Ada");
+    expect(button("Start")!.disabled).toBe(false);
+    await type("ad");
+    expect(button("Start")!.disabled).toBe(true);
+  });
+
+  it("a creation that waits for approval starts nothing, and says so", async () => {
+    h.recordMade = {
+      status: "proposed",
+      entity: null,
+      proposalId: "33333333-0000-4000-8000-000000000003",
+    };
+    show();
+    await press("Start");
+    await type("Katherine");
+    await choose("Create “Katherine”");
+    await send();
+    expect(h.runs).toEqual([]);
+    expect(host.textContent).toContain("“Katherine” waits for approval");
+    expect(host.querySelector('a[href*="33333333"]')).toBeTruthy();
+    expect(button("Start")).toBeUndefined();
+  });
+
+  it("the start fails after the record was made: trying again uses it, never a second one", async () => {
+    h.runFails = true;
+    show();
+    await press("Start");
+    await type("Katherine");
+    await choose("Create “Katherine”");
+    await send();
+    expect(started).not.toHaveBeenCalled();
+    h.runFails = false;
+    await send();
+    expect(h.recordCreates).toHaveLength(1);
+    expect(h.runs).toHaveLength(2);
+    expect(started).toHaveBeenCalledWith("new-session");
+  });
+
+  it("records that could not be read are a failure, and nothing is offered as new", async () => {
+    h.recordsFailed = true;
+    show();
+    await press("Start");
+    await type("Katherine");
+    expect(host.textContent).toContain("couldn’t be loaded");
+    expect(host.textContent).not.toContain("Nothing here yet");
+    expect(rows()).toEqual([]);
   });
 });
 

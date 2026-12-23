@@ -42,6 +42,7 @@ import {
   uploadSessionFile,
 } from "./attach-model";
 import { COMMAND_BAR_CATALOGS } from "./copy";
+import { RecordField } from "./record-field";
 import {
   alreadyFiled,
   defaultHighlight,
@@ -60,6 +61,7 @@ import {
   type ProcessInput,
   type ProcessMatchLike,
   type RouteOutcome,
+  type RecordAnswer,
 } from "./routes-model";
 
 const MATCH_DEBOUNCE_MS = 250;
@@ -683,7 +685,7 @@ function RouteAskForm({
       inputs={asking.inputs}
       pending={routes.pending}
       submitLabel={t("ask.run")}
-      onSubmit={routes.answerAsk}
+      onSubmit={(params) => routes.answerAsk(params)}
       onBack={() => {
         routes.cancelAsk();
         onBack?.();
@@ -709,21 +711,27 @@ export function ProcessAskForm({
   inputs: ProcessInput[];
   pending: boolean;
   submitLabel: string;
-  onSubmit: (params: Record<string, unknown>) => void;
+  onSubmit: (params: Record<string, unknown>, record?: RecordAnswer) => void;
   onBack: () => void;
   /** The page's one filled button is elsewhere. */
   quiet?: boolean;
 }) {
   const t = useT(COMMAND_BAR_CATALOGS);
   const [values, setValues] = useState<Record<string, unknown>>({});
+  const [record, setRecord] = useState<RecordAnswer | null>(null);
   const set = (input: string, value: unknown) =>
     setValues((v) => ({ ...v, [input]: value }));
   const ready = inputs.every(
-    (i) => i.field === "boolean" || String(values[i.name] ?? "").trim() !== ""
+    (i) =>
+      i.field === "boolean" ||
+      (i.field === "record"
+        ? record !== null
+        : String(values[i.name] ?? "").trim() !== "")
   );
   const submit = () => {
     const params: Record<string, unknown> = {};
     for (const i of inputs) {
+      if (i.field === "record") continue;
       const raw = values[i.name];
       params[i.name] =
         i.field === "boolean"
@@ -732,7 +740,7 @@ export function ProcessAskForm({
             ? Number(raw)
             : String(raw).trim();
     }
-    onSubmit(params);
+    onSubmit(params, record ?? undefined);
   };
   return (
     <form
@@ -753,7 +761,15 @@ export function ProcessAskForm({
         {t("ask.title", { name: name })}
       </p>
       {inputs.map((i, idx) =>
-        i.field === "boolean" ? (
+        i.field === "record" && i.record ? (
+          <RecordField
+            key={i.name}
+            need={i.record}
+            value={record}
+            onChange={setRecord}
+            autoFocus={idx === 0}
+          />
+        ) : i.field === "boolean" ? (
           <Switch
             key={i.name}
             size="sm"

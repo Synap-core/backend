@@ -124,4 +124,30 @@ describe("leadPlaybook: the pod's order, the first that can start here", () => {
     });
     expect(asks("entity")).toEqual({ act: "blocked", why: "input" });
   });
+
+  it("one that needs a record asks for it first, then for its own inputs, and can lead", () => {
+    const needs = playbook("p", {
+      blocked: "record",
+      record: { kind: "lead", scope: "pod" },
+      params: [{ name: "headline", type: "string", required: true }],
+    });
+    expect(playbookMove(needs)).toMatchObject({
+      act: "ask",
+      inputs: [
+        {
+          field: "record",
+          record: { kind: "lead", scope: "pod", workspaceId: "w" },
+        },
+        { name: "headline" },
+      ],
+    });
+    expect(leadPlaybook([needs, playbook("ok")])!.id).toBe("p");
+    // Something else it needs cannot be asked for: still a reason, not a start.
+    expect(
+      playbookMove({
+        ...needs,
+        params: [{ name: "house", type: "entity", required: true }],
+      })
+    ).toEqual({ act: "blocked", why: "input" });
+  });
 });

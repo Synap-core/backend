@@ -59,6 +59,22 @@ export const en = {
   "ask.title": "{name} needs",
   "ask.run": "Run",
   "ask.back": "Back",
+  // The record a start is about, chosen or created in the same form.
+  "ask.record.search":
+    "Search or name {objV, select, yes {an {obj}} other {a {obj}}}",
+  "ask.record.new": "New {obj}",
+  "ask.record.create": "Create “{name}”",
+  "ask.record.updated": "Updated {when}",
+  "ask.record.untitled": "Untitled",
+  "ask.record.none":
+    "Nothing here yet. Type a name to create {objV, select, yes {an {obj}} other {a {obj}}}.",
+  "ask.record.noMatch": "Nothing has this name yet.",
+  "ask.record.more":
+    "{n, plural, one {# more: type its name to find it.} other {# more: type a name to find one.}}",
+  "ask.record.failed": "The records couldn’t be loaded.",
+  "route.record.proposed":
+    "“{name}” waits for approval. Start again once it is created.",
+  "route.record.failed": "Couldn’t create “{name}”. Nothing was started.",
   // A file attached to the input: it rides on the two routes only.
   "attach.add": "Attach a file",
   "attach.remove": "Remove {name}",
@@ -170,6 +186,21 @@ export const fr: Catalog<typeof en> = {
   "ask.title": "{name} a besoin de",
   "ask.run": "Lancer",
   "ask.back": "Retour",
+  "ask.record.search":
+    "Chercher ou nommer {objG, select, f {une {obj}} m {un {obj}} other {un élément ({obj})}}",
+  "ask.record.new": "À créer : {obj}",
+  "ask.record.create": "Créer « {name} »",
+  "ask.record.updated": "Modifié {when}",
+  "ask.record.untitled": "Sans titre",
+  "ask.record.none":
+    "Rien ici pour l’instant. Tapez un nom pour créer {objG, select, f {une {obj}} m {un {obj}} other {un élément ({obj})}}.",
+  "ask.record.noMatch": "Rien ne porte encore ce nom.",
+  "ask.record.more":
+    "{n, plural, one {# autre : tapez son nom pour l’afficher.} other {# autres : tapez un nom pour en trouver un.}}",
+  "ask.record.failed": "Les fiches n’ont pas pu être chargées.",
+  "route.record.proposed":
+    "« {name} » attend une approbation. Recommencez une fois la fiche créée.",
+  "route.record.failed": "Impossible de créer « {name} ». Rien n’a démarré.",
   "attach.add": "Joindre un fichier",
   "attach.remove": "Retirer {name}",
   "attach.with": "{line} · avec {name}",

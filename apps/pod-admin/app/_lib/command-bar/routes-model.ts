@@ -69,10 +69,25 @@ export interface ProcessMatchLike {
 export interface ProcessInput {
   name: string;
   label: string;
-  /** `text` | `number` | `boolean` | `enum` (the form field kinds). */
-  field: "text" | "number" | "boolean" | "enum";
+  /** `text` | `number` | `boolean` | `enum` (the form field kinds), or `record`. */
+  field: "text" | "number" | "boolean" | "enum" | "record";
   options: string[];
+  /** With `field: "record"`: which records can be chosen, and where one is kept. */
+  record?: RecordNeed;
 }
+
+/** The record a start is about, when nothing names it yet. */
+export interface RecordNeed {
+  /** The kind (or role) it must be. */
+  kind: string;
+  /** `pod`: a new one is shared by every space; `workspace`: kept in this one. */
+  scope: "pod" | "workspace";
+  /** The space the run happens in: a record of another space is refused there. */
+  workspaceId: string;
+}
+
+/** What the person answered: one that exists, or the name of a new one. */
+export type RecordAnswer = { id: string } | { create: string };
 
 /**
  * How the process row acts:

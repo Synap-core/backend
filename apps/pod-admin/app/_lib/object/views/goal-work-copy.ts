@@ -59,6 +59,8 @@ export const en = {
   "goal.next.checked":
     "{n, plural, =0 {nobody checked the result} one {one was checked} other {# were checked}}",
   "goal.next.ofGoal": "This goal’s own playbook",
+  "goal.next.asksRecord":
+    "It works on {objV, select, yes {an {obj}} other {a {obj}}}: you choose or create it next.",
   "goal.next.blocked.record":
     "It works on one record, and this goal is not about one it takes.",
   "goal.next.blocked.noSpace":
@@ -135,6 +137,8 @@ export const fr: Catalog<typeof en> = {
   "goal.next.checked":
     "{n, plural, =0 {personne n’a vérifié le résultat} one {une a été vérifiée} other {# ont été vérifiées}}",
   "goal.next.ofGoal": "Le playbook de cet objectif",
+  "goal.next.asksRecord":
+    "Il travaille sur {objG, select, f {une {obj}} m {un {obj}} other {un élément ({obj})}} : à choisir ou à créer à l’étape suivante.",
   "goal.next.blocked.record":
     "Il travaille sur une fiche, et cet objectif n’en vise aucune qu’il accepte.",
   "goal.next.blocked.noSpace":

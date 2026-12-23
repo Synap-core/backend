@@ -12,6 +12,7 @@ import type { GoalCriterionRow } from "@synap-core/types/goal";
 import type { GoalCriterionServer } from "@synap-core/types/units";
 import {
   processAct,
+  type RecordNeed,
   type ProcessInput,
   type ProcessMatchLike,
 } from "../command-bar/routes-model";
@@ -77,6 +78,8 @@ export interface CriterionPlaybookLike {
   subjectId: string | null;
   /** The pod's reason it cannot start from this goal; `null` when it can. */
   blocked: "record" | "no_space" | "no_access" | null;
+  /** With `blocked: "record"`: the kind a start can be given, when there is one. */
+  record?: Omit<RecordNeed, "workspaceId"> | null;
   runs: { ended: number; checked: number };
 }
 
@@ -90,8 +93,15 @@ export type PlaybookMove =
       why: NonNullable<CriterionPlaybookLike["blocked"]> | "input";
     };
 
+/** The record's place among the inputs: no declared param can carry the name. */
+const RECORD_INPUT = "\u0000record";
+
 export function playbookMove(p: CriterionPlaybookLike): PlaybookMove {
-  if (p.blocked) return { act: "blocked", why: p.blocked };
+  const record =
+    p.blocked === "record" && p.record && p.workspaceId
+      ? { ...p.record, workspaceId: p.workspaceId }
+      : null;
+  if (p.blocked && !record) return { act: "blocked", why: p.blocked };
   const like: ProcessMatchLike = {
     ...p,
     reason: "",
@@ -100,7 +110,21 @@ export function playbookMove(p: CriterionPlaybookLike): PlaybookMove {
     signals: [],
   };
   const how = processAct(like);
-  return how.act === "page" ? { act: "blocked", why: "input" } : how;
+  if (how.act === "page") return { act: "blocked", why: "input" };
+  if (!record) return how;
+  return {
+    act: "ask",
+    inputs: [
+      {
+        name: RECORD_INPUT,
+        label: "",
+        field: "record",
+        options: [],
+        record,
+      },
+      ...(how.act === "ask" ? how.inputs : []),
+    ],
+  };
 }
 
 /**
