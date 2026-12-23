@@ -39,7 +39,7 @@ export function thingStateSql(subjectId: SQL, write: ThingWrite = {}): SQL {
     sql`COALESCE(${status}, ${sql.raw(row)}.status), COALESCE(${sql.raw(row)}.properties, '{}'::jsonb) || ${patch}`;
   const kind = write.facetId
     ? sql`e.status, COALESCE(e.properties, '{}'::jsonb)`
-    : patched("e");
+    : sql`e.status`;
   const role = (values: SQL) =>
     sql`jsonb_build_array(f.profile_id, f.context_entity_id, f.workspace_id, ${values})`;
   const plain = role(sql`f.status, COALESCE(f.properties, '{}'::jsonb)`);
