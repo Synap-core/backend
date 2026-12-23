@@ -325,7 +325,7 @@ export function extensionReceipt(r: {
 
 /** What the switch never touches, in words, for the receipt and the preview. */
 export const EXTENSION_LEFT_ALONE =
-  "Its skills, capabilities, rules, links between kinds, and the fields it added to kinds it shares stay as they are.";
+  "Its skills, capabilities, rules, links between types, and the fields it added to types it shares stay as they are.";
 
 // ── What a switch-off leaves in place, and who needs it ─────────────────────
 

@@ -302,6 +302,19 @@ describe("updateSteps — the update in the same frame", () => {
     ]);
   });
 
+  it("does not draw What's new when there is none", () => {
+    const steps = updateSteps(t, {
+      at: "reviewUpdate",
+      from: null,
+      to: null,
+      news: false,
+    });
+    expect(steps.map((s) => [s.key, s.state])).toEqual([
+      ["reviewUpdate", "current"],
+      ["updated", "upcoming"],
+    ]);
+  });
+
   it("says no version it does not have, and closes on Updated", () => {
     const steps = updateSteps(t, { at: "updated", from: null, to: "2.0.0" });
     expect(steps.map((s) => s.state)).toEqual(["done", "done", "current"]);

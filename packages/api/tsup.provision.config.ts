@@ -13,6 +13,7 @@ export default defineConfig({
       "src/scripts/backfill-fal-bookmarks-cli.ts",
     "scripts/enqueue-entity-embeddings":
       "src/scripts/enqueue-entity-embeddings-cli.ts",
+    "scripts/grade-old-runs": "src/scripts/grade-old-runs-cli.ts",
   },
   format: ["esm"],
   sourcemap: true,

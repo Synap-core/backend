@@ -5,6 +5,10 @@
  */
 
 import {
+  KIND_NAME_STAMP_KEY,
+  KIND_PACKAGE_STAMP_KEY,
+} from "../utils/template-item-name.js";
+import {
   eq,
   and,
   or,
@@ -1019,8 +1023,8 @@ export async function setProfilePresentation(
 export const PRESENTATION_FROM_CATALOG_KEY = "presentationFromCatalog";
 
 /**
- * A caller's full `uiHints` replacement, with the server-owned catalog stamp
- * carried over from the stored row when the caller did not send it. Without
+ * A caller's full `uiHints` replacement, with the server-owned catalog stamps
+ * (its presentation, its name) carried over from the stored row when the caller did not send it. Without
  * this, a client that round-trips uiHints without the stamp would make the
  * stored presentation read as "never written by the catalog" — and the
  * catalog could no longer update an UNEDITED one.
@@ -1029,14 +1033,17 @@ export function withCatalogPresentationStamp(
   stored: unknown,
   next: Record<string, unknown> | undefined
 ): Record<string, unknown> | undefined {
-  if (!next || PRESENTATION_FROM_CATALOG_KEY in next) return next;
-  const stamp =
-    stored && typeof stored === "object"
-      ? (stored as Record<string, unknown>)[PRESENTATION_FROM_CATALOG_KEY]
-      : undefined;
-  return stamp === undefined
-    ? next
-    : { ...next, [PRESENTATION_FROM_CATALOG_KEY]: stamp };
+  if (!next || !stored || typeof stored !== "object") return next;
+  let out = next;
+  for (const key of [
+    PRESENTATION_FROM_CATALOG_KEY,
+    KIND_NAME_STAMP_KEY,
+    KIND_PACKAGE_STAMP_KEY,
+  ]) {
+    const stamp = (stored as Record<string, unknown>)[key];
+    if (stamp !== undefined && !(key in out)) out = { ...out, [key]: stamp };
+  }
+  return out;
 }
 
 /**

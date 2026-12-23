@@ -45,6 +45,7 @@
  */
 
 import { db, and, eq } from "@synap/database";
+import { TEMPLATE_LEVEL_HEADERS } from "@synap-core/core/template-level";
 import { cpCatalogCache } from "@synap/database/schema";
 import {
   officialCatalogAtAnyAddress,
@@ -131,6 +132,11 @@ function toWorkspaceDefinitionInput(
     ...({
       intent: (pkg as { intent?: unknown }).intent,
     } as Record<string, unknown>),
+    // Names the template gave its space before (a rename): same reason.
+    ...({
+      formerWorkspaceNames: (pkg as { formerWorkspaceNames?: unknown })
+        .formerWorkspaceNames,
+    } as Record<string, unknown>),
     // The template's documents (`utils/template-documents.ts`): same reason,
     // read untyped until the installed templates package declares them.
     ...({
@@ -164,6 +170,7 @@ async function fetchFullDefinitionResilient(
     : `${source}/api/packages/${encodeURIComponent(slug)}`;
   try {
     const res = await fetch(url, {
+      headers: TEMPLATE_LEVEL_HEADERS,
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
     if (!res.ok) return null;

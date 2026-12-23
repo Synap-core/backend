@@ -340,3 +340,13 @@ describe("lane W3: the catalog's id-shaped labels, skill ids and member tool row
     );
   });
 });
+
+describe("a document-edits exception (Add exception's action rule)", () => {
+  it("is titled in words by the shared rule door, never the event key", () => {
+    const title = approvalTitle(
+      row({ targetKind: "action", targetPattern: "document.update" }),
+      { toolName: () => null }
+    );
+    expect(title).toBe("Update Document");
+  });
+});

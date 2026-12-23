@@ -29,117 +29,38 @@
  * BEFORE anything is spent, so a retried job, a redelivered event or a second
  * sweep never pays the judge twice. The claim is born `not_graded` ("did not
  * finish") and is replaced by the outcome, so a crash, an error or a judge
- * that could not run reads on the row with its reason. Such a run is not
- * graded again by itself: its criteria stay not judged, never failed, and
- * `evaluate_session` can still grade them.
+ * that could not run reads on the row with its reason. Its criteria stay not
+ * judged, never failed. Nothing grades it again by itself. When the AI was
+ * unavailable (an outage, no credits), the outcome is `retryable`: the run is
+ * not used up, and a later batch (`old-run-batch.ts`) may claim it.
  *
  * Through the ONE evaluation door, with no `escalate`: it hands the person
  * nothing. The run is already closed, so no gate resumes and no step advances.
  */
 import { createLogger } from "@synap-core/core";
-import {
-  and,
-  db,
-  desc,
-  drizzleSql,
-  eq,
-  focusSessions,
-  isNull,
-  playbookRuns,
-} from "@synap/database";
+import { and, db, drizzleSql, eq, focusSessions } from "@synap/database";
 import { registerReactor, type Reactor } from "@synap/events";
 import {
   ENDED_RUN_GRADE_QUEUE,
   type EndedRunGradeJobData,
 } from "@synap/jobs/workers/ended-run-grade-worker.js";
-import { readCriteria } from "@synap/playbooks";
 import {
   FOCUS_SESSION_CLOSE_ACTION,
   FOCUS_SESSION_SUBJECT_TYPE,
 } from "./close-event.js";
 import { evaluateSession } from "./evaluations/evaluate.js";
-import { listSessionEvaluations } from "./evaluations/record.js";
-import { sessionKindWhere, startedByAutomation } from "./session-kind.js";
+import {
+  ENDED_RUN_GRADE_METADATA_KEY,
+  claimableRun,
+  gradableRun,
+  type EndedRunGrade,
+} from "./gradable-run.js";
+import { aiWaitOf, describeAiFailure } from "../../utils/ai-failure.js";
 
 const logger = createLogger({ module: "grade-ended-run" });
 
-/** The claim on `focus_sessions.metadata`: this run's one automatic grading. */
-export const ENDED_RUN_GRADE_METADATA_KEY = "endedRunGrade";
-
-/** What {@link ENDED_RUN_GRADE_METADATA_KEY} holds: how that grading went. */
-export interface EndedRunGrade {
-  /** When the run was claimed (ISO). */
-  at: string;
-  status: "graded" | "partly_graded" | "not_graded";
-  /** Criteria that got a verdict. */
-  recorded: number;
-  /** Criteria that could not be graded, and why. */
-  notJudged: string[];
-  reason?: string;
-}
-
 const UNFINISHED_REASON = "The grading started and did not finish.";
 const REASON_MAX = 500;
-
-const unclaimed = drizzleSql`NOT (coalesce(${focusSessions.metadata}, '{}'::jsonb) ? ${ENDED_RUN_GRADE_METADATA_KEY}::text)`;
-
-/**
- * The session's owner and the criteria to grade now, else null (see WHICH
- * RUNS and WHICH CRITERIA).
- */
-async function gradableRun(
-  sessionId: string,
-  backfill = false
-): Promise<{ userId: string; criterionKeys: string[] } | null> {
-  const [session] = await db
-    .select({
-      userId: focusSessions.userId,
-      metadata: focusSessions.metadata,
-      criteria: focusSessions.criteria,
-    })
-    .from(focusSessions)
-    .where(
-      and(
-        eq(focusSessions.id, sessionId),
-        eq(focusSessions.status, "closed"),
-        sessionKindWhere("run"),
-        unclaimed,
-        // A pass in a goal asks its judge to decide: never for an old run.
-        ...(backfill ? [isNull(focusSessions.trackId)] : [])
-      )
-    )
-    .limit(1);
-  const judged = readCriteria(session?.criteria).filter(
-    (c) => c.check.kind === "judge"
-  );
-  if (!session || judged.length === 0) return null;
-  const [run] = await db
-    .select({ status: playbookRuns.status, holder: playbookRuns.holder })
-    .from(playbookRuns)
-    .where(eq(playbookRuns.sessionId, sessionId))
-    .orderBy(
-      drizzleSql`${playbookRuns.startedAt} DESC NULLS LAST`,
-      desc(playbookRuns.id)
-    )
-    .limit(1);
-  // A run closed while still `queued` is stamped `completed` too: only a
-  // claimed one ever started.
-  if (run?.status !== "completed" || !run.holder?.claimedAt) return null;
-  const ranByPod =
-    run.holder.kind === "synap_ai" || run.holder.kind === "machine";
-  if (!(ranByPod || startedByAutomation(session.metadata))) return null;
-  const graded = new Set(
-    (await listSessionEvaluations({ sessionId, userId: session.userId })).map(
-      (r) => r.criterionKey
-    )
-  );
-  const criterionKeys = judged
-    .map((c) => c.key)
-    .filter((key) => !graded.has(key));
-  return criterionKeys.length > 0
-    ? { userId: session.userId, criterionKeys }
-    : null;
-}
 
 /** Merge the claim or its outcome into the row's metadata. */
 function gradeMetadataSql(grade: EndedRunGrade) {
@@ -172,7 +93,7 @@ export async function gradeEndedRun({
       and(
         eq(focusSessions.id, sessionId),
         eq(focusSessions.status, "closed"),
-        unclaimed
+        claimableRun
       )
     )
     .returning({ id: focusSessions.id });
@@ -189,6 +110,11 @@ export async function gradeEndedRun({
     });
     const results = out.status === "evaluated" ? out.results : [];
     const missed = results.filter((r) => r.status === "skipped");
+    const outage = missed.some((r) => {
+      if (!r.failureClass) return false;
+      const failure = describeAiFailure(r.failureClass);
+      return failure.retryable || aiWaitOf([failure.code]) !== undefined;
+    });
     const recorded = results.length - missed.length;
     grade =
       recorded === 0
@@ -202,6 +128,7 @@ export async function gradeEndedRun({
               ? { reason: missed[0].reason.slice(0, REASON_MAX) }
               : {}),
           };
+    if (outage) grade.retryable = true;
   } catch (err) {
     // Not re-thrown: the run is claimed, so a retry would only skip it.
     grade = notGraded(
