@@ -35,6 +35,7 @@ import {
   playbookAutomations,
   playbooks,
   readFormerNames,
+  TEMPLATE_ITEMS_MAX,
   viewNameStamp,
   views,
   workspaces,
@@ -151,6 +152,7 @@ export async function planItemMoves(
   const { workspaceId, packageSlug } = scope;
   const wanted = (elements: readonly unknown[] | undefined) =>
     (elements ?? [])
+      .slice(0, TEMPLATE_ITEMS_MAX)
       .flatMap((e) => itemOf(e) ?? [])
       .filter((i) => i.movedFrom !== packageSlug);
   const movedPlaybooks = wanted(scope.playbooks);
@@ -564,9 +566,9 @@ export async function planRemovedItems(input: {
   const { workspaceId, packageSlug } = input;
   const declared = bag(input.removedItems);
   const names = (v: unknown) =>
-    (Array.isArray(v) ? v : []).filter(
-      (n): n is string => typeof n === "string" && n.trim() !== ""
-    );
+    (Array.isArray(v) ? v : [])
+      .slice(0, TEMPLATE_ITEMS_MAX)
+      .filter((n): n is string => typeof n === "string" && n.trim() !== "");
   const removed: RemovedTemplateItem[] = [];
   const settled: string[] = [];
   const mine = (row: Playbook | undefined): row is Playbook =>

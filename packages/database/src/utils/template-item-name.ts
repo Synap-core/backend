@@ -22,6 +22,10 @@
 /** The most former names one item declares. */
 export const FORMER_NAMES_MAX = 10;
 
+/** The longest one, and the most items of one list read for their names. */
+export const TEMPLATE_NAME_MAX = 500;
+export const TEMPLATE_ITEMS_MAX = 500;
+
 /** `ui_hints` / `metadata` key holding the name the template last gave. */
 export const KIND_NAME_STAMP_KEY = "nameFromCatalog";
 export const VIEW_NAME_STAMP_KEY = "nameFromTemplate";
@@ -43,7 +47,10 @@ export const templateNameKey = (name: string): string =>
 export function readFormerNames(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
   return raw
-    .filter((n): n is string => typeof n === "string" && n.trim() !== "")
+    .filter(
+      (n): n is string =>
+        typeof n === "string" && n.length <= TEMPLATE_NAME_MAX && !!n.trim()
+    )
     .slice(0, FORMER_NAMES_MAX);
 }
 

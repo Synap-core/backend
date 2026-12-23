@@ -132,7 +132,7 @@ vi.mock("../../../services/playbooks/playbook-activators.js", () => ({
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
-import { automationDefinitionHash } from "@synap/database";
+import { automationDefinitionHash, TEMPLATE_ITEMS_MAX } from "@synap/database";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import { registerPackagesRoutes } from "./packages.js";
@@ -842,6 +842,10 @@ describe("a playbook that changes template, or leaves one", () => {
         removedItems: { playbooks: ["Quiet", "Edited", "Own", "Never there"] },
       });
     const waits = await read();
+    // A long list is read up to the limit: each name is its own look-up.
+    const far = [...Array(TEMPLATE_ITEMS_MAX).fill(""), "Quiet"];
+    const cut = await itemsOf([], { removedItems: { playbooks: far } });
+    expect(cut.items.removed).toEqual([]);
     expect(waits.items.removed.map((i) => [i.rowId, i.state])).toEqual([
       [quiet, "offer"],
       [edited, "edited"],

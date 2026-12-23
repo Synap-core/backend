@@ -2,8 +2,11 @@
 import { describe, expect, it } from "vitest";
 import {
   decideTemplateName,
+  FORMER_NAMES_MAX,
   pickTemplateItemRow,
+  readFormerNames,
   sureFormerNames,
+  TEMPLATE_NAME_MAX,
 } from "./template-item-name.js";
 
 const decide = (live: string, stamp?: string) =>
@@ -13,6 +16,18 @@ const decide = (live: string, stamp?: string) =>
     formerNames: ["CRM", "Sales"],
     stamp,
   });
+
+describe("readFormerNames", () => {
+  it("reads a few short texts, whatever a template sends", () => {
+    const trap = { toString: 1, valueOf: 1 };
+    const long = "x".repeat(TEMPLATE_NAME_MAX + 1);
+    expect(readFormerNames([trap, null, 3, " ", long, "CRM"])).toEqual(["CRM"]);
+    expect(readFormerNames(trap)).toEqual([]);
+    expect(readFormerNames(Array(50).fill("CRM"))).toHaveLength(
+      FORMER_NAMES_MAX
+    );
+  });
+});
 
 describe("decideTemplateName", () => {
   it("renames a name the template gave, first install or several versions behind", () => {

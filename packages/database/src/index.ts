@@ -461,6 +461,7 @@ export {
 export { lifecycleRefusalLines } from "./utils/lifecycle-convergence.js";
 export {
   FORMER_NAMES_MAX,
+  TEMPLATE_ITEMS_MAX,
   decideTemplateName,
   pickTemplateItemRow,
   readFormerNames,
