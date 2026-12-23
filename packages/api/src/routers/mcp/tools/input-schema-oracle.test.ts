@@ -136,20 +136,16 @@ const RELEASE_ON_PR =
 const REPLY_WAKES_ASKER =
   "a reply wakes the session that asked (finding 1c64219e, plan ee2121e6 A): SESSION_POST_INTENTS gains `reply`, the default with a `cause`, after the manifest was frozen";
 
+const PROJECT_PARENT =
+  "a project can sit inside another (`parentProjectId`; design e896d1aa slice 1, founder 22 Dec 2026); the `phase` and `targetDate` descriptions are tightened to pay for it, after the manifest was frozen";
+
 const REPLY_CONVERSES =
   "a message with a `cause` wakes the session that sent its cause, so two agents can hold a conversation (caps: 3 per pair per 10 minutes, 8 per conversation, 10 fresh per pair per hour), after the manifest was frozen";
 
 const PROJECT_HOSTED_ON =
   "a project can link to another pod, or to one project there (`hostedOn`, projects.metadata.hostedOn; plan team-pod-link); the `sample` description is tightened to pay for it, after the manifest was frozen";
 
-const PROJECT_PARENT =
-  "a project can sit inside another (`parentProjectId`; design e896d1aa slice 1, founder 22 Dec 2026); the `phase` and `targetDate` descriptions are tightened to pay for it, after the manifest was frozen";
-
 const ACCEPTED: Record<string, string> = {
-  "synap_create_project.properties.parentProjectId": PROJECT_PARENT,
-  "synap_update_project.properties.parentProjectId": PROJECT_PARENT,
-  "synap_update_project.properties.phase.description": PROJECT_PARENT,
-  "synap_update_project.properties.targetDate.description": PROJECT_PARENT,
   "synap_update_project.properties.hostedOn": PROJECT_HOSTED_ON,
   "synap_update_project.properties.sample.description": PROJECT_HOSTED_ON,
   "synap_post_message.properties.cause.description": REPLY_CONVERSES,
@@ -185,6 +181,10 @@ const ACCEPTED: Record<string, string> = {
   "synap_relay_answer.properties.messageId.description": RELAY_ANY_OWNER,
   "synap_get_document.properties.limit.description": DOCUMENT_DOORS_HONEST,
   "synap_get_document.properties.offset.description": DOCUMENT_DOORS_HONEST,
+  "synap_create_project.properties.parentProjectId": PROJECT_PARENT,
+  "synap_update_project.properties.parentProjectId": PROJECT_PARENT,
+  "synap_update_project.properties.phase.description": PROJECT_PARENT,
+  "synap_update_project.properties.targetDate.description": PROJECT_PARENT,
   "synap_create_document.properties.reads.description": DOCUMENT_DOORS_HONEST,
   "synap_get_timeline.properties.goalId.description": TIMELINE_RANGE,
   "synap_get_timeline.properties.sessionId.description": TIMELINE_RANGE,
