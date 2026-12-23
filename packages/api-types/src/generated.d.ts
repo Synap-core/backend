@@ -34325,6 +34325,22 @@ export interface CapabilityCredentialView {
 	 */
 	persisted: boolean;
 }
+export interface KeyRepointOutcome {
+	/** Tools now reading the new key. */
+	repointed: string[];
+	/** Tools whose re-point waits for a person's approval (an agent asked). */
+	proposed: {
+		proposalId: string;
+		toolId: string;
+	}[];
+	/** Tools still on their own live fixed key: nothing was replaced. */
+	keptFixedKey: string[];
+	/** Tools the re-point could not be written for, and why. */
+	failed: {
+		reason: string;
+		toolId: string;
+	}[];
+}
 export type AutomationCardStatus = "available" | "installed";
 export interface AutomationCard {
 	/** Discriminator — this is an AUTOMATION card, never a capability. */
@@ -48566,7 +48582,20 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					value?: string | undefined;
 				};
 				meta: object;
-				output: CapabilityCredentialView;
+				output: {
+					accountHint: string | null;
+					contextId: string | null;
+					contextType: string | null;
+					health: "connected" | "needs_reauth";
+					id: string;
+					isDefault: boolean;
+					isPodWide: boolean;
+					keyUse: KeyRepointOutcome;
+					kind: "nango" | "source" | "vault";
+					label: string;
+					persisted: boolean;
+					provider: string | null;
+				};
 			}>;
 			disconnect: import("@trpc/server").TRPCMutationProcedure<{
 				input: {
