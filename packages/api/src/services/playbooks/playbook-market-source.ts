@@ -53,7 +53,12 @@ import {
   packagePlaybookDefinitionSchema,
   type PackagePlaybookDefinition,
 } from "../../schemas/playbook-definition.js";
-import { foldProcessIntoSubjectProfile } from "../../schemas/playbook-process.js";
+import {
+  activatorKey,
+  carryProcessOver,
+  foldProcessIntoSubjectProfile,
+  readPlaybookProcess,
+} from "../../schemas/playbook-process.js";
 import { foldScheduleInput } from "../../schemas/playbook-schedule.js";
 import { DEFAULT_PLAYBOOK_WORK } from "@synap-core/types/agents";
 import { readToolsList } from "@synap/playbooks";
@@ -459,6 +464,64 @@ function graftStageLessons(next: unknown, liveStages: unknown): unknown {
 }
 
 /**
+ * What the pod's own save keeps on a playbook that a declaration does not say:
+ * a schedule's zone (`keepDeclaredZones`) and the process keys
+ * (`carryProcessOver`). The baseline never had them, so they would read as a
+ * person's edit and hold every later change of the schedule in silence. Said
+ * on both sides instead: nothing was edited, and the update keeps them (a
+ * schedule at a new hour keeps the zone it ran in). One the template now says
+ * itself is left to the merge. PURE.
+ */
+function sayWhatTheSaveKept(
+  base: unknown,
+  desired: unknown,
+  live: unknown
+): { base: unknown; desired: unknown } {
+  type Bag = Record<string, unknown>;
+  const isBag = (v: unknown): v is Bag =>
+    !!v && typeof v === "object" && !Array.isArray(v);
+  if (!isBag(base) || !isBag(desired) || !isBag(live)) return { base, desired };
+  // What starts it is never "kept by the save": activators the template does
+  // not have are a person's.
+  const { activators: _a, ...kept } = live;
+  const zones = new Map(
+    readPlaybookProcess(live)
+      .activators.filter((a) => a.on === "schedule" && a.timezone)
+      .map((a) => [activatorKey(a), a.timezone!])
+  );
+  const only = new Set(zones.values()).size === 1 ? [...zones.values()][0] : "";
+  const withZones = (bag: Bag, anyHour: boolean): Bag =>
+    Array.isArray(bag.activators)
+      ? {
+          ...bag,
+          activators: bag.activators.map((a: Bag) => {
+            if (a?.on !== "schedule" || a.timezone !== undefined) return a;
+            const zone =
+              zones.get(activatorKey(a as never)) || (anyHour ? only : "");
+            return zone ? { ...a, timezone: zone } : a;
+          }),
+        }
+      : bag;
+  const said = {
+    base: withZones(carryProcessOver(base, kept)!, false),
+    desired: withZones(carryProcessOver(desired, kept)!, true),
+  };
+  const namesItself = (key: "statusProperty" | "humanOnlyStatuses") =>
+    !(key in base) && key in desired;
+  const namesZone = (desired.activators as Bag[] | undefined)?.some?.(
+    (a) => a?.on === "schedule" && a.timezone !== undefined
+  );
+  const baseNamesZone = (base.activators as Bag[] | undefined)?.some?.(
+    (a) => a?.on === "schedule" && a.timezone !== undefined
+  );
+  return namesItself("statusProperty") ||
+    namesItself("humanOnlyStatuses") ||
+    (namesZone && !baseNamesZone)
+    ? { base, desired }
+    : said;
+}
+
+/**
  * Plan how an installed playbook row converges to its template element.
  *
  *  - Row carries a `marketSource` for ANOTHER package → `foreign`, untouched.
@@ -481,6 +544,8 @@ export function planPlaybookReconcile(args: {
    * automation behind it (`template-triggers.ts`). Reported as their edit.
    */
   keepTriggers?: boolean;
+  /** They said yes to the template's: their edit of it is replaced. */
+  takeTriggers?: boolean;
 }): PlaybookReconcilePlan {
   const { row, packageSlug, packageVersion } = args;
   const metadata = (row.metadata as Record<string, unknown> | null) ?? {};
@@ -594,6 +659,14 @@ export function planPlaybookReconcile(args: {
       mergeBase.stages = readPre0419Stages(mergeBase.stages, mergeLive.stages);
     }
   }
+  const kept = sayWhatTheSaveKept(
+    mergeBase.subjectProfile,
+    desired.subjectProfile,
+    mergeLive.subjectProfile
+  );
+  if (kept.base !== undefined) mergeBase.subjectProfile = kept.base;
+  if (kept.desired !== undefined) desired.subjectProfile = kept.desired;
+  if (args.takeTriggers) mergeLive.subjectProfile = mergeBase.subjectProfile;
   // Read as edited, it is kept, and so is the baseline's old value.
   if (args.keepTriggers)
     mergeLive.subjectProfile = { theirs: mergeLive.subjectProfile ?? null };
