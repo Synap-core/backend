@@ -2722,7 +2722,7 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
           // Created WITH an empty record of the fields given, in the same
           // write: a start that fails before linking resumes with every field
           // still new, never judged.
-          uiHints: { ...profile.uiHints, [SYSTEM_FIELDS_GIVEN_KEY]: [] },
+          uiHints: profile.uiHints,
           scope: ProfileScope.SYSTEM,
           entityScope: expectedScope,
           origin: "core",
@@ -3749,7 +3749,7 @@ export async function ensureDevplaneProfiles(): Promise<EnsureSystemProfilesResu
         const created = await profileRepo.create({
           slug: profile.slug,
           displayName: profile.displayName,
-          uiHints: { ...profile.uiHints, [SYSTEM_FIELDS_GIVEN_KEY]: [] },
+          uiHints: profile.uiHints,
           scope: ProfileScope.SYSTEM,
           entityScope: "workspace",
           origin: "core",
