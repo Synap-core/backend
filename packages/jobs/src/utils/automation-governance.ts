@@ -54,6 +54,11 @@ import {
   inArray,
   drizzleSql,
   callingKeyAttribution,
+  automations,
+  automationRuns,
+  desc,
+  or,
+  standsDeclinedSql,
 } from "@synap/database";
 import { users } from "@synap/database/schema";
 import { resolveAgentGovernanceDecision } from "@synap/database/agent-governance";
@@ -1107,6 +1112,15 @@ async function proposeAutomationWrite(opts: {
  * claim already serialises one event per rule, so this only races across two
  * DIFFERENT events about one subject inside the same instant (accepted; a
  * second card is visible and rejectable, never a silent double run).
+ *
+ * A NO HOLDS UNTIL THE THING CHANGES. A rule on a clock that picked the subject
+ * itself (`pickedByRule`) offers whatever it finds each time, so a declined
+ * thing came back every week and took a place from another. When the rule's
+ * LAST card for this playbook and this thing is a person's no and the thing is
+ * as it was at the no (`standsDeclinedSql`), nothing is filed (`declined`).
+ * Never for a run a person starts by hand, a rule an event starts (a new event is a new occasion), nor for a
+ * run with no thing or one fixed thing (a weekly report, a safety check): those
+ * repeat on purpose.
  */
 export async function proposeRulePlaybookRun(opts: {
   ownerId: string;
@@ -1139,26 +1153,73 @@ export async function proposeRulePlaybookRun(opts: {
   batchId?: string;
   /** The kind or role the batch's subjects are (`data.profileSlug`) — for its words. */
   batchSubjectKind?: string;
-}): Promise<{ proposalId: string; deduped: boolean; coalesced?: boolean }> {
+  /** The rule found the subject itself (a query, a loop), nothing named it. */
+  pickedByRule?: boolean;
+  /** The agent that asked for this run, when one did. */
+  requestedByAgentUserId?: string | null;
+}): Promise<{
+  proposalId: string;
+  deduped: boolean;
+  coalesced?: boolean;
+  declined?: boolean;
+}> {
   const { workspaceId, automationId, playbookName, subjectId } = opts;
 
-  const [pending] = await db
-    .select({ id: proposals.id })
+  const pendingWhere = eq(proposals.status, ProposalStatus.PENDING);
+  const sameAct = or(
+    ...(opts.playbookId
+      ? [
+          drizzleSql`${proposals.data}->'data'->>'playbookId' = ${opts.playbookId}`,
+        ]
+      : []),
+    ...(playbookName
+      ? [
+          drizzleSql`${proposals.data}->'data'->>'playbookName' = ${playbookName}`,
+        ]
+      : [])
+  );
+  const mindsDeclines = opts.pickedByRule === true && subjectId !== null;
+  // WHO STARTED THE RUN: a clock run names nobody. A person's "Run now" (or
+  // rerun) is by hand, so an earlier no does not hold it back; an agent that
+  // asks for the run is not that person. The rule must be on a clock too: an
+  // event's run can name nobody either, and each event is a new occasion.
+  const notByHand = drizzleSql`EXISTS (
+    SELECT 1 FROM ${automationRuns} r JOIN ${automations} a ON a.id = r.automation_id
+     WHERE r.id = ${opts.automationRunId ?? null} AND a.trigger_type = 'cron'
+       AND (COALESCE(r.triggered_by, 'system') IN ('system', 'automation') OR ${opts.requestedByAgentUserId ?? null}::text IS NOT NULL))`;
+  const [last] = await db
+    .select({
+      id: proposals.id,
+      status: proposals.status,
+      declined: mindsDeclines
+        ? drizzleSql<boolean>`(${standsDeclinedSql()} AND ${notByHand})`
+        : drizzleSql<boolean>`false`,
+    })
     .from(proposals)
     .where(
       and(
         eq(proposals.workspaceId, workspaceId),
         eq(proposals.targetType, "playbook"),
         eq(proposals.proposalType, "run"),
-        eq(proposals.status, ProposalStatus.PENDING),
+        mindsDeclines ? or(pendingWhere, sameAct) : pendingWhere,
         drizzleSql`${proposals.data}->>'automationId' = ${automationId}`,
         // A subject already pending alone, or already inside a batch proposal.
         drizzleSql`(coalesce(${proposals.data}->'data'->>'subjectId', '') = ${subjectId ?? ""}
           OR coalesce(${proposals.data}->'data'->'subjectIds', '[]'::jsonb) @> jsonb_build_array(${subjectId ?? ""}::text))`
       )
     )
+    // A waiting card answers first, else the last one filed.
+    .orderBy(
+      desc(drizzleSql`(${proposals.status} = ${ProposalStatus.PENDING})`),
+      desc(proposals.createdAt)
+    )
     .limit(1);
-  if (pending) return { proposalId: pending.id, deduped: true };
+  if (last?.status === ProposalStatus.PENDING) {
+    return { proposalId: last.id, deduped: true };
+  }
+  if (last?.declined) {
+    return { proposalId: last.id, deduped: true, declined: true };
+  }
 
   // ONE batch, ONE proposal: under a lock on (rule, batch), join the batch's
   // pending proposal if one exists — else file it below, still under the lock,
