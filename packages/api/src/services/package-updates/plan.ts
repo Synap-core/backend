@@ -191,7 +191,9 @@ export interface UpdateViewer {
 type Readable = (workspaceId: string) => boolean;
 const PRIVATE_SPACE = "A space you are not in";
 
-async function readableBy(viewer: UpdateViewer | undefined): Promise<Readable> {
+export async function readableBy(
+  viewer: UpdateViewer | undefined
+): Promise<Readable> {
   if (!viewer) return () => true;
   const { getUserWorkspaceIds } =
     await import("../../utils/workspace-membership.js");

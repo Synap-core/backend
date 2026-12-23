@@ -66,7 +66,7 @@ import {
   assertItemChoices,
   readSpaceTemplateItems,
 } from "../template-apply/template-items.js";
-import { pendingSpaceDataChanges } from "./plan.js";
+import { pendingSpaceDataChanges, readableBy } from "./plan.js";
 import { askThatClosesOnUpdate, packageUpdateRefusal } from "./refusals.js";
 import { previewSpaceTemplateUpdate } from "./space-update-preview.js";
 
@@ -228,10 +228,15 @@ export async function applyWholeUpdateAsPerson(
     // Read before the first write: what the person ticked must still be
     // offered, or nothing runs.
     const ids = input.acceptItems ?? [];
-    const readItems = () =>
-      Promise.all(
-        pkg.workspaceIds.map((id) => readSpaceTemplateItems(pkg.slug, id))
-      );
+    // Only the spaces this person was shown (`spaceChanges`): the others had
+    // no box to tick, so nothing there is a no.
+    const shown = await readableBy({ userId });
+    const readItems = async () => {
+      const read = [];
+      for (const id of pkg.workspaceIds)
+        if (shown(id)) read.push(await readSpaceTemplateItems(pkg.slug, id));
+      return read;
+    };
     const waiting = await readItems();
     assertItemChoices(ids, waiting);
     for (const unread of new Set(waiting.map((s) => s.items.unread)))
@@ -254,7 +259,8 @@ export async function applyWholeUpdateAsPerson(
         {
           slug: pkg.slug,
           workspaceId,
-          itemChoicesMade: input.acceptItems !== undefined,
+          itemChoicesMade:
+            input.acceptItems !== undefined && shown(workspaceId),
         }
       );
       if (reply.warning) warnings.push(reply.warning);

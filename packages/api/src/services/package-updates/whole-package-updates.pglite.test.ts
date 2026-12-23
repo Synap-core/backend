@@ -649,6 +649,12 @@ describe("the names a person takes", () => {
     await q(
       `update views set metadata = '{"installedByPackage":"business-model","nameFromTemplate":"Assets"}'::jsonb`
     );
+    // The private space has the same rename to choose.
+    await q(
+      `insert into views (id, workspace_id, user_id, name, type, metadata)
+       select gen_random_uuid(), $1, user_id, name, type, metadata from views`,
+      [WS_OPS]
+    );
     const plan = await getPackageUpdatePlan("business-model", {
       userId: OWNER,
     });
@@ -670,6 +676,22 @@ describe("the names a person takes", () => {
       acceptItems: ids,
     });
     expect(await names()).toMatchObject({ view: "All assets" });
+    // Nobody saw it there, so nobody said no: it keeps waiting, and the apply
+    // is told that no choice was made.
+    const { rows } = await q(
+      `select v.name, w.settings #> '{template,declinedItems}' as declined
+       from workspaces w join views v on v.workspace_id = w.id where w.id = $1`,
+      [WS_OPS]
+    );
+    expect(rows).toEqual([{ name: "Assets", declined: null }]);
+    expect(
+      Object.fromEntries(
+        h.installCalls.map((c) => [
+          c.workspaceId,
+          (c as { itemChoicesMade?: boolean }).itemChoicesMade,
+        ])
+      )
+    ).toMatchObject({ [WS_BRAND]: true, [WS_OPS]: false });
   });
 
   it("an adopted playbook is not ticked for the person", async () => {
