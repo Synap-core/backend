@@ -141,7 +141,7 @@ export function sourcesConnectUrl(p: {
     ![...back].some((ch) => ch.charCodeAt(0) < 0x20)
   )
     q.set("return", back);
-  return podAdminUrl(`/sources/add?${q.toString()}`);
+  return podAdminUrl(`/accounts/connect?${q.toString()}`);
 }
 
 /**
