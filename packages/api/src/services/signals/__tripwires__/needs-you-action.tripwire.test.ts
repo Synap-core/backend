@@ -168,7 +168,10 @@ describe("needs-you: no card without an action", () => {
       true
     );
     const kinds = new Set<string>(SIGNAL_KINDS);
+    // A ROW carries `groupKey`: a `target` literal can share a kind's name
+    // (`access-request`) and is not one.
     const isRowLiteral = (node: ts.ObjectLiteralExpression) =>
+      node.properties.some((p) => p.name?.getText() === "groupKey") &&
       node.properties.some((p) => {
         if (!ts.isPropertyAssignment(p) || p.name.getText() !== "kind") {
           return false;

@@ -865,7 +865,8 @@ const HAND_OFF_LABEL = "Hand to another agent";
  *    so (the registry's own `navigate-object` kind);
  *  - `account`: the account it names, else the connections page;
  *  - `door`: a fixed page;
- *  - `status`: informational, with why. Never a card.
+ *  - `status`: no fixed page, with why: a status when the row names no object,
+ *    else a card on that object like any other.
  */
 export type NotificationDoorRule =
   | "source"
@@ -967,9 +968,6 @@ function notificationDoor(
       target: named,
       action: doorTo(rule.door, resolveActionLabel("open")),
     };
-  }
-  if (typeof rule === "object" && "status" in rule) {
-    return { target: named, action: null };
   }
   return { target: named, action: targetAction(named) };
 }
