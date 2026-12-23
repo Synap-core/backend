@@ -232,11 +232,13 @@ export const hubProfilesRouter = router({
       z.object({
         userId: z.string(),
         workspaceId: z.string().uuid(),
+        // `_` passes only so an existing underscore-slug kind can be
+        // re-declared; `profiles.create` refuses a NEW one.
         slug: z
           .string()
           .min(1)
           .max(100)
-          .regex(/^[a-z0-9-]+$/),
+          .regex(/^[a-z0-9_-]+$/),
         displayName: z.string().min(1).max(200),
         description: z.string().optional(),
         defaultValues: z.record(z.string(), z.unknown()).optional(),

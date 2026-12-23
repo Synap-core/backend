@@ -407,11 +407,14 @@ export const profilesRouter = router({
   create: workspaceProcedure
     .input(
       z.object({
+        // `_` is accepted here ONLY so a kind already stored under an
+        // underscore slug (the devplane_* kinds) can be found and re-declared;
+        // a NEW slug with `_` is refused below, after the existing-kind lookup.
         slug: z
           .string()
           .min(1)
           .max(100)
-          .regex(/^[a-z0-9-]+$/),
+          .regex(/^[a-z0-9_-]+$/),
         displayName: z.string().min(1).max(200),
         parentProfileId: z.string().uuid().optional(),
         uiHints: ProfileUiHintsInput.optional(),
@@ -482,6 +485,13 @@ export const profilesRouter = router({
       const existing =
         lensHit ??
         (podWideKind ? await profileRepo.getById(podWideKind.id) : null);
+      if (!existing && input.slug.includes("_")) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "A new slug uses lowercase letters, digits and hyphens only (underscores are kept only for kinds that already exist under one).",
+        });
+      }
       if (existing) {
         logger.info(
           { slug: input.slug, existingId: existing.id },

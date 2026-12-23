@@ -18,6 +18,7 @@ import {
   slugifyPropertyKey,
   db,
   ProfileResolutionService,
+  ProfileRepository,
   addEnumOptionRefusal,
   normalizeEnumOptions,
   readStoredEnum,
@@ -213,7 +214,15 @@ export async function defineProfile(
   // `/^[a-z0-9-]+$/` zod downstream: one product, two answers for one input.
   // `|| raw` keeps a slug that slugifies to nothing (`"!!!"`) reaching the
   // validator, so it still fails loudly instead of becoming "".
-  const profileSlug = slugifyPropertyKey(input.slug) || input.slug;
+  const normalizedSlug = slugifyPropertyKey(input.slug) || input.slug;
+  // A kind stored under the caller's EXACT slug wins over its normalised
+  // spelling: `devplane_app` is re-declared as itself, never looked up as
+  // `devplane-app` (which finds nothing, so its fields could not be added).
+  const profileSlug =
+    normalizedSlug !== input.slug &&
+    (await new ProfileRepository(db).getBySlug(input.slug, input.workspaceId))
+      ? input.slug
+      : normalizedSlug;
   const fieldSpecs = (input.fields ?? []) as Array<Record<string, unknown>>;
   const announced = normalizationNotice(
     slugNormalizations(
