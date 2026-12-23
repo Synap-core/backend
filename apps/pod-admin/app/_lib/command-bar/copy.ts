@@ -105,6 +105,12 @@ export const en = {
     "The pod’s AI budget is used up: nothing was written down.",
   "voice.refused.notConfigured":
     "Dictation is not set up on this pod: nothing was written down.",
+  "voice.refused.cloudOff":
+    "Cloud engines are off for this pod, and it has no speech engine of its own: nothing was written down.",
+  "voice.refused.engineBusy":
+    "The pod is writing down another recording: nothing was written down. Try again in a moment.",
+  "voice.refused.engineDown":
+    "The pod’s speech engine is not answering: nothing was written down. Try again later.",
   "voice.refused.other": "Couldn’t write down what you said. Try again.",
   "voice.empty": "The pod heard no words in the recording.",
 } as const;
@@ -213,6 +219,12 @@ export const fr: Catalog<typeof en> = {
     "Le budget IA du pod est épuisé : rien n’a été écrit.",
   "voice.refused.notConfigured":
     "La dictée n’est pas configurée sur ce pod : rien n’a été écrit.",
+  "voice.refused.cloudOff":
+    "Les moteurs cloud sont désactivés pour ce pod, et il n’a pas son propre moteur de dictée : rien n’a été écrit.",
+  "voice.refused.engineBusy":
+    "Le pod écrit un autre enregistrement : rien n’a été écrit. Réessayez dans un instant.",
+  "voice.refused.engineDown":
+    "Le moteur de dictée du pod ne répond pas : rien n’a été écrit. Réessayez plus tard.",
   "voice.refused.other": "Impossible d’écrire ce que vous avez dit. Réessayez.",
   "voice.empty": "Le pod n’a entendu aucun mot dans l’enregistrement.",
 };

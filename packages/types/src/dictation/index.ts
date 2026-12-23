@@ -10,17 +10,17 @@
  * whose engine is gone is skipped at read, an engine the order does not name
  * is drawn after the ones it does.
  *
- * Discovery is NOT here: "what can do `transcribe_media`" is `findByIntent`
- * (api `services/capabilities/find-intent.ts`) and the catalog's declared
- * `provides`. This adds what discovery lacks: the order, the switch, and the
- * pod's AI providers (which are not capabilities).
+ * Routing (api `services/dictation/route.ts`): the first ready and allowed
+ * engine in this order writes the audio down, then the next if it fails. The
+ * AI service picks its OWN cloud provider, so the order places "the cloud"
+ * (at the provider the service uses) but does not choose between providers.
  *
- * Not yet: routing. Dictation still goes through the AI service, which picks
- * its provider by its own priority (`media-transcribe.ts`). The order and the
- * switch are kept for the routing slice (S2); until then every reader says so.
+ * A tool on a computer is NOT a dictation engine: it cannot take a microphone
+ * clip. Kind `tool` stays in the types because stored orders may name one
+ * (skipped at read).
  */
 
-/** What an engine is. `service` (on the pod) and `device` are reserved. */
+/** What an engine is. `service` runs on the pod; `device` is reserved. */
 export const DICTATION_ENGINE_KINDS = [
   "provider",
   "tool",
@@ -47,7 +47,15 @@ export type DictationEngineReason =
   /** A tool whose install on the viewer's computer failed. */
   | "install_failed"
   /** A tool installed, that dictation cannot call yet (no recipe, no routing). */
-  | "no_dictation_recipe";
+  | "no_dictation_recipe"
+  /** The pod's own engine is on, and does not answer. */
+  | "engine_down"
+  /**
+   * The pod's own engine is writing down another clip. A refusal of ONE clip
+   * (the POST's `code`), never a listed state: an engine busy for a few
+   * seconds is still ready, and must not take the microphone away.
+   */
+  | "engine_busy";
 
 export interface DictationEnginePrivacy {
   /** The audio leaves the pod (to a computer or an outside service). */
@@ -60,7 +68,7 @@ export interface DictationEnginePrivacy {
 
 /** One engine, as `GET /api/media/transcribe` answers it in `engines`. */
 export interface DictationEngine {
-  /** The pointer the order stores: `provider:<providerId>`, `tool:<slug>`. */
+  /** The pointer the order stores: `provider:<providerId>`, `service:<name>`. */
   id: string;
   kind: DictationEngineKind;
   label: string;
@@ -108,6 +116,7 @@ export function isEngineId(value: unknown): value is string {
 export const providerEngineId = (providerId: string) =>
   `provider:${providerId}`;
 export const toolEngineId = (slug: string) => `tool:${slug}`;
+export const serviceEngineId = (name: string) => `service:${name}`;
 
 /**
  * An order as stored or sent: engine ids only, each once, first kept, at most
