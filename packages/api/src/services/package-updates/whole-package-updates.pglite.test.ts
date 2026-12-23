@@ -641,6 +641,41 @@ describe("the names a person takes", () => {
     ]);
   });
 
+  it("an extension on a private space and on one's own: the ticks on one's own still arrive", async () => {
+    const packs = `'[{"slug":"business-model","version":"h-p1","installedAt":""}]'::jsonb`;
+    await q(
+      `update workspaces set settings = jsonb_set(settings, '{template,packs}', ${packs})`
+    );
+    await q(`update workspaces set owner_id = $2 where id = $1`, [
+      WS_OPS,
+      SOMEONE,
+    ]);
+    await q(
+      `update views set metadata = '{"installedByPackage":"business-model","nameFromTemplate":"Assets"}'::jsonb`
+    );
+    const plan = await getPackageUpdatePlan("business-model", {
+      userId: OWNER,
+    });
+    const own = plan.spaces!.find((s) => s.workspaceId === WS_BRAND)!;
+    const theirs = plan.spaces!.find((s) => s.workspaceId === WS_OPS)!;
+    expect(theirs).toMatchObject({
+      name: "A space you are not in",
+      choices: [],
+    });
+    // The page sends ticks only when every space has its list (`applyInput`).
+    expect(plan.spaces!.every((s) => s.choices)).toBe(true);
+    const ids = own.choices!.map((c) => c.id);
+    expect(ids).toHaveLength(1);
+
+    await applyPackageUpdate(person(), {
+      slug: "business-model",
+      expectedVersion: plan.latestVersion!,
+      choices: {},
+      acceptItems: ids,
+    });
+    expect(await names()).toMatchObject({ view: "All assets" });
+  });
+
   it("an adopted playbook is not ticked for the person", async () => {
     await q(
       `update playbooks set metadata = metadata #- '{marketSource,created}'`

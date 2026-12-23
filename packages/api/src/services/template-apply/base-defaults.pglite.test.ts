@@ -21,6 +21,8 @@ const h = vi.hoisted(() => {
     },
     db: null as unknown,
     base: {} as Record<string, unknown>,
+    /** The space whose writes fail. */
+    failOn: null as string | null,
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -52,7 +54,20 @@ vi.mock("../../../../database/src/client-pg.js", () => h.clientPgModule());
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const db = await h.init();
-  return { ...actual, db, getDb: async () => db };
+  type Opts = { workspaceId: string; dryRun?: boolean };
+  const real = actual.reconcileWorkspaceFromDefinition as (
+    o: Opts
+  ) => Promise<unknown>;
+  return {
+    ...actual,
+    db,
+    getDb: async () => db,
+    reconcileWorkspaceFromDefinition: async (o: Opts) => {
+      if (!o.dryRun && o.workspaceId === h.failOn)
+        throw new Error("connection reset");
+      return real(o);
+    },
+  };
 });
 vi.mock("../capabilities/resolve-workspace-template.js", () => ({
   resolveWorkspaceTemplate: async (slug: string) =>
@@ -69,6 +84,7 @@ import { applyPackageUpdate } from "../package-updates/apply.js";
 import { getPackageUpdatePlan } from "../package-updates/plan.js";
 import { listInstalledPackages } from "../package-updates/standing.js";
 import {
+  latestBaseDefaultsVersion,
   noteBaseDefaultsAtStart,
   reconcileBaseDefaults,
 } from "./base-defaults.js";
@@ -116,10 +132,10 @@ const V2 = {
   relationDefs: [...V1.relationDefs, relation("mentions")],
 };
 
-async function space(id: string) {
+async function space(id: string, owner = OWNER) {
   await q(
     `insert into workspaces (id, name, owner_id, settings) values ($1,$2,$3,'{}'::jsonb)`,
-    [id, `Space ${id.slice(0, 4)}`, OWNER]
+    [id, `Space ${id.slice(0, 4)}`, owner]
   );
 }
 const start = (id: string) =>
@@ -171,6 +187,7 @@ beforeEach(async () => {
     `delete from automations; delete from intelligence_commands; delete from relation_defs; delete from workspaces;`
   );
   h.base = V1;
+  h.failOn = null;
   await space(WS);
   await reconcileBaseDefaults({ workspaceId: WS, userId: OWNER });
 });
@@ -270,6 +287,123 @@ describe("Synap's defaults", () => {
       automations: [],
       commands: ["Plan", "Summarize", "Translate"],
     });
+  });
+
+  it("on a space never recorded, only the report automation counts as removed: any other missing one is asked about", async () => {
+    await q(`update workspaces set settings = '{}'::jsonb`);
+    await q(`delete from automations`);
+    h.base = V2;
+    expect(await start(WS)).toBe("waiting");
+    const [here] = (await getPackageUpdatePlan("base")).spaces!;
+    expect(
+      here!.changes.find((c) => c.path === "updatePreview.automationsAdded")
+        ?.after
+    ).toEqual(["Weekly tidy"]);
+  });
+
+  describe("a pod admin accepts for a space that is not theirs", () => {
+    const THEM = randomUUID();
+    const admin = { userId: OWNER };
+    beforeEach(async () => {
+      await space(OTHER, THEM);
+      await reconcileBaseDefaults({ workspaceId: OTHER, userId: THEM });
+      h.base = V2;
+    });
+
+    it("what it creates there belongs to that space's owner", async () => {
+      await accept();
+      const owners = async (table: string, column: string) =>
+        (
+          await q<{ o: string }>(
+            `select distinct ${column} as o from ${table} where workspace_id = $1`,
+            [OTHER]
+          )
+        ).map((r) => r.o);
+      expect(await owners("automations", "created_by")).toEqual([THEM]);
+      expect(await owners("intelligence_commands", "created_by")).toEqual([
+        THEM,
+      ]);
+    });
+
+    it("the page tells them neither its name nor what is in it", async () => {
+      const spaces = (await getPackageUpdatePlan("base", admin)).spaces!;
+      expect(spaces).toHaveLength(2);
+      expect(spaces.find((s) => s.workspaceId === WS)!.name).toBe(
+        `Space ${WS.slice(0, 4)}`
+      );
+      const theirs = JSON.stringify(
+        spaces.find((s) => s.workspaceId === OTHER)
+      );
+      expect(theirs).toContain("A space you are not in");
+      for (const told of [
+        `Space ${OTHER.slice(0, 4)}`,
+        "Generate report",
+        "Weekly tidy",
+        "Translate",
+      ])
+        expect(theirs).not.toContain(told);
+    });
+
+    it("one space that fails does not stop the next, and applying again finishes it", async () => {
+      const [first, second] = (await line()).workspaceIds;
+      h.failOn = first!;
+      const done = await accept();
+      expect(done).toMatchObject({ warning: expect.stringMatching(/^1 of 2/) });
+      expect((await content(second!)).commands).toContain("Translate");
+      expect((await line()).workspaceIds).toEqual([first]);
+
+      h.failOn = null;
+      await accept();
+      expect((await content(first!)).commands).toContain("Translate");
+      expect(await line()).toMatchObject({ hasUpdate: false });
+    });
+  });
+
+  it("after a rollback, the older defaults are offered to no space, one born in between included", async () => {
+    h.base = V2;
+    await start(WS);
+    await space(OTHER);
+    await reconcileBaseDefaults({ workspaceId: OTHER, userId: OWNER });
+    h.base = V1;
+    expect(await line()).toMatchObject({ hasUpdate: false, workspaceIds: [] });
+    // Forward again: the space that never took them is asked again.
+    h.base = V2;
+    expect(await line()).toMatchObject({ hasUpdate: true, workspaceIds: [WS] });
+  });
+
+  it("the order of things and how a flow is drawn ask nobody", async () => {
+    const two = {
+      ...V2,
+      flowAutomations: V2.flowAutomations.map((a) => ({
+        ...a,
+        flowDefinition: {
+          nodes: [
+            ...a.flowDefinition.nodes,
+            { id: "b", type: "delay", data: {} },
+          ],
+          edges: [],
+        },
+      })),
+    };
+    const version = () => latestBaseDefaultsVersion();
+    h.base = two;
+    const before = await version();
+    h.base = {
+      flowAutomations: [...two.flowAutomations].reverse().map((a) => ({
+        ...a,
+        flowDefinition: {
+          edges: [],
+          nodes: [...a.flowDefinition.nodes]
+            .reverse()
+            .map((n) => ({ ...n, position: { x: 9, y: 9 } })),
+        },
+      })),
+      commands: [...two.commands].reverse(),
+      relationDefs: [...two.relationDefs].reverse(),
+    };
+    expect(await version()).toBe(before);
+    h.base = { ...two, commands: [command("Other")] };
+    expect(await version()).not.toBe(before);
   });
 
   it("an accept made on defaults that moved since is refused and writes nothing", async () => {

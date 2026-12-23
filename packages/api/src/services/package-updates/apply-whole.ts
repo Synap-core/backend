@@ -57,7 +57,7 @@ import { createPendingProposal } from "../../utils/permission-check.js";
 import type { Context } from "../../types/context.js";
 import type { InstalledPackage } from "./standing.js";
 import {
-  acceptBaseDefaults,
+  acceptBaseDefaultsOn,
   BASE_DEFAULTS_NAME,
   BASE_DEFAULTS_SLUG,
 } from "../template-apply/base-defaults.js";
@@ -209,13 +209,19 @@ export async function applyWholeUpdateAsPerson(
   }
 
   if (pkg.slug === BASE_DEFAULTS_SLUG && pkg.kind === "workspace") {
-    for (const workspaceId of pkg.workspaceIds)
-      await acceptBaseDefaults({
-        workspaceId,
-        userId,
-        version: input.expectedVersion,
-      });
-    return { status: "applied", receipt: null };
+    const { failed } = await acceptBaseDefaultsOn({
+      workspaceIds: pkg.workspaceIds,
+      version: input.expectedVersion,
+    });
+    return {
+      status: "applied",
+      receipt: null,
+      ...(failed > 0
+        ? {
+            warning: `${failed} of ${pkg.workspaceIds.length} spaces did not take the defaults. Nothing of theirs is lost: apply again to finish them.`,
+          }
+        : {}),
+    };
   }
 
   if (pkg.kind === "workspace") {

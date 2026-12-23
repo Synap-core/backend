@@ -31,6 +31,7 @@ import {
   db,
   drizzleSql,
   eq,
+  inArray,
   reconcileWorkspaceFromDefinition,
   workspaces,
   type WorkspaceDefinitionInput,
@@ -48,6 +49,8 @@ const logger = createLogger({ module: "template-apply/base-defaults" });
 
 export const BASE_DEFAULTS_SLUG = "base";
 export const BASE_DEFAULTS_NAME = "Synap's defaults";
+/** The one default automation there was before spaces recorded their defaults. */
+const REPORT_AUTOMATION = "Generate report";
 
 type BaseRecord = NonNullable<WorkspaceSettings["baseDefaults"]>;
 type Given = BaseRecord["given"];
@@ -64,9 +67,37 @@ export function baseOperationalDefinition(
   } as unknown as WorkspaceDefinitionInput;
 }
 
-/** The version of the defaults this pod carries: what they say, hashed. */
+/** What a flow does, without how it is drawn or the order it is written in. */
+function flowSaid(flow: unknown): unknown {
+  const { nodes, edges } = (flow ?? {}) as {
+    nodes?: Array<Record<string, unknown>>;
+    edges?: Array<Record<string, unknown>>;
+  };
+  const inOrder = (items: unknown[]) => items.map(stableStringify).sort();
+  return {
+    nodes: inOrder((nodes ?? []).map(({ position: _drawn, ...n }) => n)),
+    edges: inOrder(edges ?? []),
+  };
+}
+
+/**
+ * The version of the defaults this pod carries: what they say, hashed. The
+ * order of the lists and a flow's drawing say nothing: they ask nobody.
+ */
 export function baseDefaultsVersion(base: ResolvedWorkspaceTemplate): string {
-  const said = stableStringify(baseOperationalDefinition(base));
+  const d = baseOperationalDefinition(base);
+  const inOrder = (items: readonly unknown[] = []) =>
+    items.map(stableStringify).sort();
+  const said = stableStringify({
+    automations: inOrder(
+      d.flowAutomations?.map((a) => ({
+        ...a,
+        flowDefinition: flowSaid(a.flowDefinition),
+      }))
+    ),
+    commands: inOrder(d.commands),
+    relationDefs: inOrder(d.relationDefs),
+  });
   return `h-${createHash("sha256").update(said).digest("hex").slice(0, 12)}`;
 }
 
@@ -76,6 +107,23 @@ export async function latestBaseDefaultsVersion(): Promise<string | null> {
     fetchBody: false,
   });
   return base ? baseDefaultsVersion(base) : null;
+}
+
+/**
+ * Did the pod already move past these defaults? Then it was rolled back, and
+ * carries older ones: they are never offered as an update. Read off every
+ * space, so that one born in between knows it too.
+ */
+export function isSuperseded(
+  version: string | null,
+  spaces: ReadonlyArray<{ settings: unknown }>
+): boolean {
+  return (
+    version !== null &&
+    spaces.some((s) =>
+      readBaseDefaults(s.settings)?.superseded?.includes(version)
+    )
+  );
 }
 
 /** What a space accepted and was given; null = never recorded. */
@@ -162,14 +210,18 @@ export async function readBaseDefaultsChanges(input: {
   const declared = namesIn(definition);
   const held = (k: keyof Given) =>
     declared[k].filter((n) => !missing[k].includes(n));
-  // Never recorded: what it holds, it was given. A missing command may be new
-  // or removed, nobody can tell: it is offered. A missing automation was
-  // removed or renamed (every space is born with them), unless the space holds
-  // no command either: then its birth failed and it has none of the defaults.
+  // Never recorded: what it holds, it was given. A missing item may be new or
+  // removed, nobody can tell: it is offered. All but the report automation:
+  // every space older than the record was born with it, so a missing one was
+  // removed or renamed, unless the space holds no command either (then its
+  // birth failed, and it has none of the defaults).
   const given: Given = recorded?.given ?? {
-    automations: held("commands").length
-      ? declared.automations
-      : held("automations"),
+    automations: [
+      ...held("automations"),
+      ...missing.automations.filter(
+        (n) => n === REPORT_AUTOMATION && held("commands").length > 0
+      ),
+    ],
     commands: held("commands"),
     relationDefs: held("relationDefs"),
   };
@@ -247,8 +299,11 @@ export async function noteBaseDefaultsAtStart(input: {
   userId: string;
   /** The caller's resolved `base` (the start resolves it once). */
   base: ResolvedWorkspaceTemplate;
+  /** The pod was rolled back to these (`isSuperseded`): nothing to note. */
+  older?: boolean;
 }): Promise<"current" | "waiting" | "failed"> {
   const { workspaceId, base } = input;
+  if (input.older) return "current";
   try {
     const version = baseDefaultsVersion(base);
     const before = await recordOf(workspaceId);
@@ -260,13 +315,19 @@ export async function noteBaseDefaultsAtStart(input: {
         c.commandsAdded.length +
         c.relationDefsAdded.length >
       0;
+    const superseded = passed(before);
     if (!waits)
       await record(workspaceId, {
         version,
+        superseded,
         given: union(c.given, namesIn(baseOperationalDefinition(base))),
       });
-    else if (!before)
-      await record(workspaceId, { version: null, given: c.given });
+    else
+      await record(workspaceId, {
+        version: before?.version ?? null,
+        superseded,
+        given: c.given,
+      });
     return waits ? "waiting" : "current";
   } catch (err) {
     logger.warn(
@@ -277,8 +338,50 @@ export async function noteBaseDefaultsAtStart(input: {
   }
 }
 
-/** The person accepted them, on the version they saw. Throws on a failure. */
-export async function acceptBaseDefaults(input: {
+/** The versions the pod moved past, this space's own included. */
+const passed = (before: BaseRecord | null): string[] => [
+  ...new Set([
+    ...(before?.superseded ?? []),
+    ...(before?.version ? [before.version] : []),
+  ]),
+];
+
+/**
+ * A person accepted them for every space behind. Each space gets them as its
+ * OWNER's: whoever pressed the button owns nothing in it. One that fails does
+ * not stop the next, keeps its old version, and so stays offered: applying
+ * again goes on from there. Throws only when none took them.
+ */
+export async function acceptBaseDefaultsOn(input: {
+  workspaceIds: readonly string[];
+  version: string;
+}): Promise<{ failed: number }> {
+  const { workspaceIds, version } = input;
+  const owners = new Map(
+    (
+      await db
+        .select({ id: workspaces.id, ownerId: workspaces.ownerId })
+        .from(workspaces)
+        .where(inArray(workspaces.id, [...workspaceIds]))
+    ).map((w) => [w.id, w.ownerId])
+  );
+  const errors: unknown[] = [];
+  for (const workspaceId of workspaceIds) {
+    const userId = owners.get(workspaceId);
+    if (!userId) continue; // deleted since the list was read
+    try {
+      await acceptBaseDefaults({ workspaceId, userId, version });
+    } catch (err) {
+      logger.warn({ err, workspaceId }, "base defaults: a space did not take");
+      errors.push(err);
+    }
+  }
+  if (errors.length > 0 && errors.length === owners.size) throw errors[0];
+  return { failed: errors.length };
+}
+
+/** One space, on the version the person saw. Throws on a failure. */
+async function acceptBaseDefaults(input: {
   workspaceId: string;
   userId: string;
   version: string;
@@ -306,6 +409,9 @@ export async function acceptBaseDefaults(input: {
   if (c.automationsAdded.length > 0) await run(c.fresh, true);
   await record(workspaceId, {
     version,
+    superseded: passed(await recordOf(workspaceId)).filter(
+      (v) => v !== version
+    ),
     given: union(c.given, namesIn(baseOperationalDefinition(base))),
   });
 }
