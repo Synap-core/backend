@@ -100,14 +100,17 @@ const AFTER = {
 };
 
 let WS = "";
+/** An apply somebody accepted; `start` is a pod start. */
 const run = (definition: unknown, opts: object = {}) =>
   reconcileWorkspaceFromDefinition({
     workspaceId: WS,
     userId: USER,
     definition: definition as never,
     packageSlug: "builder",
+    stampNames: true,
     ...opts,
   });
+const start = (definition: unknown) => run(definition, { stampNames: false });
 const read = (template: object, packageSlug = "builder") =>
   readTemplateNames(h.db, { workspaceId: WS, packageSlug, template });
 /** Everything offered, ticked. */
@@ -329,6 +332,40 @@ describe("a template renames what it named", () => {
     expect(
       (await read(AFTER)).changes.map((n) => [n.outcome, n.suggested])
     ).toEqual([
+      ["offered", false],
+      ["offered", false],
+      ["offered", false],
+    ]);
+  });
+
+  it("a start records no name, so an update never ticks the rename of a name the person may have given", async () => {
+    // Made by the template, on a pod that did not record names yet.
+    const old = async () => {
+      await q(
+        `update workspaces set settings = jsonb_set(settings #- '{template,nameFromTemplate}', '{template,builtByTemplate}', 'true')`
+      );
+      await q(`update profiles set ui_hints = ui_hints - 'nameFromCatalog'`);
+      await q(`update views set metadata = metadata - 'nameFromTemplate'`);
+    };
+    const rows = async () => [
+      await q(`select name, settings from workspaces`),
+      await q(`select slug, display_name, ui_hints from profiles`),
+      await q(`select id, name, metadata from views`),
+    ];
+    const ticked = async () =>
+      (await read(AFTER)).changes.map((c) => [c.outcome, c.suggested]);
+    await old();
+    const before = await rows();
+    await start(BEFORE);
+    expect(await rows()).toEqual(before);
+    expect(await ticked()).toEqual([
+      ["offered", false],
+      ["offered", false],
+      ["offered", false],
+    ]);
+    // The start whose template already has the new names writes none either.
+    await start(AFTER);
+    expect(await ticked()).toEqual([
       ["offered", false],
       ["offered", false],
       ["offered", false],

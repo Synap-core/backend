@@ -237,7 +237,6 @@ export async function reconcileWorkspacePlaybooksToTemplate(args: {
     template: { playbooks: args.templatePlaybooks },
   });
   report.names = names.changes;
-  if (!args.dryRun) await stampTemplateNames(db, names);
 
   for (const el of templatePlaybooks) {
     const name =
@@ -279,5 +278,16 @@ export async function reconcileWorkspacePlaybooksToTemplate(args: {
       });
     }
   }
+  // A start records no name: a person may have given it. The key it does, on
+  // the package's own playbooks it left nothing waiting for: their version
+  // counts as reached, so no update would bring it.
+  const reached = new Set(
+    report.results
+      .filter((r) => r.kind === "up-to-date" || r.kind === "updated")
+      .map((r) => r.playbookId)
+  );
+  const unkeyed = names.unkeyed.filter((k) => reached.has(k.rowId));
+  if (!args.dryRun && unkeyed.length > 0)
+    await stampTemplateNames(db, { unstamped: [], unkeyed });
   return report;
 }

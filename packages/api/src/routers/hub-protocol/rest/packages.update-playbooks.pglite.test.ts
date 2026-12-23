@@ -582,6 +582,49 @@ describe("a template rename reaches an existing space's playbooks (after the upd
     });
   });
 
+  it("a start records no name on a playbook, and its key only where nothing waits", async () => {
+    const start = (element: object) =>
+      reconcileWorkspacePlaybooksToTemplate({
+        workspaceId: WS,
+        userId: OWNER,
+        templatePlaybooks: [element],
+        packageSlug: SLUG,
+        packageVersion: "h-v3",
+        installedAt: new Date().toISOString(),
+      });
+    const row = async (id: string) =>
+      (await q(`select * from playbooks where id = $1`, [id]))
+        .rows[0] as Record<string, unknown>;
+    const def = {
+      name: "Close a file",
+      goalTemplate: "Close",
+      subjectProfile: { profileSlug: "deal" },
+    };
+    const id = await insertInstalled(def);
+    const before = await row(id);
+    // Held: the update brings a trigger. The row stays exactly as it was.
+    const held = await start({
+      ...def,
+      key: "close-file",
+      subjectProfile: {
+        profileSlug: "deal",
+        activators: [{ on: "created", mode: "run" }],
+      },
+    });
+    expect(held.results[0]).toMatchObject({ kind: "held" });
+    expect(await row(id)).toEqual(before);
+    // Nothing waits: the key lands, the name is not recorded.
+    await start({ ...def, key: "close-file" });
+    const source = (
+      (await row(id)).metadata as {
+        marketSource: { key?: string; baseline: object };
+      }
+    ).marketSource;
+    expect(source.key).toBe("close-file");
+    expect(source.baseline).not.toHaveProperty("name");
+    await q(`delete from playbooks where id = $1`, [id]);
+  });
+
   it("start-up takes over nothing by a former name alone: the person's own playbook is not touched, the template's one is missing", async () => {
     const id = await insertInstalled(
       { name: "Old habit", goalTemplate: "Mine" },
