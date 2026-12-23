@@ -44,6 +44,19 @@ vi.mock("../client-pg.js", async () => {
   return { db, sql, getDb: async () => db };
 });
 
+vi.mock("@synap/storage", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/storage")>()),
+  storage: {
+    upload: async (key: string, content: string | Buffer) => ({
+      url: `mem://${key}`,
+      path: key,
+      size: String(content).length,
+    }),
+    buildPath: (u: string, k: string, id: string, ext: string) =>
+      `${u}/${k}/${id}.${ext}`,
+  },
+}));
+
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "../schema/index.js";
 import { pgliteTableDdl } from "../testing/pglite-table-ddl.js";
