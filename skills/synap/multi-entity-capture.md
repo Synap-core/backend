@@ -14,7 +14,7 @@ Everything lands as ONE reviewable proposal (or auto-applies when every op is sa
 
 ## Examples (moved from the synap_capture definition)
 
-**PLAN EXAMPLE: a project, its goal with checks, two sessions.** A session that carries a goal's check (same `key`) moves the goal when it passes.
+**PLAN EXAMPLE: a project, its goal with checks, two sessions.** A session that carries a goal's check (same `key`) counts for the goal: an agent's own pass is a claim until the goal's judge, or a measured check someone else ran, confirms it.
 ```json
 {"projects": [{"ref": "p1", "name": "The book"}], "tracks": [{"ref": "g1", "projectRef": "p1", "name": "The book is finished and two readers read it to the end", "endState": "A complete manuscript the author is happy to show.", "criteria": [{"key": "outline", "statement": "The author accepted the outline", "check": {"kind": "human"}}, {"key": "draft", "statement": "Every chapter of the outline has a full draft", "check": {"kind": "judge"}}, {"key": "readers", "statement": "Two readers read it to the end and said what they thought", "check": {"kind": "human"}}]}], "sessions": [{"ref": "s1", "title": "Agree the outline", "goal": "The author accepts an outline", "trackRef": "g1", "criteria": [{"key": "outline", "statement": "The author accepted the outline", "check": {"kind": "human"}}], "expectedOutputs": [{"kind": "document", "label": "Outline"}]}, {"ref": "s2", "title": "Draft chapter one", "goal": "Chapter one has a full draft", "trackRef": "g1", "blockedByRefs": ["s1"], "criteria": [{"key": "chapter-one", "statement": "Chapter one is drafted as the outline says", "check": {"kind": "judge"}}], "expectedOutputs": [{"kind": "document", "label": "Chapter one"}]}]}
 ```
