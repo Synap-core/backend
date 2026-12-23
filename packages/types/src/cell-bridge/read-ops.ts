@@ -54,6 +54,9 @@ export const CELL_BRIDGE_READ_OPS = {
     "cursor",
     "limit",
     "workedBy",
+    // Frame contract 55: the host's search, ANDed onto the board's own
+    // conditions once (narrows, never replaces).
+    "search",
   ],
   // A kind's or role's FLOW (`flow.of`, `services/lifecycle/flow-read.ts`):
   // its states in declared order, the playbook stage that owns each, the
@@ -107,7 +110,11 @@ export const CELL_BRIDGE_READ_OPS = {
   "project.pillars": ["id"],
   // What a view adapter reads to draw (renderer bundles, decision c91d26dc):
   // a view's definition and its rows (`views.get`, `views.execute`, the
-  // stored query only: no ephemeral filters; one PAGE of it with `limit` and
+  // stored query, narrowed and never replaced (frame contract 55: `search`
+  // and `statuses` are ANDed onto the view's own stored filters, inside the
+  // same access scope, so they can only remove rows, never add one; the
+  // stored filters themselves are never sent or overridden by a frame); one
+  // PAGE of it with `limit` and
   // `offset`, so a frame reads past the first 100 rows), a kind (`profiles.get`, by
   // slug or id), its fields (`propertyDefs.list`: with a profileId the host
   // asks `profileIds: [profileId]`, without one every field of its own
@@ -116,7 +123,7 @@ export const CELL_BRIDGE_READ_OPS = {
   // `views.execute` answers the rows without `relations` (frame contract 29:
   // the key is absent, not read); a page that needs links reads `graph.of`.
   "views.get": ["id"],
-  "views.execute": ["id", "limit", "offset"],
+  "views.execute": ["id", "limit", "offset", "search", "statuses"],
   // `fill`: how many of the kind's things carry each field, the tiebreaker a
   // table's derived columns read (`useDerivedKindColumns`); opt-in, a boolean.
   "profiles.get": ["identifier", "fill"],
@@ -2787,6 +2794,48 @@ export function cellBridgeListKeys(value: unknown): string[] | null {
     if (!keys.includes(key)) keys.push(key);
   }
   return keys.length > 0 && keys.length <= CELL_BRIDGE_BATCH_MAX ? keys : null;
+}
+
+/**
+ * What a host's search box and stage chip say to a view drawn in a frame
+ * (frame contract 55): they NARROW the saved view, never replace its stored
+ * filters and never widen it (the pod ANDs them inside the same access
+ * scope). `search` is free text (at most 200 characters, trimmed);
+ * `statuses` are lifecycle keys.
+ */
+export interface CellFrameViewNarrow {
+  search?: string;
+  statuses?: string[];
+}
+
+/** The longest search a narrow carries (the bridge's string cap). */
+export const CELL_FRAME_NARROW_SEARCH_MAX = 200;
+
+/**
+ * Read a narrow off anything a frame or host hands over. A bad value is
+ * dropped like any bad bridge param; no usable part is `undefined`.
+ */
+export function parseCellFrameViewNarrow(
+  value: unknown
+): CellFrameViewNarrow | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return undefined;
+  }
+  const given = value as Record<string, unknown>;
+  const out: CellFrameViewNarrow = {};
+  if (typeof given.search === "string") {
+    const search = given.search.trim();
+    if (search.length > 0 && search.length <= CELL_FRAME_NARROW_SEARCH_MAX) {
+      out.search = search;
+    }
+  }
+  if (given.statuses !== undefined) {
+    const statuses = cellBridgeListKeys(given.statuses);
+    if (statuses) out.statuses = statuses;
+  }
+  return out.search !== undefined || out.statuses !== undefined
+    ? out
+    : undefined;
 }
 
 /** One key's part of a batch read. */

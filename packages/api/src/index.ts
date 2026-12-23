@@ -617,6 +617,11 @@ export { registerObservationReactors } from "./services/observations/record-obse
 export { holdResumeFollowUp } from "./services/lifecycle/hold-resume-follow-up.js";
 // THE wake door as a Wait's effect (`wake_session`), registered at boot.
 export { wakeSessionWaitEffect } from "./services/focus-sessions/wake-session-wait.js";
+export { staleSessionWaitEffect } from "./services/focus-sessions/stale-session-wait.js";
+export {
+  closeProposalWaitEffect,
+  coverMootWaits,
+} from "./services/proposals/close-moot-proposal.js";
 // Its producers for news (a lane's run ended or closed, a blocked run's
 // answer): the reactor that binds those wake Waits, registered at boot.
 export { registerSessionWakeReactor } from "./services/focus-sessions/session-wake-waits.js";
@@ -718,6 +723,7 @@ export {
 export { resolveNeedVerb } from "./services/needs/space-needs.js";
 // The boot backfill of the spaces' need bindings (0426).
 export { backfillSpaceNeedBindings } from "./services/needs/space-need-coverage.js";
+export { moveLegacyInboundSecrets } from "./services/webhooks/move-legacy-inbound-secrets.js";
 // Exported for @synap/jobs' `registerSessionCloser` IoC slot. A session's
 // TERMINAL status has ONE door (@synap-core/types/focus-sessions) — three job
 // workers stamped `status:'closed'` with a raw UPDATE and skipped the review

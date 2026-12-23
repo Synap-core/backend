@@ -6,6 +6,8 @@ import type { KindField } from "./kind-cards-model";
 /** What the page hands each tab and the side panel: one set of reads. */
 export interface KindCtx {
   slug: string;
+  /** The kind's profile id: a view of it is scoped to it. */
+  profileId: string;
   name: string;
   role: boolean;
   shape: KindShape;

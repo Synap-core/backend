@@ -45,6 +45,9 @@ const NEEDS_YOU_PAGING =
 const HOME_ANY_SURFACE =
   "a Home is any surface: synap_set_start_page takes a document (`documentId`) and names a space OR a project (`projectId`), so `workspaceId` is optional, after the manifest was frozen";
 
+const EXTENSION_SWITCH =
+  "synap_update_workspace also switches one of the space's extensions off or on, after the manifest was frozen";
+
 const TIME_WINDOW =
   "window added to synap_get_entities for the cross-kind time window (decision 34706bfd, backend#1577), after the manifest was frozen";
 
@@ -169,6 +172,8 @@ const ACCEPTED: Record<string, string> = {
   "synap_create_cell.properties.contentKind.enum": BAR_KIND,
   "synap_create_cell.properties.contentKind.description": BAR_KIND,
   "synap_start_session.properties.role": HAND_ROLE,
+  "synap_start_session.properties.draft":
+    "an agent's session is born open; draft: true keeps it (or a launch) the person's draft (founder decision 6207d8da, 22 Dec 2026), after the manifest was frozen",
   "synap_update_session.properties.role": HAND_ROLE,
   "synap_relay_answer.properties.messageId.description": RELAY_ANY_OWNER,
   "synap_get_document.properties.limit.description": DOCUMENT_DOORS_HONEST,
@@ -220,6 +225,7 @@ const ACCEPTED: Record<string, string> = {
   "synap_update_session.properties.removeAs": CHILD_ACTS,
   "synap_update_session.properties.addBlockedBySessionIds.description":
     RELEASE_ON_PR,
+  "synap_update_workspace.properties.extension": EXTENSION_SWITCH,
   "synap_set_start_page.properties.documentId": HOME_ANY_SURFACE,
   "synap_set_start_page.properties.projectId": HOME_ANY_SURFACE,
   "synap_set_start_page.properties.workspaceId.description": HOME_ANY_SURFACE,

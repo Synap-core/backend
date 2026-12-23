@@ -15,16 +15,25 @@
  *      its package and goes on once the pod installed it. The last row is
  *      "From scratch": How will it reach the pod? (a pod admin's answers;
  *      a member sees them refused, with why).
- *   3. Connect it: the one connect widget (`ProviderConnectSection`), or,
- *      for a webhook, a name and a space, then the minted address shown once.
- *      The vault, feed and API steps are placeholders S5 fills.
- *   4. What comes in, and Done (the connection's page).
+ *   3. Connect it: the one connect widget (`ProviderConnectSection`); for
+ *      a package that connects with a key, its own steps for getting one and
+ *      ONE masked field (`capabilities.credentials.add`: the key goes to the
+ *      vault, tied to the package); for a feed or a JSON API, its address
+ *      (and the API's key, if any) and a space (`sourceConfigs.createAndFollow`, the
+ *      key sent inline so the pod keeps it in the vault), tested
+ *      (`sourceConfigs.testConnection`) before it is done, removed again
+ *      (`sourceConfigs.delete`) when the test fails; for a webhook, a name
+ *      and a space, then the minted address shown once.
+ *   4. What comes in, and Done (the connection's page). A key, a feed or an
+ *      API lands on the new source's page.
  *
  * The sign-in opens in another tab and this page waits (the widget's own
  * return path: `onChange` runs when the account reads connected), so the
  * flow moves on by itself. Reads: `connectors.intakeOffers`,
- * `connectors.providers`, `workspaces.list`; write:
- * `integrations.adminCreateInboundSource` (pod admin only).
+ * `connectors.providers`, `capabilities.catalog` (a package's key words),
+ * `workspaces.list`; writes: `capabilities.credentials.add`,
+ * `sourceConfigs.create` / `testConnection` / `delete` and
+ * `integrations.adminCreateInboundSource` (the last three pod admin only).
  */
 
 import { Button, Input, Select, SelectItem } from "@heroui/react";
@@ -64,6 +73,9 @@ import { useConsoleRole } from "../../../components/side-nav-role";
 import { useMarketplaceModal } from "../../../marketplace/_lib/marketplace-modal";
 import { ServiceMark } from "../../../../_lib/object/service-mark";
 import { CopyButton } from "../../../../_lib/copy-button";
+import { NewSecretInput } from "../../../../_lib/secret/new-secret-field";
+import { ObtainSteps } from "../../../../_lib/secret/obtain-steps";
+import { CATALOG_INPUT } from "../../../tools/_lib/tools-model";
 import {
   ProviderConnectSection,
   useProviderConnect,
@@ -76,15 +88,26 @@ import {
   doneHref,
   flowHref,
   intentRows,
+  keyParamOf,
   offerDoor,
   offersView,
   onlySpace,
   readFlow,
   ROW_CAP,
   scratchAnswers,
+  scratchCall,
+  scratchProblems,
   serviceEntries,
+  sourcesOfIntake,
   stepPosition,
+  firstSyncPollMs,
+  firstSyncView,
+  followOutcomeOf,
+  vaultKeyCall,
+  vaultView,
   webhookFormReady,
+  type CreateRefusal,
+  type InstallParamInput,
   type FlowState,
   type FlowStep,
   type OfferDoor,
@@ -92,6 +115,7 @@ import {
   type ScratchWay,
   type ServiceEntry,
   type ServiceRowInput,
+  type VaultOffer,
 } from "./add-source-model";
 
 interface Minted {
@@ -123,14 +147,20 @@ export function AddSource() {
         {step === "service" && flow.service && (
           <ConnectStep flow={flow} service={flow.service} />
         )}
-        {(step === "vault" || step === "feed" || step === "api") && (
-          <SoonStep flow={flow} way={step} />
+        {step === "vault" && flow.intent && flow.service && (
+          <VaultStep flow={flow} intake={flow.intent} offerKey={flow.service} />
+        )}
+        {(step === "feed" || step === "api") && (
+          <ScratchFormStep key={step} flow={flow} way={step} />
         )}
         {step === "webhook" && (
           <WebhookStep flow={flow} onMinted={setMinted} onBack={back} />
         )}
         {step === "minted" && minted && (
           <MintedStep flow={flow} minted={minted} />
+        )}
+        {step === "synced" && flow.service && (
+          <SyncedStep flow={flow} sourceId={flow.service} />
         )}
         {step === "done" && flow.service && (
           <DoneStep flow={flow} service={flow.service} />
@@ -153,10 +183,10 @@ function StepHead({
   const { n, total } = stepPosition(step, intent);
   return (
     <header className="flex flex-col gap-1">
-      <p className="text-[12px] text-foreground/65">
+      <p className="type-meta text-foreground/65">
         {t("title")} · {t("step", { n, total })}
       </p>
-      <h1 className="font-heading text-[22px] font-medium tracking-tight text-foreground">
+      <h1 className="font-heading type-title font-medium tracking-tight text-foreground">
         {title}
       </h1>
     </header>
@@ -225,7 +255,7 @@ function IntakeChips({
       {intakes.map((k) => (
         <span
           key={k}
-          className="rounded-md bg-foreground/[0.06] px-1.5 py-0.5 text-[11.5px] text-foreground/75"
+          className="rounded-md bg-foreground/[0.06] px-1.5 py-0.5 type-meta text-foreground/75"
         >
           {names[k] ?? resolveObjectNounPlural(k)}
         </span>
@@ -288,7 +318,7 @@ function IntentStep() {
         </li>
       </RowList>
       {rows.length === 0 && (
-        <p className="text-[13px] text-foreground/70">
+        <p className="type-caption text-foreground/70">
           {t("intent.none", { query: query.trim() })}
         </p>
       )}
@@ -394,7 +424,7 @@ function OffersStep({ flow }: { flow: FlowState }) {
       )}
       {view.state === "empty" && (
         <>
-          <p className="text-[13px] text-foreground/70">
+          <p className="type-caption text-foreground/70">
             {t("offers.empty", { plural })}
           </p>
           <RowList>
@@ -458,7 +488,7 @@ function OfferRows({
         <p
           role="status"
           data-offers-unavailable=""
-          className="text-[12.5px] text-status-down"
+          className="type-meta text-status-down"
         >
           {t("offers.unavailable", {
             places: unavailable.map((u) => t(`offers.place.${u}`)).join(", "),
@@ -542,30 +572,385 @@ function ScratchStep({ flow }: { flow: FlowState }) {
   );
 }
 
-// ─── Placeholders S5 fills ──────────────────────────────────────────
+// ─── Step 3: a package that connects with a key ────────────────────
+
+/** The refusal's words, typed by the pod's code (never its English). */
+function useRefusalWords(): (
+  refusal: CreateRefusal,
+  fallback: string
+) => string {
+  const t = useT(ADD_SOURCE_CATALOGS);
+  return (refusal, fallback) =>
+    refusal === "forbidden"
+      ? t("webhook.failed.forbidden")
+      : refusal === "noVault"
+        ? t("noVault")
+        : fallback;
+}
+
+/** A refusal on the form still on screen: our title, the pod's sentence as detail. */
+function Refusal({ title, detail }: { title: string; detail?: string }) {
+  return (
+    <div className="flex flex-col gap-0.5" role="alert">
+      <p className="type-meta text-status-down">{title}</p>
+      {detail && <p className="type-meta text-foreground/65">{detail}</p>}
+    </div>
+  );
+}
 
 /**
- * The vault, feed and API steps: their doors exist so the flow is whole;
- * S5 (pod document 2168f4cf) puts the vault connect, the feed form and the
- * API form here.
+ * "Connect {service}" for an installed package that connects with a key:
+ * the offer is read again from its intake's list (the address holds its
+ * key, never its capability id), the package's own steps for getting a key
+ * and its own word for it come from its catalog card, and ONE masked field
+ * saves it through `capabilities.credentials.add`, tied to the package.
+ * The key is held in the field until that call, never in the address.
  */
-function SoonStep({
+function VaultStep({
+  flow,
+  intake,
+  offerKey,
+}: {
+  flow: FlowState;
+  intake: string;
+  offerKey: string;
+}) {
+  const t = useT(ADD_SOURCE_CATALOGS);
+  const router = useRouter();
+  const read = trpc.connectors.intakeOffers.useQuery(
+    { intake },
+    { retry: false, staleTime: 30_000 }
+  );
+  useEffect(() => {
+    if (read.error) redirectToLoginIfUnauthorized(read.error);
+  }, [read.error]);
+  const view = vaultView(
+    { isLoading: read.isLoading, isError: read.isError, data: read.data },
+    offerKey
+  );
+  const name =
+    view.state === "ready" ? view.offer.name : resolveServiceName(offerKey);
+  return (
+    <>
+      <StepHead
+        step="vault"
+        intent={flow.intent}
+        title={t("connect.title", { service: name })}
+      />
+      {view.state === "loading" && <ResourceRowSkeleton />}
+      {view.state === "failed" && (
+        <ResourceRowError
+          message={t("vault.readFailed", { service: name })}
+          retrying={read.isFetching}
+          onRetry={() => void read.refetch()}
+        />
+      )}
+      {view.state === "connected" && (
+        <>
+          <p className="type-caption text-foreground/70">
+            {t("vault.connected", { service: name })}
+          </p>
+          <div>
+            <Button
+              color="primary"
+              radius="md"
+              className="min-h-11"
+              onPress={() => router.push(sourcesOfIntake(intake))}
+            >
+              {t("done.button")}
+            </Button>
+          </div>
+        </>
+      )}
+      {view.state === "gone" && (
+        <p className="type-caption text-foreground/70">
+          {t("vault.gone", { service: name })}
+        </p>
+      )}
+      {view.state === "ready" ? (
+        <VaultKeyForm
+          offer={view.offer}
+          onBack={() => router.push(backHref(flow))}
+        />
+      ) : (
+        view.state !== "connected" && <BackButton flow={flow} />
+      )}
+    </>
+  );
+}
+
+function VaultKeyForm({
+  offer,
+  onBack,
+}: {
+  offer: VaultOffer;
+  onBack: () => void;
+}) {
+  const t = useT(ADD_SOURCE_CATALOGS);
+  const router = useRouter();
+  const utils = trpc.useUtils();
+  const refusalWords = useRefusalWords();
+  // The package's own word for its key and how to get one (the same card
+  // the Tools page reads); a failed read only loses those words.
+  const catalog = trpc.capabilities.catalog.useQuery(CATALOG_INPUT, {
+    retry: false,
+    staleTime: 30_000,
+  });
+  const param = keyParamOf(
+    (catalog.data ?? []) as Array<{
+      id: string | null;
+      installParams?: InstallParamInput[];
+    }>,
+    offer.capabilityId
+  );
+  const [key, setKey] = useState("");
+  const [tried, setTried] = useState(false);
+  const add = trpc.capabilities.credentials.add.useMutation({
+    onSuccess: (made) => {
+      setKey("");
+      void utils.connectors.intakeOffers.invalidate();
+      void utils.connectors.sources.invalidate();
+      void utils.capabilities.catalog.invalidate();
+      router.push(doneHref({ kind: "source", sourceId: made.id }));
+    },
+    onError: (err) => void redirectToLoginIfUnauthorized(err),
+  });
+  const call = vaultKeyCall(offer, key);
+  const refusal = add.error ? createRefusalOf(add.error.data?.code) : null;
+  const label = param?.label ?? t("vault.key");
+  return (
+    <>
+      {param?.obtain && (
+        <ObtainSteps
+          obtain={param.obtain}
+          title={t("vault.steps")}
+          openPage={t("vault.openPage")}
+        />
+      )}
+      <NewSecretInput
+        label={label}
+        visibleLabel
+        value={key}
+        onValueChange={setKey}
+        isDisabled={add.isPending}
+        description={param?.description ?? t("vault.keyWhy")}
+      />
+      {tried && !call && (
+        <p role="alert" className="type-meta text-status-down">
+          {t("form.keyMissing", { label })}
+        </p>
+      )}
+      {refusal && (
+        <Refusal
+          title={refusalWords(refusal, t("vault.failed"))}
+          detail={
+            refusal === "other" ? readableError(add.error?.message) : undefined
+          }
+        />
+      )}
+      <div className="flex items-center gap-2">
+        <Button
+          color="primary"
+          radius="md"
+          className="min-h-11"
+          isLoading={add.isPending}
+          onPress={() => {
+            setTried(true);
+            if (call && !add.isPending) add.mutate(call);
+          }}
+        >
+          {t("vault.connect")}
+        </Button>
+        <Button size="sm" variant="light" radius="md" onPress={onBack}>
+          {t("back")}
+        </Button>
+      </div>
+    </>
+  );
+}
+
+// ─── Step 3: a feed, a JSON API (from scratch) ──────────────────────
+
+/** The space a source lands in: the only one pre-picked, else asked. */
+function SpaceField({
+  value,
+  onChange,
+  invalid,
+}: {
+  value: string;
+  onChange: (id: string) => void;
+  invalid?: string;
+}) {
+  const t = useT(ADD_SOURCE_CATALOGS);
+  const spaces = trpc.workspaces.list.useQuery(undefined, { retry: false });
+  const list = useMemo(() => spaces.data ?? [], [spaces.data]);
+  const only = onlySpace(list);
+  useEffect(() => {
+    if (only && !value) onChange(only);
+  }, [only, value, onChange]);
+  if (spaces.isError) {
+    return (
+      <ResourceRowError
+        message={t("webhook.spacesFailed")}
+        retrying={spaces.isFetching}
+        onRetry={() => void spaces.refetch()}
+      />
+    );
+  }
+  if (spaces.data && list.length === 0) {
+    return (
+      <p className="type-caption text-foreground/70">{t("webhook.noSpaces")}</p>
+    );
+  }
+  return (
+    <Select
+      size="sm"
+      radius="md"
+      label={t("webhook.space")}
+      placeholder={t("webhook.spacePlaceholder")}
+      isLoading={spaces.isLoading}
+      selectedKeys={value ? [value] : []}
+      onSelectionChange={(keys) =>
+        onChange(Array.from(keys as Set<string>)[0] ?? "")
+      }
+      isRequired
+      isInvalid={!!invalid}
+      errorMessage={invalid}
+    >
+      {list.map((w) => (
+        <SelectItem key={w.id}>{w.name}</SelectItem>
+      ))}
+    </Select>
+  );
+}
+
+/**
+ * A feed to follow (`rss-direct`) or a JSON API (`http-api`, a key only if
+ * it needs one): the address and the space, created through
+ * `sourceConfigs.create` (the key sent inline, kept by the pod in the
+ * vault), then tested. A failed test removes the source again
+ * (`sourceConfigs.delete`) and keeps the form, with the reason.
+ */
+function ScratchFormStep({
   flow,
   way,
 }: {
   flow: FlowState;
-  way: "vault" | "feed" | "api";
+  way: "feed" | "api";
 }) {
   const t = useT(ADD_SOURCE_CATALOGS);
+  const router = useRouter();
+  const utils = trpc.useUtils();
+  const refusalWords = useRefusalWords();
+  const [url, setUrl] = useState("");
+  const [key, setKey] = useState("");
+  const [workspaceId, setWorkspaceId] = useState("");
+  const [tried, setTried] = useState(false);
+  const [unreachable, setUnreachable] = useState<{
+    detail: string | null;
+  } | null>(null);
+  const create = trpc.sourceConfigs.createAndFollow.useMutation({
+    onError: (err) => void redirectToLoginIfUnauthorized(err),
+  });
+  const busy = create.isPending;
+  const problems = tried ? scratchProblems({ url, workspaceId }) : [];
+  const call = scratchCall(way, { url, key, workspaceId });
+
+  const submit = async () => {
+    setTried(true);
+    setUnreachable(null);
+    if (!call || busy) return;
+    let result: Awaited<ReturnType<typeof create.mutateAsync>>;
+    try {
+      result = await create.mutateAsync(call);
+    } catch {
+      // Said under the form (`create.error`), by its code. The pod removed
+      // what it had made: nothing is kept that could not be followed.
+      return;
+    }
+    // The key has left the page: the pod holds it now, in the vault.
+    setKey("");
+    const outcome = followOutcomeOf(flow.intent, result);
+    if (outcome.state === "followed") {
+      void utils.connectors.sources.invalidate();
+      router.push(outcome.href);
+      return;
+    }
+    setUnreachable({ detail: outcome.detail });
+  };
+
+  const refusal = create.error
+    ? createRefusalOf(create.error.data?.code)
+    : null;
   return (
     <>
-      <StepHead
-        step={way}
-        intent={flow.intent}
-        title={way === "vault" ? t("soon.vault") : t(`scratch.${way}`)}
+      <StepHead step={way} intent={flow.intent} title={t(`scratch.${way}`)} />
+      <Input
+        size="sm"
+        radius="md"
+        type="url"
+        label={t(`form.url.${way}`)}
+        placeholder={t("form.urlPlaceholder")}
+        value={url}
+        onValueChange={setUrl}
+        isDisabled={busy}
+        isRequired
+        isInvalid={problems.includes("url")}
+        errorMessage={t("form.urlMissing")}
       />
-      <p className="text-[13px] text-foreground/70">{t("soon.line")}</p>
-      <BackButton flow={flow} />
+      {way === "api" && (
+        <NewSecretInput
+          label={t("form.key")}
+          visibleLabel
+          value={key}
+          onValueChange={setKey}
+          isDisabled={busy}
+          description={t("form.keyWhy")}
+        />
+      )}
+      <SpaceField
+        value={workspaceId}
+        onChange={setWorkspaceId}
+        invalid={
+          problems.includes("space") ? t("form.spaceMissing") : undefined
+        }
+      />
+      {refusal && !busy && (
+        <Refusal
+          title={refusalWords(refusal, t("webhook.failed"))}
+          detail={
+            refusal === "other"
+              ? readableError(create.error?.message)
+              : undefined
+          }
+        />
+      )}
+      {unreachable && (
+        <Refusal
+          title={t("form.unreachable")}
+          detail={readableError(unreachable.detail)}
+        />
+      )}
+      <div className="flex items-center gap-2">
+        <Button
+          color="primary"
+          radius="md"
+          className="min-h-11"
+          startContent={<Plus className="h-4 w-4" aria-hidden />}
+          isLoading={busy}
+          onPress={() => void submit()}
+        >
+          {t("form.create")}
+        </Button>
+        <Button
+          size="sm"
+          variant="light"
+          radius="md"
+          onPress={() => router.push(backHref(flow))}
+        >
+          {t("back")}
+        </Button>
+      </div>
     </>
   );
 }
@@ -623,14 +1008,8 @@ function WebhookStep({
 }) {
   const t = useT(ADD_SOURCE_CATALOGS);
   const utils = trpc.useUtils();
-  const spaces = trpc.workspaces.list.useQuery(undefined, { retry: false });
   const [name, setName] = useState("");
   const [workspaceId, setWorkspaceId] = useState("");
-  const list = useMemo(() => spaces.data ?? [], [spaces.data]);
-  const only = onlySpace(list);
-  useEffect(() => {
-    if (only && !workspaceId) setWorkspaceId(only);
-  }, [only, workspaceId]);
   const create = trpc.integrations.adminCreateInboundSource.useMutation({
     onSuccess: (res, input) => {
       // The space's webhook list (its own card) reads the same rows.
@@ -670,44 +1049,17 @@ function WebhookStep({
         onValueChange={setName}
         isRequired
       />
-      {spaces.isError ? (
-        <ResourceRowError
-          message={t("webhook.spacesFailed")}
-          retrying={spaces.isFetching}
-          onRetry={() => void spaces.refetch()}
-        />
-      ) : spaces.data && list.length === 0 ? (
-        <p className="text-[13px] text-foreground/70">
-          {t("webhook.noSpaces")}
-        </p>
-      ) : (
-        <Select
-          size="sm"
-          radius="md"
-          label={t("webhook.space")}
-          placeholder={t("webhook.spacePlaceholder")}
-          isLoading={spaces.isLoading}
-          selectedKeys={workspaceId ? [workspaceId] : []}
-          onSelectionChange={(keys) =>
-            setWorkspaceId(Array.from(keys as Set<string>)[0] ?? "")
-          }
-          isRequired
-        >
-          {list.map((w) => (
-            <SelectItem key={w.id}>{w.name}</SelectItem>
-          ))}
-        </Select>
-      )}
+      <SpaceField value={workspaceId} onChange={setWorkspaceId} />
       {refusal && (
         <div className="flex flex-col gap-0.5" role="alert">
-          <p className="text-[12.5px] text-status-down">
+          <p className="type-meta text-status-down">
             {refusal === "forbidden"
               ? t("webhook.failed.forbidden")
               : refusal === "conflict"
                 ? t("webhook.failed.conflict")
                 : t("webhook.failed")}
           </p>
-          {detail && <p className="text-[12px] text-foreground/65">{detail}</p>}
+          {detail && <p className="type-meta text-foreground/65">{detail}</p>}
         </div>
       )}
       <div className="flex items-center gap-2">
@@ -745,14 +1097,14 @@ function MintedValue({
 }) {
   return (
     <div className="flex flex-col gap-1">
-      <p id={id} className="text-[12px] text-foreground/65">
+      <p id={id} className="type-meta text-foreground/65">
         {label}
       </p>
       <div className="flex items-center gap-2">
         <code
           role="group"
           aria-labelledby={id}
-          className="min-w-0 flex-1 break-all rounded-md bg-foreground/[0.05] px-2 py-1.5 font-mono text-[12px]"
+          className="min-w-0 flex-1 break-all rounded-md bg-foreground/[0.05] px-2 py-1.5 font-mono type-meta"
         >
           {value}
         </code>
@@ -779,7 +1131,7 @@ function MintedStep({ flow, minted }: { flow: FlowState; minted: Minted }) {
         intent={flow.intent}
         title={t("minted.title", { name: minted.name })}
       />
-      <p className="text-[13px] text-foreground">{t("minted.once")}</p>
+      <p className="type-caption text-foreground">{t("minted.once")}</p>
       <MintedValue
         id="minted-url"
         label={t("minted.url")}
@@ -798,7 +1150,7 @@ function MintedStep({ flow, minted }: { flow: FlowState; minted: Minted }) {
       <p
         role="status"
         aria-live="polite"
-        className="min-h-4 text-[12px] text-foreground/70"
+        className="min-h-4 type-meta text-foreground/70"
       >
         {copied === null
           ? ""
@@ -806,7 +1158,7 @@ function MintedStep({ flow, minted }: { flow: FlowState; minted: Minted }) {
             ? t("minted.copied")
             : t("minted.copyFailed")}
       </p>
-      <p className="text-[12px] text-foreground/65">{t("minted.how")}</p>
+      <p className="type-meta text-foreground/65">{t("minted.how")}</p>
       <div>
         <Button
           color="primary"
@@ -817,6 +1169,87 @@ function MintedStep({ flow, minted }: { flow: FlowState; minted: Minted }) {
           }
         >
           {t("done.button")}
+        </Button>
+      </div>
+    </>
+  );
+}
+
+// ─── The landing of a followed feed or API ──────────────────────────
+
+/**
+ * "Source added", and whether its first read ran, is running, or failed and
+ * why: read from the subscription the pod made (`listBySourceConfig`), asked
+ * again every couple of seconds while it runs. A failed read says so; it is
+ * never drawn as "nothing yet".
+ */
+function SyncedStep({ flow, sourceId }: { flow: FlowState; sourceId: string }) {
+  const t = useT(ADD_SOURCE_CATALOGS);
+  const locale = useConsoleLocale();
+  const router = useRouter();
+  const read = trpc.sourceSubscriptions.listBySourceConfig.useQuery(
+    { sourceConfigId: sourceId },
+    {
+      retry: false,
+      refetchInterval: (query) =>
+        firstSyncPollMs(
+          firstSyncView(
+            {
+              isLoading: false,
+              isError: query.state.status === "error",
+              data: query.state.data,
+            },
+            new Date()
+          )
+        ),
+    }
+  );
+  const view = firstSyncView(
+    { isLoading: read.isLoading, isError: read.isError, data: read.data },
+    new Date()
+  );
+  return (
+    <>
+      <StepHead step="synced" intent={flow.intent} title={t("synced.title")} />
+      <div data-first-sync={view.state} className="flex flex-col gap-1">
+        {view.state === "loading" || view.state === "running" ? (
+          <p className="type-caption text-foreground/70" role="status">
+            {t("synced.checking")}
+          </p>
+        ) : view.state === "readFailed" ? (
+          <ResourceRowError
+            message={t("synced.readFailed")}
+            retrying={read.isFetching}
+            onRetry={() => void read.refetch()}
+          />
+        ) : view.state === "failed" ? (
+          <Refusal
+            title={t("synced.failed")}
+            detail={readableError(view.detail)}
+          />
+        ) : view.state === "synced" ? (
+          <p className="type-caption text-foreground/70">
+            {t("synced.ran", {
+              time: view.at.toLocaleTimeString(locale, {
+                hour: "2-digit",
+                minute: "2-digit",
+              }),
+            })}
+          </p>
+        ) : (
+          <p className="type-caption text-foreground/70">
+            {t(`synced.${view.state}`)}
+          </p>
+        )}
+      </div>
+      <div>
+        <Button
+          color="primary"
+          radius="md"
+          className="min-h-11"
+          onPress={() => router.push(doneHref({ kind: "source", sourceId }))}
+        >
+          {t("synced.open")}
         </Button>
       </div>
     </>
@@ -853,7 +1286,7 @@ function DoneStep({ flow, service }: { flow: FlowState; service: string }) {
       />
       {declared && entry && (
         <div className="flex flex-col gap-2">
-          <p className="text-[13px] text-foreground/70">{t("done.line")}</p>
+          <p className="type-caption text-foreground/70">{t("done.line")}</p>
           <IntakeChips intakes={entry.intakes} names={names} />
         </div>
       )}

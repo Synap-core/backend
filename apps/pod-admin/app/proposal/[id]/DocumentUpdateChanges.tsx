@@ -221,10 +221,14 @@ export interface HunkDecisions {
  * request is decided or the page is left). Plain state: every request body
  * holds it, and reads nothing for it.
  */
-export function useHunkDecisions(): HunkDecisions {
+export function useHunkDecisions(): HunkDecisions & {
+  /** Replace every decision (the editor frame posts its FULL staged map). */
+  replace: (next: Record<string, HunkDecision>) => void;
+} {
   const [decisions, setDecisions] = useState<Record<string, HunkDecision>>({});
   return {
     decisions,
+    replace: setDecisions,
     decide: (hunkId, decision) =>
       setDecisions((d) => {
         const { [hunkId]: was, ...rest } = d;

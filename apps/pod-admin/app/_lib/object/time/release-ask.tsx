@@ -16,16 +16,53 @@
 
 import { Flag } from "lucide-react";
 import type { Locale, TFunction } from "@synap-core/types/i18n";
-import type { ReleaseRequestView } from "@synap-core/types/proposals/readings";
+import {
+  readingKeyOf,
+  type ReleaseRequestView,
+} from "@synap-core/types/proposals/readings";
 import { formatRelative } from "@synap-core/types/value-format";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { TIME_CATALOGS, type en } from "./copy";
+import { useCanRelease } from "./use-document-versions";
 
 type T = TFunction<typeof en>;
 
 /** The decision bar's two verbs for a release ask. */
-export function releaseAskVerbs(t: T): { approve: string; reject: string } {
-  return { approve: t("release.ask.approve"), reject: t("release.ask.notNow") };
+export interface ReleaseAskVerbs {
+  approve: string;
+  reject: string;
+  /** Why the reader cannot release this (Release waits; "Not now" stays). */
+  blocked: string | null;
+}
+
+/**
+ * The decision bar's two verbs for a release ask. `mayRelease` is the pod's
+ * answer for this reader; only a clear "no" blocks (while it is unread the
+ * pod's own refusal still guards the press).
+ */
+export function releaseAskVerbs(
+  t: T,
+  mayRelease: boolean | null = null
+): ReleaseAskVerbs {
+  return {
+    approve: t("release.ask.approve"),
+    reject: t("release.ask.notNow"),
+    blocked: mayRelease === false ? t("release.ask.blocked") : null,
+  };
+}
+
+/** A decision bar for this request offers no "Always approve" (a release is a person's call each time). */
+export function isReleaseAsk(row: {
+  targetType?: unknown;
+  proposalType?: unknown;
+}): boolean {
+  const s = (v: unknown) => (typeof v === "string" ? v : null);
+  return (
+    readingKeyOf({
+      targetType: s(row.targetType),
+      proposalType: s(row.proposalType),
+    }) === "document/release"
+  );
 }
 
 /** The one line, drawn with the reader's words (pure: tests render it). */
@@ -72,7 +109,13 @@ export function ReleaseAsk({ release }: { release: ReleaseRequestView }) {
   return <ReleaseAskLine release={release} t={t} locale={locale} />;
 }
 
-/** {@link releaseAskVerbs} in the console's language. */
-export function useReleaseAskVerbs(): { approve: string; reject: string } {
-  return releaseAskVerbs(useT(TIME_CATALOGS));
+/**
+ * {@link releaseAskVerbs} in the console's language, for the document the ask
+ * names. The pod says who may release (`useCanRelease`); an editor is told so
+ * and cannot press Release.
+ */
+export function useReleaseAskVerbs(documentId: string | null): ReleaseAskVerbs {
+  const t = useT(TIME_CATALOGS);
+  const read = useCanRelease(documentId);
+  return releaseAskVerbs(t, documentId && read.known ? read.can : null);
 }

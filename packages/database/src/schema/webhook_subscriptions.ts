@@ -46,7 +46,20 @@ export const webhookSubscriptions = pgTable("webhook_subscriptions", {
   /** Where an OUTBOUND row is delivered; NULL on an inbound source. */
   url: text("url"),
   eventTypes: text("event_types").array().notNull(),
-  secret: text("secret").notNull(),
+  /**
+   * The plain signing secret: an OUTBOUND row's (the worker signs its
+   * deliveries with it), or an inbound source made before 0562. NULL on an
+   * inbound source whose secret is in the vault (`secretRef`); a CHECK keeps
+   * one of the two. Never returned by a list or an update door.
+   */
+  secret: text("secret"),
+  /**
+   * An INBOUND source's signing secret, as a `vault://<id>` reference into
+   * its owner's (`userId`) vault (0562): written only by
+   * `createInboundWebhookSource` / `rotateInboundWebhookSecret`, redeemed only
+   * by the inbound door. Never returned by any door.
+   */
+  secretRef: text("secret_ref"),
   active: boolean("active").default(true).notNull(),
   retryConfig: jsonb("retry_config").default({ maxRetries: 3 }),
   createdAt: timestamp("created_at", { withTimezone: true })

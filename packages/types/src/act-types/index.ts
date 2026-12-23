@@ -159,6 +159,9 @@ export const ACT_TYPE_BY_DOOR = {
   "link/delete": "delete", // a hard delete
   "messaging/delete_account": "delete", // removed at the provider
   "messaging/import_history": "create_edit", // brings chats INTO the pod
+  "personality/archive": "tidy", // the row stays
+  "personality/create": "create_edit",
+  "personality/update": "create_edit",
   "playbook/archive": "tidy",
   "playbook/create": "create_edit",
   "playbook/promote": "create_edit",

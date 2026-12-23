@@ -34,27 +34,23 @@ describe("CardPreviewView", () => {
     expect(html).toContain("/t.png");
     expect(html).not.toContain("No preview");
   });
-  it("can't draw: the quiet tile, the mark and no text", () => {
+  it("can't draw: no tile at all (the card header's mark is its picture)", () => {
     const html = renderToStaticMarkup(
       <CardPreviewView state="cant-draw" mark={mark} />
     );
-    expect(html).toContain('data-gallery-tile="quiet"');
-    expect(html).toContain("aspect-[3/2]");
-    expect(html.replace(/<[^>]*>/g, "")).toBe("");
+    expect(html).toBe("");
   });
 });
 
 describe("CardPreview", () => {
-  it("a card whose read gives no preview source draws the quiet tile, not a preview", () => {
+  it("a card whose read gives no preview source draws no tile, not a preview", () => {
     const html = renderToStaticMarkup(<CardPreview mark={mark} />);
-    expect(html).toContain('data-gallery-tile="quiet"');
-    expect(html).not.toContain("data-card-preview");
+    expect(html).toBe("");
     // Non-vacuity: a pending source draws the skeleton tile instead.
     const pending = renderToStaticMarkup(
       <CardPreview mark={mark} source="pending" />
     );
     expect(pending).toContain("data-card-preview");
-    expect(pending).not.toContain("data-gallery-tile");
   });
   it("a pending source shows the skeleton first", () => {
     const html = renderToStaticMarkup(

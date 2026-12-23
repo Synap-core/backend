@@ -77,6 +77,12 @@ vi.mock("../utils/intelligence-routing.js", () => ({
 import { ImportOrchestrator } from "./import-orchestrator.js";
 import { normalizeLinkTargetName } from "../import/import-items.js";
 import { importContentHash } from "../import/import-stable-identity.js";
+import {
+  assembleStructureContext,
+  composeStructureContext,
+  STRUCTURE_INSTRUCTIONS_BUDGET,
+} from "@synap/database";
+import { EXCERPT_INSTRUCTION } from "../import/extracted-records.js";
 
 const WS = "11111111-1111-4111-8111-111111111111";
 const orchestrator = () =>
@@ -212,6 +218,72 @@ beforeEach(() => {
         recordSourceFileByRef: new Map(),
       })
     );
+});
+
+describe("the title counts only what approving as filed would create", () => {
+  it.each(["analyze", "analyzeLarge"] as const)(
+    "%s: a view filed unticked is not counted",
+    async (door) => {
+      // Dated notes: the calendar of them is proposed unticked.
+      const answer = h.deep.getMockImplementation()!;
+      h.deep.mockImplementationOnce(async (...args) => {
+        const out = await answer(...args);
+        for (const op of out.operations)
+          op.properties = { ...op.properties, date: "2026-03-01" };
+        return out;
+      });
+      const out = await orchestrator()[door]({
+        source: "obsidian",
+        items: vault,
+        aiStructure: true,
+        previewOnly: true,
+      });
+      // Both lists are still in the plan: the project's (ticked) and the
+      // calendar (unticked).
+      expect(out.operations.filter((o) => o.op === "create_view")).toHaveLength(
+        2
+      );
+      expect(out.summary).toContain("1 project");
+      expect(out.summary).toContain("1 view");
+      expect(out.summary).not.toContain("2 views");
+    }
+  );
+});
+
+describe("the excerpt ask is assembled inside the IS budget", () => {
+  it.each(["analyze", "analyzeLarge"] as const)(
+    "%s: a stored guideline that fills the budget gives way to the ask",
+    async (door) => {
+      // The real composer, over one stored guideline of the whole budget.
+      vi.mocked(assembleStructureContext).mockImplementationOnce(
+        async (input) => ({
+          ...composeStructureContext({
+            guidelines: [
+              {
+                id: "g1",
+                version: 1,
+                text: "g".repeat(STRUCTURE_INSTRUCTIONS_BUDGET),
+                scopeKind: "default",
+                scopeRef: null,
+              } as never,
+            ],
+            instructions: input.instructions,
+          }),
+          guidelineStatus: "ok",
+        })
+      );
+      await orchestrator()[door]({
+        source: "obsidian",
+        items: vault,
+        aiStructure: true,
+        previewOnly: true,
+      });
+      const sent = (h.deep.mock.calls[0]![2] as { instructions?: string })
+        .instructions!;
+      expect(sent).toContain(EXCERPT_INSTRUCTION);
+      expect(sent.length).toBeLessThanOrEqual(STRUCTURE_INSTRUCTIONS_BUDGET);
+    }
+  );
 });
 
 describe("a folder is path data, a folder note is the parent", () => {

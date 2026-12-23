@@ -143,7 +143,10 @@ import {
 } from "@synap/jobs/utils/reactions.js";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import { runDevLoopObservation } from "../run-observation.js";
-import { retireAcceptFactProposals } from "../../observations/accept-unverified-fact.js";
+import {
+  proposeAcceptFact,
+  retireAcceptFactProposals,
+} from "../../observations/accept-unverified-fact.js";
 
 const USER = "user-1";
 const AGENT = "agent-ci";
@@ -322,6 +325,53 @@ describe("an asserted pr_merged files ONE accept proposal and completes nothing"
       );
     }
     expect(await acceptProposals()).toHaveLength(1);
+  });
+
+  it("keyless and sha-keyed facts for ONE hold file ONE proposal (dedupe on the hold ref)", async () => {
+    const ask = (
+      eventId: string,
+      type: string,
+      factKey: string | null,
+      holdTarget: string
+    ) =>
+      proposeAcceptFact({
+        userId: USER,
+        eventId,
+        factKey,
+        holdTarget,
+        fact: {
+          type,
+          subjectRef: "r",
+          subjectType: "observation",
+          data: {},
+          occurredAt: null,
+          workspaceId: null,
+        },
+        title: "t",
+        reasoning: "r",
+      });
+    // A snapshot has no key: each post is its own `event:<id>`.
+    const first = await ask("s1", "dev.repo_snapshot", null, "main:o/r");
+    const second = await ask("s2", "dev.repo_snapshot", null, "main:o/r");
+    expect(second).toMatchObject({
+      proposalId: first.proposalId,
+      created: false,
+    });
+    // A CI run's key carries a sha: new key per run, same job hold.
+    const ci1 = await ask(
+      "c1",
+      "dev.ci_finished",
+      "dev.ci_finished:o/r@aaa",
+      "job:x"
+    );
+    const ci2 = await ask(
+      "c2",
+      "dev.ci_finished",
+      "dev.ci_finished:o/r@bbb",
+      "job:x"
+    );
+    expect(ci2).toMatchObject({ proposalId: ci1.proposalId, created: false });
+    expect(await acceptProposals()).toHaveLength(2);
   });
 
   it("a fact about ANOTHER PR files its own proposal", async () => {

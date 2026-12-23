@@ -123,10 +123,14 @@ describe("/agents/[id] — the agent's page in the console", () => {
     expect(text(html)).not.toContain("Other worker");
   });
 
-  it("is framed in the console: a crumb back to Agents", () => {
+  it("is framed in the console: a phone Back link to Agents", () => {
     answer();
     const html = renderToStaticMarkup(<AgentPage />);
-    expect(html).toMatch(/href="\/agents"[^>]*>\s*Agents\s*</);
+    // Desktop draws no trail (founder, 22 Dec 2026); phone keeps ONE Back link
+    // naming the parent (chevron, then the name).
+    expect(html).toMatch(
+      /href="\/agents"[^>]*>(?:(?!<\/a>)[\s\S])*<span[^>]*>\s*Agents\s*<\/span>/
+    );
   });
 
   it("opens its computer, its keys and its owner from the page", () => {

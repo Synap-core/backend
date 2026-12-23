@@ -48,7 +48,12 @@ export interface OutboxOwedListenerOptions {
   /** Rows per read. */
   batchSize?: number;
   /** The drain; default `dispatchFreshOwedEvents`. */
-  drain?: (limit: number) => Promise<{ listed: number; delivered: number }>;
+  drain?: (limit: number) => Promise<{
+    listed: number;
+    delivered: number;
+    /** ms until a row too young to list comes of age (re-armed on it). */
+    ripensInMs?: number | null;
+  }>;
 }
 
 export async function startOutboxOwedListener(
@@ -63,12 +68,22 @@ export async function startOutboxOwedListener(
   let timer: ReturnType<typeof setTimeout> | null = null;
   let running: Promise<void> | null = null;
   let rerun = false;
+  /** Set by a drain that left a too-young row: when to look again. */
+  let retryIn: number | null = null;
 
   const runDrain = async (): Promise<void> => {
+    retryIn = null;
     for (let round = 0; round < MAX_ROUNDS && !stopped; round++) {
       let delivered = 0;
       try {
-        ({ delivered } = await drainFn(batchSize));
+        const out = await drainFn(batchSize);
+        delivered = out.delivered;
+        // A row younger than the age floor (the door's inline dispatch gets
+        // that head start) is ours once it comes of age: wake for it, never
+        // leave it to the sweeper.
+        if (delivered === 0 && out.ripensInMs != null) {
+          retryIn = out.ripensInMs + debounceMs;
+        }
       } catch (err) {
         // Never throws: what stays owed is the sweeper's.
         logger.warn({ err }, "outbox owed drain failed — left for the sweeper");
@@ -93,13 +108,15 @@ export async function startOutboxOwedListener(
         if (rerun && !stopped) {
           rerun = false;
           schedule();
+        } else if (retryIn != null && !stopped) {
+          schedule(retryIn);
         }
       }
     })();
     return running;
   };
 
-  function schedule(): void {
+  function schedule(delayMs = debounceMs): void {
     if (stopped) return;
     if (running) {
       rerun = true;
@@ -109,7 +126,7 @@ export async function startOutboxOwedListener(
     timer = setTimeout(() => {
       timer = null;
       void start();
-    }, debounceMs);
+    }, delayMs);
   }
 
   const listener = await listenWithHeartbeat({

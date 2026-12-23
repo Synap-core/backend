@@ -36,6 +36,7 @@ describe("the space page's tabs", () => {
     expect(SPACE_TABS[0]).toBe("home");
     expect([...SPACE_TABS].sort()).toEqual([
       "api-keys",
+      "extensions",
       "governance",
       "history",
       "home",
@@ -190,6 +191,7 @@ describe("the space page says every word through its catalog", () => {
     for (const key of [
       "space.tab.history",
       "space.tab.overview",
+      "space.tab.extensions",
       "space.tab.members",
       "space.tab.apiKeys",
       "space.tab.governance",

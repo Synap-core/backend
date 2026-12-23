@@ -124,6 +124,7 @@ import {
   type AgentHandOffDecision,
 } from "./agent-hand-off.js";
 import { attachSessionAgent } from "./attach-session-agent.js";
+import { bornOpenReceipt } from "./born-open.js";
 import {
   assertHandRole,
   ROLE_WITHOUT_HAND_SENTENCE,
@@ -408,6 +409,14 @@ export interface CreateFocusSessionParams {
    * goal and scope exists. Without it that session is returned as `deduped`.
    */
   forceCreate?: boolean;
+  /**
+   * Keep an agent's start a DRAFT: hidden from the person's default lists and
+   * needs-you until they accept it (`triage.ts`). Without it an agent's
+   * session is born OPEN, its acceptance stamped at birth (founder decision
+   * 6207d8da, 22 Dec 2026: the draft guarded nothing, every write still goes
+   * through governance). A person's start is never a draft.
+   */
+  draft?: boolean;
   /**
    * An AGENT's own start (MCP `synap_start_session`, Hub `POST
    * /focus-sessions` with an agent key): a NEW session must declare at least
@@ -1272,6 +1281,8 @@ export async function createFocusSession(
       // approved row is born planned exactly as a direct start would be.
       ...(params.startNow === true ? { startNow: true } : {}),
       ...(params.awaitsBlockers === true ? { awaitsBlockers: true } : {}),
+      // A start asked to stay a draft stays one once approved (`born-open.ts`).
+      ...(params.draft === true ? { draft: true } : {}),
       ...stepTimeMeta,
       ...(criteria.length > 0 ? { criteria } : {}),
       // The track rides the proposal so the approved row is born inside it
@@ -1507,6 +1518,14 @@ export async function createFocusSession(
                 : adoptKeepsTitle
                   ? {}
                   : titleSourcePatch("derived")),
+              // Adopted, the receipt stops being one: born open unless a draft.
+              // A playbook start is `origin: "playbook"`, never a draft.
+              ...bornOpenReceipt({
+                acceptedBy: userId,
+                agentStarted: !!agentUserId && !playbook,
+                draft: params.draft,
+                existing: adoptee?.metadata,
+              }),
             }
           )}::jsonb`,
           updatedAt: new Date(),
@@ -1575,6 +1594,13 @@ export async function createFocusSession(
           ...(paramResolution
             ? { [RUN_PARAMS_METADATA_KEY]: paramResolution.declaredValues }
             : {}),
+          // An agent's session is born open, unless it asked to be a draft.
+          // (`born-open.ts`; a playbook start is never a draft).
+          ...bornOpenReceipt({
+            acceptedBy: userId,
+            agentStarted: !!agentUserId && !playbook,
+            draft: params.draft,
+          }),
         },
         // Typed origin (migration 0240) — stamped from what this door already
         // resolved, never re-sniffed from metadata. A session created here is

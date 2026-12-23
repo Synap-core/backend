@@ -431,6 +431,7 @@ function readingName(t: T, r: Reading): string {
     case "backup":
     case "search":
     case "console":
+    case "vaultKey":
       return t(`reading.${r.kind}`);
     default:
       return humanizeToken(r.kind);
@@ -544,6 +545,8 @@ function readingDetail(
           : t("detail.console.ok");
       return state === "cannot_tell" ? t("detail.console.cannotTell") : null;
     }
+    case "vaultKey":
+      return t("detail.vaultKey");
     case "backup": {
       const status = str(d.status);
       if (status === "never" || !status) return t("detail.backup.never");

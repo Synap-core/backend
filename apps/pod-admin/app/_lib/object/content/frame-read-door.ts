@@ -42,6 +42,7 @@ import {
   type FrameReadCache,
   type FrameReadInput,
 } from "./frame-read-cache";
+import type { KeptPageReads } from "./kept-page-reads";
 
 /** The host's lens: its space, and the project a cell on a project reads across. */
 export interface FrameReadLens {
@@ -191,7 +192,9 @@ export function readThroughFrameDoor(
   lens: FrameReadLens,
   cache?: FrameReadCache | null,
   /** The frame load this read belongs to (logged, never used for access). */
-  load?: CellBridgeReadLoad
+  load?: CellBridgeReadLoad,
+  /** A running page's kept reads: the kept answer at once, refreshed behind it. */
+  kept?: KeptPageReads | null
 ): Promise<unknown> {
   // The door answers 400 to a project lens with a project filter: refuse here
   // too, loudly, never by quietly reading the whole space.
@@ -229,9 +232,16 @@ export function readThroughFrameDoor(
     // `frameReadQueryKey` leaves it out of the cache key).
     ...(load ? { loadId: load.loadId, depth: load.depth } : {}),
   };
-  return cachedFrameRead(cache, input as FrameReadInput, (asked) =>
-    client.surfaces.frameRead.query(asked as typeof input)
-  );
+  const run = (asked: FrameReadInput) =>
+    client.surfaces.frameRead.query(asked as typeof input);
+  // A running page keeps its answers between visits (`kept-page-reads.ts`);
+  // never a review surface's (sample or opt-in reads, not the page's own),
+  // and never a read the frame asks with its own `version`: that one wants
+  // the pod's own "unchanged".
+  if (kept && surface.kind !== "cell-version" && !("version" in params)) {
+    return kept.read(input as FrameReadInput, run);
+  }
+  return cachedFrameRead(cache, input as FrameReadInput, run);
 }
 
 /**
@@ -243,7 +253,8 @@ export function frameReadFor(
   client: BridgeClient,
   surface: FrameSurface | null | undefined,
   lens: FrameReadLens,
-  cache?: FrameReadCache | null
+  cache?: FrameReadCache | null,
+  kept?: KeptPageReads | null
 ): FrameRead {
   if (!surface) {
     return async () => {
@@ -258,6 +269,7 @@ export function frameReadFor(
       params,
       asked?.podWide ? { ...lens, podWide: true } : lens,
       cache,
-      load
+      load,
+      kept
     );
 }

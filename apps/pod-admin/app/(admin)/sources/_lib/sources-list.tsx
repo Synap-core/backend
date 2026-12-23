@@ -10,7 +10,7 @@
  *   filters  ONE row: search · what comes in · state · space · whose (admins)
  *   cards    needs-you first; each a door to the connection's page
  *
- * It reads `connectors.sources` (one list over the four stores, both lenses;
+ * It reads `connectors.sources` (one list over the five stores, both lenses;
  * slice U2), `sourceConfigs.list` (only for the older pollers' drawer) and
  * `workspaces.list` (space names). A failed read says so with Retry, never an
  * empty list; a store that could not be read is named above the list.
@@ -27,7 +27,10 @@ import {
   XCircle,
 } from "lucide-react";
 import { useMemo, useState, type ComponentType, type ReactNode } from "react";
-import { resolveObjectIdentity } from "@synap-core/types/vocabulary";
+import {
+  resolveObjectIdentity,
+  resolveObjectNoun,
+} from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
 import { formatRelative } from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
@@ -171,7 +174,7 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
   const kindOptions = values.kinds.map(([k, n]) =>
     k === RAW_KIND
       ? ({ id: k, label: t("kind.raw"), count: n } as FilterOption)
-      : kindOption(k, { count: n })
+      : { ...kindOption(k, { count: n }), label: resolveObjectNoun(k) }
   );
   const stateOptions: FilterOption<CardState>[] = values.states.map(
     ([s, n]) => ({
@@ -470,7 +473,10 @@ function IntakeChip({ kind }: { kind: string }) {
   const identity =
     kind === RAW_KIND
       ? { label: t("kind.raw"), color: "currentColor" }
-      : resolveObjectIdentity(kind);
+      : {
+          label: resolveObjectNoun(kind),
+          color: resolveObjectIdentity(kind).color,
+        };
   return (
     <span className="inline-flex items-center gap-1.5 rounded bg-foreground/[0.06] px-1.5 py-0.5 text-[11px] text-foreground/85">
       <span
