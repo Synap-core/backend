@@ -32,9 +32,11 @@ const NOTE = [
   ),
 ].join("\n");
 
-const kindOf = (slug: string, excerpt: string): string => {
+// Each record has a title that names its passage, as the model writes one: a
+// short quote sharing no word with its title is refused (rule 7).
+const kindOf = (slug: string, excerpt: string, title: string): string => {
   const v = reviewExtractedRecord(
-    { slug, title: "A record", excerpt },
+    { slug, title, excerpt },
     sourceText(NOTE),
     SLUGS
   );
@@ -48,34 +50,54 @@ describe("rule 9: typing is checked after the AI", () => {
     expect(
       kindOf(
         "decision",
-        "- Transactions need to be paid, so a Paymaster is needed\n- Possible solutions: HGuard pays, full-gas token, third party entity"
+        "- Transactions need to be paid, so a Paymaster is needed\n- Possible solutions: HGuard pays, full-gas token, third party entity",
+        "Paymaster solutions"
       )
     ).toBe("knowledge");
-    expect(kindOf("decision", "for API : ?? (try Hono)")).toBe("knowledge");
+    expect(
+      kindOf("decision", "for API : ?? (try Hono)", "Hono for the API")
+    ).toBe("knowledge");
   });
 
   it("a decision with a chosen option stays", () => {
     expect(
       kindOf(
         "decision",
-        "C'est dans cette optique que nous avons opté pour la création d'un portefeuille SC"
+        "C'est dans cette optique que nous avons opté pour la création d'un portefeuille SC",
+        "Portefeuille SC"
       )
     ).toBe("decision");
-    expect(kindOf("decision", "runtime: bun")).toBe("decision");
+    expect(kindOf("decision", "runtime: bun", "Bun runtime")).toBe("decision");
   });
 
   it("a task from a needs list is knowledge, imperative or not", () => {
-    expect(kindOf("task", "- education for mass and for regulators")).toBe(
-      "knowledge"
-    );
-    expect(kindOf("task", "Build a simpler onboarding for new users")).toBe(
-      "knowledge"
-    );
+    expect(
+      kindOf(
+        "task",
+        "- education for mass and for regulators",
+        "Education for regulators"
+      )
+    ).toBe("knowledge");
+    expect(
+      kindOf(
+        "task",
+        "Build a simpler onboarding for new users",
+        "Simpler onboarding"
+      )
+    ).toBe("knowledge");
   });
 
   it("a checkbox or an order to oneself stays a task", () => {
     // Quoted without its checkbox: the note's line says it.
-    expect(kindOf("task", "Renew the domain before March")).toBe("task");
-    expect(kindOf("task", "- Call the accountant about the VAT")).toBe("task");
+    expect(
+      kindOf("task", "Renew the domain before March", "Renew the domain")
+    ).toBe("task");
+    expect(
+      kindOf(
+        "task",
+        "- Call the accountant about the VAT",
+        "Call the accountant"
+      )
+    ).toBe("task");
   });
 });
