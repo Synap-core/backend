@@ -21,6 +21,8 @@ import {
   type SessionCriterion,
 } from "@synap/playbooks";
 import { CELL_BRIDGE_READ_OPS } from "@synap-core/types/cell-bridge";
+import type { TrackWorkKind } from "@synap-core/types/units";
+import { readGoalTemplate } from "../../schemas/goal-template.js";
 import {
   MEASURE_CHECK_VERB,
   type MeasureOp,
@@ -69,17 +71,45 @@ function countInsideGoal(
   };
 }
 
+/** The number the person gave for this counted check, when it asks for one. */
+function withAnsweredThreshold(
+  criterion: SessionCriterion,
+  param: string | undefined,
+  answers: Record<string, unknown>
+): SessionCriterion {
+  const threshold = param === undefined ? undefined : answers[param];
+  if (typeof threshold !== "number" || !criterion.check.params) {
+    return criterion;
+  }
+  return {
+    ...criterion,
+    check: {
+      ...criterion.check,
+      params: { ...criterion.check.params, threshold },
+    },
+  };
+}
+
 /**
- * What a goal started from `playbook` holds: its end state and checks, with
- * the start's answers written in. Refuses a start that leaves a required
+ * What a goal started from `playbook` holds: its end state and checks, and
+ * the kind of work it says it is (`metadata.goal`), with the start's answers
+ * written in. Refuses a start that leaves a required
  * answer out: no later session would ask for it, and the goal would read
  * "{offer}" for good.
  */
 export function goalContentFromTemplate(
-  playbook: Pick<Playbook, "name" | "goalTemplate" | "criteria" | "params">,
+  playbook: Pick<
+    Playbook,
+    "name" | "goalTemplate" | "criteria" | "params" | "metadata"
+  >,
   answers: Record<string, unknown>,
   trackId: string
-): { endState: string; criteria: SessionCriterion[] | null } {
+): {
+  endState: string;
+  criteria: SessionCriterion[] | null;
+  workKind?: TrackWorkKind;
+} {
+  const goal = readGoalTemplate(playbook.metadata);
   const declared = readPlaybookParams(playbook.params);
   const { declaredValues, missingRequired } = validatePlaybookParams(
     declared,
@@ -103,14 +133,18 @@ export function goalContentFromTemplate(
   // structuredClone: the goal must share no object with the playbook row.
   const criteria = readCriteria(structuredClone(playbook.criteria)).map((c) =>
     countInsideGoal(
-      {
-        ...c,
-        statement: fill(c.statement),
-        check: {
-          ...c.check,
-          ...(c.check.hint ? { hint: fill(c.check.hint) } : {}),
+      withAnsweredThreshold(
+        {
+          ...c,
+          statement: fill(c.statement),
+          check: {
+            ...c.check,
+            ...(c.check.hint ? { hint: fill(c.check.hint) } : {}),
+          },
         },
-      },
+        goal?.thresholds?.[c.key],
+        declaredValues
+      ),
       trackId
     )
   );
@@ -119,5 +153,6 @@ export function goalContentFromTemplate(
     // `null`, never absent: a proposal says the template had no checks, so its
     // approval cannot add some the person did not see.
     criteria: criteria.length > 0 ? criteria : null,
+    ...(goal?.workKind ? { workKind: goal.workKind } : {}),
   };
 }

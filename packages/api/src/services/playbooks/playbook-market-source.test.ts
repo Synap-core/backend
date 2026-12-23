@@ -682,3 +682,57 @@ describe("planPlaybookReconcile — the declared work type (0501)", () => {
     expect(of(TEMPLATE)).toBe("work-folder");
   });
 });
+
+describe("metadata.goal — the one template-owned key of the owner's bag", () => {
+  const CHECKS = ["a", "b"].map((key) => ({
+    key,
+    statement: `Check ${key}`,
+    check: { kind: "human" },
+  }));
+  const template = (goal?: unknown) => ({
+    name: "Landing page",
+    goalTemplate: "It is live.",
+    scope: "project",
+    criteria: CHECKS,
+    ...(goal ? { metadata: { goal } } : {}),
+  });
+  const installed = (tpl: ReturnType<typeof template>, bag: object = {}) =>
+    row({
+      ...baselineOf(tpl),
+      metadata: stampPlaybookMarketSource(
+        { ...(tpl.metadata as object), ...bag },
+        baselineOf(tpl) as Record<string, unknown>,
+        { packageSlug: "grants", packageVersion: "h-1", installedAt: "x" }
+      ),
+    });
+  const metadataOf = (p: ReturnType<typeof plan>) =>
+    p.metadata as { goal?: unknown; mine?: unknown } | null;
+
+  it("reaches a playbook installed before the template had it, and keeps the rest of the bag", () => {
+    const next = { workKind: "project" };
+    const p = plan(installed(template(), { mine: 1 }), template(next));
+    expect(metadataOf(p)).toMatchObject({ goal: next, mine: 1 });
+    expect(p.applied).toContain("metadata.goal");
+    // Never written as a field of the row.
+    expect(p.patch).toEqual({});
+  });
+
+  it("follows the template while nobody edited it, and keeps an owner's edit", () => {
+    const first = { movedBy: { a: ["Write it"] } };
+    const next = { movedBy: { a: ["Write it better"] } };
+    expect(
+      metadataOf(plan(installed(template(first)), template(next)))!.goal
+    ).toEqual(next);
+    const mine = { movedBy: { a: ["My own way"] } };
+    const kept = plan(
+      installed(template(first), { goal: mine }),
+      template(next)
+    );
+    expect(kept.ownerOwned).toContain("metadata.goal");
+  });
+
+  it("a fresh install has nothing left to write", () => {
+    const tpl = template({ workKind: "project" });
+    expect(plan(installed(tpl), tpl)).toMatchObject({ applied: [] });
+  });
+});

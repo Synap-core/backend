@@ -27,6 +27,7 @@
 
 import { z } from "zod";
 import { AskSchema } from "@synap-core/types/ask";
+import { goalTemplateProblems } from "./goal-template.js";
 import {
   podLocalGuidanceProblem,
   validateGuidanceList,
@@ -466,6 +467,10 @@ export const packagePlaybookDefinitionSchema = playbookDefinitionSchema
     // that is a playbook is not carried by a package yet. Nor is a guidance
     // `entity:<id>` ref or a dedicated record.
     refusePodLocalPlaybookRefs(def, ctx);
+    // `metadata.goal` makes it a goal template (schemas/goal-template.ts).
+    for (const p of goalTemplateProblems(def)) {
+      ctx.addIssue({ code: "custom", path: p.path, message: p.message });
+    }
     if (runnerNamesAgentId(def.runner)) {
       ctx.addIssue({
         code: "custom",

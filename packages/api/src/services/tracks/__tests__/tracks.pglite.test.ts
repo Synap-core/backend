@@ -1325,6 +1325,39 @@ describe("a GOAL TEMPLATE (project scope, no stages) is copied, never run", () =
     expect(res.track.criteria).toHaveLength(2);
   });
 
+  it("takes the kind of work and the person's number from metadata.goal", async () => {
+    await q(
+      `update playbooks set metadata = $2::jsonb, params = $3::jsonb where id = $1`,
+      [
+        TEMPLATE,
+        JSON.stringify({
+          goal: { workKind: "project", thresholds: { "posts-out": "pieces" } },
+        }),
+        JSON.stringify([
+          { name: "offer", type: "text", required: true },
+          { name: "pieces", type: "number", required: true },
+        ]),
+      ]
+    );
+    const res = await start({
+      name: "Counted",
+      params: { offer: "Synap", pieces: 7 },
+    });
+    if (res.status === "proposed") throw new Error("unreachable");
+    expect(res.track.workKind).toBe("project");
+    expect(res.track.criteria).toMatchObject([
+      {},
+      { check: { params: { threshold: 7 } } },
+    ]);
+    await q(
+      `update playbooks set metadata = '{}'::jsonb, params = $2::jsonb where id = $1`,
+      [
+        TEMPLATE,
+        JSON.stringify([{ name: "offer", type: "text", required: true }]),
+      ]
+    );
+  });
+
   it("an AGENT's proposal carries the very text the goal will hold", async () => {
     const res = await start({ name: "By an agent" }, agent as typeof human);
     expect(res.status).toBe("proposed");
