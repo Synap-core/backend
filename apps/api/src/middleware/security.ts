@@ -7,8 +7,10 @@
  * - Security headers (prevent XSS, clickjacking, etc.)
  */
 import type { Context, MiddlewareHandler } from "hono";
+import { HTTPException } from "hono/http-exception";
 import { rateLimiter, type RateLimitInfo } from "hono-rate-limiter";
 import { getDynamicCorsOrigins, mcpReadOnlyToolNames } from "@synap/api";
+import { unmarkTrpcAnswer } from "@synap/api/trpc-refusal";
 import {
   buildRateLimitKey,
   classifyRateLimitPath,
@@ -809,77 +811,148 @@ export const applicationConnectionStatusRateLimitMiddleware = rateLimiter({
     ),
 });
 
+const MB = 1024 * 1024;
+
 /**
- * Request Size Limit Middleware
+ * The doors whose body may be larger than `DEFAULT_BODY_LIMIT_MB`, and by how
+ * much. Exact routes, at both Hub mounts (apps/api/src/index.ts): a substring
+ * or suffix match would widen any path that merely contains one (the auth
+ * proxies, `/.ory/kratos/public/*`, `/self-service/*`). A door listed here
+ * may still enforce a tighter ceiling of its own.
+ */
+const LARGER_BODY_LIMITS_MB: ReadonlyArray<readonly [RegExp, number]> = [
+  // The corpus import: its schema budgets 48MB of text
+  // (`AnalyzeLargeImportSchema`, routers/import.ts).
+  [/^\/api\/(?:hub|hub-protocol)\/import\/enqueue-corpus\/?$/, 48],
+  // An entity and its source file in one body, and a source file alone
+  // (`SOURCE_BLOB_MAX_BYTES`).
+  [/^\/api\/(?:hub|hub-protocol)\/import\/store-unit\/?$/, 32],
+  [/^\/api\/(?:hub|hub-protocol)\/entities\/[^/]+\/source-file\/?$/, 32],
+  // Dictation: 25MB of audio, its own named refusal at 26MB.
+  [/^\/api\/media\/transcribe$/, 32],
+  // An email with its files (`MAX_MAILGUN_INBOUND_BODY`).
+  [/^\/api\/webhooks\/mailgun\/[^/]+\/?$/, 40],
+  // A peer's batch of events (`MAX_BODY_SIZE`, routers/sync.ts).
+  [/^\/api\/sync\//, 20],
+  // A lab pod's bundle preview (`RENDERER_BUNDLE_MAX_PACK_BYTES`).
+  [/^\/api\/(?:hub|hub-protocol)\/renderer-bundles\/lab-preview\/?$/, 256],
+];
+
+const DEFAULT_BODY_LIMIT_MB = 10;
+
+function bodyLimitMb(path: string): number {
+  return (
+    LARGER_BODY_LIMITS_MB.find(([route]) => route.test(path))?.[1] ??
+    DEFAULT_BODY_LIMIT_MB
+  );
+}
+
+/**
+ * `source`, byte for byte, until more than `maxBytes` of it arrived: then the
+ * read fails with `tooLarge()`. Nothing is kept, and nothing is read before
+ * its consumer asks. The source is not cancelled there: that closes the
+ * connection the refusal still has to travel on.
+ */
+function limitedBody(
+  source: ReadableStream<Uint8Array>,
+  maxBytes: number,
+  tooLarge: () => Error
+) {
+  const reader = source.getReader();
+  let received = 0;
+  let state: "unread" | "read" | "exceeded" = "unread";
+  const stream = new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        state = "read";
+        const { done, value } = await reader.read();
+        if (done) return controller.close();
+        received += value.byteLength;
+        if (received > maxBytes) {
+          state = "exceeded";
+          return controller.error(tooLarge());
+        }
+        controller.enqueue(value);
+      },
+      cancel: (reason) => reader.cancel(reason),
+    },
+    { highWaterMark: 0 }
+  );
+  return {
+    stream,
+    exceeded: () => state === "exceeded",
+    /**
+     * Once answered: read off and drop what no one will read. Left in place it
+     * holds the connection paused, and the server then closes it under the
+     * caller's next request. The server bounds this (`drainIncoming`,
+     * @hono/node-server: 64MB or 500ms, then it closes the connection).
+     */
+    async discardRest() {
+      if (state === "read") return;
+      try {
+        while (!(await reader.read()).done);
+      } catch {
+        // The caller hung up: nothing is left to read.
+      }
+    },
+  };
+}
+
+/**
+ * Request Size Limit Middleware: a body is limited by the bytes that arrive.
  *
- * Default: 10MB max request body.
- * Exception: Hub entity source-file attach (binary provenance / Superwhisper
- * WAV dogfood) allows 32MB — matches SOURCE_BLOB_MAX_BYTES. Dictation
- * (`/api/media/transcribe`, 25MB audio) rides the same exemption and enforces
- * its own tighter ceiling. The corpus import (`/import/enqueue-corpus`) allows
- * 48MB: its schema budgets 48MB of text (`AnalyzeLargeImportSchema`,
- * routers/import.ts), and at 10MB every corpus over a fifth of that budget was
- * refused here before the schema could read it. Path-scoped so the rest of the
- * surface stays at 10MB.
+ * A declared length is judged before anything is read; the HTTP parser then
+ * delivers exactly that many bytes. A body that declares none (chunked) is
+ * counted as its reader reads it (`limitedBody`): past the limit the read
+ * fails, and the answer is the same 413, whatever the handler made of the
+ * failed read (many catch it as malformed JSON and answer 400).
  */
-/** The corpus import door at both Hub mounts (apps/api/src/index.ts). */
-const CORPUS_IMPORT_PATHS: ReadonlySet<string> = new Set([
-  "/api/hub/import/enqueue-corpus",
-  "/api/hub-protocol/import/enqueue-corpus",
-]);
-
-/**
- * The store-unit door (entity + its source file in one body, 32MB) at both
- * Hub mounts. Exact routes, like `CORPUS_IMPORT_PATHS`: a substring match
- * gave any path that merely contained it (the unauthenticated auth proxies,
- * `/.ory/kratos/public/*`, `/self-service/*`) the 32MB budget.
- */
-const STORE_UNIT_PATHS: ReadonlySet<string> = new Set([
-  "/api/hub/import/store-unit",
-  "/api/hub-protocol/import/store-unit",
-]);
-
-/**
- * `POST /entities/:entityId/source-file` (an entity's source file, 32MB) at
- * both Hub mounts, trailing slash too. Exact, like the sets above: a suffix
- * match gave any path ENDING in `/source-file` (an auth proxy's) the budget.
- */
-const SOURCE_FILE_PATH =
-  /^\/api\/(?:hub|hub-protocol)\/entities\/[^/]+\/source-file\/?$/;
-
 export const requestSizeLimit: MiddlewareHandler = async (c, next) => {
-  const contentLength = c.req.header("content-length");
+  const maxMb = bodyLimitMb(c.req.path);
+  const refusal = {
+    error: "Payload too large",
+    message: `Request body must be less than ${maxMb}MB`,
+  };
 
-  if (contentLength) {
-    const size = parseInt(contentLength, 10);
-    const path = c.req.path;
-    // Bulk media: source-file attach OR combined store-unit (entity + WAV).
-    const isBulkMedia =
-      SOURCE_FILE_PATH.test(path) ||
-      STORE_UNIT_PATHS.has(path.replace(/\/$/, "")) ||
-      path === "/api/media/transcribe";
-    // Exact route, at both Hub mounts (apps/api/src/index.ts): a substring
-    // match would widen any path that merely contains it (the auth proxies).
-    const isCorpusImport = CORPUS_IMPORT_PATHS.has(path.replace(/\/$/, ""));
-    const maxSize = isCorpusImport
-      ? 48 * 1024 * 1024 // 48MB — the corpus schema's text budget
-      : isBulkMedia
-        ? 32 * 1024 * 1024 // 32MB — audio provenance
-        : 10 * 1024 * 1024; // 10MB default
-
-    if (size > maxSize) {
+  const declared = c.req.header("content-length");
+  if (declared) {
+    const size = parseInt(declared, 10);
+    if (size > maxMb * MB) {
       return c.json(
-        {
-          error: "Payload too large",
-          message: `Request body must be less than ${maxSize / 1024 / 1024}MB`,
-          received: `${(size / 1024 / 1024).toFixed(2)}MB`,
-        },
+        { ...refusal, received: `${(size / MB).toFixed(2)}MB` },
         413
       );
     }
+    if (!c.req.header("transfer-encoding")) return next();
   }
 
-  return next();
+  const { method } = c.req;
+  if (method === "GET" || method === "HEAD" || !c.req.raw.body) return next();
+
+  const body = limitedBody(
+    c.req.raw.body,
+    maxMb * MB,
+    // Uncaught, it is already the right answer (`app.onError`), not a fault.
+    () =>
+      new HTTPException(413, { res: Response.json(refusal, { status: 413 }) })
+  );
+  c.req.raw = new Request(c.req.raw, {
+    body: body.stream,
+    duplex: "half",
+  } as RequestInit);
+
+  await next();
+  void body.discardRest();
+  if (!body.exceeded()) return;
+
+  // On /trpc the adapter answered the failed read: `trpcEnvelope` must put
+  // this refusal in tRPC's shape, as it does one sent before the adapter ran.
+  unmarkTrpcAnswer(c);
+  // The headers that described the answer this one replaces.
+  for (const name of ["content-length", "content-encoding", "etag"]) {
+    c.header(name, undefined);
+  }
+  c.res = c.json(refusal, 413);
 };
 
 /**

@@ -309,7 +309,7 @@ app.use("*", publicDoorTransport);
 app.use("*", podEdgeCorsMiddleware);
 
 // Security Middleware
-app.use("*", requestSizeLimit); // Max 10MB requests
+app.use("*", requestSizeLimit); // 10MB a body, by the bytes that arrive
 // Mounted on "*" BEFORE every route, so tRPC and the backend's own
 // /.ory/kratos/public/* proxy (pod-admin's whoami) are keyed alike.
 // Usage telemetry (0364) wraps the limiter so it counts the limiter's own
