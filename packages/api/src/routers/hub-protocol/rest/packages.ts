@@ -36,6 +36,7 @@ import {
   expandCatalogReference,
   proposeTemplateApply,
   resolvePackageContents,
+  resolveCatalogReference,
   routeNamedInstall,
   type NamedInstallRoute,
 } from "../../../services/template-apply/propose.js";
@@ -782,7 +783,20 @@ export function registerPackagesRoutes(app: HubHono): void {
       raw: read.raw,
       body: read.body,
     });
-    const named = namedInstallBody(read, namedRoute);
+    // The same, asked by a person: the pod reads the template itself.
+    const reference =
+      namedRoute.kind === "unchanged"
+        ? await resolveCatalogReference(read)
+        : null;
+    if (reference?.kind === "missing")
+      return c.json(
+        {
+          code: "TEMPLATE_NOT_IN_CATALOG",
+          error: `The catalog has no "${reference.slug}" for this pod, so nothing was installed.`,
+        },
+        404
+      );
+    const named = namedInstallBody(read, reference ?? namedRoute);
     if (!named) return c.json(CATALOG_DEFINITION_UNREADABLE, 502);
     const { raw, body } = named;
     // The pod never trusts a caller's version LABEL: a caller that asks for a
