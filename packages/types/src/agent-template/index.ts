@@ -447,6 +447,18 @@ export type AgentTemplateReopen = z.infer<typeof agentReopenSchema>;
 export const CONNECT_ADDRESSES = ["managed", "pod", "both"] as const;
 /** What a person is shown to connect (`connect.method`). */
 export const CONNECT_METHODS = ["deeplink", "command", "steps", "cli"] as const;
+/**
+ * Schemes a deeplink may never use: each can run script or read a local file
+ * when opened. An app's own scheme (`cursor:`, `vscode:`, `goose:`) is fine.
+ * The pod-admin grid checks the same list again before it opens a link.
+ */
+export const BLOCKED_DEEPLINK_SCHEMES = [
+  "javascript:",
+  "data:",
+  "vbscript:",
+  "file:",
+  "blob:",
+] as const;
 /** The placeholders copy text may hold (`{configBase64}` in a deeplink only). */
 export const CONNECT_PLACEHOLDERS = ["mcpUrl", "name"] as const;
 export const CONNECT_DEEPLINK_PLACEHOLDERS = [
@@ -509,6 +521,21 @@ export const agentConnectSchema = z
   })
   .strict()
   .superRefine((connect, ctx) => {
+    if (connect.deeplink !== undefined) {
+      const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(connect.deeplink)?.[0];
+      if (
+        scheme === undefined ||
+        (BLOCKED_DEEPLINK_SCHEMES as readonly string[]).includes(
+          scheme.toLowerCase()
+        )
+      )
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["deeplink"],
+          message:
+            "deeplink must start with an app or https scheme, never javascript:, data:, vbscript:, file: or blob:",
+        });
+    }
     for (const field of ["deeplink", "command", "steps"] as const) {
       const given = connect[field] !== undefined;
       if (connect.method === field && !given)

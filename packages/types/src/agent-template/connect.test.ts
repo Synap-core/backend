@@ -148,6 +148,16 @@ describe("connect: each rule refuses on its own", () => {
       /^connect\.deeplink: .*placeholder \{apiKey\} is not one/,
     ],
     [
+      "a deeplink with a script scheme",
+      { ...DEEPLINK, deeplink: "JavaScript:alert({name})" },
+      /^connect\.deeplink: deeplink must start with an app or https scheme/,
+    ],
+    [
+      "a deeplink with no scheme at all",
+      { ...DEEPLINK, deeplink: "install?name={name}" },
+      /^connect\.deeplink: deeplink must start with an app or https scheme/,
+    ],
+    [
       "a placeholder that is not allowed in a command",
       { ...COMMAND, command: "add {name} {podUrl}" },
       /^connect\.command: .*placeholder \{podUrl\} is not one/,
