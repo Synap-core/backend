@@ -294,8 +294,10 @@ describe("ConnectAgentGrid", () => {
   });
 
   it("the Retry spinner is the person's retry, not the background poll", () => {
+    // A failed catalog read, with a background fetch running: the screen shows
+    // Retry, and Retry spins only after the person pressed it.
     setup({
-      keys: { ...ok(undefined), isError: true, isFetching: true },
+      catalog: { ...ok(undefined), isError: true, isFetching: true },
     });
     const el = mount();
     const retry = find(el, "Try again");
