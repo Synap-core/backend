@@ -2797,7 +2797,6 @@ export async function handleAutomationExecute(job: {
     await withDeclinesOfRule(automation, () =>
       // No person is present in a run (0466): a step that reaches a router door
       // as the owner can never stand for the owner's approval.
-      runInsideAutomationRun(() =>
         executeAutomationFlow({
           automationId,
           runId,
@@ -2808,7 +2807,6 @@ export async function handleAutomationExecute(job: {
           completedNodeIds,
           producerAgentUserId,
         })
-      )
     );
   } catch (err) {
     // A governance policy-block (or workflow-guard precondition halt) that escaped
