@@ -19230,7 +19230,8 @@
                     "language": { "type": "string" },
                     "durationMs": { "type": "number" },
                     "model": { "type": "string" },
-                    "provider": { "type": "string" }
+                    "provider": { "type": ["string", "null"] },
+                    "engineId": { "type": "string" }
                   },
                   "required": ["text", "model", "provider"]
                 }
