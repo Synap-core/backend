@@ -23,10 +23,7 @@ import {
   type TranscriptionStatus,
 } from "@synap/intelligence-client";
 import { deriveDictationEngines, readDictationSources } from "./engines.js";
-import {
-  probePodEngine,
-  type PodEngineStatus,
-} from "./pod-engine-client.js";
+import { probePodEngine, type PodEngineStatus } from "./pod-engine-client.js";
 import {
   NO_SERVICE,
   transcribeSpeech,
