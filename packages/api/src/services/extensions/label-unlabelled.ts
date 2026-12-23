@@ -31,12 +31,12 @@
  * Fails closed: an empty or unreadable `installedAt` labels nothing for that
  * extension; a template on the space that cannot be resolved labels nothing in
  * the space (it may declare the same name, and its definition is unknown).
- * An existing stamp is never overwritten (`stampInstalledByPackage` and the
- * view write both refuse a row that has one), so a second run writes nothing.
+ * An existing stamp is never overwritten (each write refuses a row that has
+ * one), so a second run writes nothing.
  *
- * Writes are the stamp writers the install doors already use (a metadata key,
- * no event: `stampInstalledByPackage`, `stampTemplateNames`). Bounded to one
- * space. The callers log a failure and go on: it never fails an update.
+ * Writes only metadata keys and owes no event, like the stamp writers of the
+ * install doors (`stampInstalledByPackage`, `stampTemplateNames`). Bounded to
+ * one space. The caller logs a failure and goes on: it never fails a boot.
  */
 import {
   and,
