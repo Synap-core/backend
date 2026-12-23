@@ -55,9 +55,6 @@ export const en = {
   "roles.group.builtIn": "Built-in, for agents",
   "roles.group.custom": "Custom",
   "roles.group.people": "For people",
-  "roles.col.role": "Role",
-  "roles.col.heldBy": "Held by",
-  "roles.aria": "Roles and what each allows in every area",
   "roles.noMatch": "No role matches.",
   "roles.customEmpty.title": "No custom role yet",
   "roles.customEmpty.body":
@@ -140,9 +137,6 @@ export const fr: Catalog<typeof en> = {
   "roles.group.builtIn": "Intégrés, pour les agents",
   "roles.group.custom": "Personnalisés",
   "roles.group.people": "Pour les personnes",
-  "roles.col.role": "Rôle",
-  "roles.col.heldBy": "Détenu par",
-  "roles.aria": "Les rôles et ce que chacun permet dans chaque domaine",
   "roles.noMatch": "Aucun rôle ne correspond.",
   "roles.customEmpty.title": "Aucun rôle personnalisé",
   "roles.customEmpty.body":
