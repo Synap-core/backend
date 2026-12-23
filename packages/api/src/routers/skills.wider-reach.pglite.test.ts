@@ -716,7 +716,7 @@ describe("the rule edit door under an auto rule", () => {
 
   it("of two agents' pending edits, the second approval is refused as stale and says so", async () => {
     const id = await seedRule();
-    const file = async (intent: string, agent: string) =>
+    const file = async (intent: string, agent: typeof AGENT) =>
       proposalId(
         await asAgent(
           () => skills().updateRule(editRule(id, { intent })),
