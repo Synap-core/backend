@@ -262,6 +262,10 @@ export function describeConversionOp(
         ? `Merge the duplicate copies of the "${op.slug}" link into one.`
         : "Merge duplicate copies of links into one.";
     case "reconcileEntityScope":
+      if (op.seedsOnly)
+        return op.slug
+          ? `File the "${kind(op.slug)}" records the template wrote itself, and nobody changed, as the kind says: pod-wide, kept for the same space.`
+          : "File the records templates wrote themselves, and nobody changed, as their kind says: pod-wide, kept for the same space.";
       return op.slug
         ? `Make every "${kind(op.slug)}" visible in all spaces, as its kind says.`
         : "Make things whose kind is pod-wide visible in all spaces.";

@@ -2040,10 +2040,80 @@ async function applyDedupeRelationDefs(
   return counts;
 }
 
+/**
+ * The seeds a template wrote itself that nobody has touched since: the rows
+ * `reconcileEntityScope` with `seedsOnly` may move without asking. ONE
+ * predicate, read by the apply and by its dry run, so the count a person is
+ * shown and the rows moved cannot differ. `e` is the entity, `p` its kind.
+ *
+ * Untouched means all of:
+ *  - the onboarding scaffold marker and a system author (what the template
+ *    installer stamps; a person's record never has both);
+ *  - no fact about it but its creation (an edit, a status move, a delete leave
+ *    an event), and `updated_at` still at its creation;
+ *  - no comment (a message linked to it), no proposal naming it, no role on it;
+ *  - every link on it is to another untouched seed of the same space, written
+ *    within minutes of the seeds themselves (the installer's own edges): any
+ *    other link, a project filing, a person's reference, is a thing that
+ *    depends on where the record is, so the record stays and is asked about.
+ */
+function untouchedSeedWhere(s: Sql) {
+  return s`
+    e.workspace_id IS NOT NULL
+    AND e.deleted_at IS NULL
+    AND e.system_data ->> 'onboardingScaffold' = 'true'
+    AND e.created_by_kind = 'system'
+    AND e.updated_at <= e.created_at + interval '5 seconds'
+    AND NOT EXISTS (
+      SELECT 1 FROM events ev
+      WHERE ev.subject_id = e.id::text AND ev.type NOT LIKE '%.create.%'
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM message_links ml
+      WHERE ml.target_type = 'entity' AND ml.target_id = e.id
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM proposals pr
+      WHERE pr.target_type = 'entity' AND pr.target_id = e.id::text
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM entity_facets f
+      WHERE f.entity_id = e.id AND f.deleted_at IS NULL
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM relations r
+      LEFT JOIN entities o
+        ON o.id = CASE WHEN r.source_entity_id = e.id
+                       THEN r.target_entity_id ELSE r.source_entity_id END
+      WHERE (r.source_entity_id = e.id OR r.target_entity_id = e.id)
+        AND NOT (
+          o.id IS NOT NULL
+          AND o.system_data ->> 'onboardingScaffold' = 'true'
+          AND (o.workspace_id = e.workspace_id OR o.home_workspace_id = e.workspace_id)
+          AND r.created_at <= GREATEST(e.created_at, o.created_at) + interval '5 minutes'
+        )
+    )
+  `;
+}
+
 async function applyReconcileEntityScope(
   tx: Sql,
   op: ReconcileEntityScopeOp
 ): Promise<OpCounts> {
+  if (op.seedsOnly) {
+    // The create door's placement for a pod-wide record filed from a space:
+    // lens NULL, HOME the space it sits in, so the same people read it.
+    const res = await tx`
+      UPDATE entities e
+      SET home_workspace_id = e.workspace_id, workspace_id = NULL, updated_at = now()
+      FROM profiles p
+      WHERE e.profile_id = p.id AND p.entity_scope = 'pod'
+        AND (${op.slug ?? null}::text IS NULL OR p.slug = ${op.slug ?? null}::text)
+        AND ${untouchedSeedWhere(tx)}
+    `;
+    const moved = res.count ?? 0;
+    return moved > 0 ? { entitiesRescoped: moved } : {};
+  }
   // Pod→NULL only: an entity on a pod-scope profile that still carries a stamped
   // workspace_id gets it re-nulled. Optional slug narrows to one kind.
   const res = op.slug
@@ -3221,6 +3291,16 @@ export async function computeCounts(
       };
     }
     case "reconcileEntityScope": {
+      if (op.seedsOnly) {
+        const seeds = await sql<Array<{ n: number }>>`
+          SELECT COUNT(*)::int AS n FROM entities e
+          JOIN profiles p ON p.id = e.profile_id AND p.entity_scope = 'pod'
+          WHERE (${op.slug ?? null}::text IS NULL OR p.slug = ${op.slug ?? null}::text)
+            AND ${untouchedSeedWhere(sql)}
+        `;
+        const moved = seeds[0]?.n ?? 0;
+        return moved > 0 ? { entitiesRescoped: moved } : {};
+      }
       const r = op.slug
         ? await sql<Array<{ n: number }>>`
             SELECT COUNT(*)::int AS n FROM entities e
