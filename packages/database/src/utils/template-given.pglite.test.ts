@@ -1346,6 +1346,75 @@ describe("a pod start asks first", () => {
     });
   });
 
+  it("a path whose field stays out is not declared, and the update finishes; a tick brings both", async () => {
+    const id = await space();
+    const withPath = {
+      profiles: [
+        {
+          slug: "pathfinder",
+          displayName: "Pathfinder",
+          properties: [
+            field("name"),
+            {
+              slug: "phase",
+              label: "Phase",
+              valueType: "string",
+            },
+            { ...field("code"), role: "reference" },
+          ],
+          lifecycle: {
+            property: "phase",
+            options: [
+              { key: "todo", label: "To do", category: "open" },
+              { key: "done", label: "Done", category: "done" },
+            ],
+            initialStatus: "todo",
+          },
+        },
+      ],
+    };
+    await pass(id, withPath, { accepted: "install" });
+    await dropField("pathfinder", "phase");
+    await dropField("pathfinder", "code");
+    await q(
+      `update workspaces set settings = settings - 'templateGiven' where id = $1`,
+      [id]
+    );
+    const phase = key.field("pathfinder", "phase");
+
+    const dry = await reconcileWorkspaceFromDefinition({
+      workspaceId: id,
+      userId: USER,
+      definition: withPath as never,
+      installedByPackage: "tpl",
+      accepted: "update",
+      dryRun: true,
+    });
+    const unticked = await pass(id, withPath, { accepted: "update" });
+    for (const report of [dry, unticked]) {
+      expect(report.items.left[phase]?.why).toBe("unsure");
+      expect(report.properties.lifecycles).toMatchObject({
+        declared: [],
+        refused: [],
+      });
+      expect(report.properties.roles?.refused ?? []).toEqual([]);
+      expect(report.properties.roles?.declared ?? []).toEqual([]);
+      expect(report.alsoChanged.join()).not.toMatch(/path|status/i);
+    }
+
+    await answerTemplateItems(h.db, {
+      workspaceId: id,
+      packageSlug: "tpl",
+      left: unticked.items.left,
+      ticked: (k) => k === phase,
+    });
+    const ticked = await pass(id, withPath, { accepted: "update" });
+    expect(ticked.properties.lifecycles).toMatchObject({
+      declared: [{ profile: "pathfinder", property: "phase" }],
+      refused: [],
+    });
+  });
+
   it("a type that exists in another space is never shared here without its own yes", async () => {
     const other = await space();
     const id = await space();

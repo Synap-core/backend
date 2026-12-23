@@ -1839,6 +1839,12 @@ export async function reconcileWorkspaceFromDefinition(
     // On a type the space has, its path and its first status are a change a
     // person sees: a start lists them, an accepted update brings them.
     const mayDeclare = !!accepted || isNew;
+    // A field left out has no path and no role: its own line says it, and a
+    // refusal here would keep the accepted update unfinished.
+    const leftOut = (slug: string) =>
+      templateItemKey.field(profile.slug, slug) in report.items.left;
+    if (profile.lifecycle && leftOut(profile.lifecycle.property))
+      lifecycleFolded = false;
     // A state the person removed is not where new things start, and a start
     // they chose stays theirs.
     const kept = pathStart && !pathStart.take ? pathStart.value : undefined;
@@ -1952,7 +1958,9 @@ export async function reconcileWorkspaceFromDefinition(
     // never a reason to withhold the template stamp (a refusal is an
     // authoring error the next template version fixes).
     // A start gives a role to the fields it just added, and lists the others.
-    const withRole = (resolvedProperties ?? []).filter((p) => p.role);
+    const withRole = (resolvedProperties ?? []).filter(
+      (p) => p.role && !leftOut(p.slug)
+    );
     const justAdded = (p: { slug: string }) =>
       report.properties.added.some(
         (a) => a.profile === profile.slug && a.slug === p.slug

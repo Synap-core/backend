@@ -41,6 +41,7 @@ import {
 } from "../automations/template-automation-row.js";
 import { readMovedSchedules } from "../automations/moved-schedules.js";
 import { dispatchOwed, oweEvent } from "@synap/events";
+import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates";
 
 import {
@@ -113,6 +114,7 @@ async function readLeftItems(
     installedByPackage: packageSlug,
     accepted: "update",
     dryRun: true,
+    validateFlow: unfilteredAiFanoutError,
   });
   // A stub's report may carry none; the real one always does.
   const items = report.items ?? { held: {}, added: {}, left: {}, views: [] };

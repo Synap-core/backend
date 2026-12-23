@@ -635,6 +635,9 @@ describe("content is drawn, never injected", () => {
         // A project's map (design note 39964291 §3): the Map row of its
         // sidebar, the `space-map` cell anchored to the project, one frame.
         join("app", "(admin)", "projects", "[id]", "map", "page.tsx"),
+        // A space's map on its own page: where the picture on its default Home
+        // leads, the same cell anchored to the space, one frame.
+        join("app", "(admin)", "workspaces", "[id]", "map", "page.tsx"),
         // The lens header's About panel draws the project's editable mark
         // (`EditableIdentityMark`, the bundle's icon-picker cell): one frame,
         // mounted only while the panel is open.

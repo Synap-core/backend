@@ -96,6 +96,7 @@ import {
   planExtensionSwitch,
   readSpaceExtensions,
 } from "../services/extensions/switch.js";
+import { readDefaultHome } from "../services/extensions/default-home.js";
 import { spacesWithinRequestGrant } from "../utils/grant-spaces.js";
 import { userVisibleWhere } from "../utils/user-visible-where.js";
 import { applyWorkspaceStartPage } from "../services/workspace-start-page.js";
@@ -991,6 +992,18 @@ const coreProcedures = {
     }),
 
   /**
+   * What a space with no chosen Home shows: its extensions, each with one
+   * first step and its records, its own types, and the extensions it could
+   * add (`services/extensions/default-home.ts`).
+   */
+  defaultHome: protectedProcedure
+    .input(z.object({ workspaceId: z.string().uuid() }))
+    .query(async ({ input, ctx }) => {
+      await assertSpaceVisible(input.workspaceId, ctx.userId);
+      return readDefaultHome(input.workspaceId, ctx.userId);
+    }),
+
+  /**
    * Switch an extension off (its kinds and views hidden, its processes paused)
    * or back on (exactly what was hidden and paused, `services/extensions/
    * switch.ts`). No record or link is touched, and each is the other's undo.
@@ -1820,6 +1833,7 @@ export const workspacesRouter = router({
   setHealthIgnore: coreProcedures.setHealthIgnore,
   extensions: coreProcedures.extensions,
   setExtension: coreProcedures.setExtension,
+  defaultHome: coreProcedures.defaultHome,
   setIdentityIcon: coreProcedures.setIdentityIcon,
   setIntelligenceService: coreProcedures.setIntelligenceService,
   updateBrief: briefProcedures.updateBrief,
