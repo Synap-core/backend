@@ -35,6 +35,7 @@ import {
   SourceRowSchema,
 } from "../../../services/sources/list-sources.js";
 import { triggerProviderAction } from "../../../connectors/external-dispatch.js";
+import { PROVIDER_PATH_MAX_CHARS } from "../../../connectors/provider-path.js";
 import { materializeConnectorTools } from "../../../connectors/materialize-tools.js";
 import {
   disconnectOwnedConnection,
@@ -1329,7 +1330,7 @@ export function registerConnectorsRoutes(app: HubHono): void {
                   /** HTTP method for the downstream request (GET, POST, PUT, DELETE, etc.). */
                   method: z.string(),
                   /** Path after the proxy root (e.g. "/gmail/v1/messages/send"). */
-                  path: z.string(),
+                  path: z.string().max(PROVIDER_PATH_MAX_CHARS),
                   /** Optional request body for POST/PUT/PATCH. */
                   body: z.record(z.string(), z.unknown()).optional(),
                   /** Optional hint to pick a specific account when multiple connections exist. */

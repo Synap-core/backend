@@ -33,6 +33,7 @@ export const CANNOT_RUN_DOORS = [
   "pod-admin:settings/control-plane",
   "pod-admin:settings/updates",
   "cp:mint-enabled",
+  "session:hand-off",
 ] as const;
 
 export type CannotRunDoor = (typeof CANNOT_RUN_DOORS)[number];
@@ -174,6 +175,13 @@ export const CANNOT_RUN_REASONS = {
     door: "pod-admin:settings/updates",
     en: "Update the pod: it does not hand agents GitHub passes yet.",
     fr: "Mettez le pod à jour : il ne remet pas encore de passes GitHub aux agents.",
+  },
+  WORKER_PROTOCOL_NOT_TAKEN: {
+    source: "cli",
+    kind: "held",
+    door: "session:hand-off",
+    en: "This agent’s worker does not take this kind of work. Hand it to another agent.",
+    fr: "Le programme de cet agent ne prend pas ce genre de travail. Confiez-le à un autre agent.",
   },
 } as const satisfies Record<string, CannotRunDefinition>;
 

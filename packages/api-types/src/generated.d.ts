@@ -672,8 +672,9 @@ export interface SecretDetailBundle {
 }
 /**
  * The event that answers a question without the person: EXACTLY a hold's
- * `until.moves` + `until.to` (`HoldUntil`, `../lifecycle/hold.ts`), plus one
- * form a hold spells as `until.date`: `date:<ISO>`.
+ * `until.moves` + `until.to` (`HoldUntil`, `../lifecycle/hold.ts`), plus
+ * `date:<ISO>` (a hold spells it `until.date`) and `template:<workspace id>`
+ * (that space is current with its template; no hold takes it).
  */
 export interface AskResolvesWhen {
 	moves: string;
@@ -2433,9 +2434,9 @@ export type TimelineWire = {
 	};
 	truncated: boolean;
 	/**
-	 * No fact key of the PR was found, so the read covered the last year
-	 * only: an empty list is then not "no such PR". Absent when the PR's own
-	 * first fact anchored the window.
+	 * The read covers the last year only (the PR's facts are not anchored to
+	 * a first fact), so an empty list is not "no such PR". Always true on
+	 * this branch of the union.
 	 */
 	windowLimited?: boolean;
 };
@@ -8267,6 +8268,8 @@ declare const COMPOSITE_VIEW_TYPES: readonly [
 	"kanban",
 	"gallery",
 	"calendar",
+	"graph",
+	"timeline",
 	"pipeline",
 	"bento"
 ];
@@ -8344,6 +8347,13 @@ export type RendererSingleContentType = (typeof RENDERER_SINGLE_CONTENT_TYPES)[n
 export type RendererViewContentType = `${typeof RENDERER_VIEW_CONTENT_TYPE_PREFIX}${string}`;
 /** What a pack can draw: a single key of its defaults, or `views.<type>`. */
 export type RendererContentType = RendererSingleContentType | RendererViewContentType;
+declare const CELL_BRIDGE_LIVE_OPS: {
+	readonly "chat.markRead": {};
+	readonly "chat.send": {};
+	readonly dictate: {};
+	readonly "document.room": {};
+};
+export type CellBridgeLiveOp = keyof typeof CELL_BRIDGE_LIVE_OPS;
 declare const CELL_BRIDGE_READ_OPS: {
 	readonly "ask.answer": readonly [
 		"query",
@@ -8779,12 +8789,6 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 	};
 };
 export type CellBridgeWriteOp = keyof typeof CELL_BRIDGE_WRITE_OPS;
-declare const CELL_BRIDGE_LIVE_OPS: {
-	readonly "chat.markRead": {};
-	readonly "chat.send": {};
-	readonly "document.room": {};
-};
-export type CellBridgeLiveOp = keyof typeof CELL_BRIDGE_LIVE_OPS;
 declare const CELL_BRIDGE_ANY_VALUE: "*";
 /** One declared read: an op of the ceiling, optionally pinned params. */
 export interface CellBridgeDeclaredRead {
@@ -14167,8 +14171,10 @@ export interface ProposalReviewGraph {
 	 * name steps of this bundle (`workspaceRef`, `kindRef`).
 	 */
 	workspaces?: Array<{
+		description?: string;
 		name: string;
 		ref: string;
+		relationDefs?: CompositeWorkspaceRelationDef[];
 	}>;
 	kinds?: Array<{
 		displayName: string;
@@ -14639,10 +14645,28 @@ export interface CompositeCreatePlaybookOp {
  * approver, before every op that may name it. Per-op resilient: an op that
  * names one that failed is skipped, named.
  */
+/** A relation type a plan declares in the space it makes. */
+export interface CompositeWorkspaceRelationDef {
+	/** `^[a-z][a-z0-9_]*$`, the `relation_defs` slug rule. */
+	slug: string;
+	displayName: string;
+	/** The label read from the other end (stored as `uiHints.inverseLabel`). */
+	inverseLabel?: string;
+	description?: string;
+	/** Default true; false for a symmetric type ("same idea as"). */
+	isDirectional?: boolean;
+}
 export interface CompositeCreateWorkspaceOp {
 	op: "create_workspace";
 	ref: string;
 	name: string;
+	/** Stored on the space. */
+	description?: string;
+	/**
+	 * The space's own relation types, made with it and usable by `relations[]`
+	 * of the same plan.
+	 */
+	relationDefs?: CompositeWorkspaceRelationDef[];
 }
 export interface CompositeDefineKindOp {
 	op: "define_kind";
@@ -28223,6 +28247,83 @@ export interface KeyHolder {
 	/** An app holder's `public_id` — what its console page is keyed by. */
 	appId?: string;
 }
+/** A pod-admin role: what makes a person a pod admin. */
+export type PodAdminRole = (typeof POD_ADMIN_ROLES)[number];
+/**
+ * Who holds each role (pod-wide roles, founder decision 11 Dec 2026): per
+ * role, the agents, computers, apps and people's keys whose LIVE grant came
+ * from it, and HOW each one holds it (T2 "honest holders", founder decision
+ * D1 of 22 Dec 2026: "record the built-in role on the grant"). The Roles
+ * page shows them; each holder opens through `access.forHolder({ kind, id })`,
+ * an agent's role chip and `access.list` read the same answer.
+ *
+ * Lineage first, per holder:
+ *  - `lineage`: one of its grants names the role it was given from, a stored
+ *    role (`grants.role_id`) or a built-in one (`grants.preset_id`, 0561).
+ *    A role is a template, so a holder keeps the copy it got, and the copy
+ *    may have moved since. Its `state` says how it compares with the role
+ *    NOW, over ALL its live grants:
+ *      `holds`      every grant equals the role: the same permissions, and
+ *                   the same place (spaces, projects, objects). A role that
+ *                   names no space is given with a `where` by the role door,
+ *                   so its holder's spaces are its own, never compared;
+ *      `narrowed`   it differs because its computer clipped it: every grant
+ *                   is within the role and within the computer's live
+ *                   grants, and the computer does not hold the whole role
+ *                   (the clip is cumulative: see `driftState`);
+ *      `customised` anything else (a level changed, a grant added, the
+ *                   place moved). It keeps the role's name: "Normal ·
+ *                   customised", never "Custom" for a known origin.
+ *  - `value` (legacy): a holder none of whose grants records lineage
+ *    (minted before 0561, or by hand) is matched grant by grant by its
+ *    PERMISSIONS against the built-in roles (`matchGrantRole`), as before
+ *    lineage existed; narrowing is not compared ("Normal, only in Sales"
+ *    still reads as Normal), so its state is `holds`.
+ *
+ * Only live grants on live keys count (not revoked, not expired, key on).
+ * A pod admin sees every holder of the pod; anyone else sees the holders
+ * acting on their own behalf (`grants.on_behalf_of`), so a member never reads
+ * another person's keys here. A failed read throws; an empty list is "no
+ * holder".
+ */
+/** A holder, in the `access.forHolder` vocabulary (a device reads as its computer). */
+export type RoleHolderKind = "agent" | "app" | "computer" | "key";
+/** How a holder holds its role now (see the module doc). */
+export type RoleHoldState = "customised" | "holds" | "narrowed";
+export interface RoleHolder {
+	readonly kind: RoleHolderKind;
+	/** agent / computer: the user id; app: its public id; key: the key id. */
+	readonly id: string;
+	/** Its name (agent, computer, app) or the key's name; null when unnamed. */
+	readonly name: string | null;
+	/** The person whose access bounds it. */
+	readonly onBehalfOf: string;
+	/** The live keys through which it holds the role. */
+	readonly keyIds: readonly string[];
+	/** `lineage` = given from the role; `value` = no lineage, same permissions as a built-in role. */
+	readonly match: "lineage" | "value";
+	readonly state: RoleHoldState;
+}
+export interface RoleHolders {
+	/** A stored role's uuid, or a preset's id (`GRANT_PRESETS`). */
+	readonly roleId: string;
+	readonly stored: boolean;
+	/**
+	 * `lineage` when every holder was given from the role (a stored role
+	 * always: it is never matched by value); `value` when a holder is only
+	 * matched by its permissions ("same access as").
+	 */
+	readonly match: "lineage" | "value";
+	readonly holders: readonly RoleHolder[];
+}
+export interface GrantRoleHoldersResult {
+	/** True when the viewer may create, edit and archive roles (a pod admin, signed in as themself). */
+	readonly canManage: boolean;
+	/** `pod`: every holder of the pod; `mine`: only those acting for the viewer. */
+	readonly scope: "mine" | "pod";
+	/** Presets first (built-in order), then the stored roles the viewer sees, by name. */
+	readonly roles: readonly RoleHolders[];
+}
 declare const HOLDER_KINDS: readonly [
 	"agent",
 	"computer",
@@ -28280,6 +28381,32 @@ export interface AccessReading {
 	readonly mayChange: boolean;
 	readonly changeDoor: AccessChangeDoor;
 }
+/**
+ * The role a holder holds, named beside it (T2 "honest holders"), so the
+ * console never joins two reads:
+ *  - `grant`: an agent, a computer (and its devices), an app or a person's
+ *    key, from the ONE derivation of who holds each role
+ *    (`grant-role-holders.ts`): the role's id, its name (a stored role's as
+ *    written; a built-in role is named by its id) and how it holds it;
+ *  - `pod`: a member's pod role, through THE pod-role reader (R3,
+ *    `podAdminRolesOf`): `owner`, `admin`, else `member`;
+ *  - `space`: with `space`, a member's role in that space (a pod owner or
+ *    admin with no seat there keeps their pod role; anyone else with no seat
+ *    there holds none).
+ * Null: it holds no role (custom access, or nothing).
+ */
+export type AccessListRole = {
+	readonly id: string;
+	readonly name: string;
+	readonly source: "grant";
+	readonly state: RoleHoldState;
+} | {
+	readonly role: PodAdminRole | "member";
+	readonly source: "pod";
+} | {
+	readonly role: string;
+	readonly source: "space";
+};
 /** One holder of the pod and what it can do, for the global page. */
 export interface AccessListHolder {
 	readonly kind: AccessHolderKind;
@@ -28290,6 +28417,7 @@ export interface AccessListHolder {
 	readonly areas: readonly AreaAccess[];
 	/** A hosted agent's computer, a device's machine user; else null. */
 	readonly computerId: string | null;
+	readonly role: AccessListRole | null;
 }
 export interface AccessList {
 	readonly holders: readonly AccessListHolder[];
@@ -28402,57 +28530,6 @@ export interface RefusedLatelyRow {
 	readonly door: string;
 	/** The key's open request, the row's Allow and its door; null = none open. */
 	readonly requestId: string | null;
-}
-/**
- * Who holds each role (pod-wide roles, founder decision 11 Dec 2026): per
- * role, the agents, computers, apps and people's keys whose LIVE grant came
- * from it. The Roles page shows them; each holder opens through
- * `access.forHolder({ kind, id })`.
- *
- * Two ways a grant is tied to a role, and the response says which:
- *  - `lineage` (a stored role): the grant's `role_id`, stamped when the key
- *    was minted from the role (`grantRoleLineage`). A role is a template, so
- *    a holder keeps the copy it got: editing the role changes no holder.
- *  - `value` (a built-in preset, `GRANT_PRESETS`): presets record no lineage,
- *    so a grant with no `role_id` is matched by its PERMISSIONS, the same
- *    rule the selector uses (`matchGrantRole`). Narrowing (spaces, projects,
- *    objects) is not compared: "Standard, only in Sales" still reads as
- *    Standard. The UI labels these as "same access as", not "made from".
- *
- * Only live grants on live keys count (not revoked, not expired, key on).
- * A pod admin sees every holder of the pod; anyone else sees the holders
- * acting on their own behalf (`grants.on_behalf_of`), so a member never reads
- * another person's keys here. A failed read throws; an empty list is "no
- * holder".
- */
-/** A holder, in the `access.forHolder` vocabulary (a device reads as its computer). */
-export type RoleHolderKind = "agent" | "app" | "computer" | "key";
-export interface RoleHolder {
-	readonly kind: RoleHolderKind;
-	/** agent / computer: the user id; app: its public id; key: the key id. */
-	readonly id: string;
-	/** Its name (agent, computer, app) or the key's name; null when unnamed. */
-	readonly name: string | null;
-	/** The person whose access bounds it. */
-	readonly onBehalfOf: string;
-	/** The live keys through which it holds the role. */
-	readonly keyIds: readonly string[];
-}
-export interface RoleHolders {
-	/** A stored role's uuid, or a preset's id (`GRANT_PRESETS`). */
-	readonly roleId: string;
-	readonly stored: boolean;
-	/** `lineage` = minted from the role; `value` = same permissions as the preset. */
-	readonly match: "lineage" | "value";
-	readonly holders: readonly RoleHolder[];
-}
-export interface GrantRoleHoldersResult {
-	/** True when the viewer may create, edit and archive roles (a pod admin, signed in as themself). */
-	readonly canManage: boolean;
-	/** `pod`: every holder of the pod; `mine`: only those acting for the viewer. */
-	readonly scope: "mine" | "pod";
-	/** Presets first (built-in order), then the stored roles the viewer sees, by name. */
-	readonly roles: readonly RoleHolders[];
 }
 /** An approval as the pod admin reads it. */
 export interface AdminPodApproval extends PodAppApproval {
@@ -29941,6 +30018,20 @@ export type HolderSource = {
 	from: "nobody_running";
 };
 /**
+ * WHO RUNS IT when the session's newest playbook run is newer than the roster
+ * agent's runner: the run's own executor (an agent it names, else Synap AI for
+ * this playbook) and where the run stands. The roster `agent` stays the one
+ * the work was handed to.
+ */
+export interface HolderExecutor {
+	/** The agent the run names; `null` = Synap AI (the playbook's `is-agent` executor). */
+	agentUserId: string | null;
+	/** Its name, when the run names an agent and the pod knows it. */
+	name: string | null;
+	/** The run's status (`playbook_runs.status`). */
+	status: string;
+}
+/**
  * The process the holder's agent runs in (`session_runners`, see the header):
  * which harness, which model, which computer, in what state. Each `null` =
  * its client named none (unknown), never a default.
@@ -30003,6 +30094,8 @@ export interface SessionHolder {
 	agent: HolderAgent | null;
 	/** Where that agent runs (see the header); `null` = no runner of it was ever seen. */
 	runner: HolderRunner | null;
+	/** The newer playbook run's executor, when it ran more recently than the runner. */
+	executor?: HolderExecutor;
 	source: HolderSource;
 	/** Nobody only: the session ended, or no agent is on it. */
 	reason?: "ended" | "no_agent";
@@ -43089,6 +43182,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		list: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				kind?: "agent" | "app" | "computer" | "device" | "key" | "member" | undefined;
+				space?: string | undefined;
 			} | undefined;
 			meta: object;
 			output: AccessList;
@@ -56563,6 +56657,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				agentIds?: string[] | undefined;
 				blockedBySessionIds?: string[] | undefined;
 				channelId?: string | undefined;
+				draft?: boolean | undefined;
 				expectedOutputs?: {
 					answer?: {
 						answeredAt: string;
@@ -67953,6 +68048,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				agentIds?: string[] | undefined;
 				agentType?: string | undefined;
 				agentUserId?: string | undefined;
+				draft?: boolean | undefined;
 				goalOverride?: string | undefined;
 				handToAgentId?: string | undefined;
 				onMissingRequired?: "owe" | "refuse" | undefined;

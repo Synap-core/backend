@@ -238,10 +238,7 @@ function CanObjectRow({
                     }
                   >
                     <span className="text-sm text-foreground/85">
-                      {permissionLabel(p.permission)}{" "}
-                      <span className="font-mono text-[11px] text-foreground/65">
-                        {p.permission}
-                      </span>
+                      {permissionLabel(p.permission)}
                     </span>
                   </Checkbox>
                 ))}

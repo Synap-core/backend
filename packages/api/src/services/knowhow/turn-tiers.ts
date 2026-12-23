@@ -133,12 +133,16 @@ export function isForAgentType(
 }
 
 /** IS `isRule`: `category: "rule"` or a `metadata.rule` blob. */
-export function isRuleRow(row: TurnSkillRow): boolean {
+export function isRuleRow(
+  row: Pick<TurnSkillRow, "category" | "metadata">
+): boolean {
   return row.category === "rule" || row.metadata?.rule != null;
 }
 
 /** IS `isStandingRule`: a rule that is not a draft. */
-export function isStandingRuleRow(row: TurnSkillRow): boolean {
+export function isStandingRuleRow(
+  row: Pick<TurnSkillRow, "category" | "metadata">
+): boolean {
   const meta = row.metadata?.rule as { draft?: unknown } | undefined;
   return isRuleRow(row) && meta?.draft !== true;
 }

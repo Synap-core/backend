@@ -1,5 +1,5 @@
 /**
- * The command bar AT REST (frame contract 56): `attention.needsYouCount`,
+ * The command bar AT REST (frame contract 58): `attention.needsYouCount`,
  * `resources.recentOpened`, `launcher.get`. Each is the PERSON's, whatever
  * space or project the bar is drawn on.
  *

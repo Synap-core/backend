@@ -338,7 +338,9 @@ export async function buildPublishedSnapshot(
       ? await database
           .select({ title: documents.title })
           .from(documents)
-          .where(eq(documents.id, plan.resourceId))
+          .where(
+            and(eq(documents.id, plan.resourceId), isNull(documents.deletedAt))
+          )
           .limit(1)
       : await database
           .select({ title: entities.title, properties: entities.properties })
@@ -677,7 +679,7 @@ async function bodyDocument(
   const [doc] = await database
     .select({ type: documents.type, mimeType: documents.mimeType })
     .from(documents)
-    .where(eq(documents.id, documentId))
+    .where(and(eq(documents.id, documentId), isNull(documents.deletedAt)))
     .limit(1);
   return doc ?? null;
 }

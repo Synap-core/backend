@@ -58,6 +58,14 @@ vi.mock("./kept-page-reads", () => ({
   },
 }));
 
+// The console's time-of-day door, stood in by a mark no locale writes: the
+// test environment's own locale would print the same "09:10 PM" either way, so
+// only the mark proves the frame's corner goes through the door.
+vi.mock("../../../../lib/format", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../../lib/format")>()),
+  formatTimeOfDay: () => "T-OF-DAY",
+}));
+
 vi.mock("../../../../lib/trpc", () => ({
   trpc: {
     useUtils: () => ({ client: {} }),
@@ -248,5 +256,13 @@ describe("a page drawn from kept answers, when its refresh settles", () => {
     await loadedOnce();
     expect(fake.made).toHaveLength(0);
     expect(frame()).not.toBeNull();
+  });
+
+  it("says the kept answer's time with the console's one time-of-day door", async () => {
+    await mount();
+    await settle({ state: "refreshing", since: Date.now() });
+    expect(container.textContent).toContain(
+      en["kept.refreshing"].replace("{time}", "T-OF-DAY")
+    );
   });
 });

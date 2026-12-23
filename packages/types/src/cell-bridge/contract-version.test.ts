@@ -42,6 +42,13 @@ import {
   FRAME_MODULE_BASE_KIT,
   FRAME_MODULE_MESSAGE_TYPES,
   FRAME_ROOM_MESSAGE_TYPES,
+  FRAME_DICTATION_MESSAGE_TYPES,
+  FRAME_DICTATE_ACTIONS,
+  FRAME_DICTATION_STATES,
+  FRAME_DICTATED_STATES,
+  FRAME_DICTATED_REASONS,
+  FRAME_DICTATED_MAX,
+  declaresFrameDictation,
   FRAME_ROOM_PROTOCOL_VERSION,
   FRAME_TURN_MESSAGE_TYPES,
   FRAME_TURN_PROTOCOL_VERSION,
@@ -143,7 +150,11 @@ import {
  * a frame's new conversation).
  * 54 adds the input `proposed-edit` (`inputs`) and, from 54, the decision
  * words an edit's frame posts (`proposedDecisions`).
- * 56 adds the reads of the command bar at rest (`attention.needsYouCount`,
+ * 55 is the view narrow (its params live in the read ops already hashed).
+ * 57 adds a microphone for any module frame (`dictation`: the three
+ * messages, the actions, states, reasons and the text's limit, and the live
+ * op `dictate`, which `live` already carries).
+ * 58 adds the reads of the command bar at rest (`attention.needsYouCount`,
  * `resources.recentOpened`, `launcher.get`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
@@ -200,7 +211,10 @@ const RECORDED_SHAPES: Record<number, string> = {
   54: "363b76b585e3fb98a88686a2355ea0fb1809b1480a88da3cc1b0cacc5d5def8b",
   // 55: recorded from the devbox run (viewnarrow55; the Mac runs no tests).
   55: "35ffcbcd2b6a053e174a1293e0ac4b51fc92ca703ae6a2009326138b16c854b0",
-  56: "ca4ca92003ccd06b41ea84fa59fc9455acd974ac73e2663ec85330e4095e546e",
+  // 57: recorded from CI's run of this test on 7aaa61b2 (the Mac runs no tests).
+  57: "a0bc716625dd153b9c0b37ba74078664990c870b14e10025140556fbd8353438",
+  // 58: the test's own shape code run with tsx on the merge (the Mac runs no tests).
+  58: "28b16290b6214e4ab7f48db8df6f818d3800cbc32c37e02bd2d05dfcad1f9b1e",
 };
 
 describe("the frame contract's version", () => {
@@ -257,6 +271,14 @@ describe("the frame contract's version", () => {
             "hostContract",
           ],
           turnSend: FRAME_TURN_SEND_FIELDS,
+          dictation: [
+            ...FRAME_DICTATION_MESSAGE_TYPES,
+            ...FRAME_DICTATE_ACTIONS,
+            ...FRAME_DICTATION_STATES,
+            ...FRAME_DICTATED_STATES,
+            ...FRAME_DICTATED_REASONS,
+            FRAME_DICTATED_MAX,
+          ],
         })
       )
       .digest("hex");
@@ -530,9 +552,23 @@ describe("the frame contract at 55", () => {
   });
 });
 
-describe("the frame contract at 56", () => {
-  it("is at least 56 from the command bar at rest on (the person's three reads; what they opened and pinned is Synap-only)", () => {
-    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(56);
+describe("the frame contract at 57", () => {
+  it("is at least 57 from the frame dictation on (the live op dictate, three messages)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(57);
+    expect(Object.keys(CELL_BRIDGE_LIVE_OPS)).toContain("dictate");
+    expect(FRAME_DICTATION_MESSAGE_TYPES).toEqual([
+      "synap:dictation",
+      "synap:dictation:ask",
+      "synap:dictate",
+      "synap:dictated",
+    ]);
+    expect(declaresFrameDictation([{ op: "dictate" }])).toBe(true);
+  });
+});
+
+describe("the frame contract at 58", () => {
+  it("is at least 58 from the command bar at rest on (the person's three reads; what they opened and pinned is Synap-only)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(58);
     expect(CELL_BRIDGE_READ_OPS["attention.needsYouCount"]).toEqual([]);
     expect(CELL_BRIDGE_READ_OPS["resources.recentOpened"]).toEqual([
       "limit",

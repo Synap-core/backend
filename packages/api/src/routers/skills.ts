@@ -49,7 +49,10 @@ import {
   POD_SKILL_PUBLISH_MESSAGE,
 } from "../services/skills/skill-write-authority.js";
 import { alwaysSkillBudgetWarningsOnEdit } from "../services/skills/template-skills.js";
-import { ruleNotExpiredWhere } from "../services/rules/expiry.js";
+import {
+  readExpiresAt,
+  ruleNotExpiredWhere,
+} from "../services/rules/expiry.js";
 import { everyTurnSkillFits } from "@synap-core/types/space-brief";
 import { ruleSentenceSchema } from "../services/rules/sentence-schema.js";
 import {
@@ -77,7 +80,10 @@ import {
   type EditBase,
 } from "../services/proposals/edit-base.js";
 import { parseBoxDeclaration } from "../services/box-runs/box-spec.js";
-import { declaredReadOnly } from "../services/capabilities/capability-drift.js";
+import {
+  canonicalJson,
+  declaredReadOnly,
+} from "../services/capabilities/capability-drift.js";
 import { checkPodFilesAtAsk } from "../services/capabilities/file-parameters.js";
 import { describeParameterRepair } from "../services/capabilities/validate-verb-parameters.js";
 import { isQueuedBoxRunResult } from "../services/box-runs/box-runs.js";
@@ -584,6 +590,79 @@ function everyTurnWidened(
   existing: Record<string, unknown> | null
 ): boolean {
   return patch?.autoLoad === true && existing?.autoLoad !== true;
+}
+
+/** The parts of a skill row that decide whether it is a standing rule. */
+type RuleReach = {
+  category: string | null;
+  metadata: Record<string, unknown> | null;
+};
+
+/**
+ * Does this patch put more of the skill in front of every agent as a STANDING
+ * RULE (`category: "rule"`, or a `metadata.rule` block that is not a draft)?
+ *   - a skill that was not a standing rule becomes one;
+ *   - a standing rule's block changes: its `intent` is the text every turn
+ *     carries, so new content is judged like a new body;
+ *   - a rule's review date is removed or moved later.
+ * Leaving the rule state, returning to draft and an earlier review date narrow
+ * it. Compared by VALUE on the row the update stores, so a form that sends the
+ * same category or block again changes nothing.
+ */
+async function standingRuleWidened(
+  patch: {
+    category?: string;
+    metadata: Record<string, unknown> | undefined;
+  },
+  existing: RuleReach
+): Promise<boolean> {
+  if (
+    patch.category === undefined &&
+    !(patch.metadata && "rule" in patch.metadata)
+  )
+    return false;
+  const { isStandingRuleRow } =
+    await import("../services/knowhow/turn-tiers.js");
+  const next: RuleReach = {
+    category: patch.category ?? existing.category,
+    metadata: { ...existing.metadata, ...patch.metadata },
+  };
+  const before = ruleBlockParts(existing.metadata);
+  const after = ruleBlockParts(next.metadata);
+  if (
+    before.expiresAt !== undefined &&
+    (after.expiresAt === undefined || after.expiresAt > before.expiresAt)
+  )
+    return true;
+  if (!isStandingRuleRow(next)) return false;
+  return !isStandingRuleRow(existing) || before.content !== after.content;
+}
+
+/** A `metadata.rule` block as its review date and everything else. */
+function ruleBlockParts(metadata: Record<string, unknown> | null): {
+  expiresAt: string | undefined;
+  content: string;
+} {
+  const block = metadata?.rule;
+  if (!block || typeof block !== "object")
+    return { expiresAt: undefined, content: canonicalJson(block ?? null) };
+  const { expiresAt, ...content } = block as Record<string, unknown>;
+  return {
+    expiresAt: readExpiresAt(expiresAt),
+    content: canonicalJson(content),
+  };
+}
+
+/**
+ * Does this patch give the skill to an agent type it did not reach? Null or an
+ * empty list reaches every agent; dropping a type only narrows it.
+ */
+function agentTypesWidened(
+  patch: readonly string[] | null | undefined,
+  existing: readonly string[] | null
+): boolean {
+  if (patch === undefined || !existing?.length) return false;
+  return !patch?.length || patch.some((type) => !existing.includes(type));
 }
 
 /**
@@ -2086,6 +2165,23 @@ export const skillsRouter = router({
             metadataPatch as Record<string, unknown> | undefined,
             existingSkill.metadata as Record<string, unknown> | null
           )) ||
+        // The same holds for an agent making it a standing rule, or giving it
+        // to more agent types.
+        (!!actingAgentUserId &&
+          (agentTypesWidened(updateData.agentTypes, existingSkill.agentTypes) ||
+            (await standingRuleWidened(
+              {
+                category: updateData.category,
+                metadata: metadataPatch as Record<string, unknown> | undefined,
+              },
+              {
+                category: existingSkill.category,
+                metadata: existingSkill.metadata as Record<
+                  string,
+                  unknown
+                > | null,
+              }
+            )))) ||
         // Widening the sandbox's egress allowlist is an execution change: it is
         // what decides which hosts an approved skill may reach. It cannot ride
         // in `RE_APPROVAL_FIELDS` because `metadata` is peeled off `updateData`

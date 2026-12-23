@@ -1,5 +1,5 @@
 /**
- * The command bar at rest (frame contract 56) on PGlite, through the REAL
+ * The command bar at rest (frame contract 58) on PGlite, through the REAL
  * frame read table (`runFrameReadOp`), the real `signals.needsYou`, the real
  * floors and the real preference readers.
  *

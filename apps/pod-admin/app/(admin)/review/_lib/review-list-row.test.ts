@@ -136,3 +136,36 @@ describe("reviewRowView — three lines of marks and doors", () => {
     });
   });
 });
+
+describe("reviewRowView — the question, its why and a confirm's answers", () => {
+  const confirm = sig({
+    ...owed,
+    id: "slot:s1:ship",
+    title: "Ship approval",
+    why: "Staging has been green for two days.",
+    ask: {
+      mode: "confirm",
+      prompt: "Ship the delivery PR to production?",
+      yes: { label: "Yes, ship it", recommended: true },
+      no: { label: "No, hold it" },
+    },
+  } as Partial<ReviewSignal> & { id: string; kind: string });
+
+  it("leads with the question and says the why under it", () => {
+    const view = reviewRowView(rowOf(confirm));
+    expect(view.what.find((p) => p.kind === "text")).toMatchObject({
+      text: "Ship the delivery PR to production?",
+    });
+    expect(view.detail).toBe("Staging has been green for two days.");
+  });
+
+  it("carries the ask's own yes and no, and none for a secret", () => {
+    expect(reviewRowView(rowOf(confirm)).answers.map((a) => a.label)).toEqual([
+      "Yes, ship it",
+      "No, hold it",
+    ]);
+    const secret = reviewRowView(rowOf(owed));
+    expect(secret.answers).toEqual([]);
+    expect(secret.detail).toBeNull();
+  });
+});

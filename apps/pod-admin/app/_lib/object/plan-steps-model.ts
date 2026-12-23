@@ -46,16 +46,33 @@ export interface PlanGraph extends StepReadinessGraph {
 }
 
 /** How a state is drawn: the glyph, and the tone of `StatusPill`. */
+/**
+ * What a step's pill says: the shared readiness, plus the two quiet statuses
+ * the rule reads as "active" or "dropped" (a started step nothing holds), but
+ * a person must see as they are: a PAUSED step is not running, a CANCELLED one
+ * was stopped on purpose, not lost. Local to this view, so the shared rule's
+ * states (the canvas's own) stay as they are.
+ */
+export type StepMarkState = StepReadiness | "paused" | "cancelled";
+
 export interface ReadinessMark {
-  state: StepReadiness;
+  state: StepMarkState;
   /** The catalog key of its word. */
-  wordKey: `readiness.${StepReadiness}`;
+  wordKey: `readiness.${StepMarkState}`;
   glyph:
-    "planned" | "ready" | "blocked" | "active" | "done" | "skipped" | "dropped";
+    | "planned"
+    | "ready"
+    | "blocked"
+    | "active"
+    | "done"
+    | "skipped"
+    | "dropped"
+    | "paused"
+    | "cancelled";
   tone: "healthy" | "stale" | "down" | "unknown";
 }
 
-const MARKS: Record<StepReadiness, Omit<ReadinessMark, "state" | "wordKey">> = {
+const MARKS: Record<StepMarkState, Omit<ReadinessMark, "state" | "wordKey">> = {
   planned: { glyph: "planned", tone: "unknown" },
   ready: { glyph: "ready", tone: "healthy" },
   blocked: { glyph: "blocked", tone: "stale" },
@@ -63,10 +80,28 @@ const MARKS: Record<StepReadiness, Omit<ReadinessMark, "state" | "wordKey">> = {
   done: { glyph: "done", tone: "healthy" },
   skipped: { glyph: "skipped", tone: "unknown" },
   dropped: { glyph: "dropped", tone: "down" },
+  paused: { glyph: "paused", tone: "stale" },
+  cancelled: { glyph: "cancelled", tone: "unknown" },
 };
 
+/**
+ * The state a step's pill shows: the shared readiness, except a paused
+ * (or reaped, which reads as paused) step that nothing blocks reads Paused, and
+ * a cancelled one Cancelled. A step something blocks still reads Blocked.
+ */
+export function stepMarkState(
+  readiness: StepReadiness,
+  status: string | null | undefined
+): StepMarkState {
+  if (status === "cancelled" && readiness === "dropped") return "cancelled";
+  if (readiness === "active" && (status === "paused" || status === "stale")) {
+    return "paused";
+  }
+  return readiness;
+}
+
 /** The mark of a readiness state. */
-export function readinessMark(state: StepReadiness): ReadinessMark {
+export function readinessMark(state: StepMarkState): ReadinessMark {
   return { state, wordKey: `readiness.${state}`, ...MARKS[state] };
 }
 
@@ -75,7 +110,7 @@ export const READINESS_MARKS: readonly ReadinessMark[] =
   STEP_READINESS_STATES.map(readinessMark);
 
 /** The word of a state, in the ambient locale. */
-export function readinessWord(state: StepReadiness): string {
+export function readinessWord(state: StepMarkState): string {
   return objectViewsT()(`readiness.${state}`);
 }
 
@@ -118,7 +153,9 @@ export function planSteps(
       id: n.id,
       title: resolveSessionTitle({ title: n.title, goal: n.goal }) || untitled,
       // Every in-window node has a readiness; `planned` is the safe floor.
-      mark: readinessMark(readiness.get(n.id) ?? "planned"),
+      mark: readinessMark(
+        stepMarkState(readiness.get(n.id) ?? "planned", n.status)
+      ),
     })),
     waitsUnread: !stepBlockersReadable(graph),
     truncated: graph.window?.truncated === true,

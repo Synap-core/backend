@@ -206,6 +206,20 @@ function searchRecordsParams(op: string, p: Params) {
   };
 }
 
+/**
+ * `knowledge.answer`'s result as `ask.answer` sends it: `degraded[]` goes with
+ * it and the bar draws the notice from that, so the prose does not repeat it.
+ */
+async function barAnswer(
+  result: Parameters<typeof askAnswerAnswer>[0] & {
+    answer?: string | null;
+    degraded?: string[];
+  }
+) {
+  const { withoutDegradedNotice } = await import("../knowledge/synthesize.js");
+  return askAnswerAnswer(withoutDegradedNotice(result));
+}
+
 /** `knowledge.answer`'s input from a frame's params, without its lens: brief. */
 function askAnswerParams(op: string, p: Params) {
   return {
@@ -1274,7 +1288,7 @@ export async function runFrameReadOp(
       const { knowledgeRouter } = await import("../../routers/knowledge.js");
       const knowledge = knowledgeRouter.createCaller(ctx);
       const input = { ...askAnswerParams(op, p), workspaceId };
-      return askAnswerAnswer(await knowledge.answer(defined(input)));
+      return barAnswer(await knowledge.answer(defined(input)));
     }
     // ── ONE object of the machinery, by its id (wave eb60e1fd). Unlensed like
     // `sessions.get`: the procedure's own floor decides, and an object the
@@ -1683,7 +1697,7 @@ export async function runFrameReadOp(
       const { readFrameImage } = await import("./frame-room-reads.js");
       return readFrameImage(ctx, id);
     }
-    // The command bar at rest (frame contract 56): the person's own reads,
+    // The command bar at rest (frame contract 58): the person's own reads,
     // `frame-launcher-reads.ts` (their access rule is there).
     case "attention.needsYouCount": {
       const { readNeedsYouCount } = await import("./frame-launcher-reads.js");
@@ -2022,7 +2036,7 @@ export async function readProjectAskAnswer(
     workspaceId: lens,
     projectId,
   };
-  return askAnswerAnswer(await knowledge.answer(defined(input)));
+  return barAnswer(await knowledge.answer(defined(input)));
 }
 
 /**

@@ -407,7 +407,7 @@ export const CELL_BRIDGE_READ_OPS = {
   // and agents not in it yet), both one object by its id.
   "sessions.outputs": ["id"],
   "chat.memberCandidates": ["channelId"],
-  // The command bar AT REST (frame contract 56): the PERSON's own, never the
+  // The command bar AT REST (frame contract 58): the PERSON's own, never the
   // page's space. `attention.needsYouCount`: how much waits on them and the
   // first of it (`CellBridgeNeedsYouCountAnswer`); `resources.recentOpened`:
   // what they OPENED last, not what changed (`user_resource_state`: entities
@@ -477,7 +477,7 @@ export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
     "files.image",
     "sessions.outputs",
     "chat.memberCandidates",
-    // Frame contract 56: what the person opened, pinned and connected is
+    // Frame contract 58: what the person opened, pinned and connected is
     // theirs. A third-party pack or a generated cell never reads it.
     "resources.recentOpened",
     "launcher.get",
@@ -793,7 +793,7 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "files.image": "unaffected",
   "sessions.outputs": "unaffected",
   "chat.memberCandidates": "unaffected",
-  // The person's own (frame contract 56): never a set of the page's records.
+  // The person's own (frame contract 58): never a set of the page's records.
   "attention.needsYouCount": "unaffected",
   "resources.recentOpened": "unaffected",
   "launcher.get": "unaffected",

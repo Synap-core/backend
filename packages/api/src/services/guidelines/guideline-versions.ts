@@ -51,7 +51,7 @@ import {
 } from "@synap/database";
 import { profiles, ProposalStatus } from "@synap/database/schema";
 import type { ConfigSetting } from "@synap/database/schema";
-import { dispatchOwed, oweEvent } from "@synap/events";
+import { deliverOwedCreated } from "../../notifications/notify-proposal-created-ordered.js";
 import { isGuidelineSourceKind } from "./source-kind.js";
 import { getWorkspaceRole, isPodAdmin } from "../../utils/workspace-role.js";
 import { mergeProposalRevision } from "../proposals/proposals-service.js";
@@ -296,42 +296,25 @@ export const correctionProposalDbDeps: CorrectionProposalDeps = {
     return row?.id ?? null;
   },
   async fileProposal({ data, workspaceId, userId, agentUserId }) {
-    // The one pending-proposal door, on this module's connection's
-    // transaction: the proposal and its fact commit together (durable events
-    // W-d2).
-    const { proposal, owed } = await db.transaction(async (tx) => {
-      const filed = await insertPendingProposal(
-        {
-          workspaceId,
-          targetType: "governance",
-          targetId: userId,
-          proposalType: STRUCTURE_GUIDELINE_PROPOSAL_TYPE,
-          data: data as unknown as Record<string, unknown>,
-          createdBy: userId,
-          proposedByUserId: null,
-          // OWNER FLOOR (0248): the human the guideline applies to decides (D1).
-          subjectUserId: userId,
-          agentUserId,
-        },
-        tx
-      );
-      const owedFact = await oweEvent(tx, {
-        subjectType: "proposal",
-        action: "created",
-        subjectId: filed.proposal.id,
-        userId,
-        workspaceId: null,
-        data: {
-          proposalStatus: "created",
-          targetType: "governance",
-          changeType: STRUCTURE_GUIDELINE_PROPOSAL_TYPE,
-        },
-        delivery: "full",
-      });
-      return { proposal: filed.proposal, owed: owedFact };
-    });
-    // Never throws: a failed delivery is left owed for the sweeper.
-    await dispatchOwed(owed);
+    // The one pending-proposal door, on this module's connection: the proposal
+    // and its fact commit together (`proposal-fact-door`).
+    const { proposal } = await insertPendingProposal(
+      {
+        workspaceId,
+        targetType: "governance",
+        targetId: userId,
+        proposalType: STRUCTURE_GUIDELINE_PROPOSAL_TYPE,
+        data: data as unknown as Record<string, unknown>,
+        createdBy: userId,
+        proposedByUserId: null,
+        // OWNER FLOOR (0248): the human the guideline applies to decides (D1).
+        subjectUserId: userId,
+        agentUserId,
+      },
+      db
+    );
+    // Never throws: a failed delivery is left owed for the outbox.
+    await deliverOwedCreated(proposal.id);
     return proposal.id;
   },
 };
