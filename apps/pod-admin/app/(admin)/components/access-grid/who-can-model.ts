@@ -16,8 +16,6 @@ import {
   accessLevelMark,
   accessMatrix,
   areaLevelLabel,
-  areaLevelsOfPermissions,
-  memberRolePermissions,
   MEMBER_ROLES,
   whoCan,
   withinSpace,
@@ -38,6 +36,9 @@ import {
 import type { Locale, TFunction } from "@synap-core/types/i18n";
 import { agentHref, computerHref, navHref } from "../../../../lib/console-nav";
 import {
+  podRoleLevels,
+  podRoleName,
+  spaceRoleViews,
   roleHref,
   roleLevels,
   roleName,
@@ -304,33 +305,25 @@ const PEOPLE_ORDER: readonly string[] = [
   "pod:member",
 ];
 
-/** The pod's owner and admins hold everything (`memberGrantsOf`). */
-const POD_ADMIN_ROLES: readonly string[] = ["owner", "admin"];
-
 function personRoleLevels(role: {
   source: "pod" | "space";
   role: string;
 }): Record<AccessAreaId, AreaLevel> | null {
-  if (role.source === "pod")
-    return POD_ADMIN_ROLES.includes(role.role)
-      ? areaLevelsOfPermissions(["*"])
-      : null;
-  return MEMBER_ROLES.some((r) => r === role.role)
-    ? areaLevelsOfPermissions(memberRolePermissions(role.role))
-    : null;
+  if (role.source === "pod") return podRoleLevels(role.role);
+  return spaceRoleViews().find((v) => v.role === role.role)?.levels ?? null;
 }
 
 function personRoleWord(
   t: WhoCanT,
+  tr: RolesT,
   role: { source: "pod" | "space"; role: string },
   spaceChosen: boolean,
   locale?: Locale
 ): string {
-  if (role.source === "pod" && role.role === "member")
-    return t("role.podMember");
-  const word = resolveMemberRoleLabel(role.role, locale);
+  if (role.source === "space") return resolveMemberRoleLabel(role.role, locale);
+  const word = podRoleName(tr, role.role, locale);
   // With a space chosen, "Owner" alone would read as the space's owner.
-  return role.source === "pod" && spaceChosen
+  return spaceChosen && role.role !== "member"
     ? t("role.ofPod", { role: word })
     : word;
 }
@@ -381,7 +374,7 @@ export function roleGroups<H extends RoledHolder>(
       } else {
         group = {
           key,
-          label: personRoleWord(t, role, opts.spaceChosen, opts.locale),
+          label: personRoleWord(t, tr, role, opts.spaceChosen, opts.locale),
           levels: personRoleLevels(role),
           href: navHref("members"),
           holders: [],

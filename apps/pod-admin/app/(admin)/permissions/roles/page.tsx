@@ -10,8 +10,9 @@
  *   Custom                 the roles made here (`grantRoles.list`), each
  *                          editable on its page; none yet: an INVITE to
  *                          duplicate Standard
- *   For people             Owner, Admin, Editor, Viewer: a separate system
- *                          (their spaces' roles), read-only, opening People
+ *   For people             Owner, Admin, Member: a person's pod role, with
+ *                          who holds it, read-only, opening People
+ *   In a space             Owner, Admin, Editor, Viewer: what each allows
  *
  * One filter chip, For (All · Agents · People, `?for=`). The one primary,
  * New role, creates the role and lands on its page (no wizard). Who holds a
@@ -40,6 +41,8 @@ import {
   roleLevels,
   roleLine,
   roleName,
+  podRoleName,
+  spaceRoleViews,
 } from "../../../_lib/access/roles";
 import { FilterChip, ListToolbar } from "../../components/list-page";
 import {
@@ -187,7 +190,7 @@ function RolesInner() {
   if (forWho !== "agents") {
     for (const p of members.isSuccess ? people : [])
       holderMarks.set(
-        `member:${p.role}`,
+        `pod:${p.role}`,
         p.holders.length === 0 ? (
           <span className="text-foreground/45">{tr("role.holders.none")}</span>
         ) : (
@@ -196,25 +199,39 @@ function RolesInner() {
             label={tr("role.holders.people", { n: p.holders.length })}
             holders={p.holders.map((m) => ({
               id: m.id,
-              name: m.name ?? m.email,
+              name: m.name,
               kind: "person" as const,
             }))}
           />
         )
       );
+    // People by their role over the pod; a person's role is changed on the
+    // person, in People.
     sections.push({
       key: "people",
       label: t("roles.group.people"),
       roles: members.isSuccess
         ? people.map((p) => ({
-            key: `member:${p.role}`,
-            name: resolveMemberRoleLabel(p.role, locale),
-            line: tr(`role.member.${p.role}.line`),
+            key: `pod:${p.role}`,
+            name: podRoleName(tr, p.role, locale),
+            line: tr(`role.pod.${p.role}.line`),
             levels: p.levels,
-            // A person's role is changed on the person, in People.
             href: navHref("members"),
           }))
         : [],
+    });
+    // What each role in a space allows. No holders: a person's role differs
+    // from one space to the next.
+    sections.push({
+      key: "space",
+      label: t("roles.group.space"),
+      roles: spaceRoleViews().map((v) => ({
+        key: `member:${v.role}`,
+        name: resolveMemberRoleLabel(v.role, locale),
+        line: tr(`role.member.${v.role}.line`),
+        levels: v.levels,
+        href: navHref("members"),
+      })),
     });
     notes.push(
       members.isLoading ? (
@@ -256,7 +273,7 @@ function RolesInner() {
               {
                 id: "people",
                 label: t("roles.filter.people"),
-                count: people.length,
+                count: people.length + spaceRoleViews().length,
               },
             ]}
           />

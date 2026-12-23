@@ -34,7 +34,6 @@ export const en = {
 
   // Grouped by role.
   "role.none": "No role",
-  "role.podMember": "Member",
   "role.ofPod": "{role} of the pod",
 
   // Holder types: the groups and the Type chip's values.
@@ -109,7 +108,6 @@ export const fr: Catalog<typeof en> = {
   "group.role": "Rôle",
 
   "role.none": "Sans rôle",
-  "role.podMember": "Membre",
   "role.ofPod": "{role} du pod",
 
   "kind.computer": "Ordinateurs",
