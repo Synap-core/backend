@@ -8,6 +8,7 @@
  *    (one set with the panel and the dialog);
  *  - the level words (None · See · Change · Full): the vocabulary's
  *    (`resolveAccessLevelLabel`), one set everywhere;
+ *  - the People and Connected apps group words: the vocabulary's nouns (`kindWord`);
  *  - holder, key, app and space names: content, shown as written.
  *
  * DRAFT French ("vous"), awaiting the founder's review.
@@ -17,7 +18,7 @@ import type { Catalog } from "@synap-core/types/i18n";
 export const en = {
   "page.title": "Who can do what",
   "page.description":
-    "Every agent, computer, device, key, app and member, and what each can see and change in your pod.",
+    "Every agent, computer, device, key, app and person, and what each can see and change in your pod.",
 
   // The view switch and the one filter row.
   "view.label": "View",
@@ -32,9 +33,7 @@ export const en = {
   "kind.computer": "Computers",
   "kind.agent": "Agents",
   "kind.device": "Devices",
-  "kind.app": "Connected apps",
   "kind.key": "Keys",
-  "kind.member": "Members",
 
   // The grid.
   "grid.aria": "Who can do what: every holder against every area",
@@ -84,7 +83,7 @@ export const en = {
 export const fr: Catalog<typeof en> = {
   "page.title": "Qui peut faire quoi",
   "page.description":
-    "Chaque agent, ordinateur, appareil, clé, app et membre, et ce que chacun peut voir et modifier dans votre pod.",
+    "Chaque agent, ordinateur, appareil, clé, app et personne, et ce que chacun peut voir et modifier dans votre pod.",
 
   "view.label": "Vue",
   "view.grid": "Grille",
@@ -97,9 +96,7 @@ export const fr: Catalog<typeof en> = {
   "kind.computer": "Ordinateurs",
   "kind.agent": "Agents",
   "kind.device": "Appareils",
-  "kind.app": "Apps connectées",
   "kind.key": "Clés",
-  "kind.member": "Membres",
 
   "grid.aria": "Qui peut faire quoi : chaque détenteur face à chaque domaine",
   "grid.corner": "Qui",
