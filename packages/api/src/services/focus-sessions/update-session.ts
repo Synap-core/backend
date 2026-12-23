@@ -213,6 +213,8 @@ import {
   foldedBeforeFiling,
   mergedIntoAccessRequestBeforeFiling,
   mergedIntoAccessRequestMessage,
+  mergedIntoOpenAskBeforeFiling,
+  mergedIntoOpenAskMessage,
   foldedMessage,
   fieldsOnFileMessage,
   formFieldsOnFile,
@@ -227,6 +229,7 @@ import {
   readFileAskContext,
   tellRoomNotAskedAgain,
 } from "./file-ask-context.js";
+import { recheckMergedAsks } from "./merged-asks.js";
 import type { FollowOutcome } from "./follow-playbook.js";
 // Type only: the writer behind it (move-status, the permission gate) is
 // imported lazily where the advance reports it.
@@ -4718,6 +4721,9 @@ const applySessionUpdate = async (
   ].filter((o) => !dedupedLabels.has(normalizeExpectedLabel(o?.label)));
   // The questions the checks answered before filing (A4): said, never silent.
   const notAsked = notAskedBeforeFiling(outputsBefore, outputsAfter);
+  // The ones merged into another session's ask (check 1d).
+  const joinedAsks = mergedIntoOpenAskBeforeFiling(outputsBefore, outputsAfter);
+  await recheckMergedAsks(joinedAsks.map((j) => j.into));
   const notAskedLabels = new Set(
     notAsked.map((q) => normalizeExpectedLabel(q.label))
   );
@@ -4761,6 +4767,7 @@ const applySessionUpdate = async (
         ...mergedIntoAccessRequestBeforeFiling(outputsBefore, outputsAfter).map(
           mergedIntoAccessRequestMessage
         ),
+        ...joinedAsks.map(mergedIntoOpenAskMessage),
         ...envelopeAdvisedMessage(
           envelopeShort.filter(
             (s) =>

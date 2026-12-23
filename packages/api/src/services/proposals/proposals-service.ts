@@ -394,6 +394,8 @@ export const PROTECTED_FIELDS_BY_TYPE: Readonly<
     "installReach",
     "name",
     "description",
+    "addsTo",
+    "suite",
   ],
   "installation.request": [
     "data",
