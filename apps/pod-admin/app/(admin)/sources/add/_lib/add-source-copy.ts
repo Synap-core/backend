@@ -14,7 +14,13 @@ export const en = {
   back: "Back",
 
   // The grid.
-  "grid.sub": "Pick a tool, or an address the pod follows or receives at.",
+  "grid.title": "What do you want to bring in?",
+  "grid.sub": "Pick a tool, or something your pod follows or receives from.",
+  "grid.service": "Showing {service} only.",
+  "grid.allTools": "Show all tools",
+  "tile.addAnother": "Add another account",
+  "tile.open": "Open",
+  "address.adminOnly": "A pod admin adds addresses.",
   "grid.tools": "From a tool",
   "grid.address": "From an address",
   "grid.search": "Search tools",
@@ -34,18 +40,16 @@ export const en = {
   "chip.connected": "Connected",
   "chip.toConnect": "Ready to connect",
   "chip.installable": "In the Marketplace",
-  "scratch.webhook": "An address that receives",
-  "scratch.webhookWhy": "A service posts to a web address Synap gives you.",
-  "scratch.feed": "A feed to follow",
-  "scratch.feedWhy":
-    "An RSS or Atom address: Synap checks it and brings in what’s new.",
-  "scratch.api": "A JSON address",
-  "scratch.apiWhy": "Synap reads its address, with a key if it needs one.",
-  "scratch.refused": "Only a pod admin can add this.",
+  "scratch.webhook": "A service that sends to your pod",
+  "scratch.webhookWhy": "It posts to a web address Synap gives you.",
+  "scratch.feed": "A web page or feed",
+  "scratch.feedWhy": "Synap checks it and brings in what’s new.",
+  "scratch.api": "An API",
+  "scratch.apiWhy": "Synap reads it, with a key if it needs one.",
 
   // Step 3, a package that connects with a key.
   "vault.key": "Key",
-  "vault.keyWhy": "Kept in your vault. It is never shown again.",
+  "vault.keyWhy": "Kept safe. It is never shown again.",
   "vault.steps": "How to get it",
   "vault.openPage": "Open the page",
   "vault.connect": "Connect",
@@ -54,7 +58,7 @@ export const en = {
   "vault.connected": "{service} is already connected.",
   "vault.gone": "{service} doesn’t ask for a key here any more.",
   noVault:
-    "This pod’s vault has no server key, so it can’t keep this key. Set VAULT_SERVER_KEY and try again.",
+    "This pod can’t keep keys yet. Ask a pod admin to finish setting it up.",
 
   // From scratch: a feed, a JSON API.
   "form.url.feed": "Feed address",
@@ -62,7 +66,7 @@ export const en = {
   "form.urlPlaceholder": "https://",
   "form.urlMissing": "Enter the address, starting with https://",
   "form.key": "Key",
-  "form.keyWhy": "Leave it empty when the API needs none. Kept in your vault.",
+  "form.keyWhy": "Leave it empty when the API needs none. Kept safe.",
   "form.spaceMissing": "Choose a space",
   "form.keyMissing": "Enter {label}",
   "form.create": "Add the source",
@@ -74,7 +78,7 @@ export const en = {
   // Step 3, a webhook.
   "webhook.title": "Any service that sends webhooks",
   "webhook.name": "Name",
-  "webhook.namePlaceholder": "For example GitHub",
+  "webhook.namePlaceholder": "For example Orders",
   "webhook.nameWhy":
     "An automation that listens to a source names it: use the name it expects.",
   "webhook.space": "Space",
@@ -82,6 +86,7 @@ export const en = {
   "webhook.spacesFailed": "Your spaces couldn’t be read.",
   "webhook.noSpaces": "You have no space to receive it in yet.",
   "webhook.create": "Create the source",
+  "webhook.missing": "Give it a name and choose a space to continue.",
   "webhook.failed": "The source wasn’t created. Try again.",
   "webhook.failed.forbidden": "Only a pod admin can create a source.",
   "webhook.failed.conflict":
@@ -124,8 +129,14 @@ export const fr: Catalog<typeof en> = {
   cancel: "Annuler",
   back: "Retour",
 
+  "grid.title": "Que voulez-vous faire entrer ?",
   "grid.sub":
-    "Choisissez un outil, ou une adresse que le pod suit ou à laquelle il reçoit.",
+    "Choisissez un outil, ou quelque chose que votre pod suit ou dont il reçoit.",
+  "grid.service": "Seulement {service}.",
+  "grid.allTools": "Afficher tous les outils",
+  "tile.addAnother": "Ajouter un autre compte",
+  "tile.open": "Ouvrir",
+  "address.adminOnly": "Un admin du pod ajoute les adresses.",
   "grid.tools": "Depuis un outil",
   "grid.address": "Depuis une adresse",
   "grid.search": "Chercher un outil",
@@ -145,19 +156,15 @@ export const fr: Catalog<typeof en> = {
   "chip.connected": "Connecté",
   "chip.toConnect": "Prêt à connecter",
   "chip.installable": "Dans le Marketplace",
-  "scratch.webhook": "Une adresse qui reçoit",
-  "scratch.webhookWhy":
-    "Un service envoie vers une adresse web que Synap vous donne.",
-  "scratch.feed": "Un flux à suivre",
-  "scratch.feedWhy":
-    "Une adresse RSS ou Atom : Synap la consulte et fait entrer ce qui est nouveau.",
-  "scratch.api": "Une adresse JSON",
-  "scratch.apiWhy":
-    "Synap lit son adresse, avec une clé si elle en demande une.",
-  "scratch.refused": "Seul un admin du pod peut ajouter ceci.",
+  "scratch.webhook": "Un service qui envoie à votre pod",
+  "scratch.webhookWhy": "Il envoie vers une adresse web que Synap vous donne.",
+  "scratch.feed": "Une page web ou un flux",
+  "scratch.feedWhy": "Synap la consulte et fait entrer ce qui est nouveau.",
+  "scratch.api": "Une API",
+  "scratch.apiWhy": "Synap la lit, avec une clé si elle en demande une.",
 
   "vault.key": "Clé",
-  "vault.keyWhy": "Gardée dans votre coffre. Elle n’est plus jamais affichée.",
+  "vault.keyWhy": "Gardée en lieu sûr. Elle n’est plus jamais affichée.",
   "vault.steps": "Comment l’obtenir",
   "vault.openPage": "Ouvrir la page",
   "vault.connect": "Connecter",
@@ -166,15 +173,14 @@ export const fr: Catalog<typeof en> = {
   "vault.connected": "{service} est déjà connecté.",
   "vault.gone": "{service} ne demande plus de clé ici.",
   noVault:
-    "Le coffre de ce pod n’a pas de clé serveur : il ne peut pas garder cette clé. Définissez VAULT_SERVER_KEY et réessayez.",
+    "Ce pod ne peut pas encore garder de clés. Demandez à un admin du pod de finir sa configuration.",
 
   "form.url.feed": "Adresse du flux",
   "form.url.api": "Adresse de l’API",
   "form.urlPlaceholder": "https://",
   "form.urlMissing": "Saisissez l’adresse, en commençant par https://",
   "form.key": "Clé",
-  "form.keyWhy":
-    "Laissez vide si l’API n’en demande pas. Gardée dans votre coffre.",
+  "form.keyWhy": "Laissez vide si l’API n’en demande pas. Gardée en lieu sûr.",
   "form.spaceMissing": "Choisissez un espace",
   "form.keyMissing": "Saisissez : {label}",
   "form.create": "Ajouter la source",
@@ -184,7 +190,7 @@ export const fr: Catalog<typeof en> = {
 
   "webhook.title": "Tout service qui envoie des webhooks",
   "webhook.name": "Nom",
-  "webhook.namePlaceholder": "Par exemple GitHub",
+  "webhook.namePlaceholder": "Par exemple Commandes",
   "webhook.nameWhy":
     "Une automatisation qui écoute une source la nomme : utilisez le nom qu’elle attend.",
   "webhook.space": "Espace",
@@ -192,6 +198,8 @@ export const fr: Catalog<typeof en> = {
   "webhook.spacesFailed": "Vos espaces n’ont pas pu être lus.",
   "webhook.noSpaces": "Vous n’avez pas encore d’espace où la recevoir.",
   "webhook.create": "Créer la source",
+  "webhook.missing":
+    "Donnez-lui un nom et choisissez un espace pour continuer.",
   "webhook.failed": "La source n’a pas été créée. Réessayez.",
   "webhook.failed.forbidden": "Seul un admin du pod peut créer une source.",
   "webhook.failed.conflict":

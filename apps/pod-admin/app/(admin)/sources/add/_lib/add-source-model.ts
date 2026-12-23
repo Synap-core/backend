@@ -5,11 +5,12 @@
  *   grid     From a tool: the services of `connectors.intakeOffers` (every
  *            intake type, one read), with their logos, searchable; the intake
  *            types are FILTER chips on it ({@link gridTools}), kept in the
- *            address as `?intent=`. A tool already connected opens its page
- *            (a connection is added there, never a second source: {@link
- *            offerDoor}). From an address: a feed, a JSON address, an
- *            address that receives ({@link scratchAnswers}); a member sees
- *            them refused.
+ *            address as `?intent=` (`?service=` narrows to one service's
+ *            tools). A connected tool adds another account (two accounts of
+ *            one service are ONE source with two connections: {@link
+ *            offerDoor}). From an address: a web page or feed, an API, a
+ *            service that sends to the pod ({@link scratchAnswers}); a
+ *            member sees one line saying a pod admin adds them.
  *   service  Connect a broker service (the one connect widget).
  *   vault    Connect an installed package with a key: its own steps for
  *            getting one, ONE masked field, saved by
@@ -37,6 +38,7 @@ import {
   resolveIntakeType,
   type IntakeTypeKey,
 } from "@synap-core/types/capability-intents";
+import { normalizeServiceId } from "@synap-core/types/service-marks";
 import { humanizeToken } from "@synap-core/types/vocabulary";
 import { obtainOf, type Obtain } from "../../../../_lib/secret/obtain";
 
@@ -103,7 +105,10 @@ export function packageRefOf(packageSlug: string): PackageRef {
 
 /**
  * The door of one offer:
- *   connected              its connection's page, else the Sources list (on
+ *   connected · broker     the connect step again (another account of the
+ *                          same service); "Open" ({@link offerOpenDoor}) is
+ *                          its page;
+ *   connected · other      its connection's page, else the Sources list (on
  *                          the chip's intake, when one is on);
  *   installed · broker     the connect step for that service;
  *   installed · vault      the vault step (a placeholder until S5);
@@ -118,6 +123,19 @@ export function offerDoor(offer: OfferInput, intake: string | null): OfferDoor {
   const list: OfferDoor = { kind: "open", href: sourcesOfIntake(intake) };
   switch (offer.state) {
     case "connected":
+      // Two accounts of one service are ONE source with two connections: a
+      // connected broker tile adds another account; "Open" is its other door
+      // ({@link offerOpenDoor}).
+      if (offer.connect === "broker" && offer.providerId) {
+        return {
+          kind: "step",
+          href: flowHref({
+            step: "service",
+            service: offer.providerId,
+            intent: intake,
+          }),
+        };
+      }
       return offer.connectionId
         ? {
             kind: "open",
@@ -162,6 +180,39 @@ export function offerDoor(offer: OfferInput, intake: string | null): OfferDoor {
             : offerDoor({ ...offer, state: "installed" }, intake),
       };
   }
+}
+
+/**
+ * The second door of a connected broker tile: where its connections show
+ * (its page, else the Sources list). Other tiles have one door.
+ */
+export function offerOpenDoor(
+  offer: OfferInput,
+  intake: string | null
+): OfferDoor | null {
+  if (
+    offer.state !== "connected" ||
+    offer.connect !== "broker" ||
+    !offer.providerId
+  ) {
+    return null;
+  }
+  return offer.connectionId
+    ? {
+        kind: "open",
+        href: doneHref({ kind: "service", connectionId: offer.connectionId }),
+      }
+    : { kind: "open", href: sourcesOfIntake(intake) };
+}
+
+/**
+ * A service's family, as far as the marks door knows it: its canonical id's
+ * first word (`google-mail` is `google`). Stands in for `resolveServiceFamily`
+ * (not on this base): swap it in once that lands.
+ */
+export function serviceFamilyOf(raw: string): string {
+  const id = normalizeServiceId(raw) ?? raw.trim().toLowerCase();
+  return id.split("-")[0]!;
 }
 
 /** What the grid's tools half draws for the read of `connectors.intakeOffers`. */
@@ -216,12 +267,14 @@ export const INTAKE_FILTERS: readonly IntakeTypeKey[] = INTAKE_TYPES.map(
  */
 export function gridTools(
   offers: readonly OfferInput[],
-  filter: { intake: string | null; query: string }
+  filter: { intake: string | null; query: string; service?: string | null }
 ): OfferInput[] {
   const q = filter.query.trim().toLowerCase();
+  const family = filter.service ? serviceFamilyOf(filter.service) : null;
   return offers.filter(
     (o) =>
       (!filter.intake || o.intakes.includes(filter.intake)) &&
+      (!family || serviceFamilyOf(o.providerId ?? o.key) === family) &&
       (!q ||
         o.name.toLowerCase().includes(q) ||
         o.key.toLowerCase().includes(q))
@@ -347,7 +400,10 @@ export interface FlowState {
   step: FlowStep;
   /** The filter chip that is on (a known intake key), else null. */
   intent: IntakeTypeKey | null;
-  /** A provider id (`service`, `done`) or an offer key (`vault`). */
+  /**
+   * A provider id (`service`, `done`) or an offer key (`vault`); on the grid,
+   * the service whose tools it shows (`?service=`).
+   */
   service: string | null;
 }
 
@@ -388,7 +444,10 @@ export function readFlow(
   const service = params.get("service")?.trim() || null;
   const raw = params.get("step") as FlowStep | null;
   const grid: FlowState = { step: "grid", intent, service: null };
-  if (!raw || !WRITTEN_STEPS.includes(raw)) return grid;
+  // The bare address with `?service=` (the service page's "Add a connection")
+  // is the grid on that service's tools.
+  if (!raw) return { ...grid, service };
+  if (!WRITTEN_STEPS.includes(raw)) return grid;
   if (ADMIN_ONLY.includes(raw) && !viewer.isPodAdmin) return grid;
   if (NEEDS_SERVICE.includes(raw)) {
     return service ? { step: raw, intent, service } : grid;
@@ -404,7 +463,10 @@ export function flowHref(flow: {
   const q = new URLSearchParams();
   if (flow.intent) q.set("intent", flow.intent);
   if (flow.step !== "grid") q.set("step", flow.step);
-  if (flow.service && NEEDS_SERVICE.includes(flow.step)) {
+  if (
+    flow.service &&
+    (flow.step === "grid" || NEEDS_SERVICE.includes(flow.step))
+  ) {
     q.set("service", flow.service);
   }
   const s = q.toString();

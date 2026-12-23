@@ -92,6 +92,7 @@ import {
   INTAKE_FILTERS,
   keyParamOf,
   offerDoor,
+  offerOpenDoor,
   offersView,
   onlySpace,
   readFlow,
@@ -340,12 +341,16 @@ function GridStep({ flow }: { flow: FlowState }) {
   const answers = scratchAnswers(isAdmin, flow.intent);
   const tools =
     view.state === "rows"
-      ? gridTools(view.rows, { intake: flow.intent, query: search.query })
+      ? gridTools(view.rows, {
+          intake: flow.intent,
+          query: search.query,
+          service: flow.service,
+        })
       : [];
   const { shown, hidden } = capRows(tools, all);
   return (
     <>
-      <StepHead step="grid" title={t("title")} />
+      <StepHead step="grid" title={t("grid.title")} />
       <p className="type-caption text-foreground/70">{t("grid.sub")}</p>
       <section
         data-add-half="tools"
@@ -378,6 +383,20 @@ function GridStep({ flow }: { flow: FlowState }) {
             />
           }
         />
+        {flow.service && (
+          <p className="type-meta text-foreground/70" data-grid-service="">
+            {t("grid.service", { service: resolveServiceName(flow.service) })}{" "}
+            <button
+              type="button"
+              className="font-medium text-primary underline-offset-2 hover:underline"
+              onClick={() =>
+                router.replace(flowHref({ step: "grid", intent: flow.intent }))
+              }
+            >
+              {t("grid.allTools")}
+            </button>
+          </p>
+        )}
         {view.state === "loading" && <ResourceRowSkeleton />}
         {view.state === "failed" && (
           <ResourceRowError
@@ -428,6 +447,7 @@ function GridStep({ flow }: { flow: FlowState }) {
               <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
                 {shown.map((offer) => {
                   const status = statusOf(offer);
+                  const openDoor = offerOpenDoor(offer, flow.intent);
                   return (
                     <li
                       key={offer.key}
@@ -463,7 +483,21 @@ function GridStep({ flow }: { flow: FlowState }) {
                             {status.label}
                           </span>
                         )}
+                        {openDoor && (
+                          <span className="type-meta font-medium text-primary">
+                            {t("tile.addAnother")}
+                          </span>
+                        )}
                       </button>
+                      {openDoor && (
+                        <button
+                          type="button"
+                          className="mt-1 type-meta text-foreground/70 underline-offset-2 hover:underline"
+                          onClick={() => follow(openDoor)}
+                        >
+                          {t("tile.open")} {offer.name}
+                        </button>
+                      )}
                     </li>
                   );
                 })}
@@ -509,34 +543,46 @@ function GridStep({ flow }: { flow: FlowState }) {
         <h2 id="add-from-address" className="type-section text-foreground">
           {t("grid.address")}
         </h2>
-        <ul className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-          {answers.map((a) => (
-            <li key={a.way} data-add-way={a.way}>
-              {/* Refused: the lock is the mark, the reason the subline, and
-                  the tile has no door. */}
-              <button
-                type="button"
-                disabled={a.refused}
-                aria-disabled={a.refused}
-                className={`${TILE_CLASS} ${a.refused ? "opacity-60" : ""}`}
-                onClick={a.refused ? undefined : () => router.push(a.href)}
-              >
-                {(() => {
-                  const Icon = a.refused ? Lock : SCRATCH_ICON[a.way];
-                  return (
-                    <Icon aria-hidden className="h-6 w-6 text-foreground/55" />
-                  );
-                })()}
-                <span className="type-body font-medium text-foreground">
-                  {t(`scratch.${a.way}`)}
-                </span>
-                <span className="type-meta text-foreground/65">
-                  {a.refused ? t("scratch.refused") : t(`scratch.${a.way}Why`)}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        {answers.every((a) => a.refused) ? (
+          <p
+            className="type-caption text-foreground/70"
+            data-address-refused=""
+          >
+            {t("address.adminOnly")}
+          </p>
+        ) : (
+          <ul className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            {answers.map((a) => (
+              <li key={a.way} data-add-way={a.way}>
+                {/* Refused: the lock is the mark, the reason the subline, and
+                    the tile has no door. */}
+                <button
+                  type="button"
+                  disabled={a.refused}
+                  aria-disabled={a.refused}
+                  className={`${TILE_CLASS} ${a.refused ? "opacity-60" : ""}`}
+                  onClick={a.refused ? undefined : () => router.push(a.href)}
+                >
+                  {(() => {
+                    const Icon = a.refused ? Lock : SCRATCH_ICON[a.way];
+                    return (
+                      <Icon
+                        aria-hidden
+                        className="h-6 w-6 text-foreground/55"
+                      />
+                    );
+                  })()}
+                  <span className="type-body font-medium text-foreground">
+                    {t(`scratch.${a.way}`)}
+                  </span>
+                  <span className="type-meta text-foreground/65">
+                    {t(`scratch.${a.way}Why`)}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
       <BackButton flow={flow} cancel />
     </>
@@ -1033,6 +1079,11 @@ function WebhookStep({
           {t("back")}
         </Button>
       </div>
+      {!webhookFormReady(name, workspaceId) && (
+        <p className="type-meta text-foreground/65" data-webhook-missing="">
+          {t("webhook.missing")}
+        </p>
+      )}
     </>
   );
 }

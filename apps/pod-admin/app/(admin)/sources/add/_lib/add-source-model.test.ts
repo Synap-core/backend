@@ -9,6 +9,8 @@ import {
   gridTools,
   INTAKE_FILTERS,
   offerDoor,
+  offerOpenDoor,
+  serviceFamilyOf,
   offersView,
   onlySpace,
   packageRefOf,
@@ -102,6 +104,48 @@ describe("the grid: From a tool", () => {
       "package:cal-com",
     ]);
     expect(gridTools(tools, { intake: "mail", query: "slack" })).toEqual([]);
+  });
+});
+
+describe("the grid on one service's tools (?service=)", () => {
+  const tools = [
+    offer({ key: "google-mail", providerId: "google-mail", intakes: ["mail"] }),
+    offer({
+      key: "google-calendar",
+      providerId: "google-calendar",
+      intakes: ["event"],
+    }),
+    offer({ key: "slack", providerId: "slack", intakes: ["message"] }),
+  ];
+  it("the service page's address opens the grid on that service's family", () => {
+    expect(readFlow(q("service=google"), admin)).toEqual({
+      step: "grid",
+      intent: null,
+      service: "google",
+    });
+    expect(flowHref({ step: "grid", service: "google" })).toBe(
+      "/sources/add?service=google"
+    );
+    const flow = readFlow(q("service=google"), member);
+    expect(
+      gridTools(tools, {
+        intake: flow.intent,
+        query: "",
+        service: flow.service,
+      }).map((o) => o.key)
+    ).toEqual(["google-mail", "google-calendar"]);
+  });
+  it("combines with the chip and the search; no service shows all", () => {
+    expect(
+      gridTools(tools, { intake: "event", query: "", service: "google" }).map(
+        (o) => o.key
+      )
+    ).toEqual(["google-calendar"]);
+    expect(
+      gridTools(tools, { intake: null, query: "", service: null })
+    ).toHaveLength(3);
+    expect(serviceFamilyOf("google-mail")).toBe("google");
+    expect(serviceFamilyOf("Slack")).toBe("slack");
   });
 });
 
@@ -264,19 +308,53 @@ describe("the door of each offer", () => {
       kind: "open",
       href: "/sources",
     });
-    // Never the connect step again, whatever the offer's way to connect.
-    for (const connect of ["broker", "vault", "none"] as const) {
-      const door = offerDoor(
-        offer({
-          key: "g",
-          state: "connected",
-          connect,
-          providerId: "google",
-          connectionId: "c1",
-        }),
-        null
-      );
-      expect(door).toEqual({ kind: "open", href: "/sources/c1" });
+    // A key-connected tool, or one with nothing to connect, still opens its page.
+    for (const connect of ["vault", "none"] as const) {
+      expect(
+        offerDoor(
+          offer({
+            key: "g",
+            state: "connected",
+            connect,
+            providerId: "google",
+            connectionId: "c1",
+          }),
+          null
+        )
+      ).toEqual({ kind: "open", href: "/sources/c1" });
+    }
+  });
+
+  it("a connected broker tile adds another account, with Open as its second door", () => {
+    const google = offer({
+      key: "google",
+      state: "connected",
+      connect: "broker",
+      providerId: "google",
+      connectionId: "c1",
+    });
+    expect(offerDoor(google, "mail")).toEqual({
+      kind: "step",
+      href: "/sources/add?intent=mail&step=service&service=google",
+    });
+    expect(offerOpenDoor(google, "mail")).toEqual({
+      kind: "open",
+      href: "/sources/c1",
+    });
+    // No connection id named: Open is the list, on the chip's type.
+    expect(
+      offerOpenDoor({ ...google, connectionId: undefined }, "mail")
+    ).toEqual({
+      kind: "open",
+      href: "/sources?kind=mail",
+    });
+    // One door for every other tile.
+    for (const o of [
+      { ...google, state: "installed" as const },
+      { ...google, connect: "vault" as const },
+      { ...google, providerId: undefined },
+    ]) {
+      expect(offerOpenDoor(o, null)).toBeNull();
     }
   });
 

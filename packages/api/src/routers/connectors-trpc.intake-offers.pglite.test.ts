@@ -91,6 +91,7 @@ vi.mock("../middleware/audit-log.js", async () => {
 });
 
 import { connectorsRouter } from "./connectors-trpc.js";
+import { listIntakeOffers } from "../services/sources/intake-offers.js";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import type { Context } from "../types/context.js";
 
@@ -353,5 +354,45 @@ describe("connectors.intakeOffers", () => {
 
   it("refuses an intake type that does not exist", async () => {
     await expect(offersOf("fax")).rejects.toThrow(/Unknown intake type/);
+  });
+
+  it("names a connected broker account by its registry row id, the one the source page opens", async () => {
+    const registryId = randomUUID();
+    const brokerId = `conn-${randomUUID()}`;
+    expect(registryId).not.toBe(brokerId);
+    await q(
+      `insert into secrets (id, user_id, name, type, account_hint)
+       values ($1, $2, 'g', 'oauth', $3), ($4, $5, 'theirs', 'oauth', $6)`,
+      [registryId, MEMBER, brokerId, randomUUID(), OTHER, "conn-other"]
+    );
+    const answer = (connectionId: string) => async () => ({
+      nangoStatus: "ok" as const,
+      providers: [
+        {
+          id: "google",
+          connected: true,
+          connectionId,
+          sourceName: "Google",
+          syncKinds: [{ kind: "email.thread" }],
+        },
+      ],
+    });
+    const read = (connectionId: string) =>
+      listIntakeOffers({
+        userId: MEMBER,
+        caller: {},
+        intake: "mail",
+        readProviders: answer(connectionId),
+      });
+    const mine = await read(brokerId);
+    expect(mine.offers.find((o) => o.providerId === "google")).toMatchObject({
+      state: "connected",
+      connectionId: registryId,
+    });
+    // Another person's connection is never named to this caller.
+    const theirs = await read("conn-other");
+    expect(
+      theirs.offers.find((o) => o.providerId === "google")?.connectionId
+    ).toBeUndefined();
   });
 });
