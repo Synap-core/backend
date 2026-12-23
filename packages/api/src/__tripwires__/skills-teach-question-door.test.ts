@@ -81,6 +81,9 @@ describe("tripwire: the teaching says what the one question door does", () => {
         "Always say how it could be automated next time: `nextTime"
       );
       expect(act).toContain("`proposalId`");
+      expect(act).toContain(
+        "Attach a proposal only for a step that will repeat"
+      );
     });
 
     it(`${file} says the ask doors are one door`, () => {

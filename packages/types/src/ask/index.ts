@@ -1865,6 +1865,8 @@ export {
   askSwipeAnswer,
   type AskSwipeInput,
   actView,
+  askNextTimeView,
+  type AskNextTimeView,
   askRecommendationOutcome,
   answerProvenanceMark,
   ASK_MODES_ENDING_WITH_SESSION,
