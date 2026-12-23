@@ -60,6 +60,29 @@ const nextConfig: NextConfig = {
   // measured 1.07 GB RSS on a pod host (6 Dec 2026) for a check CI had
   // already run. Pinned by `__tripwires__/build-type-check.test.ts`.
   typescript: { ignoreBuildErrors: true },
+  // Sent on every response, static files included (`proxy.ts` never sees
+  // those). HSTS only when the request came over https (Next fills
+  // `x-forwarded-proto` itself when no proxy did), so a console on plain http
+  // or localhost is never pinned. The value is `deploy/Caddyfile`'s, which
+  // replaces these with its own copy rather than adding a second.
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        headers: [{ key: "X-Content-Type-Options", value: "nosniff" }],
+      },
+      {
+        source: "/:path*",
+        has: [{ type: "header", key: "x-forwarded-proto", value: "https" }],
+        headers: [
+          {
+            key: "Strict-Transport-Security",
+            value: "max-age=31536000; includeSubDomains; preload",
+          },
+        ],
+      },
+    ];
+  },
   // Every page that moved keeps its old URL working. Generated from the
   // `legacy` entries in `lib/console-nav.ts` (temporary 307s while the IA is
   // dogfooded), so a move is declared once, next to the page's new address.

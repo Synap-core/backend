@@ -32,7 +32,6 @@ const stepEn = {
   notChangedHint: "Nothing changed.",
   continue: "Continue",
   back: "Back",
-  recordFailed: "Couldn’t save this step. Try again.",
 } as const;
 
 const stepFr: Catalog<typeof stepEn> = {
@@ -59,7 +58,6 @@ const stepFr: Catalog<typeof stepEn> = {
   notChangedHint: "Rien n’a changé.",
   continue: "Continuer",
   back: "Retour",
-  recordFailed: "Impossible d’enregistrer cette étape. Réessayez.",
 };
 
 export const en = { ...PRESENCE_WORDS.en, ...stepEn };

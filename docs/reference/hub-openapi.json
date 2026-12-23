@@ -21081,7 +21081,7 @@
       "post": {
         "tags": ["Capabilities"],
         "summary": "Apply a capability template",
-        "description": "Instantiates a set of {vault secrets · tools · skills} from a config descriptor (inline `definition` or a seed `templateKey`) + `params`. `{{param}}` placeholders are interpolated; each tool/skill is created through the governed routers (proposal-gated — proposal ids are surfaced in `proposals`). Requires hub-protocol.write scope.",
+        "description": "Instantiates a set of {vault secrets · tools · skills} from a config descriptor (inline `definition` or a seed `templateKey`) + `params`. `{{param}}` placeholders are interpolated; each tool/skill is created through the governed routers (proposal-gated — proposal ids are surfaced in `proposals`). An agent's re-apply that changes what an approved skill says, runs or reaches is proposed (`status: \"proposed\"` and a `note` on that skill): the approved version stays in use until a person approves it. Requires hub-protocol.write scope.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -66781,7 +66781,7 @@
       "patch": {
         "tags": ["Rules"],
         "summary": "Edit a rule (governed)",
-        "description": "Governed full-shape edit — the same door `skills.updateRule` calls. Send the rule as it should be stored: `intent` and `scope` are required and REPLACE the stored ones; `expiresAt` / `sentence` are three-state (a value sets, `null` clears, absent keeps the stored one); `draft: false` (the default) activates a draft by recompiling it. A `{status:\"proposed\", proposalId}` body is a SUCCESS (HTTP 200) — an agent's edit is queued for review and nothing changes until a person approves it. A rule the caller cannot see is a 404. `{status:\"denied\"}` (with `failure.clause` when the compiler refused) is a 403.",
+        "description": "Governed full-shape edit — the same door `skills.updateRule` calls. Send the rule as it should be stored: `intent` and `scope` are required and REPLACE the stored ones; `expiresAt` / `sentence` are three-state (a value sets, `null` clears, absent keeps the stored one); `draft: false` (the default) activates a draft by recompiling it. A `{status:\"proposed\", proposalId}` body is a SUCCESS (HTTP 200) — an agent's edit is queued for review and the approved version stays in use until a person approves it. A rule the caller cannot see is a 404. `{status:\"denied\"}` (with `failure.clause` when the compiler refused) is a 403.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -67023,7 +67023,8 @@
                       "properties": {
                         "status": { "type": "string", "enum": ["proposed"] },
                         "proposalId": { "type": "string" },
-                        "scopeNote": { "type": "string" }
+                        "scopeNote": { "type": "string" },
+                        "note": { "type": "string" }
                       },
                       "required": ["status", "proposalId"]
                     }
