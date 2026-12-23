@@ -1,7 +1,7 @@
 /**
  * Which issuer the Control Plane doors of `provision.ts` accept, read from the
  * pod's link: the issuer it records, or, when it records none, the issuer the
- * pod approved as its Control Plane (full scope set).
+ * pod approved as its Control Plane (full scope set). The same with no link yet.
  *
  * The issuer door is REAL (`verifyTrustedIssuerJwt` from the api source, ES256
  * keys and signatures); the network (JWKS, DNS), the trusted-issuer registry,
@@ -217,6 +217,15 @@ const DOORS = [
   { method: "GET", path: "/reader", type: "pod-status", accepted: 200 },
 ];
 
+/** The same answer on a pod with no link: some doors then say it has none. */
+const PAST_WITH_NO_LINK: Record<string, number> = {
+  "/update-settings": 403,
+  "/register-intelligence": 400,
+  "/reset-intelligence": 409,
+  "/validate-credentials": 409,
+  "/reader": 200,
+};
+
 const approve = (issuer: string, allowedScopes: readonly string[]) =>
   h.registry.set(issuer, {
     id: `row-${issuer}`,
@@ -271,5 +280,26 @@ describe.each(DOORS)("$method $path", (door) => {
     expect((await call(door, CP)).status).toBe(door.accepted);
     approve(APP, CONTROL_PLANE_ISSUER_SCOPES);
     expect((await call(door, APP)).status).toBe(401);
+  });
+
+  it("no link yet: accepts the approved Control Plane", async () => {
+    h.link = null;
+    expect((await call(door, CP)).status).toBe(PAST_WITH_NO_LINK[door.path]);
+  });
+
+  it("no link yet: refuses an issuer approved with fewer scopes", async () => {
+    h.link = null;
+    approve(CP, ["auth:exchange-user", "identity:link-user"]);
+    expect((await call(door, CP)).status).toBe(401);
+    expect((await call(door, APP)).status).toBe(401);
+    expect(h.writes).toEqual([]);
+  });
+});
+
+it("a refused key delivery to a pod with no link says what to approve", async () => {
+  h.link = null;
+  const res = await call(DOORS[1]!, APP);
+  expect(await res.json()).toMatchObject({
+    error: expect.stringContaining("every permission in pod admin"),
   });
 });

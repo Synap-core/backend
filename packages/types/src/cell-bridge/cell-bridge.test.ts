@@ -559,7 +559,7 @@ describe("the read allowlist", () => {
         "chat.memberCandidates",
         // Frame contract 51: the palette door.
         "palette.search",
-        // Frame contract 59: what a board places.
+        // Frame contract 60: what a board places.
         "cellInstances.get",
         "page.read",
       ].sort()

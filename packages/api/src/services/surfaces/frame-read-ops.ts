@@ -1716,7 +1716,7 @@ export async function runFrameReadOp(
       const { readLauncher } = await import("./frame-launcher-reads.js");
       return readLauncher(ctx);
     }
-    // One placed cell (frame contract 59): the read its own surface makes, on
+    // One placed cell (frame contract 60): the read its own surface makes, on
     // the viewer's floor (their own, or their space's). Another person's is
     // the procedure's NOT_FOUND, never an empty cell.
     case "cellInstances.get": {
@@ -1746,7 +1746,7 @@ export async function runFrameReadOp(
       return cellInstanceAnswer(cell);
     }
     // One read of an HTML page drawn inside a Synap frame (frame contract
-    // 59): THE door again, as that page. The page's floor, declaration,
+    // 60): THE door again, as that page. The page's floor, declaration,
     // space, budget and log are the door's; nothing of the outer frame's
     // reaches it. A page never asks as a page (the op is Synap-only).
     case "page.read": {

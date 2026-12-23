@@ -369,6 +369,8 @@ const INTENTIONALLY_UNROUTABLE: Record<string, string> = {
     "Counts what one pod read op answers and compares it with a criterion's bar. Pod-local, writes nothing; reached by name from a capability criterion, never by intent.",
   "pod_health.read_section":
     "Reads one pod health section (marks, KPIs, trends) as diagnose does. Pod-local, writes nothing; reached by name from a playbook stage's tools, never by intent: a limited key names it at /capabilities/execute, gated on health.read (FENCED_RAW_VERB_PERMISSIONS).",
+  "perf.report":
+    "Reads the pod's own Postgres statement and MCP tool timings, as its 10-minute snapshots measured them. Pod-local, writes nothing; reached by name from a playbook stage's tools, an automation or synap_run_capability, never by intent. A limited key cannot name it (absent from FENCED_RAW_VERB_PERMISSIONS).",
   // ── configuration revision: the pod administering itself ───────────────
   "playbook.update": "Revises a playbook definition stored in the pod.",
   "playbook.archive": "Retires a playbook stored in the pod.",

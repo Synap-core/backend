@@ -352,7 +352,7 @@ describe("a code skill keeps its id and is fixed in place", () => {
     expect(after.rows).toHaveLength(before.rows.length);
   });
 
-  it("01fc187c: update_skill takes code, timeout and tools; held, then applied under the same id and off until turned on again", async () => {
+  it("01fc187c: update_skill takes code, timeout and tools; held, then applied under the same id and still on", async () => {
     const live = await skillRow(skillId);
     expect(live!.code).toBe(PURE);
 
@@ -364,6 +364,8 @@ describe("a code skill keeps its id and is fixed in place", () => {
     });
     expect(reply.status, JSON.stringify(reply)).toBe("proposed");
     expect(reply.skillId).toBe(skillId);
+    expect(live!.approved).toBe(true);
+    expect(reply.note).toMatch(/the approved version stays in use/);
     // Held: the running skill is untouched until the person approves.
     expect(await skillRow(skillId)).toMatchObject({
       code: PURE,
@@ -384,8 +386,8 @@ describe("a code skill keeps its id and is fixed in place", () => {
     expect(await skillRow(skillId)).toMatchObject({
       code: CALLS_GMAIL,
       timeout_seconds: 120,
-      // What it runs changed: it needs turning on again.
-      approved: false,
+      // The person approved this very code: it stays as it was.
+      approved: live!.approved,
     });
     const { rows: edges } = await q<{ to_id: string }>(
       `select to_id from links where from_id = $1 and link_type = 'requires'`,

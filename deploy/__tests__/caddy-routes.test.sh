@@ -153,17 +153,17 @@ while IFS="$(printf '\t')" read -r site arg; do
 done <<< "$sites"
 snippet="$(awk '/^\(security_headers\) \{/ {p=1} p {print} p && /^}/ {exit}' "$CADDYFILE")"
 for h in Strict-Transport-Security X-Content-Type-Options X-Frame-Options Referrer-Policy; do
-    grep -qE "^[[:space:]]*$h[[:space:]]+\"" <<<"$snippet" && ok "the security_headers snippet sets $h" || bad "the security_headers snippet does not set $h"
+    grep -qE "^[[:space:]]*>?$h[[:space:]]+\"" <<<"$snippet" && ok "the security_headers snippet sets $h" || bad "the security_headers snippet does not set $h"
 done
 grep -qE '^[[:space:]]*X-Frame-Options[[:space:]]+"\{args\[0\]\}"' <<<"$snippet" && ok "X-Frame-Options comes from the import argument" || bad "X-Frame-Options is not {args[0]} in the snippet"
-outside="$(awk '/^\(security_headers\) \{/ {p=1} p && /^}/ {p=0; next} !p' "$CADDYFILE" | grep -vE '^[[:space:]]*#' | grep -E "(^|[[:space:]])($SEC_HEADERS)([[:space:]]|$)")"
+outside="$(awk '/^\(security_headers\) \{/ {p=1} p && /^}/ {p=0; next} !p' "$CADDYFILE" | grep -vE '^[[:space:]]*#' | grep -E "(^|[[:space:]])>?($SEC_HEADERS)([[:space:]]|$)")"
 [ -z "$outside" ] && ok "no security header is set outside the snippet" || bad "a security header is set outside the snippet (a second copy drifts): $outside"
 # X-XSS-Protection is deprecated: current browsers ignore it and OWASP advises
 # omitting it. Neither the edge nor the API (which sets its own headers, passed
 # through by caddy) may send it. Each scan is proven to see a header that IS set
 # (X-Content-Type-Options) with the same pattern, so a blind scan cannot pass.
 API_SRC="${CADDY_ROUTES_API_SRC:-$HERE/../apps/api/src}"
-caddy_sets() { grep -vE '^[[:space:]]*#' "$CADDYFILE" | grep -E "(^|[[:space:]])$1([[:space:]]|$)"; }
+caddy_sets() { grep -vE '^[[:space:]]*#' "$CADDYFILE" | grep -E "(^|[[:space:]])>?$1([[:space:]]|$)"; }
 api_sets()   { grep -rnE --include='*.ts' "[\"']$1[\"']" "$API_SRC" | grep -vE '\.test\.ts:'; }
 [ -n "$(caddy_sets X-Content-Type-Options)" ] && [ -n "$(api_sets X-Content-Type-Options)" ] \
   && ok "self-check: both header scans see X-Content-Type-Options where it is set" || bad "self-check: a header scan went blind (Caddyfile or $API_SRC)"

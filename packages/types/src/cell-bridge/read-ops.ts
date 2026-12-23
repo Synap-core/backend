@@ -416,7 +416,7 @@ export const CELL_BRIDGE_READ_OPS = {
   "attention.needsYouCount": [],
   "resources.recentOpened": ["limit", "kinds"],
   "launcher.get": [],
-  // What a board places (frame contract 59). `cellInstances.get` is ONE
+  // What a board places (frame contract 60). `cellInstances.get` is ONE
   // placed cell by its id (`cellInstanceAnswer`: its type, config, name and
   // page), on the viewer's own floor. `page.read` is one read of an HTML
   // page drawn inside a Synap frame: `op` with `params` (a JSON object, always
@@ -523,7 +523,7 @@ export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
     // theirs. A third-party pack or a generated cell never reads it.
     "resources.recentOpened",
     "launcher.get",
-    // Frame contract 59: a placed cell's config is the space's, and only a
+    // Frame contract 60: a placed cell's config is the space's, and only a
     // frame of ours may ask as a page it draws. A page or a third-party cell
     // that could ask as another page would read past its own declaration.
     "cellInstances.get",
@@ -845,7 +845,7 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "resources.recentOpened": "unaffected",
   "launcher.get": "unaffected",
   // One placed cell by its id; a page reads in its own space (frame contract
-  // 59): neither is a set of the space's records.
+  // 60): neither is a set of the space's records.
   "cellInstances.get": "unaffected",
   "page.read": "unaffected",
 };
