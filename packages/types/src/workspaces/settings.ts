@@ -79,6 +79,8 @@ export interface TemplatePackEntry {
   installedAt: string;
   /** Present = the extension is switched off on this space. Absent = on. */
   off?: TemplatePackOff | TemplatePackOffUnreadable;
+  /** An apply of it began and has not finished: accepted again, it does. */
+  started?: true;
 }
 
 export interface TemplateState {

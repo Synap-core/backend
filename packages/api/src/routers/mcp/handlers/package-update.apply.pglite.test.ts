@@ -613,6 +613,83 @@ describe("an agent updates an installed space through synap_apply_package_update
     ).toEqual(['Cell "Pipeline map"']);
   });
 
+  it("what is as the template says has no line: a tool, a cell, a button of a renamed playbook", async () => {
+    const slug = "builder-unchanged";
+    const cell = { key: "map", name: "Pipeline map", code: "code" };
+    h.templates.set(
+      slug,
+      template(slug, "h-v2", {
+        playbooks: [EXISTING],
+        capabilities: [
+          { definition: { key: "voice", name: "Voice", skills: [] } },
+        ],
+        cells: [cell],
+        actionPlacements: [
+          {
+            profileSlug: "deal",
+            surface: "entity-detail",
+            kind: "playbook",
+            ref: EXISTING.name,
+            label: "Evaluate",
+          },
+        ],
+      })
+    );
+    const ws = await installedSpace(slug);
+    const { rows } = await q<{ id: string }>(
+      `update playbooks set name = 'My review', metadata = $2::jsonb where workspace_id = $1 returning id`,
+      [
+        ws,
+        JSON.stringify({
+          marketSource: {
+            packageSlug: slug,
+            packageVersion: "h-v1",
+            installedAt: "x",
+            baseline: { name: EXISTING.name },
+          },
+        }),
+      ]
+    );
+    await q(
+      `insert into capabilities (id, name, template_key, metadata) values ($1,'Voice','voice','{}'::jsonb)`,
+      [randomUUID()]
+    );
+    await q(
+      `insert into widget_definitions (id, workspace_id, type_key, name, renderer_source) values ($1,$2,$3,'Pipeline map','code')`,
+      [randomUUID(), ws, `cell:${slug}:map`]
+    );
+    await q(
+      `update workspaces set settings = settings || $2::jsonb where id = $1`,
+      [
+        ws,
+        JSON.stringify({
+          actionPlacements: [
+            {
+              profileSlug: "deal",
+              surface: "entity-detail",
+              kind: "playbook",
+              ref: rows[0]!.id,
+              label: "Evaluate",
+            },
+          ],
+        }),
+      ]
+    );
+    const shown = spaceUpdatePreviewRows(
+      await previewSpaceTemplateUpdate({
+        userId: OWNER,
+        workspaceId: ws,
+        slug,
+        installedVersion: "h-v1",
+        targetVersion: "h-v2",
+        body: {},
+      })
+    )!;
+    expect(
+      shown.filter((r) => r.path.startsWith("updatePreview.layerTwo"))
+    ).toEqual([]);
+  });
+
   it("a second call while the first waits on the person files nothing", async () => {
     const slug = "builder-twice";
     h.templates.set(slug, template(slug, "h-v2", { playbooks: [EXISTING] }));

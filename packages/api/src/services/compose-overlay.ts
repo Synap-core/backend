@@ -227,6 +227,16 @@ export async function composeOntoBaseWorkspace(
       baseState?.packs?.some((p) => p.slug === overlaySlug && isPackOff(p))
     )
       throw new ExtensionOffError(overlaySlug!, baseWs.id);
+    // Before the first write: one that stops half way is offered again. With no
+    // version nothing records its end, so nothing records its start.
+    const tracked = recordPack && !stampIdentity && !!input.overlay?.version;
+    if (tracked)
+      await upsertPack(
+        db,
+        composeTargetWorkspaceId,
+        { slug: overlaySlug!, started: true },
+        { userId }
+      );
     const report = await reconcileWorkspaceFromDefinition({
       validateFlow: unfilteredAiFanoutError,
       workspaceId: composeTargetWorkspaceId,

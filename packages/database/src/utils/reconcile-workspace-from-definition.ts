@@ -82,6 +82,7 @@ import {
   normalizeEnumOptions,
   readStoredEnum,
   readStoredEnumOptions,
+  type StoredEnumOption,
 } from "./property-enum.js";
 import {
   declareLifecycle,
@@ -154,6 +155,7 @@ import {
   readWebhookSourceDeclaration,
   WebhookSourceDeclarationError,
 } from "./webhook-source-declaration.js";
+import { mergeTemplateStates } from "./merge-template-states.js";
 import { readLegacyBlock } from "@synap-core/types/blocks";
 import {
   humanizeToken,
@@ -507,6 +509,8 @@ export interface ReconcileReport {
    * names, one line each: a dry run's are shown to the person before their yes.
    */
   alsoChanged: string[];
+  /** What the pass left out with no choice to make, and why, one line each. */
+  notAdded: string[];
   /**
    * Relation defs seeded create-if-missing (keyed on `slug`), carrying full
    * metadata (description/isDirectional/uiHints). DISTINCT from `entityLinks`,
@@ -775,6 +779,7 @@ export async function reconcileWorkspaceFromDefinition(
     items: { held: {}, added: {}, left: {}, views: templateViews },
     waiting: [],
     alsoChanged: [],
+    notAdded: [],
     relationDefs: { created: [], skipped: [] },
   };
 
@@ -787,10 +792,17 @@ export async function reconcileWorkspaceFromDefinition(
   const hold = (key: string, label = "") => {
     report.items.held[key] = label;
   };
-  const leave = (key: string, why: TemplateItemLeft, label: string): false => {
-    report.items.left[key] = { why, label };
+  const leave = (
+    key: string,
+    why: TemplateItemLeft,
+    label: string,
+    now?: string
+  ): false => {
+    report.items.left[key] = { why, label, ...(now ? { now } : {}) };
     return false;
   };
+  /** An install, or a caller with no package: nothing is weighed. */
+  const takesAll = accepted === "install" || (!!accepted && !installer);
   /** Only a person's own yes brings such an item back; null = it is new. */
   const whyLeft = (key: string): "removed" | "unsure" | null => {
     if (accepted === "install" || !installer) return null;
@@ -1089,33 +1101,48 @@ export async function reconcileWorkspaceFromDefinition(
     let resolved = resolution.profile;
     /** This pass brings the type: it arrives whole. */
     const isNew = !resolved;
-    /** Its states, against the ones the space's copy of the field has. */
-    const seeStates = (
-      prop: NonNullable<typeof resolvedProperties>[number],
-      live: Array<{ key: string; label?: string }>,
-      fieldIsNew = false
+    const statesOf = (
+      prop: NonNullable<typeof resolvedProperties>[number]
+    ): StoredEnumOption[] =>
+      normalizeEnumOptions(prop.enumOptions) ??
+      (Array.isArray(prop.enumValues) ? prop.enumValues : []).map((key) => ({
+        key: String(key),
+      }));
+    const stateKey = (field: string, state: string) =>
+      templateItemKey.state(profile.slug, field, state);
+    /** A field this pass brings arrives with all its states. */
+    const addStates = (
+      prop: NonNullable<typeof resolvedProperties>[number]
     ) => {
-      const options =
-        normalizeEnumOptions(prop.enumOptions) ??
-        (Array.isArray(prop.enumValues) ? prop.enumValues : []).map((key) => ({
-          key: String(key),
-          label: undefined,
-        }));
-      for (const { key, label } of options) {
+      for (const { key, label } of statesOf(prop))
+        report.items.added[stateKey(prop.slug, key)] = label ?? "";
+    };
+    const liveStatesOf = (def: PropertyDef): StoredEnumOption[] => {
+      const stored = {
+        constraints: def.constraints as Record<string, unknown> | undefined,
+        uiHints: def.uiHints as Record<string, unknown> | undefined,
+      };
+      return (
+        readStoredEnumOptions(stored) ??
+        (readStoredEnum(stored) ?? []).map((key) => ({ key }))
+      );
+    };
+    /** States of the template that are on the space's copy of the field. */
+    const holdStates = (
+      prop: NonNullable<typeof resolvedProperties>[number],
+      live: readonly StoredEnumOption[]
+    ) => {
+      for (const { key, label } of statesOf(prop)) {
         const has = live.find((o) => o.key === key);
-        const itemKey = templateItemKey.state(profile.slug, prop.slug, key);
-        if (has) hold(itemKey, has.label === label || accepted ? label : "");
-        // The merge below brings every state, or none.
-        else if (accepted || fieldIsNew)
-          report.items.added[itemKey] = label ?? "";
-        else
-          mayAdd(
-            itemKey,
-            "other",
-            `State "${label ?? key}" (${profile.displayName})`
+        if (has)
+          hold(
+            stateKey(prop.slug, key),
+            has.label === label || takesAll ? label : ""
           );
       }
     };
+    /** States the space does not have after this pass, by `field.state`. */
+    const absentStates = new Set<string>();
     const profileIsReused = resolution.reused;
     if (resolution.reused) {
       report.profiles.reused.push(profile.slug);
@@ -1195,7 +1222,7 @@ export async function reconcileWorkspaceFromDefinition(
           });
           report.items.added[templateItemKey.field(profile.slug, prop.slug)] =
             "";
-          seeStates(prop, [], true);
+          addStates(prop);
         }
         continue;
       }
@@ -1297,15 +1324,7 @@ export async function reconcileWorkspaceFromDefinition(
       const fieldKey = templateItemKey.field(profile.slug, prop.slug);
       if (live) {
         hold(fieldKey);
-        const stored = {
-          constraints: live.constraints as Record<string, unknown> | undefined,
-          uiHints: live.uiHints as Record<string, unknown> | undefined,
-        };
-        seeStates(
-          prop,
-          readStoredEnumOptions(stored) ??
-            (readStoredEnum(stored) ?? []).map((key) => ({ key }))
-        );
+        holdStates(prop, liveStatesOf(live));
       }
       // The kind's one lifecycle is declared on ANOTHER space's overlay: that
       // space owns its options. This space reuses it as is and never merges
@@ -1336,11 +1355,10 @@ export async function reconcileWorkspaceFromDefinition(
             templateType: String(prop.valueType),
           });
         } else {
-          // Same slug + same type → the property EXISTS. Sync its enum options to
-          // the template when they drift — a non-destructive UNION (template order
-          // first, then any operator-added values not in the template). This lets a
-          // newly-added template value (e.g. a `prospect` entry status) appear in
-          // EXISTING workspaces' pickers without dropping anything. valueType /
+          // Same slug + same type → the property EXISTS. Its options take what
+          // the template changed and keep what the person did
+          // (`mergeTemplateStates`). An install takes a plain UNION: template
+          // order first, then the values the template does not name. valueType /
           // constraints are never mutated here (that stays a reported conflict).
           const liveConstraints =
             (live.constraints as Record<string, unknown> | undefined) ??
@@ -1367,27 +1385,58 @@ export async function reconcileWorkspaceFromDefinition(
             constraints: liveConstraints,
             uiHints: live.uiHints as Record<string, unknown> | undefined,
           });
-          const mergedOptions = tplOptions
-            ? [
-                ...tplOptions,
-                ...(liveOptions ?? []).filter(
-                  (o) => !tplOptions.some((t) => t.key === o.key)
-                ),
-              ]
-            : undefined;
+          const weighed = takesAll
+            ? null
+            : mergeTemplateStates({
+                live: liveStatesOf(live),
+                template: statesOf(prop),
+                givenLabel: (key) => record?.given[stateKey(prop.slug, key)],
+                mayAdd: (o) => {
+                  const itemKey = stateKey(prop.slug, o.key);
+                  const line = `State "${o.label ?? o.key}" (${profile.displayName})`;
+                  if (mayAdd(itemKey, "other", line)) {
+                    report.items.added[itemKey] = o.label ?? "";
+                    return true;
+                  }
+                  absentStates.add(`${prop.slug}.${o.key}`);
+                  return false;
+                },
+              });
+          for (const k of weighed?.kept ?? [])
+            leave(
+              templateItemKey.label(profile.slug, prop.slug, k.key),
+              k.proven ? "edited" : "maybe-edited",
+              `State "${k.now}" (${profile.displayName}) becomes "${k.next}"`,
+              k.now
+            );
+          const mergedOptions = weighed
+            ? tplOptions || liveOptions
+              ? weighed.states
+              : undefined
+            : tplOptions
+              ? [
+                  ...tplOptions,
+                  ...(liveOptions ?? []).filter(
+                    (o) => !tplOptions.some((t) => t.key === o.key)
+                  ),
+                ]
+              : undefined;
           const optionsChanged =
             !!mergedOptions &&
-            JSON.stringify(mergedOptions) !==
-              JSON.stringify(
+            stableStringify(mergedOptions) !==
+              stableStringify(
                 normalizeEnumOptions(liveConstraints?.enumOptions) ?? null
               );
           if (tplEnum && tplEnum.length) {
-            const merged = mergedOptions
-              ? mergedOptions.map((o) => o.key)
-              : [
-                  ...tplEnum,
-                  ...(liveEnum ?? []).filter((v) => !tplEnum.includes(v)),
-                ];
+            const merged = (
+              mergedOptions ??
+              weighed?.states ?? [
+                ...tplEnum.map((key) => ({ key })),
+                ...(liveEnum ?? [])
+                  .filter((v) => !tplEnum.includes(v))
+                  .map((key) => ({ key })),
+              ]
+            ).map((o) => o.key);
             const changed =
               optionsChanged ||
               !liveEnum ||
@@ -1413,6 +1462,7 @@ export async function reconcileWorkspaceFromDefinition(
                   },
                 });
               }
+              if (weighed) holdStates(prop, weighed.states);
               report.properties.enumsUpdated.push({
                 profile: profile.slug,
                 slug: prop.slug,
@@ -1442,7 +1492,7 @@ export async function reconcileWorkspaceFromDefinition(
       )
         continue;
       report.properties.added.push({ profile: profile.slug, slug: prop.slug });
-      seeStates(prop, [], true);
+      addStates(prop);
       if (!dryRun) {
         // Fold the template's `enumValues` AUTHORING spelling into the stored
         // truth `constraints.enum` through the ONE mapper. Writing it to
@@ -1487,13 +1537,22 @@ export async function reconcileWorkspaceFromDefinition(
     // On a type the space has, its path and its first status are a change a
     // person sees: a start lists them, an accepted update brings them.
     const mayDeclare = !!accepted || isNew;
+    // A state the person removed is not where new things start.
+    const firstStatus =
+      profile.lifecycle &&
+      !absentStates.has(
+        `${profile.lifecycle.property}.${profile.lifecycle.initialStatus}`
+      )
+        ? profile.lifecycle.initialStatus
+        : undefined;
     if (
       lifecycleFolded &&
       profile.lifecycle &&
       !isNew &&
       (dryRun || !accepted)
     ) {
-      const { property, initialStatus } = profile.lifecycle;
+      const { property } = profile.lifecycle;
+      const initialStatus = firstStatus;
       const links = await profilePropRepo.getByProfile(resolved.id);
       const path = links.find((l) => l.isLifecycle);
       if (!path) mayChange(`The path of "${profile.displayName}"`, true);
@@ -1551,7 +1610,7 @@ export async function reconcileWorkspaceFromDefinition(
       // The status new things start in, through the lifecycle door (the link
       // default every birth door reads). Fill-only: an initial a person set
       // since, or another door, is kept.
-      const initialStatus = profile.lifecycle.initialStatus;
+      const initialStatus = firstStatus;
       if (
         initialStatus &&
         (declared.status === "declared" || declared.status === "unchanged")
@@ -1702,6 +1761,8 @@ export async function reconcileWorkspaceFromDefinition(
           orderBy: (v, { asc }) => [asc(v.createdAt), asc(v.id)],
         })
       : [];
+  const notShown = (name: string, kinds: readonly string[]): string =>
+    `View "${name}": it shows ${kinds.map((k) => `"${kindName(k)}"`).join(", ")}, which this space does not use`;
   for (const [index, view] of normalizedViews.entries()) {
     // A view on a kind left out has no kind to show here: creating it is
     // refused (`ViewRepository.create`), and would stop the whole pass.
@@ -1709,6 +1770,7 @@ export async function reconcileWorkspaceFromDefinition(
       view.scopeProfileSlugs ??
       (view.scopeProfileSlug ? [view.scopeProfileSlug] : []);
     if (viewKinds.some((slug) => leftOutSlugs.has(slug))) {
+      report.notAdded.push(notShown(view.name, viewKinds));
       report.views.deferred.push(view.name);
       continue;
     }
@@ -1740,6 +1802,7 @@ export async function reconcileWorkspaceFromDefinition(
           kindsHere[i] || (dryRun && report.profiles.added.includes(slug))
       )
     ) {
+      report.notAdded.push(notShown(view.name, viewKinds));
       report.views.deferred.push(view.name);
       continue;
     }

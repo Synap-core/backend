@@ -723,12 +723,174 @@ describe("a pod start asks first", () => {
       added: ["Kept board"],
       deferred: ["Gone board", "Lost board"],
     });
+    expect(report.notAdded).toEqual([
+      'View "Gone board": it shows "whiskey", which this space does not use',
+      'View "Lost board": it shows "Nowhere", which this space does not use',
+    ]);
     // The steps after the views ran too.
     expect(report.layout.sidebarItemsAdded).toEqual(["profile:victor"]);
     expect(templateWaits(report)).toEqual([]);
     expect(
       await q(`select id from profiles where slug = 'whiskey' and is_active`)
     ).toEqual([]);
+  });
+
+  describe("the states of a type", () => {
+    type State = [string, string];
+    const deal = (kind: string, states: State[], initialStatus?: string) => ({
+      profiles: [
+        {
+          slug: kind,
+          displayName: "Deal",
+          properties: [
+            initialStatus
+              ? {
+                  ...field("stage"),
+                  label: "Stage",
+                  enumValues: states.map(([k]) => k),
+                }
+              : stage(...states),
+          ],
+          ...(initialStatus
+            ? {
+                lifecycle: {
+                  property: "stage",
+                  options: states.map(([key, label]) => ({
+                    key,
+                    label,
+                    category: key === "won" ? "done" : "open",
+                  })),
+                  initialStatus,
+                },
+              }
+            : {}),
+        },
+      ],
+    });
+    const V1: State[] = [
+      ["open", "Open"],
+      ["sent", "Proposal sent"],
+      ["lost", "Lost"],
+      ["won", "Won"],
+    ];
+    const statesOf = async (kind: string): Promise<State[]> => {
+      const [row] = await q<{ o: Array<{ key: string; label: string }> }>(
+        `select constraints->'enumOptions' as o from property_defs d join profiles p on p.id = d.profile_id where p.slug = $1 and d.slug = 'stage'`,
+        [kind]
+      );
+      return row!.o.map((o) => [o.key, o.label]);
+    };
+    /** The person's hand: the whole list, as they left it. */
+    const leaves = (kind: string, states: State[]) =>
+      q(
+        `update property_defs d set constraints = $2::jsonb from profiles p
+         where p.id = d.profile_id and p.slug = $1 and d.slug = 'stage'`,
+        [
+          kind,
+          JSON.stringify({
+            enum: states.map(([k]) => k),
+            enumOptions: states.map(([key, label]) => ({ key, label })),
+          }),
+        ]
+      );
+    const MINE: State[] = [
+      ["open", "Open"],
+      ["sent", "Quote sent"],
+      ["mine", "Waiting for signature"],
+      ["won", "Won"],
+    ];
+
+    it("a renamed one, one they added and one they removed stay; a new one goes beside its neighbour", async () => {
+      const id = await space();
+      await pass(id, deal("xray", V1), { accepted: "install" });
+      await leaves("xray", MINE);
+      const V2 = deal("xray", [
+        ["open", "To qualify"],
+        ["sent", "Offer sent"],
+        ["call", "Call planned"],
+        ["lost", "Lost"],
+        ["won", "Won"],
+      ]);
+      const start = await pass(id, V2);
+      expect(await statesOf("xray")).toEqual(MINE);
+      expect(templateWaits(start).sort()).toEqual([
+        'State "Call planned" (Deal)',
+        'States of "Stage" (Deal)',
+      ]);
+
+      const report = await pass(id, V2, { accepted: "update" });
+      const after: State[] = [
+        ["open", "To qualify"],
+        ["sent", "Quote sent"],
+        ["call", "Call planned"],
+        ["mine", "Waiting for signature"],
+        ["won", "Won"],
+      ];
+      expect(await statesOf("xray")).toEqual(after);
+      expect(report.items.left).toEqual({
+        [key.label("xray", "stage", "sent")]: {
+          why: "edited",
+          label: 'State "Quote sent" (Deal) becomes "Offer sent"',
+          now: "Quote sent",
+        },
+        [key.state("xray", "stage", "lost")]: {
+          why: "removed",
+          label: 'State "Lost" (Deal)',
+        },
+      });
+      // Theirs for sure: nothing waits, and nothing moves again.
+      expect(templateWaits(report)).toEqual([]);
+      expect((await pass(id, V2)).waiting).toEqual([]);
+      expect(await statesOf("xray")).toEqual(after);
+
+      await answerTemplateItems(h.db, {
+        workspaceId: id,
+        packageSlug: "tpl",
+        left: report.items.left,
+        ticked: () => true,
+      });
+      await pass(id, V2, { accepted: "update" });
+      expect(await statesOf("xray")).toEqual([
+        ["open", "To qualify"],
+        ["sent", "Offer sent"],
+        ["call", "Call planned"],
+        ["lost", "Lost"],
+        ["mine", "Waiting for signature"],
+        ["won", "Won"],
+      ]);
+    });
+
+    it("on a space older than the record, a label that differs and a state that lacks are asked once", async () => {
+      const id = await space();
+      await pass(id, deal("yankee", V1), { accepted: "install" });
+      await leaves("yankee", MINE);
+      await q(
+        `update workspaces set settings = settings - 'templateGiven' where id = $1`,
+        [id]
+      );
+      const t = deal("yankee", V1);
+      await pass(id, t);
+      const report = await pass(id, t, { accepted: "update" });
+      expect(await statesOf("yankee")).toEqual(MINE);
+      expect(templateWaits(report).sort()).toEqual([
+        'State "Lost" (Deal)',
+        'State "Quote sent" (Deal) becomes "Proposal sent"',
+      ]);
+    });
+
+    it("the first status is not one the person removed, and the update still finishes", async () => {
+      const id = await space();
+      await pass(id, deal("zulu", V1), { accepted: "install" });
+      await leaves("zulu", MINE);
+      const report = await pass(id, deal("zulu", V1, "lost"), {
+        accepted: "update",
+      });
+      expect(report.properties.lifecycles).toMatchObject({
+        declared: [{ profile: "zulu", property: "stage" }],
+        refused: [],
+      });
+      expect((await statesOf("zulu")).map(([k]) => k)).not.toContain("lost");
+    });
   });
 
   it("a type that exists in another space is never shared here without its own yes", async () => {

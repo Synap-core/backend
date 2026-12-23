@@ -81,7 +81,7 @@ const SWITCHED_OFF =
   "Switched off on its space, so no update is offered. Switch it on to update it.";
 const NOT_IN_CATALOG = "This package is not in the pod's copy of the catalog.";
 const UNFINISHED =
-  "Its last update did not finish: updating it again finishes it.";
+  "Its last update stopped half way. Accept it again to finish it.";
 
 function lifecycleReason(
   lifecycle: TemplateLifecycle | null,
@@ -212,10 +212,12 @@ async function workspacePackages(): Promise<InstalledPackage[]> {
         w.settings
       );
       // `health.drifted` is the rule (`isTemplateDrifted` = `packageHasUpdate`)
-      // OR a last apply that did not finish, which the same apply finishes.
+      // OR a last apply that did not finish, which the same apply finishes. One
+      // that stopped before its record was written says so at any version.
       const unfinished =
         health.drifted &&
-        !packageHasUpdate(health.installedVersion, health.latestVersion);
+        (state?.state === "layer-2-not-run" ||
+          !packageHasUpdate(health.installedVersion, health.latestVersion));
       const v = unfinished
         ? { hasUpdate: true, reason: UNFINISHED }
         : verdict(
@@ -266,11 +268,13 @@ async function workspacePackages(): Promise<InstalledPackage[]> {
         name: names.get(overlay.slug) ?? overlay.slug,
         installedVersion: health.installedVersion,
         latestVersion: health.latestVersion,
-        ...verdict(
-          health.installedVersion,
-          health.latestVersion,
-          lifecycleReason(health.lifecycle, health.replacedBy)
-        ),
+        ...(overlay.started && health.latestVersion
+          ? { hasUpdate: true, reason: UNFINISHED, unfinished: true }
+          : verdict(
+              health.installedVersion,
+              health.latestVersion,
+              lifecycleReason(health.lifecycle, health.replacedBy)
+            )),
         workspaceIds: [w.id],
         containerIds: [],
         rows: [],

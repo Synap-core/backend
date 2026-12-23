@@ -46,7 +46,8 @@ const h = vi.hoisted(() => ({
   /** The catalog's template: layer 1, and layer 2's playbooks. */
   template: {} as Record<string, unknown>,
   playbooks: undefined as undefined | Array<Record<string, unknown>>,
-  installFails: false,
+  /** True, or the one space whose apply throws. */
+  installFails: false as boolean | string,
   /** The catalog's definition of a capability; null = the real read. */
   capability: null as null | Record<string, unknown>,
   /** What the repositories announced on the event bus. */
@@ -130,7 +131,8 @@ vi.mock("../../routers/workspaces.js", () => ({
     _ctx: unknown,
     input: { slug: string; workspaceId?: string }
   ) => {
-    if (h.installFails) throw new Error("the template could not be applied");
+    if (h.installFails === true || h.installFails === input.workspaceId)
+      throw new Error("the template could not be applied");
     h.installCalls.push(input);
     return { warning: null };
   },
@@ -1028,6 +1030,53 @@ describe("an agent key's whole-package update is filed for the person", () => {
     expect(h.reconciled).toEqual([[CAP_GMAIL]]);
     expect(h.pendingProposals).toEqual([]);
     expect(h.filed).toEqual([]);
+  });
+});
+
+describe("an update that stopped", () => {
+  const packOnTwo = () =>
+    q(
+      `update workspaces set settings = jsonb_set(settings, '{template,packs}', '[{"slug":"business-model","version":"h-p1","installedAt":""}]'::jsonb) where id = any($1)`,
+      [[WS_BRAND, WS_OPS]]
+    );
+  const standing = async (slug: string) =>
+    (await listInstalledPackages()).find((p) => p.slug === slug)!;
+
+  it("one space that fails does not stop the spaces after it, and the person is told how many", async () => {
+    await packOnTwo();
+    const spaces = (await standing("business-model")).workspaceIds;
+    expect(spaces).toHaveLength(2);
+    const apply = () =>
+      applyPackageUpdate(person(), {
+        slug: "business-model",
+        expectedVersion: "h-p2",
+        choices: {},
+      });
+    h.installFails = spaces[0]!;
+    expect(await apply()).toMatchObject({
+      status: "applied",
+      warning: expect.stringMatching(/stopped half way on 1 of 2 spaces/),
+    });
+    expect(h.installCalls.map((c) => c.workspaceId)).toEqual([spaces[1]]);
+    // None of them: the reason itself, as before.
+    h.installFails = true;
+    await expect(apply()).rejects.toThrow(/could not be applied/);
+  });
+
+  it("the list says so: a space's own template, and an extension", async () => {
+    await packOnTwo();
+    expect((await standing("brand-library")).reason).toBeUndefined();
+    expect((await standing("business-model")).reason).toBeUndefined();
+    await q(
+      `update workspaces set settings = jsonb_set(jsonb_set(settings, '{template,state}', '"layer-2-not-run"'), '{template,packs,0,started}', 'true') where id = $1`,
+      [WS_BRAND]
+    );
+    for (const slug of ["brand-library", "business-model"])
+      expect(await standing(slug), slug).toMatchObject({
+        hasUpdate: true,
+        unfinished: true,
+        reason: expect.stringMatching(/stopped half way\. Accept it again/),
+      });
   });
 });
 

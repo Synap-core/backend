@@ -263,7 +263,8 @@ export async function previewSpaceTemplateUpdate(input: {
       automations: layerTwo.automations,
     });
     const playbooks = await withSureFormerNames(layerTwo.playbooks ?? []);
-    const { automations } = await withLivePlaybookNames(layerTwo, {
+    // By the names the space gives the playbooks, as the apply reads them.
+    const live = await withLivePlaybookNames(layerTwo, {
       workspaceId: input.workspaceId,
       packageSlug: input.slug,
       playbooks,
@@ -281,7 +282,7 @@ export async function previewSpaceTemplateUpdate(input: {
       ...(await automationChanges(
         input.workspaceId,
         input.slug,
-        automations ?? [],
+        live.automations ?? [],
         playbooks
       )),
       capabilitiesRemoved: capabilities?.removed ?? [],
@@ -293,7 +294,8 @@ export async function previewSpaceTemplateUpdate(input: {
         field: name.property(l.profile, l.property),
       })),
       alsoChanged: report.alsoChanged,
-      layerTwo: await layerTwoLines(layers.layerTwo, input),
+      notAdded: report.notAdded,
+      layerTwo: await layerTwoLines(live, input),
       ...(await playbookChanges(
         input.workspaceId,
         playbooks,

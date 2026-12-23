@@ -449,9 +449,11 @@ export async function applyLayerOne(
         "template apply: plan answered create for an existing space"
       );
 
-    // resync — additive, never destructive. Leave "failed" first (the
-    // finisher never overwrites it); a layer 2 that throws again re-marks it.
-    if (action.reopen) await reopenFailedLayerTwo(workspaceId, userId, version);
+    // resync — additive, never destructive. Recorded as unfinished before the
+    // first write: one that stops half way is offered again, and says so. It
+    // also leaves "failed", which the finisher never overwrites; a layer 2 that
+    // throws again re-marks it.
+    await reopenFailedLayerTwo(workspaceId, userId, version);
     const resyncDefinition = (resolved?.workspaceDefinition ??
       definition) as WorkspaceDefinitionInput;
     let report: ReconcileReport;

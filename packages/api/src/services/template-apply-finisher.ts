@@ -357,7 +357,7 @@ async function finishTemplateApplyOutcome(
         !!current?.packs?.some((p) => p.slug === pendingPack.slug);
       const pack =
         pendingPack && packHeld
-          ? { slug: pendingPack.slug, version: undefined }
+          ? { slug: pendingPack.slug, version: undefined, started: false }
           : pendingPack;
       if (versionHeld || packHeld) held = hold!;
       versionWasHeld = versionHeld;
@@ -384,7 +384,16 @@ async function finishTemplateApplyOutcome(
       if (input.overlay)
         return converged && pack
           ? { packs: withPack(current?.packs, pack, now), ...holdRecord }
-          : null;
+          : // It ended, and what is left waits on the person: not "stopped".
+            pack && landed.failures.length === 0 && needsSetup.length === 0
+            ? {
+                packs: withPack(
+                  current?.packs,
+                  { slug: pack.slug, started: false },
+                  now
+                ),
+              }
+            : null;
       if (converged) {
         // A space another door is still building stays "building" unless
         // this apply built it.

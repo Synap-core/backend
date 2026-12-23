@@ -39,6 +39,7 @@
  */
 
 import { TRPCError } from "@trpc/server";
+import { createLogger } from "@synap-core/core";
 import {
   sql,
   dataChangeConsent,
@@ -79,6 +80,8 @@ type WholeInput = Pick<
 
 /** The door name an agent's space update is filed under (`data.via`). */
 export const PACKAGE_UPDATES_VIA = "package-updates.apply";
+
+const logger = createLogger({ module: "package-updates-apply" });
 
 /** The data changes a space update runs first, with the person's consent. */
 async function runAgreedDataChanges(
@@ -255,18 +258,34 @@ export async function applyWholeUpdateAsPerson(
     // imports services that import this module's neighbours.
     const { installTemplateFromCatalog } =
       await import("../../routers/workspaces.js");
+    const stopped: unknown[] = [];
     for (const workspaceId of pkg.workspaceIds) {
-      const reply = await installTemplateFromCatalog(
-        { userId, agentUserId: null },
-        {
-          slug: pkg.slug,
-          workspaceId,
-          itemChoicesMade:
-            input.acceptItems !== undefined && shown(workspaceId),
-        }
-      );
-      if (reply.warning) warnings.push(reply.warning);
+      try {
+        const reply = await installTemplateFromCatalog(
+          { userId, agentUserId: null },
+          {
+            slug: pkg.slug,
+            workspaceId,
+            itemChoicesMade:
+              input.acceptItems !== undefined && shown(workspaceId),
+          }
+        );
+        if (reply.warning) warnings.push(reply.warning);
+      } catch (err) {
+        // The spaces after it still get theirs. It stays offered.
+        stopped.push(err);
+        logger.warn(
+          { err, slug: pkg.slug, workspaceId },
+          "package updates: the update of one space stopped"
+        );
+      }
     }
+    if (stopped.length === pkg.workspaceIds.length && stopped.length > 0)
+      throw stopped[0];
+    if (stopped.length > 0)
+      warnings.push(
+        `The update stopped half way on ${stopped.length} of ${pkg.workspaceIds.length} spaces. Accept it again to finish them.`
+      );
   } else if (pkg.kind === "capability") {
     // Compared before the first write: a ticked line must still be offered.
     const ticked = new Set(input.acceptItems);

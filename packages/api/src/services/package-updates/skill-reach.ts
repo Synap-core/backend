@@ -90,7 +90,7 @@ interface CapabilityRef {
   containerIds: readonly string[];
 }
 
-async function catalogDefinition(slug: string) {
+export async function catalogCapability(slug: string) {
   // The install doors import the template apply, which imports this module.
   const { lookupCatalogEntry, resolveCatalogDefinition } =
     await import("../capabilities/marketplace-install.js");
@@ -130,7 +130,7 @@ export async function readSkillReach(
       (s) => (s.scope ?? "pod") !== "pod" || !!s.agentTypes?.length
     );
     if (narrow.length === 0) continue;
-    const definition = ref.definition ?? (await catalogDefinition(ref.slug));
+    const definition = ref.definition ?? (await catalogCapability(ref.slug));
     if (!definition)
       throw new Error(`The catalog has no definition of "${ref.slug}" now`);
     const def = (definition.capability ?? definition) as {

@@ -43,6 +43,9 @@ export const templateItemKey = {
   field: (kind: string, field: string) => `field:${kind}.${field}`,
   state: (kind: string, field: string, state: string) =>
     `state:${kind}.${field}.${state}`,
+  /** The template's new label of a state the person called otherwise. */
+  label: (kind: string, field: string, state: string) =>
+    `label:${kind}.${field}.${state}`,
   view: (name: string) => `view:${name}`,
   document: (slug: string) => `document:${slug}`,
   link: (link: string) => `link:${link}`,
@@ -80,7 +83,15 @@ export type TemplateItemLeft =
 export interface TemplateItemsSeen {
   held: Record<string, string>;
   added: Record<string, string>;
-  left: Record<string, { why: TemplateItemLeft; label: string }>;
+  left: Record<
+    string,
+    {
+      why: TemplateItemLeft;
+      label: string;
+      /** A label only (`label:`): what the state is called here. */
+      now?: string;
+    }
+  >;
   /** The template's views and the names it gave them before. */
   views: ReadonlyArray<{ name: string; formerNames: readonly string[] }>;
 }
@@ -183,8 +194,11 @@ export async function answerTemplateItems(
     // the record does not list is new.
     if (Object.keys(input.left).some((k) => k.startsWith("automation:")))
       given[AUTOMATIONS_LISTED] = "";
-    for (const [key, { why }] of Object.entries(input.left)) {
+    for (const [key, { why, now }] of Object.entries(input.left)) {
       const yes = input.ticked(key);
+      // From here on the label reads as the template's own: the pass takes it.
+      if (yes && now && key.startsWith("label:"))
+        given[key.replace("label:", "state:")] = now;
       if (why === "access" && yes) given[accessKey(key)] = "";
       if (why === "removed" && yes) delete given[key];
       if (why === "unsure") {
@@ -213,6 +227,7 @@ export function templateWaits(
     .filter(
       ([key, { why }]) =>
         why !== "removed" &&
+        why !== "edited" &&
         !declined.includes(templateItemChoiceId(report.workspaceId, key))
     )
     .map(([, { label }]) => label);

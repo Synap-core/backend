@@ -69,6 +69,8 @@ export interface LeftItem {
   label: string;
   /** An automation the space holds: a yes lets the template replace it. */
   rowId?: string;
+  /** A state's label: what it is called here. */
+  now?: string;
   /** They were asked before and left it. */
   declined: boolean;
 }
@@ -130,15 +132,21 @@ async function readLeftItems(
     }
   }
   return {
-    left: Object.entries(items.left).map(([key, { why, label }]) => ({
+    left: Object.entries(items.left).map(([key, { why, label, now }]) => ({
       id: idOf(key),
       key,
       why,
       label,
       declined: declined.has(idOf(key)),
       ...(rowOf.has(key) ? { rowId: rowOf.get(key) } : {}),
+      ...(now ? { now } : {}),
     })),
-    settled: Object.keys(here).map(idOf),
+    // A state that is there has its label too, once a yes took it.
+    settled: Object.keys(here).flatMap((key) =>
+      key.startsWith("state:")
+        ? [idOf(key), idOf(key.replace("state:", "label:"))]
+        : [idOf(key)]
+    ),
     declined,
   };
 }
