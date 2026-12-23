@@ -321,10 +321,6 @@ const OWE_ONLY_TRANSACTIONS: Record<string, { count: number; why: string }> = {
     count: 1,
     why: "an agent run report: the run's one events row IS the record",
   },
-  "packages/api/src/services/focus-sessions/needs-you-raised.ts": {
-    count: 1,
-    why: "a room question: the message is already written and no message writer hands out its transaction",
-  },
   "packages/api/src/utils/nudge-fact.ts": {
     count: 1,
     why: "a nudge that wrote no message (notification or outside connector): a record of an outside action, owed after the send",

@@ -8,9 +8,8 @@
  * session waiting on them simply stalled. The fix is ONE producer,
  * `notifySessionNeedsYou` (`services/focus-sessions/notify-needs-you.ts`).
  * A door added tomorrow that hands work over without it re-opens the silence.
- * Since B4 a door OWES the fact (`oweSessionNeedsYou`, or
- * `raiseSessionNeedsYouAfterCommit`, `needs-you-raised.ts`) and only its
- * reactor calls the producer (`needs-you-notify-one-door.tripwire.test.ts`).
+ * Since B4 a door OWES the fact (`oweSessionNeedsYou`,
+ * `needs-you-raised.ts`) and only its reactor calls the producer (`needs-you-notify-one-door.tripwire.test.ts`).
  *
  * THE SET IS DERIVED, never hand-listed: a door is any non-test source file
  * under `src/` whose (comment-stripped) code does one of:
@@ -46,8 +45,7 @@ const API_SRC = join(__dirname, "..");
 
 const HANDOFF =
   /(?<!function\s)\b(stampBlocked|applyOutputMutations|mergeExpectedOutputs|sanitizeDeclaredOutputs|guidanceForBlockedSlots|paramOwedSlots|instantiateSession|instantiateSessionRow)\s*\(|^\s*owner:\s*"human"(?!\s*\|)/m;
-const NOTIFY =
-  /(?<!function\s)\b(oweSessionNeedsYou|raiseSessionNeedsYouAfterCommit)\s*\(/;
+const NOTIFY = /(?<!function\s)\boweSessionNeedsYou\s*\(/;
 
 /** Files that hand slots to the person but deliberately do NOT notify. */
 const EXEMPT: Record<string, string> = {

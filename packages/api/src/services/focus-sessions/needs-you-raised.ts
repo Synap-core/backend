@@ -21,15 +21,12 @@ import {
   type Reactor,
 } from "@synap/events";
 import type { ExpectedOutput } from "@synap/playbooks";
-import { createLogger } from "@synap-core/core";
 import {
   FOCUS_SESSION_NEEDS_YOU_RAISE_ACTION,
   FOCUS_SESSION_SUBJECT_TYPE,
 } from "./lifecycle-events.js";
 import { newlyOwedSlots, notifySessionNeedsYou } from "./notify-needs-you.js";
 import { normalizeExpectedLabel } from "./satisfy-expected-output.js";
-
-const logger = createLogger({ module: "needs-you-raised" });
 
 export type SessionNeedsYouInput = Omit<
   Parameters<typeof notifySessionNeedsYou>[0],
@@ -112,27 +109,6 @@ export async function dispatchNeedsYou(
   owed: OwedEvent | null | undefined
 ): Promise<void> {
   if (owed) await dispatchOwed(owed);
-}
-
-/**
- * For a room question ONLY: its message is already written, and no message
- * writer hands out its transaction. The fact is durable from here, but a crash
- * between that commit and this call loses it (named in the owe-only ledger).
- * Never throws.
- */
-export async function raiseSessionNeedsYouAfterCommit(
-  p: SessionNeedsYouInput
-): Promise<void> {
-  try {
-    await dispatchNeedsYou(
-      await db.transaction((tx) => oweSessionNeedsYou(tx, p))
-    );
-  } catch (err) {
-    logger.error(
-      { err, sessionId: p.sessionId },
-      "session.needs_you could not be owed: the person is not told"
-    );
-  }
 }
 
 interface NeedsYouRaised {

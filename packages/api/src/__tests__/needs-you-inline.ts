@@ -24,7 +24,6 @@ export function needsYouInline() {
     dispatchNeedsYou: async (owed?: { p: SessionNeedsYouInput } | null) => {
       if (owed) await tell(owed.p);
     },
-    raiseSessionNeedsYouAfterCommit: tell,
     registerSessionNeedsYouReactor: () => undefined,
   };
 }
