@@ -510,7 +510,11 @@ export async function applyTemplate(
   );
   const finish = async (rest: FinishInput) => {
     const waiting =
-      input.itemChoicesMade || outcome === "unchanged" || !identity.packageSlug
+      input.itemChoicesMade ||
+      outcome === "unchanged" ||
+      // Just made: it has everything, and nothing of a person's.
+      outcome === "created" ||
+      !identity.packageSlug
         ? []
         : itemsWaiting(
             await readTemplateItems({

@@ -124,6 +124,8 @@ async function space(packageSlug: string, subtype: string): Promise<string> {
         packageSlug,
         workspaceSubtype: subtype,
         workspaceVisibility: "private",
+        // Known to the pod: what its template adds from here on is new.
+        templateGiven: { [packageSlug]: { given: {}, unsure: [] } },
       }),
     ]
   );
@@ -176,19 +178,19 @@ describe("boot pass: a space whose own template is an overlay", () => {
     });
   });
 
-  it("still gets the overlay's kinds and views (the pass is not skipped)", async () => {
+  it("still gets the overlay's new kinds (the pass is not skipped); its views wait", async () => {
     expect(
       await q(`select slug from profiles where slug = 'circle'`)
     ).toHaveLength(1);
     expect(
       await q(`select name from views where workspace_id = $1`, [attached])
-    ).toEqual([{ name: "Circles" }]);
+    ).toEqual([]);
   });
 
-  it("a normal template still converges its subtype and visibility", async () => {
+  it("a normal template's subtype and visibility wait for a yes too", async () => {
     expect(await settingsOf(normal)).toMatchObject({
-      workspaceSubtype: "crm",
-      workspaceVisibility: "pod_visible",
+      workspaceSubtype: "old-crm",
+      workspaceVisibility: "private",
     });
   });
 });

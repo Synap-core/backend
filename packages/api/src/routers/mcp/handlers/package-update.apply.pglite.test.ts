@@ -474,9 +474,12 @@ describe("an agent updates an installed space through synap_apply_package_update
       via: "package-updates.apply",
       packageSlug: slug,
     });
-    // Nothing applied: only the dry run reconciled, the stamp and the
-    // automation are as they were.
-    expect(h.reconciles).toEqual([{ dryRun: true, workspaceId: ws }]);
+    // Nothing applied: only dry runs reconciled (the lines, the boxes), the
+    // stamp and the automation are as they were.
+    expect(h.reconciles.length).toBeGreaterThan(0);
+    expect(h.reconciles).toEqual(
+      h.reconciles.map(() => ({ dryRun: true, workspaceId: ws }))
+    );
     expect(await stampOf(ws)).toBe("h-v1");
     const { rows: autos } = await q<{ status: string; description: string }>(
       `select status, description from automations where workspace_id = $1`,
