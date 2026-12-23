@@ -146,6 +146,9 @@ importers:
       '@synap/jobs':
         specifier: workspace:*
         version: link:../../packages/jobs
+      '@synap/shared-utils':
+        specifier: workspace:*
+        version: link:../../packages/shared-utils
       '@trpc/server':
         specifier: ^11.16.0
         version: 11.17.0(typescript@5.9.3)

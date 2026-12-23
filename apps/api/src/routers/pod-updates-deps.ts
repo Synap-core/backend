@@ -9,6 +9,7 @@ import { authMiddleware } from "@synap/auth";
 import { refuseGuestSession } from "@synap/api";
 import { drizzleSql, eq, getDb, readControlPlaneLink } from "@synap/database";
 import { podSettings } from "@synap/database/schema";
+import { isLabPod } from "@synap/shared-utils";
 import { createLogger } from "@synap-core/core";
 import {
   readHostAutoUpdate,
@@ -68,6 +69,7 @@ export const podUpdatesDeps: PodUpdatesDeps = {
     (await findAccountByIdentity(identityId))?.userId ?? null,
   isPodAdmin,
   readSettingsRaw: readPodUpdateSettingsRaw,
+  lab: isLabPod(),
   writeSettings: writePodUpdateSettings,
   readLastUpdate: () => readLastUpdate(),
   readHostAutoUpdate: () => readHostAutoUpdate(),

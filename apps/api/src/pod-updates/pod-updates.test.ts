@@ -53,6 +53,29 @@ describe("U3 default — auto-update is ON (founder decision)", () => {
     });
   });
 
+  // Catches: a lab reported (to pod admin and the CP) as stable.
+  it("a lab that never chose resolves to fast, not explicit", () => {
+    expect(resolvePodUpdateSettings(undefined, { lab: true })).toEqual({
+      auto: true,
+      channel: "fast",
+      explicit: false,
+    });
+  });
+
+  // Catches: the lab default overriding what the owner chose.
+  it("a lab whose owner chose stable stays stable", () => {
+    expect(
+      resolvePodUpdateSettings({ channel: "stable" }, { lab: true })
+    ).toEqual({ auto: true, channel: "stable", explicit: true });
+  });
+
+  // Catches: fast becoming the default of a client pod.
+  it("a non-lab that never chose stays stable", () => {
+    expect(resolvePodUpdateSettings(undefined, { lab: false }).channel).toBe(
+      "stable"
+    );
+  });
+
   // Catches: a string "false" from a hand-edited row silently becoming truthy.
   it("malformed stored fields fall back per field", () => {
     expect(

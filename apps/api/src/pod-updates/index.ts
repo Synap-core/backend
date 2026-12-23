@@ -18,7 +18,8 @@
  * owner chose it (`explicit`); a pod nobody configured follows the default,
  * auto on (heal turns the timer on; founder, 21 Dec 2026). What the host then does comes back in `state/auto-update.json`
  * (`readHostAutoUpdate`). `SYNAP_UPDATE_CHANNEL` in deploy/.env stays the
- * default for an operator typing a bare `synap update`.
+ * default for an operator typing a bare `synap update`. A lab pod's default
+ * channel is fast (founder, 23 Dec 2026).
  */
 
 import { createHash, randomUUID } from "node:crypto";
@@ -52,9 +53,11 @@ export function isUpdateChannel(value: unknown): value is UpdateChannel {
  * `explicit` says whether the OWNER chose it (a stored, valid value) or it is
  * the default — the CP uses it to log when it overwrites a legacy CP-side
  * choice with a pod default. A malformed stored field falls back per field.
+ * `lab` (`isLabPod()`) only moves the default channel to fast.
  */
 export function resolvePodUpdateSettings(
-  raw: unknown
+  raw: unknown,
+  { lab }: { lab: boolean } = { lab: false }
 ): PodUpdateSettings & { explicit: boolean } {
   const obj =
     raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
@@ -64,7 +67,9 @@ export function resolvePodUpdateSettings(
     auto: hasAuto ? (obj.auto as boolean) : DEFAULT_POD_UPDATE_SETTINGS.auto,
     channel: hasChannel
       ? (obj.channel as UpdateChannel)
-      : DEFAULT_POD_UPDATE_SETTINGS.channel,
+      : lab
+        ? "fast"
+        : DEFAULT_POD_UPDATE_SETTINGS.channel,
     explicit: hasAuto || hasChannel,
   };
 }
@@ -191,11 +196,14 @@ export async function writeHostUpdateSetting(
  */
 export async function reconcileHostUpdateSetting(deps: {
   readSettingsRaw: () => Promise<unknown>;
+  lab?: boolean;
   dir?: string;
   fs?: HostSettingFs;
   now?: Date;
 }): Promise<"written" | "unchanged"> {
-  const setting = resolvePodUpdateSettings(await deps.readSettingsRaw());
+  const setting = resolvePodUpdateSettings(await deps.readSettingsRaw(), {
+    lab: deps.lab ?? false,
+  });
   const dir = deps.dir ?? UPDATE_SETTING_DIR;
   const fs = deps.fs ?? hostSettingFs;
   const current = await fs
@@ -486,6 +494,7 @@ export async function buildPodUpdatesStatus(deps: {
   readSettingsRaw: () => Promise<unknown>;
   readLastUpdate: () => Promise<LastUpdateRead>;
   readHostAutoUpdate: () => Promise<HostAutoUpdateRead>;
+  lab?: boolean;
 }): Promise<PodUpdatesStatus> {
   const [settingsResult, lastUpdate, host] = await Promise.all([
     deps.readSettingsRaw().then(
@@ -503,7 +512,7 @@ export async function buildPodUpdatesStatus(deps: {
   ]);
   return {
     settings: settingsResult.ok
-      ? resolvePodUpdateSettings(settingsResult.raw)
+      ? resolvePodUpdateSettings(settingsResult.raw, { lab: deps.lab ?? false })
       : null,
     settingsRead: settingsResult.ok ? "ok" : "failed",
     lastUpdate,

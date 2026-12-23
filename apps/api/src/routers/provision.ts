@@ -62,6 +62,7 @@ import {
 } from "@synap/database/schema";
 
 import { courierStatus } from "@synap/auth";
+import { isLabPod } from "@synap/shared-utils";
 import {
   buildPodUpdatesStatus,
   isUpdateChannel,
@@ -1145,6 +1146,7 @@ provisionRouter.get("/status", async (c) => {
       // effective policy and where each value came from).
       updates: await buildPodUpdatesStatus({
         readSettingsRaw: readPodUpdateSettingsRaw,
+        lab: isLabPod(),
         readLastUpdate: () => readLastUpdate(),
         readHostAutoUpdate: () => readHostAutoUpdate(),
       }),
