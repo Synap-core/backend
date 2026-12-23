@@ -1757,7 +1757,7 @@ export async function runFrameReadOp(
       return readAsPage(viewerCtx, {
         documentId,
         op: required(op, "an op", str(p.op)),
-        params: pageReadParams(str(p.params)),
+        params: str(p.params) ? JSON.parse(str(p.params)!) : {},
       });
     }
     default: {
