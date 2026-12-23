@@ -29,7 +29,7 @@ import { AccessContext } from "../../../access/index.js";
 import { needsYouRole } from "../../../notifications/registry.js";
 import { listDraftAskSlots } from "../../focus-sessions/draft-asks.js";
 import { listOpenAccessRequestRows } from "../../access-requests/requests.js";
-import { sessionIdsBlockingOpenPr } from "../../dev-loop/open-pr-blocking.js";
+import { readBlockingOpenPr } from "../../focus-sessions/owed-outputs.js";
 import { listUnfinishedCaptures } from "../../intake/capture-room.js";
 import { listSessionsAwaitingReview } from "../../projects/project-needs-you.js";
 import {
@@ -147,7 +147,7 @@ const COMPUTE: Record<PersonFamily, (userId: string) => Promise<Computed>> = {
     );
     const [clusterSessions, openPrSessionIds] = await Promise.all([
       readClusterSessions(groups, reader),
-      sessionIdsBlockingOpenPr(reader, sessionIds),
+      readBlockingOpenPr(userId, sessionIds, reader.roster),
     ]);
     return {
       signals: unionNeedsYou({

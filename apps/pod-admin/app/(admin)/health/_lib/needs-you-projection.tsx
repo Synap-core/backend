@@ -61,7 +61,7 @@ export function NeedsYouProjectionCard() {
     body = (
       <div className="flex flex-col gap-1">
         <div className="flex min-h-12 items-center gap-3">
-          <span className="min-w-0 flex-1 text-[13px] text-foreground/80">
+          <span className="min-w-0 flex-1 type-caption text-foreground/80">
             {t(enabled ? "needsYou.on" : "needsYou.off")}
           </span>
           <Switch
@@ -73,7 +73,7 @@ export function NeedsYouProjectionCard() {
           />
         </div>
         {lastRun && (
-          <p className="text-[12px] text-foreground/65">
+          <p className="type-meta text-foreground/65">
             {t("needsYou.lastRun", {
               time: formatDateTime(lastRun.at, Date.now(), { locale }),
               count: lastRun.differences,
