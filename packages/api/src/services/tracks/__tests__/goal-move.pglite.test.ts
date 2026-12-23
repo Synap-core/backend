@@ -392,6 +392,7 @@ describe("what a move would change", () => {
         others: 3,
         ownersWithoutAccess: 1,
       },
+      subSessions: { total: 0, open: 0, notVisible: 0 },
       cut: { parentGoals: [{ id: parent, name: "Parent" }], mainGoal: true },
       checksOnOldProject: [
         { goalId: root, key: "ten", statement: "Ten notes" },
@@ -401,7 +402,8 @@ describe("what a move would change", () => {
       recordsFiled: { total: 4, notVisible: 1 },
       homeSurfaces: 1,
       people: { lose: 1, gain: 1 },
-      blockers: [],
+      // One of those sessions is of someone who cannot see the new project.
+      blockers: [{ kind: "session_owners_without_access", people: 1 }],
       leftOut: [GOAL_MOVE_BLOCKS_LEFT_OUT],
     });
     expect(seen.subGoals.map((g) => g.id).sort()).toEqual([child, leaf].sort());
@@ -443,6 +445,66 @@ describe("what a move would change", () => {
       recordsFiled: { total: 0, notVisible: 0 },
       blockers: [],
     });
+  });
+});
+
+describe("sub-sessions and internal rows", () => {
+  it("sub-sessions filed in no goal are their own line; one placed elsewhere stays", async () => {
+    const root = await goal("Subs");
+    const parent = await session(root);
+    const sub = async (of: string, trackId: string | null, userId = U) => {
+      const id = randomUUID();
+      await q(
+        `insert into focus_sessions (id, user_id, project_id, track_id, status, goal) values ($1,$2,$3,$4,'active','g')`,
+        [id, userId, FROM, trackId]
+      );
+      await link(["session", id], "spawned_from", ["session", of]);
+      return id;
+    };
+    const first = await sub(parent, null);
+    await sub(first, null, V);
+    await sub(parent, await goal("Elsewhere"));
+    const seen = await preview(root);
+    expect(seen.sessions.total).toBe(1);
+    expect(seen.subSessions).toEqual({ total: 2, open: 2, notVisible: 1 });
+  });
+
+  it("a probe's session is not counted, nor its request", async () => {
+    const root = await goal("Probe");
+    const internal = await session(root);
+    await q(
+      `update focus_sessions set metadata = '{"probe":true}'::jsonb where id = $1`,
+      [internal]
+    );
+    await request("entity", randomUUID(), { sessionId: internal });
+    const seen = await preview(root);
+    expect(seen.sessions.total).toBe(0);
+    expect(seen.pendingRequests.total).toBe(0);
+  });
+
+  it("a key bound to one space opens the workers and requests of that space only", async () => {
+    const root = await goal("Bound");
+    await worker(root, OLD_SPACE);
+    await worker(root, CUT_SPACE);
+    for (const space of [OLD_SPACE, CUT_SPACE]) {
+      await request("track", root);
+      await q(
+        `update proposals set workspace_id = $1 where target_id = $2 and workspace_id is null`,
+        [space, root]
+      );
+    }
+    const counts = async (keyWorkspaceId?: string) => {
+      const seen = await tracksRouter
+        .createCaller({
+          authenticated: true,
+          userId: U,
+          keyWorkspaceId,
+        } as never)
+        .movePreview({ id: root, toProjectId: TO });
+      return [seen.workers.notVisible, seen.pendingRequests.notVisible];
+    };
+    expect(await counts()).toEqual([0, 0]);
+    expect(await counts(OLD_SPACE)).toEqual([1, 1]);
   });
 });
 

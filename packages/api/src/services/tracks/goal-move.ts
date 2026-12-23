@@ -46,7 +46,6 @@ import {
 import {
   LIVE_PROJECT_TRACK_STATUSES,
   ProposalStatus,
-  type ProjectTrack,
 } from "@synap/database/schema";
 import { OPEN_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
 import { AccessContext, scopedDb } from "../../access/index.js";
@@ -57,13 +56,13 @@ import {
   sessionReadableWhere,
 } from "../../access/session-visibility.js";
 import { BELONGS_TO_PROJECT } from "../../utils/project-scope.js";
-import { pillarStillUsedSql } from "../links/dependency-links.js";
 import { hydrateUsedWorkspaces } from "../../utils/project-workspace.js";
-import { countGoalWorkers, listEnabledWorkers } from "../playbooks/workers.js";
+import { listWorkerViewsInReach } from "../playbooks/workers.js";
 import { visibleProposalIds } from "../../utils/proposal-visibility.js";
 import { callerPrincipal } from "../surfaces/frame-read.js";
 import { mayEditProject } from "../projects/project-parent.js";
 import { readGoalCriteria } from "./goal-content.js";
+import { inGoals, planGoalMove } from "./goal-move-plan.js";
 import { loadTrackForWrite, type TrackActor } from "./tracks-service.js";
 
 export const GOAL_MOVE_SAME_PROJECT_ERROR =
@@ -114,7 +113,9 @@ export type GoalMoveBlocker =
   /** A live goal of the new project holds the name: rename one first. */
   | { kind: "name_taken"; goal: Named }
   /** People with a seat on a moved goal who cannot see the new project. */
-  | { kind: "seats_without_access"; people: number };
+  | { kind: "seats_without_access"; people: number }
+  /** People whose sessions would move to a project they cannot see. */
+  | { kind: "session_owners_without_access"; people: number };
 
 export interface GoalMovePreview {
   goal: Named;
@@ -132,6 +133,11 @@ export interface GoalMovePreview {
     /** The people they belong to who cannot see the new project. */
     ownersWithoutAccess: number;
   };
+  /**
+   * Sub-sessions of those sessions that sit in the project, in no goal: they
+   * follow their parent.
+   */
+  subSessions: GoalMoveCount & { open: number };
   cut: {
     /** Goals that stay in the old project and that a moved goal serves. */
     parentGoals: Named[];
@@ -160,41 +166,17 @@ export interface GoalMovePreview {
   blockers: GoalMoveBlocker[];
   /** What this answer does not cover, in words. */
   leftOut: string[];
+  /**
+   * What would move and where, as one opaque value: the move takes it back,
+   * and is refused when it is no longer true (`goal-move-plan.ts`).
+   */
+  fingerprint: string;
 }
 
 const count = drizzleSql<number>`count(*)::int`;
 
-/** The goal and every goal of its project that serves it, at any depth. */
-async function movedGoals(root: ProjectTrack): Promise<ProjectTrack[]> {
-  const found = new Map([[root.id, root]]);
-  let frontier = [root.id];
-  while (frontier.length > 0) {
-    const rows = await db
-      .select({ goal: projectTracks })
-      .from(links)
-      .innerJoin(
-        projectTracks,
-        eq(projectTracks.id, uuidFromTextSql(drizzleSql`${links.fromId}`))
-      )
-      .where(
-        and(
-          liveLinkWhere(),
-          eq(links.linkType, "serves"),
-          eq(links.fromType, "track"),
-          eq(links.toType, "track"),
-          inArray(links.toId, frontier),
-          eq(projectTracks.projectId, root.projectId)
-        )
-      );
-    frontier = [];
-    for (const { goal } of rows) {
-      if (found.has(goal.id)) continue;
-      found.set(goal.id, goal as ProjectTrack);
-      frontier.push(goal.id);
-    }
-  }
-  return [...found.values()];
-}
+/** A session a probe key made is internal: it moves, and is not counted. */
+const notProbeSession = drizzleSql`coalesce((${focusSessions.metadata}->>'probe')::boolean, false) = false`;
 
 /** Which of `projectIds` this person can see: their own reach, no key's. */
 async function seenBy(
@@ -240,7 +222,6 @@ export async function previewGoalMove(input: {
     .select({
       id: projects.id,
       name: projects.name,
-      mainGoalId: projects.mainGoalId,
     })
     .from(projects)
     .where(
@@ -270,8 +251,17 @@ export async function previewGoalMove(input: {
     });
   }
 
-  const moved = await movedGoals(track);
-  const ids = moved.map((g) => g.id);
+  const plan = await planGoalMove(db, {
+    rootId: track.id,
+    goalIds: [track.id],
+    fromId,
+    toId: toProjectId,
+  });
+  const moved = plan.goals;
+  const ids = plan.goalIds;
+  const reader = { userId: actor.userId, roster: rosterReadFor(actor) };
+  // A key bound to one space opens what is in that space only.
+  const boundTo = input.keyWorkspaceId ?? undefined;
   const named = (g: Named): Named => ({ id: g.id, name: g.name });
 
   // Every session of the goals, counted per owner: never loaded.
@@ -282,7 +272,7 @@ export async function previewGoalMove(input: {
       open: drizzleSql<number>`(count(*) filter (where ${inArray(focusSessions.status, [...OPEN_SESSION_STATUSES])}))::int`,
     })
     .from(focusSessions)
-    .where(inArray(focusSessions.trackId, ids))
+    .where(and(inGoals(ids), notProbeSession))
     .groupBy(focusSessions.userId);
   const sum = (rows: typeof sessions, key: "total" | "open") =>
     rows.reduce((n, r) => n + r[key], 0);
@@ -292,13 +282,19 @@ export async function previewGoalMove(input: {
     .from(focusSessions)
     .where(
       and(
-        inArray(focusSessions.trackId, ids),
-        sessionReadableWhere({
-          userId: actor.userId,
-          roster: rosterReadFor(actor),
-        })
+        inGoals(ids),
+        notProbeSession,
+        sessionReadableWhere({ ...reader, lens: boundTo })
       )
     );
+  const [subs] = await db
+    .select({
+      total: count,
+      open: drizzleSql<number>`(count(*) filter (where ${inArray(focusSessions.status, [...OPEN_SESSION_STATUSES])}))::int`,
+      visible: drizzleSql<number>`(count(*) filter (where ${sessionReadableWhere({ ...reader, lens: boundTo })}))::int`,
+    })
+    .from(focusSessions)
+    .where(and(inArray(focusSessions.id, plan.subSessionIds), notProbeSession));
   // An agent's session is its person's. An id that stands for nobody (an agent
   // with no owner) is not the reader's, and not a person who loses access.
   const personOf = await personsOfOwners(db, [
@@ -313,55 +309,14 @@ export async function previewGoalMove(input: {
     ...new Set(othersSessions.map((s) => personOf.get(s.userId))),
   ].filter((id): id is string => !!id);
 
-  const served = await db
+  const cutTo = (toType: "track" | "workspace") => [
+    ...new Set(plan.cuts.filter((c) => c.toType === toType).map((c) => c.toId)),
+  ];
+  const parentGoals = await db
     .select({ id: projectTracks.id, name: projectTracks.name })
-    .from(links)
-    .innerJoin(
-      projectTracks,
-      eq(projectTracks.id, uuidFromTextSql(drizzleSql`${links.toId}`))
-    )
-    .where(
-      and(
-        liveLinkWhere(),
-        eq(links.linkType, "serves"),
-        eq(links.fromType, "track"),
-        eq(links.toType, "track"),
-        inArray(links.fromId, ids),
-        eq(projectTracks.projectId, fromId)
-      )
-    );
-  const parentGoals = new Map(
-    served.filter((g) => !ids.includes(g.id)).map((g) => [g.id, named(g)])
-  );
-
-  const usedByTarget = db
-    .select({ id: links.toId })
-    .from(links)
-    .where(
-      and(
-        liveLinkWhere(),
-        eq(links.linkType, "uses"),
-        eq(links.fromType, "project"),
-        eq(links.fromId, toProjectId),
-        eq(links.toType, "workspace")
-      )
-    );
-  const advanced = await db
-    .selectDistinct({ id: links.toId })
-    .from(links)
-    .where(
-      and(
-        liveLinkWhere(),
-        eq(links.linkType, "advances"),
-        eq(links.fromType, "track"),
-        inArray(links.fromId, ids),
-        eq(links.toType, "workspace"),
-        // A space the old project dropped is no pillar: nothing to cut.
-        pillarStillUsedSql()
-      )
-    );
-  const used = new Set((await usedByTarget).map((r) => r.id));
-  const cutSpaces = advanced.map((r) => r.id).filter((id) => !used.has(id));
+    .from(projectTracks)
+    .where(inArray(projectTracks.id, cutTo("track")));
+  const cutSpaces = cutTo("workspace");
   // Named by the project pages' own reader (the spaces this person sees), for
   // the spaces the calling key reaches: that reader does not know the key.
   const principal = callerPrincipal({
@@ -422,7 +377,12 @@ export async function previewGoalMove(input: {
   const theirSessions = db
     .select({ id: focusSessions.id })
     .from(focusSessions)
-    .where(inArray(focusSessions.trackId, ids));
+    .where(
+      and(
+        or(inGoals(ids), inArray(focusSessions.id, plan.subSessionIds)),
+        notProbeSession
+      )
+    );
   const waiting = and(
     eq(proposals.status, ProposalStatus.PENDING),
     or(
@@ -439,7 +399,13 @@ export async function previewGoalMove(input: {
   const reachedRequests = await db
     .select({ id: proposals.id })
     .from(proposals)
-    .where(and(waiting, scoped.predicate(proposals)));
+    .where(
+      and(
+        waiting,
+        scoped.predicate(proposals),
+        boundTo ? eq(proposals.workspaceId, boundTo) : undefined
+      )
+    );
   const visibleRequests = await visibleProposalIds(
     reachedRequests.map((r) => r.id),
     actor.userId
@@ -480,7 +446,12 @@ export async function previewGoalMove(input: {
                 db
                   .select({ id: drizzleSql<string>`${focusSessions.id}::text` })
                   .from(focusSessions)
-                  .where(inArray(focusSessions.trackId, ids))
+                  .where(
+                    or(
+                      inGoals(ids),
+                      inArray(focusSessions.id, plan.subSessionIds)
+                    )
+                  )
               )
             )
           )
@@ -507,7 +478,13 @@ export async function previewGoalMove(input: {
   const [readableRecords] = await db
     .select({ n: count })
     .from(entities)
-    .where(and(filedHere, scoped.predicate(entities)));
+    .where(
+      and(
+        filedHere,
+        scoped.predicate(entities),
+        boundTo ? eq(entities.workspaceId, boundTo) : undefined
+      )
+    );
   const [surfaces] = await db
     .select({ n: count })
     .from(links)
@@ -519,17 +496,18 @@ export async function previewGoalMove(input: {
         inArray(links.fromId, ids)
       )
     );
-  const workers = await countGoalWorkers(ids);
-  const visibleWorkers = await listEnabledWorkers({
-    userId: actor.userId,
-    trackIds: ids,
-  });
+  const { items: visibleWorkers } = await listWorkerViewsInReach(
+    { userId: actor.userId, trackIds: ids },
+    (workspaceId) => !boundTo || workspaceId === boundTo
+  );
+  const listedWorkers = plan.workers.filter((w) => w.listed).length;
   const unseen = {
     requests: requests!.n - visibleRequests.size,
-    workers: workers - visibleWorkers.length,
+    workers: listedWorkers - visibleWorkers.length,
   };
 
   const seatsWithout = without(seats.map((s) => s.id));
+  const ownersWithout = without(sessionOwners);
   return {
     goal: named(track),
     from: named(from),
@@ -540,19 +518,24 @@ export async function previewGoalMove(input: {
       open: sum(sessions, "open"),
       notVisible: sessionTotal - readableSessions!.n,
       others: sum(othersSessions, "total"),
-      ownersWithoutAccess: without(sessionOwners),
+      ownersWithoutAccess: ownersWithout,
+    },
+    subSessions: {
+      total: subs!.total,
+      open: subs!.open,
+      notVisible: subs!.total - subs!.visible,
     },
     cut: {
-      parentGoals: [...parentGoals.values()],
+      parentGoals,
       spaces: { total: cutSpaces.length, named: cutSpaceNames },
-      mainGoal: from.mainGoalId !== null && ids.includes(from.mainGoalId),
+      mainGoal: plan.mainGoalId !== null,
     },
     checksOnOldProject: moved.flatMap((g) =>
       readGoalCriteria(g.criteria)
         .filter((c) => names(c.check.params, fromId))
         .map((c) => ({ goalId: g.id, key: c.key, statement: c.statement }))
     ),
-    workers: { total: workers, notVisible: unseen.workers },
+    workers: { total: listedWorkers, notVisible: unseen.workers },
     pendingRequests: { total: requests!.n, notVisible: unseen.requests },
     recordsFiled: {
       total: records!.n,
@@ -572,7 +555,16 @@ export async function previewGoalMove(input: {
       ...(seatsWithout > 0
         ? [{ kind: "seats_without_access" as const, people: seatsWithout }]
         : []),
+      ...(ownersWithout > 0
+        ? [
+            {
+              kind: "session_owners_without_access" as const,
+              people: ownersWithout,
+            },
+          ]
+        : []),
     ],
     leftOut: goalMoveLeftOut(unseen),
+    fingerprint: plan.fingerprint,
   };
 }
