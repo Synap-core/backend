@@ -64,6 +64,12 @@ vi.mock("../../utils/profile-schema-write-access.js", () => ({
 vi.mock("@synap/database", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/database")>()),
   getDb: vi.fn(async () => ({})),
+  // No stored kind under the exact slug: this suite has no database behind it.
+  ProfileRepository: class {
+    async getBySlug() {
+      return undefined;
+    }
+  },
   ProfileResolutionService: class {
     async resolveProfile(id: string) {
       return { id, scope: "system", workspaceId: null, userId: null };

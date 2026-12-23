@@ -12,6 +12,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  ProfileRepository,
   ProfileResolutionService,
   type EffectiveProperty,
 } from "@synap/database";
@@ -40,6 +41,10 @@ async function declare(
   storedField: EffectiveProperty,
   extra: Record<string, unknown> = {}
 ) {
+  // No stored kind under the exact slug: this suite has no database behind it.
+  vi.spyOn(ProfileRepository.prototype, "getBySlug").mockResolvedValue(
+    undefined as never
+  );
   vi.spyOn(
     ProfileResolutionService.prototype,
     "getEffectiveProperties"
