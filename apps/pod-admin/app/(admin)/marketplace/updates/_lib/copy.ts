@@ -181,6 +181,8 @@ export const en = {
   "bar.version": "The catalog named no version: reload the update.",
   "bar.applying": "Applying…",
   "bar.package": "Applies the catalog’s new version; your edits are kept.",
+  "bar.ticked":
+    "Adds what is new and keeps your edits. Only what you tick is renamed.",
   "bar.records": "Agree to each change to your records first.",
   "stop.title": "Stop updates for {name}?",
   "stop.body":
@@ -416,6 +418,8 @@ export const fr: Catalog<typeof en> = {
   "bar.applying": "Application…",
   "bar.package":
     "Applique la nouvelle version du catalogue ; vos modifications sont gardées.",
+  "bar.ticked":
+    "Ajoute ce qui est nouveau et garde vos modifications. Seul ce que vous cochez est renommé.",
   "bar.records":
     "Donnez d’abord votre accord à chaque changement sur vos fiches.",
   "stop.title": "Arrêter les mises à jour de {name} ?",

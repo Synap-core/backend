@@ -53,6 +53,7 @@ import {
   readTemplateItems,
   templateLayersFor,
 } from "../template-apply/template-items.js";
+import { templateWords } from "./space-update-preview-rows.js";
 import type {
   ReplacedAutomation,
   SpaceUpdateChanges,
@@ -207,24 +208,21 @@ export async function previewSpaceTemplateUpdate(input: {
       packageSlug: input.slug,
       playbooks,
     });
+    const name = templateWords(layerOne);
     const changes: SpaceUpdateChanges = {
-      kindsAdded: report.profiles.added,
-      fieldsAdded: report.properties.added.map((p) => `${p.profile}.${p.slug}`),
-      fieldsLeft: report.properties.conflicts.map(
-        (p) => `${p.profile}.${p.slug}`
-      ),
+      kindsAdded: report.profiles.added.map(name.kind),
+      fieldsAdded: report.properties.added.map(name.field),
+      fieldsLeft: report.properties.conflicts.map(name.field),
       viewsAdded: report.views.added,
       linksAdded: report.entityLinks.added,
       documentsAdded: report.documents.added,
       ...(await automationChanges(input.workspaceId, automations ?? [])),
       capabilitiesRemoved: capabilities?.removed ?? [],
       names: items.names,
-      choicesChanged: report.properties.enumsUpdated.map(
-        (p) => `${p.profile}.${p.slug}`
-      ),
+      choicesChanged: report.properties.enumsUpdated.map(name.field),
       pathsAdded: (report.properties.lifecycles?.declared ?? []).map((l) => ({
-        kind: l.profile,
-        field: l.property,
+        kind: name.kind(l.profile),
+        field: name.property(l.profile, l.property),
       })),
       ...(await playbookChanges(
         input.workspaceId,
