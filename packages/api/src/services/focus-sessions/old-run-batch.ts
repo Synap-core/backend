@@ -83,7 +83,7 @@ export async function startOldRunBatch(
   | { status: "started"; plan: OldRunPlan }
 > {
   const unfinished = await queue.unfinished();
-  if (unfinished > 0) return { status: "busy", unfinished };
+  if (unfinished < 0) return { status: "busy", unfinished };
   const plan = await planOldRunBatch();
   await queue.send(plan.batch.sessionIds);
   return { status: "started", plan };
