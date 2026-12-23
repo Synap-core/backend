@@ -12,6 +12,7 @@
  *   - "waiting for approval" is not "connected".
  */
 import {
+  BLOCKED_DEEPLINK_SCHEMES,
   resolveConnect,
   type AgentTemplateConnect,
   type ResolvedConnect,
@@ -23,8 +24,6 @@ export const FIRST_TILES = 6;
 export const HELP_DELAY_MS = 45_000;
 /** How often the pod is asked whether the AI arrived while a way is open (ms). */
 export const CONNECTION_POLL_MS = 4_000;
-/** The computer door: the Synap CLI, run once on the person's computer. */
-export const CLI_COMMAND = "npx @synap-core/cli init";
 
 /** One installed template as the picker draws it (`machines.agentTemplates`). */
 export interface PickerTemplate {
@@ -133,17 +132,14 @@ export function connectionOf(q: QueryRead<readonly KeyLike[]>): ConnectionRead {
  * fine; `javascript:`, `data:`, `vbscript:`, `file:` and anything that does
  * not parse are not.
  */
-const BLOCKED_SCHEMES = new Set([
-  "javascript:",
-  "data:",
-  "vbscript:",
-  "file:",
-  "blob:",
-]);
 export function safeDeeplink(href: string | undefined): string | null {
   if (!href) return null;
   try {
-    return BLOCKED_SCHEMES.has(new URL(href).protocol) ? null : href;
+    return (BLOCKED_DEEPLINK_SCHEMES as readonly string[]).includes(
+      new URL(href).protocol
+    )
+      ? null
+      : href;
   } catch {
     return null;
   }
@@ -316,4 +312,13 @@ export function helpDoorOf(
 /** The tile's second line: where the AI runs. */
 export function runsOf(t: Pick<PickerTemplate, "connect">): "computer" | "web" {
   return t.connect?.needsComputer ? "computer" : "web";
+}
+
+/**
+ * The logo key of a template: its `mark`, else its bare slug. An added
+ * source's slug is qualified (`acme/foo`); the logo is the part after the
+ * last "/".
+ */
+export function markOf(t: Pick<PickerTemplate, "mark" | "slug">): string {
+  return t.mark ?? t.slug.slice(t.slug.lastIndexOf("/") + 1);
 }

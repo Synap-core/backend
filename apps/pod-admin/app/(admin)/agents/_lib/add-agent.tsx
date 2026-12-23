@@ -105,25 +105,25 @@ export function AddAgentButton() {
           <ModalHeader className="type-body">{title}</ModalHeader>
           <ModalBody className="gap-3">
             {view === "grid" ? (
-              <>
-                <ConnectAgentGrid
-                  audience="admin"
-                  finish={{ label: t("add.close"), onPress: close }}
-                  computerBody={(template) => (
-                    <AddOnComputer template={template} onDone={close} />
-                  )}
-                />
-                <div>
-                  <Button
-                    size="sm"
-                    variant="light"
-                    radius="md"
-                    onPress={() => setView("way")}
-                  >
-                    {t("add.custom")}
-                  </Button>
-                </div>
-              </>
+              <ConnectAgentGrid
+                audience="admin"
+                finish={{ label: t("add.close"), onPress: close }}
+                computerBody={(template) => (
+                  <AddOnComputer template={template} onDone={close} />
+                )}
+                footer={
+                  <div>
+                    <Button
+                      size="sm"
+                      variant="light"
+                      radius="md"
+                      onPress={() => setView("way")}
+                    >
+                      {t("add.custom")}
+                    </Button>
+                  </div>
+                }
+              />
             ) : view === "way" ? (
               <div className="flex flex-col gap-2">
                 <Button

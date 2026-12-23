@@ -17,9 +17,10 @@
  * welcome step: they own Skip, Back and Continue); the Agents page's Add door
  * adds `finish` and `computerBody`.
  */
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, Spinner } from "@heroui/react";
 import { Check, Clock, Cloud, Laptop } from "lucide-react";
+import { AGENT_CONNECT_COMMAND } from "@synap-core/types/agents";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { trpc } from "../../../lib/trpc";
 import { navHref } from "../../../lib/console-nav";
@@ -28,7 +29,6 @@ import { CopyButton } from "../copy-button";
 import { ServiceMark } from "../object/service-mark";
 import { en, fr } from "./copy";
 import {
-  CLI_COMMAND,
   CONNECTION_POLL_MS,
   FLOW_START,
   HELP_DELAY_MS,
@@ -37,6 +37,7 @@ import {
   connectionOf,
   deriveScreen,
   helpDoorOf,
+  markOf,
   runsOf,
   webConnectHref,
   type FlowState,
@@ -61,6 +62,18 @@ export interface ConnectAgentGridProps {
    * template's own way to connect.
    */
   computerBody?: (template: PickerTemplate, back: () => void) => ReactNode;
+  /**
+   * Drawn under the grid while no tile is picked (a caller's own door, e.g.
+   * the Agents page's custom agent); gone once a tile is chosen.
+   */
+  footer?: ReactNode;
+  /**
+   * The step is not the page's lead step: no action is a filled button
+   * (one filled button per page).
+   */
+  quiet?: boolean;
+  /** The level of the grid's headings (default 2; nested under a step, 3). */
+  headingLevel?: 2 | 3;
 }
 
 const quietLink =
@@ -71,10 +84,19 @@ export function ConnectAgentGrid({
   onConnected,
   finish,
   computerBody,
+  footer,
+  quiet = false,
+  headingLevel = 2,
 }: ConnectAgentGridProps) {
   const t = useT(CATALOGS);
   const [flow, setFlow] = useState<FlowState>(FLOW_START);
   const [waited, setWaited] = useState(false);
+  // Only a way that is open and not yet connected asks the pod (see below).
+  const [polling, setPolling] = useState(false);
+  // A retry the person started (the failed screen's spinner is theirs only).
+  const [retrying, setRetrying] = useState(false);
+  const wrapper = useRef<HTMLDivElement>(null);
+  const pickToken = useRef(0);
 
   const catalog = trpc.machines.agentTemplates.useQuery(undefined, {
     retry: false,
@@ -87,8 +109,9 @@ export function ConnectAgentGrid({
   const keys = trpc.apiKeys.list.useQuery(undefined, {
     retry: false,
     staleTime: 30_000,
-    // While a way is open the pod is asked whether the AI arrived.
-    refetchInterval: flow.picked ? CONNECTION_POLL_MS : false,
+    // While a way is open (and not yet connected) the pod is asked whether
+    // the AI arrived.
+    refetchInterval: polling ? CONNECTION_POLL_MS : false,
   });
 
   const catalogRead = catalogOf(catalog);
@@ -105,21 +128,30 @@ export function ConnectAgentGrid({
     hasComputerSlot: computerBody !== undefined,
   });
 
-  // The counts when the tile was picked: an AI already there is not this one.
+  const wayOpen =
+    screen.screen === "method" ||
+    screen.screen === "pod-door" ||
+    screen.screen === "approval";
+  useEffect(() => setPolling(wayOpen), [wayOpen]);
+
+  // A screen change drops focus to the body when the control that held it
+  // goes away: move it to the screen wrapper. Not on first mount, and not
+  // for the catalog finishing its first load.
+  const seen = useRef<{ screen: string; picked: string | null } | null>(null);
   useEffect(() => {
-    if (flow.picked && !flow.baseline && connection.kind === "read")
-      setFlow((f) =>
-        f.baseline
-          ? f
-          : {
-              ...f,
-              baseline: {
-                connected: connection.connected,
-                awaiting: connection.awaiting,
-              },
-            }
-      );
-  }, [flow.picked, flow.baseline, connection]);
+    const prev = seen.current;
+    seen.current = { screen: screen.screen, picked: flow.picked };
+    if (!prev) return;
+    if (prev.screen === screen.screen && prev.picked === flow.picked) return;
+    if (prev.screen === "loading" && prev.picked === flow.picked) return;
+    const active = document.activeElement;
+    if (
+      !active ||
+      active === document.body ||
+      wrapper.current?.contains(active)
+    )
+      wrapper.current?.focus();
+  }, [screen.screen, flow.picked]);
 
   useEffect(() => {
     if (screen.screen === "connected") onConnected?.();
@@ -135,28 +167,71 @@ export function ConnectAgentGrid({
     return () => clearTimeout(id);
   }, [waiting, flow.picked]);
 
-  const pick = (slug: string) =>
+  // The counts when the tile was picked, from a FRESH read (the cached list
+  // may be 30 s old: an AI connected in another tab is not this one). A
+  // failed refetch leaves no baseline: the keys query reads as failed and
+  // the screen says so, never "connected"; its Retry takes the baseline.
+  const takeBaseline = (
+    slug: string,
+    fresh: { isError: boolean; data: unknown } | undefined
+  ) => {
+    if (!fresh || fresh.isError) return;
+    const read = connectionOf({
+      isError: false,
+      data: fresh.data as Parameters<typeof connectionOf>[0]["data"],
+    });
+    if (read.kind !== "read") return;
+    setFlow((f) =>
+      f.picked === slug && !f.baseline
+        ? {
+            ...f,
+            baseline: { connected: read.connected, awaiting: read.awaiting },
+          }
+        : f
+    );
+  };
+  const pick = async (slug: string) => {
+    const token = ++pickToken.current;
     setFlow({
       picked: slug,
       acted: false,
       baseline: null,
       showAll: flow.showAll,
     });
-  const reset = () => setFlow({ ...FLOW_START, showAll: flow.showAll });
+    const fresh = await keys.refetch();
+    if (token === pickToken.current) takeBaseline(slug, fresh);
+  };
+  const reset = () => {
+    pickToken.current += 1;
+    setFlow({ ...FLOW_START, showAll: flow.showAll });
+  };
   const acted = () => setFlow((f) => (f.acted ? f : { ...f, acted: true }));
-  const retry = (of: "catalog" | "cloud" | "connection") =>
-    void (
-      of === "catalog" ? catalog : of === "cloud" ? factors : keys
-    ).refetch();
+  const retry = (of: "catalog" | "cloud" | "connection") => {
+    setRetrying(true);
+    const picked = flow.picked;
+    void (of === "catalog" ? catalog : of === "cloud" ? factors : keys)
+      .refetch()
+      .then((res) => {
+        if (of === "connection" && picked) takeBaseline(picked, res);
+      })
+      .finally(() => setRetrying(false));
+  };
 
   return (
-    <div data-connect-agent-grid={audience} className="flex flex-col gap-3">
+    <div
+      ref={wrapper}
+      tabIndex={-1}
+      data-connect-agent-grid={audience}
+      className="flex flex-col gap-3 focus:outline-none"
+    >
       <Screen
         t={t}
         audience={audience}
         screen={screen}
         picked={flow.picked !== null}
-        retrying={catalog.isFetching || factors.isFetching || keys.isFetching}
+        retrying={retrying}
+        quiet={quiet}
+        H={headingLevel === 3 ? "h3" : "h2"}
         waitedMs={waited ? HELP_DELAY_MS : 0}
         finish={finish}
         computerBody={computerBody}
@@ -166,6 +241,7 @@ export function ConnectAgentGrid({
         onRetry={retry}
         onShowAll={(all) => setFlow((f) => ({ ...f, showAll: all }))}
       />
+      {flow.picked === null ? footer : null}
     </div>
   );
 }
@@ -176,10 +252,12 @@ interface ScreenProps {
   screen: GridScreen;
   picked: boolean;
   retrying: boolean;
+  quiet: boolean;
+  H: "h2" | "h3";
   waitedMs: number;
   finish: ConnectAgentGridProps["finish"];
   computerBody: ConnectAgentGridProps["computerBody"];
-  onPick: (slug: string) => void;
+  onPick: (slug: string) => void | Promise<void>;
   onReset: () => void;
   onActed: () => void;
   onRetry: (of: "catalog" | "cloud" | "connection") => void;
@@ -222,9 +300,9 @@ function Screen(p: ScreenProps) {
             <b className="font-medium text-foreground">{t("empty.title")}</b>
             <span className="text-foreground/70">{t("empty.sub")}</span>
           </Status>
-          <Command text={CLI_COMMAND} />
+          <Command text={AGENT_CONNECT_COMMAND} />
           <CopyButton
-            text={CLI_COMMAND}
+            text={AGENT_CONNECT_COMMAND}
             label={t("empty.copy")}
             copiedLabel={t("copied")}
           />
@@ -297,7 +375,7 @@ function Screen(p: ScreenProps) {
             <Button
               as="a"
               href={LINK_CLOUD_HREF}
-              color="primary"
+              color={p.quiet ? "default" : "primary"}
               radius="md"
               size="sm"
             >
@@ -325,7 +403,7 @@ function Screen(p: ScreenProps) {
                 <Button
                   as="a"
                   href={navHref("review")}
-                  color="primary"
+                  color={p.quiet ? "default" : "primary"}
                   radius="md"
                   size="sm"
                 >
@@ -364,7 +442,7 @@ function Screen(p: ScreenProps) {
           <div className="flex flex-wrap items-center gap-3">
             {p.finish ? (
               <Button
-                color="primary"
+                color={p.quiet ? "default" : "primary"}
                 radius="md"
                 size="sm"
                 onPress={p.finish.onPress}
@@ -393,7 +471,7 @@ function Tile({
 }: {
   t: T;
   template: PickerTemplate;
-  onPick: (slug: string) => void;
+  onPick: (slug: string) => void | Promise<void>;
 }) {
   const where = t(
     runsOf(template) === "computer" ? "tile.computer" : "tile.web"
@@ -417,13 +495,7 @@ function Tile({
 
 /** The AI's logo: its `mark`, else its slug; an unknown one draws the neutral glyph. */
 function Mark({ template, size }: { template: PickerTemplate; size: number }) {
-  return (
-    <ServiceMark
-      service={template.mark ?? template.slug}
-      size={size}
-      decorative
-    />
-  );
+  return <ServiceMark service={markOf(template)} size={size} decorative />;
 }
 
 /** The chosen AI, and the way back to the grid. */
@@ -495,7 +567,7 @@ function Way(
     screen: Extract<GridScreen, { screen: "method" | "pod-door" }>;
   }
 ) {
-  const { t, screen } = p;
+  const { t, screen, H } = p;
   const name = screen.template.name;
   const connecting = screen.connecting;
   const help = connecting ? helpDoorOf(screen.template, p.waitedMs) : null;
@@ -505,18 +577,18 @@ function Way(
     body =
       screen.door === "cli" ? (
         <section className="flex flex-col items-start gap-2">
-          <h2 className="type-row-title font-medium text-foreground">
+          <H className="type-row-title font-medium text-foreground">
             {t("cli.title", { name })}
-          </h2>
+          </H>
           <span className="inline-flex items-center gap-1.5 type-meta text-foreground/70">
             <Laptop aria-hidden className="h-3.5 w-3.5" /> {t("cli.needs")}
           </span>
-          <Command text={CLI_COMMAND} />
+          <Command text={AGENT_CONNECT_COMMAND} />
           <CopyButton
-            text={CLI_COMMAND}
+            text={AGENT_CONNECT_COMMAND}
             label={t("command.copy")}
             copiedLabel={t("copied")}
-            color={connecting ? "default" : "primary"}
+            color={connecting || p.quiet ? "default" : "primary"}
             onResult={(ok) => ok && p.onActed()}
           />
           <p className="type-caption text-foreground/70">
@@ -528,9 +600,9 @@ function Way(
         </section>
       ) : (
         <section className="flex flex-col items-start gap-2">
-          <h2 className="type-row-title font-medium text-foreground">
+          <H className="type-row-title font-medium text-foreground">
             {t("web.title", { name })}
-          </h2>
+          </H>
           <p className="type-caption text-foreground/70">
             {t("web.body", { name })}
           </p>
@@ -539,7 +611,7 @@ function Way(
             href={webConnectHref(name)}
             target="_blank"
             rel="noopener noreferrer"
-            color={connecting ? "default" : "primary"}
+            color={connecting || p.quiet ? "default" : "primary"}
             radius="md"
             size="sm"
             onPress={p.onActed}
@@ -550,13 +622,13 @@ function Way(
       );
   } else {
     const { resolved } = screen;
-    const tone = connecting ? "default" : "primary";
+    const tone = connecting || p.quiet ? "default" : "primary";
     if (resolved.method === "deeplink" && screen.deeplink) {
       body = (
         <section className="flex flex-col items-start gap-2">
-          <h2 className="type-row-title font-medium text-foreground">
+          <H className="type-row-title font-medium text-foreground">
             {t("link.title", { name })}
-          </h2>
+          </H>
           <p className="type-caption text-foreground/70">
             {t("link.body", { name })}
           </p>
@@ -582,9 +654,9 @@ function Way(
     } else if (resolved.method === "command" && resolved.command) {
       body = (
         <section className="flex flex-col items-start gap-2">
-          <h2 className="type-row-title font-medium text-foreground">
+          <H className="type-row-title font-medium text-foreground">
             {t("command.title", { name })}
-          </h2>
+          </H>
           <p className="type-caption text-foreground/70">{t("command.body")}</p>
           <Command text={resolved.command} />
           <CopyButton
@@ -600,9 +672,9 @@ function Way(
       const docs = screen.template.connect?.docs;
       body = (
         <section className="flex flex-col items-start gap-2">
-          <h2 className="type-row-title font-medium text-foreground">
+          <H className="type-row-title font-medium text-foreground">
             {t("steps.title", { name })}
-          </h2>
+          </H>
           <ol className="flex list-decimal flex-col gap-1 pl-5 type-caption text-foreground/80">
             {(resolved.steps ?? []).map((s, i) => (
               <li key={i}>{s}</li>

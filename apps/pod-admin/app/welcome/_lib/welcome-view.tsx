@@ -377,12 +377,12 @@ function AppsBody({ apps }: WelcomeViewProps) {
  * The member's way to connect an AI: the tile grid, which carries its own
  * doors (an AI app's link, the computer, the web). Skip is the step's.
  */
-function AiBody(_props: WelcomeViewProps & { lead: boolean }) {
+function AiBody({ lead }: WelcomeViewProps & { lead: boolean }) {
   const t = useT(WELCOME_CATALOGS);
   return (
     <>
       <Note>{t("ai.lead")}</Note>
-      <ConnectAgentGrid audience="member" />
+      <ConnectAgentGrid audience="member" quiet={!lead} headingLevel={3} />
     </>
   );
 }

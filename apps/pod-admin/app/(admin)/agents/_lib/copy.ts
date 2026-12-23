@@ -46,7 +46,7 @@ export const en = {
   "add.onComputer.pick": "Computer",
   "add.onComputer.submit": "Add to {computer}",
   "add.onComputer.added":
-    "Added. {computer} will start it, and it then waits for your OK in Review.",
+    "Added. {computer} will start it, and it then waits for your OK in Requests.",
   "add.onComputer.failed": "Couldn’t add it to {computer}.",
   "add.onComputer.open": "Open {computer}",
   "add.onComputer.listFailed": "Couldn’t load your computers.",

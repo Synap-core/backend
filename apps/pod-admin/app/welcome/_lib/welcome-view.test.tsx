@@ -13,8 +13,20 @@ vi.mock("../../_lib/keep-access/KeepYourAccess", () => ({
 }));
 
 vi.mock("../../_lib/connect-agent/ConnectAgentGrid", () => ({
-  ConnectAgentGrid: ({ audience }: { audience: string }) => (
-    <div data-connect-agent-grid={audience} />
+  ConnectAgentGrid: ({
+    audience,
+    quiet,
+    headingLevel,
+  }: {
+    audience: string;
+    quiet?: boolean;
+    headingLevel?: number;
+  }) => (
+    <div
+      data-connect-agent-grid={audience}
+      data-quiet={String(quiet)}
+      data-heading-level={headingLevel}
+    />
   ),
 }));
 
@@ -143,6 +155,27 @@ describe("WelcomeView", () => {
     const words = html.replace(/<[^>]*>/g, " ");
     expect(words).toContain("Connect your AI");
     expect(words).not.toMatch(/\b(agents?|pods?)\b/i);
+  });
+
+  it("the ai step is quiet and nested under its step heading when it is not the lead", () => {
+    const html = draw({
+      accounts: read(OFFERED),
+      apps: read({ offered: 1, connected: 1 }),
+      ai: read({ connected: 0 }),
+      access: read({ passkeys: 0 }),
+    });
+    expect(html).toContain('data-quiet="true"');
+    expect(html).toContain('data-heading-level="3"');
+  });
+
+  it("the ai step leads (not quiet) when it is the first open step", () => {
+    const html = draw({
+      accounts: read<AccountsFact>({ kind: "read", offered: [] }),
+      apps: read({ offered: 0, connected: 0 }),
+      ai: read({ connected: 0 }),
+      access: read({ passkeys: 0 }),
+    });
+    expect(html).toContain('data-quiet="false"');
   });
 
   it("a connected AI draws no ai step body: the step reads done", () => {

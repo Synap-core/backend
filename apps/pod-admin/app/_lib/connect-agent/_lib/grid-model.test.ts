@@ -13,6 +13,7 @@ import {
   connectionOf,
   deriveScreen,
   helpDoorOf,
+  markOf,
   safeDeeplink,
   sortByRank,
   type GridInput,
@@ -305,5 +306,13 @@ describe("deeplink safety", () => {
     });
     const s = deriveScreen(input({ catalog: cat, flow: picked("d") }));
     expect(s.screen).toBe("pod-door");
+  });
+});
+
+describe("mark", () => {
+  it("an added source's qualified slug draws the bare slug's logo", () => {
+    expect(markOf({ mark: null, slug: "acme/foo" })).toBe("foo");
+    expect(markOf({ mark: null, slug: "claude" })).toBe("claude");
+    expect(markOf({ mark: "cursor", slug: "acme/foo" })).toBe("cursor");
   });
 });
