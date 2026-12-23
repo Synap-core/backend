@@ -6,7 +6,7 @@
  * a bookmark) keep working.
  *
  * The link's names (the pod's `sourcesConnectUrl` builds the same ones):
- *   service   the integration to connect (an id `connectors.providers` lists)
+ *   service   the integration to connect (an id the pod's provider list names)
  *   session   the session that owes the `provide` (connection) ask; `ask` is
  *             read as the same id
  *   label, fp with `session`: the owed slot and `askFingerprint`
