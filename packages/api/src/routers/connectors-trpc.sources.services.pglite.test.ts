@@ -171,7 +171,7 @@ beforeAll(async () => {
     `insert into webhook_subscriptions (id, user_id, workspace_id, name, direction, event_types, secret, active) values
        ($1, $4, $5, 'GitHub changes', 'inbound', '{}', 'sek', true),
        ($2, $4, $5, 'Weekly sync hook', 'inbound', '{}', 'sek', true),
-       ($3, $6, $7, 'GitHub from the other', 'inbound', '{}', 'sek', true),
+       ($3, $6, $7, 'GitHub events', 'inbound', '{}', 'sek', true),
        ($8, $4, $5, 'Linear regression alerts', 'inbound', '{}', 'sek', true),
        ($9, $4, $5, 'Linear', 'inbound', '{}', 'sek', true)`,
     [
