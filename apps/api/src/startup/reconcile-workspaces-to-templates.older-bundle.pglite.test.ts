@@ -115,7 +115,7 @@ vi.mock("@synap/api", async () => ({
 import { pgliteAllTablesDdl } from "../../../../packages/api/src/__tests__/pglite-ddl.js";
 import {
   __resetLeftAtStartForTest,
-  templatesStartSection,
+  leftAsIsWarnings,
 } from "../../../../packages/api/src/services/template-apply/start-left-as-is.js";
 import { reconcileWorkspacesToTemplates } from "./reconcile-workspaces-to-templates.js";
 
@@ -171,7 +171,9 @@ const viewsOf = async (id: string) =>
     )
   ).map((v) => v.name);
 
-const leftSlugs = () => templatesStartSection().leftAsIs.map((l) => l.slug);
+/** What template health will say about the space. */
+const said = (id: string) =>
+  leftAsIsWarnings(id).map((w) => /left "([^"]+)" as it is/.exec(w)?.[1]);
 
 beforeAll(async () => {
   await h.clientPgModule();
@@ -209,8 +211,9 @@ describe("a pod the catalog has served", () => {
 
     expect(await viewsOf(id)).toEqual([]);
     expect(h.playbooks).not.toHaveBeenCalled();
-    expect(h.base).not.toHaveBeenCalled();
-    expect(leftSlugs()).toEqual(["base", "crm"]);
+    // Synap's own defaults are not in the catalog: the built-in copy is theirs.
+    expect(h.base).toHaveBeenCalledTimes(1);
+    expect(said(id)).toEqual(["crm"]);
   });
 
   it("leaves the space as it is when the catalog copy cannot be read", async () => {
@@ -222,7 +225,7 @@ describe("a pod the catalog has served", () => {
       await q(`alter table cp_catalog_cache_away rename to cp_catalog_cache`);
     }
     expect(await viewsOf(id)).toEqual([]);
-    expect(leftSlugs()).toEqual(["base", "crm"]);
+    expect(said(id)).toEqual(["crm"]);
   });
 
   it("still applies what the catalog gives", async () => {
@@ -232,7 +235,7 @@ describe("a pod the catalog has served", () => {
     await reconcileWorkspacesToTemplates();
 
     expect(await viewsOf(id)).toEqual(["Catalog view"]);
-    expect(leftSlugs()).toEqual(["base"]);
+    expect(said(id)).toEqual([]);
   });
 });
 
@@ -244,7 +247,7 @@ describe("a pod with no catalog row", () => {
 
     expect(await viewsOf(id)).toEqual(["Built-in view"]);
     expect(h.base).toHaveBeenCalledTimes(1);
-    expect(leftSlugs()).toEqual([]);
+    expect(said(id)).toEqual([]);
   });
 
   it("leaves a space that records a catalog version (the older copy, a newer space)", async () => {
@@ -254,6 +257,6 @@ describe("a pod with no catalog row", () => {
     await reconcileWorkspacesToTemplates();
 
     expect(await viewsOf(id)).toEqual([]);
-    expect(leftSlugs()).toEqual(["base", "crm"]);
+    expect(said(id)).toEqual(["crm"]);
   });
 });

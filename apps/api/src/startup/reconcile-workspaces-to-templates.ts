@@ -117,28 +117,12 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
   // converges a workspace frozen at an old seed version to base's CURRENT prompts
   // on the next boot, and is a cheap no-op once converged. This is what fixes the
   // seed-version freeze at deploy time (every boot syncs every workspace).
-  const baseTemplate = await resolveWorkspaceTemplate("base", {
-    atStart: true,
-  });
+  const baseTemplate = await resolveWorkspaceTemplate("base");
   if (baseTemplate) {
     // The one base-defaults door (`template-apply/base-defaults.ts`), shared
     // with birth: only base's operational carriers cross into a space.
     let baseReconciled = 0;
-    let baseLeftAsIs = 0;
     for (const ws of rows) {
-      if (
-        leaveAsIsAtStart({
-          workspaceId: ws.id,
-          slug: "base",
-          resolved: baseTemplate,
-          recordedVersion: readTemplateState(ws.settings, {
-            packageSlug: ws.packageSlug,
-          })?.version,
-        })
-      ) {
-        baseLeftAsIs++;
-        continue;
-      }
       const outcome = await reconcileBaseDefaults({
         workspaceId: ws.id,
         userId: ws.ownerId,
@@ -147,12 +131,7 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
       if (outcome === "reconciled") baseReconciled++;
     }
     logger.info(
-      {
-        baseReconciled,
-        baseLeftAsIs,
-        total: rows.length,
-        version: baseTemplate.version,
-      },
+      { baseReconciled, total: rows.length, version: baseTemplate.version },
       "Universal base-defaults reconcile pass complete"
     );
   } else {

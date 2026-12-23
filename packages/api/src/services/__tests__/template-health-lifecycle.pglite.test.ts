@@ -71,7 +71,6 @@ import { queryCatalogCache } from "../capabilities/catalog-cache-query.js";
 import {
   __resetLeftAtStartForTest,
   leaveAsIsAtStart,
-  templatesStartSection,
 } from "../template-apply/start-left-as-is.js";
 
 type ColumnLike = {
@@ -291,27 +290,19 @@ describe("template health — lifecycle", () => {
 });
 
 describe("a template the last start left as it is", () => {
-  it("is said on that space only, and counted for the start results", async () => {
+  it("is said on that space only", async () => {
     try {
-      for (const slug of ["ecosystem", "base"])
-        leaveAsIsAtStart({
-          workspaceId: WS_CURRENT,
-          slug,
-          resolved: { source: "bundle", catalogReached: true },
-          recordedVersion: null,
-        });
+      leaveAsIsAtStart({
+        workspaceId: WS_CURRENT,
+        slug: "ecosystem",
+        resolved: { source: "bundle", catalogReached: true },
+        recordedVersion: null,
+      });
       const { warnings, applyWarning } = await healthOf(WS_CURRENT);
-      // `base` is no space's template: the start results carry it.
       expect(warnings).toHaveLength(1);
       expect(warnings[0]).toMatch(/last start left "ecosystem" as it is/);
       expect(applyWarning).toBeNull();
       expect((await healthOf(WS_PLAIN)).warnings).toEqual([]);
-      expect(templatesStartSection()).toEqual({
-        leftAsIs: [
-          { slug: "ecosystem", spaces: 1 },
-          { slug: "base", spaces: 1 },
-        ],
-      });
     } finally {
       __resetLeftAtStartForTest();
     }

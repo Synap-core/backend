@@ -90,7 +90,6 @@ import {
   cachedSearchReadiness,
   setupEventBroadcasting,
   skillRuntimeHealth,
-  templatesStartSection,
 } from "@synap/api";
 import { configureLocalMode, safeTokenEqual } from "@synap/auth";
 import { buildKratosProxyTargetUrl } from "./kratos-proxy-url.js";
@@ -622,9 +621,6 @@ app.get("/status/release", async (c) => {
     // systemProfiles — the boot seeder's result. status:"error" means schema
     // upgrades did not apply; null until the post-listen startup hook reports.
     systemProfiles: systemProfilesStatusSection(),
-    // templates — the templates this start left as they are, because the
-    // catalog did not give them and the built-in copy may be older.
-    templates: templatesStartSection(),
     // eventLoop — /health's numbers plus the requests the last stall named
     // (method, redacted path, key id): who blocked the loop, after the fact.
     eventLoop: eventLoopWatch.snapshot({ named: true }),
