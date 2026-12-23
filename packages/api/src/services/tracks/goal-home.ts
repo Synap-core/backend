@@ -68,7 +68,10 @@ import {
 import { GOAL_HOME_TAKE_BACK, spacesInWords } from "./goal-home-words.js";
 import { goalHomeName } from "./goal-template.js";
 import { resolveStageDomainWorkspace } from "./stage-domain.js";
-import { resolveGoalOwnerPerson } from "./track-participant-store.js";
+import {
+  personName,
+  resolveGoalOwnerPerson,
+} from "./track-participant-store.js";
 
 type Db = Awaited<ReturnType<typeof getDb>>;
 
@@ -86,6 +89,8 @@ export interface GoalHomeReading {
     why: "same_home" | "same_name";
     /** `archived` or `completed`: putting the goal in it opens it again. */
     status: string;
+    /** It has ended and this person cannot open it again: who can. */
+    onlyReopenedBy?: string;
   }>;
   /** The chosen project IS this home: the goal goes in it. */
   isHome: boolean;
@@ -127,6 +132,15 @@ function sameHome(a: GoalHomeRecord | null, b: GoalHomeRecord): boolean {
   );
 }
 
+/** Only its owner changes a project's status. Their name, unless it is you. */
+async function otherOwner(
+  ownerId: string,
+  userId: string
+): Promise<string | null> {
+  if (ownerId === userId) return null;
+  return (await personName(ownerId)) ?? "its owner";
+}
+
 /**
  * The sub-projects of `parentId` that are, or may be, this home, as this
  * person sees them: open ones first, then the ended ones.
@@ -143,7 +157,11 @@ async function existingHomes(
     [];
   if (children.length === 0) return [];
   const rows = await db
-    .select({ id: projects.id, metadata: projects.metadata })
+    .select({
+      id: projects.id,
+      metadata: projects.metadata,
+      ownerId: projects.userId,
+    })
     .from(projects)
     .where(
       inArray(
@@ -151,14 +169,25 @@ async function existingHomes(
         children.map((c) => c.id)
       )
     );
-  const stored = new Map(rows.map((r) => [r.id, r.metadata]));
+  const stored = new Map(rows.map((r) => [r.id, r]));
   const found: GoalHomeReading["existing"] = [];
   for (const { id, name: childName, status } of children) {
-    if (sameHome(recordOf(stored.get(id)), record)) {
-      found.push({ id, name: childName, why: "same_home", status });
-    } else if (normalizeProjectName(childName) === normalizeProjectName(name)) {
-      found.push({ id, name: childName, why: "same_name", status });
-    }
+    const row = stored.get(id);
+    const why = sameHome(recordOf(row?.metadata), record)
+      ? "same_home"
+      : normalizeProjectName(childName) === normalizeProjectName(name)
+        ? "same_name"
+        : null;
+    if (!why) continue;
+    const other =
+      status !== "active" && row ? await otherOwner(row.ownerId, userId) : null;
+    found.push({
+      id,
+      name: childName,
+      why,
+      status,
+      ...(other ? { onlyReopenedBy: other } : {}),
+    });
   }
   const rank = (h: (typeof found)[number]) =>
     (h.status === "active" ? 0 : 2) + (h.why === "same_home" ? 0 : 1);
@@ -166,16 +195,17 @@ async function existingHomes(
 }
 
 /**
- * Every home this record opened in the project, seen or not: what is looked
- * at again under the lock. Its ids never leave the start.
+ * Every sub-project of `parentId`, seen by this person or not: what is looked
+ * at again under the lock. Never leaves the start.
  */
-async function openedHomes(
-  reader: Pick<Db, "select">,
-  parentId: string,
-  record: GoalHomeRecord
-): Promise<string[]> {
-  const rows = await reader
-    .select({ id: projects.id, metadata: projects.metadata })
+const subProjectsOf = (reader: Pick<Db, "select">, parentId: string) =>
+  reader
+    .select({
+      id: projects.id,
+      name: projects.name,
+      status: projects.status,
+      metadata: projects.metadata,
+    })
     .from(links)
     .innerJoin(
       projects,
@@ -190,14 +220,16 @@ async function openedHomes(
         eq(links.toId, parentId)
       )
     );
-  return rows
-    .filter((p) => sameHome(recordOf(p.metadata), record))
-    .map((p) => p.id);
-}
 
-/** Someone opened this very home between the check and the lock. */
+const knownIn = async (db: Db, parentId: string): Promise<string[]> =>
+  (await subProjectsOf(db, parentId)).map((p) => p.id);
+
+/**
+ * Someone opened this very home between the check and the lock, or (`null`) a
+ * project that only took its name, which a goal is never put in unasked.
+ */
 export class HomeJustOpenedError extends Error {
-  constructor(readonly projectId: string) {
+  constructor(readonly projectId: string | null) {
     super("this home was opened meanwhile");
     this.name = "HomeJustOpenedError";
   }
@@ -208,6 +240,11 @@ const UNUSABLE_WHY = {
   not_a_domain_home: "it cannot hold a project's work",
   no_write_access: "you cannot edit it",
 } as const;
+
+function wantedHome(template: Pick<Playbook, "metadata">) {
+  const read = readGoalTemplate(template.metadata);
+  return "goal" in read ? read.goal?.subProject : undefined;
+}
 
 /**
  * The home this start is about, or `null` when the template needs none. Reads
@@ -220,8 +257,7 @@ export async function readGoalHome(p: {
   userId: string;
 }): Promise<(GoalHomeReading & { record: GoalHomeRecord }) | null> {
   const { template, project, userId } = p;
-  const read = readGoalTemplate(template.metadata);
-  const wanted = "goal" in read ? read.goal?.subProject : undefined;
+  const wanted = wantedHome(template);
   if (!wanted) return null;
   const db = await getDb();
   const { name, answers } = goalHomeName(template, p.answers, project.name);
@@ -266,7 +302,11 @@ export type GoalHomePlan =
   | {
       kind: "open";
       opening: GoalHomeOpening;
-      /** The homes there were when this was settled ({@link openedHomes}). */
+      /**
+       * The sub-projects there were BEFORE any check was made: what is not
+       * among them under the lock was opened meanwhile, whether or not a
+       * check then saw it.
+       */
       known: string[];
     };
 
@@ -283,6 +323,9 @@ export async function planGoalHome(p: {
   userId: string;
 }): Promise<GoalHomePlan | null> {
   const { choice, project, template, userId } = p;
+  const known = wantedHome(template)
+    ? await knownIn(await getDb(), project.id)
+    : [];
   const home = await readGoalHome(p);
   if (!home) {
     if (choice) {
@@ -304,6 +347,9 @@ export async function planGoalHome(p: {
         `That project is not a home of "${home.opens.name}" in "${project.name}". Leave out home.projectId to see the choices.`
       );
     }
+    if (chosen.onlyReopenedBy) {
+      throw conflict(cannotReopen(chosen.name, chosen.onlyReopenedBy));
+    }
     return {
       kind: "existing",
       projectId: chosen.id,
@@ -320,11 +366,19 @@ export async function planGoalHome(p: {
             h.id,
             ...(h.why === "same_name" ? ["only the same name"] : []),
             ...(h.status === "active" ? [] : [h.status]),
+            ...(h.onlyReopenedBy
+              ? [`only ${h.onlyReopenedBy} can open it again`]
+              : []),
           ].join(", ")})`
       )
       .join(", ");
+    const usable = home.existing.filter((h) => !h.onlyReopenedBy);
+    const into =
+      usable.length > 0
+        ? `put the goal in ${usable.length < home.existing.length ? "one they can use" : "it"} (home.projectId${usable.some((h) => h.status !== "active") ? ", which opens an ended one again" : ""}), or `
+        : "";
     throw conflict(
-      `A home may already be there: ${list}. Nothing was started. Ask the person: put the goal in it (home.projectId${home.existing.some((h) => h.status !== "active") ? ", which opens an ended one again" : ""}), or open a new one (home.open: true, with a home.name of its own).`
+      `A home may already be there: ${list}. Nothing was started. Ask the person: ${into}open a new one (home.open: true, with a home.name of its own).`
     );
   }
   const name = choice?.name ?? home.opens.name;
@@ -351,7 +405,7 @@ export async function planGoalHome(p: {
       spaceIds: home.spaces.map((s) => s.id),
       besides: home.existing.map((h) => h.id),
     },
-    known: await openedHomes(await getDb(), project.id, home.record),
+    known,
   };
 }
 
@@ -374,6 +428,7 @@ export async function recheckGoalHome(p: {
 }): Promise<GoalHomePlan> {
   const { opening, project, userId } = p;
   const db = await getDb();
+  const known = await knownIn(db, project.id);
   const parent = await checkProjectParent({
     parentProjectId: project.id,
     userId,
@@ -408,8 +463,30 @@ export async function recheckGoalHome(p: {
   return {
     kind: "open",
     opening,
-    known: await openedHomes(db, project.id, opening.record),
+    known,
   };
+}
+
+const cannotReopen = (name: string, who: string) =>
+  `Only ${who} can open "${name}" again. Nothing was started. Ask them to, or open a new one.`;
+
+/**
+ * Does this approved home still have to open again? Refused, with who can,
+ * when the approver may not do it.
+ */
+export async function recheckReopen(
+  home: { id: string; name: string },
+  userId: string
+): Promise<boolean> {
+  const db = await getDb();
+  const [row] = await db
+    .select({ status: projects.status, ownerId: projects.userId })
+    .from(projects)
+    .where(eq(projects.id, home.id));
+  if (!row || row.status === "active") return false;
+  const other = await otherOwner(row.ownerId, userId);
+  if (other) throw conflict(cannotReopen(home.name, other));
+  return true;
 }
 
 /**
@@ -441,7 +518,7 @@ export async function reopenHome(
  */
 export async function openHomeWithGoal(p: {
   opening: GoalHomeOpening;
-  /** The homes there were when the start was settled. */
+  /** The sub-projects there were before the checks ({@link GoalHomePlan}). */
   known: readonly string[];
   parent: ChosenProject;
   track: Omit<CreateTrackInput, "projectId">;
@@ -478,10 +555,21 @@ export async function openHomeWithGoal(p: {
     // The checks above ran before the lock: look once more, now that nobody
     // else can open one. Two people starting together make ONE home.
     underLock: async (tx) => {
-      const since = (await openedHomes(tx, parent.id, opening.record)).find(
-        (id) => !p.known.includes(id)
+      const since = (await subProjectsOf(tx, parent.id)).filter(
+        (c) => !p.known.includes(c.id)
       );
-      if (since) throw new HomeJustOpenedError(since);
+      const home = since.find((c) =>
+        sameHome(recordOf(c.metadata), opening.record)
+      );
+      if (home) throw new HomeJustOpenedError(home.id);
+      const name = normalizeProjectName(opening.name);
+      if (
+        since.some(
+          (c) => c.status === "active" && normalizeProjectName(c.name) === name
+        )
+      ) {
+        throw new HomeJustOpenedError(null);
+      }
     },
     within: async (tx, home) => {
       const edge = (

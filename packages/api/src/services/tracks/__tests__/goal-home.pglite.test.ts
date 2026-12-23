@@ -28,7 +28,26 @@ const h = vi.hoisted(() => ({
   projectCreate: "execute" as "execute" | "propose",
   /** Runs once, after every check and before the first transaction opens. */
   meanwhile: undefined as undefined | (() => Promise<unknown>),
+  /** Runs once, right after the homes the person can see were read. */
+  afterLook: undefined as undefined | (() => Promise<unknown>),
 }));
+
+vi.mock("../../projects/project-parent.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../projects/project-parent.js")>();
+  return {
+    ...actual,
+    readProjectFamilies: async (
+      ...args: Parameters<typeof actual.readProjectFamilies>
+    ) => {
+      const read = await actual.readProjectFamilies(...args);
+      const act = h.afterLook;
+      h.afterLook = undefined;
+      await act?.();
+      return read;
+    },
+  };
+});
 
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -287,6 +306,8 @@ beforeEach(async () => {
   h.filed.length = 0;
   h.owed.length = 0;
   h.projectCreate = "execute";
+  h.meanwhile = undefined;
+  h.afterLook = undefined;
   await setUses(["brand-library"]);
 });
 
@@ -566,6 +587,49 @@ describe("two people at the same moment", () => {
     ]);
   });
 
+  it("opened right after the look at what is there: still one home", async () => {
+    const synap = await project("Race between");
+    h.afterLook = () => start(synap, "Pricing");
+    const second = await start(
+      synap,
+      "Pricing",
+      { name: "The second goal" },
+      caller(X)
+    );
+    const homes = await homesIn(synap);
+    expect(homes).toHaveLength(1);
+    expect(second).toMatchObject({
+      home: { projectId: homes[0]!.id, opened: false },
+    });
+    expect(await goalsIn(homes[0]!.id)).toHaveLength(2);
+  });
+
+  it("an approval, opened right after the look: still one home", async () => {
+    const synap = await project("Yes between");
+    await start(synap, "Pricing", {}, caller(U, true));
+    const one = await stored();
+    await start(synap, "Pricing", { name: "Second" }, caller(U, true));
+    const two = await stored();
+    h.afterLook = () => approve(X, one);
+    await approve(U, two);
+    const homes = await homesIn(synap);
+    expect(homes).toHaveLength(1);
+    expect(await goalsIn(homes[0]!.id)).toHaveLength(2);
+  });
+
+  it("a project that only took the name: nothing is started in it or beside it", async () => {
+    const synap = await project("Race of names");
+    let twin = "";
+    h.afterLook = async () => {
+      twin = await project("Race of names: Pricing page", synap);
+    };
+    await expect(start(synap, "Pricing", {}, caller(X))).rejects.toThrow(
+      "at the same moment"
+    );
+    expect((await homesIn(synap)).map((p) => p.id)).toEqual([twin]);
+    expect(await goalsIn(twin)).toEqual([]);
+  });
+
   it("two approvals: one home, both requests closed", async () => {
     const synap = await project("Race of yes");
     await start(synap, "Pricing", {}, caller(U, true));
@@ -694,6 +758,45 @@ describe("a home that has ended", () => {
     await approve();
     expect(await status()).toBe("active");
     expect(await goalsIn(home!.id)).toHaveLength(3);
+  });
+});
+
+describe("an ended home someone else owns", () => {
+  it("is not offered: the start, the preview and the yes say who can open it", async () => {
+    const synap = await project("Theirs");
+    await start(synap, "Pricing");
+    const [home] = await homesIn(synap);
+    await q(`update users set name = 'Ada' where id = $1`, [U]);
+    await q(`update projects set status = 'archived' where id = $1`, [
+      home!.id,
+    ]);
+    const said = await start(synap, "Pricing", {}, caller(X)).then(
+      () => "it started",
+      (e: Error) => e.message
+    );
+    expect(said).toContain("archived, only Ada can open it again");
+    expect(said).not.toContain("home.projectId");
+    expect(said).toContain("home.open: true");
+    const seen = await caller(X).homePreview({
+      projectId: synap,
+      playbookId: TEMPLATE,
+      params: { purpose: "Pricing" },
+    });
+    expect(seen!.existing).toMatchObject([
+      { id: home!.id, status: "archived", onlyReopenedBy: "Ada" },
+    ]);
+    const into = { name: "Second goal", home: { projectId: home!.id } };
+    const refusal = 'Only Ada can open "Theirs: Pricing page" again';
+    await expect(start(synap, "Pricing", into, caller(X))).rejects.toThrow(
+      refusal
+    );
+    // The owner's agent asks; another editor's yes cannot do it either.
+    await start(synap, "Pricing", into, caller(U, true));
+    const request = await stored();
+    await expect(approve(X, request)).rejects.toThrow(refusal);
+    expect(await goalsIn(home!.id)).toHaveLength(1);
+    await approve(U, request);
+    expect(await goalsIn(home!.id)).toHaveLength(2);
   });
 });
 

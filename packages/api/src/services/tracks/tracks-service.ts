@@ -1108,7 +1108,7 @@ export async function startTrack(
       kind: "existing",
       projectId: chosen.id,
       name: chosen.name,
-      reopen: true,
+      reopen: await (await goalHomes()).recheckReopen(chosen, actor.userId),
     };
   } else if (template) {
     home = await (
@@ -1440,7 +1440,9 @@ export async function startTrack(
     if (born instanceof HomeJustOpenedError) {
       // Someone opened this very home at the same moment: the goal goes in
       // it, through this same door, if this person may see it.
-      const first = await loadVisibleProject(db, born.projectId, actor.userId);
+      const first = born.projectId
+        ? await loadVisibleProject(db, born.projectId, actor.userId)
+        : null;
       if (!first) {
         throw new TRPCError({
           code: "CONFLICT",
