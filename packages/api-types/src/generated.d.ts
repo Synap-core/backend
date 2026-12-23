@@ -69975,6 +69975,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				enabled: boolean;
+				lastRun: {
+					at: string;
+					differences: number;
+				} | null;
 			};
 		}>;
 		requestAction: import("@trpc/server").TRPCMutationProcedure<{

@@ -48,6 +48,10 @@ import {
 } from "../services/media-copy/backfill-media-copy.js";
 import { NEEDS_YOU_PROJECTION_SETTING } from "../services/signals/attention-projection/reactor.js";
 import {
+  NEEDS_YOU_SHADOW_SETTING,
+  type NeedsYouShadowState,
+} from "../services/signals/attention-projection/shadow.js";
+import {
   applyThresholdsPatch,
   HOST_ACTIONS,
   openResourceAlerts,
@@ -164,9 +168,20 @@ export const podHealthRouter = router({
       });
     }),
 
-  needsYouProjection: podAdminProcedure.query(async () => ({
-    enabled: (await readPodSettingsKey(NEEDS_YOU_PROJECTION_SETTING)) === true,
-  })),
+  needsYouProjection: podAdminProcedure.query(async () => {
+    const [on, state] = await Promise.all([
+      readPodSettingsKey(NEEDS_YOU_PROJECTION_SETTING),
+      readPodSettingsKey(NEEDS_YOU_SHADOW_SETTING),
+    ]);
+    const shadow = (state as NeedsYouShadowState | null)?.shadow;
+    return {
+      enabled: on === true,
+      // The last comparison with today's read; null = none ran yet.
+      lastRun: shadow
+        ? { at: shadow.at, differences: shadow.onlyLive + shadow.onlyTable }
+        : null,
+    };
+  }),
 
   setNeedsYouProjection: podAdminProcedure
     .input(z.object({ enabled: z.boolean() }))

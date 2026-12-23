@@ -90,13 +90,17 @@ describe("podHealth.setNeedsYouProjection", () => {
     );
     expect(await caller(ADMIN).needsYouProjection()).toEqual({
       enabled: false,
+      lastRun: null,
     });
     for (const enabled of [true, false]) {
       await caller(ADMIN).setNeedsYouProjection({ enabled });
       expect(await settings()).toEqual([
         { presence: { mode: "enforce" }, needsYouProjection: enabled },
       ]);
-      expect(await caller(ADMIN).needsYouProjection()).toEqual({ enabled });
+      expect(await caller(ADMIN).needsYouProjection()).toEqual({
+        enabled,
+        lastRun: null,
+      });
     }
   });
 });
