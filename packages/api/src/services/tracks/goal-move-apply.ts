@@ -51,6 +51,7 @@ import {
   proposals,
   setAutomationStatus,
   skills,
+  uniqueViolationConstraint,
 } from "@synap/database";
 import {
   LIVE_PROJECT_TRACK_STATUSES,
@@ -356,18 +357,8 @@ async function runningNow(plan: GoalMovePlan): Promise<Map<string, string[]>> {
 }
 
 /** A name taken between the check and the write: the index is the arbiter. */
-function nameTaken(err: unknown): boolean {
-  for (let e = err; e instanceof Error; e = e.cause as unknown) {
-    const { code, constraint, constraint_name } = e as Error &
-      Record<string, unknown>;
-    if (
-      code === "23505" &&
-      (constraint ?? constraint_name) === "uniq_project_tracks_live_name"
-    )
-      return true;
-  }
-  return false;
-}
+const nameTaken = (err: unknown): boolean =>
+  uniqueViolationConstraint(err) === "uniq_project_tracks_live_name";
 
 /** The move's fact: the goal changed project. Never where it was: whoever
  * gains the goal may not know that project exists. */
