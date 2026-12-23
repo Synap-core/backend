@@ -370,6 +370,39 @@ describe("workspaces.defaultHome", () => {
     });
   });
 
+  it("cuts today at the reader's midnight, not UTC's", async () => {
+    const zone = (tz: string) =>
+      q(`update users set timezone = $2 where id = $1`, [OWNER, tz]);
+    await zone("America/Los_Angeles");
+    await q(`delete from entity_property_index`);
+    for (const [key, at, day] of [
+      // All-day: the reader's today, UTC's yesterday.
+      ["soon", "2026-03-09T00:00:00.000Z", "2026-03-09"],
+      // 02:00 on the reader's today.
+      ["later", "2026-03-09T09:00:00.000Z", null],
+      // 22:00 on the reader's yesterday.
+      ["undated", "2026-03-09T05:00:00.000Z", null],
+    ] as const)
+      await q(
+        `insert into entity_property_index (entity_id, property_def_id, value_ts, value_day) values ($1,$2,$3,$4)`,
+        [id[key], id.deadline, at, day]
+      );
+    // 19:00 on 9 March in Los Angeles, already 10 March in UTC.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-03-10T03:00:00.000Z"));
+    try {
+      const [grants] = (await read(OWNER)).extensions;
+      expect(grants!.recent.map((r) => [r.title, r.date])).toEqual([
+        ["Due soon", "2026-03-09"],
+        ["Due later", "2026-03-09T09:00:00.000Z"],
+        ["No date", "2026-03-09T05:00:00.000Z"],
+      ]);
+    } finally {
+      vi.useRealTimers();
+      await zone("UTC");
+    }
+  });
+
   it("DERIVES a first step from the first type with a lifecycle", async () => {
     const venues = (await read(OWNER)).extensions[2]!;
     expect(venues.types.map((t) => t.slug)).toEqual(["venue", "booking"]);
