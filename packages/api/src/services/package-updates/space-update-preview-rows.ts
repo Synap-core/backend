@@ -46,7 +46,12 @@ export interface SpaceUpdateChanges {
   capabilitiesRemoved: string[];
   playbooksAdded: string[];
   /** Fields the template changed that the update writes. */
-  playbooksUpdated: Array<{ name: string; fields: string[] }>;
+  playbooksUpdated: Array<{
+    name: string;
+    fields: string[];
+    /** What it may use from then on, each by its name. */
+    toolsAdded?: string[];
+  }>;
   /** Fields edited on this space: kept, never overwritten. */
   playbooksKept: Array<{ name: string; fields: string[] }>;
   /** The template's playbooks whose name one here already has: left as it is. */
@@ -64,7 +69,7 @@ export interface SpaceUpdateChanges {
   /** Left out with no choice to make, one line each with why. */
   notAdded?: string[];
   /** Tools, skills, rules, loops, cells and actions (`layer-two-lines.ts`). */
-  layerTwo?: { applied: string[]; replaced: string[] };
+  layerTwo?: { applied: string[]; replaced: string[]; leftOut?: string[] };
 }
 
 export interface SpaceUpdatePreview {
@@ -249,6 +254,10 @@ export function spaceUpdatePreviewRows(
       c.layerTwo.replaced
     );
   }
+  if (c.layerTwo?.leftOut?.length) {
+    changed = true;
+    row("layerTwoLeftOut", "Left out", c.layerTwo.leftOut);
+  }
   if (c.fieldsLeft.length > 0) {
     changed = true;
     row(
@@ -299,7 +308,12 @@ export function spaceUpdatePreviewRows(
     row(
       "playbooksUpdated",
       "Playbooks updated from the template",
-      c.playbooksUpdated.map((p) => `${p.name} (${fieldList(p.fields)})`)
+      c.playbooksUpdated.map((p) => {
+        const line = `${p.name} (${fieldList(p.fields)})`;
+        return p.toolsAdded?.length
+          ? `${line}. It may also use: ${list(p.toolsAdded)}`
+          : line;
+      })
     );
   }
   if (c.playbooksKept.length > 0) {

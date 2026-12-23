@@ -325,6 +325,39 @@ describe("applyPlaybookActivators", () => {
     expect(store.links).toHaveLength(2);
   });
 
+  it("a template's update leaves an automation a person changed, and takes it only on their yes", async () => {
+    setPlaybook(TWO);
+    await run();
+    (store.playbook as Row).name = "Renamed";
+    compiled.asCompiled = false;
+    try {
+      const pass = (triggers: "keep" | "take") =>
+        applyPlaybookActivators({ playbookId: PB, userId: "user-1", triggers });
+      const kept = await pass("keep");
+      expect(kept.outcomes.map((o) => o.status)).toEqual([
+        "owner_choice",
+        "owner_choice",
+      ]);
+      expect(updateRuleGoverned).not.toHaveBeenCalled();
+      expect((await pass("take")).outcomes.map((o) => o.status)).toEqual([
+        "updated",
+        "updated",
+      ]);
+    } finally {
+      compiled.asCompiled = true;
+    }
+  });
+
+  it("a rule its person deleted comes back only on their yes to the template's", async () => {
+    setPlaybook(TWO);
+    await run();
+    store.rules = store.rules.slice(1);
+    const pass = (triggers: "keep" | "take") =>
+      applyPlaybookActivators({ playbookId: PB, userId: "user-1", triggers });
+    expect((await pass("keep")).outcomes[0]!.status).toBe("owner_choice");
+    expect((await pass("take")).outcomes[0]!.status).toBe("created");
+  });
+
   it("a REMOVED activator retires its rule (draft) and drops its link; re-adding re-activates it", async () => {
     setPlaybook(TWO);
     await run();

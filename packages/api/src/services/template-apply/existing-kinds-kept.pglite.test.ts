@@ -260,6 +260,7 @@ describe("an update that left something out", () => {
           playbooks: [],
           capabilities: undefined,
           automations: undefined,
+          rules: undefined,
         }),
       },
     ];

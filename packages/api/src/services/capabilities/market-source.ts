@@ -45,6 +45,11 @@ export interface MarketSource {
    * adopted (the person's, taken by its name) and on one older than this.
    */
   created?: true;
+  /**
+   * Playbooks: created, and its permissions not wired yet. An install that
+   * stops in between owes them; nothing else gives one back.
+   */
+  grantsOwed?: true;
   /** The package version the row last converged to (install, or a reconcile
    *  pass whose managed fields all matched it), or null when unknown. */
   packageVersion: string | null;
@@ -120,12 +125,14 @@ export function buildMarketSource(
     installedAt: string;
     key?: string;
     created?: true;
+    grantsOwed?: true;
   }
 ): MarketSource {
   return {
     packageSlug: opts.packageSlug,
     ...(opts.key ? { key: opts.key } : {}),
     ...(opts.created ? { created: true as const } : {}),
+    ...(opts.grantsOwed ? { grantsOwed: true as const } : {}),
     packageVersion: opts.packageVersion ?? null,
     installedAt: opts.installedAt,
     baseline: jsonClone(fields),
@@ -158,6 +165,7 @@ export function readMarketSource(
     packageSlug: s.packageSlug,
     ...(typeof s.key === "string" ? { key: s.key } : {}),
     ...(s.created === true ? { created: true as const } : {}),
+    ...(s.grantsOwed === true ? { grantsOwed: true as const } : {}),
     packageVersion:
       typeof s.packageVersion === "string" ? s.packageVersion : null,
     ...(typeof s.comparatorVersion === "number"
