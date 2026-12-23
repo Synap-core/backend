@@ -239,6 +239,8 @@ export async function applyTemplateRules(input: {
    * its automation is as it was compiled. What waits is reported `held`.
    */
   atStart?: boolean;
+  /** Answer what would be created or updated, and write nothing. */
+  dryRun?: boolean;
 }): Promise<TemplateRuleOutcome[]> {
   const decls = readTemplateRules(input.rules);
   if (decls.length === 0) return [];
@@ -312,6 +314,13 @@ export async function applyTemplateRules(input: {
           key: decl.key,
           status: d.status,
           ...(found ? { ruleId: found.id } : {}),
+        });
+        continue;
+      }
+      if (input.dryRun) {
+        outcomes.push({
+          key: decl.key,
+          status: d.action === "create" ? "created" : "updated",
         });
         continue;
       }
@@ -402,6 +411,8 @@ export async function applyTemplateRules(input: {
       });
     }
   }
+
+  if (input.dryRun) return outcomes;
 
   // Refs: one per declared-or-remembered key, declaration order first.
   const ordered: SpaceBriefRuleRef[] = [

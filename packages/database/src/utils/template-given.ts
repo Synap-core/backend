@@ -1,0 +1,246 @@
+/**
+ * What a template (or an extension) GAVE a space: `settings.templateGiven`,
+ * one record per package slug.
+ *
+ * Why: an item the template declares and the space does not hold is either new
+ * or removed by a person, and the two look the same. An update may bring the
+ * first and never, unasked, the second.
+ *
+ * Written at the end of every layer-1 pass (`reconcileWorkspaceFromDefinition`)
+ * and once at birth. A record only grows: an item given and no longer held
+ * stays listed, and that is what says a person removed it.
+ *
+ * A space older than the record: its first pass lists what it holds as given,
+ * and what the template has and the space lacks as `unsure`: nobody can tell,
+ * so it is asked about once, never brought back in silence.
+ *
+ * Every key is what the TEMPLATE calls the item, never a row's id: a view
+ * deleted or made again keeps its key. A view the template renames carries its
+ * key over (`formerNames`).
+ *
+ * NOT RECORDED: a bento or flow view (`report.views.deferred`). The re-sync
+ * never creates one, so none can come back; the Home bento is recorded block
+ * by block.
+ *
+ * WRITTEN AFTER the pass's changes, not with them (they are many statements,
+ * in no one transaction). A crash in between leaves items the record does not
+ * list: the next pass finds them held and lists them. Only one deleted before
+ * that pass is missed, and then reads as new. Written before, a crash would list items the
+ * space never got: they would read as removed, and stay hidden for good.
+ */
+import { createHash } from "node:crypto";
+import { eq, sql as drizzleSql } from "drizzle-orm";
+import { workspaces, type WorkspaceSettings } from "../schema/workspaces.js";
+import { stableStringify } from "./stable-stringify.js";
+
+export type TemplateGiven = NonNullable<
+  WorkspaceSettings["templateGiven"]
+>[string];
+
+/** The key of one item, by what identifies it in the space. */
+export const templateItemKey = {
+  kind: (kind: string) => `kind:${kind}`,
+  field: (kind: string, field: string) => `field:${kind}.${field}`,
+  state: (kind: string, field: string, state: string) =>
+    `state:${kind}.${field}.${state}`,
+  view: (name: string) => `view:${name}`,
+  document: (slug: string) => `document:${slug}`,
+  link: (link: string) => `link:${link}`,
+  relation: (slug: string) => `relation:${slug}`,
+  /** A Home block or a menu item that shows a view, by the view's name. */
+  homeView: (name: string) => `home:view:${name}`,
+  menuView: (name: string) => `menu:viewName:${name}`,
+  /** A tile's identity carries its whole config: kept as a fingerprint. */
+  home: (identity: string) =>
+    `home:${createHash("sha256").update(identity).digest("hex").slice(0, 16)}`,
+  menu: (identity: string) => `menu:${identity}`,
+};
+
+/**
+ * Why a pass left an item the template declares and the space does not hold:
+ *   removed — the template gave it, so a person removed it;
+ *   unsure  — the space is older than the record: new or removed, not known;
+ *   waits   — new, and only an update a person accepts brings it;
+ *   access  — it exists elsewhere on the pod, and using it here would widen
+ *             who reaches it.
+ */
+export type TemplateItemLeft = "removed" | "unsure" | "waits" | "access";
+
+/**
+ * One pass's reading: what the space held before it, what the pass added
+ * (would add, in a dry run) and what it left. The value is a state's label, ""
+ * for anything else and for a label that is not the template's.
+ */
+export interface TemplateItemsSeen {
+  held: Record<string, string>;
+  added: Record<string, string>;
+  left: Record<string, { why: TemplateItemLeft; label: string }>;
+  /** The template's views and the names it gave them before. */
+  views: ReadonlyArray<{ name: string; formerNames: readonly string[] }>;
+}
+
+/** The record under the template's names of today. Pure. */
+export function carryFormerNames(
+  record: TemplateGiven,
+  views: TemplateItemsSeen["views"]
+): TemplateGiven {
+  const given = { ...record.given };
+  const unsure = new Set(record.unsure);
+  for (const { name, formerNames } of views)
+    for (const former of formerNames)
+      for (const key of [
+        templateItemKey.view,
+        templateItemKey.homeView,
+        templateItemKey.menuView,
+      ]) {
+        const [was, is] = [key(former), key(name)];
+        if (was in given) {
+          given[is] ??= given[was]!;
+          delete given[was];
+        }
+        if (unsure.delete(was) && !(is in given)) unsure.add(is);
+      }
+  return { given, unsure: [...unsure].sort() };
+}
+
+/** Did this package's template ever record on the space? */
+export function hasTemplateRecord(
+  settings: unknown,
+  packageSlug: string | undefined
+): boolean {
+  return (
+    !!packageSlug &&
+    !!(settings as WorkspaceSettings | null)?.templateGiven?.[packageSlug]
+  );
+}
+
+/** The mark a yes to a kind's `access` leaves on the record until it is used. */
+export const accessKey = (kindKey: string) => `access:${kindKey}`;
+
+/** The id of the tick box of one left item, on one space. */
+export function templateItemChoiceId(workspaceId: string, key: string): string {
+  const print = createHash("sha256").update(key).digest("hex").slice(0, 16);
+  return `item:${workspaceId}:${print}`;
+}
+
+/** The record after a pass. Pure. */
+export function nextTemplateGiven(
+  stored: TemplateGiven | undefined,
+  seen: TemplateItemsSeen
+): TemplateGiven {
+  const before = stored && carryFormerNames(stored, seen.views);
+  const given = { ...before?.given };
+  for (const [key, label] of [
+    ...Object.entries(seen.held),
+    ...Object.entries(seen.added),
+  ])
+    given[key] = label || given[key] || "";
+  // Left as unsure, or in another space: neither was given here.
+  const unsure = new Set([
+    ...(before?.unsure ?? []),
+    ...Object.keys(seen.left).filter((k) =>
+      ["unsure", "access"].includes(seen.left[k]!.why)
+    ),
+  ]);
+  for (const key of Object.keys(given)) {
+    unsure.delete(key);
+    // The kind is here: the yes to its access is used.
+    if (key.startsWith("kind:")) delete given[accessKey(key)];
+  }
+  return { given, unsure: [...unsure].sort() };
+}
+
+/**
+ * What a person answered about the left items, kept on the record before the
+ * accepted pass reads it: a ticked item is forgotten (so it counts as new) or
+ * its access allowed; an unsure one left unticked counts as removed.
+ */
+export async function answerTemplateItems(
+  db: any,
+  input: {
+    workspaceId: string;
+    packageSlug: string;
+    left: TemplateItemsSeen["left"];
+    ticked: (key: string) => boolean;
+  }
+): Promise<void> {
+  await changeRecord(db, input, (before) => {
+    const given = { ...before?.given };
+    const unsure = new Set(before?.unsure);
+    for (const [key, { why }] of Object.entries(input.left)) {
+      const yes = input.ticked(key);
+      if (why === "access" && yes) given[accessKey(key)] = "";
+      if (why === "removed" && yes) delete given[key];
+      if (why === "unsure") {
+        unsure.delete(key);
+        if (!yes) given[key] = "";
+      }
+    }
+    return { given, unsure: [...unsure].sort() };
+  });
+}
+
+/**
+ * What still waits for a person after a pass, one line each: while there is
+ * any, the pass did not reach the template's version. An item a person removed
+ * is settled, and so is one they were asked about and left (`declined`).
+ */
+export function templateWaits(
+  report: {
+    workspaceId: string;
+    items?: TemplateItemsSeen;
+    waiting?: readonly string[];
+  },
+  declined: readonly string[] = []
+): string[] {
+  const left = Object.entries(report.items?.left ?? {})
+    .filter(
+      ([key, { why }]) =>
+        why !== "removed" &&
+        !declined.includes(templateItemChoiceId(report.workspaceId, key))
+    )
+    .map(([, { label }]) => label);
+  return [...(report.waiting ?? []), ...left];
+}
+
+/** Store what one pass saw. Writes only when the record changes. */
+export const recordTemplateGiven = (
+  db: any,
+  input: { workspaceId: string; packageSlug: string; seen: TemplateItemsSeen }
+): Promise<void> =>
+  changeRecord(db, input, (before) => nextTemplateGiven(before, input.seen));
+
+async function changeRecord(
+  db: any,
+  { workspaceId, packageSlug }: { workspaceId: string; packageSlug: string },
+  change: (before: TemplateGiven | undefined) => TemplateGiven
+): Promise<void> {
+  await (
+    db as { transaction: (fn: (tx: any) => Promise<void>) => Promise<void> }
+  ).transaction(async (tx) => {
+    const [row] = await tx
+      .select({ settings: workspaces.settings })
+      .from(workspaces)
+      .where(eq(workspaces.id, workspaceId))
+      .for("update")
+      .limit(1);
+    if (!row) return;
+    const before = (row.settings as WorkspaceSettings | null)?.templateGiven?.[
+      packageSlug
+    ];
+    const next = change(before);
+    if (before && stableStringify(before) === stableStringify(next)) return;
+    await tx
+      .update(workspaces)
+      .set({
+        settings: drizzleSql`jsonb_set(
+          coalesce(${workspaces.settings}, '{}'::jsonb),
+          '{templateGiven}',
+          coalesce(${workspaces.settings} -> 'templateGiven', '{}'::jsonb)
+            || jsonb_build_object(${packageSlug}::text, ${JSON.stringify(next)}::jsonb),
+          true
+        )`,
+      })
+      .where(eq(workspaces.id, workspaceId));
+  });
+}

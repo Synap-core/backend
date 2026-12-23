@@ -46,6 +46,13 @@ import {
 import { readRendererBundleLatest } from "../renderers/renderer-bundle-updates.js";
 import { rendererBundleName } from "../renderers/official-renderer-bundle.js";
 import {
+  BASE_DEFAULTS_NAME,
+  BASE_DEFAULTS_SLUG,
+  isSuperseded,
+  latestBaseDefaultsVersion,
+  readBaseDefaults,
+} from "../template-apply/base-defaults.js";
+import {
   readOverlayLedger,
   resolveTemplateCatalog,
   templateHealthFor,
@@ -61,6 +68,8 @@ export interface InstalledPackage extends PackageStanding {
   containerIds: string[];
   /** view/skill/automation: the installed rows (the plan compares them). */
   rows: InstalledStandaloneRow[];
+  /** workspace: the space `name` is the name of, and the template's own name. */
+  namedBy?: { workspaceId: string; otherwise: string };
   /** workspace: the space's last template apply did not finish. */
   unfinished?: boolean;
 }
@@ -131,6 +140,37 @@ function key(kind: InstalledPackageKind, slug: string): string {
   return `${kind}:${slug}`;
 }
 
+/**
+ * Synap's defaults: every space has them, and accepts them as a template's
+ * update. A space the start could not record is offered them too.
+ */
+function baseDefaultsPackages(
+  active: Array<{ id: string; settings: unknown }>,
+  latestVersion: string | null
+): InstalledPackage[] {
+  const older = isSuperseded(latestVersion, active);
+  return active.map((w) => {
+    const installedVersion = readBaseDefaults(w.settings)?.version ?? null;
+    const behind =
+      latestVersion !== null && !older && installedVersion !== latestVersion;
+    return {
+      slug: BASE_DEFAULTS_SLUG,
+      kind: "workspace" as const,
+      name: BASE_DEFAULTS_NAME,
+      installedVersion,
+      latestVersion,
+      hasUpdate: latestVersion === null ? null : behind,
+      ...(latestVersion === null
+        ? { reason: "This pod's copy of Synap's defaults could not be read." }
+        : {}),
+      // An apply reaches the spaces that are behind, no other.
+      workspaceIds: behind ? [w.id] : [],
+      containerIds: [],
+      rows: [],
+    };
+  });
+}
+
 /** Spaces: each one's template and the overlay packs composed onto it. */
 async function workspacePackages(): Promise<InstalledPackage[]> {
   const rows = await db
@@ -147,7 +187,11 @@ async function workspacePackages(): Promise<InstalledPackage[]> {
   const slugs = active.flatMap((w) =>
     templateSlugsOf(w.settings).concat(w.packageSlug ? [w.packageSlug] : [])
   );
-  if (slugs.length === 0) return [];
+  const defaults = baseDefaultsPackages(
+    active,
+    await latestBaseDefaultsVersion()
+  );
+  if (slugs.length === 0) return defaults;
   const catalog = await resolveTemplateCatalog(slugs);
   const names = new Map(
     (await queryCatalogCache({ kind: "workspace" })).map((e) => [
@@ -156,7 +200,7 @@ async function workspacePackages(): Promise<InstalledPackage[]> {
     ])
   );
 
-  const out: InstalledPackage[] = [];
+  const out: InstalledPackage[] = [...defaults];
   for (const w of active) {
     const state = readTemplateState(w.settings, { packageSlug: w.packageSlug });
     const slug = state?.slug ?? null;
@@ -183,6 +227,7 @@ async function workspacePackages(): Promise<InstalledPackage[]> {
         slug,
         kind: "workspace",
         name: w.name,
+        namedBy: { workspaceId: w.id, otherwise: names.get(slug) ?? slug },
         installedVersion: health.installedVersion,
         latestVersion: health.latestVersion,
         ...v,

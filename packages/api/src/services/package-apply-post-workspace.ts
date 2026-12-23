@@ -254,6 +254,55 @@ async function findPendingRefProposal(
 }
 
 /**
+ * The row a playbook or automation placement launches, by its NAME in the
+ * space. `undefined` = none yet; `null` = the kind launches no row.
+ */
+export async function resolvePlacementRow(
+  p: ActionPlacement,
+  workspaceId: string
+): Promise<{ id: string } | undefined | null> {
+  const {
+    db,
+    and,
+    eq,
+    ne,
+    asc,
+    drizzleSql,
+    playbooks: playbooksTable,
+    automations: automationsTable,
+  } = await import("@synap/database");
+  let row: { id: string } | undefined;
+  if (p.kind === "playbook") {
+    [row] = await db
+      .select({ id: playbooksTable.id })
+      .from(playbooksTable)
+      .where(
+        and(
+          drizzleSql`lower(${playbooksTable.name}) = lower(${p.ref})`,
+          eq(playbooksTable.workspaceId, workspaceId),
+          ne(playbooksTable.status, "archived")
+        )
+      )
+      .orderBy(asc(playbooksTable.createdAt), asc(playbooksTable.id))
+      .limit(1);
+  } else if (p.kind === "automation") {
+    [row] = await db
+      .select({ id: automationsTable.id })
+      .from(automationsTable)
+      .where(
+        and(
+          eq(automationsTable.name, p.ref),
+          eq(automationsTable.workspaceId, workspaceId)
+        )
+      )
+      .limit(1);
+  } else {
+    return null;
+  }
+  return row;
+}
+
+/**
  * Resolve each placement's `ref` for the browser: playbook/automation NAMES →
  * row ids (workspace-scoped, the same NAME-in-scope lookup the playbooks/
  * automations reuse-checks above use); capability refs (verb keys) pass through.
@@ -274,50 +323,14 @@ async function resolveActionPlacementRefs(
   const resolved: ActionPlacement[] = [];
   const deferred: DeferredActionPlacement[] = [];
   if (placements.length === 0) return { resolved, deferred };
-  const {
-    db,
-    and,
-    eq,
-    ne,
-    asc,
-    drizzleSql,
-    playbooks: playbooksTable,
-    automations: automationsTable,
-  } = await import("@synap/database");
   for (const p of placements) {
     if (p.kind === "capability") {
       // Verb key — stable, resolved by executeCapability at click time.
       resolved.push(p);
       continue;
     }
-    let row: { id: string } | undefined;
-    if (p.kind === "playbook") {
-      [row] = await db
-        .select({ id: playbooksTable.id })
-        .from(playbooksTable)
-        .where(
-          and(
-            drizzleSql`lower(${playbooksTable.name}) = lower(${p.ref})`,
-            eq(playbooksTable.workspaceId, workspaceId),
-            ne(playbooksTable.status, "archived")
-          )
-        )
-        .orderBy(asc(playbooksTable.createdAt), asc(playbooksTable.id))
-        .limit(1);
-    } else if (p.kind === "automation") {
-      [row] = await db
-        .select({ id: automationsTable.id })
-        .from(automationsTable)
-        .where(
-          and(
-            eq(automationsTable.name, p.ref),
-            eq(automationsTable.workspaceId, workspaceId)
-          )
-        )
-        .limit(1);
-    } else {
-      continue;
-    }
+    const row = await resolvePlacementRow(p, workspaceId);
+    if (row === null) continue;
     if (row) {
       resolved.push({ ...p, ref: row.id });
       continue;
@@ -348,7 +361,7 @@ async function resolveActionPlacementRefs(
 }
 
 /** Stable identity of a placement — the idempotency key for the settings merge. */
-function placementKey(p: ActionPlacement): string {
+export function placementKey(p: ActionPlacement): string {
   // Ref is the durable action identity. Applicability/copy are mutable
   // presentation policy and should be refreshed on reconcile, not duplicated.
   return `${p.profileSlug}::${p.surface}::${p.kind}::${p.ref}`;
@@ -647,8 +660,11 @@ export async function applyPackagePostWorkspace(
     const { automationsRouter } = await import("../routers/automations.js");
     const { findTemplateAutomationRow } =
       await import("./automations/template-automation-row.js");
-    const { withoutServerOwnedAutomationMetadata, stampInstalledByPackage } =
-      await import("./automations/server-metadata.js");
+    const {
+      withoutServerOwnedAutomationMetadata,
+      stampInstalledByPackage,
+      stampAsInstalled,
+    } = await import("./automations/server-metadata.js");
     const caller = automationsRouter.createCaller(ctx as never);
     const autos: unknown[] = [];
     // The package this apply installs (`_meta.slug`; an added source's is
@@ -711,6 +727,7 @@ export async function applyPackagePostWorkspace(
             (updated as { status?: string } | undefined)?.status !== "proposed"
           ) {
             await stampInstalledByPackage(existing.id, installedByPackage);
+            await stampAsInstalled(existing.id);
           }
           autos.push(
             (updated as { status?: string } | undefined)?.status === "proposed"
@@ -751,6 +768,7 @@ export async function applyPackagePostWorkspace(
         };
         if (installedByPackage && created.status !== "proposed" && created.id) {
           await stampInstalledByPackage(created.id, installedByPackage);
+          await stampAsInstalled(created.id);
         }
         autos.push(
           created.status === "proposed"
