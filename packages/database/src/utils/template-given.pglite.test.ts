@@ -224,6 +224,70 @@ describe("what a template gave a space", () => {
     ]);
   });
 
+  it("a kind of another space is never recorded as given, nor its fields, until a person accepts it", async () => {
+    const other = await space();
+    const id = await space();
+    await pass(other, template("hotel"), { accepted: true, by: "theirs" });
+    await pass(id, template("hotel"));
+    const first = await recordOf(id);
+    expect(first.unsure).toContain(key.kind("hotel"));
+    expect(
+      Object.keys(first.given).filter(
+        (k) => k.includes("hotel.") || k === key.kind("hotel")
+      )
+    ).toEqual([]);
+
+    // The same on a space the pod knows already.
+    const known = await space();
+    await pass(known, template("india"), { accepted: true });
+    await pass(known, template("hotel"));
+    expect((await recordOf(known)).unsure).toEqual([key.kind("hotel")]);
+  });
+
+  it("a removed view stays known when the template renames it, with its Home block and menu item", async () => {
+    const id = await space();
+    const named = (name: string, formerNames?: string[]) => ({
+      ...template("juliet"),
+      views: [{ name, formerNames, type: "table", scopeProfileSlug: "juliet" }],
+      bentoLayout: [],
+      bentoViewBlocks: [{ viewName: name, pos: { x: 0, y: 0, w: 2, h: 2 } }],
+      layoutConfig: { sidebarItems: [{ kind: "view", viewName: name }] },
+    });
+    await pass(id, named("Apps"), { accepted: true });
+    const before = await recordOf(id);
+    for (const k of [
+      key.view("Apps"),
+      key.homeView("Apps"),
+      key.menuView("Apps"),
+    ])
+      expect(before.given).toHaveProperty([k]);
+
+    // Deleted, then made again by hand: another row, the same item.
+    await q(`delete from views where workspace_id = $1 and type = 'table'`, [
+      id,
+    ]);
+    await pass(id, named("Apps"));
+    expect(Object.keys((await recordOf(id)).given).sort()).toEqual(
+      Object.keys(before.given).sort()
+    );
+
+    await q(`delete from views where workspace_id = $1 and type = 'table'`, [
+      id,
+    ]);
+    await pass(id, named("All software", ["Apps"]));
+    const after = await recordOf(id);
+    for (const k of [
+      key.view("All software"),
+      key.homeView("All software"),
+      key.menuView("All software"),
+    ])
+      expect(after.given).toHaveProperty([k]);
+    expect(Object.keys(after.given).filter((k) => k.includes("Apps"))).toEqual(
+      []
+    );
+    expect(after.unsure).toEqual([]);
+  });
+
   it("a dry run records nothing", async () => {
     const id = await space();
     await reconcileWorkspaceFromDefinition({

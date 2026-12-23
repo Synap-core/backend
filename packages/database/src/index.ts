@@ -480,6 +480,7 @@ export {
   type TemplateNamesSource,
 } from "./utils/template-names.js";
 export {
+  carryFormerNames,
   nextTemplateGiven,
   recordTemplateGiven,
   templateItemKey,

@@ -509,13 +509,6 @@ export function homeTileKey(b: Record<string, unknown>): string {
     : `${String(b.widgetType ?? b.cellKey)}:${JSON.stringify(b.config ?? b.props ?? {})}`;
 }
 
-/** A Home block as the record of what a template gave lists it. */
-function homeItemKey(b: Record<string, unknown>): string {
-  return templateItemKey.home(
-    b.kind === "view" ? `view:${String(b.viewId)}` : homeTileKey(b)
-  );
-}
-
 /** A sidebar item's identity: what the additive sidebar union dedupes on. */
 export function sidebarItemKey(
   item: NonNullable<WorkspaceLayoutConfig["sidebarItems"]>[number]
@@ -687,7 +680,7 @@ export async function reconcileWorkspaceFromDefinition(
     layout: { sidebarItemsAdded: [], primarySurfaceChanged: false },
     automations: { created: [], updated: [], skipped: [] },
     commands: { created: [], skipped: [] },
-    items: { held: {}, added: {} },
+    items: { held: {}, added: {}, absent: [], views: [] },
     relationDefs: { created: [], skipped: [] },
   };
 
@@ -885,7 +878,13 @@ export async function reconcileWorkspaceFromDefinition(
     if (resolution.scopeConflict)
       report.profiles.scopeConflicts.push(resolution.scopeConflict);
     let resolved = resolution.profile;
-    see(!!resolved, templateItemKey.kind(profile.slug));
+    // One that lives in another space was never given to this one: a start
+    // cannot say it was, and its fields are that space's.
+    const elsewhere = resolution.needs === "access" && !opts.stampNames;
+    const seeHere: typeof see = elsewhere ? () => {} : see;
+    const kindKey = templateItemKey.kind(profile.slug);
+    if (elsewhere) report.items.absent.push(kindKey);
+    else see(!!resolved && !resolution.needs, kindKey);
     /** Its states, against the ones the space's copy of the field has. */
     const seeStates = (
       prop: NonNullable<typeof resolvedProperties>[number],
@@ -899,7 +898,7 @@ export async function reconcileWorkspaceFromDefinition(
         }));
       for (const { key, label } of options) {
         const has = live.find((o) => o.key === key);
-        see(
+        seeHere(
           !!has,
           templateItemKey.state(profile.slug, prop.slug, key),
           !has || has.label === label || opts.stampNames ? label : ""
@@ -976,7 +975,7 @@ export async function reconcileWorkspaceFromDefinition(
             profile: profile.slug,
             slug: prop.slug,
           });
-          see(false, templateItemKey.field(profile.slug, prop.slug));
+          seeHere(false, templateItemKey.field(profile.slug, prop.slug));
           seeStates(prop, []);
         }
         continue;
@@ -1074,7 +1073,7 @@ export async function reconcileWorkspaceFromDefinition(
       const live = declaredDef ?? liveOverlay ?? liveBase;
       const fieldKey = templateItemKey.field(profile.slug, prop.slug);
       if (live) {
-        see(true, fieldKey);
+        seeHere(true, fieldKey);
         const stored = {
           constraints: live.constraints as Record<string, unknown> | undefined,
           uiHints: live.uiHints as Record<string, unknown> | undefined,
@@ -1095,7 +1094,7 @@ export async function reconcileWorkspaceFromDefinition(
       )
         continue;
       if (!live && (await linksGlobal(prop.slug))) {
-        see(true, fieldKey);
+        seeHere(true, fieldKey);
         // The field already exists on this profile through the shared global
         // def. Never write the global; never add a same-slug twin beside it.
         (report.properties.globalsKept ??= []).push({
@@ -1205,7 +1204,7 @@ export async function reconcileWorkspaceFromDefinition(
         continue;
       }
       report.properties.added.push({ profile: profile.slug, slug: prop.slug });
-      see(false, fieldKey);
+      seeHere(false, fieldKey);
       seeStates(prop, []);
       if (!dryRun) {
         // Fold the template's `enumValues` AUTHORING spelling into the stored
@@ -1373,6 +1372,18 @@ export async function reconcileWorkspaceFromDefinition(
       formerNames: readFormerNames(v.formerNames),
     }))
   );
+  report.items.views = normalizedViews.flatMap((v, i) =>
+    formerViewNames[i]!.length > 0
+      ? [{ name: v.name, formerNames: formerViewNames[i]! }]
+      : []
+  );
+  /** What the template calls the view a block or a menu item shows. */
+  const viewNameOf = (ref: { viewSlug?: string; viewName?: string }): string =>
+    normalizedViews.find((v) => !!ref.viewSlug && v.slug === ref.viewSlug)
+      ?.name ??
+    ref.viewName ??
+    ref.viewSlug ??
+    "";
   for (const [index, view] of normalizedViews.entries()) {
     if (view.type === "bento" || view.type === "flow") {
       // Bento dashboards have their own idempotent path; flow views are special.
@@ -1635,6 +1646,20 @@ export async function reconcileWorkspaceFromDefinition(
         })
         .filter(Boolean) as Array<Record<string, unknown>>;
 
+      /** Each block the template declares, whether or not its view is here. */
+      const seeTiles = (held: (b: Record<string, unknown>) => boolean) => {
+        for (const b of overlayWidgetBlocks)
+          see(held(b), templateItemKey.home(homeTileKey(b)));
+        (definition.bentoViewBlocks ?? []).forEach((vb, idx) => {
+          const key = templateItemKey.homeView(viewNameOf(vb));
+          const b = overlayViewBlocks.find(
+            (o) => o.id === `overlay-view-${idx}`
+          );
+          if (b) see(held(b), key);
+          else report.items.absent.push(key);
+        });
+      };
+
       const posBottom = (b: Record<string, unknown>): number => {
         const pos = b.pos as { y?: number; h?: number } | undefined;
         return (pos?.y ?? 0) + (pos?.h ?? 0);
@@ -1655,7 +1680,7 @@ export async function reconcileWorkspaceFromDefinition(
       if (!home) {
         // No dashboard yet → create one from the overlay bento (mirror create).
         const blocks = [...overlayWidgetBlocks, ...overlayViewBlocks];
-        for (const b of blocks) see(false, homeItemKey(b));
+        seeTiles(() => false);
         if (blocks.length > 0) {
           report.home.created = true;
           report.home.skipped = false;
@@ -1702,8 +1727,7 @@ export async function reconcileWorkspaceFromDefinition(
           (b) => !baseViewIds.has(b.viewId as string)
         );
         const toAppendRaw = [...dedupedWidgets, ...dedupedViews];
-        for (const b of [...overlayWidgetBlocks, ...overlayViewBlocks])
-          see(!toAppendRaw.includes(b), homeItemKey(b));
+        seeTiles((b) => !toAppendRaw.includes(b));
         if (toAppendRaw.length > 0) {
           const baseBottom = baseBlocks.reduce(
             (m, b) => Math.max(m, posBottom(b)),
@@ -1802,7 +1826,12 @@ export async function reconcileWorkspaceFromDefinition(
           continue;
         const k = sidebarItemKey(item);
         const held = baseKeys.has(k);
-        see(held, templateItemKey.menu(k));
+        see(
+          held,
+          raw.kind === "view" && raw.viewName
+            ? templateItemKey.menuView(raw.viewName)
+            : templateItemKey.menu(sidebarItemKey(raw))
+        );
         if (held) continue;
         baseKeys.add(k);
         appended.push(item);

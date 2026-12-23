@@ -80,6 +80,13 @@ export interface ProfileApplyResolution {
   profile: Profile | null;
   /** An existing profile was resolved and shared into this workspace. */
   reused: boolean;
+  /**
+   * What reusing the row changes beyond this apply's own rows, as it stood
+   * BEFORE the call (a dry run says it too):
+   *   access  — this space, or the whole pod, comes to reach a row it did not;
+   *   revival — a row somebody deleted here comes back.
+   */
+  needs: "access" | "revival" | null;
   /** An existing workspace-scoped profile was PROMOTED to shared to share it. */
   promoted: boolean;
   /**
@@ -189,6 +196,7 @@ export async function resolveProfileForApply(
   const base: ProfileApplyResolution = {
     profile: null,
     reused: false,
+    needs: null,
     promoted: false,
     conflict: null,
     scopeConflict: null,
@@ -239,6 +247,8 @@ export async function resolveProfileForApply(
     };
   };
 
+  const granted = (p: Profile) => profileRepo.hasAccess(p.id, opts.workspaceId);
+
   /**
    * A tombstoned holder: RESOLVE to `mergedInto` when that canonical is usable
    * here, else a `conflict` carrying `retired` (callers skip — never create,
@@ -273,6 +283,8 @@ export async function resolveProfileForApply(
     ) {
       return retiredConflict;
     }
+    const needsGrant =
+      canonical.scope === ProfileScope.SHARED && !(await granted(canonical));
     if (
       canonical.scope === ProfileScope.SHARED ||
       canonical.scope === ProfileScope.SYSTEM
@@ -296,6 +308,7 @@ export async function resolveProfileForApply(
       ...base,
       profile: canonical,
       reused: true,
+      needs: needsGrant ? "access" : null,
       scopeConflict: scopeDivergence(canonical),
     };
   };
@@ -338,7 +351,7 @@ export async function resolveProfileForApply(
       const revived = opts.dryRun
         ? { ...holder, isActive: true }
         : await profileRepo.reactivate(holder.id);
-      return { ...base, profile: revived, reused: true };
+      return { ...base, profile: revived, reused: true, needs: "revival" };
     };
 
   const defer = async (
@@ -374,6 +387,12 @@ export async function resolveProfileForApply(
   );
   if (accessible) {
     if (kindMismatch(accessible)) return conflictWith(accessible);
+    // A system role is reachable everywhere; the grant is what shows the space
+    // the people who wear it.
+    const needsGrant =
+      accessible.scope === ProfileScope.SYSTEM &&
+      normalizeKind(accessible.profileKind) === "role" &&
+      !(await granted(accessible));
     if (accessible.scope === ProfileScope.SHARED && !opts.dryRun) {
       // JUSTIFIED SWALLOW (unlike the reuse branch below, which must NOT).
       // The row is ALREADY accessible from this workspace — that is what
@@ -409,6 +428,7 @@ export async function resolveProfileForApply(
       ...base,
       profile: accessible,
       reused: true,
+      needs: needsGrant ? "access" : null,
       scopeConflict: scopeDivergence(accessible),
     };
   }
@@ -513,6 +533,7 @@ export async function resolveProfileForApply(
       ...base,
       profile: existing,
       reused: true,
+      needs: "access",
       scopeConflict: scopeDivergence(existing),
     };
   }
@@ -573,6 +594,7 @@ export async function resolveProfileForApply(
       ...base,
       profile: promotedProfile,
       reused: true,
+      needs: "access",
       promoted: true,
       // Advisory divergence vs the RESOLVED (post-flip) row — the same-user
       // scope flip above is legitimate; entityScope is NOT changed by it, so a

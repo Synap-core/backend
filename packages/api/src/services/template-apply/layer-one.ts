@@ -262,8 +262,10 @@ export async function applyLayerOne(
     adoptWorkspaceId,
   } = input;
 
-  // The template gave a space being born everything it declares. Read by the
-  // re-sync itself (dry), so birth and update name an item the same way. A
+  // What the template gave a space being born: what is THERE once it is built,
+  // read by the re-sync itself (dry), so birth and update name an item the same
+  // way. An item the build did not make is left off: listed, it would read as
+  // removed and stay hidden; left off, the next pass brings it as new. A
   // failure costs only the record: the next pass writes it, as on an older space.
   const recordBirth = async (workspaceId: string): Promise<void> => {
     if (!packageSlug) return;
@@ -279,7 +281,7 @@ export async function applyLayerOne(
       await recordTemplateGiven(db, {
         workspaceId,
         packageSlug,
-        seen: items,
+        seen: { ...items, added: {}, absent: [] },
         accepted: true,
       });
     } catch (err) {
