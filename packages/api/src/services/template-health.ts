@@ -315,7 +315,7 @@ export function templateLifecycleWarning(
   if (lifecycle === "unlisted") {
     // Hidden from the public list or removed: the pod reads only that list, so
     // it cannot tell which. Say what is true of both.
-    return `The "${packageSlug}" template is no longer offered to new pods. Yours keeps working; it gets no updates while it is not offered.`;
+    return `The "${packageSlug}" template is no longer offered to new pods. Yours keeps working; the catalog has no new versions of it.`;
   }
   return null;
 }
