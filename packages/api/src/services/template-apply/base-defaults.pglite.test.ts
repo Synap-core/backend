@@ -203,6 +203,7 @@ describe("Synap's defaults", () => {
       automationsAdded: ["Weekly tidy"],
       commandsAdded: ["Translate"],
       automationsUpdated: ["Generate report"],
+      records: "None changed: no existing record is edited or deleted",
     });
   });
 
