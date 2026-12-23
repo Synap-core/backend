@@ -66,7 +66,7 @@ const MATCH_DEBOUNCE_MS = 250;
 /** The kind a kept text is saved as (the capture door's own fallback kind). */
 const NOTE_KIND = "note";
 
-type Said = Extract<RouteOutcome, { kind: "said" }>;
+export type Said = Extract<RouteOutcome, { kind: "said" }>;
 type RouteRow = Exclude<IntentRow<never>, { kind: "find" }>;
 
 /** Where a route's result opens: the app's own link builders. */
@@ -571,13 +571,23 @@ export function RouteSaid({
   onDoor?: () => void;
 }) {
   const t = useT(COMMAND_BAR_CATALOGS);
-  // The keys are the catalog's own (`CommandBarCopyKey` in the model).
-  const say = t as (key: string, vars?: Record<string, string>) => string;
   if (routes.pending) {
     return <Line tone="ok">{t("working")}</Line>;
   }
-  const said = routes.said;
-  if (!said) return null;
+  return routes.said ? <SaidLine said={routes.said} onDoor={onDoor} /> : null;
+}
+
+/** One answer of a start door, in the catalog's words, with its door. */
+export function SaidLine({
+  said,
+  onDoor,
+}: {
+  said: Said;
+  onDoor?: () => void;
+}) {
+  const t = useT(COMMAND_BAR_CATALOGS);
+  // The keys are the catalog's own (`CommandBarCopyKey` in the model).
+  const say = t as (key: string, vars?: Record<string, string>) => string;
   return (
     <Line
       tone={said.tone}
@@ -667,19 +677,53 @@ function RouteAskForm({
   onBack?: () => void;
 }) {
   const t = useT(COMMAND_BAR_CATALOGS);
+  return (
+    <ProcessAskForm
+      name={asking.process.name}
+      inputs={asking.inputs}
+      pending={routes.pending}
+      submitLabel={t("ask.run")}
+      onSubmit={routes.answerAsk}
+      onBack={() => {
+        routes.cancelAsk();
+        onBack?.();
+      }}
+    />
+  );
+}
+
+/**
+ * What a playbook asks before it starts, one field per input. Key it by the
+ * playbook: what was answered for one never fills another's.
+ */
+export function ProcessAskForm({
+  name,
+  inputs,
+  pending,
+  submitLabel,
+  onSubmit,
+  onBack: back,
+  quiet = false,
+}: {
+  name: string;
+  inputs: ProcessInput[];
+  pending: boolean;
+  submitLabel: string;
+  onSubmit: (params: Record<string, unknown>) => void;
+  onBack: () => void;
+  /** The page's one filled button is elsewhere. */
+  quiet?: boolean;
+}) {
+  const t = useT(COMMAND_BAR_CATALOGS);
   const [values, setValues] = useState<Record<string, unknown>>({});
-  const back = () => {
-    routes.cancelAsk();
-    onBack?.();
-  };
-  const set = (name: string, value: unknown) =>
-    setValues((v) => ({ ...v, [name]: value }));
-  const ready = asking.inputs.every(
+  const set = (input: string, value: unknown) =>
+    setValues((v) => ({ ...v, [input]: value }));
+  const ready = inputs.every(
     (i) => i.field === "boolean" || String(values[i.name] ?? "").trim() !== ""
   );
   const submit = () => {
     const params: Record<string, unknown> = {};
-    for (const i of asking.inputs) {
+    for (const i of inputs) {
       const raw = values[i.name];
       params[i.name] =
         i.field === "boolean"
@@ -688,27 +732,27 @@ function RouteAskForm({
             ? Number(raw)
             : String(raw).trim();
     }
-    routes.answerAsk(params);
+    onSubmit(params);
   };
   return (
     <form
       className="flex flex-col gap-3 p-4"
       onSubmit={(e) => {
         e.preventDefault();
-        if (ready && !routes.pending) submit();
+        if (ready && !pending) submit();
       }}
       onKeyDown={(e) => {
         // Esc goes back to the list; the words typed are kept.
-        if (e.key !== "Escape" || routes.pending) return;
+        if (e.key !== "Escape" || pending) return;
         e.preventDefault();
         e.stopPropagation();
         back();
       }}
     >
       <p className="text-[12.5px] font-medium text-foreground">
-        {t("ask.title", { name: asking.process.name })}
+        {t("ask.title", { name: name })}
       </p>
-      {asking.inputs.map((i, idx) =>
+      {inputs.map((i, idx) =>
         i.field === "boolean" ? (
           <Switch
             key={i.name}
@@ -752,18 +796,15 @@ function RouteAskForm({
         <Button
           type="submit"
           size="sm"
-          color="primary"
+          {...(quiet
+            ? { variant: "flat" as const }
+            : { color: "primary" as const })}
           isDisabled={!ready}
-          isLoading={routes.pending}
+          isLoading={pending}
         >
-          {t("ask.run")}
+          {submitLabel}
         </Button>
-        <Button
-          size="sm"
-          variant="light"
-          onPress={back}
-          isDisabled={routes.pending}
-        >
+        <Button size="sm" variant="light" onPress={back} isDisabled={pending}>
           {t("ask.back")}
         </Button>
       </div>

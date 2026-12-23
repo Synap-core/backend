@@ -37,7 +37,7 @@ Every UI on a pod is a **Surface**: a body anchored to an object (an entity, a k
 
 1. **Find.** `synap_find_surfaces` with `kind` and `id` (the object's anchor) lists what the object already carries: its kind's renderers, the surfaces attached to it, its body document, views pinned to it, its home or start page, session outputs and Sites. A store it could not read comes back under `unavailable`: that is not "nothing there". Then `synap_list_views` and `synap_list_cells`. Reuse or extend; never make a twin.
 2. **Choose the body** with the table in "Which body", and say in one line which one and why.
-3. **Create it anchored.** For ONE object: `synap_create_surface` with `anchor`, `body`, `title` and the body's `spec`, or pass `attachTo: {kind, id}` to `synap_create_view` or `synap_create_document`. To put a surface that already exists on one more object: `synap_attach_surface` (`detach: true` takes it off). A document that holds a `:::synap-ask` is created without `attachTo`, then attached with `synap_attach_surface`. **A Home is any surface**: what a space or a project opens on is one view, document or cell, set with `synap_set_start_page` (`workspaceId` or `projectId`, then `viewId`, `documentId` or `cellKey`) or with `synap_attach_surface` in `slot: "detail"`; with none set it shows the invitation. Work for a whole space (a list of every deal, the space's own dashboard) is created in that space with `synap_create_view` or `synap_create_document`.
+3. **Create it anchored.** For ONE object: `synap_create_surface` with `anchor`, `body`, `title` and the body's `spec`, or pass `attachTo: {kind, id}` to `synap_create_view` or `synap_create_document`. To put a surface that already exists on one more object: `synap_attach_surface` (`detach: true` takes it off). A document that holds a `:::synap-ask` is created without `attachTo`, then attached with `synap_attach_surface`. **A Home is any surface**: what a space, a project or a goal opens on is one view, document or cell, set with `synap_set_start_page` (`workspaceId`, `projectId` or `trackId`, then `viewId`, `documentId` or `cellKey`) or with `synap_attach_surface` in `slot: "detail"`; a cell for a project or a goal goes through `synap_promote_cell_to_renderer`; with none set it shows the invitation. A goal with a Home opens on it; its checks and work stay one tab away, in Progress. Work for a whole space (a list of every deal, the space's own dashboard) is created in that space with `synap_create_view` or `synap_create_document`.
 4. **Inspect it** before you hand it over: `synap_inspect_surface` with `kind` (`cell`, `document` or `view`) and `typeKey` or `id` (a cell by `typeKey`, a document or a view by `id`) reports section by section: the reads it made, hard-coded colours instead of tokens, accessibility, and the render. A section it could not check comes back `unavailable` (the render always does on the pod: it has no headless renderer), and that is not a pass: open the surface yourself for what it could not see. Fix what it names first.
 5. **Hand over**: give the person the open link the reply carries, `/open/<kind>/<id>?surface=<id>` for an attached surface, `/open/<id>` otherwise. An agent's write is a proposal: `proposed` is success; pass the review link on, never retry.
 
@@ -58,7 +58,9 @@ Every UI on a pod is a **Surface**: a body anchored to an object (an entity, a k
 
 **Tie-breakers.** Internal and mostly text → Document. Numbers that change → Bento. Audience outside the pod → HTML artifact. Unfinished thinking → Whiteboard. Read once → Document; watched every day → Bento. Who builds it (a person or you) never changes the body.
 
-**Reports**: write the report as a Document first (pod skill `reports/markdown-first`); when it goes outside, generate its HTML artifact from it.
+**Reports**: write the report as a Document first; when it goes outside, generate its HTML artifact from it.
+
+**Before a whiteboard**, load `system/surfaces/make-a-board`. **"Show me how this works"**: load `system/surfaces/explain-a-flow`.
 
 **Decks**: "pitch deck for investors" is an HTML artifact deck (one page per slide), attached to the project it is for, its colours from the brand kit. When the person wants to co-edit it live, it is a whiteboard whose artboards a presenter plays.
 
@@ -704,3 +706,35 @@ Loading, empty and failed are three different states: show the failed one when a
 - **Import only what the host provides** — React and `@synap/kit`, in an ES-module cell (a page imports nothing). Bundle anything else into the source; never declare it in `deps`, never load it from a CDN.
 
 ---
+
+---
+
+## Make a board
+
+A whiteboard is a desktop to place things: cards, images, pages, short notes. Make a complex figure as a page or an image first, then place it. Native shapes are only for titles, short notes, status chips and arrows.
+
+**Is a board right?** Yes to think together, map, compare or gather pieces people will move or open. No for many records of one kind (a View), mostly text (a Document), or live numbers.
+
+1. **Say the message.** One sentence a stranger repeats after ten seconds. One piece carries it, the focal point; everything else is smaller, around it.
+2. **Pick a layout.** Explain a system: the figure in the centre, sources around it. A process: 4 to 7 steps, left to right. Brainstorm: the question on top, notes grouped below. Plan: columns now, next, later. Compare: equal columns, the recommended one marked. Boxes all alike are a list: change the layout.
+3. **Read before you write.** `synap_read_board`, following `nextOffset`. On an existing board use only `synap_place_on_board`: `synap_update_view_content` replaces everything, a person's notes included. Never move, recolour or remove what a person made.
+4. **Place what draws.** Entity cards, images, text, notes, arrows and sections do. A live view, a cell, HTML or a web page may show an empty panel in pod admin: unless you have seen it draw there, place a picture of it with its link.
+5. **Design for the opening.** Start at the top left, and keep the main figure inside about 1320 x 640 so it is seen whole. Leave 24 to 40 between pieces and 80 between groups. One large title, few sizes, labels of five words at most, text never under 12 px on screen.
+6. **Colour has one meaning,** written on the board: at most three plus neutral. On native shapes `fill: "solid"` is a soft tint; never `"semi"`, which turns near black on a dark ground.
+7. **Arrows:** at most eight, none crossing, each bound at both ends. More: make a figure.
+8. **Look before you hand it over,** dark and light: is the message clear in ten seconds, is anything cut, crossed or covered? If you cannot see it, say "not looked at" and ask the person.
+
+---
+
+## Explain a flow
+
+For "show me how this works": ONE page that plays, the person's moments on top and what works behind them underneath. Not for designing a new flow, listing records, or something one sentence explains.
+
+1. **Write the story first.** One real example, start to finish, in the person's words. Four to seven moments. For each: a name of four words at most ("You approve a plan"), one card with what they see, two short sentences on what happens underneath, four arrows at most.
+2. **Check every object behind it** in the pod or the code. Mark each one: works today, or not built yet (dashed, with a legend).
+3. **Give each dimension one meaning.** Height is distance from the person: what they see, then the work, then what it draws on. Nesting is belonging: a check sits inside its goal, never a line. Time is movement: the places stay, only what is active changes. Arrows are only for what happens now.
+4. **Package.** At most 3 layers and 3 to 5 groups in each, under plain headings. Never a flat grid of equal boxes. What sleeps is dimmed, not removed.
+5. **Draw it as an HTML page** (`system/surfaces/html`). One accent colour means "now", and green only means "true". Colours and fonts from the `--synap-*` tokens. Text of 14 px or more; the whole stage fits one 1440 x 900 screen. It plays once by itself, any click stops it, and with reduced motion it does not play. On a phone the layers stack.
+6. **For someone outside,** use everyday words first and the technical word once, small. One idea per screen, and the person clicks Next. Say what is not finished yet.
+7. **Look at every moment** in a browser, light and dark: no label over text, no arrow through text, no sideways scroll. Cover all but the top layer: is the story still clear? If a stranger would say "many boxes", cut.
+8. **Hand it over** attached to the object it explains. Improve that page later; never make a second one.

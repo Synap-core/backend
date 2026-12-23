@@ -51,6 +51,31 @@ export const en = {
     "Its address stops answering and the automations that listen to it stop firing. Creating a source with the same name gives a new address and secret.",
   "delete.confirm": "Delete source",
   "delete.failed": "Couldn’t delete the source",
+  "deliveries.title": "What came in",
+  "deliveries.hint":
+    "The latest events this source received. Delivered means the event was handed to your rules; each rule decides what it does.",
+  "deliveries.failed": "Couldn’t read what this source received.",
+  "deliveries.nextFailed": "Couldn’t read older events.",
+  "deliveries.adminOnly":
+    "Only a pod admin can read what this source received.",
+  "deliveries.empty":
+    "Nothing has arrived yet. Send a first event to this source’s address: it and how to sign the request are in the side panel.",
+  "deliveries.pausedNote":
+    "This source is paused: what is posted to it is refused, so nothing arrives until you resume it.",
+  "deliveries.noEvent": "Event",
+  "deliveries.state.delivered": "Delivered",
+  "deliveries.state.retrying": "Retrying",
+  "deliveries.state.failed": "Failed",
+  "deliveries.state.nothing_reacted": "Nothing reacted",
+  "deliveries.retry":
+    "{attempts, plural, =0 {Not handed on yet} one {# attempt} other {# attempts}}, next try {when}",
+  "deliveries.retryNoDate":
+    "{attempts, plural, =0 {Not handed on yet} one {# attempt} other {# attempts}}",
+  "deliveries.error": "Gave up: {message}",
+  "deliveries.errorNoMessage": "Gave up, no reason was recorded",
+  "deliveries.noRule":
+    "No rule ran from it. Add a rule that listens to this source.",
+  "deliveries.rules": "Open Automations",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -103,6 +128,31 @@ export const fr: Catalog<typeof en> = {
     "Son adresse ne répond plus et les automatisations qui l’écoutent cessent de se déclencher. Créer une source du même nom donne une nouvelle adresse et un nouveau secret.",
   "delete.confirm": "Supprimer la source",
   "delete.failed": "Impossible de supprimer la source",
+  "deliveries.title": "Ce qui est arrivé",
+  "deliveries.hint":
+    "Les derniers événements reçus par cette source. Remis signifie que l’événement a été transmis à vos règles ; chaque règle décide de ce qu’elle en fait.",
+  "deliveries.failed": "Impossible de lire ce que cette source a reçu.",
+  "deliveries.nextFailed": "Impossible de lire les événements plus anciens.",
+  "deliveries.adminOnly":
+    "Seul un admin du pod peut lire ce que cette source a reçu.",
+  "deliveries.empty":
+    "Rien n’est encore arrivé. Envoyez un premier événement à l’adresse de cette source : elle et la façon de signer la requête sont dans le panneau latéral.",
+  "deliveries.pausedNote":
+    "Cette source est en pause : ce qu’on lui envoie est refusé, donc rien n’arrive tant que vous ne la reprenez pas.",
+  "deliveries.noEvent": "Événement",
+  "deliveries.state.delivered": "Remis",
+  "deliveries.state.retrying": "Nouvel essai",
+  "deliveries.state.failed": "Échec",
+  "deliveries.state.nothing_reacted": "Aucune réaction",
+  "deliveries.retry":
+    "{attempts, plural, =0 {Pas encore transmis} one {# essai} other {# essais}}, prochain essai {when}",
+  "deliveries.retryNoDate":
+    "{attempts, plural, =0 {Pas encore transmis} one {# essai} other {# essais}}",
+  "deliveries.error": "Abandonné : {message}",
+  "deliveries.errorNoMessage": "Abandonné, aucune raison n’a été notée",
+  "deliveries.noRule":
+    "Aucune règle ne s’est lancée. Ajoutez une règle qui écoute cette source.",
+  "deliveries.rules": "Ouvrir les automatisations",
 };
 
 export const WEBHOOK_SOURCE_CATALOGS = { en, fr };

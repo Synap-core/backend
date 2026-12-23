@@ -6,15 +6,15 @@
  *
  *   settings    — the order, the switch, who last changed them, and whether
  *                 the caller may. Any signed-in member may read it: the
- *                 order is what every member's dictation will follow.
+ *                 order is what every member's dictation follows.
  *   setSettings — a pod admin, signed in in person (never an agent, a key or
  *                 a Hub call: where the pod's audio may go is a person's
  *                 decision, as its marketplace sources are). The order sent
  *                 is merged with the stored one (`mergeEngineOrder`): an id
  *                 the sender does not see keeps its place after theirs.
  *
- * Neither changes what dictation does today: it still goes through the AI
- * service, which picks its provider (routing is S2).
+ * Both apply to the next clip: `services/dictation/route.ts` reads them for
+ * every transcription.
  */
 import { z } from "zod";
 import {

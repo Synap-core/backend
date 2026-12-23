@@ -58,6 +58,7 @@ import {
   reconcileWorkspaceFromDefinition,
   readTemplateState,
   layerOneUnconvergedLines,
+  templateNamesOffered,
   type WorkspaceDefinitionInput,
 } from "@synap/database";
 import {
@@ -375,6 +376,9 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
         playbooksConverged &&
         rulesConverged &&
         layerOneConverged &&
+        // A rename waits for an update a person accepts: stamping the version
+        // would hide that update.
+        templateNamesOffered(report).length === 0 &&
         resolved.version &&
         resolved.version !== current?.version
       ) {

@@ -47,6 +47,7 @@ import { applyLayerOne, type LayerOneResult } from "./layer-one.js";
 import { declaresLayerTwo } from "./layer-two-keys.js";
 import { planTemplateApply, type TemplateApplyAction } from "./plan.js";
 import { resolveTarget } from "./resolve-target.js";
+import { itemsWaiting, readTemplateItems } from "./template-items.js";
 
 export { planTemplateApply, type TemplateApplyAction } from "./plan.js";
 export { resolveTarget, findLegacyWorkspaceMatch } from "./resolve-target.js";
@@ -100,6 +101,13 @@ export interface ApplyTemplateInput {
    * Other doors run it only when the body brings layer-2 content.
    */
   alwaysRunLayerTwo?: boolean;
+  /**
+   * A person saw this update's changes to what the space already holds
+   * (`template-items.ts`) and ticked the ones they want, already written.
+   * Without it, what waits keeps the apply unfinished: the update stays
+   * offered, with its tick boxes.
+   */
+  itemChoicesMade?: boolean;
   /**
    * The server resolved `definition` from the catalog itself (installFrom-
    * Catalog, adopt, a catalog install): the catalog's version names it, and
@@ -500,11 +508,29 @@ export async function applyTemplate(
     layerOne?.reconciled ??
       (core.status === "composed" ? core.reconcile : undefined)
   );
-  const finish = (rest: FinishInput) =>
-    finishWithTruth(
+  const finish = async (rest: FinishInput) => {
+    const waiting =
+      input.itemChoicesMade || outcome === "unchanged" || !identity.packageSlug
+        ? []
+        : itemsWaiting(
+            await readTemplateItems({
+              workspaceId,
+              packageSlug: identity.packageSlug,
+              definition: layerOne?.resyncedDefinition ?? definition,
+              playbooks: (
+                (layerOne?.packageDefinition ?? callerBody) as LayerTwoBody
+              ).playbooks,
+            })
+          );
+    return finishWithTruth(
       { workspaceId, userId, source: input.source, layer2 },
-      { ...rest, overlay, layerOneFailures }
+      {
+        ...rest,
+        overlay,
+        layerOneFailures: [...layerOneFailures, ...waiting],
+      }
     );
+  };
 
   // An APPROVED apply runs what the person approved, even on an unchanged
   // space (the agent's own additions to a same-version body — they keep the
