@@ -165,8 +165,9 @@ function commitmentSql(): SQL {
  * SQL text: `classifyOwedAsk` for the slot aliased `slot` on the session
  * aliased `s`, at `now` — `'needs_you' | 'from_system' | 'stopped' |
  * 'working' | 'review_later'`, or NULL when the slot is not owed. On a
- * stopped session only an ask that ends with it is Stopped
- * ({@link SLOT_ENDS_WITH_SESSION_SQL}); a deliverable goes on to the age arm.
+ * stopped or working session only an ask that ends with it is Stopped /
+ * Working ({@link SLOT_ENDS_WITH_SESSION_SQL}); a deliverable goes on to the
+ * age arm.
  */
 export function needsYouSlotClassSql(
   s: string,
@@ -188,7 +189,7 @@ export function needsYouSlotClassSql(
       WHEN NOT ${realAskerSql()} THEN 'from_system'
       WHEN ${session} = 'stopped' AND ${SLOT_ENDS_WITH_SESSION_SQL}
         AND NOT coalesce(${blocksOpenPr}, false) THEN 'stopped'
-      WHEN ${session} = 'working' THEN 'working'
+      WHEN ${session} = 'working' AND ${SLOT_ENDS_WITH_SESSION_SQL} THEN 'working'
       WHEN slot->>'owedSince' ~ ${ISO_STAMP_PATTERN}
         AND NOT ${commitmentSql()}
         AND NOT coalesce(${blocksOpenPr}, false)

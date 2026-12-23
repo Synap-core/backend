@@ -275,6 +275,59 @@ describe("working: an agent is on it right now", () => {
     ).toBe("needs_you");
   });
 
+  // A person deliverable is the person's whatever the agent does (as it is
+  // never Stopped): an agent that files one and keeps its turn open must not
+  // hide it from the headline (finding 676aa58e).
+  describe("a person deliverable is never Working", () => {
+    const deliverables: Array<[string, NeedsYouSlotFacts]> = [
+      ["act", { ...ask, ask: { mode: "act" } }],
+      ["provide", { ...ask, ask: { mode: "provide" } }],
+      ["form", { ...ask, ask: { mode: "form" } }],
+      [
+        "plain work (no ask)",
+        { owner: "human", askedBy: AGENT, owedSince: ago(DAY) },
+      ],
+      [
+        "criterion grade",
+        {
+          ...ask,
+          kind: "criterion",
+          criterionKey: "k",
+          ask: { mode: "choose", options: [{ label: "A" }] },
+        },
+      ],
+      ["kept-owed confirm", { ...ask, keptOwedAt: ago(DAY) }],
+    ];
+    const states: Array<[string, NeedsYouSessionFacts]> = [
+      ["a turn in flight", { ...live, turnInFlight: true }],
+      [
+        "agent work 1 minute ago",
+        { ...live, lastAgentActivityAt: ago(60_000) },
+      ],
+    ];
+    for (const [name, slot] of deliverables) {
+      for (const [state, session] of states) {
+        it(`${name} with ${state} needs you; the agent's confirm / choose is Working`, () => {
+          expect(classifyOwedAsk(slot, session, NOW)).toBe("needs_you");
+          expect(classifyOwedAsk(ask, session, NOW)).toBe("working");
+          expect(
+            classifyOwedAsk({ ...ask, ask: { mode: "confirm" } }, session, NOW)
+          ).toBe("working");
+        });
+      }
+    }
+
+    it("it still ages into Review later like any ask", () => {
+      expect(
+        classifyOwedAsk(
+          { ...ask, ask: { mode: "act" }, owedSince: ago(9 * DAY) },
+          { ...live, turnInFlight: true },
+          NOW
+        )
+      ).toBe("review_later");
+    });
+  });
+
   it("an agent that asked and stopped is not working: the asking is not work (E2)", () => {
     // The question was posted a minute ago; the agent's last WORK is 2 days old.
     const asked = {

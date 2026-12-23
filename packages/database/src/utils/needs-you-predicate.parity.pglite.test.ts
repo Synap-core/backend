@@ -197,6 +197,28 @@ const ASK: NeedsYouSlotFacts = {
 /** Live by default: an agent post an hour ago. */
 const LIVE: SessionFixture = { agentPostAt: ago(3_600_000) };
 
+const WORKING_STATES: Array<[string, SessionFixture]> = [
+  ["a turn in flight", { ...LIVE, turnRunning: true }],
+  ["agent work 1 minute ago", { agentPostAt: ago(60_000) }],
+];
+
+const PERSON_DELIVERABLES: Array<[string, NeedsYouSlotFacts]> = [
+  ["act", { ...ASK, ask: { mode: "act" } }],
+  ["form", { ...ASK, ask: { mode: "form" } }],
+  ["provide", { ...ASK, ask: { mode: "provide" } }],
+  ["plain", { owner: "human", owedSince: ago(DAY) }],
+  [
+    "criterion grade",
+    {
+      owner: "human",
+      kind: "criterion",
+      criterionKey: "k",
+      ask: { mode: "choose", options: [] },
+    },
+  ],
+  ["kept-owed confirm", { ...ASK, keptOwedAt: ago(DAY) }],
+];
+
 const ROWS: ReadonlyArray<{
   rulesOut: string;
   session: SessionFixture;
@@ -442,6 +464,13 @@ const ROWS: ReadonlyArray<{
     session: { ...LIVE, status: "closed", turnRunning: true },
     slot: ASK,
   },
+  ...WORKING_STATES.flatMap(([state, session]) =>
+    PERSON_DELIVERABLES.map(([name, slot]) => ({
+      rulesOut: `a ${name} deliverable with ${state} read as Working`,
+      session,
+      slot,
+    }))
+  ),
   // ── review later ────────────────────────────────────────────────────────
   {
     rulesOut: "old ask kept in the headline",
