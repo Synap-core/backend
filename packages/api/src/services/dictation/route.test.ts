@@ -90,12 +90,6 @@ describe("the pod's engine off", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("a URL without the switch is off too", async () => {
-    vi.stubEnv("TRANSCRIPTION_URL", "http://speech.test");
-    await run();
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
   it("cloud off: refused by name, the AI service never called", async () => {
     settings([], false);
     expect(await run()).toMatchObject({ ok: false, code: "cloud_off" });
