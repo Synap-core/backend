@@ -128,6 +128,7 @@ import {
   isWorkflowGuardBlocked,
 } from "./steps/control-flow.js";
 import { isPolicyBlocked } from "../utils/automation-governance.js";
+import { withDeclinesOfRule } from "../utils/own-write-on-declined.js";
 import { executeMessagesQueryStep } from "./steps/messages-query.js";
 import {
   executeRunsQueryStep,
@@ -1770,9 +1771,16 @@ async function executeAutomationFlow(params: {
                 );
               }
 
+              // Why a rule was quiet: things left out for an earlier no.
+              const declinedCount = iterationResults.filter(
+                (r) =>
+                  (r as { output?: { reason?: unknown } }).output?.reason ===
+                  AUTOMATION_SKIP_REASONS.declinedUnchanged
+              ).length;
               output = {
                 status: "completed",
                 itemCount: items.length,
+                ...(declinedCount > 0 ? { declinedCount } : {}),
                 bodyNodeCount: bodyNodeIds.size,
                 results: iterationResults,
               };
@@ -2785,19 +2793,22 @@ export async function handleAutomationExecute(job: {
   // never throws, so a suspended run should never reach here — the guard is
   // belt-and-suspenders and keeps this write idempotent under pg-boss retry).
   try {
-    // No person is present in a run (0466): a step that reaches a router door
-    // as the owner can never stand for the owner's approval.
-    await runInsideAutomationRun(() =>
-      executeAutomationFlow({
-        automationId,
-        runId,
-        workspaceId,
-        ownerId: automation.createdBy,
-        payload: (run.triggerPayload as Record<string, unknown>) ?? {},
-        automationContext,
-        completedNodeIds,
-        producerAgentUserId,
-      })
+    // Its own writes on a thing a person declined are not news about it.
+    await withDeclinesOfRule(automation, () =>
+      // No person is present in a run (0466): a step that reaches a router door
+      // as the owner can never stand for the owner's approval.
+      runInsideAutomationRun(() =>
+        executeAutomationFlow({
+          automationId,
+          runId,
+          workspaceId,
+          ownerId: automation.createdBy,
+          payload: (run.triggerPayload as Record<string, unknown>) ?? {},
+          automationContext,
+          completedNodeIds,
+          producerAgentUserId,
+        })
+      )
     );
   } catch (err) {
     // A governance policy-block (or workflow-guard precondition halt) that escaped

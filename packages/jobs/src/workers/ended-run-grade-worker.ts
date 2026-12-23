@@ -20,6 +20,13 @@ export const ENDED_RUN_GRADE_QUEUE = "ended-run-grade";
 
 export interface EndedRunGradeJobData {
   sessionId: string;
+  /**
+   * The run ended before automatic grading existed and is graded late. Its
+   * grades are marked (`BACKFILL_GRADE_EVIDENCE`), so the lessons scan asks
+   * nobody anything because of them; a run filed in a goal is refused, since a
+   * pass there asks the goal's judge to decide.
+   */
+  backfill?: true;
 }
 
 export type EndedRunGrader = (

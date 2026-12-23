@@ -205,6 +205,118 @@ export function checkCriterionMeaning(c: GoalCriterionLike): string | null {
   return null;
 }
 
+// ── the check a grade was made against ─────────────────────────────────────
+
+/** What a criterion asks and how it is checked: what a grade is ABOUT. */
+export interface CriterionCheckContract {
+  statement: string;
+  check: {
+    kind: string;
+    capability?: string | null;
+    evidenceKey?: string | null;
+    params?: Record<string, unknown> | null;
+  };
+}
+
+/** JSON with every object's keys sorted: `{a, b}` equals `{b, a}`. */
+function canonicalJson(v: unknown): string {
+  return JSON.stringify(v, (_k, x: unknown) =>
+    x && typeof x === "object" && !Array.isArray(x)
+      ? Object.fromEntries(
+          Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        )
+      : x
+  );
+}
+
+/**
+ * Do two criteria under the same `key` ask the SAME thing, checked the same
+ * way? The statement (where an evidence check's bar is written) and the check
+ * with its params (where a measure's bar is). An evidence check that names no
+ * evidence key reads as its own key, as the write schema stores it.
+ */
+export function sameCriterionCheck(
+  key: string,
+  a: CriterionCheckContract,
+  b: CriterionCheckContract
+): boolean {
+  const evidenceKey = (c: CriterionCheckContract) =>
+    c.check.kind === "evidence" ? c.check.evidenceKey || key : null;
+  return (
+    a.statement.trim() === b.statement.trim() &&
+    a.check.kind === b.check.kind &&
+    (a.check.capability ?? null) === (b.check.capability ?? null) &&
+    evidenceKey(a) === evidenceKey(b) &&
+    canonicalJson(a.check.params ?? null) ===
+      canonicalJson(b.check.params ?? null)
+  );
+}
+
+/** `minCount` / `min_count` → "min count": a check's own names, in words. */
+const fieldWords = (name: string): string =>
+  name
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .toLowerCase();
+
+/** Who or what makes each kind of check, in words. */
+const CHECKED_BY: Record<string, string> = {
+  human: "a person",
+  judge: "an AI judge",
+  capability: "a measure",
+};
+
+/** A check's settings as `path → value`, params flattened. */
+function checkSettings(
+  key: string,
+  check: CriterionCheckContract["check"]
+): Map<string, string> {
+  const out = new Map<string, string>([
+    ["checked by", CHECKED_BY[check.kind] ?? check.kind],
+  ]);
+  if (check.capability) out.set("capability", check.capability);
+  if (check.kind === "evidence") out.set("evidence", check.evidenceKey || key);
+  const walk = (value: unknown, path: string[]) => {
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      for (const [k, v] of Object.entries(value)) walk(v, [...path, k]);
+    } else if (value !== undefined) {
+      out.set(
+        path.map(fieldWords).join(" "),
+        typeof value === "string" ? value : JSON.stringify(value)
+      );
+    }
+  };
+  for (const [k, v] of Object.entries(check.params ?? {})) walk(v, [k]);
+  return out;
+}
+
+/**
+ * WHAT DIFFERS between the check a criterion asks and the one a run made, each
+ * in its own words: the statements when they are not the same, and only the
+ * settings that are not ("threshold 90" against "threshold 50"). Both empty
+ * exactly when `sameCriterionCheck`.
+ */
+export function criterionCheckDifference(
+  key: string,
+  asked: CriterionCheckContract,
+  checked: CriterionCheckContract
+): { asked: string; checked: string } {
+  const a: string[] = [];
+  const b: string[] = [];
+  if (asked.statement.trim() !== checked.statement.trim()) {
+    a.push(asked.statement.trim());
+    b.push(checked.statement.trim());
+  }
+  const from = checkSettings(key, asked.check);
+  const to = checkSettings(key, checked.check);
+  for (const name of new Set([...from.keys(), ...to.keys()])) {
+    if (from.get(name) === to.get(name)) continue;
+    a.push(from.has(name) ? `${name} ${from.get(name)}` : `no ${name}`);
+    b.push(to.has(name) ? `${name} ${to.get(name)}` : `no ${name}`);
+  }
+  return { asked: a.join(", "), checked: b.join(", ") };
+}
+
 // ── R2: acceptance ─────────────────────────────────────────────────────────
 
 /**
@@ -351,9 +463,11 @@ export function goalAcceptanceRefusal(input: {
  * Where one goal criterion stands — DERIVED, never stored:
  *   met         — passed and accepted (by the judge — their decision or their
  *                 own grade on a run — or a measured check that is not the
- *                 author's own work);
+ *                 author's own work), against the check the goal asks NOW;
  *   claimed     — passed, waiting on the judge (any other person's grade is a
- *                 claim: the one who did the work never accepts it — R2, R9);
+ *                 claim: the one who did the work never accepts it — R2, R9;
+ *                 so is a pass of ANOTHER check under the same key: an easier
+ *                 one, or the goal's own before its bar was raised);
  *   under_way   — not passing yet, and an open run is working on it;
  *   not_met     — worked on, not passing, nothing open on it (or sent back);
  *   not_started — no run has ever carried it.
@@ -373,6 +487,13 @@ export interface GoalEvaluationRowLike extends EvaluationRowLike {
   id?: string;
   evaluatorId?: string | null;
   rationale?: string | null;
+  /**
+   * What this grade was made against (the run's criterion when it was graded).
+   * `"unrecorded"` = graded before grades kept it: it counts as it always did,
+   * so a goal already met stays met, until the criterion is changed
+   * (`askedSince`). Absent or `null` = not known, never the goal's own check.
+   */
+  checkedAs?: CriterionCheckContract | "unrecorded" | null;
 }
 
 /** One run (session) filed into the goal, as the derivation reads it. */
@@ -405,6 +526,14 @@ export interface GoalCriterionClaimFacts {
   /** The evaluation row — its evidence is read by the pod for the view. */
   evaluationId: string | null;
   evaluatorKind: EvaluatorKind;
+  /** The pass is of the check the goal asks now. `false` = the judge decides. */
+  sameCheck: boolean;
+  /**
+   * What the run checked where it differs from what is asked, and what is asked
+   * there (`criterionCheckDifference`). `null` = the same check, or not known.
+   */
+  checkedAs: string | null;
+  askedAs: string | null;
   /** The check's own words (its rationale). */
   note: string | null;
   /** ISO-8601. */
@@ -424,6 +553,18 @@ export interface GoalCriterionClaim {
   /** The evaluation's evidence (links, files, numbers) — `null` when none. */
   evidence: Record<string, unknown> | null;
   note: string | null;
+  /**
+   * `false` = the run passed another check than the one this criterion asks
+   * now, so the pass waits on the judge. Absent from an older pod.
+   */
+  sameCheck?: boolean;
+  /**
+   * Where the two differ: what the run checked ("threshold 50"), and what this
+   * criterion asks there ("threshold 90"). `null` = same check, not known, or
+   * withheld.
+   */
+  checkedAs?: string | null;
+  askedAs?: string | null;
   /** ISO-8601. */
   at: string;
 }
@@ -497,9 +638,9 @@ export interface GoalCriterionView {
    */
   evidenceWithheld?: boolean;
   /**
-   * WHO WORKS IT: the open sessions that serve this criterion
-   * (`session --serves--> goal` with `metadata.criterionKey`), only those the
-   * reader may read, oldest first. Empty = nobody on it. Absent on a write's
+   * WHO WORKS IT: the open sessions filed in the goal that carry this
+   * criterion's key in their own criteria, only those the reader may read,
+   * oldest first. Empty = nobody on it. Absent on a write's
    * fallback view, which read no goal facts.
    */
   servedBy?: GoalCriterionServer[];
@@ -517,6 +658,78 @@ function ms(at: Date | string): number {
   return Number.isNaN(t) ? 0 : t;
 }
 
+/** A goal criterion, as its grades are read against it. */
+type AskedCriterion = { key: string } & CriterionCheckContract & {
+    /**
+     * When its statement or check was last CHANGED (ISO-8601), if it was since
+     * grades keep what they graded: an older grade is of the former one.
+     */
+    askedSince?: string | null;
+  };
+
+/** Was this row graded against what the goal's criterion asks now? */
+function gradedAsAsked(c: AskedCriterion, row: GoalEvaluationRowLike): boolean {
+  if (row.checkedAs === "unrecorded") {
+    return !c.askedSince || ms(row.createdAt) >= ms(c.askedSince);
+  }
+  return !!row.checkedAs && sameCriterionCheck(c.key, c, row.checkedAs);
+}
+
+/**
+ * The row a goal criterion stands on: the current one (a person's grade wins,
+ * else the latest), except that a pass of ANOTHER check never hides a pass of
+ * the goal's own — it adds nothing to it, so a met criterion stays met.
+ */
+function currentGrade<T extends GoalEvaluationRowLike>(
+  c: AskedCriterion,
+  rows: readonly T[]
+): T | null {
+  const latest = latestEvaluationPerCriterion(rows)[0] ?? null;
+  if (latest?.verdict !== "pass" || gradedAsAsked(c, latest)) return latest;
+  const asked =
+    latestEvaluationPerCriterion(rows.filter((r) => gradedAsAsked(c, r)))[0] ??
+    null;
+  return asked?.verdict === "pass" ? asked : latest;
+}
+
+/** The start of the week a grade was given in (`operationWeekStart`). */
+const weekOf = (at: Date | string): number =>
+  operationWeekStart(new Date(ms(at))).getTime();
+
+/**
+ * The row an OPERATION's criterion stands on: the current one of the latest
+ * week it was graded in. Every week is judged for itself, so an older week's
+ * pass or person's grade never speaks for a newer one.
+ */
+function currentWeekGrade<T extends GoalEvaluationRowLike>(
+  c: AskedCriterion,
+  rows: readonly T[]
+): T | null {
+  const week = Math.max(...rows.map((r) => weekOf(r.createdAt)));
+  return currentGrade(
+    c,
+    rows.filter((r) => weekOf(r.createdAt) === week)
+  );
+}
+
+/**
+ * The pass an operation's judge said yes to: the one it stood on when they
+ * decided. `null` = there was none (a decision about an outside fact). Read,
+ * not stored: a judge accepts only a waiting claim, or an outside decision
+ * while nothing passes (`goalAcceptanceRefusal`).
+ */
+function passAccepted<T extends GoalEvaluationRowLike>(
+  c: AskedCriterion,
+  rows: readonly T[],
+  decidedAt: number
+): T | null {
+  const then = currentWeekGrade(
+    c,
+    rows.filter((r) => ms(r.createdAt) <= decidedAt)
+  );
+  return then?.verdict === "pass" ? then : null;
+}
+
 /** Who the derivation must know to tell an acceptance from a claim. */
 export interface GoalDerivationContext {
   /**
@@ -527,6 +740,13 @@ export interface GoalDerivationContext {
    * an acceptance nobody gave.
    */
   judgeId: string | null;
+  /**
+   * An OPERATION (R6) is judged again every week: a yes speaks for the week of
+   * the pass it accepted, whenever it is given, so a pass of another check in
+   * a later week waits for its own, however long. Absent or false: a yes
+   * stands until the work regresses.
+   */
+  operation?: boolean;
 }
 
 /**
@@ -535,11 +755,14 @@ export interface GoalDerivationContext {
  * current row across every run that carries its key (a person's grade wins,
  * as for a session — `latestEvaluationPerCriterion`), then the judge's
  * decision, then whether a run is still open on it. A person's pass accepts
- * only when that person is the goal's judge (`ctx.judgeId`).
+ * only when that person is the goal's judge (`ctx.judgeId`). And a pass counts
+ * by itself only when it was graded against the check the goal asks NOW
+ * (`sameCriterionCheck`): a pass of any other check is a claim.
  */
 export function deriveGoalCriteria(
   criteria: ReadonlyArray<
-    GoalCriterionLike & { acceptance?: GoalCriterionAcceptance | null }
+    GoalCriterionLike &
+      AskedCriterion & { acceptance?: GoalCriterionAcceptance | null }
   >,
   runs: readonly GoalRunFacts[],
   ctx: GoalDerivationContext
@@ -551,7 +774,14 @@ export function deriveGoalCriteria(
         .filter((e) => e.criterionKey === c.key)
         .map((e) => ({ ...e, run: r }))
     );
-    const current = latestEvaluationPerCriterion(rows)[0] ?? null;
+    const current = ctx.operation
+      ? currentWeekGrade(c, rows)
+      : currentGrade(c, rows);
+    const sameCheck = current !== null && gradedAsAsked(c, current);
+    const differs =
+      current?.checkedAs && current.checkedAs !== "unrecorded" && !sameCheck
+        ? criterionCheckDifference(c.key, c, current.checkedAs)
+        : null;
     const meaning = criterionMeaning(c);
     const measured = [...rows]
       .filter(
@@ -574,6 +804,9 @@ export function deriveGoalCriteria(
             sessionId: current.run.sessionId,
             evaluationId: current.id ?? null,
             evaluatorKind: current.evaluatorKind,
+            sameCheck,
+            checkedAs: differs?.checked ?? null,
+            askedAs: differs?.asked ?? null,
             note: current.rationale?.trim() || null,
             at: new Date(ms(current.createdAt)).toISOString(),
           }
@@ -603,7 +836,16 @@ export function deriveGoalCriteria(
         current !== null &&
         current.verdict !== "pass" &&
         ms(current.createdAt) > decidedAt;
-      if (!regressed) {
+      // An operation: that yes was about the week it answered, not this pass.
+      const answered = passAccepted(c, rows, decidedAt);
+      const claimedAgain =
+        ctx.operation === true &&
+        current?.verdict === "pass" &&
+        !sameCheck &&
+        ms(current.createdAt) > decidedAt &&
+        weekOf(current.createdAt) !==
+          weekOf(answered?.createdAt ?? decision.at);
+      if (!regressed && !claimedAgain) {
         return { ...base, mark: "met", acceptanceState: "accepted" };
       }
     } else if (decision) {
@@ -620,6 +862,15 @@ export function deriveGoalCriteria(
     }
 
     if (current?.verdict === "pass") {
+      // An operation's week counts its judge's own grade, whatever it checked.
+      const judged =
+        ctx.operation === true &&
+        current.evaluatorKind === "human" &&
+        ctx.judgeId !== null &&
+        current.evaluatorId === ctx.judgeId;
+      if (!sameCheck && !judged) {
+        return { ...base, mark: "claimed", acceptanceState: "waiting" };
+      }
       if (current.evaluatorKind === "human") {
         // The judge's own grade IS their acceptance; anyone else's is a claim.
         return ctx.judgeId !== null && current.evaluatorId === ctx.judgeId
@@ -688,7 +939,11 @@ export function goalClaimedKeys(
  * grades IN the period (no new store): every one passing → `met`; one failing
  * → `not_met`; else (one not graded this period, or no required criterion)
  * `unmeasured`. The run's grade counts as it stands — a period is assessed,
- * never a claim waiting on the judge.
+ * never a claim waiting on the judge — when it is of the check the goal asks
+ * now. A pass of ANOTHER check counts once the goal's judge says so: their own
+ * grade in the period, or their acceptance, which counts for the week of the
+ * pass it accepts, whenever it is given (a decision about an outside fact,
+ * with no pass, counts by its own date). Until then it is `unmeasured`.
  */
 export const OPERATION_PERIOD_MARKS = ["met", "not_met", "unmeasured"] as const;
 export type OperationPeriodMark = (typeof OPERATION_PERIOD_MARKS)[number];
@@ -712,9 +967,13 @@ export function operationWeekStart(now: Date): Date {
 }
 
 export function operationPeriodReading(
-  criteria: ReadonlyArray<Pick<GoalCriterionLike, "key" | "required">>,
+  criteria: ReadonlyArray<
+    Pick<GoalCriterionLike, "required"> &
+      AskedCriterion & { acceptance?: GoalCriterionAcceptance | null }
+  >,
   runs: readonly GoalRunFacts[],
-  period: { from: Date; to: Date }
+  period: { from: Date; to: Date },
+  ctx: Pick<GoalDerivationContext, "judgeId">
 ): OperationPeriodReading {
   const from = period.from.getTime();
   const to = period.to.getTime();
@@ -722,18 +981,33 @@ export function operationPeriodReading(
   let failing = false;
   let unmeasured = required.length === 0;
   for (const c of required) {
+    const within = (at: Date | string) => ms(at) >= from && ms(at) < to;
     const rows = runs
       .filter((r) => r.criterionKeys.includes(c.key))
-      .flatMap((r) =>
-        r.evaluations.filter((e) => {
-          const at = ms(e.createdAt);
-          return e.criterionKey === c.key && at >= from && at < to;
-        })
-      );
-    const current = latestEvaluationPerCriterion(rows)[0];
+      .flatMap((r) => r.evaluations.filter((e) => e.criterionKey === c.key));
+    const current = currentGrade(
+      c,
+      rows.filter((e) => within(e.createdAt))
+    );
+    const decision = c.acceptance ?? null;
+    const decidedAt = decision ? ms(decision.at) : 0;
+    // The judge's yes to THIS period: it stands until the work fails after it.
+    const accepted =
+      decision?.decision === "accepted" &&
+      within(passAccepted(c, rows, decidedAt)?.createdAt ?? decision.at);
+    const failed =
+      current?.verdict === "fail" &&
+      !(accepted && ms(current.createdAt) <= decidedAt);
+    const passed =
+      accepted ||
+      (current?.verdict === "pass" &&
+        (gradedAsAsked(c, current) ||
+          (current.evaluatorKind === "human" &&
+            ctx.judgeId !== null &&
+            current.evaluatorId === ctx.judgeId)));
     // `unmeasured` is not a fail (the session rule, `computeSessionVerdict`).
-    if (current?.verdict === "fail") failing = true;
-    else if (current?.verdict !== "pass") unmeasured = true;
+    if (failed) failing = true;
+    else if (!passed) unmeasured = true;
   }
   return {
     from: period.from.toISOString(),

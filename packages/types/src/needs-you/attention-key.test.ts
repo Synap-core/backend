@@ -14,6 +14,27 @@ describe("distinctKeyOf", () => {
     );
   });
 
+  it("prefers a cause shared across sessions over the group", () => {
+    const rows = [
+      {
+        attentionKey: "slot:s1:a",
+        groupKey: "session:s1",
+        causeKey: "cause:gmail",
+      },
+      {
+        attentionKey: "slot:s2:a",
+        groupKey: "session:s2",
+        causeKey: "cause:gmail",
+      },
+      { attentionKey: "slot:s2:b", groupKey: "session:s2", causeKey: null },
+    ];
+    expect(rows.map(distinctKeyOf)).toEqual([
+      "cause:gmail",
+      "cause:gmail",
+      "session:s2",
+    ]);
+  });
+
   it("counts the rows of one group once", () => {
     const rows = [
       { attentionKey: "slot:s1:a", groupKey: "session:s1" },

@@ -46,7 +46,10 @@
 
 import { db, and, eq } from "@synap/database";
 import { cpCatalogCache } from "@synap/database/schema";
-import { officialCatalogCondition } from "./catalog-cache-query.js";
+import {
+  officialCatalogAtAnyAddress,
+  officialCatalogCondition,
+} from "./catalog-cache-query.js";
 import { admitOfficialDefinition } from "./official-catalog-trust.js";
 import {
   getWorkspaceTemplate,
@@ -63,6 +66,12 @@ export interface ResolvedWorkspaceTemplate {
   source: "cache" | "bundle" | "source";
   /** CP content-hash / version stamp for this template, when known (cache only). */
   version?: string;
+  /**
+   * Bundle, read with `atStart`, only: has the official catalog ever served
+   * this pod a template? Unless it is known that it never did, the bundle may
+   * be older than what a space has (`leaveAsIsAtStart`).
+   */
+  catalogReached?: boolean;
   dependencies: NonNullable<PackageDefinitionOutput["dependencies"]>;
   /**
    * Ready for `applyLayerOne` /
@@ -207,6 +216,27 @@ function fromBundle(slug: string): ResolvedWorkspaceTemplate | null {
 }
 
 /**
+ * Has the official catalog ever served this pod a template? The sync never
+ * empties the cache (a failed or empty answer keeps its rows), so one row,
+ * retired or not, from this address or a former one, is proof. A failed read answers yes: "could not read" is
+ * never "never reached".
+ */
+async function hasReachedCatalog(): Promise<boolean> {
+  try {
+    const rows = await db
+      .select({ id: cpCatalogCache.id })
+      .from(cpCatalogCache)
+      .where(
+        and(officialCatalogAtAnyAddress(), eq(cpCatalogCache.kind, "template"))
+      )
+      .limit(1);
+    return rows.length > 0;
+  } catch {
+    return true;
+  }
+}
+
+/**
  * Resolve ONE workspace template — `cp_catalog_cache`-first (the FRESHEST
  * template a synced pod knows about), frozen-bundle fallback on any cache
  * miss or CP failure. Never throws.
@@ -214,10 +244,17 @@ function fromBundle(slug: string): ResolvedWorkspaceTemplate | null {
  * `fetchBody: false` (a READ such as template health, which must never wait
  * on the Control Plane): a cache row without its body falls back to the
  * bundle instead of fetching it.
+ *
+ * `atStart: true` (the pod start's own pass): a bundle answer also says
+ * whether the catalog ever served this pod (`catalogReached`).
  */
 export async function resolveWorkspaceTemplate(
   slug: string,
-  opts: { fetchBody?: boolean; source?: string | null } = {}
+  opts: {
+    fetchBody?: boolean;
+    source?: string | null;
+    atStart?: boolean;
+  } = {}
 ): Promise<ResolvedWorkspaceTemplate | null> {
   const official = await resolveOfficialTemplate(slug, opts);
   if (official || !opts.source) return official;
@@ -293,7 +330,7 @@ async function resolveSourceTemplate(
 
 async function resolveOfficialTemplate(
   slug: string,
-  opts: { fetchBody?: boolean }
+  opts: { fetchBody?: boolean; atStart?: boolean }
 ): Promise<ResolvedWorkspaceTemplate | null> {
   try {
     const [row] = await db
@@ -359,5 +396,8 @@ async function resolveOfficialTemplate(
     // Cache read failed — fall through to the bundle.
   }
 
-  return fromBundle(slug);
+  const bundled = fromBundle(slug);
+  return bundled && opts.atStart
+    ? { ...bundled, catalogReached: await hasReachedCatalog() }
+    : bundled;
 }

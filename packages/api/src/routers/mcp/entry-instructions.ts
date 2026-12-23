@@ -10,7 +10,8 @@
  * an entry key gets this shorter text instead: the same loop, entry tools only,
  * plus the one way to reach the rest (`load_skill('tools:<group>')`).
  *
- * Since R5 P3 (founder 17 Dec 2026) both texts are the same four lines; the
+ * Since R5 P3 (founder 17 Dec 2026) both texts are the same four lines (this one
+ * worded shorter: its group list takes a third of the 900 bytes); the
  * entry text adds the group list and `call_tool`, the one way an entry key
  * reaches the rest.
  *
@@ -30,13 +31,13 @@ export const ENTRY_REFLEX_PROSE = [
   // Four lines (R5 P3): purpose, recall, `proposed`, where the next move is.
   // A link to read is the `web.read` capability (1ad78b69).
   "1. **Recall first.** `get_*` a known id, else `ask`, before you create; a link: capability `web.read`.",
-  "2. **`proposed` is success**: go on, never retry; hand over `reviewSetUrl`.",
+  "2. **`proposed` is success**: it waits; never retry; hand over `reviewSetUrl`.",
   // The session loop rides in `start_session`'s reply (`session-work-loop.ts`).
-  "3. **Multi-step work: `start_session`**; for a goal (TRACK): `list_tracks`, else `start_track`, then `start_session` + `trackId`. Its reply (`workLoop`) teaches the rest. At a refusal or a limit, the reply names your next move.",
+  "3. **Which thing, what state, what next?** One small thing: start it. A project, goal or several works: show the plan, wait for one yes (`from-intent`). A goal (TRACK): `list_tracks`, else `start_track`; work: `start_session` + `trackId`, follow its `workLoop`.",
   "",
   // The same words `synap_load_skill`'s description and `synap_orient`'s
   // `yourTools` use (`tool-guidance.ts`): a client that drops `instructions`
   // still reads them there. An entry key needs them here: it lists no other
   // group's tools.
-  `More tools: unlock a group with \`${loadSkillCall("load_skill")}\`: ${toolGroupList("`")}, or \`${BUILDER_REF}\` for all. ${callToolNote("call_tool", "`")} Guides: \`load_skill\` \`catalog\`; the words: \`system/synap/concepts\`.`,
+  `More tools: \`${loadSkillCall("load_skill")}\`: ${toolGroupList("`")}, or \`${BUILDER_REF}\` for all. ${callToolNote("call_tool", "`")} Guides: \`load_skill\` \`catalog\`; words: \`concepts\`.`,
 ].join("\n");

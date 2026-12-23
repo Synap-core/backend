@@ -44,6 +44,7 @@ import {
   drizzleSql,
   eq,
   focusSessions,
+  isNull,
   playbookRuns,
 } from "@synap/database";
 import { registerReactor, type Reactor } from "@synap/events";
@@ -87,7 +88,8 @@ const unclaimed = drizzleSql`NOT (coalesce(${focusSessions.metadata}, '{}'::json
  * RUNS and WHICH CRITERIA).
  */
 async function gradableRun(
-  sessionId: string
+  sessionId: string,
+  backfill = false
 ): Promise<{ userId: string; criterionKeys: string[] } | null> {
   const [session] = await db
     .select({
@@ -101,7 +103,9 @@ async function gradableRun(
         eq(focusSessions.id, sessionId),
         eq(focusSessions.status, "closed"),
         sessionKindWhere("run"),
-        unclaimed
+        unclaimed,
+        // A pass in a goal asks its judge to decide: never for an old run.
+        ...(backfill ? [isNull(focusSessions.trackId)] : [])
       )
     )
     .limit(1);
@@ -148,8 +152,9 @@ export type GradeEndedRunResult = { status: "skipped" } | EndedRunGrade;
 /** The `ended-run-grade` job (apps/api fills the @synap/jobs slot with it). */
 export async function gradeEndedRun({
   sessionId,
+  backfill,
 }: EndedRunGradeJobData): Promise<GradeEndedRunResult> {
-  const due = await gradableRun(sessionId);
+  const due = await gradableRun(sessionId, backfill);
   if (!due) return { status: "skipped" };
   const { userId, criterionKeys } = due;
   const at = new Date().toISOString();
@@ -180,6 +185,7 @@ export async function gradeEndedRun({
       userId,
       kinds: ["judge"],
       criterionKeys,
+      backfill,
     });
     const results = out.status === "evaluated" ? out.results : [];
     const missed = results.filter((r) => r.status === "skipped");
