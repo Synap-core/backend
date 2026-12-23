@@ -1,7 +1,9 @@
 "use client";
 
 /**
- * Who can do what — every holder of the pod against every area, the first
+ * Who can do what — every holder of the pod against every area, a full page
+ * on the shared grid (`components/access-grid`; founder, 22 Dec 2026: no
+ * card around it), the first
  * page of the Access group (Access in pod admin P4, design 8a6437cb §4,
  * variant 4A, founder approval of 29 Nov 2026). A Collection with one filter
  * row (page grammar):
@@ -29,7 +31,7 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 import type { AccessAreaId, HolderKind } from "@synap-core/types/grants";
 import { trpc } from "../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
-import { useT } from "../../../lib/i18n/locale-provider";
+import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
 import { MD_UP, useMediaQuery } from "../../../lib/use-media-query";
 import { useReplaceParams } from "../../../lib/use-replace-params";
 import { FilterChip, ListToolbar, PageHeader } from "../components/list-page";
@@ -39,11 +41,10 @@ import {
   ResourceRowError,
   ResourceRowSkeleton,
 } from "../components/resource-row";
-import { SectionCard } from "../components/section-card";
 import { SegmentedChoice } from "../components/segmented-choice";
-import { AccessGrid } from "./_lib/access-grid";
+import { AccessGrid } from "../components/access-grid/access-grid";
 import { AccessWhyDrawer, type WhyTarget } from "./_lib/access-why";
-import { WHO_CAN_CATALOGS } from "./_lib/copy";
+import { WHO_CAN_CATALOGS } from "../components/access-grid/copy";
 import { HolderList, WhoCanView } from "./_lib/who-can-view";
 import {
   ACCESS_VIEWS,
@@ -63,7 +64,7 @@ import {
   typeOptions,
   type AccessGridRow,
   type AccessPageView,
-} from "./_lib/who-can-model";
+} from "../components/access-grid/who-can-model";
 
 export default function AccessPage() {
   return (
@@ -126,7 +127,11 @@ function AccessInner() {
       return next;
     });
   }, [type]);
-  const rows = useMemo(() => gridRows(t, shown, folded), [t, shown, folded]);
+  const locale = useConsoleLocale();
+  const rows = useMemo(
+    () => gridRows(t, shown, folded, locale),
+    [t, shown, folded, locale]
+  );
   const [why, setWhy] = useState<WhyTarget | null>(null);
   // The drawer re-reads its holder from the CURRENT list after a change.
   const whyTarget = useMemo<WhyTarget | null>(() => {
@@ -184,7 +189,7 @@ function AccessInner() {
   );
 
   return (
-    <PageShell>
+    <PageShell width="wide">
       <PageHeader title={t("page.title")} description={t("page.description")} />
 
       <ListToolbar
@@ -196,7 +201,7 @@ function AccessInner() {
               allCount={list.data ? inSpace.length : null}
               param={TYPE_PARAM}
               value={type}
-              options={typeOptions(t, holders, inSpace)}
+              options={typeOptions(t, holders, inSpace, locale)}
             />
             {spaces.length > 0 ? (
               <FilterChip
@@ -213,46 +218,41 @@ function AccessInner() {
         tabs={viewSwitch}
       />
 
-      <SectionCard
-        title={view === "who" ? t("view.whoCan") : t("page.title")}
-        count={list.data ? shown.length : null}
-      >
-        {list.isLoading ? (
-          <div role="status" aria-label={t("state.loading")}>
-            <ResourceRowSkeleton count={6} />
-          </div>
-        ) : list.error || !list.data ? (
-          <ResourceRowError
-            message={t("state.failed")}
-            onRetry={() => void list.refetch()}
-          />
-        ) : shown.length === 0 ? (
-          <div className="flex flex-col items-center gap-2">
-            <ResourceRowEmpty message={t("state.noMatch")} />
-            {type || space ? clearFilters : null}
-          </div>
-        ) : view === "who" ? (
-          <WhoCanView
-            holders={shown}
-            question={question}
-            kinds={kinds}
-            spaceNames={spaceNames}
-          />
-        ) : wide ? (
-          <AccessGrid
-            rows={rows}
-            onToggle={(key) => {
-              const row = rows.find((r) => r.key === key);
-              if (row?.isGroup) setFolded((f) => toggleFolded(f, row.kind));
-            }}
-            onWhy={(row: AccessGridRow, area: AccessAreaId) =>
-              row.holder ? setWhy({ row, area }) : undefined
-            }
-          />
-        ) : (
-          <HolderList holders={shown} />
-        )}
-      </SectionCard>
+      {list.isLoading ? (
+        <div role="status" aria-label={t("state.loading")}>
+          <ResourceRowSkeleton count={6} />
+        </div>
+      ) : list.error || !list.data ? (
+        <ResourceRowError
+          message={t("state.failed")}
+          onRetry={() => void list.refetch()}
+        />
+      ) : shown.length === 0 ? (
+        <div className="flex flex-col items-center gap-2">
+          <ResourceRowEmpty message={t("state.noMatch")} />
+          {type || space ? clearFilters : null}
+        </div>
+      ) : view === "who" ? (
+        <WhoCanView
+          holders={shown}
+          question={question}
+          kinds={kinds}
+          spaceNames={spaceNames}
+        />
+      ) : wide ? (
+        <AccessGrid
+          rows={rows}
+          onToggle={(key) => {
+            const row = rows.find((r) => r.key === key);
+            if (row?.isGroup) setFolded((f) => toggleFolded(f, row.kind));
+          }}
+          onWhy={(row: AccessGridRow, area: AccessAreaId) =>
+            row.holder ? setWhy({ row, area }) : undefined
+          }
+        />
+      ) : (
+        <HolderList holders={shown} />
+      )}
 
       <AccessWhyDrawer
         target={whyTarget}

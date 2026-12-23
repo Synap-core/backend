@@ -726,12 +726,19 @@ describe("a vault copied or moved on disk, imported under its new source id", ()
             identities?: {
               rows: { matchedByName: Array<{ reason?: string }> };
             };
+            reimport?: unknown;
           };
         }>(`select data from proposals where id = $1`, [second.proposalId])
       ).rows[0]!.data;
       expect(data.identities?.rows.matchedByName.map((r) => r.reason)).toEqual([
         `moved from old/${title}.md`,
       ]);
+      // The count and its rows say what the identity row says.
+      expect(data.reimport).toMatchObject({
+        new: 0,
+        moved: 1,
+        rows: { moved: [{ path: moved, from: `old/${title}.md` }] },
+      });
       await apply(second.proposalId!);
       const after = (await live()).filter((n) => n.title === title);
       expect(after.map((n) => n.id)).toEqual([made.id]);

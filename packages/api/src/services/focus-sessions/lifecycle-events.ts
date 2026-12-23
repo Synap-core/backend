@@ -131,3 +131,14 @@ export const FOCUS_SESSION_AGENT_HANDED_EVENT_TYPE =
 export const FOCUS_SESSION_RUN_END_ACTION = "run_ended" as const;
 export const FOCUS_SESSION_RUN_ENDED_EVENT_TYPE =
   `${FOCUS_SESSION_SUBJECT_TYPE}.${FOCUS_SESSION_RUN_END_ACTION}.completed` as const;
+
+/**
+ * Something stopped the session (THE blocked fact) and, later, stopped
+ * holding it. Owed by one door only, `session-blocks.ts`.
+ */
+export const FOCUS_SESSION_BLOCKED_ACTION = "blocked" as const;
+export const FOCUS_SESSION_BLOCKED_EVENT_TYPE =
+  `${FOCUS_SESSION_SUBJECT_TYPE}.${FOCUS_SESSION_BLOCKED_ACTION}.completed` as const;
+export const FOCUS_SESSION_BLOCK_LIFT_ACTION = "block_lifted" as const;
+export const FOCUS_SESSION_BLOCK_LIFTED_EVENT_TYPE =
+  `${FOCUS_SESSION_SUBJECT_TYPE}.${FOCUS_SESSION_BLOCK_LIFT_ACTION}.completed` as const;

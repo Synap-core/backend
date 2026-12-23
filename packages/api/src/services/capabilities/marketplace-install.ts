@@ -125,6 +125,10 @@ import {
 } from "./install-scope.js";
 import { createPendingProposal } from "../../utils/permission-check.js";
 import { openLink } from "../../utils/deep-links.js";
+import { resolveWorkspaceTemplate } from "./resolve-workspace-template.js";
+import { isPackDefinition } from "../pack-definition.js";
+import { composeBaseSpace } from "../installed-template-space.js";
+import { isWorkspaceCompose } from "../preflight-compose-target.js";
 import {
   createCapabilityFromDefinition,
   type CreateCapabilityOptions,
@@ -184,6 +188,7 @@ import {
   isOfficialAgentTemplate,
 } from "../agent-templates/install.js";
 import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
+import { TEMPLATE_LEVEL_HEADERS } from "@synap-core/core/template-level";
 import { RENDERER_BUNDLE_KIND } from "@synap-core/types/renderables";
 import {
   deriveCapabilityAuth,
@@ -306,7 +311,10 @@ async function fetchFullPackageDefinition(
 
   let res: Response;
   try {
-    res = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    res = await fetch(url, {
+      headers: TEMPLATE_LEVEL_HEADERS,
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
   } catch {
     throw new TRPCError({
       code: "INTERNAL_SERVER_ERROR",
@@ -472,7 +480,10 @@ async function resolveCellDefinitionByKey(slug: string): Promise<{
   try {
     res = await fetch(
       `${source}/api/marketplace/cells?q=${encodeURIComponent(cellKey!)}`,
-      { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) }
+      {
+        headers: TEMPLATE_LEVEL_HEADERS,
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      }
     );
   } catch {
     throw new TRPCError({
@@ -2545,7 +2556,7 @@ const CARD_DESCRIPTION_MAX = 280;
  * `data`: every existing key keeps its meaning (`slug`, `kind`, …).
  */
 export function marketInstallCardWords(
-  entry: Pick<CatalogCacheRowFull, "name" | "description"> | null
+  entry: { name: string | null; description: string | null } | null
 ): { name?: string; description?: string } {
   const name = entry?.name?.trim();
   const description = entry?.description?.replace(/\s+/g, " ").trim();
@@ -2560,6 +2571,55 @@ export function marketInstallCardWords(
         }
       : {}),
   };
+}
+
+/**
+ * What a template request makes, read from the definition (never from the
+ * caller): an extension is added to its base space, a suite makes no space of
+ * its own. `name` stands in when the catalog has no row yet; an extension's
+ * `workspaceName` is its BASE's name, never its own. An unreadable definition
+ * says nothing: the card keeps the plain title.
+ */
+async function templateRequestShape(input: {
+  slug: string;
+  source: string;
+  definition?: Record<string, unknown> | null;
+  userId: string;
+}): Promise<{ name?: string; addsTo?: string; suite?: boolean }> {
+  try {
+    const definition = (input.definition ??
+      (await resolveWorkspaceTemplate(input.slug, { source: input.source }))
+        ?.packageDefinition) as
+      | {
+          _meta?: { name?: string };
+          workspaceName?: string;
+          dependencies?: Array<{
+            slug: string;
+            kind?: string;
+            relation?: string;
+          }>;
+        }
+      | undefined;
+    if (!definition) return {};
+    const base = definition.dependencies?.find(isWorkspaceCompose);
+    const name =
+      definition._meta?.name ?? (base ? undefined : definition.workspaceName);
+    const addsTo = base
+      ? ((await composeBaseSpace(base.slug, input.userId))?.name ??
+        definition.workspaceName)
+      : undefined;
+    return {
+      ...(name ? { name } : {}),
+      ...(addsTo ? { addsTo } : {}),
+      ...(isPackDefinition(definition) ? { suite: true } : {}),
+    };
+  } catch (err) {
+    logger.warn(
+      { err, slug: input.slug },
+      "template request: definition unreadable, card keeps the plain title"
+    );
+    return {};
+  }
 }
 
 /**
@@ -2687,6 +2747,15 @@ export async function runMarketInstall(
     const from = source.official
       ? "the marketplace"
       : `${source.name} (${source.id})`;
+    const shape =
+      input.kind === "template"
+        ? await templateRequestShape({
+            slug: input.slug,
+            source: source.id,
+            definition: input.definition ?? verifiedDefinition,
+            userId: input.userId,
+          })
+        : {};
     const proposal = await createPendingProposal({
       userId: input.userId,
       workspaceId: input.workspaceId,
@@ -2721,7 +2790,12 @@ export async function runMarketInstall(
         // `@synap-core/types/proposals`) instead of "Install Tool". Pinned
         // against revision with the slug (`PROTECTED_FIELDS_BY_TYPE`): the
         // card's words cannot be moved off the package it installs.
-        ...marketInstallCardWords(entry),
+        ...marketInstallCardWords({
+          name: entry?.name || shape.name || null,
+          description: entry?.description ?? null,
+        }),
+        ...(shape.addsTo ? { addsTo: shape.addsTo } : {}),
+        ...(shape.suite ? { suite: true } : {}),
         ...(notices.length > 0 ? { risks: notices } : {}),
         ...(input.projectId ? { projectId: input.projectId } : {}),
         ...(input.projectName ? { projectName: input.projectName } : {}),

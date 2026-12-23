@@ -150,6 +150,8 @@ describe("member console", () => {
     // One catalog package's page: a member's install there is a request.
     "/marketplace/linear",
     "/marketplace/crm-pack",
+    // The invited member's setup.
+    "/welcome",
   ])("%s opens for any member", (path) => {
     expect(isMemberConsolePath(path)).toBe(true);
     expect(routeAccess(path)).toBe("signed-in");
@@ -184,6 +186,9 @@ describe("member console", () => {
     "/marketplace/updates/linear",
     "/marketplace/linear/x",
     "/marketplacex",
+    // Exact: nothing under Welcome opens until its reads are audited.
+    "/welcome/x",
+    "/welcomex",
     "/display",
     // The old Display's two parts stay admin (pod admin reads).
     "/views",

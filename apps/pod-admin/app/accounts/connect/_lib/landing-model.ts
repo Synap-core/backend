@@ -136,6 +136,7 @@ export const SERVED_ROOTS: ReadonlySet<string> = new Set([
   "tools",
   "updates",
   "views",
+  "welcome",
   "workspaces",
 ]);
 

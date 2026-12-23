@@ -42,6 +42,12 @@ export const en = {
   "admin.remove": "Remove admin",
   "admin.made": "{name} is now a pod admin.",
   "admin.removed": "{name} is no longer a pod admin.",
+  "seat.remove": "Remove from {space}",
+  "seat.title": "Remove from {space}?",
+  "seat.consequence":
+    "{name} loses access to this space now. They stay on the pod, their keys keep working elsewhere and nothing they made is deleted.",
+  "seat.confirm": "Remove",
+  "seat.removed": "Removed from the space.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -78,4 +84,10 @@ export const fr: Catalog<typeof en> = {
   "admin.remove": "Retirer l’administration",
   "admin.made": "{name} est maintenant administrateur du pod.",
   "admin.removed": "{name} n’est plus administrateur du pod.",
+  "seat.remove": "Retirer de {space}",
+  "seat.title": "Retirer de {space} ?",
+  "seat.consequence":
+    "{name} perd dès maintenant l’accès à cet espace. Cette personne reste sur le pod, ses clés continuent de fonctionner ailleurs et rien de ce qu’elle a créé n’est supprimé.",
+  "seat.confirm": "Retirer",
+  "seat.removed": "Retiré de l’espace.",
 };

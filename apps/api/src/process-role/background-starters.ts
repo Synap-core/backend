@@ -848,7 +848,7 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/workers/prompt-quality-cron.js");
         const { registerSessionRecapRunner } =
           await import("@synap/jobs/workers/session-recap.js");
-        const { registerNeedsYouProjector } =
+        const { registerNeedsYouProjector, registerNeedsYouShadowTick } =
           await import("@synap/jobs/workers/needs-you-projection.js");
         const { registerSignalRouter } =
           await import("@synap/jobs/utils/proactive-post.js");
@@ -1178,6 +1178,7 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         );
         registerSessionRecapRunner((input) => api.runSessionRecap(input));
         registerNeedsYouProjector((fact) => api.projectNeedsYouFact(fact));
+        registerNeedsYouShadowTick(() => api.runNeedsYouShadowTick());
         registerSignalRouter((input) => api.routeSignal(input));
         // The 2-minute IS health cron used to only log a degraded verdict.
         // It now nudges the operator through the SAME connector-health door

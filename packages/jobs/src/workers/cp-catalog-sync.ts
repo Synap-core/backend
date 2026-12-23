@@ -69,6 +69,7 @@ import {
   reportUnverifiedOfficialRows,
 } from "./official-catalog-signature.js";
 import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
+import { TEMPLATE_LEVEL_HEADERS } from "@synap-core/core/template-level";
 
 const logger = createLogger({ module: "cp-catalog-sync" });
 
@@ -313,7 +314,10 @@ const MAX_PAGES = 100;
 /** Shared 8s-timeout GET. Distinguishes a 4xx (permanent) from a transient failure. */
 async function safeFetchJson(url: string): Promise<SourceFetch<unknown>> {
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    const res = await fetch(url, {
+      headers: TEMPLATE_LEVEL_HEADERS,
+      signal: AbortSignal.timeout(8000),
+    });
     if (!res.ok) {
       // 4xx = the request is malformed/unacceptable — will never self-heal.
       // 5xx (and anything else non-2xx) = server-side, treat as transient.

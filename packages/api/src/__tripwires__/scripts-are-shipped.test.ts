@@ -118,6 +118,14 @@ describe("tripwire: operator CLIs are shipped in the image", () => {
       );
       expect(e.stderr).toMatch(/usage: enqueue-entity-embeddings/);
       expect(e.status).toBe(2);
+      // The old-run grader bundles api services: it must load too.
+      const o = spawnSync(
+        "node",
+        [join(out, "scripts", "grade-old-runs.js"), "--help"],
+        { encoding: "utf8", timeout: 60_000 }
+      );
+      expect(o.stderr).toMatch(/usage: grade-old-runs/);
+      expect(o.status).toBe(2);
     } finally {
       rmSync(out, { recursive: true, force: true });
     }

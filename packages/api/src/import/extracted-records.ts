@@ -97,13 +97,15 @@
  *      states that day unambiguously (`statedDates`: "06/09/2023" says
  *      nothing); an empty string is dropped. The dropped fields are named
  *      (`inventedFields`) so the quality report can count them.
- *   9. DRAWN BEFORE (round 24, a re-import of a moved vault). A record drawn
+ *  10. DRAWN BEFORE (round 24, a re-import of a moved vault). A record drawn
  *      again from a note that an earlier import already read is linked to the
  *      older record, not made twice (`drawnBeforeMatch`). Only the records
  *      already drawn from the SAME note are compared, never the pod at large.
  *
  * Pure. No I/O.
  */
+
+import { STOPWORDS } from "../utils/glue-words.js";
 
 /**
  * The link from a record drawn out of a note to that note: the record
@@ -427,6 +429,64 @@ export const EXCERPT_INSTRUCTION = [
 /** An excerpt shorter than this is a word or two, found in any note. */
 export const EXCERPT_MIN_CHARS = 10;
 
+/** A passage with fewer content words than this is a label, not a record. */
+export const EXCERPT_MIN_WORDS = 2;
+/**
+ * From this many content words, a passage sharing no word with the record is
+ * still kept: notes are French or English and titles often the other, so a
+ * whole sentence may share none. Shorter, it is a stray line.
+ */
+export const UNRELATED_EXCERPT_MIN_WORDS = 6;
+
+/** Folded, singular words that say something (no article, preposition…). */
+const contentWords = (text: string): string[] =>
+  foldedWords(text)
+    .filter((w) => w.length > 1 && !STOPWORDS.has(w))
+    .map(singular);
+
+const isHeadingOnly = (passage: string): boolean =>
+  passage
+    .split("\n")
+    .filter((l) => l.trim())
+    .every((l) => HEADING.test(l));
+
+/**
+ * Does a passage of the note carry the record? Not headings alone, not a
+ * single word, and a short one shares a word with what the record says
+ * (`said`: its title and claim), itself or through the heading or table
+ * header its first line is read under. Pure.
+ */
+function carriesRecord(
+  passage: string,
+  said: string,
+  source: SourceText
+): boolean {
+  if (isHeadingOnly(passage)) return false;
+  const words = contentWords(passage);
+  if (words.length < EXCERPT_MIN_WORDS) return false;
+  if (words.length >= UNRELATED_EXCERPT_MIN_WORDS) return true;
+  const first = normLine(passage.trim().split("\n")[0]!);
+  const above = source.context?.get(first)?.join(" ") ?? "";
+  const saidWords = new Set(contentWords(said));
+  return [...words, ...contentWords(above)].some((w) => saidWords.has(w));
+}
+
+/**
+ * The first block of the note (cut at blank lines and headings) that names
+ * `title` and says something besides the name, as written. Pure.
+ */
+function namingPassage(title: string, source: SourceText): string | undefined {
+  const named = namesAsWords(title);
+  if (!named) return undefined;
+  const name = new Set(contentWords(title));
+  return source.blocks.find(
+    (block) =>
+      named(fold(collapse(block))) &&
+      !isHeadingOnly(block) &&
+      contentWords(block).some((w) => !name.has(w))
+  );
+}
+
 /**
  * The model's quoted passage when it IS in the note (whitespace collapsed,
  * otherwise verbatim), else undefined (rule 7). Never repaired: a passage
@@ -661,6 +721,8 @@ export interface SourceText {
   /** The note with every run of whitespace one space (rules 6 and 7). */
   collapsed: string;
   lines: Set<string>;
+  /** Its blocks as written, cut at blank lines and before headings. */
+  blocks: string[];
   /** Its runs of NEAR_COPY_RUN words (`wordRuns`). */
   runs: Set<string>;
   /**
@@ -738,6 +800,10 @@ export function sourceText(body: string): SourceText {
     flat: lines.join(" "),
     collapsed: collapse(body),
     lines: new Set(lines),
+    blocks: body
+      .split(/\n\s*\n|\n(?=\s*#{1,6}\s)/)
+      .map((b) => b.trim())
+      .filter(Boolean),
     runs: new Set(wordRuns(wordsOf(body))),
     context: lineContexts(body),
   };
@@ -991,6 +1057,15 @@ const PRODUCT_KIND_NOUNS = new Set([
 /** Fields every kind may require that a title fills. */
 const TITLE_FIELDS = new Set(["title", "name"]);
 
+/** Is `title` named, as whole words, in a folded text? Undefined: too short. */
+function namesAsWords(title: string): ((text: string) => boolean) | undefined {
+  const t = fold(title.normalize("NFC")).trim();
+  if (t.length < 2) return undefined;
+  const escaped = t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "u");
+  return (text) => re.test(text);
+}
+
 /**
  * The lines of the note that name `title` (as whole words), folded; with
  * `withContext`, each followed by what it is read under (`SourceText.context`).
@@ -1000,14 +1075,12 @@ function linesNaming(
   source: SourceText,
   withContext = false
 ): string[] {
-  const t = fold(title.normalize("NFC")).trim();
-  if (t.length < 2) return [];
-  const escaped = t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const re = new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "u");
+  const named = namesAsWords(title);
+  if (!named) return [];
   const out: string[] = [];
   for (const line of source.lines) {
     const folded = fold(line);
-    if (!re.test(folded)) continue;
+    if (!named(folded)) continue;
     out.push(folded);
     if (withContext)
       for (const c of source.context?.get(line) ?? []) out.push(fold(c));
@@ -1303,7 +1376,12 @@ export function reviewExtractedRecord(
   // The model may carry it as a property when its schema has no such field.
   const claimedExcerpt = record.excerpt ?? properties.excerpt;
   delete properties.excerpt;
-  const excerpt = verifiedExcerpt(claimedExcerpt, source);
+  const said = [record.title, properties.ek_claim, properties.claim]
+    .filter(hasText)
+    .join(" ");
+  const carries = (passage: string) => carriesRecord(passage, said, source);
+  const found = verifiedExcerpt(claimedExcerpt, source);
+  const excerpt = found && carries(found) ? found : undefined;
   const excerptRejected = hasText(claimedExcerpt) && !excerpt;
 
   // 2. What of its body is a copy of the source. A description the model
@@ -1314,8 +1392,12 @@ export function reviewExtractedRecord(
     hasText(properties.description) &&
     copiesSource(properties.description, source);
   if (fieldDescriptionCopied) delete properties.description;
+  // A body lifted from the note is held to what an excerpt is.
+  const lifted = verifiedExcerpt(record.content, source);
   let content =
-    hasText(record.content) && !contentCopied ? record.content : undefined;
+    hasText(record.content) && !contentCopied && !(lifted && !carries(lifted))
+      ? record.content
+      : undefined;
   let description =
     hasText(record.description) && !descriptionCopied
       ? record.description
@@ -1386,6 +1468,9 @@ export function reviewExtractedRecord(
   // 7. The verified passage is the body of a record that has none of its own
   // (never of a link-only record: its link is all it is).
   if (excerpt && !content && !urlKey && !URL_KINDS.has(slug)) content = excerpt;
+  // A person or an organisation with no passage gets the one naming it.
+  if (!content && (slug === "person" || ORGANISATION_KINDS.has(slug)))
+    content = namingPassage(record.title, source);
   // 8. No status, confidence or verdict the excerpt does not state, no
   // catch-all, no pick, tag or date the note does not state: the record
   // starts at its kind's own default.
@@ -1615,12 +1700,12 @@ export function buildKindShapes(
   return out;
 }
 
-/** A title with fewer words than this is never matched by its words (rule 9). */
+/** A title with fewer words than this is never matched by its words (rule 10). */
 export const DRAWN_BEFORE_MIN_WORDS = 4;
 /** The share of a record's title words an older record says to be the same. */
 export const DRAWN_BEFORE_TITLE_SHARE = 0.8;
 
-/** A record an earlier import drew from the same note (rule 9). */
+/** A record an earlier import drew from the same note (rule 10). */
 export interface DrawnBeforeRecord {
   title: string | null;
   properties: Record<string, unknown>;
@@ -1634,7 +1719,7 @@ const titleWords = (text: string): string[] =>
     .map(singular);
 
 /**
- * The first of `candidates` (oldest first) that the record repeats (rule 9):
+ * The first of `candidates` (oldest first) that the record repeats (rule 10):
  * the same title whatever its kind, its title said by the candidate's title
  * and text, or the same passage of the note. A candidate text that holds most
  * of the note (`noteText`; a stand-in made before rules 2 and 6) says

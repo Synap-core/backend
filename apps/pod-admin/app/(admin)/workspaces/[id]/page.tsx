@@ -38,9 +38,6 @@ import { formatRelative } from "@synap-core/types/value-format";
 import { useReplaceParams } from "../../../../lib/use-replace-params";
 import { OverviewTab } from "./_lib/overview-tab";
 import { ExtensionsTab } from "./_lib/extensions-tab";
-import { MembersTab } from "./_lib/members-tab";
-import { ApiKeysTab } from "./_lib/api-keys-tab";
-import { GovernanceTab } from "./_lib/governance-tab";
 import { PageFallback, PageShell } from "../../components/page-header";
 import { ResourceRowError } from "../../components/resource-row";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
@@ -77,8 +74,10 @@ import {
   spacePageWidth,
   spaceTabShown,
   spaceReadMissing,
-  KEYS_HREF,
-  connectionsTabRedirect,
+  movedTabRedirect,
+  spaceExceptionsHref,
+  spaceKeysHref,
+  spacePeopleHref,
   spaceSourcesHref,
 } from "./_lib/space-tabs";
 
@@ -139,8 +138,8 @@ function WorkspaceDetailInner() {
   const searchParams = useSearchParams();
   const layer = parseMapLayer(searchParams.get("layer"));
   const tab = searchParams.get("tab");
-  // The Connections tab moved: its sources are the Sources page's, filtered.
-  const moved = connectionsTabRedirect(tab, id);
+  // A tab that moved: its content's home is another page, filtered.
+  const moved = movedTabRedirect(tab, id, searchParams.get("focus"));
   if (moved) redirect(moved);
   const width = spacePageWidth(tab);
   const t = useT(SPACE_MAP_CATALOGS);
@@ -257,21 +256,6 @@ function WorkspaceDetailInner() {
       label: t("space.tab.extensions"),
       content: body(ws && <ExtensionsTab workspaceId={ws.id} />),
     },
-    members: {
-      key: "members",
-      label: t("space.tab.members"),
-      content: body(ws && <MembersTab workspaceId={ws.id} />),
-    },
-    "api-keys": {
-      key: "api-keys",
-      label: t("space.tab.apiKeys"),
-      content: body(ws && <ApiKeysTab workspaceId={ws.id} />),
-    },
-    governance: {
-      key: "governance",
-      label: t("space.tab.governance"),
-      content: body(ws && <GovernanceTab ws={ws} />),
-    },
   };
 
   if (!ws && !wsQuery.isLoading) {
@@ -339,7 +323,7 @@ function WorkspaceDetailInner() {
         </div>
 
         {ws ? (
-          <div className="flex items-center gap-2 sm:shrink-0">
+          <div className="flex flex-wrap items-center gap-2 sm:justify-end">
             <span className="text-[11.5px] text-foreground/65">
               {t("space.updated", {
                 when: formatRelative(ws.updatedAt, Date.now(), { locale }),
@@ -363,12 +347,30 @@ function WorkspaceDetailInner() {
             </Button>
             <Button
               as={Link}
-              href={KEYS_HREF}
+              href={spacePeopleHref(id)}
+              size="sm"
+              variant="light"
+              radius="md"
+            >
+              {t("space.door.people")}
+            </Button>
+            <Button
+              as={Link}
+              href={spaceKeysHref(id)}
               size="sm"
               variant="light"
               radius="md"
             >
               {t("space.door.keys")}
+            </Button>
+            <Button
+              as={Link}
+              href={spaceExceptionsHref(id)}
+              size="sm"
+              variant="light"
+              radius="md"
+            >
+              {t("space.door.exceptions")}
             </Button>
             {homeIsSet && (
               <ChangeHomeButton scope={homeScope} control={homeControl} />

@@ -55,6 +55,7 @@ import {
   changedEntityIds,
   classifyImportFiles,
   describeReimport,
+  withIdentityMoves,
   importContentHash,
   importSourceProvider,
   planReimport,
@@ -64,6 +65,7 @@ import {
   stampImportSourceDocuments,
   type KeyedImportFile,
   type KnownImportedItem,
+  type ReimportMovedRow,
   type ReimportPlan,
 } from "../import/import-stable-identity.js";
 import {
@@ -1065,6 +1067,7 @@ export class ImportOrchestrator {
       foldedInto: ReadonlyMap<string, string>;
       linkedByName: ReadonlySet<string>;
       linkedByNameTo: ReadonlyMap<string, PodIdentityCandidate>;
+      plan: { moved: ReadonlyArray<ReimportMovedRow> };
     } | null = null;
     let recordFileByRef = new Map<string, string>();
     let stats: Record<string, unknown> = {};
@@ -1333,8 +1336,14 @@ export class ImportOrchestrator {
     // Whatever stage made an edge (the items' links, folders), it is settled
     // against the re-run: none to a deleted entity, none re-filed from an
     // unchanged file, every dropped item named by its entity id.
-    if (reimport)
+    if (reimport) {
       operations = settleReimportRelations(operations ?? [], reimport);
+      if (runFolds)
+        reimport.summary = withIdentityMoves(
+          reimport.summary,
+          runFolds.plan.moved
+        );
+    }
     const matched = await settleAgainstMatchedRecords(
       userId,
       operations ?? [],
@@ -2565,6 +2574,7 @@ export class ImportOrchestrator {
         (path) => srcByPath.get(path),
         DEEP_CHANGED_REASON
       );
+      reimport.summary = withIdentityMoves(reimport.summary, ids.plan.moved);
       const settled = settleReimportRelations(reimport.operations, reimport);
       operations.length = 0;
       for (const op of settled) operations.push(op);
