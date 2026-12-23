@@ -770,6 +770,23 @@ function declaredMetadataKeys(
   };
 }
 
+/** Who reads a skill, narrowest first. */
+const SKILL_SCOPES = ["user", "workspace", "pod"];
+
+/**
+ * The scope a re-apply leaves on a skill that EXISTS: the declared one when it
+ * is narrower, else the live one. A package never widens who can use a skill;
+ * a new skill takes the declared scope at its creation.
+ */
+export function skillScopeAfterApply(
+  declared: string | null | undefined,
+  live: string | null | undefined
+): string {
+  const kept = live ?? "pod";
+  const at = SKILL_SCOPES.indexOf(declared ?? "");
+  return at >= 0 && at < SKILL_SCOPES.indexOf(kept) ? declared! : kept;
+}
+
 /**
  * ONE table naming every definition-owned field the applier writes onto a live
  * `skills` row, and how to read each side of the comparison.
@@ -822,7 +839,15 @@ export const PROJECTED_SKILL_FIELDS: Record<
   // Defaulted by the applier (`s.kind ?? "code"` etc.) — the default IS written,
   // so an absent template value compares against it, never skips.
   kind: { expected: (d) => d.kind ?? "code", actual: (i) => i.kind ?? "code" },
-  scope: { expected: (d) => d.scope ?? "pod", actual: (i) => i.scope ?? "pod" },
+  // Written only when it narrows (`skillScopeAfterApply`): a live scope a
+  // re-apply would keep is not drift, or it would re-apply on every boot.
+  scope: {
+    expected: (d) => d.scope ?? "pod",
+    actual: (i, d) =>
+      skillScopeAfterApply(d.scope, i.scope) === (i.scope ?? "pod")
+        ? (d.scope ?? "pod")
+        : (i.scope ?? "pod"),
+  },
   executionMode: {
     expected: (d) => d.executionMode ?? "sync",
     actual: (i) => i.executionMode ?? "sync",

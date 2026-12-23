@@ -144,6 +144,9 @@ const settingsOf = async (id: string) =>
 
 let attached: string;
 let normal: string;
+let research: string;
+let library: string;
+const TAKEN_AWAY = randomUUID();
 
 beforeAll(async () => {
   await h.clientPgModule();
@@ -161,9 +164,36 @@ beforeAll(async () => {
       "pipeline_deal",
       "Pipeline"
     ),
+    // Two templates that share kinds: one kind the pod already has and neither
+    // space uses, one this start is the first to create.
+    ...Object.fromEntries(
+      ["research", "library"].map((slug) => [
+        slug,
+        {
+          ...template([], slug, `${slug} list`),
+          workspaceDefinition: {
+            workspaceName: "Template",
+            workspaceSubtype: slug,
+            profiles: ["taken_away", "new_kind"].map((kind) => ({
+              slug: kind,
+              displayName: kind,
+              scope: "shared",
+              properties: [],
+            })),
+          },
+        },
+      ])
+    ),
   };
+  await q(
+    `insert into profiles (id, slug, display_name, scope, profile_kind, entity_scope, is_active, ui_hints)
+     values ($1, 'taken_away', 'Taken away', 'shared', 'kind', 'pod', true, '{}'::jsonb)`,
+    [TAKEN_AWAY]
+  );
   attached = await space("networking", "my-network");
   normal = await space("crm", "old-crm");
+  research = await space("research", "research");
+  library = await space("library", "library");
   await reconcileWorkspacesToTemplates();
 }, 120_000);
 
@@ -190,5 +220,29 @@ describe("boot pass: a space whose own template is an overlay", () => {
       workspaceSubtype: "crm",
       workspaceVisibility: "pod_visible",
     });
+  });
+});
+
+describe("boot pass: a kind that exists is never shared further", () => {
+  const spacesWith = async (slug: string) =>
+    (
+      await q<{ workspace_id: string }>(
+        `select sa.workspace_id from space_access sa join profiles p on p.id = sa.object_id
+         where sa.object_type = 'profile' and p.slug = $1`,
+        [slug]
+      )
+    )
+      .map((r) => r.workspace_id)
+      .sort();
+
+  it("a kind the space does not have (or no longer has) is left that way", async () => {
+    expect(await spacesWith("taken_away")).toEqual([]);
+  });
+
+  it("a kind this start creates reaches every space that declares it, once", async () => {
+    expect(await spacesWith("new_kind")).toEqual([research, library].sort());
+    expect(
+      await q(`select id from profiles where slug = 'new_kind'`)
+    ).toHaveLength(1);
   });
 });

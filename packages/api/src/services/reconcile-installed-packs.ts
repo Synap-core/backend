@@ -88,6 +88,8 @@ export async function reconcileInstalledPacks(opts: {
   settings: Record<string, unknown> | null;
   /** The cache-first resolver (injected so boot can share its per-slug memo). */
   resolve: (slug: string) => Promise<ResolvedWorkspaceTemplate | null>;
+  /** The profiles this pod start created so far (`ReconcileOptions`). */
+  createdInPass?: Set<string>;
   /**
    * The template catalog view (`resolveTemplateCatalog`) used to say WHY an
    * overlay did not resolve. `null` = the caller's read of it FAILED — every
@@ -148,6 +150,7 @@ export async function reconcileInstalledPacks(opts: {
         ),
         mergeCapabilities: true,
         installedByPackage: slug,
+        createdInPass: opts.createdInPass,
       });
       const pb = await reconcileWorkspacePlaybooksToTemplate({
         workspaceId: opts.workspaceId,

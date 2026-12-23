@@ -608,3 +608,74 @@ describe("a catalog update never switches off an approved capability on its own"
     ).toEqual({ description: "Generates images via fal.ai.", approved: true });
   });
 });
+
+describe("who can use an existing skill is not a package's to widen", () => {
+  const scopeOf = async () =>
+    (
+      await h.client!.query<{ scope: string; description: string }>(
+        `select scope, description from skills where name = 'fal_generate_image'`
+      )
+    ).rows[0]!;
+  const personNarrows = (scope: string) =>
+    h.client!.query(
+      `update skills set scope = $1 where name = 'fal_generate_image'`,
+      [scope]
+    );
+  const reworded = (scope?: string) => {
+    const def = falDefinition();
+    const { scope: _declared, ...skill } = def.skills[0]!;
+    return {
+      ...def,
+      skills: [
+        { ...skill, description: "Reworded.", ...(scope ? { scope } : {}) },
+      ],
+    };
+  };
+
+  it("a new skill takes the scope its package declares", async () => {
+    await install();
+    expect((await scopeOf()).scope).toBe("pod");
+  });
+
+  it.each([
+    ["user", "pod"],
+    ["workspace", "pod"],
+    ["user", undefined],
+  ])(
+    "a new version at a start keeps %s when the package says %s",
+    async (chosen, declared) => {
+      await installAsContainer();
+      await personNarrows(chosen);
+      catalogPublishes(reworded(declared));
+
+      const first = await reconcileCapabilitiesToTemplates();
+
+      expect(first.applied.map((a) => a.containerId)).toEqual([CONTAINER]);
+      expect(await scopeOf()).toEqual({
+        scope: chosen,
+        description: "Reworded.",
+      });
+    }
+  );
+
+  it("the kept scope alone is no difference: nothing is re-applied for it", async () => {
+    await installAsContainer();
+    await personNarrows("user");
+    catalogPublishes(falDefinition());
+
+    const report = await reconcileCapabilitiesToTemplates();
+
+    expect(report.applied).toEqual([]);
+    expect(report.updatesAvailable).toEqual([]);
+    expect((await scopeOf()).scope).toBe("user");
+  });
+
+  it("a package that narrows its skill still does", async () => {
+    await installAsContainer();
+    catalogPublishes(reworded("user"));
+
+    await reconcileCapabilitiesToTemplates();
+
+    expect((await scopeOf()).scope).toBe("user");
+  });
+});

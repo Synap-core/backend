@@ -127,6 +127,7 @@ import {
   projectUrlPatterns,
   projectInputMap,
   mergePreservingExisting,
+  skillScopeAfterApply,
 } from "./capability-drift.js";
 import { definitionInputMapProblems } from "./intent-input.js";
 import { loadIntentInput } from "./intent-registry.js";
@@ -1514,7 +1515,7 @@ export async function createCapabilityFromDefinition(
           providerSpec: s.providerSpec ?? undefined,
           description: s.description,
           parameters: s.parameters,
-          scope: s.scope ?? "pod",
+          scope: skillScopeAfterApply(s.scope, existingSkill.scope),
           category: s.category,
           agentTypes: s.agentTypes,
           executionMode: s.executionMode ?? "sync",
@@ -1579,7 +1580,10 @@ export async function createCapabilityFromDefinition(
           providerSpec: s.providerSpec ?? null,
           description: s.description,
           parameters: s.parameters,
-          scope: s.scope ?? "pod",
+          scope: skillScopeAfterApply(
+            s.scope,
+            existingSkill.scope
+          ) as typeof existingSkill.scope,
           category: s.category,
           agentTypes: s.agentTypes,
           executionMode: s.executionMode ?? "sync",
