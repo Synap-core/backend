@@ -455,6 +455,8 @@ export {
   reconcileWorkspaceFromDefinition,
   homeTileKey,
   nextWorkspaceCapabilities,
+  templateLinkKey,
+  templateLinkWords,
   sidebarItemKey,
   type ReconcileOptions,
   type ReconcileReport,

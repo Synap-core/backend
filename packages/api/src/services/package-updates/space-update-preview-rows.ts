@@ -55,6 +55,8 @@ export interface SpaceUpdateChanges {
   pathsAdded?: Array<{ kind: string; field: string }>;
   /** The rest of what the update writes on the space, one line each. */
   alsoChanged?: string[];
+  /** Tools, skills, rules, loops, cells and actions (`layer-two-lines.ts`). */
+  layerTwo?: { applied: string[]; replaced: string[] };
 }
 
 export interface SpaceUpdatePreview {
@@ -222,6 +224,18 @@ export function spaceUpdatePreviewRows(
   if (c.alsoChanged?.length) {
     changed = true;
     row("alsoChanged", "Also added or changed", c.alsoChanged);
+  }
+  if (c.layerTwo?.applied.length) {
+    changed = true;
+    row("layerTwo", "Also set up from the template", c.layerTwo.applied);
+  }
+  if (c.layerTwo?.replaced.length) {
+    changed = true;
+    row(
+      "layerTwoReplaced",
+      "Replaced by the template's copy (this space's differs)",
+      c.layerTwo.replaced
+    );
   }
   if (c.fieldsLeft.length > 0) {
     changed = true;

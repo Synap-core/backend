@@ -35,6 +35,8 @@ import {
   workspaces,
   nextWorkspaceCapabilities,
   reconcileWorkspaceFromDefinition,
+  templateLinkKey,
+  templateLinkWords,
   type WorkspaceDefinitionInput,
   type WorkspaceSettings,
 } from "@synap/database";
@@ -58,6 +60,7 @@ import {
   readBaseDefaultsChanges,
 } from "../template-apply/base-defaults.js";
 import { resolveWorkspaceTemplate } from "../capabilities/resolve-workspace-template.js";
+import { layerTwoLines } from "./layer-two-lines.js";
 import { templateWords } from "./space-update-preview-rows.js";
 import type {
   ReplacedAutomation,
@@ -250,7 +253,9 @@ export async function previewSpaceTemplateUpdate(input: {
       fieldsAdded: report.properties.added.map(name.field),
       fieldsLeft: report.properties.conflicts.map(name.field),
       viewsAdded: report.views.added,
-      linksAdded: report.entityLinks.added,
+      linksAdded: (layerOne.entityLinks ?? [])
+        .filter((l) => report.entityLinks.added.includes(templateLinkKey(l)))
+        .map((l) => templateLinkWords(layerOne, l)),
       documentsAdded: report.documents.added,
       ...(await automationChanges(input.workspaceId, automations ?? [])),
       capabilitiesRemoved: capabilities?.removed ?? [],
@@ -262,6 +267,7 @@ export async function previewSpaceTemplateUpdate(input: {
         field: name.property(l.profile, l.property),
       })),
       alsoChanged: report.alsoChanged,
+      layerTwo: await layerTwoLines(layers.layerTwo, input),
       ...(await playbookChanges(
         input.workspaceId,
         playbooks,

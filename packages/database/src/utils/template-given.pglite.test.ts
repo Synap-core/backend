@@ -521,7 +521,7 @@ describe("a pod start asks first", () => {
     expect(templateWaits(start).sort()).toEqual(
       [
         ...changes,
-        "Link quebec->quebec:follows",
+        'Link "quebec" to "quebec" (Follows)',
         'Kind of link "Follows"',
       ].sort()
     );
@@ -606,7 +606,7 @@ describe("a pod start asks first", () => {
     ]);
     expect(templateWaits(start).sort()).toEqual([
       'Kind of link "near"',
-      "Link romeo->sierra:near",
+      'Link "romeo" to "sierra" (near)',
     ]);
   });
 

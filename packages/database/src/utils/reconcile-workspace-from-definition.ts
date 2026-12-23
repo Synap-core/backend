@@ -526,6 +526,34 @@ export interface ReconcileReport {
   layers?: InstallLayerReport[];
 }
 
+type TemplateLink = NonNullable<
+  WorkspaceDefinitionInput["entityLinks"]
+>[number];
+type TemplateNamesOf = Pick<
+  WorkspaceDefinitionInput,
+  "profiles" | "relationDefs"
+>;
+const templateKindName = (definition: TemplateNamesOf, slug: string): string =>
+  definition.profiles?.find((p) => p.slug === slug)?.displayName ??
+  humanizeToken(slug);
+const templateRelationName = (
+  definition: TemplateNamesOf,
+  slug: string
+): string =>
+  definition.relationDefs?.find((d) => d.slug === slug)?.displayName ??
+  humanizeToken(slug);
+
+/** The key of a link on a report (`entityLinks`). */
+export const templateLinkKey = (link: TemplateLink): string =>
+  `${link.sourceProfileSlug}->${link.targetProfileSlug}:${link.type}`;
+
+/** A link between two types, by the names the template gives them. */
+export const templateLinkWords = (
+  definition: TemplateNamesOf,
+  link: TemplateLink
+): string =>
+  `"${templateKindName(definition, link.sourceProfileSlug)}" to "${templateKindName(definition, link.targetProfileSlug)}" (${templateRelationName(definition, link.type)})`;
+
 /** A live view row, narrowed to what definition view-reference resolution reads. */
 export interface ViewRefCandidate {
   id: string;
@@ -771,8 +799,7 @@ export async function reconcileWorkspaceFromDefinition(
   };
   const declaredKind = (slug: string) =>
     (definition.profiles ?? []).find((p) => p.slug === slug);
-  const kindName = (slug: string): string =>
-    declaredKind(slug)?.displayName ?? humanizeToken(slug);
+  const kindName = (slug: string) => templateKindName(definition, slug);
   /** `"Field" (Type)`, by the names the template gives them. */
   const fieldName = (kind: string, slug: string): string =>
     `"${
@@ -781,9 +808,7 @@ export async function reconcileWorkspaceFromDefinition(
         ?.label ??
       humanizeToken(slug)
     }" (${kindName(kind)})`;
-  const relationName = (slug: string): string =>
-    (definition.relationDefs ?? []).find((d) => d.slug === slug)?.displayName ??
-    humanizeToken(slug);
+  const relationName = (slug: string) => templateRelationName(definition, slug);
   /** May this pass add an item the space lacks? Lists it either way. */
   const mayAdd = (
     key: string,
@@ -1797,7 +1822,7 @@ export async function reconcileWorkspaceFromDefinition(
   /** Kinds of link this pass brings with a link. */
   const addedLinkTypes = new Set<string>();
   for (const link of definition.entityLinks ?? []) {
-    const key = `${link.sourceProfileSlug}->${link.targetProfileSlug}:${link.type}`;
+    const key = templateLinkKey(link);
     const sourceId = await resolveProfileId(link.sourceProfileSlug);
     const targetId = await resolveProfileId(link.targetProfileSlug);
     if (!sourceId || !targetId) {
@@ -1809,7 +1834,13 @@ export async function reconcileWorkspaceFromDefinition(
           [link.targetProfileSlug, targetId],
         ].every(([slug, id]) => id || report.profiles.added.includes(slug!))
       ) {
-        if (mayAdd(templateItemKey.link(key), "type", `Link ${key}`)) {
+        if (
+          mayAdd(
+            templateItemKey.link(key),
+            "type",
+            `Link ${templateLinkWords(definition, link)}`
+          )
+        ) {
           report.entityLinks.added.push(key);
           addedLinkTypes.add(link.type);
         }
@@ -1843,7 +1874,10 @@ export async function reconcileWorkspaceFromDefinition(
     );
     if (existingEdge) {
       hold(templateItemKey.link(key));
-      if (!mark.changed || !mayChange(`The required link ${key}`)) {
+      if (
+        !mark.changed ||
+        !mayChange(`Required link ${templateLinkWords(definition, link)}`)
+      ) {
         report.entityLinks.skipped.push(key);
         continue;
       }
@@ -1873,7 +1907,7 @@ export async function reconcileWorkspaceFromDefinition(
       !mayAdd(
         templateItemKey.link(key),
         comesWithNew ? "type" : "other",
-        `Link ${key}`
+        `Link ${templateLinkWords(definition, link)}`
       )
     )
       continue;
