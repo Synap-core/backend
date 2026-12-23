@@ -18,7 +18,6 @@ import {
   timestamp,
   integer,
   bigint,
-  smallint,
   doublePrecision,
   jsonb,
   index,
@@ -33,9 +32,13 @@ import {
  */
 export type PerfStatementCounters = Record<string, [number, number, number]>;
 
-/** The raw counters at the last snapshot: ONE row (id 1), replaced each time. */
+/**
+ * The raw counters at the last snapshot: ONE row (id 'statements'), replaced
+ * each time. A text key, not smallint: many PGlite fixtures give every primary
+ * key a uuid default, which a text column takes and a smallint refuses.
+ */
 export const perfStatementBaseline = pgTable("perf_statement_baseline", {
-  id: smallint("id").primaryKey().default(1),
+  id: text("id").primaryKey().default("statements"),
   takenAt: timestamp("taken_at", {
     mode: "date",
     withTimezone: true,

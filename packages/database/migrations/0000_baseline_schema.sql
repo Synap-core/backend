@@ -7629,7 +7629,7 @@ CREATE INDEX IF NOT EXISTS "idx_needs_you_items_open_group"
 -- 0570: perf report — Postgres statement intervals and MCP tool timings the
 -- pod measures itself (perf.report). Mirrors 0570_perf_report.sql.
 CREATE TABLE IF NOT EXISTS "perf_statement_baseline" (
-  "id"          smallint    PRIMARY KEY DEFAULT 1 CHECK ("id" = 1),
+  "id"          text        PRIMARY KEY DEFAULT 'statements' CHECK ("id" = 'statements'),
   "taken_at"    timestamptz NOT NULL,
   "stats_reset" timestamptz,
   "counters"    jsonb       NOT NULL

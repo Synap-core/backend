@@ -50,6 +50,9 @@ import {
   type PerfStatementCounters,
 } from "../schema/perf-report.js";
 
+/** The key of perf_statement_baseline's ONE row (0570). */
+const PERF_BASELINE_ID = "statements";
+
 /** Any drizzle Postgres handle (the pod's `db`, a transaction, PGlite in tests). */
 export type PerfDb = UsageDb;
 
@@ -289,7 +292,7 @@ export async function takeStatementSnapshot(
       const [base] = await tx
         .select()
         .from(perfStatementBaseline)
-        .where(eq(perfStatementBaseline.id, 1))
+        .where(eq(perfStatementBaseline.id, PERF_BASELINE_ID))
         .for("update");
       if (base && base.takenAt.getTime() >= now.getTime()) {
         return { status: "skipped" } as const;
@@ -305,7 +308,12 @@ export async function takeStatementSnapshot(
       if (!base) {
         await tx
           .insert(perfStatementBaseline)
-          .values({ id: 1, takenAt: now, statsReset, counters: cur.counters })
+          .values({
+            id: PERF_BASELINE_ID,
+            takenAt: now,
+            statsReset,
+            counters: cur.counters,
+          })
           .onConflictDoNothing();
         return { status: "baseline" } as const;
       }
@@ -343,7 +351,7 @@ export async function takeStatementSnapshot(
       await tx
         .update(perfStatementBaseline)
         .set({ takenAt: now, statsReset, counters: cur.counters })
-        .where(eq(perfStatementBaseline.id, 1));
+        .where(eq(perfStatementBaseline.id, PERF_BASELINE_ID));
       return {
         status: "measured",
         intervalId: interval!.id,

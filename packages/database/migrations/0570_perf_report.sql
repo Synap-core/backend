@@ -7,7 +7,9 @@
 -- sweep" playbook, run by pod agents with no SSH, stalled at its first stage
 -- in 12 of 13 runs. These tables hold the same measurement, taken by the pod.
 --
--- perf_statement_baseline: ONE row, the raw cumulative counters of every
+-- perf_statement_baseline: ONE row (id 'statements'; a text key, so the
+--   PGlite fixtures that give every primary key a uuid default can build it),
+--   the raw cumulative counters of every
 --   pg_stat_statements entry of the pod's database at the last snapshot
 --   (jsonb `{"queryid|userid|dbid|toplevel": [calls, exec_ms, plan_ms]}`, up
 --   to pg_stat_statements.max entries), so the next snapshot diffs each entry
@@ -27,7 +29,7 @@
 -- Additive; the previous release neither reads nor writes these tables.
 
 CREATE TABLE IF NOT EXISTS "perf_statement_baseline" (
-  "id"          smallint    PRIMARY KEY DEFAULT 1 CHECK ("id" = 1),
+  "id"          text        PRIMARY KEY DEFAULT 'statements' CHECK ("id" = 'statements'),
   "taken_at"    timestamptz NOT NULL,
   "stats_reset" timestamptz,
   "counters"    jsonb       NOT NULL
