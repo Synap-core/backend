@@ -35783,6 +35783,8 @@ export interface SurfaceWriteProposed {
 	proposalId: string;
 	reviewPath?: string;
 	reviewUrl?: string;
+	/** What to tell the person (a Home they cannot open is replaced). */
+	warnings?: string[];
 }
 export interface TokenFinding {
 	source: string;
@@ -76714,6 +76716,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				linkId: string;
 				openUrl: string;
 				status: "attached" | "exists";
+				warnings?: string[];
 			} | SurfaceWriteProposed;
 		}>;
 		create: import("@trpc/server").TRPCMutationProcedure<{
