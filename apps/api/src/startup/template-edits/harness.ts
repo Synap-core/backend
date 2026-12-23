@@ -127,14 +127,29 @@ async function kindId(s: Space, slug: string): Promise<string> {
   return rows[0].id;
 }
 
-const fieldRows = async (s: Space, kind: string, field: string) =>
-  s.q<FieldRow>(
+/** The type's own definitions, else the pod-wide one it is linked to. */
+async function fieldRows(
+  s: Space,
+  kind: string,
+  field: string
+): Promise<FieldRow[]> {
+  const own = await s.q<FieldRow>(
     `select d.id, d.constraints from property_defs d
       where d.slug = $1 and d.profile_id in (select id from profiles where slug = $2 and is_active)
         and (d.workspace_id = $3 or d.workspace_id is null)
       order by d.id`,
     [field, kind, s.id]
   );
+  if (own.length > 0) return own;
+  return s.q<FieldRow>(
+    `select d.id, d.constraints from property_defs d
+       join profile_properties l on l.property_def_id = d.id
+       join profiles p on p.id = l.profile_id
+      where d.slug = $1 and p.slug = $2 and p.is_active and d.profile_id is null
+      order by d.id`,
+    [field, kind]
+  );
+}
 
 const optionsOf = (r: FieldRow): Option[] =>
   r.constraints?.enumOptions ??
@@ -660,6 +675,7 @@ export async function photograph(s: Space): Promise<Map<string, string>> {
         "templateGiven",
         "templateApply",
         "homeDashboardViewId",
+        "provisioningStartedAt",
       ].includes(k)
     )
       continue;
@@ -670,6 +686,11 @@ export async function photograph(s: Space): Promise<Map<string, string>> {
             put(`menu item ${String(item.label)}`, item);
         else put(`layout ${lk}`, lv);
       }
+    else if (k === "installedPacks")
+      put(
+        `setting ${k}`,
+        (v as Json[]).map(({ installedAt: _at, ...pack }) => pack)
+      );
     else put(`setting ${k}`, v);
   }
 

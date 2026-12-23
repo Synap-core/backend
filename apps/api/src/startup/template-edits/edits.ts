@@ -763,6 +763,18 @@ export const ROWS_BUILD: EditRow[] = [
   },
 ];
 
+/** One light edit each: the new names stay offered, and every box is empty. */
+export const ROWS_UNTICKED: EditRow[] = [
+  {
+    template: "operations",
+    edit: { do: "removeBoard", board: "Estimates" },
+  },
+  {
+    template: "content-os",
+    edit: { do: "removeBoard", board: "Render Jobs" },
+  },
+];
+
 /** Each stops the update of its whole space, so it plays on another pod. */
 export const ROWS_APART: EditRow[] = [
   {
@@ -784,6 +796,8 @@ export interface WholeSpaceRed {
   /** The first install, before any edit, says it finished. */
   installFinishes?: string;
   updateFinishes?: string;
+  /** The new version offers new names: leaving them empty must be tried. */
+  offersNames?: true;
   /** The new version on a new pod: installed whole, at once. */
   newInstallFinishes?: string;
   /** All that nobody had edited reads as the new version says. */
@@ -807,6 +821,15 @@ export const WHOLE_SPACE_RED_APART: Record<string, WholeSpaceRed> = {
   },
 };
 
+export const WHOLE_SPACE_RED_UNTICKED: Record<string, WholeSpaceRed> = {
+  operations: { startAddsOnlyTypesAndFields: START, offersNames: true },
+  "content-os": {
+    installFinishes: INSTALL_ORDER,
+    newInstallFinishes: INSTALL_ORDER,
+    startAddsOnlyTypesAndFields: START,
+    offersNames: true,
+  },
+};
 const START_ONLY = { startAddsOnlyTypesAndFields: START };
 export const WHOLE_SPACE_RED_WORK: Record<string, WholeSpaceRed> = {
   operations: START_ONLY,

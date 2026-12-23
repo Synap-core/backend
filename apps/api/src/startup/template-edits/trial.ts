@@ -195,7 +195,11 @@ const refreshed = new Map<string, { owed: number; missing: string[] }>();
 const writtenAnyway: string[] = [];
 /** What the new version lists and a new pod does not have (level 2). */
 const promised = new Map<string, string[]>();
-function promisedButAbsent(slug: string, on: Map<string, string>): string[] {
+function promisedButAbsent(
+  slug: string,
+  on: Map<string, string>,
+  types: ReadonlySet<string>
+): string[] {
   type Named = { name?: string; slug?: string; displayName?: string };
   const body = templateBody(slug, "next") as Record<string, Named[]> & {
     profiles?: Array<{ slug: string; properties?: Named[] }>;
@@ -205,7 +209,8 @@ function promisedButAbsent(slug: string, on: Map<string, string>): string[] {
     ...(body.playbooks ?? []).map((p) => `playbook ${p.name}`),
     ...(body.automations ?? []).map((a) => `automation ${a.name}`),
     ...(body.profiles ?? []).map((p) => `type ${p.slug}`),
-  ].filter((k) => !on.has(k));
+    // A system type is every space's: the space holds no grant of its own.
+  ].filter((k) => !on.has(k) && !types.has(k.replace(/^type /, "")));
 }
 /** Templates whose accepted update did not finish, and why. */
 const broken = new Map<string, string>();
@@ -283,8 +288,15 @@ async function installAll(
 let boxes: "page" | "none" = "page";
 /** Boxes left empty, `template → what would have changed name`. */
 const leftEmpty = new Map<string, Array<{ from: string; to: string }>>();
-async function answers(slug: string): Promise<string[]> {
+async function answers(
+  slug: string
+): Promise<{ acceptItems: string[]; acceptDataChanges: string[] }> {
   const plan = await getPackageUpdatePlan(slug);
+  // The changes to existing records: the page cannot go on without a yes.
+  const acceptDataChanges = (plan.dataChanges?.items ?? [])
+    .filter((c) => !c.destructive)
+    .map((c) => c.id);
+  notes.push(...acceptDataChanges.map((id) => `records ${slug}: yes to ${id}`));
   const offered = (plan.spaces ?? []).flatMap((x) => x.choices ?? []);
   notes.push(
     ...offered.map(
@@ -292,13 +304,16 @@ async function answers(slug: string): Promise<string[]> {
     )
   );
   if (boxes === "page")
-    return offered.filter((c) => c.suggested).map((c) => c.id);
+    return {
+      acceptItems: offered.filter((c) => c.suggested).map((c) => c.id),
+      acceptDataChanges,
+    };
   const names = offered.flatMap((c) => {
     const m = /"([^"]+)" becomes "([^"]+)"/.exec(c.label);
     return m ? [{ from: m[1]!, to: m[2]! }] : [];
   });
   if (names.length > 0) leftEmpty.set(slug, names);
-  return [];
+  return { acceptItems: [], acceptDataChanges };
 }
 
 async function play(): Promise<void> {
@@ -357,7 +372,7 @@ async function play(): Promise<void> {
           const reply = await applyPackageUpdate(ctx, {
             slug,
             expectedVersion: pkg.latestVersion!,
-            acceptItems: await answers(slug),
+            ...(await answers(slug)),
           });
           said = (reply as { warning?: string }).warning ?? "";
         } catch (err) {
@@ -391,7 +406,7 @@ async function play(): Promise<void> {
       const reply = await applyPackageUpdate(ctx, {
         slug,
         expectedVersion: pkg.latestVersion!,
-        acceptItems: await answers(slug),
+        ...(await answers(slug)),
       });
       const warning = (reply as { warning?: string }).warning;
       if (warning) notes.push(`update ${slug}: ${warning}`);
@@ -429,7 +444,10 @@ async function play(): Promise<void> {
         fresh: fresh.get(slug)!,
       })
     );
-    promised.set(slug, promisedButAbsent(slug, fresh.get(slug)!));
+    promised.set(
+      slug,
+      promisedButAbsent(slug, fresh.get(slug)!, await knownTypes(q))
+    );
   }
 
   for (const slug of templates)
@@ -596,6 +614,8 @@ export function trial(
     );
 
     it.runIf(boxes === "none")("a box left empty is not written", () => {
+      if (wholeSpaceRed[slug]?.offersNames)
+        expect(leftEmpty.get(slug), "no name was offered").toBeDefined();
       expect(writtenAnyway.filter((w) => w.startsWith(`${slug}:`))).toEqual([]);
     });
 
