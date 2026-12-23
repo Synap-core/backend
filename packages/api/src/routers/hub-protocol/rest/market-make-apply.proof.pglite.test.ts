@@ -221,7 +221,7 @@ beforeAll(async () => {
 }, 120_000);
 
 const NEW: Record<string, string[]> = {
-  "builder-workspace": ["Agree the page's promise", "Write the page", "Explore and draw a screen's UX", "Build the page", "Check and publish the page", "Improve a live page", "Build a website"],
+  "builder-workspace": ["Agree the page's promise", "Create the page", "Watch someone use it", "Explore and draw a screen's UX", "Improve a live page", "Build a website"],
   "research-base": ["Expert panel"],
 };
 const definitionOf = async (slug: string) =>

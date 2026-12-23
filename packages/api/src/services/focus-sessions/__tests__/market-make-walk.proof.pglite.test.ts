@@ -450,16 +450,11 @@ describe("the page moves one playbook at a time", () => {
     console.log("PROOF page", name, seen.join(" > "));
     return { id, last: stages.at(-1).key };
   };
-  it("Idea, Design on the accepted words, Building, then Live only once a person confirms", async () => {
+  it("each yes of the person moves the page; Live only once a person confirms", async () => {
     const page = await seedPost("planning");
     await run("Agree the page's promise", page);
     expect(await statusOf(page)).toBe("planning");
-    await run("Write the page", page);
-    expect(await statusOf(page)).toBe("design");
-    await run("Build the page", page);
-    console.log("PROOF after build birth", await statusOf(page));
-    if ((await statusOf(page)) !== "building") await q(`update entities set status = 'building', properties = '{"appStatus":"building"}'::jsonb where id = $1`, [page]);
-    const { id, last } = await run("Check and publish the page", page);
+    const { id, last } = await run("Create the page", page);
     expect(await statusOf(page)).toBe("building");
     await writeStageReachedStatus({ session: await load(id), stageKey: last, signal: "gate_passed", approver: { kind: "agent", userId: USER, agentUserId: AGENT } } as never);
     expect(await statusOf(page)).toBe("building");
@@ -467,5 +462,14 @@ describe("the page moves one playbook at a time", () => {
     expect(await statusOf(page)).toBe("active");
     await run("Improve a live page", page);
     expect(await statusOf(page)).toBe("active");
+  });
+
+  it("a delivered step does not move the page before the person's yes", async () => {
+    const stages = builder.playbooks.find((p: any) => p.name === "Create the page").stages;
+    const page = await seedPost("planning");
+    const id = await runAt({ stage: "words", stages, subject: page, outputs: [spec({ key: "page-words", label: stages[0].expectedOutputs[0].label })] });
+    await deliver(id);
+    expect((await sessionOf(id)).current_stage).toBe("words");
+    expect(await statusOf(page)).toBe("planning");
   });
 });
