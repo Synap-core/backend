@@ -2880,8 +2880,13 @@ export interface GoalCriterionClaim {
 	 * now, so the pass waits on the judge. Absent from an older pod.
 	 */
 	sameCheck?: boolean;
-	/** What the run checked instead (`null` = same check, not known, or withheld). */
+	/**
+	 * Where the two differ: what the run checked ("threshold 50"), and what this
+	 * criterion asks there ("threshold 90"). `null` = same check, not known, or
+	 * withheld.
+	 */
 	checkedAs?: string | null;
+	askedAs?: string | null;
 	/** ISO-8601. */
 	at: string;
 }

@@ -2828,6 +2828,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       // The goal's criteria it now works on join the same list. A bad key or a
       // session in no goal throws the refusal (400).
       let goalNotes: string[] = [];
+      let closeWarnings: string[] = [];
       // Filed into a goal by an agent, naming none of its criteria: told below.
       const adoptedInto = patch.goalCriterionKeys?.length
         ? null
@@ -3438,6 +3439,8 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
           if (!closed) {
             return c.json({ error: `Focus session ${id} not found` }, 404);
           }
+          // What the close says (a goal's criterion that did not pass).
+          closeWarnings = closed.warnings;
         } catch (err) {
           // The same refusal `/complete` answers: the agent is handed the list.
           if (isOpenQuestionsAtCloseError(err)) {
@@ -3827,7 +3830,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         )
       );
 
-      warnings.push(...goalNotes);
+      warnings.push(...goalNotes, ...closeWarnings);
 
       return c.json({
         ...updated,

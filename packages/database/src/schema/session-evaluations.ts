@@ -39,8 +39,8 @@ export const sessionEvaluations = pgTable(
      * What was graded: the criterion's `{ statement, check }` as the session
      * carried it at that moment (0571). A criterion can be edited after its
      * grade; a goal counts a pass only against the check it asks now
-     * (`sameCriterionCheck`). NULL on rows older than the column: those read
-     * as the criterion the session carries today.
+     * (`sameCriterionCheck`). NULL on rows older than the column: those count
+     * as they always did, until the goal's criterion is changed.
      */
     criterion: jsonb("criterion"),
     /** 1-based attempt number for this criterion within the session. */

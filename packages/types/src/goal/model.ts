@@ -415,11 +415,12 @@ function claimView(
   if (!claim) return null;
   // What the judge must know before accepting: the run passed another check.
   const checked = claim.checkedAs?.trim();
+  const asked = claim.askedAs?.trim();
   const otherCheck =
     claim.sameCheck !== false
       ? null
-      : checked
-        ? goalT(locale)("goal.criterion.claim.otherCheck", { checked })
+      : checked && asked
+        ? goalT(locale)("goal.criterion.claim.otherCheck", { checked, asked })
         : goalT(locale)("goal.criterion.claim.otherCheckUnknown");
   const who = claim.byName?.trim() || "someone";
   return {

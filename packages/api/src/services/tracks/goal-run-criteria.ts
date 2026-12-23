@@ -32,6 +32,7 @@ import {
 } from "@synap-core/types/units";
 import {
   loadGoalRunsForRead,
+  readAskedCriteria,
   readGoalCriteria,
   type GoalCriterion,
 } from "./goal-content.js";
@@ -271,9 +272,11 @@ export async function openGoalCriteriaLine(
       loadGoalJudge(goal),
     ]);
     const markOf = new Map(
-      deriveGoalCriteria(criteria, runsOf.get(goal.id) ?? [], { judgeId }).map(
-        (s) => [s.key, s.mark]
-      )
+      deriveGoalCriteria(
+        readAskedCriteria(goal.criteria),
+        runsOf.get(goal.id) ?? [],
+        { judgeId }
+      ).map((s) => [s.key, s.mark])
     );
     const open = criteria.filter((c) => {
       const mark = markOf.get(c.key);

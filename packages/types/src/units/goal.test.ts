@@ -17,6 +17,7 @@ import {
   pullRequestWaitingOn,
   WAITING_ON_REFS_MAX,
   readGoalCriterionAcceptance,
+  criterionCheckDifference,
   sameCriterionCheck,
   type GoalCriterionAcceptance,
   type GoalRunFacts,
@@ -116,12 +117,17 @@ describe("a pass counts by itself only against the check the goal asks now", () 
   it("the goal's own check passed → met; an easier one under the same key → a claim that says what was checked", () => {
     expect(stands([at(90, T1, "pass")])).toMatchObject({
       mark: "met",
-      claim: { sameCheck: true, checkedAs: null },
+      claim: { sameCheck: true, checkedAs: null, askedAs: null },
     });
     expect(stands([at(50, T1, "pass")])).toMatchObject({
       mark: "claimed",
       acceptanceState: "waiting",
-      claim: { sameCheck: false, checkedAs: "Coverage holds" },
+      // Only what differs: the words are the same, the bar is not.
+      claim: {
+        sameCheck: false,
+        checkedAs: "threshold 50",
+        askedAs: "threshold 90",
+      },
     });
     // An evidence check's bar is its words.
     expect(
@@ -188,10 +194,105 @@ describe("a pass counts by itself only against the check the goal asks now", () 
             evaluations: [at(threshold, T1, "pass")],
           }),
         ],
-        week
+        week,
+        { judgeId: JUDGE }
       ).mark;
     expect(read(90)).toBe("met");
     expect(read(50)).toBe("unmeasured");
+  });
+
+  it("an operation's week counts another check once ITS judge says so in that week", () => {
+    const week = { from: new Date(T1), to: new Date("2026-10-28T00:00:00Z") };
+    const read = (
+      evaluations: GoalRunFacts["evaluations"],
+      acceptance: GoalCriterionAcceptance | null = null
+    ) =>
+      operationPeriodReading(
+        [{ ...coverage(90), acceptance }],
+        [run({ criterionKeys: ["cov"], evaluations })],
+        week,
+        { judgeId: JUDGE }
+      ).mark;
+    const own = (evaluatorId: string) => ({
+      ...at(50, T2, "pass"),
+      evaluatorKind: "human" as const,
+      evaluatorId,
+    });
+    expect(read([own(JUDGE)])).toBe("met");
+    expect(read([own("someone-else")])).toBe("unmeasured");
+    const yes = (when: string): GoalCriterionAcceptance => ({
+      decision: "accepted",
+      by: JUDGE,
+      at: when,
+    });
+    const LATER = "2026-10-23T10:00:00.000Z";
+    expect(read([at(50, T2, "pass")], yes(LATER))).toBe("met");
+    // Last week's yes is not this week's; a failure after the yes undoes it.
+    expect(read([at(50, T2, "pass")], yes(T0))).toBe("unmeasured");
+    expect(read([at(50, LATER, "fail")], yes(T2))).toBe("not_met");
+    expect(
+      read([at(50, T2, "pass")], { ...yes(LATER), decision: "rejected" })
+    ).toBe("unmeasured");
+  });
+
+  it("an operation's new week asks its judge again; any other goal's yes stands", () => {
+    const c = {
+      ...coverage(90),
+      acceptance: { decision: "accepted" as const, by: JUDGE, at: T1 },
+    };
+    const runs = [
+      run({ criterionKeys: ["cov"], evaluations: [at(50, T2, "pass")] }),
+    ];
+    const mark = (periodFrom?: Date) =>
+      deriveGoalCriteria([c], runs, {
+        judgeId: JUDGE,
+        ...(periodFrom ? { periodFrom } : {}),
+      })[0]!.mark;
+    expect(mark()).toBe("met");
+    expect(mark(new Date(T2))).toBe("claimed");
+    expect(mark(new Date(T0))).toBe("met");
+  });
+
+  it("a grade older than the record counts as it always did, until the criterion is changed", () => {
+    const old = {
+      ...row("cov", "pass", "capability", T1),
+      checkedAs: "unrecorded" as const,
+    };
+    const mark = (askedSince?: string) =>
+      deriveGoalCriteria(
+        [{ ...coverage(90), ...(askedSince ? { askedSince } : {}) }],
+        [run({ criterionKeys: ["cov"], evaluations: [old] })],
+        { judgeId: JUDGE }
+      )[0]!.mark;
+    expect(mark()).toBe("met");
+    expect(mark(T0)).toBe("met");
+    expect(mark(T2)).toBe("claimed");
+  });
+
+  it("the difference names the words, the kind of check or the setting, never what is the same", () => {
+    const c = coverage(90);
+    const diff = (over: object) =>
+      criterionCheckDifference("cov", c, { ...c, ...over });
+    expect(diff({})).toEqual({ asked: "", checked: "" });
+    expect(diff({ statement: "A test exists" })).toEqual({
+      asked: "Coverage holds",
+      checked: "A test exists",
+    });
+    expect(
+      diff({ check: { ...c.check, params: { op: "coverage", minCount: 3 } } })
+    ).toEqual({
+      asked: "threshold 90, no min count",
+      checked: "no threshold, min count 3",
+    });
+    expect(
+      criterionCheckDifference("signoff", byPerson, {
+        ...byPerson,
+        check: { kind: "evidence" },
+      })
+    ).toEqual({
+      asked: "checked by a person, no evidence",
+      checked: "checked by evidence, evidence signoff",
+    });
   });
 });
 
@@ -352,6 +453,7 @@ describe("deriveGoalCriteria — one mark per criterion", () => {
       evaluatorKind: "judge",
       sameCheck: true,
       checkedAs: null,
+      askedAs: null,
       note: "Warm, on brand",
       at: T1,
     });
@@ -710,7 +812,8 @@ describe("R6 — an operation is read per period", () => {
       gradedAgainst(judged, [
         run({ evaluations: [row("tone", "pass", "judge", T1)] }),
       ]),
-      week
+      week,
+      { judgeId: JUDGE }
     );
     expect(r).toEqual({
       from: "2026-10-19T00:00:00.000Z",
@@ -725,7 +828,8 @@ describe("R6 — an operation is read per period", () => {
       operationPeriodReading(
         criteria,
         [run({ evaluations: [row("tone", "pass", "judge", SUNDAY)] })],
-        week
+        week,
+        { judgeId: JUDGE }
       ).mark
     ).toBe("unmeasured");
   });
@@ -742,14 +846,16 @@ describe("R6 — an operation is read per period", () => {
             ],
           }),
         ],
-        week
+        week,
+        { judgeId: JUDGE }
       ).mark
     ).toBe("not_met");
     expect(
       operationPeriodReading(
         criteria,
         [run({ evaluations: [row("tone", "unmeasured", "judge", T1)] })],
-        week
+        week,
+        { judgeId: JUDGE }
       ).mark
     ).toBe("unmeasured");
   });

@@ -2980,6 +2980,17 @@ export const focusSessionsRouter = router({
         const { completeFocusSession } =
           await import("../services/focus-sessions/complete-session.js");
         try {
+          // The criteria this call sends are the session's BEFORE it closes:
+          // the close grades itself against them and says what did not pass.
+          if (patch.criteria !== undefined) {
+            await db
+              .update(focusSessions)
+              .set({
+                criteria: patch.criteria,
+                ...(trackFiling ? trackFiling.set : {}),
+              })
+              .where(eq(focusSessions.id, input.id));
+          }
           const result = await completeFocusSession({
             sessionId: input.id,
             userId: ctx.userId,
@@ -3016,15 +3027,20 @@ export const focusSessionsRouter = router({
               { door: "person_update_governed" }
             );
           }
+          const said = [...goalNotes, ...result.warnings];
+          const warnings = said.length > 0 ? { warnings: said } : {};
           if (Object.keys(extra).length > 1) {
             const [merged] = await db
               .update(focusSessions)
               .set(extra)
               .where(eq(focusSessions.id, input.id))
               .returning();
-            return (merged ?? result.session) as FocusSession;
+            return {
+              ...(merged ?? result.session),
+              ...warnings,
+            } as FocusSession;
           }
-          return result.session as FocusSession;
+          return { ...result.session, ...warnings } as FocusSession;
         } catch (err) {
           const e = err as { code?: string; message?: string };
           if (e.code === "FORBIDDEN") {
