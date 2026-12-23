@@ -144,7 +144,7 @@ export function criterionAttempts(
   let attempts = 0;
   let clipped = 0;
   for (const r of rows) {
-    if (r.evaluatorKind === "human" || isBackfillGrade(r)) continue;
+    if (r.evaluatorKind === "human") continue;
     if (isClippedUnmeasured(r)) clipped++;
     else attempts++;
   }
