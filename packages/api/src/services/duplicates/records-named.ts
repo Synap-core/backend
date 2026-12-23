@@ -21,7 +21,10 @@ import {
 import { entityReadVisibleWhere } from "../../routers/entities/helpers.js";
 import { ownerPrivateVisibleWhere } from "../../utils/user-visible-where.js";
 import { subjectKindSlugs } from "../playbooks/assert-subject-kind.js";
-import { findDuplicateCandidates } from "./find-duplicate-candidates.js";
+import {
+  findDuplicateCandidates,
+  loadOwnPendingCreates,
+} from "./find-duplicate-candidates.js";
 
 export interface NamedRecord {
   id: string;
@@ -75,21 +78,32 @@ export async function recordsNamed(input: {
     return { status: "unchecked", records: [], waiting: false };
   }
 
-  const { check } = await findDuplicateCandidates(db, {
-    subject: "entity",
-    userId,
-    profileSlug: kinds[0],
-    alsoKinds: kinds,
-    title: input.title,
-    signals: [],
-    recordScope: ownerPrivateVisibleWhere(
-      entities.workspaceId,
-      entities.userId,
-      userId
-    ),
-  });
+  // Asked once per kind: the finder names other kinds only when the first one
+  // has nobody, and a form must hear of all of them.
+  const pending = await loadOwnPendingCreates(db, userId);
+  const checks = await Promise.all(
+    kinds.map(
+      async (kind) =>
+        (
+          await findDuplicateCandidates(db, {
+            subject: "entity",
+            userId,
+            profileSlug: kind,
+            title: input.title,
+            signals: [],
+            pending,
+            recordScope: ownerPrivateVisibleWhere(
+              entities.workspaceId,
+              entities.userId,
+              userId
+            ),
+          })
+        ).check
+    )
+  );
+  const candidates = checks.flatMap((c) => c.candidates);
   // A demo record is hidden from every list: never offered for real work.
-  const ids = check.candidates
+  const ids = candidates
     .filter((c) => c.ref === "record" && !c.sample)
     .map((c) => c.id);
   const rows =
@@ -128,14 +142,13 @@ export async function recordsNamed(input: {
       };
     })
   );
-  const waiting = check.candidates.some((c) => c.ref === "proposal");
+  const waiting = candidates.some((c) => c.ref === "proposal");
   return {
-    status:
-      check.status === "unchecked"
-        ? "unchecked"
-        : records.length > 0 || waiting
-          ? "possible"
-          : "clear",
+    status: checks.some((c) => c.status === "unchecked")
+      ? "unchecked"
+      : records.length > 0 || waiting
+        ? "possible"
+        : "clear",
     records,
     waiting,
   };

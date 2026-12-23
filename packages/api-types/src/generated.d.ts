@@ -26180,6 +26180,25 @@ kind?: string): {
 	targetProjectId: string | null;
 	targetWorkspaceId: string | null;
 };
+export interface NamedRecord {
+	id: string;
+	title: string | null;
+	/** What it is: its own kind, not the role that was asked for. */
+	kind: string;
+	/**
+	 *   ready        a run there can be about it;
+	 *   needs_role   it is here, and does not have the role yet;
+	 *   other_space  it is kept in another space, so a run there cannot use it.
+	 */
+	fit: "needs_role" | "other_space" | "ready";
+}
+export interface RecordsNamed {
+	/** `unchecked`: the lookup failed or was partial, never "nobody". */
+	status: "clear" | "possible" | "unchecked";
+	records: NamedRecord[];
+	/** The caller's own pending request already creates one with this name. */
+	waiting: boolean;
+}
 export type MoveStatusResult = ApplyStatusMoveResult | {
 	/**
 	 * The same move (same thing, same destination) was already pending: it
@@ -41960,25 +41979,6 @@ export type StartStageSessionResult = ({
  *   no_access  the reader may not write in the space it would run in.
  */
 export type CriterionPlaybookBlock = "no_access" | "no_space" | "record";
-export interface NamedRecord {
-	/**
-	 *   ready        a run there can be about it;
-	 *   needs_role   it is here, and does not have the role yet;
-	 *   other_space  it is kept in another space, so a run there cannot use it.
-	 */
-	fit: "needs_role" | "other_space" | "ready";
-	id: string;
-	/** What it is: its own kind, not the role that was asked for. */
-	kind: string;
-	title: string | null;
-}
-export interface RecordsNamed {
-	records: NamedRecord[];
-	/** `unchecked`: the lookup failed or was partial, never "nobody". */
-	status: "clear" | "possible" | "unchecked";
-	/** The caller's own pending request already creates one with this name. */
-	waiting: boolean;
-}
 /** The record a start must name: its kind, and where a new one is kept. */
 export interface CriterionRecord {
 	kind: string;
