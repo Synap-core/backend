@@ -82,17 +82,48 @@ export interface DeclaredAutomation {
  *   same    — already what the template says;
  *   theirs  — a person's own, or another package's, of the same name: left
  *             alone entirely;
+ *   runs-theirs — it runs a playbook that is not the template's: left out, and
+ *             said, at an install and at an update (a start writes none);
  *   a reason to leave it (`TemplateItemLeft`) — kept, and offered with a box.
  */
 export type AutomationVerdict =
-  "create" | "replace" | "same" | "theirs" | TemplateItemLeft;
+  "create" | "replace" | "same" | "theirs" | "runs-theirs" | TemplateItemLeft;
 
-/** The ONE rule the apply runs and the preview and tick boxes read. */
-export async function judgeTemplateAutomation(input: {
+/** Why such an automation was left out, for the person. */
+export const RUNS_THEIRS =
+  "It runs a playbook you made yourself, so it was left out";
+
+interface AutomationToJudge {
   workspaceId: string | null;
   packageSlug: string | undefined;
   automation: DeclaredAutomation;
-}): Promise<{ row: TemplateAutomationRow | null; verdict: AutomationVerdict }> {
+  /** The playbooks the same template declares. */
+  playbooks: readonly unknown[] | undefined;
+}
+type Judged = {
+  row: TemplateAutomationRow | null;
+  verdict: AutomationVerdict;
+};
+
+/** The ONE rule the apply runs and the preview and tick boxes read. */
+export async function judgeTemplateAutomation(
+  input: AutomationToJudge
+): Promise<Judged> {
+  const judged = await judgeRow(input);
+  const { workspaceId, packageSlug } = input;
+  if (!workspaceId || !packageSlug) return judged;
+  if (judged.verdict === "same" || judged.verdict === "theirs") return judged;
+  const { runsPersonsPlaybook } =
+    await import("../playbooks/template-playbook-names.js");
+  const theirs = await runsPersonsPlaybook(input.automation.flowDefinition, {
+    workspaceId,
+    packageSlug,
+    playbooks: input.playbooks,
+  });
+  return theirs ? { ...judged, verdict: "runs-theirs" } : judged;
+}
+
+async function judgeRow(input: AutomationToJudge): Promise<Judged> {
   const { workspaceId, packageSlug, automation: a } = input;
   const row = await findTemplateAutomationRow(workspaceId, a);
   if (!packageSlug || !workspaceId)

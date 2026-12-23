@@ -84,7 +84,8 @@ async function readLeftItems(
   workspaceId: string,
   packageSlug: string | undefined,
   definition: TemplateNamesSource,
-  automations: readonly DeclaredAutomation[]
+  automations: readonly DeclaredAutomation[],
+  playbooks: readonly unknown[] | undefined
 ): Promise<
   Pick<TemplateItems, "left" | "settled"> & { declined: Set<string> }
 > {
@@ -116,8 +117,9 @@ async function readLeftItems(
       workspaceId,
       packageSlug,
       automation,
+      playbooks,
     });
-    if (verdict === "theirs") continue;
+    if (verdict === "theirs" || verdict === "runs-theirs") continue;
     if (["create", "replace", "same"].includes(verdict)) here[key] = "";
     else {
       items.left[key] = {
@@ -155,7 +157,8 @@ export async function readTemplateItems(input: {
     input.workspaceId,
     input.packageSlug,
     input.definition,
-    input.automations ?? []
+    input.automations ?? [],
+    input.playbooks
   );
   const reach = (
     await readTemplateSkillReach(input.workspaceId, input.capabilities)

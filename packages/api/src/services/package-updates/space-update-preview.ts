@@ -84,24 +84,31 @@ const AUTOMATION_PARTS = [
 async function automationChanges(
   workspaceId: string,
   packageSlug: string,
-  declared: DeclaredAutomation[]
+  declared: DeclaredAutomation[],
+  playbooks: readonly unknown[]
 ): Promise<
   Pick<
     SpaceUpdateChanges,
-    "automationsAdded" | "automationsReplaced" | "automationsTheirs"
+    | "automationsAdded"
+    | "automationsReplaced"
+    | "automationsTheirs"
+    | "automationsRunTheirs"
   >
 > {
   const added: string[] = [];
   const replaced: ReplacedAutomation[] = [];
   const theirs: string[] = [];
+  const runTheirs: string[] = [];
   for (const a of declared) {
     const { row, verdict } = await judgeTemplateAutomation({
       workspaceId,
       packageSlug,
       automation: a,
+      playbooks,
     });
     if (verdict === "create") added.push(a.name);
     if (verdict === "theirs") theirs.push(a.name);
+    if (verdict === "runs-theirs") runTheirs.push(a.name);
     // Any other verdict changes nothing; the ones to choose are tick boxes.
     if (verdict !== "replace" || !row) continue;
     // What layer 2 writes (`caller.update`): an absent description is left as
@@ -126,6 +133,7 @@ async function automationChanges(
     automationsAdded: added,
     automationsReplaced: replaced,
     automationsTheirs: theirs,
+    automationsRunTheirs: runTheirs,
   };
 }
 
@@ -273,7 +281,8 @@ export async function previewSpaceTemplateUpdate(input: {
       ...(await automationChanges(
         input.workspaceId,
         input.slug,
-        automations ?? []
+        automations ?? [],
+        playbooks
       )),
       capabilitiesRemoved: capabilities?.removed ?? [],
       names: items.names,

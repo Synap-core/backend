@@ -939,7 +939,7 @@ export async function applyPackagePostWorkspace(
   // triggers compile into rules.
   if (body.automations?.length) {
     const { automationsRouter } = await import("../routers/automations.js");
-    const { judgeTemplateAutomation } =
+    const { judgeTemplateAutomation, RUNS_THEIRS } =
       await import("./automations/template-automation-row.js");
     const {
       withoutServerOwnedAutomationMetadata,
@@ -971,18 +971,20 @@ export async function applyPackagePostWorkspace(
           workspaceId,
           packageSlug: installedByPackage,
           automation: a,
+          playbooks: body.playbooks,
         });
         if (verdict !== "create" && verdict !== "replace") {
           if (verdict === "same" && existing) {
             await stampInstalledByPackage(existing.id, installedByPackage!);
             await stampAsInstalled(existing.id);
           }
-          if (verdict !== "unsure" && verdict !== "theirs")
+          if (!["unsure", "theirs", "runs-theirs"].includes(verdict))
             known.push(templateItemKey.automation(a));
           allKnown &&= verdict !== "unsure";
           autos.push({
             name: a.name,
             status: "kept",
+            ...(verdict === "runs-theirs" ? { message: RUNS_THEIRS } : {}),
             ...(existing ? { id: existing.id } : {}),
           });
           continue;

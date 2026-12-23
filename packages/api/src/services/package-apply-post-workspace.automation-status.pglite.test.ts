@@ -84,7 +84,12 @@ import {
   automationFingerprint,
 } from "./automations/server-metadata.js";
 import { previewSpaceTemplateUpdate } from "./package-updates/space-update-preview.js";
-import { failedItemLines } from "./capabilities/install-layers.js";
+import { spaceUpdatePreviewRows } from "./package-updates/space-update-preview-rows.js";
+import {
+  failedItemLines,
+  postWorkspaceLayersConverged,
+} from "./capabilities/install-layers.js";
+import { RUNS_THEIRS } from "./automations/template-automation-row.js";
 
 const PERSON = randomUUID();
 const WS = randomUUID();
@@ -419,6 +424,53 @@ describe("a template re-apply keeps an existing automation's status", () => {
         { status: "created" },
       ]);
       expect(failedItemLines(bag)).toEqual([]);
+    });
+
+    it("is left out when that playbook is the person's own, and the page says why", async () => {
+      await q(
+        `insert into playbooks (id, workspace_id, created_by, name, goal_template, status, executor, metadata, version)
+         values ($1,$2,$3,'Produce','My own way','active','is-agent','{}'::jsonb,1)`,
+        [randomUUID(), WS, PERSON]
+      );
+      const say = async (body: Record<string, unknown>) =>
+        spaceUpdatePreviewRows(
+          await previewSpaceTemplateUpdate({
+            userId: PERSON,
+            workspaceId: WS,
+            slug: "acme/pack",
+            installedVersion: null,
+            targetVersion: "2.0.0",
+            body,
+          })
+        )!.find((r) => r.path === "updatePreview.automationsRunTheirs")?.after;
+      const declared = {
+        playbooks: [{ name: "Produce", goalTemplate: "Produce it" }],
+        automations: [runs("Produce")],
+      };
+      expect(await say(declared)).toEqual(["Digest"]);
+      // The same for one the template names and does not declare.
+      expect(await say({ automations: declared.automations })).toEqual([
+        "Digest",
+      ]);
+
+      // At the first install, and at every update after it.
+      for (const pass of ["install", "update"]) {
+        const bag = await install("Produce");
+        expect(bag.automations, pass).toEqual([
+          { name: "Digest", status: "kept", message: RUNS_THEIRS },
+        ]);
+        expect((await q(`select id from automations`)).rows, pass).toEqual([]);
+        // Nothing waits for it: the update can finish.
+        expect(postWorkspaceLayersConverged(bag), pass).toBe(true);
+      }
+
+      // Told by what the row records, not by its name.
+      await q(
+        `update playbooks set metadata = '{"marketSource":{"packageSlug":"acme/pack","packageVersion":"1","installedAt":"x","baseline":{"name":"Produce"}}}'::jsonb`
+      );
+      expect((await install("Produce")).automations).toMatchObject([
+        { status: "created" },
+      ]);
     });
 
     it("one that cannot be created is named in the result, with why", async () => {
