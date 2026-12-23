@@ -17,6 +17,7 @@
  */
 
 import { config, createLogger } from "@synap-core/core";
+import { TEMPLATE_LEVEL_HEADERS } from "@synap-core/core/template-level";
 import { TRPCError } from "@trpc/server";
 import { t } from "../init-trpc.js";
 import { readControlPlaneEntitlement } from "@synap/database";
@@ -105,7 +106,9 @@ async function fetchPackageRequiredTier(slug: string): Promise<string | null> {
 
   let tier: string | null;
   try {
-    const res = await fetch(`${cpUrl}/api/packages/${slug}`);
+    const res = await fetch(`${cpUrl}/api/packages/${slug}`, {
+      headers: TEMPLATE_LEVEL_HEADERS,
+    });
     if (!res.ok) return null;
     const data = (await res.json()) as {
       package?: { requiredTier?: string | null };

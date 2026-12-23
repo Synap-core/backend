@@ -89,6 +89,8 @@ import {
   foldedMessage,
   mergedIntoAccessRequestBeforeFiling,
   mergedIntoAccessRequestMessage,
+  mergedIntoOpenAskBeforeFiling,
+  mergedIntoOpenAskMessage,
 } from "./file-ask-list.js";
 import { restatedAskHints } from "./ask-text.js";
 import {
@@ -96,6 +98,7 @@ import {
   readAskCost,
   readBlockAskContext,
 } from "./file-ask-context.js";
+import { recheckMergedAsks } from "./merged-asks.js";
 import type { AskCost } from "@synap-core/types/ask/envelope";
 import {
   DECLINED_REASK_MESSAGE,
@@ -433,6 +436,7 @@ export async function blockExpectedOutput(
   // facts that make this question a commitment (never parked or folded), and
   // the asking agent's asks today (the fold's day cap holds here too).
   const askContext = await readBlockAskContext({
+    userId: params.userId,
     sessionId: params.sessionId,
     agentUserId: params.agentUserId ?? null,
     slot: {
@@ -576,6 +580,10 @@ export async function blockExpectedOutput(
     lockedBefore,
     lockedAfter
   ).map(mergedIntoAccessRequestMessage);
+  // Merged into another session's ask (check 1d): that card, not this.
+  const joined = mergedIntoOpenAskBeforeFiling(lockedBefore, lockedAfter);
+  mergedAdvice.push(...joined.map(mergedIntoOpenAskMessage));
+  await recheckMergedAsks(joined.map((j) => j.into));
 
   // AFTER the stamp: tell the person (once per session window) that an agent
   // handed them this. Diffed on the slot as loaded vs as stamped, so re-blocking
