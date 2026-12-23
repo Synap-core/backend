@@ -184,6 +184,7 @@ async function create(tag: string, postProps: Array<Record<string, unknown>>) {
 
 const reconcile = (workspaceId: string, definition: unknown) =>
   reconcileWorkspaceFromDefinition({
+    accepted: "install",
     workspaceId,
     userId: USER,
     definition: definition as never,
