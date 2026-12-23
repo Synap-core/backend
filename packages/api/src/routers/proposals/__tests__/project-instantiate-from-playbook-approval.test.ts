@@ -71,7 +71,8 @@ vi.mock("@synap/database", async (importOriginal) => ({
   EventRepository: class {},
 }));
 
-vi.mock("@synap/database/schema", () => ({
+vi.mock("@synap/database/schema", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   ProposalStatus: { APPROVED: "approved", PENDING: "pending" },
 }));
 
