@@ -2712,7 +2712,7 @@ async function retireTrackParamSlots(
     );
   if (open.length === 0) return;
   const [
-    { retireSuppliedParamSlots },
+    { retireSuppliedParamSlots, askedParamNames },
     { updateExpectedOutputsLocked },
     { withRunParam },
   ] = await Promise.all([
@@ -2730,11 +2730,10 @@ async function retireTrackParamSlots(
           const next = retireSuppliedParamSlots(current, names, now);
           retired = next
             ? names.filter((name) =>
-                next.some(
+                current.some(
                   (o, i) =>
-                    o.paramName === name &&
-                    o.retiredAt &&
-                    !current[i]?.retiredAt
+                    askedParamNames(o).includes(name) &&
+                    !askedParamNames(next[i]).includes(name)
                 )
               )
             : [];

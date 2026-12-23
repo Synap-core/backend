@@ -115,7 +115,12 @@ import {
   sessionTwinLockKey,
   type SessionTwinCandidate,
 } from "./find-open-session-twin.js";
-import { missingParamsRefusal, paramOwedSlots } from "./param-slots.js";
+import {
+  missingParamsRefusal,
+  PARAM_SLOT_CIRCUMSTANCE,
+  paramOwedSlots,
+} from "./param-slots.js";
+import { fillRunParams } from "../playbooks/fill-run-params.js";
 import { notifySessionNeedsYou } from "./notify-needs-you.js";
 import { enqueueSessionRecall } from "./session-recall.js";
 import {
@@ -1183,6 +1188,18 @@ export async function createFocusSession(
     });
   }
 
+  // What the subject answers is never asked, of an agent or of a person.
+  const playbookFill = playbook
+    ? await fillRunParams({
+        declared: readPlaybookParams(playbook.params),
+        supplied: params.params,
+        subjectId: subjectEntityId,
+        userId,
+        workspaceId: workspaceId ?? null,
+        database: db,
+      })
+    : null;
+
   // E3 (founder, 2026-10-27): a required param of the playbook an AGENT
   // started this session from, left unanswered, goes back to that agent before
   // the membrane — never a slot in the person's Needs you (`param-slots.ts`).
@@ -1192,7 +1209,7 @@ export async function createFocusSession(
   if (agentUserId && playbook) {
     const { missingRequired } = validatePlaybookParams(
       readPlaybookParams(playbook.params),
-      params.params
+      playbookFill?.values
     );
     if (missingRequired.length > 0) {
       throw Object.assign(
@@ -1329,7 +1346,10 @@ export async function createFocusSession(
   // missing required one becomes an owed slot, for the reason stated on
   // `CreateFocusSessionParams.params`.
   const paramResolution = playbook
-    ? validatePlaybookParams(readPlaybookParams(playbook.params), params.params)
+    ? validatePlaybookParams(
+        readPlaybookParams(playbook.params),
+        playbookFill?.values
+      )
     : trackParamResolution;
   if (paramResolution && paramResolution.typeErrors.length > 0) {
     const [first] = paramResolution.typeErrors;
@@ -1340,7 +1360,9 @@ export async function createFocusSession(
   const paramSlots: ExpectedOutput[] = paramOwedSlots(
     paramResolution?.missingRequired ?? [],
     playbook?.name ?? trackFiling?.trackName ?? "This session",
-    new Date().toISOString()
+    new Date().toISOString(),
+    PARAM_SLOT_CIRCUMSTANCE.started,
+    playbookFill?.inferred
   );
 
   // The caller's own slots first (its wording wins a label collision), then
