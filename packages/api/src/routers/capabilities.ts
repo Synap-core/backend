@@ -118,16 +118,12 @@ import {
 import { reconcileCapabilitiesToTemplates } from "../services/capabilities/reconcile-capabilities-to-templates.js";
 import { CAPABILITY_UPDATE_GROUP_KEY } from "../services/capabilities/notify-capability-updates.js";
 import {
-  addCredential,
+  addCredentialWithKeyUse,
   listCredentials,
   removeCredential,
   updateCredential,
   disconnectConnection,
 } from "../services/capabilities/capability-connections.js";
-import {
-  NO_KEY_REPOINT,
-  repointStaleToolKeys,
-} from "../services/capabilities/repoint-stale-key.js";
 
 const logger = createLogger({ module: "capabilities" });
 
@@ -722,25 +718,13 @@ export const capabilitiesRouter = router({
       )
       .mutation(async ({ ctx, input }) => {
         const userId = requireUserId(ctx.userId);
-        const view = await addCredential({ ...input, actorUserId: userId });
-        // A vault key with no context of its own may replace a tool's GONE
-        // fixed key (never a live one): one governed `tools.update` each.
-        const keyUse =
-          input.value &&
-          !input.accountHint &&
-          !input.contextType &&
-          !input.contextId
-            ? await repointStaleToolKeys({
-                capabilityId: input.capabilityId,
-                actorUserId: userId,
-                newSecretId: view.id,
-                updateTool: async (patch) => {
-                  const { toolsRouter } = await import("./tools.js");
-                  return toolsRouter.createCaller(ctx).update(patch);
-                },
-              })
-            : NO_KEY_REPOINT;
-        return { ...view, keyUse };
+        return addCredentialWithKeyUse(
+          { ...input, actorUserId: userId },
+          async (patch) => {
+            const { toolsRouter } = await import("./tools.js");
+            return toolsRouter.createCaller(ctx).update(patch);
+          }
+        );
       }),
 
     update: protectedProcedure

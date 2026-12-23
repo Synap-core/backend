@@ -513,7 +513,7 @@ export const webhooksRouter = router({
             // A `timestamptz::text` (`2026-12-22 10:00:00.123456+00`).
             at: z
               .string()
-              .regex(/^\d{4}-\d{2}-\d{2}[ T][\d:.]+(Z|[+-]\d{2}(:?\d{2})?)$/),
+              .refine(isRealCursorAt, "This cursor is not a real time"),
             id: z.string().uuid(),
           })
           .optional(),
