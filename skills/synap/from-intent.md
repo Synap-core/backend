@@ -51,11 +51,11 @@ Which thing is this about, what state is it in, and what is the next state? Find
 
 - No state changes, a fact is worth keeping: an entity (`synap_capture`), no session.
 - No state changes, the person wants to see: a view.
-- One thing makes one move: a session on that thing, following the playbook of that move. Never a project per client request.
-- Many interchangeable things make the same move (twenty follow-ups): one session for the batch (`targets`).
+- A small thing (a quote, a post, a fix): a session on it, following the playbook that fits. No project, and never one per client request.
+- Many interchangeable things (twenty follow-ups): one session for the batch (`targets`).
 - A bigger thing holds smaller ones (a campaign and its posts): it has its own status and playbook, and each smaller thing keeps its own.
-- A state must be reached, over several moves: a goal, in a project, with 2 to 5 checks.
-- One real thing is pushed over time, or several that belong together: a project, named after it (`subjectRef`).
+- Something must become true: a goal, with 2 to 5 checks, in the project of its thing. A new wish on a thing that has a project is a new goal there.
+- A big thing has no project yet: a project, named after it (`subjectRef`), opened once.
 - The thing has no space that is its home: keep it in the project. Do not create a space for it.
 - The person asks for a space that fails the space test (`workspace-design`): make none. Name the space that fits, and say why.
 
@@ -63,7 +63,7 @@ Take the smallest that fits. A role is a hat on **any kind** its `applicableKind
 
 **Ask at most ONE question before the plan,** and only when two answers would give two different plans. A missing detail is not a question: put your best guess in the plan and mark it, or make it a step of the session (a price, a date, a recipient). The person corrects the plan.
 
-**One space per main thing:** A space is the home of ONE main thing and moves it from state to state (posts, clients, software). It never ends, and there is one per main thing. A project pushes its things through the spaces it uses: file each thing into the project (`file_into_project`) and link the project to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client.
+**One space per main thing:** A space is the home of ONE main thing and moves it from state to state (posts, clients, software). It never ends, and there is one per main thing. A project can use several spaces: file each thing into the project (`file_into_project`) and link the project to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client.
 
 ### 2. Propose ONE plan
 
@@ -197,7 +197,7 @@ Example, "fund the company to seed": a goal "Fund to seed" (`workKind: "pathway"
 
 ### Firewalls (never)
 
-- Twin **project**: orient already has one that pushes this thing, under another name.
+- Twin **project**: orient already has the one for this thing, under another name.
 - Twin kind/role whose **slug or display name** matches `list_profiles`.
 - A 7-step "right sequence" in the first plan. One structural move per turn.
 - **Splitting one coherent structure into N proposals.** If the objects reference each other, they are ONE plan through `synap_capture`, not one `create_*` call each. N cards the reviewer must mentally re-join is the failure this conductor exists to prevent.

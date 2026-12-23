@@ -10,7 +10,7 @@ A process is the life of a **thing**, not a script. A lead, a post or a feature 
 
 | Noun                | What it is                                                                                                                                          | Not                                          |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| **Project**         | one real thing we push, or several that belong together                                                                                             | a method, a domain                           |
+| **Project**         | the home of all the work on a big thing                                                                                                             | a method, a domain                           |
 | **Pillar**          | a space the project uses (the project-to-space link) with a purpose; its health is read from the goals that advance it                              | an entity kind; the Content OS `pillar` kind |
 | **Goal** (optional) | the state that must be reached and what proves it, in one project (a _track_ in tools); the workers it turns on; its judge closes it with a verdict | a list of stages                             |
 | **Thing**           | any entity: one kind, maybe roles, one status per kind or role                                                                                      | a second entity for a hat                    |
@@ -72,7 +72,7 @@ An app that draws a kind (a board, a thing's page) reads this. It does not rebui
 
 ### Session size
 
-- **Per thing is the default:** one playbook run moves one thing to its next state. A bigger thing (a campaign) has its own status and its own playbook, and holds smaller things that each keep theirs.
+- **Per thing is the default:** one run works on one thing. A bigger thing (a campaign) has its own status and its own playbook, and holds smaller things that each keep theirs.
 - **Per batch** only when items are interchangeable: "today's follow-ups".
 - A session's **step is its subject's status**, both ways: move the thing and the step follows; set a stage that owns a status and the thing moves (through the same door). A stage with no `subjectStatus` leaves the thing where it is; a stage's `onApproved` is the status its APPROVED work reaches (the step then stands at the next stage).
 - **Set the subject.** A session about one thing names it: `subjectEntityId` on `start_session`, or on `update_session` the moment the thing exists (a batch names its things as targets). A session on no thing shows on the homes as "No thing yet · attach one", outside every pipeline.

@@ -2,32 +2,32 @@
 
 **A space is the home of one main thing.** Run this test before you create one. Words: `concepts`.
 
-**One space per main thing:** A space is the home of ONE main thing and moves it from state to state (posts, clients, software). It never ends, and there is one per main thing. A project pushes its things through the spaces it uses: file each thing into the project (`file_into_project`) and link the project to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client.
+**One space per main thing:** A space is the home of ONE main thing and moves it from state to state (posts, clients, software). It never ends, and there is one per main thing. A project can use several spaces: file each thing into the project (`file_into_project`) and link the project to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client.
 
 ## The space test: create one only when all three hold
 
 1. It has ONE main thing, and no other space is that thing's home.
 2. That thing has declared states, and work moves it through them.
-3. It never ends. Something that ends is a project, a goal or a session.
+3. It never ends. One thing's work is a project; what must become true is a goal.
 
 The other records in it (sources, issues, ideas) serve the main thing. A few spaces are **libraries** (Brand, Strategy): they keep what the others use, and their things go from draft to approved. A team, a company function, a tool or an app is never a reason for a space: a function is only a heading above spaces, and an app is a way to see and move things.
 
 Otherwise it is something lighter:
 
-| If the concern is…                                                    | It is a…    | Substrate                              | Example                                     |
-| --------------------------------------------------------------------- | ----------- | -------------------------------------- | ------------------------------------------- |
-| a **role/hat** an existing entity wears in a domain                   | **Facet**   | `attach_facet` (`profileKind: "role"`) | `client`, `sponsor`, `prospect`, `investor` |
-| **one real thing we push over time**, or several that belong together | **Project** | `create_project` (a lens)              | a product, a book, a campaign               |
-| a **state that must be reached**, with 2 to 5 checks                  | **Goal**    | `start_track`                          | ten clients have signed                     |
-| a **stage/filter WITHIN a domain**                                    | **Status**  | an option of the kind's lifecycle      | pipeline stage, "active"/"archived"         |
+| If the concern is…                                  | It is a…    | Substrate                              | Example                                     |
+| --------------------------------------------------- | ----------- | -------------------------------------- | ------------------------------------------- |
+| a **role/hat** an existing entity wears in a domain | **Facet**   | `attach_facet` (`profileKind: "role"`) | `client`, `sponsor`, `prospect`, `investor` |
+| **home for the work on a big thing**                | **Project** | `create_project` (a lens)              | a product, a book, a campaign               |
+| **what must become true**, with 2 to 5 checks       | **Goal**    | `start_track`                          | ten clients have signed                     |
+| a **stage/filter WITHIN a domain**                  | **Status**  | an option of the kind's lifecycle      | pipeline stage, "active"/"archived"         |
 
 ## The decision procedure (follow in order)
 
 1. **Name the source-of-truth noun.** What kind would this workspace _own_ that no existing workspace owns? Run `list_profiles` — if the noun already lives in another domain, you have a facet or a project, not a domain. STOP.
 2. **Run the space test.** One main thing with no home yet, declared states, never ends. Any one fails → fork below.
 3. **If it's a hat** (a status/role on an entity that already exists elsewhere) → resolve the entity, `attach_facet`. Never a workspace, never a second entity. One role per name, pod-wide: a role several workspaces use is ONE role, each workspace adding properties by overlay — never a per-workspace twin (`concepts`).
-4. **If one real thing is pushed over time** → a project: reuse one, else put it in the plan the person approves (`from-intent`).
-5. **If a state must be reached** ("ten clients have signed") → a **goal**: `list_tracks`, else `start_track` (`name`, `endState`, 2 to 5 `criteria`); work in it with `start_session` + `trackId`. Never a workspace, never a twin project.
+4. **If a big thing needs a home for its work** → a project: reuse one, else put it in the plan the person approves (`from-intent`).
+5. **If something must become true** ("ten clients have signed") → a **goal**: `list_tracks`, else `start_track` (`name`, `endState`, 2 to 5 `criteria`); work in it with `start_session` + `trackId`. Never a workspace, never a twin project.
 6. **If it's a stage inside a domain** → it is an option of the kind's or role's declared lifecycle, never a role and never a space. Its pipeline is computed from the lifecycle: open it, don't build one. A kind with no lifecycle yet gets a `status` property def (`create_property_def`).
 7. **Only if all three hold** → **template first** (escalation ladder L3):
    `market.search({query, kind: "template"})` and propose install of a matching

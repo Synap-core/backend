@@ -32,7 +32,7 @@ data on the space** — its **brief** (`settings.onboarding`) — and this skill
 the **reusable interview intelligence** that reads it and adapts.
 
 Onboarding is keyed to the **active lens**, not to a workspace. A workspace is the
-home of one main thing; a project pushes things through several
+home of one main thing; a project can use several
 spaces; both are lenses you focus through, and they compose (words: `concepts`
 in the `synap` skill). You onboard when **the active lens has little/no data** —
 whatever that lens is.

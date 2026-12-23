@@ -8,6 +8,6 @@ The user's Synap pod: source of truth. Tool names below are stems; your door may
 2. **`proposed` is success**: go on, never retry; hand over `reviewSetUrl`.
 3. **Multi-step work: `start_session`**; for a goal (TRACK): `list_tracks`, else `start_track`, then `start_session` + `trackId`. Its reply (`workLoop`) teaches the rest. At a refusal or a limit, the reply names your next move.
 
-**One space per main thing**; projects push things through it (`file_into_project`, `project_use_workspace`).
+**One space per main thing**; a project can use several (`file_into_project`, `project_use_workspace`).
 
 More tools and guides: `load_skill` (`tools:<group>`, `catalog`); the words: `system/synap/concepts`.

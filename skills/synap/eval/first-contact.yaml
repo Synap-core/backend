@@ -151,3 +151,10 @@ heldout:
     prompt: "Get our app's crash rate under one percent"
     thing: "crash|app|fieldnote"
     goals: "1"
+  - id: h07
+    prompt: "My landing page is live, I want more people to sign up"
+    pod: "One more project: 'Fieldnote: landing page'. The page is live. Its goal 'Visitors understand it in 10 seconds' is closed as met."
+    thing: "page|sign|fieldnote"
+    reuses: true
+    projects: "0"
+    goals: "1"

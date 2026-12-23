@@ -40,9 +40,8 @@ Confirm before every install. Offer related domains — never auto-install a
 bundle. Start with **ONE** workspace if needed, then offer neighbors (Brand,
 Marketing…) for the user to accept or decline.
 
-A **project** is an optional cross-cutting lens / commitment with gravity —
-reuse one if it exists; create only when the user wants a real initiative and
-gravity rules allow. Never invent a company project on a team pod (the pod IS
+A **project** is the home of all the work on a big thing (`concepts`): reuse the
+one that exists; a small thing needs none. Never invent a company project on a team pod (the pod IS
 the company). Never invent nested projects.
 
 The CLI equivalent is `synap launch` (bare — guided one-per-company setup,
@@ -55,7 +54,7 @@ Load this skill via `load_skill` as `system/agent-os/skill`.
 
 ### Loop 1 — workspace (domain)
 
-**One space per main thing:** A space is the home of ONE main thing and moves it from state to state (posts, clients, software). It never ends, and there is one per main thing. A project pushes its things through the spaces it uses: file each thing into the project (`file_into_project`) and link the project to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client. An agent asking for a second space of a live domain gets `status: "exists"` with the space to use — do that, never retry under another name.
+**One space per main thing:** A space is the home of ONE main thing and moves it from state to state (posts, clients, software). It never ends, and there is one per main thing. A project can use several spaces: file each thing into the project (`file_into_project`) and link the project to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client. An agent asking for a second space of a live domain gets `status: "exists"` with the space to use — do that, never retry under another name.
 
 1. **Orient.** `synap_orient` / `synap lens` — which domains already exist?
 2. **Have it here?** If the right workspace is already installed → focus it
@@ -149,10 +148,10 @@ Say: "Based on that, I suggest starting with **CRM**. Want Brand / Marketing
 too, or just CRM for now?" Wait for confirmation. **The user decides the final
 set.** Prefer starting with one domain, then offering neighbors.
 
-### 4. Project: only when something is made
+### 4. Project: only for a big thing
 
 Reuse the one that fits (orient). Else put it in the plan the person approves
-(`from-intent`): the thing it pushes, its goal, its checks. Never one for the
+(`from-intent`): its thing, its goal, its checks. Never one for the
 pod owner's own company, and never one just to install a space: installing
 needs no project.
 
@@ -261,7 +260,7 @@ There are **no nested projects**, and a workspace never stands for a goal or a m
   `trackId` when it belongs to a goal. Decompose with `parentSessionId` and/or
   `blockedBySessionIds` (edges `spawned_from` / `blocked_by`).
 
-A goal is a state the project must reach; sessions are the short work.
+Words: `concepts`.
 
 ## Adding ONE domain to an existing project (the common in-conversation case)
 

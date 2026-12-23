@@ -47,7 +47,7 @@ The user's Synap pod: source of truth. Tool names below are stems; your door may
 2. **`proposed` is success**: go on, never retry; hand over `reviewSetUrl`.
 3. **Multi-step work: `start_session`**; for a goal (TRACK): `list_tracks`, else `start_track`, then `start_session` + `trackId`. Its reply (`workLoop`) teaches the rest. At a refusal or a limit, the reply names your next move.
 
-**One space per main thing**; projects push things through it (`file_into_project`, `project_use_workspace`).
+**One space per main thing**; a project can use several (`file_into_project`, `project_use_workspace`).
 
 More tools and guides: `load_skill` (`tools:<group>`, `catalog`); the words: `system/synap/concepts`.
 
@@ -57,18 +57,29 @@ More tools and guides: `load_skill` (`tools:<group>`, `catalog`); the words: `sy
 
 The ONE glossary; other skills point here. Word = what the user sees; internal = tools and tables.
 
-**How work fits.** Work moves one thing from one state to the next. Ask yourself first: **which thing is this about, what state is it in, and what is the next state?** A space is the home of one main thing and its states. A project pushes one real thing, or several that belong together. A goal says which state must be reached, and what proves it (2 to 5 checks). A playbook moves one thing to its next state; a session is one run, and works on one of those checks. The person says one sentence: look at what exists, then file ONE plan they approve (`from-intent`). Someone other than the one who did the work proves it: data, a separate checker or a person. The person closes the goal. What was learned improves the playbook, or becomes a template. One piece of work needs only a session; one fact only `capture`.
+### How work fits
+
+Ask yourself first: **which thing is this about, what state is it in, and what is the next state?** Then: is it big enough to need a home? What must become true? Do we already know the steps? Then run them.
+
+- A **space** is the home of one main kind of thing and its states. It never ends.
+- A **project** is the home of all the work on a big thing, or on a few that belong together. It lives as long as the work does. A new wish is a new goal in it, never a new project.
+- A **goal** is what must become true, with the 2 to 5 checks that prove it. A project has several over time: "visitors understand the page", later "the page converts better".
+- A **playbook** is the step by step template to reach a goal, or a part of it. A goal can use several, and many goals can use the same one.
+- A **session** is one run of a playbook, or of one of its steps, judged once.
+- A small thing (an invoice, a short post) needs no project: a playbook and a session are enough. One fact only `capture`.
+
+The person says one sentence: look at what exists, then file ONE plan they approve (`from-intent`). Someone other than the one who did the work proves it: data, a separate checker or a person. The person closes the goal. What was learned improves the playbook.
 
 | Word                | Internal                                  | Answers                                    | Test · e.g. · not                                                                                                                                                                                          |
 | ------------------- | ----------------------------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Space**           | workspace                                 | which main thing lives here?               | home of ONE main thing, its states and the records that serve it; never ends · a library (Brand) keeps what the others use · not a project, a client, a company function or an app                         |
-| **Project**         | project                                   | which real thing are we pushing?           | one thing, or several that belong together, through the spaces it uses · a product, a book, a campaign · not a task, a goal, a method, or the owner's company                                              |
+| **Project**         | project                                   | where does all the work on this live?      | lives as long as the work; can use several spaces · a product, a book, a campaign · not a goal, a task, a method, or the owner's company                                                                   |
 | **Pillar**          | project-to-space link (`uses`) + purpose  | which space carries this project, and why? | a space the project uses, with a purpose; its health is derived from the goals that advance it · not a kind, not the Content OS `pillar` kind or Brand "content pillars" (editorial themes)                |
 | **Goal**            | project_tracks                            | what must be true, and what proves it?     | one sentence + 2 to 5 checks, in ONE project, never shared; the person closes it · "Ten clients have signed" · a standard to keep is one too · tools say "track"                                           |
 | **Step**            | stage                                     | where does this work stand?                | = the subject's status: move the thing, the step follows · legacy: steps of a goal started from a method                                                                                                   |
-| **Session**         | focus_session                             | what happened this time?                   | one run, one aim                                                                                                                                                                                           |
+| **Session**         | focus_session                             | what happened this time?                   | one run, judged once · its one-line `goal` is its aim                                                                                                                                                      |
 | **Pathway**         | goal (`workKind: pathway`) + its sessions | how do I get there, step by step?          | a plan lived once: a goal, a root session, steps that wait on each other (born planned), decisions for the choices · fund to seed · a lens not a store; not a Playbook (repeated work) · `from-intent` §2d |
-| **Playbook**        | playbook                                  | how does a thing move on?                  | how one thing reaches its next state · one run per thing · belongs to no goal: any session may follow it · scope project = goal playbook (legacy) · "Template" now names only a space template             |
+| **Playbook**        | playbook                                  | do we already know the steps?              | a step by step template · belongs to no goal: any session may follow it · scope project = goal playbook (legacy) · "Template" now names only a space template                                              |
 | **Pack**            | suite                                     | which templates come together?             | a bundle; depends on space templates, never creates a space                                                                                                                                                |
 | **Rule**            | skill rule                                | what do my agents always follow?           | a standing instruction written for agents · "always cite sources" · not an Automation, not Approvals                                                                                                       |
 | **Automation**      | automation                                | what runs by itself, when?                 | standing · "every Monday…" · not a Rule, not Approvals                                                                                                                                                     |
@@ -123,7 +134,7 @@ A process is the life of a **thing**, not a script. A lead, a post or a feature 
 
 | Noun                | What it is                                                                                                                                          | Not                                          |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| **Project**         | one real thing we push, or several that belong together                                                                                             | a method, a domain                           |
+| **Project**         | the home of all the work on a big thing                                                                                                             | a method, a domain                           |
 | **Pillar**          | a space the project uses (the project-to-space link) with a purpose; its health is read from the goals that advance it                              | an entity kind; the Content OS `pillar` kind |
 | **Goal** (optional) | the state that must be reached and what proves it, in one project (a _track_ in tools); the workers it turns on; its judge closes it with a verdict | a list of stages                             |
 | **Thing**           | any entity: one kind, maybe roles, one status per kind or role                                                                                      | a second entity for a hat                    |
@@ -185,7 +196,7 @@ An app that draws a kind (a board, a thing's page) reads this. It does not rebui
 
 ### Session size
 
-- **Per thing is the default:** one playbook run moves one thing to its next state. A bigger thing (a campaign) has its own status and its own playbook, and holds smaller things that each keep theirs.
+- **Per thing is the default:** one run works on one thing. A bigger thing (a campaign) has its own status and its own playbook, and holds smaller things that each keep theirs.
 - **Per batch** only when items are interchangeable: "today's follow-ups".
 - A session's **step is its subject's status**, both ways: move the thing and the step follows; set a stage that owns a status and the thing moves (through the same door). A stage with no `subjectStatus` leaves the thing where it is; a stage's `onApproved` is the status its APPROVED work reaches (the step then stands at the next stage).
 - **Set the subject.** A session about one thing names it: `subjectEntityId` on `start_session`, or on `update_session` the moment the thing exists (a batch names its things as targets). A session on no thing shows on the homes as "No thing yet · attach one", outside every pipeline.
@@ -317,7 +328,7 @@ Extend the substrate so the need becomes expressible. Always governed — expect
 
 **Template-before-workspace (hard rule in teaching):** new operational domains start as marketplace templates when one fits. Freehand workspace creation is last resort after the space test holds (`workspace-design`). Capture never invents a workspace — placement only routes into existing lenses.
 
-**One space per main thing:** A space is the home of ONE main thing and moves it from state to state (posts, clients, software). It never ends, and there is one per main thing. A project pushes its things through the spaces it uses: file each thing into the project (`file_into_project`) and link the project to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client.
+**One space per main thing:** A space is the home of ONE main thing and moves it from state to state (posts, clients, software). It never ends, and there is one per main thing. A project can use several spaces: file each thing into the project (`file_into_project`) and link the project to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client.
 
 ### L4 — CRYSTALLIZE after proof
 
@@ -401,11 +412,11 @@ Which thing is this about, what state is it in, and what is the next state? Find
 
 - No state changes, a fact is worth keeping: an entity (`synap_capture`), no session.
 - No state changes, the person wants to see: a view.
-- One thing makes one move: a session on that thing, following the playbook of that move. Never a project per client request.
-- Many interchangeable things make the same move (twenty follow-ups): one session for the batch (`targets`).
+- A small thing (a quote, a post, a fix): a session on it, following the playbook that fits. No project, and never one per client request.
+- Many interchangeable things (twenty follow-ups): one session for the batch (`targets`).
 - A bigger thing holds smaller ones (a campaign and its posts): it has its own status and playbook, and each smaller thing keeps its own.
-- A state must be reached, over several moves: a goal, in a project, with 2 to 5 checks.
-- One real thing is pushed over time, or several that belong together: a project, named after it (`subjectRef`).
+- Something must become true: a goal, with 2 to 5 checks, in the project of its thing. A new wish on a thing that has a project is a new goal there.
+- A big thing has no project yet: a project, named after it (`subjectRef`), opened once.
 - The thing has no space that is its home: keep it in the project. Do not create a space for it.
 - The person asks for a space that fails the space test (`workspace-design`): make none. Name the space that fits, and say why.
 
@@ -413,7 +424,7 @@ Take the smallest that fits. A role is a hat on **any kind** its `applicableKind
 
 **Ask at most ONE question before the plan,** and only when two answers would give two different plans. A missing detail is not a question: put your best guess in the plan and mark it, or make it a step of the session (a price, a date, a recipient). The person corrects the plan.
 
-**One space per main thing:** A space is the home of ONE main thing and moves it from state to state (posts, clients, software). It never ends, and there is one per main thing. A project pushes its things through the spaces it uses: file each thing into the project (`file_into_project`) and link the project to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client.
+**One space per main thing:** A space is the home of ONE main thing and moves it from state to state (posts, clients, software). It never ends, and there is one per main thing. A project can use several spaces: file each thing into the project (`file_into_project`) and link the project to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client.
 
 ### 2. Propose ONE plan
 
@@ -547,7 +558,7 @@ Example, "fund the company to seed": a goal "Fund to seed" (`workKind: "pathway"
 
 ### Firewalls (never)
 
-- Twin **project**: orient already has one that pushes this thing, under another name.
+- Twin **project**: orient already has the one for this thing, under another name.
 - Twin kind/role whose **slug or display name** matches `list_profiles`.
 - A 7-step "right sequence" in the first plan. One structural move per turn.
 - **Splitting one coherent structure into N proposals.** If the objects reference each other, they are ONE plan through `synap_capture`, not one `create_*` call each. N cards the reviewer must mentally re-join is the failure this conductor exists to prevent.
@@ -908,12 +919,12 @@ What each word means (workspace, project, goal, step, work): `concepts` — the 
 | Lens          | Scopes                                                                                      | Set it (MCP / CLI)                                                 |
 | ------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
 | **Workspace** | the home of one main thing and its states; a thing lives in exactly ONE; default write home | `set_workspace_focus` / `synap use <name-or-id>`                   |
-| **Project**   | the things we push together, across spaces; a thing can be in several                       | `set_project_focus` or `projectId` / `synap project use <id>`      |
+| **Project**   | the work on a big thing, across spaces; a thing can be in several                           | `set_project_focus` or `projectId` / `synap project use <id>`      |
 | **Session**   | the work room for the current goal; pass its id on writes                                   | `start_session` / `synap session start --goal "…"` / `attach <id>` |
 
 **The project rule (one rule, every door):** a project is set ONLY when the user names it — declare it with `set_project_focus`, or pass `projectId` on the write. Filing into a project shares entities and documents with its members (a session is shared only through its room, never by filing), so never infer one from content, and never let a session decide it: a write without a `sessionId` is grouped into YOUR session — the one you started, else one opened for you, never another client's — and that door-picked session never sets the project. When nobody named a project, leave it unset. Guessing a workspace is merely untidy; guessing a project is not.
 
-**One space per main thing (every door):** A space is the home of ONE main thing and moves it from state to state (posts, clients, software). It never ends, and there is one per main thing. A project pushes its things through the spaces it uses: file each thing into the project (`file_into_project`) and link the project to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client. A second space from a template whose domain already has a live space is refused for an agent (`status: "exists"` + the space to use); a person may still create one, with the same note.
+**One space per main thing (every door):** A space is the home of ONE main thing and moves it from state to state (posts, clients, software). It never ends, and there is one per main thing. A project can use several spaces: file each thing into the project (`file_into_project`) and link the project to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client. A second space from a template whose domain already has a live space is refused for an agent (`status: "exists"` + the space to use); a person may still create one, with the same note.
 
 **Reads:** pod-wide by default; find by name, id or role, and pass `workspaceId` / `projectId` only to narrow a list.
 
@@ -3212,32 +3223,32 @@ Then close the run. Nothing in the pod changes until the person approves the pac
 
 **A space is the home of one main thing.** Run this test before you create one. Words: `concepts`.
 
-**One space per main thing:** A space is the home of ONE main thing and moves it from state to state (posts, clients, software). It never ends, and there is one per main thing. A project pushes its things through the spaces it uses: file each thing into the project (`file_into_project`) and link the project to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client.
+**One space per main thing:** A space is the home of ONE main thing and moves it from state to state (posts, clients, software). It never ends, and there is one per main thing. A project can use several spaces: file each thing into the project (`file_into_project`) and link the project to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client.
 
 ## The space test: create one only when all three hold
 
 1. It has ONE main thing, and no other space is that thing's home.
 2. That thing has declared states, and work moves it through them.
-3. It never ends. Something that ends is a project, a goal or a session.
+3. It never ends. One thing's work is a project; what must become true is a goal.
 
 The other records in it (sources, issues, ideas) serve the main thing. A few spaces are **libraries** (Brand, Strategy): they keep what the others use, and their things go from draft to approved. A team, a company function, a tool or an app is never a reason for a space: a function is only a heading above spaces, and an app is a way to see and move things.
 
 Otherwise it is something lighter:
 
-| If the concern is…                                                    | It is a…    | Substrate                              | Example                                     |
-| --------------------------------------------------------------------- | ----------- | -------------------------------------- | ------------------------------------------- |
-| a **role/hat** an existing entity wears in a domain                   | **Facet**   | `attach_facet` (`profileKind: "role"`) | `client`, `sponsor`, `prospect`, `investor` |
-| **one real thing we push over time**, or several that belong together | **Project** | `create_project` (a lens)              | a product, a book, a campaign               |
-| a **state that must be reached**, with 2 to 5 checks                  | **Goal**    | `start_track`                          | ten clients have signed                     |
-| a **stage/filter WITHIN a domain**                                    | **Status**  | an option of the kind's lifecycle      | pipeline stage, "active"/"archived"         |
+| If the concern is…                                  | It is a…    | Substrate                              | Example                                     |
+| --------------------------------------------------- | ----------- | -------------------------------------- | ------------------------------------------- |
+| a **role/hat** an existing entity wears in a domain | **Facet**   | `attach_facet` (`profileKind: "role"`) | `client`, `sponsor`, `prospect`, `investor` |
+| **home for the work on a big thing**                | **Project** | `create_project` (a lens)              | a product, a book, a campaign               |
+| **what must become true**, with 2 to 5 checks       | **Goal**    | `start_track`                          | ten clients have signed                     |
+| a **stage/filter WITHIN a domain**                  | **Status**  | an option of the kind's lifecycle      | pipeline stage, "active"/"archived"         |
 
 ## The decision procedure (follow in order)
 
 1. **Name the source-of-truth noun.** What kind would this workspace _own_ that no existing workspace owns? Run `list_profiles` — if the noun already lives in another domain, you have a facet or a project, not a domain. STOP.
 2. **Run the space test.** One main thing with no home yet, declared states, never ends. Any one fails → fork below.
 3. **If it's a hat** (a status/role on an entity that already exists elsewhere) → resolve the entity, `attach_facet`. Never a workspace, never a second entity. One role per name, pod-wide: a role several workspaces use is ONE role, each workspace adding properties by overlay — never a per-workspace twin (`concepts`).
-4. **If one real thing is pushed over time** → a project: reuse one, else put it in the plan the person approves (`from-intent`).
-5. **If a state must be reached** ("ten clients have signed") → a **goal**: `list_tracks`, else `start_track` (`name`, `endState`, 2 to 5 `criteria`); work in it with `start_session` + `trackId`. Never a workspace, never a twin project.
+4. **If a big thing needs a home for its work** → a project: reuse one, else put it in the plan the person approves (`from-intent`).
+5. **If something must become true** ("ten clients have signed") → a **goal**: `list_tracks`, else `start_track` (`name`, `endState`, 2 to 5 `criteria`); work in it with `start_session` + `trackId`. Never a workspace, never a twin project.
 6. **If it's a stage inside a domain** → it is an option of the kind's or role's declared lifecycle, never a role and never a space. Its pipeline is computed from the lifecycle: open it, don't build one. A kind with no lifecycle yet gets a `status` property def (`create_property_def`).
 7. **Only if all three hold** → **template first** (escalation ladder L3):
    `market.search({query, kind: "template"})` and propose install of a matching
@@ -3287,9 +3298,9 @@ A workspace is never an island. Before you create one (or reason about an existi
 | **Provides / Consumes** | a domain _reads_ another's data (read redirect)  | A ← B     | `defaultSources` / `sourceRoles` on the consuming workspace   | Content **consumes** Comms' voice/ICP                            |
 | **Triggers**            | an event in A causes _work written_ into B       | A ⇒ B     | automation + `resolveWorkspacePlacement` (run-in-A → write-B) | a `client` facet in CRM ⇒ an engagement in Operations            |
 | **Shares subject**      | the same atom wears a different facet per domain | A ⟷ B     | `entity_facets` (one entity, per-domain roles)                | one company is `lead` in CRM, `client` in Ops                    |
-| **Spans**               | one project pushes things through several spaces | A—B—C     | `projects` (a cross-cutting lens)                             | one launch moves a page, posts and a film, each in its own space |
+| **Spans**               | one project uses several spaces                  | A—B—C     | `projects` (a cross-cutting lens)                             | one launch moves a page, posts and a film, each in its own space |
 
-Read the whole graph as: **Provides/Consumes** = the read wiring · **Triggers** = the write/event wiring · **Shares subject** = shared identity · **Spans** = shared initiative.
+Read the whole graph as: **Provides/Consumes** = the read wiring · **Triggers** = the write/event wiring · **Shares subject** = shared identity · **Spans** = shared project.
 
 ## Reason about position BEFORE you create
 
@@ -3299,7 +3310,7 @@ When `workspace-design.md`'s rule says "yes, this is a domain," don't stop at cr
 2. **What does it provide?** Which domains will read _its_ output? (Declared on the consumer's side, but know the answer.)
 3. **What does it trigger — and what triggers it?** Which facet/event in a neighbor should spin up work here, or here into a neighbor? That's the automation + placement wiring (Wave 2 processor behavior).
 4. **What subject does it share?** Which atoms already exist elsewhere that this domain will confer a new facet on? (Resolve identity first, `attach_facet` — never a duplicate.)
-5. **What projects span it?** Which cross-cutting initiatives will pull its data alongside other domains'?
+5. **What projects span it?** Which projects will pull its data alongside other domains'?
 
 A domain that consumes nothing and provides nothing is a smell — re-check the decision rule; it may be a facet or a project after all.
 
