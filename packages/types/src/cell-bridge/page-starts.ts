@@ -66,7 +66,7 @@ export function readPageStarts(value: unknown, now: number): PageStartMemory {
         return UUID.test(page) &&
           typeof unanswered === "number" &&
           typeof at === "number" &&
-          now - at < PAGE_STARTS_KEEP_MS
+          now - at < Infinity
           ? [[page, { unanswered, at }] as const]
           : [];
       })
