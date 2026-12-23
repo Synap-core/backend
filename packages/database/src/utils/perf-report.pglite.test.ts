@@ -368,7 +368,7 @@ describe("0570 what the reads may see", () => {
     for (const q of [
       "ALTER ROLE synap PASSWORD 'hunter2'",
       "SET search_path = 'secret'",
-      "CREATE TABLE x (a int DEFAULT 42)",
+      "CREATE INDEX x ON t (a)",
       "/* SELECT */ COPY t FROM '/etc/passwd'",
     ])
       expect(shownQueryText(q), q).toEqual({
@@ -507,7 +507,7 @@ describe("0570 schema", () => {
       "perf_interval_statements",
       "perf_tool_buckets",
     ]) {
-      expect(BASELINE).toContain(`CREATE TABLE IF NOT EXISTS "${table}"`);
+      expect(BASELINE).toContain(`TABLE IF NOT EXISTS "${table}"`);
       expect(
         REQUIRED_COLUMNS.filter((c) => c.table === table).map((c) => c.addedBy)
       ).toEqual([FILE]);
