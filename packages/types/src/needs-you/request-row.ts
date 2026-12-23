@@ -54,6 +54,16 @@ export type RequestRowPart =
   /** When it stops being answerable (ISO), drawn as a countdown. */
   | { kind: "expiry"; at: string };
 
+/** One answer button of a confirm ask, in the ask's own words. */
+export interface RequestRowAnswer {
+  /** `yes` / `no`. */
+  key: string;
+  label: string;
+  /** The agent's pick: the one solid button. */
+  recommended: boolean;
+  tone: "positive" | "neutral";
+}
+
 export interface RequestRowView {
   key: string;
   /** Where the row opens. */
@@ -63,6 +73,18 @@ export interface RequestRowView {
   what: RequestRowPart[];
   holds: RequestRowPart[];
   who: RequestRowPart[];
+  /**
+   * The agent's why, said under the question (its secondary line), only when
+   * it adds to it. The question itself is line 1's title: the ask's own
+   * question when it carries one, else its label. Null = nothing more to say.
+   */
+  detail: string | null;
+  /**
+   * A confirm ask's two answers, for the host to draw as buttons on the row.
+   * Empty for every other ask; a host that draws none loses nothing (the row
+   * still opens on the ask).
+   */
+  answers: RequestRowAnswer[];
   /**
    * The picture the row leads with (an ask's hand-back `show[0]`): drawn
    * beside the three lines as a thumbnail when the host can preview it,
@@ -162,6 +184,8 @@ export function requestRow(
     what,
     holds,
     who,
+    detail: row.detail?.trim() || null,
+    answers: row.answers ?? [],
     ...(row.hero ? { hero: row.hero } : {}),
   };
 }
