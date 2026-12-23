@@ -49,6 +49,7 @@ vi.mock("./update.js", async (importOriginal) => ({
 }));
 
 import { pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
+import { removeAutomations } from "../../__tests__/remove-as-a-person.js";
 import {
   applyTemplateRules,
   ruleRunsAsCompiled,
@@ -168,14 +169,19 @@ describe("a template's rules at a pod start", () => {
   it.each([
     [
       "changed its hour",
-      `update automations set trigger_config = trigger_config || '{"expression":"0 18 * * *"}'::jsonb`,
+      () =>
+        q(
+          `update automations set trigger_config = trigger_config || '{"expression":"0 18 * * *"}'::jsonb`
+        ),
     ],
-    ["deleted its automation", `delete from automations`],
+    ["deleted its automation", () => removeAutomations(U, "delete")],
+    ["archived its automation", () => removeAutomations(U, "archive")],
+    ["paused its automation", () => removeAutomations(U, "pause")],
   ])(
     "one whose person %s: a yes keeps theirs until they take these words",
     async (_what, edit) => {
       await installed();
-      await q(edit);
+      await edit();
       // Theirs for good: it does not hold the update back either.
       expect(await pass(true)).toBe("kept");
       expect(await pass(false)).toBe("kept");
@@ -227,18 +233,26 @@ describe("does a rule's automation run as it was compiled?", () => {
   });
 
   it.each([
-    ["deleted", `delete from automations`],
+    ["deleted", () => removeAutomations(U, "delete")],
+    ["archived", () => removeAutomations(U, "archive")],
+    ["paused", () => removeAutomations(U, "pause")],
     [
       "a changed flow",
-      `update automations set flow_definition = '{"nodes":[],"edges":[]}'::jsonb`,
+      () =>
+        q(
+          `update automations set flow_definition = '{"nodes":[],"edges":[]}'::jsonb`
+        ),
     ],
     [
       "a changed schedule",
-      `update automations set trigger_config = trigger_config || '{"expression":"0 18 * * *"}'::jsonb`,
+      () =>
+        q(
+          `update automations set trigger_config = trigger_config || '{"expression":"0 18 * * *"}'::jsonb`
+        ),
     ],
   ])("no once a person changed it: %s", async (_what, change) => {
     await installed();
-    await q(change);
+    await change();
     expect(await asCompiled()).toBe(false);
   });
 
