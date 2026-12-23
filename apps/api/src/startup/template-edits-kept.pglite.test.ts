@@ -3,11 +3,13 @@
  * document 7e26ea14-a795-4f32-b34b-ef398b6d8288).
  *
  * One pod, the REAL schema (every migration, on PGlite), the real doors:
- *   0. a first start seeds the pod (`runStartupHooks`, all of it);
+ *   0. an install and a first start: the system types, the conversions, the
+ *      startup hooks, all of them, in the order of `deploy/docker-compose.yml`
+ *      (`backend-migrate`) and `apps/api/src/index.ts`;
  *   1. install each template as it is published today (`live`);
  *   2. make every edit of `template-edits/edits.ts` on its space;
  *   3. the catalog moves to the new version (`next`) and the pod STARTS
- *      (`runStartupHooks` again): nobody accepted anything;
+ *      (the same start again): nobody accepted anything;
  *   4. a person accepts the update with nothing ticked (`applyPackageUpdate`).
  * After 3 and after 4: every edit is still there. After 3, the space gained
  * nothing but new types and new fields. After both, nobody can read more.
@@ -73,11 +75,14 @@ const h = vi.hoisted(() => {
         })
         .join("");
     const run = async (text: string, params: unknown[]) => {
-      const rows = (await client.query(text, params)).rows as unknown[] & {
-        count?: number;
+      const result = (await client.query(text, params)) as {
+        rows: unknown[];
+        affectedRows?: number;
       };
-      rows.count = rows.length;
-      return rows;
+      // postgres.js: `count` is the rows returned, or the rows written.
+      return Object.assign(result.rows, {
+        count: result.rows.length || (result.affectedRows ?? 0),
+      });
     };
     const tag = (first: unknown, ...values: unknown[]) => {
       if (!Array.isArray(first) || !("raw" in first)) {
@@ -101,7 +106,17 @@ const h = vi.hoisted(() => {
       unsafe: (text: string, params?: unknown[]) => run(text, params ?? []),
       json: (v: unknown) => JSON.stringify(v),
       array: (v: unknown) => v,
-      begin: async (fn: (t: unknown) => unknown) => fn(full),
+      begin: async (fn: (t: unknown) => Promise<unknown>) => {
+        await client.exec("BEGIN");
+        try {
+          const out = await fn(full);
+          await client.exec("COMMIT");
+          return out;
+        } catch (err) {
+          await client.exec("ROLLBACK");
+          throw err;
+        }
+      },
       reserve: async () => Object.assign(tag, { release: () => undefined }),
     });
     return full;
@@ -140,9 +155,17 @@ vi.mock(
   })
 );
 
-import { db, ProfileRepository } from "@synap/database";
+import {
+  CONVERSION_MANIFEST,
+  db,
+  ensureSystemProfiles,
+  ProfileRepository,
+  runConversions,
+  sql as podSql,
+} from "@synap/database";
 import { officialCatalogUrl } from "@synap/jobs/workers/cp-catalog-sync.js";
 import { runStartupHooks } from "../startup-hooks.js";
+import { BOOT_CONVERSION_OPTIONS } from "./boot-status.js";
 import { installTemplateFromCatalog } from "../../../../packages/api/src/routers/workspaces.js";
 import { applyPackageUpdate } from "../../../../packages/api/src/services/package-updates/apply.js";
 import { listInstalledPackages } from "../../../../packages/api/src/services/package-updates/standing.js";
@@ -202,6 +225,22 @@ async function migrate(): Promise<void> {
       throw new Error(`migration ${file}: ${(err as Error).message}`);
     }
   }
+}
+
+/** One pod start, in the order `index.ts` runs it. */
+async function start(): Promise<void> {
+  const summary = await runConversions(
+    podSql,
+    CONVERSION_MANIFEST,
+    BOOT_CONVERSION_OPTIONS
+  );
+  for (const f of summary.results.filter((x) => x.status === "error")) {
+    // As a real start: a fatal one stops it, an advisory one is said.
+    if ((f.severity ?? "fatal") === "fatal")
+      throw new Error(`conversion ${f.opKey}: ${f.error}`);
+    notes.push(`start: advisory conversion ${f.opKey}: ${f.error}`);
+  }
+  await runStartupHooks();
 }
 
 async function catalogServes(which: "live" | "next"): Promise<void> {
@@ -276,8 +315,9 @@ beforeAll(async () => {
     [podAdmin, OWNER]
   );
 
-  // 0. The first start: what every pod holds before any template.
-  await runStartupHooks();
+  // 0. The install and the first start: what a pod holds before any template.
+  await ensureSystemProfiles();
+  await start();
 
   // 1. Install what is published today.
   await catalogServes("live");
@@ -315,7 +355,7 @@ beforeAll(async () => {
 
   // 3. The catalog moved; the pod starts.
   await catalogServes("next");
-  await runStartupHooks();
+  await start();
   await lookAt("start", wanted);
   const started = await photos();
 
