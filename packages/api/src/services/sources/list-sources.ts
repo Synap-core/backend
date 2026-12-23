@@ -9,7 +9,7 @@
  *   source_config         feed pollers (`source_configs`)                  feed
  *   code_host             the person's verified GitHub installations,      push
  *                         held by the Control Plane (`code-host.ts`)
- *                         (its space: `code_host_landings`, 0571)
+ *                         (its space: `code_host_landings`, 0574)
  *
  * The words are the glossary's: a PROVIDER is who sends (a
  * `SERVICE_MARKS` id taken from the STORED row, never a request header), an
@@ -665,7 +665,7 @@ export const readCodeHost: SourceReader = async (scope) => {
     throw err;
   }
   if (read.connections.length === 0) return [];
-  // The space each installation lands in is the pod's own record (0571),
+  // The space each installation lands in is the pod's own record (0574),
   // read only once there is an installation to place; a failed read fails
   // the store, never "no space".
   const landings = await readCodeHostLandings(scope.access);

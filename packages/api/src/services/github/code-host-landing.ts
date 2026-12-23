@@ -1,7 +1,7 @@
 /**
  * WHERE A GITHUB ACCOUNT'S FACTS LAND (Sources, slice BE5; design fa4dc38b):
  * the space a person chose for one of their GitHub installations, kept on the
- * pod in `code_host_landings` (migration 0571). The installation itself is
+ * pod in `code_host_landings` (migration 0574). The installation itself is
  * the Control Plane's verified code-host record (`code-host.ts`); the pod
  * keeps only this choice.
  *
