@@ -57,6 +57,11 @@ export interface RoomPostMeta {
    */
   confirmationId?: string;
   /**
+   * The pod's copy of an ask already on its slot (`postRoomAskCards`). The
+   * slot carries the debt: the copy is not the agent's to settle at close.
+   */
+  slotCopy?: true;
+  /**
    * Stamped once, atomically, when the session OWNER's reply answered this
    * question. Its presence is what makes a question no longer open.
    */

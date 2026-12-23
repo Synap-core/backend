@@ -65,6 +65,7 @@ import {
   stampOpenWorkerTargets,
   closeOpenRoomQuestions,
   openRoomQuestionConditions,
+  isNotSlotCopy,
   setSessionStatus,
   setRunStatus,
   oweSlotTransitions,
@@ -366,7 +367,8 @@ async function loadAgentOpenQuestions(
       and(
         eq(messages.channelId, channelId),
         eq(messages.routedTeammateId, agentUserId),
-        ...openRoomQuestionConditions(messages)
+        ...openRoomQuestionConditions(messages),
+        isNotSlotCopy(messages)
       )
     )
     .orderBy(asc(messages.timestamp))

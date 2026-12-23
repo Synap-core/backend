@@ -1,0 +1,431 @@
+/**
+ * EVERY ASK LANDS IN THE ROOM, on PGlite: each door that hands the person a
+ * question writes ONE question post into the session's room (`roomPost.kind
+ * 'question'` + `slotLabel`), and the `post_message` path, which already wrote
+ * one, gets no second.
+ *
+ * Real: the slot doors, THE locked slot writer, `updateFocusSession`, the
+ * `synap_ask_person` handler and `postChannelMessage`. Stubbed: governance
+ * (granted), channel visibility, realtime, message events, the push write and
+ * block guidance.
+ */
+import { describe, it, expect, vi, beforeAll } from "vitest";
+import { randomUUID } from "node:crypto";
+
+const h = vi.hoisted(() => {
+  process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
+  const state = {
+    client: null as null | {
+      exec: (sql: string) => Promise<unknown>;
+      query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+    },
+    db: null as unknown,
+    notified: [] as Array<Record<string, unknown>>,
+    async init(): Promise<unknown> {
+      if (!state.db) {
+        const { PGlite } = await import("@electric-sql/pglite");
+        const { drizzle } = await import("drizzle-orm/pglite");
+        const schema = await import("@synap/database/schema");
+        const client = new PGlite();
+        state.client = client as unknown as typeof state.client;
+        state.db = drizzle(client, { schema });
+      }
+      return state.db;
+    },
+    async clientPgModule() {
+      const db = await state.init();
+      return {
+        db,
+        sql: undefined,
+        getDb: async () => db,
+        setCurrentUser: async () => undefined,
+        clearCurrentUser: async () => undefined,
+        closeDatabase: async () => undefined,
+      };
+    },
+  };
+  return state;
+});
+
+vi.mock("../../../../../database/dist/client-pg.js", () => h.clientPgModule());
+vi.mock("../../../../../database/src/client-pg.js", () => h.clientPgModule());
+vi.mock("../../../../../database/dist/client-pg.js", () => h.clientPgModule());
+vi.mock("../../../../../database/src/client-pg.js", () => h.clientPgModule());
+vi.mock("@synap/database", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  db: await h.init(),
+  getDb: async () => h.init(),
+  oweMessageEvent: async () => null,
+  dispatchMessageEvent: async () => undefined,
+}));
+vi.mock("../../../utils/permission-check.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  checkPermissionOrPropose: async () => ({ granted: true }),
+}));
+vi.mock("../../../utils/channel-visibility.js", async (importOriginal) => {
+  const { sql } = await import("drizzle-orm");
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    channelVisibilityWhere: () => sql`true`,
+  };
+});
+vi.mock("../../../utils/chat-realtime-broadcast.js", () => ({
+  emitChatEvent: () => undefined,
+}));
+vi.mock("../../../utils/domain-event-bridge.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitHubRealtimeEvent: () => undefined,
+}));
+vi.mock("../block-guidelines.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  guidanceForBlockedSlots: async () => undefined,
+}));
+vi.mock("../../../notifications/NotificationService.js", async (orig) => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    NotificationService: {
+      ...(actual.NotificationService as object),
+      create: async () => "n-1",
+    },
+  };
+});
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitSideEffects: async () => undefined,
+}));
+vi.mock("../session-nudges.js", () => ({
+  loadSessionNudges: async () => undefined,
+}));
+
+import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
+import * as schema from "@synap/database/schema";
+import { pgliteWaitsDdl } from "../../../__tests__/pglite-ddl.js";
+import type { ExpectedOutput } from "@synap/playbooks";
+
+// `update-session` FIRST (as `ask-person.pglite.test.ts`).
+const { updateFocusSession } = await import("../update-session.js");
+const { blockExpectedOutput } = await import("../block-output.js");
+const { fileAsk } = await import("../file-ask.js");
+const { updateExpectedOutputsLocked } = await import("../delegate-output.js");
+const { fileAskList } = await import("../file-ask-list.js");
+const { withEscalationSlot } = await import("../evaluations/record.js");
+const { postChannelMessage } = await import("../../messaging/post-message.js");
+const { askPersonHandlers } =
+  await import("../../../routers/mcp/handlers/ask-person.js");
+
+const BASIC =
+  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
+
+type ColumnLike = {
+  name: string;
+  primary: boolean;
+  hasDefault: boolean;
+  default: unknown;
+  getSQLType(): string;
+};
+
+function defaultFor(c: ColumnLike, type: string): string {
+  if (!c.hasDefault) return "";
+  const d = c.default;
+  if (type.endsWith("[]")) return " default '{}'";
+  if (typeof d === "number" || typeof d === "boolean") return ` default ${d}`;
+  if (typeof d === "string") return ` default '${d.replace(/'/g, "''")}'`;
+  if (d && typeof d === "object" && !("queryChunks" in d)) {
+    return ` default '${JSON.stringify(d).replace(/'/g, "''")}'::jsonb`;
+  }
+  if (type === "uuid") return " default gen_random_uuid()";
+  if (type.startsWith("timestamp")) return " default now()";
+  return "";
+}
+
+function ddlFor(table: PgTable): string {
+  const cfg = getTableConfig(table);
+  const cols = (cfg.columns as unknown as ColumnLike[]).map((c) => {
+    const t = c.getSQLType();
+    const type = t.endsWith("[]")
+      ? t
+      : BASIC.test(t)
+        ? t.replace(/\(.*\)/, "")
+        : "text";
+    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}${defaultFor(c, type)}`;
+  });
+  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
+}
+
+const q = <T>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params);
+
+const USER = "11111111-1111-4111-8111-111111111111";
+const AGENT = "22222222-2222-4222-8222-222222222222";
+/** A claude.ai conversation with no session (an outside AI). */
+const OUTSIDE = "key:k1|conv:claude-ai:outside";
+/** A Claude Code conversation that started its own session. */
+const INSIDE = "key:k1|conv:claude-code:inside";
+
+const IN_TWO_DAYS = new Date(Date.now() + 2 * 86_400_000).toISOString();
+
+const ASK = {
+  mode: "confirm",
+  prompt: "Publish the launch post today?",
+  yes: { label: "Publish", recommended: true },
+};
+
+const slotsOf = async (id: string): Promise<ExpectedOutput[]> =>
+  (
+    await q<{ expected_outputs: ExpectedOutput[] }>(
+      `select expected_outputs from focus_sessions where id = $1`,
+      [id]
+    )
+  ).rows[0]!.expected_outputs;
+
+const sessionCount = async () =>
+  Number(
+    (await q<{ n: string }>(`select count(*)::int as n from focus_sessions`))
+      .rows[0]!.n
+  );
+
+/** One MCP call as the adapter makes it: attribution, then the handler. */
+const askPerson = (clientKey: string, args: Record<string, unknown>) =>
+  runWithClientKey(clientKey, async () => {
+    const resolution = await resolveSessionHandle(
+      "synap_ask_person",
+      args,
+      USER,
+      AGENT
+    );
+    const res = (await askPersonHandlers.synap_ask_person!({
+      toolName: "synap_ask_person",
+      args,
+      userId: USER,
+      agentUserId: AGENT,
+      sessionId: resolution?.session?.sessionId,
+      apiKeyScopes: ["mcp.write", "mcp.read"],
+      workspaceAccessible: false,
+      caller: {} as never,
+      lensCaller: {} as never,
+    } as never)) as { content: Array<{ text: string }> };
+    return JSON.parse(res.content[0]!.text) as Record<string, unknown>;
+  });
+
+async function seedSession(opts: {
+  clientKey: string;
+  title: string;
+  status?: string;
+}): Promise<string> {
+  const id = randomUUID();
+  await q(
+    `insert into focus_sessions (id, user_id, goal, title, status, expected_outputs, criteria, agent_ids, metadata, origin, created_at, updated_at, started_at)
+     values ($1, $2, $3, $4, $5, '[]'::jsonb, '[]'::jsonb, $6, $7::jsonb, 'agent', now(), now(), now())`,
+    [
+      id,
+      USER,
+      opts.title,
+      opts.title,
+      opts.status ?? "active",
+      `{${AGENT}}`,
+      JSON.stringify({ clientKey: opts.clientKey }),
+    ]
+  );
+  return id;
+}
+
+const OWNER = "11111111-1111-4111-8111-111111111111";
+const BOT = "44444444-4444-4444-8444-444444444444";
+const LABEL = "Stripe account";
+const ASK = { mode: "confirm" as const, prompt: "Use the EU account?" };
+
+async function seed(slots: unknown[]) {
+  const channelId = randomUUID();
+  const sessionId = randomUUID();
+  await q(
+    `insert into channels (id, user_id, channel_type, title) values ($1, $2, 'group', 'Room')`,
+    [channelId, OWNER]
+  );
+  await q(
+    `insert into focus_sessions (id, user_id, goal, title, status, expected_outputs, metadata, criteria, channel_id, started_at)
+     values ($1, $2, 'Ship billing', 'Ship billing', 'active', $3::jsonb, '{}'::jsonb, '[]'::jsonb, $4, now())`,
+    [sessionId, OWNER, JSON.stringify(slots), channelId]
+  );
+  return { sessionId, channelId };
+}
+const agentSlot = () => [{ kind: "document", label: LABEL }];
+
+const room = async (channelId: string) =>
+  (
+    await h.client!.query<{
+      content: string;
+      author_type: string;
+      metadata: { roomPost?: Record<string, unknown> };
+    }>(
+      `select content, author_type, metadata from messages where channel_id = $1`,
+      [channelId]
+    )
+  ).rows;
+
+async function expectOneCard(channelId: string, label = LABEL) {
+  const rows = await room(channelId);
+  expect(rows).toHaveLength(1);
+  expect(rows[0]!.metadata.roomPost).toMatchObject({
+    kind: "question",
+    slotLabel: label,
+  });
+  return rows[0]!;
+}
+
+beforeAll(async () => {
+  await h.init();
+  for (const value of Object.values(schema)) {
+    if (value instanceof PgTable) {
+      try {
+        await h.client!.exec(ddlFor(value));
+      } catch {
+        // A table the generator cannot express is not read by these doors.
+      }
+    }
+  }
+  await h.client!.exec(pgliteWaitsDdl()).catch(() => undefined);
+  await q(
+    `insert into users (id, email, name, user_type) values ($1, 'a@x.test', 'Antoine', 'human'), ($2, 'bot@x.test', 'Claude', 'agent')`,
+    [OWNER, BOT]
+  );
+}, 120_000);
+
+describe("every ask lands in the room", () => {
+  it("block_output (blockExpectedOutput), with no typed ask", async () => {
+    const { sessionId, channelId } = await seed(agentSlot());
+    const out = await blockExpectedOutput({
+      sessionId,
+      userId: OWNER,
+      expectedLabel: LABEL,
+      blockedReason: "decision",
+      why: "EU or US?",
+      agentUserId: BOT,
+    });
+    expect(out.status).toBe("blocked");
+    const card = await expectOneCard(channelId);
+    expect(card.author_type).toBe("ai_agent");
+    expect(card.content).toContain("EU or US?");
+  });
+
+  it("fileAsk with a typed ask; a re-pose keeps the one card", async () => {
+    const { sessionId, channelId } = await seed(agentSlot());
+    const file = (prompt: string) =>
+      fileAsk({
+        sessionId,
+        userId: OWNER,
+        expectedLabel: LABEL,
+        blockedReason: "decision",
+        ask: { ...ASK, prompt },
+        agentUserId: BOT,
+      });
+    await file("Use the EU account?");
+    await file("Use the EU account for billing?");
+    const card = await expectOneCard(channelId);
+    expect(card.content).toContain("Use the EU account?");
+  });
+
+  it("update_session: an outcome an agent hands the person", async () => {
+    const { sessionId, channelId } = await seed([]);
+    const out = await updateFocusSession({
+      sessionId,
+      userId: OWNER,
+      agentUserId: BOT,
+      addOutput: {
+        kind: "decision",
+        label: LABEL,
+        owner: "human",
+        blockedReason: "decision",
+        why: "EU or US?",
+      },
+    });
+    expect(out.status).toBe("updated");
+    await expectOneCard(channelId);
+  });
+
+  it("CONTROL: a slot the person hands themselves is not a question in the room", async () => {
+    const { sessionId, channelId } = await seed([]);
+    await updateFocusSession({
+      sessionId,
+      userId: OWNER,
+      addOutput: {
+        kind: "decision",
+        label: LABEL,
+        owner: "human",
+        blockedReason: "decision",
+      },
+    });
+    expect(await room(channelId)).toHaveLength(0);
+  });
+
+  it("synap_ask_person", async () => {
+    const { sessionId, channelId } = await seed([]);
+    await askPersonHandlers.synap_ask_person!({
+      toolName: "synap_ask_person",
+      args: {
+        question: "Publish the launch post?",
+        ask: ASK,
+        sessionId,
+      },
+      userId: OWNER,
+      agentUserId: BOT,
+      sessionId,
+      apiKeyScopes: ["mcp.write"],
+    } as never);
+    await expectOneCard(channelId, "Publish the launch post?");
+  });
+
+  it("an evaluation's owed grade (the escalation slot, no agent)", async () => {
+    const { sessionId, channelId } = await seed([]);
+    const criterion = {
+      key: "tone",
+      statement: "The tone is right",
+      required: true,
+      check: { kind: "human" },
+    } as never;
+    await updateExpectedOutputsLocked(sessionId, (current) =>
+      fileAskList(
+        current,
+        withEscalationSlot(
+          current,
+          criterion,
+          "Failed twice"
+        ) as ExpectedOutput[],
+        { door: "criterion_escalation" }
+      )
+    );
+    const [row] = (
+      await q<{ expected_outputs: ExpectedOutput[] }>(
+        `select expected_outputs from focus_sessions where id = $1`,
+        [sessionId]
+      )
+    ).rows;
+    await expectOneCard(channelId, row!.expected_outputs[0]!.label);
+  });
+
+  it("post_message question + slotLabel already wrote it: no second card", async () => {
+    const { sessionId, channelId } = await seed(agentSlot());
+    await postChannelMessage({
+      channelId,
+      content: "EU or US account?",
+      userId: OWNER,
+      agentUserId: BOT,
+      role: "assistant",
+      kind: "question",
+      slotLabel: LABEL,
+    });
+    const [row] = (
+      await q<{ expected_outputs: ExpectedOutput[] }>(
+        `select expected_outputs from focus_sessions where id = $1`,
+        [sessionId]
+      )
+    ).rows;
+    // The path really handed the slot over (or this proves nothing).
+    expect(row!.expected_outputs[0]).toMatchObject({
+      owner: "human",
+      askedBy: BOT,
+    });
+    const card = await expectOneCard(channelId);
+    expect(card.content).toBe("EU or US account?");
+  });
+});
