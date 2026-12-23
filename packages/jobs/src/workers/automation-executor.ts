@@ -1780,7 +1780,7 @@ async function executeAutomationFlow(params: {
               output = {
                 status: "completed",
                 itemCount: items.length,
-                ...(declinedCount > 0 ? { declinedCount } : {}),
+                
                 bodyNodeCount: bodyNodeIds.size,
                 results: iterationResults,
               };
