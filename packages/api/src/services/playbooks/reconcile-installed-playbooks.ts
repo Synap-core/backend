@@ -212,7 +212,7 @@ export function playbookReportConverged(
   return (
     report.failed.length === 0 &&
     report.missing.length === 0 &&
-    report.results.every((r) => r.kind !== "proposed" && r.kind !== "held")
+    report.results.every((r) => r.kind !== "proposed")
   );
 }
 
