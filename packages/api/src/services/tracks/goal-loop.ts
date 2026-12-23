@@ -78,6 +78,7 @@ import {
   goalOwnerToAsk,
   loadGoalRuns,
   readEndState,
+  readAskedCriteria,
   readGoalCriteria,
   type GoalCriterion,
 } from "./goal-content.js";
@@ -199,7 +200,9 @@ export async function runGoalLoop(goalId: string): Promise<GoalLoopRunResult> {
     loadGoalWorkerAgent(track),
   ]);
   const runs = runsOf.get(track.id) ?? [];
-  const states = deriveGoalCriteria(criteria, runs, { judgeId });
+  const states = deriveGoalCriteria(readAskedCriteria(track.criteria), runs, {
+    judgeId,
+  });
   const counts = await loopProposalCounts({
     author: GOAL_LOOP_AUTHOR,
     goalId: track.id,

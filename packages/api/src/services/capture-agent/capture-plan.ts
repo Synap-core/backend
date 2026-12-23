@@ -104,6 +104,24 @@ export const CAPTURE_PLAN_KEYS = [
   "updates",
 ] as const;
 
+/** What a `create_workspace` step carries and the apply reads (`CompositeCreateWorkspaceOp`). */
+const WORKSPACE_STEP_KEYS: ReadonlySet<string> = new Set([
+  "op",
+  "ref",
+  "name",
+  "description",
+  "relationDefs",
+]);
+const RELATION_DEF_KEYS: ReadonlySet<string> = new Set([
+  "slug",
+  "displayName",
+  "inverseLabel",
+  "description",
+  "isDirectional",
+]);
+/** The `relation_defs` slug rule (`relationDefs.create`). */
+const RELATION_SLUG = /^[a-z][a-z0-9_]*$/;
+
 /** The session door's goal bound (`rest/focus-sessions.ts` `goal.max(2000)`). */
 export const PLAN_SESSION_GOAL_MAX = 2000;
 /** The project door's name bound (`projects.create` `name.max(255)`). */
@@ -1262,6 +1280,67 @@ export function validatePlanOperations(
           push(i, "a space step needs a `ref`");
         if (typeof op.name !== "string" || !op.name.trim())
           push(i, "a space step needs a `name`");
+        // The apply reads only these keys. Any other key (`purpose`,
+        // `persona`, `kinds`…) would be dropped on approval with the plan
+        // reading "valid": refuse it here, by name, instead.
+        for (const key of Object.keys(op)) {
+          if (!WORKSPACE_STEP_KEYS.has(key)) {
+            push(
+              i,
+              `a space step has no \`${key}\` (it would be dropped on approval); a space takes ${[
+                ...WORKSPACE_STEP_KEYS,
+              ]
+                .filter((k) => k !== "op")
+                .map((k) => `\`${k}\``)
+                .join(", ")}. Kinds go in \`kinds[]\` with a \`workspaceRef\``
+            );
+          }
+        }
+        if (op.description !== undefined && typeof op.description !== "string")
+          push(i, "a space's `description` is text");
+        if (op.relationDefs !== undefined) {
+          if (!Array.isArray(op.relationDefs)) {
+            push(i, "a space's `relationDefs` is a list");
+          } else {
+            const seen = new Set<string>();
+            op.relationDefs.forEach((d, n) => {
+              const at = `relationDefs[${n}]`;
+              if (!d || typeof d !== "object") {
+                push(i, `${at} must be an object`);
+                return;
+              }
+              if (typeof d.slug !== "string" || !RELATION_SLUG.test(d.slug))
+                push(i, `${at}.slug must match ${RELATION_SLUG}`);
+              else if (seen.has(d.slug))
+                push(i, `${at}.slug "${d.slug}" is declared twice`);
+              else seen.add(d.slug);
+              if (typeof d.displayName !== "string" || !d.displayName.trim())
+                push(i, `${at} needs a \`displayName\``);
+              if (
+                d.inverseLabel !== undefined &&
+                typeof d.inverseLabel !== "string"
+              )
+                push(i, `${at}.inverseLabel is text`);
+              if (
+                d.description !== undefined &&
+                typeof d.description !== "string"
+              )
+                push(i, `${at}.description is text`);
+              if (
+                d.isDirectional !== undefined &&
+                typeof d.isDirectional !== "boolean"
+              )
+                push(i, `${at}.isDirectional is true or false`);
+              for (const key of Object.keys(d)) {
+                if (!RELATION_DEF_KEYS.has(key))
+                  push(
+                    i,
+                    `${at} has no \`${key}\` (it would be dropped on approval)`
+                  );
+              }
+            });
+          }
+        }
         return;
       case "define_kind":
         if (typeof op.ref !== "string" || !op.ref)

@@ -435,8 +435,14 @@ describe("Done when", () => {
         }),
         person(JUDGE)
       )[0]!.claim!.note;
-    expect(noteOf({ sameCheck: false, checkedAs: "Coverage ≥ 50" })).toBe(
-      "Passed another check: “Coverage ≥ 50”. Accept it only if it also meets this one. 60 %"
+    expect(
+      noteOf({
+        sameCheck: false,
+        checkedAs: "threshold 50",
+        askedAs: "threshold 90",
+      })
+    ).toBe(
+      "Passed “threshold 50”, but this asks “threshold 90”. Accept it only if it also meets this one. 60 %"
     );
     expect(noteOf({ sameCheck: false, checkedAs: null })).toMatch(
       /^Passed another check than the one asked here\. 60 %$/

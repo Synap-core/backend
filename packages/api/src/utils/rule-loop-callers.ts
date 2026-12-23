@@ -137,8 +137,34 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
     // it (a retried approval finds the space its first attempt made), and
     // refused when it is anybody else's.
     workspaceCaller: {
-      create: async ({ name }) => {
+      create: async ({ name, description, relationDefs }) => {
         domainProposalId("create_workspace");
+        // The space's own relation types ride the approval of this plan: an
+        // approved plan is the governed schema change, so they are written
+        // directly. `repo.create` updates a slug already there, so a retried
+        // approval converges.
+        const writeRelationDefs = async (spaceId: string) => {
+          if (!relationDefs?.length) return;
+          const { RelationDefRepository } = await import("@synap/database");
+          const repo = new RelationDefRepository(
+            database as ConstructorParameters<typeof RelationDefRepository>[0]
+          );
+          for (const d of relationDefs) {
+            await repo.create({
+              slug: d.slug,
+              displayName: d.displayName,
+              ...(d.description ? { description: d.description } : {}),
+              workspaceId: spaceId,
+              userId,
+              ...(d.inverseLabel
+                ? { uiHints: { inverseLabel: d.inverseLabel } }
+                : {}),
+              ...(d.isDirectional !== undefined
+                ? { isDirectional: d.isDirectional }
+                : {}),
+            });
+          }
+        };
         const { findWorkspaceIdentityConflict, getWorkspaceMembership } =
           await import("@synap/database");
         const held = await findWorkspaceIdentityConflict(
@@ -157,6 +183,7 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
               message: `create_workspace "${name}": a space of this name already exists and is not yours`,
             });
           }
+          await writeRelationDefs(held.existingWorkspaceId);
           return { id: held.existingWorkspaceId, linked: true };
         }
         const { workspacesRouter } = await import("../routers/workspaces.js");
@@ -166,13 +193,14 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
             authenticated: true as const,
             userId,
           } as unknown as Parameters<typeof workspacesRouter.createCaller>[0])
-          .create({ name });
+          .create({ name, ...(description ? { description } : {}) });
         if (out.status !== "created") {
           throw new TRPCError({
             code: "INTERNAL_SERVER_ERROR",
             message: `create_workspace "${name}" did not apply (${out.status})`,
           });
         }
+        await writeRelationDefs(out.workspaceId);
         return { id: out.workspaceId, linked: false };
       },
     },

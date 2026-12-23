@@ -5,8 +5,9 @@
 -- grade, so without this an old pass of an easier check counted for the new
 -- one, on the session and on its goal.
 --
--- Additive, nullable, no backfill: a row made before reads as the criterion
--- its session carries today, as it did. A rollback onto the previous release
--- ignores the column.
+-- Additive, nullable, no backfill: a row made before counts as it always did,
+-- so a goal already met stays met. A rollback onto the previous release
+-- ignores the column. Safe in any order: the runner applies every file not yet
+-- recorded by name, and no other pending migration touches this table.
 
 ALTER TABLE "session_evaluations" ADD COLUMN IF NOT EXISTS "criterion" jsonb;

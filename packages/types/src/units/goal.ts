@@ -250,6 +250,71 @@ export function sameCriterionCheck(
   );
 }
 
+/** `minCount` / `min_count` → "min count": a check's own names, in words. */
+const fieldWords = (name: string): string =>
+  name
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .toLowerCase();
+
+/** Who or what makes each kind of check, in words. */
+const CHECKED_BY: Record<string, string> = {
+  human: "a person",
+  judge: "an AI judge",
+  capability: "a measure",
+};
+
+/** A check's settings as `path → value`, params flattened. */
+function checkSettings(
+  key: string,
+  check: CriterionCheckContract["check"]
+): Map<string, string> {
+  const out = new Map<string, string>([
+    ["checked by", CHECKED_BY[check.kind] ?? check.kind],
+  ]);
+  if (check.capability) out.set("capability", check.capability);
+  if (check.kind === "evidence") out.set("evidence", check.evidenceKey || key);
+  const walk = (value: unknown, path: string[]) => {
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      for (const [k, v] of Object.entries(value)) walk(v, [...path, k]);
+    } else if (value !== undefined) {
+      out.set(
+        path.map(fieldWords).join(" "),
+        typeof value === "string" ? value : JSON.stringify(value)
+      );
+    }
+  };
+  for (const [k, v] of Object.entries(check.params ?? {})) walk(v, [k]);
+  return out;
+}
+
+/**
+ * WHAT DIFFERS between the check a criterion asks and the one a run made, each
+ * in its own words: the statements when they are not the same, and only the
+ * settings that are not ("threshold 90" against "threshold 50"). Both empty
+ * exactly when `sameCriterionCheck`.
+ */
+export function criterionCheckDifference(
+  key: string,
+  asked: CriterionCheckContract,
+  checked: CriterionCheckContract
+): { asked: string; checked: string } {
+  const a: string[] = [];
+  const b: string[] = [];
+  if (asked.statement.trim() !== checked.statement.trim()) {
+    a.push(asked.statement.trim());
+    b.push(checked.statement.trim());
+  }
+  const from = checkSettings(key, asked.check);
+  const to = checkSettings(key, checked.check);
+  for (const name of new Set([...from.keys(), ...to.keys()])) {
+    if (from.get(name) === to.get(name)) continue;
+    a.push(from.has(name) ? `${name} ${from.get(name)}` : `no ${name}`);
+    b.push(to.has(name) ? `${name} ${to.get(name)}` : `no ${name}`);
+  }
+  return { asked: a.join(", "), checked: b.join(", ") };
+}
+
 // ── R2: acceptance ─────────────────────────────────────────────────────────
 
 /**
@@ -422,9 +487,11 @@ export interface GoalEvaluationRowLike extends EvaluationRowLike {
   rationale?: string | null;
   /**
    * What this grade was made against (the run's criterion when it was graded).
-   * Absent or `null` = not known, which never counts as the goal's own check.
+   * `"unrecorded"` = graded before grades kept it: it counts as it always did,
+   * so a goal already met stays met, until the criterion is changed
+   * (`askedSince`). Absent or `null` = not known, never the goal's own check.
    */
-  checkedAs?: CriterionCheckContract | null;
+  checkedAs?: CriterionCheckContract | "unrecorded" | null;
 }
 
 /** One run (session) filed into the goal, as the derivation reads it. */
@@ -459,8 +526,12 @@ export interface GoalCriterionClaimFacts {
   evaluatorKind: EvaluatorKind;
   /** The pass is of the check the goal asks now. `false` = the judge decides. */
   sameCheck: boolean;
-  /** What the run checked instead, when it was not the goal's check (`null` when unknown). */
+  /**
+   * What the run checked where it differs from what is asked, and what is asked
+   * there (`criterionCheckDifference`). `null` = the same check, or not known.
+   */
   checkedAs: string | null;
+  askedAs: string | null;
   /** The check's own words (its rationale). */
   note: string | null;
   /** ISO-8601. */
@@ -485,8 +556,13 @@ export interface GoalCriterionClaim {
    * now, so the pass waits on the judge. Absent from an older pod.
    */
   sameCheck?: boolean;
-  /** What the run checked instead (`null` = same check, not known, or withheld). */
+  /**
+   * Where the two differ: what the run checked ("threshold 50"), and what this
+   * criterion asks there ("threshold 90"). `null` = same check, not known, or
+   * withheld.
+   */
   checkedAs?: string | null;
+  askedAs?: string | null;
   /** ISO-8601. */
   at: string;
 }
@@ -580,11 +656,20 @@ function ms(at: Date | string): number {
   return Number.isNaN(t) ? 0 : t;
 }
 
+/** A goal criterion, as its grades are read against it. */
+type AskedCriterion = { key: string } & CriterionCheckContract & {
+    /**
+     * When its statement or check was last CHANGED (ISO-8601), if it was since
+     * grades keep what they graded: an older grade is of the former one.
+     */
+    askedSince?: string | null;
+  };
+
 /** Was this row graded against what the goal's criterion asks now? */
-function gradedAsAsked(
-  c: { key: string } & CriterionCheckContract,
-  row: GoalEvaluationRowLike
-): boolean {
+function gradedAsAsked(c: AskedCriterion, row: GoalEvaluationRowLike): boolean {
+  if (row.checkedAs === "unrecorded") {
+    return !c.askedSince || ms(row.createdAt) >= ms(c.askedSince);
+  }
   return !!row.checkedAs && sameCriterionCheck(c.key, c, row.checkedAs);
 }
 
@@ -594,7 +679,7 @@ function gradedAsAsked(
  * the goal's own — it adds nothing to it, so a met criterion stays met.
  */
 function currentGrade<T extends GoalEvaluationRowLike>(
-  c: { key: string } & CriterionCheckContract,
+  c: AskedCriterion,
   rows: readonly T[]
 ): T | null {
   const latest = latestEvaluationPerCriterion(rows)[0] ?? null;
@@ -615,6 +700,12 @@ export interface GoalDerivationContext {
    * an acceptance nobody gave.
    */
   judgeId: string | null;
+  /**
+   * An OPERATION's current period (R6): it is judged again every period, so an
+   * acceptance from before it does not speak for a new pass of another check.
+   * Absent = not an operation: an acceptance stands until the work regresses.
+   */
+  periodFrom?: Date;
 }
 
 /**
@@ -630,7 +721,7 @@ export interface GoalDerivationContext {
 export function deriveGoalCriteria(
   criteria: ReadonlyArray<
     GoalCriterionLike &
-      CriterionCheckContract & { acceptance?: GoalCriterionAcceptance | null }
+      AskedCriterion & { acceptance?: GoalCriterionAcceptance | null }
   >,
   runs: readonly GoalRunFacts[],
   ctx: GoalDerivationContext
@@ -644,6 +735,10 @@ export function deriveGoalCriteria(
     );
     const current = currentGrade(c, rows);
     const sameCheck = current !== null && gradedAsAsked(c, current);
+    const differs =
+      current?.checkedAs && current.checkedAs !== "unrecorded" && !sameCheck
+        ? criterionCheckDifference(c.key, c, current.checkedAs)
+        : null;
     const meaning = criterionMeaning(c);
     const measured = [...rows]
       .filter(
@@ -667,9 +762,8 @@ export function deriveGoalCriteria(
             evaluationId: current.id ?? null,
             evaluatorKind: current.evaluatorKind,
             sameCheck,
-            checkedAs: sameCheck
-              ? null
-              : (current.checkedAs?.statement.trim() ?? null),
+            checkedAs: differs?.checked ?? null,
+            askedAs: differs?.asked ?? null,
             note: current.rationale?.trim() || null,
             at: new Date(ms(current.createdAt)).toISOString(),
           }
@@ -699,7 +793,15 @@ export function deriveGoalCriteria(
         current !== null &&
         current.verdict !== "pass" &&
         ms(current.createdAt) > decidedAt;
-      if (!regressed) {
+      // An operation's new period: last week's yes was not about this pass.
+      const periodFrom = ctx.periodFrom?.getTime() ?? null;
+      const claimedAgain =
+        periodFrom !== null &&
+        decidedAt < periodFrom &&
+        current?.verdict === "pass" &&
+        !sameCheck &&
+        ms(current.createdAt) >= periodFrom;
+      if (!regressed && !claimedAgain) {
         return { ...base, mark: "met", acceptanceState: "accepted" };
       }
     } else if (decision) {
@@ -787,8 +889,10 @@ export function goalClaimedKeys(
  * grades IN the period (no new store): every one passing → `met`; one failing
  * → `not_met`; else (one not graded this period, or no required criterion)
  * `unmeasured`. The run's grade counts as it stands — a period is assessed,
- * never a claim waiting on the judge — but only a grade of the check the goal
- * asks now: a pass of another one leaves it `unmeasured`.
+ * never a claim waiting on the judge — when it is of the check the goal asks
+ * now. A pass of ANOTHER check counts once the goal's judge says so in the
+ * same period: their own grade, or their acceptance; until then the criterion
+ * is `unmeasured`.
  */
 export const OPERATION_PERIOD_MARKS = ["met", "not_met", "unmeasured"] as const;
 export type OperationPeriodMark = (typeof OPERATION_PERIOD_MARKS)[number];
@@ -813,10 +917,12 @@ export function operationWeekStart(now: Date): Date {
 
 export function operationPeriodReading(
   criteria: ReadonlyArray<
-    Pick<GoalCriterionLike, "key" | "required"> & CriterionCheckContract
+    Pick<GoalCriterionLike, "required"> &
+      AskedCriterion & { acceptance?: GoalCriterionAcceptance | null }
   >,
   runs: readonly GoalRunFacts[],
-  period: { from: Date; to: Date }
+  period: { from: Date; to: Date },
+  ctx: Pick<GoalDerivationContext, "judgeId">
 ): OperationPeriodReading {
   const from = period.from.getTime();
   const to = period.to.getTime();
@@ -833,11 +939,24 @@ export function operationPeriodReading(
         })
       );
     const current = currentGrade(c, rows);
+    const decision = c.acceptance ?? null;
+    const decidedAt = decision ? ms(decision.at) : 0;
+    // The judge's yes of this period: it stands until the work fails after it.
+    const accepted =
+      decision?.decision === "accepted" && decidedAt >= from && decidedAt < to;
+    const failed =
+      current?.verdict === "fail" &&
+      !(accepted && ms(current.createdAt) <= decidedAt);
+    const passed =
+      accepted ||
+      (current?.verdict === "pass" &&
+        (gradedAsAsked(c, current) ||
+          (current.evaluatorKind === "human" &&
+            ctx.judgeId !== null &&
+            current.evaluatorId === ctx.judgeId)));
     // `unmeasured` is not a fail (the session rule, `computeSessionVerdict`).
-    if (current?.verdict === "fail") failing = true;
-    else if (current?.verdict !== "pass" || !gradedAsAsked(c, current)) {
-      unmeasured = true;
-    }
+    if (failed) failing = true;
+    else if (!passed) unmeasured = true;
   }
   return {
     from: period.from.toISOString(),

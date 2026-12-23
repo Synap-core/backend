@@ -15,6 +15,7 @@ import { trpc } from "../../../../lib/trpc";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { formatRelative, formatTimestamp } from "../../../../lib/format";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
+import { AdvancedPanel } from "../../../_lib/object/advanced-panel";
 import { FactsGrid } from "../../../_lib/object/facts-grid";
 import { DetailDrawer } from "../../components/detail-drawer";
 import { StopNote } from "../../components/stop-note";
@@ -113,7 +114,6 @@ export function SourceConfigDrawer({
                     },
                   ]
                 : []),
-              { label: t("fact.id"), value: row.id, mono: true },
             ]}
           />
           {row.description ? (
@@ -165,6 +165,8 @@ export function SourceConfigDrawer({
           </SectionCard>
 
           <StopNote icon={Plug} title={t("edit.title")} body={t("edit.body")} />
+
+          <AdvancedPanel ids={[{ label: t("fact.id"), value: row.id }]} />
         </div>
       ) : null}
     </DetailDrawer>

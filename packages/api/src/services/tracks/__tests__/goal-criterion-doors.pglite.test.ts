@@ -56,6 +56,9 @@ vi.mock("@synap/database", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   db: await h.init(),
   getDb: async () => h.init(),
+  EventRepository: class {
+    async append() {}
+  },
 }));
 vi.mock("../../../utils/permission-check.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -110,9 +113,10 @@ import {
   loadGoalRuns,
   loadGoalRunsForRead,
   loadTrackGoalFacts,
-  readGoalCriteria,
+  readAskedCriteria,
 } from "../goal-content.js";
 import { runGoalLoop } from "../goal-loop.js";
+import { acceptGoalCriterion, setTrackDirection } from "../tracks-service.js";
 import { trackHandlers } from "../../../routers/mcp/handlers/track.js";
 
 /** Owner of the goals (so their judge) and of every session here. */
@@ -144,12 +148,12 @@ const q = <T>(sql: string, params?: unknown[]) =>
 
 async function goal(
   criteria: unknown[] = [cov(90), DOCS],
-  extra: { playbookId?: string; loop?: unknown } = {}
+  extra: { playbookId?: string; loop?: unknown; workKind?: string } = {}
 ): Promise<string> {
   const id = randomUUID();
   await q(
-    `insert into project_tracks (id, project_id, user_id, name, definition_snapshot, method_version, status, criteria, playbook_id, loop, params, stage_history, metadata, created_at, updated_at)
-     values ($1, $2, $3, $4, '{}'::jsonb, '1', 'active', $5::jsonb, $6, $7::jsonb, '{}'::jsonb, '[]'::jsonb, '{}'::jsonb, now(), now())`,
+    `insert into project_tracks (id, project_id, user_id, name, definition_snapshot, method_version, status, criteria, playbook_id, loop, work_kind, params, stage_history, metadata, created_at, updated_at)
+     values ($1, $2, $3, $4, '{}'::jsonb, '1', 'active', $5::jsonb, $6, $7::jsonb, $8, '{}'::jsonb, '[]'::jsonb, '{}'::jsonb, now(), now())`,
     [
       id,
       PROJECT,
@@ -158,6 +162,7 @@ async function goal(
       JSON.stringify(criteria),
       extra.playbookId ?? null,
       extra.loop ? JSON.stringify(extra.loop) : null,
+      extra.workKind ?? null,
     ]
   );
   return id;
@@ -199,6 +204,55 @@ const criteriaOf = async (id: string) =>
 const criterionOf = async (id: string, key: string) =>
   (await criteriaOf(id)).find((c) => c.key === key);
 
+/** The goal as its page reads it. */
+const viewOf = async (trackId: string) =>
+  (
+    await loadTrackGoalFacts(
+      (
+        await q(
+          `select id, user_id as "userId", criteria, work_kind as "workKind" from project_tracks where id = $1`,
+          [trackId]
+        )
+      ).rows as never,
+      USER
+    )
+  ).get(trackId)!;
+
+const accept = (trackId: string) =>
+  acceptGoalCriterion({
+    trackId,
+    criterionKey: "cov",
+    decision: "accepted",
+    actor: { userId: USER },
+  });
+
+/** Every grade and decision so far, moved a week back. */
+const aWeekLater = async (trackId: string) => {
+  await q(
+    `update session_evaluations set created_at = created_at - interval '7 days' where session_id in (select id from focus_sessions where track_id = $1)`,
+    [trackId]
+  );
+  const { rows } = await q<{ criteria: Array<Record<string, unknown>> }>(
+    `select criteria from project_tracks where id = $1`,
+    [trackId]
+  );
+  await askNow(
+    trackId,
+    rows[0]!.criteria.map((c) => {
+      const a = c.acceptance as { at: string } | undefined;
+      return a
+        ? {
+            ...c,
+            acceptance: {
+              ...a,
+              at: new Date(Date.parse(a.at) - 7 * 86_400_000).toISOString(),
+            },
+          }
+        : c;
+    })
+  );
+};
+
 /** The marks by BOTH reads (the list's bounded one, the loop's whole one). */
 async function marks(trackId: string): Promise<Record<string, string>> {
   const { rows } = await q<{ id: string; criteria: unknown }>(
@@ -208,7 +262,7 @@ async function marks(trackId: string): Promise<Record<string, string>> {
   const read = async (load: typeof loadGoalRuns | typeof loadGoalRunsForRead) =>
     Object.fromEntries(
       deriveGoalCriteria(
-        readGoalCriteria(rows[0]!.criteria),
+        readAskedCriteria(rows[0]!.criteria),
         (await load(rows as never)).runsOf.get(trackId) ?? [],
         { judgeId: USER }
       ).map((s) => [s.key, s.mark])
@@ -295,21 +349,15 @@ describe("a pass meets the goal by itself only against the goal's own check", ()
     await grade(run.session.id, "pass");
     expect((await marks(trackId)).cov).toBe("claimed");
     // The judge is told what was checked instead.
-    const view = (
-      await loadTrackGoalFacts(
-        (
-          await q(
-            `select id, user_id as "userId", criteria, work_kind as "workKind" from project_tracks where id = $1`,
-            [trackId]
-          )
-        ).rows as never,
-        USER
-      )
-    ).get(trackId)!;
+    const view = await viewOf(trackId);
     expect(view.criteria.find((c) => c.key === "cov")!.claim).toMatchObject({
       sameCheck: false,
-      checkedAs: "Enough companies",
+      checkedAs: "threshold 50",
+      askedAs: "threshold 90",
     });
+    // ...and may accept it all the same: met, by their word.
+    expect((await accept(trackId)).status).toBe("updated");
+    expect((await marks(trackId)).cov).toBe("met");
 
     // CONTROL: the same check as the goal's meets it.
     const other = await goal();
@@ -360,15 +408,63 @@ describe("a pass meets the goal by itself only against the goal's own check", ()
     expect((await marks(trackId)).cov).toBe("met");
   });
 
-  it("a grade from before 0571 reads as the check its session carries", async () => {
-    const trackId = await goal();
+  it("a goal met by a grade older than the record stays met, whatever its words were changed to before", async () => {
+    const trackId = await goal([cov(50)]);
     const { session } = await start({ trackId, goalCriterionKeys: ["cov"] });
     await grade(session.id, "pass");
+    // As a pod is at the upgrade: the grade kept nothing, and the goal's words
+    // had been changed since, when nothing recorded that either.
     await q(
       `update session_evaluations set criterion = null where session_id = $1`,
       [session.id]
     );
+    await askNow(trackId, [{ ...cov(90), statement: "Enough big companies" }]);
     expect((await marks(trackId)).cov).toBe("met");
+
+    // Changed from now on, the old grade is of the former criterion.
+    await setTrackDirection({
+      trackId,
+      criteria: [cov(95), DOCS],
+      actor: { userId: USER },
+    });
+    expect((await marks(trackId)).cov).toBe("claimed");
+    // The stamp is the pod's own: no view hands it to a client to send back.
+    expect((await viewOf(trackId)).criteria[0]).not.toHaveProperty(
+      "askedSince"
+    );
+  });
+});
+
+describe("an operation is judged again every week", () => {
+  it("another check counts once its judge accepts it, this week and the next", async () => {
+    const trackId = await goal([cov(90)], { workKind: "operation" });
+    const week = async () => {
+      const v = await viewOf(trackId);
+      return [v.periodReading!.mark, v.criteria[0]!.mark];
+    };
+    const run = async () => {
+      const { session, goalCriteria } = await start({
+        trackId,
+        criteria: [cov(50) as SessionCriterion],
+        forceCreate: true,
+      });
+      // What the start promises is what then happens.
+      expect(goalCriteria).toMatch(/a claim the goal's judge decides/);
+      await grade(session.id, "pass");
+    };
+    await run();
+    expect(await week()).toEqual(["unmeasured", "claimed"]);
+    expect((await accept(trackId)).status).toBe("updated");
+    expect(await week()).toEqual(["met", "met"]);
+    // Nothing waits: the same yes again changes nothing.
+    expect((await accept(trackId)).status).toBe("unchanged");
+
+    await aWeekLater(trackId);
+    expect(await week()).toEqual(["unmeasured", "met"]);
+    await run();
+    expect(await week()).toEqual(["unmeasured", "claimed"]);
+    expect((await accept(trackId)).status).toBe("updated");
+    expect(await week()).toEqual(["met", "met"]);
   });
 });
 
@@ -388,18 +484,7 @@ describe("a session moved to another goal", () => {
     });
     expect((await marks(to)).cov).toBe("not_started");
     // ...nor for who works it.
-    const facts = async () =>
-      (
-        await loadTrackGoalFacts(
-          (
-            await q(
-              `select id, user_id as "userId", criteria, work_kind as "workKind" from project_tracks where id = $1`,
-              [to]
-            )
-          ).rows as never,
-          USER
-        )
-      ).get(to)!.criteria[0]!;
+    const facts = async () => (await viewOf(to)).criteria[0]!;
     expect((await facts()).servedBy).toEqual([]);
 
     await updateFocusSession({
@@ -576,6 +661,25 @@ describe("a goal check that did not pass is not closed in silence", () => {
       `The goal's criteria this session was started for did not pass: "Enough companies" (failed); "It is documented" (not checked).`,
     ]);
     expect(await marks(trackId)).toEqual({ cov: "not_met", docs: "not_met" });
+  });
+
+  it("tRPC update that also closes keeps the criteria it sends, and says what did not pass", async () => {
+    const trackId = await goal();
+    const { session } = await start({ trackId });
+    const row = (await focusSessionsRouter
+      .createCaller({ userId: USER, authenticated: true } as never)
+      .update({
+        id: session.id,
+        status: "closed",
+        goalCriterionKeys: ["cov"],
+      })) as { status: string; warnings?: string[] };
+    expect(row.status).toBe("closed");
+    expect(await criterionOf(session.id, "cov")).toMatchObject({
+      fromGoal: trackId,
+    });
+    expect(row.warnings).toEqual([
+      `The goal's criterion this session was started for did not pass: "Enough companies" (not checked).`,
+    ]);
   });
 
   it("CONTROL: passed, the close says nothing", async () => {
