@@ -111,7 +111,11 @@ const template = (
   packageDefinition: { playbooks: [] },
 });
 
-async function space(packageSlug: string, subtype: string): Promise<string> {
+async function space(
+  packageSlug: string,
+  subtype: string,
+  visibility: string | null = "private"
+): Promise<string> {
   const id = randomUUID();
   await q(
     `insert into workspaces (id, name, owner_id, package_slug, settings) values ($1,$2,$3,$4,$5::jsonb)`,
@@ -123,7 +127,7 @@ async function space(packageSlug: string, subtype: string): Promise<string> {
       JSON.stringify({
         packageSlug,
         workspaceSubtype: subtype,
-        workspaceVisibility: "private",
+        ...(visibility ? { workspaceVisibility: visibility } : {}),
       }),
     ]
   );
@@ -144,6 +148,7 @@ const settingsOf = async (id: string) =>
 
 let attached: string;
 let normal: string;
+let unset: string;
 
 beforeAll(async () => {
   await h.clientPgModule();
@@ -161,9 +166,19 @@ beforeAll(async () => {
       "pipeline_deal",
       "Pipeline"
     ),
+    research: {
+      ...template([], "question", "Questions"),
+      workspaceDefinition: {
+        workspaceName: "Template",
+        workspaceSubtype: "research",
+        workspaceVisibility: "pod_visible",
+        profiles: [],
+      },
+    },
   };
   attached = await space("networking", "my-network");
   normal = await space("crm", "old-crm");
+  unset = await space("research", "old-research", null);
   await reconcileWorkspacesToTemplates();
 }, 120_000);
 
@@ -185,10 +200,16 @@ describe("boot pass: a space whose own template is an overlay", () => {
     ).toEqual([{ name: "Circles" }]);
   });
 
-  it("a normal template still converges its subtype and visibility", async () => {
+  it("a normal template still converges its subtype, never who can see the space", async () => {
     expect(await settingsOf(normal)).toMatchObject({
       workspaceSubtype: "crm",
-      workspaceVisibility: "pod_visible",
+      workspaceVisibility: "private",
     });
+  });
+
+  it("a space with no stored visibility keeps none: a start does not choose one", async () => {
+    const settings = await settingsOf(unset);
+    expect(settings.workspaceSubtype).toBe("research");
+    expect(settings).not.toHaveProperty("workspaceVisibility");
   });
 });

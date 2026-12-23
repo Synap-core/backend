@@ -65,18 +65,22 @@ import {
 import {
   applyInput,
   catalogDefinitionRefusalOf,
+  type ChoiceId,
+  type Decision,
   decisionOf,
   fieldMark,
   groupMark,
+  hasNews,
+  editsOf,
+  initialAccepted,
   initialChoices,
   isWholePackage,
   nextAfter,
   queuePosition,
+  readableVersion,
   recommendedChoice,
   stateCounts,
   updateFailureOf,
-  type ChoiceId,
-  type Decision,
 } from "../_lib/updates-model";
 import {
   useApplyPackageUpdate,
@@ -201,10 +205,15 @@ function ReviewUpdate({
     initialChoices(plan)
   );
   const [edits, setEdits] = useState<Record<string, string>>({});
-  // The changes to records the person ticked, by id (`acceptDataChanges`).
-  const [accepted, setAccepted] = useState<ReadonlySet<string>>(new Set());
+  // What the person ticked, by id: changes to records (`acceptDataChanges`)
+  // and to what a space already holds (`acceptItems`).
+  const [accepted, setAccepted] = useState<ReadonlySet<string>>(() =>
+    initialAccepted(plan)
+  );
   const [outcome, setOutcome] = useState<Outcome>({ kind: "editing" });
-  const [step, setStep] = useState<Exclude<UpdateStepKey, "updated">>("news");
+  const [step, setStep] = useState<Exclude<UpdateStepKey, "updated">>(
+    hasNews(plan) ? "news" : "reviewUpdate"
+  );
   const [stopping, setStopping] = useState(false);
   const apply = useApplyPackageUpdate();
   const detach = useDetachPackage();
@@ -260,9 +269,7 @@ function ReviewUpdate({
       </span>
     ),
     title: plan.name,
-    summary: finished
-      ? null
-      : reviewSummary(t, group, kindWord, isWholePackage(plan)),
+    summary: finished ? null : reviewSummary(t, group, kindWord, plan),
     breadcrumb: [
       { label: navLabel("marketplace"), href: navHref("marketplace") },
       { label: t("review.trail"), href: UPDATES_HREF },
@@ -271,11 +278,15 @@ function ReviewUpdate({
     primaryAction: queue && <Queue queue={queue} />,
   };
 
+  const from = readableVersion(plan.installedVersion);
+  const to = readableVersion(plan.latestVersion);
+  const versions = from && to ? { from, to } : null;
   const at: UpdateStepKey = finished ? "updated" : step;
   const steps = updateSteps(tf, {
     at,
-    from: plan.installedVersion ?? null,
-    to: plan.latestVersion ?? null,
+    from: versions?.from ?? null,
+    to: versions?.to ?? null,
+    news: hasNews(plan),
   });
   const STEP_LABEL = {
     news: tf("step.news"),
@@ -358,23 +369,25 @@ function ReviewUpdate({
     return frame(
       <>
         {conflict}
-        <section className="flex flex-wrap items-center gap-2 rounded-lg bg-foreground/[0.02] px-4 py-3 ring-1 ring-inset ring-foreground/10">
-          {stateCounts(plan.counts).map(({ state, count }) => (
-            <UpdateMark
-              key={state}
-              mark={fieldMark(state)}
-              label={stateCountLabel(t, state, count)}
-            />
-          ))}
-          {plan.installedVersion && plan.latestVersion && (
-            <span className="text-[12px] text-foreground/65 sm:ml-auto">
-              {t("review.version")}{" "}
-              <span className="font-mono">
-                {plan.installedVersion} → {plan.latestVersion}
+        {(stateCounts(plan.counts).length > 0 || versions) && (
+          <section className="flex flex-wrap items-center gap-2 rounded-lg bg-foreground/[0.02] px-4 py-3 ring-1 ring-inset ring-foreground/10">
+            {stateCounts(plan.counts).map(({ state, count }) => (
+              <UpdateMark
+                key={state}
+                mark={fieldMark(state)}
+                label={stateCountLabel(t, state, count)}
+              />
+            ))}
+            {versions && (
+              <span className="text-[12px] text-foreground/65 sm:ml-auto">
+                {t("review.version")}{" "}
+                <span className="font-mono">
+                  {versions.from} → {versions.to}
+                </span>
               </span>
-            </span>
-          )}
-        </section>
+            )}
+          </section>
+        )}
         {/* The catalog's own notes on what this version brings. */}
         <UpdateNotes notes={plan.notes} />
         {sameRest > 0 && (
@@ -405,6 +418,25 @@ function ReviewUpdate({
 
       {/* A capability's update, said as actions, and what it can break. */}
       {plan.actions && <ActionChanges t={t} actions={plan.actions} />}
+
+      {/* A space's update: what it adds, renames and keeps, before it runs. */}
+      {plan.spaces?.map((space) => (
+        <SpaceChanges
+          key={space.workspaceId}
+          t={t}
+          space={space}
+          ticked={accepted}
+          disabled={busy}
+          onTick={(id, on) =>
+            setAccepted((prev) => {
+              const next = new Set(prev);
+              if (on) next.add(id);
+              else next.delete(id);
+              return next;
+            })
+          }
+        />
+      ))}
 
       {/* The change: each changed field, with its choice. */}
       {plan.rows.map((row) => {
@@ -547,16 +579,19 @@ function ReviewUpdate({
           {isWholePackage(plan) ? (
             <>
               <li>
-                {t("after.package.add", { kind: kindWord.toLowerCase() })}
+                {t("after.package.add", {
+                  kind: kindWord.toLowerCase(),
+                  edits: editsOf(plan),
+                })}
               </li>
               <li>{t("after.package.stamp")}</li>
               {/* A renderer bundle keeps the version it replaces on the pod. */}
               <li>
-                {t(
-                  plan.kind === "renderer-bundle"
-                    ? "after.undo"
-                    : "after.package.noUndo"
-                )}
+                {plan.kind === "renderer-bundle"
+                  ? t("after.undo")
+                  : t("after.package.noUndo", {
+                      edits: editsOf(plan),
+                    })}
               </li>
             </>
           ) : (
@@ -692,11 +727,14 @@ function reviewSummary(
   t: TFunction<typeof en>,
   group: ReturnType<typeof summaryMark>["group"],
   kind: string,
-  whole: boolean
+  plan: PackageUpdatePlan
 ): string {
   const k = kind.toLowerCase();
-  if (whole && group !== "consent" && group !== "approval") {
-    return t("review.summary.package", { kind: k });
+  if (isWholePackage(plan) && group !== "consent" && group !== "approval") {
+    return t("review.summary.package", {
+      kind: k,
+      edits: editsOf(plan),
+    });
   }
   switch (group) {
     case "choice":
@@ -812,7 +850,12 @@ function DecisionBar({
         : decision.blocked === "records"
           ? t("bar.records")
           : isWholePackage(plan)
-            ? t("bar.package")
+            ? t(
+                plan.spaces?.some((s) => s.choices?.length)
+                  ? "bar.ticked"
+                  : "bar.package",
+                { edits: editsOf(plan) }
+              )
             : [
                 decision.primary === "keep"
                   ? t("bar.nothing")
@@ -884,6 +927,71 @@ function DecisionBar({
   );
 }
 
+/** The pod's own lines for one space (`PackageUpdatePlan.spaces`). */
+function SpaceChanges({
+  t,
+  space,
+  ticked,
+  disabled,
+  onTick,
+}: {
+  t: TFunction<typeof en>;
+  space: NonNullable<PackageUpdatePlan["spaces"]>[number];
+  ticked: ReadonlySet<string>;
+  disabled: boolean;
+  onTick: (id: string, on: boolean) => void;
+}) {
+  return (
+    <section className="flex flex-col gap-2" data-space-changes>
+      <h3 className="type-row-title font-medium tracking-tight text-foreground">
+        {t("space.title", { name: space.name })}
+      </h3>
+      <dl className="flex flex-col gap-3 rounded-lg bg-foreground/[0.02] p-4 ring-1 ring-inset ring-foreground/10">
+        {space.changes.map((change) => (
+          <div key={change.path} className="flex flex-col gap-0.5">
+            <dt className="type-meta text-foreground/65">{change.label}</dt>
+            {(Array.isArray(change.after) ? change.after : [change.after]).map(
+              (line) => (
+                <dd key={String(line)} className="type-caption text-foreground">
+                  {String(line)}
+                </dd>
+              )
+            )}
+          </div>
+        ))}
+      </dl>
+      {space.choices && space.choices.length > 0 && (
+        <fieldset className="flex flex-col gap-1.5" disabled={disabled}>
+          <legend className="pb-1 type-meta text-foreground/75">
+            {t("space.choices")}
+          </legend>
+          {space.choices.map((choice) => (
+            <label
+              key={choice.id}
+              className="flex w-fit items-start gap-2 type-caption text-foreground"
+            >
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={ticked.has(choice.id)}
+                onChange={(e) => onTick(choice.id, e.target.checked)}
+              />
+              <span className="flex flex-col">
+                {choice.label}
+                {choice.note && (
+                  <span className="type-meta text-foreground/65">
+                    {choice.note}
+                  </span>
+                )}
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      )}
+    </section>
+  );
+}
+
 /** After the decision: what happened, Undo, and where to go next. */
 function Receipt({
   plan,
@@ -940,7 +1048,9 @@ function Receipt({
       version: r?.toVersion ?? plan.latestVersion ?? "",
     });
     detail = isWholePackage(plan)
-      ? [t("receipt.package"), outcome.result.warning].filter(Boolean).join(" ")
+      ? [t("receipt.package", { edits: editsOf(plan) }), outcome.result.warning]
+          .filter(Boolean)
+          .join(" ")
       : outcome.changedNothing || changed.length === 0
         ? t("receipt.nothing")
         : t("receipt.changed", { fields: changed.join(", ") });

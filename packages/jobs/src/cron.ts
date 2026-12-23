@@ -107,6 +107,11 @@ import {
 import { HOLD_RESUME_QUEUE } from "./workers/hold-resume.js";
 import { WAITS_QUEUE, WAITS_TICK_CRON } from "./workers/waits.js";
 import {
+  NEEDS_YOU_PROJECTION_QUEUE,
+  NEEDS_YOU_SHADOW_CRON,
+  NEEDS_YOU_SHADOW_TICK,
+} from "./workers/needs-you-projection.js";
+import {
   STATUS_WATCHER_QUEUE,
   STATUS_WATCHER_CRON,
 } from "./workers/status-watcher-cron.js";
@@ -430,6 +435,24 @@ export async function registerCronSchedules(): Promise<void> {
   await scheduleSafe(boss, WAITS_QUEUE, WAITS_TICK_CRON, {});
   logger.info("Registered cron: waits (the one sweeper, every 5 minutes)");
   await sendSafe(boss, WAITS_QUEUE, { backfill: true });
+
+  // Needs-you shadow (every 5 minutes, one at a time): while the pod setting
+  // `needsYouProjection` is on, backfill once, then sweep the sessions that
+  // move without a fact and compare the table with today's read. Off: one
+  // settings read.
+  await scheduleSafe(
+    boss,
+    NEEDS_YOU_PROJECTION_QUEUE,
+    NEEDS_YOU_SHADOW_CRON,
+    NEEDS_YOU_SHADOW_TICK,
+    {
+      singletonKey: "needs-you-shadow-tick",
+      singletonSeconds: 300,
+      // The one-time backfill walks every session.
+      expireInMinutes: 60,
+    }
+  );
+  logger.info("Registered cron: needs-you-shadow (every 5min)");
 
   // Status watcher (hourly — what is late, close to its date, stuck in its
   // step, or paused past its review date is raised once per episode, and its

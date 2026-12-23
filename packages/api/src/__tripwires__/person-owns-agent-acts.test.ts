@@ -90,6 +90,9 @@ const AGENT_COLUMN_NOT_OWNER_ACTOR = new Map<string, string>([
   ["compute_leases", "requester: user_id is the identity the start ran as"],
   ["box_runs", "requester: user_id is the person, the agent asked"],
   ["session_runners", "requester: user_id is the session owner"],
+  // 0572: the agent whose run was refused. The row is state of that session,
+  // whose person is `focus_sessions.user_id`; the agent owns nothing.
+  ["session_blocks", "subject: the agent whose run was refused"],
   // The row's OWN minted agent identity, not an author.
   ["installations", "identity: the installation's own agent user"],
   ["installation_bindings", "identity: the binding's own agent user"],
