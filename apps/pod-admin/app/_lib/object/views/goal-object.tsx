@@ -82,7 +82,12 @@ import { SegmentedChoice } from "../../../(admin)/components/segmented-choice";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import { couldNotLoad, loadFailure } from "../load-failure";
 import { useReauthOnUnauthorized } from "../use-reauth";
-import { goalPill, goalSummaryText, goalWriteNotice } from "../goal-page-model";
+import {
+  goalPill,
+  goalStatusPill,
+  goalSummaryText,
+  goalWriteNotice,
+} from "../goal-page-model";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import {
   ASK_VERB_KEY,
@@ -406,7 +411,13 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
     if (primary.kind === "criterion") {
       return shown === "progress" ? undefined : (
         <Button size="sm" radius="md" color="primary" onPress={toProgress}>
-          {t("goal.next.see")}
+          <span className="max-w-[14rem] truncate sm:max-w-[20rem]">
+            {t("goal.next.see", {
+              what:
+                view.criteria.find((c) => c.key === primary.next.key)
+                  ?.statement ?? "",
+            })}
+          </span>
         </Button>
       );
     }
@@ -423,10 +434,11 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
           size="sm"
           radius="md"
           color="primary"
-          aria-label={about ? `${verb}: ${about}` : undefined}
           onPress={() => openSession(primary.sessionId)}
         >
-          {verb}
+          <span className="max-w-[14rem] truncate sm:max-w-[20rem]">
+            {about ? `${verb}: ${about}` : verb}
+          </span>
         </Button>
       );
     }
@@ -539,8 +551,9 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
         header: {
           kind: "track",
           title: goal.name,
-          summary: (onProgress && header.purpose) || undefined,
-          status: goalPill(header.status),
+          // On both tabs, so they stay in place when the reader switches.
+          summary: header.purpose || undefined,
+          status: goalStatusPill(header.status),
           breadcrumb: frame.breadcrumb?.(goal.name),
           primaryAction: headerAction(),
           overflow: (

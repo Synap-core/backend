@@ -899,7 +899,9 @@ describe("GoalObject — a goal with a Home (founder, 22 Dec 2026)", () => {
     expect(out).not.toContain("Done when");
     expect(filled(out)).toBe(1);
     // The button is above the tabs, and names what it opens.
-    expect(out).toContain('aria-label="Decide: Pick the pricing"');
+    expect(out).toContain(">Decide: Pick the pricing<");
+    // The goal's sentence is above both tabs: switching never moves them.
+    expect(out).toContain("Find the universal shape of intended work.");
     expect(out.indexOf("Decide")).toBeLessThan(out.indexOf('role="radio"'));
     // ⋯, the filled button and the two tabs: all the host draws.
     expect(controls(out)).toBe(4);
@@ -929,11 +931,13 @@ describe("GoalObject — a goal with a Home (founder, 22 Dec 2026)", () => {
     h.sessions = [];
     const home = render();
     expect(filled(home)).toBe(1);
-    expect(home).toContain(GOAL_WORK_EN["goal.next.see"]);
+    expect(home).toContain(
+      ">Next: The goal pages are in the apps the founder runs.<"
+    );
     h.search = "tab=progress";
     const progress = render();
     expect(filled(progress)).toBe(1);
-    expect(progress).not.toContain(GOAL_WORK_EN["goal.next.see"]);
+    expect(progress).not.toContain(">Next: ");
     expect(progress).toContain(GOAL_WORK_EN["goal.next.startPlain"]);
   });
 

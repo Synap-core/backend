@@ -45,7 +45,7 @@ export const en = {
   "goal.tab.progress": "Progress",
   "goal.menu.giveHome": "Give it a Home",
   // The next move of a criterion (concept 3adcbe61, slice 4).
-  "goal.next.see": "See the next step",
+  "goal.next.see": "Next: {what}",
   "goal.next.how": "How to move it",
   "goal.next.judge":
     "{named, select, yes {Waits on {name} to accept it.} other {Waits on the goal’s judge to accept it.}}",
@@ -111,7 +111,7 @@ export const fr: Catalog<typeof en> = {
   "goal.tabs.aria": "Ce que montre cet objectif",
   "goal.tab.progress": "Avancement",
   "goal.menu.giveHome": "Lui donner un accueil",
-  "goal.next.see": "Voir la prochaine étape",
+  "goal.next.see": "Ensuite : {what}",
   "goal.next.how": "Comment le faire avancer",
   "goal.next.judge":
     "{named, select, yes {En attente de l’accord de {name}.} other {En attente de l’accord du juge de l’objectif.}}",
