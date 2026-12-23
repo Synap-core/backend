@@ -26,6 +26,7 @@ import {
 } from "drizzle-orm/pg-core";
 import type {
   AgentAccept,
+  AgentTemplateConnect,
   AgentTemplateDetect,
   AgentTemplateHome,
   AgentTemplateLaunch,
@@ -104,6 +105,16 @@ export const agentTemplates = pgTable(
      * (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`); null = none (0512).
      */
     home: jsonb("home").$type<AgentTemplateHome | null>(),
+    /**
+     * The service-marks id of its logo (`@synap-core/types/service-marks`);
+     * null = the template's slug (0574).
+     */
+    mark: text("mark"),
+    /**
+     * How a person connects it: copy text, never run by the pod; null = not
+     * declared (0574).
+     */
+    connect: jsonb("connect").$type<AgentTemplateConnect | null>(),
     /**
      * The `templateRunHash` (wake + run) of the run that proved it on THIS
      * pod, and when (0496, decision 99fec634): tried per pod, per template,

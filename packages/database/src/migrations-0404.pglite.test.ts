@@ -26,11 +26,12 @@ const read = (f: string) =>
   readFileSync(resolve(HERE, "../migrations", f), "utf8");
 const FILE = "0404_agent_templates.sql";
 const M0404 = read(FILE);
-// The later columns of the same table (0407, 0496, 0512, 0526): the chain a pod runs.
+// The later columns of the same table (0407, 0496, 0512, 0526, 0574): the chain a pod runs.
 const M0407 = read("0407_agent_template_tool_surface.sql");
 const M0496 = read("0496_agent_template_run_fields.sql");
 const M0512 = read("0512_agent_template_home.sql");
 const M0526 = read("0526_agent_templates_official.sql");
+const M0574 = read("0574_agent_templates_mark_connect.sql");
 const BASELINE = read("0000_baseline_schema.sql");
 
 const PRE_0404 = `CREATE TABLE users (id text PRIMARY KEY, agent_type text);`;
@@ -48,6 +49,8 @@ beforeAll(async () => {
   await pg.exec(M0512);
   await pg.exec(M0526);
   await pg.exec(M0526);
+  await pg.exec(M0574);
+  await pg.exec(M0574);
 }, 60_000);
 afterAll(async () => {
   await pg.close();
@@ -144,6 +147,56 @@ describe("migration 0404 — agent templates", () => {
       { is_nullable: "YES", column_default: null },
     ]);
     await base.close();
+  });
+
+  it("0574: mark (text) and connect (jsonb) are nullable with no default, in the chain, the baseline and the boot check", async () => {
+    const shape = async (client: PGlite) =>
+      (
+        await client.query<{
+          column_name: string;
+          data_type: string;
+          is_nullable: string;
+          column_default: unknown;
+        }>(
+          `SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_name = 'agent_templates' AND column_name IN ('mark', 'connect') ORDER BY column_name`
+        )
+      ).rows;
+    const expected = [
+      {
+        column_name: "connect",
+        data_type: "jsonb",
+        is_nullable: "YES",
+        column_default: null,
+      },
+      {
+        column_name: "mark",
+        data_type: "text",
+        is_nullable: "YES",
+        column_default: null,
+      },
+    ];
+    expect(await shape(pg)).toEqual(expected);
+    const base = new PGlite();
+    await base.exec(PRE_0404);
+    await base.exec(
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS agent_template_slug text;`
+    );
+    await base.exec(
+      BASELINE.slice(
+        BASELINE.indexOf("-- ─── 33b. agent_templates (0404)"),
+        BASELINE.indexOf("-- ─── 34. intelligence_services")
+      )
+    );
+    expect(await shape(base)).toEqual(expected);
+    await base.close();
+    for (const column of ["mark", "connect"])
+      expect(REQUIRED_COLUMNS).toContainEqual(
+        expect.objectContaining({
+          table: "agent_templates",
+          column,
+          addedBy: "0574_agent_templates_mark_connect.sql",
+        })
+      );
   });
 
   it("one installed template per slug", async () => {
