@@ -19,6 +19,7 @@ import { hubAuthMiddleware } from "./hub-protocol/_middleware/auth.js";
 import { grantDenialCodeMiddleware } from "./hub-protocol/_middleware/grant-denial-code.js";
 import { guardHubWrites } from "./hub-protocol/_middleware/guarded-write.js";
 import { limitEnhanceMiddleware } from "./hub-protocol/_middleware/limit-enhance.js";
+import { stateWaitsCodeMiddleware } from "./hub-protocol/_middleware/state-waits-code.js";
 import { sessionMiddleware } from "./hub-protocol/_middleware/session.js";
 import { supersedesMiddleware } from "./hub-protocol/_middleware/supersedes.js";
 import { supersedesDoors } from "./mcp/define-tool.js";
@@ -232,6 +233,7 @@ app.use("/*", grantDenialCodeMiddleware);
 // gains `enhance`, the marketplace offer, so any AI grows the pod instead of
 // stopping (`./hub-protocol/_middleware/limit-enhance.ts`).
 app.use("/*", limitEnhanceMiddleware);
+app.use("/*", stateWaitsCodeMiddleware);
 app.use("/*", hubAuthMiddleware);
 
 // ── Request guard: timeout + per-key in-flight limit ───────────────────────

@@ -26797,6 +26797,8 @@ export interface UpdateEntitiesResult {
 		id: string;
 		proposalId?: string;
 		reason: string;
+		/** The stable code of a typed refusal (`STATE_WAITS_FOR_UPDATE`). */
+		reasonCode?: string;
 	}>;
 	/**
 	 * Present ONLY when an applied item sent property keys its kind does not
