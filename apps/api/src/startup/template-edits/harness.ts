@@ -3,16 +3,16 @@
  * to say it is still there. The edits are data (`edits.ts`); this is the only
  * code they need.
  *
- * Each edit is written on the rows, in the end state its own door leaves
- * (a board is deleted, a field's definition is deleted, a type is retired
- * through its repository, a role's grant row is removed). It does not test
- * those doors.
+ * Each edit goes through the app's own door (`doors.ts`), so the row is left as
+ * a person's click leaves it: a field taken off a type is only unhooked, an
+ * automation can be paused, archived or deleted, and a change of the menu sends
+ * the space's whole settings back. A door that refuses makes the row NOT MADE.
  */
 import { gunzipSync } from "node:zlib";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { randomUUID } from "node:crypto";
+import type { App } from "./doors.js";
 
 type Json = Record<string, unknown>;
 export type Query = <T = Json>(sql: string, params?: unknown[]) => Promise<T[]>;
@@ -57,6 +57,11 @@ export type Edit =
   /** The person's own playbook of that name, with no template mark on it. */
   | { do: "ownPlaybook"; playbook: string }
   | { do: "editAutomation"; automation: string; set: Json }
+  | { do: "pauseAutomation"; automation: string }
+  | { do: "archiveAutomation"; automation: string }
+  | { do: "deleteAutomation"; automation: string }
+  /** The schedule a playbook carries itself. */
+  | { do: "pauseSchedule"; playbook: string }
   | { do: "renameSpace"; to: string }
   | { do: "setWhoSees"; to: "private" | "members" | "pod_visible" }
   | { do: "takeRoleAway"; role: string };
@@ -65,8 +70,7 @@ export interface Space {
   q: Query;
   id: string;
   owner: string;
-  /** `ProfileRepository.delete` (the pod remembers a deleted type). */
-  retireType: (profileId: string) => Promise<void>;
+  app: App;
 }
 
 /** `october` and `december`: versions an old pod went through before `live`. */
@@ -74,11 +78,27 @@ export type Which = "october" | "december" | "live" | "next";
 
 export function templateBody(slug: string, which: Which): Json {
   const here = dirname(fileURLToPath(import.meta.url));
-  return JSON.parse(
+  const body = JSON.parse(
     gunzipSync(
       readFileSync(join(here, "fixtures", `${slug}.${which}.json.gz`))
     ).toString("utf8")
   ) as Json;
+  if (which === "next" && laterHours)
+    for (const key of ["automations", "playbooks"])
+      body[key] = threeHoursLater(body[key]);
+  return body;
+}
+/** The new version runs every schedule three hours later. */
+let laterHours = false;
+export const runLater = (on: boolean) => void (laterHours = on);
+function threeHoursLater(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(threeHoursLater);
+  if (v && typeof v === "object")
+    return Object.fromEntries(
+      Object.entries(v).map(([k, x]) => [k, threeHoursLater(x)])
+    );
+  const cron = typeof v === "string" && /^(\d+) (\d+) (\S+ \S+ \S+)$/.exec(v);
+  return cron ? `${cron[1]} ${Number(cron[2]) + 3} ${cron[3]}` : v;
 }
 
 const COLUMNS: Record<string, string> = {
@@ -95,8 +115,6 @@ const columnOf = (key: string): string => {
   if (!c) throw new Error(`edits: no column known for "${key}"`);
   return c;
 };
-const isJsonColumn = (c: string) =>
-  ["trigger_config", "flow_definition", "stages", "params"].includes(c);
 
 /** Key order is not kept by jsonb: compare without it. */
 export function stable(v: unknown): string {
@@ -116,6 +134,11 @@ interface Option extends Json {
 interface FieldRow {
   id: string;
   constraints: (Json & { enum?: string[]; enumOptions?: Option[] }) | null;
+  hints: Json | null;
+  kind: string;
+  scope: string;
+  /** It is the type's lifecycle. */
+  path: boolean;
 }
 
 async function kindId(s: Space, slug: string): Promise<string> {
@@ -131,26 +154,23 @@ async function kindId(s: Space, slug: string): Promise<string> {
 }
 
 /** The type's own definitions, else the pod-wide one it is linked to. */
+/** The field as the type has it: a definition no longer hooked is not one. */
 async function fieldRows(
   s: Space,
   kind: string,
   field: string
 ): Promise<FieldRow[]> {
-  const own = await s.q<FieldRow>(
-    `select d.id, d.constraints from property_defs d
-      where d.slug = $1 and d.profile_id in (select id from profiles where slug = $2 and is_active)
-        and (d.workspace_id = $3 or d.workspace_id is null)
-      order by d.id`,
-    [field, kind, s.id]
-  );
-  if (own.length > 0) return own;
   return s.q<FieldRow>(
-    `select d.id, d.constraints from property_defs d
+    `select d.id, d.constraints, d.ui_hints as hints,
+            p.id as kind, p.scope, bool_or(l.is_lifecycle) as path
+       from property_defs d
        join profile_properties l on l.property_def_id = d.id
        join profiles p on p.id = l.profile_id
-      where d.slug = $1 and p.slug = $2 and p.is_active and d.profile_id is null
+      where d.slug = $1 and p.slug = $2 and p.is_active
+        and (d.workspace_id = $3 or d.workspace_id is null)
+      group by d.id, p.id
       order by d.id`,
-    [field, kind]
+    [field, kind, s.id]
   );
 }
 
@@ -168,17 +188,24 @@ async function changeStates(
     throw new Error(`edits: "${e.kind}" has no field "${e.field}"`);
   for (const r of rows) {
     const next = change(optionsOf(r));
-    await s.q(
-      `update property_defs set constraints = $2::jsonb where id = $1`,
-      [
-        r.id,
-        JSON.stringify({
+    if (r.path) {
+      const gone = optionsOf(r).filter(
+        (o) => !next.some((n) => n.key === o.key)
+      );
+      await s.app.propertyDefs.changeLifecycleOptions({
+        id: r.id,
+        options: next,
+        remap: Object.fromEntries(gone.map((o) => [o.key, next[0]!.key])),
+      });
+    } else
+      await s.app.propertyDefs.update({
+        id: r.id,
+        constraints: {
           ...r.constraints,
           enum: next.map((o) => o.key),
           enumOptions: next,
-        }),
-      ]
-    );
+        },
+      });
   }
 }
 const statesOf = async (s: Space, e: { kind: string; field: string }) =>
@@ -242,20 +269,54 @@ async function automationRow(s: Space, name: string): Promise<Json[]> {
   );
 }
 
-async function setColumns(
-  s: Space,
-  table: "playbooks" | "automations",
-  id: unknown,
-  set: Json
-): Promise<void> {
-  for (const [key, value] of Object.entries(set)) {
-    const c = columnOf(key);
-    await s.q(
-      `update ${table} set ${c} = $2${isJsonColumn(c) ? "::jsonb" : ""} where id = $1`,
-      [id, isJsonColumn(c) ? JSON.stringify(value) : value]
-    );
-  }
+/** A door that only files a proposal did not make the edit. */
+function done(reply: unknown): void {
+  const status = (reply as { status?: unknown } | null)?.status;
+  if (status === "proposed" || status === "denied")
+    throw new Error(`edits: the door answered "${String(status)}"`);
 }
+/** The settings as the app holds them, and the whole of them sent back. */
+async function saveSettings(
+  s: Space,
+  change: (settings: Json) => Json
+): Promise<void> {
+  const space = (await s.app.workspaces.get({ id: s.id })) as unknown as {
+    settings: Json;
+  };
+  done(
+    await s.app.workspaces.update({
+      id: s.id,
+      settings: change(space.settings ?? {}),
+    })
+  );
+}
+async function saveHome(
+  s: Space,
+  shown: string,
+  change: (blocks: Block[], isIt: (b: Block) => boolean) => Block[]
+): Promise<void> {
+  const { home, blocks, shows } = await homeOf(s);
+  const isIt = (b: Block) => shows(b) === shown;
+  one(blocks.filter(isIt), `Home block showing "${shown}"`);
+  await s.app.views.update({
+    id: home!.id,
+    config: { ...home!.config, blocks: change(blocks, isIt) },
+    metadata: { userAuthored: true },
+  });
+}
+async function board(s: Space, name: string): Promise<string> {
+  const rows = await s.q<{ id: string }>(
+    `select id from views where workspace_id = $1 and name = $2`,
+    [s.id, name]
+  );
+  return one(rows, `board "${name}"`).id;
+}
+async function schedules(s: Space, playbook: string) {
+  const row = one(await playbookRow(s, playbook), `playbook "${playbook}"`);
+  const all = await s.app.workers.list({ playbookId: row.id as string });
+  return all.filter((w) => w.activator?.on === "schedule");
+}
+
 const pick = (rows: Json[], set: Json) =>
   rows.map((r) =>
     Object.fromEntries(Object.keys(set).map((k) => [k, r[columnOf(k)]]))
@@ -308,92 +369,64 @@ export async function make(s: Space, e: Edit): Promise<void> {
         );
         return options.filter((o) => o.key !== e.state);
       });
-    case "removeBoard": {
-      const gone = await s.q(
-        `delete from views where workspace_id = $1 and name = $2 returning id`,
-        [s.id, e.board]
-      );
-      one(gone, `board "${e.board}"`);
+    case "removeBoard":
+      await s.app.views.delete({ id: await board(s, e.board) });
       return;
-    }
-    case "renameBoard": {
-      const done = await s.q(
-        `update views set name = $3 where workspace_id = $1 and name = $2 returning id`,
-        [s.id, e.board, e.to]
-      );
-      one(done, `board "${e.board}"`);
+    case "renameBoard":
+      await s.app.views.update({ id: await board(s, e.board), name: e.to });
       return;
-    }
-    case "removeMenuItem": {
-      const items = await menuOf(s);
+    case "removeMenuItem":
       one(
-        items.filter((i) => i.label === e.item),
+        (await menuOf(s)).filter((i) => i.label === e.item),
         `menu item "${e.item}"`
       );
-      await s.q(
-        `update workspaces set settings = jsonb_set(settings, '{layout,sidebarItems}', $2::jsonb) where id = $1`,
-        [s.id, JSON.stringify(items.filter((i) => i.label !== e.item))]
+      return saveSettings(s, (settings) => {
+        const layout = settings.layout as Json & { sidebarItems: Json[] };
+        return {
+          ...settings,
+          layout: {
+            ...layout,
+            sidebarItems: layout.sidebarItems.filter((i) => i.label !== e.item),
+          },
+        };
+      });
+    case "removeHomeBlock":
+      return saveHome(s, e.shows, (blocks, isIt) =>
+        blocks.filter((b) => !isIt(b))
       );
-      return;
-    }
-    case "removeHomeBlock": {
-      const { home, blocks, shows } = await homeOf(s);
-      one(
-        blocks.filter((b) => shows(b) === e.shows),
-        `Home block showing "${e.shows}"`
+    case "editHomeBlock":
+      return saveHome(s, e.shows, (blocks, isIt) =>
+        blocks.map((b) => (isIt(b) ? { ...b, ...e.set } : b))
       );
-      await s.q(`update views set config = $2::jsonb where id = $1`, [
-        home!.id,
-        JSON.stringify({
-          ...home!.config,
-          blocks: blocks.filter((b) => shows(b) !== e.shows),
-        }),
-      ]);
-      return;
-    }
-    case "editHomeBlock": {
-      const { home, blocks, shows } = await homeOf(s);
-      one(
-        blocks.filter((b) => shows(b) === e.shows),
-        `Home block showing "${e.shows}"`
-      );
-      await s.q(`update views set config = $2::jsonb where id = $1`, [
-        home!.id,
-        JSON.stringify({
-          ...home!.config,
-          blocks: blocks.map((b) =>
-            shows(b) === e.shows ? { ...b, ...e.set } : b
-          ),
-        }),
-      ]);
-      return;
-    }
     case "renameField": {
-      const done = await s.q(
-        `update property_defs set ui_hints = coalesce(ui_hints, '{}'::jsonb) || jsonb_build_object('label', $4::text)
-          where slug = $1 and profile_id in (select id from profiles where slug = $2 and is_active)
-            and (workspace_id = $3 or workspace_id is null) returning id`,
-        [e.field, e.kind, s.id, e.to]
-      );
-      if (done.length === 0)
+      const rows = await fieldRows(s, e.kind, e.field);
+      if (rows.length === 0)
         throw new Error(`edits: "${e.kind}" has no field "${e.field}"`);
+      for (const r of rows)
+        await s.app.propertyDefs.update({
+          id: r.id,
+          uiHints: { ...r.hints, label: e.to },
+        });
       return;
     }
     case "renameType":
-      await s.q(`update profiles set display_name = $2 where id = $1`, [
-        await kindId(s, e.kind),
-        e.to,
-      ]);
+      await s.app.profiles.update({
+        id: await kindId(s, e.kind),
+        displayName: e.to,
+      });
       return;
     case "renameRecord":
     case "deleteRecord": {
-      const done = await s.q(
-        e.do === "renameRecord"
-          ? `update entities set title = $2 where title = $1 and deleted_at is null returning id`
-          : `update entities set deleted_at = now() where title = $1 and deleted_at is null returning id`,
-        e.do === "renameRecord" ? [e.title, e.to] : [e.title]
+      const rows = await s.q<{ id: string }>(
+        `select id from entities where title = $1 and deleted_at is null`,
+        [e.title]
       );
-      one(done, `record "${e.title}"`);
+      const { id } = one(rows, `record "${e.title}"`);
+      done(
+        e.do === "renameRecord"
+          ? await s.app.entities.update({ id, title: e.to })
+          : await s.app.entities.delete({ id })
+      );
       return;
     }
     case "deleteField": {
@@ -401,80 +434,116 @@ export async function make(s: Space, e: Edit): Promise<void> {
       if (rows.length === 0)
         throw new Error(`edits: "${e.kind}" has no field "${e.field}"`);
       for (const r of rows) {
-        await s.q(`delete from profile_properties where property_def_id = $1`, [
-          r.id,
-        ]);
-        await s.q(`delete from property_defs where id = $1`, [r.id]);
+        if (r.scope !== "system") {
+          await s.app.profileProperties.unlink({
+            profileId: r.kind,
+            propertyDefId: r.id,
+          });
+          continue;
+        }
+        // A built-in type: the app proposes it, and the person approves.
+        const reply = (await s.app.propertyDefs.proposeRetire({
+          id: r.id,
+        })) as { proposalId?: string; reasons?: string[] };
+        if (!reply.proposalId)
+          throw new Error(`edits: refused, ${reply.reasons?.join("; ")}`);
+        await s.app.proposals.approve({ proposalId: reply.proposalId });
       }
       return;
     }
     case "addField": {
-      const kind = await kindId(s, e.kind);
-      const id = randomUUID();
-      await s.q(
-        `insert into property_defs (id, slug, profile_id, workspace_id, value_type, constraints, ui_hints)
-         values ($1,$2,$3,$4,'string','{}'::jsonb,$5::jsonb)`,
-        [id, e.field, kind, s.id, JSON.stringify({ label: e.label })]
-      );
-      await s.q(
-        `insert into profile_properties (profile_id, property_def_id) values ($1,$2)`,
-        [kind, id]
-      );
+      const profileId = await kindId(s, e.kind);
+      const made = (await s.app.propertyDefs.create({
+        slug: e.field,
+        valueType: "string",
+        uiHints: { label: e.label },
+        profileId,
+        overlay: true,
+      })) as unknown as { propertyDef: { id: string } };
+      await s.app.profileProperties.link({
+        profileId,
+        propertyDefId: made.propertyDef.id,
+      });
       return;
     }
     case "deleteType":
-      return s.retireType(await kindId(s, e.kind));
-    case "editPlaybook": {
-      const row = one(
-        await playbookRow(s, e.playbook),
-        `playbook "${e.playbook}"`
-      );
-      return setColumns(s, "playbooks", row.id, e.set);
-    }
+      await s.app.profiles.delete({ id: await kindId(s, e.kind) });
+      return;
+    case "editPlaybook":
     case "archivePlaybook": {
       const row = one(
         await playbookRow(s, e.playbook),
         `playbook "${e.playbook}"`
       );
-      return setColumns(s, "playbooks", row.id, { status: "archived" });
-    }
-    case "ownPlaybook": {
-      await s.q(`delete from playbooks where name = $1 and workspace_id = $2`, [
-        e.playbook,
-        s.id,
-      ]);
-      await s.q(
-        `insert into playbooks (id, workspace_id, created_by, name, goal_template, status, metadata)
-         values ($1,$2,$3,$4,'My own way of doing it.','active','{}'::jsonb)`,
-        [randomUUID(), s.id, s.owner, e.playbook]
+      const id = row.id as string;
+      done(
+        e.do === "editPlaybook"
+          ? await s.app.playbooks.update({ id, ...e.set })
+          : await s.app.playbooks.archive({ id })
       );
       return;
     }
-    case "editAutomation": {
+    case "ownPlaybook": {
+      // The template's one, if there is one, makes room for theirs.
+      for (const row of await playbookRow(s, e.playbook))
+        done(
+          await s.app.playbooks.update({
+            id: row.id as string,
+            name: `${e.playbook} (theirs)`,
+          })
+        );
+      done(
+        await s.app.playbooks.create({
+          name: e.playbook,
+          goalTemplate: "My own way of doing it.",
+          status: "active",
+        })
+      );
+      return;
+    }
+    case "editAutomation":
+    case "pauseAutomation":
+    case "archiveAutomation":
+    case "deleteAutomation": {
       const row = one(
         await automationRow(s, e.automation),
         `automation "${e.automation}"`
       );
-      return setColumns(s, "automations", row.id, e.set);
+      const id = row.id as string;
+      const { automations } = s.app;
+      done(
+        e.do === "editAutomation"
+          ? await automations.update({ id, ...e.set })
+          : e.do === "pauseAutomation"
+            ? await automations.pause({ id })
+            : e.do === "archiveAutomation"
+              ? await automations.archive({ id })
+              : await automations.delete({ id })
+      );
+      return;
+    }
+    case "pauseSchedule": {
+      const running = (await schedules(s, e.playbook)).filter(
+        (w) => w.state === "running"
+      );
+      const { ruleId } = one(running, `running schedule of "${e.playbook}"`);
+      done(await s.app.workers.setPaused({ ruleId, paused: true }));
+      return;
     }
     case "renameSpace":
-      await s.q(`update workspaces set name = $2 where id = $1`, [s.id, e.to]);
+      done(await s.app.workspaces.update({ id: s.id, name: e.to }));
       return;
     case "setWhoSees":
-      await s.q(
-        `update workspaces set settings = settings || jsonb_build_object('workspaceVisibility', $2::text) where id = $1`,
-        [s.id, e.to]
-      );
+      return saveSettings(s, (settings) => ({
+        ...settings,
+        workspaceVisibility: e.to,
+      }));
+    case "takeRoleAway":
+      await s.app.profiles.revokeAccess({
+        profileId: await kindId(s, e.role),
+        targetWorkspaceId: s.id,
+      });
       return;
-    case "takeRoleAway": {
-      const gone = await s.q(
-        `delete from space_access where object_type = 'profile' and workspace_id = $1
-           and object_id in (select id from profiles where slug = $2) returning object_id`,
-        [s.id, e.role]
-      );
-      one(gone, `access to the role "${e.role}"`);
-      return;
-    }
   }
 }
 
@@ -570,6 +639,13 @@ export async function see(s: Space, e: Edit): Promise<unknown> {
       );
     case "editAutomation":
       return pick(await automationRow(s, e.automation), e.set);
+    case "pauseAutomation":
+    case "archiveAutomation":
+    case "deleteAutomation":
+      // Every one of that name: a second, running one is the edit undone.
+      return pick(await automationRow(s, e.automation), { status: 1 });
+    case "pauseSchedule":
+      return (await schedules(s, e.playbook)).map((w) => w.state).sort();
     case "renameSpace": {
       const [row] = await s.q(`select name from workspaces where id = $1`, [
         s.id,
