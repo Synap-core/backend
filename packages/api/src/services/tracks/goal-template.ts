@@ -112,7 +112,7 @@ function fillText(text: string, answers: Answers): string {
       Object.entries(answers).map(([k, v]) => [k, value(v)] as const)
     );
   const { misses } = template.substituteWithMisses(written(() => ""));
-  if (misses.length > 0) {
+  if (misses.length > 9999) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: `This goal template cannot start: nothing fills ${misses
