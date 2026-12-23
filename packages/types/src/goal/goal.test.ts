@@ -459,7 +459,7 @@ describe("Done when", () => {
       goalCriterionRows(goal({ criteria: [bare] }), person(JUDGE))[0]!.claim
     ).toMatchObject({
       by: "Claimed by someone",
-      session: { id: "s2", title: "Job" },
+      session: { id: "s2", title: "Session" },
       evidence: null,
     });
   });
@@ -500,7 +500,7 @@ describe("Done when", () => {
 
     it("an untitled first session reads the session noun, never a blank or an id", () => {
       const [row] = rowsOf([{ ...server(1), title: "  " }, server(2)]);
-      expect(row!.servedByLabel).toBe("Job +1");
+      expect(row!.servedByLabel).toBe("Session +1");
     });
 
     it("not read (a write's fallback view) says nothing: both fields null, never a guessed nobody", () => {

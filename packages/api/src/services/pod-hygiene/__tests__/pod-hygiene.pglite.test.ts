@@ -814,8 +814,8 @@ describe("cleanup pack v2 (filer + executor)", () => {
     expect(h.closeCalls).toEqual([]);
     expect(result.refusals).toEqual(
       expect.arrayContaining([
-        "Resumed work (job): Active again since this pack was filed",
-        "Touched work (job): Active again since this pack was filed",
+        "Resumed work (session): Active again since this pack was filed",
+        "Touched work (session): Active again since this pack was filed",
       ])
     );
 
@@ -971,7 +971,7 @@ describe("cleanup pack v2 (filer + executor)", () => {
     const result = await approve(packA.id, A);
 
     expect(result.refusals).toEqual([
-      "Pick a logo · Brand refresh (job): No longer owed",
+      "Pick a logo · Brand refresh (session): No longer owed",
     ]);
   });
 
@@ -1050,7 +1050,7 @@ describe("cleanup pack v2 (filer + executor)", () => {
     const result = await approve(packA.id, A);
 
     expect(result.refusals).toEqual([
-      "Pick a logo · Brand refresh (job): Its session is running again",
+      "Pick a logo · Brand refresh (session): Its session is running again",
     ]);
     const logo = (await askSlots(stale)).find((sl) => sl.key === "logo")!;
     expect(logo.retiredAt).toBeUndefined();
@@ -1072,7 +1072,7 @@ describe("cleanup pack v2 (filer + executor)", () => {
     const result = await approve(packA.id, A);
 
     expect(result.refusals).toEqual([
-      "Pick a logo · Brand refresh (job): Its session is running again",
+      "Pick a logo · Brand refresh (session): Its session is running again",
     ]);
     const logo = (await askSlots(stale)).find((sl) => sl.key === "logo")!;
     expect(logo.retiredAt).toBeUndefined();
