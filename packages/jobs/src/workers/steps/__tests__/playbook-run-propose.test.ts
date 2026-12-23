@@ -53,7 +53,7 @@ vi.mock("../../../utils/run-in-flight.js", () => ({
 
 function chain(result: unknown[]) {
   const c: Record<string, unknown> = {};
-  for (const k of ["from", "where", "limit"]) c[k] = () => c;
+  for (const k of ["from", "where", "orderBy", "limit"]) c[k] = () => c;
   (c as { then: unknown }).then = (res: (v: unknown) => unknown) => res(result);
   return c;
 }
@@ -75,6 +75,9 @@ vi.mock("@synap/database", (importOriginal) =>
     entities: {},
     events: {},
     proposals: {},
+    // The filing check reads who started the run.
+    automationRuns: {},
+    automations: {},
     ProposalStatus: { PENDING: "pending" },
     insertPendingProposal: h.insertPendingProposalMock,
     deriveProposalProjectId: vi.fn(),
@@ -211,7 +214,7 @@ describe("playbook_run — propose mode files a proposal and starts nothing", ()
   });
 
   it("a second fire on the same (rule, subject) while one waits → skipped / already_proposed, no insert", async () => {
-    h.selectResults.push([{ id: "prop-waiting" }]);
+    h.selectResults.push([{ id: "prop-waiting", status: "pending" }]);
     const out = await executePlaybookRun(
       { playbookId: "pb-1", mode: "propose" },
       context({ subjectId: "ent-1" }),

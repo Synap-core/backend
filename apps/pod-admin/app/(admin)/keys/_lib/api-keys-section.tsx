@@ -39,6 +39,7 @@ import {
 } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { ConfirmModal } from "../../components/confirm-modal";
@@ -50,7 +51,11 @@ import {
 } from "../../components/resource-row";
 import { SectionCard } from "../../components/section-card";
 import { useFocusRow } from "../../components/use-focus-row";
-import { formatRelative, shortId, readableError } from "../../../../lib/format";
+import { FilterChip } from "../../components/filter-chip";
+import { spaceOf } from "../../components/access-grid/who-can-model";
+import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
+import { KEYS_CATALOGS } from "./copy";
+import { formatRelative, readableError } from "../../../../lib/format";
 import {
   categoryLabel,
   KEY_CATEGORIES,
@@ -58,9 +63,9 @@ import {
   KEY_STATUS_FILTERS,
   categorize,
   holderName,
+  keySpaceOptions,
   keyStatus,
   keyTypeCounts,
-  normalizeScopes,
   queryKeys,
   type KeyCategory,
   type KeySort,
@@ -118,6 +123,16 @@ export function ApiKeysSection() {
     plaintext: string;
     note: "created" | "rotated";
   } | null>(null);
+
+  // `?space=` (a space's Keys door): only the keys confined to that space.
+  const t = useT(KEYS_CATALOGS);
+  const locale = useConsoleLocale();
+  const spaces = trpc.workspaces.adminListAll.useQuery(undefined, {
+    staleTime: 60_000,
+  });
+  // Until the spaces are read the address is taken as asked.
+  const asked = queryParams.get("space");
+  const space = spaces.data ? spaceOf(asked, spaces.data) : asked;
 
   const revoke = trpc.apiKeys.revoke.useMutation({
     onSuccess: () => {
@@ -187,12 +202,12 @@ export function ApiKeysSection() {
   }, [operatorKeys.data, systemKeys.data]);
 
   const shown = useMemo(
-    () => queryKeys(allKeys, { search, type, status }, sort),
-    [allKeys, search, type, status, sort]
+    () => queryKeys(allKeys, { search, type, status, space }, sort),
+    [allKeys, search, type, status, space, sort]
   );
   const typeCounts = useMemo(
-    () => keyTypeCounts(allKeys, { search, status }),
-    [allKeys, search, status]
+    () => keyTypeCounts(allKeys, { search, status, space }),
+    [allKeys, search, status, space]
   );
   const filtered = search.trim() !== "" || type !== null || status !== "live";
 
@@ -212,7 +227,9 @@ export function ApiKeysSection() {
             radius="md"
             color="primary"
             startContent={<Plus className="h-3.5 w-3.5" />}
-            onPress={() => router.push(newKeyHref())}
+            onPress={() =>
+              router.push(newKeyHref({ space: space ?? undefined }))
+            }
           >
             New key
           </Button>
@@ -224,7 +241,7 @@ export function ApiKeysSection() {
         >
           <Input
             aria-label="Search keys"
-            placeholder="Search name, prefix, holder, scope…"
+            placeholder="Search keys and who holds them…"
             value={search}
             onValueChange={setSearch}
             size="sm"
@@ -282,6 +299,14 @@ export function ApiKeysSection() {
               <SelectItem key={f.key}>{f.label}</SelectItem>
             ))}
           </Select>
+          {spaces.data && spaces.data.length > 0 ? (
+            <FilterChip
+              label={resolveObjectNoun("workspace", locale)}
+              param="space"
+              value={space}
+              options={keySpaceOptions(spaces.data, allKeys, space)}
+            />
+          ) : null}
           <Select
             aria-label="Order"
             size="sm"
@@ -317,7 +342,11 @@ export function ApiKeysSection() {
         ) : shown.length === 0 ? (
           <ResourceRowEmpty
             message={
-              filtered ? "No key matches these filters." : "No active keys."
+              space
+                ? t("space.none")
+                : filtered
+                  ? "No key matches these filters."
+                  : "No active keys."
             }
           />
         ) : (
@@ -414,7 +443,7 @@ export function ApiKeysSection() {
 
 // ─── Row ──────────────────────────────────────────────────────────────────
 
-function KeyRow({
+export function KeyRow({
   apiKey,
   category,
   onOpen,
@@ -431,7 +460,6 @@ function KeyRow({
   onDelete?: () => void;
 }) {
   const status = keyStatus(apiKey);
-  const scopes = normalizeScopes(apiKey.scope);
   const lastUsed = apiKey.lastUsedAt
     ? `last used ${formatRelative(apiKey.lastUsedAt)}`
     : "never used";
@@ -442,11 +470,6 @@ function KeyRow({
   const secondary = [
     // Which app / computer / agent holds it — the badge says what it is.
     holderName(apiKey),
-    apiKey.keyPrefix ? `${apiKey.keyPrefix}…` : shortId(apiKey.id),
-    scopes.length > 0
-      ? scopes.slice(0, 2).join(", ") +
-        (scopes.length > 2 ? ` +${scopes.length - 2}` : "")
-      : null,
     lastUsed,
     created,
   ]

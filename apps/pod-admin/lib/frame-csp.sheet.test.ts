@@ -12,11 +12,13 @@ import { proxy } from "../proxy";
 import {
   FRAME_CSP_ENV,
   FRAME_CSP_POLICY,
+  frameAncestorsRule,
   frameCspHeaders,
   isSheetRequest,
 } from "./frame-csp";
 
 const ANCESTORS = "frame-ancestors 'none'";
+const ORDINARY = frameAncestorsRule(undefined);
 
 describe("isSheetRequest", () => {
   it("is the proposal page with sheet=1, nothing else", () => {
@@ -31,30 +33,29 @@ describe("isSheetRequest", () => {
 });
 
 describe("frameCspHeaders", () => {
+  const header = (value: string) => ({
+    name: "Content-Security-Policy",
+    value,
+  });
+
   it("folds the sheet policy into the enforced header", () => {
-    expect(frameCspHeaders("enforce", true)).toEqual([
-      {
-        name: "Content-Security-Policy",
-        value: `${FRAME_CSP_POLICY}; ${ANCESTORS}`,
-      },
+    expect(frameCspHeaders("enforce", true, ORDINARY)).toEqual([
+      header(`${FRAME_CSP_POLICY}; ${ANCESTORS}`),
     ]);
   });
 
   it("keeps it enforced when the stored-page policy is report-only or off", () => {
-    expect(frameCspHeaders("report-only", true)).toContainEqual({
-      name: "Content-Security-Policy",
-      value: ANCESTORS,
-    });
-    expect(frameCspHeaders("off", true)).toEqual([
-      { name: "Content-Security-Policy", value: ANCESTORS },
-    ]);
+    expect(frameCspHeaders("report-only", true, ORDINARY)).toContainEqual(
+      header(ANCESTORS)
+    );
+    expect(frameCspHeaders("off", true, ORDINARY)).toEqual([header(ANCESTORS)]);
   });
 
-  it("adds nothing off the sheet", () => {
-    expect(frameCspHeaders("enforce", false)).toEqual([
-      { name: "Content-Security-Policy", value: FRAME_CSP_POLICY },
+  it("gives an ordinary page the console's frame-ancestors, off included", () => {
+    expect(frameCspHeaders("enforce", false, ORDINARY)).toEqual([
+      header(`${FRAME_CSP_POLICY}; ${ORDINARY}`),
     ]);
-    expect(frameCspHeaders("off", false)).toEqual([]);
+    expect(frameCspHeaders("off", false, ORDINARY)).toEqual([header(ORDINARY)]);
   });
 });
 
@@ -89,7 +90,7 @@ describe("the proxy sends frame-ancestors on the sheet", () => {
     delete process.env[FRAME_CSP_ENV];
     const res = await run("/proposal/abc");
     expect(res.headers.get("content-security-policy") ?? "").not.toContain(
-      "frame-ancestors"
+      ANCESTORS
     );
   });
 });

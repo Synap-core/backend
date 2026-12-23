@@ -51,7 +51,7 @@ import { usePersonalAgentIds } from "../../../../_lib/access/personal-agents";
 import { VerdictMark } from "../../../components/verdict-mark";
 import { SegmentedLevelControl } from "../../../../_lib/access/level-control";
 import { ROLES_CATALOGS } from "../../../../_lib/access/roles-copy";
-import { holderHref } from "../../../access/_lib/who-can-model";
+import { holderHref } from "../../../components/access-grid/who-can-model";
 import {
   builtInRoles,
   isBuiltInRole,

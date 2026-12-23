@@ -40,6 +40,7 @@ import {
   createLinks,
   deleteLink,
 } from "../services/links/links-service.js";
+import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
 import { requireUserId } from "../utils/user-scoped.js";
 import { visibleSkillsWhere } from "../services/skills/visibility.js";
 import {
@@ -64,12 +65,12 @@ import {
 } from "../utils/permission-check.js";
 import { gateCapabilityExecution } from "../services/capabilities/gate-capability-execution.js";
 import {
-  allowedHostsChanged,
-  boxDeclarationChanged,
-  proposeOnlyLoosened,
-  readOnlyWidened,
-  skillExecFieldsChanged,
-} from "../services/capabilities/skill-exec-fields.js";
+  APPROVED_VERSION_IN_USE_NOTE,
+  SKILL_EDIT_APPROVAL_AUTHORITY_MESSAGE,
+  agentEditHold,
+  isPersonApprovedSkillEdit,
+  skillEditNeedsApproval,
+} from "../services/skills/skill-edit-approval.js";
 import { CAPABILITY_RUN_PROPOSAL_TYPE } from "../services/proposals/proposal-class.js";
 import {
   assertUnchangedSinceBase,
@@ -576,14 +577,6 @@ function assertMayBeEveryTurn(
         "This skill is too long to send every turn. Shorten it, or keep it loaded when it fits.",
     });
   }
-}
-
-/** Does this metadata patch turn "every turn" on where it was off? */
-function everyTurnWidened(
-  patch: Record<string, unknown> | undefined,
-  existing: Record<string, unknown> | null
-): boolean {
-  return patch?.autoLoad === true && existing?.autoLoad !== true;
 }
 
 /**
@@ -1180,6 +1173,54 @@ export const skillsRouter = router({
       // pure function, not through a mocked database here.
       const next = withRuleExpiry(metadata, input.expiresAt);
 
+      // An agent moving an approved rule's review date later (or removing it)
+      // asks a person, as `skills.update` does. The proposal IS that one-field
+      // `skill/update`, so its approval replays there and nothing else moves.
+      const actingAgentUserId = getActingAgentUserId() ?? ctx.agentUserId;
+      // The gate below runs for an agent only: every key is held to its grant.
+      await assertKeyMayWrite({
+        subjectType: "skill",
+        action: "update",
+        workspaceId: row.workspaceId,
+      });
+      if (actingAgentUserId && row.approved) {
+        const patch = { [RULE_METADATA_KEY]: next };
+        const needsApproval = await skillEditNeedsApproval({
+          edit: { columns: {}, metadata: patch },
+          existing: row,
+          userId,
+          byAgent: true,
+        });
+        if (needsApproval) {
+          const perm = await checkPermissionOrPropose({
+            userId,
+            agentUserId: actingAgentUserId,
+            workspaceId: row.workspaceId ?? undefined,
+            subjectType: "skill",
+            action: "update",
+            ...agentEditHold({ needsApproval, byAgent: true, approved: true }),
+            data: {
+              id: row.id,
+              metadata: patch,
+              __editBase: skillEditBase(row, {}, patch),
+            },
+          });
+          if ("denied" in perm && perm.denied) {
+            throw new TRPCError({ code: "FORBIDDEN", message: perm.reason });
+          }
+          if ("proposalId" in perm) {
+            return {
+              id: input.id,
+              // The date still in force, not the one asked for.
+              expiresAt: metadata.expiresAt ?? null,
+              status: "proposed" as const,
+              proposalId: perm.proposalId,
+              note: APPROVED_VERSION_IN_USE_NOTE,
+            };
+          }
+        }
+      }
+
       await ctx.db
         .update(skills)
         .set({
@@ -1191,7 +1232,11 @@ export const skillsRouter = router({
         })
         .where(eq(skills.id, input.id));
 
-      return { id: input.id, expiresAt: next.expiresAt ?? null };
+      return {
+        id: input.id,
+        expiresAt: next.expiresAt ?? null,
+        status: "updated" as const,
+      };
     }),
 
   /**
@@ -1858,6 +1903,18 @@ export const skillsRouter = router({
          * it ON widens what is put in every prompt: it re-earns approval.
          */
         everyTurn: z.boolean().optional(),
+        /**
+         * The definition applier's columns, as on `create`: an agent's
+         * re-applied definition is held as an update carrying them. Refused
+         * from anyone else.
+         */
+        intent: z.string().min(1).nullable().optional(),
+        urlPatterns: z
+          .array(z.string().min(1).max(300))
+          .max(64)
+          .nullable()
+          .optional(),
+        inputMap: z.record(z.string(), z.unknown()).nullable().optional(),
         /** WHY — shown to the reviewer when an agent's edit is proposed. */
         reasoning: z.string().max(2000).optional(),
         /**
@@ -1884,6 +1941,20 @@ export const skillsRouter = router({
         __editBase: filedBase,
         ...updateData
       } = input;
+      const personApprovedEdit = isPersonApprovedSkillEdit(ctx);
+      if (
+        (input.intent !== undefined ||
+          input.urlPatterns !== undefined ||
+          input.inputMap !== undefined) &&
+        !isDefinitionApplier(ctx) &&
+        !personApprovedEdit
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "intent, urlPatterns and inputMap come only from a capability definition; install or update its package instead.",
+        });
+      }
       // The delivery lives in the bag, so it is patched (and replayed from an
       // approved proposal) as metadata.
       const metadataPatch =
@@ -1994,7 +2065,7 @@ export const skillsRouter = router({
       // ALS value first (set server-side at every key-auth entry point, so an
       // agent key cannot drop it by omitting `input.agentUserId`), then
       // `input`/`ctx` where no scope was entered. Read by the gate AND by the
-      // body re-approval reset below — the reset once read `input.agentUserId`
+      // approval decision below — which once read `input.agentUserId`
       // alone, so a direct tRPC call from an agent key that left the field out
       // kept its body rewrite approved.
       const actingAgentUserId =
@@ -2003,20 +2074,68 @@ export const skillsRouter = router({
         ctx.agentUserId ??
         undefined;
 
-      // 1. Permission check
+      // The columns as the UPDATE writes them: empty code is stored as null
+      // (documentation + optional Code), and the kind is the one the scan
+      // judged (`skillKindAfterUpdate`).
+      const written: Record<string, unknown> = {
+        ...updateData,
+        ...(updateData.code !== undefined
+          ? { code: updateData.code.trim() ? updateData.code : null }
+          : {}),
+        ...(writtenKind !== existingSkill.kind ? { kind: writtenKind } : {}),
+      };
+
+      // Does this edit need a person's approval (again)? Asked once, BEFORE
+      // the gate, and read by both the gate and the write below.
+      const execChanged = await skillEditNeedsApproval({
+        edit: {
+          columns: written,
+          metadata: metadataPatch,
+          requiredToolsWidened:
+            requiredToolIds !== undefined &&
+            (await requiredToolsWidened(userId, id, requiredToolIds)),
+        },
+        existing: existingSkill,
+        userId,
+        byAgent: !!actingAgentUserId,
+      });
+
+      // The replay of an edit a person approved: that approval is the new
+      // version's, so the skill stays on. Whoever may change a skill may not
+      // always turn it on (its author, for what it runs): then the approval is
+      // refused, and the approved version stays in use.
+      if (
+        personApprovedEdit &&
+        execChanged &&
+        existingSkill.approved &&
+        !(await holdsSkillAuthority(userId, existingSkill))
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: SKILL_EDIT_APPROVAL_AUTHORITY_MESSAGE,
+        });
+      }
+
+      // 1. Permission check. An agent's edit that needs approval stays in its
+      //    proposal, under an auto rule too: the approved version keeps serving.
       const perm = await checkPermissionOrPropose({
         userId,
         agentUserId: actingAgentUserId,
         workspaceId: existingSkill.workspaceId || undefined,
         subjectType: "skill",
         action: "update",
+        ...agentEditHold({
+          needsApproval: execChanged,
+          byAgent: !!actingAgentUserId,
+          approved: existingSkill.approved,
+        }),
         ...(reasoning ? { reasoning } : {}),
         // Widened (gate-payload sufficiency): `{ id }` described NO change, so an
         // approved skill-update proposal had nothing to apply. Carry the raw
         // patch (`updateData` = input minus `id`/`agentUserId`/`metadata`, plus
         // the metadata patch under its own key) — i.e. exactly the procedure
         // INPUT, so an approve-executor replays this same mutation and re-derives
-        // `kind`/`code`-emptying and the `execChanged` re-approval reset itself
+        // `kind`/`code`-emptying and the `execChanged` decision itself
         // rather than storing a half-applied result. Only the PROPOSED row's
         // stored data widens; the granted path below is byte-untouched.
         data: {
@@ -2039,93 +2158,25 @@ export const skillsRouter = router({
         throw new TRPCError({ code: "FORBIDDEN", message: perm.reason });
       }
       if ("proposalId" in perm) {
-        return { status: "proposed" as const, proposalId: perm.proposalId };
+        return {
+          status: "proposed" as const,
+          proposalId: perm.proposalId,
+          ...(existingSkill.approved
+            ? { note: APPROVED_VERSION_IN_USE_NOTE }
+            : {}),
+        };
       }
-
-      // Documentation + optional Code: empty code is stored as null, and the
-      // kind is the one the scan judged (`skillKindAfterUpdate`).
-      if (updateData.code !== undefined) {
-        const trimmed = updateData.code.trim();
-        (updateData as Record<string, unknown>).code = trimmed
-          ? updateData.code
-          : null;
-      }
-      if (writtenKind !== existingSkill.kind) {
-        (updateData as Record<string, unknown>).kind = writtenKind;
-      }
-
-      // Security: if any execution-defining field actually CHANGES, the skill
-      // may now run different code — reset approval so an approved skill can't
-      // be silently re-pointed to execute untrusted code. Computed HERE, after
-      // the normalization above, so it compares exactly the values the UPDATE
-      // writes (an emptied `code` normalizes to null, and a derived `kind` is
-      // already resolved) rather than the raw input.
-      const execChanged =
-        skillExecFieldsChanged(
-          updateData as Record<string, unknown>,
-          existingSkill as unknown as Record<string, unknown>
-        ) ||
-        // An AGENT rewriting `body` must re-earn approval. `body` is not
-        // executable, so it isn't in RE_APPROVAL_FIELDS — but for an
-        // `instruction` skill the body IS injected verbatim into an agent's
-        // system prompt (is-agent-executor.ts). Without this, an agent could
-        // take an already-approved instruction skill and rewrite its body while
-        // it KEPT `approved: true` — precisely the "hostile fetched content
-        // persists itself into the prompt" path the approval gate exists to
-        // stop. Deliberately PRESENCE-based, not value-based: an agent that
-        // submits a body must re-earn approval even in the edge case where the
-        // text is unchanged. The same holds for a PERSON who is not the
-        // skill's author (F6: a pod admin editing another member's skill):
-        // only the author's own edit keeps the approval it had.
-        (updateData.body !== undefined &&
-          (!!actingAgentUserId || existingSkill.userId !== userId)) ||
-        // An agent turning "every turn" on puts the words in front of every
-        // agent on every turn: more reach than the person approved.
-        (!!actingAgentUserId &&
-          everyTurnWidened(
-            metadataPatch as Record<string, unknown> | undefined,
-            existingSkill.metadata as Record<string, unknown> | null
-          )) ||
-        // Widening the sandbox's egress allowlist is an execution change: it is
-        // what decides which hosts an approved skill may reach. It cannot ride
-        // in `RE_APPROVAL_FIELDS` because `metadata` is peeled off `updateData`
-        // above and merged separately, so the fields check never sees it.
-        allowedHostsChanged(
-          metadataPatch as Record<string, unknown> | undefined,
-          existingSkill.metadata as Record<string, unknown> | null
-        ) ||
-        // Turning `metadata.readOnly` ON makes the capability gate auto-run
-        // this verb before any grant rung — a reviewed action becomes an
-        // unattended one. Same peeled-off-metadata blind spot as above.
-        readOnlyWidened(
-          metadataPatch as Record<string, unknown> | undefined,
-          existingSkill.metadata as Record<string, unknown> | null
-        ) ||
-        // Turning a declared `metadata.proposeOnly` OFF lets an auto grant or
-        // rule run a verb that always asked: the same escalation.
-        proposeOnlyLoosened(
-          metadataPatch as Record<string, unknown> | undefined,
-          existingSkill.metadata as Record<string, unknown> | null
-        ) ||
-        // A box skill's packages, hosts and limits were approved with its
-        // code; a change is new code or a wider egress allowlist.
-        boxDeclarationChanged(
-          metadataPatch as Record<string, unknown> | undefined,
-          existingSkill.metadata as Record<string, unknown> | null
-        ) ||
-        // A tool ADDED to `requires` is reach the person never approved;
-        // dropping one only narrows it, so it keeps the approval.
-        (requiredToolIds !== undefined &&
-          (await requiredToolsWidened(userId, id, requiredToolIds)));
 
       // The column is typed `ProviderVerbSpec`; the input accepts the open
       // `z.record` shape the spec is stored as. Narrow it for the write — same
-      // cast `create` applies above — WITHOUT peeling it off `updateData`, which
-      // the RE_APPROVAL_FIELDS check and the audit payload both read.
-      const columnPatch = updateData as Omit<
+      // cast `create` applies above.
+      const columnPatch = written as Omit<
         typeof updateData,
-        "providerSpec"
-      > & { providerSpec?: ProviderVerbSpec };
+        "providerSpec" | "inputMap"
+      > & {
+        providerSpec?: ProviderVerbSpec;
+        inputMap?: SkillInputMap | null;
+      };
 
       // 2. Direct DB operation
       const writeSkillRow = (
@@ -2146,7 +2197,7 @@ export const skillsRouter = router({
                   },
                 }
               : {}),
-            ...(execChanged ? { approved: false } : {}),
+            ...(execChanged && !personApprovedEdit ? { approved: false } : {}),
             updatedAt: new Date(),
           })
           .where(eq(skills.id, id))
@@ -2209,7 +2260,7 @@ export const skillsRouter = router({
         userId,
         workspaceId: existingSkill.workspaceId || undefined,
         data: {
-          ...updateData,
+          ...written,
           ...(requiredToolIds !== undefined ? { requiredToolIds } : {}),
         },
         id: owed.id,
@@ -2229,8 +2280,8 @@ export const skillsRouter = router({
         );
       }
 
-      // 6. An agent's change switched the skill off (a rule granted the edit,
-      //    so no person reviewed it): ONE "turn this on?" request for the
+      // 6. An agent changed a skill that was already off (a rule granted the
+      //    edit, so no person reviewed it): ONE "turn this on?" request for the
       //    person, so an edited skill never sits off unseen either.
       if (execChanged && actingAgentUserId && _updated && !_updated.approved) {
         const { requestAgentSkillTurnOn } =

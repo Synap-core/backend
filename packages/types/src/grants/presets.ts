@@ -144,6 +144,11 @@ export const AI_INSIDE_VERBS: readonly string[] = [
   // permanent delete is a pod admin's (`adminDelete`), never a key's.
   "entity.*.delete",
   "entity.*.restore",
+  // A document's soft delete (`document/delete`, `deleted_at`, recoverable 30
+  // days): `destroy-soft` reach, so the @internal class opens it and the key
+  // holds it like `entity.*.delete`; governance decides, and an agent's is
+  // always a proposal (`forcePropose`).
+  "document.delete",
   "automation.activate",
   "automation.archive",
   "playbook.archive",
@@ -245,7 +250,42 @@ export const AI_PRESET_ALWAYS_ASKS: Readonly<Record<string, string>> = {
   "workspace_member.add": "Membership: adds someone to a space.",
   "workspace_member.remove": "Membership: removes someone from a space.",
   "workspace_member.update_role": "Membership: changes someone's role.",
+  // Personalities (founder decision 689e87e9, 22 Dec 2026): what an agent
+  // wears is prompt text every agent that wears it follows. Floored at
+  // HUMAN_GATE_EVENT_KEYS; archiving one stays out of the preset (refused at
+  // the key, still filed as a proposal by its door).
+  "personality.create":
+    "A personality shapes how an agent behaves: a person's approval.",
+  "personality.update":
+    "A personality shapes how an agent behaves: a person's approval.",
 };
+
+/**
+ * The always-ask acts as the 19 Dec 2026 widening added them, FROZEN: a
+ * widening never changes once shipped (stored copies are matched against it),
+ * so acts added to {@link AI_PRESET_ALWAYS_ASKS} later come in their own
+ * widening below.
+ */
+export const AI_ALWAYS_ASKS_19_DEC: readonly string[] = [
+  "app.connect",
+  "channel.bind",
+  "channel.unbind",
+  "channel.create_external",
+  "share.create",
+  "relation.expose",
+  "profile.grant_access",
+  "profile.change_scope",
+  "project_member.create",
+  "workspace_member.add",
+  "workspace_member.remove",
+  "workspace_member.update_role",
+];
+
+/** The always-ask acts of the 22 Dec 2026 widening (decision 689e87e9). */
+export const AI_ALWAYS_ASKS_22_DEC: readonly string[] = [
+  "personality.create",
+  "personality.update",
+];
 
 /**
  * A grant held by a PERSON (a key whose holder is not an agent, and no app's)
@@ -333,8 +373,11 @@ export const AI_PRESET_WIDENINGS: readonly (readonly string[])[] = [
   // 17 Dec 2026 (finding af8320f0): the inside class.
   AI_INSIDE_VERBS,
   // 19 Dec 2026 (permission wave): the marketplace verbs (F2), and the
-  // connect, share and member acts that always ask (decision 2).
-  [...AI_MARKET_VERBS, ...Object.keys(AI_PRESET_ALWAYS_ASKS)],
+  // connect, share and member acts that always ask (decision 2). Frozen.
+  [...AI_MARKET_VERBS, ...AI_ALWAYS_ASKS_19_DEC],
+  // 22 Dec 2026 (decision 689e87e9): personality.create, personality.update,
+  // which always ask (HUMAN_GATE_EVENT_KEYS).
+  AI_ALWAYS_ASKS_22_DEC,
 ];
 
 const AI_READ_PROPOSE_PERMISSIONS: readonly string[] =

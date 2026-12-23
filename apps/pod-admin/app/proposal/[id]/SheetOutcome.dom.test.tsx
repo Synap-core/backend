@@ -60,6 +60,7 @@ function mount(decided: boolean) {
           clientId: "https://app.example.com/c.json",
           returnTo: null,
           expectedRevision: null,
+          state: null,
         }}
       />
     )

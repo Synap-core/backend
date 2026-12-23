@@ -235,6 +235,12 @@ export function emitProposalReviewed(
   // A one-shot run moves with its draft's decision (approved → completed,
   // discarded → cancelled), whichever door decided it.
   void settleGenerateRunOnDecision(proposalId, status);
+  // The review's fact (`proposal.approved` / `.rejected.completed`) was OWED
+  // by the move itself (`transitionProposal`, same statement), pod-wide ones
+  // too: delivered here, inline.
+  if (status === "approved" || status === "rejected") {
+    void deliverOwedReview(proposalId, status);
+  }
   // A null-workspace (pod-wide) proposal still needs its reviewed event so the
   // bell clears — route it to the user's room instead of a workspace room.
   // Workspace is an optional lens, never a delivery requirement.
@@ -255,10 +261,6 @@ export function emitProposalReviewed(
     markProposalNotificationsActioned([proposalId]);
     return;
   }
-  // The review's fact (`proposal.approved` / `.rejected.completed`, the
-  // automation trigger) was OWED by the move itself (`transitionProposal`,
-  // same statement, a proposal in a space only): delivered here, inline.
-  if (workspaceId) void deliverOwedReview(proposalId, status);
   // Mark the corresponding notification as actioned (fire-and-forget)
   markProposalNotificationsActioned([proposalId]);
   // Notify the originating channel so waiting agents can continue (fire-and-forget)
@@ -1425,13 +1427,15 @@ async function applyProposalApprovalInner(
             // the reading the `skill/create` executor uses too), so an agent's
             // skill is born approved, and its automation and playbook born
             // active, only by a person's approval of the batch that carries
-            // it. Read only when the batch creates one.
+            // it, and its edit of a skill stays approved. Read only when
+            // the batch carries one.
             skillAuthor: {
               agentUserId: compositeCtx.agentUserId,
               personApproved:
                 reconciledOperations.some(
                   (op) =>
                     op.op === "create_skill" ||
+                    op.op === "update_skill" ||
                     op.op === "create_automation" ||
                     op.op === "create_playbook"
                 ) && (await personIsApproving(ctx, userId)),

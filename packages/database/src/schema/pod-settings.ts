@@ -460,6 +460,18 @@ export interface PodSettingsBlob {
    * `podScopeText` (`@synap-core/types/pod-purpose`). Absent = not set.
    */
   purpose?: PodPurpose;
+  /**
+   * Run the needs-you projector (api `services/signals/attention-projection`).
+   * Absent = off.
+   */
+  needsYouProjection?: boolean;
+  /**
+   * The projector's last backfill, sweep and comparison with today's needs-you
+   * read (api `attention-projection/shadow.ts`). Counts, user and session ids
+   * only. An operator reads it here; clearing `backfilledAt` re-runs the
+   * backfill at the next tick.
+   */
+  needsYouShadow?: Record<string, unknown>;
   presence?: PresenceModeSetting;
   presenceSensitivity?: PresenceSensitivitySetting;
   machineDefaults?: PodMachineDefaults;

@@ -32,6 +32,7 @@ import { useConfirmTotp } from "../../_lib/presence/use-factor-doors";
 import { en, fr } from "./two-factor-copy";
 import { TWO_FACTOR_ANCHOR } from "./two-factor-path";
 import { signInHref } from "../../../lib/sign-in-href";
+import { actionLook } from "../../_lib/keep-access/quiet-action";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
 import { personError } from "../../_lib/person-error";
 
@@ -53,7 +54,10 @@ function refusalOf(err: unknown): Refusal {
 
 export function TwoFactorCard({
   returnTo,
+  quiet,
 }: {
+  /** Actions drawn flat, not filled (inside "Keep your access"). */
+  quiet?: boolean;
   /** Where "Sign in again" brings the person back (`WaysInSection`). */
   returnTo: string;
 }) {
@@ -222,7 +226,7 @@ export function TwoFactorCard({
                     }}
                   />
                   <Button
-                    color="primary"
+                    {...actionLook(quiet)}
                     radius="md"
                     isLoading={confirming}
                     isDisabled={!/^\d{6}$/.test(code.replace(/\s+/g, ""))}
@@ -247,7 +251,7 @@ export function TwoFactorCard({
             ) : (
               <Button
                 className="self-start"
-                color="primary"
+                {...actionLook(quiet)}
                 radius="md"
                 isLoading={begin.isPending}
                 onPress={() => void start()}

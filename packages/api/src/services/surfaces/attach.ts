@@ -30,7 +30,16 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { db, and, eq, inArray, isNull, uuidFromTextSql } from "@synap/database";
+import { TRPCError } from "@trpc/server";
+import {
+  db,
+  and,
+  eq,
+  inArray,
+  isNull,
+  liveLinkWhere,
+  uuidFromTextSql,
+} from "@synap/database";
 import {
   cellInstances,
   documents,
@@ -58,6 +67,7 @@ import {
   type SurfaceRow,
 } from "@synap-core/types/surfaces";
 import {
+  HIDDEN_LOOK,
   resolveEntityRendererOverride,
   type AttachedLook,
   type AttachedLooks,
@@ -71,7 +81,7 @@ import { isLikelyUUID } from "@synap-core/types/proposals";
 import { createLogger } from "@synap-core/core";
 import { RENDERER_SLOTS } from "../profiles/renderer-slots.js";
 import { scopedDb } from "../../access/scoped-db.js";
-import type { AccessContext } from "../../access/context.js";
+import { AccessContext } from "../../access/context.js";
 import {
   checkLinkEndpointVisible,
   checkLinkEndpointsVisible,
@@ -84,6 +94,7 @@ import {
   mergeLinkWrites,
   type LinkWrite,
 } from "../links/links-service.js";
+import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import { linkFieldsOfDocument } from "./home-link.js";
 import { stampAutoApprovedCreate } from "../proposals/stamp-materialized.js";
 
@@ -574,8 +585,8 @@ async function gate(
 /**
  * Whether an attachment goes in a slot that holds ONE look, so a write there
  * always replaces the one it had (`replaceSlot`):
- *   - the HOME of a space or a project, its `detail` slot (lane H3, design
- *     "Home: one door"): a scope never carries two concurrent Homes;
+ *   - the HOME of a space, a project or a goal, its `detail` slot (lane H3,
+ *     design "Home: one door"): a scope never carries two concurrent Homes;
  *   - a DOCUMENT's look, its `detail` slot (Look picker slice 3): a document
  *     is drawn by one look at a time.
  */
@@ -583,12 +594,79 @@ export function isOneLookSlot(
   anchor: SurfaceAnchor,
   slot: string | null | undefined
 ): boolean {
+  return (hasHome(anchor) || anchor.kind === "document") && slot === "detail";
+}
+
+/** What has a Home in its `detail` slot: a space, a project, a goal. */
+export function hasHome(anchor: SurfaceAnchor): boolean {
   return (
-    (anchor.kind === "workspace" ||
-      anchor.kind === "project" ||
-      anchor.kind === "document") &&
-    slot === "detail"
+    anchor.kind === "workspace" ||
+    anchor.kind === "project" ||
+    anchor.kind === "track"
   );
+}
+
+/**
+ * Who may set, replace or clear the Home of a project, or of a goal in it,
+ * when the project has NO SPACE: whoever may edit the project (its owner, the
+ * write floor of `assertMayBindProjectRenderer` and of the goals doors). The
+ * gate judges a ROLE in a space, so with none it let through anyone who could
+ * see the project (review of backend#2477). A project WITH a space is the
+ * gate's: an editor writes, a viewer's choice waits for the owner. Asked
+ * before the gate, so an agent of someone without the right files nothing,
+ * and again on approval. Null = go on.
+ */
+export async function homeWriteRefusal(
+  anchor: SurfaceAnchor,
+  slot: string | null | undefined,
+  userId: string
+): Promise<SurfaceRefusal | null> {
+  if (slot !== "detail") return null;
+  const columns = {
+    workspaceId: projects.workspaceId,
+    ownerId: projects.userId,
+  };
+  const [project] =
+    anchor.kind === "project"
+      ? await db
+          .select(columns)
+          .from(projects)
+          .where(eq(projects.id, anchor.id))
+          .limit(1)
+      : anchor.kind === "track"
+        ? await db
+            .select(columns)
+            .from(projectTracks)
+            .innerJoin(projects, eq(projects.id, projectTracks.projectId))
+            .where(eq(projectTracks.id, anchor.id))
+            .limit(1)
+        : [];
+  if (!project || project.workspaceId) return null;
+  try {
+    await assertWorkspaceWrite(db, userId, project);
+    return null;
+  } catch (err) {
+    if (!(err instanceof TRPCError) || err.code !== "FORBIDDEN") throw err;
+    return refuse(
+      403,
+      `Only someone who can edit the project can change the Home of this ${anchor.kind === "track" ? "goal" : "project"}.`
+    );
+  }
+}
+
+/** The slot an attachment is in now, or null (no slot, or no attachment). */
+async function slotOf(
+  anchor: SurfaceAnchor,
+  surface: SurfaceRef
+): Promise<string | null> {
+  const [edge] = await db
+    .select({
+      slot: drizzleSql<string | null>`${links.metadata}->>'slot'`,
+    })
+    .from(links)
+    .where(and(edgeWhere(anchor, surface), liveLinkWhere()))
+    .limit(1);
+  return edge?.slot ?? null;
 }
 
 /** What the gate and the approval read: the edge and its metadata. */
@@ -636,6 +714,17 @@ export async function attachSurface(
     actor.userId
   );
   if (!("ok" in valid)) return valid;
+  const homeRefusal = await homeWriteRefusal(
+    input.anchor,
+    input.slot,
+    actor.userId
+  );
+  if (homeRefusal) return homeRefusal;
+  const replaced = await hiddenHomeWarning(
+    input.anchor,
+    input.slot,
+    actor.userId
+  );
   const name = await surfaceTitle(input.surface);
   const title = buildObjectActionTitle({
     action: "attach",
@@ -648,7 +737,11 @@ export async function attachSurface(
     valid.workspaceId,
     attachData(title, name, input.anchor, input.surface, input)
   );
-  if (!g.go) return g.result;
+  if (!g.go) {
+    return g.result.status === "proposed"
+      ? { ...g.result, ...replaced }
+      : g.result;
+  }
   const written = isOneLookSlot(input.anchor, input.slot)
     ? await replaceSlot({
         anchor: input.anchor,
@@ -689,6 +782,7 @@ export async function attachSurface(
     status: written.inserted ? "attached" : "exists",
     linkId: written.linkId,
     openUrl: attachedSurfaceOpenUrl(input.anchor, input.surface.id),
+    ...replaced,
   };
 }
 
@@ -710,6 +804,12 @@ export async function detachSurface(
     .limit(1);
   // Nothing to take off: no proposal for a no-op.
   if (!existing) return { status: "absent" };
+  const homeRefusal = await homeWriteRefusal(
+    input.anchor,
+    await slotOf(input.anchor, input.surface),
+    actor.userId
+  );
+  if (homeRefusal) return homeRefusal;
   const name = await surfaceTitle(input.surface);
   const title = buildObjectActionTitle({
     action: "detach",
@@ -765,6 +865,15 @@ export async function applyApprovedSurfaceLink(input: {
       why: `${valid.error}. Both the object and the surface must still exist and be visible to the proposal's owner.`,
     };
   }
+  // The right may be gone since it was filed: asked again, of the owner.
+  const homeRefusal = await homeWriteRefusal(
+    anchor,
+    input.action === "detach"
+      ? await slotOf(anchor, surface)
+      : (input.data.slot as string | undefined),
+    input.ownerUserId
+  );
+  if (homeRefusal) return { ok: false, why: homeRefusal.error };
   const attribution = { proposalId: input.proposalId };
   if (input.action === "detach") {
     const rows = await deleteAttachment({
@@ -1099,8 +1208,8 @@ export async function readEntityLooks(
 }
 
 /**
- * ONE non-entity anchor's own look (a playbook, a workspace's or a project's
- * Home, a document's look): the first surface attached to it in its `detail` slot, read under
+ * ONE non-entity anchor's own look (a playbook, a workspace's, a project's or
+ * a goal's Home, a document's look): the first surface attached to it in its `detail` slot, read under
  * the READER's floors. What `profiles.getEffectiveRenderers` answers as
  * `attached` when the caller names a playbook, a workspace, a project or a
  * document, and what the one resolution reads first for an engine object, a
@@ -1123,10 +1232,109 @@ export async function readAnchorLooks(
   );
   if (refusal) return null;
   const rows = await readAttachedSurfaces(access, anchor);
+  const detail = rows.find((r) => r.slot === "detail");
   return {
-    "entity-detail": await lookOfRow(rows.find((r) => r.slot === "detail")),
+    "entity-detail":
+      !detail && (await homeStanding(access, anchor)) === "hidden"
+        ? HIDDEN_LOOK
+        : await lookOfRow(detail),
     "entity-card": null,
   };
+}
+
+/**
+ * The Home of a space, project or goal, as this reader stands to it:
+ *   null      there is none (or its surface was deleted, or is in the trash)
+ *   open      they can open it
+ *   hidden    it is set and they cannot
+ * `readAttachedSurfaces` leaves a surface they cannot see out, so without
+ * this a Home nobody told them about read as "no Home" and was replaced
+ * unseen (review of backend#2477). Judged on their whole floor, never the
+ * space a caller narrows to: a Home they can open in another space is `open`.
+ * Only the fact is answered, never which surface.
+ */
+export async function homeStanding(
+  access: AccessContext,
+  anchor: SurfaceAnchor
+): Promise<"open" | "hidden" | null> {
+  if (!hasHome(anchor)) return null;
+  const [home] = await db
+    .select({ type: links.toType, id: links.toId })
+    .from(links)
+    .where(
+      and(
+        anchorEdges(anchor),
+        drizzleSql`${links.metadata}->>'slot' = 'detail'`,
+        liveLinkWhere()
+      )
+    )
+    .limit(1);
+  if (!home) return null;
+  // THE floor of each table (`readAttachedSurfaces`), then the table itself.
+  const scoped = scopedDb(access.withLens(undefined));
+  // One shape for the three: only `id` is read.
+  const table = (
+    {
+      view: views,
+      document: documents,
+      cell_instance: cellInstances,
+    } as unknown as Record<string, typeof views | undefined>
+  )[home.type];
+  if (!table) return null;
+  const seen = await scoped.findFirst<{ id: string }>(table, {
+    where: eq(table.id, home.id),
+    columns: { id: true },
+  });
+  if (seen) return "open";
+  const [exists] = await db
+    .select({ id: table.id })
+    .from(table)
+    .where(
+      home.type === "document"
+        ? and(eq(documents.id, home.id), isNull(documents.deletedAt))
+        : eq(table.id, home.id)
+    )
+    .limit(1);
+  return exists ? "hidden" : null;
+}
+
+/** What a caller is told before a Home nobody showed them is replaced. */
+export const HIDDEN_HOME_WARNING =
+  "It already has a Home that you cannot open. This changes it for everyone: tell the person.";
+
+/**
+ * `{warnings}` for the reply of a write that puts a Home where one is set
+ * that `userId` cannot open, or `{}`. Read BEFORE the write.
+ */
+export async function hiddenHomeWarning(
+  anchor: SurfaceAnchor,
+  slot: string | null | undefined,
+  userId: string
+): Promise<{ warnings?: string[] }> {
+  if (slot !== "detail") return {};
+  const standing = await homeStanding(
+    AccessContext.operator({ userId }),
+    anchor
+  );
+  return standing === "hidden" ? { warnings: [HIDDEN_HOME_WARNING] } : {};
+}
+
+/**
+ * Why `userId` cannot CLEAR this Home: they cannot open it, so the door that
+ * takes a surface off would answer "View not found" and tell them its kind.
+ */
+export async function hiddenHomeClearRefusal(
+  anchor: SurfaceAnchor,
+  slot: string,
+  userId: string
+): Promise<SurfaceRefusal | null> {
+  const hidden = await hiddenHomeWarning(anchor, slot, userId);
+  return hidden.warnings
+    ? refuse(
+        403,
+        "It has a Home that you cannot open, so you cannot take it off. Set another one to replace it for everyone, or ask whoever set it."
+      )
+    : null;
 }
 
 /** The surfaces an object carries in `slot` (a slot holds one look). */

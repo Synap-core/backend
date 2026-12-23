@@ -1085,33 +1085,44 @@ generate_kratos_config() {
                     "${_cp_url%/}/pods/oidc/provision" 2>/dev/null || echo "")
                 _delivered=$(printf '%s' "$_resp" | grep -oE '"delivered"[[:space:]]*:[[:space:]]*true' | head -1)
             fi
-            if [ -n "$_delivered" ]; then
-                # 2. Read the pushed client through the backend's field-crypto CLI
-                #    (decrypts the secret once SYNAP_FIELD_KEYS is set; same
-                #    `clientId|clientSecret|issuer` line, same trust as kratos.yml).
-                #    Keep ONLY a line shaped `id|secret|https://issuer`: the backend's
-                #    config logger prints JSON lines to stdout before the answer, and
-                #    taking the first line once rendered a log line into kratos.yml
-                #    (Kratos crash-looped, perso pod 2026-10-14). No such line = disabled.
-                local _row _oidc_line='^[^{|[:space:]][^|]*\|[^|[:space:]]+\|https?://[^|[:space:]]+$'
-                _row=$(docker compose exec -T backend node dist/scripts/field-crypto.js federation-oidc-client 2>/dev/null | grep -E "$_oidc_line" | tail -1 || echo "")
-                # Older backend image (no field-crypto CLI): the secret is still plaintext in pod_settings.
-                [ -n "$_row" ] || _row=$(docker compose exec -T postgres psql -U synap -d synap -tAF '|' -c \
-                    "SELECT settings->'federationOidcClient'->>'clientId', settings->'federationOidcClient'->>'clientSecret', settings->'federationOidcClient'->>'issuer' FROM pod_settings WHERE settings ? 'federationOidcClient' LIMIT 1" 2>/dev/null | grep -E "$_oidc_line" | tail -1 || echo "")
-                case "$_row" in *'|senc:'*) _row="" ;; esac   # never render a ciphertext into Kratos
-                oidc_client_id=$(printf '%s' "$_row" | cut -d'|' -f1)
-                oidc_client_secret=$(printf '%s' "$_row" | cut -d'|' -f2)
-                oidc_issuer=$(printf '%s' "$_row" | cut -d'|' -f3)
-                if [ -n "$oidc_client_secret" ] && [ -n "$oidc_client_id" ] && [ -n "$oidc_issuer" ]; then
-                    echo -e "${BLUE}ℹ️  Per-pod OIDC client provisioned by Control Plane (${oidc_client_id})${NC}"
-                else
-                    oidc_client_secret=""
-                    echo -e "${YELLOW}⚠️  OIDC client delivered but not readable from pod_settings — federated sign-in stays disabled${NC}"
-                fi
+            # 2. Read the pushed client the pod holds, whether or not the CP answered:
+            #    the CP keeps a pod's client stable (same id and secret on every
+            #    provision), so the stored one is the right one. A CP that was
+            #    restarting during this update must not take "Continue with
+            #    Synap Cloud" away until the next one (perso pod + menteo-fresh,
+            #    22 Dec 2026: owners locked out of their Cloud sign-in).
+            local _src="provisioned by Control Plane"
+            if [ -z "$_delivered" ]; then
+                if [ -n "$_resp" ]; then _src="already held by this pod (the Control Plane did not deliver: ${_resp})"
+                else _src="already held by this pod (the Control Plane /pods/oidc/provision was not reachable)"; fi
+            fi
+            # Read the client through the backend's field-crypto CLI
+            #    (decrypts the secret once SYNAP_FIELD_KEYS is set; same
+            #    `clientId|clientSecret|issuer` line, same trust as kratos.yml).
+            #    Keep ONLY a line shaped `id|secret|https://issuer`: the backend's
+            #    config logger prints JSON lines to stdout before the answer, and
+            #    taking the first line once rendered a log line into kratos.yml
+            #    (Kratos crash-looped, perso pod 2026-10-14). No such line = disabled.
+            local _row _oidc_line='^[^{|[:space:]][^|]*\|[^|[:space:]]+\|https?://[^|[:space:]]+$'
+            _row=$(docker compose exec -T backend node dist/scripts/field-crypto.js federation-oidc-client 2>/dev/null | grep -E "$_oidc_line" | tail -1 || echo "")
+            # Older backend image (no field-crypto CLI): the secret is still plaintext in pod_settings.
+            [ -n "$_row" ] || _row=$(docker compose exec -T postgres psql -U synap -d synap -tAF '|' -c \
+                "SELECT settings->'federationOidcClient'->>'clientId', settings->'federationOidcClient'->>'clientSecret', settings->'federationOidcClient'->>'issuer' FROM pod_settings WHERE settings ? 'federationOidcClient' LIMIT 1" 2>/dev/null | grep -E "$_oidc_line" | tail -1 || echo "")
+            case "$_row" in *'|senc:'*) _row="" ;; esac   # never render a ciphertext into Kratos
+            oidc_client_id=$(printf '%s' "$_row" | cut -d'|' -f1)
+            oidc_client_secret=$(printf '%s' "$_row" | cut -d'|' -f2)
+            oidc_issuer=$(printf '%s' "$_row" | cut -d'|' -f3)
+            if [ -n "$oidc_client_secret" ] && [ -n "$oidc_client_id" ] && [ -n "$oidc_issuer" ]; then
+                echo -e "${BLUE}ℹ️  Per-pod OIDC client ${_src} (${oidc_client_id})${NC}"
+            elif [ -n "$_delivered" ]; then
+                oidc_client_secret=""
+                echo -e "${YELLOW}⚠️  OIDC client delivered but not readable from pod_settings — federated sign-in stays disabled${NC}"
             elif [ -n "$_resp" ]; then
-                echo -e "${YELLOW}⚠️  CP could not deliver the OIDC client (${_resp}) — federated sign-in stays disabled${NC}"
+                oidc_client_secret=""
+                echo -e "${YELLOW}⚠️  CP could not deliver the OIDC client (${_resp}) and this pod holds none — federated sign-in stays disabled${NC}"
             else
-                echo -e "${YELLOW}⚠️  Could not reach CP /pods/oidc/provision — federated sign-in stays disabled this deploy${NC}"
+                oidc_client_secret=""
+                echo -e "${YELLOW}⚠️  Could not reach CP /pods/oidc/provision and this pod holds no OIDC client — federated sign-in stays disabled this deploy${NC}"
             fi
         fi
     fi
@@ -3523,7 +3534,13 @@ EOF
     # The UI-lab marker: written ONLY here, at install time, from the Control
     # Plane's cloud-init (--lab 1). 0 or absent writes nothing; no later
     # command sets it (a pod never becomes a lab, so real data never sits on one).
-    if [ "$INSTALL_LAB" = 1 ]; then update_env_value "SYNAP_LAB_POD" "1"; fi
+    # A lab follows main (founder, 22 Dec 2026): its update channel is fast, so
+    # its nightly update moves to the newest green main build instead of stable.
+    # A channel already in .env is kept.
+    if [ "$INSTALL_LAB" = 1 ]; then
+        update_env_value "SYNAP_LAB_POD" "1"
+        [ -n "$(_ue_env_get SYNAP_UPDATE_CHANNEL)" ] || update_env_value "SYNAP_UPDATE_CHANNEL" "fast"
+    fi
     if [ -n "$WITH_POD_AGENT" ]; then
         update_env_value "SYNAP_WITH_POD_AGENT" "1"
         update_env_value "POD_AGENT_ISSUER_URL" "$POD_AGENT_ISSUER"

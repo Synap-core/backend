@@ -414,20 +414,7 @@ export async function scanAutomationHealth(opts?: {
                   ? `"${ownerFindings[0]!.name}" is enabled but has never run (${ownerFindings[0]!.ageDays} days)`
                   : `${ownerFindings.length} enabled automations have never run`,
             },
-        sideEffect: {
-          subjectId: proposal.id,
-          userId: ownerUserId,
-          data: {
-            proposalStatus: "created",
-            targetType: "governance",
-            changeType: AUTOMATION_HEALTH_ADVISORY_TYPE,
-          },
-        },
-        onEmitError: (err) =>
-          logger.warn(
-            { err, proposalId: proposal.id },
-            "automation-health: emitSideEffects failed (non-fatal)"
-          ),
+        proposalId: proposal.id,
       });
 
       proposalIds.push(proposal.id);

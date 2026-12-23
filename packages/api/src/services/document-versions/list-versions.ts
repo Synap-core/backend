@@ -9,6 +9,10 @@
  * `authorId`, `authorName`), so the panel can collapse an agent's run of
  * drafts itself. `kind: "release"` lists releases only.
  *
+ * `canRelease` says whether THIS reader may make a release (the promote door's
+ * own rule, `releaseRefusal`), so the panel offers the act only to who can
+ * finish it. New field on this door only: `documents.listVersions` is unchanged.
+ *
  * Read floor only (`loadReadableDocument`): history is a read. No content and
  * no edit `revision` in the answer.
  */
@@ -23,6 +27,7 @@ import {
 } from "@synap/database";
 import { loadReadableDocument } from "../../utils/document-edit-access.js";
 import { resolveActorNames } from "../../utils/resolve-actor-names.js";
+import { releaseRefusal } from "./promote-release.js";
 
 export const DOCUMENT_VERSION_LIST_KINDS = ["all", "release"] as const;
 export type DocumentVersionListKind =
@@ -109,6 +114,7 @@ export async function listDocumentVersions(input: ListDocumentVersionsInput) {
   // A ternary, not `?.id ?? null`: indexing drops `undefined`, so that form
   // types as `string` and the generated API type loses the null.
   const currentReleaseId = pointed.length > 0 ? pointed[0]!.id : null;
+  const canRelease = (await releaseRefusal(input.userId, document)) === null;
   const names = await resolveActorNames([
     ...page.map((v) => v.authorId),
     ...page.flatMap((v) => (v.releasedBy ? [v.releasedBy] : [])),
@@ -141,6 +147,7 @@ export async function listDocumentVersions(input: ListDocumentVersionsInput) {
     nextCursor:
       rows.length > limit ? (page[page.length - 1]?.id ?? null) : null,
     currentReleaseId,
+    canRelease,
     currentVersion: document.currentVersion,
   };
 }

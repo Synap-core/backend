@@ -352,6 +352,90 @@ export function registerDocumentExecutors(): void {
     },
   });
 
+  // ── document / delete ──────────────────────────────────────────────────────
+  // A document's SOFT delete (`services/document-delete/delete-document.ts`,
+  // plan 76ca8582): `deleted_at` is set, nothing is removed, and it can be
+  // undone for 30 days. An agent asked (`requestDocumentDelete`, MCP
+  // `synap_delete_document`); this is the only way its ask applies. It runs
+  // the SAME core as the approver, with the same refusals as the ask (another
+  // object's body, a live publication, a Library item), re-read now. Who may
+  // approve: the document's owner, an owner or admin of its space, or for a
+  // pod-wide document a pod admin. An agent credential never reaches here
+  // (`refuseAgentProposalApprover`).
+  registerProposalExecutor({
+    key: "document/delete",
+    async execute({ proposal, payload, userId, input, deps }) {
+      void payload;
+      const [alreadyDone] = await db
+        .select({ status: proposals.status })
+        .from(proposals)
+        .where(eq(proposals.id, input.proposalId));
+      if (alreadyDone?.status === ProposalStatus.APPROVED) {
+        return { success: true, alreadyApproved: true };
+      }
+      const innerData = ((proposal.data as Record<string, unknown>)?.data ??
+        {}) as Record<string, unknown>;
+      const documentId =
+        (typeof innerData.id === "string" && innerData.id) || proposal.targetId;
+      if (!documentId) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "This delete request names no document. Nothing was deleted.",
+        });
+      }
+      const {
+        applyDocumentDelete,
+        documentDeleteApprovalRefusal,
+        loadDeletableDocument,
+      } = await import("../../../services/document-delete/delete-document.js");
+      const doc = await loadDeletableDocument(documentId);
+      if (!doc || doc.deletedAt) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message:
+            "This document no longer exists (it was already deleted), so there is nothing to delete.",
+        });
+      }
+      const refusal = await documentDeleteApprovalRefusal(userId, doc);
+      if (refusal) {
+        throw new TRPCError({ code: "FORBIDDEN", message: refusal });
+      }
+      const deleted = await applyDocumentDelete({
+        documentId,
+        userId,
+        proposalId: input.proposalId,
+      });
+
+      await transitionProposal(db, {
+        to: ProposalStatus.APPROVED,
+        set: {
+          reviewedBy: userId,
+          reviewedAt: new Date(),
+          updatedAt: new Date(),
+        },
+        where: eq(proposals.id, input.proposalId),
+      });
+      reportApproved(deps, proposal, input.proposalId);
+      deps.emitProposalReviewed(
+        input.proposalId,
+        proposal.workspaceId,
+        "approved",
+        userId
+      );
+      return {
+        success: true,
+        primaryId: deleted.documentId,
+        effect: {
+          applied: "verified" as const,
+          rows: 1,
+          ids: [deleted.documentId],
+          subject: "documents",
+        },
+      };
+    },
+  });
+
   // ── document / update · section_update · session_narrative_update · refresher_section_update · user_edit ─
   // The approval half of the document patch door (`applyDocumentPatch`). Re-
   // renders the proposal's ops against the document AS IT IS NOW: a base move,

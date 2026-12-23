@@ -28,6 +28,7 @@ import {
 import Link from "next/link";
 import { useState } from "react";
 
+import { AdvancedPanel } from "../../../_lib/object/advanced-panel";
 import type { Exit } from "../../../../lib/open-in";
 import { ResourceRow } from "../../components/resource-row";
 import { HEALTH_PILL } from "../../components/status-tone";
@@ -87,6 +88,11 @@ export function NeedsYouRowView({ row }: { row: NeedsYouRow }) {
         actions={action}
         wrap
       />
+      {row.details && (
+        <div className="ml-10 mr-3">
+          <AdvancedPanel ids={[]} explanation={row.details} />
+        </div>
+      )}
       {open && row.items.length > 0 && (
         <ul className="mb-2 ml-10 mr-3 flex flex-col gap-1">
           {row.items.map((item) => (

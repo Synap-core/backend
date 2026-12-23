@@ -202,6 +202,13 @@ vi.mock("../rules/update.js", () => ({
     }
   ),
 }));
+// Whether a rule's automation is still as compiled (real rows:
+// `rules/index.ts`); the module's own three-way stays real.
+const compiled = vi.hoisted(() => ({ asCompiled: true }));
+vi.mock("../rules/template-rules.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ruleRunsAsCompiled: async () => compiled.asCompiled,
+}));
 vi.mock("../rules/lineage.js", () => ({
   readRuleAutomationIds: async (ruleId: string) => {
     const r = store.rules.find((x) => x.id === ruleId);
@@ -1443,5 +1450,51 @@ describe("a LINK: when a run of another playbook ends", () => {
     expect(scoped).toMatchObject({
       error: expect.stringContaining("space-wide"),
     });
+  });
+});
+
+describe("a pod start never starts anything", () => {
+  const start = () =>
+    applyPlaybookActivators({
+      playbookId: PB,
+      userId: "user-1",
+      atStart: true,
+    });
+  beforeEach(() => {
+    compiled.asCompiled = true;
+  });
+
+  it("a declared trigger with no rule yet is held; the next accepted pass creates it", async () => {
+    setPlaybook([{ on: "created", mode: "propose" }]);
+    const held = await start();
+    expect(held.outcomes.map((o) => o.status)).toEqual(["held"]);
+    expect(createRuleGoverned).not.toHaveBeenCalled();
+
+    expect((await run()).outcomes.map((o) => o.status)).toEqual(["created"]);
+  });
+
+  it("a rule this module had switched off is not switched back on", async () => {
+    setPlaybook([{ on: "created", mode: "propose" }]);
+    await run();
+    setPlaybook([]);
+    await run();
+    setPlaybook([{ on: "created", mode: "propose" }]);
+    vi.mocked(updateRuleGoverned).mockClear();
+    expect((await start()).outcomes.map((o) => o.status)).toEqual(["held"]);
+    expect(updateRuleGoverned).not.toHaveBeenCalled();
+    expect((await run()).outcomes.map((o) => o.status)).toEqual([
+      "reactivated",
+    ]);
+  });
+
+  it("recompiles an untouched rule, not one whose automation a person deleted or changed", async () => {
+    setPlaybook([{ on: "created", mode: "propose" }]);
+    await run();
+    setPlaybook([{ on: "created", mode: "run" }]);
+    compiled.asCompiled = false;
+    expect((await start()).outcomes.map((o) => o.status)).toEqual(["held"]);
+    expect(updateRuleGoverned).not.toHaveBeenCalled();
+    compiled.asCompiled = true;
+    expect((await start()).outcomes.map((o) => o.status)).toEqual(["updated"]);
   });
 });

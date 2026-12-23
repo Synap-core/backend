@@ -21,7 +21,10 @@ import {
   readProjectsForModel,
   readVaultStructureContext,
 } from "./import/vault-structure-context.js";
-import type { VaultStructure } from "@synap-core/types/imports";
+import type {
+  ImportChangedBy,
+  VaultStructure,
+} from "@synap-core/types/imports";
 import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import { createLogger } from "@synap-core/core";
 import {
@@ -66,6 +69,7 @@ import {
   readImportSourceLinks,
 } from "./import/import-source-links.js";
 import { aiEnrichImportItems } from "../import/import-ai.js";
+import { applyGraphDispositions } from "../routers/proposals/graph-dispositions.js";
 import { EXCERPT_INSTRUCTION } from "../import/extracted-records.js";
 import {
   deepStructureImportItems,
@@ -1138,11 +1142,6 @@ export class ImportOrchestrator {
           aiTyped = deep.stats.entityCount;
           mode = "deep";
           stats = { ...deep.stats, corpusMap: corpusMapSummary };
-          summary = buildImportSummary(
-            operations,
-            input.items.map((i) => i.path),
-            { matchedByName: identities.matchedByName }
-          );
         }
       } catch (e) {
         logger.warn(
@@ -1258,13 +1257,6 @@ export class ImportOrchestrator {
           : {}),
         corpusMap: corpusMapSummary,
       };
-      summary = buildImportSummary(
-        operations,
-        input.items.map((i) => i.path),
-        { matchedByName: identities?.matchedByName ?? 0 }
-      );
-      const reimportLine = reimport ? describeReimport(reimport.summary) : "";
-      if (reimportLine) summary = `${summary}, ${reimportLine}`;
     }
 
     // The AI path keys the notes of the new files it read (`src<i>`), and a
@@ -1291,8 +1283,6 @@ export class ImportOrchestrator {
         DEEP_CHANGED_REASON
       );
       operations = reimport.operations;
-      const reimportLine = describeReimport(reimport.summary);
-      if (reimportLine) summary = `${summary}, ${reimportLine}`;
     }
     // Whatever stage made an edge (the items' links, folders), it is settled
     // against the re-run: none to a deleted entity, none re-filed from an
@@ -1326,8 +1316,6 @@ export class ImportOrchestrator {
       : null;
     if (nameText && nameText.operations.length > 0) {
       operations = [...(operations ?? []), ...nameText.operations];
-      const line = describeNameMatchedText(nameText);
-      if (line) summary = `${summary}, ${line}`;
     }
     if (identities && nameText) {
       identities = withTextUpdates(identities, nameText.rows);
@@ -1336,6 +1324,18 @@ export class ImportOrchestrator {
       ...vault.dispositions,
       ...(nameText?.dispositions ?? {}),
     };
+    // The title says what approving as filed would create.
+    summary = [
+      buildImportSummary(
+        applyGraphDispositions(operations ?? [], dispositions),
+        input.items.map((i) => i.path),
+        { matchedByName: identities?.matchedByName ?? 0 }
+      ),
+      reimport ? describeReimport(reimport.summary) : "",
+      nameText ? describeNameMatchedText(nameText) : "",
+    ]
+      .filter(Boolean)
+      .join(", ");
     // A re-run in which every file is unchanged, or changed only where it
     // cannot be written (a conflict, a document body), has nothing to file:
     // like a preview, no proposal, no session, nothing staged, no operation.
@@ -1627,6 +1627,9 @@ export class ImportOrchestrator {
           homes,
           corpusMap: corpusMapSummary,
           ...(vault.structure ? { vaultStructure: vault.structure } : {}),
+          ...(stats.changedBy
+            ? { changedBy: stats.changedBy as ImportChangedBy }
+            : {}),
           ...(Object.keys(dispositions).length > 0 ? { dispositions } : {}),
           ...(identities ? { identities } : {}),
           ...(reimport ? { reimport: reimport.summary } : {}),
@@ -2304,6 +2307,7 @@ export class ImportOrchestrator {
     let extractedExcerptRejected = 0;
     let inventedFieldsDropped = 0;
     const kindCorrected: Record<string, number> = {};
+    const changedBy: ImportChangedBy = {};
 
     const totalChunks = Math.max(1, Math.ceil(items.length / chunkSize));
     // The pod's projects the model may file a note into, read once.
@@ -2403,6 +2407,9 @@ export class ImportOrchestrator {
       inventedFieldsDropped += deep.stats.inventedFieldsDropped ?? 0;
       for (const [t, n] of Object.entries(deep.stats.kindCorrected))
         kindCorrected[t] = (kindCorrected[t] ?? 0) + n;
+      // The chunk's refs are namespaced below: its changes follow them.
+      for (const [ref, changes] of Object.entries(deep.stats.changedBy ?? {}))
+        changedBy[`c${c}_${ref}`] = changes;
       sourceDocCount += deep.stats.sourceDocCount;
       itemsProcessed += deep.stats.itemsProcessed;
       itemsFailed += deep.stats.itemsFailed;
@@ -2554,7 +2561,7 @@ export class ImportOrchestrator {
     });
     const summary =
       buildImportSummary(
-        operations,
+        applyGraphDispositions(operations, dispositions),
         input.items.map((i) => i.path),
         { matchedByName: identities.matchedByName }
       ) +
@@ -2580,6 +2587,7 @@ export class ImportOrchestrator {
       extractedExcerptRejected,
       inventedFieldsDropped,
       kindCorrected,
+      changedBy,
       sourceDocCount,
       byType,
       wikilinkLinksResolved,
@@ -2791,6 +2799,9 @@ export class ImportOrchestrator {
           homes,
           corpusMap: stats.corpusMap,
           ...(vault.structure ? { vaultStructure: vault.structure } : {}),
+          ...(stats.changedBy
+            ? { changedBy: stats.changedBy as ImportChangedBy }
+            : {}),
           ...(Object.keys(dispositions).length > 0 ? { dispositions } : {}),
           identities,
           ...(reimport ? { reimport: reimport.summary } : {}),

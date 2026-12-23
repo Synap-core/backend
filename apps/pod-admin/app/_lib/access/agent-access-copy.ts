@@ -45,6 +45,8 @@ export const en = {
   "chooser.asks.connect": "Connecting accounts and apps",
   "chooser.asks.sharing": "Sharing records and kinds",
   "chooser.asks.members": "Adding, removing or changing members",
+  "chooser.asks.personalities":
+    "{noun}: creating or changing how an agent behaves",
   "chooser.asks.every-change": "Every change it makes",
   "chooser.asks.structure":
     "Kinds, automations, processes, rules and archiving (your pod is {mode})",
@@ -134,6 +136,8 @@ export const fr: Catalog<typeof en> = {
   "chooser.asks.connect": "Connecter des comptes et des apps",
   "chooser.asks.sharing": "Partager des éléments et des types",
   "chooser.asks.members": "Ajouter, retirer ou modifier des membres",
+  "chooser.asks.personalities":
+    "{noun} : créer ou modifier la façon dont un agent se comporte",
   "chooser.asks.every-change": "Chaque modification qu’elle fait",
   "chooser.asks.structure":
     "Types, automatisations, processus, règles et archivage (votre pod est en mode {mode})",

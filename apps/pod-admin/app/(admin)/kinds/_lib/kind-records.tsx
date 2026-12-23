@@ -12,12 +12,22 @@
  * The choice lives in the address (`?view=`). A failed read or create says so
  * and keeps Try again; a proposed create says it is proposed: never a blank.
  * A record clicked in the frame opens the admin shell's side panel (default).
- * Search and the stage filter are not here: they need frame views to take
- * filters (founder decision pending).
+ * ONE filter row narrows the drawn view (frame contract 55, `narrow`): a
+ * search box (debounced: the frame's read budget is per minute) and, on Table
+ * and Grid, a Stage chip from the kind's declared lifecycle (`?stage=`). A
+ * pipeline Board has no Stage chip (its columns are the stages); a kanban
+ * Board has search only. A change reaches the running frame live: it is never
+ * part of the frame's key.
  */
 
+import { Input } from "@heroui/react";
+import { Search } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import {
+  CELL_FRAME_NARROW_SEARCH_MAX,
+  type CellFrameViewNarrow,
+} from "@synap-core/types/cell-bridge";
 import { trpc } from "../../../../lib/trpc";
 import { useReplaceParams } from "../../../../lib/use-replace-params";
 import { FilterChip, FilterRow } from "../../components/filter-chip";
@@ -39,6 +49,7 @@ import {
   type RecordViewKey,
   type RecordViewSpec,
 } from "../../../_lib/kind-home/record-views";
+import { UNCLASSIFIED_KEY } from "../../../_lib/kind-home/model";
 import { kindsT } from "./copy";
 import type { KindCtx } from "./kind-context";
 
@@ -50,6 +61,9 @@ export interface KindRecord {
   workspaceName: string | null;
   createdAt: Date | string;
 }
+
+/** Wait for the typing to settle: the frame read budget is per minute. */
+export const SEARCH_DELAY_MS = 300;
 
 export function KindRecordsTab({ ctx }: { ctx: KindCtx }) {
   const t = kindsT();
@@ -67,6 +81,34 @@ export function KindRecordsTab({ ctx }: { ctx: KindCtx }) {
   const view: RecordViewKey = options.includes(asked) ? asked : "table";
   const waiting = asked === "board" && lifecycle.isLoading;
   const spec = specs[view];
+  const [typed, setTyped] = useState("");
+  const [search, setSearch] = useState("");
+  useEffect(() => {
+    // The pod drops a search longer than it reads, and every row would
+    // show: the box holds at most that many characters, and a longer paste
+    // narrows by its start.
+    const id = setTimeout(
+      () => setSearch(typed.trim().slice(0, CELL_FRAME_NARROW_SEARCH_MAX)),
+      SEARCH_DELAY_MS
+    );
+    return () => clearTimeout(id);
+  }, [typed]);
+  // The Stage chip: Table and Grid only; a pipeline's columns are its stages.
+  const stages = (ctx.reads.stages ?? []).filter(
+    (s) => s.key !== UNCLASSIFIED_KEY
+  );
+  const askedStage = params.get("stage");
+  const stage =
+    view !== "board" && stages.some((s) => s.key === askedStage)
+      ? askedStage
+      : null;
+  const narrow: CellFrameViewNarrow | undefined =
+    search || stage
+      ? {
+          ...(search ? { search } : {}),
+          ...(stage ? { statuses: [stage] } : {}),
+        }
+      : undefined;
   const labels: Record<RecordViewKey, string> = {
     table: t("records.table"),
     board: t("records.board"),
@@ -85,9 +127,40 @@ export function KindRecordsTab({ ctx }: { ctx: KindCtx }) {
     <div className="flex flex-col gap-3">
       <FilterRow
         className="mb-0"
+        search={
+          <Input
+            aria-label={t("records.search", { name: ctx.name })}
+            placeholder={t("records.search", { name: ctx.name })}
+            value={typed}
+            onValueChange={setTyped}
+            maxLength={CELL_FRAME_NARROW_SEARCH_MAX}
+            size="sm"
+            radius="md"
+            variant="bordered"
+            startContent={<Search size={14} className="text-foreground/40" />}
+          />
+        }
         filters={
-          view === "board" && groupBy.length > 0 ? (
-            <GroupByChip ctx={ctx} spec={spec} />
+          view === "board" ? (
+            groupBy.length > 0 ? (
+              <GroupByChip ctx={ctx} spec={spec} />
+            ) : undefined
+          ) : stages.length > 0 ? (
+            <FilterChip
+              label={t("records.stage")}
+              value={stage}
+              onChange={(next) =>
+                replaceParams((p) => {
+                  if (next) p.set("stage", next);
+                  else p.delete("stage");
+                })
+              }
+              options={stages.map((s) => ({
+                id: s.key,
+                label: s.label,
+                count: s.count,
+              }))}
+            />
           ) : undefined
         }
         tabs={
@@ -112,6 +185,7 @@ export function KindRecordsTab({ ctx }: { ctx: KindCtx }) {
           key={view}
           ctx={ctx}
           spec={spec}
+          narrow={narrow}
           name={t("records.name", { name: ctx.name, view: labels[view] })}
         />
       ) : null}
@@ -124,10 +198,12 @@ function KindSavedView({
   ctx,
   spec,
   name,
+  narrow,
 }: {
   ctx: KindCtx;
   spec: RecordViewSpec;
   name: string;
+  narrow: CellFrameViewNarrow | undefined;
 }) {
   const t = kindsT();
   const utils = trpc.useUtils();
@@ -189,7 +265,8 @@ function KindSavedView({
   if (!found) return <ResourceRowEmpty message={t("records.making")} />;
   return (
     <RenderedObject
-      // A new grouping is a new drawing: the frame is read afresh.
+      // A new grouping is a new drawing: the frame is read afresh. The
+      // search and stage are NOT in the key: they reach the running frame.
       key={`${found.id}:${groupedBy(found) ?? ""}`}
       subject={{ kind: "view", viewId: found.id, viewType: spec.type }}
       workspaceId={null}
@@ -197,6 +274,7 @@ function KindSavedView({
       fill
       fallback={<ResourceRowEmpty message={t("records.noRenderer")} />}
       failureAlone
+      narrow={narrow}
     />
   );
 }

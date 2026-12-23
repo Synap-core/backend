@@ -103,6 +103,10 @@ const NOT_LONG: Record<string, string> = {
   // RFC 8628 token poll: an `application/x-www-form-urlencoded` body of three
   // short fields, read with parseBody. Not an upload.
   "POST /setup/device/token": "form-urlencoded device-flow poll",
+  // The dictation STATUS read: it takes no body. The words "multipart/form-data"
+  // in its block are the OpenAPI text of the POST registered right after it
+  // (that POST is exempt as `model`: it calls the transcription provider).
+  "GET /media/transcribe": "status read; the marker is the POST's description",
 };
 
 describe("tripwire: the Hub request guard never times out a long route", () => {

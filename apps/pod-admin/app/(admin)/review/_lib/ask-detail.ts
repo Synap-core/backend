@@ -200,6 +200,8 @@ export interface FormFieldView {
   min: number | null;
   max: number | null;
   pattern: string | null;
+  /** The value it opens with (`DynamicFormField.initial`). */
+  initial?: string | boolean;
 }
 
 export type AskControlView =
@@ -288,6 +290,12 @@ function fieldView(f: DynamicFormField): FormFieldView {
     min: f.constraints?.min ?? null,
     max: f.constraints?.max ?? null,
     pattern: f.constraints?.pattern ?? null,
+    ...(f.initial === undefined
+      ? {}
+      : {
+          initial:
+            control === "switch" ? f.initial === true : String(f.initial),
+        }),
   };
 }
 
@@ -390,10 +398,13 @@ export function askView(slot: AskSlot, now: number = Date.now()): AskView {
 /** What the form holds while it is being filled. */
 export type FormDraft = Record<string, string | boolean>;
 
-/** Every field at its empty value (a switch starts off). */
+/** Every field at the value it opens with, else empty (a switch starts off). */
 export function initialFormDraft(fields: readonly FormFieldView[]): FormDraft {
   return Object.fromEntries(
-    fields.map((f) => [f.key, f.control === "switch" ? false : ""])
+    fields.map((f) => [
+      f.key,
+      f.initial ?? (f.control === "switch" ? false : ""),
+    ])
   );
 }
 

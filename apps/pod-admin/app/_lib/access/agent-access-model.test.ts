@@ -271,7 +271,15 @@ describe("what always asks you", () => {
     const acts = Object.keys(AI_PRESET_ALWAYS_ASKS);
     expect(acts.length).toBeGreaterThan(0);
     for (const act of acts) expect(alwaysAskKindOf(act), act).not.toBeNull();
-    expect([...ALWAYS_ASKS].sort()).toEqual(["connect", "members", "sharing"]);
+    expect([...ALWAYS_ASKS].sort()).toEqual([
+      "connect",
+      "members",
+      "personalities",
+      "sharing",
+    ]);
+    // A personality ask is its own row, never folded into another kind.
+    expect(alwaysAskKindOf("personality.create")).toBe("personalities");
+    expect(alwaysAskKindOf("personality.update")).toBe("personalities");
     // An AI is refused keys and (until the purge verb) deleting for good:
     // the chooser never says they ask.
     expect(ALWAYS_ASKS as readonly string[]).not.toContain("members-keys");

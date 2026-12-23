@@ -104,6 +104,7 @@ import {
   GRANT_PRESETS,
 } from "@synap-core/types/grants";
 import { accessRouter } from "./access.js";
+import { listGrantRoleHolders } from "../services/grant-role-holders.js";
 import { registerAgentExecutors } from "./proposals/executors/agent.js";
 import { proposalExecRegistry } from "./proposals/execution-registry.js";
 
@@ -839,5 +840,243 @@ describe("access.list", () => {
         ADMIN,
       ]);
     }
+  });
+});
+
+// T2 "honest holders" (founder decision D1, 22 Dec 2026: "record the
+// built-in role on the grant"; research option B "Server" points 3 and 4).
+// A holder given a role says how it holds it NOW: `holds`, `customised`
+// (moved since), `narrowed` (clipped under its computer); lineage first,
+// value matching only for a grant that records none.
+describe("honest holders: the role each holder really holds", () => {
+  const listed = async (input?: { space?: string }) =>
+    (await as(ADMIN).list(input)).holders;
+  const roleOf = async (kind: string, id: string, input?: { space?: string }) =>
+    (await listed(input)).find((x) => x.kind === kind && x.id === id)?.role;
+  const holderIn = async (roleId: string, id: string) =>
+    (await listGrantRoleHolders({ viewerId: ADMIN })).roles
+      .find((r) => r.roleId === roleId)!
+      .holders.find((x) => x.id === id);
+
+  // Rules out: "Normal, then customised" reading as Normal (lineage that lies
+  // after drift) or as Custom (no lineage). Reverting the state derivation
+  // (every lineage holder `holds`) fails the second read.
+  it("an agent given Normal holds it; after a level change it is customised, its name kept", async () => {
+    const a = await soloAgent();
+    const res = await as(OWNER).change({
+      holder: { kind: "agent", id: a.agent },
+      change: { kind: "role", presetId: AI_READ_PROPOSE_ROLE_ID },
+    });
+    expect(res.status).toBe("applied");
+    expect(await roleOf("agent", a.agent)).toEqual({
+      source: "grant",
+      id: AI_READ_PROPOSE_ROLE_ID,
+      name: "Normal",
+      state: "holds",
+    });
+    expect(await holderIn(AI_READ_PROPOSE_ROLE_ID, a.agent)).toMatchObject({
+      kind: "agent",
+      match: "lineage",
+      state: "holds",
+    });
+
+    await as(OWNER).change({
+      holder: { kind: "agent", id: a.agent },
+      change: { kind: "areas", levels: { content: "none" } },
+    });
+    expect(await roleOf("agent", a.agent)).toEqual({
+      source: "grant",
+      id: AI_READ_PROPOSE_ROLE_ID,
+      name: "Normal",
+      state: "customised",
+    });
+    expect(await holderIn(AI_READ_PROPOSE_ROLE_ID, a.agent)).toMatchObject({
+      match: "lineage",
+      state: "customised",
+    });
+  });
+
+  // Rules out: a customised custom-role agent still showing the role's name
+  // as if it held it (research gap 3), and a role with spaces read without
+  // its place. Reverting the comparison leaves it `holds`.
+  it("a custom role with spaces holds in them; changed, it is customised", async () => {
+    const a = await soloAgent();
+    const sales = randomUUID();
+    const role = await savedRole(["entity.*.read", "document.read"], [sales]);
+    await as(OWNER).change({
+      holder: { kind: "agent", id: a.agent },
+      change: { kind: "role", roleId: role },
+    });
+    expect(await roleOf("agent", a.agent)).toMatchObject({
+      source: "grant",
+      id: role,
+      name: `Role ${role.slice(0, 8)}`,
+      state: "holds",
+    });
+    await as(OWNER).change({
+      holder: { kind: "agent", id: a.agent },
+      change: { kind: "areas", levels: { content: "none" } },
+    });
+    expect(await roleOf("agent", a.agent)).toMatchObject({
+      id: role,
+      state: "customised",
+    });
+    // Its place moved (another space): customised too.
+    const b = await soloAgent();
+    await as(OWNER).change({
+      holder: { kind: "agent", id: b.agent },
+      change: { kind: "role", roleId: role },
+    });
+    await h.client!.query(
+      `update grants set workspace_ids = $2 where api_key_id = $1 and revoked_at is null`,
+      [b.live, `{${randomUUID()}}`]
+    );
+    expect(await roleOf("agent", b.agent)).toMatchObject({
+      id: role,
+      state: "customised",
+    });
+  });
+
+  // Rules out: an agent clipped under its computer read as customised (it
+  // never was) or as holding the role (it does not). Reverting the clip
+  // comparison reads `customised`.
+  it("a hosted agent clipped under its computer is narrowed, its role kept", async () => {
+    const w = await world();
+    await as(OWNER).change({
+      holder: { kind: "agent", id: w.agent },
+      change: {
+        kind: "role",
+        presetId: AI_READ_SUGGEST_ROLE_ID,
+        raiseComputer: true,
+      },
+    });
+    await as(OWNER).change({
+      holder: { kind: "computer", id: w.mac },
+      change: { kind: "areas", levels: { records: "see" } },
+    });
+    expect((await liveRows(w.agentKey)).length).toBeGreaterThan(0);
+    expect(await roleOf("agent", w.agent)).toMatchObject({
+      source: "grant",
+      id: AI_READ_SUGGEST_ROLE_ID,
+      state: "narrowed",
+    });
+    expect(await holderIn(AI_READ_SUGGEST_ROLE_ID, w.agent)).toMatchObject({
+      match: "lineage",
+      state: "narrowed",
+    });
+  });
+
+  // Rules out: dropping value matching for grants minted before 0561 (they
+  // would read as Custom), and value-matching a grant that HAS lineage.
+  it("a legacy grant without lineage is still matched by value", async () => {
+    const legacy = `legacy-${randomUUID()}`;
+    await addUser(legacy, {
+      userType: "agent",
+      agentType: "claude-code",
+      createdBy: OWNER,
+      name: "Legacy",
+    });
+    const key = await addKey(legacy, "legacy@laptop");
+    await grant(key, legacy, ["view.read", "entity.*.read", "document.read"]);
+    expect(await roleOf("agent", legacy)).toEqual({
+      source: "grant",
+      id: "read-only-site",
+      name: "Read-only site",
+      state: "holds",
+    });
+    expect(await holderIn("read-only-site", legacy)).toMatchObject({
+      match: "value",
+      state: "holds",
+    });
+  });
+
+  // Rules out: a console that joins two reads to name a holder's role. Each
+  // holder kind carries `role` from the one read: a computer and its device,
+  // an app, a person's key (grant roles), a member (pod role, or with
+  // `space` their space role).
+  it("access.list carries the role of every holder kind", async () => {
+    const SITE = ["entity.*.read", "document.read", "view.read"];
+    const site = {
+      source: "grant",
+      id: "read-only-site",
+      name: "Read-only site",
+      state: "holds",
+    };
+    // A computer and its device.
+    const mac = `mac-${randomUUID()}`;
+    await addUser(mac, {
+      userType: "agent",
+      agentType: "machine",
+      createdBy: OWNER,
+      name: "Studio",
+    });
+    await grant(await addKey(mac, "Studio worker"), mac, SITE);
+    const device = randomUUID();
+    await h.client!.query(
+      `insert into devices (id, owner_user_id, belongs_to, kind, name,
+         principal_user_id, connection, capability_reports, labels)
+       values ($1, $2, 'person', 'computer', 'Studio', $3, '{"mode":"manual"}',
+         '{}', '{}')`,
+      [device, OWNER, mac]
+    );
+    // An app through its own agent.
+    const appAgent = `app-agent-${randomUUID()}`;
+    await addUser(appAgent, { userType: "agent", name: "Site app" });
+    await grant(await addKey(appAgent, "site app"), appAgent, SITE);
+    const appId = `app-${randomUUID().slice(0, 8)}`;
+    await h.client!.query(
+      `insert into apps (public_id, name, agent_user_id) values ($1, 'Site', $2)`,
+      [appId, appAgent]
+    );
+    // A person's key.
+    const personKey = await addKey(OWNER, "Owner site");
+    await grant(personKey, OWNER, SITE);
+    // Members: the owner, a pod admin, a member with a seat in a space.
+    const space = randomUUID();
+    for (const [user, podRole] of [
+      [OWNER, "owner"],
+      [ADMIN, "admin"],
+      [OTHER, "member"],
+    ] as const)
+      await h.client!.query(
+        `insert into pod_members (id, user_id, pod_role)
+           select $1, $2, $3 where not exists
+             (select 1 from pod_members where user_id = $2)`,
+        [randomUUID(), user, podRole]
+      );
+    await h.client!.query(
+      `insert into workspace_members (id, workspace_id, user_id, role)
+         values ($1, $2, $3, 'editor')`,
+      [randomUUID(), space, OTHER]
+    );
+
+    expect(await roleOf("computer", mac)).toEqual(site);
+    expect(await roleOf("device", device)).toEqual(site);
+    expect(await roleOf("app", appId)).toEqual(site);
+    expect(await roleOf("agent", appAgent)).toBeUndefined(); // reads as its app
+    expect(await roleOf("key", personKey)).toEqual(site);
+    // Pod roles through THE reader (mocked here: ADMIN is the pod admin).
+    expect(await roleOf("member", ADMIN)).toEqual({
+      source: "pod",
+      role: "admin",
+    });
+    expect(await roleOf("member", OTHER)).toEqual({
+      source: "pod",
+      role: "member",
+    });
+    // With a space: a seat there names its role; a pod admin with no seat
+    // keeps theirs; anyone else with no seat there holds none.
+    expect(await roleOf("member", OTHER, { space })).toEqual({
+      source: "space",
+      role: "editor",
+    });
+    expect(await roleOf("member", ADMIN, { space })).toEqual({
+      source: "pod",
+      role: "admin",
+    });
+    expect(await roleOf("member", OWNER, { space })).toBeNull();
+    // Access that equals no role names none.
+    const w = await world();
+    expect(await roleOf("computer", w.mac)).toBeNull();
   });
 });

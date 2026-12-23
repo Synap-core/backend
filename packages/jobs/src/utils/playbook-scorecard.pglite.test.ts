@@ -36,6 +36,7 @@ import {
   computePlaybookScorecard,
   loadPlaybookScorecardRows,
   findOverrides,
+  successfulRunIds,
 } from "./playbook-scorecard.js";
 
 const BASIC =
@@ -91,6 +92,8 @@ async function session(opts: {
   closes?: number;
   /** Stamps `metadata.followedVia` — the ATTACHED marker the SQL reads. */
   attached?: boolean;
+  /** Criteria copied from the session's goal, beside the playbook's. */
+  goalCriteria?: unknown[];
 }): Promise<string> {
   const id = randomUUID();
   await q(
@@ -101,7 +104,7 @@ async function session(opts: {
       opts.userId ?? "user-1",
       opts.status ?? "closed",
       opts.playbookId ?? PLAYBOOK,
-      JSON.stringify(CRITERIA),
+      JSON.stringify([...CRITERIA, ...(opts.goalCriteria ?? [])]),
       JSON.stringify(opts.slots ?? []),
       JSON.stringify(
         opts.attached ? { followedVia: "attach", followedAt: "2026-09-20" } : {}
@@ -174,6 +177,51 @@ beforeAll(async () => {
   await row(ids.other, "copy", "fail", "judge");
   ids.otherPb = await session({ playbookId: OTHER_PLAYBOOK });
   await row(ids.otherPb, "copy", "fail", "judge");
+});
+
+describe("a criterion copied from the run's goal is not the playbook's", () => {
+  it("failed, overridden or alone in being graded, it leaves the scorecard as it was", async () => {
+    const card = async (goalCriteria: unknown[]) => {
+      const playbookId = randomUUID();
+      const good = await session({ playbookId, goalCriteria });
+      await row(good, "tsc", "pass", "evidence");
+      await row(good, "copy", "pass", "judge");
+      const ungraded = await session({ playbookId, goalCriteria });
+      if (goalCriteria.length > 0) {
+        await row(good, "pages", "pass", "judge");
+        await row(good, "pages", "fail", "human", "two pages are missing");
+        await row(ungraded, "pages", "fail", "judge");
+      }
+      const rows = await loadPlaybookScorecardRows(db, {
+        playbookIds: [playbookId],
+        userId: "user-1",
+      });
+      return {
+        card: await computePlaybookScorecard(db, {
+          playbookId,
+          userId: "user-1",
+        }),
+        successful: successfulRunIds(rows.sessions, rows.evaluations).length,
+        // What the weekly lessons scanner turns into proposed lessons.
+        overrides: findOverrides(rows.evaluations).length,
+      };
+    };
+    const without = await card([]);
+    const withGoal = await card([
+      {
+        key: "pages",
+        statement: "All 12 pages migrated",
+        required: false,
+        check: { kind: "judge" },
+        about: "method",
+        fromGoal: randomUUID(),
+      },
+    ]);
+    expect(withGoal).toEqual(without);
+    // Non-vacuous: the good run counts, and only it was evaluated.
+    expect(without.successful).toBe(1);
+    expect(without.card.runs).toMatchObject({ closed: 2, evaluated: 1 });
+  });
 });
 
 describe("playbook scorecard on real SQL", () => {

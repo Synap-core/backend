@@ -26,6 +26,7 @@ import { useT } from "../../../../lib/i18n/locale-provider";
 import { exitOf, type ReviewRow } from "./review-rows";
 import { NotRunningReason } from "../../../_lib/object/views/session-run";
 import { objectViewsT } from "../../../_lib/object/views/copy";
+import { RowConfirmAnswers } from "./row-confirm-answers";
 import { reviewRowView } from "./review-row-view";
 
 /** An ask's "Review" when its door is another page. */
@@ -125,6 +126,15 @@ export function ReviewListRow({
           holds={view.holds}
           who={view.who}
           hero={view.hero}
+          detail={view.detail}
+          answerSlot={
+            row.detail?.kind === "ask" && view.answers.length > 0 ? (
+              <RowConfirmAnswers
+                slot={row.detail.slot}
+                answers={view.answers}
+              />
+            ) : undefined
+          }
           lead={
             view.packageLabel ? (
               <span className="font-medium text-foreground/70">

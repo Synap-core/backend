@@ -182,6 +182,61 @@ export const capabilityHandlers = {
     );
     return ok(outcome.ok ? outcome.result : { error: outcome.error });
   },
+  /**
+   * A relation type in an EXISTING space. The same governed door as Hub REST
+   * `POST /relation-defs` (`relationDefs.create`: audit, then
+   * `checkPermissionOrPropose` on `relation_def/create`); nothing is written
+   * here. A plan that makes a NEW space declares its types on the step.
+   */
+  synap_define_relation: async (ctx) => {
+    const {
+      toolName,
+      args,
+      userId,
+      apiKeyScopes,
+      caller,
+      requestedWorkspaceId,
+    } = ctx;
+    requireScope(apiKeyScopes, "mcp.write", toolName);
+    const workspaceId = requestedWorkspaceId ?? args.workspaceId;
+    if (!workspaceId || workspaceId.trim() === "") {
+      return ok({
+        error: "workspaceId (the space that owns the type) is required",
+      });
+    }
+    if (!/^[a-z][a-z0-9_]*$/.test(args.slug)) {
+      return ok({
+        status: "invalid",
+        error: `slug "${args.slug}" must be lowercase letters, digits and underscores, starting with a letter (e.g. supports, same_as).`,
+      });
+    }
+    if (args.displayName.trim() === "") {
+      return ok({ status: "invalid", error: "displayName cannot be blank." });
+    }
+    try {
+      const result = await caller.relationDefs.create({
+        userId,
+        workspaceId,
+        slug: args.slug,
+        displayName: args.displayName,
+        ...(args.description !== undefined
+          ? { description: args.description }
+          : {}),
+        ...(args.isDirectional !== undefined
+          ? { isDirectional: args.isDirectional }
+          : {}),
+        ...(args.inverseLabel
+          ? { uiHints: { inverseLabel: args.inverseLabel } }
+          : {}),
+      });
+      return ok(result);
+    } catch (err) {
+      if (err instanceof TRPCError && err.code === "BAD_REQUEST") {
+        return ok({ status: "invalid", error: err.message });
+      }
+      throw err;
+    }
+  },
   synap_define_kind: async (ctx) => {
     const {
       toolName,

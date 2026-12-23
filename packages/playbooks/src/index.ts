@@ -1971,6 +1971,13 @@ export interface SessionCriterion {
   about?: CriterionAbout;
   /** The key of the session output this criterion checks (absent = none named). */
   outputKey?: string;
+  /**
+   * Copied from this GOAL (its id; the start named the key). It counts for
+   * that goal only: a session moved to another one still carries it, and the
+   * other goal does not read it. Not the playbook's: its scorecard leaves it
+   * out, and a playbook criterion under the same key wins (`mergeCriteria`).
+   */
+  fromGoal?: string;
 }
 
 function optionalString(v: unknown): string | undefined {
@@ -2042,6 +2049,9 @@ function readCriteriaUpTo(raw: unknown, cap: number): SessionCriterion[] {
       ...(checkKind ? { checkKind } : {}),
       ...(about ? { about } : {}),
       ...(outputKey ? { outputKey } : {}),
+      ...(typeof e.fromGoal === "string" && e.fromGoal
+        ? { fromGoal: e.fromGoal }
+        : {}),
     });
   }
   return out;
@@ -2071,7 +2081,10 @@ export function collectPlaybookCriteria(playbook: {
       }
     }
   }
-  return readCriteriaUpTo(stamped, Number.POSITIVE_INFINITY);
+  // A playbook's criterion is its own, never a goal's copy.
+  return readCriteriaUpTo(stamped, Number.POSITIVE_INFINITY).map(
+    ({ fromGoal: _goal, ...c }) => c
+  );
 }
 
 /** A stage carries at most this many lessons; the reader truncates. */
@@ -2177,14 +2190,19 @@ function readLessonLines(raw: unknown): string[] {
  * A session's criteria when a template joins the caller's own: the caller's
  * first, then the template's under keys not already taken (keys are unique
  * within a session; the caller's wording wins). The ONE merge rule — the direct
- * create and the approved-proposal create both use it.
+ * create and the approved-proposal create both use it. One exception: a copy
+ * of the GOAL's criterion (`fromGoal`) yields to the template's own, so naming
+ * a goal key never loosens the playbook's check. A pass then counts for the
+ * goal by itself only when the two checks are the same.
  */
 export function mergeCriteria(
   own: readonly SessionCriterion[],
   fromTemplate: readonly SessionCriterion[]
 ): SessionCriterion[] {
-  const keys = new Set(own.map((c) => c.key));
-  return [...own, ...fromTemplate.filter((c) => !keys.has(c.key))];
+  const templateKeys = new Set(fromTemplate.map((c) => c.key));
+  const kept = own.filter((c) => !(c.fromGoal && templateKeys.has(c.key)));
+  const keys = new Set(kept.map((c) => c.key));
+  return [...kept, ...fromTemplate.filter((c) => !keys.has(c.key))];
 }
 
 /** A criterion's `required` flag with its default applied. */

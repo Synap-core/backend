@@ -1,12 +1,14 @@
 /**
  * `connectors.sources`: ONE list of the connections a caller may see, over the
- * four stores that each mean "an outside service sends data in":
+ * five stores that each mean "an outside service sends data in":
  *
  *   connection            broker connections and the keys of capabilities
  *                         that sync (`secrets` + the sync door)          pull
  *   webhook_subscription  inbound sources (`webhook_subscriptions`)        push
  *   tool_webhook          token-URL tools (`tools.metadata.<p>.webhook`)   push
  *   source_config         feed pollers (`source_configs`)                  feed
+ *   code_host             the person's verified GitHub installations,      push
+ *                         held by the Control Plane (`code-host.ts`)
  *
  * The words are the glossary's: a PROVIDER is who sends (a
  * `SERVICE_MARKS` id taken from the STORED row, never a request header), an
@@ -21,6 +23,9 @@
  *     the caller's own rows through the access layer; `everyone` is pod admin
  *     only (refused otherwise) and widens only to what those admin doors
  *     already list.
+ *   - `code_host` is the CALLER'S OWN only, `everyone` included, and only for
+ *     a signed-in person: the code-host doors (`preferences.codeHost*`) are
+ *     person-only and no door reads another member's connections.
  *   - Projected columns only (no whole `metadata` / `config` JSONB, never a
  *     secret, a token or a vault reference), one query per store, no N+1.
  *   - A tool webhook's address carries its token, so it is never a `binding`.
@@ -58,10 +63,15 @@ import { remedyWaits } from "@synap-core/types/failures";
 import {
   normalizeServiceId,
   resolveServiceIdFor,
+  resolveServiceName,
   sourceDisplayName,
 } from "@synap-core/types/service-marks";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { isPodAdmin } from "../../utils/workspace-role.js";
+import {
+  isCodeHostNotConfigured,
+  readCodeHostConnections,
+} from "../github/code-host.js";
 import { getConnectionSyncStatus } from "../event-sync/connection-sync.js";
 import { INBOUND_WEBHOOK_PROVIDERS } from "../webhooks/inbound-webhook-providers.js";
 import { inboundWebhookAddress } from "../webhooks/inbound-source.js";
@@ -71,6 +81,7 @@ export const SOURCE_STORES = [
   "webhook_subscription",
   "tool_webhook",
   "source_config",
+  "code_host",
 ] as const;
 export type SourceStore = (typeof SOURCE_STORES)[number];
 
@@ -140,6 +151,8 @@ export interface SourcesScope {
   access: AccessContext;
   whose: "mine" | "everyone";
   workspaceId?: string;
+  /** `isSignedInPerson` at the door: never a key, an agent's included. */
+  signedInPerson: boolean;
 }
 
 /** A reader's row. `keyToolIds` never leaves `listSources`. */
@@ -630,11 +643,55 @@ export const readSourceConfigs: SourceReader = async (scope) => {
   });
 };
 
+// ── code_host (the person's GitHub installations) ──────────────────────────
+
+/** A list page must not wait the CP's full 15 s; a slow CP is `unavailable`. */
+const CODE_HOST_LIST_TIMEOUT_MS = 4_000;
+
+export const readCodeHost: SourceReader = async (scope) => {
+  // Not theirs to read (a key), or account-wide rows asked for one space:
+  // none, which is not a failure.
+  if (!scope.signedInPerson || scope.workspaceId) return [];
+  let read: Awaited<ReturnType<typeof readCodeHostConnections>>;
+  try {
+    read = await readCodeHostConnections({
+      podUserId: scope.userId,
+      repositories: false,
+      timeoutMs: CODE_HOST_LIST_TIMEOUT_MS,
+    });
+  } catch (err) {
+    if (isCodeHostNotConfigured(err)) return [];
+    throw err;
+  }
+  return read.connections.map((c): SourceRow => {
+    // The CP's read says nothing about a suspended installation, so a
+    // verified one reads `live`; `needs_you` waits for the CP to say so.
+    const state: SourceState = "live";
+    return {
+      id: `code_host:${c.installationId}`,
+      store: "code_host",
+      provider: "github",
+      name: `${resolveServiceName("github")} · ${c.account.login}`,
+      binding: c.account.login,
+      workspaceId: null,
+      ownerUserId: scope.userId,
+      intakes: [
+        { type: "code-activity", mode: "push", state, lastArrivalAt: null },
+      ],
+      state,
+      // No page under /sources yet (the GitHub provider page is slice BE5):
+      // pod admin sends its card to Settings › Review `#code-host`.
+      href: null,
+    };
+  });
+};
+
 export const DEFAULT_SOURCE_READERS: SourceReaders = {
   connection: readConnections,
   webhook_subscription: readWebhookSubscriptions,
   tool_webhook: readToolWebhooks,
   source_config: readSourceConfigs,
+  code_host: readCodeHost,
 };
 
 /** `whose: "everyone"` asked by someone who is not a pod admin. */

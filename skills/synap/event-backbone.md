@@ -43,6 +43,7 @@ write door -> owed fact (same transaction) -> pushed once at commit -> the log
 - `EVENTS_EPOCH` (all history) only on a line carrying a `read-guard:` comment with the reason. The tripwire refuses it otherwise.
 - "When did X enter status Y?" is a projection question: read `subject_entered_status`, never scan transition events.
 - Never name the `events` table in a new reader. The files that still do are an allowlist that may only shrink.
+- Default read windows in code: the runs feed reads 30 days (override with `since`, at most 365); the graph "nearby in time" reads 90 days.
 
 ### 5. Sources and trust
 
@@ -51,9 +52,10 @@ write door -> owed fact (same transaction) -> pushed once at commit -> the log
 - **The provider is fixed at creation.** Never infer a provider from headers, a user agent or the payload.
 - **Every fact carries trust**, stamped by the pod, never chosen by the producer: `system` (the pod's own fact), `keyed` (a request grant, or an acting agent: every key-door write), `asserted` (neither: for example an automation's `record_observation` step).
 - **A higher-trust copy supersedes a weaker one** for the same fact key; a copy from another person is kept as corroboration. So never rely on "first copy wins", and keep fact keys the same across producers.
+- **An `asserted` fact files one "accept it?" proposal** instead of completing a session, releasing a blocker or waking a hold. Only the owner can accept it; approving records the fact as verified and the normal flow runs once.
 - Never run branch code with a pod key.
 
-**Coming (in progress, not on main yet; do not state it as current):** an `asserted` fact will file one "accept it?" proposal instead of completing a session, releasing a blocker or waking a hold; approving it records the fact as verified and the normal flow runs once (backend PR #2288). After that: provider and binding on both inbound stores, secrets in the vault, each source as its own governed agent. The proposal "One provider model: sources, capabilities and actions" (awaiting a decision) would give one provider contract and one inbound path: receive, verify, map, write door, fact; until it is decided, treat it as a plan. The read door's last readers and the "caches cleared on change" step are also still in progress.
+**Coming (in progress, not on main yet; do not state it as current):** provider and binding on both inbound stores, secrets in the vault, each source as its own governed agent. The proposal "One provider model: sources, capabilities and actions" (awaiting a decision) would give one provider contract and one inbound path: receive, verify, map, write door, fact; until it is decided, treat it as a plan. The read door's last readers and the "caches cleared on change" step are also still in progress.
 
 ### 6. Read more (pod documents, by title)
 

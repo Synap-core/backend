@@ -218,7 +218,8 @@ export function workAndTrackedRunsWhere(): SQL {
  *     `follow-playbook.ts`; matching it would list a session that no longer
  *     follows the playbook.)
  *   - `viaGoal: true`: that, OR filed in a goal whose method is the playbook
- *     (`track_id` IN the tracks with that `playbook_id`). The predicate only
+ *     (`track_id` IN the tracks with that `playbook_id`), or that was copied
+ *     from it as a goal template (`goal-template.ts`). The predicate only
  *     narrows sessions the floor already admits and returns no track data,
  *     so the track floor is not re-applied.
  */
@@ -230,7 +231,7 @@ export function sessionFollowsPlaybookWhere(
   if (!opts.viaGoal) return own;
   return or(
     own,
-    drizzleSql`${focusSessions.trackId} IN (SELECT pt.id FROM ${projectTracks} pt WHERE pt.playbook_id = ${playbookId}::uuid)`
+    drizzleSql`${focusSessions.trackId} IN (SELECT pt.id FROM ${projectTracks} pt WHERE pt.playbook_id = ${playbookId}::uuid OR pt.definition_snapshot ->> 'playbookId' = ${playbookId})`
   ) as SQL;
 }
 

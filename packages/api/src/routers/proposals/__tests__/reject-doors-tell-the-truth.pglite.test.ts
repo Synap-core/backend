@@ -178,3 +178,29 @@ describe("batchReject settles each item alone", () => {
     });
   });
 });
+
+describe("a rule's card about one thing keeps what the thing looked like at the no", () => {
+  it.each(["reject", "batchReject"] as const)("%s", async (door) => {
+    const lead = randomUUID();
+    await q(
+      `insert into entities (id, user_id, type, title, properties) values ($1, $2, 'person', 'Lead', '{}'::jsonb)`,
+      [lead, OWNER]
+    );
+    const id = await pending();
+    await q(
+      `update proposals set target_type = 'playbook', proposal_type = 'run', data = $2::jsonb where id = $1`,
+      [id, JSON.stringify({ automationId: "a", data: { subjectId: lead } })]
+    );
+    if (door === "reject") await person().reject({ proposalId: id });
+    else await person().batchReject({ proposalIds: [id] });
+    const { rows } = await q<{ data: Record<string, unknown> }>(
+      `select data from proposals where id = $1`,
+      [id]
+    );
+    expect(rows[0]!.data).toEqual({
+      automationId: "a",
+      data: { subjectId: lead },
+      declinedState: expect.stringMatching(/^[0-9a-f]{32}$/),
+    });
+  });
+});

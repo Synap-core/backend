@@ -51,6 +51,7 @@ import {
   readJsonBody,
   requireUuidParam,
 } from "./_shared.js";
+import { goalCriterionKeysSchema } from "../../../schemas/session-criteria.js";
 import { jsonGoverned } from "../proposal-response.js";
 import { setPlaybookRunChoiceGoverned } from "../../../services/playbooks/set-run-choice.js";
 
@@ -230,6 +231,11 @@ const RunPlaybookBodySchema = z.object({
     .optional()
     .describe(
       "The stage of that track the run is filed at. Omit for its current stage. Needs trackId."
+    ),
+  goalCriterionKeys: goalCriterionKeysSchema
+    .optional()
+    .describe(
+      "Keys of that goal's criteria the run works on: copied onto its session, never required there, so a pass counts for the goal (a claim its judge decides, unless someone else's measured check passed the goal's own). Needs trackId; an unknown key is refused with the valid ones."
     ),
   handToAgentId: z
     .string()
@@ -1009,6 +1015,7 @@ export function registerPlaybooksRoutes(app: HubHono): void {
           projectId: body.projectId,
           trackId: body.trackId,
           trackStage: body.trackStage,
+          goalCriterionKeys: body.goalCriterionKeys,
           handToAgentId: body.handToAgentId,
           ...(body.role ? { role: body.role } : {}),
           runOn: body.runOn,

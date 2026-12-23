@@ -67,6 +67,10 @@ import {
   SESSION_RECALL_SWEEP_QUEUE,
 } from "./session-recall-worker.js";
 import {
+  ENDED_RUN_GRADE_QUEUE,
+  handleEndedRunGrade,
+} from "./ended-run-grade-worker.js";
+import {
   handlePlaybookRunReaper,
   PLAYBOOK_RUN_REAPER_QUEUE,
 } from "./playbook-run-reaper.js";
@@ -110,6 +114,12 @@ import {
   FRAME_READ_LOG_RETENTION_QUEUE,
   handleFrameReadLogRetention,
 } from "./frame-read-log-retention.js";
+import {
+  PERF_RETENTION_QUEUE,
+  PERF_SNAPSHOT_QUEUE,
+  handlePerfRetention,
+  handlePerfSnapshot,
+} from "./perf-snapshot.js";
 import {
   WRITE_RECEIPTS_RETENTION_QUEUE,
   handleWriteReceiptsRetention,
@@ -249,6 +259,10 @@ import {
   COMPUTE_LEASE_SWEEPER_QUEUE,
 } from "./compute-lease-sweeper.js";
 import { handleSessionRecap, SESSION_RECAP_QUEUE } from "./session-recap.js";
+import {
+  handleNeedsYouProjection,
+  NEEDS_YOU_PROJECTION_QUEUE,
+} from "./needs-you-projection.js";
 import {
   handleConnectionSyncApproval,
   CONNECTION_SYNC_APPROVAL_QUEUE,
@@ -429,6 +443,8 @@ const ALL_QUEUES = [
   // reaches every start door by derivation (session-recall-worker.ts).
   SESSION_RECALL_QUEUE,
   SESSION_RECALL_SWEEP_QUEUE,
+  // An ended playbook run's criteria, graded once (ended-run-grade-worker.ts).
+  ENDED_RUN_GRADE_QUEUE,
   PLAYBOOK_RUN_REAPER_QUEUE,
   CHAT_TURN_REAPER_QUEUE,
   "relation-backfill",
@@ -438,6 +454,9 @@ const ALL_QUEUES = [
   API_USAGE_RETENTION_QUEUE,
   // Frame read log: 30-day retention of frame_read_log (0456).
   FRAME_READ_LOG_RETENTION_QUEUE,
+  // Perf report (0570): the 10-minute statement snapshot + 30-day retention.
+  PERF_SNAPSHOT_QUEUE,
+  PERF_RETENTION_QUEUE,
   // Write receipts: 24-hour retention of write_receipts (0531).
   WRITE_RECEIPTS_RETENTION_QUEUE,
   // Phone push hygiene: Expo receipts per send + the daily unused-phone sweep.
@@ -483,6 +502,8 @@ const ALL_QUEUES = [
   // Compute leases: release each machine at its time to live (every 5 min).
   COMPUTE_LEASE_SWEEPER_QUEUE,
   SESSION_RECAP_QUEUE,
+  // Needs-you projection (on-demand, by its reactor; runner slot, IoC).
+  NEEDS_YOU_PROJECTION_QUEUE,
   CONNECTION_SYNC_APPROVAL_QUEUE,
   // When we last spoke to someone: on demand (reactor) + the daily sweep.
   INTERACTION_NOTE_QUEUE,
@@ -935,6 +956,13 @@ export async function registerAllWorkers(): Promise<void> {
   });
   logger.info("Registered workers: session-recall, session-recall-sweep");
 
+  // Ended-run grading (on-demand): the api-side reactor on a session's close
+  // enqueues it; the api-side runner (IoC slot) grades the run once.
+  await boss.work(ENDED_RUN_GRADE_QUEUE, async ([job]: any[]) =>
+    handleEndedRunGrade(job)
+  );
+  logger.info("Registered worker: ended-run-grade");
+
   // Session titler (cron: every 10min — names sessions nobody named)
   await boss.work(SESSION_TITLER_QUEUE, async () => {
     await handleSessionTitler();
@@ -1034,6 +1062,16 @@ export async function registerAllWorkers(): Promise<void> {
     await handleFrameReadLogRetention();
   });
   logger.info("Registered worker: frame-read-log-retention");
+
+  // Perf report (0570): statement snapshot (every 10 min) + retention (daily)
+  await boss.work(PERF_SNAPSHOT_QUEUE, async () => {
+    await handlePerfSnapshot();
+  });
+  logger.info("Registered worker: perf-snapshot");
+  await boss.work(PERF_RETENTION_QUEUE, async () => {
+    await handlePerfRetention();
+  });
+  logger.info("Registered worker: perf-retention");
 
   // Write receipts retention (cron: hourly at :43)
   await boss.work(WRITE_RECEIPTS_RETENTION_QUEUE, async () => {
@@ -1319,6 +1357,13 @@ export async function registerAllWorkers(): Promise<void> {
     handleSessionRecap(job)
   );
   logger.info("Registered worker: session-recap");
+
+  // Needs-you projection (on-demand): one job per fact that changes a row.
+  // One job at a time, so two facts of one session never recompute at once.
+  await boss.work(NEEDS_YOU_PROJECTION_QUEUE, async ([job]: any[]) =>
+    handleNeedsYouProjection(job)
+  );
+  logger.info("Registered worker: needs-you-projection");
 
   // Connection sync approval (on-demand) — enqueued by the reactor for every
   // proposal.approved; mints a connection's auto rule when its sync import is

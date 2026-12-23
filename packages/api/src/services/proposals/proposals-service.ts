@@ -409,6 +409,13 @@ export const PROTECTED_FIELDS_BY_TYPE: Readonly<
     "definition",
     "catalog",
   ],
+  // An agent's personality ask (decision 689e87e9): WHICH personality it
+  // writes (its row, slug and scope) and, for an edit or an archive, what it
+  // held when filed (`__before`, the side the person compares against) are
+  // pinned; the author agent may still revise the text it proposes.
+  "personality.create": ["slug", "scope"],
+  "personality.update": ["id", "slug", "scope", "__before"],
+  "personality.archive": ["id", "slug", "scope", "__before"],
 };
 
 /**
@@ -441,6 +448,12 @@ const PROTECTED_TYPE_REASON: Readonly<Record<string, string>> = {
     "it is what the person approves: which tool goes on which computer, at which version, with which settings. Withdraw it and ask again.",
   "capability.install":
     "it is what the person approves: which package is installed, from which source, and how far its install reaches. Withdraw it and ask to install the other package.",
+  "personality.create":
+    "it names which personality the person approves making. Withdraw it and propose the other one.",
+  "personality.update":
+    "it names which personality the edit changes and what it held when proposed. Withdraw it and propose the edit again.",
+  "personality.archive":
+    "it names which personality is archived and what it held when proposed. Withdraw it and propose the archive again.",
 };
 
 /**
@@ -1308,6 +1321,16 @@ export async function mergeProposalRevision(
       isSecretName: (await import("../capabilities/capability-catalog.js"))
         .isSecretParamName,
     });
+    if (existing.targetType === "project" && patch) {
+      const { keepHiddenParent } =
+        await import("../projects/project-parent.js");
+      await keepHiddenParent({
+        before: existing.data,
+        after: merged as Record<string, unknown>,
+        actorId: params.actorId,
+        reader: tx,
+      });
+    }
     // The stamp `computeRevisedEnvelope` derived knows no row; stamped again
     // here against the row this approval writes, at the scope it now targets
     // (a revision may re-target it, or rename the cell it writes), read in

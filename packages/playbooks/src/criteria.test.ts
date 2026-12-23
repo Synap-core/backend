@@ -185,6 +185,34 @@ describe("collectPlaybookCriteria", () => {
   });
 });
 
+describe("a criterion copied from the goal (fromGoal)", () => {
+  const goalCopy = {
+    ...ok,
+    statement: "The goal's wording",
+    required: false,
+    fromGoal: "goal-1",
+  };
+
+  it("survives the reader, and never comes from a playbook", () => {
+    expect(readCriteria([goalCopy])[0]!.fromGoal).toBe("goal-1");
+    expect(collectPlaybookCriteria({ criteria: [goalCopy] })).toEqual([
+      { ...ok, statement: "The goal's wording", required: false },
+    ]);
+  });
+
+  it("yields to the playbook's criterion under the same key, so its check is not loosened", () => {
+    const own = readCriteria([goalCopy, { ...ok, key: "mine" }]);
+    const playbook = readCriteria([ok]);
+    expect(mergeCriteria(own, playbook)).toEqual([
+      { ...ok, key: "mine" },
+      playbook[0],
+    ]);
+    // CONTROL: the session's own wording still wins.
+    const { fromGoal: _g, ...declared } = own[0]!;
+    expect(mergeCriteria([declared], playbook)).toEqual([declared]);
+  });
+});
+
 describe("criteriaOverflow", () => {
   const list = (n: number, prefix: string) =>
     Array.from({ length: n }, (_, i) => ({

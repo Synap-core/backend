@@ -38,7 +38,6 @@ import {
   views,
   documents,
   documentVersions,
-  documentVersionIsDraft,
   entities,
   profiles,
   relations,
@@ -55,7 +54,6 @@ import {
   uploadDocumentVersionSnapshot,
   projectMembers,
   listableEntityWhere,
-  isUniqueViolation,
   holdEchoes,
   getRequestGrant,
   type EchoReceipt,
@@ -78,12 +76,18 @@ import { resolveFacetVisibilityScope } from "../utils/workspace-membership.js";
 import { workspaceLensWhere } from "../utils/user-visible-where.js";
 import { projectLensWhere, accessScopeWhere } from "../utils/project-scope.js";
 import { membersOfWhere, readMembersOf } from "../utils/members-of-scope.js";
+import { escapeLikePattern } from "../utils/like-pattern.js";
 import {
   viewReadableWhere,
   exposedViewMemberWhere,
 } from "../utils/view-visibility.js";
 import { recordSessionArtifact } from "../services/focus-sessions/record-session-artifact.js";
 import { loadVisibleProject } from "../services/projects/load-visible-project.js";
+import {
+  ScopedBoardError,
+  resolveScopedSurface,
+} from "../services/whiteboards/scoped-board.js";
+import { boardPlaceOf } from "@synap-core/types/whiteboard";
 
 /** Every view the caller may read, no lens — the one predicate (view-visibility.ts). */
 function viewVisibleWhere(userId: string) {
@@ -1057,15 +1061,15 @@ export const viewsRouter = router({
    * Resolve the canonical SCOPED SURFACE for a lens (workspace / project /
    * session), auto-creating it if it doesn't exist yet.
    *
-   * A scoped surface is the ONE canonical whiteboard / home / bento per lens —
-   * marked with `metadata.scopedSurface === true` and (for whiteboard/bento)
-   * unique per (type, workspace_id, project_id) via 0166's partial unique index.
+   * A scoped surface is the ONE canonical whiteboard / home / bento per place —
+   * marked with `metadata.scopedSurface === true` and unique per
+   * (type, workspace_id, project_id), plus the owner for the pod place (one pod
+   * board per person), via `views_scoped_surface_uniq_idx` (0166, 0573).
    * Ordinary user boards carry no marker and are unconstrained.
    *
-   * Scoping (mirrors getHome): workspace access is gated via verifyPermission and
-   * the query is filtered on `workspace_id` so cross-workspace isolation holds.
-   * `project_id` is filtered as a direct column; session is ephemeral and lives in
-   * `metadata.sessionId` (no column).
+   * Access and the find live in `resolveScopedSurface`
+   * (`services/whiteboards/scoped-board.ts`): the space must be readable, the
+   * project visible; session is ephemeral and lives in `metadata.sessionId`.
    *
    * FIXES the bug where a whiteboard showed nothing under a project lens: the
    * caller now resolves/creates a project-scoped board instead of dereferencing a
@@ -1081,204 +1085,30 @@ export const viewsRouter = router({
       })
     )
     .mutation(async ({ input, ctx }) => {
-      const workspaceId = input.workspaceId ?? null;
-      const projectId = input.projectId ?? null;
-      const sessionId = input.sessionId ?? null;
-
-      // Access gate — same workspace check getHome uses, so cross-workspace
-      // isolation holds. Pod-wide (no workspace) surfaces are user-owned.
-      if (workspaceId) {
-        const permResult = await verifyPermission({
-          db,
-          userId: ctx.userId,
-          workspace: { id: workspaceId },
-          requiredPermission: "read",
-        });
-        if (!permResult.allowed)
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: permResult.reason ?? "Insufficient permissions",
-          });
-      }
-
-      const isScopedSurface = (m: unknown) =>
-        (m as Record<string, unknown> | null)?.scopedSurface === true;
-      const metaSessionId = (m: unknown) =>
-        (m as Record<string, unknown> | null)?.sessionId ?? null;
-
-      // Scope the query on the access columns (workspace_id via the lens floor,
-      // project_id direct) so a forged scope can never reach another workspace's
-      // surface. Held in a const so the post-conflict re-read below uses the
-      // EXACT same predicate as the initial find.
-      const scopeWhere = and(
-        eq(views.type, input.type),
-        workspaceId
-          ? and(
-              eq(views.workspaceId, workspaceId),
-              viewLensWhere(ctx.userId, workspaceId)
-            )
-          : and(isNull(views.workspaceId), eq(views.userId, ctx.userId)),
-        projectId ? eq(views.projectId, projectId) : isNull(views.projectId)
-      );
-
-      // Find the marked canonical surface for this scope (session lives in
-      // metadata, not a column, so it's filtered in JS).
-      const findCanonicalSurface = async () => {
-        const candidates = await db.query.views.findMany({ where: scopeWhere });
-        return (
-          candidates.find(
-            (v) =>
-              isScopedSurface(v.metadata) &&
-              metaSessionId(v.metadata) === sessionId
-          ) ?? null
-        );
-      };
-
-      const existing = await findCanonicalSurface();
-      if (existing) return { view: existing, status: "resolved" as const };
-
-      // None found — CREATE the canonical surface for this scope.
-      const category = getViewCategory(input.type);
-      const viewId = randomUUID();
-
-      // Canvas surfaces (whiteboard, mindmap) need a document for Yjs + MinIO +
-      // versioning; a yjsRoomId is derived from it. Structured/bento surfaces
-      // store config directly in views.config.
-      let docId: string | null = null;
-      if (category === "canvas") {
-        const contentStr = JSON.stringify({});
-        const contentBuffer = Buffer.from(contentStr, "utf-8");
-        const storageKey = storage.buildPath(
-          ctx.userId,
-          input.type,
-          viewId,
-          "json"
-        );
-        const uploadResult = await storage.upload(storageKey, contentBuffer, {
-          contentType: "application/json",
-        });
-
-        docId = randomUUID();
-        const versionId = randomUUID();
-        const snapshot = await uploadDocumentVersionSnapshot({
-          userId: ctx.userId,
-          documentId: docId,
-          versionId,
-          documentType: input.type,
-          mimeType: "application/json",
-          content: contentStr,
-        });
-
-        const [doc] = await db
-          .insert(documents)
-          .values({
-            id: docId,
-            userId: ctx.userId,
-            workspaceId: workspaceId ?? undefined,
-            type: input.type,
-            title: input.type,
-            storageUrl: uploadResult.url,
-            storageKey: uploadResult.path,
-            size: uploadResult.size,
-            mimeType: "application/json",
-            currentVersion: 1,
-            lastSavedVersion: 1,
-          })
-          .returning();
-
-        await db.insert(documentVersions).values({
-          id: versionId,
-          documentId: doc.id,
-          version: 1,
-          ...storedVersionValues(snapshot),
-          author: "user",
-          authorId: ctx.userId,
-          message: "Initial version",
-        });
-      }
-
-      const yjsRoomId = docId ? `whiteboard-${docId}` : undefined;
-
-      const dbInstance = await getDb();
-      // Shared singleton — a fresh EventRepository has no registered hooks, so
-      // its emitCompleted() append would silently never reach the
-      // realtime/materialization/sync hooks.
-      const eventRepo = eventRepository;
-      const viewRepo = new ViewRepository(dbInstance, eventRepo);
-
+      // ONE resolver (`services/whiteboards/scoped-board.ts`), shared with
+      // Hub `POST /boards/resolve` and the place door by place. This door
+      // keeps making the surface on visit (the desktop app and the web canvas
+      // rely on it); a lazy read is the Hub door's `create: false`.
       try {
-        const createdView = await viewRepo.create(
-          {
-            id: viewId,
-            type: input.type,
-            name: input.type,
-            documentId: docId,
-            yjsRoomId,
-            workspaceId,
-            projectId,
-            userId: ctx.userId,
-            config: {},
-            metadata: {
-              scopedSurface: true,
-              createdBy: ctx.userId,
-              ...(sessionId ? { sessionId } : {}),
-            },
-          },
-          ctx.userId
-        );
-
-        return { view: createdView, status: "created" as const };
-      } catch (err) {
-        // Two concurrent resolvers can both pass the find above and race the
-        // insert; `views_scoped_surface_uniq_idx` guarantees only one wins.
-        // The loser must CONVERGE on the winner's board, not surface a raw
-        // unique-violation (same 23505 pattern as relations.ts).
-        if (!isUniqueViolation(err)) throw err;
-
-        // Best-effort: reap the loser's orphaned canvas document + version so
-        // the race leaves no stray rows (storage object is left; harmless).
-        // Log reap failures — a swallowed delete leaks an empty doc row with
-        // zero observability otherwise.
-        if (docId) {
-          // Drafts only: a release cannot be deleted while its document
-          // exists (0533); the document delete below cascades to any.
-          await db
-            .delete(documentVersions)
-            .where(
-              and(
-                eq(documentVersions.documentId, docId),
-                documentVersionIsDraft()
-              )
-            )
-            .catch((reapErr: unknown) =>
-              logger.warn(
-                { err: reapErr, docId },
-                "resolveScopedSurface: failed to reap orphan documentVersions"
-              )
-            );
-          await db
-            .delete(documents)
-            .where(eq(documents.id, docId))
-            .catch((reapErr: unknown) =>
-              logger.warn(
-                { err: reapErr, docId },
-                "resolveScopedSurface: failed to reap orphan document"
-              )
-            );
-        }
-
-        const winner = await findCanonicalSurface();
-        if (winner) return { view: winner, status: "resolved" as const };
-        // The winner exists (the index rejected us) but is invisible to THIS
-        // caller's find predicate (different userId on a multi-user pod, or a
-        // different metadata.sessionId). Surface a clean conflict instead of
-        // leaking the raw driver 23505 across the tRPC boundary. The underlying
-        // shared-canonical-board semantics are a flagged product decision.
-        throw new TRPCError({
-          code: "CONFLICT",
-          message:
-            "The canonical surface for this scope already exists but is not visible to you.",
+        return await resolveScopedSurface({
+          userId: ctx.userId,
+          type: input.type,
+          place: boardPlaceOf(input),
+          sessionId: input.sessionId ?? null,
         });
+      } catch (err) {
+        if (err instanceof ScopedBoardError) {
+          throw new TRPCError({
+            code:
+              err.reason === "forbidden"
+                ? "FORBIDDEN"
+                : err.reason === "not_found"
+                  ? "NOT_FOUND"
+                  : "CONFLICT",
+            message: err.message,
+          });
+        }
+        throw err;
       }
     }),
 
@@ -1374,6 +1204,20 @@ export const viewsRouter = router({
          * empty: the answer then carries NO `relations` key. Default: read.
          */
         includeRelations: z.boolean().optional(),
+        /**
+         * NARROW, never replace (frame contract 54, plan dedcc7ab): a host's
+         * search and filters ANDed onto the view's RESOLVED filters (stored,
+         * or the ephemeral `filters` above) inside the same access scope. They
+         * can only remove rows; the stored filters are never dropped, and no
+         * scope, lens or visibility condition is touched. `search` is a
+         * literal text match on title or preview (wildcards escaped).
+         */
+        narrow: z
+          .object({
+            search: z.string().trim().min(1).max(200).optional(),
+            filters: ViewFiltersSchema.max(10).optional(),
+          })
+          .optional(),
       })
     )
     .query(async ({ input, ctx }) => {
@@ -1440,10 +1284,17 @@ export const viewsRouter = router({
       // the meaning is unambiguous, and what cannot be repaired is dropped,
       // logged and returned as `droppedFilters` — one old row never fails
       // the whole view.
-      const { filters, dropped: droppedFilters } = input.filters
-        ? resolveViewFiltersOrThrow(input.id, input.filters, storedFilters)
-        : sanitizeStoredViewFilters(storedFilters);
+      const { filters: resolvedFilters, dropped: droppedFilters } =
+        input.filters
+          ? resolveViewFiltersOrThrow(input.id, input.filters, storedFilters)
+          : sanitizeStoredViewFilters(storedFilters);
       if (!input.filters) warnDroppedFilters(input.id, droppedFilters);
+      // The host's narrow is APPENDED to what resolved (compileFilters ANDs
+      // the list): the stored filters stay, the narrow only removes rows.
+      const filters: ViewFilter[] = [
+        ...(resolvedFilters ?? []),
+        ...(input.narrow?.filters ?? []),
+      ];
 
       const conditions: any[] = [];
 
@@ -1612,6 +1463,14 @@ export const viewsRouter = router({
       if (search) {
         conditions.push(
           sql`(${entities.title} ILIKE ${`%${search}%`} OR ${entities.preview} ILIKE ${`%${search}%`})`
+        );
+      }
+      // The host's search: its OWN condition next to the stored one (both
+      // ANDed), escaped so "50%" matches literally.
+      if (input.narrow?.search) {
+        const narrowed = `%${escapeLikePattern(input.narrow.search)}%`;
+        conditions.push(
+          sql`(${entities.title} ILIKE ${narrowed} OR ${entities.preview} ILIKE ${narrowed})`
         );
       }
 
