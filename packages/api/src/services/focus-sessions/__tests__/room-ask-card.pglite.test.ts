@@ -357,25 +357,36 @@ describe("every ask lands in the room", () => {
     expect(card.content).toBe("EU or US account?");
   });
 
-  it("the card is a copy: it holds no session and no close needs a word on it", async () => {
-    const { sessionId, channelId } = await seed(agentSlot());
+  async function seedCard() {
+    const seeded = await seed(agentSlot());
     await blockExpectedOutput({
-      sessionId,
+      sessionId: seeded.sessionId,
       userId: OWNER,
       expectedLabel: LABEL,
       blockedReason: "decision",
       why: "EU or US?",
       agentUserId: BOT,
     });
-    await expectOneCard(channelId);
+    await expectOneCard(seeded.channelId);
+    return seeded;
+  }
+
+  it("the card is a copy: it holds no session by itself", async () => {
+    const { channelId } = await seedCard();
     const held = await db.execute(
       drizzleSql`select ${openRoomQuestionIn(drizzleSql`${channelId}::uuid`)} as w`
     );
     expect(
       (held as unknown as { rows: Array<{ w: boolean }> }).rows[0]!.w
     ).toBe(false);
+  });
+
+  it("the card is a copy: the close door asks no word on it", async () => {
+    const { sessionId } = await seedCard();
+    // Refused for the owed SLOT, which is checked after the open questions:
+    // a card counted as one would refuse first, with another code.
     await expect(
       completeFocusSession({ sessionId, userId: OWNER, agentUserId: BOT })
-    ).resolves.toBeTruthy();
+    ).rejects.toMatchObject({ code: "NOT_DONE" });
   });
 });
