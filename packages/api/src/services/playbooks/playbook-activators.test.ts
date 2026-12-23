@@ -1089,7 +1089,10 @@ describe("stage workers (work model L4)", () => {
       id: string
     ) => {
       vi.mocked(updateRuleGoverned).mockClear();
+      vi.mocked(createRuleGoverned).mockClear();
       const { outcomes } = await pass();
+      // Never a second rule beside the one it reports on.
+      expect(createRuleGoverned).not.toHaveBeenCalled();
       return {
         status: outcomes.find(
           (o) => o.key === `enters_status:published${suffix}`
