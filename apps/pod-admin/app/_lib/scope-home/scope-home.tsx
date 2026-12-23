@@ -227,8 +227,9 @@ function DrawnHome({
   /**
    * What a scope with NO Home draws instead of the invitation. A kind draws
    * its default design (founder, 22 Dec 2026: "until someone chooses a Home,
-   * the Home is the default design drawn in code"); a space and a project
-   * leave it out and are invited to make one.
+   * the Home is the default design drawn in code"), a space's page its
+   * default Home (`default-home/`, founder, 23 Dec 2026); a project leaves it
+   * out and is invited to make one.
    */
   unbound?: ReactNode;
   /**
@@ -714,9 +715,12 @@ export function useKindHomeWrite(
 export function ChangeHomeButton({
   scope,
   control,
+  first = false,
 }: {
   scope: HomeScope;
   control: HomeControl;
+  /** No Home is chosen yet (a space's default Home): the first choice. */
+  first?: boolean;
 }) {
   const t = useT(SCOPE_HOME_CATALOGS);
   if (homeAccessOf(scope, control.write) === "read-only") return null;
@@ -728,8 +732,13 @@ export function ChangeHomeButton({
     );
   }
   return (
-    <Button size="sm" variant="flat" radius="md" onPress={control.open}>
-      {t("home.change")}
+    <Button
+      size="sm"
+      variant={first ? "light" : "flat"}
+      radius="md"
+      onPress={control.open}
+    >
+      {t(first ? "home.invite.choose" : "home.change")}
     </Button>
   );
 }

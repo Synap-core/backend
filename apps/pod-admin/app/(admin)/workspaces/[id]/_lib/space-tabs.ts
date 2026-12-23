@@ -62,6 +62,11 @@ export function spaceTabHref(id: string, tab: SpaceTab): string {
   return tab === SPACE_TABS[0] ? page : `${page}?tab=${tab}`;
 }
 
+/** A space's map on its own page (the default Home shows only its picture). */
+export function spaceMapHref(id: string): string {
+  return `/workspaces/${encodeURIComponent(id)}/map`;
+}
+
 /**
  * A space read that brought no space: not found (it answered NOT_FOUND, or
  * nothing) or failed (any other error, which gets Retry). Never one for the

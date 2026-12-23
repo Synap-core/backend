@@ -47,6 +47,7 @@ import {
   MATCH_PLAYBOOKS_MAX_LIMIT,
 } from "./mcp/handlers/match-playbooks-compact.js";
 import { readTrackHistory } from "../services/tracks/track-history.js";
+import { previewGoalMove } from "../services/tracks/goal-move.js";
 import { goalRunsOf } from "../services/playbooks/workers.js";
 import type { GoalRunsRollup } from "@synap-core/types/workers/goal";
 import {
@@ -258,6 +259,21 @@ export const tracksRouter = router({
       }
       return history;
     }),
+
+  /**
+   * What moving a goal to another project would change: the counts, what is
+   * cut, what stands in the way. Reads only.
+   */
+  movePreview: podProcedure
+    .input(z.object({ id: z.string().uuid(), toProjectId: z.string().uuid() }))
+    .query(({ ctx, input }) =>
+      previewGoalMove({
+        trackId: input.id,
+        toProjectId: input.toProjectId,
+        actor: actorOf(ctx),
+        keyWorkspaceId: ctx.keyWorkspaceId,
+      })
+    ),
 
   /**
    * Start a track on a project — a goal; the method (a project-scoped
