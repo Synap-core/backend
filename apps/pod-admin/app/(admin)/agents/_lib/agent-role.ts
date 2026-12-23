@@ -5,8 +5,9 @@
  * it.
  *
  * ONE derivation, the pod's: `grantRoles.holders` (#1846), read through
- * Permissions' helpers (`roleOfAgent`, lane W3). A custom role by lineage
- * first, then the same access as a built-in one, else none. The console never
+ * Permissions' helpers (`roleOfAgent`, lane W3). The role it was given
+ * (lineage) first, with how it holds it now (holds, customised, narrowed),
+ * then the same access as a built-in one, else none. The console never
  * matches permissions itself: an agent with empty limits holds a `*` key
  * grant, so the pod already answers Full access for it, never "unset". A
  * person's Synap AI holds its role on its pod-held key, which is the agent's
