@@ -65,6 +65,8 @@ describe("page-timing finding rule", () => {
     const r = judgeKey(calm(7), bad(8, "timeout"));
     expect(r.verdict).toBe("file-does-not-draw");
     expect(r.status).toBe("timeout");
+    expect(r.previousMedianMs).toBe(1000);
+    expect(r.continuing).toBeUndefined();
   });
 
   it("error and no-signal after an ok night file 'does not draw' too", () => {
