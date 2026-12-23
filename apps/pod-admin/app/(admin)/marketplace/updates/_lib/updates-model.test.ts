@@ -22,7 +22,7 @@ import {
   queuePosition,
   readableVersion,
   recommendedChoice,
-  replacesAutomations,
+  editsOf,
   resultOf,
   stateCounts,
   catalogDefinitionRefusalOf,
@@ -414,28 +414,32 @@ describe("what the page says about your edits", () => {
     "receipt.package",
   ] as const;
 
-  it("an update that replaces automations never says it keeps every edit, in either language", () => {
-    const some = replacesAutomations(
-      plan([], { spaces: [space("viewsAdded"), space("automationsReplaced")] })
-    );
-    const none = replacesAutomations(
-      plan([], { spaces: [space("viewsAdded")] })
-    );
-    expect([some, none]).toEqual(["yes", "no"]);
-    expect(replacesAutomations(plan([], { spaces: [space("unread")] }))).toBe(
-      "yes"
-    );
-    expect(replacesAutomations(plan([], {}))).toBe("no");
-    for (const [locale, words] of [
-      ["en", /automations (that were )?listed as replaced/],
-      ["fr", /automatisations (qui étaient )?indiquées comme remplacées/],
+  const edits = (...paths: string[]) =>
+    editsOf(plan([], { spaces: paths.map(space) }));
+
+  it("reads it off the rows the pod lists", () => {
+    expect(edits("viewsAdded")).toBe("kept");
+    expect(editsOf(plan([], {}))).toBe("kept");
+    expect(edits("viewsAdded", "automationsReplaced")).toBe("replaced");
+    // A person's own label on a choice follows the template's.
+    expect(edits("choicesChanged")).toBe("replaced");
+    expect(edits("automationsReplaced", "unread")).toBe("unread");
+  });
+
+  it("points to the list when edits are replaced, and to none when a space could not be read, in both languages", () => {
+    for (const [locale, listed, unread] of [
+      ["en", /listed as replaced or as following/, /could not be read/],
+      ["fr", /indiqué comme remplacé ou comme suivant/, /pas pu être lu/],
     ] as const) {
       const t = createT(locale, { en, fr });
       for (const key of SAYS) {
-        expect(t(key, { kind: "space", replaced: some }), key).toMatch(words);
-        expect(t(key, { kind: "space", replaced: none }), key).not.toMatch(
-          words
-        );
+        const says = (e: string) => t(key, { kind: "space", edits: e });
+        expect(says("replaced"), key).toMatch(listed);
+        expect(says("replaced"), key).not.toMatch(unread);
+        expect(says("unread"), key).toMatch(unread);
+        expect(says("unread"), key).not.toMatch(listed);
+        expect(says("kept"), key).not.toMatch(listed);
+        expect(says("kept"), key).not.toMatch(unread);
       }
     }
   });

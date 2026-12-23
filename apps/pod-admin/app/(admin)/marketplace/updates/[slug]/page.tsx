@@ -71,7 +71,7 @@ import {
   fieldMark,
   groupMark,
   hasNews,
-  replacesAutomations,
+  editsOf,
   initialAccepted,
   initialChoices,
   isWholePackage,
@@ -581,7 +581,7 @@ function ReviewUpdate({
               <li>
                 {t("after.package.add", {
                   kind: kindWord.toLowerCase(),
-                  replaced: replacesAutomations(plan),
+                  edits: editsOf(plan),
                 })}
               </li>
               <li>{t("after.package.stamp")}</li>
@@ -590,7 +590,7 @@ function ReviewUpdate({
                 {plan.kind === "renderer-bundle"
                   ? t("after.undo")
                   : t("after.package.noUndo", {
-                      replaced: replacesAutomations(plan),
+                      edits: editsOf(plan),
                     })}
               </li>
             </>
@@ -733,7 +733,7 @@ function reviewSummary(
   if (isWholePackage(plan) && group !== "consent" && group !== "approval") {
     return t("review.summary.package", {
       kind: k,
-      replaced: replacesAutomations(plan),
+      edits: editsOf(plan),
     });
   }
   switch (group) {
@@ -854,7 +854,7 @@ function DecisionBar({
                 plan.spaces?.some((s) => s.choices?.length)
                   ? "bar.ticked"
                   : "bar.package",
-                { replaced: replacesAutomations(plan) }
+                { edits: editsOf(plan) }
               )
             : [
                 decision.primary === "keep"
@@ -1053,10 +1053,7 @@ function Receipt({
       version: r?.toVersion ?? plan.latestVersion ?? "",
     });
     detail = isWholePackage(plan)
-      ? [
-          t("receipt.package", { replaced: replacesAutomations(plan) }),
-          outcome.result.warning,
-        ]
+      ? [t("receipt.package", { edits: editsOf(plan) }), outcome.result.warning]
           .filter(Boolean)
           .join(" ")
       : outcome.changedNothing || changed.length === 0

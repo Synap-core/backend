@@ -357,7 +357,22 @@ export async function readTemplateNames(
       );
       if (!row) continue;
       claimed.add(row.id);
-      if (what === "playbook" && row.owned && item.sureKey && !row.key)
+      // Another row still called what the item was: that one may be the item,
+      // and this one an old playbook the template dropped. A key is for good.
+      const former = new Set(item.formerNames.map(templateNameKey));
+      const rival = rows.some(
+        (r) =>
+          r.id !== row.id &&
+          r.owned &&
+          [r.name, r.stamp].some((n) => n && former.has(templateNameKey(n)))
+      );
+      if (
+        what === "playbook" &&
+        row.owned &&
+        item.sureKey &&
+        !row.key &&
+        !rival
+      )
         out.unkeyed.push({ rowId: row.id, key: item.sureKey });
       await decide(what, item.name, row, item.name, item.formerNames, {
         taken: async () =>
