@@ -103,6 +103,28 @@ async function stillAsFiled(filing: RowPatchRecord): Promise<boolean> {
 }
 
 /**
+ * A receipt holds only the columns its write CHANGED. Where the session was
+ * filed says the rest, so a later move of any of them is seen: its project is
+ * the goal's, and a run was born with no stage unless the receipt names one.
+ */
+async function withPlaceFiledIn(
+  filing: RowPatchRecord,
+  bornThere: boolean
+): Promise<RowPatchRecord> {
+  const known: Record<string, unknown> = bornThere ? { trackStage: null } : {};
+  const [goal] = await db
+    .select({ projectId: projectTracks.projectId })
+    .from(projectTracks)
+    .where(eq(projectTracks.id, filing.after.trackId as string));
+  if (goal) known.projectId = goal.projectId;
+  return {
+    ...filing,
+    before: { ...known, ...filing.before },
+    after: { ...known, ...filing.after },
+  };
+}
+
+/**
  * The plan of an Undo, with what each goal filing in it carries. Any other
  * plan comes back as it is. THROWS when the goal has ended.
  */
@@ -115,11 +137,15 @@ export async function withGoalFilingUndo(
     (p) => p.kind === "focus_session" && typeof p.after.trackId === "string"
   );
   // The session filed is stamped first, then the ones its filing carried.
-  const [root] = filings;
-  if (!root) return plan;
+  const [recorded] = filings;
+  if (!recorded) return plan;
+  const root = await withPlaceFiledIn(recorded, filedAt === null);
   if (!(await stillAsFiled(root)))
     return { ...plan, rowPatches: [root], linkIds: [] };
-  const rowPatches = [...(plan.rowPatches ?? [])];
+  filings[0] = root;
+  const rowPatches = (plan.rowPatches ?? []).map((p) =>
+    p === recorded ? root : p
+  );
   const linkIds = [...(plan.linkIds ?? [])];
   for (const filing of filings) {
     const trackId = filing.after.trackId as string;
@@ -158,7 +184,11 @@ export async function withGoalFilingUndo(
       rowPatches.push(patch);
     }
     const projectId = filing.after.projectId;
-    if (children.length > 0 && typeof projectId === "string") {
+    if (
+      children.length > 0 &&
+      typeof projectId === "string" &&
+      projectId !== filing.before.projectId
+    ) {
       const edges = await db
         .select({ id: links.id })
         .from(links)
