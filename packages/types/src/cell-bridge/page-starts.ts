@@ -1,6 +1,6 @@
 /**
  * A page that stopped its board last time does not start by itself (frame
- * contract 57). A board and the pages on it run on one thread, so a page in an
+ * contract 58). A board and the pages on it run on one thread, so a page in an
  * endless loop stops the board, and would again on every opening.
  *
  * The board says which page it starts and, once that page answered, that it
