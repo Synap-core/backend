@@ -64434,9 +64434,24 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: {
+				connect: {
+					address: "managed" | "pod" | "both";
+					checked: string;
+					command?: string | undefined;
+					deeplink?: string | undefined;
+					docs?: string | undefined;
+					method: "deeplink" | "command" | "steps" | "cli";
+					needsComputer: boolean;
+					rank?: number | undefined;
+					steps?: string[] | undefined;
+				} | null;
+				description: string | null;
 				harness: string;
+				mark: string | null;
 				name: string;
 				slug: string;
+				tags: string[];
+				worker: boolean;
 			}[];
 		}>;
 		list: import("@trpc/server").TRPCQueryProcedure<{

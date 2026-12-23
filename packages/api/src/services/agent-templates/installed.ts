@@ -6,8 +6,9 @@
  */
 
 import { db, drizzleSql, eq, getTableColumns, or } from "@synap/database";
-import { agentTemplates } from "@synap/database/schema";
+import { agentTemplates, cpCatalogCache } from "@synap/database/schema";
 import { deepEqual, readMarketSource } from "../capabilities/market-source.js";
+import { officialMarketSource } from "../capabilities/market-sources.js";
 import {
   SURFACE_HARNESS_SLUGS,
   type HarnessDoor,
@@ -19,6 +20,7 @@ import {
   readAgentAccepts,
   templateRunHash,
   type AgentAccept,
+  type AgentTemplateConnect,
   type AgentTemplateHome,
   type AgentTemplateLaunch,
   type AgentTemplateReopen,
@@ -132,6 +134,57 @@ export async function loadInstalledAgentTemplates(
       null,
     official: servedOfficial(r),
   }));
+}
+
+/**
+ * The installed templates as a person picks one (the "Add agent" grid):
+ * what the row says of itself (`mark`, `connect`, `worker`) and what its
+ * catalog listing says (`description`, `tags`: the cached listing of the
+ * source it was installed from, `null` and `[]` when that row is not cached).
+ * A source-qualified slug (`<source>/<slug>`) names its source; a bare one is
+ * the official source's. A failed read throws.
+ */
+export async function loadAgentTemplateCards() {
+  const [rows, listed] = await Promise.all([
+    db
+      .select({
+        slug: agentTemplates.slug,
+        name: agentTemplates.name,
+        harness: agentTemplates.harness,
+        worker: agentTemplates.worker,
+        mark: agentTemplates.mark,
+        connect: agentTemplates.connect,
+      })
+      .from(agentTemplates),
+    db
+      .select({
+        source: cpCatalogCache.source,
+        slug: cpCatalogCache.slug,
+        description: cpCatalogCache.description,
+        tags: cpCatalogCache.tags,
+      })
+      .from(cpCatalogCache)
+      .where(eq(cpCatalogCache.kind, "agent")),
+  ]);
+  const listing = new Map(listed.map((l) => [`${l.source}|${l.slug}`, l]));
+  const officialKey = officialMarketSource().cacheKey;
+  return rows.map((r) => {
+    const cut = r.slug.indexOf("/");
+    const source = cut > 0 ? r.slug.slice(0, cut) : officialKey;
+    const found = listing.get(
+      `${source}|${cut > 0 ? r.slug.slice(cut + 1) : r.slug}`
+    );
+    return {
+      slug: r.slug,
+      name: r.name,
+      harness: r.harness,
+      description: found?.description ?? null,
+      tags: found?.tags ?? [],
+      worker: r.worker,
+      mark: r.mark ?? null,
+      connect: r.connect ?? null,
+    };
+  });
 }
 
 /**
@@ -274,6 +327,8 @@ export async function loadServedAgentTemplates(slug?: string) {
         launch: r.launch ?? null,
         reopen: r.reopen ?? null,
         doors: r.doors ?? null,
+        mark: r.mark ?? null,
+        connect: r.connect ?? null,
         /**
          * Synap's own and still running the catalog's wake (0526,
          * {@link servedOfficial}): a computer re-pins a changed wake of one
@@ -312,6 +367,8 @@ export const LEAN_AGENT_TEMPLATE_FIELDS = [
   "wake",
   "timeoutSeconds",
   "official",
+  "mark",
+  "connect",
 ] as const satisfies ReadonlyArray<keyof ServedAgentTemplate>;
 
 export function leanAgentTemplate(
