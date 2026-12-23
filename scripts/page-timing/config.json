@@ -1,7 +1,7 @@
 {
   "pod": "https://ui-lab-main.pod.synap.live",
   "allowlist": ["https://ui-lab-main.pod.synap.live"],
-  "note": "contentSelector values are first guesses read from pod admin source (no stable data attribute exists): NEEDS-DOGFOOD. A wrong selector gives timeout, never a number.",
+  "note": "contentSelector names what only loaded data draws (home: a project card or a request row; approval: a request's door), so the pod must hold such data. Read from pod admin source and pinned by apps/pod-admin/app/_lib/projects-home/page-timing-signal.dom.test.tsx; the run on the lab pod is NEEDS-DOGFOOD. A wrong selector gives timeout, never a number.",
   "runs": 3,
   "refs": {
     "htmlDocumentId": "REPLACE-with-the-seeded-reference-html-page-id",
@@ -24,7 +24,7 @@
       "route": "/review?ids={reviewIds}",
       "signal": {
         "kind": "aria-busy-gone",
-        "contentSelector": "main [role=option], main input[type=checkbox]"
+        "contentSelector": "main li a[href^=\"/proposal/\"]"
       },
       "timeoutMs": 60000
     },
@@ -34,7 +34,7 @@
       "route": "/home",
       "signal": {
         "kind": "aria-busy-gone",
-        "contentSelector": "main a[href^=\"/\"]"
+        "contentSelector": "main [data-card-door], main [data-row-kind]"
       },
       "timeoutMs": 60000
     }

@@ -23,11 +23,14 @@
  * `surfaces.frameRead` is a tRPC query, so it is a GET (checked in
  * packages/api surface-frame-read.ts and the SDK's podBatchLinks: queries only
  * go POST with methodOverride, which pod admin does not set).
- * A pod read that fails (status >= 400, 207, or an error item in a frameRead
- * body) makes the run `error`: a failed read is never a fast time.
+ * A pod read that fails (status >= 400, 207, or an error inside a streamed 200
+ * body, `read-errors.mjs`) makes the run `error`: a failed read is never a fast
+ * time.
  *
  * Signals (the ONE table is `config.pages[].signal`, read by `waitForSignal`):
- *   aria-busy-gone  no `main [aria-busy=true]` AND `contentSelector` present
+ *   aria-busy-gone  no `main [aria-busy=true]` AND `contentSelector` present;
+ *                   the selector names something only loaded data draws, never
+ *                   a link or heading the page draws before its reads
  *   last-frame-read the frame posted `mountedMessage`, then the last
  *                   `surfaces.frameRead` resource end (reads gone quiet)
  * Timeout -> status timeout; an error page -> status error + its visible text;
@@ -38,6 +41,7 @@ import { homedir, loadavg, cpus } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { evaluate, median } from "./finding-rule.mjs";
+import { settleReads, watchReads } from "./read-errors.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const KEEP_NIGHTS = 30;
@@ -142,43 +146,13 @@ async function guardContext(context, allowed, state) {
   });
 }
 
-/** Failed pod reads on this page: a failed read is never a fast time. */
-function watchReads(page, state) {
-  page.on("response", async (res) => {
-    const u = new URL(res.url());
-    const isRead = u.pathname.includes("/trpc/");
-    if (!isRead) return;
-    const status = res.status();
-    if (status >= 400 || status === 207) {
-      state.failedReads.push(`${status} ${u.pathname}`);
-      return;
-    }
-    if (u.pathname.includes("surfaces.frameRead")) {
-      // Streamed batches answer 200 and carry an error item in the body.
-      const body = await res.text().catch(() => "");
-      if (/"error":\s*\{\s*"json"/.test(body))
-        state.failedReads.push(`error item ${u.pathname}`);
-    }
-  });
-  page.on("requestfailed", (req) => {
-    const u = new URL(req.url());
-    // our own aborts are already in state.violations
-    if (
-      u.pathname.includes("/trpc/") &&
-      !/Aborted|aborted/.test(req.failure()?.errorText ?? "")
-    ) {
-      state.failedReads.push(`failed ${u.pathname}`);
-    }
-  });
-}
-
 async function signIn(browser, config, creds, allowed) {
   const t0 = Date.now();
   let context;
   let step = "open";
   try {
     context = await browser.newContext({ serviceWorkers: "block" });
-    const state = { violations: [], failedReads: [], signingIn: true };
+    const state = { violations: [], signingIn: true };
     await guardContext(context, allowed, state);
     const page = await context.newPage();
     step = "load /login";
@@ -229,6 +203,8 @@ function factsScript() {
 
 const POLL_MS = 100;
 const SETTLE_MS = 200;
+/** How long, after the page's time is taken, its streamed bodies may take. */
+const READ_BODIES_MS = 5000;
 
 /** Where the page is: a redirect to /login or away from the route is an error. */
 function wrongPlace(pathname, expectedPath) {
@@ -321,7 +297,13 @@ function withDeadline(promise, ms, ctl) {
 
 async function measureOnce(browser, config, pageCfg, storageState, allowed) {
   let context;
-  const state = { violations: [], failedReads: [], signingIn: false };
+  const state = {
+    violations: [],
+    failedReads: [],
+    reading: new Set(),
+    closed: false,
+    signingIn: false,
+  };
   const ctl = { inflight: 0, stopped: false };
   let out;
   try {
@@ -364,6 +346,8 @@ async function measureOnce(browser, config, pageCfg, storageState, allowed) {
       pageCfg.timeoutMs,
       ctl
     );
+    const unread = await settleReads(state, READ_BODIES_MS);
+    if (out.facts) out.facts.unreadBodies = unread;
   } catch (err) {
     // goto timeouts count as timeouts; anything else is this run's error.
     out = /Timeout/i.test(String(err?.message))
@@ -374,6 +358,7 @@ async function measureOnce(browser, config, pageCfg, storageState, allowed) {
         };
   } finally {
     ctl.stopped = true;
+    state.closed = true;
     await context?.close().catch(() => {});
   }
   const problems = [
