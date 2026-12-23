@@ -67,6 +67,7 @@ export {
   getAgentIdBySlug,
 } from "./utils/personal-channel.js";
 export { mcpHttpApp } from "./routers/mcp/http-handler.js";
+export { mcpToolTimings } from "./routers/mcp/tool-timings.js";
 export { readOnlyToolNames as mcpReadOnlyToolNames } from "./routers/mcp/define-tool.js";
 // Pod-as-OAuth-2.1-authorization-server (Path B): /.well-known/*, /register,
 // /authorize, /token. Mounted at the pod root in apps/api/src/index.ts.
@@ -184,6 +185,9 @@ export { healthRouter } from "./routers/health.js";
 export { projectsRouter } from "./routers/projects.js";
 export { sourceConfigsRouter } from "./routers/source-configs.js";
 export { adminSourceConfigsRouter } from "./routers/admin-source-configs.js";
+// The code-host events the Control Plane forwards (POST /api/code-host/events).
+export { codeHostEventsRouter } from "./routers/code-host-events.js";
+export { registerCodeHostDeliveryHandler } from "./services/github/code-host-delivery.js";
 export {
   DeliveryService,
   type DeliveryRequest,
@@ -714,6 +718,7 @@ export { registerDocumentDiagnosticsReactor } from "./services/document-patch/di
 // fills the @synap/jobs `registerNeedsYouProjector` slot with `projectFact`.
 export { registerNeedsYouProjectionReactor } from "./services/signals/attention-projection/reactor.js";
 export { projectFact as projectNeedsYouFact } from "./services/signals/attention-projection/project-subject.js";
+export { runNeedsYouShadowTick } from "./services/signals/attention-projection/shadow.js";
 export { scanBrokenAutomations } from "./services/automations/scan-broken-automations.js";
 export {
   runEventEnd,
