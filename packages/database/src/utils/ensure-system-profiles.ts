@@ -3735,7 +3735,7 @@ export async function ensureDevplaneProfiles(): Promise<EnsureSystemProfilesResu
     ];
 
     const createdProfiles = new Map<string, string>();
-    const newDevplaneSlugs = new Set<string>();
+    const newExtraKindSlugs = new Set<string>();
 
     for (const profile of devplaneProfiles) {
       const existing = await profileRepo.getBySlug(profile.slug);
@@ -3751,7 +3751,7 @@ export async function ensureDevplaneProfiles(): Promise<EnsureSystemProfilesResu
           origin: "core",
         });
         createdProfiles.set(profile.slug, created.id);
-        newDevplaneSlugs.add(profile.slug);
+        newExtraKindSlugs.add(profile.slug);
         profilesCreated++;
       }
     }
@@ -3932,15 +3932,15 @@ export async function ensureDevplaneProfiles(): Promise<EnsureSystemProfilesResu
 
     // The same rule as the core kinds: a DevPlane field a person took off a
     // type stays off; one new to the pod arrives.
-    const devplaneNew = new Set(
-      [...createdProfiles.keys()].filter((slug) => newDevplaneSlugs.has(slug))
+    const extraKindsNew = new Set(
+      [...createdProfiles.keys()].filter((slug) => newExtraKindSlugs.has(slug))
     );
     const linkResult = await linkDeclaredFields({
       profileRepo,
       profilePropertyRepo,
       links: profilePropertyLinks,
       createdProfiles,
-      newProfileSlugs: devplaneNew,
+      newProfileSlugs: extraKindsNew,
       resolveDefId: (_profileSlug, propSlug) =>
         createdPropertyDefs.get(propSlug),
     });
