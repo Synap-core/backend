@@ -493,8 +493,9 @@ describe("an agent updates an installed space through synap_apply_package_update
     expect(card.find((c) => c.label === "Template version")?.before).toBe(
       "h-v1"
     );
-    expect(byLabel["Kinds added"]).toEqual(["change"]);
-    expect(byLabel["Fields added"]).toEqual(["change.state"]);
+    // In words, as every card says them: a slug is not one.
+    expect(byLabel["Kinds added"]).toEqual(["Change"]);
+    expect(byLabel["Fields added"]).toEqual(["State (Change)"]);
     expect(byLabel["Views added"]).toEqual(["Changes by state"]);
     expect(byLabel["Automations replaced by the template's copy"]).toEqual([
       "Triage inbox: this space's copy differs from the template (description) and is overwritten; it stays paused",

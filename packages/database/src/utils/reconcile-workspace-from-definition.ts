@@ -1364,7 +1364,9 @@ export async function reconcileWorkspaceFromDefinition(
             ? scopeProfileIds
             : undefined,
           config: mergedConfig,
-          metadata: { ...installedBy, [VIEW_NAME_STAMP_KEY]: view.name },
+          metadata: installer
+            ? { ...installedBy, [VIEW_NAME_STAMP_KEY]: view.name }
+            : {},
           workspaceId,
           userId,
         },
