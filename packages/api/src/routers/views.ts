@@ -1063,7 +1063,7 @@ export const viewsRouter = router({
    * A scoped surface is the ONE canonical whiteboard / home / bento per place —
    * marked with `metadata.scopedSurface === true` and unique per
    * (type, workspace_id, project_id), plus the owner for the pod place (one pod
-   * board per person), via `views_scoped_surface_uniq_idx` (0166, 0566).
+   * board per person), via `views_scoped_surface_uniq_idx` (0166, 0573).
    * Ordinary user boards carry no marker and are unconstrained.
    *
    * Access and the find live in `resolveScopedSurface`

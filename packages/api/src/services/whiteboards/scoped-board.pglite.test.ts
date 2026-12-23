@@ -1,7 +1,7 @@
 /**
  * The board of a place, through the ONE resolver (`resolveScopedSurface`)
  * and the place door by place (`placeOnBoard` with `place`), on PGlite with
- * every @synap/database table and the board index as migration 0566 writes it.
+ * every @synap/database table and the board index as migration 0573 writes it.
  *
  * Rows, each ruling out a wrong outcome:
  *  - two members of one pod: each gets their OWN pod board (0166's index made
@@ -190,7 +190,7 @@ const SPACE = randomUUID();
 const OTHER_SPACE = randomUUID();
 const PROJECT = randomUUID(); // filed in SPACE
 const PRIVATE_PROJECT = randomUUID(); // Alice's pod-personal project
-const LEGACY_PROJECT = randomUUID(); // in SPACE, its board made before 0566
+const LEGACY_PROJECT = randomUUID(); // in SPACE, its board made before 0573
 const ENTITY = randomUUID();
 
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
@@ -203,17 +203,17 @@ const readableBy = async (userId: string, viewId: string) =>
       columns: { id: true },
     })
   );
-/** 0566's UPDATE that exposes existing project boards, as written there. */
-const backfillOf0566 = () => {
+/** 0573's UPDATE that exposes existing project boards, as written there. */
+const backfillOf0573 = () => {
   const sql = readFileSync(
     join(
       dirname(fileURLToPath(import.meta.url)),
-      "../../../../database/migrations/0566_views_scoped_surface_per_person_pod.sql"
+      "../../../../database/migrations/0573_views_scoped_surface_per_person_pod.sql"
     ),
     "utf8"
   );
   const m = sql.match(/UPDATE "views"[\s\S]*?;/);
-  if (!m) throw new Error("0566 has no UPDATE of views");
+  if (!m) throw new Error("0573 has no UPDATE of views");
   return m[0];
 };
 const boardCount = async () =>
@@ -456,8 +456,8 @@ describe("the board of a place: one resolver", () => {
   });
 });
 
-describe("a project board made before 0566 (per creator, not exposed)", () => {
-  it("is refused to another member until 0566 exposes it; then they resolve and read the same board", async () => {
+describe("a project board made before 0573 (per creator, not exposed)", () => {
+  it("is refused to another member until 0573 exposes it; then they resolve and read the same board", async () => {
     const place = { kind: "project" as const, projectId: LEGACY_PROJECT };
     // As the previous resolver left it: Alice's board, no exposure.
     const legacy = randomUUID();
@@ -472,7 +472,7 @@ describe("a project board made before 0566 (per creator, not exposed)", () => {
     ).rejects.toMatchObject({ reason: "forbidden" });
 
     // The migration's own backfill statement, as written there.
-    await h.client!.exec(backfillOf0566());
+    await h.client!.exec(backfillOf0573());
     const bob = await resolveBoardOfPlace({ userId: BOB, place });
     expect(bob).toMatchObject({ viewId: legacy, created: false });
     expect(await readableBy(BOB, legacy)).toBe(true);

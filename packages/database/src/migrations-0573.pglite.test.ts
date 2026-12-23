@@ -1,5 +1,5 @@
 /**
- * REAL-POSTGRES (PGlite) test for migration 0566: the pod's board is one per
+ * REAL-POSTGRES (PGlite) test for migration 0573: the pod's board is one per
  * person; every other place keeps one shared board (plan "boards per place"
  * S1, founder 22 Dec 2026).
  *
@@ -26,7 +26,7 @@ import { findMissingIndexes } from "./utils/schema-coherence.js";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const read = (f: string) =>
   readFileSync(resolve(HERE, "../migrations", f), "utf8");
-const M0566 = read("0566_views_scoped_surface_per_person_pod.sql");
+const M0573 = read("0573_views_scoped_surface_per_person_pod.sql");
 const INDEX_STATEMENT =
   /CREATE UNIQUE INDEX IF NOT EXISTS "views_scoped_surface_uniq_idx"[\s\S]*?;/;
 const indexOf = (sql: string, from: string): string => {
@@ -113,14 +113,14 @@ beforeAll(async () => {
     type: "table",
     marked: false,
   });
-  await pg.exec(M0566);
-  await pg.exec(M0566);
+  await pg.exec(M0573);
+  await pg.exec(M0573);
 }, 60_000);
 afterAll(async () => {
   await pg.close();
 });
 
-describe("migration 0566 — one pod board per person, one board per other place", () => {
+describe("migration 0573 — one pod board per person, one board per other place", () => {
   it("an existing project board is shared: exposed to its project, by its creator; nothing else is marked", async () => {
     const r = await pg.query<{
       type: string;
@@ -212,14 +212,14 @@ describe("migration 0566 — one pod board per person, one board per other place
     expect(def).toMatch(/WHERE .*scopedSurface.*'true'/);
   });
 
-  it("fresh pod: the baseline's statement, then 0166 and 0566, leave the same index; the boot check finds it", async () => {
+  it("fresh pod: the baseline's statement, then 0166 and 0573, leave the same index; the boot check finds it", async () => {
     const fresh = new PGlite();
     try {
       await fresh.exec(VIEWS);
       await fresh.exec(EXPOSURE_COLUMNS);
       await fresh.exec(BASELINE_INDEX);
       await fresh.exec(M0166_INDEX); // IF NOT EXISTS: a no-op on the baseline's
-      await fresh.exec(M0566);
+      await fresh.exec(M0573);
       expect(await indexDef(fresh)).toEqual(await indexDef(pg));
       const query = async (
         strings: TemplateStringsArray,

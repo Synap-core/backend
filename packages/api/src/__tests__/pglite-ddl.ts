@@ -177,7 +177,7 @@ export function linksUniqueEdgeDdl(): string {
 
 const VIEWS_SCOPED_SURFACE_MIGRATION = join(
   dirname(fileURLToPath(import.meta.url)),
-  "../../../database/migrations/0566_views_scoped_surface_per_person_pod.sql"
+  "../../../database/migrations/0573_views_scoped_surface_per_person_pod.sql"
 );
 
 /**

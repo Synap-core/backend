@@ -3,7 +3,7 @@
  * founder, 22 Dec 2026). It finds, and by default makes, the canonical
  * scoped surface of a place: a `views` row marked `metadata.scopedSurface`,
  * unique per place through `views_scoped_surface_uniq_idx` (0166, per person
- * for the pod place since 0566).
+ * for the pod place since 0573).
  *
  * Doors (all call this, none keeps a copy): tRPC `views.resolveScopedSurface`
  * (the desktop app and the web canvas, which make the board on visit), Hub
@@ -23,7 +23,7 @@
  * (`verifyPermission` read) and the project visible (`loadVisibleProject`, the
  * one single-project floor); a project's existing board must also be readable
  * by the caller through the views floor (exposed to the project, read by its
- * members; 0566 exposed the boards made before). A key bound to one space reaches only that
+ * members; 0573 exposed the boards made before). A key bound to one space reaches only that
  * space's places; a key whose grant names spaces reaches only those spaces,
  * and no place without a space (the pod's or a project's own board).
  *

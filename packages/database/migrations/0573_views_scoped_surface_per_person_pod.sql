@@ -1,4 +1,4 @@
--- 0566 — the pod's board is one PER PERSON; every other place keeps one
+-- 0573 — the pod's board is one PER PERSON; every other place keeps one
 -- shared board (founder, 22 Dec 2026, plan "boards per place" S1).
 --
 -- 0166 made a marked scoped surface (metadata.scopedSurface = 'true') unique

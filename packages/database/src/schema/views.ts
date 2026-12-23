@@ -116,7 +116,7 @@ export const views = pgTable(
       .notNull(),
   },
   (table) => ({
-    // The board of a place (0166, made per person for the pod place by 0566):
+    // The board of a place (0166, made per person for the pod place by 0573):
     // ONE marked scoped surface per (type, space, project), plus the owner
     // only when the row names neither a space nor a project, so each person
     // has their own pod board and every other place one shared board. The

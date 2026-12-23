@@ -1472,7 +1472,7 @@ CREATE INDEX IF NOT EXISTS "views_project_id_idx"
 -- plus the owner for the pod place (no space, no project), so each person has
 -- their own pod board. COALESCE the nullable scope columns to a sentinel so
 -- NULL workspace / NULL project participate in uniqueness. Mirrors
--- 0566_views_scoped_surface_per_person_pod.sql (which replaced 0166's index).
+-- 0573_views_scoped_surface_per_person_pod.sql (which replaced 0166's index).
 CREATE UNIQUE INDEX IF NOT EXISTS "views_scoped_surface_uniq_idx"
   ON "views" (
     "type",
