@@ -24,7 +24,7 @@ const arg = (name) => {
 };
 const SLUGS = (
   arg("only") ??
-  "foundation,business-model,marketing-campaign,brand-library,crm,content-os,operations,finance,ecosystem,life-os,meetings-knowledge"
+  "foundation,business-model,marketing-campaign,brand-library,crm,content-os,operations,finance,ecosystem,life-os,meetings-knowledge,builder-workspace,design-system,research-base,research-decision"
 ).split(",");
 /** Its connector (Unipile) is not on the trial's pod. */
 const NEEDS_A_CONNECTOR = ["Publish due posts"];

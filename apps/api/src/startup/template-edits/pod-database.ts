@@ -1,5 +1,5 @@
 /**
- * The trial's pod database: one PGlite per test file, holding the REAL schema,
+ * The trial's pod database: PGlite, holding the REAL schema,
  * behind the module every package reads its connection from (`client-pg.js`).
  */
 import { readdirSync, readFileSync } from "node:fs";
@@ -12,31 +12,51 @@ type Client = {
   query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
 };
 
-let client: Client | null = null;
-let made: Promise<Record<string, unknown>> | null = null;
+interface Pod {
+  client: Client;
+  db: object;
+  sql: ReturnType<typeof postgresTag>;
+}
+let pod: Pod | null = null;
+
+/** A new, empty pod database: everything reads this one from now on. */
+export async function openPod(): Promise<void> {
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { pgcrypto } = await import("@electric-sql/pglite/contrib/pgcrypto");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const schema = await import("@synap/database/schema");
+  const pg = new PGlite({ extensions: { pgcrypto } });
+  const client = pg as unknown as Client;
+  pod = { client, db: drizzle(pg, { schema }), sql: postgresTag(client) };
+  await migrate();
+}
 
 export const q: Query = async <T>(sql: string, params?: unknown[]) =>
-  (await client!.query<T>(sql, params)).rows;
+  (await pod!.client.query<T>(sql, params)).rows;
 
-export function clientPgModule(): Promise<Record<string, unknown>> {
-  made ??= (async () => {
-    const { PGlite } = await import("@electric-sql/pglite");
-    const { pgcrypto } = await import("@electric-sql/pglite/contrib/pgcrypto");
-    const { drizzle } = await import("drizzle-orm/pglite");
-    const schema = await import("@synap/database/schema");
-    const pg = new PGlite({ extensions: { pgcrypto } });
-    client = pg as unknown as Client;
-    const db = drizzle(pg, { schema });
-    return {
-      db,
-      sql: postgresTag(client),
-      getDb: async () => db,
-      setCurrentUser: async () => undefined,
-      clearCurrentUser: async () => undefined,
-      closeDatabase: async () => undefined,
-    };
-  })();
-  return made;
+/** Stands for the pod that is open when it is used, not when it is read. */
+function openOne(which: "db" | "sql"): unknown {
+  const now = () => pod![which] as object;
+  return new Proxy(() => undefined, {
+    get: (_t, key) => {
+      const v = Reflect.get(now(), key) as unknown;
+      return typeof v === "function" ? v.bind(now()) : v;
+    },
+    apply: (_t, _this, args) =>
+      (now() as (...a: unknown[]) => unknown)(...args),
+  });
+}
+
+export function clientPgModule(): Record<string, unknown> {
+  const db = openOne("db");
+  return {
+    db,
+    sql: openOne("sql"),
+    getDb: async () => db,
+    setCurrentUser: async () => undefined,
+    clearCurrentUser: async () => undefined,
+    closeDatabase: async () => undefined,
+  };
 }
 
 /** The part of postgres.js the pod uses: the tag, `unsafe`, `reserve`. */
@@ -103,7 +123,7 @@ function postgresTag(client: Client) {
 }
 
 /** The real schema. PGlite has no `vector`: that column type reads as text. */
-export async function migrate(): Promise<void> {
+async function migrate(): Promise<void> {
   const dir = join(
     dirname(fileURLToPath(import.meta.url)),
     "../../../../../packages/database/migrations"
@@ -116,7 +136,7 @@ export async function migrate(): Promise<void> {
       .replace(/(?<![\w"])vector\s*\(\d+\)/gi, "text")
       .replace(/CREATE INDEX[^;]*USING\s+(hnsw|ivfflat)[^;]*;/gi, "");
     try {
-      await client!.exec(sql);
+      await pod!.client.exec(sql);
     } catch (err) {
       throw new Error(`migration ${file}: ${(err as Error).message}`);
     }

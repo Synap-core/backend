@@ -32,7 +32,8 @@ export type Edit =
       state: string;
       label: string;
       category: string;
-      before: string;
+      /** Left out: at the end. */
+      before?: string;
     }
   /** Anything else of a state: its category, its colour. */
   | { do: "editState"; kind: string; field: string; state: string; set: Json }
@@ -42,6 +43,12 @@ export type Edit =
   | { do: "removeMenuItem"; item: string }
   /** `shows` is the board, or the widget type, the block shows. */
   | { do: "removeHomeBlock"; shows: string }
+  | { do: "editHomeBlock"; shows: string; set: Json }
+  | { do: "renameField"; kind: string; field: string; to: string }
+  | { do: "renameType"; kind: string; to: string }
+  /** A record the template put there. */
+  | { do: "renameRecord"; title: string; to: string }
+  | { do: "deleteRecord"; title: string }
   | { do: "deleteField"; kind: string; field: string }
   | { do: "addField"; kind: string; field: string; label: string }
   | { do: "deleteType"; kind: string }
@@ -257,7 +264,9 @@ export async function make(s: Space, e: Edit): Promise<void> {
       });
     case "addState":
       return changeStates(s, e, (options) => {
-        const at = options.findIndex((o) => o.key === e.before);
+        const at = e.before
+          ? options.findIndex((o) => o.key === e.before)
+          : options.length;
         if (at < 0) throw new Error(`edits: no state "${e.before}"`);
         return [
           ...options.slice(0, at),
@@ -322,6 +331,51 @@ export async function make(s: Space, e: Edit): Promise<void> {
           blocks: blocks.filter((b) => shows(b) !== e.shows),
         }),
       ]);
+      return;
+    }
+    case "editHomeBlock": {
+      const { home, blocks, shows } = await homeOf(s);
+      one(
+        blocks.filter((b) => shows(b) === e.shows),
+        `Home block showing "${e.shows}"`
+      );
+      await s.q(`update views set config = $2::jsonb where id = $1`, [
+        home!.id,
+        JSON.stringify({
+          ...home!.config,
+          blocks: blocks.map((b) =>
+            shows(b) === e.shows ? { ...b, ...e.set } : b
+          ),
+        }),
+      ]);
+      return;
+    }
+    case "renameField": {
+      const done = await s.q(
+        `update property_defs set ui_hints = coalesce(ui_hints, '{}'::jsonb) || jsonb_build_object('label', $4::text)
+          where slug = $1 and profile_id in (select id from profiles where slug = $2 and is_active)
+            and (workspace_id = $3 or workspace_id is null) returning id`,
+        [e.field, e.kind, s.id, e.to]
+      );
+      if (done.length === 0)
+        throw new Error(`edits: "${e.kind}" has no field "${e.field}"`);
+      return;
+    }
+    case "renameType":
+      await s.q(`update profiles set display_name = $2 where id = $1`, [
+        await kindId(s, e.kind),
+        e.to,
+      ]);
+      return;
+    case "renameRecord":
+    case "deleteRecord": {
+      const done = await s.q(
+        e.do === "renameRecord"
+          ? `update entities set title = $2 where title = $1 and deleted_at is null returning id`
+          : `update entities set deleted_at = now() where title = $1 and deleted_at is null returning id`,
+        e.do === "renameRecord" ? [e.title, e.to] : [e.title]
+      );
+      one(done, `record "${e.title}"`);
       return;
     }
     case "deleteField": {
@@ -444,6 +498,30 @@ export async function see(s: Space, e: Edit): Promise<unknown> {
       const { blocks, shows } = await homeOf(s);
       return blocks.some((b) => shows(b) === e.shows) ? "there" : "absent";
     }
+    case "editHomeBlock": {
+      const { blocks, shows } = await homeOf(s);
+      return blocks
+        .filter((b) => shows(b) === e.shows)
+        .map((b) => Object.keys(e.set).map((k) => b[k]));
+    }
+    case "renameField":
+      return s.q(
+        `select ui_hints->>'label' as label from property_defs
+          where slug = $1 and profile_id in (select id from profiles where slug = $2 and is_active)
+            and (workspace_id = $3 or workspace_id is null) order by id`,
+        [e.field, e.kind, s.id]
+      );
+    case "renameType":
+      return s.q(
+        `select display_name from profiles where slug = $1 and is_active order by id`,
+        [e.kind]
+      );
+    case "renameRecord":
+    case "deleteRecord":
+      return s.q(
+        `select title from entities where title = any($1::text[]) and deleted_at is null order by title`,
+        [e.do === "renameRecord" ? [e.title, e.to] : [e.title]]
+      );
     case "deleteField":
       return (await fieldRows(s, e.kind, e.field)).length > 0
         ? "there"
@@ -502,13 +580,63 @@ export const say = (e: Edit): string => {
     .join(" · ")}`;
 };
 
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+async function namesOfIds(s: Space): Promise<Map<string, string>> {
+  const rows = await s.q<{ id: string; name: string }>(
+    `select id::text, '<type ' || slug || '>' as name from profiles
+     union all select id::text, '<field ' || slug || '>' from property_defs
+     union all select id::text, '<link ' || slug || '>' from relation_defs
+     union all select id::text, '<board ' || name || '>' from views
+     union all select id::text, '<playbook ' || name || '>' from playbooks
+     union all select id::text, '<automation ' || name || '>' from automations
+     union all select id::text, '<space ' || coalesce(package_slug, name) || '>' from workspaces`
+  );
+  return new Map(rows.map((r) => [r.id.toLowerCase(), r.name]));
+}
+/** The pod's own marks of who named what: not something a person sees. */
+function withoutStamps(hints: Json | null): Json {
+  const { nameFromCatalog: _a, nameFromPackage: _b, ...rest } = hints ?? {};
+  return rest;
+}
+
+/**
+ * What an accepted update owed the space and did not bring: every fact the new
+ * version changed (it reads otherwise on a pod that installed it new), that
+ * nobody had edited, and that is not as the new version says.
+ */
+export function notRefreshed(at: {
+  installed: Map<string, string>;
+  edited: Map<string, string>;
+  updated: Map<string, string>;
+  fresh: Map<string, string>;
+}): { owed: number; missing: string[] } {
+  const missing: string[] = [];
+  let owed = 0;
+  for (const [k, wanted] of at.fresh) {
+    const was = at.installed.get(k);
+    if (was === wanted || at.edited.get(k) !== was) continue;
+    owed += 1;
+    const now = at.updated.get(k);
+    if (now !== wanted) missing.push(`${k}: ${now ?? "absent"} ≠ ${wanted}`);
+  }
+  return { owed, missing };
+}
+
 /**
  * The whole space as facts, `name → value`: everything a person can see or
  * change in it, and who may read it.
  */
 export async function photograph(s: Space): Promise<Map<string, string>> {
   const facts = new Map<string, string>();
-  const put = (name: string, value: unknown) => {
+  const names = await namesOfIds(s);
+  const put = (name: string, raw: unknown) => {
+    // Two pods never share an id: say what it points to.
+    const value = JSON.parse(
+      (JSON.stringify(raw) ?? "null").replace(
+        UUID,
+        (id) => names.get(id.toLowerCase()) ?? "<an id>"
+      )
+    ) as unknown;
     let key = name;
     for (let n = 2; facts.has(key); n++) key = `${name} (${n})`;
     facts.set(key, stable(value));
@@ -524,7 +652,17 @@ export async function photograph(s: Space): Promise<Map<string, string>> {
   put("space description", ws!.description);
   for (const [k, v] of Object.entries(ws!.settings)) {
     // The pod's own record of what it applied, not the person's space.
-    if (["template", "packageVersion", "onboardingSeed"].includes(k)) continue;
+    if (
+      [
+        "template",
+        "packageVersion",
+        "onboardingSeed",
+        "templateGiven",
+        "templateApply",
+        "homeDashboardViewId",
+      ].includes(k)
+    )
+      continue;
     if (k === "layout")
       for (const [lk, lv] of Object.entries((v ?? {}) as Json)) {
         if (lk === "sidebarItems")
@@ -550,7 +688,7 @@ export async function photograph(s: Space): Promise<Map<string, string>> {
     [s.id]
   );
   for (const t of types)
-    put(`type ${t.slug}`, [t.display_name, t.scope, t.ui_hints]);
+    put(`type ${t.slug}`, [t.display_name, t.scope, withoutStamps(t.ui_hints)]);
   const fields = await s.q<{
     kind: string;
     slug: string;
@@ -565,7 +703,7 @@ export async function photograph(s: Space): Promise<Map<string, string>> {
   );
   for (const f of fields) {
     const { enum: _e, enumOptions, ...constraints } = f.constraints ?? {};
-    put(`field ${f.kind}.${f.slug}`, [constraints, f.ui_hints]);
+    put(`field ${f.kind}.${f.slug}`, [constraints, withoutStamps(f.ui_hints)]);
     const options = enumOptions ?? (_e ?? []).map((key) => ({ key }));
     if (options.length) {
       put(
@@ -602,10 +740,16 @@ export async function photograph(s: Space): Promise<Map<string, string>> {
   ))
     put(`playbook ${String(p.name)}`, p);
   for (const r of await s.q(
-    `select id, title, status, properties, deleted_at from entities where workspace_id = $1 or home_workspace_id = $1 order by id`,
+    `select title, status, properties, deleted_at is not null as deleted from entities where workspace_id = $1 or home_workspace_id = $1 order by id`,
     [s.id]
   ))
-    put(`record ${String(r.id)} ${String(r.title)}`, r);
+    put(`record ${String(r.title)}`, r);
+  for (const r of await s.q(
+    `select name, description, code, status from skills
+      where workspace_id = $1 or (workspace_id is null and metadata->'rule' is not null) order by name, id`,
+    [s.id]
+  ))
+    put(`rule ${String(r.name)}`, r);
 
   for (const a of await s.q(
     `select p.slug from space_access a join profiles p on p.id = a.object_id

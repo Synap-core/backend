@@ -1,6 +1,7 @@
 /**
  * The same used pod, whose accepted update stops half way: a second yes
- * finishes it, with every edit still there. See `template-edits/trial.ts`.
+ * finishes it, with every edit still there. Every box is left empty, and what
+ * they offer is not written. See `template-edits/trial.ts`.
  */
 import { vi } from "vitest";
 
@@ -38,4 +39,7 @@ vi.mock(
 import { ROWS, WHOLE_SPACE_RED } from "./template-edits/edits.js";
 import { trial } from "./template-edits/trial.js";
 
-trial(ROWS, WHOLE_SPACE_RED, { stopFirstYes: true });
+trial(ROWS, WHOLE_SPACE_RED, {
+  stopFirstYes: true,
+  boxes: "none",
+});

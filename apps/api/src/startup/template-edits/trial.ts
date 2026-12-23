@@ -10,7 +10,10 @@
  *   2. make every edit of `template-edits/edits.ts` on its space;
  *   3. the catalog moves to the new version (`next`) and the pod STARTS
  *      (the same start again): nobody accepted anything;
- *   4. a person accepts the update with nothing ticked (`applyPackageUpdate`).
+ *   4. a person accepts the update (`applyPackageUpdate`), boxes as the page has
+ *      them, or all empty;
+ *   5. another pod installs the new version new. What nobody had edited must
+ *      read on the updated space as it reads there.
  * After 3 and after 4: every edit is still there. After 3, the space gained
  * nothing but new types and new fields. After both, nobody can read more.
  *
@@ -38,16 +41,18 @@ import { officialCatalogUrl } from "@synap/jobs/workers/cp-catalog-sync.js";
 import { runStartupHooks } from "../../startup-hooks.js";
 import { BOOT_CONVERSION_OPTIONS } from "../boot-status.js";
 import { installTemplateFromCatalog } from "../../../../../packages/api/src/routers/workspaces.js";
+import { getPackageUpdatePlan } from "../../../../../packages/api/src/services/package-updates/plan.js";
 import { applyPackageUpdate } from "../../../../../packages/api/src/services/package-updates/apply.js";
 import { listInstalledPackages } from "../../../../../packages/api/src/services/package-updates/standing.js";
 import type { Context } from "../../../../../packages/api/src/types/context.js";
-import type { EditRow, WholeSpaceRed } from "./edits.js";
-import { migrate, q } from "./pod-database.js";
+import { redOf, type EditRow, type WholeSpaceRed } from "./edits.js";
+import { openPod, q } from "./pod-database.js";
 import {
   beyondTypesAndFields,
   changes,
   knownTypes,
   make,
+  notRefreshed,
   photograph,
   say,
   see,
@@ -183,6 +188,25 @@ async function playbooksRefuse(on: boolean): Promise<void> {
   await q(`create trigger trial_stop before insert or update on playbooks
            for each row execute function trial_stop()`);
 }
+/** The same, for the new version on a new pod. */
+const newUnfinished = new Map<string, string>();
+const refreshed = new Map<string, { owed: number; missing: string[] }>();
+/** Names written although their box was left empty. */
+const writtenAnyway: string[] = [];
+/** What the new version lists and a new pod does not have (level 2). */
+const promised = new Map<string, string[]>();
+function promisedButAbsent(slug: string, on: Map<string, string>): string[] {
+  type Named = { name?: string; slug?: string; displayName?: string };
+  const body = templateBody(slug, "next") as Record<string, Named[]> & {
+    profiles?: Array<{ slug: string; properties?: Named[] }>;
+  };
+  return [
+    ...(body.views ?? []).map((v) => `board ${v.name ?? v.displayName}`),
+    ...(body.playbooks ?? []).map((p) => `playbook ${p.name}`),
+    ...(body.automations ?? []).map((a) => `automation ${a.name}`),
+    ...(body.profiles ?? []).map((p) => `type ${p.slug}`),
+  ].filter((k) => !on.has(k));
+}
 /** Templates whose accepted update did not finish, and why. */
 const broken = new Map<string, string>();
 const notes: string[] = [];
@@ -200,12 +224,9 @@ async function lookAt(
   }
 }
 
-async function play(): Promise<void> {
-  // Nothing outside answers: a start and an update must not depend on it.
-  vi.stubGlobal("fetch", async () => {
-    throw new Error("no network in this test");
-  });
-  await migrate();
+/** A new pod after its install and first start: before any template. */
+async function birth(): Promise<void> {
+  await openPod();
   await q(
     `insert into users (id, email, name) values ($1, 'o@x.test', 'Ada')`,
     [OWNER]
@@ -220,20 +241,30 @@ async function play(): Promise<void> {
     [podAdmin, OWNER]
   );
 
-  // 0. The install and the first start: what a pod holds before any template.
   await ensureSystemProfiles();
   await start();
+}
 
-  // 1. Install what is published today.
-  await catalogServes("live");
+async function photos(): Promise<Map<string, Map<string, string>>> {
+  const out = new Map<string, Map<string, string>>();
+  for (const slug of templates)
+    out.set(slug, await photograph(spaces.get(slug)!));
+  return out;
+}
+
+/** Install every template the rows need, as a person told to retry does. */
+async function installAll(
+  which: "live" | "next",
+  said: Map<string, string>
+): Promise<void> {
+  await catalogServes(which);
   for (const slug of needed) {
     let reply = await installTemplateFromCatalog({ userId: OWNER }, { slug });
     if (reply.warning) {
-      unfinished.set(slug, reply.warning);
-      // What the reply tells the person to do.
-      notes.push(`install ${slug}, first time: ${reply.warning}`);
+      said.set(slug, reply.warning);
       reply = await installTemplateFromCatalog({ userId: OWNER }, { slug });
-      if (reply.warning) notes.push(`install ${slug}, again: ${reply.warning}`);
+      if (reply.warning)
+        notes.push(`install ${which} ${slug}, again: ${reply.warning}`);
     }
     const profiles = new ProfileRepository(db as never);
     spaces.set(slug, {
@@ -243,6 +274,43 @@ async function play(): Promise<void> {
       retireType: (id) => profiles.delete(id),
     });
   }
+}
+
+/**
+ * How the person answers the boxes. `page`: as pod admin sends them when they
+ * just press the button, the suggested ones ticked. `none`: every box empty.
+ */
+let boxes: "page" | "none" = "page";
+/** Boxes left empty, `template → what would have changed name`. */
+const leftEmpty = new Map<string, Array<{ from: string; to: string }>>();
+async function answers(slug: string): Promise<string[]> {
+  const plan = await getPackageUpdatePlan(slug);
+  const offered = (plan.spaces ?? []).flatMap((x) => x.choices ?? []);
+  notes.push(
+    ...offered.map(
+      (c) => `box ${slug}: ${c.suggested ? "[x]" : "[ ]"} ${c.label}`
+    )
+  );
+  if (boxes === "page")
+    return offered.filter((c) => c.suggested).map((c) => c.id);
+  const names = offered.flatMap((c) => {
+    const m = /"([^"]+)" becomes "([^"]+)"/.exec(c.label);
+    return m ? [{ from: m[1]!, to: m[2]! }] : [];
+  });
+  if (names.length > 0) leftEmpty.set(slug, names);
+  return [];
+}
+
+async function play(): Promise<void> {
+  // Nothing outside answers: a start and an update must not depend on it.
+  vi.stubGlobal("fetch", async () => {
+    throw new Error("no network in this test");
+  });
+  await birth();
+
+  // 1. Install what is published today.
+  await installAll("live", unfinished);
+  const installed = await photos();
 
   // 2. The person's edits, all on the same used pod.
   const wanted = new Map<EditRow, string>();
@@ -255,12 +323,6 @@ async function play(): Promise<void> {
       refused.set(row, (err as Error).message);
     }
   }
-  const photos = async () => {
-    const out = new Map<string, Map<string, string>>();
-    for (const slug of templates)
-      out.set(slug, await photograph(spaces.get(slug)!));
-    return out;
-  };
   const known = await knownTypes(q);
   const edited = await photos();
 
@@ -275,7 +337,7 @@ async function play(): Promise<void> {
       newFieldsOf(slug).filter((f) => !started.get(slug)!.has(`field ${f}`))
     );
 
-  // 4. A person accepts, with nothing ticked.
+  // 4. A person accepts.
   const ctx = {
     db,
     authenticated: true,
@@ -295,6 +357,7 @@ async function play(): Promise<void> {
           const reply = await applyPackageUpdate(ctx, {
             slug,
             expectedVersion: pkg.latestVersion!,
+            acceptItems: await answers(slug),
           });
           said = (reply as { warning?: string }).warning ?? "";
         } catch (err) {
@@ -328,6 +391,7 @@ async function play(): Promise<void> {
       const reply = await applyPackageUpdate(ctx, {
         slug,
         expectedVersion: pkg.latestVersion!,
+        acceptItems: await answers(slug),
       });
       const warning = (reply as { warning?: string }).warning;
       if (warning) notes.push(`update ${slug}: ${warning}`);
@@ -343,6 +407,30 @@ async function play(): Promise<void> {
       );
   await lookAt("update", wanted);
   const updated = await photos();
+  for (const slug of templates)
+    for (const { from, to } of leftEmpty.get(slug) ?? []) {
+      const says = (m: Map<string, string>) =>
+        [...m].some(([k, v]) => k.endsWith(` ${to}`) || v.includes(`"${to}"`));
+      if (says(updated.get(slug)!) && !says(started.get(slug)!))
+        writtenAnyway.push(`${slug}: "${from}" became "${to}"`);
+    }
+
+  // 5. Another pod installs the new version new: what an update owes a space.
+  await birth();
+  await installAll("next", newUnfinished);
+  const fresh = await photos();
+  for (const slug of templates) {
+    refreshed.set(
+      slug,
+      notRefreshed({
+        installed: installed.get(slug)!,
+        edited: edited.get(slug)!,
+        updated: updated.get(slug)!,
+        fresh: fresh.get(slug)!,
+      })
+    );
+    promised.set(slug, promisedButAbsent(slug, fresh.get(slug)!));
+  }
 
   for (const slug of templates)
     whole.set(slug, {
@@ -367,7 +455,7 @@ function report(): void {
       const s = seen.get(row);
       return refused.has(row)
         ? `| ${row.template} | ${say(row.edit)} | NOT MADE: ${refused.get(row)} | |`
-        : `| ${row.template} | ${say(row.edit)} | ${word(s?.start, row.red?.start)} | ${word(s?.update, row.red?.update)} |`;
+        : `| ${row.template} | ${say(row.edit)} | ${word(s?.start, redOf(row).start)} | ${word(s?.update, redOf(row).update)} |`;
     }),
     "",
     ...[...whole].flatMap(([slug, w]) => [
@@ -387,6 +475,20 @@ function report(): void {
     "",
     "## First installs that did not finish",
     ...[...unfinished].map(([slug, why]) => `${slug}: ${why}`),
+    "",
+    "## New version on a new pod: installs that did not finish",
+    ...[...newUnfinished].map(([slug, why]) => `${slug}: ${why}`),
+    "## New version on a new pod: listed but absent",
+    ...[...promised].flatMap(([slug, a]) => a.map((x) => `${slug}: ${x}`)),
+    "",
+    "## What the update owed and did not bring",
+    ...[...refreshed].flatMap(([slug, { owed, missing }]) => [
+      `${slug}: ${missing.length} of ${owed}`,
+      ...missing.map((m) => `  ${m.slice(0, 700)}`),
+    ]),
+    "",
+    "## Written although the box was empty",
+    ...writtenAnyway,
     "",
     "## Stopped, then finished by a second yes",
     ...[...stopped].map(
@@ -428,8 +530,9 @@ function judge(ok: boolean, mark: string | undefined, detail: string): void {
 export function trial(
   theRows: EditRow[],
   wholeSpaceRed: Record<string, WholeSpaceRed>,
-  opts: { stopFirstYes?: boolean } = {}
+  opts: { stopFirstYes?: boolean; boxes?: "page" | "none" } = {}
 ): void {
+  boxes = opts.boxes ?? "page";
   stopFirstYes = opts.stopFirstYes ?? false;
   rows = theRows;
   templates = [...new Set(rows.map((r) => r.template))];
@@ -450,7 +553,7 @@ export function trial(
             expect(s, "the edit was not made").toBeDefined();
             judge(
               s!.kept,
-              row.red?.[moment],
+              redOf(row)[moment],
               `${say(row.edit)}: ${s!.was} → ${s!.now}`
             );
           }
@@ -469,6 +572,31 @@ export function trial(
     it.runIf(stopFirstYes)("a stopped yes is finished by a second one", () => {
       expect(stopped.get(slug), "the first yes was not stopped").toBe(true);
       expect(finishedAfterStop.get(slug)).toBe(true);
+    });
+
+    it("the new version installs whole on a new pod", () => {
+      judge(
+        !newUnfinished.has(slug),
+        wholeSpaceRed[slug]?.newInstallFinishes,
+        newUnfinished.get(slug) ?? ""
+      );
+      expect(promised.get(slug)).toEqual([]);
+    });
+
+    it.runIf(boxes === "page")(
+      "the update brings all that nobody had edited",
+      () => {
+        const { missing } = refreshed.get(slug)!;
+        judge(
+          missing.length === 0,
+          wholeSpaceRed[slug]?.updateBringsAll,
+          missing.join("\n")
+        );
+      }
+    );
+
+    it.runIf(boxes === "none")("a box left empty is not written", () => {
+      expect(writtenAnyway.filter((w) => w.startsWith(`${slug}:`))).toEqual([]);
     });
 
     it("a start still brings the new fields", () => {

@@ -2,7 +2,7 @@
  * THE LIST: what a person changes in a space, which must survive a pod start
  * and an accepted update. One row = one edit. Add a row, no code.
  *
- * `edit` is one of the operations of `harness.ts` (`EDITS`). What must hold is
+ * `edit` is one of the operations of `harness.ts` (`Edit`). What must hold is
  * always the same: what the operation SEES after the edit is what it sees
  * after the start, and after the update accepted with nothing ticked.
  *
@@ -33,6 +33,23 @@ const ROLES = "#2540";
 /** An automation is made before the playbook it runs. */
 const INSTALL_ORDER = "#2545 (install order)";
 
+/** What each kind of edit waits for today. A row's own `red` replaces it. */
+const RED: Partial<Record<Edit["do"], EditRow["red"]>> = {
+  relabelState: { start: START, update: STATES },
+  addState: { start: START, update: STATES },
+  editState: { start: START, update: STATES },
+  removeState: { start: START, update: STATES },
+  removeBoard: { start: START, update: REMOVED },
+  removeHomeBlock: { start: START, update: REMOVED },
+  removeMenuItem: { start: START, update: REMOVED },
+  deleteField: { start: FIELDS, update: FIELDS },
+  takeRoleAway: { start: ROLES, update: ROLES },
+  // A playbook that starts by itself waits for the update, whole.
+  ownPlaybook: { update: OWN },
+};
+export const redOf = (row: EditRow): NonNullable<EditRow["red"]> =>
+  row.red ?? RED[row.edit.do] ?? {};
+
 export const ROWS: EditRow[] = [
   // ── Clients ───────────────────────────────────────────────────────────────
   {
@@ -44,7 +61,6 @@ export const ROWS: EditRow[] = [
       state: "proposed",
       to: "Devis envoyé",
     },
-    red: { start: START, update: STATES },
   },
   {
     template: "crm",
@@ -57,7 +73,6 @@ export const ROWS: EditRow[] = [
       category: "active",
       before: "won",
     },
-    red: { start: START, update: STATES },
   },
   {
     template: "crm",
@@ -68,7 +83,6 @@ export const ROWS: EditRow[] = [
       state: "negotiating",
       set: { category: "open" },
     },
-    red: { start: START, update: STATES },
   },
   {
     template: "crm",
@@ -79,12 +93,10 @@ export const ROWS: EditRow[] = [
       state: "won",
       set: { color: "green" },
     },
-    red: { start: START, update: STATES },
   },
   {
     template: "crm",
     edit: { do: "removeBoard", board: "Deals list" },
-    red: { start: START, update: REMOVED },
   },
   {
     template: "crm",
@@ -104,7 +116,6 @@ export const ROWS: EditRow[] = [
   {
     template: "crm",
     edit: { do: "ownPlaybook", playbook: "Win a deal" },
-    red: { update: OWN },
   },
   {
     template: "crm",
@@ -135,12 +146,10 @@ export const ROWS: EditRow[] = [
   {
     template: "crm",
     edit: { do: "takeRoleAway", role: "partner" },
-    red: { start: ROLES, update: ROLES },
   },
   {
     template: "crm",
     edit: { do: "deleteField", kind: "campaign", field: "campaign-color" },
-    red: { start: FIELDS, update: FIELDS },
   },
 
   // ── Content ───────────────────────────────────────────────────────────────
@@ -153,7 +162,6 @@ export const ROWS: EditRow[] = [
       state: "Review",
       to: "À valider",
     },
-    red: { start: START, update: STATES },
   },
   {
     template: "content-os",
@@ -163,27 +171,22 @@ export const ROWS: EditRow[] = [
       field: "post-status",
       state: "Scripted",
     },
-    red: { start: START, update: STATES },
   },
   {
     template: "content-os",
     edit: { do: "removeMenuItem", item: "Pillars" },
-    red: { start: START, update: REMOVED },
   },
   {
     template: "content-os",
     edit: { do: "removeHomeBlock", shows: "Content Calendar" },
-    red: { start: START, update: REMOVED },
   },
   {
     template: "content-os",
     edit: { do: "deleteField", kind: "post", field: "post-sponsor" },
-    red: { start: FIELDS, update: FIELDS },
   },
   {
     template: "content-os",
     edit: { do: "removeBoard", board: "Render Jobs" },
-    red: { start: START, update: REMOVED },
   },
   {
     template: "content-os",
@@ -214,7 +217,6 @@ export const ROWS: EditRow[] = [
   {
     template: "content-os",
     edit: { do: "ownPlaybook", playbook: "Plan Next Content" },
-    red: { update: OWN },
   },
   {
     template: "content-os",
@@ -227,6 +229,537 @@ export const ROWS: EditRow[] = [
   {
     template: "content-os",
     edit: { do: "deleteType", kind: "idea" },
+  },
+];
+
+/** Client work, Money, Brand. */
+export const ROWS_WORK: EditRow[] = [
+  {
+    template: "operations",
+    edit: {
+      do: "relabelState",
+      kind: "engagement",
+      field: "engagement-status",
+      state: "proposed",
+      to: "Devis",
+    },
+  },
+  {
+    template: "operations",
+    edit: { do: "renameType", kind: "engagement", to: "Chantier" },
+  },
+  {
+    template: "operations",
+    edit: { do: "removeHomeBlock", shows: "Contracts" },
+  },
+  {
+    template: "operations",
+    edit: {
+      do: "editHomeBlock",
+      shows: "Deliverables",
+      set: { pos: { x: 0, y: 0, w: 12, h: 6 } },
+    },
+  },
+  {
+    template: "operations",
+    edit: {
+      do: "editAutomation",
+      automation: "Daily client briefing",
+      set: { status: "paused" },
+    },
+    red: {},
+  },
+  {
+    template: "operations",
+    edit: {
+      do: "editAutomation",
+      automation: "Pick up handed-off clients",
+      set: { description: "Also greet them in French." },
+    },
+    red: { update: AUTOMATION },
+  },
+  {
+    template: "operations",
+    edit: { do: "ownPlaybook", playbook: "Write the weekly client update" },
+  },
+  { template: "operations", edit: { do: "removeBoard", board: "Estimates" } },
+  {
+    template: "operations",
+    edit: {
+      do: "deleteField",
+      kind: "engagement",
+      field: "engagement-billing-mode",
+    },
+  },
+  {
+    template: "operations",
+    edit: {
+      do: "editPlaybook",
+      playbook: "Onboard a client",
+      set: { goalTemplate: "Call them first, then write." },
+    },
+  },
+  {
+    template: "finance",
+    edit: {
+      do: "relabelState",
+      kind: "invoice",
+      field: "status",
+      state: "overdue",
+      to: "En retard",
+    },
+  },
+  {
+    template: "finance",
+    edit: {
+      do: "addState",
+      kind: "invoice",
+      field: "status",
+      state: "disputed",
+      label: "Disputed",
+      category: "active",
+      before: "paid",
+    },
+  },
+  {
+    template: "finance",
+    edit: {
+      do: "removeState",
+      kind: "expense",
+      field: "status",
+      state: "reimbursed",
+    },
+  },
+  {
+    template: "finance",
+    edit: {
+      do: "editPlaybook",
+      playbook: "Bill a client",
+      set: { goalTemplate: "Remind them politely, twice." },
+    },
+  },
+  {
+    template: "finance",
+    edit: { do: "archivePlaybook", playbook: "Bill a recurring fee" },
+  },
+  {
+    template: "finance",
+    edit: { do: "removeBoard", board: "Budget vs Actual" },
+  },
+  {
+    template: "finance",
+    edit: { do: "deleteField", kind: "revenue-stream", field: "arr" },
+  },
+  {
+    template: "finance",
+    edit: { do: "ownPlaybook", playbook: "Get paid on time" },
+    red: { start: OWN, update: OWN },
+  },
+  { template: "finance", edit: { do: "renameSpace", to: "Compta" } },
+  {
+    template: "brand-library",
+    edit: {
+      do: "relabelState",
+      kind: "brand-asset",
+      field: "asset-status",
+      state: "deprecated",
+      to: "Retiré",
+    },
+  },
+  {
+    template: "brand-library",
+    edit: {
+      do: "addState",
+      kind: "brand-color",
+      field: "color-status",
+      state: "to-test",
+      label: "To test",
+      category: "open",
+      before: "approved",
+    },
+  },
+  {
+    template: "brand-library",
+    edit: { do: "removeBoard", board: "Components" },
+  },
+  { template: "brand-library", edit: { do: "removeMenuItem", item: "Tokens" } },
+  {
+    template: "brand-library",
+    edit: { do: "deleteField", kind: "brand-color", field: "color-pantone" },
+  },
+  {
+    template: "brand-library",
+    edit: {
+      do: "editPlaybook",
+      playbook: "Write the brand voice",
+      set: { goalTemplate: "Listen to how I talk first." },
+    },
+  },
+  {
+    template: "brand-library",
+    edit: {
+      do: "renameField",
+      kind: "brand-color",
+      field: "color-usage",
+      to: "Quand l'utiliser",
+    },
+  },
+  {
+    template: "brand-library",
+    edit: { do: "ownPlaybook", playbook: "Make a brand asset" },
+    red: { start: OWN, update: OWN },
+  },
+];
+
+/** Market, Strategy, Business Model, Notes, Meetings. */
+export const ROWS_THINK: EditRow[] = [
+  {
+    template: "ecosystem",
+    edit: {
+      do: "relabelState",
+      kind: "competitor",
+      field: "status",
+      state: "active-threat",
+      to: "À surveiller de près",
+    },
+  },
+  { template: "ecosystem", edit: { do: "removeHomeBlock", shows: "Trends" } },
+  { template: "ecosystem", edit: { do: "removeBoard", board: "Events" } },
+  {
+    template: "ecosystem",
+    edit: { do: "deleteField", kind: "market-segment", field: "som" },
+  },
+  {
+    template: "ecosystem",
+    edit: {
+      do: "addField",
+      kind: "competitor",
+      field: "shops",
+      label: "Number of shops",
+    },
+  },
+  {
+    template: "ecosystem",
+    edit: {
+      do: "editPlaybook",
+      playbook: "Research Competitor",
+      set: { goalTemplate: "Look only at their prices." },
+    },
+  },
+  {
+    template: "ecosystem",
+    edit: { do: "archivePlaybook", playbook: "Discover Competitors" },
+  },
+  {
+    template: "ecosystem",
+    edit: { do: "ownPlaybook", playbook: "Know our market" },
+    red: { start: OWN, update: OWN },
+  },
+  {
+    template: "foundation",
+    edit: {
+      do: "relabelState",
+      kind: "offer",
+      field: "offer-status",
+      state: "active",
+      to: "En vente",
+    },
+  },
+  { template: "foundation", edit: { do: "deleteType", kind: "non-goal" } },
+  {
+    template: "foundation",
+    edit: { do: "deleteField", kind: "client", field: "driveLink" },
+  },
+  {
+    template: "foundation",
+    edit: { do: "removeBoard", board: "Strategy Map" },
+  },
+  {
+    template: "foundation",
+    edit: { do: "ownPlaybook", playbook: "Write the positioning" },
+  },
+  { template: "foundation", edit: { do: "renameSpace", to: "Cap 2027" } },
+  {
+    template: "business-model",
+    edit: {
+      do: "relabelState",
+      kind: "question",
+      field: "questionStatus",
+      state: "abandoned",
+      to: "Sans objet",
+    },
+  },
+  {
+    template: "business-model",
+    edit: {
+      do: "addState",
+      kind: "question",
+      field: "questionStatus",
+      state: "waiting-accountant",
+      label: "Waiting for the accountant",
+      category: "active",
+      before: "answered",
+    },
+  },
+  {
+    template: "business-model",
+    edit: {
+      do: "renameRecord",
+      title:
+        "Porteur — what does the founder bring that cannot be hired, and what does the venture require of them personally?",
+      to: "What do I bring that nobody else can?",
+    },
+  },
+  {
+    template: "business-model",
+    edit: {
+      do: "deleteRecord",
+      title:
+        "Value proposition — for whom is this indispensable, and what do they stop doing once they have it?",
+    },
+  },
+  {
+    template: "business-model",
+    edit: { do: "removeBoard", board: "Unverified Conventions" },
+  },
+  {
+    template: "business-model",
+    edit: { do: "deleteField", kind: "projection", field: "breakEvenUnits" },
+  },
+  {
+    template: "business-model",
+    edit: {
+      do: "editPlaybook",
+      playbook: "Business Model (GRP)",
+      set: { goalTemplate: "Go one question a week." },
+    },
+  },
+  {
+    template: "business-model",
+    edit: { do: "archivePlaybook", playbook: "GRP Deprecation Check" },
+  },
+  {
+    template: "business-model",
+    edit: { do: "ownPlaybook", playbook: "Answer a business model question" },
+  },
+  {
+    template: "life-os",
+    edit: {
+      do: "relabelState",
+      kind: "idea",
+      field: "status",
+      state: "raw",
+      to: "Brute",
+    },
+  },
+  { template: "life-os", edit: { do: "removeHomeBlock", shows: "calendar" } },
+  {
+    template: "life-os",
+    edit: {
+      do: "editHomeBlock",
+      shows: "random-highlight",
+      set: { config: { title: "Au hasard" } },
+    },
+  },
+  { template: "life-os", edit: { do: "deleteType", kind: "podcast" } },
+  {
+    template: "life-os",
+    edit: { do: "deleteField", kind: "book", field: "isbn" },
+  },
+  { template: "life-os", edit: { do: "removeMenuItem", item: "Quotes" } },
+  {
+    template: "life-os",
+    edit: { do: "renameBoard", board: "Notes Board", to: "Mon tri" },
+  },
+  { template: "life-os", edit: { do: "renameSpace", to: "Jardin" } },
+  {
+    template: "meetings-knowledge",
+    edit: {
+      do: "relabelState",
+      kind: "meeting",
+      field: "status",
+      state: "processed",
+      to: "Traité",
+    },
+  },
+  {
+    template: "meetings-knowledge",
+    edit: {
+      do: "addState",
+      kind: "meeting",
+      field: "status",
+      state: "cancelled",
+      label: "Cancelled",
+      category: "lost",
+    },
+  },
+  {
+    template: "meetings-knowledge",
+    edit: { do: "removeHomeBlock", shows: "Action Items" },
+  },
+  {
+    template: "meetings-knowledge",
+    edit: { do: "removeBoard", board: "Needs Processing" },
+  },
+  {
+    template: "meetings-knowledge",
+    edit: {
+      do: "editPlaybook",
+      playbook: "Import & Summarize Meeting",
+      set: { goalTemplate: "A summary, and no task." },
+    },
+  },
+  {
+    template: "meetings-knowledge",
+    edit: { do: "deleteField", kind: "meeting", field: "platform" },
+  },
+  {
+    template: "meetings-knowledge",
+    edit: { do: "renameSpace", to: "Rendez-vous" },
+  },
+];
+
+/** Software, Research and its extension (the new versions are lane M1's). */
+export const ROWS_BUILD: EditRow[] = [
+  {
+    template: "builder-workspace",
+    edit: {
+      do: "relabelState",
+      kind: "change",
+      field: "changeStatus",
+      state: "ready",
+      to: "Prêt",
+    },
+  },
+  {
+    template: "builder-workspace",
+    edit: {
+      do: "addState",
+      kind: "issue",
+      field: "issueStatus",
+      state: "waiting-user",
+      label: "Waiting for the user",
+      category: "active",
+      before: "fixed",
+    },
+  },
+  {
+    template: "builder-workspace",
+    edit: { do: "removeBoard", board: "Provider Costs" },
+  },
+  {
+    template: "builder-workspace",
+    edit: { do: "renameBoard", board: "Story Board", to: "Mes histoires" },
+  },
+  {
+    template: "builder-workspace",
+    edit: { do: "removeMenuItem", item: "Incidents" },
+  },
+  {
+    template: "builder-workspace",
+    edit: { do: "removeHomeBlock", shows: "Task Board" },
+  },
+  {
+    template: "builder-workspace",
+    edit: { do: "deleteField", kind: "devplane_package", field: "healthGrade" },
+  },
+  {
+    template: "builder-workspace",
+    edit: { do: "deleteType", kind: "devplane_cron" },
+  },
+  {
+    template: "builder-workspace",
+    edit: {
+      do: "editPlaybook",
+      playbook: "Fix a bug",
+      set: { goalTemplate: "Reproduce it on my machine first." },
+    },
+  },
+  {
+    template: "builder-workspace",
+    edit: { do: "ownPlaybook", playbook: "Ship a feature" },
+    red: { start: OWN, update: OWN },
+  },
+  {
+    template: "builder-workspace",
+    edit: {
+      do: "editAutomation",
+      automation: "A pull request moves its change",
+      set: { description: "Not for the docs." },
+    },
+    red: { update: AUTOMATION },
+  },
+  {
+    template: "builder-workspace",
+    edit: {
+      do: "editAutomation",
+      automation: "Green required checks make a change ready",
+      set: { status: "paused" },
+    },
+    red: {},
+  },
+  { template: "builder-workspace", edit: { do: "renameSpace", to: "Atelier" } },
+  {
+    template: "research-base",
+    edit: {
+      do: "relabelState",
+      kind: "hypothesis",
+      field: "stance",
+      state: "contested",
+      to: "Discutée",
+    },
+  },
+  {
+    template: "research-base",
+    edit: { do: "removeBoard", board: "Research Log" },
+  },
+  {
+    template: "research-base",
+    edit: { do: "removeHomeBlock", shows: "Open Questions" },
+  },
+  {
+    template: "research-base",
+    edit: { do: "removeMenuItem", item: "Sources" },
+  },
+  {
+    template: "research-base",
+    edit: { do: "deleteField", kind: "source", field: "whyRejected" },
+  },
+  {
+    template: "research-base",
+    edit: {
+      do: "addField",
+      kind: "source",
+      field: "pages-read",
+      label: "Pages read",
+    },
+  },
+  {
+    template: "research-base",
+    edit: {
+      do: "editPlaybook",
+      playbook: "Research a Question",
+      set: { goalTemplate: "Three sources, no more." },
+    },
+  },
+  {
+    template: "research-base",
+    edit: { do: "ownPlaybook", playbook: "Decide a question" },
+    red: { start: OWN, update: OWN },
+  },
+  { template: "research-base", edit: { do: "renameSpace", to: "Enquêtes" } },
+  {
+    template: "research-decision",
+    edit: { do: "removeBoard", board: "Decisions" },
+  },
+  {
+    template: "research-decision",
+    edit: { do: "deleteField", kind: "decision", field: "alternatives" },
+  },
+  {
+    template: "research-decision",
+    edit: { do: "ownPlaybook", playbook: "Decide" },
+    red: { start: OWN, update: OWN },
   },
 ];
 
@@ -251,6 +784,10 @@ export interface WholeSpaceRed {
   /** The first install, before any edit, says it finished. */
   installFinishes?: string;
   updateFinishes?: string;
+  /** The new version on a new pod: installed whole, at once. */
+  newInstallFinishes?: string;
+  /** All that nobody had edited reads as the new version says. */
+  updateBringsAll?: string;
   startAddsOnlyTypesAndFields?: string;
   accessNeverWider?: string;
 }
@@ -268,4 +805,23 @@ export const WHOLE_SPACE_RED_APART: Record<string, WholeSpaceRed> = {
     updateFinishes: "#2544 (a board whose type was deleted)",
     startAddsOnlyTypesAndFields: START,
   },
+};
+
+const START_ONLY = { startAddsOnlyTypesAndFields: START };
+export const WHOLE_SPACE_RED_WORK: Record<string, WholeSpaceRed> = {
+  operations: START_ONLY,
+  finance: START_ONLY,
+  "brand-library": START_ONLY,
+};
+export const WHOLE_SPACE_RED_THINK: Record<string, WholeSpaceRed> = {
+  ecosystem: START_ONLY,
+  foundation: START_ONLY,
+  "business-model": START_ONLY,
+  "life-os": START_ONLY,
+  "meetings-knowledge": START_ONLY,
+};
+export const WHOLE_SPACE_RED_BUILD: Record<string, WholeSpaceRed> = {
+  "builder-workspace": START_ONLY,
+  "research-base": START_ONLY,
+  "research-decision": START_ONLY,
 };
