@@ -44,6 +44,7 @@ import {
 import { podAdminProcedure } from "../trpc.js";
 import { escapeLikePattern } from "../utils/like-pattern.js";
 import { projectLensSpaceIds } from "../utils/project-lens-spaces.js";
+import { viewsShownWhere } from "../services/extensions/hidden.js";
 import { NOT_AN_EMPTY_AUTO_BOARD } from "../utils/view-visibility.js";
 
 export const VIEWS_ADMIN_LIST_MAX_LIMIT = 100;
@@ -102,6 +103,10 @@ export const viewsAdminList = podAdminProcedure
           ? drizzleSql`false`
           : inArray(views.workspaceId, spaces);
     }
+    // A view hidden by an extension that is off is in no list, count or
+    // layout total; its page still opens.
+    const shown = await viewsShownWhere();
+    if (shown) place = and(place, shown);
     const where: SQL[] = place ? [place] : [];
     const term = input.search?.trim();
     if (term) where.push(ilike(views.name, `%${escapeLikePattern(term)}%`));

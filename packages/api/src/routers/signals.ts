@@ -69,7 +69,13 @@ import {
   inArray,
   or,
   focusSessions,
+  getActingAgentUserId,
+  getDelegatedTurnAgent,
+  getRequestApiKeyId,
   getRequestGrant,
+  getTurnCallerAgentUserId,
+  getTurnChannelId,
+  isProbeWriteContext,
   projects,
 } from "@synap/database";
 import {
@@ -216,6 +222,10 @@ import {
   readNextMovePicks,
   writeNextMoveSkip,
 } from "../services/signals/next-moves.js";
+import {
+  attentionReadKey,
+  attentionShare,
+} from "../services/signals/attention-share.js";
 import {
   sharedOpenPrRead,
   type OpenPrBlockingRead,
@@ -467,11 +477,68 @@ async function readStatusBanner(ctx: SignalsCtx, input: SignalScopeInput) {
 // ── Blocking + Proposed + status: one read ──────────────────────────────────
 
 /**
+ * The request-store facts the read floors below read beside ctx: the key's
+ * grant (every floor), the acting agent (the proposal and repository doors),
+ * the calling key, probe (listings leave probe rows out) and the identity of
+ * an IS turn (`grant-read` reads channels by its turn). Part of the
+ * needs-you key (`attentionReadKey`). Every getter of the request store is
+ * classified, here or as no read input, by the tripwire
+ * `__tripwires__/needs-you-key-request-facts.test.ts`.
+ */
+function requestReadFacts(): Record<string, unknown> {
+  return {
+    grant: getRequestGrant(),
+    actingAgentUserId: getActingAgentUserId(),
+    apiKeyId: getRequestApiKeyId(),
+    probe: isProbeWriteContext(),
+    delegatedTurnAgent: getDelegatedTurnAgent(),
+    turnCallerAgentUserId: getTurnCallerAgentUserId(),
+    turnChannelId: getTurnChannelId(),
+  };
+}
+
+/** The read's whole scope: every `SignalScope` field, derived from it. */
+function scopeKeyOf(input: SignalScopeInput): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.keys(SignalScope).map((k) => [k, input[k as keyof SignalScopeInput]])
+  );
+}
+
+/**
  * Everything the needs-you union, the Proposed lane, the status banner and
  * `count` read — ONE function, so the list, the badge and the page answer over
- * the same population by construction.
+ * the same population by construction. Shared between identical calls in
+ * flight and kept 5 s when complete (`attention-share.ts`, measured 22 Dec
+ * 2026: ~29% of the pod's DB time was this read recomputed from scratch); an
+ * answer with any failed half is never kept.
  */
 async function readAttention(
+  ctx: SignalsCtx,
+  input: SignalScopeInput,
+  clusterLimit: number,
+  withheld: ReadonlySet<AttentionHalf> = NO_HALF_WITHHELD
+): Promise<Attention> {
+  return attentionShare.read(
+    // A read that must see its own run's writes is never shared.
+    ctx.freshAttention
+      ? null
+      : attentionReadKey({
+          ctx,
+          request: requestReadFacts(),
+          scope: scopeKeyOf(input),
+          clusterLimit,
+          withheld,
+        }),
+    () => computeAttention(ctx, input, clusterLimit, withheld),
+    (a) =>
+      a.failures.blocking.length === 0 &&
+      a.failures.proposed.length === 0 &&
+      a.failures.status.length === 0
+  );
+}
+
+/** The needs-you read itself, unshared: `readAttention` is its one door. */
+async function computeAttention(
   ctx: SignalsCtx,
   input: SignalScopeInput,
   clusterLimit: number,
@@ -896,7 +963,7 @@ async function readAttention(
   };
 }
 
-type Attention = Awaited<ReturnType<typeof readAttention>>;
+type Attention = Awaited<ReturnType<typeof computeAttention>>;
 
 function blockingSignals(a: Attention): Signal[] {
   return unionNeedsYou({

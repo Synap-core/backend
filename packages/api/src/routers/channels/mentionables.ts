@@ -63,6 +63,7 @@ import { z } from "zod";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { TRPCError } from "@trpc/server";
 import { protectedProcedure } from "../../trpc.js";
+import { viewsShownWhere } from "../../services/extensions/hidden.js";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { entityLensWhere } from "../../access/entity-read-floor.js";
 import { recordInScopeWhere } from "../../services/retrieval/object-scope.js";
@@ -461,6 +462,7 @@ export async function listMentionables(
       })
     : Promise.resolve([]);
 
+  const viewsShown = wantViews ? await viewsShownWhere() : undefined;
   const viewsRead = wantViews
     ? scoped.findMany<{
         id: string;
@@ -468,7 +470,11 @@ export async function listMentionables(
         type: string;
         updatedAt: Date | null;
       }>(views, {
-        where: and(inPlace(views.workspaceId), nameMatches(views.name)),
+        where: and(
+          inPlace(views.workspaceId),
+          nameMatches(views.name),
+          viewsShown
+        ),
         columns: { id: true, name: true, type: true, updatedAt: true },
         orderBy: [...prefixFirst(views.name), desc(views.updatedAt)],
         limit,

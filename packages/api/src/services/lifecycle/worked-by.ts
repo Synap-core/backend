@@ -33,6 +33,7 @@ import {
   links,
   WORKER_IN_FLIGHT_SESSION_STATUSES,
   WORKER_TARGET_LINK_ROLE,
+  uuidFromTextSql,
 } from "@synap/database";
 import {
   isSessionWorkingNow,
@@ -128,7 +129,7 @@ export async function loadOpenWork(
       // `links.from_id` is text (polymorphic), `focus_sessions.id` a uuid.
       .innerJoin(
         focusSessions,
-        drizzleSql`${links.fromId} = ${focusSessions.id}::text`
+        eq(focusSessions.id, uuidFromTextSql(drizzleSql`${links.fromId}`))
       )
       .where(
         and(

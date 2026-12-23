@@ -128,7 +128,12 @@ export function PageReader({ kind, id, title, cell }: ObjectFramePage) {
     }
   };
   return (
-    <WithShare documentId={null}>
+    <WithShare
+      documentId={null}
+      subject={
+        kind === "view" ? { resourceType: "view", resourceId: id } : null
+      }
+    >
       {(share) => {
         const end = (control: PageWindowEnd) => {
           switch (control) {

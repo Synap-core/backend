@@ -36,6 +36,9 @@ vi.mock("@synap/database", (importOriginal) =>
         where: vi.fn().mockReturnThis(),
         returning: vi.fn(),
       })),
+      // The delete door runs in a transaction (it also retires the vault row
+      // of an inbound source's secret): the callback gets this same db.
+      transaction: vi.fn(),
     },
     webhookSubscriptions: {
       id: "id",
@@ -87,7 +90,9 @@ describe("Webhooks Router", () => {
         eventTypes: ["task.created"],
       });
 
-      expect(result.subscription).toEqual(mockSubscription);
+      // The secret comes back ONCE, beside the row, never in it.
+      const { secret: _stored, ...row } = mockSubscription;
+      expect(result.subscription).toEqual(row);
       expect(result.secret).toBeDefined();
       expect(db.insert).toHaveBeenCalled();
     });
@@ -181,6 +186,13 @@ describe("Webhooks Router", () => {
   });
 
   describe("delete", () => {
+    beforeEach(async () => {
+      const { db } = await import("@synap/database");
+      vi.mocked(db.transaction).mockImplementation(((
+        fn: (tx: unknown) => unknown
+      ) => fn(db)) as never);
+    });
+
     it("should delete subscription", async () => {
       const { db } = await import("@synap/database");
 

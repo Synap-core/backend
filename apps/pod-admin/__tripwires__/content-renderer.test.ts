@@ -510,6 +510,10 @@ describe("content is drawn, never injected", () => {
         // A scope's Home: its bound cell (one frame per page, anchored to the
         // space or the project) or its bound view (`scope-home.test.tsx`).
         join("app", "_lib", "scope-home", "scope-home.tsx"),
+        // A kind's Records tab draws the kind's saved table, board or grid
+        // (one view frame at a time, the one the view switch shows; founder,
+        // 22 Dec 2026: the renderer's views, never a pod admin copy).
+        join("app", "(admin)", "kinds", "_lib", "kind-records.tsx"),
         // A document's Look picker: the selected look drawing the document,
         // one frame while the picker is open (`look-picker.test.tsx`).
         join("app", "_lib", "look-picker", "look-picker.tsx"),
@@ -539,6 +543,10 @@ describe("content is drawn, never injected", () => {
         // A pending change of a whiteboard, drawn on the board by its own
         // cell with the change as the proposed state (frame contract v9),
         // the same way: `view-view-change.test.tsx`, `proposed-board.test.ts`.
+        // A pending TEXT EDIT of a document, drawn by the document's own
+        // editor cell with the change as the proposed edit (frame contract
+        // 54, plan 8516bc85 slice 2): `ProposedDocumentEditRendered.test.tsx`.
+        join("app", "proposal", "[id]", "ProposedDocumentEditRendered.tsx"),
         join("app", "proposal", "[id]", "ProposedBoardRendered.tsx"),
         join("app", "proposal", "[id]", "LiveObject.tsx"),
         // Display's cell page, its Preview of ONE kept version: in review

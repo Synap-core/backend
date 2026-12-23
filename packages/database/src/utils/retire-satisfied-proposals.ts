@@ -375,7 +375,9 @@ const JUDGED_PATCH_KEYS = new Set(["title", "properties", "deleteProperties"]);
  */
 async function updatesTheEntityAlreadyHolds(
   entityId: string,
-  executor: Executor
+  executor: Executor,
+  /** Judge this one proposal only (the reconciler's `moot:` condition). */
+  onlyProposalId?: string
 ): Promise<string[]> {
   const candidates = await executor
     .select({
@@ -389,7 +391,8 @@ async function updatesTheEntityAlreadyHolds(
         eq(proposals.targetType, "entity"),
         eq(proposals.proposalType, "update"),
         eq(proposals.targetId, entityId),
-        isNotNull(proposals.agentUserId)
+        isNotNull(proposals.agentUserId),
+        ...(onlyProposalId ? [eq(proposals.id, onlyProposalId)] : [])
       )
     );
   // The one indexed read (`idx_proposals_target`) a write with nothing
@@ -450,6 +453,23 @@ async function updatesTheEntityAlreadyHolds(
       return judged > 0;
     })
     .map((c) => c.id);
+}
+
+/**
+ * Does the entity this agent `entity/update` proposal targets already hold
+ * every value it proposes (`updatesTheEntityAlreadyHolds`, the one rule the
+ * event-driven retire reads, here for the reconciler's `moot:` condition)?
+ */
+export async function entityUpdateAlreadyHeld(
+  proposal: { id: string; targetId: string },
+  executor: Executor = db
+): Promise<boolean> {
+  const ids = await updatesTheEntityAlreadyHolds(
+    proposal.targetId,
+    executor,
+    proposal.id
+  );
+  return ids.includes(proposal.id);
 }
 
 /**

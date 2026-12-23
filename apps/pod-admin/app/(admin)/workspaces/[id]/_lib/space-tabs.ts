@@ -13,6 +13,8 @@ export const SPACE_TABS = [
   // (time plan 298c8e20 slice 10).
   "history",
   "overview",
+  // The templates added onto the space, each switched off or on.
+  "extensions",
   "members",
   "api-keys",
   "governance",

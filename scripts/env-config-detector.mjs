@@ -339,10 +339,6 @@ export const ALLOW_CLASSES = {
       "SYNAP_PRESENCE_PROOF",
     ],
   },
-  lab: {
-    why: "an install-time deployment fact the control plane's cloud-init writes for a standing lab pod (managed in deploy/env.schema): it must NOT be a pod setting, because pod settings are writable through the pod's own doors and an agent write could relax governance (UI loop decisions D1 and B)",
-    names: ["SYNAP_LAB_POD"],
-  },
   boot: {
     why: "a one-shot instruction to this boot or this migration run (skip or run a step once): meaningless once the process is up",
     names: [

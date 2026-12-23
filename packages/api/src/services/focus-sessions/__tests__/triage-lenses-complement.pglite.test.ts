@@ -7,6 +7,10 @@
  * pending lens excluded receipts, the default lens had no clause for them, so
  * the asks owed on a receipt never reached needs-you.
  *
+ * An agent's start is BORN OPEN (founder decision 6207d8da, 22 Dec 2026,
+ * `born-open.ts`): its receipt is stamped at birth, so it lands in the default
+ * lens; a start with `draft: true` stamps nothing and stays pending.
+ *
  * Evaluated by Postgres (PGlite), not by reading the SQL text: the NULL
  * semantics of `#>>`, `IN` and `NOT` are the whole question. Rows are the
  * cross product of every value each clause reads, NULLs included.
@@ -40,6 +44,7 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { db, drizzleSql, focusSessions } from "@synap/database";
 import type { SQL } from "@synap/database";
 import { triagePendingWhere, notTriagePendingWhere } from "../triage.js";
+import { bornOpenReceipt } from "../born-open.js";
 import { AGENT_PROPOSAL_PACKAGE_KIND } from "../session-kind.js";
 
 const BASIC =
@@ -58,6 +63,11 @@ function ddlFor(table: PgTable): string {
 const ORIGINS = [null, "agent", "automation", "human", "playbook"];
 const STATUSES = ["active", "forming", "closed", "cancelled"];
 const ACCEPTED = { triage: { acceptedAt: "2026-11-17T00:00:00.000Z" } };
+const BORN_OPEN = bornOpenReceipt({ acceptedBy: "user-1", agentStarted: true });
+const DRAFT_ASKED = {
+  marker: "draft-asked",
+  ...bornOpenReceipt({ acceptedBy: "user-1", agentStarted: true, draft: true }),
+};
 const METADATAS: Array<Record<string, unknown> | null> = [
   null,
   {},
@@ -68,12 +78,18 @@ const METADATAS: Array<Record<string, unknown> | null> = [
   { intake: { door: "import" } },
   { intake: { door: "capture" } },
   { intake: { door: "import" }, ...ACCEPTED },
+  // What an agent's start writes now, and with `draft: true`.
+  BORN_OPEN,
+  DRAFT_ASKED,
 ];
 
 /** The open, unaccepted agent receipt the ticket lost. */
 let receiptId = "";
 /** An open, unaccepted import run an agent key minted (S3 run 6121331d). */
 let importRunId = "";
+/** An open agent session as its start writes it now, and one kept a draft. */
+let bornOpenId = "";
+let draftAskedId = "";
 
 beforeAll(async () => {
   await h.client!.exec(ddlFor(focusSessions as unknown as PgTable));
@@ -107,6 +123,10 @@ beforeAll(async () => {
             JSON.stringify({ intake: { door: "import" } })
         ) {
           importRunId = rows[0]!.id;
+        }
+        if (origin === "agent" && status === "active") {
+          if (metadata === BORN_OPEN) bornOpenId = rows[0]!.id;
+          if (metadata === DRAFT_ASKED) draftAskedId = rows[0]!.id;
         }
       }
     }
@@ -152,5 +172,19 @@ describe("triage lenses", () => {
     expect((await idsWhere(notTriagePendingWhere())).has(importRunId)).toBe(
       true
     );
+  });
+
+  it("an agent's session born open is in the default lens; one started with draft: true is a draft", async () => {
+    expect(BORN_OPEN).toMatchObject({
+      triage: { acceptedBy: "user-1", via: "agent_start" },
+    });
+    expect(bornOpenId).not.toBe("");
+    expect(draftAskedId).not.toBe("");
+    const pending = await idsWhere(triagePendingWhere());
+    const notPending = await idsWhere(notTriagePendingWhere());
+    expect(pending.has(bornOpenId)).toBe(false);
+    expect(notPending.has(bornOpenId)).toBe(true);
+    expect(pending.has(draftAskedId)).toBe(true);
+    expect(notPending.has(draftAskedId)).toBe(false);
   });
 });

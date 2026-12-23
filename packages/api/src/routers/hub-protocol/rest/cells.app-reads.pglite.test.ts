@@ -245,8 +245,9 @@ describe("GET /cells — a pinned app reads the cells of its spaces", () => {
   it("without widget.read the door is refused (403), never an empty list", async () => {
     const res = await get("noWidget", `/cells?workspaceId=${CRM}`);
     expect(res.status).toBe(403);
+    // `widget.read` would open it: a permission to ask for.
     expect(((await res.json()) as { code?: string }).code).toBe(
-      "GRANT_DOOR_UNSUPPORTED"
+      "GRANT_PERMISSION_MISSING"
     );
   });
 

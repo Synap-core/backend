@@ -722,7 +722,8 @@ describe("an app lists the actions for an intent it was granted", () => {
   it("a key holding no tool run never reaches the door (the fence)", async () => {
     const res = await list("reader", `workspaceId=${CRM}&intent=publish_post`);
     expect(res.status).toBe(403);
-    expect((await json(res)).code).toBe("GRANT_DOOR_UNSUPPORTED");
+    // It names the run that would open it: a permission to ask for.
+    expect((await json(res)).code).toBe("GRANT_PERMISSION_MISSING");
   });
 
   it("the person's operator key reads the door as before (every action, raw)", async () => {

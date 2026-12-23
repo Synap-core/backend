@@ -386,6 +386,21 @@ function prependDegradedNotice(answer: string, degraded: string[]): string {
 }
 
 /**
+ * The answer without that leading sentence, for a surface that draws its own
+ * notice from `degraded[]` (the command bar's answer panel): said once, not in
+ * the prose and in the box. The exact inverse of the prepend above.
+ */
+export function withoutDegradedNotice<
+  T extends { answer?: string | null; degraded?: string[] },
+>(result: T): T {
+  if (!result.answer || !result.degraded?.length) return result;
+  const lead = `${degradedSentence(result.degraded)}\n\n`;
+  return result.answer.startsWith(lead)
+    ? { ...result, answer: result.answer.slice(lead.length) }
+    : result;
+}
+
+/**
  * The IS answered 200 with no text (a length cut-off, a refusal that left no
  * content). That is a failed synthesis, not an answer: `prependPendingNotice`
  * would otherwise turn "" into a reply that is only the pending notice.

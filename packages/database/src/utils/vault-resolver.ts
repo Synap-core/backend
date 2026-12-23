@@ -26,33 +26,12 @@ import {
   isServerVaultAvailable,
 } from "./server-vault.js";
 import { createLogger } from "@synap-core/core";
+// The pure parser lives in `vault-reference.ts` (no pg client), so a
+// repository can read a reference without loading this module's pool.
+import { parseVaultReference } from "./vault-reference.js";
+export { isVaultReference, parseVaultReference } from "./vault-reference.js";
 
 const logger = createLogger({ module: "vault-resolver" });
-
-/** Pattern: vault://secret-uuid or vault://secret-uuid/field-name */
-const VAULT_REF_PATTERN = /^vault:\/\/([0-9a-f-]{36})(?:\/(.+))?$/;
-
-/**
- * Check if a string is a vault reference.
- */
-export function isVaultReference(value: string): boolean {
-  return VAULT_REF_PATTERN.test(value);
-}
-
-/**
- * Parse a vault reference string.
- * Returns null if the string is not a valid vault reference.
- */
-export function parseVaultReference(
-  value: string
-): { secretId: string; fieldName?: string } | null {
-  const match = value.match(VAULT_REF_PATTERN);
-  if (!match) return null;
-  return {
-    secretId: match[1],
-    fieldName: match[2] || undefined,
-  };
-}
 
 /** Reason an agent/IS redemption was refused at the grant gate. */
 export type GrantDenialCode =

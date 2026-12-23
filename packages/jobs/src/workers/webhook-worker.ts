@@ -460,8 +460,17 @@ export async function deliverWebhook(job: WebhookDeliverJob): Promise<void> {
     .where(eq(webhookSubscriptions.id, job.subscriptionId))
     .limit(1);
   // Deleted or paused since enqueue: nothing to deliver, nothing to retry.
-  // An inbound source is never a subscriber (DIRECTION RULE): no url.
-  if (!sub || !sub.active || sub.direction === "inbound" || !sub.url) return;
+  // An inbound source is never a subscriber (DIRECTION RULE): no url. An
+  // outbound row always has its plain secret (0562 CHECK); `!sub.secret` only
+  // narrows the type.
+  if (
+    !sub ||
+    !sub.active ||
+    sub.direction === "inbound" ||
+    !sub.url ||
+    !sub.secret
+  )
+    return;
   // Its key revoked or expired since enqueue (S2): the same — never sent.
   if (
     sub.apiKeyId &&
