@@ -221,9 +221,9 @@ beforeAll(async () => {
 }, 120_000);
 
 const TEXT = ["Build a change", "Fix a bug", "Investigate", "Review a change", "Maintain", "Fix main red"];
-const ADDED = "Ask outsiders what they understood";
-const all = async (): Promise<any[]> =>
-  ((await import("../../../../../../../synap-app/packages/workspace-templates/src/define.js" as string)) as any).toPackageDefinition("builder-workspace").playbooks;
+const ADDED = "Turn an outline into questions";
+const all = async (slug = "builder-workspace"): Promise<any[]> =>
+  ((await import("../../../../../../../synap-app/packages/workspace-templates/src/define.js" as string)) as any).toPackageDefinition(slug).playbooks;
 const boot = async (templatePlaybooks: unknown[]) =>
   reconcileWorkspacePlaybooksToTemplate({ workspaceId: WS, userId: OWNER, templatePlaybooks, packageSlug: SLUG, packageVersion: "h-new", installedAt: new Date().toISOString() });
 const applyDoor = async (playbooks: unknown[]) => {
@@ -258,7 +258,7 @@ describe.each([["a restart", boot], ["an accepted update", applyDoor]] as Array<
 describe("a new playbook", () => {
   it("a restart does not create it; an accepted update does, once; archived it stays away; renamed, a second one appears", async () => {
     await q(`delete from playbooks`);
-    const defs = (await all()).filter((p) => p.name === ADDED);
+    const defs = (await all("research-base")).filter((p) => p.name === ADDED);
     expect((await boot(defs)).missing).toEqual([ADDED]);
     expect(await row(ADDED)).toHaveLength(0);
     expect((await applyDoor(defs)).get(ADDED).status).toBe("created");
