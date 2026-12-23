@@ -862,6 +862,24 @@ describe("a pod start asks first", () => {
       ]);
     });
 
+    it("a plain list of states nobody and nothing changed is no change", async () => {
+      const id = await space();
+      const plain = {
+        profiles: [
+          {
+            slug: "plain",
+            displayName: "Deal",
+            properties: [{ ...field("stage"), enumValues: ["open", "won"] }],
+          },
+        ],
+      };
+      await pass(id, plain, { accepted: "install" });
+      expect((await pass(id, plain)).waiting).toEqual([]);
+      expect(
+        (await pass(id, plain, { accepted: "update" })).properties.enumsUpdated
+      ).toEqual([]);
+    });
+
     it("on a space older than the record, a label that differs and a state that lacks are asked once", async () => {
       const id = await space();
       await pass(id, deal("yankee", V1), { accepted: "install" });
