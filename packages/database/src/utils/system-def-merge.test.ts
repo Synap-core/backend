@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { readStoredEnumOptions } from "./property-enum.js";
 import {
   mergeSystemDef,
   SYSTEM_CHOICES_GIVEN_KEY,

@@ -310,7 +310,7 @@ export {
 } from "./utils/ensure-system-profiles.js";
 export {
   NEEDED_SYSTEM_STATES,
-  NEEDED_SYSTEM_FIELDS_BY_CODE,
+  WRITTEN_SYSTEM_FIELDS_BY_CODE,
   neededSystemStateKeys,
   lostNeededStates,
 } from "./utils/system-needs.js";

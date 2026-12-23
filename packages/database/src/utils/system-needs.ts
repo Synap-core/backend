@@ -34,12 +34,17 @@ export const NEEDED_SYSTEM_STATES: Readonly<
 };
 
 /**
- * Fields a service writes on a built-in type, beyond the title, the url of a
- * link kind, the lifecycle field and a field the seed marks required
- * (`neededSystemFields` adds those). The decision answer door
- * (`decision-from-answer.ts`) writes these on every answered decision.
+ * Fields a service WRITES or reads on a built-in type. NOT fields that must
+ * exist: a value written to a field the type does not link is stored all the
+ * same (an unmodeled property is advisory, never refused) and read back from
+ * the record, so a person may take such a field off the type. Only the title,
+ * the url of a link kind, the lifecycle field and a field the seed marks
+ * required must exist (`neededSystemFields`). This list is what the guard
+ * (`api/src/__tripwires__/system-needs-cover-services.test.ts`) checks the
+ * decision answer services against, so a field a service starts to write is
+ * seen in review.
  */
-export const NEEDED_SYSTEM_FIELDS_BY_CODE: Readonly<
+export const WRITTEN_SYSTEM_FIELDS_BY_CODE: Readonly<
   Record<string, readonly string[]>
 > = {
   decision: [

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   NEEDED_SYSTEM_CHOICES,
-  NEEDED_SYSTEM_FIELDS_BY_CODE,
+  WRITTEN_SYSTEM_FIELDS_BY_CODE,
   NEEDED_SYSTEM_STATES,
 } from "../../../database/src/utils/system-needs.js";
 
@@ -103,7 +103,7 @@ describe("what Synap's code writes on a built-in type is on the needed list", ()
   it("every decision field the decision services touch is listed", () => {
     const dir = join(SRC, "api/src/services/decisions");
     const listed = new Set([
-      ...NEEDED_SYSTEM_FIELDS_BY_CODE.decision!,
+      ...WRITTEN_SYSTEM_FIELDS_BY_CODE.decision!,
       "decisionStatus",
     ]);
     const missing: string[] = [];
@@ -150,7 +150,7 @@ describe("what Synap's code writes on a built-in type is on the needed list", ()
   it("every member of a decision `*_FIELDS` constant is listed", () => {
     const dir = join(SRC, "api/src/services/decisions");
     const listed = new Set([
-      ...NEEDED_SYSTEM_FIELDS_BY_CODE.decision!,
+      ...WRITTEN_SYSTEM_FIELDS_BY_CODE.decision!,
       "decisionStatus",
     ]);
     const missing: string[] = [];

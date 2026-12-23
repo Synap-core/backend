@@ -238,28 +238,30 @@ describe("a start keeps what a person did to a built-in type", () => {
     expect(after.find((o) => o.key === "proposed")!.label).toBe("To decide");
   }, 120_000);
 
-  it("a start does not rewrite the label or the choices of a Snippet or App field", async () => {
-    for (const [slug, field] of [
-      ["snippet", "use"],
-      ["app", "madeBy"],
+  it("a start does not rewrite the label or the choices of a Snippet or App field, but puts back a choice Synap's code writes", async () => {
+    // [kind, field, the choices after: `playbook` is written by the playbook
+    // app bundle, so it is put back on app.madeBy and nowhere else].
+    for (const [slug, field, expected] of [
+      ["snippet", "use", ["mine-a", "mine-b"]],
+      ["app", "madeBy", ["mine-a", "mine-b", "playbook"]],
     ] as const) {
       const p = await profile(slug);
       const d = await linked(p.id, field);
-      if (!d) continue;
+      expect(d, `${slug}.${field} is linked`).toBeDefined();
       await db
         .update(schema.propertyDefs)
         .set({
-          constraints: { ...d.constraints, enum: ["mine-a", "mine-b"] },
+          constraints: { ...d!.constraints, enum: ["mine-a", "mine-b"] },
           uiHints: { label: "My own words", inputType: "select" },
         })
-        .where(eq(schema.propertyDefs.id, d.id));
+        .where(eq(schema.propertyDefs.id, d!.id));
       await ensureSystemProfiles();
       const [after] = await db
         .select()
         .from(schema.propertyDefs)
-        .where(eq(schema.propertyDefs.id, d.id));
+        .where(eq(schema.propertyDefs.id, d!.id));
       expect(after.uiHints.label).toBe("My own words");
-      expect(after.constraints.enum).toEqual(["mine-a", "mine-b"]);
+      expect(after.constraints.enum).toEqual(expected);
     }
   }, 120_000);
 

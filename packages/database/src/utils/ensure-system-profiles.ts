@@ -19,10 +19,7 @@ import {
   setProfilePresentation,
   SYSTEM_FIELDS_GIVEN_KEY,
 } from "../repositories/profile-repository.js";
-import {
-  NEEDED_SYSTEM_FIELDS_BY_CODE,
-  neededSystemChoiceKeys,
-} from "./system-needs.js";
+import { neededSystemChoiceKeys } from "./system-needs.js";
 import {
   mergeSystemDef,
   SYSTEM_CHOICES_GIVEN_KEY,
@@ -778,7 +775,6 @@ export function neededSystemFields(profileSlug: string): Set<string> {
   for (const link of SYSTEM_PROFILE_PROPERTY_LINKS)
     if (link.profileSlug === profileSlug)
       for (const p of link.propertySlugs) if (p.required) out.add(p.slug);
-  for (const f of NEEDED_SYSTEM_FIELDS_BY_CODE[profileSlug] ?? []) out.add(f);
   return out;
 }
 
