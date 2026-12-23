@@ -6982,10 +6982,10 @@
     },
     {
       "name": "synap_propose_app_from_playbook",
-      "title": "Propose a process's UI",
+      "title": "Propose a playbook's UI",
       "group": "build",
       "annotations": {
-        "title": "Propose a process's UI",
+        "title": "Propose a playbook's UI",
         "readOnlyHint": false,
         "destructiveHint": false,
         "openWorldHint": false
@@ -7042,10 +7042,10 @@
     },
     {
       "name": "synap_promote_session_to_playbook",
-      "title": "Save session as process",
+      "title": "Save session as playbook",
       "group": "sessions",
       "annotations": {
-        "title": "Save session as process",
+        "title": "Save session as playbook",
         "readOnlyHint": false,
         "destructiveHint": false,
         "openWorldHint": false
@@ -7082,10 +7082,10 @@
     },
     {
       "name": "synap_list_playbooks",
-      "title": "List processes",
+      "title": "List playbooks",
       "group": "build",
       "annotations": {
-        "title": "List processes",
+        "title": "List playbooks",
         "readOnlyHint": true,
         "openWorldHint": false
       },
@@ -7186,10 +7186,10 @@
     },
     {
       "name": "synap_match_playbooks",
-      "title": "Match processes",
+      "title": "Match playbooks",
       "group": "build",
       "annotations": {
-        "title": "Match processes",
+        "title": "Match playbooks",
         "readOnlyHint": true,
         "openWorldHint": false
       },
@@ -7265,10 +7265,10 @@
     },
     {
       "name": "synap_create_playbook",
-      "title": "Create process",
+      "title": "Create playbook",
       "group": "build",
       "annotations": {
-        "title": "Create process",
+        "title": "Create playbook",
         "readOnlyHint": false,
         "destructiveHint": false,
         "openWorldHint": false
@@ -7928,10 +7928,10 @@
     },
     {
       "name": "synap_update_playbook",
-      "title": "Update process",
+      "title": "Update playbook",
       "group": "build",
       "annotations": {
-        "title": "Update process",
+        "title": "Update playbook",
         "readOnlyHint": false,
         "destructiveHint": false,
         "openWorldHint": false

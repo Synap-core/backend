@@ -65,12 +65,12 @@ The pod's MCP server lists 143 tools. A new agent key lists the `entry` tools; t
 | [`synap_promote_cell_to_renderer`](#synap_promote_cell_to_renderer)       | Promote cell to renderer          | build        | no        |
 | [`synap_create_surface`](#synap_create_surface)                           | Create a surface for an object    | build        | no        |
 | [`synap_attach_surface`](#synap_attach_surface)                           | Attach a surface to an object     | build        | no        |
-| [`synap_propose_app_from_playbook`](#synap_propose_app_from_playbook)     | Propose a process's UI            | build        | no        |
-| [`synap_promote_session_to_playbook`](#synap_promote_session_to_playbook) | Save session as process           | sessions     | no        |
-| [`synap_list_playbooks`](#synap_list_playbooks)                           | List processes                    | build        | yes       |
-| [`synap_match_playbooks`](#synap_match_playbooks)                         | Match processes                   | build        | yes       |
-| [`synap_create_playbook`](#synap_create_playbook)                         | Create process                    | build        | no        |
-| [`synap_update_playbook`](#synap_update_playbook)                         | Update process                    | build        | no        |
+| [`synap_propose_app_from_playbook`](#synap_propose_app_from_playbook)     | Propose a playbook's UI           | build        | no        |
+| [`synap_promote_session_to_playbook`](#synap_promote_session_to_playbook) | Save session as playbook          | sessions     | no        |
+| [`synap_list_playbooks`](#synap_list_playbooks)                           | List playbooks                    | build        | yes       |
+| [`synap_match_playbooks`](#synap_match_playbooks)                         | Match playbooks                   | build        | yes       |
+| [`synap_create_playbook`](#synap_create_playbook)                         | Create playbook                   | build        | no        |
+| [`synap_update_playbook`](#synap_update_playbook)                         | Update playbook                   | build        | no        |
 | [`synap_governance`](#synap_governance)                                   | Get governance policy             | governance   | yes       |
 | [`synap_set_workspace_focus`](#synap_set_workspace_focus)                 | Set space focus                   | spaces       | no        |
 | [`synap_set_project_focus`](#synap_set_project_focus)                     | Set project focus                 | spaces       | no        |
@@ -1148,7 +1148,7 @@ Put an existing surface (a view, a bento, a document, an HTML artifact, a cell) 
 
 ## synap_propose_app_from_playbook
 
-**Propose a process's UI** · Group: `build` · readOnlyHint: false · destructiveHint: false · openWorldHint: false
+**Propose a playbook's UI** · Group: `build` · readOnlyHint: false · destructiveHint: false · openWorldHint: false
 
 The one verb for 'build me an app / a UI for this playbook'. From the playbook and the kind it works (its declared lifecycle), files ONE proposal holding: the kind's pipeline view, a dashboard (bento) over the same kind, a generated board cell drawn live from flow.of (columns = states in order, headed by the owning stage; governed moves), that board on the playbook's page, and its app record (an `app`). Nothing is created until a person approves it; `proposed` is success, pass on reviewUrl. Parts that already exist are skipped (`alreadyExists`), a page that already shows something is never replaced (`leftOut`), and a second call returns the same pending proposal (`status: duplicate`). Refused with the next step when the playbook works no kind or the kind has no lifecycle (synap_declare_lifecycle).
 
@@ -1161,7 +1161,7 @@ The one verb for 'build me an app / a UI for this playbook'. From the playbook a
 
 ## synap_promote_session_to_playbook
 
-**Save session as process** · Group: `sessions` · readOnlyHint: false · destructiveHint: false · openWorldHint: false
+**Save session as playbook** · Group: `sessions` · readOnlyHint: false · destructiveHint: false · openWorldHint: false
 
 Escalation L4 — crystallize AFTER a session succeeded and the process is clearly repeatable (not a one-off). Promotes a validated focus session into a reusable Playbook (runtime → config): its `tools` list keeps what the session's work had (the core write tools, the origin playbook's tools, the capabilities used), and it records lineage. May propose; never promote failed or speculative sessions.
 
@@ -1172,7 +1172,7 @@ Escalation L4 — crystallize AFTER a session succeeded and the process is clear
 
 ## synap_list_playbooks
 
-**List processes** · Group: `build` · readOnlyHint: true · openWorldHint: false
+**List playbooks** · Group: `build` · readOnlyHint: true · openWorldHint: false
 
 List playbooks (reusable process templates) visible to you: every member workspace plus pod-wide ones. Call this to discover what already exists BEFORE improvising a new process. Optional workspaceId only narrows (still includes pod-wide). Each row is a DIGEST: id, name, status, executor, version, workspaceId, description (capped), param names (requiredParams = the ones a run must answer), activator keys and how its runs went. Pass playbookId to read ONE playbook in full plus `process`, the playbook seen whole (load_skill system/synap/processes); or detail:'full' with a small limit for complete rows. Run one with synap_start_session (templateId, launch: true).
 
@@ -1189,7 +1189,7 @@ List playbooks (reusable process templates) visible to you: every member workspa
 
 ## synap_match_playbooks
 
-**Match processes** · Group: `build` · readOnlyHint: true · openWorldHint: false
+**Match playbooks** · Group: `build` · readOnlyHint: true · openWorldHint: false
 
 Suggest playbooks for what the user wants — text-first, suggest-and-confirm, NEVER auto-run the top hit. Pass intentText (what they said — that exact spelling) and/or profileSlug (the kind of thing, e.g. 'post') and/or entityId. At least ONE is required: a call with no signal is REFUSED (without one, every active playbook ties at the same score; to just see what exists, call synap_list_playbooks). Read-only. Returns ranked candidates best first ({ id, name, description, scope, templateKind, goalTemplate, subjectProfileSlug, params, executor, score, reason, signals }); [] when none. `scope: 'project'` (templateKind 'Goal process') is a method a project runs as a GOAL (a track) — start it with synap_start_track; `'session'` ('Process') is one working session. Pass projectId (or name the project/track in intentText) and a track template ranks above its same-name session twin. Show the reason when you suggest; wait for confirmation before starting it: synap_start_session with templateId and the chosen entity as subjectEntityId (launch: true runs it by its executor). Each of your words is weighted by how rare it is among the candidates, so a specific word outranks one most playbooks share. A playbook is returned only with a reason about THIS request (one of your words, the entity's kind, or one of its roles): a playbook with no subject (e.g. Plan Next Content) comes back only when your words match it. When profileSlug is omitted, every active visible playbook is a candidate.
 
@@ -1204,7 +1204,7 @@ Suggest playbooks for what the user wants — text-first, suggest-and-confirm, N
 
 ## synap_create_playbook
 
-**Create process** · Group: `build` · readOnlyHint: false · destructiveHint: false · openWorldHint: false
+**Create playbook** · Group: `build` · readOnlyHint: false · destructiveHint: false · openWorldHint: false
 
 Create a reusable playbook (staged process/session template) for a repeatable workflow — discoverable via synap_list_playbooks, started via synap_start_session (templateId; launch: true runs it). goalTemplate may reference a declared param as {name} — a playbook run fills it; an undeclared name, or {{name}}, is refused. Declare params to make the method self-onboarding: required params become questions for the person when the track starts. A PROCESS on a kind or role: set subjectProfileSlug; it FOLLOWS the lifecycle the profile declares (omit statusProperty, or name that same property — never a second status field). Give each stage the subjectStatus it moves the thing to (an existing option), gates at the commitments, onFail loops, typed expectedOutputs, plus workers (activators: on, size, mode) — load_skill system/synap/processes (model: system/synap/work-model) first. On a clock: a schedule activator (cron + timezone, default the owner's zone). An agent call ALWAYS lands as a proposal: status="proposed" is SUCCESS — say it is awaiting review, pass on reviewUrl, do not retry. Creates it on this pod only; an official template is written in the catalog (synap-app/packages/workspace-templates); landing it on app-bases main publishes it. The reply field `nextSurface` says which surface to propose for it.
 
@@ -1235,7 +1235,7 @@ Create a reusable playbook (staged process/session template) for a repeatable wo
 
 ## synap_update_playbook
 
-**Update process** · Group: `build` · readOnlyHint: false · destructiveHint: false · openWorldHint: false
+**Update playbook** · Group: `build` · readOnlyHint: false · destructiveHint: false · openWorldHint: false
 
 Edit an EXISTING playbook's definition: pass `playbookId` (from synap_list_playbooks) and ONLY the fields to change; a list you pass (stages, params, criteria, guidance, expectedOutputs, activators, triggers) REPLACES the stored one. Validated like synap_create_playbook. An agent call ALWAYS lands as a proposal: status="proposed" is SUCCESS — say it is awaiting review, pass on reviewUrl, do not retry. To change a playbook proposal that is still PENDING, revise it with synap_revise_proposal (patch {kind:'inner', fields}) instead. Edits it on this pod only; an official template is changed in the catalog.
 

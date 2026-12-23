@@ -4106,7 +4106,7 @@
     {
       "name": "synap_propose_app_from_playbook",
       "annotations": {
-        "title": "Propose a process's UI",
+        "title": "Propose a playbook's UI",
         "readOnlyHint": false,
         "destructiveHint": false,
         "openWorldHint": false
@@ -4138,7 +4138,7 @@
     {
       "name": "synap_promote_session_to_playbook",
       "annotations": {
-        "title": "Save session as process",
+        "title": "Save session as playbook",
         "readOnlyHint": false,
         "destructiveHint": false,
         "openWorldHint": false
@@ -4162,7 +4162,7 @@
     {
       "name": "synap_list_playbooks",
       "annotations": {
-        "title": "List processes",
+        "title": "List playbooks",
         "readOnlyHint": true,
         "openWorldHint": false
       },
@@ -4211,7 +4211,7 @@
     {
       "name": "synap_match_playbooks",
       "annotations": {
-        "title": "Match processes",
+        "title": "Match playbooks",
         "readOnlyHint": true,
         "openWorldHint": false
       },
@@ -4250,7 +4250,7 @@
     {
       "name": "synap_create_playbook",
       "annotations": {
-        "title": "Create process",
+        "title": "Create playbook",
         "readOnlyHint": false,
         "destructiveHint": false,
         "openWorldHint": false
@@ -4942,7 +4942,7 @@
     {
       "name": "synap_update_playbook",
       "annotations": {
-        "title": "Update process",
+        "title": "Update playbook",
         "readOnlyHint": false,
         "destructiveHint": false,
         "openWorldHint": false

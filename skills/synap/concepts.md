@@ -52,4 +52,4 @@ A goal is a TRACK in every tool and field name (`start_track`, `trackId`); say "
 
 A goal may name the goal it serves (`parentGoalId`, same project) and the project's spaces it advances (`pillars`); a project has one main goal (`mainGoalId`). Detail: `work-model`.
 
-Existing work can be filed into a goal with `update_session` `trackId` (proposed; the session keeps its space). Goals have no stages; steps are legacy: only a goal started from a goal process has them (`start_stage_session`; never `advance_track` without the user).
+Existing work can be filed into a goal with `update_session` `trackId` (proposed; the session keeps its space). Goals have no stages; steps are legacy: only a goal started from a goal playbook has them (`start_stage_session`; never `advance_track` without the user).

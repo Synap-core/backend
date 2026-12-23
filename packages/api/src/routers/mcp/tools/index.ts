@@ -4641,7 +4641,7 @@ export function toolDefinitions() {
       access: fence.WRITE,
       teaches: ["propose_app_from_playbook"],
       annotations: {
-        title: "Propose a process's UI",
+        title: "Propose a playbook's UI",
         readOnlyHint: false,
         destructiveHint: false,
         openWorldHint: false,
@@ -4678,7 +4678,7 @@ export function toolDefinitions() {
         postureSlug: "playbook",
       },
       annotations: {
-        title: "Save session as process",
+        title: "Save session as playbook",
         readOnlyHint: false,
         destructiveHint: false,
         openWorldHint: false,
@@ -4705,7 +4705,7 @@ export function toolDefinitions() {
       narrow:
         "Lower `limit` and page with `cursor` (use `nextCursor`). With `playbookId`, read its stages in pages: `limit` and `offset` (use `nextOffset`).",
       annotations: {
-        title: "List processes",
+        title: "List playbooks",
         readOnlyHint: true,
         openWorldHint: false,
       },
@@ -4754,7 +4754,7 @@ export function toolDefinitions() {
       group: "build",
       access: fence.READS("playbook"),
       annotations: {
-        title: "Match processes",
+        title: "Match playbooks",
         readOnlyHint: true,
         openWorldHint: false,
       },
@@ -4810,7 +4810,7 @@ export function toolDefinitions() {
       },
       refusedArgs: { onEnd: ON_END_RETIRED_MESSAGE },
       annotations: {
-        title: "Create process",
+        title: "Create playbook",
         readOnlyHint: false,
         destructiveHint: false,
         openWorldHint: false,
@@ -4878,7 +4878,7 @@ export function toolDefinitions() {
       access: fence.WRITE,
       refusedArgs: { onEnd: ON_END_RETIRED_MESSAGE },
       annotations: {
-        title: "Update process",
+        title: "Update playbook",
         readOnlyHint: false,
         destructiveHint: false,
         openWorldHint: false,

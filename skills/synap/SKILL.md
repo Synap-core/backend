@@ -107,7 +107,7 @@ A goal is a TRACK in every tool and field name (`start_track`, `trackId`); say "
 
 A goal may name the goal it serves (`parentGoalId`, same project) and the project's spaces it advances (`pillars`); a project has one main goal (`mainGoalId`). Detail: `work-model`.
 
-Existing work can be filed into a goal with `update_session` `trackId` (proposed; the session keeps its space). Goals have no stages; steps are legacy: only a goal started from a goal process has them (`start_stage_session`; never `advance_track` without the user).
+Existing work can be filed into a goal with `update_session` `trackId` (proposed; the session keeps its space). Goals have no stages; steps are legacy: only a goal started from a goal playbook has them (`start_stage_session`; never `advance_track` without the user).
 
 ---
 
@@ -407,10 +407,11 @@ Which thing is this about, what state is it in, and what is the next state? Find
 - A state must be reached, over several moves: a goal, in a project, with 2 to 5 checks.
 - One real thing is pushed over time, or several that belong together: a project, named after it (`subjectRef`).
 - The thing has no space that is its home: keep it in the project. Do not create a space for it.
+- The person asks for a space that fails the space test (`workspace-design`): make none. Name the space that fits, and say why.
 
 Take the smallest that fits. A role is a hat on **any kind** its `applicableKinds` lists. A missing kind: `extend-first`. A missing home the person agrees to add: `agent-os`.
 
-**Ask at most ONE question before the plan,** and only when two answers would give two different plans. Everything else is your proposal: the person corrects it in the plan.
+**Ask at most ONE question before the plan,** and only when two answers would give two different plans. A missing detail is not a question: put your best guess in the plan and mark it, or make it a step of the session (a price, a date, a recipient). The person corrects the plan.
 
 **One space per main thing:** A space is the home of ONE main thing and moves it from state to state (posts, clients, software). It never ends, and there is one per main thing. A project pushes its things through the spaces it uses: file each thing into the project (`file_into_project`) and link the project to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client.
 

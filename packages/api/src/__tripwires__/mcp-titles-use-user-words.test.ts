@@ -5,8 +5,8 @@ import { join } from "node:path";
 /**
  * TRIPWIRE — MCP tool TITLES (what the Claude connector UI shows a person)
  * speak the user words: Space, Playbook, Rule, Tool (`@synap-core/types`
- * vocabulary `object-kinds.ts`, founder N1/D2; Playbook: 23 Dec 2026). Tool NAMES keep the DB-kind
- * stems (`synap_list_workspaces`) — renaming a name breaks every connected
+ * vocabulary `object-kinds.ts`, founder N1/D2; Playbook: 23 Dec 2026). Tool
+ * NAMES keep the DB-kind stems (`synap_list_workspaces`) — renaming a name breaks every connected
  * client, so only titles are held here (RV2 S5 / RV1 S16: "Run workspace" etc.
  * survived the Space decision, including on tools written after it).
  *
@@ -18,11 +18,13 @@ const MANIFEST = join(
   __dirname,
   "../routers/mcp/tools/mcp-tools.manifest.json"
 );
-const RETIRED = /\b(workspaces?|automations?|capabilit(y|ies))\b/i;
+const RETIRED =
+  /\b(workspaces?|automations?|capabilit(y|ies)|process(es)?|jobs?)\b/i;
 
 describe("tripwire: MCP titles use the user words", () => {
   it("self-check", () => {
     expect(RETIRED.test("Run workspace")).toBe(true);
+    expect(RETIRED.test("Create process")).toBe(true);
     expect(RETIRED.test("Run playbook")).toBe(false);
   });
 
