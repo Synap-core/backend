@@ -35,7 +35,6 @@
  * set), so a replayed close does nothing. Never throws.
  */
 
-import type { RoomPostRecord } from "@synap-core/types/ask";
 import {
   STAGE_CHILD_WAIT_ORIGIN,
   and,
@@ -155,9 +154,7 @@ export function stageChildWanted(
 export async function roomLine(
   session: { id: string; userId: string; channelId: string | null },
   content: string,
-  key: string,
-  /** What the line records, for a surface to open. */
-  record?: RoomPostRecord
+  key: string
 ): Promise<string | null> {
   if (!session.channelId) return null;
   try {
@@ -168,7 +165,6 @@ export async function roomLine(
       userId: session.userId,
       role: "system",
       idempotencyKey: key,
-      ...(record ? { record } : {}),
     });
     return posted.messageId ?? null;
   } catch (err) {

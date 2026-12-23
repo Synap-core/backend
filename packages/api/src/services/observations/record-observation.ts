@@ -598,21 +598,6 @@ export async function recordObservation(
   // reactors hear THIS event once, as they hear any: a superseded claim's
   // event is not delivered again.
   await dispatchOwed(owed);
-  // An opened PR naming its session says so in that session's room.
-  if (
-    input.type === DEV_LOOP_EVENT_TYPES.prOpened &&
-    typeof data.sessionId === "string" &&
-    typeof data.repo === "string" &&
-    typeof data.number === "number"
-  ) {
-    const { recordPullRequestLines } =
-      await import("../focus-sessions/session-record-line.js");
-    await recordPullRequestLines({
-      sessionId: data.sessionId,
-      userId,
-      after: [{ repo: data.repo, number: data.number }],
-    });
-  }
   // A verified copy settled the fact: a pending "accept it?" proposal of it is
   // stale (never throws: it cannot cost the fact).
   if (actsOnTrust(trust) && recorded.factKey) {
