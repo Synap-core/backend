@@ -130,6 +130,7 @@ vi.mock("@synap/intelligence-client", async (importOriginal) => ({
 
 import type { ReactorDeps, ReactorPayload } from "@synap/events";
 import { ENDED_RUN_GRADE_QUEUE } from "@synap/jobs/workers/ended-run-grade-worker.js";
+import { BACKFILL_GRADE_EVIDENCE } from "@synap/jobs/utils/playbook-scorecard.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { completeFocusSession } from "../complete-session.js";
 import { evaluateSession } from "../evaluations/evaluate.js";
@@ -545,6 +546,38 @@ describe("a run in a goal, with a room", () => {
     // Non-vacuity: the same second failure is said in a live room.
     await evaluateSession({ sessionId: open, userId: USER });
     expect(h.roomPosts).toHaveLength(1);
+  });
+});
+
+describe("an old run graded late (backfill)", () => {
+  const evidenceOf = async (id: string) =>
+    (
+      await q<{ evidence: unknown }>(
+        `select evidence from session_evaluations where session_id = $1`,
+        [id]
+      )
+    ).rows.map((r) => r.evidence);
+
+  it("marks its grades; a run graded as it ends carries no mark", async () => {
+    const old = await run("completed");
+    const fresh = await run("completed");
+    for (const id of [old, fresh]) {
+      await completeFocusSession({ sessionId: id, userId: USER });
+    }
+    await gradeEndedRun({ sessionId: old, backfill: true });
+    await gradeEndedRun({ sessionId: fresh });
+    expect(await evidenceOf(old)).toEqual([BACKFILL_GRADE_EVIDENCE]);
+    expect(await evidenceOf(fresh)).toEqual([{}]);
+  });
+
+  it("refuses a run filed in a goal: a pass would ask its judge", async () => {
+    const id = await run("completed", POD, {}, { trackId: randomUUID() });
+    await completeFocusSession({ sessionId: id, userId: USER });
+    expect(await gradeEndedRun({ sessionId: id, backfill: true })).toEqual({
+      status: "skipped",
+    });
+    expect(h.judgeCalls).toBe(0);
+    expect(await claimOf(id)).toBeNull();
   });
 });
 
