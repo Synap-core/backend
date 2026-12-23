@@ -43,8 +43,6 @@ export const en = {
   "apps.open.named": "Open {name}",
   "ai.lead":
     "Connect the AI you use, so it can work with you here. It only does what you allow, and you can remove it any time.",
-  "ai.connect": "Connect an AI",
-  "ai.computer": "Connect a computer",
   "list.showAll": "Show all {n}",
 } as const;
 
@@ -85,8 +83,6 @@ export const fr: Catalog<typeof en> = {
   "apps.open.named": "Ouvrir {name}",
   "ai.lead":
     "Connectez l’IA que vous utilisez, pour qu’elle travaille avec vous ici. Elle ne fait que ce que vous autorisez, et vous pouvez la retirer à tout moment.",
-  "ai.connect": "Connecter une IA",
-  "ai.computer": "Connecter un ordinateur",
   "list.showAll": "Tout afficher ({n})",
 };
 

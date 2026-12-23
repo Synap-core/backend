@@ -374,31 +374,15 @@ function AppsBody({ apps }: WelcomeViewProps) {
 }
 
 /**
- * The member's own doors to connect an AI: an AI app (`/connect`) or their
- * computer (`/my-devices`). Both are self-service; a member cannot open the
- * admin's roster.
+ * The member's way to connect an AI: the tile grid, which carries its own
+ * doors (an AI app's link, the computer, the web). Skip is the step's.
  */
-function AiBody({ lead }: WelcomeViewProps & { lead: boolean }) {
+function AiBody(_props: WelcomeViewProps & { lead: boolean }) {
   const t = useT(WELCOME_CATALOGS);
   return (
     <>
       <Note>{t("ai.lead")}</Note>
       <ConnectAgentGrid audience="member" />
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          as="a"
-          href="/connect"
-          size="sm"
-          radius="md"
-          color={lead ? "primary" : "default"}
-          variant={lead ? "solid" : "flat"}
-        >
-          {t("ai.connect")}
-        </Button>
-        <Button as="a" href="/my-devices" size="sm" radius="md" variant="light">
-          {t("ai.computer")}
-        </Button>
-      </div>
     </>
   );
 }

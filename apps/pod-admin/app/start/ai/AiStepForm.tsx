@@ -7,6 +7,7 @@
  * Nothing here connects anything itself: each AI connects through its own door.
  */
 import Link from "next/link";
+import { useCallback, useState } from "react";
 import { Button } from "@heroui/react";
 import { navHref } from "../../../lib/console-nav";
 import { useT } from "../../../lib/i18n/locale-provider";
@@ -23,6 +24,9 @@ export function AiStepForm({
   agentsConnected: number | null;
 }) {
   const t = useT(CATALOGS);
+  // The grid saw an AI arrive after the page was read: the step is acted on.
+  const [arrived, setArrived] = useState(false);
+  const onConnected = useCallback(() => setArrived(true), []);
   const connection = aiConnectionOf(agentsConnected);
 
   return (
@@ -34,7 +38,7 @@ export function AiStepForm({
         <p className="type-caption text-foreground/70">{t("lead")}</p>
       </div>
 
-      <ConnectAgentGrid audience="admin" />
+      <ConnectAgentGrid audience="admin" onConnected={onConnected} />
 
       {connection.kind === "connected" && (
         <p role="status" className="type-meta text-foreground/70">
@@ -62,7 +66,9 @@ export function AiStepForm({
 
       <StepActions
         step="ai"
-        action={aiStepAction(agentsConnected)}
+        action={aiStepAction(
+          arrived ? Math.max(1, agentsConnected ?? 0) : agentsConnected
+        )}
         backHref="/start/apps"
         labels={{
           continue: t("continue"),

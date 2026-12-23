@@ -12,6 +12,12 @@ vi.mock("../../_lib/keep-access/KeepYourAccess", () => ({
   KeepYourAccess: () => <div data-keep-access="" />,
 }));
 
+vi.mock("../../_lib/connect-agent/ConnectAgentGrid", () => ({
+  ConnectAgentGrid: ({ audience }: { audience: string }) => (
+    <div data-connect-agent-grid={audience} />
+  ),
+}));
+
 import { WelcomeView, type WelcomeViewProps } from "./welcome-view";
 import {
   memberSetupSteps,
@@ -123,7 +129,7 @@ describe("WelcomeView", () => {
     expect(html).toContain("Step 2 of 4");
   });
 
-  it("an open ai step offers the member's own doors, never the admin's, and says no agent or pod", () => {
+  it("an open ai step draws the grid for a member, never the admin's door, and says no agent or pod", () => {
     const html = draw({
       accounts: read<AccountsFact>({ kind: "read", offered: [] }),
       apps: read({ offered: 0, connected: 0 }),
@@ -133,8 +139,6 @@ describe("WelcomeView", () => {
     expect(html).toContain("Step 3 of 4");
     expect(html).toContain('data-step="ai"');
     expect(html).toContain('data-connect-agent-grid="member"');
-    expect(html).toContain('href="/connect"');
-    expect(html).toContain('href="/my-devices"');
     expect(html).not.toContain('href="/agents"');
     const words = html.replace(/<[^>]*>/g, " ");
     expect(words).toContain("Connect your AI");
