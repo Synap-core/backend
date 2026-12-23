@@ -526,6 +526,9 @@ export async function applyTemplate(
               playbooks: (
                 (layerOne?.packageDefinition ?? callerBody) as LayerTwoBody
               ).playbooks,
+              capabilities: (
+                (layerOne?.packageDefinition ?? callerBody) as LayerTwoBody
+              ).capabilities,
             })
           );
     return finishWithTruth(

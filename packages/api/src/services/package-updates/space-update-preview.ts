@@ -244,6 +244,7 @@ export async function previewSpaceTemplateUpdate(input: {
       packageSlug: input.slug,
       definition: layerOne,
       playbooks: layerTwo.playbooks,
+      capabilities: layers.layerTwo.capabilities,
     });
     const playbooks = await withSureFormerNames(layerTwo.playbooks ?? []);
     const { automations } = await withLivePlaybookNames(layerTwo, {
@@ -264,7 +265,7 @@ export async function previewSpaceTemplateUpdate(input: {
       ...(await automationChanges(input.workspaceId, automations ?? [])),
       capabilitiesRemoved: capabilities?.removed ?? [],
       names: items.names,
-      leftForThem: items.left.map((l) => l.label),
+      leftForThem: [...items.left, ...items.reach].map((l) => l.label),
       choicesChanged: report.properties.enumsUpdated.map(name.field),
       pathsAdded: (report.properties.lifecycles?.declared ?? []).map((l) => ({
         kind: name.kind(l.profile),

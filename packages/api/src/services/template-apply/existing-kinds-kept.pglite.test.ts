@@ -258,6 +258,7 @@ describe("an update that left something out", () => {
           packageSlug: "declined",
           definition: withRecipe as never,
           playbooks: [],
+          capabilities: undefined,
         }),
       },
     ];
