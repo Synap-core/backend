@@ -45,6 +45,8 @@ export interface SpaceUpdateChanges {
   playbooksUpdated: Array<{ name: string; fields: string[] }>;
   /** Fields edited on this space: kept, never overwritten. */
   playbooksKept: Array<{ name: string; fields: string[] }>;
+  /** The template's playbooks whose name one here already has: left as it is. */
+  playbooksYours?: string[];
   /** Names the template changed. Absent on a preview stored before it was read. */
   names?: TemplateNameChange[];
   /** Removed here, or widening who reaches a type: only a person's own tick. */
@@ -280,6 +282,14 @@ export function spaceUpdatePreviewRows(
       "playbooksKept",
       "Playbook edits kept",
       c.playbooksKept.map((p) => `${p.name} (${fieldList(p.fields)})`)
+    );
+  }
+  if (c.playbooksYours?.length) {
+    changed = true;
+    row(
+      "playbooksYours",
+      "Playbooks not added: you already have one of this name",
+      c.playbooksYours
     );
   }
   if (!changed)

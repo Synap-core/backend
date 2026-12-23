@@ -234,9 +234,8 @@ export async function applyTemplateRules(input: {
   templateSlug: string;
   rules: unknown;
   /**
-   * A pod start, nobody accepting anything: no rule is created (a rule can
-   * carry an automation), and a rule with a behaviour is rewritten only while
-   * its automation is as it was compiled. What waits is reported `held`.
+   * A pod start, nobody accepting anything: nothing is written. What the
+   * template added or changed is reported `held`.
    */
   atStart?: boolean;
   /** Answer what would be created or updated, and write nothing. */
@@ -317,24 +316,11 @@ export async function applyTemplateRules(input: {
         });
         continue;
       }
-      if (input.dryRun) {
+      if (input.dryRun || input.atStart) {
+        const would = d.action === "create" ? "created" : "updated";
         outcomes.push({
           key: decl.key,
-          status: d.action === "create" ? "created" : "updated",
-        });
-        continue;
-      }
-      if (
-        input.atStart &&
-        (!found ||
-          (!found.meta.draft &&
-            (decl.sentence !== undefined ||
-              found.meta.sentence !== undefined) &&
-            !(await ruleRunsAsCompiled(found.id, found.meta))))
-      ) {
-        outcomes.push({
-          key: decl.key,
-          status: "held",
+          status: input.atStart ? "held" : would,
           ...(found ? { ruleId: found.id } : {}),
         });
         continue;
@@ -412,7 +398,7 @@ export async function applyTemplateRules(input: {
     }
   }
 
-  if (input.dryRun) return outcomes;
+  if (input.dryRun || input.atStart) return outcomes;
 
   // Refs: one per declared-or-remembered key, declaration order first.
   const ordered: SpaceBriefRuleRef[] = [

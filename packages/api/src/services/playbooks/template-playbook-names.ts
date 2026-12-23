@@ -148,6 +148,17 @@ async function pick(
 export const findTemplatePlaybookRow = (ref: TemplatePlaybookRef) =>
   pick(ref, false);
 
+/**
+ * Did this package install the row? One found by name alone may be the
+ * person's own, or another package's: it is left as it is.
+ */
+export const isPackagesPlaybook = (
+  row: { metadata: unknown },
+  packageSlug: string
+): boolean =>
+  readMarketSource(row.metadata as Record<string, unknown> | null)
+    ?.packageSlug === packageSlug;
+
 /** The one the owner archived, when no live one is left. */
 export const findArchivedTemplatePlaybookRow = (ref: TemplatePlaybookRef) =>
   pick(ref, true);

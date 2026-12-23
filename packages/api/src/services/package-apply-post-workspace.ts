@@ -813,8 +813,11 @@ export async function applyPackagePostWorkspace(
   // ── Playbooks ───────────────────────────────────────────────────────────
   if (body.playbooks?.length) {
     const { playbooksRouter } = await import("../routers/playbooks.js");
-    const { findTemplatePlaybookRow, findArchivedTemplatePlaybookRow } =
-      await import("./playbooks/template-playbook-names.js");
+    const {
+      findTemplatePlaybookRow,
+      findArchivedTemplatePlaybookRow,
+      isPackagesPlaybook,
+    } = await import("./playbooks/template-playbook-names.js");
     const {
       db,
       eq,
@@ -888,6 +891,17 @@ export async function applyPackagePostWorkspace(
           // closes the race.
           const ref = { workspaceId, packageSlug, element: p };
           const existing = await findTemplatePlaybookRow(ref);
+          if (
+            existing &&
+            packageSlug &&
+            !isPackagesPlaybook(existing, packageSlug)
+          ) {
+            // Not this template's: not filled, not marked, given no
+            // permission, and no second one beside it. Its id is not reported:
+            // the steps below would work on it as the template's.
+            pbs.push({ name: p.name, status: "yours" });
+            continue;
+          }
           if (existing) {
             // Reuse still ensures grants idempotently — a re-applied package
             // must not leave a pre-existing playbook's grants unwired.
@@ -898,8 +912,7 @@ export async function applyPackagePostWorkspace(
             );
             // A re-install / version update REACHES the reused row: converge its
             // managed fields to this definition (3-way merge; owner edits are
-            // reported, never overwritten; an unstamped row is adopted). Before
-            // this, reuse-by-name meant a fixed template never reached a pod.
+            // reported, never overwritten). Before this, reuse-by-name meant a fixed template never reached a pod.
             const reused = await reconcileReusedPlaybook(existing.id, p);
             // A reconcile that only FILED a proposal, or threw, did not
             // converge the row: say so at the item's top level, the one field

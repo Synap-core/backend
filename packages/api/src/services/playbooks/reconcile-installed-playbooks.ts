@@ -8,8 +8,11 @@
  *    already installed instead of silently reusing it as-is;
  *  - the boot pass (`apps/api/src/startup/reconcile-workspaces-to-templates.ts`)
  *    for every workspace's base template and every pack recorded in
- *    `settings.installedPacks` — so a playbook installed by ANY door (including
- *    the browser/loop door, which stamps nothing) is adopted and converged.
+ *    `settings.installedPacks`. It only reads: what a template changed waits
+ *    for the update a person accepts.
+ *
+ * A playbook with no source link is the person's own, whatever its name: neither
+ * caller fills it, marks it or gives it a permission.
  *
  * Every write goes through the GOVERNED `playbooks.update` caller (never a raw
  * UPDATE), exactly like the standalone-config reconcile. Owner-edited fields are
@@ -30,7 +33,6 @@
  */
 
 import type { Context } from "../../types/context.js";
-import { readPlaybookProcess } from "../../schemas/playbook-process.js";
 import { planPlaybookReconcile } from "./playbook-market-source.js";
 import {
   findArchivedTemplatePlaybookRow,
@@ -45,10 +47,11 @@ export interface InstalledPlaybookReconcileResult {
   kind:
     | "up-to-date"
     | "updated"
-    | "adopted"
+    /** The person's own, with the template's name: left as it is. */
+    | "yours"
     | "foreign"
     | "proposed"
-    /** `atStart` only: it changes when the playbook starts, so it all waits. */
+    /** `atStart` only: the template changed it, so the update waits. */
     | "held";
   applied: string[];
   ownerOwned: string[];
@@ -72,9 +75,8 @@ export async function reconcileInstalledPlaybook(args: {
   installedAt: string;
   dryRun?: boolean;
   /**
-   * A pod start, nobody accepting anything: a change to when the playbook
-   * starts (which compiles into live automations) is not written. The row and
-   * its baseline stay, so the update a person accepts still brings it.
+   * A pod start, nobody accepting anything: what the template changed is not
+   * written, and reported `held`.
    */
   atStart?: boolean;
 }): Promise<InstalledPlaybookReconcileResult> {
@@ -86,20 +88,22 @@ export async function reconcileInstalledPlaybook(args: {
     ownerOwned: plan.ownerOwned,
     held: plan.held,
   };
-  if (args.atStart && changesWhatStartsIt(args.row, plan.patch)) {
+  // A pod start changes nothing a person can see. The row's baseline stays too,
+  // so the update they accept still brings it.
+  if (args.atStart && plan.applied.length > 0)
     return {
       ...base,
       applied: [],
-      held: [...plan.held, "activators"],
+      held: [...plan.held, ...plan.applied],
       kind: "held",
     };
-  }
   const needsWrite = Object.keys(plan.patch).length > 0 || !!plan.metadata;
-  if (plan.kind === "foreign" || !needsWrite || args.dryRun) {
+  const theirs = plan.kind === "foreign" || plan.kind === "yours";
+  if (theirs || !needsWrite || args.dryRun) {
     // Nothing to write — but the declared activators may still owe a rule (a
     // denied/failed compile on an earlier pass, a rule its owner deleted).
     // Converge them; the write path below does it inside `playbooks.update`.
-    if (plan.kind !== "foreign" && !args.dryRun) {
+    if (!theirs && !args.dryRun) {
       await convergeActivators(base.playbookId, args.ctx, args.atStart);
     }
     return { ...base, kind: plan.kind };
@@ -119,25 +123,6 @@ export async function reconcileInstalledPlaybook(args: {
       ...(res.proposalId ? { proposalId: res.proposalId } : {}),
     };
   return { ...base, kind: plan.kind };
-}
-
-/**
- * Would writing `patch` make `playbooks.update` compile activators? It does on
- * any `subjectProfile` write (they live inside it); with none before or after,
- * and no retired schedule to fold into one, there is nothing to compile.
- */
-function changesWhatStartsIt(
-  row: Record<string, unknown>,
-  patch: Record<string, unknown>
-): boolean {
-  if (!("subjectProfile" in patch)) return false;
-  return (
-    (row.schedule !== null && row.schedule !== undefined) ||
-    [row.subjectProfile, patch.subjectProfile].some((sp) => {
-      const p = readPlaybookProcess(sp);
-      return p.activatorsInvalid || p.activators.length > 0;
-    })
-  );
 }
 
 /** Non-fatal (the ONE wrapper): an activator pass never fails the reconcile. */

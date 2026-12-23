@@ -130,9 +130,10 @@ async function playbookChanges(
 ): Promise<
   Pick<
     SpaceUpdateChanges,
-    "playbooksAdded" | "playbooksUpdated" | "playbooksKept"
+    "playbooksAdded" | "playbooksUpdated" | "playbooksKept" | "playbooksYours"
   >
 > {
+  const yours: string[] = [];
   const out: Pick<
     SpaceUpdateChanges,
     "playbooksAdded" | "playbooksUpdated" | "playbooksKept"
@@ -154,13 +155,16 @@ async function playbookChanges(
       packageVersion,
       installedAt: new Date().toISOString(),
     });
-    if (plan.kind === "foreign") continue;
+    if (plan.kind === "foreign" || plan.kind === "yours") {
+      yours.push(p.name);
+      continue;
+    }
     if (plan.applied.length > 0)
       out.playbooksUpdated.push({ name: p.name, fields: plan.applied });
     if (plan.ownerOwned.length > 0)
       out.playbooksKept.push({ name: p.name, fields: plan.ownerOwned });
   }
-  return out;
+  return { ...out, playbooksYours: yours };
 }
 
 /** Synap's defaults, by the same read the accept runs. */
