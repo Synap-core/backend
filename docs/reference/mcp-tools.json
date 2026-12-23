@@ -13079,13 +13079,19 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
-      "description": "Put things on a whiteboard, or change what it holds, in ONE governed write. `resources` CREATES shapes: entity cards (`{kind:'entity', entityId}`), live views (`{kind:'view', viewId}`), cells (`cellInstance` / `cellDefinition`), HTML (`{kind:'html', name, html}`), web pages (`{kind:'url', url}`), automations (`{kind:'automation', automationId, mode}`) and decks or carousels (`{kind:'artboard-deck', preset, slides:[{html, title?}]}`, one artboard per slide). They appear at once, marked pending until the person keeps or rejects them. `update` (x, y, w, h, props) and `remove` change shapes already there (ids from synap_read_board) and are proposals by default: `proposed` is success. Placed to the right of what the board holds unless you give `options.x`/`y`; `options.frameId` places inside a frame or artboard; `options.layout` stack | grid | flow | freeform. Pass the same `idempotencyKey` to retry: it replaces what the first call placed, never duplicates. Works whether or not the board is open. Everything granted lands in ONE write, and a refusal (an error with a `reason`: not_found, read_only, frame_not_found, shape_not_found, reference_not_found, load_failed, unavailable…) wrote nothing to the board. A shape the person already kept is skipped, never reset (`skipped`). `timeout` means the write may have landed: retry the same call. Get a board's viewId from synap_list_views.",
+      "description": "Put things on a whiteboard, or change what it holds, in ONE governed write. Name the board by `viewId` (synap_list_views) or by `place`: the first placement makes a place's board. `resources` CREATES shapes: entity cards (`{kind:'entity', entityId}`), live views (`{kind:'view', viewId}`), cells (`cellInstance` / `cellDefinition`), HTML (`{kind:'html', name, html}`), web pages (`{kind:'url', url}`), automations (`{kind:'automation', automationId, mode}`) and decks (`{kind:'artboard-deck', preset, slides:[{html, title?}]}`). They appear at once, marked pending until the person keeps or rejects them. `update` (x, y, w, h, props) and `remove` change shapes already there (ids from synap_read_board) and are proposals by default: `proposed` is success. With no `options.x`/`y`: centred on an empty board, else right of what it holds; `options.frameId` places inside a frame, below what it holds, and the frame grows. The same `idempotencyKey` retries: it replaces, never duplicates. Everything granted lands in ONE write; a refusal (an error with a `reason`) wrote nothing. A shape the person kept is skipped, never reset. `timeout`: the write may have landed, retry the same call.",
       "parameters": [
         {
           "name": "viewId",
           "type": "string",
-          "required": true,
-          "description": "The whiteboard view's id (synap_list_views)."
+          "required": false,
+          "description": "The whiteboard's id (synap_list_views), or give place."
+        },
+        {
+          "name": "place",
+          "type": "object",
+          "required": false,
+          "description": "Instead of viewId, a place's board: {kind: pod|space|project|junction, workspaceId?, projectId?}."
         },
         {
           "name": "resources",
@@ -13140,8 +13146,12 @@
         "type": "object",
         "properties": {
           "viewId": {
-            "type": "string",
-            "description": "The whiteboard view's id (synap_list_views)."
+            "description": "The whiteboard's id (synap_list_views), or give place.",
+            "type": "string"
+          },
+          "place": {
+            "description": "Instead of viewId, a place's board: {kind: pod|space|project|junction, workspaceId?, projectId?}.",
+            "type": "object"
           },
           "resources": {
             "description": "Things to place (at most 50), each with a `kind`: entity {entityId, title?}, view {viewId}, cellInstance {cellInstanceId}, cellDefinition {cellKey, props?, name?}, html {name, html}, url {url, title?}, automation {automationId, mode: flow|detail|status|trigger}, artboard-deck {preset, title?, slides:[{html, title?}]}.",
@@ -13178,8 +13188,7 @@
             "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
             "type": "string"
           }
-        },
-        "required": ["viewId"]
+        }
       }
     },
     {

@@ -9,6 +9,8 @@ import {
   ANSWER_ROUTER_REACTION_ID,
   BLOCKED_RUN_ASK_REACTION_ID,
   BUILT_IN_REACTIONS,
+  ENDED_ASK_REACTION_ID,
+  ENDED_SESSION_MERGED_REACTION_ID,
   CRITERIA_UNMET_REACTION_ID,
   LANE_ROLLUP_REACTION_ID,
   MAX_REACTION_DEPTH,
@@ -113,6 +115,16 @@ describe("the built-in rules", () => {
         ANSWER_ROUTER_REACTION_ID,
         "Your answer reaches what asked the question",
         80,
+      ],
+      [
+        ENDED_ASK_REACTION_ID,
+        "Doing something once settles it for every session that asked",
+        90,
+      ],
+      [
+        ENDED_SESSION_MERGED_REACTION_ID,
+        "A session that ends hands its shared card to the next that asked",
+        91,
       ],
     ]);
   });
@@ -347,6 +359,8 @@ describe("the one list", () => {
       REPEAT_NEXT_REACTION_ID,
       LANE_ROLLUP_REACTION_ID,
       ANSWER_ROUTER_REACTION_ID,
+      ENDED_ASK_REACTION_ID,
+      ENDED_SESSION_MERGED_REACTION_ID,
     ]);
     expect(all.find((r) => r.id === OUTCOME_MET_REACTION_ID)!.enabled).toBe(
       false
@@ -365,19 +379,31 @@ describe("the one list", () => {
         new Map([
           [ANSWER_ROUTER_REACTION_ID, false],
           [BLOCKED_RUN_ASK_REACTION_ID, false],
+          [ENDED_ASK_REACTION_ID, false],
+          [ENDED_SESSION_MERGED_REACTION_ID, false],
           ["builtin:stopped-run-needs-you", false],
         ])
     );
     expect(await isReactionEnabled(ANSWER_ROUTER_REACTION_ID)).toBe(true);
     expect(await isReactionEnabled(BLOCKED_RUN_ASK_REACTION_ID)).toBe(true);
+    // Paused, the asks merged into another session's would never settle.
+    expect(await isReactionEnabled(ENDED_ASK_REACTION_ID)).toBe(true);
+    expect(await isReactionEnabled(ENDED_SESSION_MERGED_REACTION_ID)).toBe(
+      true
+    );
     // Any other rule keeps its owner's pause.
     expect(await isReactionEnabled("builtin:stopped-run-needs-you")).toBe(
       false
     );
-    // Exactly those two, each with the reason a pause is refused.
+    // Exactly those, each with the reason a pause is refused.
     expect(
       BUILT_IN_REACTIONS.filter((r) => r.alwaysOn).map((r) => r.id)
-    ).toEqual([BLOCKED_RUN_ASK_REACTION_ID, ANSWER_ROUTER_REACTION_ID]);
+    ).toEqual([
+      BLOCKED_RUN_ASK_REACTION_ID,
+      ANSWER_ROUTER_REACTION_ID,
+      ENDED_ASK_REACTION_ID,
+      ENDED_SESSION_MERGED_REACTION_ID,
+    ]);
     expect(reactionAlwaysOnWhy(ANSWER_ROUTER_REACTION_ID)).toMatch(/answers/);
     expect(reactionAlwaysOnWhy("builtin:stopped-run-needs-you")).toBeNull();
   });

@@ -1185,6 +1185,8 @@ export type HubSlotAsk = (
           };
           required?: boolean;
           help?: string;
+          /** The value the field opens with; the person may change it. */
+          initial?: string | number | boolean;
         }>;
       };
     }

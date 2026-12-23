@@ -531,6 +531,15 @@ export function classifyRateLimitPath(
     return "ai_interactive";
   }
 
+  // Hub dictation: a paid provider call per POST. The GET is a status read and
+  // stays crud, or an app's bar would spend the AI budget by opening.
+  if (
+    method.toUpperCase() === "POST" &&
+    /^\/api\/hub(?:-protocol)?\/media\/transcribe\/?$/.test(p)
+  ) {
+    return "ai_interactive";
+  }
+
   // calendar ICS polls — token in path, no Bearer. Not crud.
   if (/\/api\/hub(?:-protocol)?\/calendar\/feed\/[^/]+\.ics$/.test(p)) {
     return "calendar_feed";

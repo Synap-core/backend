@@ -1467,15 +1467,19 @@ CREATE INDEX IF NOT EXISTS "views_type_idx"
 CREATE INDEX IF NOT EXISTS "views_project_id_idx"
   ON "views" ("project_id");
 
--- One canonical scoped surface per (type, workspace_id, project_id) for MARKED
--- surfaces (metadata.scopedSurface = 'true') only. COALESCE the nullable scope
--- columns to a sentinel so NULL workspace / NULL project participate in
--- uniqueness. Mirrors 0166_views_project_id.sql.
+-- One canonical scoped surface per place for MARKED surfaces
+-- (metadata.scopedSurface = 'true') only: per (type, workspace_id, project_id),
+-- plus the owner for the pod place (no space, no project), so each person has
+-- their own pod board. COALESCE the nullable scope columns to a sentinel so
+-- NULL workspace / NULL project participate in uniqueness. Mirrors
+-- 0573_views_scoped_surface_per_person_pod.sql (which replaced 0166's index).
 CREATE UNIQUE INDEX IF NOT EXISTS "views_scoped_surface_uniq_idx"
   ON "views" (
     "type",
     COALESCE("workspace_id", '00000000-0000-0000-0000-000000000000'::uuid),
-    COALESCE("project_id",   '00000000-0000-0000-0000-000000000000'::uuid)
+    COALESCE("project_id",   '00000000-0000-0000-0000-000000000000'::uuid),
+    (CASE WHEN "workspace_id" IS NULL AND "project_id" IS NULL
+          THEN "user_id" ELSE '' END)
   )
   WHERE ("metadata"->>'scopedSurface') = 'true';
 
@@ -4601,6 +4605,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS "artifacts_session_ref_unique"
     AND "ref_id" IS NOT NULL;
 CREATE INDEX IF NOT EXISTS "idx_artifacts_user_id"
   ON "artifacts" ("user_id");
+-- 0567: the documents read rule's per-row probe (session-document artifacts
+-- by the object they point at).
+CREATE INDEX IF NOT EXISTS "idx_artifacts_session_ref_id"
+  ON "artifacts" ("ref_id")
+  WHERE "session_id" IS NOT NULL
+    AND "ref_id" IS NOT NULL;
 
 -- ── Playbooks & Capability Substrate (0126_playbooks_capability_substrate.sql catch-up) ──
 CREATE TABLE IF NOT EXISTS "tools" (
