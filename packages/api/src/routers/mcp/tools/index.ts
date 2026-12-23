@@ -2162,6 +2162,34 @@ export function toolDefinitions() {
       }),
     }),
     defineTool({
+      name: "synap_delete_document",
+      group: "data",
+      // Files the person's `document/delete` proposal: an agent never deletes
+      // (the pod floors every agent delete), it asks.
+      access: fence.WRITE,
+      annotations: {
+        title: "Delete document",
+        readOnlyHint: false,
+        destructiveHint: true,
+        openWorldHint: false,
+      },
+      description:
+        "Propose deleting a document. For you, this is ALWAYS a proposal the person reviews: 'proposed' is success, never retry it. Nothing is removed until they approve; then the document is hidden (soft delete) and kept 30 days, and they can undo it. Refused (`status: refused`, `code`, `error`): the body of a record, a view or a skill (delete that object instead: synap_delete_entity), a published document (unpublish it first), a Library item, or a document you may not edit. To change a document, synap_update_document. On an error, do not retry the same id: the error says why.",
+      input: z.object({
+        documentId: z
+          .string()
+          .describe(
+            "UUID of the document to delete (from synap_find or synap_get_document)."
+          ),
+        reasoning: z
+          .string()
+          .optional()
+          .describe(
+            "Why it should go, in the person's words, shown to the reviewer. One line."
+          ),
+      }),
+    }),
+    defineTool({
       name: "synap_request_upload",
       repeatable: "each upload of a same-named file needs its own URL",
       group: "data",
