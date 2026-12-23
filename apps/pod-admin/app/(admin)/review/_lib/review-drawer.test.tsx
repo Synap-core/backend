@@ -343,6 +343,13 @@ vi.mock("../../../../lib/trpc", async () => ({
     connectors: (
       await import("../../../_lib/connect/__tests__/trpc-double")
     ).connectorsTrpcDouble(() => state.connectors),
+    preferences: (
+      await import("../../../_lib/connect/__tests__/trpc-double")
+    ).codeHostTrpcDouble(
+      (
+        await import("../../../_lib/connect/__tests__/trpc-double")
+      ).codeHostDoubleState()
+    ),
     useUtils: () => ({}),
     proposals: {
       get: {

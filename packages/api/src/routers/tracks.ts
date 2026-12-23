@@ -47,6 +47,7 @@ import {
   MATCH_PLAYBOOKS_MAX_LIMIT,
 } from "./mcp/handlers/match-playbooks-compact.js";
 import { readTrackHistory } from "../services/tracks/track-history.js";
+import { previewGoalMove } from "../services/tracks/goal-move.js";
 import { goalRunsOf } from "../services/playbooks/workers.js";
 import type { GoalRunsRollup } from "@synap-core/types/workers/goal";
 import {
@@ -178,6 +179,22 @@ export const tracksRouter = router({
     }),
 
   /**
+   * The goal of ONE of the caller's own sessions: where it is filed, with the
+   * receipt to undo when the pod filed it, or the goals that name its playbook
+   * to choose from (`run-goal-filing.ts`).
+   */
+  ofSession: podProcedure
+    .input(z.object({ sessionId: z.string().uuid() }))
+    .query(async ({ ctx, input }) => {
+      const { readSessionGoalFiling } =
+        await import("../services/playbooks/run-goal-filing.js");
+      return readSessionGoalFiling({
+        sessionId: input.sessionId,
+        userId: ctx.userId,
+      });
+    }),
+
+  /**
    * Which playbooks can move ONE criterion of a goal, and how each would start
    * from it (`goal-criterion-playbooks.ts`): what the goal or its template
    * declares, then what the ONE matcher finds for the criterion's words.
@@ -242,6 +259,21 @@ export const tracksRouter = router({
       }
       return history;
     }),
+
+  /**
+   * What moving a goal to another project would change: the counts, what is
+   * cut, what stands in the way. Reads only.
+   */
+  movePreview: podProcedure
+    .input(z.object({ id: z.string().uuid(), toProjectId: z.string().uuid() }))
+    .query(({ ctx, input }) =>
+      previewGoalMove({
+        trackId: input.id,
+        toProjectId: input.toProjectId,
+        actor: actorOf(ctx),
+        keyWorkspaceId: ctx.keyWorkspaceId,
+      })
+    ),
 
   /**
    * Start a track on a project — a goal; the method (a project-scoped

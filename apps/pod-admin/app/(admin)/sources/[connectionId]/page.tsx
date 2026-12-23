@@ -2,8 +2,10 @@
 
 /**
  * `/sources/[id]`: ONE source. The id is a registry connection (the page of
- * `SourcePage`) or an inbound webhook source (`WebhookSourcePage`), told apart
- * by the `store` of its row in `connectors.sources` (slice U2). A read that
+ * `SourcePage`), an inbound webhook source (`WebhookSourcePage`) or the
+ * person's GitHub account (`GithubAccountPage`, `code_host:<installation>`,
+ * slice BE5), told apart by the `store` of its row in `connectors.sources`
+ * (slice U2). A read that
  * fails, or an id the list does not hold, falls to the connection page, which
  * has its own failed and not-yours answers. A connection that is only a key
  * has no sync rows for that page to read: `KeySourcePage` draws it from its
@@ -28,6 +30,7 @@ import { KeySourcePage } from "../_lib/key-source-page";
 import { SourcePage } from "../_lib/source-page";
 import { isKeySource } from "../_lib/source-page-model";
 import { WebhookSourcePage } from "../_lib/webhook-source-page";
+import { GithubAccountPage } from "../_lib/github-account-page";
 
 /** A malformed `%` in the address is an id like any other, never a crash. */
 function decodeId(raw: string): string {
@@ -61,7 +64,13 @@ function SourceRouteBody({ id }: { id: string }) {
   });
   const t = useT(WEBHOOK_SOURCE_CATALOGS);
   if (list.isLoading) return <PageFallback />;
-  if (list.isError) {
+  // A GitHub account whose store could not be read: a failed read, never
+  // the connection page's "not found" for an id it does not hold.
+  const codeHostUnread =
+    id.startsWith("code_host:") &&
+    !list.data?.sources.some((s) => s.id === id) &&
+    !!list.data?.unavailable.includes("code_host");
+  if (list.isError || codeHostUnread) {
     return (
       <PageShell width="wide">
         <ObjectPage
@@ -127,5 +136,16 @@ function SourceRouteBody({ id }: { id: string }) {
     );
   }
   if (row && isKeySource(row)) return <KeySourcePage row={row} />;
+  if (row?.store === "code_host") {
+    return (
+      <GithubAccountPage
+        row={row}
+        spaceName={
+          (spaces.data ?? []).find((s) => s.id === row.workspaceId)?.name ??
+          null
+        }
+      />
+    );
+  }
   return <SourcePage connectionId={id} />;
 }

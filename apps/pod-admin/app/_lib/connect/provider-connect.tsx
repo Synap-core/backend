@@ -44,7 +44,10 @@ import {
   connectWaitReducer,
   disconnectRefusalOf,
   disconnectableId,
+  codeHostConnectView,
+  codeHostStartRefusalOf,
   findProviderRow,
+  isCodeHostProvider,
   providerConnectView,
   startRefusalOf,
   type CardConnectionState,
@@ -159,11 +162,20 @@ export function useProviderConnect(
 ): ProviderConnect | null {
   const t = connectT();
   const utils = trpc.useUtils();
+  // GitHub is not a broker account: it connects through the Control Plane's
+  // verified code-host connection (`isCodeHostProvider`), so the broker's
+  // providers are not even read for it.
+  const codeHost = isCodeHostProvider(providerId);
   const providers = trpc.connectors.providers.useQuery(undefined, {
-    enabled: providerId !== null,
+    enabled: providerId !== null && !codeHost,
     retry: false,
     staleTime: 30_000,
   });
+  const codeHostRead = trpc.preferences.codeHostConnections.useQuery(
+    undefined,
+    { enabled: codeHost, retry: false, staleTime: 30_000 }
+  );
+  const codeHostStart = trpc.preferences.connectCodeHost.useMutation();
   const signIn = useStartSignIn();
   const disconnectCall = trpc.connectors.disconnect.useMutation();
   const [wait, dispatch] = useReducer(connectWaitReducer, CONNECT_WAIT_IDLE);
@@ -179,6 +191,9 @@ export function useProviderConnect(
   useEffect(() => {
     if (providers.error) redirectToLoginIfUnauthorized(providers.error);
   }, [providers.error]);
+  useEffect(() => {
+    if (codeHostRead.error) redirectToLoginIfUnauthorized(codeHostRead.error);
+  }, [codeHostRead.error]);
 
   // The wait: ask the pod to look for the new connection (the post-sign-in
   // refetch notices it), then re-read this provider. One tick at a time,
@@ -234,12 +249,20 @@ export function useProviderConnect(
     : providers.data
       ? { state: "read", answer: providers.data }
       : { state: "loading" };
-  const view = providerConnectView({
-    read,
-    providerId,
-    wait,
-    cardState: options.cardState ?? null,
-  });
+  const view = codeHost
+    ? codeHostConnectView(
+        codeHostRead.error
+          ? { state: "failed" }
+          : codeHostRead.data
+            ? { state: "read", connections: codeHostRead.data.connections }
+            : { state: "loading" }
+      )
+    : providerConnectView({
+        read,
+        providerId,
+        wait,
+        cardState: options.cardState ?? null,
+      });
   const connectionId = disconnectableId(view);
   // The row the pod lists for this service: its key is what the broker
   // starts a sign-in for (`gmail` asked, `google-mail` listed).
@@ -256,6 +279,28 @@ export function useProviderConnect(
     const baseline = reconnect ? view.connectionId : null;
     dispatch({ type: "start" });
     signInTab.current = null;
+    if (codeHost) {
+      // GitHub's authorize page, top-level: the Control Plane's confirm page
+      // brings the person back to pod admin (`/admin/code-host`).
+      codeHostStart.mutate(undefined, {
+        onSuccess: (res) => window.location.assign(res.authorizeUrl),
+        onError: (err) => {
+          dispatch({ type: "start_failed" });
+          if (redirectToLoginIfUnauthorized(err)) return;
+          const data = err.data as { code?: string; reasonCode?: unknown };
+          setStartError(
+            t(
+              codeHostStartRefusalOf(
+                data?.code,
+                typeof data?.reasonCode === "string" ? data.reasonCode : null
+              ),
+              { service }
+            )
+          );
+        },
+      });
+      return;
+    }
     signIn.start(
       {
         providerId: rowId,
@@ -330,7 +375,7 @@ export function useProviderConnect(
         onChange.current?.();
       }
     },
-    retry: () => void providers.refetch(),
+    retry: () => void (codeHost ? codeHostRead.refetch() : providers.refetch()),
     disconnect: {
       connectionId,
       confirming,
@@ -558,7 +603,14 @@ function SectionBody({
     case "not_connected":
       return (
         <>
-          <p className={WHY}>{t("notConnected.why", { service })}</p>
+          <p className={WHY}>
+            {t(
+              isCodeHostProvider(connect.providerId)
+                ? "codeHost.notConnected.why"
+                : "notConnected.why",
+              { service }
+            )}
+          </p>
           {button}
         </>
       );

@@ -52,6 +52,13 @@ vi.mock("../../../../lib/trpc", async () => {
       connectors: (
         await import("../../connect/__tests__/trpc-double")
       ).connectorsTrpcDouble(h.connectors),
+      preferences: (
+        await import("../../connect/__tests__/trpc-double")
+      ).codeHostTrpcDouble(
+        (
+          await import("../../connect/__tests__/trpc-double")
+        ).codeHostDoubleState()
+      ),
       capabilities: {
         containers: {
           get: query(

@@ -54,6 +54,7 @@ vi.mock("../../utils/chat-realtime-broadcast.js", () => ({
 
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { syncSpaceUpdateNotices } from "./space-update-notices.js";
+import { listInstalledPackages } from "./standing.js";
 
 const CP = "https://cp.example.test";
 process.env.CONTROL_PLANE_URL = CP;
@@ -225,6 +226,22 @@ describe("updates that wait on spaces", () => {
       refreshed: 1,
     });
     expect(await open()).toEqual(["1 space has an update waiting"]);
+  });
+
+  it("counts the spaces the Updates page offers, one with no recorded version included", async () => {
+    await space(randomUUID(), OTHER, "Not stamped", {
+      slug: "brand-library",
+      state: "active",
+      at,
+    });
+    await catalog("crm", "h-2");
+    await catalog("brand-library", "h-1");
+    await syncSpaceUpdateNotices();
+    const offered = (await listInstalledPackages()).filter(
+      (p) => p.kind === "workspace" && p.hasUpdate === true
+    );
+    expect(new Set(offered.flatMap((p) => p.workspaceIds)).size).toBe(2);
+    expect(await open()).toEqual(["2 spaces have an update waiting"]);
   });
 
   it("an admin who leaves is told no more, and a new one is told", async () => {
