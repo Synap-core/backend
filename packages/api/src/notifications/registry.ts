@@ -1470,6 +1470,22 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     ],
   },
   {
+    // An update of a space's template waits for its owner
+    // (`services/package-updates/space-update-notices.ts`): one per template
+    // and version, opened on its review page (`workspaceUrl`), dismissed once
+    // it no longer waits. A heads-up, not a headline ask: nothing is blocked.
+    type: "space.update_waiting",
+    category: "system",
+    label: "Space update waiting",
+    icon: "package",
+    priority: "normal",
+    titleTemplate: "An update waits for {{name}}",
+    bodyTemplate:
+      "See what the new version brings, and update when you are ready.",
+    defaultChannels: ["in_app"],
+    ttl: 0,
+  },
+  {
     // A resource on the pod's host or database crossed its alert threshold
     // (plan P3, G10; `services/pod-health/notify.ts`): memory, swap, memory
     // pressure, a disk, Postgres connections, or the host's readings stopped.

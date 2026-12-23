@@ -211,6 +211,10 @@ export async function applyWholeUpdateAsPerson(
       );
       if (reply.warning) warnings.push(reply.warning);
     }
+    // The owner was told it waits: that is settled now.
+    const { syncSpaceUpdateNotices } =
+      await import("./space-update-notices.js");
+    await syncSpaceUpdateNotices();
   } else if (pkg.kind === "capability") {
     const report = await reconcileCapabilitiesToTemplates({
       dryRun: false,

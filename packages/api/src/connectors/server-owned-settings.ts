@@ -21,6 +21,9 @@ export const SERVER_OWNED_WORKSPACE_SETTINGS_KEYS = [
   // `WorkspaceRepository.setExposurePolicy`; the repository's generic writers
   // strip it too (`withoutExposurePolicy`, @synap/database).
   "exposurePolicy",
+  // Which template updates the owner was told about. Written ONLY by
+  // `syncSpaceUpdateNotices` (services/package-updates); a client never sees it.
+  "updateNotices",
   // Homes A10 — what the space PRODUCES. ONE writer: the template install /
   // reconcile (`projectTemplateIntent` → `settings.intent`, @synap/database),
   // which writes through the repository, never this door. Clients DO read it
