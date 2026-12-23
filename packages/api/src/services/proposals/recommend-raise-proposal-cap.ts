@@ -229,20 +229,7 @@ async function requestRaiseProposalCapForAgentRow(
           description: `${agent.name ?? "An agent"} is blocked at its ${cap}-proposal limit (${pendingCount} pending) — raise it to ${proposedLimit}?`,
           agentUserId: agent.id,
         },
-    sideEffect: {
-      subjectId: proposal.id,
-      userId: agent.createdByUserId,
-      data: {
-        proposalStatus: "created",
-        targetType: "settings",
-        changeType: "settings.update",
-      },
-    },
-    onEmitError: (err) =>
-      logger.warn(
-        { err, proposalId: proposal.id, agentId: agent.id },
-        "recommend-raise-proposal-cap: emitSideEffects failed (non-fatal)"
-      ),
+    proposalId: proposal.id,
   });
 
   logger.info(

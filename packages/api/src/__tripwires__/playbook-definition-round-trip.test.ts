@@ -418,6 +418,10 @@ describe("playbook definition round trip — grants.yaml Grant Process", () => {
       // not a door: the template reconcile normalizes `desired` through the
       // package schema (covered by playbook-market-source.test.ts)
       "services/playbooks/playbook-market-source.ts",
+      // not a door: takes no definition in. It picks `goalTemplate` alone, to
+      // read back the text a started goal pinned (driven by
+      // services/tracks/__tests__/tracks.pglite.test.ts)
+      "services/tracks/goal-template.ts",
     ]);
     const found: string[] = [];
     const walk = (dir: string): void => {

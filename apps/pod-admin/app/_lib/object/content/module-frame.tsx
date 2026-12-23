@@ -123,6 +123,7 @@ import {
 import { useFrameRoom, type FrameRoomTarget } from "./use-frame-room";
 import { useFrameTurn, type FrameTurnTarget } from "./use-frame-turn";
 import { useFrameRoomEvents } from "./use-frame-room-events";
+import { FrameDictationSlot } from "./use-frame-dictation";
 import { usePresence } from "../../presence/presence-provider";
 import type { ProvePresence } from "../../presence/presence-model";
 import type { FrameRoomRelayEnd } from "./frame-room-relay";
@@ -1081,6 +1082,7 @@ export function ModuleFrame({
   failedContent,
   room,
   turn,
+  dictate = false,
   acts = false,
   proposed,
   review,
@@ -1145,6 +1147,13 @@ export function ModuleFrame({
    * go unanswered.
    */
   turn?: FrameTurnTarget | null;
+  /**
+   * The frame is lent the microphone (its cell declares `dictate`,
+   * `cellMayDictate`): the host records and transcribes, only the words
+   * cross (`use-frame-dictation`). Absent: its dictate messages go
+   * unanswered.
+   */
+  dictate?: boolean;
   /**
    * The frame may send a block's action (`act`): its installed cell declares
    * it (`cellMayAct`). Default false: every `act` is denied.
@@ -1591,6 +1600,14 @@ export function ModuleFrame({
       className="flex flex-col gap-2 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
       data-reads-wide={fill ? "" : undefined}
     >
+      {/* The microphone the host lends it (frame contract 57): a child that
+          runs the dictation hooks only for a cell that declares `dictate`, so
+          every other frame mounts none of them. */}
+      <FrameDictationSlot
+        enabled={dictate && !readOnly && !review}
+        frame={() => frameRef.current?.contentWindow ?? null}
+        active={live && status === "ready"}
+      />
       {look.sizeRow && (
         <div className="flex justify-end">
           <Button

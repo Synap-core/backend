@@ -74,6 +74,13 @@ export const FRAME_CHAT_SEND_OP = "chat.send" as const;
 export const FRAME_CHAT_MARK_READ_OP = "chat.markRead" as const;
 
 /**
+ * The op a cell declares (in its `writes`) to have the HOST record the
+ * microphone and hand it the transcript (frame contract 57,
+ * `frame-dictation.ts`: the messages and the rules). Audio never crosses.
+ */
+export const FRAME_DICTATE_OP = "dictate" as const;
+
+/**
  * The LIVE ops: declared like writes (`CellBridgeDeclaredWrite`), relayed by
  * the host, never sent through `synap:mutate`. The ceiling, like the read and
  * write tables: no op outside it is declared or answered.
@@ -82,6 +89,7 @@ export const CELL_BRIDGE_LIVE_OPS = {
   [FRAME_ROOM_OP]: {},
   [FRAME_CHAT_SEND_OP]: {},
   [FRAME_CHAT_MARK_READ_OP]: {},
+  [FRAME_DICTATE_OP]: {},
 } as const;
 
 export type CellBridgeLiveOp = keyof typeof CELL_BRIDGE_LIVE_OPS;
@@ -101,7 +109,7 @@ export function isCellBridgeLiveOp(op: unknown): op is CellBridgeLiveOp {
 
 /**
  * The only bundle source whose cells may declare a live op (`document.room`,
- * `chat.send`, `chat.markRead`).
+ * `chat.send`, `chat.markRead`, `dictate`).
  */
 export const FRAME_ROOM_SOURCE = "synap" as const;
 

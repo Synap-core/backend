@@ -85,6 +85,8 @@ import type {
   FocusSession,
 } from "@synap/database/schema";
 import {
+  collectPlaybookCriteria,
+  mergeCriteria,
   resolveStageCategory,
   type PlaybookStageCategory,
 } from "@synap/playbooks";
@@ -100,7 +102,16 @@ import {
   ProcessDeclarationError,
   readPlaybookProcess,
 } from "../schemas/playbook-process.js";
-import { sessionCriteriaSchema } from "../schemas/session-criteria.js";
+import {
+  goalCriterionKeysSchema,
+  sessionCriteriaSchema,
+} from "../schemas/session-criteria.js";
+import {
+  goalChecksDifferLine,
+  goalCriteriaNotCarriedLine,
+  openGoalCriteriaLine,
+  pickGoalCriteria,
+} from "../services/tracks/goal-run-criteria.js";
 import {
   foldScheduleInput,
   playbookScheduleInputSchema,
@@ -385,9 +396,16 @@ function alreadyRunningFields(
     session: FocusSession;
     run: PlaybookRun | null;
     reason: AlreadyRunningReason;
-  }
+  },
+  /** The goal criteria this call named: those the live run lacks are said. */
+  goalCriterionKeys?: string[]
 ) {
+  const goalCriteria = goalCriteriaNotCarriedLine(
+    goalCriterionKeys,
+    live.session.criteria
+  );
   return {
+    ...(goalCriteria ? { goalCriteria } : {}),
     run: live.run,
     session: live.session as FocusSession | null,
     reason: live.reason,
@@ -601,12 +619,20 @@ function foldScheduleOrRefuse(
 }
 
 /**
+ * This write is a pod start's own (a template or capability reconcile), with
+ * nobody accepting anything: its activator pass may start nothing. Set on the
+ * context by those passes only; no client can.
+ */
+const startPassOf = (ctx: unknown): { atStart?: true } =>
+  (ctx as { atStart?: boolean }).atStart === true ? { atStart: true } : {};
+
+/**
  * Converge a playbook's activator rules after its definition or status landed
  * — through the ONE non-fatal wrapper (`convergePlaybookActivatorsSafely`).
  */
 async function convergeActivatorsAfterWrite(
   playbookId: string,
-  actor: { userId: string; agentUserId?: string | null }
+  actor: { userId: string; agentUserId?: string | null; atStart?: true }
 ): Promise<void> {
   const { convergePlaybookActivatorsSafely } =
     await import("../services/playbooks/playbook-activators.js");
@@ -2645,6 +2671,7 @@ export const playbooksRouter = router({
         await convergeActivatorsAfterWrite(created.id, {
           userId: ctx.userId,
           agentUserId: input.agentUserId,
+          ...startPassOf(ctx),
         });
 
         // W6 Layer-2 context skill — persist the AI-generated "how to run this
@@ -3129,6 +3156,7 @@ export const playbooksRouter = router({
         await convergeActivatorsAfterWrite(updated.id, {
           userId: ctx.userId,
           agentUserId: input.agentUserId,
+          ...startPassOf(ctx),
         });
       }
 
@@ -3410,6 +3438,13 @@ export const playbooksRouter = router({
          * Needs `trackId`.
          */
         trackStage: z.string().min(1).max(120).optional(),
+        /**
+         * WHICH of that goal's criteria the run works on, by key: copied onto
+         * the run's session, never required there, so a pass counts for it
+         * (`goal-run-criteria.ts`). Needs `trackId`; an unknown key is refused
+         * with the goal's own.
+         */
+        goalCriterionKeys: goalCriterionKeysSchema.optional(),
         source: z.string().optional(),
         reasoning: z.string().optional(),
         /**
@@ -3704,7 +3739,11 @@ export const playbooksRouter = router({
           }
           const runnerOffer = await rememberRunChoice(runChoiceArgs);
           return {
-            ...alreadyRunningFields(playbook.name, live),
+            ...alreadyRunningFields(
+              playbook.name,
+              live,
+              input.goalCriterionKeys
+            ),
             status: "already_running" as const,
             ...(runnerOffer ? { runnerOffer } : {}),
           };
@@ -3776,15 +3815,31 @@ export const playbooksRouter = router({
           message: "trackStage needs trackId — a stage belongs to a goal.",
         });
       }
+      const goalKeys = input.goalCriterionKeys ?? [];
+      let goalCriteriaLine: string | undefined;
       if (input.trackId) {
-        filedProjectId = (
-          await resolveTrackFiling({
-            trackId: input.trackId,
-            projectId: input.projectId ?? null,
-            trackStage: input.trackStage ?? null,
-            actor: { userId: ctx.userId },
-          })
-        ).projectId;
+        const filed = await resolveTrackFiling({
+          trackId: input.trackId,
+          projectId: input.projectId ?? null,
+          trackStage: input.trackStage ?? null,
+          actor: { userId: ctx.userId },
+        });
+        filedProjectId = filed.projectId;
+        const carried = mergeCriteria(
+          pickGoalCriteria(filed.goal, goalKeys),
+          collectPlaybookCriteria(playbook)
+        );
+        // A key the playbook checks differently than the goal is said; an
+        // agent's run that names none is told which are open.
+        if (playbook.executor !== "generate") {
+          goalCriteriaLine =
+            goalChecksDifferLine(filed.goal, carried) ??
+            (input.agentUserId && !approvedReplay
+              ? await openGoalCriteriaLine(filed.goal, carried)
+              : undefined);
+        }
+      } else if (goalKeys.length > 0) {
+        pickGoalCriteria(null, goalKeys);
       } else if (input.projectId) {
         const visible = await loadVisibleProject(
           database,
@@ -3945,6 +4000,8 @@ export const playbooksRouter = router({
           ...(input.trackId && input.trackStage
             ? { trackStage: input.trackStage }
             : {}),
+          // The goal's criteria it works on — re-read by the replay.
+          ...(goalKeys.length > 0 ? { goalCriterionKeys: goalKeys } : {}),
           // A gated run keeps the goal + agent it was asked with.
           ...(input.goalOverride ? { goalOverride: input.goalOverride } : {}),
           ...(input.agentType ? { agentType: input.agentType } : {}),
@@ -3984,6 +4041,7 @@ export const playbooksRouter = router({
             "Playbook run proposed for review"
           ),
           proposalId: perm.proposalId,
+          ...(goalCriteriaLine ? { goalCriteria: goalCriteriaLine } : {}),
           ...(runnerOffer ? { runnerOffer } : {}),
         };
       }
@@ -4013,6 +4071,7 @@ export const playbooksRouter = router({
         ...(input.trackId && input.trackStage
           ? { trackStage: input.trackStage }
           : {}),
+        ...(goalKeys.length > 0 ? { goalCriterionKeys: goalKeys } : {}),
         ...(input.onMissingRequired
           ? { onMissingRequired: input.onMissingRequired }
           : {}),
@@ -4047,11 +4106,15 @@ export const playbooksRouter = router({
       // the answer — never "Playbook run started" with no run.
       if (started.alreadyRunning) {
         return {
-          ...alreadyRunningFields(playbook.name, {
-            session: started.session,
-            run: started.run,
-            reason: started.alreadyRunning.reason,
-          }),
+          ...alreadyRunningFields(
+            playbook.name,
+            {
+              session: started.session,
+              run: started.run,
+              reason: started.alreadyRunning.reason,
+            },
+            input.goalCriterionKeys
+          ),
           status: "already_running" as const,
           ...(runnerOffer ? { runnerOffer } : {}),
         };
@@ -4100,6 +4163,7 @@ export const playbooksRouter = router({
             (heldBecause ? ` ${PRE_APPROVAL_HELD_LINE[heldBecause]}` : "") +
             handedToLine(handedTo),
           proposalId: null as string | null,
+          ...(goalCriteriaLine ? { goalCriteria: goalCriteriaLine } : {}),
           ...(parentLink ? { parentLink } : {}),
           ...(handedTo ? { handedTo } : {}),
           ...(runnerOffer ? { runnerOffer } : {}),
@@ -4112,6 +4176,7 @@ export const playbooksRouter = router({
         status: "running" as const,
         message: "Playbook run started" + handedToLine(handedTo),
         proposalId: null as string | null,
+        ...(goalCriteriaLine ? { goalCriteria: goalCriteriaLine } : {}),
         ...(parentLink ? { parentLink } : {}),
         ...(handedTo ? { handedTo } : {}),
         ...(runnerOffer ? { runnerOffer } : {}),

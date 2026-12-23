@@ -29,6 +29,7 @@ import {
   type TrackView,
 } from "../../../services/tracks/tracks-service.js";
 import { pickTrackGoalInput } from "../../../services/tracks/goal-content.js";
+import { openGoalCriteriaLine } from "../../../services/tracks/goal-run-criteria.js";
 import {
   pickGoalPlacementInput,
   readGoalPlacements,
@@ -510,7 +511,21 @@ export const trackHandlers = {
         actor: actorOf(ctx),
       });
       const domainNote = stageDomainFallbackNote(result.domainFallback);
-      return domainNote ? { ...result, domainNote } : result;
+      // This door names no goal criterion: the open ones are said, and how.
+      const goal = await getTrack(trackId, actorOf(ctx)).catch(() => null);
+      const open = await openGoalCriteriaLine(
+        goal,
+        "session" in result ? result.session?.criteria : undefined
+      );
+      return {
+        ...result,
+        ...(domainNote ? { domainNote } : {}),
+        ...(open
+          ? {
+              goalCriteria: `This tool cannot name a goal criterion at the start. ${open}`,
+            }
+          : {}),
+      };
     });
   },
 } satisfies McpHandlerMap;

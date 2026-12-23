@@ -24,6 +24,7 @@ import {
 } from "@synap/database";
 import { edgeViewOf, type EdgeView } from "@synap-core/types/connections";
 import { workspaceLensWhere } from "../../utils/user-visible-where.js";
+import { dropHiddenProjectEnds } from "./links-service.js";
 
 export interface ReadEdgeViewsInput {
   userId: string;
@@ -66,7 +67,8 @@ export async function readEdgeViews(
       )
     )
     .orderBy(links.createdAt);
-  return rows.map((row) => edgeViewOf(row));
+  const seen = await dropHiddenProjectEnds(input.userId, rows);
+  return seen.map((row) => edgeViewOf(row));
 }
 
 /**

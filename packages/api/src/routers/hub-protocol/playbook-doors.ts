@@ -275,6 +275,8 @@ export async function runPlaybookDoor(
     trackId?: string;
     /** The stage of that track (0274); absent ⇒ its current stage. */
     trackStage?: string;
+    /** Which of that goal's criteria the run works on (`playbooks.run`, checked there). */
+    goalCriterionKeys?: string[];
     /**
      * Hand the run to this agent (`RunPlaybookInput.handToAgentId`). Refused
      * by name by `playbooks.run` when nobody could take it; never a fallback.
@@ -429,6 +431,9 @@ export async function runPlaybookDoor(
     ...(input.trackId ? { trackId: input.trackId } : {}),
     ...(input.trackId && input.trackStage
       ? { trackStage: input.trackStage }
+      : {}),
+    ...(input.goalCriterionKeys?.length
+      ? { goalCriterionKeys: input.goalCriterionKeys }
       : {}),
     ...(input.handToAgentId ? { handToAgentId: input.handToAgentId } : {}),
     ...(input.role ? { role: input.role } : {}),

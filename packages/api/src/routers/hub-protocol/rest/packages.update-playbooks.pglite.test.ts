@@ -31,6 +31,8 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
   converged: [] as string[],
+  /** Passes that ran as a pod start: they compile nothing new. */
+  atStart: [] as string[],
   materialize: null as null | ((...a: unknown[]) => unknown),
 }));
 
@@ -125,8 +127,11 @@ vi.mock("../../../utils/split-brain-service.js", () => ({
 }));
 vi.mock("@synap/events", () => ({ emitSideEffects: async () => {} }));
 vi.mock("../../../services/playbooks/playbook-activators.js", () => ({
-  convergePlaybookActivatorsSafely: async (i: { playbookId: string }) => {
-    h.converged.push(i.playbookId);
+  convergePlaybookActivatorsSafely: async (i: {
+    playbookId: string;
+    atStart?: boolean;
+  }) => {
+    (i.atStart ? h.atStart : h.converged).push(i.playbookId);
   },
 }));
 
@@ -137,6 +142,7 @@ import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import { registerPackagesRoutes } from "./packages.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 import {
+  planPlaybookReconcile,
   projectPlaybookDefinition,
   stampPlaybookMarketSource,
 } from "../../../services/playbooks/playbook-market-source.js";
@@ -236,6 +242,12 @@ async function insertInstalled(
   return id;
 }
 
+async function fullRow(id: string): Promise<Record<string, unknown>> {
+  const { db, eq, playbooks } = await import("@synap/database");
+  const [row] = await db.select().from(playbooks).where(eq(playbooks.id, id));
+  return row as unknown as Record<string, unknown>;
+}
+
 async function rowsByName(): Promise<
   Map<string, Array<Record<string, unknown>>>
 > {
@@ -313,6 +325,35 @@ describe("a template update reaches an existing space's playbooks", () => {
     expect(report.missing).toEqual(["Win a deal"]);
     expect(report.ownerArchived).toEqual(["Old review"]);
     expect(playbookReportConverged(report)).toBe(false);
+  });
+
+  it("a pod start leaves the playbook whose trigger the template added, compiles nothing, and keeps the update offered", async () => {
+    h.converged = [];
+    h.atStart = [];
+    const before = (await rowsByName()).get("Qualify a lead");
+    const report = await reconcileWorkspacePlaybooksToTemplate({
+      workspaceId: WS,
+      userId: OWNER,
+      templatePlaybooks: V2_PLAYBOOKS,
+      packageSlug: SLUG,
+      packageVersion: "h-v2",
+      installedAt: new Date().toISOString(),
+    });
+    expect(
+      report.results.find((r) => r.name === "Qualify a lead")
+    ).toMatchObject({ kind: "held", applied: [], held: ["activators"] });
+    expect(playbookReportConverged({ ...report, missing: [] })).toBe(false);
+    expect((await rowsByName()).get("Qualify a lead")).toEqual(before);
+    expect(h.converged).toEqual([]);
+    // The update a person sees names it (`previewSpaceTemplateUpdate`).
+    const plan = planPlaybookReconcile({
+      row: await fullRow(ids.qualify),
+      templateElement: V2_PLAYBOOKS[0],
+      packageSlug: SLUG,
+      packageVersion: "h-v2",
+      installedAt: "2026-12-23T00:00:00.000Z",
+    });
+    expect(plan.applied).toContain("subjectProfile");
   });
 
   it("POST /packages/apply on an UNCHANGED space creates the added playbook, converges the reworked one, keeps the owner's edit and archive", async () => {
@@ -411,5 +452,67 @@ describe("a template update reaches an existing space's playbooks", () => {
     const rows = await rowsByName();
     expect(rows.get("Win a deal")).toHaveLength(1);
     expect(rows.get("Old review")).toHaveLength(1);
+  });
+
+  it("a pod start that writes a playbook through `playbooks.update` still starts nothing", async () => {
+    const def = {
+      name: "No trigger",
+      goalTemplate: "Work",
+      subjectProfile: { profileSlug: "deal" },
+    };
+    const id = await insertInstalled(def);
+    h.converged = [];
+    h.atStart = [];
+    const report = await reconcileWorkspacePlaybooksToTemplate({
+      workspaceId: WS,
+      userId: OWNER,
+      templatePlaybooks: [
+        {
+          ...def,
+          subjectProfile: { profileSlug: "deal", statusProperty: "dealStage" },
+        },
+      ],
+      packageSlug: SLUG,
+      packageVersion: "h-v2",
+      installedAt: new Date().toISOString(),
+    });
+    expect(report.failed).toEqual([]);
+    expect(report.results[0]).toMatchObject({
+      kind: "updated",
+      applied: ["subjectProfile"],
+    });
+    expect(h.atStart).toEqual([id]);
+    expect(h.converged).toEqual([]);
+  });
+
+  it("a link declared before the playbook it follows is compiled once that one is installed", async () => {
+    h.converged = [];
+    const res = await buildApp().request("/packages/apply", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        _meta: { slug: SLUG, version: "h-v3" },
+        workspaceName: "CRM",
+        profiles: [{ slug: "deal", displayName: "Deal" }],
+        playbooks: [
+          {
+            name: "After the call",
+            goalTemplate: "Follow up",
+            subjectProfile: { profileSlug: "deal" },
+            activators: [
+              { on: "run_ended", playbook: "The call", mode: "run" },
+            ],
+          },
+          { name: "The call", goalTemplate: "Call" },
+        ],
+      }),
+    });
+    expect(res.status, await res.clone().text()).toBe(201);
+    const rows = await rowsByName();
+    const after = rows.get("After the call")![0]!.id as string;
+    const call = rows.get("The call")![0]!.id as string;
+    expect(h.converged.lastIndexOf(after)).toBeGreaterThan(
+      h.converged.indexOf(call)
+    );
   });
 });

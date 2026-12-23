@@ -23,6 +23,11 @@ export const needsYouItems = pgTable(
     kind: text("kind").notNull(),
     /** Rows sharing it are one item in the headline (`distinctKeyOf`). */
     groupKey: text("group_key"),
+    /**
+     * A cause shared across sessions (0569). `distinctKeyOf` prefers it over
+     * the group. Nullable: most items have none.
+     */
+    causeKey: text("cause_key"),
     sessionId: uuid("session_id"),
     workspaceId: text("workspace_id"),
     projectId: uuid("project_id"),
@@ -59,6 +64,9 @@ export const needsYouItems = pgTable(
     openGroupIdx: index("idx_needs_you_items_open_group")
       .on(t.userId, t.groupKey)
       .where(sql`${t.settledAt} IS NULL`),
+    openCauseIdx: index("idx_needs_you_items_open_cause")
+      .on(t.userId, t.causeKey)
+      .where(sql`${t.settledAt} IS NULL AND ${t.causeKey} IS NOT NULL`),
   })
 );
 

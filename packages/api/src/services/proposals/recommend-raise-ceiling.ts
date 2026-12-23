@@ -276,20 +276,7 @@ async function recommendRaiseCeilingForAgent(
           description: `Raise daily write ceiling ${currentLimit}→${proposedLimit} (at ceiling ${atCeilingDays.length}/${LOOKBACK_DAYS} days)`,
           agentUserId: agent.id,
         },
-    sideEffect: {
-      subjectId: proposal.id,
-      userId: agent.createdByUserId,
-      data: {
-        proposalStatus: "created",
-        targetType: "governance",
-        changeType: "governance.raise_ceiling",
-      },
-    },
-    onEmitError: (err) =>
-      logger.warn(
-        { err, proposalId: proposal.id, agentId: agent.id },
-        "recommend-raise-ceiling: emitSideEffects failed (non-fatal)"
-      ),
+    proposalId: proposal.id,
   });
 
   logger.info(

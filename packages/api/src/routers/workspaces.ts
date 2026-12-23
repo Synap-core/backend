@@ -225,6 +225,7 @@ const coreProcedures = {
             id: workspaceId,
             name: input.name,
             ownerId: ctx.userId,
+            ...(input.description ? { description: input.description } : {}),
             settings,
           },
           ctx.userId
@@ -775,6 +776,9 @@ const coreProcedures = {
     .mutation(async ({ input, ctx }) => {
       const gateOpts = {
         userId: ctx.userId,
+        // Named here too, not only by the request (`getActingAgentUserId`):
+        // an agent's start page is always judged as the agent's.
+        agentUserId: ctx.agentUserId ?? undefined,
         workspaceId: input.workspaceId,
         subjectType: "workspace" as const,
         action: "update" as const,

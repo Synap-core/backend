@@ -23363,6 +23363,10 @@
                                         "outputKey": {
                                           "type": "string",
                                           "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+                                        },
+                                        "fromGoal": {
+                                          "type": "string",
+                                          "format": "uuid"
                                         }
                                       },
                                       "required": ["key", "statement", "check"],
@@ -24782,6 +24786,10 @@
                                   "outputKey": {
                                     "type": "string",
                                     "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+                                  },
+                                  "fromGoal": {
+                                    "type": "string",
+                                    "format": "uuid"
                                   }
                                 },
                                 "required": ["key", "statement", "check"],
@@ -29329,6 +29337,10 @@
                                         "outputKey": {
                                           "type": "string",
                                           "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+                                        },
+                                        "fromGoal": {
+                                          "type": "string",
+                                          "format": "uuid"
                                         }
                                       },
                                       "required": ["key", "statement", "check"],
@@ -30748,6 +30760,10 @@
                                   "outputKey": {
                                     "type": "string",
                                     "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+                                  },
+                                  "fromGoal": {
+                                    "type": "string",
+                                    "format": "uuid"
                                   }
                                 },
                                 "required": ["key", "statement", "check"],
@@ -37599,7 +37615,8 @@
                               "outputKey": {
                                 "type": "string",
                                 "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
-                              }
+                              },
+                              "fromGoal": { "type": "string", "format": "uuid" }
                             },
                             "required": ["key", "statement", "check"],
                             "additionalProperties": false
@@ -39072,7 +39089,8 @@
                         "outputKey": {
                           "type": "string",
                           "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
-                        }
+                        },
+                        "fromGoal": { "type": "string", "format": "uuid" }
                       },
                       "required": ["key", "statement", "check"],
                       "additionalProperties": false
@@ -40044,6 +40062,16 @@
                     "minLength": 1,
                     "maxLength": 120,
                     "description": "The stage of that track the run is filed at. Omit for its current stage. Needs trackId."
+                  },
+                  "goalCriterionKeys": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                    },
+                    "maxItems": 12,
+                    "description": "Keys of that goal's criteria the run works on: copied onto its session, never required there, so a pass counts for the goal (a claim its judge decides, unless someone else's measured check passed the goal's own). Needs trackId; an unknown key is refused with the valid ones."
                   },
                   "handToAgentId": {
                     "type": "string",
@@ -48614,6 +48642,15 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 120
+                  },
+                  "goalCriterionKeys": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                    },
+                    "maxItems": 12
                   },
                   "userId": { "type": "string", "minLength": 1 },
                   "title": { "type": "string", "maxLength": 200 },
@@ -57410,7 +57447,8 @@
                         "outputKey": {
                           "type": "string",
                           "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
-                        }
+                        },
+                        "fromGoal": { "type": "string", "format": "uuid" }
                       },
                       "required": ["key", "statement", "check"],
                       "additionalProperties": false
@@ -57431,6 +57469,15 @@
                     "type": ["string", "null"],
                     "minLength": 1,
                     "maxLength": 120
+                  },
+                  "goalCriterionKeys": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                    },
+                    "maxItems": 12
                   },
                   "agentUserId": { "type": "string", "format": "uuid" },
                   "reasoning": { "type": "string" }
@@ -63034,7 +63081,8 @@
                         },
                         "required": ["source", "error"]
                       }
-                    }
+                    },
+                    "homeHidden": { "type": "boolean", "enum": [true] }
                   },
                   "required": ["rows", "unavailable"]
                 }

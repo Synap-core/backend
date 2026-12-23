@@ -1512,8 +1512,9 @@ export function playbookOutputKinds(p: Record<string, unknown>): string[] {
 /**
  * The `surfaces.of` answer: the surfaces one object carries, without their
  * address (a page knows no pod URL; it opens an object by kind and id) or the
- * store that answered. A store that could not be read stays listed: it is
- * not "nothing there".
+ * store that answered. A store that could not be read stays listed, and
+ * `homeHidden` says a Home is set that the reader cannot open: neither is
+ * "nothing there".
  */
 export function surfacesOfAnswer(answer: unknown): {
   rows: Array<{
@@ -1528,6 +1529,7 @@ export function surfacesOfAnswer(answer: unknown): {
     readOnly: boolean;
   }>;
   unavailable: Array<{ source: string; error: string }>;
+  homeHidden?: true;
 } {
   const rows = listOf(answer, "rows", "The object's surfaces");
   const unavailable = recordOf(answer).unavailable;
@@ -1555,6 +1557,9 @@ export function surfacesOfAnswer(answer: unknown): {
           error: textOrNull(u.error, 280) ?? "",
         }))
       : [],
+    ...(recordOf(answer).homeHidden === true
+      ? { homeHidden: true as const }
+      : {}),
   };
 }
 

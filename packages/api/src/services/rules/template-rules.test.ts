@@ -148,6 +148,7 @@ describe("templateRulesConverged — what withholds the template stamp", () => {
     conflict: true, // the owner's edit wins; reported, not pending
     deleted_by_owner: true,
     offered: true, // remembered from an earlier pass (no proposalId)
+    held: false, // a pod start left it for the update a person accepts
     denied: false,
     failed: false,
   };
