@@ -283,4 +283,41 @@ describe("composeOntoBaseWorkspace — overlay seeds adopt, never duplicate", ()
     await install(ws);
     expect(await counts()).toEqual(afterFirst);
   });
+
+  it("a seed a person renamed is recognised by the installer's mark, not its title: no second copy; a deleted one stays gone", async () => {
+    await q(`delete from relations where user_id = $1`, [U]);
+    await q(`delete from entities where user_id = $1`, [U]);
+    const ws = await newWorkspace();
+    await install(ws);
+    const afterFirst = await counts();
+
+    // A person renames one seed and deletes another (a rename too).
+    const rows = await q<{ id: string; title: string }>(
+      `select id, title from entities where user_id = $1 order by title`,
+      [U]
+    );
+    const [renamed, deleted] = [rows.rows[0]!, rows.rows[1]!];
+    await q(`update entities set title = $2 where id = $1`, [
+      renamed.id,
+      "Our own wording of this question",
+    ]);
+    await q(
+      `update entities set title = $2, deleted_at = now() where id = $1`,
+      [deleted.id, "Dropped and reworded"]
+    );
+
+    const again = await install(ws);
+    expect(again.seeds?.errors).toEqual([]);
+    expect(again.seeds?.entitiesCreated).toBe(0);
+    expect(await counts()).toEqual(afterFirst);
+    const titles = await q<{ title: string }>(
+      `select title from entities where user_id = $1 and deleted_at is null`,
+      [U]
+    );
+    expect(titles.rows.map((r) => r.title)).toContain(
+      "Our own wording of this question"
+    );
+    expect(titles.rows.map((r) => r.title)).not.toContain(renamed.title);
+    expect(titles.rows.map((r) => r.title)).not.toContain(deleted.title);
+  });
 });
