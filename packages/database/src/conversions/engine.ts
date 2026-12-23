@@ -2041,80 +2041,21 @@ async function applyDedupeRelationDefs(
 }
 
 /**
- * The seeds a template wrote itself that nobody has touched since: the rows
- * `reconcileEntityScope` with `seedsOnly` may move without asking. ONE
- * predicate, read by the apply and by its dry run, so the count a person is
- * shown and the rows moved cannot differ. `e` is the entity, `p` its kind.
- *
- * Untouched means all of:
- *  - the onboarding scaffold marker and a system author (what the template
- *    installer stamps; a person's record never has both);
- *  - no fact about it but its creation (an edit, a status move, a delete leave
- *    an event), and `updated_at` still at its creation;
- *  - no comment (a message linked to it), no proposal naming it, no role on it;
- *  - every link on it is to another untouched seed of the same space, written
- *    within minutes of the seeds themselves (the installer's own edges): any
- *    other link, a project filing, a person's reference, is a thing that
- *    depends on where the record is, so the record stays and is asked about.
+ * A template's OWN seed record: the onboarding scaffold marker AND a system
+ * author (what the installer stamps; a person's record never carries both).
+ * It sits in its space on purpose, so a team answers it there; the clean-up
+ * that re-nulls a space stamp must neither count it nor touch it, edited or
+ * not (a team's answers must not bring the question back). Records people
+ * made stay in scope. One fragment for the apply and its dry run.
  */
-function untouchedSeedWhere(s: Sql) {
-  // read-guard: one indexed probe (idx_events_subject) per scaffold seed, only the few rows the cheap marker tests leave, in a boot conversion that is ledgered once; "never edited" is the absence of any event, so no time floor can apply
-  return s`
-    e.workspace_id IS NOT NULL
-    AND e.deleted_at IS NULL
-    AND e.system_data ->> 'onboardingScaffold' = 'true'
-    AND e.created_by_kind = 'system'
-    AND e.updated_at <= e.created_at + interval '5 seconds'
-    AND NOT EXISTS (
-      SELECT 1 FROM events ev
-      WHERE ev.subject_id = e.id::text AND ev.type NOT LIKE '%.create.%'
-    )
-    AND NOT EXISTS (
-      SELECT 1 FROM message_links ml
-      WHERE ml.target_type = 'entity' AND ml.target_id = e.id
-    )
-    AND NOT EXISTS (
-      SELECT 1 FROM proposals pr
-      WHERE pr.target_type = 'entity' AND pr.target_id = e.id::text
-    )
-    AND NOT EXISTS (
-      SELECT 1 FROM entity_facets f
-      WHERE f.entity_id = e.id AND f.deleted_at IS NULL
-    )
-    AND NOT EXISTS (
-      SELECT 1 FROM relations r
-      LEFT JOIN entities o
-        ON o.id = CASE WHEN r.source_entity_id = e.id
-                       THEN r.target_entity_id ELSE r.source_entity_id END
-      WHERE (r.source_entity_id = e.id OR r.target_entity_id = e.id)
-        AND NOT (
-          o.id IS NOT NULL
-          AND o.system_data ->> 'onboardingScaffold' = 'true'
-          AND (o.workspace_id = e.workspace_id OR o.home_workspace_id = e.workspace_id)
-          AND r.created_at <= GREATEST(e.created_at, o.created_at) + interval '5 minutes'
-        )
-    )
-  `;
+function notTemplateSeed(s: Sql) {
+  return s`NOT (COALESCE(e.system_data ->> 'onboardingScaffold', '') = 'true' AND e.created_by_kind IS NOT DISTINCT FROM 'system')`;
 }
 
 async function applyReconcileEntityScope(
   tx: Sql,
   op: ReconcileEntityScopeOp
 ): Promise<OpCounts> {
-  if (op.seedsOnly) {
-    // The create door's placement for a pod-wide record filed from a space:
-    // lens NULL, HOME the space it sits in, so the same people read it.
-    const res = await tx`
-      UPDATE entities e
-      SET home_workspace_id = e.workspace_id, workspace_id = NULL, updated_at = now()
-      FROM profiles p
-      WHERE e.profile_id = p.id AND p.entity_scope = 'pod'
-        AND (${op.slug ?? null}::text IS NULL OR p.slug = ${op.slug ?? null}::text)
-        AND ${untouchedSeedWhere(tx)}
-    `;
-    const moved = res.count ?? 0;
-    return moved > 0 ? { entitiesRescoped: moved } : {};
-  }
   // Pod→NULL only: an entity on a pod-scope profile that still carries a stamped
   // workspace_id gets it re-nulled. Optional slug narrows to one kind.
   const res = op.slug
@@ -2125,6 +2066,7 @@ async function applyReconcileEntityScope(
         WHERE e.profile_id = p.id AND p.entity_scope = 'pod'
           AND p.slug = ${op.slug}
           AND e.workspace_id IS NOT NULL AND e.deleted_at IS NULL
+          AND ${notTemplateSeed(tx)}
       `
     : await tx`
         UPDATE entities e
@@ -2132,6 +2074,7 @@ async function applyReconcileEntityScope(
         FROM profiles p
         WHERE e.profile_id = p.id AND p.entity_scope = 'pod'
           AND e.workspace_id IS NOT NULL AND e.deleted_at IS NULL
+          AND ${notTemplateSeed(tx)}
       `;
   const n = res.count ?? 0;
   return n > 0 ? { entitiesRescoped: n } : {};
@@ -3292,27 +3235,19 @@ export async function computeCounts(
       };
     }
     case "reconcileEntityScope": {
-      if (op.seedsOnly) {
-        const seeds = await sql<Array<{ n: number }>>`
-          SELECT COUNT(*)::int AS n FROM entities e
-          JOIN profiles p ON p.id = e.profile_id AND p.entity_scope = 'pod'
-          WHERE (${op.slug ?? null}::text IS NULL OR p.slug = ${op.slug ?? null}::text)
-            AND ${untouchedSeedWhere(sql)}
-        `;
-        const moved = seeds[0]?.n ?? 0;
-        return moved > 0 ? { entitiesRescoped: moved } : {};
-      }
       const r = op.slug
         ? await sql<Array<{ n: number }>>`
             SELECT COUNT(*)::int AS n FROM entities e
             JOIN profiles p ON p.id = e.profile_id AND p.entity_scope = 'pod'
               AND p.slug = ${op.slug}
             WHERE e.workspace_id IS NOT NULL AND e.deleted_at IS NULL
+              AND ${notTemplateSeed(sql)}
           `
         : await sql<Array<{ n: number }>>`
             SELECT COUNT(*)::int AS n FROM entities e
             JOIN profiles p ON p.id = e.profile_id AND p.entity_scope = 'pod'
             WHERE e.workspace_id IS NOT NULL AND e.deleted_at IS NULL
+              AND ${notTemplateSeed(sql)}
           `;
       const n = r[0]?.n ?? 0;
       return n > 0 ? { entitiesRescoped: n } : {};

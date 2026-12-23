@@ -400,33 +400,6 @@ export function resolveEntityHomeWorkspaceId(input: {
 }
 
 /**
- * Where a template's SEED record lands in the space it is installed into: the
- * create door's own two rules, composed, never a third. `resolveKindWritePin`
- * says whether the kind pins to the space (workspace-scope kind) or lands
- * pod-wide (pod-scope kind); `resolveEntityHomeWorkspaceId` says a pod-wide row
- * is filed FOR the space, so exactly that space's members read it. A pod-wide
- * kind is never stamped with the space as its lens: the pod would then ask a
- * person to agree to correct records it wrote itself.
- *
- * `entityScope` comes from the one resolver of a kind's scope
- * (`ProfileResolutionService.getEntityScope`).
- */
-export function seedPlacementIn(
-  entityScope: string | null | undefined,
-  spaceId: string
-): { workspaceId: string | null; homeWorkspaceId: string | null } {
-  const pin = resolveKindWritePin({ entityScope, routedWorkspaceId: spaceId });
-  const workspaceId = pin.targetWorkspaceId ?? null;
-  return {
-    workspaceId,
-    homeWorkspaceId: resolveEntityHomeWorkspaceId({
-      workspaceId,
-      ambientWorkspaceId: spaceId,
-    }),
-  };
-}
-
-/**
  * Entity-create read-back of the persisted HOME (I3, the twin of
  * `resolveMaterializedEntityWorkspaceId`): the create door stores
  * `resolvedHomeWorkspaceId` beside `resolvedWorkspaceId`, so a proposal-gated

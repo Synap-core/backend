@@ -279,21 +279,6 @@ describe("composeOntoBaseWorkspace — overlay seeds adopt, never duplicate", ()
     expect(first.seeds?.entitiesCreated).toBe(9);
     const afterFirst = await counts();
     expect(afterFirst.entities - before.entities).toBe(9);
-    // `question` is a pod-wide kind: the nine seeds sit pod-wide, filed for the
-    // space (what the create door does), never stamped with it. A stamped one is
-    // what made a new pod ask a person to agree to correct it.
-    const placed = await q<{ w: string | null; h: string | null }>(
-      `select workspace_id as w, home_workspace_id as h from entities where user_id = $1 and type = 'question'`,
-      [U]
-    );
-    expect(placed.rows).toHaveLength(9);
-    for (const r of placed.rows) expect(r).toEqual({ w: null, h: ws });
-    // The seeded edges join pod-wide endpoints: pod-wide edges too.
-    const edgeWs = await q<{ w: string | null }>(
-      `select distinct workspace_id as w from relations where user_id = $1`,
-      [U]
-    );
-    expect(edgeWs.rows).toEqual([{ w: null }]);
 
     await install(ws);
     expect(await counts()).toEqual(afterFirst);

@@ -46,8 +46,6 @@ import {
   EntityRepository,
   RelationRepository,
   ProfileRepository,
-  ProfileResolutionService,
-  seedPlacementIn,
   ONBOARDING_SCAFFOLD_SYSTEM_DATA,
   seedRefAliasIndex,
 } from "@synap/database";
@@ -168,7 +166,6 @@ export async function applyDefinitionSeeds(opts: {
   const deletedRefs = new Set<string>();
 
   const entityRepo = new EntityRepository(database, eventRepo);
-  const scopes = new ProfileResolutionService(database as never);
   for (const s of seeds) {
     const key = seedKey(s);
     const refKey = s.refKey ?? key;
@@ -194,19 +191,13 @@ export async function applyDefinitionSeeds(opts: {
         continue;
       }
       try {
-        // Where the create door would put it: a pod-wide kind lands pod-wide,
-        // filed for this space; only a workspace-scope kind is stamped with it.
-        const placement = seedPlacementIn(
-          await scopes.getEntityScope(s.profileSlug, workspaceId),
-          workspaceId
-        );
         const created = await entityRepo.create(
           {
             profileId,
             title: s.title,
             properties: s.properties,
             systemData: ONBOARDING_SCAFFOLD_SYSTEM_DATA,
-            ...placement,
+            workspaceId,
             userId,
             createdByKind: "system",
             skipValidation: true,
@@ -214,12 +205,12 @@ export async function applyDefinitionSeeds(opts: {
           userId
         );
         id = created.id;
-        endpointWs.set(id, placement.workspaceId);
+        endpointWs.set(id, workspaceId);
         byKey.set(key, {
           id,
           type: s.profileSlug,
           title: s.title,
-          workspaceId: placement.workspaceId,
+          workspaceId,
           deletedAt: null,
         });
         result.entitiesCreated++;

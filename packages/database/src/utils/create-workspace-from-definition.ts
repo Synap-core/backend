@@ -10,9 +10,7 @@
  */
 
 import { getDb, sql } from "../client-pg.js";
-import { and, eq, isNull, or, sql as drizzleSql } from "drizzle-orm";
-import { ProfileResolutionService } from "../services/profile-resolution-service.js";
-import { seedPlacementIn } from "../services/workspace-resolution-service.js";
+import { eq, sql as drizzleSql } from "drizzle-orm";
 import { EventRepository } from "../repositories/event-repository.js";
 import { WorkspaceRepository } from "../repositories/workspace-repository.js";
 import { WorkspaceMemberRepository } from "../repositories/workspace-member-repository.js";
@@ -1904,7 +1902,6 @@ export async function createWorkspaceFromDefinition(
 
   // 9. Create seed entities
   const entityRepo = new EntityRepository(dbConn, eventRepo);
-  const seedScopeService = new ProfileResolutionService(dbConn);
   const entityRefMap: Record<string, string> = {};
   // The ONE ref ladder (refKey | kind:title | unique bare title) — shared with
   // `applyDefinitionSeeds`, so a template's bare-title edges land on a fresh
@@ -1929,16 +1926,8 @@ export async function createWorkspaceFromDefinition(
     // unique per seed set — so find-or-create on that key makes resume a no-op
     // for what already exists. A brand-new workspace has no entities yet, so
     // this never false-reuses on a first install.
-    // A seed of a pod-wide kind sits pod-wide, filed for this space.
     const existingSeed = await dbConn.query.entities.findMany({
-      where: or(
-        eq(entities.workspaceId, workspaceId),
-        and(
-          isNull(entities.workspaceId),
-          eq(entities.homeWorkspaceId, workspaceId),
-          eq(entities.userId, userId)
-        )
-      ),
+      where: eq(entities.workspaceId, workspaceId),
     });
     const seedByKey: Record<
       string,
@@ -1963,13 +1952,7 @@ export async function createWorkspaceFromDefinition(
               profileSlug: entity.profileSlug,
               title: entity.title,
               properties: entity.properties,
-              ...seedPlacementIn(
-                await seedScopeService.getEntityScope(
-                  entity.profileSlug,
-                  workspaceId
-                ),
-                workspaceId
-              ),
+              workspaceId,
               userId,
               // Template examples are scaffolding, not evidence that the user
               // reached value. A dedicated system-data marker distinguishes
