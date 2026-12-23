@@ -128,6 +128,8 @@ export interface ServiceCard {
   workspaceNames: string[];
   /** The caller owns at least one of its connections. */
   mine: boolean;
+  /** How many different members own its connections (0 = unknown). */
+  owners: number;
   /** Its newest arrival (ISO); null = nothing has arrived. */
   lastArrival: string | null;
   /** Its service page; an address opens its one connection's own page. */
@@ -181,6 +183,9 @@ export function buildServiceCards(input: {
         .map((w) => input.spaceNames.get(w))
         .filter((n): n is string => !!n),
       mine: s.connections.some((c) => input.mineIds.has(c.id)),
+      owners: new Set(
+        s.connections.map((c) => c.ownerUserId).filter((o): o is string => !!o)
+      ).size,
       lastArrival: arrivals.at(-1) ?? null,
       href: (own && connectionDoor(own)) || serviceHref(s.key),
     };
@@ -194,6 +199,26 @@ export function sortCards(cards: readonly ServiceCard[]): ServiceCard[] {
   return [...cards].sort(
     (a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name)
   );
+}
+
+/** Rows drawn before "Show all" (rules/page-grammar: a list is capped). */
+export const LIST_CAP = 12;
+
+export function capCards<T>(cards: readonly T[], showAll: boolean): T[] {
+  return showAll ? [...cards] : cards.slice(0, LIST_CAP);
+}
+
+/**
+ * The quiet mark of a row in the "Everyone's" lens: whose it is. `null` when
+ * the lens is the caller's own (every row is theirs, saying so is noise).
+ */
+export function ownerMark(
+  card: Pick<ServiceCard, "mine" | "owners">,
+  whose: Whose
+): { key: "card.mine" | "card.notMine" } | { key: "card.members"; n: number } | null {
+  if (whose !== "everyone") return null;
+  if (card.owners > 1) return { key: "card.members", n: card.owners };
+  return { key: card.mine ? "card.mine" : "card.notMine" };
 }
 
 /** A row that asks something of the person (the header's "needs you"). */

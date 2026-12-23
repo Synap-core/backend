@@ -13,9 +13,16 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Button, addToast } from "@heroui/react";
+import {
+  Button,
+  Dropdown,
+  DropdownItem,
+  DropdownMenu,
+  DropdownTrigger,
+  addToast,
+} from "@heroui/react";
 import { resolveServiceName } from "@synap-core/types/service-marks";
-import { AlertTriangle, CheckCircle2, Plug } from "lucide-react";
+import { AlertTriangle, CheckCircle2, MoreHorizontal, Plug } from "lucide-react";
 import { trpc } from "../../../../lib/trpc";
 import { navHref, navLabel } from "../../../../lib/console-nav";
 import {
@@ -29,11 +36,13 @@ import { ObjectPage } from "../../../_lib/object/object-page";
 import { ServiceMark } from "../../../_lib/object/service-mark";
 import { PageFallback, PageShell } from "../../components/page-header";
 import { ResourceRowError } from "../../components/resource-row";
+import { ConfirmModal } from "../../components/confirm-modal";
 import { SectionCard } from "../../components/section-card";
 import { StopNote } from "../../components/stop-note";
 import { useConsoleRole } from "../../components/side-nav-role";
 import { SOURCE_CATALOGS } from "./copy";
 import { SERVICE_PAGE_CATALOGS } from "./service-page-copy";
+import type { Crumb } from "./service-page-model";
 import { SOURCE_LIST_CATALOGS } from "./source-list-copy";
 import {
   lastTestLine,
@@ -48,8 +57,11 @@ import { toneOfState, type CardState } from "./source-list-model";
 export function FeedSourcePage({
   id,
   state,
+  serviceCrumb,
 }: {
   id: string;
+  /** The service step of the breadcrumb; null = it names no service. */
+  serviceCrumb: Crumb | null;
   /** Its state from the `connectors.sources` row. */
   state: CardState;
 }) {
@@ -68,6 +80,7 @@ export function FeedSourcePage({
     staleTime: 60_000,
     retry: false,
   });
+  const [removing, setRemoving] = useState(false);
   const [outcome, setOutcome] = useState<TestOutcome | null>(null);
   useEffect(() => setOutcome(null), [id]);
 
@@ -88,16 +101,19 @@ export function FeedSourcePage({
   });
   const remove = trpc.sourceConfigs.delete.useMutation({
     onSuccess: () => {
+      setRemoving(false);
       addToast({ title: tPage("feed.removed"), color: "default" });
       refresh();
       router.push(navHref("sources"));
     },
-    onError: (err) =>
+    onError: (err) => {
+      setRemoving(false);
       addToast({
         title: tPage("feed.removeFailed"),
         description: readableError(err.message),
         color: "danger",
-      }),
+      });
+    },
   });
 
   const row = ((configs.data ?? []) as SourceConfigRow[]).find(
@@ -153,7 +169,37 @@ export function FeedSourcePage({
             kind: toneOfState(state),
             label: tList(`state.${state}`),
           },
-          breadcrumb: [...crumbs, { label: row.name }],
+          overflow: (
+            <Dropdown placement="bottom-end">
+              <DropdownTrigger>
+                <Button
+                  isIconOnly
+                  size="sm"
+                  variant="light"
+                  radius="md"
+                  aria-label={tPage("feed.more")}
+                  title={tPage("feed.more")}
+                >
+                  <MoreHorizontal className="h-4 w-4" aria-hidden />
+                </Button>
+              </DropdownTrigger>
+              <DropdownMenu aria-label={tPage("feed.more")}>
+                <DropdownItem
+                  key="remove"
+                  className="text-danger"
+                  color="danger"
+                  onPress={() => setRemoving(true)}
+                >
+                  {tPage("feed.remove")}
+                </DropdownItem>
+              </DropdownMenu>
+            </Dropdown>
+          ),
+          breadcrumb: [
+            ...crumbs,
+            ...(serviceCrumb ? [serviceCrumb] : []),
+            { label: row.name },
+          ],
         }}
         facts={[
           {
@@ -175,19 +221,16 @@ export function FeedSourcePage({
             : []),
         ]}
         advanced={{ ids: [{ label: t("fact.id"), value: row.id }] }}
-        danger={[
-          {
-            key: "remove",
-            label: tPage("feed.remove"),
-            description: tPage("feed.removeConsequence"),
-            consequence: tPage("feed.removeConsequence"),
-            confirmLabel: tPage("feed.removeConfirm"),
-            confirmColor: "danger",
-            isPending: remove.isPending,
-            onConfirm: () => remove.mutateAsync({ id: row.id }),
-          },
-        ]}
       >
+        <ConfirmModal
+          isOpen={removing}
+          onClose={() => setRemoving(false)}
+          onConfirm={() => remove.mutate({ id: row.id })}
+          title={tPage("feed.removeTitle", { name: row.name })}
+          consequence={tPage("feed.removeConsequence")}
+          confirmLabel={tPage("feed.removeConfirm")}
+          isPending={remove.isPending}
+        />
         {row.description ? (
           <p className="text-[12.5px] leading-relaxed text-foreground/65">
             {row.description}

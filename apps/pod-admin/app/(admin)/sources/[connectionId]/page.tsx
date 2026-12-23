@@ -34,6 +34,7 @@ import { isKeySource } from "../_lib/source-page-model";
 import { WebhookSourcePage } from "../_lib/webhook-source-page";
 import { GithubAccountPage } from "../_lib/github-account-page";
 import { FeedSourcePage } from "../_lib/feed-source-page";
+import { serviceCrumbOf } from "../_lib/service-page-model";
 
 /** A malformed `%` in the address is an id like any other, never a crash. */
 function decodeId(raw: string): string {
@@ -127,10 +128,12 @@ function SourceRouteBody({ id }: { id: string }) {
       </PageShell>
     );
   }
+  const serviceCrumb = serviceCrumbOf(list.data, id);
   if (row?.store === "webhook_subscription") {
     return (
       <WebhookSourcePage
         row={row}
+        serviceCrumb={serviceCrumb}
         spaceName={
           (spaces.data ?? []).find((s) => s.id === row.workspaceId)?.name ??
           null
@@ -139,13 +142,18 @@ function SourceRouteBody({ id }: { id: string }) {
     );
   }
   if (row?.store === "source_config") {
-    return <FeedSourcePage id={row.id} state={row.state} />;
+    return <FeedSourcePage
+        id={row.id}
+        state={row.state}
+        serviceCrumb={serviceCrumb}
+      />;
   }
-  if (row && isKeySource(row)) return <KeySourcePage row={row} />;
+  if (row && isKeySource(row)) return <KeySourcePage row={row} serviceCrumb={serviceCrumb} />;
   if (row?.store === "code_host") {
     return (
       <GithubAccountPage
         row={row}
+        serviceCrumb={serviceCrumb}
         spaceName={
           (spaces.data ?? []).find((s) => s.id === row.workspaceId)?.name ??
           null
@@ -153,5 +161,5 @@ function SourceRouteBody({ id }: { id: string }) {
       />
     );
   }
-  return <SourcePage connectionId={id} />;
+  return <SourcePage connectionId={id} serviceCrumb={serviceCrumb} />;
 }

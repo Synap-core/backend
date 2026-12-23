@@ -28,7 +28,7 @@ import {
   PauseCircle,
   XCircle,
 } from "lucide-react";
-import { useEffect, useMemo, type ComponentType, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import {
   resolveObjectIdentity,
   resolveObjectNoun,
@@ -62,7 +62,10 @@ import { SOURCE_LIST_CATALOGS } from "./source-list-copy";
 import {
   CARD_STATES,
   RAW_KIND,
+  LIST_CAP,
   buildServiceCards,
+  capCards,
+  ownerMark,
   filterCards,
   filterValues,
   needsYou,
@@ -181,7 +184,7 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
   }, [focus, focusKey, replaceParams]);
   useFocusRow({ ready, attribute: "data-source-card" });
   const attention = cards.filter(needsYou).length;
-  const moving = cards.filter((c) => c.state === "needs_moving").length;
+  const [showAll, setShowAll] = useState(false);
   const retry = () => {
     if (mine.isError) void mine.refetch();
     if (whose === "everyone" && all.isError) void all.refetch();
@@ -221,12 +224,6 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
                   {t("page.needs", { m: attention })}
                 </>
               )}
-              {moving > 0 && (
-                <>
-                  <span aria-hidden> · </span>
-                  {t("page.moving", { k: moving })}
-                </>
-              )}
             </span>
           ) : undefined
         }
@@ -243,15 +240,17 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
         }
       />
 
-      {ready && cards.length > 0 && (
+      {ready && (cards.length > 0 || isAdmin) && (
         <FilterRow
           search={
-            <ListSearch
-              value={search.input}
-              onChange={search.setInput}
-              label={t("search.label")}
-              className=""
-            />
+            cards.length > 0 ? (
+              <ListSearch
+                value={search.input}
+                onChange={search.setInput}
+                label={t("search.label")}
+                className=""
+              />
+            ) : undefined
           }
           filters={
             <>
@@ -272,7 +271,7 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
                   ]}
                 />
               )}
-              {kindOptions.length > 0 && (
+              {cards.length > 0 && kindOptions.length > 0 && (
                 <FilterChip
                   label={t("filter.kind")}
                   allLabel={t("filter.kindAll")}
@@ -281,14 +280,16 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
                   options={kindOptions}
                 />
               )}
-              <FilterChip
-                label={t("filter.state")}
-                allLabel={t("filter.stateAll")}
-                param="state"
-                value={state}
-                options={stateOptions}
-              />
-              {spaceOptions.length > 0 && (
+              {cards.length > 0 && (
+                <FilterChip
+                  label={t("filter.state")}
+                  allLabel={t("filter.stateAll")}
+                  param="state"
+                  value={state}
+                  options={stateOptions}
+                />
+              )}
+              {cards.length > 0 && spaceOptions.length > 0 && (
                 <FilterChip
                   label={t("filter.space")}
                   allLabel={t("filter.spaceAll")}
@@ -327,7 +328,7 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
           onRetry={() => void read.refetch()}
         />
       ) : cards.length === 0 ? (
-        <Invitation />
+        <Invitation whose={whose} />
       ) : shown.length === 0 ? (
         <div className="flex flex-col items-center gap-2 px-3 py-8 text-center">
           <p className="text-[12.5px] text-foreground/65">
@@ -351,13 +352,27 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
           </Button>
         </div>
       ) : (
-        <ul aria-label={t("list.label")} className="flex flex-col gap-2">
-          {shown.map((card) => (
-            <li key={card.key}>
-              <ServiceRow card={card} />
-            </li>
-          ))}
-        </ul>
+        <>
+          <ul aria-label={t("list.label")} className="flex flex-col gap-2">
+            {capCards(shown, showAll || !!focus).map((card) => (
+              <li key={card.key}>
+                <ServiceRow card={card} whose={whose} />
+              </li>
+            ))}
+          </ul>
+          {!showAll && !focus && shown.length > LIST_CAP && (
+            <Button
+              size="sm"
+              variant="flat"
+              radius="md"
+              className="mt-3"
+              data-show-all=""
+              onPress={() => setShowAll(true)}
+            >
+              {t("showAll", { n: shown.length })}
+            </Button>
+          )}
+        </>
       )}
 
       {footer && <div className="mt-8">{footer}</div>}
@@ -366,18 +381,19 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
 }
 
 /** The empty list: an invitation; the filled button is the header's. */
-function Invitation() {
+function Invitation({ whose }: { whose: Whose }) {
   const t = useT(SOURCE_LIST_CATALOGS);
+  const own = whose === "mine";
   return (
     <div
       data-sources-empty=""
       className="flex flex-col items-center gap-2 px-3 py-10 text-center"
     >
       <p className="text-[14px] font-medium text-foreground">
-        {t("empty.title")}
+        {t(own ? "empty.mine.title" : "empty.title")}
       </p>
       <p className="max-w-md text-[12.5px] text-foreground/65">
-        {t("empty.body")}
+        {t(own ? "empty.mine.body" : "empty.body")}
       </p>
       <Button
         as={Link}
@@ -397,8 +413,9 @@ function Invitation() {
  * connections, how many there are and the last arrival. Its connections are
  * on its page, never here.
  */
-function ServiceRow({ card }: { card: ServiceCard }) {
+function ServiceRow({ card, whose }: { card: ServiceCard; whose: Whose }) {
   const t = useT(SOURCE_LIST_CATALOGS);
+  const owner = ownerMark(card, whose);
   const arrival = card.lastArrival
     ? t("card.lastArrival", { when: formatRelative(card.lastArrival) })
     : t("card.noArrival");
@@ -414,9 +431,16 @@ function ServiceRow({ card }: { card: ServiceCard }) {
           <span className="truncate text-[13.5px] font-medium text-foreground">
             {card.name}
           </span>
-          {card.kind === "service" && (
+          {card.kind === "service" && card.connectionCount > 1 && (
             <span className="truncate text-[12px] text-foreground/65">
               {t("card.connections", { n: card.connectionCount })}
+            </span>
+          )}
+          {owner && (
+            <span className="shrink-0 text-[12px] text-foreground/65">
+              {owner.key === "card.members"
+                ? t(owner.key, { n: owner.n })
+                : t(owner.key)}
             </span>
           )}
         </span>

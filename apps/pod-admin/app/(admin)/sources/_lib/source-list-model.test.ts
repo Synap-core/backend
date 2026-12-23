@@ -3,7 +3,10 @@ import { catalogProblems } from "@synap-core/types/i18n";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
+  LIST_CAP,
   buildServiceCards,
+  capCards,
+  ownerMark,
   filterCards,
   filterValues,
   needsYou,
@@ -16,6 +19,7 @@ import {
   type ServiceInput,
 } from "./source-list-model";
 import { SOURCE_LIST_CATALOGS } from "./source-list-copy";
+import { GOAL_ATTENTION_GROUP_LABELS } from "@synap-core/types/vocabulary";
 
 /** A connection of `connectors.sources` → `services[]`, as the server returns it. */
 const conn = (over: Partial<ConnectionInput>): ConnectionInput => ({
@@ -378,5 +382,59 @@ describe("the list draws services, and the Show control is ONE chip for admins",
     expect(src.lastIndexOf("{isAdmin && (", chip)).toBeGreaterThan(chip - 400);
     expect(src).toContain('param="whose"');
     expect(src).not.toContain("SegmentedChoice");
+  });
+});
+
+describe("list caps, owner marks and state words", () => {
+  it("draws LIST_CAP rows until Show all is asked for", () => {
+    const rows = Array.from({ length: LIST_CAP + 5 }, (_, i) => i);
+    expect(capCards(rows, false)).toHaveLength(LIST_CAP);
+    expect(capCards(rows, true)).toHaveLength(LIST_CAP + 5);
+  });
+  it("marks whose a row is only in the Everyone's lens", () => {
+    expect(ownerMark({ mine: true, owners: 1 }, "mine")).toBeNull();
+    expect(ownerMark({ mine: true, owners: 1 }, "everyone")).toEqual({
+      key: "card.mine",
+    });
+    expect(ownerMark({ mine: false, owners: 1 }, "everyone")).toEqual({
+      key: "card.notMine",
+    });
+    expect(ownerMark({ mine: true, owners: 3 }, "everyone")).toEqual({
+      key: "card.members",
+      n: 3,
+    });
+  });
+  it("counts the members that own a service's connections", () => {
+    const [card] = buildServiceCards({
+      services: [
+        {
+          key: "google",
+          kind: "service",
+          provider: "google",
+          name: "Google",
+          state: "live",
+          connections: [
+            conn({ id: "a", ownerUserId: "u1" }),
+            conn({ id: "b", ownerUserId: "u2" }),
+            conn({ id: "c", ownerUserId: "u2" }),
+          ],
+        },
+      ],
+      mineIds: new Set(["a"]),
+      spaceNames: new Map(),
+    });
+    expect(card!.owners).toBe(2);
+    expect(card!.mine).toBe(true);
+  });
+  it("English state words come from the vocabulary; French agrees with the header", () => {
+    const en = SOURCE_LIST_CATALOGS.en;
+    expect(en["state.needs_you"]).toBe(GOAL_ATTENTION_GROUP_LABELS.needs_you);
+    expect(en["state.failing"]).toBe(GOAL_ATTENTION_GROUP_LABELS.failing);
+    expect(SOURCE_LIST_CATALOGS.fr["state.needs_you"]).toBe("Vous attend");
+  });
+  it("keeps no dead copy keys", () => {
+    for (const k of ["card.poller", "page.moving"]) {
+      expect(k in SOURCE_LIST_CATALOGS.en).toBe(false);
+    }
   });
 });

@@ -36,14 +36,14 @@ import {
   repositoryCount,
 } from "./github-account-model";
 import { IntakeChip } from "./sources-list";
-import { SERVICE_PAGE_CATALOGS } from "./service-page-copy";
+import { SERVICE_PAGE_CATALOGS, type en as pageEn } from "./service-page-copy";
 import {
   addConnectionHref,
   connectionRows,
   findService,
   type ConnectionRow,
 } from "./service-page-model";
-import { SOURCE_LIST_CATALOGS, type en as listEn } from "./source-list-copy";
+import { SOURCE_LIST_CATALOGS } from "./source-list-copy";
 import { toneOfState, type ServiceInput } from "./source-list-model";
 
 export function ServicePage({ serviceKey }: { serviceKey: string }) {
@@ -72,7 +72,9 @@ export function ServicePage({ serviceKey }: { serviceKey: string }) {
     () =>
       entry
         ? connectionRows(entry, {
-            isAdmin,
+            // Whose a row is can only be told from a `mine` read that answered:
+            // a failed one hides the marks, never calls every row another's.
+            isAdmin: isAdmin && !!mine.data,
             mineIds: new Set(
               (mine.data?.services ?? []).flatMap((e) =>
                 e.connections.map((c) => c.id)
@@ -224,7 +226,7 @@ function ConnectionRowView({
 }) {
   const t = useT(SERVICE_PAGE_CATALOGS);
   const tList = useT(SOURCE_LIST_CATALOGS);
-  const binding = bindingLine(row, repositories, tList);
+  const binding = bindingLine(row, repositories, t);
   const body = (
     <>
       <ServiceMark service={row.provider} size={20} decorative />
@@ -282,13 +284,13 @@ function ConnectionRowView({
 function bindingLine(
   row: ConnectionRow,
   repositories: number | "all" | null,
-  t: TFunction<typeof listEn>
+  t: TFunction<typeof pageEn>
 ): string | null {
   if (row.kind !== "githubAccount") return null;
   const msg = codeHostBindingMessage(repositories);
-  // No count known: the kind's word already says "GitHub account".
+  // No count known: say nothing (the kind's word says "GitHub account").
   if (msg.key === "card.codeHost") return null;
   return msg.key === "card.codeHostRepos"
-    ? t(msg.key, { n: msg.n })
-    : t(msg.key);
+    ? t("repos.n", { n: msg.n })
+    : t("repos.all");
 }

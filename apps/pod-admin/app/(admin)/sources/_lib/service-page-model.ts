@@ -11,6 +11,7 @@
 
 import {
   connectionDoor,
+  serviceHref,
   toneOfState,
   type CardState,
   type ConnectionInput,
@@ -75,8 +76,42 @@ export function serviceKeyOfConnection(
   );
 }
 
+/** A breadcrumb step: a label, and a door when it is not the page itself. */
+export interface Crumb {
+  label: string;
+  href?: string;
+}
+
+/**
+ * The "Sources › {service}" middle step of a connection page's breadcrumb:
+ * the service that holds this connection, when it has a service page (an
+ * address that names no service has none, so its crumb is null).
+ */
+export function serviceCrumbOf(
+  data:
+    | {
+        services: readonly ServiceInput[];
+        sources: readonly { id: string; connectionIds?: readonly string[] }[];
+      }
+    | undefined,
+  id: string
+): Crumb | null {
+  if (!data) return null;
+  const key = serviceKeyOfConnection(data.services, data.sources, id);
+  const entry = key ? findService(data.services, key) : null;
+  return entry && entry.kind === "service"
+    ? { label: entry.name, href: serviceHref(entry.key) }
+    : null;
+}
+
 function kindWord(c: ConnectionInput): ConnectionKindWord {
   return c.store === "code_host" ? "githubAccount" : c.kind;
+}
+
+function accountHintOf(c: ConnectionInput): string | null {
+  const hint = c.accountHint?.trim();
+  if (!hint) return null;
+  return hint.toLowerCase() === c.name.trim().toLowerCase() ? null : hint;
 }
 
 export function connectionRows(
@@ -88,7 +123,8 @@ export function connectionRows(
     provider: c.provider,
     kind: kindWord(c),
     name: c.name,
-    accountHint: c.accountHint,
+    // Null renders as nothing, never an id; the same word as the name is said once.
+    accountHint: accountHintOf(c),
     owner: viewer.isAdmin
       ? viewer.mineIds.has(c.id)
         ? "mine"

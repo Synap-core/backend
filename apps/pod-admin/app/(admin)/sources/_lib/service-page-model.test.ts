@@ -6,6 +6,7 @@ import {
   addConnectionHref,
   connectionRows,
   findService,
+  serviceCrumbOf,
   serviceKeyOfConnection,
 } from "./service-page-model";
 import { SERVICE_PAGE_CATALOGS } from "./service-page-copy";
@@ -189,5 +190,43 @@ describe("the words", () => {
       src.indexOf('t("notFound.title")')
     );
     expect(src).toContain("unavailable.length");
+  });
+});
+
+describe("the breadcrumb names the service, and an account label of null draws nothing", () => {
+  it("Sources › service › name: the crumb of a connection is its service page", () => {
+    const data = {
+      services: [google],
+      sources: [{ id: "acct" }],
+    };
+    expect(serviceCrumbOf(data, "acct")).toEqual({
+      label: "Google",
+      href: "/sources/service/google",
+    });
+    expect(serviceCrumbOf(data, "nope")).toBeNull();
+    expect(serviceCrumbOf(undefined, "acct")).toBeNull();
+  });
+  it("an address that names no service has no service step", () => {
+    const address: ServiceInput = {
+      ...google,
+      key: "address:x",
+      kind: "address",
+      connections: [conn({ id: "x" })],
+    };
+    expect(
+      serviceCrumbOf({ services: [address], sources: [{ id: "x" }] }, "x")
+    ).toBeNull();
+  });
+  it("null, blank or repeated labels are nothing, never an id", () => {
+    const entry: ServiceInput = {
+      ...google,
+      connections: [
+        conn({ id: "a", accountHint: null }),
+        conn({ id: "b", accountHint: "  " }),
+        conn({ id: "c", name: "octo", accountHint: "Octo" }),
+      ],
+    };
+    const out = connectionRows(entry, { isAdmin: false, mineIds: new Set() });
+    expect(out.map((r) => r.accountHint)).toEqual([null, null, null]);
   });
 });
