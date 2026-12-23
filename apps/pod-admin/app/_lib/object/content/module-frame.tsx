@@ -101,6 +101,7 @@ import {
   type FrameRead,
   type FrameSurface,
 } from "./frame-read-door";
+import { heldPagesFilter, notePageStart } from "./page-starts";
 import { useFrameLinkDoor } from "./frame-link-door";
 import { useFrameHotkeyDoor, useFrameHotkeys } from "./frame-hotkey-door";
 import { useFrameModuleDoor } from "./frame-module-door";
@@ -282,6 +283,14 @@ export function createModuleFrameHost(options: {
    */
   pageInit?: CellFramePageInit | null;
   /**
+   * The HTML pages this browser does not start by itself on a board, and
+   * where the board's notes of a page's start go (`page-starts.ts`).
+   */
+  pageStarts?: {
+    held: () => Record<string, unknown>;
+    note: (meta: unknown) => void;
+  };
+  /**
    * What the frame is about (frame contract v3): its fields ride `synap:init`
    * and answer `SynapWidget.context()`. A failed read answers its error;
    * absent: the frame has no context.
@@ -323,6 +332,11 @@ export function createModuleFrameHost(options: {
     },
     init: (): Omit<CellFrameInitContext, "sdkVersion"> => {
       const narrow = options.narrow?.();
+      const about: Pick<CellFrameInitContext, "filters"> = options.context
+        ?.value
+        ? surfaceContextInitFields(options.context.value)
+        : hostFiltersOf(identity);
+      const held = options.pageStarts?.held() ?? {};
       return {
         workspaceId: lens.workspaceId ?? "",
         workspaceScope,
@@ -335,9 +349,10 @@ export function createModuleFrameHost(options: {
         // The context carries the host's filters (`withHostFilters`). A frame
         // with no anchor has no context: its filters ride alone, or a cell
         // that reads only them (the room's `channelId`) opens on nothing.
-        ...(options.context?.value
-          ? surfaceContextInitFields(options.context.value)
-          : hostFiltersOf(identity)),
+        ...about,
+        ...(Object.keys(held).length > 0
+          ? { filters: { ...about.filters, ...held } }
+          : {}),
         ...(options.proposed ? { proposed: options.proposed } : {}),
         ...(options.pageInit ?? {}),
       };
@@ -389,6 +404,7 @@ export function createModuleFrameHost(options: {
         }),
     on: {
       status: options.onStatus,
+      contextUpdate: options.pageStarts?.note,
       resize: options.onResize,
     },
   });
@@ -1367,6 +1383,10 @@ export function ModuleFrame({
       theme: () => themeRef.current,
       locale: () => localeRef.current,
       narrow: () => narrowRef.current,
+      pageStarts: {
+        held: () => heldPagesFilter(),
+        note: (meta) => notePageStart(meta),
+      },
       context: {
         value: frameContext.state === "ready" ? frameContext.context : null,
         answer: frameContextAnswer(frameContext),
