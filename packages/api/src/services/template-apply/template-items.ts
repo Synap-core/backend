@@ -39,6 +39,7 @@ import {
   judgeTemplateAutomation,
   type DeclaredAutomation,
 } from "../automations/template-automation-row.js";
+import { readMovedSchedules } from "../automations/moved-schedules.js";
 import { dispatchOwed, oweEvent } from "@synap/events";
 import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates";
 
@@ -73,6 +74,8 @@ export interface LeftItem {
   rowId?: string;
   /** One thing a state says: what it says here. */
   now?: string;
+  /** What a yes writes on the record under its key. */
+  answer?: string;
   /** They were asked before and left it. */
   declined: boolean;
 }
@@ -88,8 +91,10 @@ async function readLeftItems(
   workspaceId: string,
   packageSlug: string | undefined,
   definition: TemplateNamesSource,
-  automations: readonly DeclaredAutomation[],
-  playbooks: readonly unknown[] | undefined
+  body: Pick<
+    Parameters<typeof readTemplateItems>[0],
+    "playbooks" | "automations" | "rules"
+  >
 ): Promise<
   Pick<TemplateItems, "left" | "settled"> & { declined: Set<string> }
 > {
@@ -113,15 +118,15 @@ async function readLeftItems(
   const items = report.items ?? { held: {}, added: {}, left: {}, views: [] };
   const declined = new Set(readTemplateState(ws.settings)?.declinedItems);
   const idOf = (key: string) => templateItemChoiceId(workspaceId, key);
-  const here = { ...items.held, ...items.added };
+  const here: Record<string, string> = { ...items.held, ...items.added };
   const rowOf = new Map<string, string>();
-  for (const automation of automations) {
+  for (const automation of body.automations ?? []) {
     const key = templateItemKey.automation(automation);
     const { row, verdict } = await judgeTemplateAutomation({
       workspaceId,
       packageSlug,
       automation,
-      playbooks,
+      playbooks: body.playbooks,
     });
     if (verdict === "theirs" || verdict === "runs-theirs") continue;
     if (["create", "replace", "same"].includes(verdict)) here[key] = "";
@@ -133,16 +138,34 @@ async function readLeftItems(
       if (row) rowOf.set(key, row.id);
     }
   }
+  for (const m of await readMovedSchedules({
+    workspaceId,
+    packageSlug,
+    ...body,
+  }))
+    if (m.edited) {
+      items.left[m.key] = { why: m.edited, label: m.label };
+      rowOf.set(m.key, m.automationId);
+    } else here[m.key] = "";
+  for (const { key, asks } of await readAutomationEdits(
+    { workspaceId, packageSlug, userId: ws.ownerId },
+    body
+  ))
+    if (asks) items.left[key] = { why: "edited", ...asks };
+    else here[key] = "";
   return {
-    left: Object.entries(items.left).map(([key, { why, label, now }]) => ({
-      id: idOf(key),
-      key,
-      why,
-      label,
-      declined: declined.has(idOf(key)),
-      ...(rowOf.has(key) ? { rowId: rowOf.get(key) } : {}),
-      ...(now ? { now } : {}),
-    })),
+    left: Object.entries(items.left).map(
+      ([key, { why, label, now, answer }]) => ({
+        id: idOf(key),
+        key,
+        why,
+        label,
+        declined: declined.has(idOf(key)),
+        ...(rowOf.has(key) ? { rowId: rowOf.get(key) } : {}),
+        ...(now ? { now } : {}),
+        ...(answer ? { answer } : {}),
+      })
+    ),
     // A state that is there has its label too, once a yes took it.
     settled: Object.keys(here).flatMap((key) =>
       key.startsWith("state:")
@@ -153,22 +176,79 @@ async function readLeftItems(
   };
 }
 
+/**
+ * The template's rules and playbooks whose automation a person changed or
+ * deleted, and the template now says otherwise (`asks`); without, there is
+ * nothing to ask. Each read by the rule its applier runs.
+ */
+async function readAutomationEdits(
+  at: { workspaceId: string; packageSlug: string; userId: string },
+  body: Pick<Parameters<typeof readTemplateItems>[0], "playbooks" | "rules">
+): Promise<Array<{ key: string; asks?: { label: string; answer: string } }>> {
+  const out: Awaited<ReturnType<typeof readAutomationEdits>> = [];
+  if (body.rules?.length) {
+    const { applyTemplateRules } = await import("../rules/template-rules.js");
+    for (const { key, asks } of await applyTemplateRules({
+      workspaceId: at.workspaceId,
+      userId: at.userId,
+      templateSlug: at.packageSlug,
+      rules: body.rules,
+      dryRun: true,
+    }))
+      out.push({
+        key: templateItemKey.rule(key),
+        ...(asks
+          ? {
+              asks: {
+                label:
+                  asks.was === asks.says
+                    ? `Rule "${asks.says}"`
+                    : `Rule "${asks.was}" becomes "${asks.says}"`,
+                answer: asks.answer,
+              },
+            }
+          : {}),
+      });
+  }
+  if (body.playbooks?.length) {
+    const { findTemplatePlaybookRow, withSureFormerNames } =
+      await import("../playbooks/template-playbook-names.js");
+    const { planInstalledPlaybook } =
+      await import("../playbooks/template-triggers.js");
+    for (const element of await withSureFormerNames([...body.playbooks])) {
+      const row = await findTemplatePlaybookRow({ ...at, element });
+      if (!row) continue;
+      const { asks } = await planInstalledPlaybook({
+        row: row as unknown as Record<string, unknown>,
+        templateElement: element,
+        packageSlug: at.packageSlug,
+        packageVersion: null,
+      });
+      out.push({
+        key: templateItemKey.trigger((element as { name: string }).name),
+        ...(asks ? { asks } : {}),
+      });
+    }
+  }
+  return out;
+}
+
 export async function readTemplateItems(input: {
   workspaceId: string;
   packageSlug: string | undefined;
   /** Layer 1's definition: the space's name, its kinds and views. */
   definition: TemplateNamesSource;
-  /** Layer 2's playbooks, capabilities and automations. */
+  /** Layer 2's playbooks, capabilities, automations and rules. */
   playbooks: readonly unknown[] | undefined;
   capabilities: readonly unknown[] | undefined;
   automations: readonly DeclaredAutomation[] | undefined;
+  rules: readonly unknown[] | undefined;
 }): Promise<TemplateItems> {
   const { declined, ...left } = await readLeftItems(
     input.workspaceId,
     input.packageSlug,
     input.definition,
-    input.automations ?? [],
-    input.playbooks
+    input
   );
   const reach = (
     await readTemplateSkillReach(input.workspaceId, input.capabilities)
@@ -214,6 +294,7 @@ export async function templateLayersFor(input: {
     playbooks?: unknown[];
     capabilities?: unknown[];
     automations?: DeclaredAutomation[];
+    rules?: unknown[];
   } & Record<string, unknown>;
 }> {
   const { resolveWorkspaceTemplate } =
@@ -257,6 +338,7 @@ export async function readSpaceTemplateItems(
       playbooks: layerTwo.playbooks,
       capabilities: layerTwo.capabilities,
       automations: layerTwo.automations,
+      rules: layerTwo.rules,
     }),
   };
 }
@@ -311,12 +393,33 @@ const LEFT_NOTE: Record<TemplateItemLeft, string> = {
     "It may hold your changes: tick it to replace it with the template's",
 };
 
+const isMovedSchedule = (l: LeftItem): boolean =>
+  l.key.startsWith(templateItemKey.movedSchedule(""));
+
+/** The old schedules a person's update leaves on, beside the playbook's own. */
+export function schedulesLeftOn(
+  items: TemplateItems,
+  ticked: ReadonlySet<string>
+): string[] {
+  return items.left
+    .filter((l) => isMovedSchedule(l) && !ticked.has(l.id))
+    .map(
+      (l) =>
+        `Automation "${l.key.slice(templateItemKey.movedSchedule("").length)}" was changed here and stays on, beside its playbook's own schedule: both run.`
+    );
+}
+
 /** What an apply without choices leaves for the person, one line each. */
 export function itemsWaiting(items: TemplateItems): string[] {
   const settled = new Set(
     [
       ...items.left.filter(
-        (l) => l.why === "removed" || l.why === "edited" || l.declined
+        (l) =>
+          l.why === "removed" ||
+          // Theirs is kept, and there is nothing more to know. Not so for an
+          // old schedule: kept, it runs beside the playbook's.
+          (l.why === "edited" && !isMovedSchedule(l)) ||
+          l.declined
       ),
       ...items.reach.filter((r) => r.declined || isSettledReach(r)),
     ].map((l) => l.id)

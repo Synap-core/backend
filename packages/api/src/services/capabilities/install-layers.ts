@@ -118,6 +118,16 @@ export function failedItemLines(
   return failures;
 }
 
+/** One line per button the update left out because the person took away what it calls. */
+export function leftOutLines(
+  bag: Record<string, unknown> | null | undefined
+): string[] {
+  const buttons = Array.isArray(bag?.buttons) ? bag.buttons : [];
+  return (buttons as AppliedItem[]).flatMap((b) =>
+    b.status === "kept" ? [`Button "${b.name}" left out: ${b.message}`] : []
+  );
+}
+
 /**
  * A track template this install made startable — a playbook the applier
  * created or reused with `scope: "project"` and a real row id.

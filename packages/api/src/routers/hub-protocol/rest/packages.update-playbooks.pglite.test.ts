@@ -485,6 +485,84 @@ describe("a template update reaches an existing space's playbooks", () => {
     expect(playbookReportConverged(await start("Work"))).toBe(true);
   });
 
+  it("an update gives only the permissions it adds: one a person took away stays away", async () => {
+    await h.client!.exec(
+      `create unique index if not exists idx_links_unique_edge on links (from_type, from_id, to_type, to_id, link_type) where state = 'active'`
+    );
+    const skill = async (name: string) => {
+      const id = randomUUID();
+      await q(
+        `insert into skills (id, user_id, name, category) values ($1,$2,$3,'x')`,
+        [id, OWNER, name]
+      );
+      return id;
+    };
+    const [mail, calendar] = [
+      await skill("send_mail_k"),
+      await skill("calendar_k"),
+    ];
+    const def = (...tools: string[]) => ({
+      name: "Plan the day",
+      goalTemplate: "Plan",
+      tools,
+    });
+    const id = await insertInstalled(def("send_mail_k"));
+    const setTools = (tools: string[]) =>
+      q(`update playbooks set tools = $2::jsonb where id = $1`, [
+        id,
+        JSON.stringify(tools),
+      ]);
+    await setTools(["send_mail_k"]);
+    const granted = async () =>
+      (
+        (await q(`select to_id from links where from_id = $1`, [id]))
+          .rows as Array<{ to_id: string }>
+      )
+        .map((r) => r.to_id)
+        .sort();
+    const apply = async (...tools: string[]) => {
+      const res = await buildApp().request("/packages/apply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          _meta: { slug: SLUG, version: "h-v3" },
+          workspaceName: "CRM",
+          profiles: [{ slug: "deal", displayName: "Deal" }],
+          playbooks: [def(...tools)],
+        }),
+      });
+      expect(res.status, await res.clone().text()).toBe(201);
+    };
+    // The person took the mail permission away: the page says what is added.
+    const plan = planPlaybookReconcile({
+      row: await fullRow(id),
+      templateElement: def("send_mail_k", "calendar_k"),
+      packageSlug: SLUG,
+      packageVersion: "h-v3",
+    });
+    expect(plan.toolsAdded).toEqual(["calendar_k"]);
+    await apply("send_mail_k", "calendar_k");
+    expect(await granted()).toEqual([calendar]);
+
+    // Their own list of tools is kept: nothing is given.
+    await q(`delete from links where from_id = $1`, [id]);
+    await setTools(["mine"]);
+    await apply("send_mail_k", "calendar_k", "another_k");
+    expect(await granted()).toEqual([]);
+
+    // An install that stopped before giving any owes them all, once.
+    await setTools(["send_mail_k", "calendar_k"]);
+    await q(
+      `update playbooks set metadata = jsonb_set(metadata, '{marketSource,grantsOwed}', 'true') where id = $1`,
+      [id]
+    );
+    await apply("send_mail_k", "calendar_k");
+    expect(await granted()).toEqual([mail, calendar].sort());
+    expect(
+      ((await fullRow(id)).metadata as { marketSource: object }).marketSource
+    ).not.toHaveProperty("grantsOwed");
+  });
+
   it("a person's own playbook with the template's name: no start and no update touches it, and none is made beside it", async () => {
     const id = randomUUID();
     await q(

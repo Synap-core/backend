@@ -718,6 +718,12 @@ function readActivatorMemory(
   };
 }
 
+/**
+ * A template's update of the playbook, and an automation a person changed or
+ * deleted: `keep` leaves it, `take` is their yes to the template's.
+ */
+export type TriggersOnUpdate = "keep" | "take";
+
 /** Passes over one playbook, serialized in-process (see CONCURRENCY). */
 const inFlight = new Map<string, Promise<unknown>>();
 
@@ -736,6 +742,8 @@ export async function applyPlaybookActivators(input: {
    * a person changed or deleted is not recompiled ({@link ruleRunsAsCompiled}).
    */
   atStart?: boolean;
+  /** Absent: a person's own save, or a pass with no template. */
+  triggers?: TriggersOnUpdate;
 }): Promise<ApplyPlaybookActivatorsResult> {
   const prev = inFlight.get(input.playbookId) ?? Promise.resolve();
   const run = prev.catch(() => undefined).then(() => applyOnce(input));
@@ -753,6 +761,7 @@ async function applyOnce(input: {
   userId: string;
   agentUserId?: string | null;
   atStart?: boolean;
+  triggers?: TriggersOnUpdate;
 }): Promise<ApplyPlaybookActivatorsResult> {
   const [pb] = await db
     .select({
@@ -974,10 +983,14 @@ async function applyOnce(input: {
         });
         if (
           d.action === "update" &&
-          input.atStart &&
+          (input.atStart || input.triggers === "keep") &&
           !(await ruleRunsAsCompiled(found.id, found.meta))
         ) {
-          outcomes.push(heldAtStart(decl.key, found.id));
+          outcomes.push(
+            input.atStart
+              ? heldAtStart(decl.key, found.id)
+              : theirsKept(decl.key, found.id)
+          );
         } else if (d.action === "update") {
           const r = await updateRuleGoverned({
             userId: input.userId,
@@ -1003,7 +1016,7 @@ async function applyOnce(input: {
         continue;
       }
 
-      if (remembered) {
+      if (remembered && input.triggers !== "take") {
         // This key produced a rule that is gone: its owner deleted it.
         outcomes.push({
           key: decl.key,
@@ -1215,10 +1228,12 @@ async function applyOnce(input: {
       });
       if (
         d.action === "update" &&
-        input.atStart &&
+        (input.atStart || input.triggers === "keep") &&
         !(await ruleRunsAsCompiled(row.id, row.meta))
       ) {
-        outcomes.push(heldAtStart(key, row.id));
+        outcomes.push(
+          input.atStart ? heldAtStart(key, row.id) : theirsKept(key, row.id)
+        );
       } else if (d.action === "update") {
         const r = await updateRuleGoverned({
           userId: input.userId,
@@ -1306,6 +1321,7 @@ export async function convergePlaybookActivatorsSafely(input: {
   userId: string;
   agentUserId?: string | null;
   atStart?: boolean;
+  triggers?: TriggersOnUpdate;
 }): Promise<void> {
   try {
     await applyPlaybookActivators(input);
@@ -1555,6 +1571,17 @@ function heldAtStart(key: string, ruleId?: string): ActivatorOutcome {
     status: "held",
     ...(ruleId ? { ruleId } : {}),
     reason: "a pod start never starts or takes back an automation",
+  };
+}
+
+/** Its automation is the person's now: the template's words do not reach it. */
+function theirsKept(key: string, ruleId: string): ActivatorOutcome {
+  return {
+    key,
+    status: "owner_choice",
+    ruleId,
+    reason:
+      "its automation was changed or deleted by its owner — left as it is",
   };
 }
 

@@ -61,11 +61,21 @@ export const templateItemKey = {
   document: (slug: string) => `document:${slug}`,
   link: (link: string) => `link:${link}`,
   relation: (slug: string) => `relation:${slug}`,
+  /**
+   * A rule, and what starts a playbook, that a person changed or deleted.
+   * Listed once they take the template's: the value is what they said yes to.
+   */
+  rule: (key: string) => `rule:${key}`,
+  trigger: (playbook: string) => `trigger:${playbook}`,
+  /** An automation a loop made. */
+  loopTrigger: (loop: string, name: string) => `loop:${loop}.${name}`,
   /** A Home block or a menu item that shows a view, by the view's name. */
   homeView: (name: string) => `home:view:${name}`,
   menuView: (name: string) => `menu:viewName:${name}`,
   automation: (a: { key?: string; name: string }) =>
     `automation:${a.key ?? a.name}`,
+  /** An automation switched off once its playbook had the schedule. */
+  movedSchedule: (name: string) => `moved:${name}`,
   /** A tile's identity carries its whole config: kept as a fingerprint. */
   home: (identity: string) => `home:${templateTextPrint(identity)}`,
   menu: (identity: string) => `menu:${identity}`,
@@ -101,6 +111,8 @@ export interface TemplateItemsSeen {
       label: string;
       /** What it says here, as the record keeps it: a yes takes the template's. */
       now?: string;
+      /** What a yes writes under its key: the template's version they took. */
+      answer?: string;
     }
   >;
   /** The template's views and the names it gave them before. */
@@ -208,10 +220,11 @@ export async function answerTemplateItems(
     // the record does not list is new.
     if (Object.keys(input.left).some((k) => k.startsWith("automation:")))
       given[AUTOMATIONS_LISTED] = "";
-    for (const [key, { why, now }] of Object.entries(input.left)) {
+    for (const [key, { why, now, answer }] of Object.entries(input.left)) {
       const yes = input.ticked(key);
       // From here on it reads as what the template gave: the pass takes the new.
       if (yes && now) given[key.replace(/^label:/, "state:")] = now;
+      if (yes && answer) given[key] = answer;
       if (why === "access" && yes) given[accessKey(key)] = "";
       if (why === "removed" && yes) delete given[key];
       if (why === "unsure") {

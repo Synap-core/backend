@@ -56,6 +56,7 @@ import {
 import { foldProcessIntoSubjectProfile } from "../../schemas/playbook-process.js";
 import { foldScheduleInput } from "../../schemas/playbook-schedule.js";
 import { DEFAULT_PLAYBOOK_WORK } from "@synap-core/types/agents";
+import { readToolsList } from "@synap/playbooks";
 
 /**
  * `metadata.goal` (what a goal template says about its goal,
@@ -221,6 +222,7 @@ export function stampPlaybookMarketSource(
     name?: string;
     /** Its key in the template (`packagePlaybookDefinitionSchema.key`). */
     key?: string;
+    grantsOwed?: true;
   }
 ): Record<string, unknown> {
   const baseline = {
@@ -292,6 +294,8 @@ export interface PlaybookReconcilePlan {
    * reverts it.
    */
   held: string[];
+  /** Entries this plan adds to its list of what it may use. */
+  toolsAdded: string[];
 }
 
 /**
@@ -472,6 +476,11 @@ export function planPlaybookReconcile(args: {
   templateElement: unknown;
   packageSlug: string;
   packageVersion: string | null;
+  /**
+   * What starts it is the person's: they changed, paused or deleted the
+   * automation behind it (`template-triggers.ts`). Reported as their edit.
+   */
+  keepTriggers?: boolean;
 }): PlaybookReconcilePlan {
   const { row, packageSlug, packageVersion } = args;
   const metadata = (row.metadata as Record<string, unknown> | null) ?? {};
@@ -483,6 +492,7 @@ export function planPlaybookReconcile(args: {
     applied: [],
     ownerOwned: [],
     held: [],
+    toolsAdded: [],
   };
   if (!source) return { ...none, kind: "yours" };
   if (source.packageSlug !== packageSlug) return { ...none, kind: "foreign" };
@@ -584,6 +594,9 @@ export function planPlaybookReconcile(args: {
       mergeBase.stages = readPre0419Stages(mergeBase.stages, mergeLive.stages);
     }
   }
+  // Read as edited, it is kept, and so is the baseline's old value.
+  if (args.keepTriggers)
+    mergeLive.subjectProfile = { theirs: mergeLive.subjectProfile ?? null };
   const r = threeWayMergeFields(mergeLive, mergeBase, desired);
   const patch: Record<string, unknown> = {};
   for (const k of r.applied) patch[k] = r.merged[k];
@@ -612,6 +625,9 @@ export function planPlaybookReconcile(args: {
     applied: r.applied,
     ownerOwned: r.ownerOwned,
     held: runners.held,
+    toolsAdded: readToolsList(patch.tools).filter(
+      (t) => !readToolsList(row.tools).includes(t)
+    ),
   };
 }
 

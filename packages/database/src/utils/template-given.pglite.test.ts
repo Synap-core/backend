@@ -61,6 +61,7 @@ import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "../schema/index.js";
 import { ProfileRepository } from "../repositories/profile-repository.js";
 import { eventRepository } from "../repositories/event-repository.js";
+import { PropertyDefRepository } from "../repositories/property-def-repository.js";
 import { ViewRepository } from "../repositories/view-repository.js";
 import { WorkspaceRepository } from "../repositories/workspace-repository.js";
 import { pgliteTableDdl } from "../testing/pglite-table-ddl.js";
@@ -175,11 +176,22 @@ async function recordOf(id: string, by = "tpl"): Promise<TemplateGiven> {
   );
   return row!.r;
 }
-const dropField = (kind: string, slug: string) =>
-  q(
-    `delete from property_defs where slug = $2 and profile_id in (select id from profiles where slug = $1)`,
+/** Taken away as the app does it: both doors write through these. */
+const dropField = async (kind: string, slug: string) => {
+  const [def] = await q<{ id: string }>(
+    `select d.id from property_defs d join profiles p on p.id = d.profile_id where p.slug = $1 and d.slug = $2`,
     [kind, slug]
   );
+  await new PropertyDefRepository(h.db as never).delete(def!.id);
+};
+const dropViews = async (id: string, type?: string) => {
+  const repo = new ViewRepository(h.db as never, eventRepository);
+  for (const v of await q<{ id: string }>(
+    `select id from views where workspace_id = $1 and ($2::text is null or type = $2)`,
+    [id, type ?? null]
+  ))
+    await repo.delete(v.id, USER);
+};
 
 const fields = async (kind: string) =>
   (
@@ -347,17 +359,13 @@ describe("what a template gave a space", () => {
       expect(before.given).toHaveProperty([k]);
 
     // Deleted, then made again by hand: another row, the same item.
-    await q(`delete from views where workspace_id = $1 and type = 'table'`, [
-      id,
-    ]);
+    await dropViews(id, "table");
     await pass(id, named("Apps"));
     expect(Object.keys((await recordOf(id)).given).sort()).toEqual(
       Object.keys(before.given).sort()
     );
 
-    await q(`delete from views where workspace_id = $1 and type = 'table'`, [
-      id,
-    ]);
+    await dropViews(id, "table");
     await pass(id, named("All software", ["Apps"]));
     const after = await recordOf(id);
     for (const k of [
@@ -379,7 +387,7 @@ describe("what a template gave a space", () => {
     for (const between of [true, false]) {
       const id = await space();
       await pass(id, named("Apps"), { accepted: "install" });
-      const drop = () => q(`delete from views where workspace_id = $1`, [id]);
+      const drop = () => dropViews(id);
       await drop();
       if (between) {
         await pass(id, named("Software", ["Apps"]));
@@ -672,9 +680,7 @@ describe("a pod start asks first", () => {
     const t = template("oscar", { fields: ["note"] });
     await pass(id, t, { accepted: "install" });
     await dropField("oscar", "note");
-    await q(`delete from views where workspace_id = $1 and type = 'table'`, [
-      id,
-    ]);
+    await dropViews(id, "table");
     await emptyHomeAndMenu(id);
     await pass(id, t);
     const report = await pass(id, t, { accepted: "update" });
