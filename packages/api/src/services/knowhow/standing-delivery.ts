@@ -120,6 +120,12 @@ function servedBlock(standing: Standing): StandingBlock {
 }
 
 /**
+ * The space the rules are read in, or a read of it: a read that fails is then
+ * said as `read-failed`, and the reply carrying the block still goes out.
+ */
+export type StandingSpace = string | null | (() => Promise<string | null>);
+
+/**
  * The standing block for the calling agent, in one space (or none).
  *
  * @param agentUserId the calling agent; absent (a person's own key): `null`.
@@ -131,7 +137,7 @@ function servedBlock(standing: Standing): StandingBlock {
 export async function standingBlockFor(input: {
   agentUserId: string | undefined;
   personUserId: string;
-  workspaceId: string | null;
+  workspaceId: StandingSpace;
   knownVersion?: string | undefined;
 }): Promise<StandingBlock | null> {
   if (!input.agentUserId) return null;
@@ -146,7 +152,10 @@ export async function standingBlockFor(input: {
     if (!agent) return unavailable("agent");
     read = await readStandingForAgent({
       agent,
-      workspaceId: input.workspaceId,
+      workspaceId:
+        typeof input.workspaceId === "function"
+          ? await input.workspaceId()
+          : input.workspaceId,
       grant: getRequestGrant() ?? null,
       keyPersonUserId: input.personUserId,
     });

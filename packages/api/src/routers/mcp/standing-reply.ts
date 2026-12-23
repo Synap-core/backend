@@ -18,6 +18,7 @@ import type { AgentStandingChannel } from "@synap/database/schema";
 import {
   stampStandingServed,
   standingBlockFor,
+  type StandingSpace,
 } from "../../services/knowhow/standing-delivery.js";
 import { REPLY_CAP_CHARS } from "./reply-cap-budget.js";
 
@@ -36,7 +37,7 @@ export async function withStanding(
     channel: AgentStandingChannel;
     agentUserId: string | undefined;
     personUserId: string;
-    workspaceId: string | null;
+    workspaceId: StandingSpace;
     knownVersion: string | undefined;
   }
 ): Promise<CallToolResult> {
