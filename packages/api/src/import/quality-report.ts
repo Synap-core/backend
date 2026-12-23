@@ -73,6 +73,10 @@ export type ImportQualityReport = {
     inventedFieldsDropped?: number;
     /** Records folded into their file note because they restated it. */
     restatementsFolded?: number;
+    /** Records an earlier import drew from a note: linked, not made again. */
+    drawnBeforeLinked?: number;
+    /** Links the pod already holds: not filed again. */
+    existingEdgesSkipped?: number;
   };
   hierarchy: {
     containerCount: number;
@@ -586,6 +590,26 @@ export function buildImportQualityReport(
     });
   }
 
+  const drawnBeforeLinked = num(stats.drawnBeforeLinked);
+  const existingEdgesSkipped = num(stats.existingEdgesSkipped);
+  if (drawnBeforeLinked || existingEdgesSkipped) {
+    findings.push({
+      id: "drawn-before",
+      severity: "info",
+      message: [
+        drawnBeforeLinked
+          ? `${drawnBeforeLinked} record(s) that this run's notes gave in an earlier import were linked, not made again.`
+          : "",
+        existingEdgesSkipped
+          ? `${existingEdgesSkipped} link(s) already in your pod were not filed again.`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" "),
+      metric: (drawnBeforeLinked ?? 0) + (existingEdgesSkipped ?? 0),
+    });
+  }
+
   if (linkedExisting > 0) {
     findings.push({
       id: "linked-existing",
@@ -685,6 +709,8 @@ export function buildImportQualityReport(
       ...(restatements !== undefined
         ? { restatementsFolded: restatements }
         : {}),
+      ...(drawnBeforeLinked !== undefined ? { drawnBeforeLinked } : {}),
+      ...(existingEdgesSkipped !== undefined ? { existingEdgesSkipped } : {}),
     },
     hierarchy: {
       containerCount: containers,

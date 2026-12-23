@@ -56,6 +56,11 @@ import {
   IMPORT_SOURCE_DOCUMENT_PROPERTY,
   IMPORT_SOURCE_PROPERTY,
 } from "@synap-core/types/imports";
+import {
+  DRAWN_FROM_NOTE_RELATION,
+  drawnBeforeMatch,
+  type DrawnBeforeRecord,
+} from "./extracted-records.js";
 
 /** Every stable-key provider starts with this (the op-keyed one is `import`). */
 export const IMPORT_SOURCE_PROVIDER_PREFIX = "import:";
@@ -423,6 +428,8 @@ export interface ImportedEntityNow {
   body?: { documentId: string; revision: number; content: string };
   /** It has a body document that could not be read (never "no body"). */
   bodyUnread?: true;
+  /** Its kind. */
+  kind?: string;
 }
 
 /**
@@ -843,6 +850,170 @@ export function settleReimportRelations(
           }
         : op
     );
+}
+
+/** A record an earlier import drew from a note, as the pod holds it now. */
+export interface DrawnBeforeEntity extends DrawnBeforeRecord {
+  id: string;
+  kind: string;
+}
+
+/** What the pod already holds around the records a run's notes are linked to. */
+export interface MatchedRecordEdges {
+  edges: Array<{
+    type: string;
+    sourceEntityId: string;
+    targetEntityId: string;
+  }>;
+  /** note id → the records drawn from it, oldest first. */
+  drawnBefore: Map<string, DrawnBeforeEntity[]>;
+}
+
+/** An op ref → the pod entity it names, when it names one. */
+function podIdsByRef(
+  operations: ReadonlyArray<CompositeProposalOperation>
+): (ref: string) => string | undefined {
+  const linked = new Map<string, string | undefined>();
+  for (const op of operations) {
+    if (op.op === "create_entity" && op.ref)
+      linked.set(op.ref, op.existingEntityId);
+  }
+  // A ref no op of the run carries is already a real id.
+  return (ref) => (linked.has(ref) ? linked.get(ref) : ref);
+}
+
+/**
+ * The pod ids of the run's linked notes (`noteRefs`) to read the pod around,
+ * or none when nothing could be settled against them: no record drawn out of
+ * one and no edge between two entities the pod holds. A first import reads
+ * nothing.
+ */
+export function matchedNoteIds(
+  operations: ReadonlyArray<CompositeProposalOperation>,
+  noteRefs: ReadonlySet<string>
+): string[] {
+  const ids = new Set<string>();
+  for (const op of operations) {
+    if (op.op === "create_entity" && op.ref && noteRefs.has(op.ref)) {
+      if (op.existingEntityId) ids.add(op.existingEntityId);
+    }
+  }
+  if (ids.size === 0) return [];
+  const idOf = podIdsByRef(operations);
+  const settles = operations.some((op) => {
+    if (op.op !== "create_relation") return false;
+    const target = idOf(op.targetRef);
+    if (!target) return false;
+    return (
+      idOf(op.sourceRef) !== undefined ||
+      (op.type === DRAWN_FROM_NOTE_RELATION && ids.has(target))
+    );
+  });
+  return settles ? [...ids] : [];
+}
+
+/**
+ * Settle a run against what the pod already holds around its linked notes: a
+ * record drawn again from one of them is linked to the older record
+ * (`extracted-records.ts` rule 9), and an edge the pod already has is not
+ * filed again. Returns a new array.
+ */
+export function settleAgainstPod(
+  operations: ReadonlyArray<CompositeProposalOperation>,
+  { drawnBefore, edges }: MatchedRecordEdges
+): {
+  operations: CompositeProposalOperation[];
+  /** Refs of the drawn records now linked to an older one. */
+  linkedRefs: Set<string>;
+  existingEdgesSkipped: number;
+} {
+  const idOf = podIdsByRef(operations);
+  const noteText = new Map<string, string>();
+  for (const op of operations) {
+    if (op.op !== "create_entity" || !op.existingEntityId) continue;
+    const text = op.content ?? op.properties?.content;
+    if (typeof text === "string") noteText.set(op.existingEntityId, text);
+  }
+  // Record ref → the matched notes it is drawn from.
+  const drawnFrom = new Map<string, string[]>();
+  for (const op of operations) {
+    if (op.op !== "create_relation" || op.type !== DRAWN_FROM_NOTE_RELATION)
+      continue;
+    const noteId = idOf(op.targetRef);
+    if (!noteId || !drawnBefore.has(noteId)) continue;
+    drawnFrom.set(op.sourceRef, [
+      ...(drawnFrom.get(op.sourceRef) ?? []),
+      noteId,
+    ]);
+  }
+
+  /** Record ref → the older record it is, and the notes that one is on. */
+  const linked = new Map<string, { id: string; notes: Set<string> }>();
+  const settled = operations.map((op): CompositeProposalOperation => {
+    if (op.op !== "create_entity" || !op.ref || op.existingEntityId) return op;
+    const excerpt = op.content ?? op.properties?.content;
+    for (const noteId of drawnFrom.get(op.ref) ?? []) {
+      const older = drawnBeforeMatch(
+        {
+          title: op.title ?? "",
+          ...(typeof excerpt === "string" ? { excerpt } : {}),
+        },
+        drawnBefore.get(noteId)!,
+        noteText.get(noteId)
+      );
+      if (!older) continue;
+      linked.set(op.ref, {
+        id: older.id,
+        notes: new Set(
+          [...drawnBefore]
+            .filter(([, list]) => list.some((r) => r.id === older.id))
+            .map(([note]) => note)
+        ),
+      });
+      return {
+        op: "create_entity",
+        ref: op.ref,
+        profileSlug: older.kind,
+        title: older.title ?? op.title,
+        existingEntityId: older.id,
+        ...(op.targetWorkspaceId
+          ? { targetWorkspaceId: op.targetWorkspaceId }
+          : {}),
+        ...(op.projectId ? { projectId: op.projectId } : {}),
+      };
+    }
+    return op;
+  });
+
+  const held = new Set(
+    edges.map((e) => `${e.type}|${e.sourceEntityId}|${e.targetEntityId}`)
+  );
+  let existingEdgesSkipped = 0;
+  const kept = settled.filter((op) => {
+    if (op.op !== "create_relation") return true;
+    const older = linked.get(op.sourceRef);
+    const target = linked.get(op.targetRef)?.id ?? idOf(op.targetRef);
+    // The older record is already joined to this note, in one form or the
+    // other (`derived_from`, or the note's `references` before round 17).
+    if (
+      older &&
+      op.type === DRAWN_FROM_NOTE_RELATION &&
+      target &&
+      older.notes.has(target)
+    )
+      return false;
+    const source = older?.id ?? idOf(op.sourceRef);
+    if (source && target && held.has(`${op.type}|${source}|${target}`)) {
+      existingEdgesSkipped++;
+      return false;
+    }
+    return true;
+  });
+  return {
+    operations: kept,
+    linkedRefs: new Set(linked.keys()),
+    existingEdgesSkipped,
+  };
 }
 
 /** The entities whose fields a re-run compares (changed and moved files). */

@@ -7,6 +7,7 @@ import { describe, it, expect } from "vitest";
 import {
   copiedShare,
   copiesSource,
+  drawnBeforeMatch,
   isOrganisationName,
   isPersonalName,
   reviewExtractedRecord,
@@ -319,5 +320,84 @@ describe("provenance", () => {
       SLUGS
     );
     expect(v.properties.provenance).toBe("import");
+  });
+});
+
+describe("drawn before: a note read again does not give its record twice", () => {
+  const note = [
+    "## [[The standard model]]",
+    "It is the model that can make everything works, every studies conclued. But not for a long time, no ?",
+    "There is pattern on matter that just wait to be descovered",
+    "The theory of one big force that tied all the forces. It helped find a link to eletric force and magnetism force, now [[Electromagnetism]]",
+    "Yes, it is the only force that as no similar equation working on the quantum world.",
+    "So the standard model is really missing 95% of the universe's energy.",
+  ].join("\n");
+  const question = {
+    title: "Can the standard model explain gravity and dark matter?",
+    properties: {
+      content:
+        "Gravity has no quantum equation like the other forces, and the standard model misses about 95% of the universe's energy.",
+    },
+  };
+  // Its body is the whole note: it says everything, so it tells no record apart.
+  const wholeNote = {
+    title: "The standard model and the limits of physics",
+    properties: {},
+    body: { content: note.replace("===", "") },
+  };
+  const match = (title: string, excerpt: string) =>
+    drawnBeforeMatch({ title, excerpt }, [wholeNote, question], note);
+
+  it.each([
+    [
+      "Gravity has no quantum equation like the other forces",
+      "Yes, it is the only force that as no similar equation working on the quantum world.",
+    ],
+    [
+      "The standard model misses most of the universe's energy",
+      "So the standard model is really missing 95% of the universe's energy.",
+    ],
+  ])("%s is the older record, whatever its kind", (title, excerpt) => {
+    expect(match(title, excerpt)).toBe(question);
+  });
+
+  it.each([
+    [
+      "The grand unified theory links electric and magnetic forces",
+      "The theory of one big force that tied all the forces. It helped find a link to eletric force and magnetism force",
+    ],
+    [
+      "Matter has undiscovered patterns beyond the standard model",
+      "There is pattern on matter that just wait to be descovered",
+    ],
+    [
+      "The standard model explains most studies but not for long",
+      "It is the model that can make everything works, every studies conclued. But not for a long time, no ?",
+    ],
+  ])("%s is a record of its own", (title, excerpt) => {
+    expect(match(title, excerpt)).toBeUndefined();
+  });
+
+  it("the same passage of the note is the same record", () => {
+    const passage =
+      "The theory of one big force that tied all the forces. It helped find a link";
+    const older = { title: "Unification", properties: { content: passage } };
+    expect(
+      drawnBeforeMatch(
+        { title: "One force for everything", excerpt: passage },
+        [older],
+        note
+      )
+    ).toBe(older);
+  });
+
+  it("a title of three words is never matched by its words", () => {
+    const older = {
+      title: "Physics",
+      properties: { content: "Gravity quantum equation, and more." },
+    };
+    expect(
+      drawnBeforeMatch({ title: "Gravity quantum equation" }, [older])
+    ).toBeUndefined();
   });
 });
