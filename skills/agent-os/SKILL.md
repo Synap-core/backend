@@ -258,7 +258,7 @@ session. A workspace never stands for a project, a goal or a method.
   space ("Synap: landing page": parent Synap, home Builder):
   `synap_create_project` with `parentProjectId` and its home `workspaceId` (or
   `synap_update_project`; null clears the parent). It has its own goals, may use
-  other spaces, and follows the same gravity rule as any project. At most 4 levels.
+  other spaces, and waits for the same yes as any project. At most 4 levels.
   The link gives nobody access. Give it a full name ("Synap: landing page"): a
   project's name is unique among yours.
 - **Extension or sub-project?** An extension adds what a space can do (types,
@@ -267,7 +267,7 @@ session. A workspace never stands for a project, a goal or a method.
 
 - **A lasting goal the project pursues** ("grow the newsletter", "the
   build") is a **goal** (a _track_ in tool names; say "goal" to the person): `synap_list_tracks` → none? `synap_start_track`
-  (`name`, `direction`; no method, no stages). Work in it = `synap_start_session`
+  (`name`, `endState`, 2 to 5 `criteria`, or a goal template's `playbookId`). Work in it = `synap_start_session`
   with `trackId`, and `goalCriterionKeys` for the goal's criteria it works on. A repeatable way to do that work is a playbook a session or
   worker follows (`work-model`). Installing a pack does not start its goals —
   start each one.

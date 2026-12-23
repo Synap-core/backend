@@ -8,7 +8,7 @@ Ask yourself first: **which thing is this about, what state is it in, and what i
 
 - **Thing:** something real, with a state. _The page._
 - **Space:** the home of one main kind of thing. It never ends.
-- **Project:** the home of all the work on a big thing, opened once, for as long as there is work. The state stays on the thing. With no thing, as for a wedding, the project is enough: it then says what comes next.
+- **Project, sub-project:** the home of all the work on a big thing, opened once, for as long as there is work. The state stays on the thing. With no thing, as for a wedding, the project is enough: it then says what comes next.
 - **Goal:** what we want to become true, with its criteria: which state must be reached. Reached once, or kept every week. A project has several over time. _"Visitors understand it in 10 seconds". Later, "It converts better"._
 - **Playbook:** the step by step template to reach a goal, or a part of it, or for upkeep. A goal can use several. _Create the page. Test it with outsiders. Improve conversion._
 - **Session:** one run of a playbook, or of one of its steps, with 2 to 5 checks. The person's approval is a pause in it. A check by someone else is another session.
@@ -16,7 +16,7 @@ Ask yourself first: **which thing is this about, what state is it in, and what i
 **Ask in this order:** which thing? Is it big enough to need a home? What must become true? Do we already know the steps? Then run them.
 
 - **Small thing:** no project. An invoice or a short post needs a playbook and a session. If it grows, open its project then.
-- **Big thing:** its own project. New wishes become new goals in it, never a new project. Live is not the end.
+- **Big thing:** its own project or sub-project. New wishes become new goals in it, never a new project. Live is not the end.
 - **The same small work again and again:** one goal, one playbook, one run each time. File the goal in the project it serves; if none fits, propose one.
 - One fact only: `capture`.
 
@@ -28,10 +28,10 @@ The person says one sentence: look at what exists, then start it or show ONE pla
 | **Project**         | project                                   | where does all the work on this live?      | see above · can use several spaces · a product, a book, a campaign · not a goal, a task, a method, or the owner's company                                                                                  |
 | **Pillar**          | project-to-space link (`uses`) + purpose  | which space carries this project, and why? | a space the project uses, with a purpose; its health is derived from the goals that advance it · not a kind, not the Content OS `pillar` kind or Brand "content pillars" (editorial themes)                |
 | **Goal**            | project_tracks                            | what must be true, and what proves it?     | one sentence + 2 to 5 checks, in ONE project, never shared; the person closes it · "Ten clients have signed" · a standard to keep is one too · tools say "track"                                           |
-| **Step**            | stage                                     | where does this work stand?                | = the subject's status: move the thing, the step follows · legacy: steps of a goal started from a method                                                                                                   |
+| **Step**            | stage                                     | where does this work stand?                | = the subject's status: move the thing, the step follows · legacy: steps of a goal started from a playbook with stages                                                                                     |
 | **Session**         | focus_session                             | what happened this time?                   | see above · its one-line `goal` is its aim                                                                                                                                                                 |
 | **Pathway**         | goal (`workKind: pathway`) + its sessions | how do I get there, step by step?          | a plan lived once: a goal, a root session, steps that wait on each other (born planned), decisions for the choices · fund to seed · a lens not a store; not a Playbook (repeated work) · `from-intent` §2d |
-| **Playbook**        | playbook                                  | do we already know the steps?              | see above · belongs to no goal: any session may follow it · scope project = goal playbook (legacy) · "Template" now names only a space template                                                            |
+| **Playbook**        | playbook                                  | do we already know the steps?              | see above · belongs to no goal: any session may follow it · scope project = goal playbook, a goal template · "Template" now names only a space template                                                    |
 | **Pack**            | suite                                     | which templates come together?             | a bundle; depends on space templates, never creates a space                                                                                                                                                |
 | **Rule**            | skill rule                                | what do my agents always follow?           | a standing instruction written for agents · "always cite sources" · not an Automation, not Approvals                                                                                                       |
 | **Automation**      | automation                                | what runs by itself, when?                 | standing · "every Monday…" · not a Rule, not Approvals                                                                                                                                                     |
@@ -66,8 +66,8 @@ The person says one sentence: look at what exists, then start it or show ONE pla
 
 Doors: `start_track`, `start_session`, `create_rule`, `attach_facet`, `update_entity` + `expectedStatus` (a status). How they fit (sizes, workers, tenses): `work-model`.
 
-A goal is a TRACK in every tool and field name (`start_track`, `trackId`); say "goal" to the person. A goal on a project: `list_tracks` → none? `start_track` (`name`, `direction`, a `kpi` only if the person names one; no method needed); work in it = `start_session` + `trackId` (+ `goalCriterionKeys`, the goal's criteria it works on), as many sessions as it takes. A session's one-line `goal` is its **Aim** to the person. Detail: `from-intent`.
+A goal is a TRACK in every tool and field name (`start_track`, `trackId`); say "goal" to the person. A goal on a project: `list_tracks` → none? `start_track` (`name`, `endState`, 2 to 5 `criteria`, or a goal template's `playbookId`); work in it = `start_session` + `trackId` (+ `goalCriterionKeys`, the goal's criteria it works on), as many sessions as it takes. A session's one-line `goal` is its **Aim** to the person. Detail: `from-intent`.
 
 A goal may name the goal it serves (`parentGoalId`, same project) and the project's spaces it advances (`pillars`); a project has one main goal (`mainGoalId`). Detail: `work-model`.
 
-Existing work can be filed into a goal with `update_session` `trackId` (proposed; the session keeps its space). Goals have no stages; steps are legacy: only a goal started from a goal playbook has them (`start_stage_session`; never `advance_track` without the user).
+Existing work can be filed into a goal with `update_session` `trackId` (proposed; the session keeps its space). Goals have no stages; steps are legacy: only a goal started from a playbook that has stages has them (`start_stage_session`; never `advance_track` without the user).

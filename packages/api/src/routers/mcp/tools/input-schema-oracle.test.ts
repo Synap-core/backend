@@ -331,10 +331,11 @@ const ACCEPTED: Record<string, string> = {
       "synap_create_project.properties.evidenceEntityIds.description",
       "synap_create_project.properties.workspaceId.description",
       "synap_start_track.properties.criteria.description",
+      "synap_start_track.properties.playbookId.description",
       "synap_update_track.properties.criteria.description",
     ].map((p) => [
       p,
-      "the object model's words (founder, 23 Dec 2026): a goal carries 2 to 5 criteria, too few evidence entities only marks a project, and with no home space the create is refused, after the manifest was frozen",
+      "the object model's words (founder, 23 Dec 2026): a goal carries 2 to 5 criteria, too few evidence entities only marks a project, with no home space the create is refused, and a goal can start from a template, after the manifest was frozen",
     ])
   ),
   "synap_create_view.properties.initialContent.description":
