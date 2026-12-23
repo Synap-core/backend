@@ -74,6 +74,7 @@ import {
   lookupCatalogEntry,
   type CatalogCacheRowFull,
 } from "./marketplace-install.js";
+import { sameAutomationField } from "../automations/pod-derived-values.js";
 import { admitOfficialDefinition } from "./official-catalog-trust.js";
 import { skillElementOf } from "./package-element.js";
 import { resolvePodOwnerUserId } from "./pod-owner.js";
@@ -351,7 +352,9 @@ const ADAPTERS: KindAdapter[] = [
       const theirs =
         row.status === "paused" ||
         row.status === "archived" ||
-        Object.keys(base).some((k) => !deepEqual(live[k], base[k]));
+        Object.keys(base).some(
+          (k) => !sameAutomationField(k, live[k], base[k])
+        );
       return theirs ? Object.keys(live) : [];
     },
     findElement(def, rowName) {

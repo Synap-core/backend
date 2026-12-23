@@ -26,6 +26,7 @@
 import { createHash } from "node:crypto";
 import {
   db,
+  automations,
   skills,
   workspaces,
   and,
@@ -49,7 +50,11 @@ import {
 } from "./index.js";
 import { readRuleAutomationIds } from "./lineage.js";
 import { createRuleGoverned } from "./create.js";
-import { updateRuleGoverned } from "./update.js";
+import { updateRuleGoverned, withRunPolicy } from "./update.js";
+import { compileRuleSentence } from "./compile.js";
+import { applyRuleProjectScope } from "./scope.js";
+import { readRuleSentence } from "./sentence-schema.js";
+import { sameAutomationField } from "../automations/pod-derived-values.js";
 
 export interface TemplateRuleDecl {
   key: string;
@@ -179,8 +184,8 @@ export function templateRulesConverged(
 }
 
 /**
- * Does the automation this rule compiled to still exist, with the flow it was
- * compiled with? The rule row says nothing about a person who deleted or
+ * Does the automation this rule compiled to still exist, with the flow and the
+ * trigger it was compiled with? The rule row says nothing about a person who deleted or
  * changed the automation itself, and rewriting the rule would bring it back.
  */
 export async function ruleRunsAsCompiled(
@@ -189,7 +194,31 @@ export async function ruleRunsAsCompiled(
 ): Promise<boolean> {
   const ids = await readRuleAutomationIds(ruleId);
   if (ids.length === 0) return false;
-  return !(await detectRuleDivergence(ids, meta)).diverged;
+  if ((await detectRuleDivergence(ids, meta)).diverged) return false;
+  // The rule's snapshot covers the flow only. Its trigger is what its own
+  // sentence compiles to, plus the run policy an update carries over.
+  const sentence = readRuleSentence(meta.sentence);
+  const compiled = sentence ? compileRuleSentence(sentence) : null;
+  if (!compiled?.ok) return false;
+  const scoped = applyRuleProjectScope(compiled, meta.scope.projectId);
+  if (!scoped.ok) return false;
+  const { triggerType, triggerConfig } = scoped.compiled.trigger;
+  const rows = await db
+    .select({
+      triggerType: automations.triggerType,
+      triggerConfig: automations.triggerConfig,
+    })
+    .from(automations)
+    .where(inArray(automations.id, ids));
+  return rows.every(
+    (r) =>
+      r.triggerType === triggerType &&
+      sameAutomationField(
+        "triggerConfig",
+        r.triggerConfig,
+        withRunPolicy(triggerConfig, r.triggerConfig)
+      )
+  );
 }
 
 /**

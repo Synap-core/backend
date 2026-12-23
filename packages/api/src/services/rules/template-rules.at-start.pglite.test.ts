@@ -44,11 +44,16 @@ const doors = vi.hoisted(() => ({
   })),
 }));
 vi.mock("./create.js", () => ({ createRuleGoverned: doors.create }));
-vi.mock("./update.js", () => ({ updateRuleGoverned: doors.update }));
+vi.mock("./update.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  updateRuleGoverned: doors.update,
+}));
 
 import { pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
 import { applyTemplateRules, templateRuleHash } from "./template-rules.js";
 import { hashFlowDefinition } from "./index.js";
+import { compileRuleSentence } from "./compile.js";
+import { activatorRuleDecl } from "../playbooks/playbook-activators.js";
 
 const WS = "11111111-1111-4111-8111-111111111111";
 const U = "22222222-2222-4222-8222-222222222222";
@@ -57,8 +62,22 @@ const AUTO = "55555555-5555-4555-8555-555555555555";
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
 const FLOW = { nodes: [{ id: "n" }], edges: [] };
-const V1 = { key: "k", intent: "Old words", sentence: { v: 1 } };
-const V2 = { key: "k", intent: "New words", sentence: { v: 1 } };
+// A real WHEN / THEN: every day at 9, run a playbook.
+const SENTENCE = (
+  activatorRuleDecl({
+    activator: { on: "schedule", cron: "0 9 * * *", mode: "propose" },
+    playbookId: "66666666-6666-4666-8666-666666666666",
+    playbookName: "Daily check",
+    profileSlug: "task",
+    statusProperty: null,
+    subject: { profileKind: "kind", lifecycleProperty: null },
+  }) as { sentence: unknown }
+).sentence;
+const COMPILED = compileRuleSentence(SENTENCE as never);
+if (!COMPILED.ok) throw new Error(COMPILED.failure.reason);
+const TRIGGER = COMPILED.trigger;
+const V1 = { key: "k", intent: "Old words", sentence: SENTENCE };
+const V2 = { key: "k", intent: "New words", sentence: SENTENCE };
 
 async function installed(over: Record<string, unknown> = {}) {
   await q(
@@ -84,8 +103,15 @@ async function installed(over: Record<string, unknown> = {}) {
     ]
   );
   await q(
-    `insert into automations (id, workspace_id, created_by, name, trigger_type, flow_definition, status) values ($1,$2,$3,'r','manual',$4::jsonb,'active')`,
-    [AUTO, WS, U, JSON.stringify(FLOW)]
+    `insert into automations (id, workspace_id, created_by, name, trigger_type, trigger_config, flow_definition, status) values ($1,$2,$3,'r',$4,$5::jsonb,$6::jsonb,'active')`,
+    [
+      AUTO,
+      WS,
+      U,
+      TRIGGER.triggerType,
+      JSON.stringify(TRIGGER.triggerConfig),
+      JSON.stringify(FLOW),
+    ]
   );
   await q(
     `insert into links (id, from_type, from_id, to_type, to_id, link_type) values (gen_random_uuid(),'skill',$1,'automation',$2,'activates')`,
@@ -152,6 +178,23 @@ describe("a template's rules at a pod start", () => {
     );
     expect(await pass(true)).toBe("held");
     expect(doors.update).not.toHaveBeenCalled();
+  });
+
+  it("one whose schedule a person changed is not overwritten", async () => {
+    await installed();
+    await q(
+      `update automations set trigger_config = trigger_config || '{"expression":"0 18 * * *"}'::jsonb`
+    );
+    expect(await pass(true)).toBe("held");
+    expect(doors.update).not.toHaveBeenCalled();
+  });
+
+  it("the zone the pod added and a daily cap the update carries are not such a change", async () => {
+    await installed();
+    await q(
+      `update automations set trigger_config = trigger_config || '{"timezone":"Asia/Kolkata","maxRunsPerDay":3}'::jsonb`
+    );
+    expect(await pass(true)).toBe("updated");
   });
 
   it("one its owner paused takes the new words and stays paused", async () => {

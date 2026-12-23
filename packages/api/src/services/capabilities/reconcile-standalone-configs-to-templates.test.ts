@@ -625,6 +625,73 @@ describe("a standalone automation at a pod start", () => {
     }
   );
 
+  /** One installed definition, and the row the pod stored for it. */
+  const stored = (defined: Row, live: Row) => ({
+    ...live,
+    metadata: { marketSource: marketSource({ ...base, ...defined }) },
+  });
+  const node = (type: string, data: Row) => ({
+    nodes: [{ id: "n", type, data }],
+    edges: [],
+  });
+  const HOOK = { webhookSource: { name: "GitHub" } };
+  it.each([
+    [
+      "a cron's zone",
+      { triggerConfig: { expression: "0 9 * * *" } },
+      { triggerConfig: { expression: "0 9 * * *", timezone: "Asia/Kolkata" } },
+    ],
+    [
+      "the webhook source it declares, bound",
+      { triggerConfig: HOOK },
+      { triggerConfig: { ...HOOK, webhookSubscriptionId: "src-1" } },
+    ],
+    [
+      "a skill's id from its name",
+      { flowDefinition: node("skill", { skillName: "Digest" }) },
+      {
+        flowDefinition: node("skill", { skillName: "Digest", skillId: "s-1" }),
+      },
+    ],
+    [
+      "a playbook's id from its name",
+      { flowDefinition: node("playbook_run", { playbookName: "Triage" }) },
+      {
+        flowDefinition: node("playbook_run", {
+          playbookName: "Triage",
+          playbookId: "p-1",
+        }),
+      },
+    ],
+  ])("what the pod added itself is no edit: %s", async (_w, defined, live) => {
+    await pass("automatic", stored(defined, live));
+    expect(state.updateCalls[0]).toMatchObject({ description: "new" });
+  });
+
+  it.each([
+    [
+      "another schedule",
+      { triggerConfig: { expression: "0 9 * * *" } },
+      { triggerConfig: { expression: "0 18 * * *", timezone: "UTC" } },
+    ],
+    [
+      "a source bound by hand, none declared",
+      { triggerConfig: {} },
+      { triggerConfig: { webhookSubscriptionId: "src-1" } },
+    ],
+    [
+      "another skill",
+      { flowDefinition: node("skill", { skillName: "Digest" }) },
+      { flowDefinition: node("skill", { skillName: "Mine", skillId: "s-2" }) },
+    ],
+  ])(
+    "beside it, a person's edit still holds: %s",
+    async (_w, defined, live) => {
+      await pass("automatic", stored(defined, live));
+      expect(state.updateCalls).toEqual([]);
+    }
+  );
+
   it("the person's own pass still lands what they did not edit", async () => {
     await pass("person", MINE);
     expect(state.updateCalls[0]).toMatchObject({
