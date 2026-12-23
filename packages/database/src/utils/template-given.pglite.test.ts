@@ -713,6 +713,83 @@ describe("a pod start asks first", () => {
     ).toEqual([]);
   });
 
+  describe("an item that cannot be written", () => {
+    const refuse = (table: string, where: string, code: string) =>
+      h.client!.exec(
+        `create or replace function refuse() returns trigger language plpgsql as $$ begin raise exception 'refused' using errcode = '${code}'; end $$;
+         create trigger refuse before insert on ${table} for each row when (${where}) execute function refuse()`
+      );
+    const allow = (table: string) =>
+      h.client!.exec(`drop trigger refuse on ${table}`);
+    const V2 = (kind: string) => ({
+      ...template(kind, { fields: ["budget", "note"] }),
+      views: [
+        ...template(kind).views,
+        { name: `${kind} new`, type: "table", scopeProfileSlug: kind },
+        { name: `${kind} last`, type: "table", scopeProfileSlug: kind },
+      ],
+    });
+    const boards = async (id: string) =>
+      (
+        await q<{ name: string }>(
+          `select name from views where workspace_id = $1 and type = 'table' order by name`,
+          [id]
+        )
+      ).map((v) => v.name);
+
+    it.each([
+      ["views", "new.name like '%new'", "View"],
+      ["property_defs", "new.slug = 'budget'", "Field"],
+    ])(
+      "a name already taken (%s): named and passed over, the rest arrives, and the next update brings it",
+      async (table, where, what) => {
+        const kind = `taken-${table === "views" ? "board" : "field"}`;
+        const id = await space();
+        await pass(id, template(kind), { accepted: "install" });
+        await refuse(table, where, "23505");
+        const report = await pass(id, V2(kind), { accepted: "update" });
+        await allow(table);
+        expect(report.passedOver).toEqual([
+          expect.stringMatching(
+            new RegExp(`^${what} .*: something here already has this name$`)
+          ),
+        ]);
+        expect(await boards(id)).toContain(`${kind} last`);
+        expect(await fields(kind)).toContain("note");
+
+        await pass(id, V2(kind), { accepted: "update" });
+        expect(await boards(id)).toContain(`${kind} new`);
+        expect(await fields(kind)).toContain("budget");
+      }
+    );
+
+    it("any other error stops the pass, and a second yes finishes", async () => {
+      const id = await space();
+      await pass(id, template("broken"), { accepted: "install" });
+      await refuse("views", "new.name like '%new'", "XX000");
+      await expect(
+        pass(id, V2("broken"), { accepted: "update" })
+      ).rejects.toThrow();
+      await allow("views");
+      await pass(id, V2("broken"), { accepted: "update" });
+      expect(await boards(id)).toEqual([
+        "broken last",
+        "broken list",
+        "broken new",
+      ]);
+    });
+
+    it("at a start it waits, so the update stays offered", async () => {
+      const id = await space();
+      await pass(id, template("at-start"), { accepted: "install" });
+      await refuse("property_defs", "new.slug = 'budget'", "23505");
+      const start = await pass(id, V2("at-start"));
+      await allow("property_defs");
+      expect(templateWaits(start)).toContain('Field "budget" (at-start)');
+      expect(await fields("at-start")).toContain("note");
+    });
+  });
+
   it("a new board on a type the person deleted is left out, and the rest of the update lands", async () => {
     const id = await space();
     const kept = { slug: "victor", displayName: "victor", properties: [] };

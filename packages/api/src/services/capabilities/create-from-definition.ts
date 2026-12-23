@@ -505,6 +505,8 @@ export interface CreateCapabilityResult {
       status: "created" | "reused" | "proposed" | "error" | "kept";
       automationId: string | null;
       proposalId: string | null;
+      /** Made where nobody can tell whether a person had deleted it. */
+      untold?: true;
       message?: string;
     }[];
   };
@@ -1927,6 +1929,13 @@ export async function createCapabilityFromDefinition(
           status: created?.status === "proposed" ? "proposed" : "created",
           automationId: created?.id ?? null,
           proposalId: created?.proposalId ?? null,
+          ...(existingContainer &&
+          elsewhere &&
+          !Object.keys(givenAutomations ?? {}).some((k) =>
+            k.startsWith(elsewhere)
+          )
+            ? { untold: true as const }
+            : {}),
         });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);

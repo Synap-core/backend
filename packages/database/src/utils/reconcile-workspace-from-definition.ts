@@ -104,7 +104,13 @@ import { PropertyDefRepository } from "../repositories/property-def-repository.j
 import { ProfilePropertyRepository } from "../repositories/profile-property-repository.js";
 import { RelationDefRepository } from "../repositories/relation-def-repository.js";
 import { ProfileRelationRepository } from "../repositories/profile-relation-repository.js";
-import { ViewRepository } from "../repositories/view-repository.js";
+import {
+  ViewNotFoundError,
+  ViewRepository,
+  ViewShowsNothingError,
+} from "../repositories/view-repository.js";
+import { isForeignKeyViolation, isUniqueViolation } from "./pg-errors.js";
+import { ProfileKindTwinError } from "./profile-slug-precedence.js";
 import { views } from "../schema/views.js";
 import { profileRelations } from "../schema/profile-relations.js";
 import { workspaces } from "../schema/workspaces.js";
@@ -519,6 +525,12 @@ export interface ReconcileReport {
   /** What the pass left out with no choice to make, and why, one line each. */
   notAdded: string[];
   /**
+   * Items this pass tried to write and passed over, with why: something on
+   * the space stands in the way (a name already taken, a row deleted
+   * meanwhile). The rest arrived. Any other error stops the pass.
+   */
+  passedOver?: string[];
+  /**
    * Relation defs seeded create-if-missing (keyed on `slug`), carrying full
    * metadata (description/isDirectional/uiHints). DISTINCT from `entityLinks`,
    * which reuses the def that resolves for a slug and creates one only when
@@ -557,6 +569,20 @@ const templateRelationName = (
 /** The key of a link on a report (`entityLinks`). */
 export const templateLinkKey = (link: TemplateLink): string =>
   `${link.sourceProfileSlug}->${link.targetProfileSlug}:${link.type}`;
+
+/**
+ * Why the SPACE refuses a write, in a person's words: something they made,
+ * renamed or deleted stands in the way. Null for every other error.
+ */
+export function refusedBySpace(err: unknown): string | null {
+  if (isUniqueViolation(err) || err instanceof ProfileKindTwinError)
+    return "something here already has this name";
+  if (isForeignKeyViolation(err) || err instanceof ViewNotFoundError)
+    return "what it belongs to was deleted";
+  if (err instanceof ViewShowsNothingError)
+    return "this space does not have the type it shows";
+  return null;
+}
 
 /** A link between two types, by the names the template gives them. */
 export const templateLinkWords = (
@@ -965,6 +991,33 @@ export async function reconcileWorkspaceFromDefinition(
     );
   };
 
+  /**
+   * Write one item. What the space itself refuses is named and passed over,
+   * and is not on the record: the next update tries it again. An install, and
+   * any other error, stop: the update then says it stopped half way.
+   */
+  const writeItem = async <T>(
+    label: string,
+    keys: readonly string[],
+    write: () => Promise<T>
+  ): Promise<T | undefined> => {
+    try {
+      return await write();
+    } catch (err) {
+      const why = accepted === "install" ? null : refusedBySpace(err);
+      if (!why) throw err;
+      logger.warn(
+        { err, workspaceId, item: label },
+        "re-sync: item passed over"
+      );
+      for (const key of keys) delete report.items.added[key];
+      (report.passedOver ??= []).push(`${label}: ${why}`);
+      // A start has nobody to tell: the update stays offered, and says it.
+      if (!accepted) report.waiting.push(label);
+      return undefined;
+    }
+  };
+
   // ── 1. Settings merge (capabilities / subtype) ─────────────────────────────
   // `workspaceVisibility` is not here on purpose: a template chooses it for the
   // space it CREATES (`createWorkspaceFromDefinition`). From then on it is the
@@ -1339,13 +1392,26 @@ export async function reconcileWorkspaceFromDefinition(
         // Created and shared with its space in ONE transaction: a kind stored
         // without its share would read as "exists, not used here" to the next
         // pass, and be left out of the very space that made it.
-        resolved = await dbConn.transaction(async (tx) => {
-          const repo = new ProfileRepository(tx as unknown as typeof dbConn);
-          const row = await repo.create(created);
-          if (resolution.createScope === "shared")
-            await repo.grantAccess(row.id, workspaceId, userId);
-          return row;
-        });
+        const row = await writeItem(
+          `Type "${profile.displayName}"`,
+          [kindKey],
+          () =>
+            dbConn.transaction(async (tx) => {
+              const repo = new ProfileRepository(
+                tx as unknown as typeof dbConn
+              );
+              const row = await repo.create(created);
+              if (resolution.createScope === "shared")
+                await repo.grantAccess(row.id, workspaceId, userId);
+              return row;
+            })
+        );
+        if (!row) {
+          report.profiles.added.pop();
+          leftOutSlugs.add(profile.slug);
+          continue;
+        }
+        resolved = row;
         createdInPass.add(resolved.id);
       } else {
         // dry-run: we can't resolve an id; still report property diffs below as
@@ -1725,20 +1791,38 @@ export async function reconcileWorkspaceFromDefinition(
             ? { targetProfileSlug: prop.targetProfileSlug }
             : undefined
         );
-        const propDef = await propDefRepo.create({
-          slug: prop.slug,
-          valueType: prop.valueType as PropertyValueType,
-          uiHints: {
-            label: prop.label,
-            inputType: asPropertyInputType(prop.inputType),
-            placeholder: prop.placeholder,
-          },
-          ...(Object.keys(propConstraints).length > 0
-            ? { constraints: propConstraints }
-            : {}),
-          profileId: resolved.id,
-          workspaceId: overlayWorkspaceId,
-        });
+        const propDef = await writeItem(
+          `Field ${fieldName(profile.slug, prop.slug)}`,
+          [
+            fieldKey,
+            templateItemKey.starts(profile.slug, prop.slug),
+            ...statesOf(prop).flatMap((state) => [
+              stateKey(prop.slug, state.key),
+              ...statePartsOf(state).map((part) =>
+                stateKey(prop.slug, state.key, part)
+              ),
+            ]),
+          ],
+          () =>
+            propDefRepo.create({
+              slug: prop.slug,
+              valueType: prop.valueType as PropertyValueType,
+              uiHints: {
+                label: prop.label,
+                inputType: asPropertyInputType(prop.inputType),
+                placeholder: prop.placeholder,
+              },
+              ...(Object.keys(propConstraints).length > 0
+                ? { constraints: propConstraints }
+                : {}),
+              profileId: resolved.id,
+              workspaceId: overlayWorkspaceId,
+            })
+        );
+        if (!propDef) {
+          report.properties.added.pop();
+          continue;
+        }
         await profilePropRepo.link({
           profileId: resolved.id,
           propertyDefId: propDef.id,
@@ -2060,22 +2144,25 @@ export async function reconcileWorkspaceFromDefinition(
         Object.keys(viewConfigExtra).length > 0
           ? { ...viewConfigExtra, ...(view.config ?? {}) }
           : view.config;
-      await viewRepo.create(
-        {
-          name: view.name,
-          type: view.type,
-          scopeProfileIds: scopeProfileIds?.length
-            ? scopeProfileIds
-            : undefined,
-          config: mergedConfig,
-          metadata: installer
-            ? { ...installedBy, [VIEW_NAME_STAMP_KEY]: view.name }
-            : {},
-          workspaceId,
-          userId,
-        },
-        userId
+      const made = await writeItem(`View "${view.name}"`, [viewKey], () =>
+        viewRepo.create(
+          {
+            name: view.name,
+            type: view.type,
+            scopeProfileIds: scopeProfileIds?.length
+              ? scopeProfileIds
+              : undefined,
+            config: mergedConfig,
+            metadata: installer
+              ? { ...installedBy, [VIEW_NAME_STAMP_KEY]: view.name }
+              : {},
+            workspaceId,
+            userId,
+          },
+          userId
+        )
       );
+      if (!made) report.views.added.pop();
     }
   }
 
@@ -2226,20 +2313,26 @@ export async function reconcileWorkspaceFromDefinition(
       // `resolveOrCreateForLink`, shared with createWorkspaceFromDefinition;
       // step 9 then skips a slug it created). profile_relation is idempotent
       // on (source,target,relationDef).
-      const relDef =
-        existingDef ??
-        (await relDefRepo.resolveOrCreateForLink({
-          link,
-          declared: definition.relationDefs,
-          workspaceId,
-          userId,
-        }));
-      await profileRelRepo.link({
-        sourceProfileId: sourceId,
-        targetProfileId: targetId,
-        relationDefId: relDef.id,
-        ...(mark.changed ? { metadata: mark.metadata } : {}),
-      });
+      await writeItem(
+        `Link ${templateLinkWords(definition, link)}`,
+        [templateItemKey.link(key)],
+        async () => {
+          const relDef =
+            existingDef ??
+            (await relDefRepo.resolveOrCreateForLink({
+              link,
+              declared: definition.relationDefs,
+              workspaceId,
+              userId,
+            }));
+          await profileRelRepo.link({
+            sourceProfileId: sourceId,
+            targetProfileId: targetId,
+            relationDefId: relDef.id,
+            ...(mark.changed ? { metadata: mark.metadata } : {}),
+          });
+        }
+      );
     }
   }
 
@@ -2420,22 +2513,28 @@ export async function reconcileWorkspaceFromDefinition(
           report.home.skipped = false;
           report.home.blocksAdded = blocks.map((b) => b.id as string);
           if (!dryRun) {
-            const created = await viewRepo.create(
-              {
-                name: definition.bentoViewName ?? "Home",
-                type: "bento",
-                config: { layout: "bento", blocks },
-                metadata: { homeScope: "workspace" },
+            const created = await writeItem(
+              "Home",
+              blocks.map((b) => tileOf(b).key),
+              () =>
+                viewRepo.create(
+                  {
+                    name: definition.bentoViewName ?? "Home",
+                    type: "bento",
+                    config: { layout: "bento", blocks },
+                    metadata: { homeScope: "workspace" },
+                    workspaceId,
+                    userId,
+                  },
+                  userId
+                )
+            );
+            if (created)
+              await workspaceRepo.mergeSettings(
                 workspaceId,
-                userId,
-              },
-              userId
-            );
-            await workspaceRepo.mergeSettings(
-              workspaceId,
-              { homeDashboardViewId: created.id },
-              userId
-            );
+                { homeDashboardViewId: created.id },
+                userId
+              );
           }
         }
       } else {
@@ -2509,25 +2608,30 @@ export async function reconcileWorkspaceFromDefinition(
           report.home.skipped = false;
           report.home.blocksAdded = appended.map((b) => b.id as string);
           if (!dryRun) {
-            await viewRepo.update(
-              home.id,
-              {
-                config: {
-                  ...homeConfig,
-                  blocks: [
-                    ...baseBlocks.map((b) => {
-                      const to = changed.get(b)?.config;
-                      return !to
-                        ? b
-                        : "props" in b
-                          ? { ...b, props: to }
-                          : { ...b, config: to };
-                    }),
-                    ...appended,
-                  ],
-                },
-              },
-              home.userId
+            await writeItem(
+              "Home",
+              toAppendRaw.map((b) => tileOf(b).key),
+              () =>
+                viewRepo.update(
+                  home.id,
+                  {
+                    config: {
+                      ...homeConfig,
+                      blocks: [
+                        ...baseBlocks.map((b) => {
+                          const to = changed.get(b)?.config;
+                          return !to
+                            ? b
+                            : "props" in b
+                              ? { ...b, props: to }
+                              : { ...b, config: to };
+                        }),
+                        ...appended,
+                      ],
+                    },
+                  },
+                  home.userId
+                )
             );
           }
         }
@@ -2914,15 +3018,17 @@ export async function reconcileWorkspaceFromDefinition(
       report.relationDefs.created.push(rd.slug);
       existingRelSlugs.add(rd.slug); // guard against duplicate slugs in one def
       if (!dryRun) {
-        await relDefRepo.create({
-          slug: rd.slug,
-          displayName: rd.displayName,
-          description: rd.description,
-          workspaceId,
-          userId,
-          uiHints: rd.uiHints,
-          isDirectional: rd.isDirectional,
-        });
+        await writeItem(`Kind of link "${rd.displayName}"`, [relationKey], () =>
+          relDefRepo.create({
+            slug: rd.slug,
+            displayName: rd.displayName,
+            description: rd.description,
+            workspaceId,
+            userId,
+            uiHints: rd.uiHints,
+            isDirectional: rd.isDirectional,
+          })
+        );
       }
     }
   }

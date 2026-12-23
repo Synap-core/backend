@@ -48,6 +48,7 @@ import { declaresLayerTwo } from "./layer-two-keys.js";
 import {
   failedItemLines,
   leftOutLines,
+  madeAgainLines,
 } from "../capabilities/install-layers.js";
 import { planTemplateApply, type TemplateApplyAction } from "./plan.js";
 import { resolveTarget } from "./resolve-target.js";
@@ -509,10 +510,10 @@ export async function applyTemplate(
   // What layer 1 itself did not converge (a template lifecycle the re-sync or
   // the compose could not declare, a kind it left out): the finisher withholds the stamp for it,
   // like a layer-2 item that did not land.
-  const layerOneFailures = layerOneUnconvergedLines(
+  const resync =
     layerOne?.reconciled ??
-      (core.status === "composed" ? core.reconcile : undefined)
-  );
+    (core.status === "composed" ? core.reconcile : undefined);
+  const layerOneFailures = layerOneUnconvergedLines(resync);
   /** What this apply left for the person to choose, one line each. */
   let waiting: string[] = [];
   const finish = async (rest: FinishInput) => {
@@ -644,9 +645,14 @@ export async function applyTemplate(
         ? dataChangesHeldSentence(identity.packageSlug)
         : null;
   // What a person took away and the update left so: nothing is unfinished.
-  const leftOut = leftOutLines(
-    layer2.status === "applied" ? layer2.post : undefined
-  );
+  const leftOut = [
+    ...(resync?.passedOver ?? []).map((line) => `Not added: ${line}.`),
+    ...leftOutLines(layer2.status === "applied" ? layer2.post : undefined),
+    // A space just built had nothing to delete.
+    ...(outcome === "created"
+      ? []
+      : madeAgainLines(layer2.status === "applied" ? layer2.post : undefined)),
+  ];
 
   return {
     workspaceId,

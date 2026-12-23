@@ -119,6 +119,7 @@ vi.mock("../../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 
 import { createCapabilityFromDefinition } from "./create-from-definition.js";
 import { changeAutomationsGiven } from "./automations-given.js";
+import { madeAgainLines } from "./install-layers.js";
 import {
   AUTOMATION_DOORS,
   removeAutomations,
@@ -685,6 +686,48 @@ describe("a capability's own automation a person took away", () => {
       expect.objectContaining({ status: "kept" }),
     ]);
     expect(await names()).toEqual([]);
+  });
+
+  it("a pod-wide capability in a space that is not on its record: made once, said, and then remembered", async () => {
+    const SPACE = "44444444-4444-4444-8444-444444444444";
+    await h.client!.query(
+      `insert into workspaces (id, name, owner_id, settings) values ($1,'S',$2,'{}'::jsonb) on conflict do nothing`,
+      [SPACE, OWNER]
+    );
+    await container();
+    const inSpace = () =>
+      createCapabilityFromDefinition(
+        {
+          ...falDefinition(),
+          automations: [
+            {
+              name: "Weekly sync",
+              triggerType: "manual",
+              triggerConfig: {},
+              flowDefinition: { nodes: [], edges: [] },
+              status: "active",
+            },
+          ],
+        } as never,
+        { falApiKey: "k" },
+        {
+          authenticated: true,
+          userId: OWNER,
+          workspaceId: SPACE,
+          workspaceRole: "owner",
+        } as never,
+        { officialSource: true }
+      );
+    const { created } = await inSpace();
+    expect(madeAgainLines({ capabilities: [{ created }] })).toEqual([
+      expect.stringMatching(/"Weekly sync" was made in this space/),
+    ]);
+    await removeAutomations(OWNER, "delete");
+    const again = await inSpace();
+    expect(await names()).toEqual([]);
+    expect(
+      madeAgainLines({ capabilities: [{ created: again.created }] })
+    ).toEqual([]);
   });
 
   it("a first install makes them all", async () => {
