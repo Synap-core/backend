@@ -682,7 +682,7 @@ export function reviewRows(
         target: s.target ?? null,
         sessionId,
         inviteToken: s.invite?.token ?? null,
-        entityId: s.convertible?.entities[0]?.id ?? null,
+        entityId: s.convertible?.entities[0]?.entityId ?? null,
       },
     };
   });

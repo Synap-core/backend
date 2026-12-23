@@ -43,7 +43,7 @@ function sessionPage(c: DoorContext, anchor?: string): string {
 const targetPage = (c: DoorContext) =>
   c.target ? objectDoorExit(c.target).href : reviewRow(c);
 
-const DOOR_ROUTES: Record<NeedsYouDoor, (c: DoorContext) => string> = {
+const DOOR_ROUTES: Record<NeedsYouDoor, (c: DoorContext) => string | null> = {
   "pod-admin:settings/review#github-push": () =>
     `${navHref("settings")}#${GITHUB_PUSH_ANCHOR}`,
   "pod-admin:code-host/connect": () => AGENTS_ACCESS_HREF,
@@ -75,7 +75,13 @@ const DOOR_ROUTES: Record<NeedsYouDoor, (c: DoorContext) => string> = {
   "capabilities:updates": () => navHref("tools", { type: "capabilities" }),
 };
 
-/** The pod admin page a door opens. */
-export function needsYouDoorHref(door: NeedsYouDoor, c: DoorContext): string {
+/**
+ * The pod admin page a door opens; null when its target cannot be resolved to
+ * a page (no button is drawn then).
+ */
+export function needsYouDoorHref(
+  door: NeedsYouDoor,
+  c: DoorContext
+): string | null {
   return DOOR_ROUTES[door](c);
 }

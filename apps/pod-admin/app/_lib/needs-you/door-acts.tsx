@@ -27,6 +27,8 @@ export function DoorActs({
       {[act, ...act.secondary].map((d, i) => {
         const local = here?.[d.door];
         if (local === null) return null;
+        const href = local ? null : needsYouDoorHref(d.door, context);
+        if (!local && href === null) return null;
         const style = {
           size: "sm" as const,
           radius: "md" as const,
@@ -38,17 +40,12 @@ export function DoorActs({
                 className: "type-meta text-foreground/70",
               }),
         };
-        return local ? (
+        return href === null ? (
           <Button key={d.door} {...style} onPress={local}>
             {d.label}
           </Button>
         ) : (
-          <Button
-            key={d.door}
-            {...style}
-            as={Link}
-            href={needsYouDoorHref(d.door, context)}
-          >
+          <Button key={d.door} {...style} as={Link} href={href}>
             {d.label}
           </Button>
         );
