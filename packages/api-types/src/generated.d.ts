@@ -70178,6 +70178,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: HoldResumeEvaluationState;
 		}>;
+		needsYouProjection: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				enabled: boolean;
+				lastRun: {
+					at: string;
+					differences: number;
+				} | null;
+			};
+		}>;
 		requestAction: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				action: "prune-build-cache" | "prune-old-images" | "restart-service" | "update-now";
@@ -70195,6 +70206,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: HoldResumeEvaluationState & {
 				changed: boolean;
+			};
+		}>;
+		setNeedsYouProjection: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				enabled: boolean;
+			};
+			meta: object;
+			output: {
+				enabled: boolean;
 			};
 		}>;
 		setThresholds: import("@trpc/server").TRPCMutationProcedure<{
