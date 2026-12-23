@@ -85,9 +85,18 @@ export interface ScorecardSessionRow {
   attached: boolean;
 }
 
+/**
+ * The mark in the `evidence` of a grade given late to an old run
+ * (`EndedRunGradeJobData.backfill`). It counts on the scorecard; the lessons
+ * scanner, which turns grades into proposals, leaves it out.
+ */
+export const BACKFILL_GRADE_EVIDENCE = { backfill: true } as const;
+
 export interface ScorecardEvaluationRow extends EvaluationRowLike {
   sessionId: string;
   rationale: string | null;
+  /** Carries {@link BACKFILL_GRADE_EVIDENCE}. */
+  backfill?: boolean;
 }
 
 export interface CriterionScore {
@@ -501,6 +510,7 @@ export async function loadPlaybookScorecardRows(
       attempt: sessionEvaluations.attempt,
       createdAt: sessionEvaluations.createdAt,
       rationale: sessionEvaluations.rationale,
+      backfill: drizzleSql<boolean>`coalesce(${sessionEvaluations.evidence} @> ${JSON.stringify(BACKFILL_GRADE_EVIDENCE)}::jsonb, false)`,
     })
     .from(sessionEvaluations)
     .where(

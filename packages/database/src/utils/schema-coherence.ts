@@ -2713,6 +2713,11 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "attention_key",
     addedBy: "0568_needs_you_items.sql",
   },
+  {
+    table: "needs_you_items",
+    column: "cause_key",
+    addedBy: "0569_needs_you_items_cause_key.sql",
+  },
   // Skill and rule versions (0554). Absence means every skills read that
   // selects `revision` and every write to `skills` (its trigger writes the
   // version row) fails (42703 / 42P01).

@@ -45,6 +45,7 @@ import {
 } from "@synap/playbooks";
 import { deriveSlotKeys } from "../slot-keys.js";
 import { loadSessionProcess } from "@synap/jobs/utils/session-process.js";
+import { BACKFILL_GRADE_EVIDENCE } from "@synap/jobs/utils/playbook-scorecard.js";
 import {
   isJudgeRequestRefused,
   judgeSessionCriteria,
@@ -132,6 +133,8 @@ export interface EvaluateSessionParams {
    * gate nor advances the step (that would advance twice in one move).
    */
   asGateCheck?: boolean;
+  /** Mark the judge's grades as given late to an old run ({@link BACKFILL_GRADE_EVIDENCE}). */
+  backfill?: boolean;
 }
 
 /**
@@ -568,8 +571,13 @@ export async function evaluateSession(
               {
                 evaluatorId: judgement.model,
                 rationale: v.rationale,
-                ...(overClipped
-                  ? { evidence: { ...CLIPPED_MATERIAL_EVIDENCE } }
+                ...(overClipped || params.backfill
+                  ? {
+                      evidence: {
+                        ...(overClipped ? CLIPPED_MATERIAL_EVIDENCE : {}),
+                        ...(params.backfill ? BACKFILL_GRADE_EVIDENCE : {}),
+                      },
+                    }
                   : {}),
               },
               overClipped

@@ -44,8 +44,8 @@ Your job is to turn unstructured input into a **connected** knowledge graph. Iso
 The user's Synap pod: source of truth. Tool names below are stems; your door may prefix them (`synap_ask`).
 
 1. **Recall first.** `get_*` a known id, else `ask`, before you create.
-2. **`proposed` is success**: go on, never retry; hand over `reviewSetUrl`.
-3. **Multi-step work: `start_session`**; for a goal (TRACK): `list_tracks`, else `start_track`, then `start_session` + `trackId`. Its reply (`workLoop`) teaches the rest. At a refusal or a limit, the reply names your next move.
+2. **`proposed` is success**: it waits for the person, else it is done; never retry; hand over `reviewSetUrl`.
+3. **First ask yourself: which thing is this about, what state is it in, what is the next state?** Reuse. One small thing: start it. A project, a goal or several works: show the plan, wait for one yes, file it (`from-intent`). Multi-step work: `start_session`; for a goal (TRACK): `list_tracks`, else `start_track`, then `start_session` + `trackId`. Its reply (`workLoop`) and any refusal name your next move.
 
 **One space per domain**; projects filter it (`file_into_project`, `project_use_workspace`).
 
@@ -3137,7 +3137,7 @@ Work `degraded` sections, then `attention`; inside a section, the metrics whose 
 | `work.filed_into_goal`         | the share of work filed into a goal (`neutral`)                                      | context only                                                               |
 | `work.link_use`                | links made in 7 days (`neutral`)                                                     | context; `add_link` only for a link you can show is real                   |
 | `work.holds_without_wait`      | paused things no Wait can resume (`attention` above 0)                               | a "You do this": report the sample; its `until` was bound to no Wait       |
-| `work.open_without_wait` | open requests that should have a Wait and have none (`neutral`) | context; a number to drive down |
+| `work.open_without_wait`       | open requests that should have a Wait and have none (`neutral`)                      | context; a number to drive down                                            |
 | `work.asks_per_day`            | questions agents put to the person a day, over 7 days (`attention` at 20 a day)      | context; name the agent that asks most (`topAgent`) in your report         |
 | `reactions.rule_outcomes`      | the share of reaction attempts that failed                                           | look at the failures; usually a "You do this"                              |
 | `reactions.dead_rules`         | reactions switched on that did nothing in 30 days (`neutral`)                        | context: a quiet reaction may have had nothing to react to                 |

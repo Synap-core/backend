@@ -81,6 +81,7 @@ vi.mock("@synap/api", () => ({
       ...(slug === "brand-library" ? { rules: RULES } : {}),
     },
   }),
+  leaveAsIsAtStart: () => false,
   orderWorkspacesByTemplateDependencies: <T>(items: T[]) => items,
   reconcileWorkspacePlaybooksToTemplate:
     h.reconcileWorkspacePlaybooksToTemplate,
