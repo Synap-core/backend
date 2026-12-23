@@ -17968,7 +17968,8 @@ export interface ReconcileReport {
 	 *               hash, or a legacy int) differed from the definition's hash →
 	 *               `flowDefinition`+`description` overwritten, hash re-stamped,
 	 *               `automations.version` bumped.
-	 *   `skipped` = stored hash equals the definition hash → no-op.
+	 *   `skipped` = stored hash equals the definition hash → no-op; and, at a
+	 *               pod start, a row that is missing or that a person changed.
 	 * Values are automation names.
 	 */
 	automations: {

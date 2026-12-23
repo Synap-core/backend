@@ -34,7 +34,16 @@
  */
 
 import { createLogger } from "@synap-core/core";
-import { db, eq, and, or, isNull, inArray, drizzleSql } from "@synap/database";
+import {
+  db,
+  eq,
+  and,
+  or,
+  isNull,
+  liveLinkWhere,
+  inArray,
+  drizzleSql,
+} from "@synap/database";
 import {
   automations,
   capabilities,
@@ -314,7 +323,8 @@ async function missingSelfStarters(
           eq(links.toType, "capability"),
           eq(links.toId, container.id),
           eq(links.linkType, "member_of"),
-          eq(links.fromType, partType)
+          eq(links.fromType, partType),
+          liveLinkWhere()
         )
       );
     const inSpace = container.workspaceId
