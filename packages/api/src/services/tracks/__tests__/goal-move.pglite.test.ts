@@ -45,6 +45,7 @@ import * as schema from "@synap/database/schema";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { tracksRouter } from "../../../routers/tracks.js";
 import {
+  GOAL_MOVE_LEFT_OUT,
   GOAL_MOVE_PROJECT_NOT_FOUND_ERROR,
   GOAL_MOVE_SAME_PROJECT_ERROR,
   GOAL_MOVE_VIEW_ONLY_ERROR,
@@ -54,6 +55,11 @@ import {
 const U = randomUUID();
 /** Sees both, edits the old one only. */
 const V = randomUUID();
+/** Views the old space, edits the new one. */
+const W = randomUUID();
+/** U's agent, and V's. */
+const MY_AGENT = randomUUID();
+const THEIR_AGENT = randomUUID();
 /** In the old space only. */
 const OLD_ONLY = randomUUID();
 /** In the new space only. */
@@ -64,6 +70,8 @@ const NEW_SPACE = randomUUID();
 const SHARED_SPACE = randomUUID();
 const CUT_SPACE = randomUUID();
 const HIDDEN_SPACE = randomUUID();
+/** Advanced by a goal, no longer used by the old project. */
+const DROPPED_SPACE = randomUUID();
 const FROM = randomUUID();
 const TO = randomUUID();
 const HIDDEN_PROJECT = randomUUID();
@@ -131,7 +139,7 @@ beforeAll(async () => {
   client = new PGlite();
   await client.exec(pgliteAllTablesDdl());
   h.db = drizzle(client, { schema });
-  for (const id of [U, V, OLD_ONLY, NEW_ONLY]) {
+  for (const id of [U, V, W, OLD_ONLY, NEW_ONLY]) {
     await q(
       `insert into users (id, email, name, user_type) values ($1,$2,'n','human')`,
       [id, `${id}@example.test`]
@@ -141,12 +149,22 @@ beforeAll(async () => {
       [randomUUID(), id]
     );
   }
+  for (const [id, person] of [
+    [MY_AGENT, U],
+    [THEIR_AGENT, V],
+  ]) {
+    await q(
+      `insert into users (id, email, name, user_type, created_by_user_id) values ($1,$2,'a','agent',$3)`,
+      [id, `${id}@example.test`, person]
+    );
+  }
   const spaces: Array<[string, string, Array<[string, string]>]> = [
     [
       OLD_SPACE,
       "Old space",
       [
         [U, "admin"],
+        [W, "viewer"],
         [V, "admin"],
         [OLD_ONLY, "admin"],
       ],
@@ -156,11 +174,13 @@ beforeAll(async () => {
       "New space",
       [
         [U, "admin"],
+        [W, "admin"],
         [V, "viewer"],
         [NEW_ONLY, "admin"],
       ],
     ],
     [SHARED_SPACE, "Shared", [[U, "admin"]]],
+    [DROPPED_SPACE, "Dropped", [[U, "admin"]]],
     [CUT_SPACE, "Cut", [[U, "admin"]]],
     [HIDDEN_SPACE, "Hidden", [[OLD_ONLY, "admin"]]],
   ];
@@ -223,7 +243,7 @@ describe("what a move would change", () => {
     await link(["track", root], "serves", ["track", parent]);
     await link(["track", child], "serves", ["track", root]);
     await link(["track", leaf], "serves", ["track", child]);
-    for (const id of [SHARED_SPACE, CUT_SPACE, HIDDEN_SPACE]) {
+    for (const id of [SHARED_SPACE, CUT_SPACE, HIDDEN_SPACE, DROPPED_SPACE]) {
       await link(["track", leaf], "advances", ["workspace", id]);
     }
     await link(["track", root], "attaches", ["view", randomUUID()]);
@@ -234,19 +254,46 @@ describe("what a move would change", () => {
     const mine = await session(root);
     await session(child, "active");
     await session(leaf, "closed", V);
-    await session(leaf, "paused", OLD_ONLY);
+    const theirs = await session(leaf, "paused", OLD_ONLY);
+    await session(leaf, "closed", MY_AGENT);
+    await session(leaf, "closed", THEIR_AGENT);
     await session(aside, "active");
 
-    const [filed, elsewhere] = [randomUUID(), randomUUID()];
-    for (const ref of [filed, elsewhere]) {
+    // What the sessions made, by its link alone, by its artifact alone, by
+    // both; one filed nowhere, one the reader cannot open.
+    const record = async (
+      by: string,
+      how: { link?: boolean; artifact?: boolean },
+      opts: { filed?: boolean; workspaceId?: string; owner?: string } = {}
+    ) => {
+      const id = randomUUID();
       await q(
-        `insert into artifacts (id, user_id, kind, ref_id, session_id) values ($1,$2,'entity',$3,$4)`,
-        [randomUUID(), U, ref, mine]
+        `insert into entities (id, user_id, workspace_id, type, title) values ($1,$2,$3,'note','Made')`,
+        [id, opts.owner ?? U, opts.workspaceId ?? OLD_SPACE]
       );
-    }
-    await q(
-      `insert into relations (id, user_id, source_entity_id, target_entity_id, type) values ($1,$2,$3,$4,'belongs_to_project')`,
-      [randomUUID(), U, filed, FROM]
+      if (how.link) await link(["session", by], "produced", ["entity", id]);
+      if (how.artifact) {
+        await q(
+          `insert into artifacts (id, user_id, kind, ref_id, session_id) values ($1,$2,'entity',$3,$4)`,
+          [randomUUID(), U, id, by]
+        );
+      }
+      if (opts.filed !== false) {
+        await q(
+          `insert into relations (id, user_id, source_entity_id, target_entity_id, type) values ($1,$2,$3,$4,'belongs_to_project')`,
+          [randomUUID(), U, id, FROM]
+        );
+      }
+      return id;
+    };
+    await record(mine, { link: true });
+    await record(mine, { artifact: true });
+    await record(mine, { link: true, artifact: true });
+    await record(mine, { link: true }, { filed: false });
+    const unseen = await record(
+      theirs,
+      { link: true },
+      { workspaceId: HIDDEN_SPACE, owner: OLD_ONLY }
     );
     const request = (
       status: string,
@@ -297,17 +344,25 @@ describe("what a move would change", () => {
       goal: { id: root, name: "Whiteboard" },
       from: { id: FROM, name: "Old" },
       to: { id: TO, name: "New" },
-      sessions: { total: 4, open: 2, others: 2, ownersWithoutAccess: 1 },
+      sessions: {
+        total: 6,
+        open: 2,
+        // V's, OLD_ONLY's and both agents': a list never shows an agent's.
+        notVisible: 4,
+        others: 3,
+        ownersWithoutAccess: 1,
+      },
       cut: { parentGoals: [{ id: parent, name: "Parent" }], mainGoal: true },
       checksOnOldProject: [
         { goalId: root, key: "ten", statement: "Ten notes" },
       ],
       workers: 1,
       pendingRequests: 3,
-      recordsFiled: 1,
+      recordsFiled: { total: 4, notVisible: 1 },
       homeSurfaces: 1,
       people: { lose: 1, gain: 1 },
       blockers: [],
+      leftOut: GOAL_MOVE_LEFT_OUT,
     });
     expect(seen.subGoals.map((g) => g.id).sort()).toEqual([child, leaf].sort());
     expect([...h.workersAskedFor.at(-1)!].sort()).toEqual(
@@ -318,7 +373,15 @@ describe("what a move would change", () => {
       total: 2,
       named: [{ id: CUT_SPACE, name: "Cut" }],
     });
-    for (const secret of [HIDDEN_SPACE, "Hidden", OLD_ONLY, V, NEW_ONLY]) {
+    for (const secret of [
+      HIDDEN_SPACE,
+      "Hidden",
+      OLD_ONLY,
+      V,
+      NEW_ONLY,
+      theirs,
+      unseen,
+    ]) {
       expect(JSON.stringify(seen)).not.toContain(secret);
     }
   });
@@ -326,14 +389,20 @@ describe("what a move would change", () => {
   it("a goal with nothing around it cuts nothing", async () => {
     expect(await preview(await goal("Alone"))).toMatchObject({
       subGoals: [],
-      sessions: { total: 0, open: 0, others: 0, ownersWithoutAccess: 0 },
+      sessions: {
+        total: 0,
+        open: 0,
+        notVisible: 0,
+        others: 0,
+        ownersWithoutAccess: 0,
+      },
       cut: {
         parentGoals: [],
         spaces: { total: 0, named: [] },
         mainGoal: false,
       },
       pendingRequests: 0,
-      recordsFiled: 0,
+      recordsFiled: { total: 0, notVisible: 0 },
       blockers: [],
     });
   });
@@ -374,6 +443,11 @@ describe("who may ask", () => {
     await expect(preview(root, TO, V)).rejects.toThrow(
       GOAL_MOVE_VIEW_ONLY_ERROR
     );
+    // Edits the new project, only views the old one.
+    await expect(preview(root, TO, W)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    await expect(preview(root)).resolves.toBeDefined();
     // Edits the new project, cannot see the goal.
     await expect(preview(root, TO, NEW_ONLY)).rejects.toThrow("Goal not found");
   });
