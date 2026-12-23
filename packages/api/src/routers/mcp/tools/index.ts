@@ -5160,13 +5160,13 @@ export function toolDefinitions() {
         "THE write door for everything worth remembering, in whatever shape you have it: never classify first, send as much structure as you have.\n" +
         "• `text` alone → free text, AI-structured into the right entities (the raw text is kept as provenance).\n" +
         "• `entities[]` → you already know the kind + fields (discover slugs with synap_list_profiles). `ref` is optional for a single entity.\n" +
-        "• `entities[]` + `relations[]` → a graph. Refs let you link things that don't exist yet; the whole graph is ONE reviewable proposal, so nothing half-lands. To link something that already exists, give it a `ref` plus `existingEntityId`.\n" +
-        '• + a whole DOMAIN (`kinds[]`, `lifecycles[]`, `playbooks[]`, `views[]`, `skills[]`, `automations[]`…: group `tools:build`) or a CONNECTED PLAN (`projects[]`, `tracks[]`, `sessions[]`, `documents[]`, `links[]`: group `tools:tracks`) in the SAME call: ONE proposal, refs across all of it, applied all-or-none. Objects that reference each other never go in separate `synap_create_*` calls. How: synap_load_skill("system/synap/from-intent").\n' +
+        "• `entities[]` + `relations[]` → a graph. Refs let you link things that don't exist yet; the whole graph is ONE reviewable proposal. To link something that already exists, give it a `ref` plus `existingEntityId`.\n" +
+        '• + a whole DOMAIN (`kinds[]`, `lifecycles[]`, `playbooks[]`, `views[]`, `skills[]`, `automations[]`…: group `tools:build`) or a CONNECTED PLAN (`projects[]`, `tracks[]`, `sessions[]`, `documents[]`, `links[]`: group `tools:tracks`) in the SAME call: ONE proposal, refs across all of it. With a plan step it applies all-or-none; without one, a step that fails is skipped and the rest lands. Objects that reference each other never go in separate `synap_create_*` calls. How: synap_load_skill("system/synap/from-intent").\n' +
         "Call it AFTER learning something durable, unasked. Placement uses EXISTING spaces only. A key limited to spaces files a plan too: a step outside them is refused at filing (class `permission`, the step named), nothing filed. `global:true` stores a pod-wide runbook (text only).\n" +
         "DEDUP signals: the property keys `email`, `phone`, `website`, `linkedinUrl`, `twitterHandle`, `githubUsername`, spelled exactly; a URL under another key (e.g. `url`) duplicates the entity.\n" +
         "\n" +
         'EXAMPLES: synap_load_skill("system/synap/multi-entity-capture").\n' +
-        'ALWAYS returns the same receipt: { status, scope: { workspaceId, projectId, sessionId }, writeReceipt }. `status: "proposed"` is SUCCESS, not an error — writeReceipt.reviewUrl is a clickable link you MUST surface as a markdown link in your reply, e.g. "Queued that for your review: [Review proposal](<reviewUrl>)" — never report a proposed write as simply done, and never withhold the link.\n`status: "partial"` means the entities landed but at least one `relations[]` edge did NOT — the failed edges are named in `relationsFailed[]` with a reason. Do not report a partial capture as done: say which edges did not land. Usual cause: a `type` naming no relation def; re-send those edges with a real slug.\n' +
+        'ALWAYS returns the same receipt: { status, scope: { workspaceId, projectId, sessionId }, writeReceipt }. `status: "proposed"` is SUCCESS, not an error — writeReceipt.reviewUrl is a clickable link you MUST surface as a markdown link in your reply, e.g. "Queued that for your review: [Review proposal](<reviewUrl>)" — never report a proposed write as simply done.\n`status: "partial"` means the entities landed but at least one `relations[]` edge did NOT — the failed edges are named in `relationsFailed[]` with a reason. Never report it as done: say which did not land.\n' +
         'A REJECTION is a CORRECT outcome — do not retry it: `status: "rejected"` with reason "already-known" (a lone entity carrying nothing but identity signals that already resolve to an existing one — its id is returned; re-send with content / extra properties / relations to ENRICH it instead), "no-durable-content" (nothing storable was sent). When the AI structurer is DOWN the text lane no longer rejects — it saves your text as a plain unstructured note and returns `degraded: true` with a `degradedNotice`: the note LANDED, but it is NOT the person/task/decision it describes, so relay that notice to the user instead of reporting a normal capture.',
       input: z.object({
         text: z
@@ -5257,7 +5257,7 @@ export function toolDefinitions() {
               type: z
                 .string()
                 .describe(
-                  "Relation type — an existing relation-def slug, e.g. 'works_at', 'relates_to', 'references', 'mentions', 'parent_of', 'depends_on'. The default slugs resolve pod-wide (no `workspaceId` needed); a workspace may add or override slugs. A type that names no def fails ALONE: that edge comes back in `relationsFailed[]` with the graph's status set to `partial`."
+                  "Relation type — an existing relation-def slug, e.g. 'works_at', 'relates_to', 'references', 'mentions', 'parent_of', 'depends_on'. The default slugs resolve pod-wide; a workspace may add its own. A type that names no def refuses the call, naming the valid ones."
                 ),
             })
           )
@@ -5387,7 +5387,7 @@ export function toolDefinitions() {
             )
             .optional()
             .describe(
-              "PLAN: goals (start_track fields; `projectRef`, `parentRef`, `blockedByRefs`, `…Id` twins). A session joins one by `trackRef`/`trackId`."
+              "PLAN: goals (`projectRef`, `endState`, `criteria`, `kpi`, `direction`, `workKind`, `parentRef`, `blockedByRefs`; `projectId`, `parentGoalId`, `blockedByTrackIds`). A session joins one by `trackRef`/`trackId`."
             )
         ),
         links: groupedInput(
@@ -5501,7 +5501,9 @@ export function toolDefinitions() {
           z
             .array(z.record(z.string(), z.unknown()))
             .optional()
-            .describe("DOMAIN: {ref, name}.")
+            .describe(
+              "DOMAIN: {ref, name, description?, relationDefs?: [{slug, displayName, inverseLabel?, description?, isDirectional?}]}."
+            )
         ),
         kinds: groupedInput(
           "build",

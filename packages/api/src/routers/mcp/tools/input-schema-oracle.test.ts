@@ -333,6 +333,16 @@ const ACCEPTED: Record<string, string> = {
   ),
   ...Object.fromEntries(
     [
+      "properties.workspaces.description",
+      "properties.tracks.description",
+      "properties.relations.items.properties.type.description",
+    ].map((p) => [
+      `synap_capture.${p}`,
+      "a plan step names exactly the fields it takes and any other key is refused (pod session dd0d5120), after the manifest was frozen",
+    ])
+  ),
+  ...Object.fromEntries(
+    [
       "synap_capture.properties.projects.description",
       "synap_create_project.properties.evidenceEntityIds.description",
       "synap_create_project.properties.workspaceId.description",
