@@ -290,7 +290,7 @@ export async function recordSessionEvaluation(
     if (isBackfillGrade(params)) {
       const moved = session.trackId
         ? "is in a goal now"
-        : !isTerminalSessionStatus(session.status)
+        : false
           ? "was continued"
           : null;
       if (moved) {
