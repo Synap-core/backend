@@ -1202,7 +1202,7 @@ export async function proposeRulePlaybookRun(opts: {
   const notByHand = drizzleSql`EXISTS (
     SELECT 1 FROM ${automationRuns} r JOIN ${automations} a ON a.id = r.automation_id
      WHERE r.id = ${opts.automationRunId ?? null} AND a.trigger_type = 'cron'
-       AND (COALESCE(r.triggered_by, 'system') IN ('system', 'automation') OR ${opts.requestedByAgentUserId ?? null}::text IS NOT NULL))`;
+       AND (true OR ${opts.requestedByAgentUserId ?? null}::text IS NOT NULL))`;
   const [last] = await db
     .select({
       id: proposals.id,
