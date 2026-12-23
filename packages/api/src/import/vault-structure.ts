@@ -47,8 +47,9 @@
  * list per outermost `resource` / `collection` folder (a project's list
  * already covers its folder). Kind, calendar and folder lists live in the
  * import's space and need one; a project's list is pinned to its project.
- * Project and kind lists start ticked; folder and calendar lists start
- * unticked. A kind, calendar or folder list that TWINS a view the space
+ * Project lists start ticked; kind, folder and calendar lists start
+ * unticked (a list of every record of one kind is offered, not assumed). A
+ * kind, calendar or folder list that TWINS a view the space
  * already holds (`existingViews`: the same kinds and an equivalent filter or
  * folder scope, whoever made it) is proposed unticked, its reason naming the
  * view it twins.
@@ -630,7 +631,12 @@ export function planVaultStructure(
               scopeProfileSlugs: [slug],
               ...(fromSource.length > 0 ? { filters: fromSource } : {}),
             },
-            { basis: "kind", kind: slug, records: n, tickedByDefault: true },
+            {
+              basis: "kind",
+              kind: slug,
+              records: n,
+              tickedByDefault: false,
+            },
             vaultViewKey("kind", sourced(slug))
           );
         });

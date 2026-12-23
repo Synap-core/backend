@@ -312,6 +312,11 @@ export async function runPlaybookDoor(
      * `startAnother`); otherwise the live run comes back as `already_running`.
      */
     startAnother?: boolean;
+    /**
+     * An agent's run stays the person's draft (`playbooks.run` `draft`), even
+     * one that would start at once.
+     */
+    draft?: boolean;
     /** Provenance label of the door (`mcp`, `hub-rest`). */
     source: string;
   }
@@ -445,6 +450,7 @@ export async function runPlaybookDoor(
     ...(input.remember ? { remember: true } : {}),
     ...(input.trial ? { trial: input.trial } : {}),
     ...(input.startAnother ? { startAnother: true } : {}),
+    ...(input.draft ? { draft: true } : {}),
     source: input.source,
     reasoning: input.reasoning,
     agentUserId: identity.agentUserId,

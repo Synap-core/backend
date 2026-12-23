@@ -639,6 +639,9 @@ export { regradeAiHeldGate } from "./services/focus-sessions/ai-held-gate.js";
 // Exported for @synap/jobs' `registerAskCloser` IoC slot (A7): a question's
 // Wait closes it through the slot door, in the Wait's own transaction.
 export { closeAskOnWait } from "./services/focus-sessions/close-ask.js";
+// Exported for @synap/jobs' `registerTemplateCurrentReader` IoC slot: a Wait
+// on `template:<space>` reads template health.
+export { isSpaceTemplateCurrent } from "./services/template-health.js";
 // Exported for @synap/jobs' `registerAiAvailabilityNotifier` IoC slot: the
 // payers' notice when the pulled AI availability changes (W3 C5).
 export { notifyAiAvailabilityChange } from "./services/ai-availability/notify.js";
@@ -729,6 +732,7 @@ export {
 export { resolveNeedVerb } from "./services/needs/space-needs.js";
 // The boot backfill of the spaces' need bindings (0426).
 export { backfillSpaceNeedBindings } from "./services/needs/space-need-coverage.js";
+export { moveLegacyInboundSecrets } from "./services/webhooks/move-legacy-inbound-secrets.js";
 // Exported for @synap/jobs' `registerSessionCloser` IoC slot. A session's
 // TERMINAL status has ONE door (@synap-core/types/focus-sessions) — three job
 // workers stamped `status:'closed'` with a raw UPDATE and skipped the review

@@ -444,6 +444,12 @@ const PINS: Record<
     before: { ai: { availableSince: at(-10), checkedAt: at(-5) } },
     after: { ai: { availableSince: at(-10), checkedAt: at(5) } },
   },
+  // Read now, with no time of its own: when it became current never matters.
+  template: {
+    moves: `template:${EID}`,
+    before: { templateCurrent: true },
+    after: { templateCurrent: true },
+  },
 };
 
 function leaves(v: unknown, path: string[] = []): string[] {
@@ -469,7 +475,10 @@ describe("the look-back table, pinned against the rules", () => {
       const lookBack = waitLookBack(target);
       // The pin is for this row: the parsed form reads it.
       expect(
-        row === "date" || row === "moot" || row === "subject"
+        row === "date" ||
+          row === "moot" ||
+          row === "template" ||
+          row === "subject"
           ? lookBack
           : row
               .split(".")

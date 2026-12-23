@@ -885,6 +885,24 @@ export function collectErrorMessages(
 }
 
 /** The value of the input node named `name`, or null when the flow has none. */
+/** Kratos' provider id for Synap Cloud (the pod's `cp` OIDC provider). */
+export const CLOUD_PROVIDER = "cp";
+
+/**
+ * Does this flow offer "Continue with Synap Cloud"? Kratos lists a `provider`
+ * button (group `oidc`) for each provider it can run, and lists none when its
+ * `oidc` method is off ("This endpoint was disabled by system administrator"
+ * on submit). The one place the browser reads it; the pod's discovery asks the
+ * same of Kratos (`apps/api` `kratos-cloud-method.ts`).
+ */
+export function flowOffersCloud(flow: KratosFlow | null | undefined): boolean {
+  return (
+    flow?.ui.nodes.some(
+      (n) => n.group === "oidc" && n.attributes?.value === CLOUD_PROVIDER
+    ) ?? false
+  );
+}
+
 export function nodeValue(flow: KratosFlow, name: string): string | null {
   const node = flow.ui.nodes.find(
     (n) => n.type === "input" && n.attributes?.name === name

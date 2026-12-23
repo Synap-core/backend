@@ -190,6 +190,9 @@ const CANNOT_RUN_DOOR_PAGES: Record<CannotRunDoor, (() => string) | null> = {
   "pod-admin:settings/control-plane": null,
   "pod-admin:settings/updates": () => navHref("updates"),
   "cp:mint-enabled": null,
+  // Handing a session to another agent is done on the session, not on a
+  // settings page.
+  "session:hand-off": null,
 };
 
 /** The page a cannot-run door opens in pod admin, or null when it has none. */
