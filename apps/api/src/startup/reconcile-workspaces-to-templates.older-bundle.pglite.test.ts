@@ -33,6 +33,15 @@ const h = vi.hoisted(() => {
     db: null as unknown,
     playbooks: vi.fn(),
     base: vi.fn(),
+    kinds: 0,
+    /** One view over a kind of its own (a table view needs one). */
+    content(view: string) {
+      const kind = `gadget_${++state.kinds}`;
+      return {
+        profiles: [{ slug: kind, displayName: kind, properties: [] }],
+        views: [{ name: view, type: "table", scopeProfileSlug: kind }],
+      };
+    },
     async clientPgModule() {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -67,8 +76,7 @@ vi.mock("../../../../packages/database/src/client-pg.js", () =>
 vi.mock("@synap-core/workspace-templates", () => {
   const body = (slug: string) => ({
     workspaceName: slug,
-    profiles: [],
-    views: [{ name: "Built-in view", type: "table" }],
+    ...h.content("Built-in view"),
     playbooks: [],
   });
   return {
@@ -156,8 +164,7 @@ const listed = (slug: string, view?: string) =>
       view
         ? JSON.stringify({
             workspaceName: slug,
-            profiles: [],
-            views: [{ name: view, type: "table" }],
+            ...h.content(view),
           })
         : null,
     ]
