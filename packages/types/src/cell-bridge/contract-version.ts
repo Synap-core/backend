@@ -461,8 +461,11 @@
  *      (`id`: one placed cell on the viewer's floor, `cellInstanceAnswer`)
  *      and `page.read` (`documentId`, `op`, `params` as JSON: one read of an
  *      HTML page the frame draws, answered by the frame read door AS that
- *      page, under the page's own declaration). Both are Synap-only
- *      (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`). A bundle that reads either needs
+ *      page, under the page's own declaration; a page that declares nothing
+ *      reads nothing, and the page's own budget pays). Both are Synap-only
+ *      (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`). `documents.get` hands over a
+ *      whole page (`CELL_FRAME_MAX_BYTES`), and an answer past its cap is
+ *      typed `ANSWER_TOO_LARGE` (`CELL_BRIDGE_ERROR_CODES`). A bundle that reads either needs
  *      57; an older pod refuses them, so it holds the bundle.
  */
 export const CELL_BRIDGE_CONTRACT_VERSION = 57;

@@ -15,7 +15,17 @@
  *    (rules out "a page on a board reads what the board may");
  *  - it reads in the PAGE's space, not the board's;
  *  - B's page: 404; a page asked to read as a page: 403; no `params`, or not
- *    an object: 400 (rules out "a dropped param reads everything").
+ *    an object: 400 (rules out "a dropped param reads everything");
+ *  - a page that declares NOTHING: 403 on a board, in plain words, logged
+ *    refused; the same page on its own is still answered (rules out "a page
+ *    nobody opened reads whatever the viewer can");
+ *  - THE PAGE PAYS: past a page's budget its next read is 429, with no log
+ *    row, while the board's own reads and another page are answered (rules
+ *    out "one looping page empties the board"); the pages of one board also
+ *    share a ceiling (rules out "a new page id is a new budget");
+ *  - a key bound to one space reads neither a cell nor a page of another
+ *    space its person reads; a key limited to a project reads no cell, and
+ *    no page outside the project.
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -102,6 +112,16 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import * as schema from "@synap/database/schema";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
+// Registers the grant read provider the floors call, as the API does at load:
+// otherwise a limited key reads deny-all, not narrowed.
+import "../../../access/grant-read.js";
+import {
+  FRAME_PAGES_READ_LIMIT,
+  FRAME_READ_LIMIT,
+  FrameReadError,
+  frameRead,
+} from "../../../services/surfaces/frame-read.js";
+import { grantOfScope, runWithGrant } from "@synap/database";
 import { registerFrameReadRoutes } from "./frame-read.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 
@@ -117,6 +137,9 @@ const CELL_A = randomUUID();
 const CELL_B = randomUUID();
 const PAGE = randomUUID(); // A's page, in WC, declares the deals list
 const B_PAGE = randomUUID();
+const SILENT = randomUUID(); // A's page, declares nothing (stored before declarations)
+const BUSY = randomUUID(); // A's page in a loop
+const CELL_C = randomUUID(); // A's cell in A's second space
 
 const BOARD = "cell:synap-renderers:whiteboard";
 const ACME = "cell:acme-pack:board";
@@ -125,23 +148,47 @@ const BOTH = [{ op: "cellInstances.get" }, { op: "page.read" }];
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
-function read(surface: Record<string, unknown>, op: string, params: unknown) {
+function read(
+  surface: Record<string, unknown>,
+  op: string,
+  params: unknown,
+  as: { user?: string; keyWorkspaceId?: string } = {}
+) {
   const app: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
   app.use("*", async (c, next) => {
-    c.set("userId", A);
+    c.set("userId", as.user ?? A);
     c.set("scopes", ["hub-protocol.read"]);
+    if (as.keyWorkspaceId) c.set("keyWorkspaceId", as.keyWorkspaceId);
     await next();
   });
   registerFrameReadRoutes(app);
   return app.request("/frame/read", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ surface, op, params, workspaceId: WA }),
+    body: JSON.stringify({
+      surface,
+      op,
+      params,
+      workspaceId: as.user && as.user !== A ? WB : WA,
+    }),
   });
 }
 const board = { kind: "cell", typeKey: BOARD };
-const pageRead = (documentId: string, op: string, params: unknown = {}) =>
-  read(board, "page.read", { documentId, op, params: JSON.stringify(params) });
+const pageRead = (
+  documentId: string,
+  op: string,
+  params: unknown = {},
+  as: { user?: string; keyWorkspaceId?: string } = {}
+) =>
+  read(
+    board,
+    "page.read",
+    { documentId, op, params: JSON.stringify(params) },
+    as
+  );
+const logCount = async () =>
+  (await q<{ n: number }>(`select count(*)::int as n from frame_read_log`))
+    .rows[0]!.n;
 const codeOf = async (res: Response) =>
   ((await res.json()) as { code?: string }).code;
 
@@ -207,16 +254,19 @@ beforeAll(async () => {
       [{ op: "entities.list", params: { profileSlug: "deal" } }, ...BOTH],
     ],
     [B_PAGE, B, WB, []],
+    [SILENT, A, WA, null],
+    [BUSY, A, WA, [{ op: "entities.list" }]],
   ] as const) {
     await q(
       `insert into documents (id, user_id, workspace_id, title, type, storage_url, storage_key, size, mime_type, metadata)
        values ($1,$2,$3,'Page','html','','',0,'text/html',$4::jsonb)`,
-      [id, owner, ws, JSON.stringify({ reads })]
+      [id, owner, ws, JSON.stringify(reads === null ? {} : { reads })]
     );
   }
   for (const [id, owner, ws, secret] of [
     [CELL_A, A, WA, "mine"],
     [CELL_B, B, WB, "bobs-secret"],
+    [CELL_C, A, WC, "other-space"],
   ]) {
     await q(
       `insert into cell_instances (id, workspace_id, user_id, cell_type, config, name)
@@ -306,6 +356,124 @@ describe("a page's own reads on a board (page.read)", () => {
       });
       expect(res.status, String(params).slice(0, 20)).toBe(400);
     }
+  });
+});
+
+describe("a page that declares nothing", () => {
+  it("reads nothing on a board, and says why; on its own page it is still answered", async () => {
+    const asked = ["entities.list", { profileSlug: "deal" }] as const;
+    const res = await pageRead(SILENT, ...asked);
+    expect(res.status).toBe(403);
+    const refusal = (await res.json()) as { code?: string; error?: string };
+    expect(refusal.code).toBe("FRAME_READ_UNDECLARED");
+    expect(refusal.error).toMatch(/does not say what it reads/);
+    const { rows } = await q<{ allowed: boolean }>(
+      `select allowed from frame_read_log where surface_key = $1`,
+      [SILENT]
+    );
+    expect(rows).toEqual([{ allowed: false }]);
+    const own = await read({ kind: "document", id: SILENT }, ...asked);
+    expect(own.status).toBe(200);
+    expect(await own.text()).toContain(D_A);
+  });
+});
+
+describe("a page in a loop pays for itself", () => {
+  it("past its budget it is refused with no log row; the board and its other pages still read", async () => {
+    // An op outside the ceiling: the page's budget is spent, nothing is read.
+    for (let i = 0; i < FRAME_READ_LIMIT.max; i += 1) {
+      const res = await pageRead(BUSY, "nope");
+      expect(res.status, `read ${i}`).toBe(400);
+    }
+    const rows = await logCount();
+    const refused = await pageRead(BUSY, "nope");
+    expect(refused.status).toBe(429);
+    expect(await codeOf(refused)).toBe("FRAME_READ_RATE_LIMITED");
+    expect(await logCount()).toBe(rows);
+
+    const own = await read(board, "cellInstances.get", { id: CELL_A });
+    expect(own.status).toBe(200);
+    const other = await pageRead(PAGE, "entities.list", {
+      profileSlug: "deal",
+    });
+    expect(other.status).toBe(200);
+  }, 60_000);
+
+  it("a new page id is not a new budget: the pages of one board share a ceiling", async () => {
+    let answered = 0;
+    let last = 0;
+    for (let i = 0; i <= FRAME_PAGES_READ_LIMIT.max; i += 1) {
+      last = (await pageRead(randomUUID(), "entities.list", {}, { user: B }))
+        .status;
+      if (last === 404) answered += 1;
+      else break;
+    }
+    expect(last).toBe(429);
+    expect(answered).toBe(FRAME_PAGES_READ_LIMIT.max);
+    // The board itself still reads.
+    const own = await read(
+      board,
+      "cellInstances.get",
+      { id: CELL_B },
+      { user: B }
+    );
+    expect(own.status).toBe(200);
+  }, 120_000);
+});
+
+describe("a limited key", () => {
+  it("bound to one space: neither a cell nor a page of another space its person reads", async () => {
+    const bound = { keyWorkspaceId: WA };
+    const mine = await read(board, "cellInstances.get", { id: CELL_A }, bound);
+    expect(mine.status).toBe(200);
+    // The person reads it: only the key's binding stands in the way.
+    expect(
+      (await read(board, "cellInstances.get", { id: CELL_C })).status
+    ).toBe(200);
+    const cell = await read(board, "cellInstances.get", { id: CELL_C }, bound);
+    expect(cell.status).toBe(404);
+    expect(await cell.text()).not.toContain("other-space");
+    const page = await pageRead(
+      PAGE,
+      "entities.list",
+      { profileSlug: "deal" },
+      bound
+    );
+    expect(page.status).toBe(403);
+    expect(await codeOf(page)).toBe("FRAME_SPACE_FORBIDDEN");
+  });
+
+  it("limited to a project: no cell, and no page outside the project", async () => {
+    const grant = grantOfScope({
+      permissions: ["*.read"],
+      workspaceIds: null,
+      projectIds: [randomUUID()],
+    } as never);
+    const as = (op: string, params: Record<string, unknown>) =>
+      runWithGrant(grant, () =>
+        frameRead(
+          { userId: A, authenticated: true, keyWorkspaceId: null } as never,
+          {
+            surface: board as { kind: "cell"; typeKey: string },
+            op,
+            params,
+            workspaceId: null,
+          }
+        )
+      ).then(
+        (answer) => ({ answer }),
+        (error: unknown) => ({ error })
+      );
+    const cell = await as("cellInstances.get", { id: CELL_A });
+    expect(cell).toHaveProperty("error");
+    expect(JSON.stringify(cell)).not.toContain("mine");
+    const page = (await as("page.read", {
+      documentId: PAGE,
+      op: "entities.list",
+      params: '{"profileSlug":"deal"}',
+    })) as { error?: unknown };
+    expect(page.error).toBeInstanceOf(FrameReadError);
+    expect((page.error as FrameReadError).code).toBe("FRAME_SURFACE_NOT_FOUND");
   });
 });
 

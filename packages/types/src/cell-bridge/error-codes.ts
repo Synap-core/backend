@@ -27,6 +27,9 @@ export const CELL_BRIDGE_ERROR_CODES = [
   "FORBIDDEN",
   "BAD_REQUEST",
   FRAME_READ_UNDECLARED,
+  // The host's own refusal, not the pod's (frame contract 57): the answer is
+  // past the read's cap (`cellBridgeAnswerCap`). Asking again gets the same.
+  "ANSWER_TOO_LARGE",
 ] as const;
 export type CellBridgeErrorCode = (typeof CELL_BRIDGE_ERROR_CODES)[number];
 

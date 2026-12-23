@@ -1691,9 +1691,25 @@ export async function runFrameReadOp(
         throw badRequest(`"${op}" id is not a placed cell's id.`);
       const { cellInstancesRouter } =
         await import("../../routers/cell-instances.js");
-      return cellInstanceAnswer(
-        await cellInstancesRouter.createCaller(ctx).get({ id })
-      );
+      const cell = await cellInstancesRouter.createCaller(ctx).get({ id });
+      // The caller, not only the person: a key bound to one space reads a
+      // cell of that space only. The same answer as a cell that is not there.
+      const { callerPrincipal, keyBindingReaches } =
+        await import("./frame-read.js");
+      const userId = viewerCtx.userId;
+      if (
+        !userId ||
+        !keyBindingReaches(
+          callerPrincipal({ ...viewerCtx, userId }),
+          cell.workspaceId
+        )
+      ) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Cell instance not found",
+        });
+      }
+      return cellInstanceAnswer(cell);
     }
     // One read of an HTML page drawn inside a Synap frame (frame contract
     // 57): THE door again, as that page. The page's floor, declaration,
@@ -1703,9 +1719,9 @@ export async function runFrameReadOp(
       const documentId = required(op, "a documentId", str(p.documentId));
       if (!isUuid(documentId))
         throw badRequest(`"${op}" documentId is not a page's id.`);
-      const { frameRead } = await import("./frame-read.js");
-      return frameRead(viewerCtx, {
-        surface: { kind: "document", id: documentId },
+      const { readAsPage } = await import("./frame-read.js");
+      return readAsPage(viewerCtx, {
+        documentId,
         op: required(op, "an op", str(p.op)),
         params: pageReadParams(str(p.params)),
       });
