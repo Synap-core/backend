@@ -93,8 +93,7 @@ export function ContinueSetupLine() {
         href={line.href}
         prefetch={false}
         size="sm"
-        variant="flat"
-        color="primary"
+        variant="light"
         radius="md"
       >
         {t("setup.continue")}

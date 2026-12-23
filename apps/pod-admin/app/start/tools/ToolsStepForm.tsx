@@ -20,20 +20,16 @@ import { useT } from "../../../lib/i18n/locale-provider";
 import { EntryCard } from "../../(admin)/marketplace/_lib/catalog-tab";
 import { marketEntryOf } from "../../(admin)/marketplace/_lib/market-address";
 import { useMarketplaceModal } from "../../(admin)/marketplace/_lib/marketplace-modal";
-import type { CatalogEntry } from "../../(admin)/marketplace/_lib/types";
 import {
   ResourceRowEmpty,
   ResourceRowError,
 } from "../../(admin)/components/resource-row";
 import { StepActions, stepAction } from "../_lib/step-actions";
+import { keyOf } from "../_lib/entry-key";
 import { pickToolTiles, TOOL_TILE_COUNT } from "./_lib/tools-model";
 import { en, fr } from "./_lib/copy";
 
 const CATALOGS = { en, fr };
-
-/** A tile's identity in the added set: the catalog's own key. */
-const keyOf = (e: Pick<CatalogEntry, "source" | "kind" | "slug">) =>
-  `${e.source}|${e.kind}|${e.slug}`;
 
 export function ToolsStepForm({
   intent,

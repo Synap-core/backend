@@ -1,16 +1,8 @@
 /**
- * `/start/tools` — "Add your tools": the tiles the step proposes.
- *
- * Pure. About six marketplace tools chosen by the intent answer
- * (`onboarding` S1's start slug), by a fixed table: no AI call, the same
- * answer always gives the same tiles (plan 07f25702 §"Admin" 2). Each tile is
- * a package of the pod's own catalog (`marketplace.list`), so a slug the
- * catalog does not hold is never drawn; the tiles are then filled up from the
- * catalog's own order, so the step is never a blank while the catalog has
- * tools.
- *
- * The install itself is the Marketplace's (`useMarketplaceModal`, the guided
- * install; an admin's install is direct there): nothing here installs.
+ * `/start/tools`: the tiles the step proposes. Pure and deterministic (no AI
+ * call: the same intent gives the same tiles). A slug the pod's catalog does
+ * not hold is never drawn; tiles are filled up from the catalog's own order so
+ * the step is never blank while the catalog has tools. Nothing here installs.
  */
 
 /** How many tiles the step shows before "Show all". */

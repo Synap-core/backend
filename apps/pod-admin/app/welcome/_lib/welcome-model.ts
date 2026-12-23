@@ -276,3 +276,15 @@ export function memberSetupSteps(facts: MemberSetupFacts): MemberSetup {
     openCount: steps.filter((s) => s.state === "open").length,
   };
 }
+
+/**
+ * Member Home's quiet "Finish setting up" line: drawn only while a step is
+ * still open. A step being checked or failing to read draws nothing: the line
+ * is a nudge, `/welcome` itself says the failure.
+ */
+export function finishSetupLineDue(setup: MemberSetup): boolean {
+  return (
+    !setup.complete &&
+    setup.steps.every((s) => s.state !== "checking" && s.state !== "failed")
+  );
+}

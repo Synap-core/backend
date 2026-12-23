@@ -5,8 +5,8 @@
  * list rather than on the trail.
  */
 import { describe, expect, it } from "vitest";
+import { START_STEP_IDS } from "@synap-core/types/onboarding/start";
 import {
-  ONE_FLOW_STEP_IDS,
   STEPS_WITH_PAGE,
   startBandStep,
   startStepHref,
@@ -24,7 +24,7 @@ describe("the one-flow trail", () => {
       "start:apps",
       "start:access",
     ]);
-    expect(ONE_FLOW_STEP_IDS.at(-1)).toBe("start:done");
+    expect(START_STEP_IDS.at(-1)).toBe("start:done");
   });
 
   it.each([

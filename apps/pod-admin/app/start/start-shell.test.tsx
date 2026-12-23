@@ -12,6 +12,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { START_STEP_IDS } from "@synap-core/types/onboarding/start";
 
 const { pod, requestHeaders, Redirect } = vi.hoisted(() => {
   class Redirect extends Error {
@@ -101,7 +102,6 @@ import { StartIntentForm } from "./StartIntentForm";
 import {
   intentModel,
   intentPatch,
-  ONE_FLOW_STEP_IDS,
   STEPS_WITH_PAGE,
   startBandStep,
   startStepHref,
@@ -238,13 +238,13 @@ describe("every start step resolves to a page that exists", () => {
     expect(pageExists("/start/views")).toBe(false);
   });
 
-  it.each(ONE_FLOW_STEP_IDS)("%s", (step) => {
+  it.each(START_STEP_IDS)("%s", (step) => {
     const href = startStepHref(step);
     expect(pageExists(new URL(href, "http://x").pathname)).toBe(true);
   });
 
   it("Home's band reads back the step the href carries", () => {
-    for (const step of ONE_FLOW_STEP_IDS) {
+    for (const step of START_STEP_IDS) {
       const param = new URL(startStepHref(step), "http://x").searchParams.get(
         "start"
       );

@@ -9,7 +9,7 @@ import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
   "page.title": "Finish setting up",
-  "page.lead": "Three short steps. Skip any of them and come back later.",
+  "page.lead": "A few short steps. Skip any of them and come back later.",
   "state.loading": "Checking what is left to do",
   "done.title": "You’re all set",
   "done.line": "Everything here is done or set aside. Your home is ready.",
@@ -24,10 +24,11 @@ export const en = {
   "step.done": "Done",
   "step.skipped": "Skipped",
   "step.failed": "Couldn’t check this step.",
-  "step.reopen": "Open",
+  "step.reopen": "Do it now",
   "accounts.lead":
     "Your admin set these tools up. Each one works with your own account, so connect yours.",
   "accounts.connect": "Connect",
+  "accounts.connect.named": "Connect {name}",
   "accounts.connected": "Connected",
   "accounts.waits": "Connected, waiting for your admin’s approval",
   "accounts.none":
@@ -38,16 +39,14 @@ export const en = {
     "Your admin approved these apps for everyone. They work only in your own spaces.",
   "apps.none": "Your admin hasn’t approved an app for everyone yet.",
   "apps.open": "Open",
-  "access.lead":
-    "A passkey lets you sign in without a password, on this device.",
-  "access.add": "Add a passkey",
+  "apps.open.named": "Open {name}",
   "list.showAll": "Show all {n}",
 } as const;
 
 export const fr: Catalog<typeof en> = {
   "page.title": "Terminer la configuration",
   "page.lead":
-    "Trois courtes étapes. Passez celles que vous voulez, vous y reviendrez plus tard.",
+    "Quelques courtes étapes. Passez celles que vous voulez, vous y reviendrez plus tard.",
   "state.loading": "Vérification de ce qu’il reste à faire",
   "done.title": "Tout est prêt",
   "done.line": "Tout est fait ou mis de côté ici. Votre accueil est prêt.",
@@ -62,10 +61,11 @@ export const fr: Catalog<typeof en> = {
   "step.done": "Fait",
   "step.skipped": "Passée",
   "step.failed": "Impossible de vérifier cette étape.",
-  "step.reopen": "Ouvrir",
+  "step.reopen": "Le faire maintenant",
   "accounts.lead":
     "Votre admin a installé ces outils. Chacun fonctionne avec votre propre compte : connectez le vôtre.",
   "accounts.connect": "Connecter",
+  "accounts.connect.named": "Connecter {name}",
   "accounts.connected": "Connecté",
   "accounts.waits": "Connecté, en attente de l’approbation de votre admin",
   "accounts.none":
@@ -76,9 +76,7 @@ export const fr: Catalog<typeof en> = {
     "Votre admin a approuvé ces apps pour tout le monde. Elles n’agissent que dans vos propres espaces.",
   "apps.none": "Votre admin n’a pas encore approuvé d’app pour tout le monde.",
   "apps.open": "Ouvrir",
-  "access.lead":
-    "Une clé d’accès vous permet de vous connecter sans mot de passe, sur cet appareil.",
-  "access.add": "Ajouter une clé d’accès",
+  "apps.open.named": "Ouvrir {name}",
   "list.showAll": "Tout afficher ({n})",
 };
 

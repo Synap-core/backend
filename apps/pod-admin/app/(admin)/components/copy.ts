@@ -122,7 +122,7 @@ export const en = {
   "setup.step.intent": "Choose what Synap runs first",
   "setup.step.tools": "Add your tools",
   "setup.step.projects": "Start your first projects",
-  "setup.step.apps": "See the apps you can use",
+  "setup.step.apps": "The apps you can use now",
   "setup.step.access": "Keep your access",
   "setup.continue": "Continue setup",
 } as const;
@@ -233,7 +233,7 @@ export const fr: Catalog<typeof en> = {
   "setup.step.intent": "Choisir ce que Synap lance en premier",
   "setup.step.tools": "Ajouter vos outils",
   "setup.step.projects": "Lancer vos premiers projets",
-  "setup.step.apps": "Voir les applications disponibles",
+  "setup.step.apps": "Les apps que vous pouvez utiliser maintenant",
   "setup.step.access": "Garder votre accès",
   "setup.continue": "Reprendre la configuration",
 };

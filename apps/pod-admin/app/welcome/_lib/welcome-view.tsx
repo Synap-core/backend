@@ -240,7 +240,7 @@ function StepBody(
 ) {
   if (props.step.id === "accounts") return <AccountsBody {...props} />;
   if (props.step.id === "apps") return <AppsBody {...props} />;
-  return <KeepYourAccess role="member" />;
+  return <KeepYourAccess headingLevel="h3" />;
 }
 
 function Capped<T>({
@@ -304,6 +304,9 @@ function AccountsBody({
             ) : (
               <Button
                 as="a"
+                aria-label={t("accounts.connect.named", {
+                  name: o.name || resolveServiceName(o.providerId),
+                })}
                 href={accountsConnectPath({
                   service: o.providerId,
                   returnTo: "/welcome",
@@ -352,7 +355,13 @@ function AppsBody({ apps }: WelcomeViewProps) {
                   <HostName host={app.domain} className="text-foreground" />
                 )}
               </span>
-              {exit ? <ExitLink exit={exit} label={t("apps.open")} /> : null}
+              {exit ? (
+                <ExitLink
+                  exit={exit}
+                  label={t("apps.open")}
+                  ariaLabel={t("apps.open.named", { name: app.name })}
+                />
+              ) : null}
             </li>
           );
         }}

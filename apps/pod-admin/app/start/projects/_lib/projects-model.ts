@@ -1,19 +1,11 @@
 /**
- * `/start/projects` — "Start your first projects": the templates the step
- * proposes.
- *
- * Pure. Deterministic for now: the intent answer names the template to start
- * with, and a few strong signals in the tools already on the pod add a
- * second (plan 07f25702 §"Admin" 3). A card is a TEMPLATE of the pod's own
- * catalog: what it sets up is a space and what goes with it (one space per
- * domain: a project is a filter across spaces, never a space named after it),
- * and nothing is created until the admin confirms in the Marketplace's guided
- * install, which is direct for the signed-in admin.
+ * `/start/projects`: the templates the step proposes. Pure. A card is a
+ * template of the pod's own catalog; nothing is created until the admin
+ * confirms in the Marketplace's guided install.
  *
  * SEAM (a later wave): `proposeFirstProjects` is the ONE place the proposals
- * are decided. AI-analysed proposals replace its body (reading the intent,
- * the tools and what the person said) and keep this signature; no page reads
- * the tables below.
+ * are decided. AI-analysed proposals replace its body and keep this
+ * signature; no page reads the tables below.
  */
 
 /** How many template cards the step proposes at most. */

@@ -124,11 +124,11 @@ export function SecurityNudge() {
   const setup = useContinueSetupLine();
   if (!nudgeMarks(asked, setup?.step ?? null)) return null;
   return (
-    <p className="mb-5 text-[13px] text-foreground/65" data-keep-access-line>
+    <p className="mb-5 text-[13px] text-foreground/65">
       {t("nudge.line")}{" "}
       <Link
         href={keepAccessHref(role)}
-        className="font-medium text-foreground underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+        className="rounded-sm font-medium text-foreground underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
       >
         {t("nudge.open")}
       </Link>

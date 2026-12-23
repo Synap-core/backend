@@ -42,14 +42,6 @@ export type CloudState =
 // ── Step ids (one-flow onboarding) ─────────────────────────────────────────
 
 /**
- * The one-flow order (plan 07f25702): the work question, the tools, the first
- * projects, the apps now approved, secure access, done. The ids are the pod's
- * start model's (`START_STEP_IDS`).
- */
-export const ONE_FLOW_STEP_IDS = START_STEP_IDS;
-export type OneFlowStepId = StartStepId;
-
-/**
  * Every step id a page here is drawn for: the pod's ids, plus `defaults`,
  * whose page stays reachable but is no longer a step of the journey.
  */
@@ -123,7 +115,7 @@ export function startStepHref(step: StepId): string {
 /** Home's band reads `?start=<step>`: the step id, or null for anything else. */
 export function startBandStep(param: string | null): StepId | null {
   if (!param) return null;
-  return ONE_FLOW_STEP_IDS.find((id) => id === `start:${param}`) ?? null;
+  return START_STEP_IDS.find((id) => id === `start:${param}`) ?? null;
 }
 
 /** "Step N of M" — the trail every `/start` page shows. */

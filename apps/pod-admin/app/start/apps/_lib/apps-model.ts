@@ -1,12 +1,7 @@
 /**
- * `/start/apps` — "The apps you can use now": the applications this pod has
- * already approved (`apps.podApproved`, the same read "Apps your company
- * uses" draws), shown as doors.
- *
- * Pure. The read is the pod's; this only caps the list. An EMPTY list and a
- * FAILED read are different facts: the page draws the first as an invitation
- * (what an approved app is, and where to add one) and the second as an error
- * with Retry.
+ * `/start/apps`: caps the list `apps.podApproved` returns. An EMPTY list and
+ * a FAILED read are different facts: the page draws an invitation for the
+ * first and an error with Retry for the second.
  */
 
 /** How many apps show before "Show all". */

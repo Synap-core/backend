@@ -34,6 +34,7 @@ import { SecurityNudge } from "../components/recovery-codes-nudge";
 import { useNeedsYouCount } from "../components/side-nav-badges";
 import { useConsoleRole } from "../components/side-nav-role";
 import { en, fr } from "./_lib/copy";
+import { FinishSetupLine } from "./_lib/finish-setup-line";
 import { MemberHomeCards } from "./_lib/member-cards";
 import { MorningBriefCard } from "./_lib/morning-brief";
 import { RequestsCardView, requestsCount } from "./_lib/requests-card";
@@ -68,6 +69,7 @@ function MemberHome() {
       {/* Their OWN account's security (a way to confirm it's them, recovery
           codes): theirs to act on, unlike the pod's health. */}
       <SecurityNudge />
+      <FinishSetupLine />
 
       <div className="mb-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
         <MorningBriefCard />

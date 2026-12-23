@@ -65,7 +65,7 @@ export function AccessStepForm({ revisit }: { revisit: boolean }) {
         <p className="text-[13.5px] text-foreground/70">{t("lead")}</p>
       </div>
 
-      <KeepYourAccess role="admin" />
+      <KeepYourAccess />
 
       {recordFailed && (
         <p role="alert" className="text-[12.5px] text-status-down">

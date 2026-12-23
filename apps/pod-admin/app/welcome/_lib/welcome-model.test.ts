@@ -3,6 +3,7 @@ import {
   accessFactOf,
   accountsFact,
   appsFact,
+  finishSetupLineDue,
   memberSetupSteps,
   type MemberSetupFacts,
   type Read,
@@ -274,5 +275,31 @@ describe("memberSetupSteps", () => {
     });
     expect(s.steps[0]!.state).toBe("failed");
     expect(s.steps[2]!.state).toBe("done");
+  });
+});
+
+describe("finishSetupLineDue", () => {
+  const open = facts({ access: read({ passkeys: 0 }) });
+  it("is due while a step is open", () => {
+    expect(finishSetupLineDue(memberSetupSteps(open))).toBe(true);
+  });
+  it("is not due when every open step is skipped", () => {
+    expect(
+      finishSetupLineDue(
+        memberSetupSteps({ ...open, skipped: new Set(["access"]) })
+      )
+    ).toBe(false);
+  });
+  it("is not due while a step is checking or failed, even with another open", () => {
+    expect(
+      finishSetupLineDue(
+        memberSetupSteps({ ...open, accounts: { state: "loading" } })
+      )
+    ).toBe(false);
+    expect(
+      finishSetupLineDue(
+        memberSetupSteps({ ...open, apps: { state: "failed" } })
+      )
+    ).toBe(false);
   });
 });

@@ -32,6 +32,22 @@ function readOf<T, U>(
   return { state: "read", data: map(q.data) };
 }
 
+/**
+ * The member's own list is read once it answers or fails: a failure is `null`
+ * (never zero by guess), a read in flight keeps the step checking.
+ */
+function appsFactOf(
+  approved: { isError: boolean; data: readonly ApprovedAppLike[] | undefined },
+  own: { isError: boolean; data: readonly { public_id: string }[] | undefined }
+): MemberSetupFacts["apps"] {
+  if (!own.isError && own.data === undefined) {
+    return approved.isError ? { state: "failed" } : { state: "loading" };
+  }
+  const ownIds =
+    own.isError || !own.data ? null : own.data.map((a) => a.public_id);
+  return readOf(approved, (list) => appsFact(list, ownIds));
+}
+
 export function useMemberSetupFacts(): {
   facts: MemberSetupFacts;
   /** The apps approved for everyone, for the step that lists them. */
@@ -92,19 +108,7 @@ export function useMemberSetupFacts(): {
         : accountsFact(tools.data, providersRead);
     return {
       accounts,
-      // The member's own list is read once it answers or fails: a failure is
-      // `null` (never zero by guess), a read in flight keeps the step checking.
-      apps:
-        !own.isError && own.data === undefined
-          ? approved.isError
-            ? { state: "failed" }
-            : { state: "loading" }
-          : readOf(approved, (list) =>
-              appsFact(
-                list,
-                own.isError ? null : own.data!.map((a) => a.public_id)
-              )
-            ),
+      apps: appsFactOf(approved, own),
       access: readOf(factors, accessFactOf),
       skipped,
     };

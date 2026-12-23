@@ -25,29 +25,39 @@ import {
   useAccountRecoveryStatus,
   WaysInSection,
 } from "../../settings/security/SecurityView";
-import { KEEP_ACCESS_ADMIN_HREF, PASSWORD_HREF } from "./keep-access-model";
+import { PASSWORD_HREF } from "./keep-access-model";
 import { en, fr } from "./copy";
 import { usePasswordOffer } from "./use-password-offer";
 
 const CATALOGS = { en, fr };
 
-/** Where a sign-in a door asks for brings the person back when the page is unknown. */
-const FALLBACK_RETURN = { admin: KEEP_ACCESS_ADMIN_HREF, member: "/" } as const;
-
-export function KeepYourAccess({ role }: { role: "admin" | "member" }) {
+/**
+ * Both pages that draw it (`/start/access`, `/welcome`) already carry their
+ * ONE filled button (Continue), so every action in here is flat (`quiet`).
+ * `headingLevel` is the level of its own heading: h3 under a step's h2.
+ */
+export function KeepYourAccess({
+  headingLevel,
+}: {
+  headingLevel?: "h2" | "h3";
+}) {
   const t = useT(CATALOGS);
-  const returnTo = usePathname() || FALLBACK_RETURN[role];
+  const returnTo = usePathname() ?? "/";
   const { status, loadStatus } = useAccountRecoveryStatus(returnTo);
+  // The email only adds the "Account:" line of the recovery-codes file: if
+  // `users.me` fails it is null and the line is left out.
   const me = trpc.users.me.useQuery(undefined, { staleTime: 300_000 });
   const { offer, retry } = usePasswordOffer();
 
   return (
-    <div className="flex flex-col gap-6" data-keep-access={role}>
+    <div className="flex flex-col gap-6">
       <WaysInSection
         returnTo={returnTo}
         status={status}
         onCodesChanged={loadStatus}
         email={me.data?.email || null}
+        quiet
+        headingLevel={headingLevel}
       />
       {offer.kind === "failed" ? (
         <ResourceRowError

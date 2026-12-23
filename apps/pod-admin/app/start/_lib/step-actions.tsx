@@ -1,12 +1,9 @@
 "use client";
 
 /**
- * The foot of a one-flow step (tools, projects, apps): ONE filled button and
- * Back. The button reads "Continue" once the person did something on the
- * step (primary), and "Skip for now" before (quiet): both record the same
- * thing, that the owner went past the step (`POST /api/start`), and the SERVER
- * then sends them to the step the pod says is next, as the access step does.
- * A failed record is shown, never passed over: the step stays.
+ * The foot of a one-flow step (tools, projects, apps): Continue (primary) or
+ * Skip (quiet) record the same thing; the SERVER then picks the next step. A
+ * failed record is shown, never passed over: the step stays.
  */
 import Link from "next/link";
 import { useState } from "react";
@@ -43,7 +40,8 @@ export function StepActions({
   backHref: string;
   labels: {
     continue: string;
-    skip: string;
+    /** Only read when `action` is "skip". */
+    skip?: string;
     back: string;
     recordFailed: string;
   };
@@ -82,7 +80,9 @@ export function StepActions({
           isLoading={pending}
           onPress={() => void onPress()}
         >
-          {labels[action]}
+          {action === "skip"
+            ? (labels.skip ?? labels.continue)
+            : labels.continue}
         </Button>
         <Button
           as={Link}

@@ -8,7 +8,7 @@ import type { Catalog } from "@synap-core/types/i18n";
 export const en = {
   "password.title": "A password as a backup",
   "password.reason":
-    "So you can still reach your pod if Synap Cloud has a problem, or if we ever disappear.",
+    "So you can still sign in here if Synap Cloud has a problem, or if Synap ever disappears.",
   "password.action": "Set a password",
   "password.failed": "Couldn’t check whether you have a password.",
 } as const;
@@ -16,7 +16,7 @@ export const en = {
 export const fr: Catalog<typeof en> = {
   "password.title": "Un mot de passe de secours",
   "password.reason":
-    "Pour pouvoir accéder à votre pod si Synap Cloud a un problème, ou si nous disparaissons un jour.",
+    "Pour pouvoir vous connecter ici si Synap Cloud a un problème, ou si Synap disparaît un jour.",
   "password.action": "Définir un mot de passe",
   "password.failed": "Impossible de vérifier si vous avez un mot de passe.",
 };

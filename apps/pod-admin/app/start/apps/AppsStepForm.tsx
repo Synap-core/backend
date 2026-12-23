@@ -115,7 +115,13 @@ export function AppsStepForm() {
                     )}
                   </div>
                 </div>
-                {exit && <ExitLink exit={exit} label={t("open")} />}
+                {exit && (
+                  <ExitLink
+                    exit={exit}
+                    label={t("open")}
+                    ariaLabel={t("openApp", { name: app.name })}
+                  />
+                )}
               </div>
             );
           })}
@@ -140,7 +146,6 @@ export function AppsStepForm() {
         backHref="/start/projects"
         labels={{
           continue: t("continue"),
-          skip: t("continue"),
           back: t("back"),
           recordFailed: t("recordFailed"),
         }}
