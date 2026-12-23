@@ -64,6 +64,7 @@ import { projectSessionKind } from "../focus-sessions/session-kind.js";
 import { loadSessionEvaluationSummary } from "../focus-sessions/evaluations/record.js";
 import { listSessionOutputs } from "../focus-sessions/session-outputs.js";
 import { extractProposalName } from "../proposals/fingerprint.js";
+import { goalCriteriaNotPassedLine } from "../tracks/goal-copies.js";
 import { parseSections, sectionOwner, serializeSection } from "./sections.js";
 import { findSessionDocumentId } from "./session-document.js";
 import {
@@ -107,6 +108,8 @@ export interface ClosingReportInput {
     rationale: string | null;
   }>;
   verdict: SessionVerdict;
+  /** The goal's criteria it was started for that did not pass (`goalCriteriaNotPassedLine`). */
+  goalNotPassed?: string | null;
   /** What the session produced — the session document itself excluded. */
   outputs: Array<{ kind: string; refId: string; title: string }>;
   decisions: {
@@ -194,6 +197,7 @@ export function buildClosingReportSections(
 
   const outcomeBody = [
     `**${resolveStatusLabel(input.status)}** · ${verdictLine(verdict)}`,
+    ...(input.goalNotPassed ? ["", input.goalNotPassed] : []),
     ...(input.summary?.trim() ? ["", input.summary.trim()] : []),
   ].join("\n");
 
@@ -205,7 +209,7 @@ export function buildClosingReportSections(
       const e = byKey.get(c.key);
       const statement = isCriterionRequired(c)
         ? c.statement
-        : `${c.statement} (optional)`;
+        : `${c.statement} (${c.fromGoal ? "the goal's" : "optional"})`;
       return `| ${cell(statement)} | ${cell(resolveStatusLabel(e?.verdict ?? "unmeasured"))} | ${cell(e ? evaluatorLabel(e) : "")} | ${cell(e?.rationale ?? "")} |`;
     }),
   ];
@@ -509,6 +513,7 @@ export async function writeClosingReport(
 function toClosingReportInput(
   row: {
     status: string;
+    trackId: string | null;
     verificationReport: unknown;
     expectedOutputs: unknown;
   },
@@ -530,6 +535,13 @@ function toClosingReportInput(
       rationale: e.rationale,
     })),
     verdict: summary.verdict,
+    goalNotPassed:
+      row.status === "closed"
+        ? goalCriteriaNotPassedLine(
+            { trackId: row.trackId, criteria: summary.criteria },
+            summary.evaluations
+          )
+        : null,
     outputs,
     decisions,
   };

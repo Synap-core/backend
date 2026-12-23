@@ -48,6 +48,7 @@ import {
   guardProducerEffect,
   PolicyBlockedError,
 } from "../../utils/automation-governance.js";
+import { writeKeepingDeclines } from "../../utils/own-write-on-declined.js";
 import { advanceSessionStageViaSlot } from "../../utils/stage-advance.js";
 import { refuseUndeclaredStage } from "../../utils/stage-declared.js";
 import { sessionOutcomeDoor } from "../../utils/session-outcome-door.js";
@@ -245,16 +246,18 @@ export async function writeEntityFieldsGoverned(p: {
   // automation-context event via emitSideEffects() below, which carries
   // the automationContext metadata the repo doesn't know about.
   const entityRepo = new EntityRepository(db, eventRepository);
-  await entityRepo.update(
-    entityId,
-    {
-      properties,
-      ...(title !== undefined ? { title } : {}),
-      ...(description !== undefined ? { description } : {}),
-      workspaceId,
-      skipEvent: true,
-    },
-    actingUserId
+  await writeKeepingDeclines(entityId, { properties, title }, () =>
+    entityRepo.update(
+      entityId,
+      {
+        properties,
+        ...(title !== undefined ? { title } : {}),
+        ...(description !== undefined ? { description } : {}),
+        workspaceId,
+        skipEvent: true,
+      },
+      actingUserId
+    )
   );
 
   await emitSideEffects({
@@ -1976,12 +1979,17 @@ export async function executeOutputStep(
       delete rest.status;
       delete rest.entityId;
       delete rest.facetSlug;
-      return dispatchOutputVerb(
-        "entity_facet.update",
-        { ...rest, facetId: target.facetId, properties },
-        workspaceId,
-        actingUserId,
-        producerAgentUserId
+      return writeKeepingDeclines(
+        target.entityId,
+        { facetId: target.facetId, properties },
+        () =>
+          dispatchOutputVerb(
+            "entity_facet.update",
+            { ...rest, facetId: target.facetId, properties },
+            workspaceId,
+            actingUserId,
+            producerAgentUserId
+          )
       );
     }
 

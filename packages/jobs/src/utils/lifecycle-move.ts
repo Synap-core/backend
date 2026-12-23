@@ -38,6 +38,7 @@ import {
 } from "@synap/events";
 import { causeOfAutomationChain } from "@synap-core/types/lifecycle";
 import { checkAutomationWriteOrPropose } from "./automation-governance.js";
+import { writeKeepingDeclines } from "./own-write-on-declined.js";
 import { automationMovesSentence } from "@synap-core/types/proposals";
 
 export type AutomationStatusMoveResult =
@@ -288,21 +289,28 @@ export async function moveStatusFromAutomation(input: {
   if ("proposed" in gate) {
     return { status: "proposed", proposalId: gate.proposalId };
   }
-  const result = await applyStatusMove(db, {
-    target,
-    expectedFrom: target.current,
-    to,
-    actor: { kind: "system", userId: input.ownerId },
-    sessionId: ctx?.focusSessionId ?? null,
-    reason: input.reason ?? null,
-    lensWorkspaceId: input.workspaceId,
-    // ONE CHAIN (reactions plan R2): the move carries the run's own link as
-    // THE cause record (`by: "automation"`), stored on the transition. The
-    // reactions engine continues the chain from it, and the dispatcher hands
-    // the same cause to the matcher (a retried delivery reads it off the
-    // outbox row), so a loop through both engines stops at one cap.
-    ...(ctx ? { cause: causeOfAutomationChain(ctx) } : {}),
-  });
+  const change = {
+    status: to,
+    properties: { [target.lifecycle.propertySlug]: to },
+    facetId: target.facetId,
+  };
+  const result = await writeKeepingDeclines(target.entityId, change, () =>
+    applyStatusMove(db, {
+      target,
+      expectedFrom: target.current,
+      to,
+      actor: { kind: "system", userId: input.ownerId },
+      sessionId: ctx?.focusSessionId ?? null,
+      reason: input.reason ?? null,
+      lensWorkspaceId: input.workspaceId,
+      // ONE CHAIN (reactions plan R2): the move carries the run's own link as
+      // THE cause record (`by: "automation"`), stored on the transition. The
+      // reactions engine continues the chain from it, and the dispatcher hands
+      // the same cause to the matcher (a retried delivery reads it off the
+      // outbox row), so a loop through both engines stops at one cap.
+      ...(ctx ? { cause: causeOfAutomationChain(ctx) } : {}),
+    })
+  );
   if (result.status === "moved") {
     await dispatchLifecycleTransition(result.transition.transitionId);
   }

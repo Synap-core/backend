@@ -352,6 +352,7 @@ export async function launchPlaybook(
     projectId: trimmed(args.projectId),
     trackId: trimmed(args.trackId),
     trackStage: trimmed(args.trackStage),
+    goalCriterionKeys: args.goalCriterionKeys,
     handToAgentId: trimmed(args.handToAgentId),
     // Checked by `playbooks.run` (`hand-role.ts`), never dropped.
     role: trimmed(args.role),

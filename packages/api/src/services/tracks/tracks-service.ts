@@ -2621,6 +2621,8 @@ export interface TrackFiling {
   trackName: string;
   /** The method's DECLARED params, as pinned — what `params` answers. */
   methodParams: unknown;
+  /** The goal itself — whose criteria the run may name (`goal-run-criteria.ts`). */
+  goal: Pick<ProjectTrack, "id" | "name" | "userId" | "criteria" | "workKind">;
 }
 
 /**
@@ -2668,6 +2670,7 @@ export async function resolveTrackFiling(params: {
     trackStage: resolveFilingStage(track, params.trackStage),
     trackName: track.name,
     methodParams: track.definitionSnapshot?.params,
+    goal: track,
   };
 }
 
@@ -3421,12 +3424,6 @@ export async function acceptGoalCriterion(input: {
     });
   }
   const note = input.note?.trim() || null;
-  if (
-    criterion.acceptance?.decision === input.decision &&
-    (criterion.acceptance.note ?? null) === note
-  ) {
-    return { status: "unchanged", track };
-  }
   // What the judge may record depends on where the criterion stands NOW —
   // derived by the read every goal view uses (F14): accepting needs a claim,
   // or, for an outside party's decision, a note naming its source (stored on
@@ -3439,6 +3436,15 @@ export async function acceptGoalCriterion(input: {
       code: "INTERNAL_SERVER_ERROR",
       message: `The criterion "${criterion.key}" could not be read — try again.`,
     });
+  }
+  // The same decision again changes nothing, unless a claim waits: an
+  // operation's new week, or work sent back and passed again.
+  if (
+    view.mark !== "claimed" &&
+    criterion.acceptance?.decision === input.decision &&
+    (criterion.acceptance.note ?? null) === note
+  ) {
+    return { status: "unchanged", track };
   }
   const stand = goalAcceptanceRefusal({
     decision: input.decision,

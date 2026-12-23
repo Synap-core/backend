@@ -67,6 +67,12 @@ import {
   stampProjectHomeUse,
 } from "./project-home.js";
 import { setProjectWorkspaceMembershipGoverned } from "./project-workspace-membership.js";
+import {
+  assertNameFreeUnderParent,
+  checkProjectParent,
+  lockProjectTree,
+  setProjectParentIn,
+} from "./project-parent.js";
 
 type Db = Awaited<ReturnType<typeof getDb>>;
 type ProjectStatus = "active" | "archived" | "completed";
@@ -88,6 +94,11 @@ export interface CreateProjectGovernedInput {
   homeWorkspaceId?: string;
   /** The spaces the project uses — each linked through the governed door. */
   usedWorkspaceIds?: string[];
+  /**
+   * The project this one sits inside (`project-parent.ts`). Checked before
+   * anything is written; linked in the project's own insert transaction.
+   */
+  parentProjectId?: string;
   /** Identity-palette slot 1–12 (`isProjectColorSlot`). */
   colorSlot?: number | null;
   /** One emoji or `glyph:<lucide-name>` (`isProjectIcon`). */
@@ -232,6 +243,14 @@ export async function createProjectGoverned(
     }
   }
 
+  // The parent: visible, not too deep, and the name not already taken by a
+  // project elsewhere (a same-name create REUSES that one).
+  const parentProjectId = input.parentProjectId;
+  if (parentProjectId) {
+    const parent = await checkProjectParent({ parentProjectId, userId });
+    await assertNameFreeUnderParent({ name, parent, userId });
+  }
+
   // 1. Subject — before anything is created.
   if (input.subjectEntityId) {
     const visible = await isSubjectEntityVisible(
@@ -336,6 +355,7 @@ export async function createProjectGoverned(
       ...(input.icon !== undefined ? { icon: input.icon } : {}),
       ...(homeWorkspaceId !== undefined ? { homeWorkspaceId } : {}),
       ...(usedWorkspaceIds.length > 0 ? { usedWorkspaceIds } : {}),
+      ...(parentProjectId ? { parentProjectId } : {}),
       ...(isAgent && input.evidenceEntityIds
         ? { evidenceEntityIds: input.evidenceEntityIds }
         : {}),
@@ -375,10 +395,17 @@ export async function createProjectGoverned(
     icon: input.icon,
     evidenceEntityIds: input.evidenceEntityIds,
     subjectEntityId: input.subjectEntityId,
+    parentProjectId,
+    sessionId: input.sessionId,
   });
   // A deduped create is somebody's EXISTING project: never re-home it or add
   // spaces to it from this payload (same rule as the subject bind).
   if (written.status === "deduped") {
+    // The same name may have been taken since the check above.
+    if (parentProjectId) {
+      const parent = await checkProjectParent({ parentProjectId, userId });
+      await assertNameFreeUnderParent({ name, parent, userId });
+    }
     return {
       status: "deduped",
       existing: true,
@@ -446,6 +473,9 @@ export interface WriteGovernedProjectInput {
   icon?: string | null;
   evidenceEntityIds?: string[];
   subjectEntityId?: string;
+  /** Checked by the caller (`checkProjectParent`); re-judged in the write. */
+  parentProjectId?: string;
+  sessionId?: string | null;
 }
 
 /**
@@ -475,7 +505,8 @@ export async function writeGovernedProject(
   // delivery adopts the echo as the ONE events row of that type.
   const fact = { id: randomUUID(), at: new Date() };
   const echoes = holdEchoes(new EventRepository(sql));
-  const { row, owed } = await db.transaction(async (tx) => {
+  const { row, owed, parentMove } = await db.transaction(async (tx) => {
+    if (input.parentProjectId) await lockProjectTree(tx);
     const created = await new ProjectRepository(tx, echoes.repo).create(
       {
         name: input.name,
@@ -499,7 +530,21 @@ export async function writeGovernedProject(
       fact
     );
     // Idempotent reuse (exact-name match inside the repo) owes nothing.
-    if (created.deduped) return { row: created, owed: null };
+    if (created.deduped) {
+      return { row: created, owed: null, parentMove: undefined };
+    }
+    // Born in its place, or not at all.
+    const parentMove = input.parentProjectId
+      ? await setProjectParentIn(tx, {
+          projectId: created.id,
+          parentProjectId: input.parentProjectId,
+          userId,
+          attribution: {
+            agentUserId: input.agentUserId,
+            sessionId: input.sessionId,
+          },
+        })
+      : undefined;
     const owedFact = await oweEvent(tx, {
       id: fact.id,
       at: fact.at,
@@ -511,7 +556,7 @@ export async function writeGovernedProject(
       data: {},
       delivery: "full",
     });
-    return { row: created, owed: owedFact };
+    return { row: created, owed: owedFact, parentMove };
   });
   await echoes.flush();
 
@@ -538,6 +583,8 @@ export async function writeGovernedProject(
     });
     subjectBound = bound.ok;
   }
+
+  await parentMove?.afterCommit();
 
   auditLog({
     subjectType: "project",

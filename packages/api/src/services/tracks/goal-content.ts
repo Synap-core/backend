@@ -47,12 +47,14 @@ import {
   GOAL_END_STATE_MAX,
   checkGoalCriteriaCount,
   deriveGoalCriteria,
+  sameCriterionCheck,
   goalInReview,
   operationPeriodReading,
   operationWeekStart,
   isTrackUncertainty,
   isTrackWorkKind,
   readGoalCriterionAcceptance,
+  type CriterionCheckContract,
   type GoalCriterionAcceptance,
   type GoalCriterionClaim,
   type GoalCriterionServer,
@@ -242,6 +244,33 @@ export function readGoalCriteria(raw: unknown): GoalCriterion[] {
   }));
 }
 
+/**
+ * The goal's criteria as its grades are read against them: each with when it
+ * was last changed (`askedSince`, stamped by {@link resolveTrackGoalPatch}).
+ * Only for the derivations: a view never carries it, so a client that sends
+ * the criteria back is not refused for a key it cannot write.
+ */
+export function readAskedCriteria(
+  raw: unknown
+): Array<GoalCriterion & { askedSince?: string }> {
+  const since = new Map<string, string>();
+  for (const e of Array.isArray(raw) ? raw : []) {
+    const { key, askedSince } = (e ?? {}) as Record<string, unknown>;
+    if (typeof key === "string" && !since.has(key)) {
+      since.set(
+        key,
+        typeof askedSince === "string" && !Number.isNaN(Date.parse(askedSince))
+          ? askedSince
+          : ""
+      );
+    }
+  }
+  return readGoalCriteria(raw).map((c) => {
+    const askedSince = since.get(c.key);
+    return askedSince ? { ...c, askedSince } : c;
+  });
+}
+
 /** A goal's drop conditions — a list of non-blank lines; anything else reads as none. */
 export function readDropConditions(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
@@ -258,13 +287,7 @@ export function readEndState(raw: unknown): string | null {
 /** Same statement and same check: a decision about it still describes it. */
 function sameCriterionContract(a: SessionCriterion, b: SessionCriterion) {
   return (
-    a.statement === b.statement &&
-    a.check.kind === b.check.kind &&
-    (a.check.capability ?? null) === (b.check.capability ?? null) &&
-    (a.check.evidenceKey ?? null) === (b.check.evidenceKey ?? null) &&
-    // A measure's bar is part of the contract (P8).
-    JSON.stringify(a.check.params ?? null) ===
-      JSON.stringify(b.check.params ?? null) &&
+    sameCriterionCheck(a.key, a, b) &&
     (a.required !== false) === (b.required !== false)
   );
 }
@@ -292,7 +315,9 @@ type StoredGoal = Pick<
  *   · `confirmKind` is a person's alone, and needs a kind or uncertainty.
  * Criteria are written whole; a criterion whose statement and check did not
  * change keeps the judge's decision on it, a changed one loses it (the
- * decision was about a different contract).
+ * decision was about a different contract) and is stamped `askedSince`, as is
+ * one added to a goal that already runs: a grade that did not keep what it
+ * graded is then of the former one.
  */
 export function resolveTrackGoalPatch(
   stored: StoredGoal | null,
@@ -321,13 +346,23 @@ export function resolveTrackGoalPatch(
   }
 
   if (input.criteria !== undefined) {
-    const before = readGoalCriteria(stored?.criteria);
+    const before = readAskedCriteria(stored?.criteria);
     const beforeByKey = new Map(before.map((c) => [c.key, c]));
     const next = readCriteria(input.criteria ?? []).map((c) => {
       const prior = beforeByKey.get(c.key);
-      return prior?.acceptance && sameCriterionContract(prior, c)
-        ? { ...c, acceptance: prior.acceptance }
-        : c;
+      // New on a goal that already runs: it asks since now, so a key taken off
+      // and added back harder does not find its old, unrecorded grades met.
+      if (!prior) return stored ? { ...c, askedSince: now.toISOString() } : c;
+      const askedSince = sameCriterionCheck(c.key, prior, c)
+        ? prior.askedSince
+        : now.toISOString();
+      return {
+        ...c,
+        ...(prior.acceptance && sameCriterionContract(prior, c)
+          ? { acceptance: prior.acceptance }
+          : {}),
+        ...(askedSince ? { askedSince } : {}),
+      };
     });
     if (
       JSON.stringify(next) !== JSON.stringify(before.map(stripNullAcceptance))
@@ -499,6 +534,7 @@ export async function loadGoalRuns(
             id: sessionEvaluations.id,
             sessionId: sessionEvaluations.sessionId,
             criterionKey: sessionEvaluations.criterionKey,
+            criterion: sessionEvaluations.criterion,
             verdict: sessionEvaluations.verdict,
             evaluatorKind: sessionEvaluations.evaluatorKind,
             evaluatorId: sessionEvaluations.evaluatorId,
@@ -524,13 +560,44 @@ export async function loadGoalRuns(
           sessionId: s.id,
           ownerId: s.userId,
           open: !isTerminalSessionStatus(s.status),
-          criterionKeys: readCriteria(s.criteria).map((c) => c.key),
+          criterionKeys: criteriaForGoal(s.criteria, track.id).map(
+            (c) => c.key
+          ),
           authors: runAuthors(s),
-          evaluations: rowsBySession.get(s.id) ?? [],
+          evaluations: (rowsBySession.get(s.id) ?? []).map((e) => ({
+            ...e,
+            checkedAs: checkedAsOf(e.criterion),
+          })),
         }))
     );
   }
   return { sessions, runsOf };
+}
+
+/**
+ * The criteria a session carries that count for THIS goal: its own (any key it
+ * shares with the goal) and the copies of this goal's, never a copy of another
+ * goal's it was in before.
+ */
+function criteriaForGoal(raw: unknown, trackId: string): SessionCriterion[] {
+  return readCriteria(raw).filter((c) => !c.fromGoal || c.fromGoal === trackId);
+}
+
+/**
+ * What a grade was made against: `"unrecorded"` for one older than the column
+ * (0571), `null` for one whose record cannot be read.
+ */
+function checkedAsOf(
+  raw: unknown
+): CriterionCheckContract | "unrecorded" | null {
+  if (raw === null || raw === undefined) return "unrecorded";
+  const c = raw as Partial<CriterionCheckContract> | null | undefined;
+  return typeof c?.statement === "string" &&
+    typeof c.check === "object" &&
+    c.check !== null &&
+    typeof c.check.kind === "string"
+    ? { statement: c.statement, check: c.check }
+    : null;
 }
 
 /** Who did a run's work: its owner, its agents, the model that ran it. */
@@ -594,9 +661,13 @@ const sqlList = (values: readonly string[]) =>
  * pick, never every run a goal ever had. Three queries for any number of
  * goals:
  *   · the OPEN runs, whole (under way, what they owe, their proposals);
- *   · per goal, criterion and kind of row, the LATEST evaluation on a run
- *     that carries that criterion — human, measured (evidence, capability),
- *     other — with its run's owner, agents and title: the derivation's
+ *   · per goal, criterion, kind of row and CHECK graded, the LATEST
+ *     evaluation on a run that carries that criterion — human, measured
+ *     (evidence, capability), other — with its run's owner, agents and title
+ *     (per check, because a pass of another check than the goal's never hides
+ *     one of its own: `currentGrade`; and up to the judge's decision apart
+ *     from after it, because an operation reads which pass a yes was about:
+ *     `passAccepted`): the derivation's
  *     current row is the latest human row else the latest row
  *     (`latestEvaluationPerCriterion`), its value the latest measured row,
  *     so no older row can change a mark;
@@ -627,6 +698,23 @@ export async function loadGoalRunsForRead(
   const rank = drizzleSql`(CASE WHEN e.evaluator_kind = 'human' THEN 0
       WHEN e.evaluator_kind IN ('evidence', 'capability') THEN 1
       ELSE 2 END)`;
+  // What the row graded (NULL = an older row): one group per check.
+  const checkGraded = drizzleSql`e.criterion`;
+  // Given before the judge's decision on that criterion, or since.
+  const decisions = tracks.flatMap((t) =>
+    readGoalCriteria(t.criteria).flatMap((c) =>
+      c.acceptance
+        ? [
+            drizzleSql`(${t.id}::uuid, ${c.key}::text, ${new Date(c.acceptance.at).toISOString()}::timestamptz)`,
+          ]
+        : []
+    )
+  );
+  const decided =
+    decisions.length > 0
+      ? drizzleSql`(VALUES ${drizzleSql.join(decisions, drizzleSql`, `)})`
+      : drizzleSql`(SELECT NULL::uuid, NULL::text, NULL::timestamptz)`;
+  const beforeDecision = drizzleSql`(d.at IS NOT NULL AND e.created_at <= d.at)`;
   const [openSessions, carriedRaw, latestRaw] = await Promise.all([
     selectGoalSessions(
       tracks.map((t) => t.id),
@@ -643,15 +731,17 @@ export async function loadGoalRunsForRead(
           WHERE s.track_id IN (${sqlList(graded)})
             AND s.status IN (${terminal})
             AND c->>'key' IS NOT NULL
+            AND coalesce(c->>'fromGoal', s.track_id::text) = s.track_id::text
         `)
       : Promise.resolve([]),
     graded.length > 0
       ? db.execute(drizzleSql`
-          SELECT DISTINCT ON (s.track_id, e.criterion_key, ${rank})
+          SELECT DISTINCT ON (s.track_id, e.criterion_key, ${rank}, ${checkGraded}, ${beforeDecision})
                  s.track_id AS "trackId",
                  e.id AS "id",
                  e.session_id AS "sessionId",
                  e.criterion_key AS "criterionKey",
+                 ${checkGraded} AS "criterion",
                  e.verdict AS "verdict",
                  e.evaluator_kind AS "evaluatorKind",
                  e.evaluator_id AS "evaluatorId",
@@ -665,11 +755,19 @@ export async function loadGoalRunsForRead(
                  nullif(s.metadata->>'modelId', '') AS "modelId"
           FROM ${sessionEvaluations} e
           JOIN ${focusSessions} s ON s.id = e.session_id
+          JOIN LATERAL (
+            SELECT t.c FROM jsonb_array_elements(
+              CASE WHEN jsonb_typeof(s.criteria) = 'array'
+                   THEN s.criteria ELSE '[]'::jsonb END
+            ) WITH ORDINALITY AS t(c, ord)
+            WHERE t.c->>'key' = e.criterion_key
+            ORDER BY t.ord LIMIT 1
+          ) carried ON
+            coalesce(carried.c->>'fromGoal', s.track_id::text) = s.track_id::text
+          LEFT JOIN ${decided} AS d(track_id, key, at)
+            ON d.track_id = s.track_id AND d.key = e.criterion_key
           WHERE s.track_id IN (${sqlList(graded)})
-            AND jsonb_typeof(s.criteria) = 'array'
-            AND s.criteria @> jsonb_build_array(
-                  jsonb_build_object('key', e.criterion_key))
-          ORDER BY s.track_id, e.criterion_key, ${rank},
+          ORDER BY s.track_id, e.criterion_key, ${rank}, ${checkGraded}, ${beforeDecision},
                    e.created_at DESC, e.attempt DESC NULLS LAST
         `)
       : Promise.resolve([]),
@@ -680,6 +778,7 @@ export async function loadGoalRunsForRead(
     id: string;
     sessionId: string;
     criterionKey: string;
+    criterion: unknown;
     verdict: GoalRunFacts["evaluations"][number]["verdict"];
     evaluatorKind: GoalRunFacts["evaluations"][number]["evaluatorKind"];
     evaluatorId: string | null;
@@ -704,7 +803,7 @@ export async function loadGoalRunsForRead(
       sessionId: s.id,
       ownerId: s.userId,
       open: true,
-      criterionKeys: readCriteria(s.criteria).map((c) => c.key),
+      criterionKeys: criteriaForGoal(s.criteria, s.trackId).map((c) => c.key),
       authors: runAuthors(s),
       evaluations: [],
     });
@@ -736,6 +835,7 @@ export async function loadGoalRunsForRead(
       rationale: r.rationale,
       attempt: r.attempt ?? undefined,
       createdAt: r.createdAt,
+      checkedAs: checkedAsOf(r.criterion),
     });
   }
   for (const track of tracks) runsOf.set(track.id, []);
@@ -845,13 +945,22 @@ export async function loadTrackGoalFacts(
   );
   waiting.catch(() => undefined);
 
+  // R6: the period an operation is read over — this week.
+  const weekFrom = operationWeekStart(new Date());
+  const week = {
+    from: weekFrom,
+    to: new Date(weekFrom.getTime() + 7 * 24 * 60 * 60 * 1000),
+  };
   const statesOf = new Map(
     tracks.map((track) => [
       track.id,
       deriveGoalCriteria(
-        readGoalCriteria(track.criteria),
+        readAskedCriteria(track.criteria),
         runsOf.get(track.id) ?? [],
-        { judgeId: seats.get(track.id)?.judge ?? null }
+        {
+          judgeId: seats.get(track.id)?.judge ?? null,
+          operation: track.workKind === "operation",
+        }
       ),
     ])
   );
@@ -936,15 +1045,11 @@ export async function loadTrackGoalFacts(
           ? (evidenceOf.get(c.evaluationId) ?? null)
           : null,
       note: shown ? c.note : null,
+      sameCheck: c.sameCheck,
+      checkedAs: shown ? c.checkedAs : null,
+      askedAs: shown ? c.askedAs : null,
       at: c.at,
     };
-  };
-
-  // R6: the period an operation is read over — this week.
-  const weekFrom = operationWeekStart(new Date());
-  const week = {
-    from: weekFrom,
-    to: new Date(weekFrom.getTime() + 7 * 24 * 60 * 60 * 1000),
   };
 
   const waitingOf = await waiting;
@@ -978,7 +1083,12 @@ export async function loadTrackGoalFacts(
       // one inside the week is among them — the same answer as every row.
       periodReading:
         track.workKind === "operation"
-          ? operationPeriodReading(criteria, runsOf.get(track.id) ?? [], week)
+          ? operationPeriodReading(
+              readAskedCriteria(track.criteria),
+              runsOf.get(track.id) ?? [],
+              week,
+              { judgeId: seats.get(track.id)?.judge ?? null }
+            )
           : null,
       waitingOn: waitingOf.get(track.id) ?? [],
       openRuns: openSessions.filter((s) => s.trackId === track.id).length,
@@ -989,11 +1099,16 @@ export async function loadTrackGoalFacts(
 }
 
 /**
- * WHO WORKS EACH CRITERION: the OPEN sessions with a `serves` edge to the goal
- * naming that criterion (`links.metadata.criterionKey`, written by THE
- * dependency door), under THE session read rule (`sessionReadableWhere`): a
- * session the reader may not read is left out, never named. Keyed
- * `<trackId>:<criterionKey>`, oldest first. One query for every goal.
+ * WHO WORKS EACH CRITERION: the OPEN sessions filed in the goal that carry its
+ * key in their OWN criteria, the ONE record of which criterion a session works
+ * on (`goal-run-criteria.ts`) and the same one a mark is derived from. Under
+ * THE session read rule (`sessionReadableWhere`): a session the reader may not
+ * read is left out, never named. Keyed `<trackId>:<criterionKey>`, oldest
+ * first. Two queries for any number of goals.
+ *
+ * READ ONLY, for sessions from before: a `serves` edge that names a criterion
+ * (`links.metadata.criterionKey`) still counts while its session is open. No
+ * door writes one any more (`validateServesEdge`).
  */
 async function readCriterionServers(
   db: Awaited<ReturnType<typeof getDb>>,
@@ -1003,16 +1118,32 @@ async function readCriterionServers(
 ): Promise<Map<string, GoalCriterionServer[]>> {
   const out = new Map<string, GoalCriterionServer[]>();
   if (trackIds.length === 0) return out;
-  const rows = await db
+  const named = {
+    sessionId: focusSessions.id,
+    title: focusSessions.title,
+    goal: focusSessions.goal,
+    status: focusSessions.status,
+    createdAt: focusSessions.createdAt,
+  };
+  const readable = and(
+    inArray(focusSessions.status, [...OPEN_SESSION_STATUSES]),
+    sessionReadableWhere({ userId, roster: reader.roster })
+  );
+  const carrying = db
     .select({
+      ...named,
+      trackId: focusSessions.trackId,
+      criteria: focusSessions.criteria,
+    })
+    .from(focusSessions)
+    .where(and(inArray(focusSessions.trackId, [...trackIds]), readable));
+  const linked = db
+    .select({
+      ...named,
       trackId: links.toId,
       criterionKey: drizzleSql<
         string | null
       >`${links.metadata}->>'criterionKey'`,
-      sessionId: focusSessions.id,
-      title: focusSessions.title,
-      goal: focusSessions.goal,
-      status: focusSessions.status,
     })
     .from(links)
     // `links.from_id` is text, a session id a uuid: probe the key with the
@@ -1027,15 +1158,26 @@ async function readCriterionServers(
         eq(links.fromType, "session"),
         eq(links.toType, "track"),
         inArray(links.toId, [...trackIds]),
-        inArray(focusSessions.status, [...OPEN_SESSION_STATUSES]),
-        sessionReadableWhere({ userId, roster: reader.roster })
+        readable
       )
-    )
-    .orderBy(focusSessions.createdAt);
+    );
+  const [carryingRows, linkedRows] = await Promise.all([carrying, linked]);
+  const rows = [
+    ...carryingRows.flatMap((r) =>
+      criteriaForGoal(r.criteria, r.trackId!).map((c) => ({
+        ...r,
+        criterionKey: c.key,
+      }))
+    ),
+    ...linkedRows,
+  ].sort(
+    (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+  );
   for (const r of rows) {
-    if (!r.criterionKey) continue;
+    if (!r.trackId || !r.criterionKey) continue;
     const key = `${r.trackId}:${r.criterionKey}`;
     const list = out.get(key) ?? [];
+    if (list.some((s) => s.sessionId === r.sessionId)) continue;
     list.push({
       sessionId: r.sessionId,
       title: resolveSessionTitle({ title: r.title, goal: r.goal }),

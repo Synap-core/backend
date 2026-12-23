@@ -68,6 +68,10 @@ import {
   listWorkspaceTemplateHealth,
 } from "../template-health.js";
 import { queryCatalogCache } from "../capabilities/catalog-cache-query.js";
+import {
+  __resetLeftAtStartForTest,
+  leaveAsIsAtStart,
+} from "../template-apply/start-left-as-is.js";
 
 type ColumnLike = {
   name: string;
@@ -288,6 +292,27 @@ describe("template health — lifecycle", () => {
     const row = await healthOf(WS_PLAIN);
     expect(row.attached).toBe(false);
     expect(row.lifecycle).toBeNull();
+  });
+});
+
+describe("a template the last start left as it is", () => {
+  it("is said on that space only", async () => {
+    try {
+      leaveAsIsAtStart({
+        workspaceId: WS_CURRENT,
+        slug: "ecosystem",
+        // Not told whether the catalog ever served the pod: the safe answer.
+        resolved: { source: "bundle" },
+        recordedVersion: null,
+      });
+      const { warnings, applyWarning } = await healthOf(WS_CURRENT);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toMatch(/last start left "ecosystem" as it is/);
+      expect(applyWarning).toBeNull();
+      expect((await healthOf(WS_PLAIN)).warnings).toEqual([]);
+    } finally {
+      __resetLeftAtStartForTest();
+    }
   });
 });
 
