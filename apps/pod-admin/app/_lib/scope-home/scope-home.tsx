@@ -182,8 +182,21 @@ export function homeAccessOf(
   return homeWriteAccess(scope.workspaceId, write.mySpaces);
 }
 
-/** The Home of a space or a project: what is bound, else the invitation. */
+type ScopeHomeProps = Parameters<typeof DrawnHome>[0];
+
+/** The Home of a space, a project or a goal: what is bound, else the invitation. */
 export function ScopeHome({
+  read,
+  ...props
+}: Omit<ScopeHomeProps, "read"> & { read?: HomeState }) {
+  return read ? <DrawnHome {...props} read={read} /> : <ReadHome {...props} />;
+}
+
+function ReadHome(props: Omit<ScopeHomeProps, "read">) {
+  return <DrawnHome {...props} read={useHomeState(props.scope)} />;
+}
+
+function DrawnHome({
   scope,
   control,
   projectFilter = null,
@@ -192,8 +205,16 @@ export function ScopeHome({
   unbound,
   mapHref = null,
   quiet = false,
+  read,
 }: {
   scope: HomeScope;
+  /**
+   * The Home's state, when the page read it already (a goal's page shows its
+   * tabs by it). Such a page MUST hand it over: a second reader mounting on a
+   * failed read asks again, the page goes back to waiting and takes this
+   * away, and the failure is never said (seen in a browser, backend#2477).
+   */
+  read: HomeState;
   /**
    * The page already draws its one filled button (a goal's header): the act
    * of an undrawable Home is then a quiet one.
@@ -223,7 +244,7 @@ export function ScopeHome({
   onShowAll?: () => void;
 }) {
   const t = useT(SCOPE_HOME_CATALOGS);
-  const home = useHomeState(scope);
+  const home = read;
   // Which filter the pod refused (one per filter: another project is a new try).
   const [refusedFor, setRefusedFor] = useState<string | null>(null);
   switch (home.state) {

@@ -263,11 +263,14 @@ setup lab1
 run_install --non-interactive --release "$REL" --domain pod.example.org --email ops@example.org --lab 1; rc=$?
 [ "$rc" = 0 ] && [ "$(env_of SYNAP_LAB_POD)" = 1 ] && [ "$(grep -c '^SYNAP_LAB_POD=' "$DEPLOY/.env")" = 1 ] \
   && ok "lab: --lab 1 writes SYNAP_LAB_POD=1 into deploy/.env" || { bad "lab: rc=$rc marker='$(env_of SYNAP_LAB_POD)'"; show; }
+[ "$(env_of SYNAP_UPDATE_CHANNEL)" = fast ] \
+  && ok "lab: --lab 1 makes the lab follow the fast channel" || bad "lab: SYNAP_UPDATE_CHANNEL='$(env_of SYNAP_UPDATE_CHANNEL)', want fast"
 run_install --non-interactive --release "$REL" --domain pod.example.org --email ops@example.org; rc=$?
 [ "$rc" = 0 ] && [ "$(env_of SYNAP_LAB_POD)" = 1 ] && ok "lab: a re-run without --lab keeps the marker" || bad "lab: marker lost on re-run"
 setup lab0
 run_install --non-interactive --release "$REL" --domain pod.example.org --email ops@example.org --lab 0; rc=$?
-[ "$rc" = 0 ] && [ -z "$(grep '^SYNAP_LAB_POD=' "$DEPLOY/.env")" ] && ok "lab: --lab 0 writes nothing" || { bad "lab: --lab 0 wrote the marker (rc=$rc)"; show; }
+[ "$rc" = 0 ] && [ -z "$(grep '^SYNAP_LAB_POD=' "$DEPLOY/.env")" ] && [ -z "$(env_of SYNAP_UPDATE_CHANNEL)" ] \
+  && ok "lab: --lab 0 writes nothing (no marker, no channel)" || { bad "lab: --lab 0 wrote the marker or a channel (rc=$rc)"; show; }
 
 # ── a failed migration aborts, never prompts "Continue anyway?" ───────────────
 setup migrate; : > "$FAKE/migrate-fail"

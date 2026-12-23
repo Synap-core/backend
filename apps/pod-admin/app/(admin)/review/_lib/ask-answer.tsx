@@ -72,6 +72,7 @@ import {
   provideAcceptAttribute,
   type AskCardAnswer,
   type AskCardAsker,
+  type AskNextTimeView,
   type AskSettleKind,
 } from "@synap-core/types/ask";
 import { trpc } from "../../../../lib/trpc";
@@ -1040,6 +1041,7 @@ function ControlFor(props: ControlsProps) {
             )}
           </Section>
           <DidThisPair {...props} />
+          {control.nextTime && <NextTime next={control.nextTime} />}
         </div>
       );
     case "provide":
@@ -1047,6 +1049,33 @@ function ControlFor(props: ControlsProps) {
     case "legacy":
       return <LegacyControl {...props} />;
   }
+}
+
+/**
+ * How the pod could do it without the person next time: one quiet line, and,
+ * when the agent already filed that change, the door to its request page
+ * (where it is approved; nothing is approved from here).
+ */
+function NextTime({ next }: { next: AskNextTimeView }) {
+  return (
+    <div data-ask-next-time="" className="flex flex-col items-start">
+      <p className="type-meta text-foreground/70">{next.line}</p>
+      {next.door && (
+        <a
+          href={
+            openIn({
+              kind: "object",
+              objectKind: "proposal",
+              id: next.door.proposalId,
+            }).href
+          }
+          className="inline-flex min-h-10 items-center gap-1 rounded-sm type-meta text-foreground/80 underline underline-offset-2 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+        >
+          {next.door.action.label}
+        </a>
+      )}
+    </div>
+  );
 }
 
 /** "I did this" · "Not mine" — an equal pair; neither is the default. */

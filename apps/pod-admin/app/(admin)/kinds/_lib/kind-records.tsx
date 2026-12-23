@@ -24,7 +24,10 @@ import { Input } from "@heroui/react";
 import { Search } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import type { CellFrameViewNarrow } from "@synap-core/types/cell-bridge";
+import {
+  CELL_FRAME_NARROW_SEARCH_MAX,
+  type CellFrameViewNarrow,
+} from "@synap-core/types/cell-bridge";
 import { trpc } from "../../../../lib/trpc";
 import { useReplaceParams } from "../../../../lib/use-replace-params";
 import { FilterChip, FilterRow } from "../../components/filter-chip";
@@ -81,7 +84,13 @@ export function KindRecordsTab({ ctx }: { ctx: KindCtx }) {
   const [typed, setTyped] = useState("");
   const [search, setSearch] = useState("");
   useEffect(() => {
-    const id = setTimeout(() => setSearch(typed.trim()), SEARCH_DELAY_MS);
+    // The pod drops a search longer than it reads, and every row would
+    // show: the box holds at most that many characters, and a longer paste
+    // narrows by its start.
+    const id = setTimeout(
+      () => setSearch(typed.trim().slice(0, CELL_FRAME_NARROW_SEARCH_MAX)),
+      SEARCH_DELAY_MS
+    );
     return () => clearTimeout(id);
   }, [typed]);
   // The Stage chip: Table and Grid only; a pipeline's columns are its stages.
@@ -124,6 +133,7 @@ export function KindRecordsTab({ ctx }: { ctx: KindCtx }) {
             placeholder={t("records.search", { name: ctx.name })}
             value={typed}
             onValueChange={setTyped}
+            maxLength={CELL_FRAME_NARROW_SEARCH_MAX}
             size="sm"
             radius="md"
             variant="bordered"

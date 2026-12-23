@@ -262,9 +262,10 @@ export function navRows(nav: SpaceNav): SpaceNavRow[] {
 
 /**
  * The ONE row that marks where you are. On the scope's page Home is its
- * Home tab and Settings any other tab (Members, API keys, Connections,
- * Governance); inside the scope, a console page lights its section (the
- * Processes list lights Engine, Entities lights Data).
+ * Home tab and Settings any other tab (Overview, Extensions; the old
+ * Members, API keys and Governance tabs are doors now); inside the scope, a
+ * console page lights its section (the Processes list lights Engine,
+ * Entities lights Data).
  */
 export function activeRowKey(
   nav: SpaceNav,

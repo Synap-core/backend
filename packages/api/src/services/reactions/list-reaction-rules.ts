@@ -169,6 +169,8 @@ export function reactionDoWords(r: ReactionDeclaration): string {
       return "is asked about: you decide what happens next";
     case "route_answer":
       return "hands your answer to what asked the question, which acts on it";
+    case "settle_merged_asks":
+      return "passes what you did on to the other sessions that asked for it";
   }
 }
 

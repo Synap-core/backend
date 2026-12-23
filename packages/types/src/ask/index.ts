@@ -77,6 +77,8 @@ export const ASK_LIMITS = {
   formFieldsMax: 20,
   stepsMax: 7,
   stepMaxChars: 200,
+  /** An act's "next time" line: how the pod could do it without the person. */
+  nextTimeMaxChars: 200,
   urlMaxChars: 2000,
   /** A provide(connection)'s service id, a provide(secret)'s name. */
   provideNameMaxChars: 120,
@@ -279,6 +281,8 @@ export const DynamicFormFieldSchema = z.object({
     .optional(),
   required: z.boolean().optional(),
   help: z.string().optional(),
+  /** The value the field opens with: already known, the person may change it. */
+  initial: z.union([z.string().max(2_000), z.number(), z.boolean()]).optional(),
 });
 export type DynamicFormField = z.infer<typeof DynamicFormFieldSchema>;
 
@@ -703,6 +707,27 @@ export function askHandBack<R extends AskLookedAtRef>(
   return { did: did || null, show };
 }
 
+// ─── Next time (act) ────────────────────────────────────────────────────────
+
+/**
+ * What an `act` gives back (founder, 22 Dec 2026: "it should always also give
+ * something: how to make it automated next time"): one line naming what would
+ * let the pod do it without the person (a capability, an automation, a grant,
+ * a playbook step), and, when the agent already filed that change, the pending
+ * proposal it is. Only a proposal is pointed at: this field creates nothing,
+ * and approving stays on the proposal's own page.
+ *
+ * Strict, so a misnamed key is refused, never dropped. The pod does not check
+ * that the reader can open the proposal: its page applies its own access.
+ */
+export const AskNextTimeSchema = z
+  .object({
+    line: z.string().trim().min(1).max(ASK_LIMITS.nextTimeMaxChars),
+    proposalId: z.string().uuid().optional(),
+  })
+  .strict();
+export type AskNextTime = z.infer<typeof AskNextTimeSchema>;
+
 // ─── Stakes ─────────────────────────────────────────────────────────────────
 
 /**
@@ -972,6 +997,7 @@ const AskModesSchema = z.discriminatedUnion("mode", [
       .array(z.string().min(1).max(ASK_LIMITS.stepMaxChars))
       .max(ASK_LIMITS.stepsMax)
       .optional(),
+    nextTime: AskNextTimeSchema.optional(),
     ...lookedAtField,
     ...handBackFields,
     ...stakesField,
@@ -1793,6 +1819,7 @@ export {
   PLAYBOOK_PARAM_FIELD_TYPE,
   playbookParamFieldType,
   playbookParamAsk,
+  playbookParamField,
   type PlaybookParamTypeName,
   type PlaybookParamLike,
 } from "./param.js";
@@ -1841,6 +1868,8 @@ export {
   askSwipeAnswer,
   type AskSwipeInput,
   actView,
+  askNextTimeView,
+  type AskNextTimeView,
   askRecommendationOutcome,
   answerProvenanceMark,
   ASK_MODES_ENDING_WITH_SESSION,

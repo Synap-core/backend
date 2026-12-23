@@ -135,15 +135,16 @@ export function securityNudge(
 }
 
 /**
- * Does this ask light the top bar's ⚠ mark? Every ask that guards the person
+ * Does this ask show the quiet "Keep your access" pointer (the top bar's
+ * small mark and menu line, Home's line)? Every ask that guards the person
  * from being locked out does; the offer to set up this device does not.
  *
  * One nudge at a time, the journey first (19 Dec 2026): while the console's
  * "Continue setup" line points at a step before or AT the secure-access step
  * (`setupStep`, from `continueSetupLine`), that step asks for these same
  * ways in, so the line speaks and the mark waits. Once the person went past
- * it (Continue, or "Skip for now"), the mark is back: the access step
- * promises "Security in the account menu keeps reminding you".
+ * it (Continue, or "Skip for now"), the quiet "Keep your access" pointer is
+ * back: the access step promises "A quiet line keeps pointing here".
  */
 export function nudgeMarks(
   nudge: SecurityNudge,

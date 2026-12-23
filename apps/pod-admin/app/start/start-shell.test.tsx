@@ -11,8 +11,8 @@ import { createElement, type ReactElement } from "react";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
-import { START_STEP_IDS } from "@synap-core/types/onboarding/start";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { START_STEP_IDS } from "@synap-core/types/onboarding/start";
 
 const { pod, requestHeaders, Redirect } = vi.hoisted(() => {
   class Redirect extends Error {
@@ -62,10 +62,42 @@ vi.mock("./_lib/pod-purpose-question", async () => {
   };
 });
 
+// The one-flow steps' islands read the Marketplace and the pod over tRPC; this
+// file renders their server pages with no provider, so each stands in with a
+// marker: what is asserted is the gate and the frame the page draws.
+vi.mock("./tools/ToolsStepForm", async () => {
+  const { createElement: h } = await import("react");
+  return {
+    ToolsStepForm: (p: { intent: string | null }) =>
+      h("section", { "data-tools": p.intent ?? "" }, "Add your tools"),
+  };
+});
+vi.mock("./projects/ProjectsStepForm", async () => {
+  const { createElement: h } = await import("react");
+  return {
+    ProjectsStepForm: (p: { intent: string | null }) =>
+      h(
+        "section",
+        { "data-projects": p.intent ?? "" },
+        "Start your first projects"
+      ),
+  };
+});
+vi.mock("./apps/AppsStepForm", async () => {
+  const { createElement: h } = await import("react");
+  return {
+    AppsStepForm: () =>
+      h("section", { "data-apps": "" }, "The apps you can use now"),
+  };
+});
+
 import RootPage from "../page";
 import StartAccessPage from "./access/page";
+import StartAppsPage from "./apps/page";
 import StartDefaultsPage from "./defaults/page";
 import StartPage from "./page";
+import StartProjectsPage from "./projects/page";
+import StartToolsPage from "./tools/page";
 import { StartIntentForm } from "./StartIntentForm";
 import {
   intentModel,
@@ -199,6 +231,9 @@ describe("every start step resolves to a page that exists", () => {
     expect(pageExists("/start")).toBe(true);
     expect(pageExists("/start/defaults")).toBe(true);
     expect(pageExists("/start/access")).toBe(true);
+    expect(pageExists("/start/tools")).toBe(true);
+    expect(pageExists("/start/projects")).toBe(true);
+    expect(pageExists("/start/apps")).toBe(true);
     expect(pageExists("/home")).toBe(true);
     expect(pageExists("/start/views")).toBe(false);
   });
@@ -228,8 +263,10 @@ describe("every start step resolves to a page that exists", () => {
 
 describe("/start reopens the step the person is at", () => {
   it.each([
+    ["start:tools", "/start/tools"],
+    ["start:projects", "/start/projects"],
+    ["start:apps", "/start/apps"],
     ["start:access", "/start/access"],
-    ["start:defaults", "/start/defaults"],
     // An open journey whose next step is `done` is finished for the person:
     // Home, never a band saying setup is not in the console.
     ["start:done", "/home"],
@@ -259,7 +296,7 @@ describe("/start reopens the step the person is at", () => {
     answer(
       "onboarding.startState",
       state({
-        next: "start:defaults",
+        next: "start:tools",
         cloud: null,
         starts: undefined,
         journey: {
@@ -415,7 +452,7 @@ describe("S1 as rendered", () => {
 
 describe("/start/defaults opens only on a real answer", () => {
   it("renders while the journey is open past the work question", async () => {
-    answer("onboarding.startState", state({ next: "start:defaults" }));
+    answer("onboarding.startState", state({ next: "start:tools" }));
     expect(await landing(() => StartDefaultsPage())).toBe("(rendered)");
   });
 
@@ -447,12 +484,85 @@ describe("/start/access opens only on a real answer", () => {
     expect(await landing(() => StartAccessPage())).toBe("/start");
   });
 
-  it("a finished journey goes Home; a FAILED read goes Home with the failure", async () => {
+  it("a finished journey still opens it, as a revisit (the quiet pointers lead here); a FAILED read goes Home with the failure", async () => {
     answer("onboarding.startState", state({ next: null, due: false }));
-    expect(await landing(() => StartAccessPage())).toBe("/home");
+    expect(await landing(() => StartAccessPage())).toBe("(rendered)");
     fail("onboarding.startState");
     expect(await landing(() => StartAccessPage())).toBe(
       "/home?start=unavailable"
     );
+  });
+});
+
+// ── /start/defaults: off the trail, still reachable ─────────────────────────
+
+describe("the defaults page left the trail but still resolves", () => {
+  it("is not a step with a number on the trail, and its href stays", () => {
+    expect(STEPS_WITH_PAGE).not.toContain("start:defaults");
+    expect(startStepHref("start:defaults")).toBe("/start/defaults");
+  });
+});
+
+// ── /start/tools, /start/projects, /start/apps ──────────────────────────────
+
+const ONE_FLOW_PAGES = [
+  ["tools", "start:tools", StartToolsPage, "Step 2 of 5", "data-tools"],
+  [
+    "projects",
+    "start:projects",
+    StartProjectsPage,
+    "Step 3 of 5",
+    "data-projects",
+  ],
+  ["apps", "start:apps", StartAppsPage, "Step 4 of 5", "data-apps"],
+] as const;
+
+describe.each(ONE_FLOW_PAGES)(
+  "/start/%s opens only on a real answer",
+  (_name, step, Page, stepWords, marker) => {
+    it("renders in the Island frame with its place on the trail", async () => {
+      answer("onboarding.startState", state({ next: step }));
+      const page = await Page();
+      const html = renderToStaticMarkup(page as ReactElement);
+      expect(html).toContain(stepWords);
+      expect(html).toContain(marker);
+      expect(html).toContain("Everything stays on your pod ·");
+    });
+
+    it("the work question comes first", async () => {
+      answer("onboarding.startState", state({ next: "start:intent" }));
+      expect(await landing(() => Page())).toBe("/start");
+    });
+
+    it("a finished journey goes Home; a FAILED read goes Home with the failure", async () => {
+      answer("onboarding.startState", state({ next: null, due: false }));
+      expect(await landing(() => Page())).toBe("/home");
+      fail("onboarding.startState");
+      expect(await landing(() => Page())).toBe("/home?start=unavailable");
+    });
+  }
+);
+
+describe("the recorded intent reaches the tools and projects steps", () => {
+  const withIntent = (slug: string) =>
+    state({
+      next: "start:tools",
+      journey: {
+        status: "active",
+        progress: {
+          values: {
+            start: { v: 1, intent: { slug, source: "here", at: "x" } },
+          },
+        },
+      },
+    });
+
+  it.each([
+    [StartToolsPage, 'data-tools="builder"'],
+    [StartProjectsPage, 'data-projects="builder"'],
+  ] as const)("passes the start slug down", async (Page, attr) => {
+    answer("onboarding.startState", withIntent("builder"));
+    const html = renderToStaticMarkup((await Page()) as ReactElement);
+    expect(html).toContain(attr);
   });
 });

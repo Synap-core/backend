@@ -12,8 +12,8 @@
  * callers), captures, access requests, space invites, convertible goals. Until
  * clusters are read, `holdAsksWithTheirSession` cannot see a cluster holding
  * an old ask in its session's card, so the shadow comparison must expect that.
- * TODO(C3): facts that carry no event (a runner's state, a date passing) move
- * rows too; the backfill and a sweep must cover them.
+ * Changes that carry no event (a runner's state, a date passing) are covered
+ * by the backfill and the 5-minute sweep (`shadow.ts`).
  */
 import {
   and,
@@ -40,7 +40,7 @@ import { isProjectedFactType } from "./fact-types.js";
  * The kinds this projector owns: it settles only these, so a later projector
  * may file other kinds under the same session.
  */
-const SESSION_KINDS = [
+export const SESSION_KINDS = [
   "owed-slot",
   "session-permission",
   "session-review",

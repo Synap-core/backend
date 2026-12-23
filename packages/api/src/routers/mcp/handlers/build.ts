@@ -1468,19 +1468,38 @@ export const buildHandlers = {
       keyWorkspaceId,
     } = ctx;
     requireScope(apiKeyScopes, "mcp.write", toolName);
-    // The schema takes "": a blank viewId is refused here.
-    const viewId = args.viewId.trim();
-    if (!viewId)
+    const {
+      PlaceOnBoardRequestSchema,
+      BoardPlaceSchema,
+      BOARD_NAMED_TWICE_MESSAGE,
+    } = await import("@synap-core/types/whiteboard");
+    // The board: by its id, or by the place it belongs to (made by the first
+    // placement). Exactly one; a blank viewId counts as none.
+    const viewId = args.viewId?.trim() || undefined;
+    if (viewId && args.place !== undefined)
+      return toolError(`Tool '${toolName}': ${BOARD_NAMED_TWICE_MESSAGE}`);
+    let place: import("@synap-core/types/whiteboard").BoardPlace | undefined;
+    if (viewId) {
+      const badId = fullUuidError(toolName, "viewId", viewId);
+      if (badId) return badId;
+    } else if (args.place !== undefined) {
+      const parsedPlace = BoardPlaceSchema.safeParse(args.place);
+      if (!parsedPlace.success) {
+        return toolError(
+          `Tool '${toolName}': place: ${parsedPlace.error.issues
+            .map((i) => `${i.path.join(".") || "place"}: ${i.message}`)
+            .join("; ")}`
+        );
+      }
+      place = parsedPlace.data;
+    } else {
       return toolError(
-        `Tool '${toolName}': viewId is required: the whiteboard view's id (synap_list_views).`
+        `Tool '${toolName}': name the board: viewId (synap_list_views) or place ({kind: pod|space|project|junction, workspaceId?, projectId?}).`
       );
-    const badId = fullUuidError(toolName, "viewId", viewId);
-    if (badId) return badId;
-    const { PlaceOnBoardRequestSchema } =
-      await import("@synap-core/types/whiteboard");
+    }
     // The board request's own schema (shared with Hub REST), stricter than
     // the open objects the input advertises.
-    const { viewId: _viewId, ...request } = args;
+    const { viewId: _viewId, place: _place, ...request } = args;
     const parsed = PlaceOnBoardRequestSchema.safeParse(request);
     if (!parsed.success) {
       return toolError(
@@ -1494,7 +1513,7 @@ export const buildHandlers = {
     try {
       return ok(
         await placeOnBoard({
-          viewId,
+          ...(viewId ? { viewId } : { place }),
           userId,
           agentUserId: agentUserId ?? null,
           confinedWorkspaceId: keyWorkspaceId ?? null,
@@ -2127,8 +2146,8 @@ export const buildHandlers = {
       agentUserId ?? null
     );
     // GOVERNED: the ONE skill-update door (skills.update) — gate, owner floor,
-    // and an agent body rewrite or any change to what the skill runs re-earns
-    // approval, so it never stays live.
+    // and an agent's edit of what an approved skill says, runs or reaches stays
+    // proposed while the approved version keeps serving.
     const result = await updateSkillGoverned({
       callerCtx,
       userId,

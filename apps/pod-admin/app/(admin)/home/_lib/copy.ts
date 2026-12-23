@@ -48,6 +48,8 @@ export const en = {
     "Your setup is saved at step {n} of {of}. The next steps are not in the console yet.",
   "band.change": "Change what Synap runs first",
   "band.failed": "Couldn't load your setup progress.",
+  "finishSetup.line": "A few steps are left to set up.",
+  "finishSetup.open": "Finish setting up",
   offline: "You’re offline. This shows again when you’re back online.",
   "access.title": "My spaces",
   "access.hint": "The spaces you work in",
@@ -154,6 +156,8 @@ export const fr: Catalog<typeof en> = {
     "Votre configuration est enregistrée à l’étape {n} sur {of}. Les étapes suivantes ne sont pas encore dans la console.",
   "band.change": "Changer ce que Synap lance en premier",
   "band.failed": "Impossible de charger l’avancement de votre configuration.",
+  "finishSetup.line": "Il reste quelques étapes de configuration.",
+  "finishSetup.open": "Terminer la configuration",
   offline:
     "Vous êtes hors ligne. Ceci réapparaîtra une fois la connexion revenue.",
   "access.title": "Mes espaces",
