@@ -199,7 +199,7 @@ export const cellInstancesRouter = router({
       const [row] = await db
         .select()
         .from(cellInstances)
-        .where(and(eq(cellInstances.id, input.id), visibility))
+        .where(eq(cellInstances.id, input.id))
         .limit(1);
       if (!row) {
         throw new TRPCError({
