@@ -86,8 +86,20 @@ export const personKey = (userId: string, signalId: string) =>
 export const signalIdOfPersonKey = (key: string) =>
   key.slice(0, key.lastIndexOf("|"));
 
+/** The person's read context (named, so its declaration emits). */
+export interface PersonContext {
+  db: Awaited<ReturnType<typeof getDb>>;
+  authenticated: true;
+  userId: string;
+  agentUserId: undefined;
+  workspaceId: null;
+  user: null;
+  session: null;
+  freshAttention: true;
+}
+
 /** The person themself at the full floor, as their own session. */
-export async function personContext(userId: string) {
+export async function personContext(userId: string): Promise<PersonContext> {
   return {
     db: await getDb(),
     authenticated: true,
