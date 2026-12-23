@@ -30,7 +30,8 @@
  *
  * Fails closed: an empty or unreadable `installedAt` labels nothing for that
  * extension; a template on the space that cannot be resolved labels nothing in
- * the space (it may declare the same name, and its definition is unknown).
+ * the space (it may declare the same name, and its definition is unknown), and
+ * so does the copy built into the image when the catalog did not answer.
  * An existing stamp is never overwritten (each write refuses a row that has
  * one), so a second run writes nothing.
  *
@@ -89,7 +90,9 @@ export async function labelUnlabelledRows(
     resolve?: (slug: string) => Promise<ResolvedWorkspaceTemplate | null>;
   } = {}
 ): Promise<LabelOutcome> {
-  const resolve = opts.resolve ?? ((slug) => resolveWorkspaceTemplate(slug));
+  const resolve =
+    opts.resolve ??
+    ((slug) => resolveWorkspaceTemplate(slug, { atStart: true }));
   const [space] = await db
     .select({
       settings: workspaces.settings,
@@ -166,7 +169,11 @@ export async function labelUnlabelledRows(
     ...packs.map((p) => p.slug),
   ]) {
     const t = await resolve(slug);
-    if (!t) return none(`"${slug}" cannot be read`);
+    // The copy built into the image may be older than what the space was made
+    // with (`start-left-as-is.ts`): a name it lacks proves nothing. Only a pod
+    // the catalog never served has no better one.
+    if (!t || (t.source === "bundle" && t.catalogReached !== false))
+      return none(`"${slug}" cannot be read`);
     declared.set(slug, declaredBy(t));
   }
   const base = await resolve("base");

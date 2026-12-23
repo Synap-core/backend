@@ -403,6 +403,26 @@ describe("a name that is not proved stays the person's", () => {
     expect(await metaOf("views", board)).toEqual({});
   });
 
+  it("the copy built into the image labels nothing, unless the catalog never served this pod", async () => {
+    const board = await view("Grants board", at(0));
+    const events = h.templates.get("events") as Record<string, unknown>;
+    h.templates.set("events", { ...events, source: "bundle" });
+
+    const out = await labelUnlabelledRows(WS);
+    expect(out.labelled).toEqual([]);
+    expect(out.skipped).toContain("events");
+    expect(await metaOf("views", board)).toEqual({});
+
+    h.templates.set("events", {
+      ...events,
+      source: "bundle",
+      catalogReached: false,
+    });
+    expect((await labelUnlabelledRows(WS)).labelled).toEqual([
+      { slug: "grants", views: [board], automations: [] },
+    ]);
+  });
+
   it("base that cannot be read labels nothing", async () => {
     const board = await view("Grants board", at(0));
     h.templates.delete("base");
