@@ -26,6 +26,9 @@ import {
   ne,
   sql as drizzleSql,
 } from "drizzle-orm";
+import { eventRepository } from "../repositories/event-repository.js";
+import { ProfileRepository } from "../repositories/profile-repository.js";
+import { WorkspaceRepository } from "../repositories/workspace-repository.js";
 import { playbooks } from "../schema/playbooks.js";
 import { ProfileScope, profiles, spaceAccess } from "../schema/profiles.js";
 import { views } from "../schema/views.js";
@@ -42,6 +45,7 @@ import {
   type TemplateNameChange,
 } from "./template-item-name.js";
 import { readTemplateState, writeTemplateState } from "./template-state.js";
+import { holdNoticesUntilCommit } from "./request-write-context.js";
 import { findWorkspaceIdentityConflict } from "./workspace-identity.js";
 
 // Either the pod's client or a transaction of it.
@@ -406,96 +410,137 @@ export class TemplateNameMovedError extends Error {
   }
 }
 
-/** Write one name and its stamp, only while the row still has `from`. */
-async function writeName(
+/**
+ * Lock the row and read its name: from here to the commit it cannot change, so
+ * comparing it and then writing through a repository is one step.
+ */
+async function lockedName(
   tx: Executor,
-  c: { what: TemplateNameChange["what"]; rowId: string; from: string },
-  to: string
-): Promise<boolean> {
-  const now = new Date();
-  if (c.what === "space") {
-    const rows = await tx
-      .update(workspaces)
-      .set({ name: to, updatedAt: now })
-      .where(and(eq(workspaces.id, c.rowId), eq(workspaces.name, c.from)))
-      .returning({ id: workspaces.id });
-    if (rows.length > 0)
-      // No user: that would announce the change before it is committed.
-      await writeTemplateState(tx, c.rowId, { nameFromTemplate: to });
-    return rows.length > 0;
-  }
-  if (c.what === "kind") {
-    const rows = await tx
-      .update(profiles)
-      .set({
-        displayName: to,
-        uiHints: drizzleSql`coalesce(${profiles.uiHints}, '{}'::jsonb) || jsonb_build_object(${KIND_NAME_STAMP_KEY}::text, ${to}::text)`,
-        updatedAt: now,
-      })
-      .where(and(eq(profiles.id, c.rowId), eq(profiles.displayName, c.from)))
-      .returning({ id: profiles.id });
-    return rows.length > 0;
-  }
-  if (c.what === "view") {
-    // By id alone: whoever made the view, the update is the space's.
-    const rows = await tx
-      .update(views)
-      .set({
-        name: to,
-        metadata: drizzleSql`coalesce(${views.metadata}, '{}'::jsonb) || jsonb_build_object(${VIEW_NAME_STAMP_KEY}::text, ${to}::text)`,
-        updatedAt: now,
-      })
-      .where(and(eq(views.id, c.rowId), eq(views.name, c.from)))
-      .returning({ id: views.id });
-    return rows.length > 0;
-  }
-  const rows = await tx
-    .update(playbooks)
-    .set({
-      name: to,
-      metadata: drizzleSql`jsonb_set(${playbooks.metadata}, '{marketSource,baseline,name}', to_jsonb(${to}::text), true)`,
-      updatedAt: now,
-    })
-    .where(and(eq(playbooks.id, c.rowId), eq(playbooks.name, c.from)))
-    .returning({ id: playbooks.id });
-  return rows.length > 0;
+  what: TemplateNameChange["what"],
+  rowId: string
+): Promise<{ name: string; uiHints?: unknown } | undefined> {
+  const [row] =
+    what === "space"
+      ? await tx
+          .select({ name: workspaces.name })
+          .from(workspaces)
+          .where(eq(workspaces.id, rowId))
+          .for("update")
+      : what === "kind"
+        ? await tx
+            .select({ name: profiles.displayName, uiHints: profiles.uiHints })
+            .from(profiles)
+            .where(eq(profiles.id, rowId))
+            .for("update")
+        : what === "view"
+          ? await tx
+              .select({ name: views.name })
+              .from(views)
+              .where(eq(views.id, rowId))
+              .for("update")
+          : await tx
+              .select({ name: playbooks.name })
+              .from(playbooks)
+              .where(eq(playbooks.id, rowId))
+              .for("update");
+  return row;
 }
 
-const NAME_COLUMN = {
-  space: [workspaces, workspaces.id, workspaces.name],
-  kind: [profiles, profiles.id, profiles.displayName],
-  view: [views, views.id, views.name],
-  playbook: [playbooks, playbooks.id, playbooks.name],
-} as const;
+/** Record on a row that `name` is the template's. The row is locked. */
+async function writeStamp(
+  tx: Executor,
+  s: TemplateNameStamp,
+  row: { uiHints?: unknown }
+): Promise<void> {
+  if (s.what === "space") {
+    await writeTemplateState(tx, s.rowId, { nameFromTemplate: s.name });
+    return;
+  }
+  if (s.what === "kind") {
+    await new ProfileRepository(tx).update(s.rowId, {
+      uiHints: { ...bag(row.uiHints), [KIND_NAME_STAMP_KEY]: s.name },
+    });
+    return;
+  }
+  if (s.what === "view") {
+    await tx
+      .update(views)
+      .set({
+        metadata: drizzleSql`coalesce(${views.metadata}, '{}'::jsonb) || jsonb_build_object(${VIEW_NAME_STAMP_KEY}::text, ${s.name}::text)`,
+      })
+      .where(eq(views.id, s.rowId));
+    return;
+  }
+  await tx
+    .update(playbooks)
+    .set({
+      metadata: drizzleSql`jsonb_set(${playbooks.metadata}, '{marketSource,baseline,name}', to_jsonb(${s.name}::text), true)`,
+    })
+    .where(eq(playbooks.id, s.rowId));
+}
 
 /**
- * Rename what the person ticked. One transaction: a row that no longer has
- * the name that was shown (and not the new one, which another update of the
- * same template just gave it) undoes them all. Returns what it wrote.
+ * Rename what the person ticked. One transaction, each row locked before it
+ * is compared: a row that no longer has the name that was shown (and not the
+ * new one, which another update of the same template just gave it) undoes
+ * them all. A space and a kind are written by their repositories, on this
+ * transaction.
+ *
+ * `owe` runs in the same transaction with what was renamed, so the facts are
+ * recorded with the names or not at all. What a repository announces waits for
+ * the commit (`holdNoticesUntilCommit`): a rename undone announces nothing.
  */
-export async function applyTemplateNames(
+export async function applyTemplateNames<T = undefined>(
   db: Executor,
-  changes: readonly TemplateNameChange[]
-): Promise<TemplateNameChange[]> {
-  if (changes.length === 0) return [];
-  return db.transaction(async (tx: Executor) => {
-    const wrote: TemplateNameChange[] = [];
-    // One order for every update, so two at once wait instead of deadlocking.
-    for (const c of [...changes].sort((a, b) => (a.id < b.id ? -1 : 1))) {
-      if (await writeName(tx, c, c.to)) {
+  changes: readonly TemplateNameChange[],
+  opts: {
+    userId: string;
+    owe?: (tx: Executor, wrote: readonly TemplateNameChange[]) => Promise<T>;
+  }
+): Promise<{ wrote: TemplateNameChange[]; owed?: T }> {
+  if (changes.length === 0) return { wrote: [] };
+  const { result, release } = await holdNoticesUntilCommit(() =>
+    (
+      db as { transaction: <R>(fn: (tx: Executor) => Promise<R>) => Promise<R> }
+    ).transaction(async (tx) => {
+      const wrote: TemplateNameChange[] = [];
+      // One order for every update, so two at once wait instead of deadlocking.
+      for (const c of [...changes].sort((a, b) => (a.id < b.id ? -1 : 1))) {
+        const row = await lockedName(tx, c.what, c.rowId);
+        if (row?.name === c.to) continue;
+        if (!row || row.name !== c.from) throw new TemplateNameMovedError(c);
+        if (c.what === "space") {
+          await new WorkspaceRepository(tx, eventRepository).update(
+            c.rowId,
+            { name: c.to },
+            opts.userId
+          );
+        } else if (c.what === "kind") {
+          await new ProfileRepository(tx).update(c.rowId, {
+            displayName: c.to,
+          });
+        } else if (c.what === "view") {
+          // By id alone: whoever made the view, the update is the space's
+          // (`ViewRepository.update` writes only its creator's).
+          await tx
+            .update(views)
+            .set({ name: c.to, updatedAt: new Date() })
+            .where(eq(views.id, c.rowId));
+        } else {
+          await tx
+            .update(playbooks)
+            .set({ name: c.to, updatedAt: new Date() })
+            .where(eq(playbooks.id, c.rowId));
+        }
+        await writeStamp(tx, { what: c.what, rowId: c.rowId, name: c.to }, row);
         wrote.push(c);
-        continue;
       }
-      const [table, id, name] = NAME_COLUMN[c.what];
-      const [row] = await tx
-        .select({ name })
-        .from(table)
-        .where(eq(id, c.rowId))
-        .limit(1);
-      if (row?.name !== c.to) throw new TemplateNameMovedError(c);
-    }
-    return wrote;
-  });
+      const owed = await opts.owe?.(tx, wrote);
+      return { wrote, owed };
+    })
+  );
+  await release();
+  return result;
 }
 
 /**
@@ -524,7 +569,11 @@ export async function stampTemplateNames(
   names: Pick<TemplateNames, "unstamped" | "unkeyed">
 ): Promise<void> {
   for (const s of names.unstamped)
-    await writeName(db, { ...s, from: s.name }, s.name);
+    await db.transaction(async (tx: Executor) => {
+      const row = await lockedName(tx, s.what, s.rowId);
+      // Renamed since it was read: the name is no longer the template's.
+      if (row?.name === s.name) await writeStamp(tx, s, row);
+    });
   for (const { rowId, key } of names.unkeyed)
     await db
       .update(playbooks)

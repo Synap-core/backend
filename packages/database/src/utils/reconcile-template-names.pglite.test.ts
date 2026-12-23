@@ -109,10 +109,13 @@ const read = (template: object, packageSlug = "builder") =>
   readTemplateNames(h.db, { workspaceId: WS, packageSlug, template });
 /** Everything offered, ticked. */
 const accept = async (template: object) =>
-  applyTemplateNames(
-    h.db,
-    (await read(template)).changes.filter((c) => c.outcome === "offered")
-  );
+  (
+    await applyTemplateNames(
+      h.db,
+      (await read(template)).changes.filter((c) => c.outcome === "offered"),
+      { userId: USER }
+    )
+  ).wrote;
 const spaceName = async () =>
   (
     await q<{ name: string }>(`select name from workspaces where id=$1`, [WS])
@@ -228,10 +231,17 @@ describe("a template renames what it named", () => {
   it("all or none: one row renamed meanwhile undoes the others, and a new read works", async () => {
     const seen = (await read(AFTER)).changes;
     await q(`update views set name='Ma liste'`);
-    await expect(applyTemplateNames(h.db, seen)).rejects.toThrow(
-      /Nothing was renamed/
-    );
+    await q(`delete from events`);
+    let owed = 0;
+    await expect(
+      applyTemplateNames(h.db, seen, {
+        userId: USER,
+        owe: async () => ++owed,
+      })
+    ).rejects.toThrow(/Nothing was renamed/);
     expect([await spaceName(), await kindName()]).toEqual(["Builder", "App"]);
+    // Nor is anything announced for a rename that was undone.
+    expect([owed, await q(`select 1 from events`)]).toEqual([0, []]);
     await accept(AFTER);
     expect([await spaceName(), await kindName(), await viewNames()]).toEqual([
       "Software",
@@ -240,13 +250,29 @@ describe("a template renames what it named", () => {
     ]);
   });
 
+  it("facts that cannot be recorded undo the renames too", async () => {
+    await expect(
+      applyTemplateNames(h.db, (await read(AFTER)).changes, {
+        userId: USER,
+        owe: async () => {
+          throw new Error("no outbox");
+        },
+      })
+    ).rejects.toThrow(/no outbox/);
+    expect([await spaceName(), await kindName(), await viewNames()]).toEqual([
+      "Builder",
+      "App",
+      ["Apps"],
+    ]);
+  });
+
   it("two updates at once: the second finds it done", async () => {
     const seen = (await read(AFTER)).changes;
     const [a, b] = await Promise.all([
-      applyTemplateNames(h.db, seen),
-      applyTemplateNames(h.db, seen),
+      applyTemplateNames(h.db, seen, { userId: USER }),
+      applyTemplateNames(h.db, seen, { userId: USER }),
     ]);
-    expect(a.length + b.length).toBe(3);
+    expect(a.wrote.length + b.wrote.length).toBe(3);
     expect(await spaceName()).toBe("Software");
   });
 
