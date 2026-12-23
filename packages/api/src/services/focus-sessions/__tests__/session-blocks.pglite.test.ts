@@ -173,7 +173,8 @@ describe("the blocked fact", () => {
       userId: OWNER,
       repositories: ["Synap-core/backend"],
     });
-    expect(await types(s)).toEqual([BLOCKED, LIFTED, RUN_ENDED, RUN_ENDED]);
+    // `types` sorts: "block_lifted" sorts before "blocked".
+    expect(await types(s)).toEqual([LIFTED, BLOCKED, RUN_ENDED, RUN_ENDED]);
     expect(await readOpenBlocks([s])).toEqual([]);
     const lifted = (await facts(s)).find((f) => f.type === LIFTED)!;
     expect(lifted.data).toMatchObject({

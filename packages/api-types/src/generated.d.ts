@@ -20535,6 +20535,67 @@ declare const OperationalEventTypes: {
 		readonly type: "focus_session.agent_handed.completed";
 		readonly waitable: true;
 	};
+	readonly FOCUS_SESSION_BLOCKED: {
+		readonly class: "fact";
+		readonly description: "Something stopped a session: what, why, the fix and who can lift it.";
+		readonly domain: "Focus sessions";
+		readonly label: "Session blocked";
+		readonly payload: import("zod").ZodObject<{
+			agentUserId: import("zod").ZodNullable<import("zod").ZodString>;
+			blockId: import("zod").ZodString;
+			fix: import("zod").ZodNullable<import("zod").ZodObject<{
+				door: import("zod").ZodString;
+				label: import("zod").ZodString;
+			}, import("zod/v4/core").$strip>>;
+			liftedBy: import("zod").ZodString;
+			openedAt: import("zod").ZodString;
+			sessionId: import("zod").ZodString;
+			what: import("zod").ZodString;
+			why: import("zod").ZodUnion<readonly [
+				import("zod").ZodObject<{
+					code: import("zod").ZodString;
+				}, import("zod/v4/core").$strip>,
+				import("zod").ZodObject<{
+					reason: import("zod").ZodString;
+				}, import("zod/v4/core").$strip>
+			]>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "focus_session.blocked.completed";
+		readonly waitable: true;
+	};
+	readonly FOCUS_SESSION_BLOCK_LIFTED: {
+		readonly class: "fact";
+		readonly description: "What stopped a session no longer holds, and how it ended.";
+		readonly domain: "Focus sessions";
+		readonly label: "Block lifted";
+		readonly payload: import("zod").ZodObject<{
+			blockId: import("zod").ZodString;
+			cause: import("zod").ZodEnum<{
+				cleared_by_fact: "cleared_by_fact";
+				door_used: "door_used";
+				handed_elsewhere: "handed_elsewhere";
+				run_done: "run_done";
+				run_started: "run_started";
+				session_ended: "session_ended";
+			}>;
+			liftedAt: import("zod").ZodString;
+			sessionId: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "focus_session.block_lifted.completed";
+		readonly waitable: true;
+	};
 	readonly FOCUS_SESSION_CAPABILITY_GRANTED: {
 		readonly class: "fact";
 		readonly description: "A capability was granted to a session.";
