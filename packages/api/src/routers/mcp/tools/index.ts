@@ -724,6 +724,14 @@ export interface ToolsListContext {
 /** Above this many newly listed tools, the unlock reply gives each one line instead of its schema. */
 const UNLOCK_INLINE_SCHEMA_MAX = 15;
 
+/**
+ * The standing rules' version the caller already holds (K2 W1): `orient`,
+ * `start_session` and `synap_standing` then answer `unchanged` instead of the
+ * words. One input, so the three doors say it the same way. No description: the
+ * served block's `how` teaches it, and the entry profile's budget has no room.
+ */
+const STANDING_VERSION_INPUT = z.string().optional();
+
 /** `synap_load_skill`'s ref: `ref`, else its aliases `skill` / `name`. */
 function loadSkillRefArg(args: Record<string, unknown>): string {
   for (const key of ["ref", "skill", "name"]) {
@@ -731,6 +739,46 @@ function loadSkillRefArg(args: Record<string, unknown>): string {
     if (typeof v === "string" && v.trim()) return v.trim();
   }
   return "";
+}
+
+const stringArg = (v: unknown): string | undefined =>
+  typeof v === "string" && v.trim() !== "" ? v.trim() : undefined;
+
+/** The space orient's standing rules are read in: the pinned one, else the agent's focus. */
+async function orientStandingSpace(
+  args: Record<string, unknown>,
+  agentUserId: string | undefined
+): Promise<string | null> {
+  const pinned = stringArg(args.workspaceId);
+  if (pinned || !agentUserId) return pinned ?? null;
+  const { getAgentFocusWorkspaceId } =
+    await import("../../../services/agent-identity-service.js");
+  return getAgentFocusWorkspaceId(agentUserId);
+}
+
+/**
+ * The session a `synap_start_session` reply puts the caller in (`created`, or
+ * `deduped`: continue it), with its space; `null` for any other reply.
+ */
+function startedSession(
+  result: CallToolResult
+): { workspaceId: string | null } | null {
+  const first = result.content?.[0];
+  if (result.isError || first?.type !== "text") return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(first.text);
+  } catch {
+    return null;
+  }
+  const reply = parsed as {
+    status?: unknown;
+    session?: { workspaceId?: unknown } | null;
+  } | null;
+  if (reply?.status !== "created" && reply?.status !== "deduped") return null;
+  if (!reply.session || typeof reply.session !== "object") return null;
+  const ws = reply.session.workspaceId;
+  return { workspaceId: typeof ws === "string" ? ws : null };
 }
 
 /**
@@ -2784,7 +2832,7 @@ export function toolDefinitions() {
       description:
         "The session BRIEFING — call first in every session. Leads with `startHere`: proposals you or your agents filed that await review (check them before you file a twin; others may wait too), open work sessions, the open goals they serve, each with where it stands (`openGoals`: file work into one with trackId), the most-used kinds, runnable actions, and the skill to load for concept depth. An agent key also gets `handedToYou`: the sessions the person handed to it (never one it started itself), then the ones that went stale in the last " +
         workClockIn("stuck", "days") +
-        " days, marked `resume` with `quietSince` — continue that conversation, never start it fresh. `yourTools` says which tools this key lists, what synap_ask is for, and the exact synap_load_skill call that unlocks more. Then your identity, what is known about the user, projects and the workspaces (operational domains) that hold data. Pass scope:['projects'] and/or workspaceId to narrow — and PIN a `workspaceId` and orient also returns that space's `brief`: what it is FOR (purpose, persona), the kinds it HOLDS, its rules, its SKILLS (the agent know-how this space activates — each `{ slug, mode, when? }`; `mode:'always'` is in effect now, `'on-demand'` when the task matches its `when`), plus its playbooks and anchors. That is the one door to 'what is this space for, and what does it know' — an unpinned orient carries no brief. Light omits empty domains and the full type inventory; detail:'full' adds every workspace, descriptions, onboarding specs and per-workspace profiles. Every kind and role: synap_list_profiles.",
+        " days, marked `resume` with `quietSince` — continue that conversation, never start it fresh. `yourTools` says which tools this key lists, what synap_ask is for, and the exact synap_load_skill call that unlocks more. Then your identity, what is known about the user, projects and the workspaces (operational domains) that hold data. Pass scope:['projects'] and/or workspaceId to narrow — and PIN a `workspaceId` and orient also returns that space's `brief`: what it is FOR (purpose, persona), the kinds it HOLDS, its rules, its SKILLS (the agent know-how this space activates — each `{ slug, mode, when? }`; `mode:'always'` is in effect now, `'on-demand'` when the task matches its `when`), plus its playbooks and anchors. An unpinned orient carries no brief. Light omits empty domains and the full type inventory; detail:'full' adds every workspace, descriptions, onboarding specs and per-workspace profiles. Every kind and role: synap_list_profiles.",
       input: z.object({
         detail: z
           .enum(["light", "full"])
@@ -2834,6 +2882,7 @@ export function toolDefinitions() {
           .describe(
             "Agent keys: answer only `{ handedToYou }` (a worker's poll)."
           ),
+        standingVersion: STANDING_VERSION_INPUT,
       }),
     }),
     defineTool({
@@ -2883,7 +2932,7 @@ export function toolDefinitions() {
       // its Hub twin POST /playbooks/:id/run; a plain start is timed.
       untimed: (args) => (args.launch === true ? "model" : null),
       description:
-        'Start a focus session: goal-bound work. File it in a project (projectId) or a goal (trackId); unless you pin workspaceId, its space comes from its playbook, subject, parent, project or your focus. Decompose with parentSessionId (children) and blockedBy*Ids (ordering), never a chain in the goal; a blocking prerequisite is a child with suspendedIntent. An open session with the same goal here comes back \'deduped\': continue it. DEFAULTS: born open (`draft: true`: the person\'s draft until accepted); your writes are grouped into this conversation\'s session (one per project; `attribution.filed` names it); calling this names it (an auto-opened one is ADOPTED); another conversation\'s session is joined only by its id as `sessionId`. PLAYBOOKS BIND ON FACTS, never on words: templateId; else the one active playbook for the subject\'s kind; else the parent\'s; else the main-red playbook for a `main red:` title (`binding` says which). Without templateId, `playbooks` ranks candidates; follow or release one later with synap_update_session followPlaybookId; templateId: null skips the ranking and the parent\'s. `offers` (suggestions): open goals, close sessions, homes. With a subject, the session\'s step IS the subject\'s status: move the thing (synap_update_entity + expectedStatus). DECLARE at least one criterion, or an outcome with `verify`, else the start is refused (NO_CRITERIA, nothing created): 2-5 binary, observable statements; `outcomes`: what it will produce. LAUNCH (`launch: true`): RUN the playbook (templateId or playbookName) by its runner, executor or the agent you hand it to; only playbook inputs. Outcomes, none to retry: "draft" (waits for the person to accept; tell them), "proposed" (SUCCESS, pass on reviewUrl), "blocked" (nothing ran: `unenabledSkills`; again once `enableProposals` are approved), "running", "already_running" (`session`: same subject or check; startAnother if asked), "generated" (pass on generated.reviewUrl), "skipped" (read `message`).',
+        'Start a focus session: goal-bound work. File it in a project (projectId) or a goal (trackId); unless you pin workspaceId, its space comes from its playbook, subject, parent, project or your focus. Decompose with parentSessionId (children) and blockedBy*Ids (ordering), never a chain in the goal; a blocking prerequisite is a child with suspendedIntent. An open session with the same goal here comes back \'deduped\': continue it. DEFAULTS: born open (unless `draft: true`); your writes are grouped into this conversation\'s session (one per project; `attribution.filed` names it); calling this names it (an auto-opened one is ADOPTED); another conversation\'s session is joined only by its id as `sessionId`. PLAYBOOKS BIND ON FACTS, never on words: templateId; else the one active playbook for the subject\'s kind; else the parent\'s; else the main-red playbook for a `main red:` title (`binding` says which). Without templateId, `playbooks` ranks candidates; follow or release one later with synap_update_session followPlaybookId; templateId: null skips the ranking and the parent\'s. `offers` (suggestions): open goals, close sessions, homes. With a subject, the session\'s step IS the subject\'s status: move the thing (synap_update_entity + expectedStatus). DECLARE at least one criterion, or an outcome with `verify`, else the start is refused (NO_CRITERIA, nothing created): 2-5 binary, observable statements; `outcomes`: what it will produce. LAUNCH (`launch: true`): RUN the playbook (templateId or playbookName) by its runner, executor or the agent you hand it to; only playbook inputs. Outcomes, none to retry: "draft" (waits for the person to accept; tell them), "proposed" (SUCCESS, pass on reviewUrl), "blocked" (nothing ran: `unenabledSkills`; again once `enableProposals` are approved), "running", "already_running" (`session`: same subject or check; startAnother if asked), "generated" (pass on generated.reviewUrl), "skipped" (read `message`).',
       input: z.object({
         launch: groupedInput(
           "sessions",
@@ -3196,6 +3245,7 @@ export function toolDefinitions() {
               "DEPRECATED alias — prefer `outcomes`. The concrete deliverables the session should produce, so the goal can stay one line."
             )
         ),
+        standingVersion: STANDING_VERSION_INPUT,
       }),
     }),
     defineTool({
@@ -8795,6 +8845,34 @@ export function toolDefinitions() {
       }),
     }),
     defineTool({
+      // K2 W1 (founder decision k2-outside-agents, 22 Dec 2026): the standing
+      // rules for an agent that connects, the same read `synap_orient` and
+      // `synap_start_session` hand over as `standing`. Its rows are the turn's
+      // skill read under the key's own grant (`readStandingForAgent`), so a
+      // key that may load a skill may ask, as LOAD_SKILL.
+      name: "synap_standing",
+      group: "entry",
+      access: fence.LOAD_SKILL,
+      annotations: {
+        title: "Read standing rules",
+        readOnlyHint: true,
+        openWorldHint: false,
+      },
+      description:
+        "The pod's STANDING RULES for you: the rules its people set, which the pod's own AI follows on every turn; follow them too unless the person says otherwise. synap_orient and synap_start_session already hand them over as `standing`; call this when one said `deferred`, or to read them again. `text` is their words; `everyTurnSkills` names skills to load with synap_load_skill; `leftOut` counts what did not fit. The space: `sessionId`'s, else `workspaceId`, else your focus.",
+      input: z.object({
+        sessionId: z
+          .string()
+          .optional()
+          .describe("Optional: the rules of this session's space."),
+        workspaceId: z
+          .string()
+          .optional()
+          .describe("Optional: the rules of this space."),
+        standingVersion: STANDING_VERSION_INPUT,
+      }),
+    }),
+    defineTool({
       // Unwrapped by the tools/call door before anything judges the call
       // (`mcp/index.ts`, `call-tool.ts`): the fence, governance and every
       // limit apply to the tool it names, as to a direct call of that tool.
@@ -8928,7 +9006,46 @@ export const tools = {
         );
         // The narrow read (`only`) is a machine's poll: the block it asked for, nothing added.
         if (args.only !== undefined) return result;
-        return await withYourTools(result, agentUserId, toolAccess?.keyId);
+        // K2 W1: an agent that connects gets the standing rules of the space
+        // it pins, else of its focus (`standing-reply.ts`).
+        const { withStanding } = await import("../standing-reply.js");
+        return await withStanding(
+          await withYourTools(result, agentUserId, toolAccess?.keyId),
+          {
+            channel: "orient",
+            agentUserId,
+            personUserId: userId,
+            workspaceId: () => orientStandingSpace(args, agentUserId),
+            knownVersion: stringArg(args.standingVersion),
+          }
+        );
+      }
+      if (name === "synap_start_session" && args.launch !== true) {
+        const { executeMCPToolViaHubProtocol } = await import("../adapter.js");
+        const result = await executeMCPToolViaHubProtocol(
+          name,
+          args,
+          userId,
+          apiKeyScopes,
+          sessionUserId,
+          agentUserId,
+          keyType,
+          keyWorkspaceId,
+          signal
+        );
+        // K2 W1: a session the agent starts or is sent back to (deduped)
+        // carries the standing rules of ITS space. A refusal, a proposal or
+        // an error names no session to work in: nothing is added.
+        const started = startedSession(result);
+        if (!started) return result;
+        const { withStanding } = await import("../standing-reply.js");
+        return await withStanding(result, {
+          channel: "session-start",
+          agentUserId,
+          personUserId: userId,
+          workspaceId: started.workspaceId,
+          knownVersion: stringArg(args.standingVersion),
+        });
       }
       if (name === "synap_load_skill") {
         const ref = loadSkillRefArg(args);
