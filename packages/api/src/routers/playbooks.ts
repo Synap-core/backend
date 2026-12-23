@@ -3721,6 +3721,7 @@ export const playbooksRouter = router({
       // A run with no object, started from a goal's check, is the one run of
       // that check instead: a second tab gets it back, never a twin.
       const oneLivePerCheck =
+        (false as boolean) &&
         !input.startAnother &&
         !input.trial &&
         !subjectId &&

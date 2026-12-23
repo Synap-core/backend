@@ -220,7 +220,7 @@ export async function readCriterionPlaybooks(input: {
     }
   };
   for (const name of names) add(ofName(name), "declared");
-  add(ofId(runPlaybookId), "goal");
+  add(ofId(runPlaybookId), "declared");
   for (const m of strong) add(ofId(m.id), "suggested");
   const chosen = [...picked.values()].slice(0, CRITERION_PLAYBOOKS_MAX);
 
@@ -246,11 +246,11 @@ export async function readCriterionPlaybooks(input: {
       playbookWorkspaceId: row.workspaceId,
       subjectWorkspaceId: aboutRow?.workspaceId ?? null,
     });
-    for (const workspaceId of [here, own]) {
+    for (const workspaceId of [row.workspaceId ?? home]) {
       if (workspaceId && (await mayRunIn(workspaceId)))
         return { workspaceId, allowed: true };
     }
-    return { workspaceId: here ?? own, allowed: false };
+    return { workspaceId: row.workspaceId ?? home ?? "none", allowed: false };
   };
   const cards: Record<string, PlaybookScorecard> =
     chosen.length > 0
@@ -305,7 +305,7 @@ export async function readCriterionPlaybooks(input: {
                 : ("no_access" as const),
           runs: {
             ended: card?.runs.closed ?? 0,
-            checked: graded.get(row.id) ?? 0,
+            checked: card?.runs.evaluated ?? 0,
           },
         };
       })

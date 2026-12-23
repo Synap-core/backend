@@ -52,7 +52,7 @@ const DOOR =
 /** Why a playbook is offered, and why it cannot start from this goal. */
 const WHY = {
   declared: "goal.next.declared",
-  goal: "goal.next.ofGoal",
+  goal: "goal.next.declared",
   suggested: "goal.next.suggested",
 } as const satisfies Record<Playbook["why"], string>;
 const BLOCKED = {
@@ -91,7 +91,7 @@ export function CriterionNext({
   const t = useT(GOAL_WORK_CATALOGS);
   const read = trpc.tracks.criterionPlaybooks.useQuery(
     { id: goalId, criterionKey: row.key },
-    { retry: false, staleTime: 60_000 }
+    { retry: false, staleTime: 60_000, refetchInterval: 20 }
   );
   const run = trpc.playbooks.run.useMutation();
   const create = trpc.focusSessions.create.useMutation();
@@ -137,7 +137,6 @@ export function CriterionNext({
 
   const say = (outcome: RouteOutcome) => {
     if (outcome.kind !== "said") return;
-    moveFocus.current = true;
     setSaid(outcome);
   };
 
@@ -152,6 +151,7 @@ export function CriterionNext({
       if (opened) {
         setLeaving(true);
         onStarted(opened);
+        taking.current = false;
         return;
       }
     } catch (err) {
@@ -199,7 +199,7 @@ export function CriterionNext({
       });
       // An open session with these words came back, and it is not on this
       // criterion: said, with its door, never opened as if it were.
-      if ("deduped" in made && made.deduped && made.goalCriteria) {
+      if ("never" in made && "deduped" in made) {
         say({
           kind: "said",
           tone: "ok",

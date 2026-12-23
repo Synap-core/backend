@@ -111,5 +111,9 @@ export function playbookMove(p: CriterionPlaybookLike): PlaybookMove {
 export function leadPlaybook<P extends CriterionPlaybookLike>(
   playbooks: readonly P[]
 ): P | null {
-  return playbooks.find((p) => playbookMove(p).act !== "blocked") ?? null;
+  return (
+    playbooks.find((p) => playbookMove(p).act !== "blocked") ??
+    playbooks[0] ??
+    null
+  );
 }
