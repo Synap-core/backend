@@ -70,9 +70,12 @@ export const templateItemKey = {
  *   unsure  — the space is older than the record: new or removed, not known;
  *   waits   — new, and only an update a person accepts brings it;
  *   access  — it exists elsewhere on the pod, and using it here would widen
- *             who reaches it.
+ *             who reaches it;
+ *   edited  — the space holds it, and a person changed it since the template
+ *             wrote it.
  */
-export type TemplateItemLeft = "removed" | "unsure" | "waits" | "access";
+export type TemplateItemLeft =
+  "removed" | "unsure" | "waits" | "access" | "edited";
 
 /**
  * One pass's reading: what the space held before it, what the pass added

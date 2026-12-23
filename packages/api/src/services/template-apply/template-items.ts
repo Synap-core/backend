@@ -24,6 +24,7 @@ import {
   readTemplateState,
   reconcileWorkspaceFromDefinition,
   templateItemChoiceId,
+  templateItemKey,
   type TemplateItemLeft,
   type WorkspaceDefinitionInput,
   rememberDeclinedItems,
