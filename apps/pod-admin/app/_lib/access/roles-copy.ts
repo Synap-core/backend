@@ -69,6 +69,9 @@ export const en = {
   // A built-in role leaves no trace: its holders have the same access.
   "role.holders.sameAccess": "Same access as {role}",
   "role.holders.byAccess": "Matched by their access",
+  // A holder given a role that no longer equals it: it keeps the role's name.
+  "role.held.customised": "{role} · customised",
+  "role.held.narrowed": "{role} · narrowed",
   "role.origin.mine": "Only you",
   "role.madeBy": "Made by {name}",
   "role.where": "Where",
@@ -125,6 +128,8 @@ export const fr: Catalog<typeof en> = {
   "role.holders.none": "Personne pour l’instant",
   "role.holders.sameAccess": "Même accès que {role}",
   "role.holders.byAccess": "Reconnus à leur accès",
+  "role.held.customised": "{role} · personnalisé",
+  "role.held.narrowed": "{role} · restreint",
   "role.origin.mine": "Vous seul",
   "role.madeBy": "Créé par {name}",
   "role.where": "Où",
