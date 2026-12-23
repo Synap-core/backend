@@ -893,6 +893,9 @@ describe("a hidden parent in proposals and events", () => {
       mergeProposalRevision({
         proposalId: id,
         actorId,
+        // The author rung: the reviewer ladder reads through the pool while
+        // the row is locked, which PGlite's one connection cannot do.
+        actingAgentUserId: AGENT,
         patch: {
           kind: "envelope",
           fields: { data: { id: child, phase: "ship" } },
@@ -956,7 +959,7 @@ describe("a hidden parent in proposals and events", () => {
       ["project", { note: "other" }],
     ]) {
       await q(
-        `insert into events (id, timestamp, type, subject_type, subject_id, user_id, data, source, version) values ($1, now(), 'x.create.completed', $2, $3, $4, $5::jsonb, 'api', 1)`,
+        `insert into events (id, timestamp, type, subject_type, subject_id, user_id, data) values ($1, now(), 'x.create.completed', $2, $3, $4, $5::jsonb)`,
         [randomUUID(), subjectType, randomUUID(), U, JSON.stringify(data)]
       );
     }
