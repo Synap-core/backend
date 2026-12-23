@@ -26191,6 +26191,8 @@ export interface NamedRecord {
 	 *   other_space  it is kept in another space, so a run there cannot use it.
 	 */
 	fit: "needs_role" | "other_space" | "ready";
+	/** Not this name: the same one with other accents. Maybe somebody else. */
+	near: boolean;
 }
 export interface RecordsNamed {
 	/** `unchecked`: the lookup failed or was partial, never "nobody". */

@@ -69,6 +69,12 @@ export const en = {
   "ask.record.sameName": "Already here with this name",
   "ask.record.makeRole":
     "Already here as {objV, select, yes {an {obj}} other {a {obj}}}. Make them {roleV, select, yes {an {role}} other {a {role}}} and start?",
+  "ask.record.use": "Use “{name}”",
+  "ask.record.isItThem":
+    "“{name}” is already here as {objV, select, yes {an {obj}} other {a {obj}}}. Is it them?",
+  "ask.record.isItThemRole":
+    "“{name}” is already here as {objV, select, yes {an {obj}} other {a {obj}}}. Is it them? Start also makes them {roleV, select, yes {an {role}} other {a {role}}}.",
+  "ask.record.anyway": "Create “{name}” anyway",
   "ask.record.another": "Create another “{name}”",
   "ask.record.second": "A second {obj} with the same name",
   "ask.record.waiting":
@@ -216,6 +222,11 @@ export const fr: Catalog<typeof en> = {
   "ask.record.sameName": "Déjà ici avec ce nom",
   "ask.record.makeRole":
     "Déjà ici : {obj}. Lui donner le rôle {roleV, select, yes {d’{role}} other {de {role}}} et démarrer ?",
+  "ask.record.use": "Utiliser « {name} »",
+  "ask.record.isItThem": "« {name} » est déjà ici ({obj}). Est-ce bien cela ?",
+  "ask.record.isItThemRole":
+    "« {name} » est déjà ici ({obj}). Est-ce bien cela ? Démarrer lui donne aussi le rôle {roleV, select, yes {d’{role}} other {de {role}}}.",
+  "ask.record.anyway": "Créer « {name} » quand même",
   "ask.record.another": "Créer un autre « {name} »",
   "ask.record.second": "Un doublon de même nom : {obj}",
   "ask.record.waiting":

@@ -33,8 +33,8 @@ import { PickerList, PickerRow, useDebounced } from "../picker/picker";
 import { COMMAND_BAR_CATALOGS } from "./copy";
 import type { RecordAnswer, RecordNeed, RecordOffer } from "./routes-model";
 
-/** Rows listed before the person types to narrow. */
-export const RECORD_ROWS = 5;
+/** Rows listed; typing narrows them. Who already has the name is always one. */
+export const RECORD_ROWS = 3;
 const SEARCH_DEBOUNCE_MS = 250;
 
 interface Row {
@@ -116,6 +116,31 @@ export function RecordField({
       answer: { attach: r.id, name: r.title?.trim() || untitled },
     };
   };
+  /** The same name with other accents: asked, never taken for the same one. */
+  const asQuestion = (r: {
+    id: string;
+    title: string | null;
+    kind: string;
+    fit: string;
+  }): Row => {
+    const title = r.title?.trim() || untitled;
+    const kind = { ...nounParams(resolveNoun(r.kind)) };
+    return {
+      id: r.id,
+      name: t("ask.record.use", { name: title }),
+      meta:
+        r.fit === "needs_role"
+          ? t("ask.record.isItThemRole", {
+              ...kind,
+              name: title,
+              role: noun.obj,
+              roleV: noun.objV,
+            })
+          : t("ask.record.isItThem", { ...kind, name: title }),
+      answer:
+        r.fit === "needs_role" ? { attach: r.id, name: title } : { id: r.id },
+    };
+  };
   const usable = (r: { workspaceId: string | null }) =>
     r.workspaceId === null || r.workspaceId === need.workspaceId;
   const items = read.data?.items ?? [];
@@ -141,16 +166,18 @@ export function RecordField({
     ...(known?.records.flatMap((r): Row[] =>
       r.fit === "other_space"
         ? []
-        : r.fit === "needs_role"
-          ? [asRole(r)]
-          : [
-              {
-                id: r.id,
-                name: r.title?.trim() || untitled,
-                meta: t("ask.record.sameName"),
-                answer: { id: r.id },
-              },
-            ]
+        : r.near
+          ? [asQuestion(r)]
+          : r.fit === "needs_role"
+            ? [asRole(r)]
+            : [
+                {
+                  id: r.id,
+                  name: r.title?.trim() || untitled,
+                  meta: t("ask.record.sameName"),
+                  answer: { id: r.id },
+                },
+              ]
     ) ?? []),
     ...items.filter(usable).map((r) => ({
       id: r.id,
@@ -161,11 +188,21 @@ export function RecordField({
       answer: { id: r.id },
     })),
   ];
-  const rows = all.filter((r, i) => all.findIndex((x) => x.id === r.id) === i);
-  const more = (read.data?.total ?? 0) - items.length;
+  const unique = all.filter(
+    (r, i) => all.findIndex((x) => x.id === r.id) === i
+  );
+  // Those of this name, and what the last try left, are never cut.
+  const first = all.length - items.filter(usable).length;
+  const rows = unique.slice(0, Math.max(RECORD_ROWS, first));
+  const listed = new Set(rows.map((r) => r.id));
+  const more =
+    (read.data?.total ?? 0) -
+    items.filter((r) => listed.has(r.id) || !usable(r)).length;
   const failed = read.isError || (query !== "" && named.isError);
   const beside = known?.records.map((r) => r.id) ?? [];
-  const twin = beside.length > 0 || known?.waiting === true;
+  const twin =
+    known?.waiting === true || known?.records.some((r) => !r.near) === true;
+  const near = !twin && beside.length > 0;
   // Only once the pod has answered for this very name.
   const mayCreate = !failed && !!known && read.data !== undefined;
   const ready =
@@ -207,15 +244,19 @@ export function RecordField({
         <ResourceRowSkeleton count={2} />
       ) : (
         <>
-          {ready && rows.length === 0 && !twin && elsewhere.length === 0 && (
-            <p className="type-meta text-foreground/65">
-              {query === ""
-                ? t("ask.record.none", noun)
-                : known?.status === "unchecked"
-                  ? t("ask.record.unchecked")
-                  : t("ask.record.noMatch")}
-            </p>
-          )}
+          {ready &&
+            rows.length === 0 &&
+            !twin &&
+            !near &&
+            elsewhere.length === 0 && (
+              <p className="type-meta text-foreground/65">
+                {query === ""
+                  ? t("ask.record.none", noun)
+                  : known?.status === "unchecked"
+                    ? t("ask.record.unchecked")
+                    : t("ask.record.noMatch")}
+              </p>
+            )}
           {known?.waiting && (
             <p className="type-meta text-foreground/65">
               {t("ask.record.waiting", { name })}
@@ -246,9 +287,14 @@ export function RecordField({
                 <PickerRow
                   selected={value !== null && "create" in value}
                   icon={<FilePlus2 className="h-4 w-4" aria-hidden />}
-                  name={t(twin ? "ask.record.another" : "ask.record.create", {
-                    name,
-                  })}
+                  name={t(
+                    twin
+                      ? "ask.record.another"
+                      : near
+                        ? "ask.record.anyway"
+                        : "ask.record.create",
+                    { name }
+                  )}
                   meta={t(twin ? "ask.record.second" : "ask.record.new", noun)}
                   onPress={() => onChange({ create: name, beside })}
                 />

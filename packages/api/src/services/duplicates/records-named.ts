@@ -5,6 +5,10 @@
  *
  * The match is the ONE duplicate door's (`findDuplicateCandidates`), asked for
  * every kind the wanted role can sit on (a kind: itself and what extends it).
+ * The same name written with other accents ("Helene", "Hélène") may be somebody
+ * else: it is only ever a QUESTION, asked here for a person to answer. The
+ * shared finder is not told, so no agent or import acts on it.
+ *
  * This file only adds what the form must say of each: whether a run in
  * `workspaceId` can be about it (the run door's rules, `subjectKindSlugs` and
  * its space), and whether it still needs the role.
@@ -13,10 +17,15 @@ import { TRPCError } from "@trpc/server";
 import {
   ProfileResolutionService,
   and,
+  asc,
+  drizzleSql,
   entities,
+  eq,
   getDb,
   inArray,
   isNull,
+  listableEntityWhere,
+  notInArray,
 } from "@synap/database";
 import { entityReadVisibleWhere } from "../../routers/entities/helpers.js";
 import { ownerPrivateVisibleWhere } from "../../utils/user-visible-where.js";
@@ -37,7 +46,22 @@ export interface NamedRecord {
    *   other_space  it is kept in another space, so a run there cannot use it.
    */
   fit: "ready" | "needs_role" | "other_space";
+  /** Not this name: the same one with other accents. Maybe somebody else. */
+  near: boolean;
 }
+
+/** Near names listed, at most. */
+const NEAR_MAX = 5;
+
+/** A name without its accents, as `foldedTitle` folds a stored one. */
+function foldAccents(name: string): string {
+  return name
+    .trim()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+const foldedTitle = drizzleSql`lower(regexp_replace(normalize(trim(${entities.title}), NFD), '[\u0300-\u036f]', '', 'g'))`;
 
 export interface RecordsNamed {
   /** `unchecked`: the lookup failed or was partial, never "nobody". */
@@ -103,9 +127,27 @@ export async function recordsNamed(input: {
   );
   const candidates = checks.flatMap((c) => c.candidates);
   // A demo record is hidden from every list: never offered for real work.
-  const ids = candidates
+  const exact = candidates
     .filter((c) => c.ref === "record" && !c.sample)
     .map((c) => c.id);
+  // Read among the records of these kinds only, like the exact name: the
+  // (type, space) index serves both, the fold is a filter on what it returns.
+  const near = await db
+    .select({ id: entities.id })
+    .from(entities)
+    .where(
+      and(
+        inArray(entities.type, kinds),
+        isNull(entities.deletedAt),
+        eq(foldedTitle, foldAccents(input.title)),
+        exact.length > 0 ? notInArray(entities.id, exact) : undefined,
+        listableEntityWhere(),
+        entityReadVisibleWhere(userId)
+      )
+    )
+    .orderBy(asc(entities.createdAt))
+    .limit(NEAR_MAX);
+  const ids = [...exact, ...near.map((r) => r.id)];
   const rows =
     ids.length > 0
       ? await db
@@ -133,6 +175,7 @@ export async function recordsNamed(input: {
         id: row.id,
         title: row.title,
         kind: row.type,
+        near: !exact.includes(row.id),
         fit:
           row.workspaceId !== null && row.workspaceId !== workspaceId
             ? "other_space"

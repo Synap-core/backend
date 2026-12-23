@@ -30,7 +30,13 @@ const h = vi.hoisted(() => ({
   recordCreates: [] as unknown[],
   recordMade: null as unknown,
   /** Who already has the name typed (`entities.named`), beyond the list. */
-  named: [] as Array<{ id: string; title: string; kind: string; fit: string }>,
+  named: [] as Array<{
+    id: string;
+    title: string;
+    kind: string;
+    fit: string;
+    near?: boolean;
+  }>,
   namedFailed: false,
   attached: [] as unknown[],
   attachAnswer: null as unknown,
@@ -95,7 +101,7 @@ vi.mock("../../../../lib/trpc", () => ({
             ...h.records
               .filter((r) => same(r.title))
               .map((r) => ({ ...r, kind: "person", fit: "ready" })),
-            ...h.named.filter((r) => same(r.title)),
+            ...h.named.filter((r) => r.near || same(r.title)),
           ];
           return {
             data:
@@ -519,7 +525,7 @@ describe("the playbook works on a record this goal does not name", () => {
     ]);
   });
 
-  it("an exact name hidden behind five newer ones is offered first, not a new one", async () => {
+  it("an exact name hidden behind newer ones is offered first, not a new one", async () => {
     h.records = [
       ...["Ada B", "Ada C", "Ada D", "Ada E", "Ada F"].map((title, i) => ({
         id: `n${i}`,
@@ -562,6 +568,47 @@ describe("the playbook works on a record this goal does not name", () => {
       { entityId: "p1", profileSlug: "lead", workspaceId: "space-1" },
     ]);
     expect(h.runs).toEqual([expect.objectContaining({ subjectId: "p1" })]);
+  });
+
+  it("the same name with other accents: asked, with both ways on", async () => {
+    h.records = [];
+    h.named = [
+      {
+        id: "p1",
+        title: "Hélène",
+        kind: "person",
+        fit: "needs_role",
+        near: true,
+      },
+    ];
+    show();
+    await press("Start");
+    await type("Helene");
+    expect(host.textContent).not.toContain("Nothing has this name yet");
+    expect(rows().map((r) => r.textContent)).toEqual([
+      "Use “Hélène”“Hélène” is already here as a person. Is it them? Start also makes them a lead.",
+      "Create “Helene” anywayNew lead",
+    ]);
+    expect(button("Start")!.disabled).toBe(true);
+    await choose("Use “Hélène”");
+    await send();
+    expect(h.recordCreates).toEqual([]);
+    expect(h.attached).toEqual([
+      { entityId: "p1", profileSlug: "lead", workspaceId: "space-1" },
+    ]);
+  });
+
+  it("lists three matches at most, and says how many more there are", async () => {
+    h.records = ["Ada B", "Ada C", "Ada D", "Ada E", "Ada F"].map(
+      (title, i) => ({ id: `n${i}`, title })
+    );
+    show();
+    await press("Start");
+    expect(rows()).toHaveLength(3);
+    await type("Ada");
+    // Three, and the new one.
+    expect(rows()).toHaveLength(4);
+    expect(host.textContent).toContain("2 more");
   });
 
   it("giving the role waits for approval: nothing starts, and it is said", async () => {

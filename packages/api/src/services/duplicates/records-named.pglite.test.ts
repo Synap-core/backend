@@ -48,7 +48,9 @@ vi.mock("@synap/database", async (importOriginal) => ({
 }));
 
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
+import { entities, isNull } from "@synap/database";
 import { entitiesRouter } from "../../routers/entities.js";
+import { findDuplicateCandidates } from "./find-duplicate-candidates.js";
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -135,6 +137,41 @@ describe("entities.named", () => {
       [company]: ["company", "needs_role"],
       [lead]: ["person", "ready"],
     });
+  });
+
+  it("the same name with other accents is a question, either way round, and never taken for the name", async () => {
+    const helene = await record("Hélène Boucher");
+    const zoe = await record("Zoe Martin");
+    await record("Helena Boucher");
+    expect((await named("Helene Boucher")).records).toEqual([
+      {
+        id: helene,
+        title: "Hélène Boucher",
+        kind: "person",
+        fit: "needs_role",
+        near: true,
+      },
+    ]);
+    expect(
+      (await named("zoé MARTIN")).records.map((r) => [r.id, r.near])
+    ).toEqual([[zoe, true]]);
+    // Her own name is hers, not a question.
+    expect(
+      (await named("hélène boucher")).records.map((r) => [r.id, r.near])
+    ).toEqual([[helene, false]]);
+  });
+
+  it("what agents and imports ask still answers nobody for other accents", async () => {
+    await record("Amélie Rey");
+    const { check } = await findDuplicateCandidates(h.db as never, {
+      subject: "entity",
+      userId: OWNER,
+      profileSlug: "person",
+      title: "Amelie Rey",
+      signals: [],
+      recordScope: isNull(entities.deletedAt),
+    });
+    expect(check.candidates).toEqual([]);
   });
 
   it("one kept in another space is said as such; one the reader cannot see is never named", async () => {
