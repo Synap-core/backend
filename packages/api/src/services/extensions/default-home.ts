@@ -1,0 +1,499 @@
+/**
+ * The default Home of a space with no chosen one (`workspaces.defaultHome`):
+ * its extensions with one first step each, its own types, and the extensions it
+ * could add. Reads only, under the reader's floor and their key's grant.
+ */
+import {
+  and,
+  asc,
+  db,
+  declaredLifecycleProfilesStatement,
+  desc,
+  drizzleSql,
+  entityFacets,
+  eq,
+  exists,
+  facetRoleExists,
+  facetVisibilityConditions,
+  getDb,
+  inArray,
+  isNull,
+  isPackOff,
+  listableEntityWhere,
+  or,
+  ProfileRepository,
+  type TemplatePackEntry,
+} from "@synap/database";
+import {
+  cpCatalogCache,
+  entities,
+  entityPropertyIndex,
+} from "@synap/database/schema";
+import { createLogger } from "@synap-core/core";
+import { withArticle } from "@synap-core/types/automations";
+import { TERMINAL_LIFECYCLE_CATEGORIES } from "@synap-core/types/lifecycle";
+import { kindRelevanceIn } from "@synap-core/types/profiles/space-relevance";
+import { resolveFacetVisibilityScope } from "../../utils/workspace-membership.js";
+import { queryCatalogCache } from "../capabilities/catalog-cache-query.js";
+import { listsNow } from "../capabilities/market-source-visibility.js";
+import { listMarketSources } from "../capabilities/market-sources.js";
+import type { ResolvedWorkspaceTemplate } from "../capabilities/resolve-workspace-template.js";
+import { readSpaceKindFacts } from "../profiles/space-relevance.js";
+import { loadTemporalLinks } from "../time-window/read-time-window.js";
+import { declaredBy } from "./contents.js";
+import {
+  contentsFor,
+  filedInSpace,
+  nameOf,
+  readerDb,
+  readSpace,
+  readTemplates,
+  type SpaceExtensions,
+} from "./switch.js";
+
+const logger = createLogger({ module: "extensions-default-home" });
+
+export interface HomeFirstStep {
+  type: string;
+  typeName: string;
+  title: string;
+  body: string;
+  button: string;
+}
+export interface HomeType {
+  slug: string;
+  name: string;
+  icon: string | null;
+  count: number;
+}
+export interface HomeRecord {
+  id: string;
+  title: string;
+  type: string;
+  status: string | null;
+  date: string | null;
+}
+export interface HomeExtension {
+  slug: string;
+  name: string;
+  icon: string | null;
+  state: "on" | "off";
+  installedAt: string | null;
+  firstStep: HomeFirstStep | null;
+  types: HomeType[];
+  recent: HomeRecord[];
+}
+export interface DefaultHome {
+  extensions: HomeExtension[];
+  own: { types: HomeType[]; firstStep: HomeFirstStep | null };
+  available:
+    | {
+        status: "ok";
+        items: Array<{
+          slug: string;
+          name: string;
+          description: string | null;
+        }>;
+      }
+    | { status: "unavailable" };
+}
+
+type Bag = Record<string, unknown>;
+const bag = (v: unknown): Bag =>
+  v && typeof v === "object" && !Array.isArray(v) ? (v as Bag) : {};
+const str = (v: unknown): string | null =>
+  typeof v === "string" && v ? v : null;
+
+/**
+ * The first step a template DECLARES, at `intent.firstStep` or
+ * `onboarding.firstStep`. The one place that knows where it is written.
+ */
+function declaredFirstStep(
+  template: ResolvedWorkspaceTemplate | null | undefined
+) {
+  const pkg = bag(template?.packageDefinition);
+  for (const at of [pkg.intent, pkg.onboarding]) {
+    const step = bag(bag(at).firstStep);
+    const profile = str(step.profile);
+    const title = str(step.title);
+    const body = str(step.body);
+    const button = str(step.button);
+    if (profile && title && body && button)
+      return { profile, title, body, button };
+  }
+  return null;
+}
+
+type KindRow = Awaited<
+  ReturnType<ProfileRepository["getAccessibleProfiles"]>
+>[number];
+
+interface Reading {
+  userId: string;
+  workspaceId: string;
+  /** The kinds and roles the reader resolves in this space. */
+  kinds: KindRow[];
+  /** Ids of those that declare or inherit a lifecycle. */
+  withLifecycle: ReadonlySet<string>;
+  facetScope: Awaited<ReturnType<typeof resolveFacetVisibilityScope>>;
+}
+
+/**
+ * The space's records of one type the reader may see. A kind: the rule
+ * `workspaces.extensions` counts by (homed here or filed here). A role: a
+ * record filed here that wears it, or one wearing it in this space.
+ */
+function recordsOf(r: Reading, type: KindRow) {
+  const wears = () => facetRoleExists(db, [type.id], r.facetScope);
+  return and(
+    type.profileKind === "role"
+      ? or(
+          facetRoleExists(
+            db,
+            [type.id],
+            r.facetScope,
+            eq(entityFacets.workspaceId, r.workspaceId)
+          ),
+          and(filedInSpace(r.workspaceId), wears())
+        )
+      : and(filedInSpace(r.workspaceId), eq(entities.profileId, type.id)),
+    isNull(entities.deletedAt),
+    listableEntityWhere(),
+    readerDb(r.userId).predicate(entities)
+  );
+}
+
+async function homeTypes(r: Reading, types: KindRow[]): Promise<HomeType[]> {
+  return Promise.all(
+    types.map(async (type) => {
+      const [row] = await db
+        .select({ n: drizzleSql<number>`count(*)` })
+        .from(entities)
+        .where(recordsOf(r, type));
+      return {
+        slug: type.slug,
+        name: type.displayName,
+        icon: str(bag(type.uiHints).icon),
+        count: Number(row?.n ?? 0),
+      };
+    })
+  );
+}
+
+/** The declared step when the reader resolves its type, else one derived. */
+function firstStepOf(
+  r: Reading,
+  template: ResolvedWorkspaceTemplate | null | undefined,
+  types: KindRow[]
+): { step: HomeFirstStep; type: KindRow } | null {
+  const declared = declaredFirstStep(template);
+  if (declared) {
+    const type =
+      types.find((t) => t.slug === declared.profile) ??
+      r.kinds.find((t) => t.slug === declared.profile);
+    if (type) {
+      const { title, body, button } = declared;
+      return {
+        type,
+        step: {
+          type: type.slug,
+          typeName: type.displayName,
+          title,
+          body,
+          button,
+        },
+      };
+    }
+  }
+  const type = types.find((t) => r.withLifecycle.has(t.id)) ?? types[0];
+  if (!type) return null;
+  const noun = type.displayName.toLowerCase();
+  return {
+    type,
+    step: {
+      type: type.slug,
+      typeName: type.displayName,
+      title: `Add your first ${noun}`,
+      body: str(bag(type.uiHints).description) ?? "",
+      button: `Add ${withArticle(noun)}`,
+    },
+  };
+}
+
+/**
+ * Three records of one type: open before closed, then the nearest upcoming date
+ * (a kind with a date of role `at`, `start` or `due`), then the last update.
+ */
+async function recentOf(r: Reading, type: KindRow): Promise<HomeRecord[]> {
+  const isRole = type.profileKind === "role";
+  const closedCategories = [...TERMINAL_LIFECYCLE_CATEGORIES];
+  const facetsOf = (ids?: string[]) =>
+    and(
+      eq(entityFacets.profileId, type.id),
+      isNull(entityFacets.deletedAt),
+      ...facetVisibilityConditions(r.facetScope),
+      ids
+        ? inArray(entityFacets.entityId, ids)
+        : eq(entityFacets.entityId, entities.id)
+    );
+  // A role's status is its facet's; a kind's is the record's.
+  const closed = isRole
+    ? exists(
+        db
+          .select({ one: drizzleSql`1` })
+          .from(entityFacets)
+          .where(
+            and(
+              facetsOf(),
+              inArray(entityFacets.statusCategory, closedCategories)
+            )
+          )
+      )
+    : drizzleSql`coalesce(${inArray(entities.statusCategory, closedCategories)}, false)`;
+
+  // Only an entity's own dates are indexed, so a role has none here.
+  const defIds = isRole
+    ? []
+    : (await loadTemporalLinks(await getDb())).links
+        .filter(
+          (l) =>
+            l.profileId === type.id &&
+            l.role !== "end" &&
+            (!l.defWorkspaceId || l.defWorkspaceId === r.workspaceId)
+        )
+        .map((l) => l.defId);
+  const today = new Date();
+  today.setUTCHours(0, 0, 0, 0);
+  const next = defIds.length
+    ? drizzleSql`case when ${closed} then null else (${db
+        .select({ at: drizzleSql`min(${entityPropertyIndex.valueTs})` })
+        .from(entityPropertyIndex)
+        .where(
+          and(
+            eq(entityPropertyIndex.entityId, entities.id),
+            inArray(entityPropertyIndex.propertyDefId, defIds),
+            drizzleSql`${entityPropertyIndex.valueTs} >= ${today.toISOString()}::timestamptz`
+          )
+        )}) end`
+    : null;
+
+  const rows = await db
+    .select({
+      id: entities.id,
+      title: entities.title,
+      status: entities.status,
+    })
+    .from(entities)
+    .where(recordsOf(r, type))
+    .orderBy(
+      asc(closed),
+      ...(next ? [drizzleSql`${next} asc nulls last`] : []),
+      desc(entities.updatedAt)
+    )
+    .limit(3);
+  if (rows.length === 0) return [];
+  const ids = rows.map((row) => row.id);
+
+  const roleStatus = new Map(
+    isRole
+      ? (
+          await db
+            .select({ id: entityFacets.entityId, status: entityFacets.status })
+            .from(entityFacets)
+            .where(facetsOf(ids))
+            .orderBy(asc(entityFacets.updatedAt))
+        ).map((f) => [f.id, f.status])
+      : []
+  );
+  const dates = defIds.length
+    ? await db
+        .select({
+          id: entityPropertyIndex.entityId,
+          at: entityPropertyIndex.valueTs,
+          day: entityPropertyIndex.valueDay,
+        })
+        .from(entityPropertyIndex)
+        .where(
+          and(
+            inArray(entityPropertyIndex.entityId, ids),
+            inArray(entityPropertyIndex.propertyDefId, defIds)
+          )
+        )
+        .orderBy(asc(entityPropertyIndex.valueTs))
+    : [];
+  // The nearest upcoming date, else the latest past one.
+  const dateOf = (id: string) => {
+    const mine = dates.filter((d) => d.id === id && d.at);
+    const d = mine.find((m) => m.at! >= today) ?? mine.at(-1);
+    return d ? (d.day ?? d.at!.toISOString()) : null;
+  };
+
+  return rows.map((row) => ({
+    id: row.id,
+    title: row.title ?? "",
+    type: type.slug,
+    status: (isRole ? roleStatus.get(row.id) : row.status) ?? null,
+    date: dateOf(row.id),
+  }));
+}
+
+/** The kinds an extension brought here, in the order its template lists them. */
+async function broughtBy(
+  r: Reading,
+  space: SpaceExtensions,
+  slug: string,
+  templates: Awaited<ReturnType<typeof readTemplates>>
+): Promise<KindRow[]> {
+  const own = templates.get(slug);
+  if (!own) return [];
+  let read = await contentsFor(space, slug, templates);
+  // Another template cannot be read: show what this one declares.
+  if ("refusal" in read)
+    read = await contentsFor(space, slug, templates, { subtract: false });
+  if ("refusal" in read) return [];
+  const order = [...declaredBy(own).kinds];
+  return [...read.contents.kinds]
+    .sort((a, b) => order.indexOf(a.slug) - order.indexOf(b.slug))
+    .flatMap(({ id }) => r.kinds.find((k) => k.id === id) ?? []);
+}
+
+async function homeExtension(
+  r: Reading,
+  space: SpaceExtensions,
+  pack: TemplatePackEntry,
+  templates: Awaited<ReturnType<typeof readTemplates>>
+): Promise<{ extension: HomeExtension; brought: string[] }> {
+  const template = templates.get(pack.slug);
+  const extension: HomeExtension = {
+    slug: pack.slug,
+    name: nameOf(pack.slug, template),
+    icon: str(bag(template?.packageDefinition._meta).icon),
+    state: isPackOff(pack) ? "off" : "on",
+    installedAt: pack.installedAt || null,
+    firstStep: null,
+    types: [],
+    recent: [],
+  };
+  if (isPackOff(pack)) {
+    const off = pack.off;
+    return {
+      extension,
+      brought: off && !("unreadable" in off) ? off.hidden.kinds : [],
+    };
+  }
+  let brought: string[] = [];
+  try {
+    const types = await broughtBy(r, space, pack.slug, templates);
+    brought = types.map((t) => t.slug);
+    extension.types = await homeTypes(r, types);
+    const first = firstStepOf(r, template, types);
+    if (first) {
+      extension.firstStep = first.step;
+      extension.recent = await recentOf(r, first.type);
+    }
+  } catch (err) {
+    logger.error(
+      { err, workspaceId: r.workspaceId, extension: pack.slug },
+      "an extension could not be read in full for the default Home"
+    );
+  }
+  return { extension, brought };
+}
+
+/**
+ * Official catalog templates that extend this space's template and are not on
+ * it, under the marketplace browse's rules. Reads the pod's copy only.
+ */
+async function availableFor(
+  space: SpaceExtensions
+): Promise<DefaultHome["available"]> {
+  const identity = space.identity;
+  if (!identity) return { status: "ok", items: [] };
+  try {
+    const official = (await listMarketSources()).find((v) => v.source.official);
+    if (!official || !listsNow(official)) return { status: "ok", items: [] };
+    const present = new Set([identity, ...space.packs.map((p) => p.slug)]);
+    const extendsIt = (e: {
+      tags: string[] | null;
+      definition: Record<string, unknown> | null;
+    }) => {
+      const deps = e.definition?.dependencies;
+      return (
+        !!e.tags?.includes(`extends:${identity}`) ||
+        (Array.isArray(deps) &&
+          deps.some(
+            (d) => bag(d).slug === identity && bag(d).relation === "compose"
+          ))
+      );
+    };
+    const items = (await queryCatalogCache({ kind: "template" }))
+      .filter((e) => !present.has(e.slug) && extendsIt(e))
+      .map(({ slug, name, description }) => ({ slug, name, description }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    return { status: "ok", items };
+  } catch (err) {
+    logger.error(
+      { err, workspaceId: space.id },
+      "the extensions available for a space could not be read"
+    );
+    return { status: "unavailable" };
+  }
+}
+
+export async function readDefaultHome(
+  workspaceId: string,
+  userId: string
+): Promise<DefaultHome> {
+  const space = await readSpace(workspaceId);
+  const [templates, kinds, lifecycles, facetScope, facts] = await Promise.all([
+    readTemplates(space),
+    new ProfileRepository(await getDb()).getAccessibleProfiles(
+      userId,
+      workspaceId
+    ),
+    db.execute(declaredLifecycleProfilesStatement()),
+    resolveFacetVisibilityScope(userId, workspaceId),
+    readSpaceKindFacts({ userId }, workspaceId),
+  ]);
+  const reading: Reading = {
+    userId,
+    workspaceId,
+    kinds,
+    withLifecycle: new Set(
+      // postgres.js returns the rows; the PGlite driver (tests) wraps them.
+      (
+        (Array.isArray(lifecycles)
+          ? lifecycles
+          : (lifecycles as unknown as { rows: unknown[] }).rows) as Array<{
+          profile_id: string;
+        }>
+      ).map((row) => row.profile_id)
+    ),
+    facetScope,
+  };
+
+  // Newest first; the packs are stored in install order, which breaks a tie.
+  const packs = [...space.packs]
+    .reverse()
+    .sort((a, b) =>
+      String(b.installedAt ?? "").localeCompare(String(a.installedAt ?? ""))
+    );
+  const read = await Promise.all(
+    packs.map((pack) => homeExtension(reading, space, pack, templates))
+  );
+
+  const brought = new Set(read.flatMap((x) => x.brought));
+  const ownKinds = kinds
+    .filter((k) => !brought.has(k.slug) && kindRelevanceIn(k, facts) === "own")
+    .sort((a, b) => a.displayName.localeCompare(b.displayName));
+  const identity = space.identity ? templates.get(space.identity) : null;
+
+  return {
+    extensions: read.map((x) => x.extension),
+    own: {
+      types: await homeTypes(reading, ownKinds),
+      firstStep: firstStepOf(reading, identity, ownKinds)?.step ?? null,
+    },
+    available: await availableFor(space),
+  };
+}
