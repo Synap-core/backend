@@ -34,6 +34,8 @@ export type Edit =
       category: string;
       before: string;
     }
+  /** Anything else of a state: its category, its colour. */
+  | { do: "editState"; kind: string; field: string; state: string; set: Json }
   | { do: "removeState"; kind: string; field: string; state: string }
   | { do: "removeBoard"; board: string }
   | { do: "renameBoard"; board: string; to: string }
@@ -263,6 +265,14 @@ export async function make(s: Space, e: Edit): Promise<void> {
           ...options.slice(at),
         ];
       });
+    case "editState":
+      return changeStates(s, e, (options) => {
+        one(
+          options.filter((o) => o.key === e.state),
+          `state "${e.state}"`
+        );
+        return options.map((o) => (o.key === e.state ? { ...o, ...e.set } : o));
+      });
     case "removeState":
       return changeStates(s, e, (options) => {
         one(
@@ -410,6 +420,11 @@ export async function see(s: Space, e: Edit): Promise<unknown> {
         return i < 0
           ? "gone"
           : [options[i]!.label, options[i + 1]?.key ?? "(last)"];
+      });
+    case "editState":
+      return (await statesOf(s, e)).map((options) => {
+        const o = options.find((x) => x.key === e.state);
+        return Object.keys(e.set).map((k) => o?.[k] ?? null);
       });
     case "removeState":
       return (await statesOf(s, e)).some((options) =>
