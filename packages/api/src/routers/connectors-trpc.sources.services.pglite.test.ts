@@ -90,6 +90,9 @@ const ACC_A = randomUUID();
 const ACC_B = randomUUID();
 const ACC_OTHER = randomUUID();
 const KEY = randomUUID();
+const CAP_CAL = randomUUID(); // a key package of a Google PRODUCT
+const TOOL_CAL = randomUUID();
+const KEY_CAL = randomUUID();
 const HOOK_GH = randomUUID();
 const HOOK_PLAIN = randomUUID();
 const HOOK_OTHER = randomUUID();
@@ -119,18 +122,20 @@ beforeAll(async () => {
   );
   await q(
     `insert into capabilities (id, created_by, name) values
-       ($1, $3, 'Google'), ($2, $3, 'Nango - Google Sheets sync')`,
-    [CAP_GOOGLE, CAP_SHEETS, MEMBER]
+       ($1, $3, 'Google'), ($2, $3, 'Nango - Google Sheets sync'), ($4, $3, 'Google Calendar sync')`,
+    [CAP_GOOGLE, CAP_SHEETS, MEMBER, CAP_CAL]
   );
   await q(
     `insert into tools (id, name, created_by, status, metadata) values
-       ($1, 'google_sheets', $2, 'active', '{"sync":{"kinds":{"sheet-row":{"arrival":"push"}}}}'::jsonb)`,
-    [TOOL_SHEETS, MEMBER]
+       ($1, 'google_sheets', $2, 'active', '{"sync":{"kinds":{"sheet-row":{"arrival":"push"}}}}'::jsonb),
+       ($3, 'google_calendar', $2, 'active', '{"sync":{"kinds":{"event":{"arrival":"push"}}}}'::jsonb)`,
+    [TOOL_SHEETS, MEMBER, TOOL_CAL]
   );
   await q(
     `insert into links (id, created_by, from_type, from_id, to_type, to_id, link_type) values
-       (gen_random_uuid(), $1, 'tool', $2, 'capability', $3, 'member_of')`,
-    [MEMBER, TOOL_SHEETS, CAP_SHEETS]
+       (gen_random_uuid(), $1, 'tool', $2, 'capability', $3, 'member_of'),
+       (gen_random_uuid(), $1, 'tool', $4, 'capability', $5, 'member_of')`,
+    [MEMBER, TOOL_SHEETS, CAP_SHEETS, TOOL_CAL, CAP_CAL]
   );
   await q(
     `insert into secrets (id, user_id, name, type, capability_id, account_hint, workspace_id, created_at) values
@@ -143,6 +148,11 @@ beforeAll(async () => {
     `insert into secrets (id, user_id, name, type, capability_id, created_at) values
        ($1, $2, 'google · 91624f', 'api_key', $3, '2026-12-04T00:00:00Z')`,
     [KEY, MEMBER, CAP_SHEETS]
+  );
+  await q(
+    `insert into secrets (id, user_id, name, type, capability_id, created_at) values
+       ($1, $2, 'google-calendar · 7b7e2d', 'api_key', $3, '2026-12-05T00:00:00Z')`,
+    [KEY_CAL, MEMBER, CAP_CAL]
   );
   await q(
     `insert into webhook_subscriptions (id, user_id, workspace_id, name, direction, event_types, secret, active) values
@@ -193,6 +203,23 @@ describe("connectors.sources services: one entry per service", () => {
       "ann@x.test",
       "bob@x.test",
     ]);
+  });
+
+  it("a Google Calendar key and a Google account are ONE Google entry, each keeping its own mark", async () => {
+    const res = await caller(MEMBER).sources({});
+    expect(res.services.filter((s) => s.provider === "google")).toHaveLength(1);
+    expect(res.services.some((s) => s.provider === "google-calendar")).toBe(
+      false
+    );
+    const g = res.services.find((s) => s.provider === "google")!;
+    const cal = g.connections.find((c) => c.id === KEY_CAL)!;
+    expect(cal.provider).toBe("google-calendar");
+    expect(cal.name).toBe("Google Calendar sync");
+    expect(g.connections.find((c) => c.id === ACC_A)!.provider).toBe("google");
+    // The plain row keeps its exact mark too.
+    expect(res.sources.find((r) => r.id === KEY_CAL)!.provider).toBe(
+      "google-calendar"
+    );
   });
 
   it("a key joins its service and is named from its package, never its vault name", async () => {

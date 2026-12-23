@@ -67,6 +67,7 @@ import { remedyWaits } from "@synap-core/types/failures";
 import {
   CONNECTION_BROKERS,
   normalizeServiceId,
+  resolveServiceFamily,
   resolveServiceIdFor,
   resolveServiceName,
   sourceDisplayName,
@@ -145,6 +146,8 @@ export const ServiceConnectionSchema = z.object({
   /** The row id (its page's id): a merged connection's first id. */
   id: z.string(),
   store: z.enum(SOURCE_STORES),
+  /** Its own exact mark id (`google-calendar`), for its icon and chips; `generic` when it names none. */
+  provider: z.string(),
   /** account = sign in, key = a credential, webhook = an address that receives, feed = a feed followed. */
   kind: z.enum(CONNECTION_KINDS),
   /** What this way in is: its package for a key, the service for an account, the hook's own name. */
@@ -161,11 +164,11 @@ export const ServiceConnectionSchema = z.object({
 });
 
 export const ServiceEntrySchema = z.object({
-  /** A `SERVICE_MARKS` id, `capability:<id>` for a service the marks do not know, or `address:<id>`. */
+  /** The service's family id (`google`), `capability:<id>` for a service the marks do not know, or `address:<id>`. */
   key: z.string(),
   /** service = a service you reach; address = one address you follow, naming no service. */
   kind: z.enum(["service", "address"]),
-  /** A `SERVICE_MARKS` id, or `generic`: the mark is drawn from this, never from a connection. */
+  /** The family's `SERVICE_MARKS` id (`google` for Gmail, Calendar, Drive), or `generic`: the entry's mark. */
   provider: z.string(),
   name: z.string(),
   /** The worst state of its connections. */
@@ -521,7 +524,8 @@ export const readWebhookSubscriptions: SourceReader = async (scope) => {
       id: r.id,
       store: "webhook_subscription",
       // No provider or host is stored on the row: a hand-made hook joins a
-      // service only when its own name says which ("GitHub changes").
+      // service only when its own name says which ("GitHub changes" is
+      // github): the rule is the name, never a guess.
       provider: resolveServiceIdFor({ provider: r.name }) ?? GENERIC_PROVIDER,
       name: r.name,
       // The path carries the row id only; the secret is never read here.
@@ -859,16 +863,20 @@ const connectionKindOf = (row: ReadRow): ConnectionKind =>
 function groupByService(rows: readonly ReadRow[]): ServiceEntry[] {
   const entries = new Map<string, ServiceEntry>();
   for (const row of rows) {
-    const known = row.provider !== GENERIC_PROVIDER;
+    // One row per service FAMILY (the marks declare it once): Gmail, Calendar
+    // and a Google account are one Google; each connection keeps its own mark.
+    const family = resolveServiceFamily(row.provider);
+    const known = family !== null;
     const kind = connectionKindOf(row);
     const key = known
-      ? row.provider
+      ? family
       : row.store === "connection" && row.capabilityId
         ? `capability:${row.capabilityId}`
         : `address:${row.id}`;
     const connection: ServiceConnection = {
       id: row.id,
       store: row.store,
+      provider: row.provider,
       kind,
       // A key is its package, never its vault id; an account is the service's
       // own name; a hook or a feed keeps the name it was given.
@@ -889,8 +897,8 @@ function groupByService(rows: readonly ReadRow[]): ServiceEntry[] {
       entries.set(key, {
         key,
         kind: key.startsWith("address:") ? "address" : "service",
-        provider: row.provider,
-        name: known ? resolveServiceName(row.provider) : row.name,
+        provider: known ? family : GENERIC_PROVIDER,
+        name: known ? resolveServiceName(family) : row.name,
         state: row.state,
         connections: [connection],
       });

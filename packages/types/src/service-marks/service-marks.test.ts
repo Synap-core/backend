@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   SERVICE_MARKS,
+  resolveServiceFamily,
   GENERIC_SERVICE_PATH,
   normalizeServiceId,
   resolveAgentName,
@@ -264,5 +265,30 @@ describe("serviceOwnsUrl: a provider's fix link is followed only on its own doma
       false
     );
     expect(serviceOwnsUrl("email", "https://mail.example")).toBe(false);
+  });
+});
+
+describe("service families", () => {
+  it("every declared family is a registered id", () => {
+    for (const [id, def] of ENTRIES) {
+      if (def.family) {
+        expect(normalizeServiceId(def.family), id).toBe(def.family);
+      }
+    }
+  });
+
+  it("Google's products share one family; others are their own", () => {
+    for (const id of [
+      "gmail",
+      "google-calendar",
+      "google-contacts",
+      "google-drive",
+      "google",
+    ]) {
+      expect(resolveServiceFamily(id)).toBe("google");
+    }
+    expect(resolveServiceFamily("gcal")).toBe("google");
+    expect(resolveServiceFamily("github")).toBe("github");
+    expect(resolveServiceFamily("nope")).toBeNull();
   });
 });
