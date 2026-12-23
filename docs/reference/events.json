@@ -3627,6 +3627,101 @@
       }
     },
     {
+      "key": "OBSERVATION_HOST",
+      "type": "host.*",
+      "label": "Host fact",
+      "domain": "Observations",
+      "description": "A computer or server reported its own state: host.health (a host sends it on change and on a slow heartbeat).",
+      "subject": {
+        "type": "observation",
+        "id": "what the producer named (`data.subjectRef`), hashed to a uuid"
+      },
+      "source": "observation:host",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": true,
+      "filterKeys": ["host", "healthy", "maintenance", "workspaceId"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "subjectRef": { "type": "string" },
+          "ingestedAt": { "type": "string" },
+          "workspaceId": { "type": "string" },
+          "sessionId": { "type": "string" },
+          "sessionIds": { "type": "array", "items": { "type": "string" } },
+          "host": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "healthy": { "type": "boolean" },
+          "reason": { "type": "string" },
+          "rootWritable": { "type": "boolean" },
+          "diskFreeGb": { "type": "number" },
+          "load1": { "type": "number" },
+          "running": { "type": "number" },
+          "queued": { "type": "number" },
+          "maintenance": { "type": "boolean" },
+          "periodS": { "type": "integer", "minimum": 10, "maximum": 86400 },
+          "graceS": { "type": "integer", "minimum": 0, "maximum": 86400 }
+        },
+        "required": [
+          "host",
+          "healthy",
+          "rootWritable",
+          "diskFreeGb",
+          "maintenance",
+          "periodS",
+          "graceS"
+        ],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "HOST_SILENT",
+      "type": "host.silent.completed",
+      "label": "Host went silent",
+      "domain": "Observations",
+      "description": "The pod heard nothing from a host for its period plus grace. One per incident.",
+      "subject": { "type": "host", "id": "the host's name" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": true,
+      "filterKeys": ["host"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "host": { "type": "string" },
+          "lastSeenAt": { "type": ["string", "null"] },
+          "periodS": { "type": "number" },
+          "graceS": { "type": "number" }
+        },
+        "required": ["host", "lastSeenAt", "periodS", "graceS"]
+      }
+    },
+    {
+      "key": "HOST_RECOVERED",
+      "type": "host.recovered.completed",
+      "label": "Host recovered",
+      "domain": "Observations",
+      "description": "A host that had gone silent was heard again.",
+      "subject": { "type": "host", "id": "the host's name" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": true,
+      "filterKeys": ["host"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "host": { "type": "string" },
+          "silentSince": { "type": "string" },
+          "downForS": { "type": "number" }
+        },
+        "required": ["host", "silentSince", "downForS"]
+      }
+    },
+    {
       "key": "AGENT_RUN_RECORDED",
       "type": "agentRun.create.completed",
       "label": "Agent run recorded",
@@ -5689,6 +5784,6 @@
       "message.sent.*",
       "message.*"
     ],
-    "observationNamespaces": ["dev", "ci"]
+    "observationNamespaces": ["dev", "ci", "host"]
   }
 }

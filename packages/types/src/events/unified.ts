@@ -136,6 +136,13 @@ export const OBSERVATION_NAMESPACES = [
   "dev",
   /** Continuous integration — workflow runs, build results. */
   "ci",
+  /**
+   * A computer or server reporting its own health (`host.health`). The pod's
+   * own `host.silent.completed` / `host.recovered.completed` share the
+   * namespace but end in a reserved phase, so the door refuses them from a
+   * producer: only the pod can say a host went silent.
+   */
+  "host",
 ] as const;
 
 export type ObservationNamespace = (typeof OBSERVATION_NAMESPACES)[number];

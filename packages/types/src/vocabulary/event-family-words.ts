@@ -10,6 +10,7 @@ import { humanizeToken } from "./index.js";
 export const EVENT_FAMILY_LABELS = {
   dev: { plural: "Dev events", short: "Dev" },
   ci: { plural: "CI events", short: "CI" },
+  host: { plural: "Host events", short: "Host" },
 } as const;
 
 /** "Dev events", "CI events"; an unknown family humanizes ("Deploy events"). */

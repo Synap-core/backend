@@ -268,10 +268,13 @@ The pod's fact catalog: the 190 event types its doors emit or log. 100 reach rea
 
 ### Observations
 
-| Event type | Name             | Description                                                                                                       | Subject                                                                      | Reach   | Waitable | Filter keys                                            |
-| ---------- | ---------------- | ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- | ------- | -------- | ------------------------------------------------------ |
-| `dev.*`    | Development fact | A development tool reported something that happened: one type per fact (dev.commit, dev.deployed...).             | `observation`: what the producer named (`data.subjectRef`), hashed to a uuid | fan-out | yes      | `sessionId`, `sessionIds`, `subjectRef`, `workspaceId` |
-| `ci.*`     | CI fact          | A continuous integration system reported something that happened: one type per fact (ci.started, ci.finished...). | `observation`: what the producer named (`data.subjectRef`), hashed to a uuid | fan-out | yes      | `sessionId`, `sessionIds`, `subjectRef`, `workspaceId` |
+| Event type                 | Name             | Description                                                                                                       | Subject                                                                      | Reach   | Waitable | Filter keys                                            |
+| -------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- | ------- | -------- | ------------------------------------------------------ |
+| `dev.*`                    | Development fact | A development tool reported something that happened: one type per fact (dev.commit, dev.deployed...).             | `observation`: what the producer named (`data.subjectRef`), hashed to a uuid | fan-out | yes      | `sessionId`, `sessionIds`, `subjectRef`, `workspaceId` |
+| `ci.*`                     | CI fact          | A continuous integration system reported something that happened: one type per fact (ci.started, ci.finished...). | `observation`: what the producer named (`data.subjectRef`), hashed to a uuid | fan-out | yes      | `sessionId`, `sessionIds`, `subjectRef`, `workspaceId` |
+| `host.*`                   | Host fact        | A computer or server reported its own state: host.health (a host sends it on change and on a slow heartbeat).     | `observation`: what the producer named (`data.subjectRef`), hashed to a uuid | fan-out | yes      | `host`, `healthy`, `maintenance`, `workspaceId`        |
+| `host.silent.completed`    | Host went silent | The pod heard nothing from a host for its period plus grace. One per incident.                                    | `host`: the host's name                                                      | fan-out | yes      | `host`                                                 |
+| `host.recovered.completed` | Host recovered   | A host that had gone silent was heard again.                                                                      | `host`: the host's name                                                      | fan-out | yes      | `host`                                                 |
 
 ### Agents
 
@@ -390,6 +393,6 @@ Event types follow `{subject}.{action}.{phase}`.
 - Subjects whose action is a domain verb: `command`, `external_channel`, `external_webhook`, `focus_session`, `hydration`, `inbox_item`, `messaging_account`, `notification`, `tool`, `connection_sync`, `track`, `entity_facet`, `playbook_run`, `slot`
 - Connector and system families: `external_message`, `channel_message`, `connector_sync`, `capture`, `proactive`, `feed`
 - Message alias patterns: `message.received`, `message.received.*`, `message.sent`, `message.sent.*`, `message.*`
-- Observation namespaces: `dev`, `ci`
+- Observation namespaces: `dev`, `ci`, `host`
 
 Automation trigger patterns accept an exact type (`entity.create.completed`), an action wildcard (`entity.create.*`) or a subject wildcard (`entity.*`).

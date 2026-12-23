@@ -1747,6 +1747,50 @@ const EmittedEventTypes = {
     reach: "fan-out",
     waitable: true,
   },
+  OBSERVATION_HOST: {
+    type: "host.*",
+    label: "Host fact",
+    domain: "Observations",
+    description:
+      "A computer or server reported its own state: host.health (a host sends it on change and on a slow heartbeat).",
+    filterKeys: ["host", "healthy", "maintenance", "workspaceId"],
+    subject: {
+      type: "observation",
+      id: "what the producer named (`data.subjectRef`), hashed to a uuid",
+    },
+    payload: P.HostHealthPayload,
+    source: "observation:host",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
+  HOST_SILENT: {
+    type: "host.silent.completed",
+    label: "Host went silent",
+    domain: "Observations",
+    description:
+      "The pod heard nothing from a host for its period plus grace. One per incident.",
+    filterKeys: ["host"],
+    subject: { type: "host", id: "the host's name" },
+    payload: P.HostSilentPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
+  HOST_RECOVERED: {
+    type: "host.recovered.completed",
+    label: "Host recovered",
+    domain: "Observations",
+    description: "A host that had gone silent was heard again.",
+    filterKeys: ["host"],
+    subject: { type: "host", id: "the host's name" },
+    payload: P.HostRecoveredPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
 } as const satisfies Record<string, EventDefinition>;
 
 /**
