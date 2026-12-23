@@ -89,12 +89,16 @@ import {
   type PlaybookStage,
   type SessionCriterion,
 } from "@synap/playbooks";
-import { CHECK_GATE_METADATA_KEY } from "@synap-core/types/focus-sessions";
+import {
+  CHECK_GATE_METADATA_KEY,
+  isTerminalSessionStatus,
+} from "@synap-core/types/focus-sessions";
 import {
   nameSharedKeyOutputs,
   LIVE_RUN_STATUSES,
 } from "@synap-core/types/units";
 import {
+  askedParamNames,
   missingParamsRefusal,
   paramOwedSlots,
   PARAM_SLOT_CIRCUMSTANCE,
@@ -103,6 +107,7 @@ import {
 } from "./param-slots.js";
 import { fileAskList } from "./file-ask-list.js";
 import { RUN_PARAMS_METADATA_KEY } from "../playbooks/playbook-lifecycle.js";
+import { fillRunParams } from "../playbooks/fill-run-params.js";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import {
   createLinks,
@@ -443,10 +448,23 @@ export async function followPlaybook(
   // validator. A mistyped value is a malformed call and refuses here; an
   // unanswered required one is refused for an agent and owed by a person
   // (see `FollowPlaybookParams.params`).
-  const paramResolution = validatePlaybookParams(
-    readPlaybookParams(playbook.params),
-    params.params
+  // The session's own stored answers win over what its subject answers.
+  const declaredParams = readPlaybookParams(playbook.params);
+  const fill = await fillRunParams({
+    declared: declaredParams,
+    supplied: { ...storedRunParams(session.metadata), ...params.params },
+    subjectId: session.subjectEntityId,
+    userId,
+    workspaceId: session.workspaceId ?? null,
+    database: db,
+  });
+  const inferredValues = Object.fromEntries(
+    fill.filledNames.map((name) => [name, fill.values[name]])
   );
+  const paramResolution = validatePlaybookParams(declaredParams, {
+    ...inferredValues,
+    ...params.params,
+  });
   if (paramResolution.typeErrors.length > 0) {
     const [first] = paramResolution.typeErrors;
     return {
@@ -557,12 +575,21 @@ export async function followPlaybook(
       : [];
     // Read again from the LOCKED row: an answer that landed since the check
     // above is an answer, never a second card.
-    const paramSlots: ExpectedOutput[] = paramOwedSlots(
-      missingAfterStored(paramResolution.missingRequired, locked?.metadata),
-      playbook.name,
-      followedAt,
-      PARAM_SLOT_CIRCUMSTANCE.followed
-    );
+    // What an open question already asks is not asked twice, and an ended
+    // session asks nothing.
+    const alreadyAsked = new Set(currentOutputs.flatMap(askedParamNames));
+    const paramSlots: ExpectedOutput[] = isTerminalSessionStatus(locked?.status)
+      ? []
+      : paramOwedSlots(
+          missingAfterStored(
+            paramResolution.missingRequired,
+            locked?.metadata
+          ).filter((p) => !alreadyAsked.has(p.name)),
+          playbook.name,
+          followedAt,
+          PARAM_SLOT_CIRCUMSTANCE.followed,
+          fill.inferred
+        );
     const playbookAdded = sanitizeDeclaredOutputs(
       playbookSlotsMissingFrom(playbook, currentOutputs)
     );
