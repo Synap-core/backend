@@ -1090,6 +1090,7 @@ export async function applyPackagePostWorkspace(
         await convergePlaybookActivatorsSafely({
           playbookId,
           userId,
+          triggers: "keep",
           ...(agentUserId ? { agentUserId } : {}),
         });
       }
