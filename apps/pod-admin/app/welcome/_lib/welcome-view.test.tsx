@@ -6,6 +6,11 @@ import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 
 vi.mock("../../../lib/trpc", () => ({ trpc: {} }));
+// The view's job here is layout: the real "Keep your access" card reads the
+// pod (tRPC, recovery status) and has its own tests, so stand in for it.
+vi.mock("../../_lib/keep-access/KeepYourAccess", () => ({
+  KeepYourAccess: () => <div data-keep-access="" />,
+}));
 
 import { WelcomeView, type WelcomeViewProps } from "./welcome-view";
 import {
