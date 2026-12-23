@@ -1374,6 +1374,7 @@ export function registerFocusSessionExecutors(): void {
             sessionWorkspaceId: updated.workspaceId ?? null,
             projectId: updated.projectId ?? null,
             userId,
+            receiptId: undoBefore ? input.proposalId : undefined,
           });
         }
 
