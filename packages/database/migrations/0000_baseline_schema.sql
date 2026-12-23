@@ -7594,8 +7594,8 @@ BEGIN
   END IF;
 END $$;
 
--- 0563: code_host_landings — the space each of a person's GitHub installations
--- brings its facts into (Sources, slice BE5). Mirrors 0563_code_host_landings.sql.
+-- 0571: code_host_landings — the space each of a person's GitHub installations
+-- brings its facts into (Sources, slice BE5). Mirrors 0571_code_host_landings.sql.
 CREATE TABLE IF NOT EXISTS "code_host_landings" (
   "user_id"         text NOT NULL,
   "installation_id" text NOT NULL,
