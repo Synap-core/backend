@@ -162,7 +162,6 @@ export const CELL_BRIDGE_ANSWER_MAX_CHARS_BY_OP: Readonly<
 > = {
   "graph.skeleton": GRAPH_SKELETON_ANSWER_MAX_CHARS,
   "files.image": FILE_IMAGE_FRAME_ANSWER_MAX_CHARS,
-  "documents.get": DOCUMENT_ANSWER_MAX_CHARS,
 };
 
 /** The most JSON characters an answer to `op` may take (a write's result: the 1 M cap). */
