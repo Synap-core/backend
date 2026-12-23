@@ -78,6 +78,7 @@ vi.mock("@synap/api", async () => ({
   templateRulesConverged: () => true,
   reconcileBaseDefaults: async () => "unchanged",
   leaveAsIsAtStart: () => false,
+  templateGuessOf: () => null,
   finishBootConvergence: async (input: { workspaceId: string }) => {
     h.stamped.push(input.workspaceId);
     return { versionStamped: true, packsRecorded: 0, uncovered: [] };

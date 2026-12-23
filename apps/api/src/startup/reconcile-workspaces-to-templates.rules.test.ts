@@ -87,6 +87,7 @@ vi.mock("@synap/api", () => ({
     },
   }),
   leaveAsIsAtStart: () => false,
+  templateGuessOf: () => null,
   orderWorkspacesByTemplateDependencies: <T>(items: T[]) => items,
   reconcileWorkspacePlaybooksToTemplate:
     h.reconcileWorkspacePlaybooksToTemplate,
