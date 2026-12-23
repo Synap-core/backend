@@ -189,7 +189,7 @@ export function templateRulesConverged(
 
 /**
  * Does the automation this rule compiled to still exist, with the flow and the
- * trigger it was compiled with? The rule row says nothing about a person who deleted or
+ * trigger it was compiled with, and run? The rule row says nothing about a person who deleted or
  * changed the automation itself, and rewriting the rule would bring it back.
  */
 export async function ruleRunsAsCompiled(
@@ -209,13 +209,16 @@ export async function ruleRunsAsCompiled(
   const { triggerType, triggerConfig } = scoped.compiled.trigger;
   const rows = await db
     .select({
+      status: automations.status,
       triggerType: automations.triggerType,
       triggerConfig: automations.triggerConfig,
     })
     .from(automations)
     .where(inArray(automations.id, ids));
+  // Paused, or archived (what the app's delete does): it does not run at all.
   return rows.every(
     (r) =>
+      r.status === "active" &&
       r.triggerType === triggerType &&
       sameAutomationField(
         "triggerConfig",

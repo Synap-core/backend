@@ -383,7 +383,7 @@ export async function createLoopFromDefinition(
       "reused";
     if (recorded ? !(loopKeyOf(trig.name) in (given ?? {})) : !reused)
       return false;
-    const { db, and, eq, drizzleSql, automations } =
+    const { db, and, eq, ne, drizzleSql, automations } =
       await import("@synap/database");
     const [row] = await db
       .select({ id: automations.id })
@@ -391,7 +391,9 @@ export async function createLoopFromDefinition(
       .where(
         and(
           eq(automations.workspaceId, workspaceId),
-          drizzleSql`lower(${automations.name}) = lower(${trig.name})`
+          drizzleSql`lower(${automations.name}) = lower(${trig.name})`,
+          // The app's delete archives: the row stays, and is not there.
+          ne(automations.status, "archived")
         )
       )
       .limit(1);
