@@ -1306,7 +1306,8 @@ export async function reconcileWorkspaceFromDefinition(
   const installer = opts.installedByPackage ?? opts.packageSlug;
   const installedBy = installer ? { installedByPackage: installer } : {};
   for (const view of normalizedViews) {
-    // A view on a kind left out would open with no kind at all: every record.
+    // A view on a kind left out has no kind to show here: creating it is
+    // refused (`ViewRepository.create`), and would stop the whole pass.
     const viewKinds =
       view.scopeProfileSlugs ??
       (view.scopeProfileSlug ? [view.scopeProfileSlug] : []);

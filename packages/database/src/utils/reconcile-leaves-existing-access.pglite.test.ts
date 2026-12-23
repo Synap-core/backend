@@ -70,7 +70,7 @@ const DEFINITION = {
   views: [
     { name: "Guests", type: "table", scopeProfileSlug: "guest" },
     { name: "Recipes", type: "table", scopeProfileSlug: "recipe" },
-    { name: "Everything", type: "table" },
+    { name: "Notes", type: "whiteboard" },
   ],
   layoutConfig: {
     sidebarItems: [
@@ -111,7 +111,7 @@ const readableInHome = async () =>
 const viewNames = async () =>
   (
     await q<{ name: string }>(
-      `select name from views where workspace_id = $1 and type = 'table' order by name`,
+      `select name from views where workspace_id = $1 order by name`,
       [HOME]
     )
   ).map((v) => v.name);
@@ -119,6 +119,11 @@ const viewNames = async () =>
 beforeAll(async () => {
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
+  // The composite keys the real tables have, and the writers' ON CONFLICT needs.
+  await h.client!.exec(`
+    create unique index if not exists profile_properties_pk on profile_properties (profile_id, property_def_id);
+    create unique index if not exists space_access_pk on space_access (object_type, object_id, workspace_id);
+  `);
 }, 120_000);
 
 beforeEach(async () => {
@@ -198,7 +203,7 @@ describe("a template re-applied to a space that exists", () => {
   it("adds no view and no sidebar item on what it left out, and the rest lands", async () => {
     const report = await apply();
 
-    expect(await viewNames()).toEqual(["Everything"]);
+    expect(await viewNames()).toEqual(["Notes"]);
     expect(report.layout.sidebarItemsAdded).toHaveLength(1);
     expect(report.views.deferred).toEqual(["Guests", "Recipes"]);
   });
@@ -212,7 +217,7 @@ describe("a template re-applied to a space that exists", () => {
     expect(report.properties.added).toEqual([
       { profile: "recipe", slug: "course" },
     ]);
-    expect(await viewNames()).toEqual(["Everything", "Recipes"]);
+    expect(await viewNames()).toEqual(["Notes", "Recipes"]);
     expect(await spacesOf(RECIPE)).toEqual([HOME]);
   });
 
@@ -268,6 +273,6 @@ describe("a first install onto a space", () => {
     expect(report.profiles.leftOut).toBeUndefined();
     expect(await spacesOf(GUEST)).toEqual([HOME]);
     expect(await spacesOf(RECIPE)).toEqual([HOME, OTHER].sort());
-    expect(await viewNames()).toEqual(["Everything", "Guests", "Recipes"]);
+    expect(await viewNames()).toEqual(["Guests", "Notes", "Recipes"]);
   });
 });

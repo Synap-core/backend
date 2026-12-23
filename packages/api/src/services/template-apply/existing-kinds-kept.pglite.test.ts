@@ -6,7 +6,8 @@
  * (`reconcile-leaves-existing-access.pglite.test.ts`, @synap/database).
  * The result a person reads goes through the real `applyTemplate` and finisher.
  * Stubbed: the catalog read (the caller's own body is applied), the dependency
- * lookup, the job queue and the event delivery.
+ * lookup, the data-change ledger (none pending), the job queue and the event
+ * delivery.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -56,6 +57,9 @@ vi.mock("@synap/database", async (importOriginal) => ({
   getDb: async () => h.init(),
   // PGlite is one connection: the lock door has nothing to pin.
   withAdvisoryLock: async (_a: string, _b: string, fn: () => unknown) => fn(),
+  // The data-change ledger is read through postgres-js itself, which PGlite is
+  // not: an unreadable ledger holds the version, whatever else happened.
+  pendingTemplateDataChanges: async () => [],
 }));
 vi.mock("../capabilities/resolve-workspace-template.js", () => ({
   resolveWorkspaceTemplate: async () => null,
@@ -127,6 +131,10 @@ const settle = (id: string, version: string) =>
 beforeAll(async () => {
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
+  // The real table's composite key: sharing twice is one row.
+  await h.client!.exec(
+    `create unique index if not exists space_access_pk on space_access (object_type, object_id, workspace_id)`
+  );
   await q(`insert into users (id, email) values ($1, 'o@x.test')`, [OWNER]);
 }, 120_000);
 beforeEach(async () => {
