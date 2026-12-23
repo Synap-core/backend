@@ -20,6 +20,7 @@ import { ResourceRowError } from "../../(admin)/components/resource-row";
 import { accountsConnectPath } from "../../accounts/connect/_lib/landing-model";
 import { WELCOME_CATALOGS } from "./copy";
 import { KeepYourAccess } from "../../_lib/keep-access/KeepYourAccess";
+import { ConnectAgentGrid } from "../../_lib/connect-agent/ConnectAgentGrid";
 import type {
   AccountsFact,
   ApprovedAppLike,
@@ -47,6 +48,7 @@ export interface WelcomeViewProps {
 const TITLE = {
   accounts: "step.accounts.title",
   apps: "step.apps.title",
+  ai: "step.ai.title",
   access: "step.access.title",
 } as const;
 
@@ -240,6 +242,7 @@ function StepBody(
 ) {
   if (props.step.id === "accounts") return <AccountsBody {...props} />;
   if (props.step.id === "apps") return <AppsBody {...props} />;
+  if (props.step.id === "ai") return <AiBody {...props} />;
   return <KeepYourAccess headingLevel="h3" />;
 }
 
@@ -366,6 +369,36 @@ function AppsBody({ apps }: WelcomeViewProps) {
           );
         }}
       />
+    </>
+  );
+}
+
+/**
+ * The member's own doors to connect an AI: an AI app (`/connect`) or their
+ * computer (`/my-devices`). Both are self-service; a member cannot open the
+ * admin's roster.
+ */
+function AiBody({ lead }: WelcomeViewProps & { lead: boolean }) {
+  const t = useT(WELCOME_CATALOGS);
+  return (
+    <>
+      <Note>{t("ai.lead")}</Note>
+      <ConnectAgentGrid audience="member" />
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          as="a"
+          href="/connect"
+          size="sm"
+          radius="md"
+          color={lead ? "primary" : "default"}
+          variant={lead ? "solid" : "flat"}
+        >
+          {t("ai.connect")}
+        </Button>
+        <Button as="a" href="/my-devices" size="sm" radius="md" variant="light">
+          {t("ai.computer")}
+        </Button>
+      </div>
     </>
   );
 }

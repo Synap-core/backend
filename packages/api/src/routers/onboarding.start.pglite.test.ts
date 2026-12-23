@@ -37,6 +37,9 @@ vi.mock("@synap/database", async (importOriginal) => {
   h.db = drizzle(client, { schema });
   return {
     ...actual,
+    // `db` too: the connected-AI count reads through `apiKeys.list`'s own
+    // helper, which uses the exported handle.
+    db: h.db,
     getDb: async () => h.db,
     readControlPlaneLink: async () => h.link,
     podCpAuthHeaders: async () => ({
@@ -154,6 +157,47 @@ const addProject = (userId: string, name = "Launch") =>
     name,
   ]);
 
+/** An AI connected for ADMIN: an agent user holding a key linked to them. */
+async function addAgentKey(
+  over: {
+    holderKind?: "agent" | "machine" | "app";
+    active?: boolean;
+    revoked?: boolean;
+    keyType?: string;
+    instanceId?: string | null;
+    expired?: boolean;
+  } = {}
+) {
+  const holder = randomUUID();
+  const kind = over.holderKind ?? "agent";
+  await q(
+    `insert into users (id, email, name, user_type, agent_type) values ($1, $2, 'Claude', 'agent', $3)`,
+    [holder, `${holder}@agent.test`, kind === "machine" ? "machine" : kind]
+  );
+  if (kind === "app") {
+    await q(
+      `insert into apps (id, owner_user_id, public_id, name, agent_user_id) values (gen_random_uuid(), $1, $2, 'Invoicer', $3)`,
+      [ADMIN, `app_${holder.slice(0, 8)}`, holder]
+    );
+  }
+  const id = randomUUID();
+  await q(
+    `insert into api_keys (id, user_id, key_name, key_prefix, key_hash, key_type, scope, linked_user_id, is_active, revoked_at, expires_at, instance_id, usage_count, created_at)
+     values ($1, $2, 'k', 'synap_hub_test_', $3, $4, '{hub-protocol.read}', $5, $6, $7, $8, $9, 0, now())`,
+    [
+      id,
+      holder,
+      `hash-${id}`,
+      over.keyType ?? "hub_inbound",
+      ADMIN,
+      over.active ?? true,
+      over.revoked ? new Date() : null,
+      over.expired ? new Date(Date.now() - 86_400_000) : null,
+      over.instanceId ?? null,
+    ]
+  );
+}
+
 /** Make ONE table's read fail for real (the table is gone), run, put it back. */
 async function withBrokenTable(table: string, run: () => Promise<void>) {
   await h.client!.exec(`alter table ${table} rename to ${table}_gone`);
@@ -199,7 +243,7 @@ describe("onboarding start reads (real procedures, PGlite)", () => {
 
   beforeEach(async () => {
     await h.client!.exec(
-      `delete from onboarding_journeys; delete from tools; delete from projects; delete from users; delete from workspaces;`
+      `delete from onboarding_journeys; delete from tools; delete from projects; delete from api_keys; delete from users; delete from workspaces;`
     );
     await q(
       `insert into users (id, email) values ($1, $2), ($3, 'other@ex.com')`,
@@ -332,7 +376,7 @@ describe("onboarding start reads (real procedures, PGlite)", () => {
       expect(after!.progress.currentActionId).toBe("start:projects");
     });
 
-    it("walks the admin trail in order: intent, tools, projects, apps, access, then done", async () => {
+    it("walks the admin trail in order: intent, tools, projects, apps, ai, access, then done", async () => {
       await caller(ADMIN).recordStartStep({
         step: "intent",
         patch: { slug: "crm", source: "here" },
@@ -340,7 +384,8 @@ describe("onboarding start reads (real procedures, PGlite)", () => {
       for (const [step, nextId] of [
         ["tools", "start:projects"],
         ["projects", "start:apps"],
-        ["apps", "start:access"],
+        ["apps", "start:ai"],
+        ["ai", "start:access"],
       ] as const) {
         await caller(ADMIN).recordStartStep({ step, patch: {} });
         expect((await progressOf(ADMIN))!.progress.currentActionId).toBe(
@@ -350,13 +395,14 @@ describe("onboarding start reads (real procedures, PGlite)", () => {
       expect((await caller(ADMIN).startState()).next).toBe("start:access");
     });
 
-    it("an owner who already holds two ways in finishes on the apps step: access is never recorded", async () => {
+    it("an owner who already holds two ways in finishes on the ai step: access is never recorded", async () => {
       h.waysIn = 2;
       for (const [step, patch] of [
         ["intent", { slug: "crm", source: "here" }],
         ["tools", {}],
         ["projects", {}],
         ["apps", {}],
+        ["ai", {}],
       ] as const) {
         await caller(ADMIN).recordStartStep({ step, patch });
       }
@@ -367,6 +413,7 @@ describe("onboarding start reads (real procedures, PGlite)", () => {
         "start:tools",
         "start:projects",
         "start:apps",
+        "start:ai",
         "start:access",
       ]);
       expect(row!.progress.values.start.access).toBeUndefined();
@@ -379,6 +426,7 @@ describe("onboarding start reads (real procedures, PGlite)", () => {
         ["tools", {}],
         ["projects", {}],
         ["apps", {}],
+        ["ai", {}],
       ] as const) {
         await caller(ADMIN).recordStartStep({ step, patch });
       }
@@ -390,7 +438,7 @@ describe("onboarding start reads (real procedures, PGlite)", () => {
       expect(state.facts!.waysIn).toBeNull();
     });
 
-    it("tools, projects, apps and access record nothing but going past them; defaults is no step any more", async () => {
+    it("tools, projects, apps, ai and access record nothing but going past them; defaults is no step any more", async () => {
       await caller(ADMIN).recordStartStep({
         step: "intent",
         patch: { slug: "crm", source: "here" },
@@ -404,6 +452,9 @@ describe("onboarding start reads (real procedures, PGlite)", () => {
       const values = (await progressOf(ADMIN))!.progress.values.start;
       expect(values.tools).toBeUndefined();
       expect(values.defaults).toBeUndefined();
+      await expect(
+        caller(ADMIN).recordStartStep({ step: "ai", patch: { n: 2 } })
+      ).rejects.toBeTruthy();
     });
 
     it("going past the access step (last) finishes the journey: completed, and no longer due", async () => {
@@ -412,6 +463,7 @@ describe("onboarding start reads (real procedures, PGlite)", () => {
         ["tools", {}],
         ["projects", {}],
         ["apps", {}],
+        ["ai", {}],
         ["access", {}],
       ] as const) {
         await caller(ADMIN).recordStartStep({ step, patch });
@@ -423,6 +475,7 @@ describe("onboarding start reads (real procedures, PGlite)", () => {
         "start:tools",
         "start:projects",
         "start:apps",
+        "start:ai",
         "start:access",
       ]);
       const state = await caller(ADMIN).startState();
@@ -514,6 +567,7 @@ describe("onboarding start reads (real procedures, PGlite)", () => {
     it("an empty pod: 0 and 0, nothing done; the wire carries the facts", async () => {
       const s = await caller(ADMIN).startState();
       expect(s.facts).toEqual({
+        agentsConnected: 0,
         toolsInstalled: 0,
         projectsCount: 0,
         waysIn: 0,
@@ -523,10 +577,41 @@ describe("onboarding start reads (real procedures, PGlite)", () => {
         "start:tools",
         "start:projects",
         "start:apps",
+        "start:ai",
         "start:access",
         "start:done",
       ]);
       expect(s.steps.filter((x) => x.done)).toEqual([]);
+    });
+
+    it("a connected AI (an agent or a computer holding a live key for the person) marks the ai step done with nothing recorded", async () => {
+      await addAgentKey();
+      await addAgentKey({ holderKind: "machine" });
+      const s = await caller(ADMIN).startState();
+      expect(s.facts!.agentsConnected).toBe(2);
+      expect(s.steps.find((x) => x.id === "start:ai")!.done).toBe(true);
+    });
+
+    it("a key waiting for approval, a revoked, an expired, an app's, the Synap AI limit key and the internal key are not connected AIs", async () => {
+      await addAgentKey({ active: false });
+      await addAgentKey({ active: false, revoked: true });
+      await addAgentKey({ expired: true });
+      await addAgentKey({ holderKind: "app" });
+      await addAgentKey({ keyType: "service", instanceId: "synap-ai" });
+      await addAgentKey({ keyType: "is_internal" });
+      const s = await caller(ADMIN).startState();
+      expect(s.facts!.agentsConnected).toBe(0);
+      expect(s.steps.find((x) => x.id === "start:ai")!.done).toBe(false);
+    });
+
+    it("a failed keys read is null, never 0 and never done; the other facts still answer", async () => {
+      await addAgentKey();
+      await withBrokenTable("api_keys", async () => {
+        const s = await caller(ADMIN).startState();
+        expect(s.facts!.agentsConnected).toBeNull();
+        expect(s.facts!.toolsInstalled).toBe(0);
+        expect(s.steps.find((x) => x.id === "start:ai")!.done).toBe(false);
+      });
     });
 
     it("an installed tool marks the tools step done with nothing recorded; a retired tool and a method row do not count", async () => {

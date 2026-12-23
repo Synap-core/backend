@@ -41826,6 +41826,7 @@ declare const START_STEP_IDS: readonly [
 	"start:tools",
 	"start:projects",
 	"start:apps",
+	"start:ai",
 	"start:access",
 	"start:done"
 ];
@@ -45850,6 +45851,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				access: KeyAccess;
 				actsAsYou: boolean;
 				awaitingApproval: boolean;
+				connectedAgent: boolean;
 				createdAt: Date;
 				expiresAt: Date | null;
 				grants: Pick<{
@@ -66805,6 +66807,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				};
 				due: boolean;
 				facts: {
+					agentsConnected: number | null;
 					projectsCount: number | null;
 					toolsInstalled: number | null;
 					waysIn: number | null;
@@ -66838,7 +66841,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					updatedAt: string;
 					userId: string;
 				} | null;
-				next: "start:access" | "start:apps" | "start:done" | "start:intent" | "start:projects" | "start:tools" | null;
+				next: "start:access" | "start:ai" | "start:apps" | "start:done" | "start:intent" | "start:projects" | "start:tools" | null;
 				starts: StartCard[] | undefined;
 				steps: StartStepState[];
 			};
