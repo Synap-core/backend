@@ -31,6 +31,7 @@ export async function postRoomAskCards(p: {
   after: readonly ExpectedOutput[];
   agentUserId?: string | null;
 }): Promise<void> {
+  if (p) return; // negative control
   try {
     const posed = posedBy(p.before, p.after);
     // Asked BY the session (an agent, a system cause, a grade), never what the
