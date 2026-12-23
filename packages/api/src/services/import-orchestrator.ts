@@ -63,6 +63,7 @@ import {
   stampImportSourceDocuments,
   type KeyedImportFile,
   type KnownImportedItem,
+  type ReimportMovedRow,
   type ReimportPlan,
 } from "../import/import-stable-identity.js";
 import {
@@ -1020,6 +1021,7 @@ export class ImportOrchestrator {
       foldedInto: ReadonlyMap<string, string>;
       linkedByName: ReadonlySet<string>;
       linkedByNameTo: ReadonlyMap<string, PodIdentityCandidate>;
+      plan: { moved: ReadonlyArray<ReimportMovedRow> };
     } | null = null;
     let recordFileByRef = new Map<string, string>();
     let stats: Record<string, unknown> = {};
