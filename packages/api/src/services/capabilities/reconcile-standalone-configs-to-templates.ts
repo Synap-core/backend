@@ -204,6 +204,15 @@ export interface KindAdapter {
     desired: Record<string, unknown>,
     entry: CatalogCacheRowFull
   ): readonly string[];
+  /**
+   * Fields the START-UP pass (`receipt.source: "automatic"`) leaves for a
+   * person on top of the ones above; an operator's own pass applies them.
+   */
+  heldAtStart?(
+    row: Record<string, unknown>,
+    live: Record<string, unknown>,
+    base: Record<string, unknown>
+  ): readonly string[];
   /** Find the row's element within a fetched package definition (by name).
    *  `entry` is the catalog row it was read from (its source and vendor). */
   findElement(
@@ -336,6 +345,15 @@ const ADAPTERS: KindAdapter[] = [
         : await q) as unknown as Record<string, unknown>[];
     },
     creatorOf: (row) => row.createdBy as string,
+    // One a person edited or switched off is left whole by a pod start: its
+    // other fields wait in the update plan instead of changing under them.
+    heldAtStart(row, live, base) {
+      const theirs =
+        row.status === "paused" ||
+        row.status === "archived" ||
+        Object.keys(base).some((k) => !deepEqual(live[k], base[k]));
+      return theirs ? Object.keys(live) : [];
+    },
     findElement(def, rowName) {
       const list = Array.isArray(def.automations)
         ? (def.automations as Record<string, unknown>[])
@@ -698,8 +716,14 @@ export async function reconcileStandaloneConfigsToTemplates(
 
         const { r, held } = holdManualFields(
           threeWayMergeFields(live, source.baseline, desired),
-          adapter.heldFields?.(row, live, desired, catalogEntry) ??
-            adapter.manualFields,
+          [
+            ...(adapter.heldFields?.(row, live, desired, catalogEntry) ??
+              adapter.manualFields ??
+              []),
+            ...(opts.receipt?.source === "automatic"
+              ? (adapter.heldAtStart?.(row, live, source.baseline) ?? [])
+              : []),
+          ],
           live,
           source.baseline
         );

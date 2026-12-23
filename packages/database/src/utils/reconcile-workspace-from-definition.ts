@@ -49,6 +49,7 @@
  */
 
 import { createHash } from "crypto";
+import { stableStringify } from "./stable-stringify.js";
 import { getDb, sql } from "../client-pg.js";
 import { eq, and, sql as drizzleSql } from "drizzle-orm";
 import { automations, type FlowDefinition } from "../schema/automations.js";
@@ -136,6 +137,18 @@ import { readLegacyBlock } from "@synap-core/types/blocks";
 
 const logger = createLogger({ module: "reconcile-workspace-from-definition" });
 
+/** The `metadata.seedVersion` of a seeded automation: its flow + description. */
+export function automationSeedHash(
+  flowDefinition: unknown,
+  description: string | null | undefined
+): string {
+  return createHash("sha256")
+    .update(
+      stableStringify({ flowDefinition, description: description ?? null })
+    )
+    .digest("hex");
+}
+
 export interface ReconcileOptions {
   workspaceId: string;
   /** Actor performing the sync (must be authorized to write the workspace). */
@@ -181,8 +194,12 @@ export interface ReconcileOptions {
    * accepted (`applyPackagePostWorkspace`), never here. This pass runs at
    * every pod start, and used to create a template's new automations active,
    * and to replace the flow of ones a person had edited, with nobody asked.
+   *
+   * `true` = the space is being BORN: create what is missing. `"untouched"` =
+   * a pod start: create nothing, and refresh a row only when its stamp proves
+   * nobody changed it since Synap wrote it.
    */
-  seedAutomations?: boolean;
+  seedAutomations?: true | "untouched";
 }
 
 /**
@@ -400,7 +417,8 @@ export interface ReconcileReport {
    *               hash, or a legacy int) differed from the definition's hash →
    *               `flowDefinition`+`description` overwritten, hash re-stamped,
    *               `automations.version` bumped.
-   *   `skipped` = stored hash equals the definition hash → no-op.
+   *   `skipped` = stored hash equals the definition hash → no-op; and, at a
+   *               pod start, a row that is missing or that a person changed.
    * Values are automation names.
    */
   automations: {
@@ -1732,18 +1750,10 @@ export async function reconcileWorkspaceFromDefinition(
       continue;
     }
 
-    // Stable content key of the definition's flow + description. The definition
-    // entry is constructed deterministically (same object shape every apply), so
-    // `JSON.stringify` is a stable hash input — the same drift model the skill /
-    // package substrate uses (`contentHash(body)`, ensure-system-skills.ts:43).
-    const defHash = createHash("sha256")
-      .update(
-        JSON.stringify({
-          flowDefinition,
-          description: auto.description ?? null,
-        })
-      )
-      .digest("hex");
+    // Content key of the flow + description, key order left out: jsonb does
+    // not keep it, and a pod start hashes the STORED row to tell whether a
+    // person changed it.
+    const defHash = automationSeedHash(flowDefinition, auto.description);
 
     // Match the 0230 unique index's CASE-FOLDING (`lower(name)`): an exact-case
     // lookup would miss a case-variant ("Generate Report" vs "generate report")
@@ -1759,8 +1769,19 @@ export async function reconcileWorkspaceFromDefinition(
         metadata: true,
         version: true,
         flowDefinition: true,
+        description: true,
+        status: true,
+        triggerType: true,
+        triggerConfig: true,
       },
     });
+
+    // A pod start creates nothing: a row that is not there is new (nobody
+    // accepted it), renamed or deleted, and none of the three is Synap's call.
+    if (!existing && opts.seedAutomations === "untouched") {
+      report.automations.skipped.push(auto.name);
+      continue;
+    }
 
     if (!existing) {
       if (!dryRun) {
@@ -1818,6 +1839,38 @@ export async function reconcileWorkspaceFromDefinition(
     if (storedSeed === defHash) {
       report.automations.skipped.push(auto.name);
       continue;
+    }
+
+    if (opts.seedAutomations === "untouched") {
+      const liveHash = automationSeedHash(
+        existing.flowDefinition,
+        existing.description
+      );
+      const asSeeded =
+        existing.status === (auto.status ?? "active") &&
+        existing.triggerType === auto.triggerType &&
+        stableStringify(existing.triggerConfig ?? {}) ===
+          stableStringify(auto.triggerConfig ?? {});
+      if (!asSeeded || storedSeed !== liveHash) {
+        // Changed by a person, or a stamp that proves nothing: left alone. A
+        // row that already holds the definition only gets the current stamp
+        // (rows stamped before the hash ignored key order), so that a later
+        // definition can still reach it.
+        if (asSeeded && liveHash === defHash && !dryRun) {
+          await dbConn
+            .update(automations)
+            .set({
+              metadata: {
+                ...((existing.metadata as Record<string, unknown> | null) ??
+                  {}),
+                seedVersion: defHash,
+              },
+            })
+            .where(eq(automations.id, existing.id));
+        }
+        report.automations.skipped.push(auto.name);
+        continue;
+      }
     }
 
     // Drift (or a legacy int `seedVersion`) → overwrite flow + description,

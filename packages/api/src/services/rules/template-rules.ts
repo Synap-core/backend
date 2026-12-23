@@ -40,7 +40,14 @@ import {
   normalizeSpaceBrief,
   type SpaceBriefRuleRef,
 } from "@synap-core/types/space-brief";
-import { RULE_CATEGORY, readRuleMetadata, type RuleSeed } from "./index.js";
+import {
+  RULE_CATEGORY,
+  detectRuleDivergence,
+  readRuleMetadata,
+  type RuleMetadata,
+  type RuleSeed,
+} from "./index.js";
+import { readRuleAutomationIds } from "./lineage.js";
 import { createRuleGoverned } from "./create.js";
 import { updateRuleGoverned } from "./update.js";
 
@@ -58,6 +65,7 @@ export type TemplateRuleStatus =
   | "conflict" // owner-edited AND the template moved
   | "deleted_by_owner"
   | "offered" // a proposal was filed now, or earlier (ref without ruleId)
+  | "held" // a pod start: it waits for the update a person accepts
   | "denied"
   | "failed";
 
@@ -152,6 +160,7 @@ export function decideTemplateRule(input: {
  * whole-template `packageVersion` stamp when it did not (backend-rules: a
  * marker asserts only what was checked). `conflict` / `kept` /
  * `deleted_by_owner` ARE converged — the owner's choice wins and is reported.
+ * `held` is not: the update that brings it must stay offered.
  * An offer filed THIS pass (`proposalId`) is queued, not applied, so it
  * withholds; an offer remembered from an earlier pass (a declined or pending
  * proposal, ref without ruleId) does not, or one declined offer would keep the
@@ -164,8 +173,23 @@ export function templateRulesConverged(
     (o) =>
       o.status !== "failed" &&
       o.status !== "denied" &&
+      o.status !== "held" &&
       !(o.status === "offered" && o.proposalId)
   );
+}
+
+/**
+ * Does the automation this rule compiled to still exist, with the flow it was
+ * compiled with? The rule row says nothing about a person who deleted or
+ * changed the automation itself, and rewriting the rule would bring it back.
+ */
+export async function ruleRunsAsCompiled(
+  ruleId: string,
+  meta: RuleMetadata
+): Promise<boolean> {
+  const ids = await readRuleAutomationIds(ruleId);
+  if (ids.length === 0) return false;
+  return !(await detectRuleDivergence(ids, meta)).diverged;
 }
 
 /**
@@ -180,6 +204,12 @@ export async function applyTemplateRules(input: {
   /** The template (package slug) — the seed's namespace. */
   templateSlug: string;
   rules: unknown;
+  /**
+   * A pod start, nobody accepting anything: no rule is created (a rule can
+   * carry an automation), and a rule with a behaviour is rewritten only while
+   * its automation is as it was compiled. What waits is reported `held`.
+   */
+  atStart?: boolean;
 }): Promise<TemplateRuleOutcome[]> {
   const decls = readTemplateRules(input.rules);
   if (decls.length === 0) return [];
@@ -256,6 +286,21 @@ export async function applyTemplateRules(input: {
         });
         continue;
       }
+      if (
+        input.atStart &&
+        (!found ||
+          (!found.meta.draft &&
+            (decl.sentence !== undefined ||
+              found.meta.sentence !== undefined) &&
+            !(await ruleRunsAsCompiled(found.id, found.meta))))
+      ) {
+        outcomes.push({
+          key: decl.key,
+          status: "held",
+          ...(found ? { ruleId: found.id } : {}),
+        });
+        continue;
+      }
       if (d.action === "create") {
         const r = await createRuleGoverned({
           userId: input.userId,
@@ -299,6 +344,8 @@ export async function applyTemplateRules(input: {
             : stored.sentence !== undefined
               ? null
               : undefined,
+        // Paused by its owner stays paused: the door reads absent as "live".
+        ...(stored.draft ? { draft: true } : {}),
         seed,
         auditSource: "template",
       });

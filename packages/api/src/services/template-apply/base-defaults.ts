@@ -4,8 +4,9 @@
  * the ONE additive door (`reconcileWorkspaceFromDefinition`).
  *
  * Runs at BIRTH (layer one's create, tRPC `workspaces.create`) and at BOOT
- * (every space, every deploy: a prompt change to base reaches every space —
- * the automation step is version-aware over base's flow). It used to run on
+ * (every space, every deploy). Only birth CREATES the report automation: a
+ * boot refreshes it when nobody changed it, and leaves one a person edited,
+ * paused, renamed or deleted (`atStart`). It used to run on
  * every `workspaces.get`, i.e. a write on each READ (founder decision 2,
  * 2026-10-13: moved to boot); birth keeps a space created after boot whole
  * until the next one.
@@ -51,6 +52,8 @@ export async function reconcileBaseDefaults(input: {
   workspaceId: string;
   userId: string;
   base?: ResolvedWorkspaceTemplate | null;
+  /** A pod start: no automation is created or taken back from a person. */
+  atStart?: boolean;
 }): Promise<"reconciled" | "unresolved" | "failed"> {
   const { workspaceId, userId } = input;
   try {
@@ -64,7 +67,7 @@ export async function reconcileBaseDefaults(input: {
       workspaceId,
       userId,
       definition: baseOperationalDefinition(base),
-      seedAutomations: true,
+      seedAutomations: input.atStart ? "untouched" : true,
     });
     return "reconciled";
   } catch (err) {
