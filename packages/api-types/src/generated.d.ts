@@ -12608,6 +12608,10 @@ export type LinkType = "about" | "activates" | "concerns" | "documents" | "feeds
  * `metadata.primary: true` names the goal's PRIMARY parent: at most one per
  * goal, on a goal → goal edge only (`validateServesEdge`). A goal rolls up
  * fully to its primary parent; other parents only list it.
+ *
+ * project --serves--> project: a sub-project and its ONE parent, always
+ * `primary`. Written only by the governed project create and update
+ * (`services/projects/project-parent.ts`), never by a link door.
  */
  | "serves"
 /**
@@ -33833,6 +33837,8 @@ export interface CreateCapabilityResult {
 		}[];
 		skills: {
 			name: string;
+			/** Present when an approved version stays in use meanwhile. */
+			note?: string;
 			proposalId: string | null;
 			skillId: string | null;
 			status: "created" | "proposed";
@@ -40743,6 +40749,12 @@ export interface ProjectAutomation {
 	description: string | null;
 	triggerType: string;
 	status: string | null;
+}
+/** A project as its parent or its sub-projects name it. */
+export interface ProjectRef {
+	id: string;
+	name: string;
+	status: string;
 }
 declare const PILLARS_UNAVAILABLE: {
 	readonly status: "unavailable";
@@ -71803,6 +71815,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				icon?: string | null | undefined;
 				metadata?: Record<string, unknown> | undefined;
 				name: string;
+				parentProjectId?: string | undefined;
 				phase?: string | undefined;
 				reasoning?: string | undefined;
 				settings?: Record<string, unknown> | undefined;
@@ -71890,9 +71903,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
+				children?: ProjectRef[] | undefined;
 				mainGoal?: ProjectMainGoal | {
 					readonly status: "unavailable";
 				} | null | undefined;
+				parent?: ProjectRef | null | undefined;
 				phaseCategory: PlaybookStageCategory;
 				pillars?: Pillar[] | {
 					readonly status: "unavailable";
@@ -71933,6 +71948,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				items: {
+					children?: ProjectRef[] | undefined;
 					colorSlot: number | null;
 					createdAt: Date;
 					description: string | null;
@@ -71941,6 +71957,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					mainGoalId: string | null;
 					metadata: unknown;
 					name: string;
+					parent?: ProjectRef | null | undefined;
 					phase: string | null;
 					phaseCategory: PlaybookStageCategory;
 					sample: boolean;
@@ -71961,6 +71978,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					total?: number;
 				};
 				projects: {
+					children?: ProjectRef[] | undefined;
 					colorSlot: number | null;
 					createdAt: Date;
 					description: string | null;
@@ -71969,6 +71987,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					mainGoalId: string | null;
 					metadata: unknown;
 					name: string;
+					parent?: ProjectRef | null | undefined;
 					phase: string | null;
 					phaseCategory: PlaybookStageCategory;
 					sample: boolean;
@@ -72049,6 +72068,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				mainGoalId?: string | null | undefined;
 				metadata?: Record<string, unknown> | undefined;
 				name?: string | undefined;
+				parentProjectId?: string | null | undefined;
 				phase?: string | null | undefined;
 				reasoning?: string | undefined;
 				sample?: boolean | undefined;
@@ -75946,6 +75966,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				expiresAt: string | null;
 				id: string;
+				note: string;
+				proposalId: string;
+				status: "proposed";
+			} | {
+				expiresAt: string | null;
+				id: string;
+				note?: undefined;
+				proposalId?: undefined;
+				status: "updated";
 			};
 		}>;
 		setApproved: import("@trpc/server").TRPCMutationProcedure<{
@@ -76065,6 +76094,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				everyTurn?: boolean | undefined;
 				executionMode?: "async" | "sync" | undefined;
 				id: string;
+				inputMap?: Record<string, unknown> | null | undefined;
+				intent?: string | null | undefined;
 				kind?: "builtin" | "code" | "declarative" | "instruction" | undefined;
 				metadata?: Record<string, unknown> | undefined;
 				name?: string | undefined;
@@ -76074,13 +76105,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				requiredToolIds?: string[] | undefined;
 				scope?: "pod" | "user" | "workspace" | undefined;
 				timeoutSeconds?: number | undefined;
+				urlPatterns?: string[] | null | undefined;
 			};
 			meta: object;
 			output: {
+				note?: string | undefined;
 				proposalId: string;
 				status: "proposed";
 			} | {
-				proposalId?: undefined;
 				status: "updated";
 			};
 		}>;
@@ -76109,6 +76141,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				scopeNote?: string;
 				status: "updated";
 			} | {
+				note?: string;
 				proposalId: string;
 				scopeNote?: string;
 				status: "proposed";
