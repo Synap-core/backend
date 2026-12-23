@@ -25,14 +25,14 @@ import type { CSSProperties, ReactNode } from "react";
  * The gallery's grid: as many columns as fit a card of at least 16rem (one on
  * a phone, four in a 1216px column), each sharing the row, so a card's width
  * stays bounded however wide the window. A card is only as tall as its
- * content (a header, a description when there is one, a foot) and keeps its
- * OWN height: `items-start`, so a card with a real 3:2 preview never stretches
- * its no-preview neighbours into tall empty boxes (founder, 23 Dec 2026).
- * Never a fixed column count
+ * content (a header, a description when there is one, a foot), and the cards
+ * of a row share the row's height by the grid's stretch. Never a fixed column count
  * (`grid-cols-3`): it made 380px wide cards at 1440 (founder, 21 Dec 2026).
  */
 export const GALLERY_GRID =
-  "grid grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-3 items-start";
+  "grid grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-3";
+// Rows stay even by the grid's own row stretch (`align-items` defaults to
+// stretch): each card is `h-full` and its foot sits at the card's bottom.
 
 /**
  * The preview tile's box, shared by every REAL card preview (a kind look's,
@@ -89,7 +89,7 @@ export function GalleryCard({
   return (
     <div
       className={[
-        "group relative flex flex-col gap-2.5 rounded-2xl p-4",
+        "group relative flex h-full flex-col gap-2.5 rounded-2xl p-4",
         "bg-foreground/[0.04] ring-1 ring-inset ring-foreground/10",
         href
           ? "transition-colors hover:bg-foreground/[0.07] has-[a:focus-visible]:outline has-[a:focus-visible]:outline-2 has-[a:focus-visible]:outline-offset-2 has-[a:focus-visible]:outline-focus"
