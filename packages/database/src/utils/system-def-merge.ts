@@ -63,14 +63,19 @@ export function mergeSystemDef<
     );
     dc.enum = [...live, ...adds];
     if (ec.enumOptions !== undefined || adds.length > 0) {
+      // Readers (the pickers) prefer `enumOptions` over the plain list, so it
+      // is built from the WHOLE live list in the live order (their labels kept),
+      // then the new choices: never from the new ones alone.
       const theirs = Array.isArray(ec.enumOptions)
         ? (ec.enumOptions as Json[])
         : [];
       const mine = Array.isArray(dc.enumOptions)
         ? (dc.enumOptions as Json[])
         : [];
+      const extra = theirs.filter((o) => !live.includes(o.key as string));
       dc.enumOptions = [
-        ...theirs,
+        ...live.map((k) => theirs.find((o) => o.key === k) ?? { key: k }),
+        ...extra,
         ...adds.map((k) => mine.find((o) => o.key === k) ?? { key: k }),
       ];
     }

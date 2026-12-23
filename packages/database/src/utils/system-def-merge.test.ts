@@ -72,4 +72,53 @@ describe("mergeSystemDef", () => {
     ]);
     expect(value.constraints.maxLength).toBe(10);
   });
+
+  it("a choice arriving on a plain list leaves every other choice in the picker, in order", () => {
+    const { value } = mergeSystemDef(
+      {
+        constraints: { enum: ["site", "mine"] },
+        uiHints: { [SYSTEM_CHOICES_GIVEN_KEY]: ["site"] },
+      },
+      {
+        constraints: { enum: ["site", "private-app"] },
+        uiHints: {},
+      }
+    );
+    // Read through the mapper a picker uses, not the stored value.
+    expect(
+      readStoredEnumOptions({ constraints: value.constraints })?.map(
+        (o) => o.key
+      )
+    ).toEqual(["site", "mine", "private-app"]);
+  });
+
+  it("their labels are kept when a choice arrives on a list that has them", () => {
+    const { value } = mergeSystemDef(
+      {
+        constraints: {
+          enum: ["site", "landing"],
+          enumOptions: [
+            { key: "landing", label: "Page" },
+            { key: "site", label: "Website" },
+          ],
+        },
+        uiHints: { [SYSTEM_CHOICES_GIVEN_KEY]: ["site", "landing"] },
+      },
+      {
+        constraints: { enum: ["site", "landing", "private-app"] },
+        uiHints: {},
+      },
+      ["private-app"]
+    );
+    expect(
+      readStoredEnumOptions({ constraints: value.constraints })?.map((o) => [
+        o.key,
+        o.label,
+      ])
+    ).toEqual([
+      ["site", "Website"],
+      ["landing", "Page"],
+      ["private-app", undefined],
+    ]);
+  });
 });
