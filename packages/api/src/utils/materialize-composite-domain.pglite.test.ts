@@ -217,6 +217,51 @@ describe("a plan's space — the plain space door", () => {
     expect(rows).toEqual([{ name: "Acquisitions", role: "owner" }]);
   });
 
+  it("keeps the description and the relation types the plan declared", async () => {
+    const made = await callers().workspaceCaller.create({
+      ref: "pensee",
+      name: "Pensée",
+      description: "Le point central de la pensée",
+      relationDefs: [
+        {
+          slug: "supports",
+          displayName: "soutient",
+          inverseLabel: "soutenue par",
+        },
+        { slug: "same_as", displayName: "même idée que", isDirectional: false },
+      ],
+    });
+    const ws = await q<{ description: string | null }>(
+      `select description from workspaces where id = $1`,
+      [made.id]
+    );
+    expect(ws.rows[0]!.description).toBe("Le point central de la pensée");
+    const defs = await q<{
+      slug: string;
+      is_directional: boolean;
+      inverse: string | null;
+    }>(
+      `select slug, is_directional, ui_hints->>'inverseLabel' as inverse from relation_defs where workspace_id = $1 order by slug`,
+      [made.id]
+    );
+    expect(defs.rows).toEqual([
+      { slug: "same_as", is_directional: false, inverse: null },
+      { slug: "supports", is_directional: true, inverse: "soutenue par" },
+    ]);
+    // A retried approval converges: same two rows, no duplicate, no error.
+    const again = await callers().workspaceCaller.create({
+      ref: "pensee",
+      name: "Pensée",
+      relationDefs: [{ slug: "supports", displayName: "soutient" }],
+    });
+    expect(again.linked).toBe(true);
+    const n = await q<{ n: number }>(
+      `select count(*)::int as n from relation_defs where workspace_id = $1`,
+      [made.id]
+    );
+    expect(n.rows[0]!.n).toBe(2);
+  });
+
   it("a retried approval reuses it: one space per domain", async () => {
     const again = await callers().workspaceCaller.create({
       ref: "ws",
