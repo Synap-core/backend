@@ -518,6 +518,8 @@ describe("roomCards: plan", () => {
       plan: {
         proposalId: "p1",
         title: "Start 2 sessions",
+        state: "pending",
+        decidedAt: null,
         steps: [
           {
             ref: "$op1",
