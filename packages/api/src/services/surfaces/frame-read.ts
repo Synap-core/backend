@@ -1161,8 +1161,7 @@ export async function frameRead(
     const asker = `${caller}:${surfaceBudgetKey(input.surface)}`;
     const page = pageReadTarget(input.op, input.params);
     if (page) {
-      chargeFrameRead(`${asker}/page:${page}`, FRAME_READ_LIMIT);
-      chargeFrameRead(asker, FRAME_PAGES_READ_LIMIT);
+      chargeFrameRead(asker, FRAME_READ_LIMIT);
     } else {
       chargeFrameRead(asker, FRAME_READ_LIMIT);
     }
