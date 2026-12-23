@@ -38,7 +38,6 @@ import {
   relations,
   trackParticipants,
   users,
-  workspaces,
 } from "@synap/database";
 import {
   LIVE_PROJECT_TRACK_STATUSES,
@@ -56,6 +55,7 @@ import {
 import { BELONGS_TO_PROJECT } from "../../utils/project-scope.js";
 import { listOutputsForSessions } from "../focus-sessions/session-outputs.js";
 import { pillarStillUsedSql } from "../links/dependency-links.js";
+import { hydrateUsedWorkspaces } from "../../utils/project-workspace.js";
 import { listEnabledWorkers } from "../playbooks/workers.js";
 import { mayEditProject } from "../projects/project-parent.js";
 import { readGoalCriteria } from "./goal-content.js";
@@ -331,14 +331,10 @@ export async function previewGoalMove(input: {
     );
   const used = new Set((await usedByTarget).map((r) => r.id));
   const cutSpaces = advanced.map((r) => r.id).filter((id) => !used.has(id));
-  const cutSpaceNames = cutSpaces.length
-    ? await db
-        .select({ id: workspaces.id, name: workspaces.name })
-        .from(workspaces)
-        .where(
-          and(inArray(workspaces.id, cutSpaces), scoped.predicate(workspaces))
-        )
-    : [];
+  // Named by the project pages' own reader: only the spaces this person sees.
+  const cutSpaceNames = (
+    await hydrateUsedWorkspaces(db, cutSpaces, actor.userId)
+  ).map(named);
 
   const liveNames = moved.filter((g) =>
     LIVE_PROJECT_TRACK_STATUSES.some((s) => s === g.status)
