@@ -554,7 +554,7 @@ export function buildImportQualityReport(
       message:
         `${withoutExcerpt} of ${extracted} record(s) drawn out of notes carry no passage of their note: a reader opens a title and nothing else.` +
         (excerptRejected !== undefined
-          ? ` For ${withoutExcerpt - excerptRejected} the AI quoted nothing; for ${excerptRejected} it quoted a passage that is not in the note or is too short to check.`
+          ? ` For ${withoutExcerpt - excerptRejected} the AI quoted nothing; for ${excerptRejected} it quoted a passage that is not in the note or does not carry the record (a heading, a word or two, another subject).`
           : ""),
       metric: withoutExcerpt,
     });

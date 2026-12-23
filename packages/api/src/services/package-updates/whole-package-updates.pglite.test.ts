@@ -43,6 +43,12 @@ const h = vi.hoisted(() => ({
   reconciled: [] as string[][],
   filed: [] as Array<Record<string, unknown>>,
   pendingProposals: [] as Array<Record<string, unknown>>,
+  /** The catalog's template: layer 1, and layer 2's playbooks. */
+  template: {} as Record<string, unknown>,
+  playbooks: undefined as undefined | Array<Record<string, unknown>>,
+  installFails: false,
+  /** What the repositories announced on the event bus. */
+  announced: [] as string[],
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -53,6 +59,17 @@ vi.mock("@synap/database", async (importOriginal) => {
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
   const db = drizzle(client, { schema });
+  // The repositories hold the database package's own event store, bound to a
+  // real connection: without this a rename is announced to another database,
+  // or fails where there is none.
+  const { EventRepository } =
+    actual as unknown as typeof import("@synap/database");
+  vi.spyOn(EventRepository.prototype, "append").mockImplementation(
+    async (event) => {
+      h.announced.push(event.type);
+      return event as never;
+    }
+  );
   return {
     ...actual,
     db,
@@ -76,8 +93,12 @@ vi.mock("../capabilities/resolve-workspace-template.js", () => ({
     source: "cache",
     version: undefined,
     dependencies: [],
-    workspaceDefinition: {},
-    packageDefinition: { _meta: { slug }, profiles: [{ slug: "brand" }] },
+    workspaceDefinition: h.template,
+    packageDefinition: {
+      _meta: { slug },
+      profiles: [{ slug: "brand" }],
+      ...(h.playbooks ? { playbooks: h.playbooks } : {}),
+    },
   }),
 }));
 vi.mock("../../routers/workspaces.js", () => ({
@@ -85,6 +106,7 @@ vi.mock("../../routers/workspaces.js", () => ({
     _ctx: unknown,
     input: { slug: string; workspaceId?: string }
   ) => {
+    if (h.installFails) throw new Error("the template could not be applied");
     h.installCalls.push(input);
     return { warning: null };
   },
@@ -111,6 +133,12 @@ vi.mock("./space-update-preview.js", () => ({
     targetVersion: input.targetVersion,
     unread: "stubbed",
   }),
+}));
+// The facts are owed for real, in the renames' own transaction; delivering
+// them is the outbox's (its own suite).
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  dispatchOwed: async (owed: unknown[]) => owed.length,
 }));
 vi.mock("../template-apply/propose.js", () => ({
   admitTemplateApply: async () => ({ ok: true }),
@@ -148,6 +176,10 @@ import { db } from "@synap/database";
 import type { Context } from "../../types/context.js";
 import { getPackageUpdatePlan, listPackageUpdates } from "./plan.js";
 import { listInstalledPackages } from "./standing.js";
+import {
+  applyItemChoices,
+  readTemplateItems,
+} from "../template-apply/template-items.js";
 import { applyPackageUpdate } from "./apply.js";
 import { refusalReasonOf } from "./refusals.js";
 import { proposalExecRegistry } from "../../routers/proposals/execution-registry.js";
@@ -246,6 +278,9 @@ beforeEach(async () => {
   h.reconciled = [];
   h.filed = [];
   h.pendingProposals = [];
+  h.template = {};
+  h.playbooks = undefined;
+  h.installFails = false;
   const at = "2026-10-20T00:00:00.000Z";
   // brand-library: stamped behind the catalog, with an overlay pack behind too.
   await seedWorkspace(WS_BRAND, "Brand Library", {
@@ -441,7 +476,11 @@ describe("applying a whole-package update", () => {
     expect(res).toEqual({ status: "applied", receipt: null });
     expect(h.ranOps).toEqual([["op-1"]]);
     expect(h.installCalls).toEqual([
-      { slug: "brand-library", workspaceId: WS_BRAND },
+      {
+        slug: "brand-library",
+        workspaceId: WS_BRAND,
+        itemChoicesMade: false,
+      },
     ]);
   });
 
@@ -487,6 +526,206 @@ describe("applying a whole-package update", () => {
     }
     expect(h.installCalls).toEqual([]);
     expect(h.filed).toEqual([]);
+  });
+});
+
+describe("the names a person takes", () => {
+  const VIEW = randomUUID();
+  const PLAYBOOK = randomUUID();
+  const SOMEONE = randomUUID();
+  const names = async () =>
+    (
+      await q(
+        `select (select name from workspaces where id = $1) space,
+                (select name from views where id = $2) view,
+                (select name from playbooks where id = $3) playbook`,
+        [WS_BRAND, VIEW, PLAYBOOK]
+      )
+    ).rows[0];
+  const OLD = {
+    space: "Brand Library",
+    view: "Assets",
+    playbook: "Make a kit",
+  };
+  const NEW = { space: "Brand", view: "All assets", playbook: "Build a kit" };
+  const choices = async () =>
+    (await getPackageUpdatePlan("brand-library")).spaces![0]!.choices!;
+  const update = (acceptItems?: string[], who = OWNER) =>
+    applyPackageUpdate({ ...person(), userId: who } as Context, {
+      slug: "brand-library",
+      expectedVersion: "h-336546",
+      choices: {},
+      ...(acceptItems ? { acceptItems } : {}),
+    });
+
+  beforeEach(async () => {
+    await h.client!.exec(`delete from views; delete from playbooks;`);
+    h.template = {
+      workspaceName: "Brand",
+      formerWorkspaceNames: ["Brand Library"],
+      views: [{ name: "All assets", formerNames: ["Assets"] }],
+    };
+    h.playbooks = [
+      { name: "Build a kit", formerNames: ["Make a kit"], key: "build-kit" },
+    ];
+    // Made by someone who is not the person updating.
+    await q(
+      `insert into views (id, workspace_id, user_id, name, type, metadata) values ($1,$2,$3,'Assets','table',$4::jsonb)`,
+      [
+        VIEW,
+        WS_BRAND,
+        SOMEONE,
+        JSON.stringify({
+          installedByPackage: "brand-library",
+          nameFromTemplate: "Assets",
+        }),
+      ]
+    );
+    await q(
+      `insert into playbooks (id, workspace_id, created_by, name, goal_template, status, metadata) values ($1,$2,$3,'Make a kit','g','active',$4::jsonb)`,
+      [
+        PLAYBOOK,
+        WS_BRAND,
+        SOMEONE,
+        JSON.stringify({
+          marketSource: {
+            packageSlug: "brand-library",
+            packageVersion: "h-1",
+            installedAt: "",
+            created: true,
+            baseline: { name: "Make a kit" },
+          },
+        }),
+      ]
+    );
+  });
+
+  it("shows each, ticked only where the template's name is proven", async () => {
+    expect((await choices()).map((c) => [c.label, c.suggested])).toEqual([
+      ['Space "Brand Library" becomes "Brand"', false],
+      ['View "Assets" becomes "All assets"', true],
+      ['Playbook "Make a kit" becomes "Build a kit"', true],
+    ]);
+  });
+
+  it("another person than the one who made them takes all of them", async () => {
+    await q(`delete from event_outbox`);
+    await update((await choices()).map((c) => c.id));
+    expect(await names()).toEqual(NEW);
+    // The space's and the view's facts are recorded with the renames.
+    const { rows } = await q(
+      `select type, payload->>'subjectId' as subject_id from event_outbox order by type`
+    );
+    expect(rows).toEqual([
+      { type: "view.update.completed", subject_id: VIEW },
+      { type: "workspace.update.completed", subject_id: WS_BRAND },
+    ]);
+    expect(h.installCalls).toEqual([
+      expect.objectContaining({ itemChoicesMade: true }),
+    ]);
+  });
+
+  it("an adopted playbook is not ticked for the person", async () => {
+    await q(
+      `update playbooks set metadata = metadata #- '{marketSource,created}'`
+    );
+    expect((await choices())[2]).toMatchObject({
+      id: `name:playbook:${PLAYBOOK}`,
+      suggested: false,
+    });
+  });
+
+  it("nothing ticked changes nothing and is remembered as a no; no list at all leaves the choice open", async () => {
+    await update();
+    expect((await choices()).map((c) => c.suggested)).toEqual([
+      false,
+      true,
+      true,
+    ]);
+    await update([]);
+    expect((await choices()).map((c) => c.suggested)).toEqual([
+      false,
+      false,
+      false,
+    ]);
+    expect(await names()).toEqual(OLD);
+    expect(
+      h.installCalls.map(
+        (c) => (c as { itemChoicesMade?: boolean }).itemChoicesMade
+      )
+    ).toEqual([false, true]);
+  });
+
+  it("the template failing after the renames: the same ticks go through again", async () => {
+    const ids = (await choices()).map((c) => c.id);
+    h.installFails = true;
+    await expect(update(ids)).rejects.toThrow(/could not be applied/);
+    h.installFails = false;
+    await update(ids);
+    expect(await names()).toEqual(NEW);
+    expect(h.installCalls).toHaveLength(1);
+  });
+
+  it("a name the person changed after the page was shown: refused before any write", async () => {
+    const ids = (await choices()).map((c) => c.id);
+    await q(`update views set name = 'Mes images' where id = $1`, [VIEW]);
+    await expect(update(ids)).rejects.toThrow(/Nothing was written/);
+    expect(await names()).toEqual({ ...OLD, view: "Mes images" });
+    expect(h.installCalls).toEqual([]);
+  });
+
+  it("two people take them at once: both succeed, one rename each, said once", async () => {
+    // The write itself, twice at once on ONE database. Two whole updates at
+    // once would prove less: vitest gives the second of two simultaneous
+    // `import()`s of a mocked module the real one.
+    const items = await readTemplateItems({
+      workspaceId: WS_BRAND,
+      packageSlug: "brand-library",
+      definition: h.template,
+      playbooks: h.playbooks,
+    });
+    const ids = items.names.map((n) => n.id);
+    expect(ids).toHaveLength(3);
+    await q(`delete from event_outbox`);
+    h.announced = [];
+    const take = (userId: string) =>
+      applyItemChoices({
+        userId,
+        ids,
+        spaces: [{ workspaceId: WS_BRAND, items }],
+      });
+    await Promise.all([take(OWNER), take(SOMEONE)]);
+    expect(await names()).toEqual(NEW);
+    expect(h.announced).toEqual(["workspaces.update.completed"]);
+    const { rows } = await q(`select type from event_outbox order by type`);
+    expect(rows).toEqual([
+      { type: "view.update.completed" },
+      { type: "workspace.update.completed" },
+    ]);
+  });
+
+  it("a rename that was not read is said in the update's result", async () => {
+    h.playbooks = [
+      { name: "Build a kit", formerNames: ["Make a kit", "x".repeat(501)] },
+    ];
+    expect(await update([])).toMatchObject({
+      status: "applied",
+      warning: expect.stringContaining('Not renamed: "Build a kit"'),
+    });
+    h.playbooks = [{ name: "Build a kit", formerNames: ["Make a kit"] }];
+    expect(await update([])).not.toHaveProperty("warning");
+  });
+
+  it("an agent may not take them", async () => {
+    const ids = (await choices()).map((c) => c.id);
+    const err = await applyPackageUpdate(agent(), {
+      slug: "brand-library",
+      expectedVersion: "h-336546",
+      choices: {},
+      acceptItems: ids,
+    }).catch((e: unknown) => e);
+    expect(refusalReasonOf(err)).toBe("NEEDS_PERSON");
+    expect(await names()).toEqual(OLD);
   });
 });
 

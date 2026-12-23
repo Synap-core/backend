@@ -105,9 +105,7 @@ describe("keyMintCall — the door, and what it is sent", () => {
 describe("after the key is shown once", () => {
   it("opens its row, focused, where it is listed", () => {
     expect(afterCreateHref(null, "k1")).toBe("/keys?focus=k1");
-    expect(afterCreateHref(WS, "k1")).toMatch(
-      new RegExp(`/${WS}\\?tab=api-keys&focus=k1$`)
-    );
+    expect(afterCreateHref(WS, "k1")).toBe(`/keys?space=${WS}&focus=k1`);
   });
 });
 

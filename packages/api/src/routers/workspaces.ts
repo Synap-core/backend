@@ -1677,7 +1677,8 @@ const coreProcedures = {
       // Purge workspace-scoped content (entities/relations/proposals/documents)
       // and delete the workspace row in ONE transaction, owing the facts of
       // what went (`purgeWorkspaceOwingFacts`). Pod-wide rows (workspaceId IS
-      // NULL) are intentionally left untouched.
+      // NULL) are intentionally left untouched, and a kind they or another
+      // space use moves to another space (`keepKindsUsedElsewhere`).
       const { purged, owed } = await purgeWorkspaceOwingFacts({
         workspaceId: input.workspaceId,
         userId: ctx.userId,
@@ -1920,7 +1921,13 @@ export async function resolveCatalogTemplateBody(
 
 export async function installTemplateFromCatalog(
   ctx: { userId: string; agentUserId?: string | null },
-  input: { slug: string; workspaceId?: string; proposalId?: string }
+  input: {
+    slug: string;
+    workspaceId?: string;
+    proposalId?: string;
+    /** See `ApplyTemplateInput.itemChoicesMade`. */
+    itemChoicesMade?: boolean;
+  }
 ): Promise<TemplateDoorReply> {
   const { pkg, body, version } = await resolveCatalogTemplateBody(
     ctx.userId,
@@ -1935,6 +1942,7 @@ export async function installTemplateFromCatalog(
     targetWorkspaceId: await installTarget(input.workspaceId, input.slug),
     // The server resolved this body from the catalog: its version names it.
     catalogVersion: version,
+    itemChoicesMade: input.itemChoicesMade,
     identity: {
       packageSlug: input.slug,
       proposalId: input.proposalId,

@@ -34,6 +34,17 @@
 export interface MarketSource {
   /** The CP package slug this config was installed from — the reconcile key. */
   packageSlug: string;
+  /**
+   * Playbooks: the item's key in that package, when it declares one. It stays
+   * the same when the name changes, so an app finds its playbook by
+   * `{packageSlug, key}`.
+   */
+  key?: string;
+  /**
+   * Playbooks: this package's install CREATED the row. Absent on one it
+   * adopted (the person's, taken by its name) and on one older than this.
+   */
+  created?: true;
   /** The package version the row last converged to (install, or a reconcile
    *  pass whose managed fields all matched it), or null when unknown. */
   packageVersion: string | null;
@@ -56,7 +67,7 @@ export interface MarketSource {
   baseline: Record<string, unknown>;
 }
 
-const MARKET_SOURCE_KEY = "marketSource";
+export const MARKET_SOURCE_KEY = "marketSource";
 
 /**
  * Bump when `threeWayMergeFields` changes what it calls converged, so a stamp
@@ -107,10 +118,14 @@ export function buildMarketSource(
     packageSlug: string;
     packageVersion?: string | null;
     installedAt: string;
+    key?: string;
+    created?: true;
   }
 ): MarketSource {
   return {
     packageSlug: opts.packageSlug,
+    ...(opts.key ? { key: opts.key } : {}),
+    ...(opts.created ? { created: true as const } : {}),
     packageVersion: opts.packageVersion ?? null,
     installedAt: opts.installedAt,
     baseline: jsonClone(fields),
@@ -141,6 +156,8 @@ export function readMarketSource(
   }
   return {
     packageSlug: s.packageSlug,
+    ...(typeof s.key === "string" ? { key: s.key } : {}),
+    ...(s.created === true ? { created: true as const } : {}),
     packageVersion:
       typeof s.packageVersion === "string" ? s.packageVersion : null,
     ...(typeof s.comparatorVersion === "number"

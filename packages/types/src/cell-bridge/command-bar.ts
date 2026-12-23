@@ -53,6 +53,15 @@
  * words). The host stops the recording when the bar is hidden or dismissed.
  * Audio never leaves the host: only the transcript crosses to the cell.
  *
+ * `items` (frame contract 59): the host's own places and actions beside its
+ * pages (pod admin: the person's apps, "Switch to dark"), plain data the cell
+ * matches by their words and lists at rest (`atRest`). The HOST runs them:
+ *
+ *   host → frame  `synap:command-bar` `items`   (on a show only)
+ *   frame → host  `synap:command-bar:item`      { id }   (then the dismiss)
+ *
+ * The host drops an id that was not in its last show.
+ *
  * The frame asks to be closed with `dismiss` (Escape, or after a pick). It
  * opens a thing with `synap:navigate` (the host closes the bar after it),
  * and writes through `synap:mutate` (the existing write ops: an agent's or a
@@ -90,12 +99,16 @@ export const FRAME_COMMAND_BAR_DICTATE_TYPE =
 export const FRAME_COMMAND_BAR_DICTATED_TYPE =
   "synap:command-bar:dictated" as const;
 
+/** Frame → host: run one of the host's items (frame contract 59). */
+export const FRAME_COMMAND_BAR_ITEM_TYPE = "synap:command-bar:item" as const;
+
 /** The command bar's messages, in the frame contract's shape. */
 export const FRAME_COMMAND_BAR_MESSAGE_TYPES = [
   FRAME_COMMAND_BAR_TYPE,
   FRAME_COMMAND_BAR_DISMISS_TYPE,
   FRAME_COMMAND_BAR_DICTATE_TYPE,
   FRAME_COMMAND_BAR_DICTATED_TYPE,
+  FRAME_COMMAND_BAR_ITEM_TYPE,
 ] as const;
 
 /** The page the person is on when the bar opens. */
@@ -157,6 +170,67 @@ export const COMMAND_BAR_PAGE_LIMITS = {
   keywords: 12,
 } as const;
 
+/** What a host item is: a place opens, an action runs (frame contract 59). */
+export const COMMAND_BAR_HOST_ITEM_KINDS = ["place", "action"] as const;
+export type CommandBarHostItemKind =
+  (typeof COMMAND_BAR_HOST_ITEM_KINDS)[number];
+
+/** One place or action the host offers (frame contract 59). */
+export interface CommandBarHostItem {
+  /** Stable within one host; sent back when the person picks it; never shown. */
+  id: string;
+  kind: CommandBarHostItemKind;
+  /** Its name, in the viewer's language. */
+  label: string;
+  /** Where it belongs ("Display"): drawn at the row's end, and found by. */
+  group?: string;
+  /** A lucide icon name ("calendar", "sun-moon"); unknown: the kind's own. */
+  icon?: string;
+  /** More words it is found by. */
+  keywords?: string[];
+  /** One line under its name. */
+  hint?: string;
+  /** The host's own key for it, shown only. */
+  shortcut?: string;
+  /** Listed with nothing typed (in the host's order). */
+  atRest?: boolean;
+  /** The header of its at-rest section; absent: the bar's own word. */
+  section?: string;
+}
+
+/** The fields of an item, in their order (part of the contract's shape from 59). */
+export const COMMAND_BAR_HOST_ITEM_FIELDS = [
+  "id",
+  "kind",
+  "label",
+  "group",
+  "icon",
+  "keywords",
+  "hint",
+  "shortcut",
+  "atRest",
+  "section",
+] as const satisfies readonly (keyof CommandBarHostItem)[];
+
+/** Most items one show carries (part of the contract's shape from 59). */
+export const COMMAND_BAR_HOST_ITEMS_MAX = 100;
+
+/** Most items listed with nothing typed. */
+export const COMMAND_BAR_HOST_REST_MAX = 8;
+
+/** Most characters of each field of an item, and most keywords of one. */
+export const COMMAND_BAR_HOST_ITEM_LIMITS = {
+  id: 100,
+  label: 120,
+  group: 60,
+  icon: 60,
+  keyword: 60,
+  keywords: 12,
+  hint: 160,
+  shortcut: 24,
+  section: 60,
+} as const;
+
 // The dictation's vocabulary is `frame-dictation.ts`'s (frame contract 57);
 // these are the same lists under the command bar's names.
 
@@ -190,6 +264,8 @@ export interface FrameCommandBarMessage {
   pages?: CommandBarPage[];
   /** Whether the host takes a dictate request (frame contract 52); absent: show no mic. */
   dictation?: CommandBarDictation;
+  /** The host's own places and actions (frame contract 59); only on a show, never empty. */
+  items?: CommandBarHostItem[];
 }
 
 /** The fields of the show / hide message, in their order (part of the contract's shape from 38). */
@@ -199,11 +275,18 @@ export const COMMAND_BAR_MESSAGE_FIELDS = [
   "query",
   "pages",
   "dictation",
+  "items",
 ] as const satisfies readonly Exclude<keyof FrameCommandBarMessage, "type">[];
 
 /** Frame → host. */
 export interface FrameCommandBarDismissMessage {
   type: typeof FRAME_COMMAND_BAR_DISMISS_TYPE;
+}
+
+/** Frame → host (frame contract 59). */
+export interface FrameCommandBarItemMessage {
+  type: typeof FRAME_COMMAND_BAR_ITEM_TYPE;
+  id: string;
 }
 
 /** Frame → host. */
@@ -296,20 +379,100 @@ function pageOf(raw: unknown): CommandBarPage | null {
   };
 }
 
+/** A required text of an item: not blank, within its limit. */
+const hostText = (v: unknown, max: number): v is string =>
+  typeof v === "string" && v.trim().length > 0 && v.length <= max;
+
+/** An optional text of an item: absent or empty is none; else text within its limit. */
+function optionalText(v: unknown, max: number): string | undefined | null {
+  if (v === undefined || v === null || v === "") return undefined;
+  return hostText(v, max) ? v : null;
+}
+
+/**
+ * One item as the contract carries it, or null when it is not one: `id`,
+ * `kind` and `label` present and within `COMMAND_BAR_HOST_ITEM_LIMITS`; each
+ * optional field, when present, of its type and within its limit (an empty
+ * one is none). Any other key is dropped.
+ */
+function itemOf(raw: unknown): CommandBarHostItem | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  const L = COMMAND_BAR_HOST_ITEM_LIMITS;
+  const kind = COMMAND_BAR_HOST_ITEM_KINDS.find((k) => k === r.kind);
+  if (!hostText(r.id, L.id) || !kind || !hostText(r.label, L.label))
+    return null;
+  const group = optionalText(r.group, L.group);
+  const icon = optionalText(r.icon, L.icon);
+  const hint = optionalText(r.hint, L.hint);
+  const shortcut = optionalText(r.shortcut, L.shortcut);
+  const section = optionalText(r.section, L.section);
+  if (
+    group === null ||
+    icon === null ||
+    hint === null ||
+    shortcut === null ||
+    section === null
+  )
+    return null;
+  if (r.atRest !== undefined && typeof r.atRest !== "boolean") return null;
+  if (
+    r.keywords !== undefined &&
+    (!Array.isArray(r.keywords) ||
+      r.keywords.length > L.keywords ||
+      !r.keywords.every((k) => hostText(k, L.keyword)))
+  )
+    return null;
+  const keywords = r.keywords as string[] | undefined;
+  return {
+    id: r.id,
+    kind,
+    label: r.label,
+    ...(group ? { group } : {}),
+    ...(icon ? { icon } : {}),
+    ...(keywords && keywords.length > 0 ? { keywords: [...keywords] } : {}),
+    ...(hint ? { hint } : {}),
+    ...(shortcut ? { shortcut } : {}),
+    ...(r.atRest === true ? { atRest: true } : {}),
+    ...(section ? { section } : {}),
+  };
+}
+
+/**
+ * A host's items as one show carries them: each that is one (`itemOf`), the
+ * first of two with the same id, at most `COMMAND_BAR_HOST_ITEMS_MAX`. One
+ * item that is not one is dropped by itself, never the others.
+ */
+function itemsOf(raw: unknown): CommandBarHostItem[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: CommandBarHostItem[] = [];
+  for (const candidate of raw) {
+    const item = itemOf(candidate);
+    if (!item || seen.has(item.id)) continue;
+    seen.add(item.id);
+    out.push(item);
+    if (out.length === COMMAND_BAR_HOST_ITEMS_MAX) break;
+  }
+  return out;
+}
+
 /**
  * The message the host posts when the bar is shown (`open`) or hidden.
  * `query`: the words this opening was handed, sent on a show only, cut at
  * `COMMAND_BAR_QUERY_MAX`; none (or empty) opens the bar empty. `pages`: the
  * host's own pages the viewer may open (frame contract 41), sent on a show
  * only; a page that is not one (`pageOf`) is left out and the list is cut at
- * `COMMAND_BAR_PAGES_MAX`; none (or empty) sends none.
+ * `COMMAND_BAR_PAGES_MAX`; none (or empty) sends none. `items` (frame
+ * contract 59): the host's places and actions, on a show only (`itemsOf`).
  */
 export function commandBarMessage(
   open: boolean,
   context: CommandBarContext,
   query?: string,
   pages?: readonly CommandBarPage[],
-  dictation?: CommandBarDictation
+  dictation?: CommandBarDictation,
+  items?: readonly CommandBarHostItem[]
 ): FrameCommandBarMessage {
   const words =
     open && typeof query === "string" && query.length > 0
@@ -322,6 +485,7 @@ export function commandBarMessage(
           .filter((p): p is CommandBarPage => p !== null)
           .slice(0, COMMAND_BAR_PAGES_MAX)
       : [];
+  const hostItems = open ? itemsOf(items) : [];
   return {
     type: FRAME_COMMAND_BAR_TYPE,
     open,
@@ -331,6 +495,7 @@ export function commandBarMessage(
     ...(open && (dictation === "available" || dictation === "unavailable")
       ? { dictation }
       : {}),
+    ...(hostItems.length > 0 ? { items: hostItems } : {}),
   };
 }
 
@@ -375,7 +540,9 @@ export function parseCommandBarMessage(
     contextOf(context as Partial<CommandBarContext>),
     m.query as string | undefined,
     m.pages as CommandBarPage[] | undefined,
-    m.dictation as CommandBarDictation | undefined
+    m.dictation as CommandBarDictation | undefined,
+    // A bad item is dropped by itself; it never refuses the show.
+    m.items as CommandBarHostItem[] | undefined
   );
 }
 
@@ -442,4 +609,20 @@ export function parseCommandBarDictated(
   if (m.type !== FRAME_COMMAND_BAR_DICTATED_TYPE) return null;
   const fields = dictatedFieldsOf(m);
   return fields ? { type: FRAME_COMMAND_BAR_DICTATED_TYPE, ...fields } : null;
+}
+
+/**
+ * A frame's item pick, or null: exactly the type and an `id` among the ones
+ * the host sent in its last show (`sentIds`). A frame is stored code the host
+ * does not trust: it can only ever name what it was offered.
+ */
+export function parseCommandBarItem(
+  data: unknown,
+  sentIds: ReadonlySet<string>
+): FrameCommandBarItemMessage | null {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  const m = data as Record<string, unknown>;
+  if (m.type !== FRAME_COMMAND_BAR_ITEM_TYPE) return null;
+  if (typeof m.id !== "string" || !sentIds.has(m.id)) return null;
+  return { type: FRAME_COMMAND_BAR_ITEM_TYPE, id: m.id };
 }

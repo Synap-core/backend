@@ -64,6 +64,7 @@ import {
   EventRepository,
   findWorkspaceIdentityConflict,
   getRequestGrant,
+  FORMER_NAMES_MAX,
   pendingTemplateDataChanges,
   dataChangeConsent,
   runConsentedDataChanges,
@@ -252,6 +253,7 @@ export const PackageApplySchema = z.object({
     .optional(),
   // Workspace fields — passthrough to WorkspaceDefinitionInput
   workspaceName: z.string().optional(),
+  formerWorkspaceNames: z.array(z.string()).max(FORMER_NAMES_MAX).optional(),
   description: z.string().optional(),
   workspaceType: z
     .enum(["personal", "agent", "project", "operational"])

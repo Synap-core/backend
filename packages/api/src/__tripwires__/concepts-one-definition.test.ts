@@ -71,6 +71,10 @@ const ALIGNED: Record<string, string> = {
   Cell: "cell",
   View: "view",
   "Connected app": "application",
+  // The label a person's screen shows for a run of work and for a method. AIs
+  // say session and playbook, the tools' words.
+  Job: "session",
+  Process: "playbook",
 };
 /**
  * The word is the vocabulary's backend-only NOUN for a token no registry kind
@@ -121,10 +125,6 @@ const WORK_KIND: Record<string, string> = {
 };
 /** No registry row carries this word, and why. */
 const NO_ROW: Record<string, string> = {
-  // D1 (founder, 2026-11-16): a playbook is a Process ("Template" now names
-  // only a space template).
-  Process: "derived — resolveTemplateNoun(scope), checked below",
-  Work: "no noun by design; the action is 'Start work'",
   Approvals: "governance rules are not an object kind in the registry",
   "To review":
     "list-header COPY over the `proposal` kind (vocabulary.md: copy is not vocabulary)",
