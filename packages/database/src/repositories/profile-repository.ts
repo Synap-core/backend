@@ -952,6 +952,31 @@ export async function markProfileRetired(
 }
 
 /**
+ * Move a kind out of a space that is being deleted, to `workspaceId` (null = no
+ * space owns it). A workspace-owned row follows its home. Which kinds move, and
+ * where, is decided by `keepKindsUsedElsewhere`.
+ */
+export async function moveProfileHome(
+  db: Pick<PostgresJsDatabase<typeof schema>, "update">,
+  profileId: string,
+  move: { from: string; workspaceId: string | null; scope: ProfileScope }
+): Promise<void> {
+  await db
+    .update(profiles)
+    .set({
+      workspaceId: move.workspaceId,
+      scope: move.scope,
+      ...(move.workspaceId
+        ? {
+            ownerId: drizzleSql`case when ${profiles.ownerKind} = 'workspace' and ${profiles.ownerId} = ${move.from} then ${move.workspaceId} else ${profiles.ownerId} end`,
+          }
+        : {}),
+      updatedAt: new Date(),
+    })
+    .where(eq(profiles.id, profileId));
+}
+
+/**
  * THE ONE write of a profile's `ui_hints.presentation` (a kind's presentation
  * family + media source, declared on its catalog profile — config, not
  * renderer code — and stored in `uiHints` so no migration is needed).

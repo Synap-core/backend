@@ -1677,7 +1677,8 @@ const coreProcedures = {
       // Purge workspace-scoped content (entities/relations/proposals/documents)
       // and delete the workspace row in ONE transaction, owing the facts of
       // what went (`purgeWorkspaceOwingFacts`). Pod-wide rows (workspaceId IS
-      // NULL) are intentionally left untouched.
+      // NULL) are intentionally left untouched, and a kind they or another
+      // space use moves to another space (`keepKindsUsedElsewhere`).
       const { purged, owed } = await purgeWorkspaceOwingFacts({
         workspaceId: input.workspaceId,
         userId: ctx.userId,
