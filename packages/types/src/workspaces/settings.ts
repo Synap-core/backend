@@ -78,11 +78,12 @@ export interface TemplatePackEntry {
   version: string | null;
   installedAt: string;
   /**
-   * Set when the pack was recorded by its FIRST install and no version has been
-   * earned yet (cleared when one is). Tells an install in progress from an old
-   * pack recorded without a version, which an update must hold for consent.
+   * The version being installed for the FIRST time, set when the pack is first
+   * recorded and cleared when a version is earned. Only an apply of that same
+   * version passes as a first install; any other (or an old pack recorded
+   * without a version) is an update and is held for consent.
    */
-  firstInstall?: true;
+  firstInstall?: string;
   /** Present = the extension is switched off on this space. Absent = on. */
   off?: TemplatePackOff | TemplatePackOffUnreadable;
 }

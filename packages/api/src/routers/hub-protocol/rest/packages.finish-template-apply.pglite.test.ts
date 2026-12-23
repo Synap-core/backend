@@ -492,7 +492,7 @@ describe("the ONE finisher writes the stamp and active only on convergence", () 
       // First install: compose recorded the pack (flagged), version pending.
       const a = (await space()).id;
       await record(a, [
-        { slug: "pk", version: "", installedAt: "t0", firstInstall: true },
+        { slug: "pk", version: "", installedAt: "t0", firstInstall: "h-1" },
       ]);
       expect((await finish(a, "h-1", converged)).state).toBe("converged");
       expect((await entry(a, "pk")).version).toBe("h-1");
@@ -500,11 +500,20 @@ describe("the ONE finisher writes the stamp and active only on convergence", () 
       // First install, RESUMED: the first try did not converge, the second does.
       const b = (await space()).id;
       await record(b, [
-        { slug: "pk", version: "", installedAt: "t0", firstInstall: true },
+        { slug: "pk", version: "", installedAt: "t0", firstInstall: "h-1" },
       ]);
       await finish(b, "h-1", notYet);
       expect((await finish(b, "h-1", converged)).state).toBe("converged");
       expect((await entry(b, "pk")).version).toBe("h-1");
+
+      // An ABANDONED first install (h-1), then a newer version (h-2) months
+      // later: the mark names h-1 only, so h-2 is an update and is held.
+      const e = (await space()).id;
+      await record(e, [
+        { slug: "pk", version: "", installedAt: "t0", firstInstall: "h-1" },
+      ]);
+      await finish(e, "h-2", converged);
+      expect((await entry(e, "pk")).version).toBeFalsy();
 
       // An OLD pack recorded without a version is a real update: held.
       const c = (await space()).id;

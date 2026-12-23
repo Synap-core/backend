@@ -264,14 +264,18 @@ export async function composeOntoBaseWorkspace(
         await handBack(
           records
             ? (packs) =>
-                withPack(packs, { slug: overlaySlug }, new Date().toISOString())
+                withPack(
+                  packs,
+                  { slug: overlaySlug, firstInstall: input.overlay?.version },
+                  new Date().toISOString()
+                )
             : undefined
         );
       } else if (records) {
         const written = await upsertPack(
           db,
           composeTargetWorkspaceId,
-          { slug: overlaySlug },
+          { slug: overlaySlug, firstInstall: input.overlay?.version },
           { userId }
         );
         // One switched off while this compose was running.
