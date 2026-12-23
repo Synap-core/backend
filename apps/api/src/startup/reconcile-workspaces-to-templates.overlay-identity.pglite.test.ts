@@ -149,6 +149,7 @@ let attached: string;
 let normal: string;
 let research: string;
 let library: string;
+let plain: string;
 const TAKEN_AWAY = randomUUID();
 
 beforeAll(async () => {
@@ -188,6 +189,16 @@ beforeAll(async () => {
       ])
     ),
   };
+  // Brings a new kind and nothing else: nothing waits for its person.
+  h.templates.plain = {
+    ...template([], "plain_kind", "none"),
+    workspaceDefinition: {
+      workspaceName: "Template",
+      profiles: [
+        { slug: "plain_kind", displayName: "plain_kind", properties: [] },
+      ],
+    },
+  };
   await q(
     `insert into profiles (id, slug, display_name, scope, profile_kind, entity_scope, is_active, ui_hints)
      values ($1, 'taken_away', 'Taken away', 'shared', 'kind', 'pod', true, '{}'::jsonb)`,
@@ -197,6 +208,7 @@ beforeAll(async () => {
   normal = await space("crm", "old-crm");
   research = await space("research", "research");
   library = await space("library", "library");
+  plain = await space("plain", "plain");
   await reconcileWorkspacesToTemplates();
 }, 120_000);
 
@@ -242,10 +254,8 @@ describe("boot pass: a kind that exists is never shared further", () => {
     expect(await spacesWith("taken_away")).toEqual([]);
   });
 
-  it("the version is not recorded for a space that something was left out of", () => {
-    expect(h.stamped).toContain(normal);
-    expect(h.stamped).not.toContain(research);
-    expect(h.stamped).not.toContain(library);
+  it("the version is recorded only where nothing waits and nothing was left out", () => {
+    expect(h.stamped).toEqual([plain]);
   });
 
   it("a kind this start creates reaches every space that declares it, once", async () => {
