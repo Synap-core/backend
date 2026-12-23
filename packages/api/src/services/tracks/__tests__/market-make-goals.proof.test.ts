@@ -11,9 +11,9 @@ import { WORKSPACE_TEMPLATES } from "../../../../../../../synap-app/packages/wor
 
 const catalog = WORKSPACE_TEMPLATES as any;
 const CASES: Array<[string, string, Record<string, unknown>]> = [
-  ["builder-workspace", "Landing page project", { offer: "the bakery's box", outsiders: 4 }],
-  ["builder-workspace", "App or feature project", { feature: "booking" }],
-  ["research-base", "A book's sources", { book: "Bread", questions: 12 }],
+  ["builder-workspace", "Create a landing page", { offer: "the bakery's box", outsiders: 4 }],
+  ["builder-workspace", "Ship an app or a feature", { feature: "booking" }],
+  ["research-base", "Gather a book's sources", { book: "Bread", questions: 12 }],
   ["research-base", "Decide a question", { question: "the oven" }],
 ];
 describe("goal templates start on #2488", () => {
@@ -30,7 +30,7 @@ describe("goal templates start on #2488", () => {
       if (c.check.capability !== "measure.check") continue;
       const m = measureSpecSchema.parse(c.check.params);
       expect(m.params?.trackId).toBe("11111111-1111-4111-8111-111111111111");
-      if (name === "A book's sources") expect(m.threshold).toBe(12);
+      if (name === "Gather a book's sources") expect(m.threshold).toBe(12);
     }
     expect(() => goalContentFromTemplate(pb, {}, "t")).toThrow(/needs an answer/);
   });
