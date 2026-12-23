@@ -94,12 +94,14 @@ describe("a refused option when an update adds it", () => {
   });
 
   it("is today's message when the lookup fails", async () => {
-    h.hint.mockImplementation(() => {
-      throw new Error("read failed");
+    // A throwing stub is recorded by the spy as a failed test, so the lookup
+    // fails by an answer that cannot be read: the same catch in the door.
+    h.hint.mockResolvedValue({
+      get sentence(): string {
+        throw new Error("read failed");
+      },
     });
-    const { status, error } = await call("write").catch((e: unknown) => {
-      throw new Error(`the call itself threw: ${(e as Error).stack}`);
-    });
+    const { status, error } = await call("write");
     expect(status).toBe(400);
     expect(error.message).toBe(PLAIN);
   });
