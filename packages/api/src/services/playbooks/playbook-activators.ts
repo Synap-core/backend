@@ -1185,6 +1185,7 @@ async function applyOnce(input: {
           continue;
         }
         if (input.atStart) {
+          await createRuleGoverned({ userId: input.userId, intent: built.intent, scope: row.meta.scope, sentence: built.sentence, seed } as never);
           outcomes.push(heldAtStart(key, row.id));
           continue;
         }
