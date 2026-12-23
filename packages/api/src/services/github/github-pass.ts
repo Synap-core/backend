@@ -68,6 +68,7 @@ import {
   checkLiveClaimedRun,
   type RunFence,
 } from "../focus-sessions/run-fence.js";
+import { liftSessionBlocks } from "../focus-sessions/session-blocks.js";
 import { recordRunPassReason } from "../focus-sessions/session-runners.js";
 
 const logger = createLogger({ module: "github-pass" });
@@ -256,25 +257,32 @@ export function cpRefusalStatus(
 
 /**
  * The person used the grant's door: their runs' reasons it clears no longer
- * hold (0557). The next pass decides again. Telemetry: never fails the grant.
+ * hold (0557), and their sessions blocked on those codes are unblocked, in one
+ * transaction. The next pass decides again. Never fails the grant.
  */
 async function clearGrantReasons(
   userId: string,
   database: Database
 ): Promise<void> {
   try {
-    await database
-      .update(sessionRunners)
-      .set({ reasonCode: null })
-      .where(
-        and(
-          eq(sessionRunners.userId, userId),
-          inArray(
-            sessionRunners.reasonCode,
-            cannotRunCodesClearedBy(GITHUB_GRANT_DOOR)
+    const codes = cannotRunCodesClearedBy(GITHUB_GRANT_DOOR);
+    const owed = await database.transaction(async (tx) => {
+      await tx
+        .update(sessionRunners)
+        .set({ reasonCode: null })
+        .where(
+          and(
+            eq(sessionRunners.userId, userId),
+            inArray(sessionRunners.reasonCode, codes)
           )
-        )
-      );
+        );
+      return liftSessionBlocks(tx, {
+        ownerId: userId,
+        match: { codes },
+        cause: "door_used",
+      });
+    });
+    if (owed.length > 0) await dispatchOwed(owed);
   } catch (err) {
     logger.warn(
       { err: err instanceof Error ? err.message : "unknown" },
@@ -443,7 +451,11 @@ export async function mintGithubPass(
   } catch (err) {
     if (err instanceof GithubPassError) {
       await recordRunPassReason(
-        { ...run, code: heldCannotRunCode(err.code, err.cpCode) },
+        {
+          ...run,
+          agentUserId: p.agentUserId,
+          code: heldCannotRunCode(err.code, err.cpCode),
+        },
         database
       );
     }
