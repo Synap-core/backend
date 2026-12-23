@@ -17,8 +17,8 @@ import { ConsoleRoleProvider } from "../../../(admin)/components/side-nav-role";
 import { ReceiverBeside } from "../../../_lib/beside/beside-panel";
 import { ReceiverIdentityProvider } from "../../../_lib/receiver-shell";
 import {
-  SURFACE_ANCHOR_HOST_TYPES,
   labelForOpenType,
+  surfaceAnchorOf,
   type ParsedOpen,
 } from "../../open-params";
 import { AttachedSurfaceView } from "../../_views/attached-surface-view";
@@ -108,20 +108,9 @@ function OpenSurfaceBody({
   layer = null,
   print = false,
 }: SurfaceProps) {
-  if (
-    surface &&
-    parsed.status === "host" &&
-    (SURFACE_ANCHOR_HOST_TYPES as readonly string[]).includes(parsed.type)
-  ) {
-    return (
-      <AttachedSurfaceView
-        anchor={{
-          kind: parsed.type as (typeof SURFACE_ANCHOR_HOST_TYPES)[number],
-          id: parsed.id,
-        }}
-        surfaceId={surface}
-      />
-    );
+  const anchor = surface ? surfaceAnchorOf(parsed) : null;
+  if (surface && anchor) {
+    return <AttachedSurfaceView anchor={anchor} surfaceId={surface} />;
   }
   // `?print=1` on a document: its print view, a rung beside the document's
   // page (like an attached surface above), so the switch below keeps ONE

@@ -109,7 +109,8 @@ describe("Normal (the AI preset, called AI — read & propose until 19 Dec 2026)
     ];
     for (const subject of subjects) {
       expect(allows(perms, { subject, action: "delete" }), subject).toBe(
-        subject === "entity"
+        // The two soft deletes (`entity.*.delete`, `document.delete`).
+        subject === "entity" || subject === "document"
       );
       for (const action of GRANT_GATE_ACTIONS)
         expect(allows(perms, { subject, action }), `${subject}.${action}`).toBe(
@@ -145,11 +146,38 @@ describe("the permission wave (19 Dec 2026): it asks instead of being refused", 
   });
 
   it("the latest widening names exactly what this wave added", () => {
+    // 22 Dec 2026 (decision 689e87e9): the personality asks.
     expect(AI_PRESET_WIDENINGS.at(-1)).toEqual([
-      ...AI_MARKET_VERBS,
-      ...Object.keys(AI_PRESET_ALWAYS_ASKS),
+      "personality.create",
+      "personality.update",
     ]);
     expect(AI_PRESET_WIDENINGS[0]).toBe(AI_INSIDE_VERBS);
+  });
+
+  it("a shipped widening never changes: 19 Dec is main's list, literally", () => {
+    // The always-ask acts exactly as origin/main held them on 22 Dec 2026.
+    expect(AI_PRESET_WIDENINGS[1]).toEqual([
+      ...AI_MARKET_VERBS,
+      "app.connect",
+      "channel.bind",
+      "channel.unbind",
+      "channel.create_external",
+      "share.create",
+      "relation.expose",
+      "profile.grant_access",
+      "profile.change_scope",
+      "project_member.create",
+      "workspace_member.add",
+      "workspace_member.remove",
+      "workspace_member.update_role",
+    ]);
+    // Every always-ask act came in through one widening, none twice.
+    const fromWidenings = AI_PRESET_WIDENINGS.slice(1)
+      .flat()
+      .filter((p) => !AI_MARKET_VERBS.includes(p));
+    expect([...fromWidenings].sort()).toEqual(
+      Object.keys(AI_PRESET_ALWAYS_ASKS).sort()
+    );
   });
 });
 

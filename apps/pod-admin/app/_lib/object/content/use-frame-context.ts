@@ -48,6 +48,8 @@ export interface FrameAnchor {
     | "view"
     | "workspace"
     | "project"
+    // A goal: the frame that draws its Home.
+    | "track"
     | EngineFrameAnchorKind;
   id: string;
 }
@@ -80,7 +82,7 @@ export function moduleFrameAnchor(identity: {
 
 /**
  * Whether a frame cannot run without its context: a frame that draws a space,
- * a project or an engine object learns WHAT it draws only from it. A failed
+ * a project, a goal or an engine object learns WHAT it draws only from it. A failed
  * read is then a failed draw (with Retry), never a frame that runs on
  * nothing. Any other frame (an entity, a view, a document: each also named in
  * its init) still runs, and `context()` answers the error.
@@ -90,6 +92,7 @@ export function contextRequired(anchor: FrameAnchor | null): boolean {
   return (
     anchor.kind === "workspace" ||
     anchor.kind === "project" ||
+    anchor.kind === "track" ||
     (ENGINE_FRAME_ANCHOR_KINDS as readonly string[]).includes(anchor.kind)
   );
 }

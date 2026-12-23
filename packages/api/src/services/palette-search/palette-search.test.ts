@@ -15,6 +15,10 @@
  *  - the kind words are taken out of the search ("whiteboards road": the view
  *    filter and the word "road"), and a bare kind browses with `*`;
  *  - explicit kinds skip the finds;
+ *  - counts: a named kind gets its matches after both floors, from the one
+ *    index read (rules out "the engine's total, hidden rows included"); a
+ *    kind not named gets none; a failed or cut-off read leaves `count` out
+ *    (rules out "unread shown as 0");
  *  - the grammar (lane C2): a `status:` / `tag:` filter narrows INSIDE the
  *    index query (rules out "filtered after the floor, a short page") and
  *    the finds, which cannot apply it, are `skipped` (rules out "unfiltered
@@ -374,7 +378,11 @@ describe("the kind words", () => {
   it("a bare kind browses the index with * and scores the rows above the floor; no find", async () => {
     const { d, calls } = deps({
       index: async () => ({
-        results: [hit("f1", "entities", "Anything at all")],
+        results: [
+          hit("f1", "entities", "Anything at all", 100, {
+            entityType: "finding",
+          }),
+        ],
         found: 1,
         searchTimeMs: 1,
       }),
@@ -387,7 +395,10 @@ describe("the kind words", () => {
     });
     expect(calls.find).toHaveLength(0);
     expect(a.rows.map((r) => r.id)).toEqual(["f1"]);
-    expect(a.kinds).toEqual([{ slug: "finding", name: "Findings", score: 1 }]);
+    // The named kind carries its count: the one finding the index matched.
+    expect(a.kinds).toEqual([
+      { slug: "finding", name: "Findings", score: 1, count: 1 },
+    ]);
     expect(a.sources.find((s) => s.source === "find")?.state).toBe("skipped");
   });
 
@@ -641,5 +652,115 @@ describe("the grammar: filters, phrases, exclusions (lane C2)", () => {
     );
     expect(calls.index).toHaveLength(0);
     expect(a.sources.find((s) => s.source === "index")?.state).toBe("skipped");
+  });
+});
+
+describe("a named kind's count", () => {
+  const task = (id: string, title = "Pricing") =>
+    hit(id, "entities", title, 100, { entityType: "task" });
+  const answer = (results: IndexHit[], over = {}) => ({
+    index: async () => ({
+      results,
+      found: results.length,
+      searchTimeMs: 1,
+      ...over,
+    }),
+  });
+  const countsOf = (a: Awaited<ReturnType<typeof paletteSearch>>) =>
+    a.sources.find((s) => s.source === "counts");
+
+  it("counts each named kind past the rows' page, after the database floor and the score floor, in one read", async () => {
+    const results = [
+      task("t1"),
+      task("t2"),
+      task("t3"),
+      task("hidden"),
+      task("junk", "Zebra herd"),
+    ];
+    const { d, calls } = deps({
+      ...answer(results),
+      floor: async (_p, hits) => hits.filter((h2) => h2.id !== "hidden"),
+    });
+    const a = await paletteSearch(
+      P,
+      { query: "tasks findings pricing", limit: 1, scope: space },
+      d
+    );
+    expect(a.kinds.map((k) => [k.slug, k.count])).toEqual([
+      ["task", 3],
+      ["finding", 0],
+    ]);
+    expect(a.rows).toHaveLength(1);
+    expect(calls.index).toHaveLength(1);
+    expect(calls.index[0]!.limit).toBe(250);
+    expect(countsOf(a)).toEqual({ source: "counts", state: "ok" });
+  });
+
+  it("the rows stay those of the unwidened page", async () => {
+    const { d } = deps(
+      answer([task("z1", "Zebra"), task("z2", "Zebra"), task("late")])
+    );
+    const a = await paletteSearch(
+      P,
+      { query: "tasks pricing", limit: 1, scope: space },
+      d
+    );
+    expect(a.rows).toEqual([]);
+    expect(a.kinds[0]!.count).toBe(1);
+  });
+
+  it("a kind only offered by the start of its name gets no count", async () => {
+    const { d, calls } = deps();
+    const a = await paletteSearch(P, { query: "find", scope: space }, d);
+    expect(a.kinds[0]).not.toHaveProperty("count");
+    expect(countsOf(a)).toBeUndefined();
+    expect(calls.index[0]!.limit).toBe(40);
+  });
+
+  it.each([
+    [
+      "the index threw",
+      {
+        index: async () => {
+          throw new Error("typesense down");
+        },
+      },
+    ],
+    [
+      "the records collection was refused",
+      answer([], {
+        failedCollections: [{ collection: "entities", error: "no field" }],
+      }),
+    ],
+    [
+      "the floor threw",
+      {
+        ...answer([task("t1")]),
+        floor: async (): Promise<IndexHit[]> => {
+          throw new Error("db down");
+        },
+      },
+    ],
+  ])("%s: no count, and the counts source is failed", async (_n, over) => {
+    const { d } = deps(over);
+    const a = await paletteSearch(
+      P,
+      { query: "tasks pricing", scope: space },
+      d
+    );
+    expect(a.kinds[0]).not.toHaveProperty("count");
+    expect(countsOf(a)?.state).toBe("failed");
+  });
+
+  it("more matches than the page: no count, counts skipped", async () => {
+    const { d } = deps(answer([task("t1")], { found: 251 }));
+    const a = await paletteSearch(
+      P,
+      { query: "tasks pricing", scope: space },
+      d
+    );
+    expect(a.kinds[0]).not.toHaveProperty("count");
+    expect(countsOf(a)).toEqual({ source: "counts", state: "skipped" });
+    expect(a.rows.map((r) => r.id)).toEqual(["t1"]);
   });
 });

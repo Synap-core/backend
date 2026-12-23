@@ -36,7 +36,10 @@
  */
 
 import { readStageLessons } from "@synap/playbooks";
-import type { ContinuationPacket } from "./continuation-packet.js";
+import type {
+  ContinuationPacket,
+  PacketOptionalSection,
+} from "./continuation-packet.js";
 
 /** The hard cap: the brief, as `JSON.stringify` writes it, is never longer. */
 export const SESSION_BRIEF_MAX_CHARS = 6_000;
@@ -551,6 +554,26 @@ export function fitSessionBrief(input: SessionBrief): SessionBrief {
   return brief;
 }
 
+/**
+ * The optional packet sections {@link projectSessionBrief} reads (the served
+ * goal, the last decision, what was delivered, open room questions, the room
+ * for the hand-off note); the packet reads only these beside the next move's
+ * own reads (which also fill the criteria, pending proposals and work units).
+ * The brief built the whole packet before, about 30 reads, to keep these
+ * (22 Dec 2026: `synap_get_session` was the costliest agent tool while
+ * Postgres was saturated). Keep it equal to what the projection reads
+ * (`session-brief.pglite.test.ts` holds the brief equal to the one built from
+ * every section).
+ */
+export const BRIEF_PACKET_SECTIONS: ReadonlySet<PacketOptionalSection> =
+  new Set<PacketOptionalSection>([
+    "goal",
+    "lastDecision",
+    "alreadyDone",
+    "openRoomQuestions",
+    "room",
+  ]);
+
 type SessionRowLike = Parameters<
   typeof import("./continuation-packet.js").projectContinuationPacket
 >[0];
@@ -558,7 +581,8 @@ type Database = typeof import("@synap/database").db;
 
 /**
  * The brief read of a session row the door already loaded under its floor:
- * the packet WITHOUT the owner's other deploys (as lean), projected. One
+ * the packet WITHOUT the owner's other deploys (as lean) and with only
+ * {@link BRIEF_PACKET_SECTIONS} read, projected. One
  * function for the doors, so they cannot disagree.
  */
 export async function readSessionBrief(
@@ -574,6 +598,7 @@ export async function readSessionBrief(
     userId: ctx.userId,
     roster: ctx.roster,
     ownerDeploys: "own",
+    sections: BRIEF_PACKET_SECTIONS,
   });
   return projectSessionBrief(row, packet);
 }

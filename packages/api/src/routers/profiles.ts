@@ -1848,7 +1848,9 @@ export const profilesRouter = router({
    * picker slice 3) is read by `target: {kind: 'document', id}` instead of
    * `profileSlug`: `document` is also an entity kind's slug, whose
    * bindings and records keep answering under `profileSlug: 'document'`. A
-   * document has no binding, so the answer carries only `attached`.
+   * document has no binding, so the answer carries only `attached`. A
+   * GOAL's Home is read the same way (`target: {kind: 'track', id}`): `track`
+   * is an entity kind's slug too.
    *
    * Spec: synap-app/docs/architecture/profile-renderer.md
    */
@@ -1860,7 +1862,7 @@ export const profilesRouter = router({
           profileSlug: z.string().optional(),
           /**
            * ONE object whose look is an attached surface and no subject kind
-           * (a document): its `detail` look, answered as `attached`. Instead
+           * (a document, a goal): its `detail` look, answered as `attached`. Instead
            * of `profileSlug`.
            */
           target: z
@@ -1902,7 +1904,7 @@ export const profilesRouter = router({
         )
     )
     .query(async ({ input, ctx }) => {
-      // A document's look: its attached `detail` surface, read on the
+      // A document's look, a goal's Home: its attached `detail` surface, read on the
       // caller's floor. No binding, no "Open in" choice: nothing else is read.
       if (input.target) {
         const { readAnchorLooks } =

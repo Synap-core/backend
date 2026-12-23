@@ -245,6 +245,7 @@ async function sessionRow(id: string) {
     metadata: {
       intake?: { door?: string };
       run?: { sourceDocumentIds?: string[] };
+      triage?: Record<string, unknown>;
     };
   }>(
     `select origin, subject_entity_id, workspace_id, metadata from focus_sessions where id = $1`,
@@ -337,6 +338,8 @@ describe("focusSessions.structureAgain — an entity's text through the capture 
     const row = await sessionRow(sessionId);
     expect(row).toMatchObject({ origin: "human", subject_entity_id: id });
     expect(row!.metadata.intake?.door).toBe("capture");
+    // A person's run is never a draft: nothing to stamp.
+    expect(row!.metadata.triage).toBeUndefined();
 
     const docs = await sourceDocs();
     expect(docs).toHaveLength(1);
@@ -381,13 +384,20 @@ describe("focusSessions.structureAgain — an entity's text through the capture 
     expect(h.replays).toHaveLength(1);
   });
 
-  it("an agent caller opens an AGENT run and replays under its attribution (the governed capture path)", async () => {
+  it("an agent caller opens an AGENT run, born open, and replays under its attribution (the governed capture path)", async () => {
     const id = await entity({ title: "Lead", content: "Acme wants a demo" });
     const result = await caller({ agentUserId: AGENT }).structureAgain({
       entityId: id,
     });
     const sessionId = (result as { sessionId: string }).sessionId;
-    expect((await sessionRow(sessionId))!.origin).toBe("agent");
+    const row = (await sessionRow(sessionId))!;
+    expect(row.origin).toBe("agent");
+    // Born open (founder decision 6207d8da): accepted for the person at
+    // birth, so it is in their lists at once, not a draft.
+    expect(row.metadata.triage).toMatchObject({
+      acceptedBy: USER,
+      via: "agent_start",
+    });
     expect(h.opened[0]).toMatchObject({ agentUserId: AGENT });
     expect(h.replays[0]!.who).toMatchObject({ agentUserId: AGENT });
   });

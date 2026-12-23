@@ -52,6 +52,7 @@ import { waits } from "../schema/waits.js";
 import { eventOutbox } from "../schema/event-outbox.js";
 import { writeReceipts } from "../schema/write-receipts.js";
 import { connectionSyncState } from "../schema/connection-sync-state.js";
+import { views } from "../schema/views.js";
 
 /**
  * A single column the runtime requires to exist.
@@ -1107,6 +1108,12 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "session_evaluations",
     column: "evaluator_kind",
     addedBy: "0267_session_criteria_and_evaluations.sql",
+  },
+  // What a grade graded (0571): every evaluation read and write names it.
+  {
+    table: "session_evaluations",
+    column: "criterion",
+    addedBy: "0571_session_evaluations_criterion.sql",
   },
 
   // The ONE tools list of a playbook (0419): every playbook read selects it
@@ -2735,6 +2742,17 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "work_at",
     addedBy: "0550_session_agent_clock.sql",
   },
+  // Needs-you items (0568). Nothing reads or writes it yet.
+  {
+    table: "needs_you_items",
+    column: "attention_key",
+    addedBy: "0568_needs_you_items.sql",
+  },
+  {
+    table: "needs_you_items",
+    column: "cause_key",
+    addedBy: "0569_needs_you_items_cause_key.sql",
+  },
   // Skill and rule versions (0554). Absence means every skills read that
   // selects `revision` and every write to `skills` (its trigger writes the
   // version row) fails (42703 / 42P01).
@@ -4055,6 +4073,11 @@ const REQUIRED_INDEX_TABLES = [
   // Connection sync state (0547): the owner reads (a disconnect's clear, a
   // connection's feed) look rows up by `connection_sync_state_connection_idx`.
   connectionSyncState,
+  // The board of a place (0166, per person for the pod place since 0573):
+  // `views_scoped_surface_uniq_idx` IS "one board per place, one pod board
+  // per person"; the resolver converges a racing second create on it, and
+  // without it two opens of an empty place mint twin boards.
+  views,
 ] as const;
 
 /** Every index declared in the drizzle schema but absent from the live DB. */

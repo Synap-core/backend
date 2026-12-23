@@ -446,6 +446,31 @@ describe("answerCall — checked with the pod's rule, carrying the fingerprint",
     ).toBe(false);
   });
 
+  it("form: a field opens with the value the pod already knows", () => {
+    const s = slot({
+      mode: "form",
+      form: {
+        fields: [
+          { key: "angle", label: "Angle", type: "text", required: true },
+          { key: "takes", label: "Takes", type: "number", initial: 2 },
+          { key: "dry", label: "Dry run", type: "boolean", initial: true },
+        ],
+      },
+    });
+    const view = askView(s).control;
+    if (view.mode !== "form") throw new Error("form");
+    const draft = initialFormDraft(view.fields);
+    expect(draft).toEqual({ angle: "", takes: "2", dry: true });
+    const built = answerCall(s, {
+      type: "form",
+      draft: { ...draft, angle: "calm" },
+    });
+    expect(built.ok && built.call.value).toEqual({
+      type: "form",
+      values: { angle: "calm", takes: 2, dry: true },
+    });
+  });
+
   it("form: field hints first, then the values the pod receives", () => {
     const s = slot(form);
     const view = askView(s).control;

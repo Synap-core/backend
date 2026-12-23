@@ -40,6 +40,19 @@ const TOOL_RUN = {
   parameters: [{ key: "name", label: "Name", value: "web-1" }],
 };
 
+const PERSONALITY = {
+  slug: "release-editor",
+  name: "Release editor",
+  icon: null,
+  description: null,
+  instructions: "Write release notes in plain words.",
+  skills: [],
+  contextRefs: [],
+  toolEmphasis: [],
+  modelTier: null,
+  scope: "person",
+};
+
 /** One real-shaped row per reading kind: a new kind must bring its own. */
 const FIXTURES: Record<ReadingKind, ProposalReadingRow> = {
   statusMove: {
@@ -112,10 +125,56 @@ const FIXTURES: Record<ReadingKind, ProposalReadingRow> = {
       },
     },
   },
+  // An agent's personality ask, as the gate files it (decision 689e87e9):
+  // the request envelope with the fields nested under `data`.
+  personality: {
+    targetType: "personality",
+    targetId: "00000000-0000-4000-8000-0000000000f1",
+    targetName: "Release editor",
+    proposalType: "create",
+    data: {
+      requestId: "00000000-0000-4000-8000-0000000000f2",
+      targetType: "personality",
+      changeType: "create",
+      data: PERSONALITY,
+    },
+  },
 };
 
 /** A kind read under several keys: one real-shaped row per extra key. */
 const KEYED: Record<string, ProposalReadingRow> = {
+  // An edit carries what it held when filed; an archive what it takes away.
+  "personality/update": {
+    ...FIXTURES.personality,
+    proposalType: "update",
+    data: {
+      requestId: "00000000-0000-4000-8000-0000000000f3",
+      targetType: "personality",
+      changeType: "update",
+      data: {
+        id: "00000000-0000-4000-8000-0000000000f1",
+        ...PERSONALITY,
+        instructions: "Shorter notes.",
+        __before: PERSONALITY,
+      },
+    },
+  },
+  "personality/archive": {
+    ...FIXTURES.personality,
+    proposalType: "archive",
+    data: {
+      requestId: "00000000-0000-4000-8000-0000000000f4",
+      targetType: "personality",
+      changeType: "archive",
+      data: {
+        id: "00000000-0000-4000-8000-0000000000f1",
+        slug: "release-editor",
+        scope: "person",
+        name: "Release editor",
+        __before: PERSONALITY,
+      },
+    },
+  },
   // A computer's ask that an agent already working on it also wear a role
   // (0530): the role it is given, read as a duty.
   "agent/wear_role": {

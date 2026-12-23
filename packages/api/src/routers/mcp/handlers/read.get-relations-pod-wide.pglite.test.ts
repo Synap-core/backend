@@ -194,9 +194,9 @@ beforeAll(async () => {
   }
   await q(
     `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type, source_kind, target_kind, created_at)
-     values ($1,$2,$3,$4,$5,'relates_to','entity','entity',now()),
+     values ($1,$2,$3,$4,$5,'supports','entity','entity',now()),
             ($6,$2,$7,$8,$4,'relates_to','entity','entity',now()),
-            ($9,$2,null,$4,$10,'relates_to','entity','entity',now())`,
+            ($9,$2,null,$4,$10,'answers','entity','entity',now())`,
     [randomUUID(), U, W1, PE, X1, randomUUID(), W2, X2, randomUUID(), X3]
   );
 }, 120_000);
@@ -210,6 +210,58 @@ describe("synap_get_relations — a pod-wide entity", () => {
     const viaGraph = await graphEntityIds(U);
     expect(viaGraph).toEqual([X1, X2, X3].sort());
     expect(await relatedIds(U)).toEqual(viaGraph);
+  });
+
+  it("returns each edge WITH its type, not only who is linked (typed edges)", async () => {
+    const payload = payloadOf(
+      await readHandlers.synap_get_relations!(
+        ctxFor(U, "synap_get_relations", { entityId: PE })
+      )
+    );
+    const edges = (
+      (payload.relations ?? []) as Array<{
+        type: string;
+        sourceEntityId: string;
+        targetEntityId: string;
+      }>
+    )
+      .map((r) => `${r.sourceEntityId}>${r.targetEntityId}:${r.type}`)
+      .sort();
+    expect(edges).toEqual(
+      [
+        `${PE}>${X1}:supports`,
+        `${X2}>${PE}:relates_to`,
+        `${PE}>${X3}:answers`,
+      ].sort()
+    );
+  });
+
+  it("the typed edges do not widen the floor either: an outsider gets none", async () => {
+    const payload = payloadOf(
+      await readHandlers.synap_get_relations!(
+        ctxFor(O, "synap_get_relations", { entityId: PE })
+      )
+    );
+    expect(payload.relations).toEqual([]);
+  });
+
+  it("an explicit workspaceId narrows the typed edges too", async () => {
+    const payload = payloadOf(
+      await readHandlers.synap_get_relations!(
+        ctxFor(U, "synap_get_relations", { entityId: PE, workspaceId: W1 })
+      )
+    );
+    const edges = (payload.relations ?? []) as Array<{
+      type: string;
+      targetEntityId: string;
+    }>;
+    const typed = edges.map((r) => `${r.targetEntityId}:${r.type}`);
+    // W1's own edge, typed; the pod-wide edge rides the lens (as its
+    // neighbour does); W2's edge never does.
+    expect(typed).toContain(`${X1}:supports`);
+    expect(typed).toContain(`${X3}:answers`);
+    expect(typed).not.toContain(`${PE}:relates_to`);
+    expect(edges).toHaveLength(2);
   });
 
   it("does not widen the floor: an outsider sees none of its edges", async () => {

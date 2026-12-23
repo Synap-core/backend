@@ -348,6 +348,16 @@ describe("composite create_view types", () => {
     }
   });
 
+  it("a plan may file a graph and a timeline, as synap_create_view can", async () => {
+    const { COMPOSITE_VIEW_TYPES, AGENT_CREATABLE_VIEW_DEFINITIONS } =
+      await import("./views.js");
+    const creatable = AGENT_CREATABLE_VIEW_DEFINITIONS.map((d) => d.key);
+    for (const t of ["graph", "timeline"] as const) {
+      expect(creatable, t).toContain(t);
+      expect(COMPOSITE_VIEW_TYPES, t).toContain(t);
+    }
+  });
+
   it("is the same list @synap-core/types/proposals exports", async () => {
     const views = await import("./views.js");
     const proposals = await import("../proposals/index.js");

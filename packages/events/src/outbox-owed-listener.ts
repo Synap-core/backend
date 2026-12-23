@@ -22,6 +22,7 @@
  * listener, utils/session-changed-listener.ts, whose seam this reuses), and the heartbeat re-establishes a LISTEN postgres.js dropped.
  */
 import { createLogger } from "@synap-core/core";
+import { windowMs } from "@synap-core/types/time";
 import { dispatchFreshOwedEvents } from "./owed-events.js";
 import {
   listenWithHeartbeat,
@@ -60,7 +61,7 @@ export async function startOutboxOwedListener(
   opts: OutboxOwedListenerOptions = {}
 ): Promise<{ stop: () => Promise<void>; drainNow: () => Promise<void> }> {
   const source = opts.source ?? postgresSource;
-  const debounceMs = opts.debounceMs ?? 50;
+  const debounceMs = opts.debounceMs ?? windowMs("notifyDebounce");
   const batchSize = opts.batchSize ?? 50;
   const drainFn = opts.drain ?? dispatchFreshOwedEvents;
 

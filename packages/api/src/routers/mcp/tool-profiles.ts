@@ -60,7 +60,7 @@ export const TOOL_GROUP_PURPOSES: Readonly<Record<ToolGroup, string>> = {
   governance: "proposals and trust rules",
   schema: "kinds, roles and who may see them",
   spaces: "spaces, projects and focus",
-  tracks: "goals (tracks): multi-stage work over time",
+  tracks: "goals (tracks): what must become true, and its checks",
   build: "views, cells, playbooks and skills",
   capabilities: "connected services, verbs and automations",
 };

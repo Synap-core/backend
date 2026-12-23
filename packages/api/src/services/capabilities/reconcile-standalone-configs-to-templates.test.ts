@@ -34,10 +34,12 @@ const { state, dbMock, lookupCatalogEntry, viewUpdate, skillUpdate } =
     const state: {
       viewRows: Row[];
       skillRows: Row[];
+      automationRows: Row[];
       updateCalls: Row[];
     } = {
       viewRows: [],
       skillRows: [],
+      automationRows: [],
       updateCalls: [],
     };
 
@@ -59,7 +61,8 @@ const { state, dbMock, lookupCatalogEntry, viewUpdate, skillUpdate } =
     ): Row[] {
       if (table === s.views) return state.viewRows;
       if (table === s.skills) return state.skillRows;
-      return []; // automations tables are empty in these tests
+      if (table === s.automations) return state.automationRows;
+      return [];
     }
 
     const dbMock = {
@@ -121,6 +124,17 @@ vi.mock("./marketplace-install.js", () => ({
 vi.mock("../../routers/skills.js", () => ({
   skillsRouter: {
     createCaller: () => ({ update: (input: Row) => skillUpdate(input) }),
+  },
+}));
+
+vi.mock("../../routers/automations.js", () => ({
+  automationsRouter: {
+    createCaller: () => ({
+      update: async (input: Row) => {
+        state.updateCalls.push(input);
+        return {};
+      },
+    }),
   },
 }));
 
@@ -553,5 +567,136 @@ describe("reconcileStandaloneConfigsToTemplates", () => {
     });
     expect(none.checked).toBe(0);
     expect(lookupCatalogEntry).not.toHaveBeenCalled();
+  });
+});
+
+describe("a standalone automation at a pod start", () => {
+  const FLOW = { nodes: [], edges: [] };
+  const base = { description: "old", flowDefinition: FLOW };
+  const row = (over: Row): Row => ({
+    id: "a1",
+    name: "Nightly",
+    createdBy: "u1",
+    workspaceId: "w1",
+    status: "active",
+    ...base,
+    metadata: { marketSource: marketSource(base) },
+    ...over,
+  });
+  const pass = async (source: "automatic" | "person", over: Row) => {
+    state.automationRows = [row(over)];
+    lookupCatalogEntry.mockResolvedValue({
+      source: "https://cp.example",
+      version: "1.1.0",
+      definition: {
+        automations: [
+          { name: "Nightly", description: "new", flowDefinition: FLOW },
+        ],
+      },
+    });
+    const { reconcileStandaloneConfigsToTemplates } =
+      await import("./reconcile-standalone-configs-to-templates.js");
+    return reconcileStandaloneConfigsToTemplates({ receipt: { source } });
+  };
+  const MINE = { flowDefinition: { nodes: [{ id: "mine" }], edges: [] } };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    state.viewRows = [];
+    state.skillRows = [];
+    state.updateCalls.length = 0;
+  });
+
+  it("one nobody touched is updated", async () => {
+    await pass("automatic", {});
+    expect(state.updateCalls[0]).toMatchObject({ description: "new" });
+  });
+
+  it.each([
+    ["edited", MINE],
+    ["paused", { status: "paused" }],
+  ])(
+    "one a person %s is left whole, and the change waits",
+    async (_w, over) => {
+      const report = await pass("automatic", over);
+      expect(state.updateCalls).toEqual([]);
+      expect(report.updated).toEqual([]);
+      expect(report.skipped[0]!.reason).toContain("held for a person");
+    }
+  );
+
+  /** One installed definition, and the row the pod stored for it. */
+  const stored = (defined: Row, live: Row) => ({
+    ...live,
+    metadata: { marketSource: marketSource({ ...base, ...defined }) },
+  });
+  const node = (type: string, data: Row) => ({
+    nodes: [{ id: "n", type, data }],
+    edges: [],
+  });
+  const HOOK = { webhookSource: { name: "GitHub" } };
+  it.each([
+    [
+      "a cron's zone",
+      { triggerConfig: { expression: "0 9 * * *" } },
+      { triggerConfig: { expression: "0 9 * * *", timezone: "Asia/Kolkata" } },
+    ],
+    [
+      "the webhook source it declares, bound",
+      { triggerConfig: HOOK },
+      { triggerConfig: { ...HOOK, webhookSubscriptionId: "src-1" } },
+    ],
+    [
+      "a skill's id from its name",
+      { flowDefinition: node("skill", { skillName: "Digest" }) },
+      {
+        flowDefinition: node("skill", { skillName: "Digest", skillId: "s-1" }),
+      },
+    ],
+    [
+      "a playbook's id from its name",
+      { flowDefinition: node("playbook_run", { playbookName: "Triage" }) },
+      {
+        flowDefinition: node("playbook_run", {
+          playbookName: "Triage",
+          playbookId: "p-1",
+        }),
+      },
+    ],
+  ])("what the pod added itself is no edit: %s", async (_w, defined, live) => {
+    await pass("automatic", stored(defined, live));
+    expect(state.updateCalls[0]).toMatchObject({ description: "new" });
+  });
+
+  it.each([
+    [
+      "another schedule",
+      { triggerConfig: { expression: "0 9 * * *" } },
+      { triggerConfig: { expression: "0 18 * * *", timezone: "UTC" } },
+    ],
+    [
+      "a source bound by hand, none declared",
+      { triggerConfig: {} },
+      { triggerConfig: { webhookSubscriptionId: "src-1" } },
+    ],
+    [
+      "another skill",
+      { flowDefinition: node("skill", { skillName: "Digest" }) },
+      { flowDefinition: node("skill", { skillName: "Mine", skillId: "s-2" }) },
+    ],
+  ])(
+    "beside it, a person's edit still holds: %s",
+    async (_w, defined, live) => {
+      await pass("automatic", stored(defined, live));
+      expect(state.updateCalls).toEqual([]);
+    }
+  );
+
+  it("the person's own pass still lands what they did not edit", async () => {
+    await pass("person", MINE);
+    expect(state.updateCalls[0]).toMatchObject({
+      description: "new",
+      ...MINE,
+    });
   });
 });

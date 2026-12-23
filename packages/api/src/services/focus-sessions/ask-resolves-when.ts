@@ -18,7 +18,8 @@
  *  4. WHOSE: a question closes only on the asker's owner's own things. An
  *     `answer:` or a session / slot move names a session of the owner's; a
  *     `proposal:` one filed under a session of the owner's (the evaluator
- *     reads it the same way, `proposalWaitMet`). Refused otherwise
+ *     reads it the same way, `proposalWaitMet`); a `template:` a space the
+ *     owner is a member of. Refused otherwise
  *     (`resolves_when_not_yours`). LIMIT, said: an entity, track or run move
  *     is not checked for ownership here (the move read is not scoped either).
  *  5. ALREADY HAPPENED (the birth policy): judged with the SAME read and rule
@@ -58,6 +59,7 @@ import {
 import { isUuid } from "@synap-core/types/property-render";
 import { parseWaitUntil, waitUntilOf } from "@synap-core/types/waits";
 import { isDeepStrictEqual } from "node:util";
+import { getWorkspaceRole } from "../../utils/workspace-role.js";
 import { nameOfAwaited, ownerWords } from "./close-ask.js";
 import { normalizeExpectedLabel } from "./expected-label.js";
 import type { AskLifeStamp } from "./update-session.js";
@@ -136,6 +138,11 @@ async function notYours(
   if (target.kind === "wait" && target.ref.kind === "proposal") {
     const mine = await ownersProposalIds(ownerId, [target.ref.proposalId]);
     return mine.size === 1 ? null : refusal("a proposal");
+  }
+  if (target.kind === "template") {
+    return (await getWorkspaceRole(ownerId, target.workspaceId))
+      ? null
+      : "resolvesWhen names a space the person is not a member of (resolves_when_not_yours).";
   }
   if (target.kind === "subject") {
     const sessionId =

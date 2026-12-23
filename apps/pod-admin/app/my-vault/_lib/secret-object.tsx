@@ -251,7 +251,6 @@ export function SecretObject({
           ...(data.url
             ? [{ label: t("fact.address"), value: data.url, mono: true }]
             : []),
-          { label: t("fact.id"), value: data.id, mono: true },
         ],
         railLabel: t("activity.title"),
         rail: (
@@ -343,6 +342,7 @@ export function SecretObject({
             </SectionCard>
           </>
         ),
+        advanced: { ids: [{ label: t("fact.id"), value: data.id }] },
         danger,
       })}
 

@@ -13,7 +13,11 @@
  *   4. the workflow can never pass for CI: not named CI, no job named like
  *      a required check, no workflow_run listener wakes on it, ci.yml keeps
  *      no `labeled` trigger, drafts from this repository only, read-only,
- *      no PR comment, a timeout and a per-PR cancelling group on every job.
+ *      no PR comment, a timeout and a per-PR cancelling group on every job;
+ *   5. no pod secret where PR code runs: no workflow triggered by
+ *      `pull_request` names SYNAP_OBS_KEY or SYNAP_POD_URL, and the red
+ *      verdict is posted by draft-tests-post.yml (workflow_run, the default
+ *      branch's script only, the verdict file read as untrusted data).
  * NOT COVERED: GitHub's own evaluation of the `if:` and `concurrency`
  * expressions (read as text here; proven by the runs of backend#2111, the PR
  * that added this file), and the run time of the early job (17 min on its
@@ -47,6 +51,8 @@ import { discoverTripwires } from "../tripwire-discovery.mjs";
 const REPO = fileURLToPath(new URL("../..", import.meta.url));
 const read = (p: string) => readFileSync(join(REPO, p), "utf8");
 const WF = read(".github/workflows/draft-tests.yml");
+const POST = read(".github/workflows/draft-tests-post.yml");
+const WORKFLOWS = join(REPO, ".github/workflows");
 const CI = read(".github/workflows/ci.yml");
 
 // A workflow's jobs, split at two-space indent (as ci-changes.tripwire reads ci.yml).
@@ -256,19 +262,23 @@ describe("4. the workflow can never pass for CI", () => {
     }
   });
 
-  it("no workflow_run listener wakes on it (the merge bot, pod observations, red-main, docker-publish)", () => {
-    const dir = join(REPO, ".github/workflows");
-    const listened = readdirSync(dir)
+  it("no workflow_run listener but draft-tests-post.yml wakes on it (the merge bot, pod observations, red-main, docker-publish)", () => {
+    const listeners = readdirSync(WORKFLOWS)
       .filter((f) => /\.ya?ml$/.test(f))
-      .flatMap((f) =>
-        [
-          ...readFileSync(join(dir, f), "utf8").matchAll(
+      .map((f) => ({
+        f,
+        names: [
+          ...readFileSync(join(WORKFLOWS, f), "utf8").matchAll(
             /^ {4}workflows: \[([^\]]*)\]/gm
           ),
-        ].flatMap((m) => m[1].split(",").map((s) => s.trim().replace(/"/g, "")))
-      );
-    expect(listened).toContain("CI");
-    expect(listened).not.toContain("Draft tests");
+        ].flatMap((m) =>
+          m[1].split(",").map((s) => s.trim().replace(/"/g, ""))
+        ),
+      }));
+    expect(listeners.flatMap((l) => l.names)).toContain("CI");
+    expect(
+      listeners.filter((l) => l.names.includes("Draft tests")).map((l) => l.f)
+    ).toEqual(["draft-tests-post.yml"]);
   });
 
   it("only pull_request, never ready_for_review; ci.yml keeps no `labeled`", () => {
@@ -313,33 +323,25 @@ describe("4. the workflow can never pass for CI", () => {
     expect(WF).not.toMatch(/: write\b/);
     expect(WF).not.toMatch(/gh (pr|issue) comment|\/comments\b|createComment/);
     const secrets = [...WF.matchAll(/secrets\.([A-Z_]+)/g)].map((m) => m[1]);
-    // The two pod secrets are the early job's last step only (pinned below).
+    // No pod secret: every job here runs the PR branch's code (section 5).
     expect([...new Set(secrets)].sort()).toEqual([
       "CROSS_REPO_TOKEN",
-      "SYNAP_OBS_KEY",
-      "SYNAP_POD_URL",
       "SYNAP_READER_APP_KEY",
     ]);
     expect(WF).not.toContain("github.token");
   });
 
-  it("a red verdict is posted by ONE last, optional, non-failing step", () => {
+  it("the early job's last step keeps the verdict file as an artifact, and holds no secret", () => {
     const early = JOBS.find((j) => j.id === "early-tripwires")?.block ?? "";
     const steps = early.split(/\n(?= {6}- name: )/);
-    const post = steps[steps.length - 1];
-    expect(post).toContain("continue-on-error: true");
-    expect(post).toContain(
-      "if: ${{ !cancelled() && vars.SYNAP_EARLY_TRIPWIRE_POST != 'off' }}"
-    );
-    expect(post).toContain("SYNAP_POD_URL: ${{ secrets.SYNAP_POD_URL }}");
-    expect(post).toContain("SYNAP_OBS_KEY: ${{ secrets.SYNAP_OBS_KEY }}");
-    expect(post).toContain(
-      'node scripts/pod-observation.mjs early --input="$RUNNER_TEMP/early/post.json"'
-    );
-    // The report step writes what it reads; the pod secrets reach no other step.
+    const keep = steps[steps.length - 1];
+    expect(keep).toContain("if: ${{ !cancelled() }}");
+    expect(keep).toMatch(/uses: actions\/upload-artifact@[0-9a-f]{40} /);
+    expect(keep).toContain("name: early-tripwires-verdict");
+    expect(keep).toContain("path: ${{ runner.temp }}/early/post.json");
+    expect(keep).not.toContain("secrets.");
     expect(early).toContain('--post-out="$RUNNER_TEMP/early/post.json"');
-    expect(early.match(/secrets\.SYNAP_(POD_URL|OBS_KEY)/g)).toHaveLength(2);
-    expect(early).not.toContain("github.token");
+    expect(early).not.toContain("pod-observation.mjs");
   });
 
   it("the early job never fails on the verdict (shadow)", () => {
@@ -351,5 +353,137 @@ describe("4. the workflow can never pass for CI", () => {
     expect(early).toMatch(
       /echo "exit=\$\{PIPESTATUS\[0\]\}" >> "\$GITHUB_OUTPUT"\n\s+exit 0\n/
     );
+  });
+});
+
+// The `on:` block of a workflow: from `on:` to the next top-level key.
+const onBlock = (text: string) => {
+  const from = text.search(/^on:/m);
+  if (from === -1) return "";
+  const rest = text.slice(from + 3);
+  const end = rest.search(/^[A-Za-z_-]+:/m);
+  return `on:${end === -1 ? rest : rest.slice(0, end)}`;
+};
+// Triggered by `pull_request` (not `pull_request_target`), in any YAML form.
+const onPullRequest = (text: string) =>
+  /(^ {2}pull_request:|^on:\s*pull_request\s*$|^on:\s*\[[^\]]*\bpull_request\b(?!_target))/m.test(
+    onBlock(text).replace(/^\s*#.*$/gm, "")
+  );
+
+describe("5. no pod secret where PR code runs", () => {
+  it("reads the trigger forms", () => {
+    expect(onPullRequest("on:\n  pull_request:\n    types: [opened]\n")).toBe(
+      true
+    );
+    expect(onPullRequest("on: pull_request\n")).toBe(true);
+    expect(onPullRequest("on: [push, pull_request]\n")).toBe(true);
+    expect(onPullRequest("on:\n  pull_request_target:\n")).toBe(false);
+    expect(onPullRequest("on: [pull_request_target]\n")).toBe(false);
+    expect(onPullRequest("on:\n  # pull_request:\n  push:\n")).toBe(false);
+    expect(onPullRequest(WF)).toBe(true);
+  });
+
+  it("no workflow triggered by pull_request names SYNAP_OBS_KEY or SYNAP_POD_URL", () => {
+    // A pull_request run executes the PR branch's workflow file, install
+    // hooks, scripts and tests: any secret there is readable by whoever can
+    // push a branch, and SYNAP_OBS_KEY posts any dev.* / ci.* fact at `keyed`
+    // trust (6055d7dd9f; pod-observations.yml #2282). Post from a
+    // workflow_run workflow that runs main's script.
+    const prWorkflows = readdirSync(WORKFLOWS)
+      .filter((f) => /\.ya?ml$/.test(f))
+      .map((f) => ({ f, text: readFileSync(join(WORKFLOWS, f), "utf8") }))
+      .filter((w) => onPullRequest(w.text));
+    expect(prWorkflows.map((w) => w.f)).toContain("draft-tests.yml");
+    for (const w of prWorkflows)
+      expect(w.text, w.f).not.toMatch(/secrets\.SYNAP_(OBS_KEY|POD_URL)\b/);
+  });
+
+  it("no workflow uses pull_request_target: GitHub refuses it on this repository", () => {
+    // depends-on.yml's header: every such run ended in startup_failure from
+    // 2 Dec; pod-observations.yml's PR events did too (200 of 200, #2282).
+    // A PR event goes through a no-secret pull_request workflow whose
+    // finished run a workflow_run workflow reads (pr-events.yml).
+    const files = readdirSync(WORKFLOWS).filter((f) => /\.ya?ml$/.test(f));
+    expect(files).toContain("pr-events.yml");
+    for (const f of files) {
+      const on = onBlock(readFileSync(join(WORKFLOWS, f), "utf8")).replace(
+        /^\s*#.*$/gm,
+        ""
+      );
+      expect(on, f).not.toMatch(/\bpull_request_target\b/);
+    }
+  });
+
+  it("pr-events.yml: on pull_request, so no secret, no checkout, no code", () => {
+    const pe = read(".github/workflows/pr-events.yml");
+    expect(onPullRequest(pe)).toBe(true);
+    const code = pe.replace(/^\s*#.*$/gm, "");
+    expect(code).toMatch(/^permissions: \{\}$/m);
+    expect(code).not.toMatch(/secrets\.|github\.token|uses:/);
+  });
+
+  it("draft-tests-post.yml: workflow_run of Draft tests only, the default branch's script only", () => {
+    expect(onBlock(POST)).toMatch(
+      /^on:\n {2}workflow_run:\n {4}workflows: \["Draft tests"\]\n {4}types: \[completed\]\n/
+    );
+    expect(onBlock(POST)).not.toMatch(/^ {2}(?!workflow_run:)[a-z_]+:/m);
+    expect(POST).toMatch(
+      /^permissions:\n {2}contents: read\n(?:\s*#.*\n)*\s*pull-requests: read\n(?:\s*#.*\n)*\s*actions: read\n\n/m
+    );
+    expect(POST).not.toMatch(/: write\b/);
+    const code = POST.replace(/^\s*#.*$/gm, "");
+    // The only checkout: main's copy of the script, no credentials kept.
+    expect(code.match(/uses: actions\/checkout@/g)).toHaveLength(1);
+    expect(code).toContain(
+      "ref: ${{ github.event.repository.default_branch }}\n"
+    );
+    expect(code).toContain("sparse-checkout: scripts/pod-observation.mjs\n");
+    expect(code).toContain("persist-credentials: false");
+    // Never the PR's code: no head sha/ref, no PR ref, no install, no build.
+    // The head branch only names the concurrency group.
+    expect(code.match(/^\s+ref: /gm)).toHaveLength(1);
+    expect(code).not.toMatch(/head_sha|head\.(sha|ref)\b|refs\/pull\//);
+    expect(code.match(/head_branch/g)).toHaveLength(1);
+    expect(code).toContain(
+      "group: draft-tests-post-${{ github.event.workflow_run.head_branch }}\n"
+    );
+    expect(code).not.toMatch(/\b(pnpm|npm|npx|yarn)\b|monorepo-setup/);
+    // GitHub's facts gate the job: a pull_request run from this repository.
+    expect(code).toContain("github.event.workflow_run.event == 'pull_request'");
+    expect(code).toContain(
+      "github.event.workflow_run.head_repository.full_name == github.repository"
+    );
+    expect(code).toContain("vars.SYNAP_EARLY_TRIPWIRE_POST != 'off'");
+  });
+
+  it("draft-tests-post.yml: the pod secrets reach only the post step, after the verdict is downloaded as data", () => {
+    const steps = POST.slice(POST.indexOf("    steps:\n")).split(
+      /\n(?= {6}- (?:name|uses): )/
+    );
+    const download = steps.findIndex((st) =>
+      st.includes("uses: actions/download-artifact@")
+    );
+    const post = steps.findIndex((st) =>
+      st.includes("node scripts/pod-observation.mjs early")
+    );
+    expect(download).toBeGreaterThan(0);
+    expect(post).toBe(steps.length - 1);
+    expect(steps[download]).toContain("name: early-tripwires-verdict");
+    expect(steps[download]).toContain(
+      "run-id: ${{ github.event.workflow_run.id }}"
+    );
+    expect(steps[download]).toContain(
+      "path: ${{ runner.temp }}/early-untrusted"
+    );
+    expect(steps[post]).toContain(
+      'node scripts/pod-observation.mjs early --input="$RUNNER_TEMP/early-untrusted/post.json"'
+    );
+    expect(steps[post]).toContain(
+      "SYNAP_OBS_KEY: ${{ secrets.SYNAP_OBS_KEY }}"
+    );
+    expect(POST.match(/secrets\.SYNAP_(POD_URL|OBS_KEY)/g)).toHaveLength(2);
+    // No untrusted event value is ever expanded into a `run:` line.
+    for (const st of steps)
+      expect(/^ {8}run: .*\$\{\{/m.test(st), st).toBe(false);
   });
 });

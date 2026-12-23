@@ -56,6 +56,7 @@ import { revisedDocumentData } from "../../proposal/[id]/document-hunks-model";
 import { REQUEST_CATALOGS } from "./copy";
 import { DisclosedMark } from "./disclosed-mark";
 import { RefuseSheet, RefuseTrigger } from "./refuse-sheet";
+import { isReleaseAsk } from "../object/time/release-ask";
 
 /** Where the bar stands: its verbs, Approve's named confirm, or the Reject sheet. */
 export type DecisionStep = "verbs" | "confirming" | "rejecting";
@@ -102,7 +103,13 @@ export function DecisionBar({
    * The request names its own two verbs (a document release asks "Release"
    * / "Not now"): the same approve and the same Refuse, worded for it.
    */
-  verbs?: { approve: string; reject: string } | null;
+  verbs?: {
+    approve: string;
+    /** Absent: Reject keeps its own word (an import words only Approve). */
+    reject?: string;
+    /** Why the reader cannot approve (the verb waits, Refuse stays). */
+    blocked?: string | null;
+  } | null;
   /**
    * A document edit decided change by change on the document
    * (`useDocumentHunks`): Approve says "Approve all", Reject "Reject all",
@@ -411,10 +418,12 @@ export function DecisionBar({
   // A floor routed it: no rule can skip it, so "Always approve" is not
   // offered; its sentence says why (design c38564eb §3).
   const refused = mayRule && plainish ? alwaysRefused(p) : null;
+  // A release is a person's call each time (`isReleaseAsk`): never "always".
   const mayAlways =
     mayRule &&
     plainish &&
     !refused &&
+    !isReleaseAsk(p) &&
     !pageOnlyReasonActs(proposalPageOnlyReason(p));
   // "Never" narrows, so it stays beside a change that acts on its own.
   const mayNever = mayRule && plainish;
@@ -455,8 +464,16 @@ export function DecisionBar({
                 <Check size={16} className="rq-lead hidden sm:block" />
               }
               isLoading={decision.approving && !partPressed}
-              isDisabled={busy || waiting || setupBlock !== null}
-              aria-describedby={setupBlock ? "review-setup-block" : undefined}
+              isDisabled={
+                busy || waiting || setupBlock !== null || !!verbs?.blocked
+              }
+              aria-describedby={
+                setupBlock
+                  ? "review-setup-block"
+                  : verbs?.blocked
+                    ? "review-verbs-blocked"
+                    : undefined
+              }
               onPress={() =>
                 approvePressAct(undo) === "confirm"
                   ? setStep("confirming")
@@ -540,6 +557,15 @@ export function DecisionBar({
           {alwaysApproveT()("sheet.refused", { sentence: refused.sentence })}
         </span>
       ) : null}
+      {verbs?.blocked && (
+        <span
+          id="review-verbs-blocked"
+          data-verbs-blocked=""
+          className="text-[12.5px] text-foreground/80"
+        >
+          {verbs.blocked}
+        </span>
+      )}
       {waiting && (
         <span className="text-[12px] text-foreground/70">
           {t("decide.pickFirst")}

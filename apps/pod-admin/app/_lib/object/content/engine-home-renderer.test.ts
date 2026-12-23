@@ -261,6 +261,17 @@ describe("a scope's Home: what is bound, never a default", () => {
       workspaceId: SPACE,
       subjectId: SPACE,
     });
+    // A goal's is read by target: `track` is an entity kind's slug too.
+    expect(
+      effectiveRenderersInput(
+        { kind: "home", of: "track", id: PROJECT },
+        { workspaceId: SPACE }
+      )
+    ).toEqual({
+      target: { kind: "track", id: PROJECT },
+      contentKind: "entity-detail",
+      workspaceId: null,
+    });
     expect(
       effectiveRenderersInput(projectHome, { workspaceId: null })
     ).toMatchObject({ profileSlug: "project", subjectId: PROJECT });

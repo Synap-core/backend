@@ -375,13 +375,15 @@ export function parseHoldMovesRef(
  * What an `until` NAMES, parsed (Waits plan W1, the one grammar): a calendar
  * moment (`date`: the text after `date:`, or a hold's `until.date`), a fact a
  * producer posts (`fact`: `pr:` / `main:` / `job:` / `ai:`), a wait on the
- * person (`wait`: `answer:` / `proposal:`), or another thing's move
+ * person (`wait`: `answer:` / `proposal:`), a space current with its template
+ * (`template`, a question's and a Wait's only), or another thing's move
  * (`subject`). A question's `resolvesWhen` and a Wait's `until` read the same
  * shape (`parseWaitUntil`, `@synap-core/types/waits`).
  */
 export type UntilTarget =
   | { kind: "date"; at: string }
   | { kind: "moot"; proposalId: string }
+  | { kind: "template"; workspaceId: string }
   | { kind: "fact"; ref: HoldDevRef; to: string | null }
   | { kind: "wait"; ref: HoldWaitRef }
   | {
@@ -402,6 +404,8 @@ export function classifyUntilMoves(
 ): Exclude<UntilTarget, { kind: "date" }> | null {
   const moot = parseMootRef(moves);
   if (moot) return moot;
+  const template = parseTemplateRef(moves);
+  if (template) return template;
   const fact = parseHoldDevRef(moves);
   if (fact) return { kind: "fact", ref: fact, to: to ?? null };
   const wait = parseHoldWaitRef(moves);
@@ -427,6 +431,25 @@ export function parseMootRef(
   return isUuid(id) ? { kind: "moot", proposalId: id.toLowerCase() } : null;
 }
 
+/** The prefix of a space's own condition: it is current with its template. */
+export const UNTIL_TEMPLATE_PREFIX = "template:";
+
+/**
+ * `template:<workspace id>`: that space is up to date with its template and
+ * the packs on it (template health). A STATE the pod reads now, like
+ * `ai:available`, not a fact a producer posts. A Wait's door and a question's
+ * `resolvesWhen` take it (`UntilProblemOptions.templateRef`), never a hold.
+ */
+export function parseTemplateRef(
+  ref: string
+): { kind: "template"; workspaceId: string } | null {
+  if (!ref.startsWith(UNTIL_TEMPLATE_PREFIX)) return null;
+  const id = ref.slice(UNTIL_TEMPLATE_PREFIX.length).trim();
+  return isUuid(id)
+    ? { kind: "template", workspaceId: id.toLowerCase() }
+    : null;
+}
+
 /** THE ONE SPELLING of a `moves` ref (ids and repos lowercased where the ref says so). */
 export function untilMovesRef(
   target: Exclude<UntilTarget, { kind: "date" }>
@@ -434,6 +457,8 @@ export function untilMovesRef(
   switch (target.kind) {
     case "moot":
       return `${UNTIL_MOOT_PREFIX}${target.proposalId}`;
+    case "template":
+      return `${UNTIL_TEMPLATE_PREFIX}${target.workspaceId}`;
     case "fact":
       return holdDevMovesRef(target.ref);
     case "wait":
@@ -540,6 +565,11 @@ export interface UntilProblemOptions {
    * only). Off for a hold and a question: they cannot name it.
    */
   mootRef?: boolean;
+  /**
+   * The `template:<workspace id>` form is accepted (a Wait's and a question's
+   * grammar). Off for a hold: hold-resume does not read it.
+   */
+  templateRef?: boolean;
   /** What a date must lie ahead of; absent = the shape alone is judged. */
   now?: Date;
   /** Shape only (an approved replay): a date that passed meanwhile is no fault. */
@@ -606,6 +636,13 @@ export function untilProblem(
       if (until.to != null) {
         return `${field}.to does not apply to "${UNTIL_MOOT_PREFIX}": remove it.`;
       }
+    } else if (target?.kind === "template") {
+      if (!opts.templateRef) {
+        return `${field}.moves "${UNTIL_TEMPLATE_PREFIX}" closes a question (its resolvesWhen): it is not offered here.`;
+      }
+      if (until.to != null) {
+        return `${field}.to does not apply to "${UNTIL_TEMPLATE_PREFIX}": remove it.`;
+      }
     } else if (target?.kind === "wait") {
       if (until.to != null) {
         return `${field}.to does not apply to "${target.ref.kind}:": remove it.`;
@@ -619,7 +656,13 @@ export function untilProblem(
       }
     } else if (!target) {
       const forms = `${field}.moves must be "<${MOVES_SUBJECTS.join("|")}>:<id>", a dev fact: ${HOLD_DEV_MOVES_HELP}; ${HOLD_AI_MOVES_HELP}, or a wait: ${HOLD_WAIT_MOVES_HELP}.`;
-      return opts.dateRef ? `${forms} Or '${UNTIL_DATE_PREFIX}<ISO>'.` : forms;
+      const more = [
+        ...(opts.templateRef
+          ? [`'${UNTIL_TEMPLATE_PREFIX}<space id>' (that space is up to date)`]
+          : []),
+        ...(opts.dateRef ? [`'${UNTIL_DATE_PREFIX}<ISO>'`] : []),
+      ];
+      return more.length ? `${forms} Or ${more.join(", or ")}.` : forms;
     }
   }
   return null;

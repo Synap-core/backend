@@ -27,7 +27,8 @@
  * opens that row's decision (a row, its target, or any proposal id);
  * `?session=<id>` narrows every view to one session — the door a proposal's
  * review offers to "what else from this session waits for you";
- * `?ids=<a>,<b>` opens a review set an agent handed over (`review-set.tsx`). From
+ * `?ids=<a>,<b>` opens a review set an agent handed over (`review-set.tsx`), and
+ * `?decisions=<a>,<b>` a set of decisions to accept (`decision-set.tsx`). From
  * `lg` up the decision docks beside the list (the list at most 470 px, the
  * request's story the rest, D7); below, it opens in a drawer.
  * An agent's question is answered in the same place (`ask-answer.tsx`);
@@ -110,6 +111,7 @@ import { reviewRowView, tileNoun } from "./review-row-view";
 import { useAllowRequestFromRow } from "../../../_lib/access/use-allow-request";
 import { SessionFilter } from "./review-session-filter";
 import { ReviewSetPage } from "./review-set";
+import { DecisionSetPage } from "./decision-set";
 import { nextRowKey } from "./ask-detail";
 import { reviewReadState } from "./review-read-state";
 import { useT } from "../../../../lib/i18n/locale-provider";
@@ -148,9 +150,15 @@ function groupByOf(param: string | null, saved: ReviewGroupBy): ReviewGroupBy {
   return isReviewGroupBy(param) ? param : saved;
 }
 
-/** `?ids=` opens a review set an agent handed over; anything else, the queue. */
+/**
+ * `?ids=` opens a review set an agent handed over, `?decisions=` a set of
+ * decisions; anything else, the queue.
+ */
 export function ReviewPage({ viewer }: { viewer: ReviewViewer }) {
-  const set = useSearchParams().get("ids");
+  const params = useSearchParams();
+  const set = params.get("ids");
+  const decisions = params.get("decisions");
+  if (decisions !== null) return <DecisionSetPage param={decisions} />;
   return set !== null ? (
     <ReviewSetPage param={set} />
   ) : (

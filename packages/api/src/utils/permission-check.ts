@@ -4364,24 +4364,7 @@ export async function notifyProposalCreated(
           agentUserId: input.agentUserId ?? undefined,
           sessionId: proposal.sessionId,
         },
-    sideEffect: {
-      subjectId: proposal.id,
-      userId: input.userId,
-      workspaceId: input.workspaceId ?? undefined,
-      data: {
-        proposalStatus: "created",
-        targetType: input.targetType,
-        changeType: input.proposalType,
-        correlationId:
-          typeof input.data.correlationId === "string"
-            ? input.data.correlationId
-            : undefined,
-        requestedEventId:
-          typeof input.data.requestedEventId === "string"
-            ? input.data.requestedEventId
-            : undefined,
-      },
-    },
+    proposalId: proposal.id,
   });
 }
 

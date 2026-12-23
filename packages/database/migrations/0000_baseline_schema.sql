@@ -1480,15 +1480,19 @@ CREATE INDEX IF NOT EXISTS "views_type_idx"
 CREATE INDEX IF NOT EXISTS "views_project_id_idx"
   ON "views" ("project_id");
 
--- One canonical scoped surface per (type, workspace_id, project_id) for MARKED
--- surfaces (metadata.scopedSurface = 'true') only. COALESCE the nullable scope
--- columns to a sentinel so NULL workspace / NULL project participate in
--- uniqueness. Mirrors 0166_views_project_id.sql.
+-- One canonical scoped surface per place for MARKED surfaces
+-- (metadata.scopedSurface = 'true') only: per (type, workspace_id, project_id),
+-- plus the owner for the pod place (no space, no project), so each person has
+-- their own pod board. COALESCE the nullable scope columns to a sentinel so
+-- NULL workspace / NULL project participate in uniqueness. Mirrors
+-- 0573_views_scoped_surface_per_person_pod.sql (which replaced 0166's index).
 CREATE UNIQUE INDEX IF NOT EXISTS "views_scoped_surface_uniq_idx"
   ON "views" (
     "type",
     COALESCE("workspace_id", '00000000-0000-0000-0000-000000000000'::uuid),
-    COALESCE("project_id",   '00000000-0000-0000-0000-000000000000'::uuid)
+    COALESCE("project_id",   '00000000-0000-0000-0000-000000000000'::uuid),
+    (CASE WHEN "workspace_id" IS NULL AND "project_id" IS NULL
+          THEN "user_id" ELSE '' END)
   )
   WHERE ("metadata"->>'scopedSurface') = 'true';
 
@@ -4614,6 +4618,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS "artifacts_session_ref_unique"
     AND "ref_id" IS NOT NULL;
 CREATE INDEX IF NOT EXISTS "idx_artifacts_user_id"
   ON "artifacts" ("user_id");
+-- 0567: the documents read rule's per-row probe (session-document artifacts
+-- by the object they point at).
+CREATE INDEX IF NOT EXISTS "idx_artifacts_session_ref_id"
+  ON "artifacts" ("ref_id")
+  WHERE "session_id" IS NOT NULL
+    AND "ref_id" IS NOT NULL;
 
 -- ── Playbooks & Capability Substrate (0126_playbooks_capability_substrate.sql catch-up) ──
 CREATE TABLE IF NOT EXISTS "tools" (
@@ -5472,6 +5482,7 @@ CREATE TABLE IF NOT EXISTS "session_evaluations" (
   "user_id"        text NOT NULL,
   "workspace_id"   text,
   "criterion_key"  text NOT NULL,
+  "criterion"      jsonb,
   "attempt"        integer NOT NULL DEFAULT 1,
   "verdict"        text NOT NULL CHECK ("verdict" IN ('pass', 'fail', 'unmeasured')),
   "evaluator_kind" text NOT NULL CHECK ("evaluator_kind" IN ('evidence', 'capability', 'judge', 'human')),
@@ -7606,3 +7617,43 @@ BEGIN
       WHERE "semantic_role" IS NOT NULL;
   END IF;
 END $$;
+
+-- 0568: needs-you as one table (lane C). Mirrors 0568_needs_you_items.sql.
+CREATE TABLE IF NOT EXISTS "needs_you_items" (
+  "attention_key"   text        PRIMARY KEY,
+  "user_id"         text        NOT NULL,
+  "kind"            text        NOT NULL,
+  "group_key"       text,
+  "session_id"      uuid,
+  "workspace_id"    text,
+  "project_id"      uuid,
+  "track_id"        uuid,
+  "subject_type"    text,
+  "subject_id"      text,
+  "title"           text        NOT NULL,
+  "why"             text,
+  "action"          jsonb,
+  "signal"          jsonb       NOT NULL,
+  "needs_you_class" text        NOT NULL,
+  "priority"        integer,
+  "occurred_at"     timestamptz NOT NULL,
+  "opened_fact_id"  uuid,
+  "settled_at"      timestamptz,
+  "settled_fact_id" uuid,
+  "projected_at"    timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS "idx_needs_you_items_open_user"
+  ON "needs_you_items" ("user_id") WHERE "settled_at" IS NULL;
+CREATE INDEX IF NOT EXISTS "idx_needs_you_items_session"
+  ON "needs_you_items" ("session_id");
+CREATE INDEX IF NOT EXISTS "idx_needs_you_items_open_group"
+  ON "needs_you_items" ("user_id", "group_key") WHERE "settled_at" IS NULL;
+
+-- 0569: the cross-session cause of an item. Mirrors
+-- 0569_needs_you_items_cause_key.sql.
+ALTER TABLE "needs_you_items" ADD COLUMN IF NOT EXISTS "cause_key" text;
+
+CREATE INDEX IF NOT EXISTS "idx_needs_you_items_open_cause"
+  ON "needs_you_items" ("user_id", "cause_key")
+  WHERE "settled_at" IS NULL AND "cause_key" IS NOT NULL;
