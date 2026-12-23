@@ -40,7 +40,10 @@ vi.mock("../client-pg.js", async () => {
 });
 
 import { reconcileWorkspaceFromDefinition } from "./reconcile-workspace-from-definition.js";
-import { templateNamesOffered } from "./template-item-name.js";
+import {
+  TEMPLATE_ITEMS_MAX,
+  templateNamesOffered,
+} from "./template-item-name.js";
 import {
   applyTemplateNames,
   readTemplateNames,
@@ -287,6 +290,15 @@ describe("a template renames what it named", () => {
       "yours",
       "yours",
     ]);
+  });
+
+  it("reads the names of a list's first items only: each is compared with every row", async () => {
+    const others = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({ name: `Other ${i}` }));
+    const offered = async (n: number) =>
+      (await read({ views: [...others(n), ...AFTER.views] })).changes.length;
+    expect(await offered(TEMPLATE_ITEMS_MAX - 1)).toBe(1);
+    expect(await offered(TEMPLATE_ITEMS_MAX)).toBe(0);
   });
 
   it("an old name of the template the person picks AFTER the install is theirs", async () => {

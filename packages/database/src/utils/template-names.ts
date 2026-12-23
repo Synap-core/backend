@@ -36,6 +36,7 @@ import { workspaces } from "../schema/workspaces.js";
 import {
   KIND_NAME_STAMP_KEY,
   KIND_PACKAGE_STAMP_KEY,
+  TEMPLATE_ITEMS_MAX,
   VIEW_NAME_STAMP_KEY,
   decideTemplateName,
   pickTemplateItemRow,
@@ -287,7 +288,9 @@ export async function readTemplateNames(
 
   // ── Its views and playbooks: known by their stamp, then their names ──────
   const named = (elements: readonly unknown[] | undefined) => {
-    const items = (elements ?? []).flatMap((el) => {
+    // Bounded: each item is compared with every row of the space.
+    const read = (elements ?? []).slice(0, TEMPLATE_ITEMS_MAX);
+    const items = read.flatMap((el) => {
       const e = bag(el);
       const name = str(e.name) ?? str(e.displayName);
       return name
