@@ -102,7 +102,11 @@ const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params).then((r) => r.rows);
 
 const SENT = (message: string) => ({
-  trigger: { triggerType: "event", subjectCategory: "entity", actionVerb: "created" },
+  trigger: {
+    triggerType: "event",
+    subjectCategory: "entity",
+    actionVerb: "created",
+  },
   conditions: [],
   actions: [{ type: "notify", config: { message } }],
 });
@@ -110,11 +114,22 @@ const SENT = (message: string) => ({
 /** An agent-authored rule (born unapproved, as create.ts:557 writes it). */
 async function seedRule(intent: string, withActiveAutomation: boolean) {
   const ruleId = randomUUID();
-  const meta = buildRuleMetadata({ intent, scope: { kind: "workspace" }, behaviours: [] });
+  const meta = buildRuleMetadata({
+    intent,
+    scope: { kind: "workspace" },
+    behaviours: [],
+  });
   await q(
     `insert into skills (id, user_id, agent_user_id, workspace_id, kind, scope, category, name, description, body, status, approved, tags, metadata)
      values ($1,$2,$3,$4,'instruction','workspace','rule',$5,$5,$5,'active',false,'{rule}',$6::jsonb)`,
-    [ruleId, P, AG, W, intent, JSON.stringify({ rule: meta, strength: "guidance" })]
+    [
+      ruleId,
+      P,
+      AG,
+      W,
+      intent,
+      JSON.stringify({ rule: meta, strength: "guidance" }),
+    ]
   );
   let automationId: string | null = null;
   if (withActiveAutomation) {
@@ -140,7 +155,10 @@ beforeAll(async () => {
   await h.client!.exec(
     `create unique index if not exists links_active_uq_test on links (from_type, from_id, to_type, to_id, link_type) where state = 'active'`
   );
-  await q(`insert into users (id, email, user_type) values ($1,'p@x.test','human')`, [P]);
+  await q(
+    `insert into users (id, email, user_type) values ($1,'p@x.test','human')`,
+    [P]
+  );
   await q(
     `insert into users (id, email, user_type, created_by_user_id, agent_type) values ($1,'ag@x.test','agent',$2,'claude-code')`,
     [AG, P]
@@ -181,7 +199,10 @@ describe("an agent's edit of an unapproved rule, under an auto setting on rule.u
   });
 
   it("the agent's new THEN never reaches the live automation: the edit is a proposal", async () => {
-    const { ruleId, automationId } = await seedRule("Ping on new record.", true);
+    const { ruleId, automationId } = await seedRule(
+      "Ping on new record.",
+      true
+    );
     const before = await automationRow(automationId!);
     const r = await updateRuleGoverned({
       userId: P,
@@ -220,7 +241,10 @@ describe("an agent's edit of an unapproved rule, under an auto setting on rule.u
   });
 
   it("the person's own edit of the same live rule applies to its automation", async () => {
-    const { ruleId, automationId } = await seedRule("Ping on new record.", true);
+    const { ruleId, automationId } = await seedRule(
+      "Ping on new record.",
+      true
+    );
     const r = await updateRuleGoverned({
       userId: P,
       workspaceId: W,
