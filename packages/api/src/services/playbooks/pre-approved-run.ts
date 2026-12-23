@@ -62,8 +62,12 @@ export type PreApprovalEligibility =
   | { eligible: true; reason: null }
   | { eligible: false; reason: PreApprovalIneligibleReason };
 
+/**
+ * `ruleId` names the person's rule that let the run start; `null` = a SAFE
+ * run, started with no rule ({@link isSafeAgentRun}).
+ */
 export type PreApprovalDecision =
-  | { runs: true; ruleId: string }
+  | { runs: true; ruleId: string | null }
   | { runs: false; reason?: PreApprovalHeldReason };
 
 type PreApprovablePlaybook = Pick<
@@ -132,6 +136,39 @@ export async function preApprovalEligibility(p: {
 }
 
 /**
+ * SAFE AGENT RUNS (founder decision 6207d8da, 22 Dec 2026): an agent's run
+ * starts at once, with no rule, when the playbook is eligible exactly as a
+ * pre-approved run must be ({@link preApprovalEligibility}: the pod's own
+ * data, no declared outside tool or granted capability, the pod's own AI, no
+ * hand-off to an agent or a computer, no step that runs another playbook),
+ * and no rule of the person names an EARLIER version of it (that rule asks
+ * again: `version_changed`). Anything else is held as the person's draft.
+ *
+ * Read by the run door BEFORE the governance check (a safe run is not held
+ * whole, so the agent's "asks before every change" still proposes it) and
+ * again by the run itself ({@link decidePreApprovedRun}): both must agree.
+ */
+export async function isSafeAgentRun(p: {
+  db: Db;
+  playbook: PreApprovablePlaybook;
+  userId: string;
+  handedOff: boolean;
+}): Promise<boolean> {
+  const eligibility = await preApprovalEligibility(p);
+  if (!eligibility.eligible) return false;
+  try {
+    const version = await readPreApprovedVersion(p.db, p.playbook.id, p.userId);
+    return version === null || version === p.playbook.version;
+  } catch (err) {
+    logger.warn(
+      { err, playbookId: p.playbook.id },
+      "safe run: could not read the person's rule for this playbook"
+    );
+    return false;
+  }
+}
+
+/**
  * Does this agent run start without the person's click? `preApprovedByRuleId`
  * is the grant's (`checkPermissionOrPropose`); absent, the run is held, and
  * the reason says so when the person's rule names an earlier version. The
@@ -178,6 +215,12 @@ export async function decidePreApprovedRun(p: {
   /** The run is handed to an agent (`resolveRunChoice`'s `handOff`). */
   handedOff: boolean;
   userId: string;
+  /**
+   * The run door found this run SAFE ({@link isSafeAgentRun}) and asked the
+   * governance check without the hold. With no rule, the run starts when it
+   * is still safe; absent, it is held as before.
+   */
+  safeRun?: boolean;
 }): Promise<PreApprovalDecision> {
   const { db, playbook } = p;
   const ruleId = p.preApprovedByRuleId;
@@ -204,7 +247,21 @@ export async function decidePreApprovedRun(p: {
     return { runs: false, reason: "could_not_check" };
   }
   if (!ruleId) {
-    return rule ? { runs: false, reason: "version_changed" } : { runs: false };
+    if (rule) return { runs: false, reason: "version_changed" };
+    if (!p.safeRun) return { runs: false };
+    // No rule: a safe run starts at once; the reasons it would not are the
+    // pre-approval's own, but no person's rule is broken, so none is named
+    // (`PRE_APPROVAL_HELD_LINE` speaks of the person's rule), except a check
+    // that could not be made.
+    const safe = await preApprovalEligibility({
+      playbook,
+      userId: p.userId,
+      handedOff: p.handedOff,
+    });
+    if (safe.eligible) return { runs: true, ruleId: null };
+    return safe.reason === "could_not_check"
+      ? { runs: false, reason: "could_not_check" }
+      : { runs: false };
   }
   // Gone since the door's check (revoked, replaced): held, as with no rule.
   if (!rule) return { runs: false };

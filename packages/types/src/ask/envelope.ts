@@ -141,9 +141,9 @@ export const FILE_ASK_REFUSAL_FIX: Readonly<
     "Add `ask.stakes`: 'routine' (input you need) or 'commitment' (deploy, spend, publish, delete, anything irreversible).",
   subject_key_invalid:
     "Give `subjectKey` as '<namespace>:<what>' with no spaces (e.g. 'pr:synap-core/backend#1694'), or leave it out.",
-  resolves_when_invalid: `Give \`resolvesWhen\` as {moves, to?}: the hold \`until\` forms ('pr:<owner/name>#<n>', 'entity:<id>', 'answer:<session id>/<slot>'…) or '${UNTIL_DATE_PREFIX}<ISO>' in the future.`,
+  resolves_when_invalid: `Give \`resolvesWhen\` as {moves, to?}: the hold \`until\` forms ('pr:<owner/name>#<n>', 'entity:<id>', 'answer:<session id>/<slot>'…), 'template:<space id>' or '${UNTIL_DATE_PREFIX}<ISO>' in the future.`,
   resolves_when_not_yours:
-    "`resolvesWhen` may wait on an answer or a proposal of YOUR own sessions only.",
+    "`resolvesWhen` may wait on an answer or a proposal of YOUR own sessions, or on a space the person belongs to.",
   lapse_too_long: `Give \`lapsesAt\` at most ${ASK_LAPSE_DAYS} days ahead, or leave it out (${ASK_LAPSE_DAYS} days).`,
   no_mode: "Add `ask` with a `mode`: confirm | choose | form | act | provide.",
   envelope_invalid:

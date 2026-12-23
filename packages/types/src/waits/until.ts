@@ -67,6 +67,7 @@ export function waitUntilProblem(
     field: opts.field ?? WAIT_UNTIL_FIELD,
     dateRef: true,
     mootRef: true,
+    templateRef: true,
     now: opts.now,
     timeZone: opts.timeZone,
   });
@@ -152,7 +153,12 @@ export function waitUntilOf(
   }
   return {
     ref: untilMovesRef(target),
-    to: target.kind === "wait" || target.kind === "moot" ? null : target.to,
+    to:
+      target.kind === "wait" ||
+      target.kind === "moot" ||
+      target.kind === "template"
+        ? null
+        : target.to,
     at: null,
   };
 }
@@ -175,6 +181,7 @@ type FactLookBack = {
  * today's rule already does, pinned against that rule by `met.test.ts`:
  *  - `date`: the clock, whenever;
  *  - `moot`: what stands now (the proposal's target), whenever;
+ *  - `template`: what stands now (the space's template health), whenever;
  *  - `subject`: a move after `since` (onto `to`, when given), or the thing
  *    already stands where the wait wants it (on `to`; with none, ended);
  *  - `wait.answer`: answered whenever, or its session ended;
@@ -186,6 +193,7 @@ type FactLookBack = {
 export const WAIT_LOOK_BACK = {
   date: "state",
   moot: "state",
+  template: "state",
   subject: "both",
   wait: { answer: "state", proposal: "state" },
   fact: {
@@ -204,6 +212,7 @@ export const WAIT_LOOK_BACK = {
 } as const satisfies {
   date: WaitLookBack;
   moot: WaitLookBack;
+  template: WaitLookBack;
   subject: WaitLookBack;
   wait: Record<HoldWaitRef["kind"], WaitLookBack>;
   fact: FactLookBack;
@@ -216,6 +225,8 @@ export function waitLookBack(target: WaitTarget): WaitLookBack {
       return WAIT_LOOK_BACK.date;
     case "moot":
       return WAIT_LOOK_BACK.moot;
+    case "template":
+      return WAIT_LOOK_BACK.template;
     case "subject":
       return WAIT_LOOK_BACK.subject;
     case "wait":

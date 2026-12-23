@@ -455,10 +455,13 @@ describe("whose run it is", () => {
   });
 
   it("an agent's draft waiting for the person counts as live", async () => {
+    // A safe agent run would start at once (founder decision 6207d8da): it
+    // asks to stay the person's draft, so the waiting draft is tested.
     const draft = await as(USER).run({
       playbookId: PB,
       subjectId: SUBJECT,
       agentUserId: AGENT,
+      draft: true,
     });
     expect(draft.status).toBe("draft");
     const click = await as(USER).run({ playbookId: PB, subjectId: SUBJECT });

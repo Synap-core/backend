@@ -35,6 +35,7 @@ import {
   SourceRowSchema,
 } from "../../../services/sources/list-sources.js";
 import { triggerProviderAction } from "../../../connectors/external-dispatch.js";
+import { PROVIDER_PATH_MAX_CHARS } from "../../../connectors/provider-path.js";
 import { materializeConnectorTools } from "../../../connectors/materialize-tools.js";
 import {
   disconnectOwnedConnection,
@@ -377,7 +378,7 @@ export function registerConnectorsRoutes(app: HubHono): void {
   // ── GET /connectors/sources ───────────────────────────────────────────────
   //
   // Twin of tRPC `connectors.sources`: ONE list of the connections the caller
-  // may see over the four stores that mean "an outside service sends data in".
+  // may see over the stores that mean "an outside service sends data in".
   // `whose=everyone` is pod admin only (403). A store that failed to read is
   // named in `unavailable`, never an empty list. Static route, before dynamic ones.
   app.openapi(
@@ -434,6 +435,8 @@ export function registerConnectorsRoutes(app: HubHono): void {
           await listSources({
             userId,
             access: AccessContext.agent({ userId }),
+            // A Hub door is a key: the person's GitHub logins are not its.
+            signedInPerson: false,
             whose,
             ...(workspaceId ? { workspaceId } : {}),
           }),
@@ -1327,7 +1330,7 @@ export function registerConnectorsRoutes(app: HubHono): void {
                   /** HTTP method for the downstream request (GET, POST, PUT, DELETE, etc.). */
                   method: z.string(),
                   /** Path after the proxy root (e.g. "/gmail/v1/messages/send"). */
-                  path: z.string(),
+                  path: z.string().max(PROVIDER_PATH_MAX_CHARS),
                   /** Optional request body for POST/PUT/PATCH. */
                   body: z.record(z.string(), z.unknown()).optional(),
                   /** Optional hint to pick a specific account when multiple connections exist. */

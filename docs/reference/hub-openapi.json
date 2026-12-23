@@ -7328,7 +7328,8 @@
                     "connection",
                     "webhook_subscription",
                     "tool_webhook",
-                    "source_config"
+                    "source_config",
+                    "code_host"
                   ]
                 },
                 "provider": { "type": "string" },
@@ -7396,7 +7397,8 @@
                 "connection",
                 "webhook_subscription",
                 "tool_webhook",
-                "source_config"
+                "source_config",
+                "code_host"
               ]
             }
           }
@@ -9160,7 +9162,7 @@
         "properties": {
           "provider": { "type": "string" },
           "method": { "type": "string" },
-          "path": { "type": "string" },
+          "path": { "type": "string", "maxLength": 2048 },
           "body": { "type": "object", "additionalProperties": {} },
           "accountHint": { "type": "string" },
           "baseUrlOverride": { "type": "string" },
@@ -52451,6 +52453,7 @@
                     "maxItems": 100
                   },
                   "forceCreate": { "type": "boolean" },
+                  "draft": { "type": "boolean" },
                   "agentUserId": { "type": "string", "format": "uuid" }
                 },
                 "required": ["userId", "goal"]

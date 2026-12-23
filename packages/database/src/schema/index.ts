@@ -345,3 +345,6 @@ export * from "./event-projections.js";
 // the newest that is not the asking, written by triggers on `events`; read by
 // `sessionAgentEventClocks` (utils/needs-you-predicate.ts) for an unbounded page.
 export * from "./session-agent-clock.js";
+
+// Needs-you as one table (0568): one row per attention item.
+export * from "./needs-you-items.js";

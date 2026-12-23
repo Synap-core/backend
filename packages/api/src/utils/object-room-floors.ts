@@ -20,7 +20,15 @@
  */
 
 import { QueryBuilder, type AnyPgColumn } from "drizzle-orm/pg-core";
-import { and, eq, exists, or, sql as drizzleSql, type SQL } from "drizzle-orm";
+import {
+  and,
+  eq,
+  exists,
+  isNull,
+  or,
+  sql as drizzleSql,
+  type SQL,
+} from "drizzle-orm";
 import { documents, entities, views } from "@synap/database/schema";
 import { registerObjectRoomFloor } from "@synap/database/channel-visibility";
 // The access index (not its leaf modules): importing it runs the registry, so
@@ -70,7 +78,7 @@ export function documentReadableWhere(
         qb
           .select({ one: drizzleSql`1` })
           .from(documents)
-          .where(eq(documents.id, documentId))
+          .where(and(eq(documents.id, documentId), isNull(documents.deletedAt)))
       )
     )
   )!;

@@ -33,6 +33,7 @@
  */
 import type PgBoss from "pg-boss";
 import { createLogger } from "@synap-core/core";
+import { windowMs } from "@synap-core/types/time";
 import { PGBOSS_SCHEMA } from "./boss-schema.js";
 import {
   listenWithHeartbeat,
@@ -46,13 +47,15 @@ const logger = createLogger({ module: "job-arrival" });
 export const JOB_ARRIVAL_CHANNEL = "pgboss_job_arrival";
 
 /** A delayed job's own wake timer is kept only up to this far ahead. */
-export const DELAYED_WAKE_HORIZON_MS = 5 * 60_000;
+export const DELAYED_WAKE_HORIZON_MS = windowMs("delayedWakeHorizon");
 
 const APPLIED = Symbol.for("synap.pgboss.arrivalNotify");
 const NEXT_DUE = Symbol.for("synap.pgboss.arrivalNextDue");
 
 /** pg-boss records a failure just after the handler throws; read it after. */
-const NEXT_DUE_READ_DELAY_MS = 250;
+const NEXT_DUE_READ_DELAY_MS = windowMs("jobNextDueReadDelay");
+
+const WAKE_SLACK_MS = windowMs("delayedWakeSlack");
 
 type Executor = {
   executeSql(sql: string, values?: unknown[]): Promise<unknown>;
@@ -166,7 +169,7 @@ export function applyArrivalNotify(boss: PgBoss): void {
         timers.delete(name);
         void notifyNow(name).then(() => armNext(name));
       },
-      Math.max(0, delayMs) + 50
+      Math.max(0, delayMs) + WAKE_SLACK_MS
     );
     timer.unref?.();
     timers.set(name, { at, timer });
@@ -318,7 +321,7 @@ export async function startJobArrivalListener(
   opts: JobArrivalListenerOptions
 ): Promise<{ stop: () => Promise<void> }> {
   const source = opts.source ?? postgresSource;
-  const debounceMs = opts.debounceMs ?? 50;
+  const debounceMs = opts.debounceMs ?? windowMs("notifyDebounce");
   const pending = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | null = null;
   let stopped = false;
