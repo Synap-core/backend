@@ -282,8 +282,8 @@ describe("resolveConnect", () => {
         method: "deeplink",
       });
       expect(r.deeplink).toBe(
-        `cursor://install?name=synap&url=${MANAGED_MCP_URL}&config=${btoa(
-          JSON.stringify({ url: MANAGED_MCP_URL })
+        `cursor://install?name=synap&url=${encodeURIComponent(MANAGED_MCP_URL)}&config=${encodeURIComponent(
+          btoa(JSON.stringify({ url: MANAGED_MCP_URL }))
         )}`
       );
     });
@@ -358,6 +358,31 @@ describe("resolveConnect", () => {
         command: `claude mcp add --transport http acme ${MANAGED_MCP_URL}`,
       });
     });
+    it("a deeplink is URL-encoded: ':' and '/' of the url, a custom name, and the base64", () => {
+      const r = resolveConnect(
+        {
+          ...DEEPLINK,
+          deeplink: "goose://x?url={mcpUrl}&name={name}&c={configBase64}",
+        },
+        ctx(true, "my agent/1")
+      );
+      if (r.state !== "method") throw new Error(r.state);
+      expect(r.deeplink).toContain("url=https%3A%2F%2Fmcp.synap.live&");
+      expect(r.deeplink).toContain("name=my%20agent%2F1&");
+      expect(r.deeplink).not.toContain("https://");
+      expect(r.deeplink).toMatch(/c=[A-Za-z0-9%]+$/);
+      expect(r.deeplink).not.toMatch(/c=[^&]*[=/+]/);
+    });
+    it("a command and a step are RAW: the same url and name are not encoded", () => {
+      const c = resolveConnect(COMMAND, ctx(true, "my agent/1"));
+      if (c.state !== "method") throw new Error(c.state);
+      expect(c.command).toBe(
+        `claude mcp add --transport http my agent/1 ${MANAGED_MCP_URL}`
+      );
+      const s = resolveConnect(STEPS, ctx(true, "my agent/1"));
+      if (s.state !== "method") throw new Error(s.state);
+      expect(s.steps![1]).toBe(`Add ${MANAGED_MCP_URL} as my agent/1.`);
+    });
     it("steps: every step filled, the list kept", () => {
       expect(resolveConnect(STEPS, ctx(true))).toEqual({
         state: "method",
@@ -374,7 +399,9 @@ describe("resolveConnect", () => {
       );
       if (r.state !== "method") throw new Error(r.state);
       const encoded = r.deeplink!.slice("x://add?c=".length);
-      expect(JSON.parse(atob(encoded))).toEqual({ url: MANAGED_MCP_URL });
+      expect(JSON.parse(atob(decodeURIComponent(encoded)))).toEqual({
+        url: MANAGED_MCP_URL,
+      });
     });
   });
 });

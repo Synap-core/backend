@@ -42,10 +42,13 @@ export interface ResolveConnectContext {
 
 const PLACEHOLDER = /\{(mcpUrl|name|configBase64)\}/g;
 
-function fill(text: string, values: Record<string, string>): string {
-  return text.replace(
-    PLACEHOLDER,
-    (whole, key: string) => values[key] ?? whole
+function fill(
+  text: string,
+  values: Record<string, string>,
+  encode: (value: string) => string = (v) => v
+): string {
+  return text.replace(PLACEHOLDER, (whole, key: string) =>
+    values[key] === undefined ? whole : encode(values[key])
   );
 }
 
@@ -70,10 +73,16 @@ export function resolveConnect(
     mcpUrl: MANAGED_MCP_URL,
     method: connect.method,
     ...(connect.deeplink !== undefined && {
-      deeplink: fill(connect.deeplink, {
-        ...values,
-        configBase64: btoa(JSON.stringify({ url: MANAGED_MCP_URL })),
-      }),
+      // A deeplink carries every value as a URL parameter: encoded. A
+      // command or a step is read or pasted as text: raw.
+      deeplink: fill(
+        connect.deeplink,
+        {
+          ...values,
+          configBase64: btoa(JSON.stringify({ url: MANAGED_MCP_URL })),
+        },
+        encodeURIComponent
+      ),
     }),
     ...(connect.command !== undefined && {
       command: fill(connect.command, values),
