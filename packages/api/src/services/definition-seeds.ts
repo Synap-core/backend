@@ -47,7 +47,6 @@ import {
   RelationRepository,
   ProfileRepository,
   onboardingSeedSystemData,
-  ONBOARDING_SCAFFOLD_SYSTEM_DATA_KEY,
   seedRefAliasIndex,
 } from "@synap/database";
 import { sql as drizzleSql } from "drizzle-orm";
@@ -134,32 +133,19 @@ export async function applyDefinitionSeeds(opts: {
   // which survives a rename and a delete), else by (kind, title) for rows made
   // before the mark. This workspace or pod-wide.
   const seedKeys = Array.from(new Set(seeds.map((s) => seedKey(s))));
-  const kinds = Array.from(new Set(seeds.map((s) => s.profileSlug)));
   const existing = await database.query.entities.findMany({
     where: and(
-      inArray(entities.type, kinds),
+      eq(entities.userId, userId),
+      or(eq(entities.workspaceId, workspaceId), isNull(entities.workspaceId)),
+      inArray(
+        entities.type,
+        Array.from(new Set(seeds.map((s) => s.profileSlug)))
+      ),
       or(
-        // By title: the applying person's own records, here or pod-wide.
-        and(
-          eq(entities.userId, userId),
-          or(
-            eq(entities.workspaceId, workspaceId),
-            isNull(entities.workspaceId)
-          ),
-          inArray(
-            entities.title,
-            Array.from(new Set(seeds.map((s) => s.title)))
-          )
-        ),
-        // By the installer's mark: this space's seeds, whoever installed them
-        // (another admin updating must not double them or bring a deleted one
-        // back).
-        and(
-          eq(entities.workspaceId, workspaceId),
-          inArray(
-            drizzleSql<string>`${entities.systemData} ->> 'seedKey'`,
-            seedKeys
-          )
+        inArray(entities.title, Array.from(new Set(seeds.map((s) => s.title)))),
+        inArray(
+          drizzleSql<string>`${entities.systemData} ->> 'seedKey'`,
+          seedKeys
         )
       )
     ),
@@ -170,7 +156,6 @@ export async function applyDefinitionSeeds(opts: {
       workspaceId: true,
       deletedAt: true,
       systemData: true,
-      createdByKind: true,
     },
   });
   // Prefer a live row over a deleted one, then this workspace over pod-wide.
@@ -213,24 +198,6 @@ export async function applyDefinitionSeeds(opts: {
       }
       id = found.id;
       endpointWs.set(id, found.workspaceId);
-      // An older seed found by its title only: mark it now, so a later rename
-      // or another admin's update still recognises it. Only a row the
-      // installer made (system author + scaffold marker), never a person's.
-      const sd = (found.systemData ?? {}) as Record<string, unknown>;
-      if (
-        found.createdByKind === "system" &&
-        sd[ONBOARDING_SCAFFOLD_SYSTEM_DATA_KEY] === true &&
-        typeof sd.seedKey !== "string"
-      ) {
-        await database
-          .update(entities)
-          .set({
-            systemData: drizzleSql`${entities.systemData} || ${JSON.stringify(
-              onboardingSeedSystemData(key)
-            )}::jsonb`,
-          })
-          .where(eq(entities.id, found.id));
-      }
     } else {
       const profileId = profileIds.get(s.profileSlug);
       if (!profileId) {
@@ -264,7 +231,6 @@ export async function applyDefinitionSeeds(opts: {
           workspaceId,
           deletedAt: null,
           systemData: null,
-          createdByKind: "system",
         });
         result.entitiesCreated++;
       } catch (err) {
