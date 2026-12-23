@@ -20,7 +20,7 @@ export const NEEDED_SYSTEM_STATES: Readonly<
   // vocabulary the answer door types against.
   decision: {
     field: "decisionStatus",
-    keys: ["proposed", "accepted", "superseded", "rejected"],
+    keys: ["proposed", "accepted", "superseded"],
   },
   // propose-app-from-playbook.ts writes `live`; `draft` is the state it is born in.
   app: { field: "appStatus", keys: ["draft", "live"] },
