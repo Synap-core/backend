@@ -62,12 +62,11 @@ describe("a goal template in a package", () => {
     ).toEqual(["criteria"]);
   });
 
-  it("refuses stages, a session scope and a misspelled key", () => {
+  it("refuses stages and a session scope", () => {
     expect(
       problems({ stages: [{ key: "a", name: "A", category: "planned" }] })
     ).toEqual(["stages"]);
     expect(problems({ scope: "session" })).toEqual(["scope"]);
-    expect(problems(goal({ moveBy: {} }))).toEqual(["metadata.goal"]);
   });
 
   it("refuses a movedBy or a threshold that names nothing", () => {
@@ -81,5 +80,63 @@ describe("a goal template in a package", () => {
     expect(problems({ params: [{ name: "pieces", type: "number" }] })).toEqual([
       "metadata.goal.thresholds.posts-out",
     ]);
+  });
+
+  it("a key a newer catalog adds never breaks this pod's install", () => {
+    expect(problems(goal({ somethingNew: { a: 1 } }))).toEqual([]);
+  });
+
+  it("refuses a metadata.goal it cannot read, naming where", () => {
+    expect(problems(goal({ thresholds: "pieces" }))).toEqual([
+      "metadata.goal.thresholds",
+    ]);
+  });
+
+  it("refuses a placeholder nothing fills, wherever a start writes answers", () => {
+    expect(
+      problems({
+        goalTemplate: "{offer} is live",
+        criteria: [
+          { ...human("aim"), statement: "See {{trigger.title}}" },
+          {
+            ...counted,
+            check: {
+              ...counted.check,
+              params: {
+                ...counted.check.params,
+                params: { profileSlug: "{kind}" },
+              },
+            },
+          },
+        ],
+      })
+    ).toEqual([
+      "goalTemplate",
+      "criteria.0.statement",
+      "criteria.1.check.params.params.profileSlug",
+    ]);
+    const r = packagePlaybookDefinitionSchema.safeParse({
+      ...base,
+      goalTemplate: "{offer} is live",
+    });
+    expect(r.error!.issues[0]!.message).toMatch(/\{offer\}.*pieces/);
+  });
+
+  it("refuses a check that is not known to only read", () => {
+    const writes = {
+      key: "aim",
+      statement: "It was written",
+      check: { kind: "capability", capability: "entity.update" },
+    };
+    expect(problems({ criteria: [writes, counted] })).toEqual([
+      "criteria.0.check.capability",
+    ]);
+  });
+
+  it("refuses a goal longer than an end state may be", () => {
+    expect(problems({ goalTemplate: "x".repeat(2001) })).toEqual([
+      "goalTemplate",
+    ]);
+    expect(problems({ goalTemplate: "x".repeat(2000) })).toEqual([]);
   });
 });

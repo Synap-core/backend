@@ -12,6 +12,7 @@
  */
 
 import { TRPCError } from "@trpc/server";
+import { z } from "zod";
 import type { Playbook, ProjectTrack } from "@synap/database/schema";
 import {
   describeMissingParams,
@@ -22,7 +23,10 @@ import {
 } from "@synap/playbooks";
 import { CELL_BRIDGE_READ_OPS } from "@synap-core/types/cell-bridge";
 import type { TrackWorkKind } from "@synap-core/types/units";
-import { readGoalTemplate } from "../../schemas/goal-template.js";
+import {
+  goalTemplateStartProblems,
+  readGoalTemplate,
+} from "../../schemas/goal-template.js";
 import {
   MEASURE_CHECK_VERB,
   type MeasureOp,
@@ -71,31 +75,41 @@ function countInsideGoal(
   };
 }
 
-/** The number the person gave for this counted check, when it asks for one. */
-function withAnsweredThreshold(
-  criterion: SessionCriterion,
-  param: string | undefined,
-  answers: Record<string, unknown>
-): SessionCriterion {
-  const threshold = param === undefined ? undefined : answers[param];
-  if (typeof threshold !== "number" || !criterion.check.params) {
-    return criterion;
+/** One answer written into a template's text. */
+type Answers = Readonly<Record<string, string | number | boolean>>;
+
+const ONE_PLACEHOLDER = /^\{([A-Za-z_][A-Za-z0-9_-]*)\}$/;
+
+/**
+ * Write the answers into a check's arguments. A value that IS one placeholder
+ * takes the answer with its type (`"{days}"` → 30): the measure reads numbers.
+ */
+function fillArguments(value: unknown, answers: Answers): unknown {
+  if (typeof value === "string") {
+    const name = ONE_PLACEHOLDER.exec(value.trim())?.[1];
+    return name !== undefined && name in answers
+      ? answers[name]
+      : fillText(value, answers);
   }
-  return {
-    ...criterion,
-    check: {
-      ...criterion.check,
-      params: { ...criterion.check.params, threshold },
-    },
-  };
+  if (Array.isArray(value)) return value.map((v) => fillArguments(v, answers));
+  if (value && typeof value === "object")
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => [k, fillArguments(v, answers)])
+    );
+  return value;
 }
+
+const fillText = (text: string, answers: Answers): string =>
+  parseCommandTemplate(text).substitute(
+    Object.fromEntries(Object.entries(answers).map(([k, v]) => [k, String(v)]))
+  );
 
 /**
  * What a goal started from `playbook` holds: its end state and checks, and
  * the kind of work it says it is (`metadata.goal`), with the start's answers
- * written in. Refuses a start that leaves a required
- * answer out: no later session would ask for it, and the goal would read
- * "{offer}" for good.
+ * written in. Refuses, naming why, what would leave the goal wrong for good:
+ * a required answer left out, a placeholder nothing fills, an unreadable
+ * `metadata.goal`, a check that could change something.
  */
 export function goalContentFromTemplate(
   playbook: Pick<
@@ -109,7 +123,16 @@ export function goalContentFromTemplate(
   criteria: SessionCriterion[] | null;
   workKind?: TrackWorkKind;
 } {
-  const goal = readGoalTemplate(playbook.metadata);
+  const read = readGoalTemplate(playbook.metadata);
+  const problems = goalTemplateStartProblems(playbook);
+  if (problems.length > 0 || !("goal" in read)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `"${playbook.name}" cannot start a goal until it is corrected: ${problems
+        .map((p) => `${p.path.join(".")}: ${p.message}`)
+        .join("; ")}.`,
+    });
+  }
   const declared = readPlaybookParams(playbook.params);
   const { declaredValues, missingRequired } = validatePlaybookParams(
     declared,
@@ -125,34 +148,103 @@ export function goalContentFromTemplate(
     });
   }
   // An optional answer left out reads as a blank, never as its braces.
-  const values = Object.fromEntries(
-    declared.map((p) => [p.name, String(declaredValues[p.name] ?? "")])
+  const values: Answers = Object.fromEntries(
+    declared.map((p) => {
+      const v = declaredValues[p.name];
+      return [
+        p.name,
+        typeof v === "number" || typeof v === "boolean" ? v : String(v ?? ""),
+      ];
+    })
   );
-  const fill = (text: string) =>
-    parseCommandTemplate(text).substituteWithMisses(values).text;
   // structuredClone: the goal must share no object with the playbook row.
-  const criteria = readCriteria(structuredClone(playbook.criteria)).map((c) =>
-    countInsideGoal(
-      withAnsweredThreshold(
-        {
-          ...c,
-          statement: fill(c.statement),
-          check: {
-            ...c.check,
-            ...(c.check.hint ? { hint: fill(c.check.hint) } : {}),
-          },
+  const criteria = readCriteria(structuredClone(playbook.criteria)).map((c) => {
+    const numberFrom = read.goal?.thresholds?.[c.key];
+    return countInsideGoal(
+      {
+        ...c,
+        statement: fillText(c.statement, values),
+        check: {
+          ...c.check,
+          ...(c.check.hint ? { hint: fillText(c.check.hint, values) } : {}),
+          ...(c.check.params
+            ? {
+                params: {
+                  ...(fillArguments(c.check.params, values) as Record<
+                    string,
+                    unknown
+                  >),
+                  // Checked above: a required number, so it was answered.
+                  ...(numberFrom ? { threshold: values[numberFrom] } : {}),
+                },
+              }
+            : {}),
         },
-        goal?.thresholds?.[c.key],
-        declaredValues
-      ),
+      },
       trackId
-    )
-  );
+    );
+  });
   return {
-    endState: fill(playbook.goalTemplate),
+    endState: fillText(playbook.goalTemplate, values),
     // `null`, never absent: a proposal says the template had no checks, so its
     // approval cannot add some the person did not see.
     criteria: criteria.length > 0 ? criteria : null,
-    ...(goal?.workKind ? { workKind: goal.workKind } : {}),
+    ...(read.goal?.workKind ? { workKind: read.goal.workKind } : {}),
   };
+}
+
+/**
+ * The template a goal was copied from, AS IT WAS THEN: what the goal's
+ * snapshot pins. It travels with a proposal and with a reopen, so neither
+ * reads the template again: the goal starts as it was approved, or as the
+ * closed version was, whatever the template became since.
+ */
+const goalOriginSchema = z.object({
+  playbookId: z.string().min(1),
+  version: z.number().int(),
+  goalTemplate: z.string(),
+  params: z.array(z.unknown()),
+});
+export type GoalOrigin = z.infer<typeof goalOriginSchema>;
+
+/** The origin a value holds, or `null` when it holds none that can be read. */
+export function readGoalOrigin(raw: unknown): GoalOrigin | null {
+  const parsed = goalOriginSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+
+/** The origin of a goal copied from a template; `null` for any other goal. */
+export function goalOriginOf(
+  track: Pick<ProjectTrack, "playbookId" | "definitionSnapshot">
+): GoalOrigin | null {
+  // Pinned stages: it ran a METHOD, whose playbook was deleted since.
+  const stages = track.definitionSnapshot?.stages;
+  if (track.playbookId || (Array.isArray(stages) && stages.length > 0)) {
+    return null;
+  }
+  return readGoalOrigin(track.definitionSnapshot);
+}
+
+/**
+ * A goal's checks carried to a new goal: a count that named the old goal
+ * counts for the new one.
+ */
+export function recountForGoal(
+  criteria: unknown,
+  from: string,
+  to: string
+): unknown {
+  if (!Array.isArray(criteria)) return criteria;
+  return criteria.map((c) => {
+    const params = (c as SessionCriterion).check?.params as
+      { params?: { trackId?: unknown } } | undefined;
+    if (params?.params?.trackId !== from) return c;
+    return {
+      ...c,
+      check: {
+        ...c.check,
+        params: { ...params, params: { ...params.params, trackId: to } },
+      },
+    };
+  });
 }

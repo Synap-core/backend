@@ -1366,6 +1366,218 @@ describe("a GOAL TEMPLATE (project scope, no stages) is copied, never run", () =
     expect(data.endState).toBeTruthy();
     expect((data.criteria as unknown[]).length).toBe(2);
   });
+
+  /** Approve what the last agent start filed, through the real executor. */
+  async function approve(data: Record<string, unknown>) {
+    const proposalId = randomUUID();
+    await q(
+      `insert into proposals (id, status, target_type, target_id, proposal_type, data) values ($1, 'pending', 'track', $2, 'create', $3::jsonb)`,
+      [proposalId, data.id, JSON.stringify({ data })]
+    );
+    return proposalExecRegistry.resolveExact("track/create")!.execute({
+      proposal: {
+        id: proposalId,
+        targetType: "track",
+        targetId: data.id,
+        proposalType: "create",
+        workspaceId: null,
+        sessionId: null,
+        projectId: HOME,
+        agentUserId: AGENT,
+        sourceMessageId: null,
+        // As stored: a round trip through jsonb.
+        data: JSON.parse(JSON.stringify({ data })),
+      },
+      payload: null,
+      userId: USER,
+      input: { proposalId },
+      ctx: {},
+      deps: {
+        reportProposalOutcome: () => {},
+        emitProposalReviewed: () => {},
+      },
+    } as unknown as ProposalExecutorArgs);
+  }
+  const goalRow = async (id: unknown) =>
+    (
+      await q<Record<string, any>>(
+        `select * from project_tracks where id = $1`,
+        [id]
+      )
+    ).rows[0]!;
+  const setTemplate = (fields: Record<string, unknown>) =>
+    q(
+      `update playbooks set goal_template = $2, criteria = $3::jsonb, stages = $4::jsonb, params = $5::jsonb, metadata = $6::jsonb, version = $7 where id = $1`,
+      [
+        TEMPLATE,
+        fields.goal ?? "A visitor understands {offer}",
+        JSON.stringify(fields.criteria ?? CHECKS),
+        JSON.stringify(fields.stages ?? []),
+        JSON.stringify(fields.params ?? OFFER),
+        JSON.stringify(fields.metadata ?? {}),
+        fields.version ?? 4,
+      ]
+    );
+  const OFFER = [{ name: "offer", type: "text", required: true }];
+
+  it("an approval starts what was proposed, though the template gained stages, a new text and a new version", async () => {
+    await setTemplate({});
+    const res = await start({ name: "Approved later" }, agent as typeof human);
+    expect(res.status).toBe("proposed");
+    const data = h.permCalls.at(-1)!.data as Record<string, any>;
+    expect(data).toMatchObject({
+      playbookId: TEMPLATE,
+      endState: "A visitor understands Synap",
+      params: { offer: "Synap" },
+      goalOrigin: { playbookId: TEMPLATE, version: 4 },
+    });
+    await setTemplate({
+      goal: "Another goal",
+      criteria: [CHECKS[0]],
+      stages: STAGES,
+      params: [],
+      version: 9,
+    });
+    h.links.length = 0;
+    expect(await approve(data)).toMatchObject({ success: true });
+    const row = await goalRow(data.id);
+    // Never a method: the loop has nothing of the template to run.
+    expect(row.playbook_id).toBeNull();
+    expect(row.current_stage).toBeNull();
+    expect(row.end_state).toBe(data.endState);
+    expect(row.criteria).toMatchObject(data.criteria);
+    expect(row.params).toEqual({ offer: "Synap" });
+    expect(row.method_version).toBe("4");
+    expect(row.definition_snapshot).toMatchObject({
+      playbookId: TEMPLATE,
+      version: 4,
+      stages: [],
+    });
+    expect(h.links).toContainEqual(
+      expect.objectContaining({ toId: TEMPLATE, linkType: "instantiated_from" })
+    );
+    await setTemplate({});
+  });
+
+  it("a proposal with no record of the template is refused, not filled with checks nobody saw", async () => {
+    const data = {
+      id: randomUUID(),
+      projectId: HOME,
+      playbookId: TEMPLATE,
+      name: "Filed before",
+      params: { offer: "Synap" },
+    };
+    await expect(approve(data)).rejects.toThrow(/changed since/);
+    await expect(
+      approve({ ...data, goalOrigin: { playbookId: TEMPLATE } })
+    ).rejects.toThrow(/cannot be read/);
+    expect(await goalRow(data.id)).toBeUndefined();
+  });
+
+  it("reopening keeps the origin, the answers and the checks, and never copies again", async () => {
+    await setTemplate({});
+    const first = await start({ name: "Reopened" });
+    if (first.status === "proposed") throw new Error("unreachable");
+    await q(
+      `update project_tracks set status = 'completed', verdict = 'not_met' where id = $1`,
+      [first.track.id]
+    );
+    await setTemplate({ goal: "Changed", criteria: [], version: 8 });
+    const again = await reopenTrack({ trackId: first.track.id, actor: human });
+    if (again.status === "proposed") throw new Error("unreachable");
+    expect(again.status).toBe("started");
+    expect(again.track).toMatchObject({
+      playbookId: null,
+      params: { offer: "Synap" },
+      endState: "A visitor understands Synap",
+      definitionSnapshot: { playbookId: TEMPLATE, version: 4 },
+    });
+    const criteria = again.track.criteria as Array<Record<string, any>>;
+    expect(criteria.map((c) => c.key)).toEqual(["on-message", "posts-out"]);
+    // The count follows the new version, not the closed goal.
+    expect(criteria[1]!.check.params.params.trackId).toBe(again.track.id);
+    // Starting the template again under that name finds the reopened goal.
+    const found = await start({ name: "Reopened" });
+    expect(found).toMatchObject({
+      status: "exists",
+      track: { id: again.track.id },
+    });
+    await setTemplate({});
+  });
+
+  it("a goal started before this, with the template as its method, reopens as it did", async () => {
+    const old = randomUUID();
+    await q(
+      `insert into project_tracks (id, project_id, user_id, playbook_id, name, definition_snapshot, method_version, status, verdict, params, end_state)
+       values ($1, $2, $3, $4, 'From before', '{"stages":[]}'::jsonb, '3', 'completed', 'not_met', '{"offer":"Synap"}'::jsonb, 'Its own words')`,
+      [old, HOME, USER, TEMPLATE]
+    );
+    const again = await reopenTrack({ trackId: old, actor: human });
+    if (again.status === "proposed") throw new Error("unreachable");
+    expect(again.track).toMatchObject({
+      playbookId: TEMPLATE,
+      endState: "Its own words",
+      criteria: null,
+    });
+  });
+
+  it("refuses a start from a template that would leave braces, lose a number, or run a write", async () => {
+    const refused = async (fields: Record<string, unknown>, why: RegExp) => {
+      await setTemplate(fields);
+      await expect(
+        start({ name: "Never", params: { offer: "Synap" } })
+      ).rejects.toThrow(why);
+    };
+    await refused({ goal: "{ofer} is clear" }, /\{ofer\}.*offer/);
+    await refused(
+      { metadata: { goal: { thresholds: ["posts-out"] } } },
+      /metadata\.goal\.thresholds/
+    );
+    await refused(
+      {
+        criteria: [
+          CHECKS[0],
+          {
+            key: "w",
+            statement: "Written",
+            check: { kind: "capability", capability: "entity.update" },
+          },
+        ],
+      },
+      /may only read/
+    );
+    await setTemplate({});
+  });
+
+  it("writes an answer into a check's arguments, with its type", async () => {
+    await setTemplate({
+      params: [...OFFER, { name: "days", type: "number", required: true }],
+      criteria: [
+        CHECKS[0],
+        {
+          ...CHECKS[1],
+          check: {
+            ...CHECKS[1]!.check,
+            params: {
+              op: "lifecycle.board",
+              params: { profileSlug: "post", windowDays: "{days}" },
+              threshold: 1,
+            },
+          },
+        },
+      ],
+    });
+    const res = await start({
+      name: "Typed",
+      params: { offer: "Synap", days: 30 },
+    });
+    if (res.status === "proposed") throw new Error("unreachable");
+    expect(res.track.criteria).toMatchObject([
+      {},
+      { check: { params: { params: { windowDays: 30 } } } },
+    ]);
+    await setTemplate({});
+  });
 });
 
 describe("a live track's identity is its NAME (0317) — a method can run twice", () => {
