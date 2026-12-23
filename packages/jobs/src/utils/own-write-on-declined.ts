@@ -113,7 +113,7 @@ export async function writeKeepingDeclines<T>(
           and(
             eq(proposals.id, card.id),
             eq(proposals.status, ProposalStatus.REJECTED),
-            drizzleSql`${thingStateSql(subject)} = ${card.expected}`
+            undefined
           )
         )
     );
