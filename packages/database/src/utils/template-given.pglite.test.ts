@@ -971,6 +971,247 @@ describe("a pod start asks first", () => {
     });
   });
 
+  describe("what the space and the template both say", () => {
+    const def = (
+      kind: string,
+      v: 1 | 2,
+      extra: { scope?: string; path?: boolean } = {}
+    ) => ({
+      profiles: [
+        {
+          slug: kind,
+          displayName: "Story",
+          description: v === 1 ? "Old words" : "New words",
+          scope: extra.scope ?? "shared",
+          properties: [
+            {
+              ...field("status"),
+              label: "Status",
+              enumValues: ["draft", "active", "old"],
+              constraints: { defaultValue: v === 1 ? "active" : "draft" },
+            },
+            ...(v === 2 ? [field("budget")] : []),
+          ],
+          ...(extra.path
+            ? {
+                lifecycle: {
+                  property: "status",
+                  initialStatus: v === 1 ? "active" : "draft",
+                  options: [
+                    { key: "draft", category: "open" },
+                    { key: "active", category: "active" },
+                    { key: "old", category: "done" },
+                  ],
+                },
+              }
+            : {}),
+        },
+      ],
+      bentoLayout: [
+        {
+          widgetType: "section-header",
+          pos: { x: 0, y: 0, w: 12, h: 2 },
+          config: { title: v === 1 ? "Dev" : "Software" },
+        },
+      ],
+    });
+    const said = async (id: string, kind: string) => {
+      const [row] = await q<{ about: string; starts: string; first: string }>(
+        `select p.ui_hints->>'description' as about, d.constraints->>'defaultValue' as starts, l.default_value #>> '{}' as first
+         from profiles p join property_defs d on d.profile_id = p.id and d.slug = 'status'
+         join profile_properties l on l.property_def_id = d.id where p.slug = $1`,
+        [kind]
+      );
+      const [home] = await q<{ blocks: Array<{ config: object }> }>(
+        `select config->'blocks' as blocks from views where workspace_id = $1 and metadata->>'homeScope' = 'workspace'`,
+        [id]
+      );
+      return { ...row!, home: home!.blocks.map((b) => b.config) };
+    };
+    const edit = async (id: string, kind: string) => {
+      await q(
+        `update profiles set ui_hints = jsonb_set(ui_hints, '{description}', '"My words"') where slug = $1`,
+        [kind]
+      );
+      await q(
+        `update property_defs d set constraints = jsonb_set(d.constraints, '{defaultValue}', '"old"') from profiles p
+         where p.id = d.profile_id and p.slug = $1 and d.slug = 'status'`,
+        [kind]
+      );
+      await q(
+        `update views set config = jsonb_set(config, '{blocks,0,config,title}', '"Mine"') where workspace_id = $1`,
+        [id]
+      );
+    };
+    const forget = (id: string) =>
+      q(
+        `update workspaces set settings = settings - 'templateGiven' where id = $1`,
+        [id]
+      );
+    const LINES = (title: string) =>
+      [
+        'Description of "Story" becomes "New words"',
+        `Home block "${title}" becomes "Software"`,
+        'Starting value of "Status" (Story) becomes "draft"',
+      ].sort();
+    const OLD = { about: "Old words", starts: "active", first: null };
+    const NEW = { about: "New words", starts: "draft", first: null };
+
+    it("follows the template when nobody edited it, once accepted", async () => {
+      const id = await space();
+      await pass(id, def("said-new", 1), { accepted: "install" });
+      const start = await pass(id, def("said-new", 2));
+      expect(await said(id, "said-new")).toEqual({
+        ...OLD,
+        home: [{ title: "Dev" }],
+      });
+      expect([...start.waiting].sort()).toEqual(LINES("Dev"));
+
+      const seen = await reconcileWorkspaceFromDefinition({
+        workspaceId: id,
+        userId: USER,
+        definition: def("said-new", 2) as never,
+        installedByPackage: "tpl",
+        accepted: "update",
+        dryRun: true,
+      });
+      expect([...seen.alsoChanged].sort()).toEqual(LINES("Dev"));
+      expect(seen.items.left).toEqual({});
+
+      const report = await pass(id, def("said-new", 2), { accepted: "update" });
+      expect(await said(id, "said-new")).toEqual({
+        ...NEW,
+        home: [{ title: "Software" }],
+      });
+      expect(templateWaits(report)).toEqual([]);
+      expect((await pass(id, def("said-new", 2))).waiting).toEqual([]);
+    });
+
+    it.each([true, false])(
+      "keeps what a person wrote, and asks when nobody can tell (record: %s)",
+      async (known) => {
+        const kind = known ? "said-mine" : "said-older";
+        const id = await space();
+        await pass(id, def(kind, 1), { accepted: "install" });
+        await edit(id, kind);
+        if (!known) await forget(id);
+        const mine = {
+          about: "My words",
+          starts: "old",
+          first: null,
+          home: [{ title: "Mine" }],
+        };
+        const report = await pass(id, def(kind, 2), { accepted: "update" });
+        expect(await said(id, kind)).toEqual(mine);
+        expect(
+          Object.values(report.items.left)
+            .map((l) => l.label)
+            .sort()
+        ).toEqual(LINES("Mine"));
+        // Nobody can tell whose a changed tile is: it is asked either way.
+        expect(templateWaits(report).sort()).toEqual(
+          known ? ['Home block "Mine" becomes "Software"'] : LINES("Mine")
+        );
+        // Left unticked, they stay for good; ticked, the template's.
+        for (const yes of [false, true]) {
+          await answerTemplateItems(h.db, {
+            workspaceId: id,
+            packageSlug: "tpl",
+            left: report.items.left,
+            ticked: () => yes,
+          });
+          await pass(id, def(kind, 2), { accepted: "update" });
+          expect(await said(id, kind)).toEqual(
+            yes ? { ...NEW, home: [{ title: "Software" }] } : mine
+          );
+        }
+      }
+    );
+
+    it("a Home tile the person took away is not put back in another's place", async () => {
+      const id = await space();
+      await pass(id, def("said-gone", 1), { accepted: "install" });
+      await pass(id, def("said-gone", 2), { accepted: "update" });
+      await q(
+        `update views set config = jsonb_set(config, '{blocks,0,config}', '{"title":"Another"}') where workspace_id = $1`,
+        [id]
+      );
+      const report = await pass(id, def("said-gone", 2), {
+        accepted: "update",
+      });
+      expect((await said(id, "said-gone")).home).toEqual([
+        { title: "Another" },
+      ]);
+      expect(Object.values(report.items.left).map((l) => l.why)).toEqual([
+        "removed",
+      ]);
+    });
+
+    it("the first status of a path follows too, and one the person chose stays", async () => {
+      for (const mine of [false, true]) {
+        const kind = mine ? "path-mine" : "path-new";
+        const id = await space();
+        await pass(id, def(kind, 1, { path: true }), { accepted: "install" });
+        expect((await said(id, kind)).first).toBe("active");
+        if (mine)
+          await q(
+            `update profile_properties l set default_value = '"old"' from property_defs d join profiles p on p.id = d.profile_id
+             where l.property_def_id = d.id and p.slug = $1 and d.slug = 'status'`,
+            [kind]
+          );
+        const report = await pass(id, def(kind, 2, { path: true }), {
+          accepted: "update",
+        });
+        expect((await said(id, kind)).first).toBe(mine ? "old" : "draft");
+        expect(report.properties.lifecycles!.refused).toEqual([]);
+      }
+    });
+
+    it("a new field goes on the shared type this template made here, and nowhere wider", async () => {
+      const where = async (kind: string) =>
+        (
+          await q<{ workspace_id: string | null }>(
+            `select d.workspace_id from property_defs d join profiles p on p.id = d.profile_id where p.slug = $1 and d.slug = 'budget'`,
+            [kind]
+          )
+        ).map((r) => r.workspace_id);
+      const grants = async (kind: string) =>
+        (
+          await q(
+            `select a.workspace_id from space_access a join profiles p on p.id = a.object_id where p.slug = $1`,
+            [kind]
+          )
+        ).length;
+
+      const id = await space();
+      await pass(id, def("ours-shared", 1), { accepted: "install" });
+      const before = await grants("ours-shared");
+      await pass(id, def("ours-shared", 2));
+      expect(await where("ours-shared")).toEqual([null]);
+      expect(await grants("ours-shared")).toBe(before);
+
+      // Private to one space: the field stays there too.
+      await pass(id, def("ours-private", 1, { scope: "workspace" }), {
+        accepted: "install",
+      });
+      await pass(id, def("ours-private", 2, { scope: "workspace" }));
+      expect(await where("ours-private")).toEqual([id]);
+
+      // Another template on the same space, and another space's: neither made it.
+      await pass(id, def("theirs", 1), { accepted: "install" });
+      await pass(id, def("theirs", 2), { accepted: "update", by: "other" });
+      expect(await where("theirs")).toEqual([id]);
+      await pass(id, def("elsewhere", 1), { accepted: "install" });
+      const guest = await space();
+      const report = await pass(guest, def("elsewhere", 2), {
+        accepted: "install",
+      });
+      expect(await where("elsewhere")).toEqual([guest]);
+      expect((await said(id, "elsewhere")).about).toBe("Old words");
+      expect(report.alsoChanged.join()).not.toMatch(/Description|Starting/);
+    });
+  });
+
   it("a type that exists in another space is never shared here without its own yes", async () => {
     const other = await space();
     const id = await space();

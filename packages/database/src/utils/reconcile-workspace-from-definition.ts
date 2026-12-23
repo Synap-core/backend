@@ -55,6 +55,7 @@ import {
   carryFormerNames,
   recordTemplateGiven,
   templateItemKey,
+  templateTextPrint,
   type TemplateItemLeft,
   type TemplateItemsSeen,
 } from "./template-given.js";
@@ -73,7 +74,7 @@ import {
   declaredProfilePresentation,
   setProfilePresentation,
 } from "../repositories/profile-repository.js";
-import { type ProfileScope } from "../schema/profiles.js";
+import { ProfileScope, profiles, type Profile } from "../schema/profiles.js";
 import { resolveProfileForApply } from "./resolve-profile-for-apply.js";
 import { ownerAndActor } from "./owner-person.js";
 import { normalizeProfileScope } from "./normalize-profile-scope.js";
@@ -129,8 +130,9 @@ import {
   type PropertyRelationResolutionReport,
 } from "./resolve-property-relation-defs.js";
 import { createLogger } from "@synap-core/core";
-import { writeTemplateState } from "./template-state.js";
+import { readTemplateState, writeTemplateState } from "./template-state.js";
 import {
+  KIND_PACKAGE_STAMP_KEY,
   VIEW_NAME_STAMP_KEY,
   pickTemplateItemRow,
   readFormerNames,
@@ -588,6 +590,81 @@ export function homeTileKey(b: Record<string, unknown>): string {
     : `${String(b.widgetType ?? b.cellKey)}:${JSON.stringify(b.config ?? b.props ?? {})}`;
 }
 
+/**
+ * The Home tiles of a template that take the place of one the space has: the
+ * same cell, with other words or settings. A tile the template gave and no
+ * longer declares is one; so is a tile nobody can tell about, in the very same
+ * place, when the one the template gave is gone. Two that fit: no pair. Pure.
+ */
+export function pairChangedTiles(input: {
+  live: ReadonlyArray<Record<string, unknown>>;
+  template: ReadonlyArray<Record<string, unknown>>;
+  /** The record; absent on a space older than it. */
+  given: Record<string, string> | undefined;
+}): Array<{ was: Record<string, unknown>; now: Record<string, unknown> }> {
+  const keyOf = (b: Record<string, unknown>) =>
+    templateItemKey.home(homeTileKey(b));
+  const cellOf = (b: Record<string, unknown>) => {
+    const block = readLegacyBlock(b);
+    return block?.kind === "cell" ? block.cellKey : undefined;
+  };
+  const placeOf = (b: Record<string, unknown>) => stableStringify(b.pos ?? {});
+  const { given } = input;
+  const declared = new Set(input.template.map(keyOf));
+  const here = new Set(input.live.map(keyOf));
+  const free = input.live.filter((b) => cellOf(b) && !declared.has(keyOf(b)));
+  /** One the template gave is neither here nor declared: changed, or gone. */
+  const lost =
+    !given ||
+    Object.keys(given).some(
+      (k) =>
+        k.startsWith("home:") &&
+        !k.startsWith("home:view:") &&
+        !here.has(k) &&
+        !declared.has(k)
+    );
+  const taken = new Set<Record<string, unknown>>();
+  return input.template.flatMap((now) => {
+    if (here.has(keyOf(now))) return [];
+    const same = free.filter((b) => !taken.has(b) && cellOf(b) === cellOf(now));
+    const inPlace = (list: typeof same) =>
+      list.filter((b) => placeOf(b) === placeOf(now));
+    const ours = same.filter((b) => !!given && keyOf(b) in given);
+    const answered = given?.[keyOf(now)];
+    // Listed with no answer: the person took this very tile away.
+    const others =
+      lost && answered !== ""
+        ? inPlace(same.filter((b) => !ours.includes(b)))
+        : [];
+    const fits =
+      answered === ""
+        ? []
+        : ours.length === 1
+          ? ours
+          : ours.length > 1
+            ? inPlace(ours)
+            : others;
+    if (fits.length !== 1) return [];
+    taken.add(fits[0]!);
+    return [{ was: fits[0]!, now }];
+  });
+}
+
+/** One changed Home tile, in the words it shows when they are what changed. */
+function tileChangeWords(
+  was: Record<string, unknown>,
+  now: Record<string, unknown>
+): string {
+  const words = (b: Record<string, unknown>): unknown => {
+    const c = (b.config ?? b.props ?? {}) as Record<string, unknown>;
+    return c.title ?? c.label ?? c.text;
+  };
+  const [from, to] = [words(was), words(now)];
+  return typeof from === "string" && typeof to === "string" && from !== to
+    ? `Home block "${from}" becomes "${to}"`
+    : `Home block "${String(to ?? now.widgetType)}" changes`;
+}
+
 /** A sidebar item's identity: what the additive sidebar union dedupes on. */
 export function sidebarItemKey(
   item: NonNullable<WorkspaceLayoutConfig["sidebarItems"]>[number]
@@ -849,6 +926,48 @@ export async function reconcileWorkspaceFromDefinition(
     if (!accepted) report.waiting.push(line);
     else if (!listed) report.alsoChanged.push(line);
     return !!accepted;
+  };
+  /**
+   * One value the space and the template both hold, `here` and `says` as the
+   * record keeps them ("" = none). It follows the template while it is still
+   * what the template gave; a person's own stays, and is asked about. True:
+   * this pass writes the template's.
+   */
+  const follow = (
+    key: string,
+    line: string,
+    here: string,
+    says: string
+  ): boolean => {
+    hold(key, here === says ? says : "");
+    if (here === says || takesAll) return false;
+    const given = record?.given[key];
+    // The template says what it said before: the person's simply stays.
+    if (given === says) return false;
+    if (!here && given) return leave(key, "removed", line);
+    if (here && given !== here)
+      return leave(key, given ? "edited" : "maybe-edited", line, here);
+    if (!mayChange(line)) return false;
+    hold(key, says);
+    return true;
+  };
+  /** Is the space's own template the one of this pass? */
+  const ownTemplate =
+    !!installer && readTemplateState(ws.settings, ws)?.slug === installer;
+  /** Did this template make this type, on this space? Then it may change it. */
+  const madeHere = (type: Profile): boolean => {
+    const madeBy = (type.uiHints as Record<string, unknown> | null)?.[
+      KIND_PACKAGE_STAMP_KEY
+    ];
+    return (
+      !!installer &&
+      (type.workspaceId === workspaceId ||
+        (type.ownerKind === "workspace" && type.ownerId === workspaceId)) &&
+      // A type older than the stamp says only that a template made it.
+      (madeBy
+        ? madeBy === installer
+        : ownTemplate && type.origin === "template")
+    );
   };
 
   // ── 1. Settings merge (capabilities / subtype) ─────────────────────────────
@@ -1267,9 +1386,49 @@ export async function reconcileWorkspaceFromDefinition(
     )
       (report.profiles.presentations ??= []).push(profile.slug);
 
-    // Property-defs. Reused pod-wide profile → add as WORKSPACE OVERLAY; freshly
-    // created profile → base def (workspace_id null; profile row carries scope).
-    const overlayWorkspaceId = profileIsReused ? workspaceId : null;
+    const isOurs = madeHere(resolved);
+    if (isOurs && resolvedDescription) {
+      const key = templateItemKey.about(profile.slug);
+      const says = templateTextPrint(resolvedDescription);
+      const now = (resolved.uiHints as Record<string, unknown> | null)
+        ?.description;
+      if (isNew) report.items.added[key] = says;
+      else if (
+        follow(
+          key,
+          `Description of "${profile.displayName}" becomes "${resolvedDescription}"`,
+          typeof now === "string" && now ? templateTextPrint(now) : "",
+          says
+        ) &&
+        !dryRun
+      )
+        await dbConn
+          .update(profiles)
+          .set({
+            uiHints: drizzleSql`coalesce(${profiles.uiHints}, '{}'::jsonb) || jsonb_build_object('description', ${resolvedDescription}::text)`,
+            updatedAt: new Date(),
+          })
+          .where(eq(profiles.id, resolved.id));
+    }
+
+    // Property-defs. Reused profile → add as WORKSPACE OVERLAY; freshly created
+    // one → base def (workspace_id null; profile row carries scope). A shared
+    // type this template made here gets its new fields as when it was created:
+    // on the type, for the spaces that already use it. Nobody gains the type.
+    const overlayWorkspaceId =
+      profileIsReused && !(isOurs && resolved.scope === ProfileScope.SHARED)
+        ? workspaceId
+        : null;
+    /** What a new record says in a field, by the template. */
+    const startOf = (
+      prop: NonNullable<typeof resolvedProperties>[number]
+    ): unknown =>
+      (prop.slug === profile.lifecycle?.property
+        ? profile.lifecycle.initialStatus
+        : undefined) ??
+      (prop.constraints as Record<string, unknown> | undefined)?.defaultValue;
+    /** The path's first status, when the space already had a starting value. */
+    let pathStart: { take: boolean; value: unknown } | undefined;
     // `getBySlug` FALLS BACK to a pod-wide GLOBAL def (`profile_id IS NULL`)
     // when the profile-scoped lookup misses. Accepting that hit as "the live
     // def" made the enum sync below UNION this template's enum INTO the global
@@ -1382,7 +1541,7 @@ export async function reconcileWorkspaceFromDefinition(
           // (`mergeTemplateStates`). An install takes a plain UNION: template
           // order first, then the values the template does not name. valueType /
           // constraints are never mutated here (that stays a reported conflict).
-          const liveConstraints =
+          let liveConstraints =
             (live.constraints as Record<string, unknown> | undefined) ??
             undefined;
           // Read through the ONE mapper: the canonical `constraints.enum`,
@@ -1483,12 +1642,13 @@ export async function reconcileWorkspaceFromDefinition(
                 // `property-validation-service` enforces and every picker
                 // reads; writing `uiHints.enumValues` here produced a
                 // property whose options no reader could see.
+                liveConstraints = {
+                  ...(liveConstraints ?? {}),
+                  enum: merged,
+                  ...(mergedOptions ? { enumOptions: mergedOptions } : {}),
+                };
                 await propDefRepo.update(live.id, {
-                  constraints: {
-                    ...(liveConstraints ?? {}),
-                    enum: merged,
-                    ...(mergedOptions ? { enumOptions: mergedOptions } : {}),
-                  },
+                  constraints: liveConstraints,
                 });
               }
               if (weighed) holdStates(prop, weighed.states);
@@ -1508,6 +1668,38 @@ export async function reconcileWorkspaceFromDefinition(
               slug: prop.slug,
             });
           }
+          // Its starting value: on the path's link for a path (every space
+          // shares it), else on the field.
+          const says = startOf(prop);
+          const isPath = prop.slug === profile.lifecycle?.property;
+          const link = isPath
+            ? (await profilePropRepo.getByProfile(resolved.id)).find(
+                (l) => l.isLifecycle && l.propertyDefId === live.id
+              )
+            : undefined;
+          const here = link?.defaultValue ?? liveConstraints?.defaultValue;
+          if (
+            says != null &&
+            (isOurs || (!isPath && live.workspaceId === workspaceId)) &&
+            // A path with no first status yet gets it below.
+            !(isPath && here == null) &&
+            !absentStates.has(`${prop.slug}.${String(says)}`)
+          ) {
+            const word =
+              statesOf(prop).find((o) => o.key === says)?.label ??
+              statePartValue(says);
+            const take = follow(
+              templateItemKey.starts(profile.slug, prop.slug),
+              `Starting value of ${fieldName(profile.slug, prop.slug)} becomes "${word}"`,
+              here == null ? "" : statePartValue(here),
+              statePartValue(says)
+            );
+            if (isPath) pathStart = { take, value: take ? says : here };
+            if (take && !dryRun)
+              await propDefRepo.update(live.id, {
+                constraints: { ...(liveConstraints ?? {}), defaultValue: says },
+              });
+          }
         }
         continue;
       }
@@ -1522,6 +1714,9 @@ export async function reconcileWorkspaceFromDefinition(
         continue;
       report.properties.added.push({ profile: profile.slug, slug: prop.slug });
       addStates(prop);
+      if (startOf(prop) != null)
+        report.items.added[templateItemKey.starts(profile.slug, prop.slug)] =
+          statePartValue(startOf(prop));
       if (!dryRun) {
         // Fold the template's `enumValues` AUTHORING spelling into the stored
         // truth `constraints.enum` through the ONE mapper. Writing it to
@@ -1566,14 +1761,20 @@ export async function reconcileWorkspaceFromDefinition(
     // On a type the space has, its path and its first status are a change a
     // person sees: a start lists them, an accepted update brings them.
     const mayDeclare = !!accepted || isNew;
-    // A state the person removed is not where new things start.
+    // A state the person removed is not where new things start, and a start
+    // they chose stays theirs.
+    const kept = pathStart && !pathStart.take ? pathStart.value : undefined;
     const firstStatus =
-      profile.lifecycle &&
-      !absentStates.has(
-        `${profile.lifecycle.property}.${profile.lifecycle.initialStatus}`
-      )
-        ? profile.lifecycle.initialStatus
-        : undefined;
+      kept !== undefined
+        ? profile.lifecycle?.options.some((o) => o.key === kept)
+          ? (kept as string)
+          : undefined
+        : profile.lifecycle &&
+            !absentStates.has(
+              `${profile.lifecycle.property}.${profile.lifecycle.initialStatus}`
+            )
+          ? profile.lifecycle.initialStatus
+          : undefined;
     if (
       lifecycleFolded &&
       profile.lifecycle &&
@@ -1587,6 +1788,8 @@ export async function reconcileWorkspaceFromDefinition(
       if (!path) mayChange(`The path of "${profile.displayName}"`, true);
       if (
         initialStatus &&
+        // Said above, with the starting value it replaces.
+        !pathStart &&
         (!path ||
           (path.defaultValue == null &&
             (await propDefRepo.getManyByIds([path.propertyDefId])).get(
@@ -1647,7 +1850,7 @@ export async function reconcileWorkspaceFromDefinition(
         const initial = await setLifecycleInitialStatus(dbConn, {
           propertyDefId: declared.propertyDefId,
           initialStatus,
-          onlyWhenUnset: true,
+          onlyWhenUnset: !pathStart?.take,
         });
         if (initial.status === "refused") {
           report.properties.lifecycles!.refused.push({
@@ -2044,6 +2247,37 @@ export async function reconcileWorkspaceFromDefinition(
     }
   }
 
+  /**
+   * The view a block or a menu item shows. One the template or the person
+   * renamed is still that view: found by its stamp, or a former name.
+   */
+  const viewOf = (
+    ref: { viewName?: string; viewSlug?: string },
+    live: ReadonlyArray<ViewRefCandidate & { metadata: unknown }>,
+    excludeViewId?: string
+  ): ViewRefResolution => {
+    const found = resolveDefinitionViewRef(
+      ref,
+      live,
+      definition.views ?? [],
+      excludeViewId
+    );
+    if (!("skip" in found) || found.skip !== "unknown") return found;
+    const at = normalizedViews.findIndex((v) => v.name === viewNameOf(ref));
+    const row =
+      at >= 0
+        ? pickTemplateItemRow(
+            live.filter((v) => v.id !== excludeViewId),
+            {
+              name: normalizedViews[at]!.name,
+              formerNames: formerViewNames[at]!,
+            },
+            (v) => ({ name: v.name ?? "", stamp: viewNameStamp(v.metadata) })
+          )
+        : undefined;
+    return row ? { viewId: row.id } : found;
+  };
+
   // ── 5. Home bento dashboard — ADDITIVE merge (never overwrite) ──────────────
   //
   // The create path materializes a workspace's home dashboard from
@@ -2100,12 +2334,7 @@ export async function reconcileWorkspaceFromDefinition(
         definition.bentoViewBlocks ?? []
       )
         .map((vb, idx) => {
-          const resolved = resolveDefinitionViewRef(
-            vb,
-            wsViews,
-            definition.views ?? [],
-            home?.id
-          );
+          const resolved = viewOf(vb, wsViews, home?.id);
           if ("skip" in resolved) {
             logger.warn(
               {
@@ -2238,8 +2467,37 @@ export async function reconcileWorkspaceFromDefinition(
         const missing = [...dedupedWidgets, ...dedupedViews];
         for (const b of [...overlayWidgetBlocks, ...overlayViewBlocks])
           if (!missing.includes(b)) hold(tileOf(b).key);
-        const toAppendRaw = missing.filter(mayAddTile);
-        if (toAppendRaw.length > 0) {
+        const changed = new Map<
+          Record<string, unknown>,
+          Record<string, unknown>
+        >();
+        const weighed = new Set<Record<string, unknown>>();
+        for (const { was, now } of pairChangedTiles({
+          live: baseBlocks,
+          template: overlayWidgetBlocks,
+          given: record?.given,
+        })) {
+          const key = templateItemKey.home(homeTileKey(now));
+          const line = tileChangeWords(was, now);
+          const print = templateTextPrint(homeTileKey(was));
+          const ours = templateItemKey.home(homeTileKey(was));
+          if (
+            ours in (record?.given ?? {}) ||
+            record?.given[key] === print // a person's own yes
+          ) {
+            weighed.add(now);
+            if (!mayChange(line)) continue;
+            hold(key);
+            changed.set(was, now);
+          } else if (!takesAll) {
+            weighed.add(now);
+            leave(key, "maybe-edited", line, print);
+          }
+        }
+        const toAppendRaw = missing.filter(
+          (b) => !weighed.has(b) && mayAddTile(b)
+        );
+        if (toAppendRaw.length > 0 || changed.size > 0) {
           const baseBottom = baseBlocks.reduce(
             (m, b) => Math.max(m, posBottom(b)),
             0
@@ -2257,7 +2515,20 @@ export async function reconcileWorkspaceFromDefinition(
             await viewRepo.update(
               home.id,
               {
-                config: { ...homeConfig, blocks: [...baseBlocks, ...appended] },
+                config: {
+                  ...homeConfig,
+                  blocks: [
+                    ...baseBlocks.map((b) => {
+                      const to = changed.get(b)?.config;
+                      return !to
+                        ? b
+                        : "props" in b
+                          ? { ...b, props: to }
+                          : { ...b, config: to };
+                    }),
+                    ...appended,
+                  ],
+                },
               },
               home.userId
             );
@@ -2308,11 +2579,7 @@ export async function reconcileWorkspaceFromDefinition(
           templateDocuments.idBySlug
         );
         if (raw.kind === "view" && !raw.viewId && raw.viewName) {
-          const resolved = resolveDefinitionViewRef(
-            { viewName: raw.viewName },
-            wsViews2,
-            definition.views ?? []
-          );
+          const resolved = viewOf({ viewName: raw.viewName }, wsViews2);
           if ("viewId" in resolved) item = { ...raw, viewId: resolved.viewId };
           else if (resolved.skip === "ambiguous")
             logger.warn(

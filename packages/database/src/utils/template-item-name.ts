@@ -231,6 +231,8 @@ export interface TemplateNameChange {
   suggested: boolean;
   /** The person left this unticked in an earlier update. */
   declined?: true;
+  /** A view: the space's menu or opening board names it, and moves with it. */
+  menuFollows?: true;
   /** A kind other spaces use too: how many. */
   otherSpaces?: number;
 }

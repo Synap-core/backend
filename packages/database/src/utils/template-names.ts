@@ -25,6 +25,7 @@ import {
   inArray,
   isNull,
   ne,
+  or,
   sql as drizzleSql,
 } from "drizzle-orm";
 import { eventRepository } from "../repositories/event-repository.js";
@@ -33,7 +34,11 @@ import { WorkspaceRepository } from "../repositories/workspace-repository.js";
 import { playbooks } from "../schema/playbooks.js";
 import { ProfileScope, profiles, spaceAccess } from "../schema/profiles.js";
 import { views } from "../schema/views.js";
-import { workspaces } from "../schema/workspaces.js";
+import {
+  workspaces,
+  type WorkspaceLayoutConfig,
+  type WorkspaceSettings,
+} from "../schema/workspaces.js";
 import {
   KIND_NAME_STAMP_KEY,
   KIND_PACKAGE_STAMP_KEY,
@@ -99,6 +104,40 @@ export interface TemplateNames {
   unkeyed: Array<{ rowId: string; key: string }>;
   /** Items whose former names were not all read (`unreadFormerNames`). */
   unread: string | null;
+}
+
+/**
+ * The space's menu and opening board after a board is renamed. Both name the
+ * board: they keep showing it. A menu label the person wrote stays. The same
+ * object when nothing moves. Pure.
+ */
+export function layoutAfterRename(
+  layout: WorkspaceLayoutConfig | undefined,
+  view: { id: string; from: string; to: string },
+  /** Another board has the old name: the opening board may mean that one. */
+  shared = false
+): WorkspaceLayoutConfig | undefined {
+  if (!layout) return layout;
+  let moved = false;
+  const sidebarItems = layout.sidebarItems?.map((item) => {
+    if (item.kind !== "view") return item;
+    if (item.viewId ? item.viewId !== view.id : item.viewName !== view.from)
+      return item;
+    if (item.viewName !== view.from && item.label !== view.from) return item;
+    moved = true;
+    return {
+      ...item,
+      ...(item.viewName === view.from ? { viewName: view.to } : {}),
+      ...(item.label === view.from ? { label: view.to } : {}),
+    };
+  });
+  const opens = !shared && layout.defaultView === view.from;
+  if (!moved && !opens) return layout;
+  return {
+    ...layout,
+    ...(sidebarItems ? { sidebarItems } : {}),
+    ...(opens ? { defaultView: view.to } : {}),
+  };
 }
 
 export const templateNameId = (
@@ -408,6 +447,14 @@ export async function readTemplateNames(
       }),
       false
     );
+    const layout = (space.settings as WorkspaceSettings | null)?.layout;
+    for (const c of out.changes)
+      if (
+        c.what === "view" &&
+        layoutAfterRename(layout, { id: c.rowId, from: c.from, to: c.to }) !==
+          layout
+      )
+        c.menuFollows = true;
   }
 
   const playbookItems = named(template.playbooks);
@@ -553,6 +600,36 @@ export async function applyTemplateNames<T = undefined>(
       db as { transaction: <R>(fn: (tx: Executor) => Promise<R>) => Promise<R> }
     ).transaction(async (tx) => {
       const wrote: TemplateNameChange[] = [];
+      // A renamed board moves its space's menu too: the spaces are locked
+      // first, by every update in one order.
+      const rowIds = (what: TemplateNameChange["what"]) =>
+        changes.filter((c) => c.what === what).map((c) => c.rowId);
+      const spaces: Array<{ id: string; settings: unknown }> =
+        rowIds("view").length > 0
+          ? await tx
+              .select({ id: workspaces.id, settings: workspaces.settings })
+              .from(workspaces)
+              .where(
+                or(
+                  inArray(workspaces.id, rowIds("space")),
+                  inArray(
+                    workspaces.id,
+                    tx
+                      .select({ id: views.workspaceId })
+                      .from(views)
+                      .where(inArray(views.id, rowIds("view")))
+                  )
+                )
+              )
+              .orderBy(asc(workspaces.id))
+              .for("update")
+          : [];
+      const layouts = new Map(
+        spaces.map((s) => [
+          s.id,
+          (s.settings as WorkspaceSettings | null)?.layout,
+        ])
+      );
       // One order for every update, so two at once wait instead of deadlocking.
       for (const c of [...changes].sort((a, b) => (a.id < b.id ? -1 : 1))) {
         const row = await lockedName(tx, c.what, c.rowId);
@@ -571,10 +648,32 @@ export async function applyTemplateNames<T = undefined>(
         } else if (c.what === "view") {
           // By id alone: whoever made the view, the update is the space's
           // (`ViewRepository.update` writes only its creator's).
-          await tx
+          const [view] = await tx
             .update(views)
             .set({ name: c.to, updatedAt: new Date() })
-            .where(eq(views.id, c.rowId));
+            .where(eq(views.id, c.rowId))
+            .returning({ spaceId: views.workspaceId });
+          const twin = await tx
+            .select({ id: views.id })
+            .from(views)
+            .where(
+              and(eq(views.workspaceId, view.spaceId), eq(views.name, c.from))
+            )
+            .limit(1);
+          const layout = layouts.get(view.spaceId);
+          const next = layoutAfterRename(
+            layout,
+            { id: c.rowId, from: c.from, to: c.to },
+            twin.length > 0
+          );
+          if (next && next !== layout) {
+            layouts.set(view.spaceId, next);
+            await new WorkspaceRepository(tx, eventRepository).mergeSettings(
+              view.spaceId,
+              { layout: next },
+              opts.userId
+            );
+          }
         } else {
           await tx
             .update(playbooks)

@@ -46,6 +46,7 @@ import {
 } from "./template-item-name.js";
 import {
   applyTemplateNames,
+  layoutAfterRename,
   readTemplateNames,
   rememberDeclinedItems,
 } from "./template-names.js";
@@ -232,6 +233,79 @@ describe("a template renames what it named", () => {
     const after = await read(AFTER);
     expect([after.changes, after.settled.length]).toEqual([[], 3]);
     expect(await viewNames()).toEqual(["All software"]);
+  });
+
+  it("a renamed board keeps its menu entry and the opening board; the person's label stays", async () => {
+    const layoutOf = (name: string) => ({
+      defaultView: name,
+      sidebarItems: [{ kind: "view", viewName: name, label: name }],
+    });
+    const V1 = { ...BEFORE, layoutConfig: layoutOf("Apps") };
+    const V2 = { ...AFTER, layoutConfig: layoutOf("All software") };
+    const layout = async () =>
+      (
+        await q(`select settings->'layout' as l from workspaces where id=$1`, [
+          WS,
+        ])
+      )[0]!.l;
+    await run(V1);
+    await q(
+      `update workspaces set settings = jsonb_set(settings, '{layout,defaultView}', '"Apps"')`
+    );
+    const viewId = (await layout()).sidebarItems[0].viewId;
+    expect(viewId).toBeTruthy();
+
+    // Before the yes: the entry is the board's, not one they removed.
+    const seen = await run(V2, { accepted: "update", dryRun: true });
+    expect(
+      Object.keys(seen.items.left).filter((k) => k.startsWith("menu:"))
+    ).toEqual([]);
+    expect(seen.layout.sidebarItemsAdded).toEqual([]);
+    expect(seen.names!.map((n) => [n.what, n.menuFollows ?? false])).toEqual([
+      ["space", false],
+      ["kind", false],
+      ["view", true],
+    ]);
+
+    await accept(V2);
+    await run(V2, { accepted: "update" });
+    expect(await layout()).toEqual({
+      defaultView: "All software",
+      sidebarItems: [
+        {
+          kind: "view",
+          viewName: "All software",
+          label: "All software",
+          viewId,
+        },
+      ],
+    });
+  });
+
+  it("only what names the board moves with it", () => {
+    const item = (over: object) => ({
+      kind: "view" as const,
+      viewId: "v1",
+      viewName: "Jobs",
+      label: "Jobs",
+      ...over,
+    });
+    const rename = { id: "v1", from: "Jobs", to: "Work" };
+    const other = item({ viewId: "v2" });
+    expect(
+      layoutAfterRename(
+        {
+          defaultView: "Home",
+          sidebarItems: [item({ label: "My jobs" }), other],
+        },
+        rename
+      )
+    ).toEqual({
+      defaultView: "Home",
+      sidebarItems: [item({ viewName: "Work", label: "My jobs" }), other],
+    });
+    const twin = { defaultView: "Jobs", sidebarItems: [other] };
+    expect(layoutAfterRename(twin, rename, true)).toBe(twin);
   });
 
   it("all or none: one row renamed meanwhile undoes the others, and a new read works", async () => {

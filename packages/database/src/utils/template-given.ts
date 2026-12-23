@@ -37,6 +37,10 @@ export type TemplateGiven = NonNullable<
   WorkspaceSettings["templateGiven"]
 >[string];
 
+/** A long text or a whole config, as the record keeps it. */
+export const templateTextPrint = (text: string): string =>
+  createHash("sha256").update(text).digest("hex").slice(0, 16);
+
 /** The key of one item, by what identifies it in the space. */
 export const templateItemKey = {
   kind: (kind: string) => `kind:${kind}`,
@@ -49,6 +53,10 @@ export const templateItemKey = {
    */
   statePart: (part: string, kind: string, field: string, state: string) =>
     `${part}:${kind}.${field}.${state}`,
+  /** What a type says about itself; its value is a `templateTextPrint`. */
+  about: (kind: string) => `about:${kind}`,
+  /** What a new record says in a field; its value is that value. */
+  starts: (kind: string, field: string) => `starts:${kind}.${field}`,
   view: (name: string) => `view:${name}`,
   document: (slug: string) => `document:${slug}`,
   link: (link: string) => `link:${link}`,
@@ -59,8 +67,7 @@ export const templateItemKey = {
   automation: (a: { key?: string; name: string }) =>
     `automation:${a.key ?? a.name}`,
   /** A tile's identity carries its whole config: kept as a fingerprint. */
-  home: (identity: string) =>
-    `home:${createHash("sha256").update(identity).digest("hex").slice(0, 16)}`,
+  home: (identity: string) => `home:${templateTextPrint(identity)}`,
   menu: (identity: string) => `menu:${identity}`,
 };
 
@@ -80,8 +87,9 @@ export type TemplateItemLeft =
 
 /**
  * One pass's reading: what the space held before it, what the pass added
- * (would add, in a dry run) and what it left. The value is a state's label, ""
- * for anything else and for a label that is not the template's.
+ * (would add, in a dry run) and what it left. The value is what the template
+ * says there (a state's label, a description, a starting value), "" for what
+ * has none and for one that is not the template's.
  */
 export interface TemplateItemsSeen {
   held: Record<string, string>;
@@ -91,7 +99,7 @@ export interface TemplateItemsSeen {
     {
       why: TemplateItemLeft;
       label: string;
-      /** A state's part only (`statePart`): what it says here. */
+      /** What it says here, as the record keeps it: a yes takes the template's. */
       now?: string;
     }
   >;

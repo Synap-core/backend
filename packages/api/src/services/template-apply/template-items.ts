@@ -279,7 +279,9 @@ export function itemChoices(items: TemplateItems): PackageUpdateItemChoice[] {
             note: `${n.otherSpaces} other ${n.otherSpaces === 1 ? "space uses" : "spaces use"} this kind and will see the new name`,
           }
         : n.suggested
-          ? {}
+          ? n.menuFollows
+            ? { note: "The menu and the opening board follow" }
+            : {}
           : {
               note: n.declined
                 ? "You kept the current name before"
