@@ -82,6 +82,7 @@ vi.mock("@synap/jobs", () => ({
 }));
 
 import {
+  AUTOMATIONS_LISTED,
   reconcileWorkspaceFromDefinition,
   templateItemKey,
 } from "@synap/database";
@@ -146,7 +147,11 @@ it("a birth records every item, by the names an update reads them under", async 
   // Everything is there, and nothing of it reads as something to add.
   expect(items.added).toEqual({});
   expect(Object.keys(items.held)).toHaveLength(7);
-  expect(rows[0]!.r).toEqual({ given: items.held, unsure: [] });
+  // And that its automations are listed: none is there to ask about.
+  expect(rows[0]!.r).toEqual({
+    given: { ...items.held, [AUTOMATIONS_LISTED]: "" },
+    unsure: [],
+  });
 });
 
 it("an item the build did not make is not recorded as given: the next pass brings it as new", async () => {
