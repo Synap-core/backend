@@ -67,6 +67,10 @@ vi.mock("@synap/database", async (importOriginal) => ({
     h.spaceRole ? { role: h.spaceRole } : null,
 }));
 
+vi.mock("../installed-template-space.js", () => ({
+  composeBaseSpace: async () => ({ id: "ws-base", name: "My music" }),
+}));
+
 import {
   assertApproverMayInstall,
   runMarketInstall,
@@ -188,5 +192,45 @@ describe("the approval backstop", () => {
     await expect(approve("automation", "ws-own")).resolves.toBeUndefined();
     h.podAdmin = true;
     await expect(approve("agent", null)).resolves.toBeUndefined();
+  });
+});
+
+describe("what a template request says it makes", () => {
+  // The catalog's shape: `_meta` is the slug only, and an extension's
+  // `workspaceName` is its BASE space's.
+  const template = {
+    _meta: { slug: "notes" },
+    workspaceName: "Music",
+    dependencies: [],
+  };
+  const file = async (definition: Record<string, unknown>) => {
+    await runMarketInstall({
+      kind: "template",
+      slug: "notes",
+      userId: "member",
+      workspaceId: null,
+      agentUserId: "agent-1",
+      definition,
+    });
+    return h.propose.mock.calls[0]![0].data as Record<string, unknown>;
+  };
+
+  it("an extension: the space it is added to, never the base's name as its own", async () => {
+    const data = await file({
+      ...template,
+      dependencies: [{ slug: "music", relation: "compose" }],
+    });
+    expect(data.addsTo).toBe("My music");
+    expect(data).not.toHaveProperty("name");
+    expect(data).not.toHaveProperty("suite");
+  });
+
+  it("a suite, named by its definition when the catalog has no row yet", async () => {
+    const data = await file({
+      ...template,
+      _meta: { slug: "notes", tags: ["suite"] },
+    });
+    expect(data).toMatchObject({ suite: true, name: "Music" });
+    expect(data).not.toHaveProperty("addsTo");
   });
 });

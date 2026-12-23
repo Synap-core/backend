@@ -59,7 +59,7 @@ interface DeclaredDependency {
   relation?: string;
 }
 
-const isWorkspaceCompose = (d: DeclaredDependency): boolean =>
+export const isWorkspaceCompose = (d: DeclaredDependency): boolean =>
   (d.relation ?? "require") === "compose" &&
   (d.kind ?? "workspace") === "workspace";
 

@@ -1920,7 +1920,13 @@ export async function resolveCatalogTemplateBody(
 
 export async function installTemplateFromCatalog(
   ctx: { userId: string; agentUserId?: string | null },
-  input: { slug: string; workspaceId?: string; proposalId?: string }
+  input: {
+    slug: string;
+    workspaceId?: string;
+    proposalId?: string;
+    /** See `ApplyTemplateInput.itemChoicesMade`. */
+    itemChoicesMade?: boolean;
+  }
 ): Promise<TemplateDoorReply> {
   const { pkg, body, version } = await resolveCatalogTemplateBody(
     ctx.userId,
@@ -1935,6 +1941,7 @@ export async function installTemplateFromCatalog(
     targetWorkspaceId: await installTarget(input.workspaceId, input.slug),
     // The server resolved this body from the catalog: its version names it.
     catalogVersion: version,
+    itemChoicesMade: input.itemChoicesMade,
     identity: {
       packageSlug: input.slug,
       proposalId: input.proposalId,

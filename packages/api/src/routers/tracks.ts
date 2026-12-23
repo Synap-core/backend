@@ -41,6 +41,12 @@ import {
   startTrack,
   type TrackActor,
 } from "../services/tracks/tracks-service.js";
+import { readCriterionPlaybooks } from "../services/tracks/goal-criterion-playbooks.js";
+import { listMemberWorkspaces } from "../utils/workspace-membership.js";
+import {
+  compactPlaybookMatches,
+  MATCH_PLAYBOOKS_MAX_LIMIT,
+} from "./mcp/handlers/match-playbooks-compact.js";
 import { readTrackHistory } from "../services/tracks/track-history.js";
 import { goalRunsOf } from "../services/playbooks/workers.js";
 import type { GoalRunsRollup } from "@synap-core/types/workers/goal";
@@ -171,6 +177,57 @@ export const tracksRouter = router({
         throw new TRPCError({ code: "NOT_FOUND", message: "Goal not found" });
       }
       return loadTrackView(track, ctx);
+    }),
+
+  /**
+   * Which playbooks can move ONE criterion of a goal, and how each would start
+   * from it (`goal-criterion-playbooks.ts`): what the goal or its template
+   * declares, then what the ONE matcher finds for the criterion's words.
+   * Suggestions only: the start is `playbooks.run` with `goalCriterionKeys`.
+   */
+  criterionPlaybooks: podProcedure
+    .input(
+      z.object({
+        id: z.string().uuid(),
+        criterionKey: z.string().min(1).max(80),
+      })
+    )
+    .query(async ({ ctx, input }) => {
+      const read = await readCriterionPlaybooks({
+        trackId: input.id,
+        criterionKey: input.criterionKey,
+        actor: actorOf(ctx),
+        match: async ({ intentText, workspaceId, projectId, subject }) => {
+          // The lens the matcher asks for, as `playbooks.match` picks it.
+          const space =
+            workspaceId ?? (await listMemberWorkspaces(ctx.userId))[0]?.id;
+          if (!space) return [];
+          const { matchPlaybooks } = await import("./playbooks.js");
+          return compactPlaybookMatches(
+            await matchPlaybooks(
+              { ...ctx, workspaceId: space },
+              {
+                intentText: intentText.slice(0, 2000),
+                workspaceId: space,
+                projectId,
+                ...(subject
+                  ? {
+                      entityId: subject.entityId,
+                      ...(subject.profileSlug
+                        ? { profileSlug: subject.profileSlug }
+                        : {}),
+                    }
+                  : {}),
+              }
+            ),
+            MATCH_PLAYBOOKS_MAX_LIMIT
+          );
+        },
+      });
+      if (!read) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Goal not found" });
+      }
+      return read;
     }),
 
   /**

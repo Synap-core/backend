@@ -38,6 +38,7 @@ import {
   lifecycleRefusalLines,
   readTemplateState,
   reconcileWorkspaceFromDefinition,
+  templateNamesOffered,
   type WorkspaceDefinitionInput,
 } from "@synap/database";
 import {
@@ -179,6 +180,18 @@ export async function reconcileInstalledPacks(opts: {
           slug,
           status: "partial",
           reason: lifecycleRefusals.join("; "),
+          playbooks,
+        });
+        continue;
+      }
+      // A name the pack changed waits for an update a person accepts, and
+      // the version must not claim it (`templateNamesOffered`).
+      const namesOffered = templateNamesOffered(report);
+      if (namesOffered.length > 0) {
+        out.push({
+          slug,
+          status: "partial",
+          reason: `Waits for the update: ${namesOffered.join("; ")}`,
           playbooks,
         });
         continue;
