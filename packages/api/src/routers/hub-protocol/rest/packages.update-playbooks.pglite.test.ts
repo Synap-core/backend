@@ -412,4 +412,51 @@ describe("a template update reaches an existing space's playbooks", () => {
     expect(rows.get("Win a deal")).toHaveLength(1);
     expect(rows.get("Old review")).toHaveLength(1);
   });
+
+  it("a playbook the template renamed is renamed on an accepted apply, never made twice; one the person renamed keeps their name", async () => {
+    // The person renames one the template named (its last pass recorded that).
+    await q(`update playbooks set name = 'Mon tri' where id = $1`, [
+      ids.qualify,
+    ]);
+    const V3 = V2_PLAYBOOKS.map((p) =>
+      p.name === "Weekly pipeline"
+        ? { ...p, name: "Monday pipeline", formerNames: ["Weekly pipeline"] }
+        : p.name === "Qualify a lead"
+          ? { ...p, name: "Sort a lead", formerNames: ["Qualify a lead"] }
+          : p
+    );
+    const boot = await reconcileWorkspacePlaybooksToTemplate({
+      workspaceId: WS,
+      userId: OWNER,
+      templatePlaybooks: V3,
+      packageSlug: SLUG,
+      packageVersion: "h-v3",
+      installedAt: new Date().toISOString(),
+    });
+    // Nobody accepted it: nothing renamed, nothing "missing", no stamp.
+    expect(boot.missing).toEqual([]);
+    expect(boot.names).toEqual([
+      expect.objectContaining({ from: "Mon tri", outcome: "yours" }),
+      expect.objectContaining({ from: "Weekly pipeline", outcome: "offered" }),
+    ]);
+    expect(playbookReportConverged(boot)).toBe(false);
+    expect((await rowsByName()).get("Weekly pipeline")).toHaveLength(1);
+
+    const res = await buildApp().request("/packages/apply", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        _meta: { slug: SLUG, version: "h-v3" },
+        workspaceName: "CRM",
+        profiles: [{ slug: "deal", displayName: "Deal" }],
+        playbooks: V3,
+      }),
+    });
+    expect(res.status, await res.clone().text()).toBe(201);
+    const rows = await rowsByName();
+    expect(rows.get("Monday pipeline")!.map((r) => r.id)).toEqual([ids.weekly]);
+    expect(rows.get("Mon tri")!.map((r) => r.id)).toEqual([ids.qualify]);
+    expect(rows.has("Weekly pipeline")).toBe(false);
+    expect(rows.has("Sort a lead")).toBe(false);
+  });
 });

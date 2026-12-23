@@ -51,12 +51,20 @@ async function pick(
     ne,
     isNull,
     asc,
+    or,
+    inArray,
+    drizzleSql,
     playbooks,
     pickTemplateItemRow,
     readFormerNames,
+    templateNameKey,
   } = await import("@synap/database");
   const name = nameOf(ref.element);
   if (!name) return undefined;
+  const formerNames = readFormerNames(
+    (ref.element as { formerNames?: unknown }).formerNames
+  );
+  const keys = [name, ...formerNames].map(templateNameKey);
   // Oldest first, like `playbooks_workspace_name_active_uq`'s reuse rule.
   const rows = (await db
     .select()
@@ -66,22 +74,24 @@ async function pick(
         ref.workspaceId
           ? eq(playbooks.workspaceId, ref.workspaceId)
           : isNull(playbooks.workspaceId),
+        or(
+          inArray(drizzleSql`lower(${playbooks.name})`, keys),
+          inArray(
+            drizzleSql`lower(${playbooks.metadata} #>> '{marketSource,baseline,name}')`,
+            keys
+          )
+        ),
         archived
           ? eq(playbooks.status, "archived")
           : ne(playbooks.status, "archived")
       )
     )
-    .orderBy(asc(playbooks.createdAt), asc(playbooks.id))) as Playbook[];
-  return pickTemplateItemRow(
-    rows,
-    {
-      name,
-      formerNames: readFormerNames(
-        (ref.element as { formerNames?: unknown }).formerNames
-      ),
-    },
-    (row) => ({ name: row.name, stamp: nameStampOf(row, ref.packageSlug) })
-  );
+    .orderBy(asc(playbooks.createdAt), asc(playbooks.id))
+    .limit(100)) as Playbook[];
+  return pickTemplateItemRow(rows, { name, formerNames }, (row) => ({
+    name: row.name,
+    stamp: nameStampOf(row, ref.packageSlug),
+  }));
 }
 
 /** The live (not archived) playbook a template element is installed as. */
