@@ -12,8 +12,13 @@
  * accepted leaves with its run and the check opens again; one the judge
  * accepted stays met, without the run that showed it.
  *
+ * A SESSION CHANGED SINCE (its goal, stage or project, or anything else the
+ * receipt wrote on it) stays where it is, as the engine keeps any row edited
+ * since. Then everything the filing brought stays with it.
+ *
  * A goal that has ended keeps what was filed in it: the Undo is refused.
  */
+import { isDeepStrictEqual } from "node:util";
 import { TRPCError } from "@trpc/server";
 import {
   and,
@@ -31,7 +36,10 @@ import { deriveGoalCriteria, isTrackClosed } from "@synap-core/types/units";
 import { resolveTrackStatusLabel } from "@synap-core/types/vocabulary";
 import { findFollowingSubSessions } from "../focus-sessions/session-tree-filing.js";
 import type { CreationsRevertPlan } from "../proposals/revert-creations.js";
-import type { RowPatchRecord } from "../proposals/stamp-materialized.js";
+import {
+  readSessionUndoSnapshot,
+  type RowPatchRecord,
+} from "../proposals/stamp-materialized.js";
 import {
   loadGoalRuns,
   readAskedCriteria,
@@ -80,6 +88,20 @@ async function inheritedFrom(root: Placed, since: Date | null) {
     );
 }
 
+/** Does the session still hold everything the filing's receipt wrote on it? */
+async function stillAsFiled(filing: RowPatchRecord): Promise<boolean> {
+  const now = (await readSessionUndoSnapshot(db, filing.id)) as Record<
+    string,
+    unknown
+  > | null;
+  return (
+    now !== null &&
+    Object.entries(filing.after).every(([column, wrote]) =>
+      isDeepStrictEqual(now[column] ?? null, wrote ?? null)
+    )
+  );
+}
+
 /**
  * The plan of an Undo, with what each goal filing in it carries. Any other
  * plan comes back as it is. THROWS when the goal has ended.
@@ -92,7 +114,11 @@ export async function withGoalFilingUndo(
   const filings = (plan.rowPatches ?? []).filter(
     (p) => p.kind === "focus_session" && typeof p.after.trackId === "string"
   );
-  if (filings.length === 0) return plan;
+  // The session filed is stamped first, then the ones its filing carried.
+  const [root] = filings;
+  if (!root) return plan;
+  if (!(await stillAsFiled(root)))
+    return { ...plan, rowPatches: [root], linkIds: [] };
   const rowPatches = [...(plan.rowPatches ?? [])];
   const linkIds = [...(plan.linkIds ?? [])];
   for (const filing of filings) {
@@ -107,8 +133,7 @@ export async function withGoalFilingUndo(
         .from(focusSessions)
         .where(eq(focusSessions.id, filing.id)),
     ]);
-    // Moved elsewhere since: the engine keeps the row, and nothing follows it.
-    if (!session || session.trackId !== trackId) continue;
+    if (!session || !(await stillAsFiled(filing))) continue;
     if (goal && isTrackClosed(goal)) {
       throw new TRPCError({
         code: "PRECONDITION_FAILED",

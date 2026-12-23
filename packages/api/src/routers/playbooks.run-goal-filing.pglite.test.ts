@@ -668,6 +668,48 @@ describe("what the Undo changes, said before it", () => {
     expect(await edges(moved)).toBe(1);
   });
 
+  it.each([
+    ["its stage", `track_stage = 'later'`],
+    ["its project", `project_id = gen_random_uuid()`],
+  ])(
+    "%s changed since: it stays, and what it brought stays with it",
+    async (_what, change) => {
+      const { projectId, trackId, sessionId, receiptId } =
+        await filedWithPass();
+      const child = randomUUID();
+      await q(
+        `insert into focus_sessions (id, user_id, workspace_id, goal, status, project_id, track_id, created_at, updated_at) values ($1, $2, $3, 'Part', 'active', $4, $5, now(), now())`,
+        [child, PERSON, HOME, projectId, trackId]
+      );
+      await q(
+        `insert into links (id, from_type, from_id, to_type, to_id, link_type, created_by, created_at) values ($1, 'session', $2, 'session', $3, 'spawned_from', $4, now())`,
+        [randomUUID(), child, sessionId, PERSON]
+      );
+      // Parent and sub-session moved together: it still follows its parent.
+      await q(`update focus_sessions set ${change} where id = $1`, [sessionId]);
+      const { project_id: now } = await sessionRow(sessionId);
+      await q(`update focus_sessions set project_id = $2 where id = $1`, [
+        child,
+        now,
+      ]);
+
+      const out = await undo(receiptId);
+
+      expect(out.skipped.map((s) => s.reason)).toEqual(["edited_since"]);
+      for (const id of [sessionId, child])
+        expect(await sessionRow(id)).toMatchObject({
+          track_id: trackId,
+          project_id: now,
+        });
+      expect(
+        await q(
+          `select id from links where from_id = $1 and to_id = $2 and link_type = 'targets'`,
+          [sessionId, projectId]
+        )
+      ).toHaveLength(1);
+    }
+  );
+
   it("a goal that has ended keeps it: refused, with the reason", async () => {
     const { trackId, sessionId, receiptId } = await filedWithPass();
     await q(`update project_tracks set status = 'completed' where id = $1`, [

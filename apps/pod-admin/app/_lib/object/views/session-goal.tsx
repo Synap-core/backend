@@ -152,7 +152,13 @@ export function SessionGoal({
 
   return (
     <div className="flex flex-col gap-1.5" data-testid="session-goal">
-      <p className="type-meta text-foreground/75">{t("session.goal.choose")}</p>
+      <p className="type-meta text-foreground/75">
+        {t(
+          filing.goals.length === 1
+            ? "session.goal.chooseOne"
+            : "session.goal.choose"
+        )}
+      </p>
       <ul className="flex flex-col gap-1.5">
         {filing.goals.map((goal) => (
           <li

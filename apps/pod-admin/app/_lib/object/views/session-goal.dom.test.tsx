@@ -217,11 +217,30 @@ describe("a run's goal on its page", () => {
       ],
     };
     show();
+    expect(host.textContent).toContain(en["session.goal.choose"]);
     expect(host.querySelectorAll('[data-filled="true"]')).toHaveLength(0);
     await press(1);
     expect(h.updated).toEqual([
       { id: SESSION, trackId: OTHER, goalCriterionKeys: ["asked"] },
     ]);
+  });
+
+  it("one goal the pod did not file it into: asked in the singular", () => {
+    h.read = {
+      status: "choose",
+      goals: [
+        {
+          trackId: GOAL,
+          name: "First",
+          projectId: "p",
+          projectName: "Launch",
+          criterionKeys: ["held"],
+        },
+      ],
+    };
+    show();
+    expect(host.textContent).toContain(en["session.goal.chooseOne"]);
+    expect(host.textContent).not.toContain(en["session.goal.choose"]);
   });
 
   it("nothing to say draws nothing; a failed read is said", () => {

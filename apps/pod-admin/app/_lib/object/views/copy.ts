@@ -68,6 +68,8 @@ export const en = {
   "session.goal.in": "Works toward",
   "session.goal.because":
     "Filed there because one of its checks names this playbook.",
+  "session.goal.chooseOne":
+    "This goal has a check that names this playbook. File this work there?",
   "session.goal.choose":
     "Several goals have a check that names this playbook. File this work into one?",
   "session.goal.undo": "Undo",
@@ -410,6 +412,8 @@ export const fr: Catalog<typeof en> = {
   "session.goal.in": "Travaille pour",
   "session.goal.because":
     "Classée là parce qu’un de ses critères nomme ce playbook.",
+  "session.goal.chooseOne":
+    "Cet objectif a un critère qui nomme ce playbook. Classer ce travail là ?",
   "session.goal.choose":
     "Plusieurs objectifs ont un critère qui nomme ce playbook. Classer ce travail dans l’un d’eux ?",
   "session.goal.undo": "Annuler",
