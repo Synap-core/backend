@@ -775,6 +775,7 @@ export function neededSystemFields(profileSlug: string): Set<string> {
   for (const link of SYSTEM_PROFILE_PROPERTY_LINKS)
     if (link.profileSlug === profileSlug)
       for (const p of link.propertySlugs) if (p.required) out.add(p.slug);
+  for (const f of WRITTEN_SYSTEM_FIELDS_BY_CODE[profileSlug] ?? []) out.add(f);
   return out;
 }
 
