@@ -3,17 +3,18 @@
  * document 7e26ea14-a795-4f32-b34b-ef398b6d8288).
  *
  * One pod, the REAL schema (every migration, on PGlite), the real doors:
+ *   0. a first start seeds the pod (`runStartupHooks`, all of it);
  *   1. install each template as it is published today (`live`);
  *   2. make every edit of `template-edits/edits.ts` on its space;
  *   3. the catalog moves to the new version (`next`) and the pod STARTS
- *      (`reconcileWorkspacesToTemplates`): nobody accepted anything;
+ *      (`runStartupHooks` again): nobody accepted anything;
  *   4. a person accepts the update with nothing ticked (`applyPackageUpdate`).
  * After 3 and after 4: every edit is still there. After 3, the space gained
  * nothing but new types and new fields. After both, nobody can read more.
  *
  * A row marked `red` must be red (see `edits.ts`): an unexpected green fails.
  *
- * Stubbed: the job queue, realtime and side-effect fan-out, object storage.
+ * Stubbed: the network, the job queue, realtime and side-effect fan-out.
  * NOT covered: connectors, skills and cells a template needs (left out of the
  * fixtures), the doors that make the edits (written on the rows), a
  * concurrent start, and an older pod's data.
@@ -119,6 +120,15 @@ vi.mock("@synap/jobs", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getBoss: () => ({ send: async () => undefined }),
 }));
+// The queue itself: every worker's `getBoss` is this one.
+vi.mock("../../../../packages/events/dist/boss.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getBoss: () =>
+    new Proxy(
+      {},
+      { get: (_t, k) => (k === "then" ? undefined : async () => null) }
+    ),
+}));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: async () => undefined,
@@ -132,7 +142,7 @@ vi.mock(
 
 import { db, ProfileRepository } from "@synap/database";
 import { officialCatalogUrl } from "@synap/jobs/workers/cp-catalog-sync.js";
-import { reconcileWorkspacesToTemplates } from "./reconcile-workspaces-to-templates.js";
+import { runStartupHooks } from "../startup-hooks.js";
 import { installTemplateFromCatalog } from "../../../../packages/api/src/routers/workspaces.js";
 import { applyPackageUpdate } from "../../../../packages/api/src/services/package-updates/apply.js";
 import { listInstalledPackages } from "../../../../packages/api/src/services/package-updates/standing.js";
@@ -246,6 +256,10 @@ async function lookAt(
 }
 
 beforeAll(async () => {
+  // Nothing outside answers: a start and an update must not depend on it.
+  vi.stubGlobal("fetch", async () => {
+    throw new Error("no network in this test");
+  });
   await h.clientPgModule();
   await migrate();
   await q(
@@ -261,6 +275,9 @@ beforeAll(async () => {
     `insert into workspace_members (workspace_id, user_id, role) values ($1,$2,'owner')`,
     [podAdmin, OWNER]
   );
+
+  // 0. The first start: what every pod holds before any template.
+  await runStartupHooks();
 
   // 1. Install what is published today.
   await catalogServes("live");
@@ -298,7 +315,7 @@ beforeAll(async () => {
 
   // 3. The catalog moved; the pod starts.
   await catalogServes("next");
-  await reconcileWorkspacesToTemplates();
+  await runStartupHooks();
   await lookAt("start", wanted);
   const started = await photos();
 

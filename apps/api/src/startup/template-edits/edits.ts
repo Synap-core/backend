@@ -29,10 +29,7 @@ const FIELDS = "PR 0 and PR 4 (deleted fields)";
 const START = "PR 4 (a start adds only types and fields)";
 const OWN = "PR 5 (a person's own playbook)";
 const AUTOMATION = "PR 6 (edited automations)";
-const NAMES = "#2492 (names)";
-/** Lane E. */
-const VISIBILITY = "fix/template-keeps-space-visibility";
-const ROLES = "finding 386cb718 (role access)";
+const ROLES = "#2540";
 
 export const ROWS: EditRow[] = [
   // ── Clients ───────────────────────────────────────────────────────────────
@@ -68,7 +65,6 @@ export const ROWS: EditRow[] = [
   {
     template: "crm",
     edit: { do: "renameBoard", board: "Pipeline", to: "Mes affaires" },
-    red: { start: NAMES, update: NAMES },
   },
   {
     template: "crm",
@@ -111,7 +107,6 @@ export const ROWS: EditRow[] = [
   {
     template: "crm",
     edit: { do: "setWhoSees", to: "pod_visible" },
-    red: { start: VISIBILITY, update: VISIBILITY },
   },
   {
     template: "crm",
@@ -204,7 +199,6 @@ export const ROWS: EditRow[] = [
   {
     template: "content-os",
     edit: { do: "setWhoSees", to: "private" },
-    red: { start: VISIBILITY, update: VISIBILITY },
   },
   {
     template: "content-os",
@@ -221,8 +215,5 @@ export const WHOLE_SPACE_RED: Record<
   { startAddsOnlyTypesAndFields?: string; accessNeverWider?: string }
 > = {
   crm: { startAddsOnlyTypesAndFields: START, accessNeverWider: ROLES },
-  "content-os": {
-    startAddsOnlyTypesAndFields: START,
-    accessNeverWider: VISIBILITY,
-  },
+  "content-os": { startAddsOnlyTypesAndFields: START },
 };
