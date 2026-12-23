@@ -1,0 +1,61 @@
+/** The one naming rule: which row is the template's, and may it be renamed. */
+import { describe, expect, it } from "vitest";
+import {
+  decideTemplateName,
+  pickTemplateItemRow,
+} from "./template-item-name.js";
+
+const decide = (live: string, stamp?: string) =>
+  decideTemplateName({
+    live,
+    declared: "Clients",
+    formerNames: ["CRM", "Sales"],
+    stamp,
+  });
+
+describe("decideTemplateName", () => {
+  it("renames a name the template gave, first install or several versions behind", () => {
+    expect(decide("CRM")).toBe("rename");
+    expect(decide("sales")).toBe("rename");
+    expect(decide("CRM", "CRM")).toBe("rename");
+  });
+
+  it("the person's name always wins, even when it is an old template name", () => {
+    expect(decide("Mes clients")).toBe("yours");
+    // Renamed to Clients by an update, then put back by the person.
+    expect(decide("CRM", "Clients")).toBe("yours");
+  });
+
+  it("asks for nothing when the template declares no former name", () => {
+    expect(
+      decideTemplateName({ live: "CRM", declared: "Clients", formerNames: [] })
+    ).toBe("unasked");
+    expect(decide("Clients")).toBe("same");
+  });
+});
+
+describe("pickTemplateItemRow", () => {
+  type Row = { id: string; name: string; stamp?: string };
+  const pick = (rows: Row[], formerNames = ["Old"]) =>
+    pickTemplateItemRow(rows, { name: "New", formerNames }, (r) => r)?.id;
+
+  it("finds the installed one under its former name", () => {
+    expect(pick([{ id: "a", name: "Old" }])).toBe("a");
+  });
+
+  it("knows a row the person renamed, over one that merely has the name", () => {
+    expect(
+      pick([
+        { id: "mine", name: "New" },
+        { id: "template", name: "My plan", stamp: "New" },
+      ])
+    ).toBe("template");
+    expect(pick([{ id: "a", name: "My plan", stamp: "Old" }])).toBe("a");
+  });
+
+  it("never takes another item's row for a former name", () => {
+    expect(pick([{ id: "a", name: "Old", stamp: "Something else" }])).toBe(
+      undefined
+    );
+  });
+});

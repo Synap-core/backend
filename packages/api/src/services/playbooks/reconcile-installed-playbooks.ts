@@ -26,11 +26,17 @@
  *
  * A template playbook the OWNER archived is not missing: it is reported
  * `ownerArchived`, never recreated by the apply door, and does not withhold the
- * stamp ({@link findOwnerArchivedPlaybook} is the one predicate both use).
+ * stamp (`findArchivedTemplatePlaybookRow` is the one lookup both use).
  */
 
 import type { Context } from "../../types/context.js";
+import type { TemplateNameChange } from "@synap/database";
 import { planPlaybookReconcile } from "./playbook-market-source.js";
+import {
+  convergeTemplatePlaybookNames,
+  findArchivedTemplatePlaybookRow,
+  findTemplatePlaybookRow,
+} from "./template-playbook-names.js";
 
 export interface InstalledPlaybookReconcileResult {
   playbookId: string;
@@ -102,38 +108,6 @@ async function convergeActivators(playbookId: string, ctx: Context) {
   await convergePlaybookActivatorsSafely({ playbookId, userId });
 }
 
-/**
- * The owner archived this template playbook: an archived row of that name in
- * the workspace, and no live one (the caller has already looked for a live
- * one). The apply door does not recreate it and boot does not report it
- * `missing` — archive is how an owner deletes a playbook (`playbooks.archive`;
- * there is no hard delete), so the template must not bring it back.
- */
-export async function findOwnerArchivedPlaybook(
-  workspaceId: string,
-  name: string
-): Promise<{ id: string } | null> {
-  const {
-    db,
-    and,
-    eq,
-    drizzleSql,
-    playbooks: playbooksTable,
-  } = await import("@synap/database");
-  const [row] = await db
-    .select({ id: playbooksTable.id })
-    .from(playbooksTable)
-    .where(
-      and(
-        drizzleSql`lower(${playbooksTable.name}) = lower(${name})`,
-        eq(playbooksTable.workspaceId, workspaceId),
-        eq(playbooksTable.status, "archived")
-      )
-    )
-    .limit(1);
-  return row ?? null;
-}
-
 export interface WorkspacePlaybooksReconcileReport {
   results: InstalledPlaybookReconcileResult[];
   /** Template playbooks with no row in the workspace (the apply door creates them). */
@@ -142,6 +116,8 @@ export interface WorkspacePlaybooksReconcileReport {
   ownerArchived: string[];
   /** Rows whose reconcile threw — reported, never fatal. */
   failed: Array<{ name: string; error: string }>;
+  /** Names the template changed. This pass writes none: a rename is `offered`. */
+  names?: TemplateNameChange[];
 }
 
 /**
@@ -157,10 +133,12 @@ export interface WorkspacePlaybooksReconcileReport {
 export function playbookReportConverged(
   report: Pick<
     WorkspacePlaybooksReconcileReport,
-    "results" | "failed" | "missing"
+    "results" | "failed" | "missing" | "names"
   >
 ): boolean {
   return (
+    // A rename waits for an accepted update: a stamp would hide that update.
+    !(report.names ?? []).some((n) => n.outcome === "offered") &&
     report.failed.length === 0 &&
     report.missing.length === 0 &&
     report.results.every((r) => r.kind !== "proposed")
@@ -188,16 +166,7 @@ export async function reconcileWorkspacePlaybooksToTemplate(args: {
     failed: [],
   };
   if (args.templatePlaybooks.length === 0) return report;
-  const {
-    db,
-    and,
-    eq,
-    ne,
-    isNull,
-    asc,
-    drizzleSql,
-    playbooks: playbooksTable,
-  } = await import("@synap/database");
+  const { db } = await import("@synap/database");
   const ctx = {
     db,
     authenticated: true,
@@ -206,6 +175,15 @@ export async function reconcileWorkspacePlaybooksToTemplate(args: {
     workspaceRole: "owner",
   } as unknown as Context;
 
+  report.names = await convergeTemplatePlaybookNames({
+    ctx,
+    workspaceId: args.workspaceId,
+    packageSlug: args.packageSlug,
+    playbooks: args.templatePlaybooks,
+    apply: false,
+    readOnly: args.dryRun,
+  });
+
   for (const el of args.templatePlaybooks) {
     const name =
       el && typeof el === "object"
@@ -213,25 +191,14 @@ export async function reconcileWorkspacePlaybooksToTemplate(args: {
         : undefined;
     if (!name) continue;
     try {
-      const [row] = await db
-        .select()
-        .from(playbooksTable)
-        .where(
-          and(
-            drizzleSql`lower(${playbooksTable.name}) = lower(${name})`,
-            args.workspaceId
-              ? eq(playbooksTable.workspaceId, args.workspaceId)
-              : isNull(playbooksTable.workspaceId),
-            ne(playbooksTable.status, "archived")
-          )
-        )
-        .orderBy(asc(playbooksTable.createdAt), asc(playbooksTable.id))
-        .limit(1);
+      const ref = {
+        workspaceId: args.workspaceId,
+        packageSlug: args.packageSlug,
+        element: el,
+      };
+      const row = await findTemplatePlaybookRow(ref);
       if (!row) {
-        if (
-          args.workspaceId &&
-          (await findOwnerArchivedPlaybook(args.workspaceId, name))
-        ) {
+        if (args.workspaceId && (await findArchivedTemplatePlaybookRow(ref))) {
           report.ownerArchived.push(name);
         } else {
           report.missing.push(name);

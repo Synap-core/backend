@@ -56,7 +56,7 @@ export interface MarketSource {
   baseline: Record<string, unknown>;
 }
 
-const MARKET_SOURCE_KEY = "marketSource";
+export const MARKET_SOURCE_KEY = "marketSource";
 
 /**
  * Bump when `threeWayMergeFields` changes what it calls converged, so a stamp

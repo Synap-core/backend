@@ -31,7 +31,6 @@ import {
   stampPlaybookMarketSource,
 } from "./playbooks/playbook-market-source.js";
 import {
-  findOwnerArchivedPlaybook,
   reconcileInstalledPlaybook,
   type InstalledPlaybookReconcileResult,
 } from "./playbooks/reconcile-installed-playbooks.js";
@@ -623,6 +622,21 @@ export async function applyPackagePostWorkspace(
     result.capabilities = caps;
   }
 
+  // ── Playbook names ──────────────────────────────────────────────────────
+  // Before the automations: a template's automation names its playbook, and
+  // one the template renamed must already hold the new name.
+  if (body.playbooks?.length && workspaceId) {
+    const { convergeTemplatePlaybookNames } =
+      await import("./playbooks/template-playbook-names.js");
+    await convergeTemplatePlaybookNames({
+      ctx: ctx as never,
+      workspaceId,
+      packageSlug: body._meta?.slug,
+      playbooks: body.playbooks,
+      apply: true,
+    });
+  }
+
   // ── Automations ─────────────────────────────────────────────────────────
   if (body.automations?.length) {
     const { automationsRouter } = await import("../routers/automations.js");
@@ -776,9 +790,10 @@ export async function applyPackagePostWorkspace(
   // ── Playbooks ───────────────────────────────────────────────────────────
   if (body.playbooks?.length) {
     const { playbooksRouter } = await import("../routers/playbooks.js");
+    const { findTemplatePlaybookRow, findArchivedTemplatePlaybookRow } =
+      await import("./playbooks/template-playbook-names.js");
     const {
       db,
-      and,
       eq,
       playbooks: playbooksTable,
     } = await import("@synap/database");
@@ -845,21 +860,11 @@ export async function applyPackagePostWorkspace(
     for (const p of body.playbooks) {
       try {
         if (workspaceId) {
-          // Match playbooks_workspace_name_active_uq (0227): case-insensitive,
-          // non-archived, oldest-wins. create's 23505 recovery closes the race.
-          const { ne, asc, drizzleSql } = await import("@synap/database");
-          const [existing] = await db
-            .select({ id: playbooksTable.id })
-            .from(playbooksTable)
-            .where(
-              and(
-                drizzleSql`lower(${playbooksTable.name}) = lower(${p.name})`,
-                eq(playbooksTable.workspaceId, workspaceId),
-                ne(playbooksTable.status, "archived")
-              )
-            )
-            .orderBy(asc(playbooksTable.createdAt), asc(playbooksTable.id))
-            .limit(1);
+          // By the ONE lookup (`template-playbook-names.ts`): what it is
+          // called now, or was by this template. create's 23505 recovery
+          // closes the race.
+          const ref = { workspaceId, packageSlug, element: p };
+          const existing = await findTemplatePlaybookRow(ref);
           if (existing) {
             // Reuse still ensures grants idempotently — a re-applied package
             // must not leave a pre-existing playbook's grants unwired.
@@ -902,7 +907,7 @@ export async function applyPackagePostWorkspace(
           // The owner archived this template playbook: a re-apply / update
           // never brings it back (the same predicate boot uses to keep it out
           // of `missing`).
-          const archived = await findOwnerArchivedPlaybook(workspaceId, p.name);
+          const archived = await findArchivedTemplatePlaybookRow(ref);
           if (archived) {
             pbs.push({
               name: p.name,
@@ -949,6 +954,7 @@ export async function applyPackagePostWorkspace(
                 packageSlug,
                 packageVersion,
                 installedAt: new Date().toISOString(),
+                name: p.name,
               })
             : p.metadata,
           status: p.status as PlaybookCreateInput["status"],

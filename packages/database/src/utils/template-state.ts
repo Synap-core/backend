@@ -75,6 +75,7 @@ export interface TemplateStatePatch {
   failures?: string[] | null;
   needsSetup?: string[] | null;
   packs?: TemplatePackEntry[] | null;
+  nameFromTemplate?: string | null;
   heldForDataChanges?: string[] | null;
   heldForDataChangesUnreadable?: true | null;
 }
@@ -204,6 +205,7 @@ function normalize(t: Record<string, unknown>): TemplateState {
   if (needsSetup) out.needsSetup = needsSetup;
   const packs = parsePacks(t.packs);
   if (packs) out.packs = packs;
+  if (str(t.nameFromTemplate)) out.nameFromTemplate = str(t.nameFromTemplate);
   const held = strings(t.heldForDataChanges);
   if (held) out.heldForDataChanges = held;
   if (t.heldForDataChangesUnreadable === true)

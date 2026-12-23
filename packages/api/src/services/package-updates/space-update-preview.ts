@@ -17,7 +17,9 @@
  *     reconcile writes (a template update replaces the list);
  *   - automations: the row layer 2 overwrites (`findTemplateAutomationRow`):
  *     its description, trigger, flow and status become the template's;
- *   - playbooks: the three-way merge layer 2 runs (`planPlaybookReconcile`).
+ *   - playbooks: the three-way merge layer 2 runs (`planPlaybookReconcile`);
+ *   - names: the one naming rule (`template-item-name.ts`), in the reconcile
+ *     for the space, its kinds and views, and for its playbooks.
  * Existing records: none. A space update that changes existing records is
  * refused for an agent before anything is filed (`fileSpaceUpdate`,
  * NEEDS_PERSON); the template's documents it adds are listed.
@@ -28,11 +30,7 @@
 
 import {
   db,
-  and,
   eq,
-  ne,
-  drizzleSql,
-  playbooks as playbooksTable,
   workspaces,
   nextWorkspaceCapabilities,
   reconcileWorkspaceFromDefinition,
@@ -42,9 +40,16 @@ import {
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 
 import { deepEqual } from "../capabilities/market-source.js";
+import { overlayDefinitionForIdentifiedBase } from "../compose-overlay.js";
 import { resolveWorkspaceTemplate } from "../capabilities/resolve-workspace-template.js";
 import { findTemplateAutomationRow } from "../automations/template-automation-row.js";
 import { planPlaybookReconcile } from "../playbooks/playbook-market-source.js";
+import {
+  convergeTemplatePlaybookNames,
+  findArchivedTemplatePlaybookRow,
+  findTemplatePlaybookRow,
+} from "../playbooks/template-playbook-names.js";
+import type { Context } from "../../types/context.js";
 import type {
   ReplacedAutomation,
   SpaceUpdateChanges,
@@ -121,32 +126,13 @@ async function playbookChanges(
     "playbooksAdded" | "playbooksUpdated" | "playbooksKept"
   > = { playbooksAdded: [], playbooksUpdated: [], playbooksKept: [] };
   for (const p of declared) {
-    // The row layer 2 reuses: same name (case-folded), not archived.
-    const [row] = await db
-      .select()
-      .from(playbooksTable)
-      .where(
-        and(
-          drizzleSql`lower(${playbooksTable.name}) = lower(${p.name})`,
-          eq(playbooksTable.workspaceId, workspaceId),
-          ne(playbooksTable.status, "archived")
-        )
-      )
-      .limit(1);
+    // The row layer 2 reuses, by its own lookup.
+    const ref = { workspaceId, packageSlug, element: p };
+    const row = await findTemplatePlaybookRow(ref);
     if (!row) {
-      // An owner-archived one is not brought back (`findOwnerArchivedPlaybook`).
-      const [archived] = await db
-        .select({ id: playbooksTable.id })
-        .from(playbooksTable)
-        .where(
-          and(
-            drizzleSql`lower(${playbooksTable.name}) = lower(${p.name})`,
-            eq(playbooksTable.workspaceId, workspaceId),
-            eq(playbooksTable.status, "archived")
-          )
-        )
-        .limit(1);
-      if (!archived) out.playbooksAdded.push(p.name);
+      // An owner-archived one is not brought back.
+      if (!(await findArchivedTemplatePlaybookRow(ref)))
+        out.playbooksAdded.push(p.name);
       continue;
     }
     const plan = planPlaybookReconcile({
@@ -177,6 +163,11 @@ export async function previewSpaceTemplateUpdate(input: {
   targetVersion: string;
   /** The filed body: what layer 2 applies when the catalog resolves nothing. */
   body: Record<string, unknown>;
+  /**
+   * An extension on a space that keeps its own template: the definition the
+   * compose applies (its shell removed), capabilities added, never replaced.
+   */
+  overlay?: boolean;
 }): Promise<SpaceUpdatePreview> {
   const head = {
     installedVersion: input.installedVersion,
@@ -184,8 +175,11 @@ export async function previewSpaceTemplateUpdate(input: {
   };
   try {
     const resolved = await resolveWorkspaceTemplate(input.slug);
-    const layerOne = (resolved?.workspaceDefinition ??
+    const declared = (resolved?.workspaceDefinition ??
       input.body) as unknown as WorkspaceDefinitionInput;
+    const layerOne = input.overlay
+      ? overlayDefinitionForIdentifiedBase(declared)
+      : declared;
     const layerTwo = (resolved?.packageDefinition ?? input.body) as unknown as {
       automations?: TemplateAutomation[];
       playbooks?: Array<{ name: string } & Record<string, unknown>>;
@@ -205,8 +199,17 @@ export async function previewSpaceTemplateUpdate(input: {
     const capabilities = nextWorkspaceCapabilities(
       (ws?.settings as WorkspaceSettings | null)?.workspaceCapabilities,
       layerOne.workspaceCapabilities,
-      false
+      !!input.overlay
     );
+    const playbookNames = await convergeTemplatePlaybookNames({
+      // Read only: no write reaches the context.
+      ctx: { db, userId: input.userId } as unknown as Context,
+      workspaceId: input.workspaceId,
+      packageSlug: input.slug,
+      playbooks: layerTwo.playbooks ?? [],
+      apply: false,
+      readOnly: true,
+    });
     const changes: SpaceUpdateChanges = {
       kindsAdded: report.profiles.added,
       fieldsAdded: report.properties.added.map((p) => `${p.profile}.${p.slug}`),
@@ -221,6 +224,14 @@ export async function previewSpaceTemplateUpdate(input: {
         layerTwo.automations ?? []
       )),
       capabilitiesRemoved: capabilities?.removed ?? [],
+      names: [...(report.names ?? []), ...playbookNames],
+      choicesChanged: report.properties.enumsUpdated.map(
+        (p) => `${p.profile}.${p.slug}`
+      ),
+      pathsAdded: (report.properties.lifecycles?.declared ?? []).map((l) => ({
+        kind: l.profile,
+        field: l.property,
+      })),
       ...(await playbookChanges(
         input.workspaceId,
         layerTwo.playbooks ?? [],

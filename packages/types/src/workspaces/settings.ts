@@ -113,6 +113,11 @@ export interface TemplateState {
   needsSetup?: string[];
   packs?: TemplatePackEntry[];
   /**
+   * The name the template last gave this space (`template-item-name.ts`).
+   * A space whose name differs from it was renamed by a person.
+   */
+  nameFromTemplate?: string;
+  /**
    * The template data changes (conversion opKeys) the last stamp is HELD for
    * (TEMPLATE-LIFECYCLE Contract C): layer 1 and layer 2 converged, but a
    * consentable change still touches the template's profiles, so the version

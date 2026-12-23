@@ -122,6 +122,11 @@ function toWorkspaceDefinitionInput(
     ...({
       intent: (pkg as { intent?: unknown }).intent,
     } as Record<string, unknown>),
+    // Names the template gave its space before (a rename): same reason.
+    ...({
+      formerWorkspaceNames: (pkg as { formerWorkspaceNames?: unknown })
+        .formerWorkspaceNames,
+    } as Record<string, unknown>),
     // The template's documents (`utils/template-documents.ts`): same reason,
     // read untyped until the installed templates package declares them.
     ...({

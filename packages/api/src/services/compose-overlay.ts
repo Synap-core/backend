@@ -230,6 +230,7 @@ export async function composeOntoBaseWorkspace(
           ? overlayDefinitionForIdentifiedBase(definition)
           : definition,
       mergeCapabilities: true,
+      applyNames: true,
       ...(stampIdentity ? { packageSlug: input.packageSlug } : {}),
       installedByPackage: overlaySlug,
     });

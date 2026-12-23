@@ -61,6 +61,7 @@ import {
   toStanding,
   type InstalledPackage,
 } from "./standing.js";
+import { spaceUpdatePreviewRows } from "./space-update-preview-rows.js";
 import { readRendererBundleUpdateNotes } from "../renderers/renderer-bundle-updates.js";
 import {
   lookupCatalogEntry,
@@ -242,7 +243,63 @@ export async function spaceDataChanges(
   }));
 }
 
-/** A whole-package update: its versions, and a space's data changes. */
+/**
+ * What the update changes on each space holding it, read as the space's owner
+ * by the preview an agent's request carries (`previewSpaceTemplateUpdate`),
+ * so a person and an agent's reviewer read the same lines.
+ */
+async function spaceChanges(
+  p: InstalledPackage,
+  hasDataChanges: boolean
+): Promise<NonNullable<PackageUpdatePlan["spaces"]>> {
+  if (p.workspaceIds.length === 0 || !p.latestVersion) return [];
+  const { db, inArray, readTemplateState, workspaces } =
+    await import("@synap/database");
+  const { previewSpaceTemplateUpdate } =
+    await import("./space-update-preview.js");
+  const resolved = await resolveWorkspaceTemplate(p.slug);
+  const spaces = await db
+    .select({
+      id: workspaces.id,
+      name: workspaces.name,
+      ownerId: workspaces.ownerId,
+      settings: workspaces.settings,
+      packageSlug: workspaces.packageSlug,
+    })
+    .from(workspaces)
+    .where(inArray(workspaces.id, p.workspaceIds));
+  const out: NonNullable<PackageUpdatePlan["spaces"]> = [];
+  for (const ws of spaces) {
+    const own = readTemplateState(ws.settings, ws)?.slug ?? null;
+    const rows = spaceUpdatePreviewRows(
+      await previewSpaceTemplateUpdate({
+        userId: ws.ownerId,
+        workspaceId: ws.id,
+        slug: p.slug,
+        installedVersion: p.installedVersion,
+        targetVersion: p.latestVersion,
+        body: (resolved?.packageDefinition ?? {}) as unknown as Record<
+          string,
+          unknown
+        >,
+        overlay: own !== null && own !== p.slug,
+      })
+    );
+    out.push({
+      workspaceId: ws.id,
+      name: ws.name,
+      changes: (rows ?? []).filter(
+        (r) =>
+          // The page shows the versions, and the changes to records, itself.
+          r.path !== "updatePreview.version" &&
+          !(hasDataChanges && r.path === "updatePreview.records")
+      ),
+    });
+  }
+  return out;
+}
+
+/** A whole-package update: its versions, what it changes, its data changes. */
 async function wholePackagePlan(
   p: InstalledPackage
 ): Promise<PackageUpdatePlan> {
@@ -258,6 +315,8 @@ async function wholePackagePlan(
     });
   }
   const items = p.kind === "workspace" ? await spaceDataChanges(p.slug) : [];
+  const spaces =
+    p.kind === "workspace" ? await spaceChanges(p, items.length > 0) : [];
   // A renderer bundle's release notes: what the newest version brings.
   const notes =
     p.kind === "renderer-bundle"
@@ -275,6 +334,7 @@ async function wholePackagePlan(
     latestVersion: p.latestVersion,
     ...(notes.length > 0 ? { notes } : {}),
     ...(actions ? { actions } : {}),
+    ...(p.kind === "workspace" ? { spaces } : {}),
     rows: [],
     ...(items.length > 0
       ? {

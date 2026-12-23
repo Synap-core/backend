@@ -425,6 +425,9 @@ export async function applyLayerOne(
         userId,
         definition: resyncDefinition,
         installedByPackage: packageSlug,
+        // An apply is accepted by a person: it may rename what the template
+        // renamed (the start-up pass only reports it).
+        applyNames: true,
         // An adopted space keeps the capabilities it had before it was this
         // template's; a later update converges them to the template.
         ...(action.reason === "adopt" ? { mergeCapabilities: true } : {}),

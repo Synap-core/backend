@@ -406,6 +406,11 @@ function ReviewUpdate({
       {/* A capability's update, said as actions, and what it can break. */}
       {plan.actions && <ActionChanges t={t} actions={plan.actions} />}
 
+      {/* A space's update: what it adds, renames and keeps, before it runs. */}
+      {plan.spaces?.map((space) => (
+        <SpaceChanges key={space.workspaceId} t={t} space={space} />
+      ))}
+
       {/* The change: each changed field, with its choice. */}
       {plan.rows.map((row) => {
         const changed = row.fields.filter((f) => f.state !== "same");
@@ -881,6 +886,37 @@ function DecisionBar({
         </Button>
       </div>
     </div>
+  );
+}
+
+/** The pod's own lines for one space (`PackageUpdatePlan.spaces`). */
+function SpaceChanges({
+  t,
+  space,
+}: {
+  t: TFunction<typeof en>;
+  space: NonNullable<PackageUpdatePlan["spaces"]>[number];
+}) {
+  return (
+    <section className="flex flex-col gap-2" data-space-changes>
+      <h3 className="text-[14px] font-medium tracking-tight text-foreground">
+        {t("space.title", { name: space.name })}
+      </h3>
+      <dl className="flex flex-col gap-3 rounded-lg bg-foreground/[0.02] p-4 ring-1 ring-inset ring-foreground/10">
+        {space.changes.map((change) => (
+          <div key={change.path} className="flex flex-col gap-0.5">
+            <dt className="text-[12px] text-foreground/65">{change.label}</dt>
+            {(Array.isArray(change.after) ? change.after : [change.after]).map(
+              (line) => (
+                <dd key={String(line)} className="text-[13px] text-foreground">
+                  {String(line)}
+                </dd>
+              )
+            )}
+          </div>
+        ))}
+      </dl>
+    </section>
   );
 }
 

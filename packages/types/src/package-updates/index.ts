@@ -15,6 +15,7 @@
  */
 
 import { z } from "zod";
+import type { ProposalReviewChange } from "../proposals/index.js";
 import type { RendererBundleChange } from "../renderables/renderer-bundle.js";
 
 /**
@@ -382,6 +383,17 @@ export interface PackageUpdatePlan {
     items: PackageDataChange[];
     needsPodAdmin: boolean;
   };
+  /**
+   * Space template only: what the update changes on each space that holds it
+   * (added, renamed, updated, and the person's own edits it keeps), the same
+   * lines an agent's request shows. A space that could not be read says so in
+   * its lines, never an empty list.
+   */
+  spaces?: Array<{
+    workspaceId: string;
+    name: string;
+    changes: ProposalReviewChange[];
+  }>;
   /**
    * The choice the pod recommends per `both` field, keyed `<rowId>:<field>`:
    * `catalog` when the pod's edit is already inside the catalog's text,

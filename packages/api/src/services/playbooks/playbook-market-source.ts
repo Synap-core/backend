@@ -106,7 +106,10 @@ export const PLAYBOOK_MANAGED_FIELDS = [
 
 /**
  * Definition fields deliberately NOT reconciled, each with its reason:
- *  - `name`     — the MATCH key (reuse-by-name); a rename is a new playbook.
+ *  - `name`     — the MATCH key. A rename the template declares
+ *                 (`formerNames`) is written by `template-playbook-names.ts`,
+ *                 which keeps the name it gave in the baseline.
+ *  - `formerNames` — what that rename is matched by; never a row field.
  *  - `status`   — owner lifecycle (activate / pause / archive); a template
  *                 default must never re-activate a playbook the owner paused.
  *  - `metadata` — the owner's bag, and it CARRIES `marketSource` itself. Its
@@ -128,6 +131,7 @@ export const PLAYBOOK_MANAGED_FIELDS = [
  */
 export const PLAYBOOK_UNMANAGED_FIELDS = [
   "name",
+  "formerNames",
   "status",
   "metadata",
   "grants",
@@ -210,12 +214,17 @@ export function stampPlaybookMarketSource(
     packageSlug: string;
     packageVersion?: string | null;
     installedAt: string;
+    /** The name the template gives it, kept to recognise it once renamed. */
+    name?: string;
   }
 ): Record<string, unknown> {
-  const baseline =
-    metadata?.goal === undefined
-      ? projected
-      : { ...projected, [GOAL_TEMPLATE_KEY]: metadata.goal };
+  const baseline = {
+    ...projected,
+    ...(metadata?.goal === undefined
+      ? {}
+      : { [GOAL_TEMPLATE_KEY]: metadata.goal }),
+    ...(opts.name ? { name: opts.name } : {}),
+  };
   return stampMarketSource(
     metadata,
     buildMarketSource(withRowWork(baseline, undefined), opts)
