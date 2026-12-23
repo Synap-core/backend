@@ -374,7 +374,7 @@ async function fileWholePackageUpdate(
         containerIds: pkg.containerIds,
         // Drawn on the card: approving leaves these as they are.
         ...(reach.length > 0
-          ? { notBroughtByThisUpdate: reach.map((r) => r.label) }
+          ? { not_brought_by_this_update: reach.map((r) => r.label) }
           : {}),
       },
       notificationDescription: `Update the capability "${pkg.name}" from ${from} to ${input.expectedVersion}`,
