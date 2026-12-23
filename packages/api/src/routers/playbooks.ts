@@ -3534,7 +3534,9 @@ export const playbooksRouter = router({
          * ONE LIVE RUN PER OBJECT (founder, 2026-11-16): while the caller's
          * person already has a live run of this playbook on `subjectId`, a
          * run answers `status: "already_running"` with that run and starts
-         * nothing. `true` starts a second run anyway (the person's explicit
+         * nothing. With no subject, the goal criteria the run names
+         * (`trackId` + `goalCriterionKeys`) are what it is the one live run
+         * of. `true` starts a second run anyway (the person's explicit
          * "start another"); that run does not hold the object's live slot.
          * Carried on the proposal `data` so an approved run keeps it.
          */

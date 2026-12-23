@@ -80,11 +80,11 @@ vi.mock("../../../../lib/trpc", () => {
         if (key === "useMutation")
           return () => ({ isPending: false, mutateAsync: async () => ({}) });
         if (key === "useQuery" && path === "tracks.criterionPlaybooks") {
-          return (_input: unknown, opts: { enabled?: boolean }) =>
+          // The page's OWN options: taking its `retry: false` away must show.
+          return (_input: unknown, opts: object) =>
             useQuery({
+              ...opts,
               queryKey: [path],
-              enabled: opts.enabled,
-              retry: false,
               queryFn: async (): Promise<unknown> => {
                 h.asked += 1;
                 await new Promise((r) => setTimeout(r, 5));
