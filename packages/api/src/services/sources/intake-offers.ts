@@ -1,6 +1,8 @@
 /**
- * `connectors.intakeOffers`: who can bring ONE intake type in, as one list —
- * connected, then installed but not connected, then installable.
+ * `connectors.intakeOffers`: who can bring ONE intake type in (or, with no
+ * intake, ANY of them: the "Add a source" grid), as one list — connected,
+ * then installed but not connected, then installable. Each offer names every
+ * intake type it brings (`intakes`), so a page can filter the one list.
  *
  *   installed  the caller's visible capabilities, by `tools[].metadata.sync.kinds`
  *   providers  the broker's declared integrations (`connectors.providers`)
@@ -76,10 +78,12 @@ export const INTAKE_OFFER_STATES = [
 export type IntakeOfferState = (typeof INTAKE_OFFER_STATES)[number];
 
 export const IntakeOffersInputSchema = z.object({
+  /** Omitted: the offers for every intake type (`intakes` says which each brings). */
   intake: z
     .string()
     .max(100)
-    .refine((k) => resolveIntakeType(k) !== undefined, "Unknown intake type"),
+    .refine((k) => resolveIntakeType(k) !== undefined, "Unknown intake type")
+    .optional(),
 });
 
 export interface IntakeOffer {
@@ -92,10 +96,15 @@ export interface IntakeOffer {
   state: IntakeOfferState;
   connect: "broker" | "vault" | "none";
   arrival: IntakeArrival;
+  /** Every intake type it brings, in the closed list's order. */
+  intakes: IntakeTypeKey[];
+  /** The caller's connection (its page), when the broker names it. */
+  connectionId?: string;
 }
 
 export interface IntakeOffersResult {
-  intake: IntakeTypeKey;
+  /** The type asked for; `null` = every type. */
+  intake: IntakeTypeKey | null;
   offers: IntakeOffer[];
   /** Sources whose read failed or was partial: offers may be MISSING. */
   unavailable: IntakeOfferSource[];
@@ -107,6 +116,7 @@ export interface ProvidersAnswer {
   providers: Array<{
     id: string;
     connected: boolean;
+    connectionId?: string;
     sourceName: string;
     /** `undefined` = unknown (its template could not be read). */
     syncKinds?: Array<{ kind: string }>;
@@ -118,20 +128,38 @@ type SyncKinds = Record<
   { enabled?: boolean; arrival?: unknown } | undefined
 >;
 
-/** How `intake` arrives per a tool's `sync.kinds`; `undefined` = not declared. */
-function declaredArrival(
+const INTAKE_ORDER: readonly IntakeTypeKey[] = INTAKE_TYPES.map((t) => t.key);
+
+/** The intake types in the closed list's order, each once. */
+function inOrder(types: Iterable<IntakeTypeKey>): IntakeTypeKey[] {
+  const found = new Set(types);
+  return INTAKE_ORDER.filter((k) => found.has(k));
+}
+
+/**
+ * What a tool's `sync.kinds` declares: every enabled intake type, and how
+ * `intake` arrives (the first declared type's way when `intake` is null).
+ * `undefined` = it does not declare `intake` (or declares nothing).
+ */
+function declaredIntakes(
   kinds: unknown,
-  intake: IntakeTypeKey
-): IntakeArrival | undefined {
+  intake: IntakeTypeKey | null
+): { arrival: IntakeArrival; intakes: IntakeTypeKey[] } | undefined {
   if (!kinds || typeof kinds !== "object") return undefined;
+  const arrivalOf = new Map<IntakeTypeKey, IntakeArrival>();
   for (const [key, cfg] of Object.entries(kinds as SyncKinds)) {
-    if (resolveIntakeType(key) !== intake || cfg?.enabled === false) continue;
-    return (
+    const type = resolveIntakeType(key);
+    if (!type || cfg?.enabled === false || arrivalOf.has(type)) continue;
+    arrivalOf.set(
+      type,
       INTAKE_ARRIVALS.find((a) => a === cfg?.arrival) ??
-      INTAKE_TYPES.find((t) => t.key === intake)!.arrival[0]
+        INTAKE_TYPES.find((t) => t.key === type)!.arrival[0]
     );
   }
-  return undefined;
+  const intakes = inOrder(arrivalOf.keys());
+  const first = intake ?? intakes[0];
+  const arrival = first && arrivalOf.get(first);
+  return arrival ? { arrival, intakes } : undefined;
 }
 
 /** The known service a tool is, and the name a person reads. */
@@ -168,7 +196,7 @@ interface InstalledRead {
 
 async function readInstalled(
   userId: string,
-  intake: IntakeTypeKey
+  intake: IntakeTypeKey | null
 ): Promise<InstalledRead> {
   const offers: IntakeOffer[] = [];
   const packages: InstalledRead["packages"] = new Map();
@@ -256,8 +284,8 @@ async function readInstalled(
       .map((m) => m.toolId);
     for (const toolId of own) {
       const tool = byId.get(toolId);
-      const arrival = tool && declaredArrival(tool.kinds, intake);
-      if (!tool || !arrival) continue;
+      const declared = tool && declaredIntakes(tool.kinds, intake);
+      if (!tool || !declared) continue;
       const refs = refsOf(toolId);
       const { serviceId, name } = serviceOf(
         { ...tool, credentialRef: refs[0] },
@@ -271,7 +299,8 @@ async function readInstalled(
         capabilityId: c.id,
         name,
         ...stateOf(refs),
-        arrival,
+        arrival: declared.arrival,
+        intakes: declared.intakes,
       });
     }
     if (c.templateKey && packages.get(c.templateKey)?.state !== "connected") {
@@ -286,26 +315,37 @@ async function readInstalled(
 
 function offersOfProviders(
   answer: ProvidersAnswer,
-  intake: IntakeTypeKey
+  intake: IntakeTypeKey | null
 ): IntakeOffer[] {
-  return answer.providers
-    .filter((p) =>
-      p.syncKinds?.some((k) => resolveIntakeType(k.kind) === intake)
-    )
-    .map((p) => ({
-      key: resolveServiceIdFor({ provider: p.id }) ?? `provider:${p.id}`,
-      providerId: p.id,
-      name: p.sourceName,
-      // Offered by the pod's broker: one connect away, nothing to install.
-      state: p.connected ? "connected" : "installed",
-      connect: "broker",
-      arrival: "pull",
-    }));
+  return answer.providers.flatMap((p): IntakeOffer[] => {
+    const intakes = inOrder(
+      (p.syncKinds ?? []).flatMap((k) => {
+        const type = resolveIntakeType(k.kind);
+        return type ? [type] : [];
+      })
+    );
+    if (intake ? !intakes.includes(intake) : intakes.length === 0) return [];
+    return [
+      {
+        key: resolveServiceIdFor({ provider: p.id }) ?? `provider:${p.id}`,
+        providerId: p.id,
+        ...(p.connected && p.connectionId
+          ? { connectionId: p.connectionId }
+          : {}),
+        intakes,
+        name: p.sourceName,
+        // Offered by the pod's broker: one connect away, nothing to install.
+        state: p.connected ? "connected" : "installed",
+        connect: "broker",
+        arrival: "pull",
+      },
+    ];
+  });
 }
 
 async function readCatalog(
   caller: CatalogCaller,
-  intake: IntakeTypeKey
+  intake: IntakeTypeKey | null
 ): Promise<IntakeOffer[]> {
   const views = (await listMarketSources()).filter(
     (v) => readableBy(caller, v) && listsNow(v)
@@ -331,8 +371,8 @@ async function readCatalog(
       : qualifiedPackageId(source.id, row.slug);
     const way = marketConnectWays(row.definition)[0];
     return (element.tools ?? []).flatMap((tool): IntakeOffer[] => {
-      const arrival = declaredArrival(tool.metadata?.sync?.kinds, intake);
-      if (!arrival) return [];
+      const declared = declaredIntakes(tool.metadata?.sync?.kinds, intake);
+      if (!declared) return [];
       const { serviceId, name } = serviceOf(
         {
           name: tool.name,
@@ -348,7 +388,8 @@ async function readCatalog(
           name,
           state: "installable",
           connect: way ? CONNECT_OF[way.kind] : "none",
-          arrival,
+          arrival: declared.arrival,
+          intakes: declared.intakes,
         },
       ];
     });
@@ -374,6 +415,8 @@ function dedupe(offers: IntakeOffer[]): IntakeOffer[] {
     kept.packageSlug ??= offer.packageSlug;
     kept.capabilityId ??= offer.capabilityId;
     kept.providerId ??= offer.providerId;
+    kept.connectionId ??= offer.connectionId;
+    kept.intakes = inOrder([...kept.intakes, ...offer.intakes]);
   }
   return out.sort(
     (a, b) => rankOf(a.state) - rankOf(b.state) || a.name.localeCompare(b.name)
@@ -383,10 +426,11 @@ function dedupe(offers: IntakeOffer[]): IntakeOffer[] {
 export async function listIntakeOffers(input: {
   userId: string;
   caller: CatalogCaller;
-  intake: string;
+  /** Omitted: every intake type. */
+  intake?: string;
   readProviders: () => Promise<ProvidersAnswer>;
 }): Promise<IntakeOffersResult> {
-  const intake = resolveIntakeType(input.intake)!;
+  const intake = input.intake ? resolveIntakeType(input.intake)! : null;
   const failed = new Set<IntakeOfferSource>();
   const read = async <T>(
     source: IntakeOfferSource,

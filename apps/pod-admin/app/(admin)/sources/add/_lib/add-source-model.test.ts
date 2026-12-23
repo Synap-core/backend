@@ -6,7 +6,8 @@ import {
   doneHref,
   flowHref,
   intakesOf,
-  intentRows,
+  gridTools,
+  INTAKE_FILTERS,
   offerDoor,
   offersView,
   onlySpace,
@@ -43,21 +44,30 @@ const offer = (o: Partial<OfferInput> & { key: string }): OfferInput => ({
   state: "installable",
   connect: "none",
   arrival: "pull",
+  intakes: [],
   ...o,
 });
 
-describe("step 1: what do you want to bring in", () => {
-  const NAMES = {
-    event: "Events",
-    contact: "Contacts",
-    mail: "Mail",
-    message: "Messages",
-    booking: "Bookings",
-    transcript: "Transcripts",
-    "code-activity": "Code activity",
-  };
-  it("one row per intake type, in the closed list's order", () => {
-    expect(intentRows("", NAMES)).toEqual([
+describe("the grid: From a tool", () => {
+  const tools = [
+    offer({
+      key: "google",
+      name: "Google",
+      state: "connected",
+      intakes: ["event", "mail", "contact"],
+    }),
+    offer({ key: "slack", name: "Slack", intakes: ["message"] }),
+    offer({
+      key: "github",
+      name: "GitHub",
+      intakes: ["code-activity"],
+    }),
+    offer({ key: "package:cal-com", name: "Cal.com", intakes: ["booking"] }),
+  ];
+  const keys = (o: OfferInput[]) => o.map((x) => x.key);
+
+  it("the filter's values are the closed list of intake types, in order", () => {
+    expect(INTAKE_FILTERS).toEqual([
       "event",
       "contact",
       "mail",
@@ -67,14 +77,35 @@ describe("step 1: what do you want to bring in", () => {
       "code-activity",
     ]);
   });
-  it("searches the words on screen, case-insensitive", () => {
-    expect(intentRows("BOOK", NAMES)).toEqual(["booking"]);
-    expect(intentRows("  mess ", NAMES)).toEqual(["message"]);
-    expect(intentRows("zzz", NAMES)).toEqual([]);
+  it("with no filter and no words, every tool shows, in the pod's order", () => {
+    expect(keys(gridTools(tools, { intake: null, query: "" }))).toEqual([
+      "google",
+      "slack",
+      "github",
+      "package:cal-com",
+    ]);
+  });
+  it("a filter chip narrows to the tools that bring that type", () => {
+    expect(keys(gridTools(tools, { intake: "mail", query: "" }))).toEqual([
+      "google",
+    ]);
+    expect(keys(gridTools(tools, { intake: "message", query: "" }))).toEqual([
+      "slack",
+    ]);
+    expect(gridTools(tools, { intake: "transcript", query: "" })).toEqual([]);
+  });
+  it("the search narrows by name or key, case-insensitive, and combines with the chip", () => {
+    expect(keys(gridTools(tools, { intake: null, query: " GIT " }))).toEqual([
+      "github",
+    ]);
+    expect(keys(gridTools(tools, { intake: null, query: "cal-com" }))).toEqual([
+      "package:cal-com",
+    ]);
+    expect(gridTools(tools, { intake: "mail", query: "slack" })).toEqual([]);
   });
 });
 
-describe("step 2: who brings it", () => {
+describe("the tools half: reading the offers", () => {
   it("keeps the order the pod answered (connected, installed, installable)", () => {
     const offers = [
       offer({ key: "gmail", state: "connected", connect: "broker" }),
@@ -173,7 +204,7 @@ describe("the door of each offer", () => {
     expect(door.kind).toBe("market");
     if (door.kind !== "market") return;
     expect(door.entry).toEqual({ kind: "capability", slug: "gmail-sync" });
-    // No provider named yet: back on step 2, read again after the install.
+    // No provider named yet: back on the grid, read again after the install.
     expect(door.then).toEqual({
       kind: "step",
       href: "/sources/add?intent=mail",
@@ -218,16 +249,35 @@ describe("the door of each offer", () => {
     });
   });
 
-  it("a connected offer opens its connection, else the list on its intake", () => {
+  it("a connected tool opens its page (a connection is added there, never a second source), else the list", () => {
     expect(
       offerDoor(
         offer({ key: "g", state: "connected", connectionId: "c 1" }),
         "mail"
       )
     ).toEqual({ kind: "open", href: "/sources/c%201" });
+    // The chip's type narrows the list; with no chip, the whole list.
     expect(offerDoor(offer({ key: "g", state: "connected" }), "event")).toEqual(
       { kind: "open", href: "/sources?kind=event" }
     );
+    expect(offerDoor(offer({ key: "g", state: "connected" }), null)).toEqual({
+      kind: "open",
+      href: "/sources",
+    });
+    // Never the connect step again, whatever the offer's way to connect.
+    for (const connect of ["broker", "vault", "none"] as const) {
+      const door = offerDoor(
+        offer({
+          key: "g",
+          state: "connected",
+          connect,
+          providerId: "google",
+          connectionId: "c1",
+        }),
+        null
+      );
+      expect(door).toEqual({ kind: "open", href: "/sources/c1" });
+    }
   });
 
   it("an installed broker offer with no provider cannot connect here", () => {
@@ -249,7 +299,7 @@ describe("the door of each offer", () => {
   });
 });
 
-describe("from scratch", () => {
+describe("the grid: From an address", () => {
   it("a pod admin takes any of the three answers", () => {
     expect(scratchAnswers(true, "mail")).toEqual([
       {
@@ -270,10 +320,10 @@ describe("from scratch", () => {
     expect(answers.map((a) => a.way)).toEqual(["webhook", "feed", "api"]);
     expect(answers.every((a) => a.refused && !("href" in a))).toBe(true);
   });
-  it("a member's address naming an answer reads as the question", () => {
+  it("a member's address naming an answer reads as the grid, where they see it refused", () => {
     for (const step of ["webhook", "feed", "api"]) {
       expect(readFlow(q(`intent=mail&step=${step}`), member)).toEqual({
-        step: "scratch",
+        step: "grid",
         intent: "mail",
         service: null,
       });
@@ -284,10 +334,8 @@ describe("from scratch", () => {
 describe("the flow in the address", () => {
   it("round-trips intent and step", () => {
     const flows = [
-      { step: "intent", intent: null, service: null },
-      { step: "offers", intent: "mail", service: null },
-      { step: "scratch", intent: null, service: null },
-      { step: "scratch", intent: "booking", service: null },
+      { step: "grid", intent: null, service: null },
+      { step: "grid", intent: "mail", service: null },
       { step: "service", intent: "mail", service: "google-mail" },
       { step: "vault", intent: "event", service: "package:x" },
       { step: "webhook", intent: "message", service: null },
@@ -302,29 +350,37 @@ describe("the flow in the address", () => {
       expect(readFlow(q(href.split("?")[1] ?? ""), admin)).toEqual(flow);
     }
   });
-  it("step 1 is the bare address and step 2 its intent alone", () => {
-    expect(flowHref({ step: "intent" })).toBe("/sources/add");
-    expect(flowHref({ step: "offers", intent: "mail" })).toBe(
+  it("the grid is the bare address, its chip the intent alone", () => {
+    expect(flowHref({ step: "grid" })).toBe("/sources/add");
+    expect(flowHref({ step: "grid", intent: "mail" })).toBe(
       "/sources/add?intent=mail"
     );
   });
   it("reads an alias as its intake type and drops an unknown one", () => {
     expect(readFlow(q("intent=email.thread"), admin).intent).toBe("mail");
     expect(readFlow(q("intent=bogus"), admin)).toEqual({
-      step: "intent",
+      step: "grid",
       intent: null,
       service: null,
     });
   });
-  it("falls back to the step before on a missing service or an unknown step", () => {
+  it("falls back to the grid on a missing service or an unknown or retired step", () => {
     expect(readFlow(q("intent=mail&step=service"), admin)).toEqual({
-      step: "offers",
+      step: "grid",
       intent: "mail",
       service: null,
     });
-    expect(readFlow(q("step=done"), admin).step).toBe("intent");
-    expect(readFlow(q("step=bogus&service=x"), admin).step).toBe("intent");
-    expect(readFlow(q(""), admin).step).toBe("intent");
+    expect(readFlow(q("step=done"), admin).step).toBe("grid");
+    expect(readFlow(q("step=bogus&service=x"), admin).step).toBe("grid");
+    // The type-first steps are retired: an old address lands on the grid.
+    for (const old of ["intent", "offers", "scratch"]) {
+      expect(readFlow(q(`intent=mail&step=${old}`), admin)).toEqual({
+        step: "grid",
+        intent: "mail",
+        service: null,
+      });
+    }
+    expect(readFlow(q(""), admin).step).toBe("grid");
   });
   it("a member's own service steps read as written", () => {
     expect(readFlow(q("intent=mail&step=service&service=g"), member)).toEqual({
@@ -333,24 +389,29 @@ describe("the flow in the address", () => {
       service: "g",
     });
   });
-  it("Back goes to the question before", () => {
-    expect(backHref(readFlow(q("intent=mail"), admin))).toBe("/sources/add");
-    expect(backHref(readFlow(q("intent=mail&step=scratch"), admin))).toBe(
+  it("Back goes to the grid, its chip kept; the grid goes to the list", () => {
+    expect(backHref(readFlow(q("intent=mail"), admin))).toBe("/sources");
+    expect(backHref(readFlow(q("intent=mail&step=webhook"), admin))).toBe(
       "/sources/add?intent=mail"
     );
-    expect(backHref(readFlow(q("step=scratch"), admin))).toBe("/sources/add");
-    expect(backHref(readFlow(q("intent=mail&step=webhook"), admin))).toBe(
-      "/sources/add?intent=mail&step=scratch"
-    );
+    expect(backHref(readFlow(q("step=feed"), admin))).toBe("/sources/add");
     expect(
       backHref(readFlow(q("intent=mail&step=service&service=g"), admin))
     ).toBe("/sources/add?intent=mail");
   });
-  it("numbers the steps of each path", () => {
-    expect(stepPosition("offers", "mail")).toEqual({ n: 2, total: 4 });
-    expect(stepPosition("scratch", null)).toEqual({ n: 2, total: 4 });
-    expect(stepPosition("scratch", "mail")).toEqual({ n: 3, total: 5 });
-    expect(stepPosition("minted", "mail")).toEqual({ n: 5, total: 5 });
+  it("numbers the steps: choose, connect, done", () => {
+    expect(stepPosition("grid")).toEqual({ n: 1, total: 3 });
+    for (const step of [
+      "service",
+      "vault",
+      "feed",
+      "api",
+      "webhook",
+    ] as const) {
+      expect(stepPosition(step)).toEqual({ n: 2, total: 3 });
+    }
+    expect(stepPosition("done")).toEqual({ n: 3, total: 3 });
+    expect(stepPosition("minted")).toEqual({ n: 3, total: 3 });
   });
 });
 
@@ -421,8 +482,12 @@ describe("step 3: a package that connects with a key", () => {
     capabilityId: "cap-1",
   });
 
-  it("the vault step needs its intake: without one it is step 1", () => {
-    expect(readFlow(q("step=vault&service=resend"), admin).step).toBe("intent");
+  it("the vault step reads from the grid's list: it needs no chip", () => {
+    expect(readFlow(q("step=vault&service=resend"), admin)).toEqual({
+      step: "vault",
+      intent: null,
+      service: "resend",
+    });
     expect(
       readFlow(q("intent=mail&step=vault&service=resend"), member)
     ).toEqual({ step: "vault", intent: "mail", service: "resend" });
@@ -640,7 +705,7 @@ describe("from scratch: a feed, a JSON API", () => {
 
   it("a member never reaches the feed or API form", () => {
     for (const step of ["feed", "api"]) {
-      expect(readFlow(q(`step=${step}`), member).step).toBe("scratch");
+      expect(readFlow(q(`step=${step}`), member).step).toBe("grid");
     }
   });
 });
@@ -730,8 +795,7 @@ describe("the first sync, as the done step says it", () => {
   });
 
   it("the step is the last, and Back never re-adds the source", () => {
-    expect(stepPosition("synced", null)).toEqual({ n: 4, total: 4 });
-    expect(stepPosition("synced", "mail")).toEqual({ n: 5, total: 5 });
+    expect(stepPosition("synced")).toEqual({ n: 3, total: 3 });
     expect(backHref(readFlow(q("step=synced&service=cfg-1"), admin))).toBe(
       "/sources"
     );

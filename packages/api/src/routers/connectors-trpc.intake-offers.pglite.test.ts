@@ -100,10 +100,10 @@ const MEMBER = randomUUID();
 const OTHER = randomUUID();
 const W_OTHER = randomUUID();
 
-const offersOf = (intake: string, userId = MEMBER) =>
+const offersOf = (intake?: string, userId = MEMBER) =>
   connectorsRouter
     .createCaller({ authenticated: true, userId } as unknown as Context)
-    .intakeOffers({ intake });
+    .intakeOffers(intake === undefined ? {} : { intake });
 
 const catalogRow = (slug: string, name: string, definition: unknown) =>
   q(
@@ -307,6 +307,48 @@ describe("connectors.intakeOffers", () => {
     const res = await offersOf("booking");
     expect(res.unavailable).toEqual([]);
     expect(res.offers.map((o) => o.packageSlug)).not.toContain("ghost");
+  });
+
+  it("with no intake, lists every type's offers once, each naming what it brings", async () => {
+    const res = await offersOf();
+    expect(res.intake).toBeNull();
+    expect(res.unavailable).toEqual([]);
+    expect(res.offers.map((o) => [o.packageSlug, o.state, o.intakes])).toEqual([
+      ["nango-google", "installed", ["mail"]],
+      ["cal-com", "installable", ["booking"]],
+    ]);
+  });
+
+  it("with no intake, one service that brings two types is ONE offer naming both", async () => {
+    await install({
+      name: "Zed",
+      templateKey: "zed",
+      tool: "zed_book",
+      kinds: { booking: { arrival: "push" }, "email.thread": {} },
+    });
+    const res = await offersOf();
+    const zed = res.offers.filter((o) => o.packageSlug === "zed");
+    expect(zed).toHaveLength(1);
+    expect(zed[0]!.intakes).toEqual(["mail", "booking"]);
+    // The same service still answers a single type, naming all it brings.
+    expect(
+      (await offersOf("booking")).offers.find((o) => o.packageSlug === "zed")
+        ?.intakes
+    ).toEqual(["mail", "booking"]);
+  });
+
+  it("with no intake, still leaves out a space the caller cannot see and names a failed read", async () => {
+    await install({
+      name: "Theirs",
+      templateKey: "theirs",
+      tool: "theirs_book",
+      kinds: { booking: { arrival: "push" } },
+      workspaceId: W_OTHER,
+    });
+    h.catalogFails = true;
+    const res = await offersOf();
+    expect(res.unavailable).toEqual(["catalog"]);
+    expect(res.offers.map((o) => o.packageSlug)).not.toContain("theirs");
   });
 
   it("refuses an intake type that does not exist", async () => {
