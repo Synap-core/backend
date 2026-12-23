@@ -18,6 +18,7 @@
 import Link from "next/link";
 import { Button } from "@heroui/react";
 import { Plug } from "lucide-react";
+import type { TFunction } from "@synap-core/types/i18n";
 import { useMemo } from "react";
 import { trpc } from "../../../../lib/trpc";
 import { navHref, navLabel } from "../../../../lib/console-nav";
@@ -30,6 +31,10 @@ import { ResourceRowError } from "../../components/resource-row";
 import { StatusPill } from "../../components/status-pill";
 import { StopNote } from "../../components/stop-note";
 import { useConsoleRole } from "../../components/side-nav-role";
+import {
+  codeHostBindingMessage,
+  repositoryCount,
+} from "./github-account-model";
 import { IntakeChip } from "./sources-list";
 import { SERVICE_PAGE_CATALOGS } from "./service-page-copy";
 import {
@@ -38,7 +43,7 @@ import {
   findService,
   type ConnectionRow,
 } from "./service-page-model";
-import { SOURCE_LIST_CATALOGS } from "./source-list-copy";
+import { SOURCE_LIST_CATALOGS, type en as listEn } from "./source-list-copy";
 import { toneOfState, type ServiceInput } from "./source-list-model";
 
 export function ServicePage({ serviceKey }: { serviceKey: string }) {
@@ -76,6 +81,29 @@ export function ServicePage({ serviceKey }: { serviceKey: string }) {
           })
         : [],
     [entry, isAdmin, mine.data]
+  );
+
+  // A GitHub account's row counts its repositories: the person's own
+  // installations (the same read and cache as its page), read only when such
+  // a row exists. Not read or failed: the row says "GitHub account", no number.
+  const hasCodeHost = rows.some((r) => r.kind === "githubAccount");
+  const codeHost = trpc.preferences.codeHostConnections.useQuery(undefined, {
+    staleTime: 30_000,
+    retry: false,
+    enabled: hasCodeHost,
+  });
+  const repoCounts = useMemo(
+    () =>
+      new Map<string, ReturnType<typeof repositoryCount>>(
+        (codeHost.data?.connections ?? []).map(
+          (c) =>
+            [
+              `code_host:${c.installationId}`,
+              repositoryCount(c.repositories),
+            ] as const
+        )
+      ),
+    [codeHost.data]
   );
 
   if (read.isLoading) return <PageFallback />;
@@ -173,7 +201,10 @@ export function ServicePage({ serviceKey }: { serviceKey: string }) {
         <ul aria-label={t("list.label")} className="flex flex-col gap-2">
           {rows.map((row) => (
             <li key={row.id}>
-              <ConnectionRowView row={row} />
+              <ConnectionRowView
+                row={row}
+                repositories={repoCounts.get(row.id) ?? null}
+              />
             </li>
           ))}
         </ul>
@@ -183,9 +214,17 @@ export function ServicePage({ serviceKey }: { serviceKey: string }) {
 }
 
 /** One connection: its kind, name, account, whose, state; a door to its page. */
-function ConnectionRowView({ row }: { row: ConnectionRow }) {
+function ConnectionRowView({
+  row,
+  repositories,
+}: {
+  row: ConnectionRow;
+  /** A GitHub account's repositories (`repositoryCount`); null = not known. */
+  repositories: number | "all" | null;
+}) {
   const t = useT(SERVICE_PAGE_CATALOGS);
   const tList = useT(SOURCE_LIST_CATALOGS);
+  const binding = bindingLine(row, repositories, tList);
   const body = (
     <>
       <ServiceMark service={row.provider} size={20} decorative />
@@ -198,11 +237,12 @@ function ConnectionRowView({ row }: { row: ConnectionRow }) {
             {t(`kind.${row.kind}`)}
           </span>
         </span>
-        {(row.accountHint || row.owner) && (
+        {(row.accountHint || binding || row.owner) && (
           <span className="flex min-w-0 items-baseline gap-2 text-[12px] text-foreground/65">
             {row.accountHint && (
               <span className="truncate">{row.accountHint}</span>
             )}
+            {binding && <span>{binding}</span>}
             {row.owner && <span>{t(`owner.${row.owner}`)}</span>}
           </span>
         )}
@@ -236,4 +276,19 @@ function ConnectionRowView({ row }: { row: ConnectionRow }) {
       {body}
     </div>
   );
+}
+
+/** A GitHub account's "12 repositories" (or "every repository"); nothing for the others. */
+function bindingLine(
+  row: ConnectionRow,
+  repositories: number | "all" | null,
+  t: TFunction<typeof listEn>
+): string | null {
+  if (row.kind !== "githubAccount") return null;
+  const msg = codeHostBindingMessage(repositories);
+  // No count known: the kind's word already says "GitHub account".
+  if (msg.key === "card.codeHost") return null;
+  return msg.key === "card.codeHostRepos"
+    ? t(msg.key, { n: msg.n })
+    : t(msg.key);
 }
