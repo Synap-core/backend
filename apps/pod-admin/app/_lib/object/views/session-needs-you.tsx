@@ -97,7 +97,7 @@ import { usePodSensitivity } from "../../presence/use-sensitivity";
 import { objectViewsT } from "./copy";
 import { owedActOf, openRoomQuestion, type OwedAct } from "./owed-act";
 import { sessionHandBack } from "../hand-back-model";
-import { NotRunningReason } from "./session-run";
+import { NotRunningReason, WithWakeReason } from "./session-run";
 import { DoorActs } from "../../needs-you/door-acts";
 import { sessionRunAnchor } from "../../needs-you/door-route";
 import { focusAnchor } from "../fix-anchor";
@@ -544,20 +544,30 @@ function OwedRow({
       : rowAct;
   return (
     <div className="flex flex-col gap-1.5 pb-4">
-      <RequestRowLines
-        family={view.family}
-        what={view.what}
+      <WithWakeReason
+        agent={doorAct && act.kind === "start" ? act.agent : null}
         holds={view.holds}
-        // Its own session is where the reader already is: no door back to it.
-        who={view.who.filter(
-          (p) =>
-            !(
-              p.kind === "door" &&
-              p.door?.kind === "session" &&
-              p.door.id === sessionId
-            )
+      >
+        {(holds, wakeFix) => (
+          <>
+            <RequestRowLines
+              family={view.family}
+              what={view.what}
+              holds={holds}
+              // Its own session is where the reader already is: no door back to it.
+              who={view.who.filter(
+                (p) =>
+                  !(
+                    p.kind === "door" &&
+                    p.door?.kind === "session" &&
+                    p.door.id === sessionId
+                  )
+              )}
+            />
+            {wakeFix && <div className={UNDER_TILE}>{wakeFix}</div>}
+          </>
         )}
-      />
+      </WithWakeReason>
       <div data-owed-act={act.kind} className={UNDER_TILE}>
         {doorAct ? (
           <DoorActs
