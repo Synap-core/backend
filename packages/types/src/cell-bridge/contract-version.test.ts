@@ -153,7 +153,6 @@ import {
  * 54 adds the input `proposed-edit` (`inputs`) and, from 54, the decision
  * words an edit's frame posts (`proposedDecisions`).
  * 55 is the view narrow (its params live in the read ops already hashed).
- * 56 is held for the command bar's reads at rest (backend#2471).
  * 57 adds a microphone for any module frame (`dictation`: the three
  * messages, the actions, states, reasons and the text's limit, and the live
  * op `dictate`, which `live` already carries).
