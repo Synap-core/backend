@@ -1214,7 +1214,7 @@ describe("culpritFacts window: since = redSince.at less the slack", () => {
   const DAY = 86_400_000;
   const REPO = "Synap-core/culprit-window";
   const redAt = new Date(NOW.getTime() - 10 * DAY);
-  const merged = (number: number, when: Date) =>
+  const merged = (number: number, when: Date, trust?: string) =>
     q(
       `insert into events (id, type, subject_id, subject_type, data, user_id, workspace_id, source, timestamp)
        values ($1, 'dev.pr_merged', $2, 'pr', $3::jsonb, $4, $5, 'observation', $6)`,
@@ -1227,6 +1227,7 @@ describe("culpritFacts window: since = redSince.at less the slack", () => {
           url: `https://github.com/${REPO}/pull/${number}`,
           title: `PR ${number}`,
           sessionId: randomUUID(),
+          ...(trust ? { trust } : {}),
         }),
         ME,
         W,
@@ -1266,6 +1267,8 @@ describe("culpritFacts window: since = redSince.at less the slack", () => {
     // 20 days ago, 5 days ago: for a red that does not say when it began.
     await merged(3, new Date(NOW.getTime() - 20 * DAY));
     await merged(4, new Date(NOW.getTime() - 40 * DAY));
+    // An asserted merge inside the window: same shape, no trust to act on.
+    await merged(5, new Date(NOW.getTime() - 20 * DAY), "asserted");
   });
 
   it("keeps a merge inside the slack before redSince.at, excludes one outside", async () => {
@@ -1276,5 +1279,9 @@ describe("culpritFacts window: since = redSince.at less the slack", () => {
   it("an undated redSince looks back 30 days: a 20-day merge is kept, a 40-day one is not", async () => {
     expect(await found(3)).toBe(true);
     expect(await found(4)).toBe(false);
+  });
+
+  it("an asserted merge never names a culprit: only keyed facts are read", async () => {
+    expect(await found(5)).toBe(false);
   });
 });

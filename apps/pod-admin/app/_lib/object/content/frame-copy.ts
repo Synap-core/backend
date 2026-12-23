@@ -20,6 +20,14 @@ export const en = {
   "tooLarge.here": "Too large to draw here",
   "tooLarge.line": "This page is {size}. The console runs pages up to {max}.",
   "left.line": "This page tried to open another address, so it was stopped.",
+  // A page drawn from the answers this browser kept, while (or after) the
+  // pod is asked again (`kept-page-reads.ts`). `{time}`: when the oldest
+  // drawn answer was read.
+  "kept.refreshing": "Updating · data from {time}",
+  "kept.failed": "Couldn’t refresh · data from {time}",
+  "kept.retry": "Retry",
+  "kept.changed": "Newer data",
+  "kept.show": "Show",
   // A link to another site: the console asks first (`frame-link-door`).
   "link.external.title": "Open a page on {host}?",
   "link.external.body":
@@ -103,6 +111,11 @@ export const fr: Catalog<typeof en> = {
     "Cette page fait {size}. La console exécute les pages jusqu’à {max}.",
   "left.line":
     "Cette page a tenté d’ouvrir une autre adresse : elle a été arrêtée.",
+  "kept.refreshing": "Mise à jour · données de {time}",
+  "kept.failed": "Actualisation impossible · données de {time}",
+  "kept.retry": "Réessayer",
+  "kept.changed": "Données plus récentes",
+  "kept.show": "Afficher",
   "link.external.title": "Ouvrir une page de {host} ?",
   "link.external.body":
     "Cette page demande à ouvrir un autre site dans un nouvel onglet. Seule cette adresse s’ouvre : ce que la page y avait ajouté est retiré.",

@@ -2,41 +2,55 @@
 
 /**
  * The Records tab of a kind's page (concept d5b0277c §3, "Records is a View,
- * not a capped list"): ONE filter row (search, Stage, Space, a Table / Board
- * switch), then the records with "Load more". The filters live in the
- * address (`?stage=`, `?space=`, `?view=`) so a stage row on Home lands here
- * already filtered. A row selects the record into the side panel; its own
- * page is one door away. A failed read says so and keeps Try again: never an
- * empty list.
+ * not a capped list"): a Table / Board / Grid switch, and under it the kind's
+ * own SAVED view of that type, drawn exactly as a saved view's page draws it
+ * (`RenderedObject`, the renderer bundle in a frame); pod admin never redraws
+ * a view (founder, 22 Dec 2026). The kind's view is found with `views.list`
+ * and, when it has none, made ONCE when the person opens it (`views.create`,
+ * pod-wide). A kind that cannot board has no Board option; a kind without a
+ * declared lifecycle boards on one of its choice fields (a "Group by" chip).
+ * The choice lives in the address (`?view=`). A failed read or create says so
+ * and keeps Try again; a proposed create says it is proposed: never a blank.
+ * A record clicked in the frame opens the admin shell's side panel (default).
+ * ONE filter row narrows the drawn view (frame contract 55, `narrow`): a
+ * search box (debounced: the frame's read budget is per minute) and, on Table
+ * and Grid, a Stage chip from the kind's declared lifecycle (`?stage=`). A
+ * pipeline Board has no Stage chip (its columns are the stages); a kanban
+ * Board has search only. A change reaches the running frame live: it is never
+ * part of the frame's key.
  */
 
 import { Input } from "@heroui/react";
 import { Search } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { CellFrameViewNarrow } from "@synap-core/types/cell-bridge";
 import { trpc } from "../../../../lib/trpc";
 import { useReplaceParams } from "../../../../lib/use-replace-params";
-import { formatRelative } from "../../../../lib/format";
 import { FilterChip, FilterRow } from "../../components/filter-chip";
-import { ListCard } from "../../components/list-page";
 import {
-  ResourceRow,
   ResourceRowEmpty,
   ResourceRowError,
 } from "../../components/resource-row";
 import { SectionCard } from "../../components/section-card";
 import { SegmentedChoice } from "../../components/segmented-choice";
+import { RenderedObject } from "../../../_lib/object/content/rendered-object";
+import { loadFailure } from "../../../_lib/object/load-failure";
+import {
+  choiceFieldsOf,
+  groupedBy,
+  pickKindView,
+  recordViewFromParam,
+  recordViewsFor,
+  GROUP_BY_PREFIX,
+  type RecordViewKey,
+  type RecordViewSpec,
+} from "../../../_lib/kind-home/record-views";
+import { UNCLASSIFIED_KEY } from "../../../_lib/kind-home/model";
 import { kindsT } from "./copy";
 import type { KindCtx } from "./kind-context";
-import { StageDot, stageWord } from "./kind-home";
-import { recordsBoard, UNCLASSIFIED_KEY } from "../../../_lib/kind-home/model";
 
-export const RECORDS_PAGE = 50;
-const SEARCH_DELAY_MS = 250;
-const VIEWS = ["table", "board"] as const;
-type RecordsView = (typeof VIEWS)[number];
-
-/** A row of `entities.adminList`, as this tab and the side panel read it. */
+/** A row of `entities.adminList`, as the side panel reads it. */
 export interface KindRecord {
   id: string;
   title: string | null;
@@ -45,64 +59,52 @@ export interface KindRecord {
   createdAt: Date | string;
 }
 
-export function KindRecordsTab({
-  ctx,
-  selectedId,
-  onSelect,
-}: {
-  ctx: KindCtx;
-  selectedId: string | null;
-  onSelect: (r: KindRecord) => void;
-}) {
+/** Wait for the typing to settle: the frame read budget is per minute. */
+export const SEARCH_DELAY_MS = 300;
+
+export function KindRecordsTab({ ctx }: { ctx: KindCtx }) {
   const t = kindsT();
   const params = useSearchParams();
   const replaceParams = useReplaceParams();
-  const stage = params.get("stage");
-  const space = params.get("space");
-  const view: RecordsView = params.get("view") === "board" ? "board" : "table";
+  const lifecycle = ctx.reads.lifecycle;
+  const { options, specs, groupBy } = recordViewsFor({
+    slug: ctx.slug,
+    hasLifecycle: !ctx.reads.none && !!lifecycle.data,
+    choiceFields: choiceFieldsOf(ctx.fields),
+  });
+  const asked = recordViewFromParam(params.get("view"));
+  // A Board the kind cannot have falls back to the table; while the lifecycle
+  // is still being read, a Board link waits rather than flicker to the table.
+  const view: RecordViewKey = options.includes(asked) ? asked : "table";
+  const waiting = asked === "board" && lifecycle.isLoading;
+  const spec = specs[view];
   const [typed, setTyped] = useState("");
-  const [query, setQuery] = useState("");
-  const [pages, setPages] = useState(1);
-
+  const [search, setSearch] = useState("");
   useEffect(() => {
-    const id = setTimeout(() => setQuery(typed.trim()), SEARCH_DELAY_MS);
+    const id = setTimeout(() => setSearch(typed.trim()), SEARCH_DELAY_MS);
     return () => clearTimeout(id);
   }, [typed]);
-  useEffect(() => setPages(1), [stage, space, query]);
-
-  const workspaces = trpc.workspaces.adminListAll.useQuery(undefined, {
-    staleTime: 60_000,
-  });
-  const reads = trpc.useQueries((q) =>
-    Array.from({ length: pages }, (_, i) =>
-      q.entities.adminList(
-        {
-          profileSlug: ctx.slug,
-          ...(stage ? { status: stage } : {}),
-          ...(space ? { workspaceId: space } : {}),
-          ...(query ? { search: query } : {}),
-          limit: RECORDS_PAGE,
-          offset: i * RECORDS_PAGE,
-        },
-        { staleTime: 30_000, retry: false }
-      )
-    )
-  );
-  const first = reads[0];
-  const last = reads[reads.length - 1];
-  const items: KindRecord[] = reads.flatMap((r) =>
-    r.data ? r.data.items : []
-  );
-  const total = first?.data?.total ?? null;
+  // The Stage chip: Table and Grid only; a pipeline's columns are its stages.
   const stages = (ctx.reads.stages ?? []).filter(
     (s) => s.key !== UNCLASSIFIED_KEY
   );
-  const stageWords = new Map(stages.map((s) => [s.key, s] as const));
-  const setParam = (key: string, value: string | null) =>
-    replaceParams((p) => {
-      if (value) p.set(key, value);
-      else p.delete(key);
-    });
+  const askedStage = params.get("stage");
+  const stage =
+    view !== "board" && stages.some((s) => s.key === askedStage)
+      ? askedStage
+      : null;
+  const narrow: CellFrameViewNarrow | undefined =
+    search || stage
+      ? {
+          ...(search ? { search } : {}),
+          ...(stage ? { statuses: [stage] } : {}),
+        }
+      : undefined;
+  const labels: Record<RecordViewKey, string> = {
+    table: t("records.table"),
+    board: t("records.board"),
+    grid: t("records.grid"),
+  };
 
   if (ctx.role) {
     return (
@@ -112,7 +114,6 @@ export function KindRecordsTab({
     );
   }
 
-  const spaces = workspaces.data ?? [];
   return (
     <div className="flex flex-col gap-3">
       <FilterRow
@@ -130,170 +131,192 @@ export function KindRecordsTab({
           />
         }
         filters={
-          <>
-            {stages.length > 0 && (
-              <FilterChip
-                label={t("records.stage")}
-                value={stage}
-                onChange={(next) => setParam("stage", next)}
-                options={stages.map((s) => ({
-                  id: s.key,
-                  label: s.label,
-                  count: s.count,
-                }))}
-              />
-            )}
-            {spaces.length > 1 && (
-              <FilterChip
-                label={t("records.space")}
-                value={space}
-                onChange={(next) => setParam("space", next)}
-                options={spaces.map((w) => ({ id: w.id, label: w.name }))}
-              />
-            )}
-          </>
+          view === "board" ? (
+            groupBy.length > 0 ? (
+              <GroupByChip ctx={ctx} spec={spec} />
+            ) : undefined
+          ) : stages.length > 0 ? (
+            <FilterChip
+              label={t("records.stage")}
+              value={stage}
+              onChange={(next) =>
+                replaceParams((p) => {
+                  if (next) p.set("stage", next);
+                  else p.delete("stage");
+                })
+              }
+              options={stages.map((s) => ({
+                id: s.key,
+                label: s.label,
+                count: s.count,
+              }))}
+            />
+          ) : undefined
         }
         tabs={
-          <SegmentedChoice<RecordsView>
+          <SegmentedChoice<RecordViewKey>
             ariaLabel={t("records.view")}
             active={view}
             onSelect={(next) =>
-              setParam("view", next === "table" ? null : next)
+              replaceParams((p) => {
+                if (next === "table") p.delete("view");
+                else p.set("view", next);
+              })
             }
-            options={[
-              { key: "table", label: t("records.table") },
-              { key: "board", label: t("records.board") },
-            ]}
+            options={options.map((key) => ({ key, label: labels[key] }))}
           />
         }
       />
-      {view === "table" ? (
-        <ListCard
-          title={t("section.records")}
-          hideTitle
-          variant="flat"
-          count={total}
-          loading={!first || first.isLoading}
-          isError={reads.some((r) => r.isError) && items.length === 0}
-          onRetry={() => void first?.refetch()}
-          errorMessage={t("records.failed")}
-          rowCount={items.length}
-          emptyMessage={
-            stage || space || query ? t("records.noMatch") : t("records.none")
-          }
-          pagination={{
-            kind: "more",
-            hasNext: total !== null && items.length < total,
-            isFetchingNext: !!last?.isFetching && pages > 1,
-            onLoadMore: () => setPages((n) => n + 1),
-          }}
-          footer={
-            last?.isError && items.length > 0 ? (
-              <ResourceRowError
-                compact
-                message={t("records.nextFailed")}
-                onRetry={() => void last.refetch()}
-                retrying={last.isFetching}
-              />
-            ) : undefined
-          }
-        >
-          <div className="divide-y divide-foreground/[0.05]">
-            {items.map((r) => {
-              const s = r.status ? stageWords.get(r.status) : undefined;
-              return (
-                <ResourceRow
-                  key={r.id}
-                  leading={s ? <StageDot s={s} /> : undefined}
-                  Icon={s ? undefined : ctx.mark.Icon}
-                  primary={r.title?.trim() || t("records.untitled")}
-                  secondary={t("records.where", {
-                    space: r.workspaceName ?? t("records.podWide"),
-                    when: formatRelative(r.createdAt),
-                  })}
-                  status={undefined}
-                  actions={
-                    s ? (
-                      <span className="text-[12px] text-foreground/65">
-                        {stageWord(s, t)}
-                      </span>
-                    ) : undefined
-                  }
-                  onSelect={() => onSelect(r)}
-                />
-              );
-            })}
-          </div>
-        </ListCard>
-      ) : (
-        <BoardView
+      {waiting ? (
+        <ResourceRowEmpty message={t("records.making")} />
+      ) : spec ? (
+        <KindSavedView
+          // One view at a time: a switch starts the next from nothing.
+          key={view}
           ctx={ctx}
-          items={items}
-          selectedId={selectedId}
-          onSelect={onSelect}
-          failed={reads.some((r) => r.isError) && items.length === 0}
-          loading={!first || first.isLoading}
-          onRetry={() => void first?.refetch()}
+          spec={spec}
+          narrow={narrow}
+          name={t("records.name", { name: ctx.name, view: labels[view] })}
         />
-      )}
+      ) : null}
     </div>
   );
 }
 
-function BoardView({
+/** The kind's saved view of `spec.type`: found, else made once, then drawn. */
+function KindSavedView({
   ctx,
-  items,
-  selectedId,
-  onSelect,
-  failed,
-  loading,
-  onRetry,
+  spec,
+  name,
+  narrow,
 }: {
   ctx: KindCtx;
-  items: KindRecord[];
-  selectedId: string | null;
-  onSelect: (r: KindRecord) => void;
-  failed: boolean;
-  loading: boolean;
-  onRetry: () => void;
+  spec: RecordViewSpec;
+  name: string;
+  narrow: CellFrameViewNarrow | undefined;
 }) {
   const t = kindsT();
-  const cols = recordsBoard(ctx.reads.stages ?? [], items);
-  if (failed)
-    return <ResourceRowError message={t("records.failed")} onRetry={onRetry} />;
-  if (loading) return <ResourceRowEmpty message="…" />;
+  const utils = trpc.useUtils();
+  const list = trpc.views.list.useQuery(
+    {
+      profileSlug: ctx.slug,
+      workspaceId: null,
+      includePodWide: true,
+      limit: 100,
+    },
+    { retry: false, staleTime: 30_000 }
+  );
+  const found = list.data
+    ? pickKindView(list.data.items, ctx.slug, spec.type)
+    : null;
+  const [proposed, setProposed] = useState(false);
+  // One create in flight per type: the effect can run again before it lands.
+  const creating = useRef(false);
+  const create = trpc.views.create.useMutation({
+    onSuccess: (res) => {
+      if (res.status === "proposed") setProposed(true);
+      void utils.views.list.invalidate();
+    },
+  });
+  const listed = list.isSuccess && !list.isFetching;
+  useEffect(() => {
+    if (!listed || found || creating.current || create.isError) return;
+    creating.current = true;
+    create.mutate({
+      name,
+      type: spec.type,
+      scopeProfileIds: [ctx.profileId],
+      config: spec.config,
+    });
+  }, [listed, found, create, name, spec, ctx.profileId]);
+
+  const failure = list.isError
+    ? loadFailure(list.error, "View")
+    : create.isError
+      ? loadFailure(create.error, "View")
+      : null;
+  if (failure)
+    return (
+      <ResourceRowError
+        message={failure.title}
+        hint={
+          <p className="text-[12.5px] text-foreground/70">{failure.message}</p>
+        }
+        retrying={list.isFetching || create.isPending}
+        onRetry={() => {
+          creating.current = false;
+          create.reset();
+          void list.refetch();
+        }}
+      />
+    );
+  if (proposed && !found)
+    return <ResourceRowEmpty message={t("records.proposed")} />;
+  if (!found) return <ResourceRowEmpty message={t("records.making")} />;
   return (
-    <div className="flex gap-3 overflow-x-auto pb-1">
-      {cols.map((c) => (
-        <section
-          key={c.stage.key}
-          aria-label={stageWord(c.stage, t)}
-          className="flex w-56 shrink-0 flex-col gap-1.5 rounded-xl bg-foreground/[0.04] p-2 ring-1 ring-inset ring-foreground/10"
-        >
-          <h3 className="flex items-center gap-2 px-1 text-[12.5px] font-medium text-foreground">
-            <StageDot s={c.stage} />
-            {stageWord(c.stage, t)}
-            <span className="text-foreground/55">{c.items.length}</span>
-          </h3>
-          {c.items.length === 0 ? (
-            <p className="px-1 text-[12px] text-foreground/55">
-              {t("records.board.empty")}
-            </p>
-          ) : (
-            c.items.map((r) => (
-              <button
-                key={r.id}
-                type="button"
-                aria-pressed={r.id === selectedId}
-                onClick={() => onSelect(r)}
-                className="rounded-lg bg-background px-2 py-1.5 text-left text-[12.5px] ring-1 ring-inset ring-foreground/10 hover:bg-foreground/[0.04] aria-pressed:ring-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
-              >
-                {r.title?.trim() || t("records.untitled")}
-              </button>
-            ))
-          )}
-        </section>
-      ))}
-    </div>
+    <RenderedObject
+      // A new grouping is a new drawing: the frame is read afresh. The
+      // search and stage are NOT in the key: they reach the running frame.
+      key={`${found.id}:${groupedBy(found) ?? ""}`}
+      subject={{ kind: "view", viewId: found.id, viewType: spec.type }}
+      workspaceId={null}
+      title={name}
+      fill
+      fallback={<ResourceRowEmpty message={t("records.noRenderer")} />}
+      failureAlone
+      narrow={narrow}
+    />
+  );
+}
+
+/** "Group by": the current choice and one door, the kind's choice fields. */
+function GroupByChip({
+  ctx,
+  spec,
+}: {
+  ctx: KindCtx;
+  spec: RecordViewSpec | undefined;
+}) {
+  const t = kindsT();
+  const utils = trpc.useUtils();
+  const list = trpc.views.list.useQuery(
+    {
+      profileSlug: ctx.slug,
+      workspaceId: null,
+      includePodWide: true,
+      limit: 100,
+    },
+    { retry: false, staleTime: 30_000 }
+  );
+  const update = trpc.views.update.useMutation({
+    onSuccess: () => void utils.views.list.invalidate(),
+  });
+  const saved = spec
+    ? list.data
+      ? pickKindView(list.data.items, ctx.slug, spec.type)
+      : null
+    : null;
+  if (!spec || !saved) return null;
+  const choices = choiceFieldsOf(ctx.fields);
+  const current = groupedBy(saved) ?? choices[0]?.slug ?? null;
+  return (
+    <FilterChip
+      label={t("records.groupBy")}
+      value={current}
+      allLabel={null}
+      showCount={false}
+      clearable={false}
+      options={choices.map((c) => ({ id: c.slug, label: c.label }))}
+      onChange={(next) => {
+        if (!next || next === current) return;
+        update.mutate({
+          id: saved.id,
+          config: {
+            ...((saved.config as Record<string, unknown> | null) ?? {}),
+            groupByField: `${GROUP_BY_PREFIX}${next}`,
+          },
+        });
+      }}
+    />
   );
 }

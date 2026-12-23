@@ -48,6 +48,7 @@ import {
   type CellBridgeTarget,
   type CellFrameHostInset,
   type CellFrameHostModules,
+  type CellFrameViewNarrow,
   type CellFrameInitContext,
   type CellFrameLens,
   type CellFramePlacement,
@@ -76,6 +77,7 @@ import { QueryClientContext } from "@tanstack/react-query";
 import { trpc } from "../../../../lib/trpc";
 import { useConsoleLocale } from "../../../../lib/i18n/locale-provider";
 import { personThemeFrameCss } from "../../../../lib/theme-frame";
+import { useFrameNarrow } from "./use-frame-narrow";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
 import { PreviewState } from "../../../(admin)/display/_lib/console/preview-state";
 import { iconChangedBy } from "../../identity-mark/icon-act";
@@ -121,6 +123,7 @@ import {
 import { useFrameRoom, type FrameRoomTarget } from "./use-frame-room";
 import { useFrameTurn, type FrameTurnTarget } from "./use-frame-turn";
 import { useFrameRoomEvents } from "./use-frame-room-events";
+import { FrameDictationSlot } from "./use-frame-dictation";
 import { usePresence } from "../../presence/presence-provider";
 import type { ProvePresence } from "../../presence/presence-model";
 import type { FrameRoomRelayEnd } from "./frame-room-relay";
@@ -229,6 +232,13 @@ export function createModuleFrameHost(options: {
   theme: () => "light" | "dark";
   /** The console's language: the frame's words follow it (`synap:init` `locale`). */
   locale?: () => Locale;
+  /**
+   * The host's search and stage filter on the view the frame draws (frame
+   * contract 55), read when the init is built: a restarted frame starts on
+   * the current narrow. A later change is a `synap:update`, never a rebuild
+   * (`useFrameNarrow`). Absent or `undefined`: no narrowing.
+   */
+  narrow?: () => CellFrameViewNarrow | null | undefined;
   /** `page` refuses every write (a stored HTML page's rule). Default `module`. */
   mechanism?: "module" | "page";
   /**
@@ -312,23 +322,27 @@ export function createModuleFrameHost(options: {
       ...(identity.typeKey ? { typeKey: identity.typeKey } : {}),
       ...(identity.viewId ? { viewId: identity.viewId } : {}),
     },
-    init: (): Omit<CellFrameInitContext, "sdkVersion"> => ({
-      workspaceId: lens.workspaceId ?? "",
-      workspaceScope,
-      ...(identity.viewId ? { viewId: identity.viewId } : {}),
-      ...(identity.entityId ? { entityId: identity.entityId } : {}),
-      ...(identity.profileSlug ? { profileSlug: identity.profileSlug } : {}),
-      theme: options.theme(),
-      ...(options.locale ? { locale: options.locale() } : {}),
-      // The context carries the host's filters (`withHostFilters`). A frame
-      // with no anchor has no context: its filters ride alone, or a cell
-      // that reads only them (the room's `channelId`) opens on nothing.
-      ...(options.context?.value
-        ? surfaceContextInitFields(options.context.value)
-        : hostFiltersOf(identity)),
-      ...(options.proposed ? { proposed: options.proposed } : {}),
-      ...(options.pageInit ?? {}),
-    }),
+    init: (): Omit<CellFrameInitContext, "sdkVersion"> => {
+      const narrow = options.narrow?.();
+      return {
+        workspaceId: lens.workspaceId ?? "",
+        workspaceScope,
+        ...(identity.viewId ? { viewId: identity.viewId } : {}),
+        ...(identity.entityId ? { entityId: identity.entityId } : {}),
+        ...(identity.profileSlug ? { profileSlug: identity.profileSlug } : {}),
+        theme: options.theme(),
+        ...(options.locale ? { locale: options.locale() } : {}),
+        ...(narrow ? { narrow } : {}),
+        // The context carries the host's filters (`withHostFilters`). A frame
+        // with no anchor has no context: its filters ride alone, or a cell
+        // that reads only them (the room's `channelId`) opens on nothing.
+        ...(options.context?.value
+          ? surfaceContextInitFields(options.context.value)
+          : hostFiltersOf(identity)),
+        ...(options.proposed ? { proposed: options.proposed } : {}),
+        ...(options.pageInit ?? {}),
+      };
+    },
     ...(options.context?.answer ? { context: options.context.answer } : {}),
     // THE frame read door, as this cell's type in the host's lens (or the
     // surface the caller names: a kept version, previewed).
@@ -1068,6 +1082,7 @@ export function ModuleFrame({
   failedContent,
   room,
   turn,
+  dictate = false,
   acts = false,
   proposed,
   review,
@@ -1076,6 +1091,7 @@ export function ModuleFrame({
   readOnly = false,
   bundleSlug,
   pageInit,
+  narrow,
 }: {
   code: string;
   deps?: Record<string, string>;
@@ -1132,6 +1148,13 @@ export function ModuleFrame({
    */
   turn?: FrameTurnTarget | null;
   /**
+   * The frame is lent the microphone (its cell declares `dictate`,
+   * `cellMayDictate`): the host records and transcribes, only the words
+   * cross (`use-frame-dictation`). Absent: its dictate messages go
+   * unanswered.
+   */
+  dictate?: boolean;
+  /**
    * The frame may send a block's action (`act`): its installed cell declares
    * it (`cellMayAct`). Default false: every `act` is denied.
    */
@@ -1155,6 +1178,12 @@ export function ModuleFrame({
   readOnly?: boolean;
   /** A page cell's place, for its init (`createModuleFrameHost`). */
   pageInit?: CellFramePageInit | null;
+  /**
+   * The host's search and stage filter on the view it draws (frame contract
+   * 54). Kept OUT of the frame's identity: a change is posted to the running
+   * frame, never a reload.
+   */
+  narrow?: CellFrameViewNarrow | null;
 }) {
   const utils = trpc.useUtils();
   const client = utils.client;
@@ -1186,6 +1215,8 @@ export function ModuleFrame({
   const locale = useConsoleLocale();
   const localeRef = useRef(locale);
   localeRef.current = locale;
+  // The narrow rides the init through this ref and changes as a live update.
+  const narrowRef = useFrameNarrow(frameRef, narrow);
   const area = useFocusAfterRetry<HTMLDivElement>();
   const near = useNearViewport(area.ref);
   const fillHeight = useFillHeight(area.ref, fill);
@@ -1344,6 +1375,7 @@ export function ModuleFrame({
         : {}),
       theme: () => themeRef.current,
       locale: () => localeRef.current,
+      narrow: () => narrowRef.current,
       context: {
         value: frameContext.state === "ready" ? frameContext.context : null,
         answer: frameContextAnswer(frameContext),
@@ -1568,6 +1600,14 @@ export function ModuleFrame({
       className="flex flex-col gap-2 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
       data-reads-wide={fill ? "" : undefined}
     >
+      {/* The microphone the host lends it (frame contract 57): a child that
+          runs the dictation hooks only for a cell that declares `dictate`, so
+          every other frame mounts none of them. */}
+      <FrameDictationSlot
+        enabled={dictate && !readOnly && !review}
+        frame={() => frameRef.current?.contentWindow ?? null}
+        active={live && status === "ready"}
+      />
       {look.sizeRow && (
         <div className="flex justify-end">
           <Button

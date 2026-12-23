@@ -471,6 +471,11 @@ describe("work.link_use", () => {
     await link("serves", DAY);
     await link("spawned_from", DAY);
     await link("attaches", DAY);
+    // A sub-project in its parent project: a link, not a goal link.
+    await q(
+      "insert into links (id, from_type, from_id, to_type, to_id, link_type, metadata, created_at) values ($1, 'project', $2, 'project', $3, 'serves', '{}'::jsonb, $4)",
+      [randomUUID(), randomUUID(), randomUUID(), ago(DAY)]
+    );
     await relation(HOUR);
     await relation(2 * DAY);
     // Must NOT count: made before the window.
@@ -484,10 +489,10 @@ describe("work.link_use", () => {
       decisionArms: 1,
       serves: 1,
       spawnedFrom: 1,
-      otherLinks: 1,
+      otherLinks: 2,
       relations: 2,
     });
-    expect(v.value).toBe(8);
+    expect(v.value).toBe(9);
     expect(v.mark).toBe("neutral");
   });
 });

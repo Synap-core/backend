@@ -846,6 +846,13 @@ export const HUMAN_GATE_EVENT_KEYS: readonly string[] = [
   "channel.bind" satisfies GateEventKey,
   "channel.unbind" satisfies GateEventKey,
   "channel.create_external" satisfies GateEventKey,
+  // PERSONALITIES (founder, 22 Dec 2026, decision 689e87e9, option A): a
+  // personality's instructions are prompt text every agent that wears it
+  // follows. An agent may only PROPOSE creating, editing or archiving one;
+  // no grant, rule, posture or optimistic pod (`@internal`) applies it.
+  "personality.create" satisfies GateEventKey,
+  "personality.update" satisfies GateEventKey,
+  "personality.archive" satisfies GateEventKey,
 ];
 
 /** `${targetType}.${proposalType}` for a direct proposal door. */
@@ -1823,6 +1830,9 @@ export interface AgentPolicyInput {
    * (`runPlaybook`, `metadata.heldRun`) and only the person's accept starts it.
    * That accept IS the ask, so the plain default (rung 9) yields to it instead
    * of filing a second one; every floor and rule above still decides first.
+   * An agent's SAFE run carries it too (the run door's `safeRun`): the default
+   * yields, and the run starts at once instead of waiting (founder decision
+   * 6207d8da, 22 Dec 2026).
    * Honoured only for {@link HELD_DRAFT_EVENT_KEYS}; set server-side by the
    * door that holds the draft, never from a request.
    */
@@ -1833,7 +1843,10 @@ export interface AgentPolicyInput {
    * agent's "writes need approval" switch (rung 5) yield to the held draft
    * too: the accept is the ask it wants. A one-shot run (`executor:
    * "generate"`) is NOT held — `runPlaybook` makes its model call at once —
-   * so the door leaves this unset and rung 5 still proposes it. Every floor
+   * so the door leaves this unset and rung 5 still proposes it. Nor is a SAFE
+   * run (founder decision 6207d8da, 22 Dec 2026: the pod's own data and AI,
+   * no outside tool, hand-off or nested playbook), which starts at once:
+   * under the plain default it executes, and rung 5 still proposes it. Every floor
    * and rule above 5 still decides first, and the channel (7) still tightens.
    * Server-set by the door, never from a request; absent = not held whole.
    */
@@ -2807,6 +2820,9 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "installation/request": "disruptive", // effect: install steps run on a person's computer
   "context/link": "reversible",
   "document/create": "reversible",
+  // A document's delete (soft: `deleted_at`, recoverable for 30 days): an
+  // agent only ever PROPOSES it, as it does `entity/delete`.
+  "document/delete": "disruptive", // destroy
   "document/section_update": "reversible", // version history restores it
   "document/session_narrative_update": "reversible",
   "document/refresher_section_update": "reversible", // version history restores it
@@ -2844,6 +2860,11 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "library/organize": "disruptive",
   "messaging/delete_account": "disruptive", // destroy: removes the account at the provider
   "messaging/import_history": "disruptive", // effect: reads every chat of an account into people's channels
+  // A personality's instructions are prompt text agents wear (gov). Archiving
+  // one keeps the row (destroy-soft). All three always ask (2.05).
+  "personality/archive": "disruptive", // destroy (soft)
+  "personality/create": "disruptive", // gov
+  "personality/update": "disruptive", // gov
   "playbook/archive": "disruptive", // destroy
   "playbook/create": "disruptive", // struct (2.09)
   "playbook/promote": "disruptive", // struct (2.09)
@@ -3029,6 +3050,7 @@ export const GATE_DOOR_REACH = {
   "installation/request": "outward", // install steps run on a person's computer
   "context/link": "internal",
   "document/create": "internal",
+  "document/delete": "destroy-soft", // soft delete (`deleted_at`), restorable for 30 days
   "document/section_update": "internal",
   "document/session_narrative_update": "internal",
   "document/refresher_section_update": "internal",
@@ -3058,6 +3080,10 @@ export const GATE_DOOR_REACH = {
   "library/organize": "struct",
   "messaging/delete_account": "destroy-hard",
   "messaging/import_history": "outward", // reads an outside account's chats in
+  // A personality is a standing instruction agents wear (as a rule is).
+  "personality/archive": "destroy-soft", // the row stays
+  "personality/create": "gov",
+  "personality/update": "gov",
   "playbook/archive": "destroy-soft",
   "playbook/create": "struct",
   "playbook/promote": "struct",
@@ -3204,12 +3230,17 @@ const INTERNAL_CLASS_NAMED_DOORS = [
  * Doors INSIDE those reaches the class never opens:
  *   - who runs the person's work from now on (run choice v3, decision D7) is
  *     theirs to approve;
+ *   - archiving a personality (what agents wear is a person's to change,
+ *     decision 689e87e9);
  *   - installing a marketplace cell type: an install, which asks in every
  *     mode (founder brief, 17 Dec 2026: "installs" are an always-ask floor).
  */
 const INTERNAL_CLASS_WITHHELD_DOORS = [
   "playbook/set_run_choice",
   "cell/install",
+  // Archiving a personality takes away what agents wear: a person's act in
+  // every mode (floored at 2.05, HUMAN_GATE_EVENT_KEYS).
+  "personality/archive",
 ] as const satisfies readonly GateWriteDoor[];
 
 /** The event keys the `@internal` class row opens. DERIVED from the reach. */
@@ -3491,6 +3522,13 @@ export const GATE_WRITE_DOORS = {
   "installation/request": "gate",
   "context/link": "gate",
   "document/create": "gate",
+  // A document's delete: soft (`documents.deleted_at`, recoverable for 30
+  // days). An agent's is always a proposal (`requestDocumentDelete`, MCP
+  // `synap_delete_document`); approving it runs the same soft delete as the
+  // approver (an owner or space admin). Refused up front for another
+  // object's body and for a document with a live publication. Executor:
+  // `document/delete`.
+  "document/delete": "gate",
   // The session-document section write door (services/session-document). Two
   // keys for one door, chosen server-side: `session_narrative_update` is an
   // agent writing its OWN session's document (the D10 auto rule names it);
@@ -3576,6 +3614,15 @@ export const GATE_WRITE_DOORS = {
   // who must own it (`routers/proposals/executors/messaging.ts`).
   "messaging/delete_account": "gate",
   "messaging/import_history": "gate",
+  // A PERSONALITY (prompt text an agent wears on a turn). A person's own
+  // write is direct on the signed-in tRPC door (`personalities.upsert` /
+  // `archive`); an agent's is filed here by
+  // `services/personalities/propose-personality.ts` (MCP and Hub) and always
+  // waits for a person (HUMAN_GATE_EVENT_KEYS). Approved by
+  // `routers/proposals/executors/personality.ts`.
+  "personality/archive": "gate",
+  "personality/create": "gate",
+  "personality/update": "gate",
   "playbook/archive": "gate",
   "playbook/create": "gate",
   "playbook/promote": "gate",

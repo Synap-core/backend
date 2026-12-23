@@ -404,9 +404,9 @@ export type TimelineWire =
       events: DevTimelineEvent[];
       truncated: boolean;
       /**
-       * No fact key of the PR was found, so the read covered the last year
-       * only: an empty list is then not "no such PR". Absent when the PR's own
-       * first fact anchored the window.
+       * The read covers the last year only (the PR's facts are not anchored to
+       * a first fact), so an empty list is not "no such PR". Always true on
+       * this branch of the union.
        */
       windowLimited?: boolean;
     };

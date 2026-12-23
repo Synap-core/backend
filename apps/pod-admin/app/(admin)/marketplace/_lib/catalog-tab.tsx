@@ -315,7 +315,6 @@ export function EntryCard({
       )}
 
       <div className="mt-auto flex min-w-0 items-center gap-1.5 pt-1 text-[11px] text-foreground/65">
-        <span className="truncate font-mono">{entry.id}</span>
         {showSource && (
           <span className="shrink-0">
             {tm("from", { source: entry.sourceName })}

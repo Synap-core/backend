@@ -1120,7 +1120,12 @@ export async function validateCaptureRelationTypes(
 
   const validateRelationType = await loadRelationTypeValidator(
     database,
-    workspaceId
+    workspaceId,
+    operations.flatMap((op) =>
+      op.op === "create_workspace"
+        ? (op.relationDefs ?? []).map((d) => d.slug)
+        : []
+    )
   );
   const problems: CaptureRelationProblem[] = [];
   const badSlugs = new Set<string>();

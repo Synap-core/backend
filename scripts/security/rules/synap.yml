@@ -74,10 +74,54 @@ rules:
       - pattern-not: '$A !== "..."'
 
   - id: html-set-without-sanitizer
-    languages: [typescript]
+    languages: [typescript, javascript]
     severity: WARNING
     message: "HTML set directly. Show that the value is a constant or was sanitized."
     patterns:
-      - pattern: "<$EL ... dangerouslySetInnerHTML={{__html: $X}} ... />"
+      - pattern-either:
+          - pattern: "<$EL ... dangerouslySetInnerHTML={{__html: $X}} ... />"
+          - pattern: "<$EL ... srcDoc={$X} ... />"
+          - pattern: "$NODE.innerHTML = $X"
+          - pattern: "$NODE.innerHTML += $X"
+          - pattern: "$NODE.outerHTML = $X"
+          - pattern: "$NODE.srcdoc = $X"
+          - pattern: '$NODE.setAttribute("srcdoc", $X)'
+          - pattern: "$NODE.insertAdjacentHTML($POSITION, $X)"
+          - pattern: "document.write($X)"
+          - pattern: "document.writeln($X)"
       - pattern-not: '<$EL ... dangerouslySetInnerHTML={{__html: "..."}} ... />'
       - pattern-not: "<$EL ... dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(...)}} ... />"
+      - pattern-not: '<$EL ... srcDoc={"..."} ... />'
+      - pattern-not: "<$EL ... srcDoc={DOMPurify.sanitize(...)} ... />"
+      - pattern-not: '$NODE.innerHTML = "..."'
+      - pattern-not: "$NODE.innerHTML = DOMPurify.sanitize(...)"
+      - pattern-not: '$NODE.innerHTML += "..."'
+      - pattern-not: "$NODE.innerHTML += DOMPurify.sanitize(...)"
+      - pattern-not: '$NODE.outerHTML = "..."'
+      - pattern-not: "$NODE.outerHTML = DOMPurify.sanitize(...)"
+      - pattern-not: '$NODE.srcdoc = "..."'
+      - pattern-not: "$NODE.srcdoc = DOMPurify.sanitize(...)"
+      - pattern-not: '$NODE.setAttribute("srcdoc", "...")'
+      - pattern-not: '$NODE.setAttribute("srcdoc", DOMPurify.sanitize(...))'
+      - pattern-not: '$NODE.insertAdjacentHTML($POSITION, "...")'
+      - pattern-not: "$NODE.insertAdjacentHTML($POSITION, DOMPurify.sanitize(...))"
+      - pattern-not: 'document.write("...")'
+      - pattern-not: "document.write(DOMPurify.sanitize(...))"
+      - pattern-not: 'document.writeln("...")'
+      - pattern-not: "document.writeln(DOMPurify.sanitize(...))"
+
+  - id: slow-trim-regex
+    languages: [typescript, javascript]
+    severity: WARNING
+    message: "A repeated class before `$` with no `^` is retried from every position: slow on a long text. Trim with one backwards pass."
+    patterns:
+      - pattern-either:
+          - pattern: "$TEXT.replace($RE, $WITH)"
+          - pattern: "$TEXT.replaceAll($RE, $WITH)"
+          - pattern: "$TEXT.match($RE)"
+          - pattern: "$RE.test($TEXT)"
+      # A branch of the literal (its start, or after `|`) opens on a repeated
+      # class and the literal ends on `$`.
+      - metavariable-regex:
+          metavariable: $RE
+          regex: '^(?:/|.*(?<!\\)\|)(?:\[(?:\\.|[^\]\\])*\]|\\[sSdDwW])(?:[+*]|\{\d+,\}).*(?<!\\)\$/[a-z]*$'

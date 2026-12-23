@@ -47,9 +47,11 @@ import {
   startOrchestratorInputSchema,
 } from "../services/focus-sessions/start-orchestrator.js";
 import {
+  goalCriterionKeysSchema,
   sessionEvidenceSchema,
   storedSessionCriteriaSchema,
 } from "../schemas/session-criteria.js";
+import { criteriaWithGoalKeys } from "../services/tracks/goal-run-criteria.js";
 import { playbookStagesSchema } from "../schemas/playbook-stage.js";
 import {
   normalizeSessionTitle,
@@ -2309,6 +2311,12 @@ export const focusSessionsRouter = router({
          */
         trackStage: z.string().min(1).max(120).nullish(),
         /**
+         * WHICH of its goal's criteria it works on, by key: copied onto the
+         * session, never required there, so a pass counts for the goal
+         * (`goal-run-criteria.ts`). An unknown key is refused.
+         */
+        goalCriterionKeys: goalCriterionKeysSchema.optional(),
+        /**
          * The entity this session is ABOUT — the subject-spine anchor. The
          * service has always accepted it; this door did not declare it, so
          * every browser-started session landed subject-less and the room's
@@ -2327,6 +2335,12 @@ export const focusSessionsRouter = router({
          * `deduped: true`.
          */
         forceCreate: z.boolean().optional(),
+        /**
+         * Keep an agent's start the person's DRAFT (`CreateFocusSessionParams.
+         * draft`). A person's start is never a draft, so it changes nothing
+         * for one.
+         */
+        draft: z.boolean().optional(),
         /**
          * The FRAMED VIEW asking (frame contract 39: a command bar drawn by a
          * renderer cell starts work), as pod admin's frame host stamps it:
@@ -2366,6 +2380,7 @@ export const focusSessionsRouter = router({
         projectId: input.projectId ?? null,
         trackId: input.trackId ?? null,
         trackStage: input.trackStage ?? null,
+        goalCriterionKeys: input.goalCriterionKeys,
         subjectEntityId: input.subjectEntityId ?? null,
         title: input.title ?? null,
         goal: input.goal,
@@ -2380,6 +2395,7 @@ export const focusSessionsRouter = router({
         blockedBySessionIds: input.blockedBySessionIds ?? [],
         targets: input.targets,
         forceCreate: input.forceCreate,
+        ...(input.draft === true ? { draft: true } : {}),
         ...(issuer ? { issuer } : {}),
       });
       if (result.status === "proposed") {
@@ -2405,6 +2421,7 @@ export const focusSessionsRouter = router({
         return {
           ...(result.session as FocusSession),
           deduped: true as const,
+          ...(result.goalCriteria ? { goalCriteria: result.goalCriteria } : {}),
           ...(result.candidates.length > 0
             ? { dedupCandidates: result.candidates }
             : {}),
@@ -2424,6 +2441,7 @@ export const focusSessionsRouter = router({
         ...(result.blockerLinks ? { blockerLinks: result.blockerLinks } : {}),
         ...(result.playbooks ? { playbooks: result.playbooks } : {}),
         ...(result.adopted ? { adopted: result.adopted } : {}),
+        ...(result.goalCriteria ? { goalCriteria: result.goalCriteria } : {}),
         ...(result.targets ? { targets: result.targets } : {}),
         // Born into a stage that moves the subject: what the move did.
         ...(result.subjectMove ? { subjectMove: result.subjectMove } : {}),
@@ -2655,6 +2673,11 @@ export const focusSessionsRouter = router({
         /** The step key the track pinned. Absent ⇒ the track's current stage. */
         trackStage: z.string().min(1).max(120).nullable().optional(),
         /**
+         * Goal criteria the session works on, ADDED by key (its goal's, or
+         * this call's `trackId`): the create door's field on live work.
+         */
+        goalCriterionKeys: goalCriterionKeysSchema.optional(),
+        /**
          * WHOLESALE replace of the session's binary acceptance criteria: the
          * whole list, its playbook's and its own.
          */
@@ -2854,6 +2877,17 @@ export const focusSessionsRouter = router({
           })
         : undefined;
 
+      let goalNotes: string[] = [];
+      if (patch.goalCriterionKeys?.length) {
+        const named = await criteriaWithGoalKeys({
+          session: existing,
+          patch,
+          userId: ctx.userId,
+        });
+        patch.criteria = named.criteria as typeof patch.criteria;
+        goalNotes = named.notes;
+      }
+
       // Build only the fields that were supplied
       const set: Partial<typeof focusSessions.$inferInsert> = {
         updatedAt: new Date(),
@@ -2946,6 +2980,17 @@ export const focusSessionsRouter = router({
         const { completeFocusSession } =
           await import("../services/focus-sessions/complete-session.js");
         try {
+          // The criteria this call sends are the session's BEFORE it closes:
+          // the close grades itself against them and says what did not pass.
+          if (patch.criteria !== undefined) {
+            await db
+              .update(focusSessions)
+              .set({
+                criteria: patch.criteria,
+                ...(trackFiling ? trackFiling.set : {}),
+              })
+              .where(eq(focusSessions.id, input.id));
+          }
           const result = await completeFocusSession({
             sessionId: input.id,
             userId: ctx.userId,
@@ -2982,15 +3027,20 @@ export const focusSessionsRouter = router({
               { door: "person_update_governed" }
             );
           }
+          const said = [...goalNotes, ...result.warnings];
+          const warnings = said.length > 0 ? { warnings: said } : {};
           if (Object.keys(extra).length > 1) {
             const [merged] = await db
               .update(focusSessions)
               .set(extra)
               .where(eq(focusSessions.id, input.id))
               .returning();
-            return (merged ?? result.session) as FocusSession;
+            return {
+              ...(merged ?? result.session),
+              ...warnings,
+            } as FocusSession;
           }
-          return result.session as FocusSession;
+          return { ...result.session, ...warnings } as FocusSession;
         } catch (err) {
           const e = err as { code?: string; message?: string };
           if (e.code === "FORBIDDEN") {
@@ -3165,7 +3215,10 @@ export const focusSessionsRouter = router({
         // What a stage advance did to the subject, when the stage asked for a
         // move: moved, waiting on a person, skipped or failed, with why.
         ...(subjectMove ? { subjectMove } : {}),
+        // A named goal criterion that was not simply added: what was done.
+        ...(goalNotes.length > 0 ? { warnings: goalNotes } : {}),
       } as FocusSession & {
+        warnings?: string[];
         follow?: FollowOutcome;
         targets?: SessionTargetsWrite;
         subjectMove?: StageSubjectStatusOutcome;

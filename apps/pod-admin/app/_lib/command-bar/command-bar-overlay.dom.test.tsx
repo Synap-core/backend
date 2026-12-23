@@ -993,3 +993,19 @@ describe("what closes the bar from inside its frame", () => {
     expect(closesCommandBar(from(dismiss), null)).toBe(false);
   });
 });
+
+describe("the overlay is the prototype's (review 86f14e8d, K13)", () => {
+  it("scrims with the page's own background token and a blur, never a literal black, 9vh from the top", () => {
+    const classes = COMMAND_BAR_OVERLAY_CLASS.split(" ");
+    expect(classes).toContain(
+      "bg-[color:color-mix(in_srgb,var(--synap-background)_55%,transparent)]"
+    );
+    expect(classes).toContain("backdrop-blur-[2px]");
+    expect(classes).toContain("pt-[9vh]");
+    expect(COMMAND_BAR_OVERLAY_CLASS).not.toContain("bg-black");
+  });
+
+  it("is 640px wide, narrower only on a small window", () => {
+    expect(COMMAND_BAR_BOX_CLASS.split(" ")).toContain("w-[min(640px,92vw)]");
+  });
+});

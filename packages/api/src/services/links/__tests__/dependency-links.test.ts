@@ -425,18 +425,12 @@ describe("serves — the work edge through the same door", () => {
     toId: T2,
     linkType: "serves" as const,
   };
-  const criteria = [
-    { key: "ship", statement: "It ships", check: { kind: "human" } },
-    { key: "docs", statement: "It is documented", check: { kind: "human" } },
-  ];
 
-  it("session → goal naming a real criterion: written, the key in metadata and in the proposal", async () => {
+  it("session → goal: written", async () => {
     queue.push([{ w: "ws-1", o: U }]); // from-end home
-    queue.push([{ criteria }]); // the goal's criteria
     queue.push([{ id: "link-s" }]); // insert … returning
     const r = await governedDependencyLink({
       edge: serves,
-      metadata: { criterionKey: "ship" },
       userId: U,
       door: "test",
     });
@@ -446,19 +440,14 @@ describe("serves — the work edge through the same door", () => {
       toType: "track",
       linkType: "serves",
       workspaceId: "ws-1",
-      metadata: { criterionKey: "ship" },
-    });
-    expect(gate.mock.calls[0]![0]).toMatchObject({
-      data: { linkType: "serves", metadata: { criterionKey: "ship" } },
     });
   });
 
-  it("a criterion key the goal does not have is refused before governance", async () => {
+  it("naming a criterion on the edge is refused before governance, with the one way to say it", async () => {
     queue.push([{ w: "ws-1", o: U }]);
-    queue.push([{ criteria }]);
     const r = await governedDependencyLink({
       edge: serves,
-      metadata: { criterionKey: "nope" },
+      metadata: { criterionKey: "ship" },
       userId: U,
       door: "test",
     });
@@ -466,7 +455,7 @@ describe("serves — the work edge through the same door", () => {
       status: "refused",
       reason: "invalid_pair",
       httpStatus: 400,
-      error: 'The goal has no criterion with the key "nope".',
+      error: expect.stringContaining("goalCriterionKeys"),
     });
     expect(gate).not.toHaveBeenCalled();
     expect(inserts).toHaveLength(0);
@@ -510,7 +499,7 @@ describe("serves — the work edge through the same door", () => {
     expect(inserts).toHaveLength(0);
   });
 
-  it("a goal → goal edge cannot name a criterion (only a session does)", async () => {
+  it("a goal → goal edge cannot name a criterion either", async () => {
     queue.push([{ w: "ws-1", o: U }]);
     const r = await validateDependencyEdge(
       { ...serves, fromType: "track", fromId: T1 },

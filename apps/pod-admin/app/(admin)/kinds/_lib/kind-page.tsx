@@ -235,6 +235,7 @@ export function KindPage() {
 
   const ctx: KindCtx = {
     slug: profile.slug,
+    profileId: profile.id,
     name,
     role,
     shape,
@@ -381,11 +382,7 @@ export function KindPage() {
   const body: ReactNode = shapeUnknown ? (
     <ResourceRowSkeleton count={3} />
   ) : shownTab === "records" ? (
-    <KindRecordsTab
-      ctx={ctx}
-      selectedId={side.type === "record" ? side.record.id : null}
-      onSelect={(record) => setSide({ type: "record", record })}
-    />
+    <KindRecordsTab ctx={ctx} />
   ) : shownTab === "work" ? (
     <KindWorkTab
       ctx={ctx}

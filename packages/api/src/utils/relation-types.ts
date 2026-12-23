@@ -174,7 +174,12 @@ export class UnknownRelationTypeError extends Error {
  */
 export async function loadRelationTypeValidator(
   database: RelationDefDb,
-  workspaceId: string | null
+  workspaceId: string | null,
+  /**
+   * Slugs the same plan declares (`create_workspace.relationDefs`): the apply
+   * makes them before any edge, so an edge of that plan may name them.
+   */
+  declaredByPlan: Iterable<string> = []
 ): Promise<(slug: string) => string> {
   let types: EffectiveRelationType[];
   try {
@@ -191,7 +196,8 @@ export async function loadRelationTypeValidator(
       );
     };
   }
-  const validSlugs = types.map((t) => t.slug);
+  const planSlugs = [...declaredByPlan];
+  const validSlugs = [...types.map((t) => t.slug), ...planSlugs];
   const accepted = new Set(validSlugs);
   return (slug: string) => {
     if (accepted.has(slug) || isBuiltinRelationType(slug)) return slug;

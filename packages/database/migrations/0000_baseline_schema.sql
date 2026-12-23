@@ -4132,7 +4132,8 @@ CREATE TABLE IF NOT EXISTS "webhook_subscriptions" (
   "name"              text    NOT NULL,
   "url"               text,
   "event_types"       text[]  NOT NULL,
-  "secret"            text    NOT NULL,
+  "secret"            text,
+  "secret_ref"        text,
   "active"            boolean NOT NULL DEFAULT true,
   "retry_config"      jsonb   DEFAULT '{"maxRetries":3}',
   "created_at"        timestamp with time zone NOT NULL DEFAULT now(),
@@ -4166,6 +4167,14 @@ END $$;
 CREATE UNIQUE INDEX IF NOT EXISTS "webhook_subscriptions_inbound_name_uq"
   ON "webhook_subscriptions" ("workspace_id", lower("name"))
   WHERE "direction" = 'inbound';
+-- 0562: an inbound source's secret lives in its owner's vault (`secret_ref`).
+ALTER TABLE "webhook_subscriptions" ADD COLUMN IF NOT EXISTS "secret_ref" text;
+ALTER TABLE "webhook_subscriptions" ALTER COLUMN "secret" DROP NOT NULL;
+DO $$ BEGIN
+  ALTER TABLE "webhook_subscriptions" ADD CONSTRAINT "webhook_subscriptions_secret_check"
+    CHECK ("secret" IS NOT NULL OR ("direction" = 'inbound' AND "secret_ref" IS NOT NULL));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
 CREATE TABLE IF NOT EXISTS "webhook_deliveries" (
   "id"               uuid    PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -5450,6 +5459,7 @@ CREATE TABLE IF NOT EXISTS "session_evaluations" (
   "user_id"        text NOT NULL,
   "workspace_id"   text,
   "criterion_key"  text NOT NULL,
+  "criterion"      jsonb,
   "attempt"        integer NOT NULL DEFAULT 1,
   "verdict"        text NOT NULL CHECK ("verdict" IN ('pass', 'fail', 'unmeasured')),
   "evaluator_kind" text NOT NULL CHECK ("evaluator_kind" IN ('evidence', 'capability', 'judge', 'human')),
@@ -7584,3 +7594,43 @@ BEGIN
       WHERE "semantic_role" IS NOT NULL;
   END IF;
 END $$;
+
+-- 0568: needs-you as one table (lane C). Mirrors 0568_needs_you_items.sql.
+CREATE TABLE IF NOT EXISTS "needs_you_items" (
+  "attention_key"   text        PRIMARY KEY,
+  "user_id"         text        NOT NULL,
+  "kind"            text        NOT NULL,
+  "group_key"       text,
+  "session_id"      uuid,
+  "workspace_id"    text,
+  "project_id"      uuid,
+  "track_id"        uuid,
+  "subject_type"    text,
+  "subject_id"      text,
+  "title"           text        NOT NULL,
+  "why"             text,
+  "action"          jsonb,
+  "signal"          jsonb       NOT NULL,
+  "needs_you_class" text        NOT NULL,
+  "priority"        integer,
+  "occurred_at"     timestamptz NOT NULL,
+  "opened_fact_id"  uuid,
+  "settled_at"      timestamptz,
+  "settled_fact_id" uuid,
+  "projected_at"    timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS "idx_needs_you_items_open_user"
+  ON "needs_you_items" ("user_id") WHERE "settled_at" IS NULL;
+CREATE INDEX IF NOT EXISTS "idx_needs_you_items_session"
+  ON "needs_you_items" ("session_id");
+CREATE INDEX IF NOT EXISTS "idx_needs_you_items_open_group"
+  ON "needs_you_items" ("user_id", "group_key") WHERE "settled_at" IS NULL;
+
+-- 0569: the cross-session cause of an item. Mirrors
+-- 0569_needs_you_items_cause_key.sql.
+ALTER TABLE "needs_you_items" ADD COLUMN IF NOT EXISTS "cause_key" text;
+
+CREATE INDEX IF NOT EXISTS "idx_needs_you_items_open_cause"
+  ON "needs_you_items" ("user_id", "cause_key")
+  WHERE "settled_at" IS NULL AND "cause_key" IS NOT NULL;

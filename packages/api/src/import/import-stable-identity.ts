@@ -437,7 +437,7 @@ export interface ImportedEntityNow {
  */
 function diffFields(
   op: EntityOp,
-  k: KnownImportedItem,
+  k: Pick<KnownImportedItem, "hasBodyDocument">,
   current: ImportedEntityNow | undefined
 ): {
   fields: ReimportFieldChange[];
@@ -549,6 +549,34 @@ function diffFields(
 }
 
 /**
+ * What a record says once its file is found at another path: where it lives
+ * now, and what the path itself sets (its folder) where the person has not
+ * changed it. The text is the same file, so the body is not rewritten.
+ */
+export function movedFilePatch(
+  op: EntityOp,
+  k: Pick<KnownImportedItem, "hasBodyDocument">,
+  current: ImportedEntityNow | undefined,
+  path: string
+): {
+  patch: { title?: string; properties: Record<string, unknown> };
+  conflicts: number;
+} {
+  const moved = diffFields(op, k, current);
+  return {
+    patch: {
+      ...(moved.newTitle !== undefined ? { title: moved.newTitle } : {}),
+      properties: {
+        ...moved.updates,
+        sourcePath: path,
+        importFieldHashes: moved.baseline,
+      },
+    },
+    conflicts: moved.fields.filter((f) => f.status === "conflict").length,
+  };
+}
+
+/**
  * Fold this run's keyed files into the operations: unchanged → dropped,
  * changed → `update_entity` of what the file (and only the file) changed,
  * moved → the link follows the file, new → a keyed create. A keyed file with
@@ -637,21 +665,18 @@ export function planReimport(args: {
         existingEntityId: k!.entityId,
         externalLinks: [{ provider: args.provider, externalId: file.path }],
       });
-      // Same text; what the path itself sets (its folder) may differ.
-      const moved = diffFields(op, k!, args.currentByEntityId.get(k!.entityId));
-      conflicts += moved.fields.filter((f) => f.status === "conflict").length;
+      const moved = movedFilePatch(
+        op,
+        k!,
+        args.currentByEntityId.get(k!.entityId),
+        file.path
+      );
+      conflicts += moved.conflicts;
       return {
         op: "update_entity",
         ref: op.ref,
         entityId: k!.entityId,
-        patch: {
-          ...(moved.newTitle !== undefined ? { title: moved.newTitle } : {}),
-          properties: {
-            ...moved.updates,
-            sourcePath: file.path,
-            importFieldHashes: moved.baseline,
-          },
-        },
+        patch: moved.patch,
       };
     }
     // CHANGED: what the file changed since the import wrote it.

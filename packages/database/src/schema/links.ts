@@ -253,10 +253,12 @@ export type LinkType =
   | "assigned_to"
   /**
    * session|track --serves--> track. The work is done FOR that goal: a session
-   * serving a goal (optionally naming ONE of the goal's criteria in
-   * `metadata.criterionKey`), or a sub-goal serving its parent goal. Written
-   * by THE dependency door (`services/links/dependency-links.ts`: pair, self,
-   * criterion and track→track cycle floors). NOT a dependency — no blocker
+   * serving a goal, or a sub-goal serving its parent goal. Which of the goal's
+   * criteria a session works on is in the session's OWN criteria
+   * (`goalCriterionKeys`), never here: an older edge may still carry one in
+   * `metadata.criterionKey` (read, no longer written). Written
+   * by THE dependency door (`services/links/dependency-links.ts`: pair, self
+   * and track→track cycle floors). NOT a dependency — no blocker
    * reader follows it. Goal rollups do (`services/status/status-rollup.ts`):
    * a goal's work counts the sessions filed in it OR serving it, each once,
    * and its sub-goals are listed as `children`.
@@ -264,6 +266,10 @@ export type LinkType =
    * `metadata.primary: true` names the goal's PRIMARY parent: at most one per
    * goal, on a goal → goal edge only (`validateServesEdge`). A goal rolls up
    * fully to its primary parent; other parents only list it.
+   *
+   * project --serves--> project: a sub-project and its ONE parent, always
+   * `primary`. Written only by the governed project create and update
+   * (`services/projects/project-parent.ts`), never by a link door.
    */
   | "serves"
   /**

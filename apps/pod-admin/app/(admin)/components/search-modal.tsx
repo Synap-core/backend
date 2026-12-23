@@ -686,6 +686,13 @@ export function usePodSearch({
 
 // ─── Component ─────────────────────────────────────────────────────
 
+/**
+ * @deprecated Use the one ⌘K bar: `@synap-core/react/command-bar`, or the
+ * `command-bar` renderer cell (decision 9974ccc7, founder 22 Dec 2026).
+ * Kept until its ideas move into the one bar; no new features here.
+ * It still opens as the fallback while the bar cell starts or when it failed
+ * (`_lib/command-bar/resolved-command-bar.tsx`).
+ */
 export function SearchModal({
   isOpen,
   onClose,

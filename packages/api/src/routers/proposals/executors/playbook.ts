@@ -863,6 +863,15 @@ export function registerPlaybookExecutors(): void {
           typeof inner.trackStage === "string"
             ? { trackStage: inner.trackStage }
             : {}),
+          // The goal's criteria it was proposed to work on (checked again).
+          ...(typeof inner.trackId === "string" &&
+          Array.isArray(inner.goalCriterionKeys)
+            ? {
+                goalCriterionKeys: inner.goalCriterionKeys.filter(
+                  (k): k is string => typeof k === "string"
+                ),
+              }
+            : {}),
           // The goal + agent the run was asked WITH (a propose-mode rule's
           // `goalOverride` / `agentType`, or a gated `playbooks.run` that named
           // them). Without these an approved rule run silently fell back to

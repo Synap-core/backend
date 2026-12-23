@@ -1074,6 +1074,12 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "evaluator_kind",
     addedBy: "0267_session_criteria_and_evaluations.sql",
   },
+  // What a grade graded (0571): every evaluation read and write names it.
+  {
+    table: "session_evaluations",
+    column: "criterion",
+    addedBy: "0571_session_evaluations_criterion.sql",
+  },
 
   // The ONE tools list of a playbook (0419): every playbook read selects it
   // and every run turn resolves its tools from it. `required_intents` (0291)
@@ -1207,6 +1213,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "webhook_subscriptions",
     column: "direction",
     addedBy: "0362_webhook_subscriptions_direction.sql",
+  },
+  // An inbound source's vault reference (0562). The inbound door selects
+  // every column, so a missing one 401s every source's delivery.
+  {
+    table: "webhook_subscriptions",
+    column: "secret_ref",
+    addedBy: "0562_webhook_subscriptions_secret_ref.sql",
   },
   // Site collections (0336). Every publish lookup filters on `site_share_id`
   // and the site doors read `site_config`, so without them every publish and
@@ -1534,7 +1547,7 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
   {
     table: "grants",
     column: "preset_id",
-    addedBy: "0561_grants_preset_id.sql",
+    addedBy: "0562_grants_preset_id.sql",
   },
   // Where a key made from a role is used (0363); every role read selects it.
   {
@@ -2693,6 +2706,17 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "session_agent_clock",
     column: "work_at",
     addedBy: "0550_session_agent_clock.sql",
+  },
+  // Needs-you items (0568). Nothing reads or writes it yet.
+  {
+    table: "needs_you_items",
+    column: "attention_key",
+    addedBy: "0568_needs_you_items.sql",
+  },
+  {
+    table: "needs_you_items",
+    column: "cause_key",
+    addedBy: "0569_needs_you_items_cause_key.sql",
   },
   // Skill and rule versions (0554). Absence means every skills read that
   // selects `revision` and every write to `skills` (its trigger writes the

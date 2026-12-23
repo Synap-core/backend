@@ -39,6 +39,7 @@ import {
   type PlaybookRunMode,
 } from "@synap-core/types/automations";
 import { isTerminalSessionStatus } from "@synap-core/types/focus-sessions";
+import { parseContextPath } from "../context-path.js";
 import { resolveInputMapping, resolveTemplate } from "../template-resolve.js";
 import { findInFlightRunSession } from "../../utils/run-in-flight.js";
 import { linkWouldLoop } from "../../utils/link-lineage.js";
@@ -460,6 +461,8 @@ export async function executePlaybookRun(
       playbookName: data.playbookName,
       params: resolvedParams,
       subjectId: resolvedSubjectId ?? null,
+      pickedByRule: subjectPickedByRule(data.paramsMapping, resolvedParams),
+      requestedByAgentUserId: automationContext.requestedByAgentUserId,
       // The rule's OWN goal and agent ride with the proposal, so the run a
       // person approves is the run the rule described — not the playbook's
       // defaults. The goal's {{mustache}} is resolved NOW, against this
@@ -486,7 +489,9 @@ export async function executePlaybookRun(
     return proposed.deduped
       ? {
           status: "skipped",
-          reason: AUTOMATION_SKIP_REASONS.alreadyProposed,
+          reason: proposed.declined
+            ? AUTOMATION_SKIP_REASONS.declinedUnchanged
+            : AUTOMATION_SKIP_REASONS.alreadyProposed,
           proposalId: proposed.proposalId,
         }
       : { status: "proposed", proposalId: proposed.proposalId };
@@ -759,6 +764,23 @@ function heldByBacklog(
     ...(producerAgentUserId ? { producerAgentUserId } : {}),
     ...(requestedByAgentUserId ? { requestedByAgentUserId } : {}),
   };
+}
+
+/**
+ * The subject came from what the run read (`loop.` / `steps.`), not from the
+ * trigger, nor from an id written in the rule (one fixed thing it works on
+ * every time).
+ */
+function subjectPickedByRule(
+  mapping: Record<string, string> | undefined,
+  resolved: Record<string, unknown>
+): boolean {
+  const from =
+    resolved.entityId != null ? mapping?.entityId : mapping?.subjectId;
+  if (typeof from !== "string") return false;
+  return [...from.matchAll(/\{\{(.+?)\}\}/g)].some(([, path]) =>
+    ["loop", "steps"].includes(parseContextPath(path!)?.[0] ?? "")
+  );
 }
 
 /**

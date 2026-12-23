@@ -55,7 +55,7 @@ import { FilterChip } from "../../components/filter-chip";
 import { spaceOf } from "../../components/access-grid/who-can-model";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { KEYS_CATALOGS } from "./copy";
-import { formatRelative, shortId, readableError } from "../../../../lib/format";
+import { formatRelative, readableError } from "../../../../lib/format";
 import {
   categoryLabel,
   KEY_CATEGORIES,
@@ -66,7 +66,6 @@ import {
   keySpaceOptions,
   keyStatus,
   keyTypeCounts,
-  normalizeScopes,
   queryKeys,
   type KeyCategory,
   type KeySort,
@@ -242,7 +241,7 @@ export function ApiKeysSection() {
         >
           <Input
             aria-label="Search keys"
-            placeholder="Search name, prefix, holder, scope…"
+            placeholder="Search keys and who holds them…"
             value={search}
             onValueChange={setSearch}
             size="sm"
@@ -444,7 +443,7 @@ export function ApiKeysSection() {
 
 // ─── Row ──────────────────────────────────────────────────────────────────
 
-function KeyRow({
+export function KeyRow({
   apiKey,
   category,
   onOpen,
@@ -461,7 +460,6 @@ function KeyRow({
   onDelete?: () => void;
 }) {
   const status = keyStatus(apiKey);
-  const scopes = normalizeScopes(apiKey.scope);
   const lastUsed = apiKey.lastUsedAt
     ? `last used ${formatRelative(apiKey.lastUsedAt)}`
     : "never used";
@@ -472,11 +470,6 @@ function KeyRow({
   const secondary = [
     // Which app / computer / agent holds it — the badge says what it is.
     holderName(apiKey),
-    apiKey.keyPrefix ? `${apiKey.keyPrefix}…` : shortId(apiKey.id),
-    scopes.length > 0
-      ? scopes.slice(0, 2).join(", ") +
-        (scopes.length > 2 ? ` +${scopes.length - 2}` : "")
-      : null,
     lastUsed,
     created,
   ]

@@ -80,7 +80,10 @@ describe("POST /automations/convert-starters", () => {
     expect((await res.json()) as { dryRun: boolean }).toMatchObject({
       dryRun: false,
     });
-    expect(h.convert.mock.calls[0]![0]).toMatchObject({ dryRun: false });
+    expect(h.convert.mock.calls[0]![0]).toMatchObject({
+      dryRun: false,
+      userId: USER,
+    });
     expect(h.identities[0]).toMatchObject({ userId: USER, agentUserId: AGENT });
   });
 

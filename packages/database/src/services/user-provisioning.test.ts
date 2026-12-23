@@ -424,6 +424,9 @@ describe("seedAdminUser — a fresh pod gets ONE plain general space (founder, 1
       userId: "pod-user-new",
       workspaceId: general.id,
       alreadyExisted: false,
+      // Tells the caller to give this new space its defaults: a pod start no
+      // longer creates its report automation (`reconcileBaseDefaults`).
+      generalSpaceCreated: true,
     });
     expect(mocks.insertedValues).toContainEqual({
       workspaceId: general.id,

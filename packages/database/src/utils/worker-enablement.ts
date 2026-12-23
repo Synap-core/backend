@@ -15,6 +15,7 @@ import { and, eq, gte, inArray, or, sql } from "drizzle-orm";
 import { db } from "../client-pg.js";
 import { proposals } from "../schema/proposals.js";
 import { focusSessions, FocusSessionStatus } from "../schema/focus-sessions.js";
+import { uuidFromTextSql } from "./uuid-from-text.js";
 import { links } from "../schema/links.js";
 import { automationRuns, automationStepRuns } from "../schema/automations.js";
 import { events } from "../schema/events.js";
@@ -134,7 +135,10 @@ export async function listWorkerTargetsInFlight(
     .select({ toId: links.toId })
     .from(links)
     // `links.from_id` is text (polymorphic), `focus_sessions.id` a uuid.
-    .innerJoin(focusSessions, sql`${links.fromId} = ${focusSessions.id}::text`)
+    .innerJoin(
+      focusSessions,
+      eq(focusSessions.id, uuidFromTextSql(sql`${links.fromId}`))
+    )
     .where(
       and(
         eq(links.fromType, "session"),
