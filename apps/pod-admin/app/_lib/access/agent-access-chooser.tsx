@@ -215,7 +215,7 @@ export function AgentAccessChooser(props: AgentAccessChooserProps) {
           scrollBehavior="inside"
         >
           <ModalContent>
-            <ModalHeader className="text-[15px]">
+            <ModalHeader className="type-body">
               {t("chooser.title", { name: props.name })}
             </ModalHeader>
             {body}
@@ -284,7 +284,7 @@ function AreasEditor({
       data-testid="chooser-areas-pending"
     >
       <ModalContent>
-        <ModalHeader className="text-[15px]">
+        <ModalHeader className="type-body">
           {t("chooser.title", { name })}
         </ModalHeader>
         <ModalBody>
@@ -537,7 +537,7 @@ function ChooserForm(
 
   const content = (
     <>
-      <p className="flex items-center gap-1.5 text-[12.5px] text-foreground/70">
+      <p className="flex items-center gap-1.5 type-meta text-foreground/70">
         <ShieldCheck aria-hidden className="h-3.5 w-3.5 shrink-0" />
         {props.actsFor
           ? t("chooser.who", { person: props.actsFor })
@@ -568,11 +568,11 @@ function ChooserForm(
         <p className="text-small text-foreground/65">{t("chooser.where")}</p>
         {lockedSpaces ? (
           <p
-            className="text-[12.5px] text-foreground/85"
+            className="type-meta text-foreground/85"
             data-testid="chooser-where-locked"
           >
             {chip}
-            <span className="block text-[12px] text-foreground/65">
+            <span className="block type-meta text-foreground/65">
               {t("chooser.where.locked")}
             </span>
           </p>
@@ -628,7 +628,7 @@ function ChooserForm(
           </div>
         )}
         {!picked && !lockedSpaces ? (
-          <p className="text-[12px] text-foreground/65">
+          <p className="type-meta text-foreground/65">
             {t("chooser.where.needsRole")}
           </p>
         ) : null}
@@ -660,7 +660,7 @@ function ChooserForm(
 
       <div className="flex flex-col gap-1.5" data-testid="chooser-asks">
         <p className="text-small text-foreground/65">{t("chooser.asks")}</p>
-        <ul className="flex flex-col gap-0.5 text-[12.5px] text-foreground/85">
+        <ul className="flex flex-col gap-0.5 type-meta text-foreground/85">
           {asks.map((a) => (
             <li key={a}>
               {a === "structure"
@@ -680,7 +680,7 @@ function ChooserForm(
           href={navHref("settings")}
           target="_blank"
           rel="noopener"
-          className="self-start rounded-sm text-[12px] text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          className="self-start rounded-sm type-meta text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
           data-testid="chooser-mode-door"
         >
           {mode
@@ -697,7 +697,7 @@ function ChooserForm(
             radius="md"
             aria-expanded={customising}
             onPress={() => setCustomising((c) => !c)}
-            className="px-0 text-[12.5px] text-foreground/75"
+            className="px-0 type-meta text-foreground/75"
             data-testid="chooser-customise"
           >
             {customising ? t("chooser.customise.hide") : t("chooser.customise")}
@@ -729,7 +729,7 @@ function ChooserForm(
   const footer = (
     <>
       <p
-        className="text-[12.5px] text-foreground/85"
+        className="type-meta text-foreground/85"
         aria-live="polite"
         data-testid="chooser-sentence"
       >
@@ -794,7 +794,7 @@ function CustomiseDoor({
       <Button size="sm" variant="flat" radius="md" onPress={onPress}>
         {label}
       </Button>
-      <span className="text-[12px] text-foreground/65">{line}</span>
+      <span className="type-meta text-foreground/65">{line}</span>
     </div>
   );
 }
