@@ -218,6 +218,8 @@ export async function previewSpaceTemplateUpdate(input: {
       workspaceId: input.workspaceId,
       userId: input.userId,
       definition: layerOne,
+      installedByPackage: input.slug,
+      accepted: "update",
       dryRun: true,
     });
     const [ws] = await db
@@ -253,6 +255,7 @@ export async function previewSpaceTemplateUpdate(input: {
       ...(await automationChanges(input.workspaceId, automations ?? [])),
       capabilitiesRemoved: capabilities?.removed ?? [],
       names: items.names,
+      leftForThem: items.left.map((l) => l.label),
       choicesChanged: report.properties.enumsUpdated.map(name.field),
       pathsAdded: (report.properties.lifecycles?.declared ?? []).map((l) => ({
         kind: name.kind(l.profile),

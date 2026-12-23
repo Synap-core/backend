@@ -1,6 +1,7 @@
 /**
- * What a template changed about an item the space already HOLDS, and the
- * person decides: today its names. One read, one apply:
+ * What a template update leaves for the person to decide: a new name for an
+ * item the space holds, an item they removed (or that may be), a type whose use
+ * here would widen who reaches it. One read, one apply:
  *
  *   readSpaceTemplateItems  what waits on one space. The page's tick boxes, the
  *                           preview lines and the apply all come from it.
@@ -14,12 +15,18 @@
 
 import { TRPCError } from "@trpc/server";
 import {
+  accessKey,
+  answerTemplateItems,
   applyTemplateNames,
   db,
   eq,
   isUniqueViolation,
   readTemplateNames,
   readTemplateState,
+  reconcileWorkspaceFromDefinition,
+  templateItemChoiceId,
+  type TemplateItemLeft,
+  type WorkspaceDefinitionInput,
   rememberDeclinedItems,
   TemplateNameMovedError,
   WorkspaceIdentityConflictError,
@@ -32,15 +39,68 @@ import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates"
 
 export interface TemplateItems {
   names: TemplateNameChange[];
+  /** Items an accepted update does not bring by itself, with why. */
+  left: LeftItem[];
   /** Ids of items that are already as the template says. */
   settled: string[];
   /** Items whose former names were not all read: their rename is not offered. */
   unread: string | null;
 }
 
+export interface LeftItem {
+  /** Its tick box (`templateItemChoiceId`) and its key on the record. */
+  id: string;
+  key: string;
+  why: TemplateItemLeft;
+  label: string;
+  /** They were asked before and left it. */
+  declined: boolean;
+}
+
 export interface SpaceTemplateItems {
   workspaceId: string;
+  packageSlug: string;
   items: TemplateItems;
+}
+
+/** What the accepted re-sync would leave, by its own dry run. */
+async function readLeftItems(
+  workspaceId: string,
+  packageSlug: string | undefined,
+  definition: TemplateNamesSource
+): Promise<Pick<TemplateItems, "left" | "settled">> {
+  if (!packageSlug) return { left: [], settled: [] };
+  const [ws] = await db
+    .select({ ownerId: workspaces.ownerId, settings: workspaces.settings })
+    .from(workspaces)
+    .where(eq(workspaces.id, workspaceId))
+    .limit(1);
+  if (!ws) return { left: [], settled: [] };
+  const { items } = await reconcileWorkspaceFromDefinition({
+    workspaceId,
+    userId: ws.ownerId,
+    definition: definition as WorkspaceDefinitionInput,
+    installedByPackage: packageSlug,
+    accepted: "update",
+    dryRun: true,
+  });
+  const declined = new Set(readTemplateState(ws.settings)?.declinedItems);
+  const idOf = (key: string) => templateItemChoiceId(workspaceId, key);
+  const here = { ...items.held, ...items.added };
+  return {
+    left: Object.entries(items.left).map(([key, { why, label }]) => ({
+      id: idOf(key),
+      key,
+      why,
+      label,
+      declined: declined.has(idOf(key)),
+    })),
+    settled: Object.keys(here).flatMap((key) =>
+      key.startsWith("kind:")
+        ? [idOf(key), idOf(accessKey(key.slice(5)))]
+        : [idOf(key)]
+    ),
+  };
 }
 
 export async function readTemplateItems(input: {
@@ -51,6 +111,11 @@ export async function readTemplateItems(input: {
   /** Layer 2's playbooks. */
   playbooks: readonly unknown[] | undefined;
 }): Promise<TemplateItems> {
+  const left = await readLeftItems(
+    input.workspaceId,
+    input.packageSlug,
+    input.definition
+  );
   const template = { ...input.definition, playbooks: input.playbooks };
   // The template changed no name: nothing to ask, nothing to read.
   const renames = (v: unknown) =>
@@ -61,13 +126,18 @@ export async function readTemplateItems(input: {
       l?.some(renames)
     )
   )
-    return { names: [], settled: [], unread: null };
+    return { names: [], ...left, unread: null };
   const { changes, settled, unread } = await readTemplateNames(db, {
     workspaceId: input.workspaceId,
     packageSlug: input.packageSlug,
     template,
   });
-  return { names: changes, settled, unread };
+  return {
+    names: changes,
+    left: left.left,
+    settled: [...settled, ...left.settled],
+    unread,
+  };
 }
 
 /**
@@ -117,6 +187,7 @@ export async function readSpaceTemplateItems(
   const { layerOne, layerTwo } = await templateLayersFor({ slug, workspaceId });
   return {
     workspaceId,
+    packageSlug: slug,
     items: await readTemplateItems({
       workspaceId,
       packageSlug: slug,
@@ -135,7 +206,7 @@ const NOUN: Record<TemplateNameChange["what"], string> = {
 
 /** The choices the page draws, one per change the person may take. */
 export function itemChoices(items: TemplateItems): PackageUpdateItemChoice[] {
-  return items.names
+  const names = items.names
     .filter((n) => n.outcome === "offered")
     .map((n) => ({
       id: n.id,
@@ -153,11 +224,32 @@ export function itemChoices(items: TemplateItems): PackageUpdateItemChoice[] {
                 : "This may be a name you chose: tick it only if you want the new one",
             }),
     }));
+  // Never ticked for them: each undoes a removal, or widens who reaches a type.
+  const left = items.left.map((l) => ({
+    id: l.id,
+    label: l.label,
+    suggested: false,
+    note: LEFT_NOTE[l.why],
+  }));
+  return [...names, ...left];
 }
+
+const LEFT_NOTE: Record<TemplateItemLeft, string> = {
+  removed: "You removed it: tick it to bring it back",
+  unsure: "New, or removed by you: tick it if you want it",
+  access:
+    "This type exists elsewhere on your pod: tick it to let the people of this space use it",
+  waits: "New in the template",
+};
 
 /** What an apply without choices leaves for the person, one line each. */
 export function itemsWaiting(items: TemplateItems): string[] {
-  return itemChoices(items).map((c) => `Waits for your choice: ${c.label}`);
+  const settled = new Set(
+    items.left.filter((l) => l.why === "removed" || l.declined).map((l) => l.id)
+  );
+  return itemChoices(items)
+    .filter((c) => !settled.has(c.id))
+    .map((c) => `Waits for your choice: ${c.label}`);
 }
 
 /** Refuse, before anything is written, a ticked item that is not offered now. */
@@ -224,7 +316,10 @@ async function renameTicked(
   await dispatchOwed(owed ?? []);
 }
 
-/** Write the ticked changes: every rename lands, or none does. */
+/**
+ * Write the ticked changes: every rename lands, or none does. A left item is
+ * answered on the space's record, which the template's own apply then reads.
+ */
 export async function applyItemChoices(input: {
   userId: string;
   ids: readonly string[];
@@ -241,11 +336,20 @@ export async function applyItemChoices(input: {
     })
   );
   await renameTicked(input.userId, names, spaceOf);
-  for (const { workspaceId, items } of input.spaces)
+  for (const { workspaceId, packageSlug, items } of input.spaces) {
+    if (items.left.length > 0)
+      await answerTemplateItems(db, {
+        workspaceId,
+        packageSlug,
+        left: Object.fromEntries(items.left.map((l) => [l.key, l])),
+        ticked: (key) => ticked.has(templateItemChoiceId(workspaceId, key)),
+      });
     await rememberDeclinedItems(db, workspaceId, {
-      offered: items.names
-        .filter((n) => n.outcome === "offered")
-        .map((n) => n.id),
+      offered: [
+        ...items.names.filter((n) => n.outcome === "offered"),
+        ...items.left,
+      ].map((n) => n.id),
       ticked,
     });
+  }
 }

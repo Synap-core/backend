@@ -5,6 +5,9 @@
  * Rows rule out: a removed item dropped from the record, so that it reads as
  * new; an item an older space lacks listed as given or as new; a new item of a
  * later version read as removed; one extension's record written over another's.
+ * And (founder, 23 Dec 2026) a start that changes anything but new types and
+ * new fields, an accepted update that brings back a removal or widens who
+ * reaches a type without its own yes.
  * What a birth records: `layer-one.records-birth.pglite.test.ts` (@synap/api).
  */
 import { describe, it, expect, vi, beforeAll } from "vitest";
@@ -148,18 +151,18 @@ async function space(): Promise<string> {
   );
   return id;
 }
-/** A pass; `accepted` as an update a person said yes to. */
+/** A pass; with no `accepted`, a pod start. */
 const pass = (
   workspaceId: string,
   definition: unknown,
-  opts: { accepted?: boolean; by?: string } = {}
+  opts: { accepted?: "update" | "install"; by?: string } = {}
 ) =>
   reconcileWorkspaceFromDefinition({
     workspaceId,
     userId: USER,
     definition: definition as never,
     installedByPackage: opts.by ?? "tpl",
-    stampNames: !!opts.accepted,
+    accepted: opts.accepted,
   });
 async function recordOf(id: string, by = "tpl"): Promise<TemplateGiven> {
   const [row] = await q<{ r: TemplateGiven }>(
@@ -174,10 +177,43 @@ const dropField = (kind: string, slug: string) =>
     [kind, slug]
   );
 
+const fields = async (kind: string) =>
+  (
+    await q<{ slug: string }>(
+      `select distinct d.slug from property_defs d join profiles p on p.id = d.profile_id where p.slug = $1 order by 1`,
+      [kind]
+    )
+  ).map((r) => r.slug);
+
+/** Every row of every table, without what a write only touches. */
+async function wholeDatabase(): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (const value of Object.values(schema)) {
+    if (!(value instanceof PgTable)) continue;
+    const { name } = getTableConfig(value);
+    if (name === "events" || name === "event_outbox") continue;
+    const rows = await q<Record<string, unknown>>(
+      `select * from "${name}"`
+    ).catch(() => []);
+    for (const row of rows) {
+      const { updated_at: _at, ...rest } = row;
+      const settings = rest.settings as Record<string, unknown> | undefined;
+      if (name === "workspaces" && settings) {
+        const { templateGiven: _r, ...kept } = settings;
+        rest.settings = kept;
+      }
+      out.set(`${name}:${JSON.stringify(rest)}`, name);
+    }
+  }
+  return out;
+}
+
 describe("what a template gave a space", () => {
-  it("an accepted pass lists every item it brings, states with their labels", async () => {
+  it("an install lists every item it brings, states with their labels", async () => {
     const id = await space();
-    await pass(id, template("alpha", { fields: ["note"] }), { accepted: true });
+    await pass(id, template("alpha", { fields: ["note"] }), {
+      accepted: "install",
+    });
     expect(await recordOf(id)).toEqual({
       given: {
         [key.kind("alpha")]: "",
@@ -196,19 +232,20 @@ describe("what a template gave a space", () => {
   it("a field the person deleted stays listed after a start", async () => {
     const id = await space();
     const t = template("bravo", { fields: ["note"] });
-    await pass(id, t, { accepted: true });
+    await pass(id, t, { accepted: "install" });
     await dropField("bravo", "note");
-    // The same template without the field: the pass neither sees nor adds it.
-    await pass(id, template("bravo"));
+    await pass(id, t);
+    await pass(id, t, { accepted: "update" });
     expect((await recordOf(id)).given).toHaveProperty([
       key.field("bravo", "note"),
     ]);
+    expect(await fields("bravo")).toEqual(["name", "stage"]);
   });
 
   it("on a space older than the record, what it lacks is unsure, and what a later version adds is new", async () => {
     const id = await space();
     const v1 = template("charlie", { fields: ["note"] });
-    await pass(id, v1, { accepted: true });
+    await pass(id, v1, { accepted: "install" });
     await dropField("charlie", "note");
     await q(
       `update workspaces set settings = settings - 'templateGiven' where id = $1`,
@@ -224,12 +261,13 @@ describe("what a template gave a space", () => {
     await pass(id, template("charlie", { fields: ["note", "size"] }));
     const later = await recordOf(id);
     expect(later.given).toHaveProperty([key.field("charlie", "size")]);
-    expect(later.unsure).not.toContain(key.field("charlie", "size"));
+    expect(later.unsure).toEqual([key.field("charlie", "note")]);
+    expect(await fields("charlie")).toEqual(["name", "size", "stage"]);
   });
 
   it("a label the person changed is not recorded as the template's", async () => {
     const id = await space();
-    await pass(id, template("delta"), { accepted: true });
+    await pass(id, template("delta"), { accepted: "install" });
     await q(
       `update workspaces set settings = settings - 'templateGiven' where id = $1`,
       [id]
@@ -245,8 +283,8 @@ describe("what a template gave a space", () => {
 
   it("two extensions on one space keep separate lists", async () => {
     const id = await space();
-    await pass(id, template("echo"), { accepted: true, by: "one" });
-    await pass(id, template("foxtrot"), { accepted: true, by: "two" });
+    await pass(id, template("echo"), { accepted: "install", by: "one" });
+    await pass(id, template("foxtrot"), { accepted: "install", by: "two" });
     expect((await recordOf(id, "one")).given).toHaveProperty([
       key.kind("echo"),
     ]);
@@ -268,5 +306,164 @@ describe("what a template gave a space", () => {
       dryRun: true,
     });
     expect(await recordOf(id)).toBeNull();
+  });
+});
+
+describe("a pod start asks first", () => {
+  /** The next version differs from the first in every row at once. */
+  const V1 = {
+    ...template("hotel", { fields: ["note"] }),
+    workspaceCapabilities: ["one"],
+  };
+  const V2 = {
+    ...V1,
+    workspaceCapabilities: ["two"],
+    profiles: [
+      ...template("hotel", {
+        fields: ["note", "size"],
+        states: [
+          ["open", "Opened"],
+          ["won", "Won"],
+        ],
+      }).profiles,
+      { slug: "india", displayName: "India", properties: [field("name")] },
+    ],
+    views: [...V1.views, { name: "Second list", type: "table" }],
+    bentoLayout: [
+      ...V1.bentoLayout,
+      { widgetType: "notes", pos: { x: 2, y: 0, w: 2, h: 2 }, config: {} },
+    ],
+    layoutConfig: {
+      sidebarItems: [
+        ...V1.layoutConfig.sidebarItems,
+        { kind: "profile", profileSlug: "india" },
+      ],
+    },
+    documents: [{ slug: "guide", title: "Guide", content: "# Guide" }],
+  };
+
+  it("adds the new type and the new field, and touches nothing else in the database", async () => {
+    const id = await space();
+    await pass(id, V1, { accepted: "install" });
+    const before = await wholeDatabase();
+    const report = await pass(id, V2);
+    const after = await wholeDatabase();
+
+    expect([...before.keys()].filter((k) => !after.has(k))).toEqual([]);
+    const added = [...after].filter(([k]) => !before.has(k)).map(([, t]) => t);
+    expect([...new Set(added)].sort()).toEqual([
+      "profile_properties",
+      "profiles",
+      "property_defs",
+    ]);
+    expect(await fields("hotel")).toEqual(["name", "note", "size", "stage"]);
+    expect(await fields("india")).toEqual(["name"]);
+    // And says what waits, so its version is not recorded as reached.
+    const waits = templateWaits(report).join("\n");
+    for (const line of [
+      "settings",
+      "States of",
+      "Won",
+      "Second list",
+      "notes",
+      "Menu item",
+      "Guide",
+    ])
+      expect(waits).toContain(line);
+  });
+
+  it("the accepted update then brings the rest", async () => {
+    const id = await space();
+    await pass(id, V1, { accepted: "install" });
+    await pass(id, V2);
+    const report = await pass(id, V2, { accepted: "update" });
+    expect(templateWaits(report)).toEqual([]);
+    expect(report.views.added).toEqual(["Second list"]);
+    expect(report.documents.added).toEqual(["guide"]);
+    expect(report.home.blocksAdded).toHaveLength(1);
+    expect(report.layout.sidebarItemsAdded).toHaveLength(1);
+    expect((await pass(id, V2)).waiting).toEqual([]);
+  });
+
+  it("a type, a view, a Home block and a menu item the person removed stay removed, and a tick brings one back", async () => {
+    const id = await space();
+    const t = template("juliet", { fields: ["note"] });
+    await pass(id, t, { accepted: "install" });
+    await dropField("juliet", "note");
+    await q(`delete from views where workspace_id = $1 and type = 'table'`, [
+      id,
+    ]);
+    await q(
+      `update views set config = '{"layout":"bento","blocks":[]}'::jsonb where workspace_id = $1`,
+      [id]
+    );
+    await q(
+      `update workspaces set settings = jsonb_set(settings, '{layout,sidebarItems}', '[]') where id = $1`,
+      [id]
+    );
+    await pass(id, t);
+    const report = await pass(id, t, { accepted: "update" });
+    expect(await fields("juliet")).toEqual(["name", "stage"]);
+    expect(
+      Object.entries(report.items.left)
+        .map(([k, { why }]) => `${why} ${k.split(":")[0]}`)
+        .sort()
+    ).toEqual([
+      "removed field",
+      "removed home",
+      "removed menu",
+      "removed view",
+    ]);
+    expect(templateWaits(report)).toEqual([]);
+
+    await answerTemplateItems(h.db, {
+      workspaceId: id,
+      packageSlug: "tpl",
+      left: report.items.left,
+      ticked: (k) => k === key.field("juliet", "note"),
+    });
+    await pass(id, t, { accepted: "update" });
+    expect(await fields("juliet")).toEqual(["name", "note", "stage"]);
+    expect(
+      await q(
+        `select id from views where workspace_id = $1 and type = 'table'`,
+        [id]
+      )
+    ).toEqual([]);
+  });
+
+  it("a type that exists in another space is never shared here without its own yes", async () => {
+    const other = await space();
+    const id = await space();
+    const reach = async () =>
+      q(`select scope, workspace_id from profiles where slug = 'kilo'`).then(
+        async (rows) => [
+          rows,
+          await q(`select 1 from space_access where workspace_id = $1`, [id]),
+        ]
+      );
+    await pass(other, template("kilo"), { accepted: "install", by: "theirs" });
+    await pass(id, template("lima"), { accepted: "install" });
+    const both = {
+      ...template("lima"),
+      profiles: [...template("lima").profiles, ...template("kilo").profiles],
+    };
+    const before = await reach();
+    await pass(id, both);
+    const report = await pass(id, both, { accepted: "update" });
+    expect(await reach()).toEqual(before);
+    expect(report.items.left).toMatchObject({
+      [accessKey("kilo")]: { why: "access" },
+    });
+
+    await answerTemplateItems(h.db, {
+      workspaceId: id,
+      packageSlug: "tpl",
+      left: report.items.left,
+      ticked: () => true,
+    });
+    const allowed = await pass(id, both, { accepted: "update" });
+    expect(allowed.items.left).toEqual({});
+    expect(await reach()).not.toEqual(before);
   });
 });

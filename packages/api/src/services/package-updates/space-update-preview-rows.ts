@@ -47,6 +47,8 @@ export interface SpaceUpdateChanges {
   playbooksKept: Array<{ name: string; fields: string[] }>;
   /** Names the template changed. Absent on a preview stored before it was read. */
   names?: TemplateNameChange[];
+  /** Removed here, or widening who reaches a type: only a person's own tick. */
+  leftForThem?: string[];
   /** `kind.field` whose list of choices the update changes. */
   choicesChanged?: string[];
   /** Kinds that get their path (the field that says where a record stands). */
@@ -184,6 +186,14 @@ export function spaceUpdatePreviewRows(
           ? `${NAME_NOUN[n.what]} "${n.from}": "${n.to}" is already used here`
           : `${NAME_NOUN[n.what]} "${n.from}": you chose this name (the template says "${n.to}")`
       )
+    );
+  }
+  if (c.leftForThem?.length) {
+    changed = true;
+    row(
+      "leftForThem",
+      "Not brought by this update (a person takes each on the update's page)",
+      c.leftForThem
     );
   }
   for (const [path, label, items] of added) {
