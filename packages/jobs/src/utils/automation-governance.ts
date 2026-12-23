@@ -1217,7 +1217,7 @@ export async function proposeRulePlaybookRun(opts: {
         eq(proposals.workspaceId, workspaceId),
         eq(proposals.targetType, "playbook"),
         eq(proposals.proposalType, "run"),
-        mindsDeclines ? or(pendingWhere, sameAct) : pendingWhere,
+        mindsDeclines ? undefined : pendingWhere,
         drizzleSql`${proposals.data}->>'automationId' = ${automationId}`,
         // A subject already pending alone, or already inside a batch proposal.
         drizzleSql`(coalesce(${proposals.data}->'data'->>'subjectId', '') = ${subjectId ?? ""}
