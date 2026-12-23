@@ -218,10 +218,13 @@ vi.mock("../rules/lineage.js", () => ({
 // The playbooks a link names, as the space holds them (`resolveLinkedPlaybooks`
 // reads them through real SQL in `playbook-links.pglite.test.ts`).
 const linkable = vi.hoisted(() => ({
+  /** `playbooksLinkingTo` (real SQL in the same file). */
+  linking: vi.fn(async (_id: string) => [] as { id: string; userId: string }[]),
   rows: new Map<string, { id: string; name: string }>(),
 }));
 vi.mock("./playbook-links.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
+  playbooksLinkingTo: linkable.linking,
   resolveLinkedPlaybooks: vi.fn(async (refs: readonly string[]) => {
     const out = new Map<string, { id: string; name: string }>();
     for (const r of refs) {
@@ -240,6 +243,7 @@ import {
   ACTIVATOR_COMPILE_VERSION,
   activatorRuleDecl,
   applyPlaybookActivators,
+  convergePlaybookActivatorsSafely,
   parseWorkerEnablementKey,
   workerEnablementKey,
   workerSeedTemplate,
@@ -1398,6 +1402,39 @@ describe("a LINK: when a run of another playbook ends", () => {
     linkable.rows.set("Ship a change", SHIP);
     const after = await run();
     expect(after.outcomes[0]!.status).toBe("created");
+  });
+
+  it("installing the followed playbook later completes the link; a pod start does not", async () => {
+    // Real order: the link was declared and refused, its playbook did not exist.
+    setPlaybook([{ on: "run_ended", playbook: "Ship a change", mode: "run" }]);
+    expect((await run()).outcomes[0]!.status).toBe("denied");
+    const linking = store.playbook;
+    const shipArrives = (atStart?: boolean) => {
+      linkable.rows.set("Ship a change", {
+        id: "pb-ship",
+        name: "Ship a change",
+      });
+      // The fake holds one playbook row: Ship's own pass finds none, then the
+      // linking playbook is the row read.
+      store.playbook = null;
+      linkable.linking.mockImplementationOnce(async () => {
+        store.playbook = linking;
+        return [{ id: PB, userId: "owner" }];
+      });
+      return convergePlaybookActivatorsSafely({
+        playbookId: "pb-ship",
+        userId: "user-1",
+        ...(atStart ? { atStart } : {}),
+      });
+    };
+    await shipArrives(true);
+    expect(createRuleGoverned).not.toHaveBeenCalled();
+    linkable.linking.mockReset().mockResolvedValue([]);
+    await shipArrives();
+    expect(createRuleGoverned).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(createRuleGoverned).mock.calls[0]![0]).toMatchObject({
+      userId: "owner",
+    });
   });
 
   it("the playbook a link compiled to is pinned: another of the same name never retargets it", async () => {

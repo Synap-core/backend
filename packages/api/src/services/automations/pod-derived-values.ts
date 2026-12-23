@@ -23,9 +23,13 @@ type Bag = Record<string, unknown>;
 const bag = (v: unknown): Bag | null =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Bag) : null;
 
-/** `live` without `key`, when `defined` leaves that key out. */
+/**
+ * `live` without `key`, when `defined` leaves that key out. A key set to
+ * `undefined` is left out: a compiled schedule with no zone carries one
+ * (`toBackendTrigger`), and it is never stored.
+ */
 function drop(live: Bag, defined: Bag, key: string): Bag {
-  if (key in defined || !(key in live)) return live;
+  if (defined[key] !== undefined || !(key in live)) return live;
   const { [key]: _podDerived, ...rest } = live;
   return rest;
 }

@@ -44,6 +44,7 @@ import type { PlaybookActivator } from "@synap/playbooks";
 import {
   findPlaybookLinkCycle,
   playbookLinkCycleMessage,
+  playbooksLinkingTo,
   resolveLinkedPlaybooks,
 } from "./playbook-links.js";
 
@@ -158,6 +159,21 @@ describe("resolveLinkedPlaybooks — the playbook a link names", () => {
     );
     expect(podWide.get("Ship a change")?.id).toBe(ids.shipPod);
     expect(podWide.has("Announce")).toBe(false);
+  });
+});
+
+describe("playbooksLinkingTo — the links a playbook completes when it arrives", () => {
+  const linking = async (id: string) =>
+    (await playbooksLinkingTo(id)).map((p) => p.id);
+
+  it("finds them by name (any case) and by id, never itself or one that links elsewhere", async () => {
+    expect(await linking(ids.ship!)).toEqual([ids.announce]);
+    expect(await linking(ids.announce!)).toEqual([ids.recap]);
+    expect(await linking(ids.recap!)).toEqual([]);
+  });
+
+  it("an archived playbook completes none", async () => {
+    expect(await linking(ids.archived!)).toEqual([]);
   });
 });
 

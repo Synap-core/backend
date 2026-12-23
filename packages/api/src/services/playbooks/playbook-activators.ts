@@ -125,7 +125,11 @@ import {
   retireScheduleDriver,
   type ScheduleDriver,
 } from "./retired-schedule.js";
-import { linkRefsOf, resolveLinkedPlaybooks } from "./playbook-links.js";
+import {
+  linkRefsOf,
+  playbooksLinkingTo,
+  resolveLinkedPlaybooks,
+} from "./playbook-links.js";
 import { updateRuleGoverned } from "../rules/update.js";
 import { readRuleAutomationIds } from "../rules/lineage.js";
 import {
@@ -1308,6 +1312,18 @@ export async function convergePlaybookActivatorsSafely(input: {
 }): Promise<void> {
   try {
     await applyPlaybookActivators(input);
+    // A link to this playbook declared before it existed was refused then.
+    // The write that brings the playbook (an install, a create, a rename)
+    // completes it: a pod start, which used to, creates nothing any more.
+    if (!input.atStart) {
+      for (const linking of await playbooksLinkingTo(input.playbookId)) {
+        await applyPlaybookActivators({
+          playbookId: linking.id,
+          userId: linking.userId,
+          agentUserId: input.agentUserId,
+        });
+      }
+    }
   } catch (err) {
     logger.error(
       { err, playbookId: input.playbookId },

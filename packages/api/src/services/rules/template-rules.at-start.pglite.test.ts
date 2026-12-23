@@ -62,8 +62,9 @@ const AUTO = "55555555-5555-4555-8555-555555555555";
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
 const FLOW = { nodes: [{ id: "n" }], edges: [] };
-// A real WHEN / THEN: every day at 9, run a playbook.
-const SENTENCE = (
+// A real WHEN / THEN: every day at 9, run a playbook. An activator names its
+// zone; a template's own rule may not, and then the pod adds the owner's.
+const ZONED = (
   activatorRuleDecl({
     activator: { on: "schedule", cron: "0 9 * * *", mode: "propose" },
     playbookId: "66666666-6666-4666-8666-666666666666",
@@ -72,7 +73,9 @@ const SENTENCE = (
     statusProperty: null,
     subject: { profileKind: "kind", lifecycleProperty: null },
   }) as { sentence: unknown }
-).sentence;
+).sentence as { trigger: Record<string, unknown> };
+const { cronTimezone: _zone, ...NO_ZONE } = ZONED.trigger;
+const SENTENCE = { ...ZONED, trigger: NO_ZONE };
 const COMPILED = compileRuleSentence(SENTENCE as never);
 if (!COMPILED.ok) throw new Error(COMPILED.failure.reason);
 const TRIGGER = COMPILED.trigger;
@@ -195,6 +198,21 @@ describe("a template's rules at a pod start", () => {
       `update automations set trigger_config = trigger_config || '{"timezone":"Asia/Kolkata","maxRunsPerDay":3}'::jsonb`
     );
     expect(await pass(true)).toBe("updated");
+  });
+
+  it("a zone the rule itself names, changed by a person, is such a change", async () => {
+    await installed({
+      sentence: ZONED,
+      seed: {
+        template: "crm",
+        key: "k",
+        hash: templateRuleHash({ intent: V1.intent, sentence: ZONED }),
+      },
+    });
+    await q(
+      `update automations set trigger_config = trigger_config || '{"timezone":"Asia/Kolkata"}'::jsonb`
+    );
+    expect(await pass(true)).toBe("held");
   });
 
   it("one its owner paused takes the new words and stays paused", async () => {
