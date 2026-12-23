@@ -154,13 +154,14 @@ async function counts(): Promise<{ entities: number; relations: number }> {
   );
   return { entities: e.rows[0]!.n, relations: r.rows[0]!.n };
 }
-const install = (ws: string) =>
+const installAs = (ws: string, userId: string) =>
   composeOntoBaseWorkspace({
     composeTargetWorkspaceId: ws,
-    userId: U,
+    userId,
     definition: definition as never,
     overlay: { slug: "business-model", version: "0.13.0" },
   });
+const install = (ws: string) => installAs(ws, U);
 
 beforeAll(async () => {
   const tables = (Object.values(schema) as unknown[]).filter(
@@ -319,5 +320,54 @@ describe("composeOntoBaseWorkspace — overlay seeds adopt, never duplicate", ()
     );
     expect(titles.rows.map((r) => r.title)).not.toContain(renamed.title);
     expect(titles.rows.map((r) => r.title)).not.toContain(deleted.title);
+  });
+
+  it("another admin's update neither doubles the seeds nor brings a deleted one back", async () => {
+    await q(`delete from relations`);
+    await q(`delete from entities`);
+    const ws = await newWorkspace();
+    await install(ws);
+    const one = await q<{ id: string }>(
+      `select id from entities where workspace_id = $1 limit 1`,
+      [ws]
+    );
+    await q(`update entities set deleted_at = now() where id = $1`, [
+      one.rows[0]!.id,
+    ]);
+    const before = await q<{ n: number }>(
+      `select count(*)::int as n from entities where workspace_id = $1`,
+      [ws]
+    );
+    const res = await installAs(ws, OTHER);
+    expect(res.seeds?.entitiesCreated).toBe(0);
+    const after = await q<{ n: number }>(
+      `select count(*)::int as n from entities where workspace_id = $1`,
+      [ws]
+    );
+    expect(after.rows[0]!.n).toBe(before.rows[0]!.n);
+    const live = await q<{ n: number }>(
+      `select count(*)::int as n from entities where id = $1 and deleted_at is null`,
+      [one.rows[0]!.id]
+    );
+    expect(live.rows[0]!.n).toBe(0);
+  });
+
+  it("an older seed found by its title is marked, so a later rename is recognised", async () => {
+    await q(`delete from relations`);
+    await q(`delete from entities`);
+    const ws = await newWorkspace();
+    const title = seedTitles[0]!;
+    await q(
+      `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, system_data, created_by_kind)
+       values ($1,$2,$3,$4,'question',$5,'{}'::jsonb,'{"onboardingScaffold":true}'::jsonb,'system')`,
+      [randomUUID(), U, ws, QUESTION, title]
+    );
+    await install(ws);
+    const marked = await q<{ k: string | null }>(
+      `select system_data ->> 'seedKey' as k from entities where title = $1 and workspace_id = $2`,
+      [title, ws]
+    );
+    expect(marked.rows).toHaveLength(1);
+    expect(marked.rows[0]!.k).toBe(`question:${title}`);
   });
 });
