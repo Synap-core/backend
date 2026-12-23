@@ -24,9 +24,10 @@ import {
   ProfileResolutionService,
   PropertyValidationService,
 } from "../services/index.js";
-import type {
-  ModeledField,
-  UnmodeledProperty,
+import {
+  refusedOptionsOf,
+  type ModeledField,
+  type UnmodeledProperty,
 } from "../services/property-validation-service.js";
 import {
   ProfileNotFoundError,
@@ -322,7 +323,9 @@ export async function validateEntityCreateProperties(
             field: `property_${idx}`,
             message: err,
           })),
-          profile.id
+          profile.id,
+          refusedOptionsOf(facetValidation.issues),
+          data.workspaceId ?? null
         );
       }
       unmodeled.push(...facetValidation.unmodeled);
@@ -403,7 +406,12 @@ export async function validateEntityCreateProperties(
         field: `property_${idx}`,
         message: err,
       }));
-      throw new PropertyValidationError(errors, profileId);
+      throw new PropertyValidationError(
+        errors,
+        profileId,
+        refusedOptionsOf(validationResult.issues),
+        data.workspaceId ?? null
+      );
     }
 
     validatedProperties = validationResult.normalized;

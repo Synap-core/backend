@@ -1,0 +1,153 @@
+/**
+ * A refused state that a waiting template update adds: who is told, what is
+ * said, and what is never claimed. The engine and the database are stubbed;
+ * what is under test is the matching, the access rule, the sharing and the
+ * fall-backs (a failed or slow read keeps the plain refusal).
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+
+const h = vi.hoisted(() => ({
+  rows: [] as unknown[][],
+  role: undefined as string | undefined,
+  admin: false,
+  reconcile: vi.fn(),
+}));
+
+vi.mock("@synap/database", () => ({
+  db: {
+    select: () => ({
+      from: () => ({
+        where: () => ({ limit: async () => h.rows.shift() ?? [] }),
+      }),
+    }),
+  },
+  eq: () => null,
+  workspaces: { settings: "s", packageSlug: "p", id: "i" },
+  readTemplateState: () => ({ slug: "crm" }),
+  reconcileWorkspaceFromDefinition: h.reconcile,
+}));
+vi.mock("@synap/database/schema", () => ({
+  profiles: { slug: "slug", id: "id" },
+}));
+vi.mock("../../utils/workspace-role.js", () => ({
+  getWorkspaceRole: async () => h.role,
+  isPodAdmin: async () => h.admin,
+}));
+vi.mock("../template-apply/template-items.js", () => ({
+  templateLayersFor: async () => ({ layerOne: {} }),
+}));
+vi.mock("../template-apply/base-defaults.js", () => ({
+  BASE_DEFAULTS_SLUG: "synap-defaults",
+}));
+
+import {
+  stateWaitsHint,
+  waitingStatesOf,
+  STATE_WAITS_KEEP_MS,
+  STATE_WAITS_LIMIT_MS,
+} from "./state-waits.js";
+
+const report = (added: Array<{ key: string; label: string }>) => ({
+  properties: {
+    enumsUpdated: [{ profile: "lead", slug: "stage", added }],
+  },
+});
+let n = 0;
+const ask = (over: Record<string, unknown> = {}) =>
+  stateWaitsHint({
+    userId: "u1",
+    workspaceId: `ws-${n}`,
+    profileId: "p1",
+    refused: [{ field: "stage", rejected: ["booked"] }],
+    ...over,
+  });
+
+beforeEach(() => {
+  n += 1;
+  h.rows = [];
+  h.role = "editor";
+  h.admin = false;
+  h.reconcile.mockReset();
+  h.reconcile.mockResolvedValue(
+    report([{ key: "booked", label: "Meeting booked" }])
+  );
+});
+afterEach(() => vi.useRealTimers());
+
+const profileRow = [[{ slug: "lead" }]];
+
+describe("stateWaitsHint", () => {
+  it("a pod admin is told the update adds the state, with the link", async () => {
+    h.admin = true;
+    h.rows = [...profileRow, [{ settings: {}, packageSlug: "crm" }]];
+    const hint = await ask();
+    expect(hint?.sentence).toBe(
+      "An update of this space adds this state. Accept it first: /open/update/crm"
+    );
+    expect(hint?.reviewUrl).toBe("/open/update/crm");
+  });
+
+  it("another member is told to ask a pod admin, with no link", async () => {
+    h.rows = [...profileRow, [{ settings: {}, packageSlug: "crm" }]];
+    const hint = await ask();
+    expect(hint?.sentence).toBe(
+      "An update of this space adds this state. Ask a pod admin to accept this space's update."
+    );
+    expect(hint?.reviewUrl).toBeUndefined();
+  });
+
+  it("someone who cannot see the space learns nothing, and nothing is read", async () => {
+    h.role = undefined;
+    h.rows = [...profileRow, [{ settings: {}, packageSlug: "crm" }]];
+    expect(await ask()).toBeNull();
+    expect(h.reconcile).not.toHaveBeenCalled();
+  });
+
+  it("a state the update does not add keeps the plain refusal", async () => {
+    h.admin = true;
+    h.rows = [...profileRow, [{ settings: {}, packageSlug: "crm" }]];
+    expect(
+      await ask({ refused: [{ field: "stage", rejected: ["other"] }] })
+    ).toBeNull();
+  });
+
+  it("a failed read is the plain refusal, never 'no update waits' kept as an answer of success", async () => {
+    h.admin = true;
+    h.rows = [...profileRow, [{ settings: {}, packageSlug: "crm" }]];
+    h.reconcile.mockRejectedValue(new Error("boom"));
+    expect(await ask()).toBeNull();
+  });
+
+  it("many refusals in a row start ONE read for the space", async () => {
+    h.admin = true;
+    h.rows = [
+      ...profileRow,
+      [{ settings: {}, packageSlug: "crm" }],
+      ...profileRow,
+      ...profileRow,
+    ];
+    const first = ask();
+    const second = ask();
+    const third = ask();
+    await Promise.all([first, second, third]);
+    expect(h.reconcile).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("waitingStatesOf limit", () => {
+  it("a read past its limit answers null, and a late answer is kept for the next", async () => {
+    vi.useFakeTimers();
+    h.rows = [[{ settings: {}, packageSlug: "crm" }]];
+    let finish!: (v: unknown) => void;
+    h.reconcile.mockReturnValue(new Promise((r) => (finish = r)));
+    const slow = waitingStatesOf("ws-slow", "u1");
+    await vi.advanceTimersByTimeAsync(STATE_WAITS_LIMIT_MS + 1);
+    expect(await slow).toBeNull();
+    finish(report([{ key: "booked", label: "Meeting booked" }]));
+    await vi.advanceTimersByTimeAsync(1);
+    const again = await waitingStatesOf("ws-slow", "u1");
+    expect(again?.added[0]?.keys).toEqual(["booked"]);
+    expect(h.reconcile).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(Date.now() + STATE_WAITS_KEEP_MS + 1);
+  });
+});

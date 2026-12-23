@@ -3,7 +3,10 @@ import {
   ProfileResolutionService,
   type EffectiveProperty,
 } from "../profile-resolution-service.js";
-import { PropertyValidationService } from "../property-validation-service.js";
+import {
+  PropertyValidationService,
+  refusedOptionsOf,
+} from "../property-validation-service.js";
 import { PropertyValueType } from "../../schema/property-defs.js";
 
 /**
@@ -117,5 +120,18 @@ describe("PropertyValidationService — structured issues", () => {
     );
     expect(res.valid).toBe(true);
     expect(res.issues).toEqual([]);
+  });
+
+  it("types the refused options: a single value and each pick of a multi-select", async () => {
+    const res = await svc.validateProperties(
+      { uo_category: "nope", tags: ["a", "x", "y"], summary: "too long" },
+      "p",
+      null,
+      { enforceRequired: false }
+    );
+    expect(refusedOptionsOf(res.issues)).toEqual([
+      { field: "uo_category", rejected: ["nope"] },
+      { field: "tags", rejected: ["x", "y"] },
+    ]);
   });
 });

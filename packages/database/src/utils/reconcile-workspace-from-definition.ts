@@ -488,8 +488,16 @@ export interface ReconcileReport {
     added: Array<{ profile: string; slug: string }>;
     /** Already present (same slug, same type) — left as-is. */
     skipped: Array<{ profile: string; slug: string }>;
-    /** Existing property whose enum options were synced to the template (values added). */
-    enumsUpdated: Array<{ profile: string; slug: string }>;
+    /**
+     * Existing property whose enum options were synced to the template (values
+     * added). `added` names each option the update brings: its key (what a
+     * write carries) and its label.
+     */
+    enumsUpdated: Array<{
+      profile: string;
+      slug: string;
+      added: Array<{ key: string; label: string }>;
+    }>;
     /**
      * The profile already links a POD-WIDE GLOBAL def (profile_id + workspace_id
      * NULL) with this slug, so the template's declaration was NOT applied: a
@@ -993,6 +1001,14 @@ export function resolveDefinitionViewRef(
     if (byName) return byName;
   }
   return { skip: "unknown", candidateIds: [] };
+}
+
+/** `: adds "A", "B", "C" and 2 more` (at most three names), or nothing. */
+function addedStatesWords(added: Array<{ label: string }>): string {
+  if (added.length === 0) return "";
+  const names = added.slice(0, 3).map((a) => `"${a.label}"`);
+  const more = added.length - names.length;
+  return `: adds ${names.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
 }
 
 /**
@@ -2482,6 +2498,14 @@ export async function reconcileWorkspaceFromDefinition(
                 // A list the person cleared stays absent: never an empty one.
                 (merged.length !== (liveEnum?.length ?? 0) ||
                   merged.some((v, idx) => v !== liveEnum?.[idx])));
+            // The options this pass brings: in the template's list, not in
+            // the live one. The ONE place that says which states arrive.
+            const added = merged
+              .filter((k) => !(liveEnum ?? []).includes(k))
+              .map((k) => ({
+                key: k,
+                label: mergedOptions?.find((o) => o.key === k)?.label ?? k,
+              }));
             if (changed && sharedKind && live.workspaceId !== workspaceId) {
               forAdmin.push({
                 what: "choices",
@@ -2500,7 +2524,7 @@ export async function reconcileWorkspaceFromDefinition(
             } else if (
               changed &&
               mayChange(
-                `States of "${prop.label}" (${profile.displayName})`,
+                `States of "${prop.label}" (${profile.displayName})${addedStatesWords(added)}`,
                 true
               )
             ) {
@@ -2522,6 +2546,7 @@ export async function reconcileWorkspaceFromDefinition(
               report.properties.enumsUpdated.push({
                 profile: profile.slug,
                 slug: prop.slug,
+                added,
               });
             } else {
               report.properties.skipped.push({
