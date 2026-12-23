@@ -37,6 +37,12 @@ const CARD_DOORS = [
   "goals:convert",
   /** The row's own `target` (an object-nav address), opened as it is. */
   "target:open",
+  /** Pod admin's Pod health page. */
+  "pod-admin:health",
+  /** The person's connections page (a named account is opened by `target`). */
+  "connections:open",
+  /** The capabilities page, where an update is applied. */
+  "capabilities:updates",
 ] as const;
 
 export type NeedsYouDoor = CannotRunReasonDoor | (typeof CARD_DOORS)[number];

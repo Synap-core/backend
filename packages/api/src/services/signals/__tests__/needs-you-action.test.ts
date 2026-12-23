@@ -99,6 +99,36 @@ describe("an ask", () => {
   });
 });
 
+describe("an alert with no object still has a door", () => {
+  it.each([
+    [
+      "pod.update_rollback_failed",
+      "pod-update:u",
+      "pod-admin:settings/updates",
+    ],
+    ["pod.service_heal_exhausted", "pod-heal:api:t", "pod-admin:health"],
+    ["connector.sync.failed", null, "connections:open"],
+    ["connector.sync.failed", "a:b:gmail", "target:open"],
+  ])("%s (%s) opens %s", (type, sourceId, door) => {
+    const [row] = unionNeedsYou({
+      clusters: [],
+      owedSlots: [],
+      notifications: [
+        {
+          id: "n",
+          type,
+          title: "Alert",
+          category: "system",
+          sourceType: type.startsWith("connector") ? "connector" : "system",
+          sourceId,
+          createdAt: AT,
+        },
+      ],
+    });
+    expect(row?.action).toMatchObject({ door });
+  });
+});
+
 describe("a status: nothing to do, so no card and no count", () => {
   const notifications: NotificationSignalInput[] = [
     {

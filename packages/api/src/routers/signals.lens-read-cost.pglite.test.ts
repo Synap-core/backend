@@ -368,8 +368,8 @@ beforeAll(async () => {
     await notify(
       "connector.sync.failed",
       "data",
-      "entity",
-      randomUUID(),
+      "connector",
+      null,
       `Sync failed ${i}`,
       i + 1
     );

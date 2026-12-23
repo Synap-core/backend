@@ -310,7 +310,7 @@ beforeAll(async () => {
   await proposal({ type: "update", targetType: "entity", targetId: N1 });
   await q(
     `insert into notifications (id, user_id, type, category, priority, title, body, source_type, source_id, actions, status, created_at)
-     values ($1, $2, 'connector.sync.failed', 'data', 'high', 'Gmail sync failed', '', 'entity', gen_random_uuid()::text, '[]'::jsonb, 'unread', now())`,
+     values ($1, $2, 'connector.sync.failed', 'data', 'high', 'Gmail sync failed', '', 'connector', null, '[]'::jsonb, 'unread', now())`,
     [randomUUID(), USER]
   );
 }, 120_000);

@@ -18,10 +18,15 @@ import { describe, expect, it } from "vitest";
 import { isNeedsYouDoor } from "@synap-core/types/needs-you";
 import {
   NEEDS_YOU_ACTION_RULES,
+  NOTIFICATION_DOOR_RULES,
   SIGNAL_KINDS,
   unionNeedsYou,
   type SignalKind,
 } from "../needs-you-union.js";
+import {
+  NOTIFICATION_REGISTRY,
+  needsYouRole,
+} from "../../../notifications/registry.js";
 import type { ProposalCluster } from "../../proposals/fingerprint.js";
 
 const NOW = new Date("2026-12-20T12:00:00.000Z");
@@ -134,6 +139,21 @@ describe("needs-you: no card without an action", () => {
       } else {
         expect(isNeedsYouDoor(action.door)).toBe(true);
       }
+    }
+  });
+
+  it("every notification type that reaches needs-you has a door, or says why it is a status", () => {
+    const reaching = NOTIFICATION_REGISTRY.map((d) => d.type).filter((type) =>
+      ["item", "from_system", "session-pointer"].includes(needsYouRole(type))
+    );
+    expect(reaching.length).toBeGreaterThan(20); // non-vacuity
+    expect(Object.keys(NOTIFICATION_DOOR_RULES).sort()).toEqual(
+      [...reaching].sort()
+    );
+    for (const rule of Object.values(NOTIFICATION_DOOR_RULES)) {
+      if (typeof rule !== "object") continue;
+      if ("door" in rule) expect(isNeedsYouDoor(rule.door)).toBe(true);
+      if ("status" in rule) expect(rule.status.length).toBeGreaterThan(20);
     }
   });
 

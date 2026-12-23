@@ -49,9 +49,7 @@ describe("cause 2 — target-less notifications fold on (type, source, title)", 
   });
 
   it("the badge counts the fold, like the list", () => {
-    // With a readable target: with none, the news is a status, not a card.
-    const target = { sourceType: "entity", sourceId: "e-1" };
-    const rows = [n("a", target), n("b", target), n("c", target)];
+    const rows = [n("a"), n("b"), n("c")];
     const listed = unionNeedsYou({
       clusters: [],
       notifications: rows,

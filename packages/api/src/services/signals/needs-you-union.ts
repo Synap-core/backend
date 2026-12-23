@@ -858,6 +858,122 @@ function doorTo(
 
 const HAND_OFF_LABEL = "Hand to another agent";
 
+/**
+ * Where a notification of one type leads:
+ *  - `source`: its `sourceType` names the object (`NOTIFICATION_TARGET_KIND`);
+ *  - `opens`: its `sourceId` is that object though its `sourceType` does not say
+ *    so (the registry's own `navigate-object` kind);
+ *  - `account`: the account it names, else the connections page;
+ *  - `door`: a fixed page;
+ *  - `status`: informational, with why. Never a card.
+ */
+export type NotificationDoorRule =
+  | "source"
+  | "account"
+  | { opens: string }
+  | { door: NeedsYouDoor }
+  | { status: string };
+
+const NO_PRODUCER = { status: "No producer on the pod; nothing to open." };
+const UPDATES = { door: "pod-admin:settings/updates" } as const;
+
+/**
+ * EVERY registry type that can reach needs-you (role item, from_system or
+ * session-pointer), held exhaustive by
+ * `__tripwires__/needs-you-action.tripwire.test.ts`: a real alert is never
+ * dropped for want of an object to open.
+ */
+export const NOTIFICATION_DOOR_RULES: Readonly<
+  Record<string, NotificationDoorRule>
+> = {
+  "entity.signal": "source",
+  "track.signal": "source",
+  "session.signal": "source",
+  "track.kpi_reached": "source",
+  "track.review_ready": "source",
+  "track.criterion_claimed": "source",
+  "track.close_proposed": "source",
+  "track.report_unacknowledged": "source",
+  "track.commitment_countered": "source",
+  "track.commitment_asked": "source",
+  "track.blocker_ended": { opens: "track" },
+  "track.loop_stopped": "source",
+  "proposal.created": "source",
+  "proposal.approval_failed": "source",
+  "governance.proposal_stale": "source",
+  "ai_request.vault_access": "source",
+  "ai_request.terminal_exec": NO_PRODUCER,
+  "connector.sync.failed": "account",
+  "connector.auth.expired": "account",
+  "agent.task_failed": "source",
+  "automation.notification": "source",
+  "automation.broken": "source",
+  "pod.update_available": UPDATES,
+  "pod.update_rollback_failed": UPDATES,
+  "pod.service_heal_exhausted": { door: "pod-admin:health" },
+  "system.capability_update_available": { door: "capabilities:updates" },
+  "ai.unavailable": { opens: "credits" },
+  "workspace.invite": {
+    status: "An invite is its own `space-invite` row, read from the table.",
+  },
+  "inbox.email": NO_PRODUCER,
+  "inbox.mention": NO_PRODUCER,
+  "inbox.priority_item": NO_PRODUCER,
+  "chat.mention": { opens: "channel" },
+  "comment.reply": { opens: "channel" },
+  "session.unblocked": { opens: "session" },
+  "session.answer_not_acted": "source",
+  "session.blocker_goal_ended": { opens: "session" },
+  "session.arm_unmatched": { opens: "session" },
+  "session.criterion_escalated": "source",
+  "session.needs_you": "source",
+  "decision.decided_by_timeout": { opens: "entity" },
+  "decision.overdue": { opens: "entity" },
+  "handoff.continue": "source",
+  "handoff.to_phone": "source",
+};
+
+/** The account key a notification names: a connection id's third part. */
+function accountKeyOf(row: NotificationSignalInput): string | null {
+  if (!row.sourceId) return null;
+  const parts = row.sourceId.split(":");
+  return parts.length > 1 ? (parts[2] ?? null) : row.sourceId;
+}
+
+/** What a notification points at, and what that lets the person do. */
+function notificationDoor(
+  row: NotificationSignalInput,
+  sessionId: string | null
+): { target: SignalTarget | null; action: NeedsYouAction | null } {
+  const rule = NOTIFICATION_DOOR_RULES[row.type ?? ""] ?? "source";
+  const named =
+    targetFromNotification(row.sourceType, row.sourceId, row.actions) ??
+    (typeof rule === "object" && "opens" in rule && row.sourceId
+      ? { kind: rule.opens, id: row.sourceId }
+      : null) ??
+    (sessionId ? { kind: "session", id: sessionId } : null);
+  if (rule === "account") {
+    const key = accountKeyOf(row);
+    const target = key ? { kind: "account", id: key } : named;
+    return {
+      target,
+      action:
+        targetAction(target) ??
+        doorTo("connections:open", resolveActionLabel("open")),
+    };
+  }
+  if (typeof rule === "object" && "door" in rule) {
+    return {
+      target: named,
+      action: doorTo(rule.door, resolveActionLabel("open")),
+    };
+  }
+  if (typeof rule === "object" && "status" in rule) {
+    return { target: named, action: null };
+  }
+  return { target: named, action: targetAction(named) };
+}
+
 /** The door to the object a row points at; no object, nothing to do. */
 function targetAction(target: SignalTarget | null): NeedsYouAction | null {
   if (!target) return null;
@@ -1199,10 +1315,7 @@ export function signalFromNotification(
   // block, like every other row the session owes — so a session never shows
   // as its card AND a loose notification row (needs-you duplicate cause 1).
   const sessionId = container?.sessionId ?? null;
-  // What it points at, else the readable session it is about.
-  const target =
-    targetFromNotification(row.sourceType, row.sourceId, row.actions) ??
-    (sessionId ? { kind: "session", id: sessionId } : null);
+  const { target, action } = notificationDoor(row, sessionId);
   const signal: Signal = {
     id: `notification:${row.id}`,
     kind: "notification",
@@ -1223,7 +1336,7 @@ export function signalFromNotification(
     ageBucket: ageBucketOf(row.createdAt, now),
     repeatCount,
   };
-  return built(signal, targetAction(target));
+  return built(signal, action);
 }
 
 /**
