@@ -458,7 +458,8 @@ describe("one rule, every installed kind", () => {
       );
       await seedCache("template", subtype, "h-1");
       return (await listInstalledPackages()).filter(
-        (p) => p.kind === "workspace"
+        // Synap's defaults have their own row on every space.
+        (p) => p.kind === "workspace" && p.slug !== "base"
       );
     };
 
@@ -1252,7 +1253,7 @@ describe("a skill the new version lets more people or agents use", () => {
     };
     expect(
       buildProposalChanges(data, "update").find(
-        (r) => r.label === "Not brought by this update"
+        (r) => r.label === "Not Brought By This Update"
       )?.after
     ).toEqual(LABELS);
   });
