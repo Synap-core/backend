@@ -28,12 +28,13 @@ import {
   playbooks,
   projects,
 } from "@synap/database";
-import type { Playbook, ProjectTrack } from "@synap/database/schema";
+import type { Playbook } from "@synap/database/schema";
 import {
   computePlaybookScorecards,
   type PlaybookScorecard,
 } from "@synap/jobs/utils/playbook-scorecard.js";
 import { isStrongWordMatch } from "@synap-core/types/processes";
+import { readGoalTemplate } from "../../schemas/goal-template.js";
 import { AccessContext } from "../../access/context.js";
 import { scopedDb } from "../../access/scoped-db.js";
 import { loadProjectSubjects } from "../../utils/project-subject.js";
@@ -42,6 +43,7 @@ import { dedicatedSubjectId } from "../playbooks/pinned-subject.js";
 import { playbookDescriptionPreview } from "../playbooks/playbook-search-text.js";
 import { readGoalCriteria } from "./goal-content.js";
 import { primaryWorkerPlaybookOf } from "./goal-loop.js";
+import { goalStartedFrom } from "./goal-template.js";
 import { getTrack, type TrackActor } from "./tracks-service.js";
 
 /** Playbooks returned for one criterion. */
@@ -82,27 +84,11 @@ interface MatchedPlaybook {
   signals: ReadonlyArray<{ type: string; terms?: readonly string[] }>;
 }
 
-/** The names a goal template says move `key`; anything unreadable names none. */
-export function movedByNames(metadata: unknown, key: string): string[] {
-  const movedBy = (
-    metadata as { goal?: { movedBy?: Record<string, unknown> } } | null
-  )?.goal?.movedBy;
-  const names =
-    movedBy && typeof movedBy === "object" && Object.hasOwn(movedBy, key)
-      ? movedBy[key]
-      : null;
-  return Array.isArray(names)
-    ? names.filter((n): n is string => typeof n === "string" && n.trim() !== "")
-    : [];
-}
-
-/** The playbook a goal was started from: its method, or its template's pin. */
-function startedFrom(
-  track: Pick<ProjectTrack, "playbookId" | "definitionSnapshot">
-): string | null {
-  const pinned = (track.definitionSnapshot as { playbookId?: unknown } | null)
-    ?.playbookId;
-  return track.playbookId ?? (typeof pinned === "string" ? pinned : null);
+/** The names a goal template says move `key`; an unreadable one names none. */
+function movedByNames(metadata: unknown, key: string): string[] {
+  const read = readGoalTemplate(metadata);
+  const movedBy = "goal" in read ? read.goal?.movedBy : undefined;
+  return movedBy && Object.hasOwn(movedBy, key) ? movedBy[key]! : [];
 }
 
 /** `null` = no such goal for this reader. An unknown key throws NOT_FOUND. */
@@ -159,7 +145,7 @@ export async function readCriterionPlaybooks(input: {
     ...(about ? (facets?.get(about.entityId) ?? []) : []),
   ]);
 
-  const templateId = startedFrom(track);
+  const templateId = goalStartedFrom(track);
   const [template, runPlaybookId, matched] = await Promise.all([
     templateId
       ? scoped.findFirst<Playbook>(playbooks, {
