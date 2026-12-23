@@ -25,7 +25,9 @@
  *    share a ceiling (rules out "a new page id is a new budget");
  *  - a key bound to one space reads neither a cell nor a page of another
  *    space its person reads; a key limited to a project reads no cell, and
- *    no page outside the project.
+ *    no page outside the project;
+ *  - no write op passes as a page's read (rules out "a page writes through
+ *    the read it is given").
  */
 import {
   describe,
@@ -117,6 +119,7 @@ vi.mock("../../../utils/split-brain-service.js", () => ({
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { CELL_BRIDGE_WRITE_OP_NAMES } from "@synap-core/types/cell-bridge";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import * as schema from "@synap/database/schema";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
@@ -500,6 +503,26 @@ describe("a limited key", () => {
     })) as { error?: unknown };
     expect(page.error).toBeInstanceOf(FrameReadError);
     expect((page.error as FrameReadError).code).toBe("FRAME_SURFACE_NOT_FOUND");
+  });
+});
+
+describe("a page never writes", () => {
+  it("no write op is answered as a page's read, and nothing is stored", async () => {
+    const stored = async () =>
+      (
+        await q<{ entities: number; proposals: number }>(
+          `select (select count(*) from entities)::int as entities,
+                  (select count(*) from proposals)::int as proposals`
+        )
+      ).rows[0];
+    const before = await stored();
+    expect(CELL_BRIDGE_WRITE_OP_NAMES.length).toBeGreaterThan(5);
+    for (const op of CELL_BRIDGE_WRITE_OP_NAMES) {
+      const res = await pageRead(PAGE, op, { profileSlug: "note", title: "x" });
+      expect(res.status, op).toBe(400);
+      expect(await codeOf(res), op).toBe("FRAME_READ_UNKNOWN_OP");
+    }
+    expect(await stored()).toEqual(before);
   });
 });
 

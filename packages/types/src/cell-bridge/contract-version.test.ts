@@ -325,8 +325,8 @@ describe("the frame contract's version", () => {
     expect(CELL_FRAME_PROPOSED_DECISIONS).toEqual(["accept", "reject"]);
   });
 
-  it("is at least 57 from what a board places on (one placed cell, a page's own reads)", () => {
-    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(57);
+  it("is at least 58 from what a board places on (one placed cell, a page's own reads)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(58);
     expect(CELL_BRIDGE_READ_OPS["cellInstances.get"]).toEqual(["id"]);
     expect(CELL_BRIDGE_READ_OPS["page.read"]).toEqual([
       "documentId",
