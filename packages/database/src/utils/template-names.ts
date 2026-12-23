@@ -263,7 +263,7 @@ export async function readTemplateNames(
           name: row.displayName,
           stamp: str(hints[KIND_NAME_STAMP_KEY]),
           made: madeBy === packageSlug,
-          owned: madeBy ? madeBy === packageSlug : own,
+          owned: true,
         },
         kind.name,
         kind.formerNames,
@@ -357,7 +357,7 @@ export async function readTemplateNames(
           name: r.name,
           stamp: str(bag(r.metadata)[VIEW_NAME_STAMP_KEY]),
           made: madeBy === packageSlug,
-          owned: madeBy ? madeBy === packageSlug : own,
+          owned: true,
         };
       }),
       false
