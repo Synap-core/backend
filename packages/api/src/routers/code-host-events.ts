@@ -104,91 +104,85 @@ function sameHex(a: string, b: string): boolean {
 
 export const codeHostEventsRouter = new Hono();
 
-codeHostEventsRouter.post(
-  "/events",
-  async (c) => {
-    const token = c.req
-      .header("authorization")
-      ?.match(/^Bearer\s+(.+)$/i)?.[1]
-      ?.trim();
-    if (!token) return c.json({ error: "Missing Bearer token" }, 401);
+codeHostEventsRouter.post("/events", async (c) => {
+  const token = c.req
+    .header("authorization")
+    ?.match(/^Bearer\s+(.+)$/i)?.[1]
+    ?.trim();
+  if (!token) return c.json({ error: "Missing Bearer token" }, 401);
 
-    const audience = podAudience();
-    if (!audience) {
-      logger.error("code-host events refused: PUBLIC_URL not configured");
-      return c.json(
-        { error: "PUBLIC_URL not configured; request refused" },
-        500
-      );
-    }
-
-    const payload = await verifyCpJwtWithTrust<Record<string, unknown>>(token, {
-      pinnedIssuer: config.server.controlPlaneUrl,
-      audience,
-      requiredScope: controlPlaneIssuerScopes(),
-      expectedType: CODE_HOST_EVENT_TOKEN_TYPE,
-    });
-    const claims = ClaimsSchema.safeParse(payload);
-    if (!payload || !claims.success) {
-      return c.json({ error: "Invalid or expired token" }, 401);
-    }
-    // The exact bytes the CP hashed, before any parse: read only now.
-    const bytes = await readCapped(c.req.raw, MAX_BODY_BYTES);
-    if (!bytes) return c.json({ error: "Payload too large" }, 413);
-    const bodySha256 = createHash("sha256").update(bytes).digest("hex");
-    if (!sameHex(bodySha256, claims.data.bodySha256)) {
-      logger.warn(
-        { deliveryId: claims.data.deliveryId },
-        "code-host events refused: the body is not the signed one"
-      );
-      return c.json({ error: "Body does not match the token" }, 401);
-    }
-
-    let json: unknown;
-    try {
-      json = JSON.parse(bytes.toString("utf8"));
-    } catch {
-      return c.json({ error: "Body is not JSON" }, 400);
-    }
-    const body = CodeHostDeliveryBodySchema.safeParse(json);
-    if (!body.success) {
-      return c.json({ error: "Body is not a code-host delivery" }, 400);
-    }
-    if (
-      body.data.deliveryId !== claims.data.deliveryId ||
-      body.data.installationId !== claims.data.installationId
-    ) {
-      return c.json({ error: "Body does not match the token" }, 401);
-    }
-
-    let stored: { id: string; duplicate: boolean };
-    try {
-      const ownerId = await resolvePodOwnerUserId();
-      if (!ownerId) {
-        return c.json({ error: "This pod has no owner yet" }, 503);
-      }
-      stored = await recordInboundDelivery(db, {
-        source: CODE_HOST_EVENTS_SOURCE,
-        userId: ownerId,
-        workspaceId: null,
-        deliveryId: body.data.deliveryId,
-        event: body.data.event,
-        payload: body.data,
-      });
-    } catch (err) {
-      logger.error(
-        { err, deliveryId: body.data.deliveryId },
-        "code-host events: the delivery could not be stored"
-      );
-      return c.json({ error: "The delivery could not be stored" }, 503);
-    }
-    if (stored.duplicate) {
-      return c.json({ received: true, duplicate: true }, 200);
-    }
-
-    // The inline attempt; never throws. What it cannot finish stays owed on
-    // the row for the sweeper.
-    await dispatchInboundDelivery(stored.id);
-    return c.json({ received: true }, 200);
+  const audience = podAudience();
+  if (!audience) {
+    logger.error("code-host events refused: PUBLIC_URL not configured");
+    return c.json({ error: "PUBLIC_URL not configured; request refused" }, 500);
   }
-);
+
+  const payload = await verifyCpJwtWithTrust<Record<string, unknown>>(token, {
+    pinnedIssuer: config.server.controlPlaneUrl,
+    audience,
+    requiredScope: controlPlaneIssuerScopes(),
+    expectedType: CODE_HOST_EVENT_TOKEN_TYPE,
+  });
+  const claims = ClaimsSchema.safeParse(payload);
+  if (!payload || !claims.success) {
+    return c.json({ error: "Invalid or expired token" }, 401);
+  }
+  // The exact bytes the CP hashed, before any parse: read only now.
+  const bytes = await readCapped(c.req.raw, MAX_BODY_BYTES);
+  if (!bytes) return c.json({ error: "Payload too large" }, 413);
+  const bodySha256 = createHash("sha256").update(bytes).digest("hex");
+  if (!sameHex(bodySha256, claims.data.bodySha256)) {
+    logger.warn(
+      { deliveryId: claims.data.deliveryId },
+      "code-host events refused: the body is not the signed one"
+    );
+    return c.json({ error: "Body does not match the token" }, 401);
+  }
+
+  let json: unknown;
+  try {
+    json = JSON.parse(bytes.toString("utf8"));
+  } catch {
+    return c.json({ error: "Body is not JSON" }, 400);
+  }
+  const body = CodeHostDeliveryBodySchema.safeParse(json);
+  if (!body.success) {
+    return c.json({ error: "Body is not a code-host delivery" }, 400);
+  }
+  if (
+    body.data.deliveryId !== claims.data.deliveryId ||
+    body.data.installationId !== claims.data.installationId
+  ) {
+    return c.json({ error: "Body does not match the token" }, 401);
+  }
+
+  let stored: { id: string; duplicate: boolean };
+  try {
+    const ownerId = await resolvePodOwnerUserId();
+    if (!ownerId) {
+      return c.json({ error: "This pod has no owner yet" }, 503);
+    }
+    stored = await recordInboundDelivery(db, {
+      source: CODE_HOST_EVENTS_SOURCE,
+      userId: ownerId,
+      workspaceId: null,
+      deliveryId: body.data.deliveryId,
+      event: body.data.event,
+      payload: body.data,
+    });
+  } catch (err) {
+    logger.error(
+      { err, deliveryId: body.data.deliveryId },
+      "code-host events: the delivery could not be stored"
+    );
+    return c.json({ error: "The delivery could not be stored" }, 503);
+  }
+  if (stored.duplicate) {
+    return c.json({ received: true, duplicate: true }, 200);
+  }
+
+  // The inline attempt; never throws. What it cannot finish stays owed on
+  // the row for the sweeper.
+  await dispatchInboundDelivery(stored.id);
+  return c.json({ received: true }, 200);
+});
