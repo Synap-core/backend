@@ -5,11 +5,14 @@
  * from a table, each write is recorded. Rows, each ruling out a wrong
  * outcome:
  *  - a first connect pre-selects Normal, offers no Full access, and Connect
- *    sends Normal's grant and no posture (rules out "an AI is offered Full
- *    access" and "the first listed is pre-selected");
+ *    sends Normal BY ID and no posture (rules out "an AI is offered Full
+ *    access" and "the client builds the grant");
+ *  - a custom role with spaces locks Where ("Only in Brand") and is sent
+ *    with no `where`; a customised agent reads "· customised";
  *  - the kind-by-kind grid never shows by default: only under Customise
  *    (rules out the founder's "click every box" dialog as the first screen);
- *  - picking Ask first on a Normal key sends the posture and no grant;
+ *  - "Asks first" is a setting, not a role in the list: setting it sends the
+ *    posture and no role;
  *  - what always asks is listed, and Careful adds its line;
  *  - a failed read of its posture is the failure with Try again, never a guess.
  * Not covered: the look, the dialog variant's modal (same body).
@@ -159,6 +162,18 @@ globalThis.ResizeObserver ??= class {
 const KEY = "e34d39dc-a912-4fec-86aa-d3b7affd1f7c";
 const AGENT = "11111111-1111-4111-8111-111111111111";
 const NORMAL = normalizeGrantPermissions(aiDefaultCapabilities());
+const NORMAL_ID = "agent-read-propose";
+const SUGGEST_ID = "agent-read-suggest";
+const BRAND_ROLE = "c0000000-0000-4000-8000-000000000001";
+
+/** The one write of a role, as `access.change` takes it. */
+const roleSent = (change: Record<string, unknown>) => ({
+  path: "access.change",
+  input: {
+    holder: { kind: "agent", id: AGENT },
+    change: { kind: "role", ...change },
+  },
+});
 
 let root: Root | null = null;
 function mount(el: ReactElement) {
@@ -185,6 +200,38 @@ function answer(posture: string | null = null, mode = "optimistic") {
   h.answers.set("agentUsers.governance", { postures: { pod: posture } });
   h.answers.set("workspaces.list", [{ id: "w1", name: "Brand" }]);
   h.answers.set("governanceRules.podMode", { mode });
+  holds(null);
+  h.answers.set("grantRoles.list", [
+    {
+      id: BRAND_ROLE,
+      name: "Brand editor",
+      description: "",
+      grant: { permissions: ["entity.*.update"], workspaceIds: ["w1"] },
+      scope: "pod",
+      createdBy: null,
+    },
+  ]);
+}
+
+/** What `grantRoles.holders` says the agent holds (null = no role). */
+function holds(
+  roleId: string | null,
+  state: "holds" | "customised" | "narrowed" = "holds"
+) {
+  h.answers.set("grantRoles.holders", {
+    canManage: true,
+    scope: "pod",
+    roles: roleId
+      ? [
+          {
+            roleId,
+            stored: false,
+            match: "lineage",
+            holders: [{ kind: "agent", id: AGENT, name: "Synap AI", state }],
+          },
+        ]
+      : [],
+  });
 }
 
 function chooser(grants: readonly { permissions: readonly string[] }[]) {
@@ -200,9 +247,13 @@ function chooser(grants: readonly { permissions: readonly string[] }[]) {
 }
 
 const radios = () => [
-  ...document.querySelectorAll<HTMLInputElement>('input[type="radio"]'),
+  ...document.querySelectorAll<HTMLInputElement>(
+    '[data-testid="chooser-presets"] input[type="radio"]'
+  ),
 ];
-const radio = (value: string) => radios().find((r) => r.value === value);
+const radio = (value: string) =>
+  document.querySelector<HTMLInputElement>(`input[value="${value}"]`) ??
+  undefined;
 const button = (label: RegExp) =>
   [...document.querySelectorAll("button")].find((b) =>
     label.test(b.textContent ?? "")
@@ -217,29 +268,26 @@ async function press(el: Element | undefined) {
 }
 
 describe("a first connect", () => {
-  it("pre-selects Normal, never offers Full access, and Connect sends Normal's grant through the agent door", async () => {
+  it("pre-selects Normal, never offers Full access, and Connect sends Normal by id", async () => {
     answer();
     mount(chooser([]));
     const offered = radios().map((r) => r.value);
-    expect(offered).toEqual(["normal", "ask-first", "read-suggest"]);
+    expect(offered).toEqual([
+      NORMAL_ID,
+      SUGGEST_ID,
+      "read-only-site",
+      BRAND_ROLE,
+    ]);
     expect(offered).not.toContain("full-access");
     expect(
       radios()
         .filter((r) => r.checked)
         .map((r) => r.value)
-    ).toEqual(["normal"]);
+    ).toEqual([NORMAL_ID]);
     expect(body()).toContain("After saving: Normal, in all spaces.");
     await press(button(/^Connect$/));
     // Synap AI too: the one door that releases a held agent (#2226).
-    expect(h.sent).toEqual([
-      {
-        path: "access.change",
-        input: {
-          holder: { kind: "agent", id: AGENT },
-          change: { kind: "grants", grants: [{ permissions: [...NORMAL] }] },
-        },
-      },
-    ]);
+    expect(h.sent).toEqual([roleSent({ presetId: NORMAL_ID })]);
   });
 
   it("never draws the kind-by-kind grid until Customise, then offers it as a door", async () => {
@@ -255,10 +303,16 @@ describe("a first connect", () => {
 });
 
 describe("a connected AI", () => {
-  it("reads its preset back, offers Save only once something changes, and Ask first sends only the posture", async () => {
+  it("reads its held role back; Asks first is a setting, and sends only the posture", async () => {
     answer();
+    holds(NORMAL_ID);
     mount(chooser([{ permissions: NORMAL }]));
-    expect(radio("normal")!.checked).toBe(true);
+    expect(radio(NORMAL_ID)!.checked).toBe(true);
+    // A setting of its own, never a role in the list.
+    expect(radios().map((r) => r.value)).not.toContain("ask-first");
+    const writes = document.querySelector('[data-testid="chooser-writes"]')!;
+    expect(writes.textContent).toContain("How its writes land");
+    expect(writes.textContent).toContain("Asks first");
     expect(body()).toContain("Nothing changes yet.");
     expect(button(/^Save$/)).toBeUndefined();
     await press(radio("ask-first"));
@@ -270,6 +324,41 @@ describe("a connected AI", () => {
         input: { agentUserId: AGENT, posture: "ask-first" },
       },
     ]);
+  });
+
+  it("a custom role with spaces locks Where and is sent with no where", async () => {
+    answer();
+    holds(NORMAL_ID);
+    mount(chooser([{ permissions: NORMAL }]));
+    await press(radio(BRAND_ROLE));
+    const locked = document.querySelector(
+      '[data-testid="chooser-where-locked"]'
+    )!;
+    expect(locked.textContent).toContain("Only in Brand");
+    expect(document.querySelector('[data-testid="chooser-where"]')).toBeNull();
+    await press(button(/^Save$/));
+    expect(h.sent).toEqual([roleSent({ roleId: BRAND_ROLE })]);
+  });
+
+  it("a customised agent reads its role · customised, with none on until one is picked", async () => {
+    answer();
+    holds(NORMAL_ID, "customised");
+    mount(chooser([{ permissions: ["entity.*.read"] }]));
+    expect(body()).toContain("Normal · customised");
+    expect(radios().filter((r) => r.checked)).toEqual([]);
+    expect(button(/^Save$/)).toBeUndefined();
+    await press(radio(NORMAL_ID));
+    await press(button(/^Save$/));
+    expect(h.sent).toEqual([roleSent({ presetId: NORMAL_ID })]);
+  });
+
+  it("a failed read of the roles is the failure, never a guessed role", () => {
+    answer();
+    h.failed.add("grantRoles.holders");
+    h.answers.delete("grantRoles.holders");
+    mount(chooser([{ permissions: NORMAL }]));
+    expect(radios()).toEqual([]);
+    expect(body()).toContain("Couldn’t read what it may do now.");
   });
 
   it("always lists what asks you in every mode, and Careful adds its line", () => {
@@ -314,51 +403,29 @@ describe("any other AI (its page: one limit, its keys)", () => {
     />
   );
 
-  it("saves the preset as the agent's one limit through access.change, never one key's setGrants", async () => {
+  it("saves the role as the agent's one limit through access.change", async () => {
     answer();
     mount(agentChooser([]));
-    expect(radio("normal")!.checked).toBe(true);
+    expect(radio(NORMAL_ID)!.checked).toBe(true);
     await press(button(/^Connect$/));
-    expect(h.sent).toEqual([
-      {
-        path: "access.change",
-        input: {
-          holder: { kind: "agent", id: AGENT },
-          change: { kind: "grants", grants: [{ permissions: [...NORMAL] }] },
-        },
-      },
-    ]);
+    expect(h.sent).toEqual([roleSent({ presetId: NORMAL_ID })]);
   });
 
-  it("Read & suggest sends its grant and the ask-first posture, in that order", async () => {
+  it("Read & suggest sends its role and the ask-first posture, in that order", async () => {
     answer();
+    holds(NORMAL_ID);
     mount(agentChooser([{ permissions: NORMAL }]));
-    await press(radio("read-suggest"));
+    await press(radio(SUGGEST_ID));
     await press(button(/^Save$/));
     expect(h.sent.map((x) => x.path)).toEqual([
       "access.change",
       "agentUsers.setPosture",
     ]);
+    expect(h.sent[0]).toEqual(roleSent({ presetId: SUGGEST_ID }));
     expect(h.sent[1]!.input).toEqual({
       agentUserId: AGENT,
       posture: "ask-first",
     });
-  });
-
-  it("an older pod that refuses an agent's grants falls back to its area editor and sends nothing else", async () => {
-    answer();
-    h.refused.set("access.change", "BAD_REQUEST");
-    mount(agentChooser([{ permissions: NORMAL }]));
-    await press(radio("read-suggest"));
-    await press(button(/^Save$/));
-    expect(h.sent).toEqual([]);
-    expect(body()).toContain(
-      "This pod can’t set an AI’s access by preset yet. Set it by area instead."
-    );
-    // Its area editor opened (its own dialog while the reading loads).
-    expect(
-      document.querySelector('[data-testid="chooser-areas-pending"]')
-    ).not.toBeNull();
   });
 
   it("offers no By kind… for an agent with no single key, only By area…", async () => {
@@ -385,49 +452,39 @@ describe("the #2216 review fixes", () => {
     />
   );
 
-  it("an older pod refusing the agent door saves on the AI's key instead (nothing lost)", async () => {
-    answer();
-    h.refused.set("access.change", "BAD_REQUEST");
-    mount(chooser([]));
-    await press(button(/^Connect$/));
-    expect(h.sent).toEqual([
-      {
-        path: "apiKeys.setGrants",
-        input: { keyId: KEY, grants: [{ permissions: [...NORMAL] }] },
-      },
-    ]);
-  });
-
   it("M1: opening a Customise editor and coming back keeps the unsaved preset", async () => {
     answer();
+    holds(NORMAL_ID);
     mount(dialog([{ permissions: NORMAL }]));
-    await press(radio("read-suggest"));
+    await press(radio(SUGGEST_ID));
     await press(button(/^Customise$/));
     await press(button(/^By kind…$/));
     // The chooser's dialog is closed while the grid is open…
     expect(radios()).toEqual([]);
     await press(button(/^Close grid$/));
     // …and its draft comes back with it.
-    expect(radio("read-suggest")!.checked).toBe(true);
+    expect(radio(SUGGEST_ID)!.checked).toBe(true);
     expect(body()).toContain("After saving: Read & suggest, in all spaces.");
   });
 
   it("M2: an editor's close refreshes what the callers read, and a new saved access restarts the draft", async () => {
     answer();
+    holds(NORMAL_ID);
     const host = document.createElement("div");
     document.body.appendChild(host);
     act(() => {
       root = createRoot(host);
       root.render(dialog([{ permissions: NORMAL }]));
     });
-    await press(radio("read-suggest"));
+    await press(radio(SUGGEST_ID));
     await press(button(/^Customise$/));
     await press(button(/^By kind…$/));
     await press(button(/^Close grid$/));
     expect(h.invalidated).toEqual(
       expect.arrayContaining(["utils.synapAi.status", "utils.apiKeys.list"])
     );
-    // The editor saved something: the caller's refreshed grants restart it.
+    // The editor saved something: the refreshed grants and role restart it.
+    holds(NORMAL_ID, "customised");
     act(() => root!.render(dialog([{ permissions: ["entity.*.read"] }])));
     expect(radios().filter((r) => r.checked)).toEqual([]);
     expect(body()).toContain("Nothing changes yet.");
@@ -435,6 +492,7 @@ describe("the #2216 review fixes", () => {
 
   it("M3: By area… while its reading loads or fails is a dialog with a way back", async () => {
     answer();
+    holds(NORMAL_ID);
     h.loading.add("access.forHolder");
     mount(dialog([{ permissions: NORMAL }]));
     await press(button(/^Customise$/));
@@ -448,14 +506,15 @@ describe("the #2216 review fixes", () => {
     expect(
       document.querySelector('[data-testid="chooser-areas-pending"]')
     ).toBeNull();
-    expect(radio("normal")!.checked).toBe(true);
+    expect(radio(NORMAL_ID)!.checked).toBe(true);
   });
 
   it("S1: a refused save says ours and the pod's reason, never a bare Try again", async () => {
     answer();
+    holds(NORMAL_ID);
     h.refused.set("access.change", "FORBIDDEN");
     mount(chooser([{ permissions: NORMAL }]));
-    await press(radio("read-suggest"));
+    await press(radio(SUGGEST_ID));
     await press(button(/^Save$/));
     expect(body()).toContain(
       "Couldn’t change what Synap AI may do. Nothing was changed."
