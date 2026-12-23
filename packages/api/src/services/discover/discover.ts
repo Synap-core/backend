@@ -700,8 +700,8 @@ function lensConceptNote(projectCount: number): string {
         // lens is sticky (`set_workspace_focus`) and the project lens was not.
         // So SAY it is choosable, say it STICKS, and say the one thing that
         // makes project different from workspace: guessing it grants access.
-        `A project pushes one real thing, or several that belong together, ` +
-        `across spaces — a thing has one workspace ` +
+        `A project is the home of all the work on a big thing, across spaces ` +
+        `(a new wish is a new goal in it) — a thing has one workspace ` +
         `but can belong to several projects. Pin it with set_project_focus and ` +
         `every later write inherits it; pass projectId to narrow a read. NEVER ` +
         `infer a project from content — filing work into one grants access to ` +

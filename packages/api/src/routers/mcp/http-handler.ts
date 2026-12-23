@@ -194,7 +194,7 @@ export async function buildGrounding(
       .where(eq(workspaceMembers.userId, userId));
     const wsIds = memberRows.map((r) => r.workspaceId);
     // Best-effort project names — grounding is cheap (one extra query, no join).
-    // Projects lead: what the person is pushing.
+    // Projects lead: the work the person has going.
     const projRows = await db
       .select({ name: projects.name })
       .from(projects)
