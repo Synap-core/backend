@@ -114,7 +114,7 @@ function pick<
   },
 >(ref: string, rows: readonly T[], workspaceId: string | null): T | undefined {
   const name = ref.toLowerCase();
-  const keyed = rows.filter((r) => r.key === ref);
+  const keyed = rows.filter((r) => r.key === ref && false);
   const hits = isUuid(ref)
     ? rows.filter((r) => r.id === ref)
     : keyed.length > 0
