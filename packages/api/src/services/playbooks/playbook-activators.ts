@@ -131,6 +131,7 @@ import { updateRuleGoverned } from "../rules/update.js";
 import { readRuleAutomationIds } from "../rules/lineage.js";
 import {
   decideTemplateRule,
+  ruleIsOff,
   ruleRunsAsCompiled,
   templateRuleHash,
   type TemplateRuleDecl,
@@ -720,7 +721,8 @@ function readActivatorMemory(
 
 /**
  * A template's update of the playbook, and an automation a person changed or
- * deleted: `keep` leaves it, `take` is their yes to the template's.
+ * deleted: `keep` leaves it, `take` is their yes to the template's. One they
+ * paused then moves to the template's and stays paused.
  */
 export type TriggersOnUpdate = "keep" | "take";
 
@@ -870,6 +872,27 @@ async function applyOnce(input: {
     process.profileSlug && declared.length > 0
       ? await readSubjectProfile(process.profileSlug, pb.workspaceId)
       : { profileKind: "kind" as const, lifecycleProperty: null };
+  /**
+   * On a template's update, the switched-off rule this activator replaces: it
+   * moves to the new trigger, still off, so one paused schedule stays one.
+   */
+  const nextKeys = new Set(declared.map(activatorKey));
+  const offRuleFor = async (activator: PlaybookActivator) => {
+    if (
+      input.atStart ||
+      !(input.triggers === "take" || (input.triggers && activator.startsPaused))
+    )
+      return null;
+    for (const [key, found] of byKey) {
+      if (nextKeys.has(key) || key.split(":")[0] !== activator.on) continue;
+      const known = memory.rules[key];
+      if (known?.ruleId === found.id && known.retired) continue;
+      if (!(await ruleIsOff(found.id, found.meta))) continue;
+      byKey.delete(key);
+      return found;
+    }
+    return null;
+  };
   const defaultTimezone = declared.some((a) => a.on === "schedule")
     ? await personTimeZone(db, pb.createdBy)
     : undefined;
@@ -1000,6 +1023,11 @@ async function applyOnce(input: {
             intent: decl.intent,
             scope: found.meta.scope,
             sentence: decl.sentence,
+            // Their yes changes what it says, never whether it runs.
+            ...(input.triggers === "take" &&
+            (await ruleIsOff(found.id, found.meta))
+              ? { draft: true }
+              : {}),
             seed,
             auditSource: "playbook-activator",
           });
@@ -1013,6 +1041,25 @@ async function applyOnce(input: {
           });
         }
         liveRules.set(found.id, role);
+        continue;
+      }
+
+      const off = await offRuleFor(activator);
+      if (off) {
+        const r = await updateRuleGoverned({
+          userId: input.userId,
+          ...agent,
+          ruleId: off.id,
+          workspaceId: pb.workspaceId,
+          intent: decl.intent,
+          scope: off.meta.scope,
+          sentence: decl.sentence,
+          draft: true,
+          seed,
+          auditSource: "playbook-activator",
+        });
+        outcomes.push(updateOutcome(decl.key, off.id, r, "owner_choice"));
+        if (r.status === "updated") memory.rules[decl.key] = { ruleId: off.id };
         continue;
       }
 

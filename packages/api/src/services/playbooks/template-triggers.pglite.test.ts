@@ -229,6 +229,7 @@ beforeEach(async () => {
 });
 
 const LABEL = `What starts playbook "Daily check" becomes the template's`;
+const PAUSED = `The template now starts playbook "Daily check" every day at 10:00 UTC. Yours is paused, and stays paused`;
 
 describe("an update of what starts a playbook", () => {
   it("nobody touched it: it takes the template's, with no box", async () => {
@@ -246,40 +247,45 @@ describe("an update of what starts a playbook", () => {
         q(
           `update automations set trigger_config = trigger_config || '{"expression":"0 18 * * *"}'::jsonb`
         ),
+      LABEL,
     ],
-    ["deleted its automation", () => removeAutomations(U, "delete")],
-    ["archived its automation", () => removeAutomations(U, "archive")],
-    ["paused its automation", () => removeAutomations(U, "pause")],
-    ["deleted its rule", () => removeRules(U)],
+    ["deleted its automation", () => removeAutomations(U, "delete"), LABEL],
+    ["archived its automation", () => removeAutomations(U, "archive"), PAUSED],
+    ["paused its automation", () => removeAutomations(U, "pause"), PAUSED],
+    ["deleted its rule", () => removeRules(U), LABEL],
     [
       "paused its rule",
       () =>
         q(
           `update skills set metadata = jsonb_set(metadata, '{rule,draft}', 'true')`
         ),
+      PAUSED,
     ],
-  ])("a person %s: theirs is kept, the rest arrives", async (_what, edit) => {
-    const { id } = await installed();
-    await edit();
-    const p = await plan(id);
-    expect(p.applied).toEqual(["description"]);
-    expect(p.patch).not.toHaveProperty("subjectProfile");
-    expect(p.ownerOwned).toEqual(["subjectProfile"]);
+  ])(
+    "a person %s: theirs is kept, the rest arrives",
+    async (_what, edit, label) => {
+      const { id } = await installed();
+      await edit();
+      const p = await plan(id);
+      expect(p.applied).toEqual(["description"]);
+      expect(p.patch).not.toHaveProperty("subjectProfile");
+      expect(p.ownerOwned).toEqual(["subjectProfile"]);
 
-    const boxes = itemChoices(await items({ playbooks: [V2] }));
-    expect(boxes).toEqual([
-      expect.objectContaining({ label: LABEL, suggested: false }),
-    ]);
-    await answer({ playbooks: [V2] }, false);
-    expect((await plan(id)).applied).toEqual(["description"]);
-    await answer({ playbooks: [V2] }, true);
-    expect(await plan(id)).toMatchObject({
-      applied: ["description", "subjectProfile"],
-      takesTriggers: true,
-    });
-    // That yes was to these words: the next change is asked again.
-    expect((await plan(id, at("0 11 * * *"))).asks).toBeDefined();
-  });
+      const boxes = itemChoices(await items({ playbooks: [V2] }));
+      expect(boxes).toEqual([
+        expect.objectContaining({ label, suggested: false }),
+      ]);
+      await answer({ playbooks: [V2] }, false);
+      expect((await plan(id)).applied).toEqual(["description"]);
+      await answer({ playbooks: [V2] }, true);
+      expect(await plan(id)).toMatchObject({
+        applied: ["description", "subjectProfile"],
+        takesTriggers: true,
+      });
+      // That yes was to these words: the next change is asked again.
+      expect((await plan(id, at("0 11 * * *"))).asks).toBeDefined();
+    }
+  );
 
   it("a zone the pod's save kept is no edit: the new hour comes, in that zone", async () => {
     const { id } = await installed();
@@ -297,7 +303,7 @@ describe("an update of what starts a playbook", () => {
     await q(
       `update skills set metadata = jsonb_set(metadata, '{rule,draft}', 'true')`
     );
-    expect((await plan(id)).asks).toMatchObject({ label: LABEL });
+    expect((await plan(id)).asks).toMatchObject({ label: PAUSED });
   });
 
   it("nor is a status field it kept", async () => {
