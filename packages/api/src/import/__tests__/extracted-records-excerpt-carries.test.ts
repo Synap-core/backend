@@ -46,7 +46,13 @@ const NOTE = [
 
 const review = (slug: string, title: string, excerpt?: string) =>
   reviewExtractedRecord(
-    { slug, title, ...(excerpt ? { excerpt } : {}) },
+    {
+      slug,
+      title,
+      // The evidence that keeps an organisation one (rule 4).
+      ...(slug === "company" ? { description: "A company." } : {}),
+      ...(excerpt ? { excerpt } : {}),
+    },
     sourceText(NOTE),
     SLUGS
   );
@@ -63,7 +69,7 @@ describe("rule 7: an excerpt carries its record", () => {
       "Hashguard storage model: NFT versus SFT trade-offs",
       "Smart contracts:\n\n+ DAO (entities)",
     ],
-    ["a single content word", "Smart contracts", "Smart contracts:"],
+    ["a single content word", "Password storage", "the password"],
   ])("refuses %s", (_, title, excerpt) => {
     const v = review("knowledge", title, excerpt);
     expect(v.excerptRejected).toBe(true);
@@ -142,7 +148,7 @@ describe("rule 7: an excerpt carries its record", () => {
             tempId: "b",
             profileSlug: "company",
             title: "Spark cleantee",
-            description: "Hydrogen.",
+            description: "A hydrogen company.",
             confidence: 1,
           },
           {
