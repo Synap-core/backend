@@ -76,35 +76,12 @@ vi.mock("../../utils/workspace-role.js", () => ({
   isPodAdmin: vi.fn(async () => false),
 }));
 
-import { SQL, isNull } from "drizzle-orm";
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { isNull } from "drizzle-orm";
+import type { PgTable } from "drizzle-orm/pg-core";
+import { pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
 import * as schema from "@synap/database/schema";
 import { encryptServerSide } from "@synap/database";
 import { removeKeySource } from "./capability-connections.js";
-
-/** CREATE TABLE from the drizzle definition — columns, types, literal defaults. */
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const columns = cfg.columns.map((c) => {
-    let type = c.getSQLType();
-    if (/vector/.test(type) || c.columnType === "PgEnumColumn") type = "text";
-    let def = "";
-    const d = c.default as unknown;
-    if (d !== undefined && !(d instanceof SQL)) {
-      if (typeof d === "string") def = ` default '${d.replace(/'/g, "''")}'`;
-      else if (typeof d === "number" || typeof d === "boolean")
-        def = ` default ${d}`;
-      else if (type.endsWith("[]")) def = ` default '{}'`;
-      else def = ` default '${JSON.stringify(d).replace(/'/g, "''")}'::jsonb`;
-    } else if (type.startsWith("timestamp") && c.hasDefault) {
-      def = " default now()";
-    } else if (c.primary && type === "uuid") {
-      def = " default gen_random_uuid()";
-    }
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}${def}`;
-  });
-  return `create table "${cfg.name}" (${columns.join(", ")});`;
-}
 
 let db: any;
 
@@ -156,7 +133,7 @@ beforeAll(async () => {
     schema.secretAuditLog,
     schema.secretUsages,
   ]) {
-    await h.client!.exec(ddlFor(t as unknown as PgTable));
+    await h.client!.exec(pgliteTableDdl(t as unknown as PgTable));
   }
 });
 
