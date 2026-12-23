@@ -161,7 +161,7 @@ beforeAll(async () => {
     [PAGE, OWNER, HOME, PAGE_KIND]
   );
   await q(
-    `insert into links (id, from_type, from_id, to_type, to_id, link_type, user_id, workspace_id, created_at) values ($1, 'project', $2, 'entity', $3, 'targets', $4, $5, now())`,
+    `insert into links (id, from_type, from_id, to_type, to_id, link_type, created_by, workspace_id, created_at) values ($1, 'project', $2, 'entity', $3, 'targets', $4, $5, now())`,
     [randomUUID(), PROJECT, PAGE, OWNER, HOME]
   );
   landing = await playbook("Publish the landing page", {

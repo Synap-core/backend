@@ -2880,13 +2880,8 @@ export interface GoalCriterionClaim {
 	 * now, so the pass waits on the judge. Absent from an older pod.
 	 */
 	sameCheck?: boolean;
-	/**
-	 * Where the two differ: what the run checked ("threshold 50"), and what this
-	 * criterion asks there ("threshold 90"). `null` = same check, not known, or
-	 * withheld.
-	 */
+	/** What the run checked instead (`null` = same check, not known, or withheld). */
 	checkedAs?: string | null;
-	askedAs?: string | null;
 	/** ISO-8601. */
 	at: string;
 }
@@ -30052,20 +30047,6 @@ export type HolderSource = {
 	from: "nobody_running";
 };
 /**
- * WHO RUNS IT when the session's newest playbook run is newer than the roster
- * agent's runner: the run's own executor (an agent it names, else Synap AI for
- * this playbook) and where the run stands. The roster `agent` stays the one
- * the work was handed to.
- */
-export interface HolderExecutor {
-	/** The agent the run names; `null` = Synap AI (the playbook's `is-agent` executor). */
-	agentUserId: string | null;
-	/** Its name, when the run names an agent and the pod knows it. */
-	name: string | null;
-	/** The run's status (`playbook_runs.status`). */
-	status: string;
-}
-/**
  * The process the holder's agent runs in (`session_runners`, see the header):
  * which harness, which model, which computer, in what state. Each `null` =
  * its client named none (unknown), never a default.
@@ -30128,8 +30109,6 @@ export interface SessionHolder {
 	agent: HolderAgent | null;
 	/** Where that agent runs (see the header); `null` = no runner of it was ever seen. */
 	runner: HolderRunner | null;
-	/** The newer playbook run's executor, when it ran more recently than the runner. */
-	executor?: HolderExecutor;
 	source: HolderSource;
 	/** Nobody only: the session ended, or no agent is on it. */
 	reason?: "ended" | "no_agent";
@@ -41192,6 +41171,36 @@ export type StartStageSessionResult = ({
 	reviewUrl?: string;
 	stageKey: string | null;
 })) & StageSessionDomainOutcome;
+export interface CriterionPlaybook {
+	id: string;
+	name: string;
+	/** When to use it, in its author's words. */
+	description: string | null;
+	why: "declared" | "suggested";
+	/** Its declared params: what a start must answer. */
+	params: unknown;
+	/** The space a start from here lands in. */
+	workspaceId: string | null;
+	/** The record a start from here is about: the goal's subject, where it fits. */
+	subjectId: string | null;
+	/** `false` = it works on a record this goal does not name: open it to pick one. */
+	startsHere: boolean;
+	/** The reader may write in the space it lands in. */
+	mayStart: boolean;
+	/** The READER's own runs of it (sessions are owner-private). */
+	runs: {
+		checked: number;
+		ended: number;
+	};
+}
+export interface CriterionPlaybooks {
+	criterionKey: string;
+	playbooks: CriterionPlaybook[];
+	/** The goal's subject (its project's), for a session started with no playbook. */
+	subjectId: string | null;
+	/** The reader may start work in the goal's own space. */
+	mayStart: boolean;
+}
 export type ChangeTrackParticipantsResult = {
 	participants: TrackParticipant[];
 	status: "updated";
@@ -78554,6 +78563,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: "exists" | "started";
 				track: TrackView;
 			};
+		}>;
+		criterionPlaybooks: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				criterionKey: string;
+				id: string;
+			};
+			meta: object;
+			output: CriterionPlaybooks;
 		}>;
 		get: import("@trpc/server").TRPCQueryProcedure<{
 			input: {

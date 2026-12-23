@@ -200,7 +200,7 @@ export function CriterionNext({
   };
 
   const line = (p: Playbook) => (
-    <div className="min-w-0 flex-1 text-[12.5px]">
+    <div className="min-w-0 flex-1 type-meta">
       <Link href={playbookHref(p.id)} className={`font-medium ${DOOR}`}>
         {p.name}
       </Link>
@@ -264,7 +264,7 @@ export function CriterionNext({
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-3">
-          <p className="min-w-0 flex-1 text-[12.5px] text-foreground/75">
+          <p className="min-w-0 flex-1 type-meta text-foreground/75">
             {t(
               source
                 ? "goal.next.noneOutside"
@@ -288,13 +288,11 @@ export function CriterionNext({
         </div>
       )}
       {readOnly && (
-        <p className="text-[12.5px] text-foreground/65">
-          {t("goal.next.mayNot")}
-        </p>
+        <p className="type-meta text-foreground/65">{t("goal.next.mayNot")}</p>
       )}
       {said && <SaidLine said={said} />}
       {busy && (
-        <div className="flex flex-wrap items-center gap-3 text-[12.5px] text-foreground/75">
+        <div className="flex flex-wrap items-center gap-3 type-meta text-foreground/75">
           <span className="min-w-0 flex-1">{t("goal.next.busy")}</span>
           <Button
             size="sm"
@@ -308,7 +306,7 @@ export function CriterionNext({
         </div>
       )}
       {others.length > 0 && !settled && (
-        <details className="text-[12.5px] text-foreground/75">
+        <details className="type-meta text-foreground/75">
           <summary className="cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
             {t("goal.next.others", { n: others.length })}
           </summary>
