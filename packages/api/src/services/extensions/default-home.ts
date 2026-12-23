@@ -21,6 +21,7 @@ import {
   isPackOff,
   listableEntityWhere,
   or,
+  personTimeZone,
   ProfileRepository,
   type TemplatePackEntry,
 } from "@synap/database";
@@ -32,13 +33,13 @@ import {
 import { createLogger } from "@synap-core/core";
 import { withArticle } from "@synap-core/types/automations";
 import { TERMINAL_LIFECYCLE_CATEGORIES } from "@synap-core/types/lifecycle";
-import { kindRelevanceIn } from "@synap-core/types/profiles/space-relevance";
+import { dayStartIn, startOfTodayIn } from "@synap-core/types/time";
 import { resolveFacetVisibilityScope } from "../../utils/workspace-membership.js";
 import { queryCatalogCache } from "../capabilities/catalog-cache-query.js";
 import { listsNow } from "../capabilities/market-source-visibility.js";
 import { listMarketSources } from "../capabilities/market-sources.js";
 import type { ResolvedWorkspaceTemplate } from "../capabilities/resolve-workspace-template.js";
-import { readSpaceKindFacts } from "../profiles/space-relevance.js";
+import { withKindRelevance } from "../profiles/space-relevance.js";
 import { loadTemporalLinks } from "../time-window/read-time-window.js";
 import { declaredBy } from "./contents.js";
 import {
@@ -136,6 +137,8 @@ interface Reading {
   /** Ids of those that declare or inherit a lifecycle. */
   withLifecycle: ReadonlySet<string>;
   facetScope: Awaited<ReturnType<typeof resolveFacetVisibilityScope>>;
+  /** The reader's IANA zone: "today" is their day. */
+  timeZone: string;
 }
 
 /** The entity conditions every record read here shares: the reader's. */
@@ -305,17 +308,19 @@ async function recentOf(r: Reading, type: KindRow): Promise<HomeRecord[]> {
             (!l.defWorkspaceId || l.defWorkspaceId === r.workspaceId)
         )
         .map((l) => l.defId);
-  const today = new Date();
-  today.setUTCHours(0, 0, 0, 0);
+  const today = startOfTodayIn(r.timeZone);
+  // A date with no time is a calendar day: it starts when that day does in the
+  // reader's zone.
+  const instant = drizzleSql`coalesce(${entityPropertyIndex.valueDay}::timestamp at time zone ${r.timeZone}, ${entityPropertyIndex.valueTs})`;
   const next = defIds.length
     ? drizzleSql`case when ${closed} then null else (${db
-        .select({ at: drizzleSql`min(${entityPropertyIndex.valueTs})` })
+        .select({ at: drizzleSql`min(${instant})` })
         .from(entityPropertyIndex)
         .where(
           and(
             eq(entityPropertyIndex.entityId, entities.id),
             inArray(entityPropertyIndex.propertyDefId, defIds),
-            drizzleSql`${entityPropertyIndex.valueTs} >= ${today.toISOString()}::timestamptz`
+            drizzleSql`${instant} >= ${today.toISOString()}::timestamptz`
           )
         )}) end`
     : null;
@@ -362,13 +367,19 @@ async function recentOf(r: Reading, type: KindRow): Promise<HomeRecord[]> {
             inArray(entityPropertyIndex.propertyDefId, defIds)
           )
         )
-        .orderBy(asc(entityPropertyIndex.valueTs))
     : [];
   // The nearest upcoming date, else the latest past one.
   const dateOf = (id: string) => {
-    const mine = dates.filter((d) => d.id === id && d.at);
-    const d = mine.find((m) => m.at! >= today) ?? mine.at(-1);
-    return d ? (d.day ?? d.at!.toISOString()) : null;
+    const mine = dates
+      .flatMap((d) => {
+        if (d.id !== id || !d.at) return [];
+        return {
+          at: d.day ? dayStartIn(d.day, r.timeZone) : d.at,
+          text: d.day ?? d.at.toISOString(),
+        };
+      })
+      .sort((a, b) => a.at.getTime() - b.at.getTime());
+    return (mine.find((d) => d.at >= today) ?? mine.at(-1))?.text ?? null;
   };
 
   return rows.map((row) => ({
@@ -491,16 +502,17 @@ export async function readDefaultHome(
   userId: string
 ): Promise<DefaultHome> {
   const space = await readSpace(workspaceId);
-  const [templates, kinds, lifecycles, facetScope, facts] = await Promise.all([
-    readTemplates(space),
-    new ProfileRepository(await getDb()).getAccessibleProfiles(
-      userId,
-      workspaceId
-    ),
-    db.execute(declaredLifecycleProfilesStatement()),
-    resolveFacetVisibilityScope(userId, workspaceId),
-    readSpaceKindFacts({ userId }, workspaceId),
-  ]);
+  const [templates, kinds, lifecycles, facetScope, timeZone] =
+    await Promise.all([
+      readTemplates(space),
+      new ProfileRepository(await getDb()).getAccessibleProfiles(
+        userId,
+        workspaceId
+      ),
+      db.execute(declaredLifecycleProfilesStatement()),
+      resolveFacetVisibilityScope(userId, workspaceId),
+      personTimeZone(await getDb(), userId),
+    ]);
   const reading: Reading = {
     userId,
     workspaceId,
@@ -516,6 +528,7 @@ export async function readDefaultHome(
       ).map((row) => row.profile_id)
     ),
     facetScope,
+    timeZone,
   };
 
   // Newest first; the packs are stored in install order, which breaks a tie.
@@ -529,8 +542,11 @@ export async function readDefaultHome(
   );
 
   const brought = new Set(read.flatMap((x) => x.brought));
-  const ownKinds = kinds
-    .filter((k) => !brought.has(k.slug) && kindRelevanceIn(k, facts) === "own")
+  const labelled = await withKindRelevance({ userId }, workspaceId, kinds);
+  // Unlabelled rows would read as "the space has no type of its own".
+  if (labelled.relevanceError) throw new Error(labelled.relevanceError);
+  const ownKinds = labelled.profiles
+    .filter((k) => k.relevance === "own" && !brought.has(k.slug))
     .sort((a, b) => a.displayName.localeCompare(b.displayName));
   const identity = space.identity ? templates.get(space.identity) : null;
   const counted = await countTypes(reading, [
