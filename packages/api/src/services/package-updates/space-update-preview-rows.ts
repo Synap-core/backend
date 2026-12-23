@@ -67,7 +67,7 @@ export interface SpaceUpdateChanges {
   /** The rest of what the update writes on the space, one line each. */
   alsoChanged?: string[];
   /** Tools, skills, rules, loops, cells and actions (`layer-two-lines.ts`). */
-  layerTwo?: { applied: string[]; replaced: string[] };
+  layerTwo?: { applied: string[]; replaced: string[]; leftOut?: string[] };
 }
 
 export interface SpaceUpdatePreview {
@@ -247,6 +247,10 @@ export function spaceUpdatePreviewRows(
       "Replaced by the template's copy (this space's differs)",
       c.layerTwo.replaced
     );
+  }
+  if (c.layerTwo?.leftOut?.length) {
+    changed = true;
+    row("layerTwoLeftOut", "Left out", c.layerTwo.leftOut);
   }
   if (c.fieldsLeft.length > 0) {
     changed = true;
