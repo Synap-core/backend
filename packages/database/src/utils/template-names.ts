@@ -43,6 +43,7 @@ import {
   pickTemplateItemRow,
   readFormerNames,
   sureFormerNames,
+  sureKeys,
   templateNameKey,
   unreadFormerNames,
   type TemplateNameChange,
@@ -328,7 +329,13 @@ export async function readTemplateNames(
         : [];
     });
     const sure = sureFormerNames(items);
-    return items.map((i, n) => ({ ...i, formerNames: sure[n]! }));
+    // An item past the limit could claim the same name or key.
+    const keys = read.length === (elements?.length ?? 0) ? sureKeys(items) : [];
+    return items.map((i, n) => ({
+      ...i,
+      formerNames: sure[n]!,
+      sureKey: keys[n] ?? null,
+    }));
   };
   const each = async (
     what: "view" | "playbook",
@@ -350,8 +357,8 @@ export async function readTemplateNames(
       );
       if (!row) continue;
       claimed.add(row.id);
-      if (what === "playbook" && row.owned && item.key && row.key !== item.key)
-        out.unkeyed.push({ rowId: row.id, key: item.key });
+      if (what === "playbook" && row.owned && item.sureKey && !row.key)
+        out.unkeyed.push({ rowId: row.id, key: item.sureKey });
       await decide(what, item.name, row, item.name, item.formerNames, {
         taken: async () =>
           unique &&
@@ -607,5 +614,11 @@ export async function stampTemplateNames(
       .set({
         metadata: drizzleSql`jsonb_set(${playbooks.metadata}, '{marketSource,key}', to_jsonb(${key}::text), true)`,
       })
-      .where(eq(playbooks.id, rowId));
+      // Never over a key it got since: a key is for good.
+      .where(
+        and(
+          eq(playbooks.id, rowId),
+          drizzleSql`${playbooks.metadata} #>> '{marketSource,key}' IS NULL`
+        )
+      );
 }

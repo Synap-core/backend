@@ -634,7 +634,49 @@ describe("a template rename reaches an existing space's playbooks (after the upd
     ).marketSource;
     expect(source.key).toBe("close-file");
     expect(source.baseline).not.toHaveProperty("name");
+    // Another key later never replaces it.
+    const keyed = await row(id);
+    await start({ ...def, key: "other-key" });
+    expect((await row(id)).metadata).toEqual(keyed.metadata);
     await q(`delete from playbooks where id = $1`, [id]);
+  });
+
+  it("a start writes no key the template leaves unsure: a chain, or one key for two playbooks", async () => {
+    const def = (name: string) => ({ name, goalTemplate: "g" });
+    const ids = [
+      await insertInstalled(def("Step two")),
+      await insertInstalled(def("Step nine")),
+    ];
+    const start = (templatePlaybooks: object[]) =>
+      reconcileWorkspacePlaybooksToTemplate({
+        workspaceId: WS,
+        userId: OWNER,
+        templatePlaybooks,
+        packageSlug: SLUG,
+        packageVersion: "h-v3",
+        installedAt: new Date().toISOString(),
+      });
+    const keys = async () =>
+      (
+        await q(
+          `select metadata #>> '{marketSource,key}' as key from playbooks where id = any($1) order by name desc`,
+          [ids]
+        )
+      ).rows.map((r) => (r as { key: string | null }).key);
+    // The installed "Step two" is really the one now called "Step three".
+    await start([
+      { ...def("Step two"), key: "two", formerNames: ["Step one"] },
+      { ...def("Step three"), key: "three", formerNames: ["Step two"] },
+    ]);
+    expect(await keys()).toEqual([null, null]);
+    await start([
+      { ...def("Step two"), key: "same" },
+      { ...def("Step nine"), key: "same" },
+    ]);
+    expect(await keys()).toEqual([null, null]);
+    await start([{ ...def("Step two"), key: "two" }]);
+    expect(await keys()).toEqual(["two", null]);
+    await q(`delete from playbooks where id = any($1)`, [ids]);
   });
 
   it("start-up takes over nothing by a former name alone: the person's own playbook is not touched, the template's one is missing", async () => {
