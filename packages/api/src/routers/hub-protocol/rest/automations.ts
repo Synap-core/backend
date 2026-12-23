@@ -420,6 +420,7 @@ export function registerAutomationsRoutes(app: HubHono): void {
           keyType: c.get("keyType"),
           keyWorkspaceId: c.get("keyWorkspaceId"),
         }),
+        userId: c.get("userId"),
         workspaceId: confined.workspaceId,
         dryRun,
       });

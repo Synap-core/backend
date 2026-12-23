@@ -80,6 +80,8 @@ export function roomOfPath(href: string): BesideTarget | null {
 
 /** The address parameter the open object lives in. */
 export const BESIDE_PARAM = "beside";
+/** The open object's own tab: never the page's `?tab=`, which it sits beside. */
+export const BESIDE_TAB_PARAM = "besideTab";
 
 export function isBesideKind(kind: string): kind is BesideKind {
   return (BESIDE_KINDS as readonly string[]).includes(kind);
@@ -142,6 +144,8 @@ export function withBeside(href: string, target: BesideTarget | null): string {
   const url = new URL(href, "http://console.invalid");
   if (target) url.searchParams.set(BESIDE_PARAM, besideParamValue(target));
   else url.searchParams.delete(BESIDE_PARAM);
+  // The tab was the replaced object's: another one opens on its own default.
+  url.searchParams.delete(BESIDE_TAB_PARAM);
   if (absolute) return url.toString();
   return `${url.pathname}${url.search}${url.hash}`;
 }

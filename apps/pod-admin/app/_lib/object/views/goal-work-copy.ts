@@ -41,6 +41,9 @@ export const en = {
   "goal.menu.copy": "Copy goal summary",
   "goal.menu.copied": "Summary copied.",
   "goal.rail.aria": "About this goal",
+  "goal.tabs.aria": "What this goal shows",
+  "goal.tab.progress": "Progress",
+  "goal.menu.giveHome": "Give it a Home",
 };
 
 export const fr: Catalog<typeof en> = {
@@ -78,6 +81,9 @@ export const fr: Catalog<typeof en> = {
   "goal.menu.copy": "Copier le résumé de l’objectif",
   "goal.menu.copied": "Résumé copié.",
   "goal.rail.aria": "À propos de cet objectif",
+  "goal.tabs.aria": "Ce que montre cet objectif",
+  "goal.tab.progress": "Avancement",
+  "goal.menu.giveHome": "Lui donner un accueil",
 };
 
 export const GOAL_WORK_CATALOGS = { en, fr };

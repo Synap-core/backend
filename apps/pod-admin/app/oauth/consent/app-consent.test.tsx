@@ -316,7 +316,7 @@ describe("loading and read failed", () => {
 });
 
 describe("the sheets' choices", () => {
-  it("It can: the kinds as ONE row with its count and level; each other row its level; reasons and raw permissions", () => {
+  it("It can: the kinds as ONE row with its count and level; each other row its level; reasons, and no raw permission string", () => {
     const offer = offerOf(CHAT);
     const rows = canRows(offer, "person");
     const out = html(
@@ -334,7 +334,13 @@ describe("the sheets' choices", () => {
     expect(out).toContain("All 3 kinds it asked for");
     expect(out).toContain("Records: access");
     expect(out).toContain("To answer a run, as you.");
-    expect(out).toContain("session.update");
+    // What the person reads is words: no permission token of the grant
+    // ("session.update", "entity.post.read") is on the screen.
+    const read = out.replace(/<[^>]+>/g, " ");
+    for (const p of CHAT.permissions) {
+      expect(read).not.toContain(p.permission);
+    }
+    expect(read).not.toMatch(/\b(entity|session|track|proposal)\.[a-z_]+/);
     expect(out).toContain("Turn off anything you don’t want.");
     // The decision row is its own, Off.
     expect(out).toContain("Let it decide for you");

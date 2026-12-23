@@ -122,11 +122,19 @@ export async function setStartPageDoor(
   }
 ) {
   const ctx = await callerCtx(actor, input.workspaceId);
-  return workspacesRouter.createCaller(ctx).setPrimarySurface({
+  // Read before the write: whether it replaces a Home the caller cannot open.
+  const { hiddenHomeWarning } = await import("./surfaces/attach.js");
+  const replaced = await hiddenHomeWarning(
+    { kind: "workspace", id: input.workspaceId },
+    "detail",
+    actor.userId
+  );
+  const result = await workspacesRouter.createCaller(ctx).setPrimarySurface({
     workspaceId: input.workspaceId,
     primarySurface: input.primarySurface,
     ...(input.reasoning ? { reasoning: input.reasoning } : {}),
   });
+  return { ...result, ...replaced };
 }
 
 /**

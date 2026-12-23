@@ -21,6 +21,7 @@
 
 import { TRPCError } from "@trpc/server";
 import { getActingAgentUserId } from "@synap/database";
+import { untilMovesRef } from "@synap-core/types/waits";
 import {
   zodIssuesSentence,
   type ZodIssueLike,
@@ -51,6 +52,19 @@ export function packageUpdateRefusal(
   const err = new TRPCError({ code, message, cause }) as RefusalError;
   err.reasonCode = reasonCode;
   return err;
+}
+
+/**
+ * How an agent asks the person for a whole-space update so the ask closes by
+ * itself: one act ask per space, on that space being up to date.
+ */
+export function askThatClosesOnUpdate(workspaceIds: readonly string[]): string {
+  const refs = workspaceIds.map((workspaceId) =>
+    untilMovesRef({ kind: "template", workspaceId })
+  );
+  return refs.length === 1
+    ? `To ask them, file an act ask with resolvesWhen {"moves":"${refs[0]}"}: it closes by itself once that space is up to date.`
+    : `To ask them, file one act ask per space with resolvesWhen {"moves":"<ref>"} (${refs.join(", ")}): each closes by itself once that space is up to date.`;
 }
 
 /** The acting agent of a call, the way the governed doors derive it. */

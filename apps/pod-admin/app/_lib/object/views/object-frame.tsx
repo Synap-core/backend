@@ -57,6 +57,12 @@ export interface ObjectFrame {
   page?: (page: ObjectFramePage) => ReactNode;
   /** Crumbs above the title. A receiver has none; the console names its list. */
   breadcrumb?: (title: string) => ObjectCrumb[];
+  /**
+   * The address parameter an object page's tab lives in here, when it is not
+   * the page's own (`OBJECT_TAB_PARAM`): a panel beside a page must not turn
+   * that page's tab.
+   */
+  tabParam?: string;
   /** Where another object of `kind` opens in this frame ("Run again" lands there). */
   pathFor?: (kind: string, id: string) => string;
 }
@@ -68,10 +74,16 @@ export interface ObjectFrame {
  * list's width. The receiver card's twin is `openWidth`.
  */
 export function consoleWidth(
-  props: { rail?: ObjectPageProps["rail"]; header?: { kind: string } },
+  props: {
+    rail?: ObjectPageProps["rail"];
+    wide?: boolean;
+    header?: { kind: string };
+  },
   listWidth: PageWidth | undefined
 ): PageWidth | undefined {
-  return props.rail || objectReadsWide(props.header?.kind) ? "wide" : listWidth;
+  return props.rail || props.wide || objectReadsWide(props.header?.kind)
+    ? "wide"
+    : listWidth;
 }
 
 /**

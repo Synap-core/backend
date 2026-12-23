@@ -135,6 +135,10 @@ export const en = {
   "rule.exceptionDoor": "Exceptions",
   // A personality's page
   "personality.lock": "Never changes access",
+  // An agent's ask, on its review card
+  "personality.archiveAsk": "Archive {name}",
+  "personality.icon": "Icon",
+  "personality.iconNew": "New icon",
   "personality.roles": "Roles",
   "personality.words": "Its words",
   "personality.noWords": "It has no words yet.",
@@ -346,6 +350,10 @@ export const fr: Catalog<typeof en> = {
     "Pour que le pod l’arrête, et pas seulement l’agent, utilisez une exception.",
   "rule.exceptionDoor": "Exceptions",
   "personality.lock": "Ne change jamais l’accès",
+  // An agent's ask, on its review card
+  "personality.archiveAsk": "Archiver {name}",
+  "personality.icon": "Icône",
+  "personality.iconNew": "Nouvelle icône",
   "personality.roles": "Rôles",
   "personality.words": "Ses mots",
   "personality.noWords": "Elle n’a pas encore de mots.",

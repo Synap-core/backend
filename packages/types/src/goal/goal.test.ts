@@ -414,6 +414,43 @@ describe("Done when", () => {
     });
   });
 
+  it("a claim of another check tells the judge what was checked instead; the same check, or an older pod, says nothing", () => {
+    const noteOf = (over: object) =>
+      goalCriterionRows(
+        goal({
+          criteria: [
+            crit("c", "claimed", {
+              claim: {
+                by: null,
+                byName: "Ana",
+                sessionId: "s",
+                sessionTitle: "Run",
+                evidence: null,
+                note: "60 %",
+                at: "2026-10-23T06:00:00.000Z",
+                ...over,
+              },
+            }),
+          ],
+        }),
+        person(JUDGE)
+      )[0]!.claim!.note;
+    expect(
+      noteOf({
+        sameCheck: false,
+        checkedAs: "threshold 50",
+        askedAs: "threshold 90",
+      })
+    ).toBe(
+      "Passed “threshold 50”, but this asks “threshold 90”. Accept it only if it also meets this one. 60 %"
+    );
+    expect(noteOf({ sameCheck: false, checkedAs: null })).toMatch(
+      /^Passed another check than the one asked here\. 60 %$/
+    );
+    expect(noteOf({ sameCheck: true })).toBe("60 %");
+    expect(noteOf({})).toBe("60 %");
+  });
+
   it("a claim says who claimed it, from which run (a door) and the evidence bag's own words — nothing when the pod sends none", () => {
     const claimed = crit("c", "claimed", {
       claim: {
@@ -523,6 +560,8 @@ describe("Done when", () => {
       expect(Object.keys(goalCopy.en)).toEqual([
         "goal.criterion.servedBy.nobody",
         "goal.criterion.servedBy.more",
+        "goal.criterion.claim.otherCheck",
+        "goal.criterion.claim.otherCheckUnknown",
       ]);
     });
   });

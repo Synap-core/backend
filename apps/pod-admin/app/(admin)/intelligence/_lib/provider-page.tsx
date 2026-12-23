@@ -26,7 +26,6 @@ import { consoleFrame } from "../../../_lib/object/views/object-frame";
 import { objectViewsT } from "../../../_lib/object/views/copy";
 import { SectionCard } from "../../components/section-card";
 import {
-  hostOf,
   modelCount,
   modelsToAdd,
   providerRowView,
@@ -166,9 +165,8 @@ export function ProviderPage({ providerId }: { providerId: string }) {
       { label: "Order", value: `#${p.priority}` },
       { label: "Key", value: p.hasApiKey ? "Stored" : "None" },
       { label: "Models", value: modelCount(p.models.length) },
-      { label: "Base URL", value: hostOf(p.baseUrl), mono: true },
     ],
-    factColumns: 4,
+    factColumns: 3,
     children: (
       <div className="flex flex-col gap-6">
         {probe ? <ProbeResult probe={probe} /> : null}
@@ -196,6 +194,7 @@ export function ProviderPage({ providerId }: { providerId: string }) {
       ids: [
         { label: "Provider ID", value: p.providerId },
         { label: "Row ID", value: p.id },
+        { label: "Base URL", value: p.baseUrl },
       ],
     },
     danger: [

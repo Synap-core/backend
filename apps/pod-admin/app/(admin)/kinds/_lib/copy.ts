@@ -134,6 +134,8 @@ export const en = {
   "home.unclassified": "Other status",
   "records.untitled": "Untitled",
   // Records
+  "records.search": "Search {name}",
+  "records.stage": "Stage",
   "records.view": "Show records as",
   "records.table": "Table",
   "records.board": "Board",
@@ -331,6 +333,8 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {# session vous demande} other {# sessions vous demandent}}",
   "home.unclassified": "Autre statut",
   "records.untitled": "Sans titre",
+  "records.search": "Chercher dans {name}",
+  "records.stage": "Étape",
   "records.view": "Afficher les fiches en",
   "records.table": "Tableau",
   "records.board": "Colonnes",

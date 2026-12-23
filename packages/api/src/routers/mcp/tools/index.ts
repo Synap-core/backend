@@ -1290,7 +1290,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "See where each workspace stands with its template — the pod's template-update radar. Per workspace: `drifted` (true = there is a step to take: a newer version, or a last update that did not finish); `state` (the last update: `active` done · `building` in progress · `awaiting-approval` its parts wait on the proposals in `awaitingApproval` · `partial`, `layer-2-not-run` or `failed` not finished); `applyWarning` (the pod's one sentence for what is left to do — relay it as is); `pendingDataChanges` (`{count, sentences, needsPodAdmin}` or null: the update changes existing data and waits for a PERSON to agree — never you; tell them what changes, in its sentences, and that they run `synap templates update <slug>` themselves, a pod owner or admin when `needsPodAdmin`); `updateProposal` (`{id}` or null: an update of this space is already proposed — point the person to that proposal, never file another); plus `installedVersion`, `latestVersion`, `warnings` and `lifecycle`: `current`, `retired` (`replacedBy` names the replacement, `retiredReason` says why; move it with `synap_retire_workspace`), `unlisted` (no longer in the catalog) or `unknown` (the catalog could not be fully read — never treat it as unlisted). The update path is synap_apply_package_update (CLI: `synap templates update <slug>`): an agent's call becomes a proposal the person approves; data changes always need the person. Never re-apply a space that is `awaiting-approval` or has an `updateProposal`: the person's approval comes first. Read-only; scoped to the caller's own workspaces.",
+        "See where each workspace stands with its template — the pod's template-update radar. Per workspace: `drifted` (true = there is a step to take: a newer version, or a last update that did not finish); `state` (the last update: `active` done · `building` in progress · `awaiting-approval` its parts wait on the proposals in `awaitingApproval` · `partial`, `layer-2-not-run` or `failed` not finished); `applyWarning` (the pod's one sentence for what is left to do — relay it as is); `pendingDataChanges` (`{count, sentences, needsPodAdmin}` or null: the update changes existing data and waits for a PERSON to agree — never you; tell them what changes, in its sentences, and that they run `synap templates update <slug>` themselves, a pod owner or admin when `needsPodAdmin`); `updateProposal` (`{id}` or null: an update of this space is already proposed — point the person to that proposal, never file another); plus `installedVersion`, `latestVersion`, `warnings` and `lifecycle`: `current`, `retired` (`replacedBy` names the replacement, `retiredReason` says why; move it with `synap_retire_workspace`), `unlisted` (not offered to new pods) or `unknown` (the catalog could not be fully read — never treat it as unlisted). The update path is synap_apply_package_update (CLI: `synap templates update <slug>`): an agent's call becomes a proposal the person approves; data changes always need the person. Never re-apply a space that is `awaiting-approval` or has an `updateProposal`: the person's approval comes first. Read-only; scoped to the caller's own workspaces.",
       input: z.object({
         driftedOnly: z
           .boolean()
@@ -2162,6 +2162,34 @@ export function toolDefinitions() {
       }),
     }),
     defineTool({
+      name: "synap_delete_document",
+      group: "data",
+      // Files the person's `document/delete` proposal: an agent never deletes
+      // (the pod floors every agent delete), it asks.
+      access: fence.WRITE,
+      annotations: {
+        title: "Delete document",
+        readOnlyHint: false,
+        destructiveHint: true,
+        openWorldHint: false,
+      },
+      description:
+        "Propose deleting a document. For you, this is ALWAYS a proposal the person reviews: 'proposed' is success, never retry it. Nothing is removed until they approve; then the document is hidden (soft delete) and kept 30 days, and they can undo it. Refused (`status: refused`, `code`, `error`): the body of a record, a view or a skill (delete that object instead: synap_delete_entity), a published document (unpublish it first), a Library item, or a document you may not edit. To change a document, synap_update_document. On an error, do not retry the same id: the error says why.",
+      input: z.object({
+        documentId: z
+          .string()
+          .describe(
+            "UUID of the document to delete (from synap_find or synap_get_document)."
+          ),
+        reasoning: z
+          .string()
+          .optional()
+          .describe(
+            "Why it should go, in the person's words, shown to the reviewer. One line."
+          ),
+      }),
+    }),
+    defineTool({
       name: "synap_request_upload",
       repeatable: "each upload of a same-named file needs its own URL",
       group: "data",
@@ -2840,7 +2868,7 @@ export function toolDefinitions() {
           .max(200)
           .optional()
           .describe(
-            "Optional short NAME for the session — one line, a few words (e.g. 'Scraping research'). This is what lists show. Omit it and lists show the goal's first line, clipped."
+            "Short NAME, one line, a few words (e.g. 'Scraping research'): what lists show. Omitted: the goal's first line, clipped."
           ),
         goal: z
           .string()
@@ -2872,7 +2900,16 @@ export function toolDefinitions() {
             .string()
             .optional()
             .describe(
-              "Optional track UUID (synap_list_tracks) — the lasting goal, inside a project, this session works toward. Implies its project; a different projectId is refused."
+              "The goal (track UUID, synap_list_tracks) it works toward. Implies its project; a different projectId is refused."
+            )
+        ),
+        goalCriterionKeys: launchInput(
+          "launch",
+          z
+            .array(z.string())
+            .optional()
+            .describe(
+              "Keys of its goal's criteria this work is on: copied onto the session, not required there. Your own pass is a CLAIM the goal's judge decides; a check for a person needs the person."
             )
         ),
         trackStage: groupedInput(
@@ -2893,7 +2930,7 @@ export function toolDefinitions() {
             .string()
             .optional()
             .describe(
-              "Optional UUID of the entity this session is ABOUT — the issue, feature or task this work is about (or a person, company, deal). The session's work type is that entity's kind, and it surfaces in the entity's neighborhood. Never create an entity just to fill this. Without it (and without subjectRef), the reply may list `subjectCandidates`: same-name entities to confirm by passing one here."
+              "UUID of the entity this session is ABOUT: the issue, feature or task (or a person, company, deal). Its kind is the session's work type. Never create an entity just to fill this. Without it (and without subjectRef), the reply may list `subjectCandidates`: confirm one by passing it here."
             )
         ),
         subjectRef: groupedInput(
@@ -3220,7 +3257,7 @@ export function toolDefinitions() {
           .nullable()
           .optional()
           .describe(
-            "FILE this session into a project (its UUID from synap_list_projects), or pass null to UNFILE it; omit to leave it alone. Filed as a PROPOSAL the person approves — which project work belongs to is their call, so suggest it, never assume it. One exception: your OWN session from the last 24 h, untouched by the person, filed into the project you declared your focus on (synap_set_project_focus) applies at once with a receipt and Undo (the pod's 'tidy its own new work' default, which the person can switch off). Unfiling is always a proposal. REFUSED if the project is not one you can see."
+            "FILE this session into a project (its UUID from synap_list_projects), or pass null to UNFILE it; omit to leave it alone. Filed as a PROPOSAL the person approves — which project work belongs to is their call, so suggest it, never assume it. One exception: your OWN session from the last 24 h, untouched by the person, filed into the project you declared your focus on (synap_set_project_focus) applies at once with a receipt and Undo. Unfiling is always a proposal. REFUSED if the project is not one you can see."
           ),
         moveToWorkspaceId: groupedInput(
           "sessions",
@@ -3237,7 +3274,13 @@ export function toolDefinitions() {
           .nullable()
           .optional()
           .describe(
-            "ADOPT this existing session into a TRACK (its UUID from synap_list_tracks), or pass null to UNFILE it from its track; omit to leave it alone. Always a PROPOSAL the person approves. The session must be in the track's project; a session with no project is filed into it. The session is never moved to another space."
+            "ADOPT this session into a goal (track UUID, synap_list_tracks); null UNFILES it; omit to leave it alone. Always a PROPOSAL. It must be in the goal's project (with none, it is filed there); its space never changes."
+          ),
+        goalCriterionKeys: z
+          .array(z.string())
+          .optional()
+          .describe(
+            "ADD criteria of its goal this session works on, by key (not required here). Your pass is a claim the goal's judge decides."
           ),
         trackStage: groupedInput(
           "sessions",
@@ -6603,24 +6646,22 @@ export function toolDefinitions() {
       // `workspaces.setPrimarySurface`: the workspace/update gate (ADMIN floor).
       access: fence.WRITE,
       annotations: {
-        title: "Set a space or project Home",
+        title: "Set a space, project or goal Home",
         readOnlyHint: false,
         destructiveHint: false,
         openWorldHint: false,
       },
       description:
-        'Set what a Space or a Project opens on, its Home: a view (viewId: a bento, board or whiteboard), a document (documentId: a markdown or HTML page, shown full page), a cell (cellKey, from synap_list_cells; a space only), a website (url; with podAppClientId for a pod app; a space only), or clear:true for none. Name the space (workspaceId) or the project (projectId), and exactly one page. A view, document or cell that cannot open is refused before anything is filed. Same Home as synap_attach_surface with slot "detail". Governed: an agent always proposes — `proposed` is success.',
+        'Set what a Space, Project or goal opens on, its Home: a view (viewId: a bento, board or whiteboard), a document (documentId: a markdown or HTML page, shown full page), a cell (cellKey, from synap_list_cells; a space only), a website (url; with podAppClientId for a pod app; a space only), or clear:true for none. Name one of workspaceId, projectId, trackId (a goal) and one page; one that cannot open is refused before filing. Same Home as synap_attach_surface with slot "detail". Governed: an agent always proposes — `proposed` is success.',
       input: z.object({
-        workspaceId: z
-          .string()
-          .optional()
-          .describe("The space (workspace UUID). Not with projectId."),
+        workspaceId: z.string().optional().describe("The space (UUID)."),
         projectId: z
           .string()
           .optional()
           .describe(
-            "The project (UUID) instead of a space: its Home is a view, a document or none."
+            "The project (UUID) instead: its Home is a view, a document or none."
           ),
+        trackId: z.string().optional().describe("The goal, like projectId."),
         viewId: z
           .string()
           .optional()

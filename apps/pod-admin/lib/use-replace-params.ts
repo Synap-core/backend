@@ -38,3 +38,23 @@ export function useReplaceParams(): (
     [router, pathname, searchParams]
   );
 }
+
+/**
+ * Rewrite the current URL's query as a NEW history entry, so Back undoes it:
+ * a tab a link names and a reader goes back from (a goal's Home / Progress).
+ * Otherwise as `useReplaceParams`.
+ */
+export function usePushParams(): (
+  edit: (params: URLSearchParams) => void
+) => void {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  return useCallback(
+    (edit) =>
+      router.push(editedHref(pathname, searchParams.toString(), edit), {
+        scroll: false,
+      }),
+    [router, pathname, searchParams]
+  );
+}

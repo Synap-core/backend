@@ -13,6 +13,7 @@ import {
 } from "../import-deep.js";
 import type { ImportItem } from "../import-items.js";
 import {
+  ATOMIC_NOTE_MAX_CHARS,
   reviewExtractedRecord,
   sourceText,
   verifiedExcerpt,
@@ -20,7 +21,14 @@ import {
 } from "../extracted-records.js";
 import { buildImportQualityReport } from "../quality-report.js";
 
-const SLUGS = new Set(["note", "research", "decision", "knowledge", "company"]);
+const SLUGS = new Set([
+  "note",
+  "research",
+  "decision",
+  "knowledge",
+  "company",
+  "task",
+]);
 
 const NOTE = [
   "# Store SFTs rather than NFTs",
@@ -155,17 +163,38 @@ describe("rule 6, widened: a record that restates a short file note is folded", 
     }
   });
 
-  it("an atomic idea covering a part of the note stays", () => {
+  it("an atomic note IS the idea: a record of part of it folds, an act stays", () => {
+    const review = (slug: string, body: string) =>
+      reviewExtractedRecord(
+        {
+          slug,
+          title: "Gluons carry the strong force",
+          excerpt:
+            "It acts at a range of about one femtometre and is carried by gluons.",
+        },
+        sourceText(body),
+        SLUGS,
+        { sourceTitle }
+      );
+    expect(review("knowledge", short)).toMatchObject({
+      keep: false,
+      dropReason: "restates-note",
+    });
+    expect(review("task", short).keep).toBe(true);
+    expect(review("event", short).keep).toBe(true);
+    expect(review("decision", short).keep).toBe(true);
+    // Past the atomic size, an idea covering a part of the note stays.
+    const longer = `${short}\n${"Another line of the note. ".repeat(30)}`;
+    expect(review("knowledge", longer).keep).toBe(true);
+  });
+
+  it("a task covering all of a short daily note stays", () => {
+    const daily = "- [ ] Send the signed contract to the accountant";
     const v = reviewExtractedRecord(
-      {
-        slug: "knowledge",
-        title: "Gluons carry the strong force",
-        excerpt:
-          "It acts at a range of about one femtometre and is carried by gluons.",
-      },
-      sourceText(short),
-      SLUGS,
-      { sourceTitle }
+      { slug: "task", title: "Send the contract", excerpt: daily },
+      sourceText(daily),
+      new Set(["task"]),
+      { sourceTitle: "2026-12-01" }
     );
     expect(v.keep).toBe(true);
   });
@@ -231,7 +260,7 @@ describe("through deepStructureImportItems", () => {
         },
         {
           tempId: "b",
-          profileSlug: "knowledge",
+          profileSlug: "task",
           title: "Wallets and paymasters",
           description: "Fees can be paid by a paymaster.",
           confidence: 1,
@@ -257,8 +286,14 @@ describe("through deepStructureImportItems", () => {
   });
 
   it("hollow records: nothing quoted and a passage not in the note are counted apart", async () => {
+    // Over ATOMIC_NOTE_MAX_CHARS: a shorter note's knowledge records fold
+    // into the note (rule 6) before their excerpts are checked.
+    const longNote = [NOTE, ...Array(6).fill(NOTE.split("\n").at(-1))].join(
+      "\n"
+    );
+    expect(longNote.length).toBeGreaterThan(ATOMIC_NOTE_MAX_CHARS);
     const out = await deepStructureImportItems(
-      [item("SFT", NOTE)],
+      [item("SFT", longNote)],
       answering([
         {
           tempId: "a",

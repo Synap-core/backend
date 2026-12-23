@@ -27,7 +27,6 @@
  * pod-admin-only (`governanceApprovalFloorFor`).
  */
 
-import { createLogger } from "@synap-core/core";
 import {
   db,
   and,
@@ -53,8 +52,6 @@ import {
   TRUSTED_ISSUER_TARGET_TYPE,
   TRUSTED_ISSUER_WIDEN_SCOPES_PROPOSAL_TYPE,
 } from "./widen-scopes-type.js";
-
-const logger = createLogger({ module: "trusted-issuer-scope-request" });
 
 export {
   TRUSTED_ISSUER_TARGET_TYPE,
@@ -248,21 +245,7 @@ export async function syncTrustedIssuerScopeRequest(
       proposalType: TRUSTED_ISSUER_WIDEN_SCOPES_PROPOSAL_TYPE,
       description: summary,
     },
-    sideEffect: {
-      subjectId: filed.proposalId,
-      userId: filed.owner,
-      data: {
-        proposalStatus: "created",
-        targetType: TRUSTED_ISSUER_TARGET_TYPE,
-        changeType: TRUSTED_ISSUER_WIDEN_SCOPES_PROPOSAL_TYPE,
-      },
-    },
-    onEmitError: (err) => {
-      logger.warn(
-        { err, proposalId: filed.proposalId },
-        "trusted-issuer scope request: emitSideEffects failed (non-fatal)"
-      );
-    },
+    proposalId: filed.proposalId,
   });
   return { action: "filed", proposalId: filed.proposalId };
 }

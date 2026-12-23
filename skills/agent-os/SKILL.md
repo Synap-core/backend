@@ -268,7 +268,7 @@ session. A workspace never stands for a project, a goal or a method.
 - **A lasting goal the project pursues** ("grow the newsletter", "the
   build") is a **goal** (a _track_ in tool names; say "goal" to the person): `synap_list_tracks` → none? `synap_start_track`
   (`name`, `direction`; no method, no stages). Work in it = `synap_start_session`
-  with `trackId`. A repeatable way to do that work is a playbook a session or
+  with `trackId`, and `goalCriterionKeys` for the goal's criteria it works on. A repeatable way to do that work is a playbook a session or
   worker follows (`work-model`). Installing a pack does not start its goals —
   start each one.
 - **"Blocked on X", one bounded piece of work** is a
