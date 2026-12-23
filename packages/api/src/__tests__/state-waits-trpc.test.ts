@@ -94,7 +94,9 @@ describe("a refused option when an update adds it", () => {
   });
 
   it("is today's message when the lookup fails", async () => {
-    h.hint.mockRejectedValue(new Error("read failed"));
+    h.hint.mockImplementation(async () => {
+      throw new Error("read failed");
+    });
     const { status, error } = await call("write");
     expect(status).toBe(400);
     expect(error.message).toBe(PLAIN);
