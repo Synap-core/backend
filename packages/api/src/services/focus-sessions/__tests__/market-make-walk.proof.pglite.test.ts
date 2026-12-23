@@ -464,6 +464,26 @@ describe("the page moves one playbook at a time", () => {
     expect(await statusOf(page)).toBe("active");
   });
 
+  it("an app: Design keeps the approved design at Design; Build and launch goes on from there", async () => {
+    const app = await seedPost("planning");
+    await run("Design an app", app);
+    expect(await statusOf(app)).toBe("design");
+    const { id, last } = await run("Build and launch an app", app);
+    expect(await statusOf(app)).toBe("building");
+    await writeStageReachedStatus({ session: await load(id), stageKey: last, signal: "gate_passed", approver: { kind: "person", userId: USER } } as never);
+    expect(await statusOf(app)).toBe("active");
+  });
+
+  it("an open run of Build an app keeps the steps it started with when the playbook changes", async () => {
+    const stages = builder.playbooks.find((p: any) => p.name === "Build an app (App Factory)").stages;
+    const app = await seedPost("planning");
+    const id = await runAt({ stage: "research", stages, subject: app });
+    await q(`update playbooks set stages = '[]'::jsonb where id = (select playbook_id from focus_sessions where id = $1)`, [id]);
+    const { loadSessionProcess } = await import("@synap/jobs/utils/session-process.js");
+    const proc = await loadSessionProcess({ sessionId: id, playbookId: (await load(id)).playbookId });
+    expect(proc?.stages.map((x: any) => x.key)).toEqual(stages.map((x: any) => x.key));
+  });
+
   it("a delivered step does not move the page before the person's yes", async () => {
     const stages = builder.playbooks.find((p: any) => p.name === "Create the page").stages;
     const page = await seedPost("planning");

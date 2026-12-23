@@ -221,7 +221,7 @@ beforeAll(async () => {
 }, 120_000);
 
 const NEW: Record<string, string[]> = {
-  "builder-workspace": ["Agree the page's promise", "Create the page", "Watch someone use it", "Explore and draw a screen's UX", "Improve a live page", "Build a website"],
+  "builder-workspace": ["Agree the page's promise", "Create the page", "Design an app", "Build and launch an app", "Explore and draw a screen's UX", "Improve a live page", "Build a website"],
   "research-base": ["Expert panel"],
 };
 const definitionOf = async (slug: string) =>
@@ -270,5 +270,16 @@ describe("the new playbooks reach an installed pod", () => {
     expect(report.results[0]!.kind).toBe("adopted");
     expect(report.results[0]!.ownerOwned).toEqual(expect.arrayContaining(["description", "goalTemplate", "stages"]));
     expect(report.results[0]!.applied).toContain("subjectProfile");
+  });
+
+  it("Build an app, installed and on: a restart and an accepted update leave its steps and its status alone", async () => {
+    await q(`delete from playbooks`);
+    const next = ((await definitionOf("builder-workspace")).playbooks as any[]).find((p) => p.name === "Build an app (App Factory)");
+    const id = await insertInstalled({ ...next, description: "Before" }, {}, "active");
+    const before = (await q(`select stages, goal_template, params, subject_profile, status from playbooks where id = $1`, [id])).rows[0];
+    await reconcileWorkspacePlaybooksToTemplate({ workspaceId: WS, userId: OWNER, templatePlaybooks: [next], packageSlug: SLUG, packageVersion: "h", installedAt: new Date().toISOString() });
+    await post(SLUG, [next], "h-new");
+    expect((await q(`select stages, goal_template, params, subject_profile, status from playbooks where id = $1`, [id])).rows[0]).toEqual(before);
+    expect((before as any).status).toBe("active");
   });
 });
