@@ -1098,7 +1098,8 @@ export async function applyPackagePostWorkspace(
             key: loop.templateKey,
           }) as unknown as Parameters<typeof createLoopFromDefinition>[0],
           loop.params ?? {},
-          ctx
+          ctx,
+          body._meta?.slug
         );
         loops.push({
           key: r.loopKey,

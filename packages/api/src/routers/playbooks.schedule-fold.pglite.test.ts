@@ -261,4 +261,61 @@ describe("the write door folds a retired schedule input", () => {
     const { rows } = await q(`select id from automations`);
     expect(rows).toEqual([]);
   });
+
+  it("a loop leaves a playbook of the same name that is not its own as it is; its own it knows again", async () => {
+    const loop = (grants?: Array<{ kind: "skill"; id: string }>) =>
+      createLoopFromDefinition(
+        {
+          key: "panel",
+          name: "Panel",
+          playbooks: [
+            {
+              ref: "panel",
+              name: "Expert panel",
+              goalTemplate: "Ask the experts",
+              ...(grants ? { grants } : {}),
+            },
+          ],
+          triggers: [
+            {
+              name: "On a new record",
+              trigger: { type: "event", eventType: "entity.create.completed" },
+              playbookRef: "panel",
+            },
+          ],
+        },
+        {},
+        CTX as unknown as Context
+      );
+    const mine = await caller().create({
+      name: "Expert panel",
+      goalTemplate: "My own way",
+    });
+    const id = mine.playbook!.id;
+    const all = async () => ({
+      playbooks: (await q(`select * from playbooks`)).rows,
+      links: (await q(`select * from links`)).rows,
+      automations: (await q(`select * from automations`)).rows,
+    });
+    const before = await all();
+    const { created } = await loop([{ kind: "skill", id: randomUUID() }]);
+    const reason = expect.stringMatching(/already have a playbook/);
+    expect(created.playbooks).toEqual([
+      expect.objectContaining({ status: "skipped", playbookId: null, reason }),
+    ]);
+    expect(created.triggers).toEqual([
+      expect.objectContaining({ status: "skipped", reason }),
+    ]);
+    expect(await all()).toEqual(before);
+
+    await q(`delete from playbooks where id = $1`, [id]);
+    const first = await loop();
+    const again = await loop();
+    expect(again.created.playbooks).toEqual([
+      expect.objectContaining({
+        status: "reused",
+        playbookId: first.created.playbooks[0]!.playbookId,
+      }),
+    ]);
+  });
 });
