@@ -65,10 +65,6 @@ const EXEMPT: Record<string, string> = {
     "with `completeOutput` ONLY claims an existing slot — it never hands one " +
     "to the person (a person's slot is refused by the same merge), so there " +
     "is nothing to tell them.",
-  "services/focus-sessions/evaluations/record.ts":
-    "Files the escalated-criterion slot and raises its OWN push " +
-    "(`session.criterion_escalated`, same `if`, session-deduped). A second " +
-    "type here would be two pushes for one event.",
   "services/focus-sessions/param-slots.ts":
     "Pure shape builder (no write). Persisted by `create-session.ts` (notifies) " +
     "and the approval executor (exempt above).",
