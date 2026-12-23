@@ -60,6 +60,9 @@ function fakeRepo(opts: {
   };
   const repo = {
     calls,
+    async hasAccess() {
+      return false;
+    },
     async getBySlugForWorkspace() {
       return opts.accessible ?? null;
     },

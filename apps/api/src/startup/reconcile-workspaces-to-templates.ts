@@ -59,6 +59,7 @@ import {
   readTemplateState,
   lifecycleRefusalLines,
   templateNamesOffered,
+  templateWaits,
   type WorkspaceDefinitionInput,
 } from "@synap/database";
 import {
@@ -365,9 +366,10 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
         playbooksConverged &&
         rulesConverged &&
         lifecyclesConverged &&
-        // A rename waits for an update a person accepts: stamping the version
+        // What waits for an update a person accepts: stamping the version
         // would hide that update.
         templateNamesOffered(report).length === 0 &&
+        templateWaits(report, current?.declinedItems).length === 0 &&
         resolved.version &&
         resolved.version !== current?.version
       ) {

@@ -480,10 +480,16 @@ export {
   type TemplateNamesSource,
 } from "./utils/template-names.js";
 export {
+  accessKey,
+  answerTemplateItems,
+  hasTemplateRecord,
   nextTemplateGiven,
   recordTemplateGiven,
+  templateItemChoiceId,
   templateItemKey,
+  templateWaits,
   type TemplateGiven,
+  type TemplateItemLeft,
   type TemplateItemsSeen,
 } from "./utils/template-given.js";
 export {

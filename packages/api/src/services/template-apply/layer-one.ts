@@ -14,6 +14,7 @@ import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 import { TRPCError } from "@trpc/server";
 import {
   createWorkspaceFromDefinition,
+  hasTemplateRecord,
   recordTemplateGiven,
   reconcileWorkspaceFromDefinition,
   writeTemplateState,
@@ -274,13 +275,13 @@ export async function applyLayerOne(
         userId,
         definition,
         installedByPackage: packageSlug,
+        accepted: "install",
         dryRun: true,
       });
       await recordTemplateGiven(db, {
         workspaceId,
         packageSlug,
         seen: items,
-        accepted: true,
       });
     } catch (err) {
       logger.warn(
@@ -456,7 +457,11 @@ export async function applyLayerOne(
         userId,
         definition: resyncDefinition,
         installedByPackage: packageSlug,
-        stampNames: true,
+        // Adopting a space the template never touched is its first install.
+        accepted:
+          adopting && !hasTemplateRecord(target.settings, packageSlug)
+            ? "install"
+            : "update",
         // An adopted space keeps the capabilities it had before it was this
         // template's; a later update converges them to the template.
         ...(action.reason === "adopt" ? { mergeCapabilities: true } : {}),

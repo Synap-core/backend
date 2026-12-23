@@ -310,7 +310,11 @@ async function spaceChanges(
       changes: (rows ?? []).filter(
         (r) =>
           // Drawn as tick boxes (`choices`).
-          !(choices && r.path === "updatePreview.names") &&
+          !(
+            choices &&
+            (r.path === "updatePreview.names" ||
+              r.path === "updatePreview.leftForThem")
+          ) &&
           // The page shows the versions, and the changes to records, itself.
           r.path !== "updatePreview.version" &&
           !(hasDataChanges && r.path === "updatePreview.records")
