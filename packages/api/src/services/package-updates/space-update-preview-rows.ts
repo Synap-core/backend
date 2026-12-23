@@ -6,7 +6,14 @@
  */
 
 import type { ProposalReviewChange } from "@synap-core/types";
-import type { TemplateNameChange } from "@synap/database";
+import {
+  humanizeToken,
+  resolvePackageFieldLabel,
+} from "@synap-core/types/vocabulary";
+import type {
+  TemplateNameChange,
+  WorkspaceDefinitionInput,
+} from "@synap/database";
 
 /** One template automation the update overwrites on this space. */
 export interface ReplacedAutomation {
@@ -19,7 +26,7 @@ export interface ReplacedAutomation {
 
 export interface SpaceUpdateChanges {
   kindsAdded: string[];
-  /** `kind.field`. */
+  /** `Field (Kind)`, by the names the template gives them. */
   fieldsAdded: string[];
   /** `kind.field` whose type differs from the template's: left as it is. */
   fieldsLeft: string[];
@@ -75,7 +82,42 @@ const NAME_NOUN: Record<TemplateNameChange["what"], string> = {
   playbook: "Playbook",
 };
 
+/**
+ * What the template itself calls its kinds and fields, for a list a person
+ * reads. One it does not name falls to the vocabulary's own reading of a slug.
+ */
+export function templateWords(definition: WorkspaceDefinitionInput) {
+  const kinds = new Map(
+    (definition.profiles ?? []).map((p) => [
+      p.slug,
+      {
+        name: p.displayName,
+        fields: new Map([
+          ...(p.propertyDefs ?? []).map(
+            (d) => [d.slug, d.uiHints?.label] as const
+          ),
+          ...(p.properties ?? []).map((d) => [d.slug, d.label] as const),
+        ]),
+      },
+    ])
+  );
+  const kind = (slug: string): string =>
+    kinds.get(slug)?.name || humanizeToken(slug);
+  const property = (profile: string, slug: string): string =>
+    kinds.get(profile)?.fields.get(slug) || humanizeToken(slug);
+  return {
+    kind,
+    property,
+    field: (f: { profile: string; slug: string }): string =>
+      `${property(f.profile, f.slug)} (${kind(f.profile)})`,
+  };
+}
+
 const list = (items: string[]): string => items.join(", ");
+
+/** A playbook's fields, as a person reads them. */
+export const fieldList = (fields: string[]): string =>
+  list(fields.map(resolvePackageFieldLabel));
 
 /**
  * The card's rows for a stored preview. Read defensively: the stored payload
@@ -246,7 +288,7 @@ export function spaceUpdatePreviewRows(
     row(
       "playbooksUpdated",
       "Playbooks updated from the template",
-      c.playbooksUpdated.map((p) => `${p.name} (${list(p.fields)})`)
+      c.playbooksUpdated.map((p) => `${p.name} (${fieldList(p.fields)})`)
     );
   }
   if (c.playbooksKept.length > 0) {
@@ -254,7 +296,7 @@ export function spaceUpdatePreviewRows(
     row(
       "playbooksKept",
       "Playbook edits kept",
-      c.playbooksKept.map((p) => `${p.name} (${list(p.fields)})`)
+      c.playbooksKept.map((p) => `${p.name} (${fieldList(p.fields)})`)
     );
   }
   if (!changed)

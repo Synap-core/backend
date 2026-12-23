@@ -65,19 +65,21 @@ import {
 import {
   applyInput,
   catalogDefinitionRefusalOf,
+  type ChoiceId,
+  type Decision,
   decisionOf,
   fieldMark,
   groupMark,
+  hasNews,
   initialAccepted,
   initialChoices,
   isWholePackage,
   nextAfter,
   queuePosition,
+  readableVersion,
   recommendedChoice,
   stateCounts,
   updateFailureOf,
-  type ChoiceId,
-  type Decision,
 } from "../_lib/updates-model";
 import {
   useApplyPackageUpdate,
@@ -208,7 +210,9 @@ function ReviewUpdate({
     initialAccepted(plan)
   );
   const [outcome, setOutcome] = useState<Outcome>({ kind: "editing" });
-  const [step, setStep] = useState<Exclude<UpdateStepKey, "updated">>("news");
+  const [step, setStep] = useState<Exclude<UpdateStepKey, "updated">>(
+    hasNews(plan) ? "news" : "reviewUpdate"
+  );
   const [stopping, setStopping] = useState(false);
   const apply = useApplyPackageUpdate();
   const detach = useDetachPackage();
@@ -275,11 +279,15 @@ function ReviewUpdate({
     primaryAction: queue && <Queue queue={queue} />,
   };
 
+  const from = readableVersion(plan.installedVersion);
+  const to = readableVersion(plan.latestVersion);
+  const versions = from && to ? { from, to } : null;
   const at: UpdateStepKey = finished ? "updated" : step;
   const steps = updateSteps(tf, {
     at,
-    from: plan.installedVersion ?? null,
-    to: plan.latestVersion ?? null,
+    from: versions?.from ?? null,
+    to: versions?.to ?? null,
+    news: hasNews(plan),
   });
   const STEP_LABEL = {
     news: tf("step.news"),
@@ -362,23 +370,25 @@ function ReviewUpdate({
     return frame(
       <>
         {conflict}
-        <section className="flex flex-wrap items-center gap-2 rounded-lg bg-foreground/[0.02] px-4 py-3 ring-1 ring-inset ring-foreground/10">
-          {stateCounts(plan.counts).map(({ state, count }) => (
-            <UpdateMark
-              key={state}
-              mark={fieldMark(state)}
-              label={stateCountLabel(t, state, count)}
-            />
-          ))}
-          {plan.installedVersion && plan.latestVersion && (
-            <span className="text-[12px] text-foreground/65 sm:ml-auto">
-              {t("review.version")}{" "}
-              <span className="font-mono">
-                {plan.installedVersion} → {plan.latestVersion}
+        {(stateCounts(plan.counts).length > 0 || versions) && (
+          <section className="flex flex-wrap items-center gap-2 rounded-lg bg-foreground/[0.02] px-4 py-3 ring-1 ring-inset ring-foreground/10">
+            {stateCounts(plan.counts).map(({ state, count }) => (
+              <UpdateMark
+                key={state}
+                mark={fieldMark(state)}
+                label={stateCountLabel(t, state, count)}
+              />
+            ))}
+            {versions && (
+              <span className="text-[12px] text-foreground/65 sm:ml-auto">
+                {t("review.version")}{" "}
+                <span className="font-mono">
+                  {versions.from} → {versions.to}
+                </span>
               </span>
-            </span>
-          )}
-        </section>
+            )}
+          </section>
+        )}
         {/* The catalog's own notes on what this version brings. */}
         <UpdateNotes notes={plan.notes} />
         {sameRest > 0 && (
@@ -835,7 +845,11 @@ function DecisionBar({
         : decision.blocked === "records"
           ? t("bar.records")
           : isWholePackage(plan)
-            ? t("bar.package")
+            ? t(
+                plan.spaces?.some((s) => s.choices?.length)
+                  ? "bar.ticked"
+                  : "bar.package"
+              )
             : [
                 decision.primary === "keep"
                   ? t("bar.nothing")

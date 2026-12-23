@@ -585,6 +585,29 @@ export function decisionOf(
   };
 }
 
+/**
+ * A version as a person may read it, or null: a content fingerprint
+ * (`h-1a2b3c`) names nothing to them, so it is never shown.
+ */
+export function readableVersion(version: string | null): string | null {
+  return version && !/^h-[0-9a-f]+$/i.test(version) ? version : null;
+}
+
+/**
+ * Does this update have anything to say before its review: the catalog's
+ * notes, fields that changed, a capability's actions? A space's template has
+ * none of them, so its first step was an empty box.
+ */
+export function hasNews(
+  plan: Pick<PackageUpdatePlan, "notes" | "counts" | "actions">
+): boolean {
+  return (
+    (plan.notes?.length ?? 0) > 0 ||
+    plan.actions !== undefined ||
+    stateCounts(plan.counts).length > 0
+  );
+}
+
 /** The boxes ticked when the page opens: only what nobody changed. */
 export function initialAccepted(
   plan: Pick<PackageUpdatePlan, "spaces">

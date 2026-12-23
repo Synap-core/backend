@@ -13,11 +13,13 @@ import {
   fieldShape,
   groupMark,
   groupUpdates,
+  hasNews,
   initialAccepted,
   initialChoices,
   isWholePackage,
   nextAfter,
   queuePosition,
+  readableVersion,
   recommendedChoice,
   resultOf,
   stateCounts,
@@ -370,6 +372,20 @@ describe("the decision — what applying writes", () => {
     expect(applyInput(p, { "row1:body": "catalog" }, {}).choices).toEqual({
       "row1:body": "catalog",
     });
+  });
+});
+
+describe("what a person is told before the review", () => {
+  it("a space update has no news of its own: the page opens on the review", () => {
+    expect(hasNews(plan([], { spaces: [] }))).toBe(false);
+    expect(hasNews(plan([], { notes: ["A calmer list"] }))).toBe(true);
+    expect(hasNews(plan([], { counts: { ...ZERO, updates: 2 } }))).toBe(true);
+  });
+
+  it("a version is shown when it reads as one, never a fingerprint", () => {
+    expect(readableVersion("1.4.0")).toBe("1.4.0");
+    expect(readableVersion("h-a1b2c3")).toBeNull();
+    expect(readableVersion(null)).toBeNull();
   });
 });
 

@@ -650,7 +650,7 @@ describe("a playbook that changes template, or leaves one", () => {
           'Playbook "Run a campaign" comes here from Marketing, and becomes "Launch it"',
         suggested: false,
         note: expect.stringMatching(
-          /Its past runs stay in Marketing\. Also updated: .*description.*Your changes kept: .*goalTemplate/
+          /Its past runs stay in Marketing\. Also updated: .*Description.*Your changes kept: .*Goal/
         ),
       },
     ]);

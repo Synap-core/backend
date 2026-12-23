@@ -19,6 +19,7 @@ import type { TemplateNameChange, TemplateNamesSource } from "@synap/database";
 import type { Context } from "../../types/context.js";
 import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates";
 
+import { fieldList } from "../package-updates/space-update-preview-rows.js";
 import {
   planItemMoves,
   planRemovedItems,
@@ -195,8 +196,8 @@ function moveNotes(m: TemplateItemMove): string[] {
     ...(m.what === "playbook" && m.fromSpaceName
       ? [`Its past runs stay in ${m.fromSpaceName}`]
       : []),
-    ...(m.updates.length > 0 ? [`Also updated: ${m.updates.join(", ")}`] : []),
-    ...(m.keeps.length > 0 ? [`Your changes kept: ${m.keeps.join(", ")}`] : []),
+    ...(m.updates.length > 0 ? [`Also updated: ${fieldList(m.updates)}`] : []),
+    ...(m.keeps.length > 0 ? [`Your changes kept: ${fieldList(m.keeps)}`] : []),
   ];
 }
 
