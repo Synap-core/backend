@@ -136,6 +136,7 @@ function seedHashOf(auto: typeof AUTO): string {
 
 async function runWith(definition: Record<string, unknown>, dryRun = false) {
   return reconcileWorkspaceFromDefinition({
+    seedAutomations: true,
     workspaceId: "ws-1",
     userId: "user-1",
     definition,
@@ -176,6 +177,7 @@ describe("reconcile: automations (version-aware)", () => {
   it("a created automation says which package installed it; an existing one is not re-stamped", async () => {
     const run = () =>
       reconcileWorkspaceFromDefinition({
+        seedAutomations: true,
         workspaceId: "ws-1",
         userId: "user-1",
         definition: { flowAutomations: [AUTO] },
@@ -565,6 +567,7 @@ describe("reconcile: injected flow validator (AI fan-out rule)", () => {
   it("a flow the validator refuses is neither inserted nor updated, and is reported", async () => {
     existingAutomation = undefined;
     const report = await reconcileWorkspaceFromDefinition({
+      seedAutomations: true,
       workspaceId: "ws-1",
       userId: "user-1",
       definition: { flowAutomations: [AUTO] },
@@ -579,6 +582,7 @@ describe("reconcile: injected flow validator (AI fan-out rule)", () => {
 
     existingAutomation = { id: "a", version: 1, metadata: { seedVersion: 1 } };
     await reconcileWorkspaceFromDefinition({
+      seedAutomations: true,
       workspaceId: "ws-1",
       userId: "user-1",
       definition: { flowAutomations: [AUTO] },
@@ -589,6 +593,7 @@ describe("reconcile: injected flow validator (AI fan-out rule)", () => {
 
   it("a passing validator changes nothing", async () => {
     const report = await reconcileWorkspaceFromDefinition({
+      seedAutomations: true,
       workspaceId: "ws-1",
       userId: "user-1",
       definition: { flowAutomations: [AUTO] },
@@ -596,5 +601,35 @@ describe("reconcile: injected flow validator (AI fan-out rule)", () => {
     });
     expect(report.automations.created).toEqual(["Generate report"]);
     expect(report.automations.rejected).toBeUndefined();
+  });
+});
+
+describe("a space template's automations are not this pass's to write", () => {
+  const run = () =>
+    reconcileWorkspaceFromDefinition({
+      workspaceId: "ws-1",
+      userId: "u-1",
+      definition: { flowAutomations: [AUTO] } as never,
+    });
+
+  it("a pod start creates none", async () => {
+    existingAutomation = undefined;
+    captured.inserts.length = 0;
+    const report = await run();
+    expect(captured.inserts).toEqual([]);
+    expect(report.automations.created).toEqual([]);
+  });
+
+  it("a pod start leaves the flow a person edited, also one with no stamp", async () => {
+    existingAutomation = {
+      id: "a-1",
+      metadata: { templateKey: "k" },
+      version: 3,
+      flowDefinition: { nodes: [{ id: "mine" }], edges: [] },
+    };
+    captured.updates.length = 0;
+    const report = await run();
+    expect(captured.updates.some((u) => "flowDefinition" in u)).toBe(false);
+    expect(report.automations.updated).toEqual([]);
   });
 });

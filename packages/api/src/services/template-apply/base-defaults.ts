@@ -64,6 +64,7 @@ export async function reconcileBaseDefaults(input: {
       workspaceId,
       userId,
       definition: baseOperationalDefinition(base),
+      seedAutomations: true,
     });
     return "reconciled";
   } catch (err) {

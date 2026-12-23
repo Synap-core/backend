@@ -11,7 +11,8 @@
  *   5 home bento · 6 layout — all ADD-ONLY / additive-merge, except that an
  *   installed entity link's `required` mark is rewritten to the template's
  *   (`required-link-mark.ts`: compared and written key for key).
- *   7 automations — VERSION-AWARE: stamps `metadata.seedVersion = defHash`,
+ *   7 automations — ONLY with `seedAutomations` (the `base` defaults; a space
+ *     template's automations are layer 2). VERSION-AWARE: stamps `metadata.seedVersion = defHash`,
  *     hashing exactly the fields its update writes, and re-converges on drift.
  *     This is the correct marker pattern; copy it, not the ones below.
  *   8 commands · 9 relation-defs — CREATE-IF-MISSING, no version concept: seeded
@@ -173,6 +174,15 @@ export interface ReconcileOptions {
    * `automations.rejected`.
    */
   validateFlow?: (flow: unknown) => string | null;
+  /**
+   * Create and refresh the definition's `flowAutomations` (step 7). TRUE only
+   * for the pod's own `base` defaults (`template-apply/base-defaults.ts`). A
+   * space template's automations are LAYER 2: written by an apply a person
+   * accepted (`applyPackagePostWorkspace`), never here. This pass runs at
+   * every pod start, and used to create a template's new automations active,
+   * and to replace the flow of ones a person had edited, with nobody asked.
+   */
+  seedAutomations?: boolean;
 }
 
 /**
@@ -1683,7 +1693,9 @@ export async function reconcileWorkspaceFromDefinition(
   // hardcoded flow anymore. The int→hash comparison self-heals the old seed-int
   // freeze structurally: a stored `metadata.seedVersion: 5` (number) is `!==`
   // any hex hash string, so the first reconcile detects drift and overwrites.
-  for (const auto of definition.flowAutomations ?? []) {
+  for (const auto of opts.seedAutomations
+    ? (definition.flowAutomations ?? [])
+    : []) {
     const flowDefinition = (auto.flowDefinition ?? {
       nodes: [],
       edges: [],
