@@ -19,7 +19,10 @@ import {
   setProfilePresentation,
   SYSTEM_FIELDS_GIVEN_KEY,
 } from "../repositories/profile-repository.js";
-import { neededSystemChoiceKeys } from "./system-needs.js";
+import {
+  neededSystemChoiceKeys,
+  WRITTEN_SYSTEM_FIELDS_BY_CODE,
+} from "./system-needs.js";
 import {
   mergeSystemDef,
   SYSTEM_CHOICES_GIVEN_KEY,
