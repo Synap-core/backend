@@ -8,19 +8,19 @@ Ask yourself first: **which thing is this about, what state is it in, and what i
 
 - **Thing:** something real, with a state. _The page._
 - **Space:** the home of one main kind of thing. It never ends.
-- **Project:** the home of all the work on a big thing, opened once, for as long as there is work. The state stays on the thing. With no thing, as for a wedding, the project is enough.
-- **Goal:** what we want to become true, with its criteria. Reached once, or kept every week. A project has several over time. _"Visitors understand it in 10 seconds". Later, "It converts better"._
+- **Project:** the home of all the work on a big thing, opened once, for as long as there is work. The state stays on the thing. With no thing, as for a wedding, the project is enough: it then says what comes next.
+- **Goal:** what we want to become true, with its criteria: which state must be reached. Reached once, or kept every week. A project has several over time. _"Visitors understand it in 10 seconds". Later, "It converts better"._
 - **Playbook:** the step by step template to reach a goal, or a part of it, or for upkeep. A goal can use several. _Create the page. Test it with outsiders. Improve conversion._
-- **Session:** one run of a playbook, or of one of its steps. The person's approval is a pause in it. A check by someone else is another session.
+- **Session:** one run of a playbook, or of one of its steps, with 2 to 5 checks. The person's approval is a pause in it. A check by someone else is another session.
 
 **Ask in this order:** which thing? Is it big enough to need a home? What must become true? Do we already know the steps? Then run them.
 
 - **Small thing:** no project. An invoice or a short post needs a playbook and a session. If it grows, open its project then.
 - **Big thing:** its own project. New wishes become new goals in it, never a new project. Live is not the end.
-- **The same small work again and again:** one goal, one playbook, one run each time.
+- **The same small work again and again:** one goal, one playbook, one run each time. File the goal in the project it serves; if none fits, propose one.
 - One fact only: `capture`.
 
-The person says one sentence: look at what exists, then file ONE plan they approve (`from-intent`). Someone other than the one who did the work proves it: data, a separate checker or a person. The person closes the goal. What was learned improves the playbook.
+The person says one sentence: look at what exists, then start it or show ONE plan (`from-intent`). Someone other than the one who did the work proves it: data, a separate checker or a person. The person closes the goal. What was learned improves the playbook.
 
 | Word                | Internal                                  | Answers                                    | Test · e.g. · not                                                                                                                                                                                          |
 | ------------------- | ----------------------------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

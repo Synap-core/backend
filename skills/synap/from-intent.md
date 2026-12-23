@@ -2,7 +2,7 @@
 
 Use this when the user states an **intent** to start or track something that may need structure (a project, domains, kinds, roles, deals-shaped things) — not when they only want to capture a fact into types that already exist (`synap` skill).
 
-This skill does **not** provision Company OS. That is `system/agent-os/skill` (install **domains** from templates). This skill decides **what the graph should be**, asks until that is clear, then loads the specialist skill for each write.
+This skill does **not** provision Company OS. That is `system/agent-os/skill` (install **domains** from templates). This skill decides **what the graph should be**, then loads the specialist skill for each write.
 
 Load: `system/synap/from-intent`.
 
@@ -39,7 +39,7 @@ If a close project exists, **reuse it**. Do not mint a twin. Reuse «Launch the 
 
 **Pending proposals.** If `startHere.pendingReview.count > 0`, check whether one already covers this request: revise it, never file a twin. Mention the rest of the queue in one line, at the end.
 
-4. `synap_start_session` — **name the unit of work before you build it.** Title + goal, nothing else; the session is the room the rest of this happens in, not a form to fill. Every write you make afterwards is attributed to it automatically, so the user can open ONE object and see the whole arc instead of loose proposals with no shared story. Reuse an open session that already covers this intent (`synap_list_sessions`) rather than starting a second one. If the intent is a single fact with no structure behind it, skip the session and use the `synap` skill instead — this whole conductor is the wrong door for that.
+4. `synap_start_session` — **name the unit of work before you build it.** Title, goal and 2 to 5 checks, nothing else; the session is the room the rest of this happens in, not a form to fill. Every write you make afterwards is attributed to it automatically, so the user can open ONE object and see the whole arc instead of loose proposals with no shared story. Reuse an open session that already covers this intent (`synap_list_sessions`) rather than starting a second one. If the intent is a single fact with no structure behind it, skip the session and use the `synap` skill instead — this whole conductor is the wrong door for that.
 
 **Propose its `criteria` — do not grade yourself without them.** Two to five binary, observable statements the person can validate or rewrite ("`list_profiles` returns the `grp-run` kind"), not "the pack is good". They may equally be written by the person; what is not allowed is neither. A session with no criteria leaves you nothing to report against but your own opinion, which is how "85% complete" gets said about work nobody can check. Criteria are declarable at `synap_start_session` (as `outcomes` with `kind: 'fact'`, or the older `criteria`) and upserted later with `synap_update_session` — a session created inside a plan (`synap_capture` `sessions[]`) carries both: give each step its `criteria` with its `expectedOutputs`, and they land when the plan is approved.
 
@@ -56,7 +56,7 @@ Which thing is this about, what state is it in, and what is the next state? Find
 - A bigger thing holds smaller ones (a campaign and its posts): it has its own status and playbook, and each smaller thing keeps its own.
 - Something must become true, once or kept every week: a goal, with 2 to 5 checks, in the project of its thing.
 - Big thing: its own project, named after it (`subjectRef`). New wishes become new goals in it, never a new project.
-- The same small work again and again: one goal, one playbook, one run each time.
+- The same small work again and again: one goal, one playbook, one run each time. File the goal in the project it serves; if none fits, propose one.
 - The thing has no space that is its home: keep it in the project. Do not create a space for it.
 - The person asks for a space that fails the space test (`workspace-design`): make none. Name the space that fits, and say why.
 
@@ -68,7 +68,10 @@ Take the smallest that fits. A role is a hat on **any kind** its `applicableKind
 
 ### 2. Propose ONE plan
 
-Your first reply says, in the person's words: what exists and is reused; what will be made; the goal in one sentence; its 2 to 5 checks and who proves each; the first sessions. File it without asking first: the person approves it there, and that plan is your **one next write**. Never a 7-step sequence, never a twin, never a new space the person did not ask for.
+- **One small thing the person asked for directly:** start it.
+- **A plan that opens a project or a goal, or starts several pieces of work:** show it in a few lines, wait for one yes, then file it.
+
+The lines say, in the person's words: what exists and is reused; what will be made; the goal in one sentence; its 2 to 5 checks and who proves each; the first sessions. That plan is your **one next write**. Read the reply: `proposed` waits for the person, otherwise it is already done. Never a 7-step sequence, never a twin, never a new space the person did not ask for.
 
 #### ONE write may be a whole connected PLAN
 
