@@ -279,7 +279,7 @@ describe("saving a step's name and instruction", () => {
 
   it.each([
     ["CONFLICT", "conflict", "changed since you opened this step"],
-    ["FORBIDDEN", "refused", "You can’t change this process"],
+    ["FORBIDDEN", "refused", "You can’t change this playbook"],
     ["BAD_REQUEST", "failed", "couldn’t be saved"],
   ])(
     "a %s is said plainly and keeps what was typed",

@@ -29,7 +29,7 @@ describe("resolvePrivateObjectLabel (decision D1 placeholder)", () => {
 describe("resolveMembersDecideLabel (decision 2026-09-27 decide gate)", () => {
   it("names who may decide, from the one noun door", () => {
     expect(resolveMembersDecideLabel("focus_session")).toBe(
-      "Job members decide"
+      "Session members decide"
     );
     expect(resolveMembersDecideLabel("focus_session")).toBe(
       `${resolveObjectNoun("focus_session")} members decide`

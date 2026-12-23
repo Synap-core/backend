@@ -177,14 +177,14 @@ const podSwitchWordsEn = {
     "Off, an agent always asks before it creates a playbook, an automation or a space, or turns an automation on. On, your approval rules decide.",
   "internal.label": "Build and tidy inside your company without asking",
   "internal.line":
-    "Your AIs change automations, processes, cells, pages, rules and skills, and archive records, each listed with Undo. Purging, deleting for good and anything sent outside always ask.",
+    "Your AIs change automations, playbooks, cells, pages, rules and skills, and archive records, each listed with Undo. Purging, deleting for good and anything sent outside always ask.",
   "mode.label": "How your AIs work",
   "mode.optimistic.label": "Optimistic",
   "mode.optimistic.line":
     "Your AIs do the work inside your company without asking, each change listed with Undo. Sending anything outside, purging, deleting for good, members, keys and connections always ask you first.",
   "mode.careful.label": "Careful",
   "mode.careful.line":
-    "Your AIs create and edit records without asking. Kinds, automations, processes, rules, skills and archiving ask you first.",
+    "Your AIs create and edit records without asking. Kinds, automations, playbooks, rules, skills and archiving ask you first.",
   "mode.custom.label": "Custom",
   "mode.custom.line":
     "Your switches under Advanced differ from both modes. Pick one to reset them.",
@@ -229,14 +229,14 @@ const podSwitchWordsFr: Catalog<typeof podSwitchWordsEn> = {
     "Désactivé, une IA demande toujours avant de créer un playbook, une automatisation ou un espace, ou d’activer une automatisation. Activé, vos règles d’approbation décident.",
   "internal.label": "Construire et ranger dans votre entreprise sans demander",
   "internal.line":
-    "Elles modifient automatisations, processus, cellules, pages, règles et compétences, et archivent des éléments, chaque fois avec Annuler. Purger, supprimer définitivement et tout ce qui part à l’extérieur demande toujours.",
+    "Elles modifient automatisations, playbooks, cellules, pages, règles et compétences, et archivent des éléments, chaque fois avec Annuler. Purger, supprimer définitivement et tout ce qui part à l’extérieur demande toujours.",
   "mode.label": "Comment vos IA travaillent",
   "mode.optimistic.label": "Optimiste",
   "mode.optimistic.line":
     "Les IA font le travail dans votre entreprise sans demander, chaque modification avec Annuler. Envoyer quoi que ce soit à l’extérieur, purger, supprimer définitivement, les membres, les clés et les connexions vous demandent toujours d’abord.",
   "mode.careful.label": "Prudent",
   "mode.careful.line":
-    "Les IA créent et modifient des éléments sans demander. Types, automatisations, processus, règles, compétences et archivage vous demandent d’abord.",
+    "Les IA créent et modifient des éléments sans demander. Types, automatisations, playbooks, règles, compétences et archivage vous demandent d’abord.",
   "mode.custom.label": "Personnalisé",
   "mode.custom.line":
     "Vos réglages avancés ne correspondent à aucun des deux modes. Choisissez-en un pour les réinitialiser.",

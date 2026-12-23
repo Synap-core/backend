@@ -171,7 +171,7 @@ describe("the tab at rest", () => {
     expect(toggles()[0].checked).toBe(true);
     expect(toggles()[0].getAttribute("aria-label")).toBe("Live shows");
     expect(text()).toContain(
-      "2 types · 1 view · 2 processes · 1 automation · 1 home block"
+      "2 types · 1 view · 2 playbooks · 1 automation · 1 home block"
     );
     expect(text()).not.toContain("Concert");
 
@@ -251,9 +251,9 @@ describe("switching off asks first", () => {
     );
     // Only what runs now is paused; the rest is named apart.
     expect(said).toContain(
-      `${en["part.pauses"]}1 process: Book a venue1 automation: Remind the crew`
+      `${en["part.pauses"]}1 playbook: Book a venue1 automation: Remind the crew`
     );
-    expect(said).toContain(`${en["part.idle"]}1 process: Old checklist`);
+    expect(said).toContain(`${en["part.idle"]}1 playbook: Old checklist`);
     expect(said).toContain("12 records and their links stay.");
     expect(said).toContain("2 open sessions continue.");
     expect(said).toContain("Tour kit (in Touring)");
@@ -284,13 +284,13 @@ describe("switching off asks first", () => {
         unseen: { views: 2, processes: 1, automations: 0 },
       },
     });
-    expect(text()).toContain("3 views · 3 processes · 1 automation");
+    expect(text()).toContain("3 views · 3 playbooks · 1 automation");
     await press(toggles()[0]);
     const said = dialog()?.textContent ?? "";
     expect(said).toContain("3 views: Tour calendar and 2 more");
     // Whether it runs now is not known: never said to be paused for sure.
-    expect(said).toContain(`${en["part.pauses"]}1 process: Book a venue`);
-    expect(said).toContain(`${en["part.unseen"]}1 process`);
+    expect(said).toContain(`${en["part.pauses"]}1 playbook: Book a venue`);
+    expect(said).toContain(`${en["part.unseen"]}1 playbook`);
   });
 
   it("Cancel sends nothing and leaves it on", async () => {

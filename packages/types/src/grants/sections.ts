@@ -111,7 +111,7 @@ export const GRANT_SUBJECT_DESCRIPTIONS: Readonly<Record<string, string>> = {
   project: "Projects and what is filed into them",
   session: "Focus sessions, their outputs and progress",
   proposal: "Changes waiting for review",
-  playbook: "Reusable step-by-step processes",
+  playbook: "Reusable step-by-step playbooks",
   automation: "Automations that run when something happens",
   channel: "Conversations and their messages",
   event: "What happened: commits, builds, observations",

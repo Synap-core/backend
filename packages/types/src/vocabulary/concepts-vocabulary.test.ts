@@ -51,31 +51,31 @@ describe("concept vocabulary — Pack", () => {
 });
 
 describe("resolveTemplateNoun — derived from scope, never declared", () => {
-  it("a project-scoped playbook is a Goal process (D1)", () => {
-    expect(resolveTemplateNoun("project")).toBe("Goal process");
+  it("a project-scoped playbook is a Goal playbook (founder, 23 Dec 2026)", () => {
+    expect(resolveTemplateNoun("project")).toBe("Goal playbook");
     expect(resolveTemplateNoun("project", { plural: true })).toBe(
-      "Goal processes"
+      "Goal playbooks"
     );
   });
 
-  it("a session-scoped playbook is a Process (D1)", () => {
-    expect(resolveTemplateNoun("session")).toBe("Process");
-    expect(resolveTemplateNoun("session", { plural: true })).toBe("Processes");
+  it("a session-scoped playbook is a Playbook", () => {
+    expect(resolveTemplateNoun("session")).toBe("Playbook");
+    expect(resolveTemplateNoun("session", { plural: true })).toBe("Playbooks");
   });
 
   it("a missing scope reads as session, as the schema does (NULL = session)", () => {
-    expect(resolveTemplateNoun(null)).toBe("Process");
-    expect(resolveTemplateNoun(undefined)).toBe("Process");
+    expect(resolveTemplateNoun(null)).toBe("Playbook");
+    expect(resolveTemplateNoun(undefined)).toBe("Playbook");
   });
 });
 
 // ── W5 naming pass (founder D1/D2): the retired words resolve to the glossary's ──
 
 describe("concept vocabulary — Process, Rule, Tools (W5, D1)", () => {
-  it("a playbook is a Process to the user (founder D1, 16 Nov 2026)", () => {
-    expect(resolveObjectNoun("playbook")).toBe("Process");
-    expect(resolveObjectNounPlural("playbooks")).toBe("Processes");
-    expect(resolveObjectNoun("playbook", "fr")).toBe("Processus");
+  it("a playbook is a Playbook to the user (founder, 23 Dec 2026; it was Process, D1)", () => {
+    expect(resolveObjectNoun("playbook")).toBe("Playbook");
+    expect(resolveObjectNounPlural("playbooks")).toBe("Playbooks");
+    expect(resolveObjectNoun("playbook", "fr")).toBe("Playbook");
     // "Template" now names only a package (a space template, a market package).
     expect(resolveObjectNoun("playbook")).not.toBe(resolvePackageNoun(1));
   });
@@ -218,8 +218,8 @@ describe("concept vocabulary — nouns of making and connecting (D3)", () => {
     expect(resolveObjectNoun("workspace")).not.toBe(resolveObjectNoun("app"));
   });
 
-  it("Template names only the space package; a playbook is a Process (N6, D1)", () => {
-    expect(resolveObjectNoun("playbook")).toBe("Process");
+  it("Template names only the space package; a playbook is a Playbook (N6, 23 Dec 2026)", () => {
+    expect(resolveObjectNoun("playbook")).toBe("Playbook");
     expect(resolveTemplateNoun("space")).toBe("Space template");
     expect(resolveTemplateNoun("space", { plural: true })).toBe(
       "Space templates"
@@ -230,9 +230,9 @@ describe("concept vocabulary — nouns of making and connecting (D3)", () => {
     expect(resolveTemplateNoun("space", { plural: true, locale: "fr" })).toBe(
       "Modèles d’espace"
     );
-    // A playbook's two scopes are processes (D1).
-    expect(resolveTemplateNoun("session")).toBe("Process");
-    expect(resolveTemplateNoun("project")).toBe("Goal process");
+    // A playbook's two scopes are playbooks.
+    expect(resolveTemplateNoun("session")).toBe("Playbook");
+    expect(resolveTemplateNoun("project")).toBe("Goal playbook");
   });
 
   it("an account link is an Account, through every spelling (N8)", () => {

@@ -12,7 +12,7 @@
  *                         a record changed,
  *
  * It draws and counts ONLY automations (founder, 18 Dec 2026: "Automations
- * only + one line"): "A process run" holds the processes an automation
+ * only + one line"): "A playbook run" holds the processes an automation
  * starts, and the processes a person starts with no automation in between
  * are one counted line under the river (`personStarted`), a door to the
  * Processes page, never a box or a band.
@@ -540,7 +540,7 @@ const BOX_WORDS: Record<Locale, Record<string, Words>> = {
     },
     "1:agent": {
       name: "Hands to a named agent",
-      sub: "Starts a process one agent runs",
+      sub: "Starts a playbook one agent runs",
     },
     "2:written": {
       name: "A report or summary",
@@ -560,7 +560,7 @@ const BOX_WORDS: Record<Locale, Record<string, Words>> = {
       sub: "What an outside service sent, or a post it published",
     },
     "2:process": {
-      name: "A process run",
+      name: "A playbook run",
       sub: "A session of the started playbook",
     },
     "2:nothing": { name: "Nothing yet", sub: "An empty flow" },
@@ -598,7 +598,7 @@ const BOX_WORDS: Record<Locale, Record<string, Words>> = {
     },
     "1:agent": {
       name: "Confie à un agent nommé",
-      sub: "Lance un processus qu’un agent mène",
+      sub: "Lance un playbook qu’un agent mène",
     },
     "2:written": {
       name: "Un rapport ou un résumé",
@@ -618,7 +618,7 @@ const BOX_WORDS: Record<Locale, Record<string, Words>> = {
       sub: "Ce qu’un service extérieur a envoyé, ou un post publié",
     },
     "2:process": {
-      name: "Un processus lancé",
+      name: "Un playbook lancé",
       sub: "Une session du playbook lancé",
     },
     "2:nothing": { name: "Rien encore", sub: "Un flux vide" },

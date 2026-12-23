@@ -212,10 +212,10 @@ export const vocabularySentencesEn = {
   // `resolveNextRungOfferLabel`: a trust offer that reaches every space.
   "vocabulary.offer.everySpace": "{offer} in every space",
   // `resolveTemplateNoun`: a template's noun, derived from its scope.
-  "vocabulary.templateNoun.goal.one": "Goal process",
-  "vocabulary.templateNoun.goal.other": "Goal processes",
-  "vocabulary.templateNoun.work.one": "Process",
-  "vocabulary.templateNoun.work.other": "Processes",
+  "vocabulary.templateNoun.goal.one": "Goal playbook",
+  "vocabulary.templateNoun.goal.other": "Goal playbooks",
+  "vocabulary.templateNoun.work.one": "Playbook",
+  "vocabulary.templateNoun.work.other": "Playbooks",
   "vocabulary.templateNoun.space.one": "Space template",
   "vocabulary.templateNoun.space.other": "Space templates",
   // `resolvePackageNoun`: what installs, named by what it holds (founder,
@@ -233,7 +233,7 @@ export const vocabularySentencesEn = {
   // humanized token, counted with English plural rules.
   "vocabulary.needsYou.count.uncurated":
     "{n, plural, one {# {noun}} other {# {nouns}}}",
-  // `resolveProcessHealthLabel` / `resolveProcessHealthReason`: a process
+  // `resolveProcessHealthLabel` / `resolveProcessHealthReason`: a playbook
   // health's words, keyed by its reason code (`PROCESS_HEALTH_REASONS`,
   // `@synap-core/types/processes`). `waiting_on_you`'s label is the status
   // label door's (`status.waiting_on_you`), so it has no row here.
@@ -277,11 +277,11 @@ export const vocabularySentencesEn = {
   "vocabulary.processHealth.not_enough_activity.label": "Status unknown",
   "vocabulary.processHealth.not_enough_activity.reason":
     "There is not enough loaded activity to determine current health.",
-  // `resolveJobsStartedHereLabel`: a job's folded child jobs on its Activity
-  // line (plan 5207fbb6: a child job is drawn as a fork, never named a
-  // "branch"), counted with the Job word.
+  // `resolveJobsStartedHereLabel`: a session's folded child sessions on its
+  // Activity line (plan 5207fbb6: a child session is drawn as a fork, never
+  // named a "branch"), counted with the Session word.
   "vocabulary.job.startedHere":
-    "{n, plural, one {# job started from here} other {# jobs started from here}}",
+    "{n, plural, one {# session started from here} other {# sessions started from here}}",
   // `resolveAccessLevelLabel`: how much a holder may do in one area of the
   // pod (Access in pod admin P1, founder 29 Nov 2026: one set of words on
   // every access screen). Full = changing, deleting and approving there.

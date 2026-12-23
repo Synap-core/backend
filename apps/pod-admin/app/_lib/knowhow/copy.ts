@@ -16,7 +16,7 @@ export const en = {
   title: "Know-how",
   description:
     "Skills when the work calls for them, rules every time, personalities any agent can take on.",
-  processes: "Processes live in Engine",
+  processes: "Playbooks live in Engine",
   new: "New",
   "new.aria": "Add to Know-how",
   "new.skill": "Skill",
@@ -226,7 +226,7 @@ export const fr: Catalog<typeof en> = {
   title: "Savoir-faire",
   description:
     "Les compétences quand le travail en a besoin, les règles à chaque fois, les personnalités que tout agent peut adopter.",
-  processes: "Les processus sont dans Moteur",
+  processes: "Les playbooks sont dans Moteur",
   new: "Nouveau",
   "new.aria": "Ajouter au savoir-faire",
   "new.skill": "Compétence",

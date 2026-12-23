@@ -71,8 +71,8 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "kind.track.other": "Objectifs",
   "kind.stage.one": "Étape",
   "kind.stage.other": "Étapes",
-  "kind.session.one": "Travail",
-  "kind.session.other": "Travaux",
+  "kind.session.one": "Session",
+  "kind.session.other": "Sessions",
   "kind.workspace.one": "Espace",
   "kind.workspace.other": "Espaces",
   "kind.skill.one": "Outil",
@@ -83,8 +83,8 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "kind.personality.other": "Personnalités",
   "kind.automation.one": "Automatisation",
   "kind.automation.other": "Automatisations",
-  "kind.playbook.one": "Processus",
-  "kind.playbook.other": "Processus",
+  "kind.playbook.one": "Playbook",
+  "kind.playbook.other": "Playbooks",
   "kind.capability.one": "Outil",
   "kind.capability.other": "Outils",
   "kind.command.one": "Commande",
@@ -952,10 +952,10 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "vocabulary.runner.needs_answer.named": "Attend la réponse de {name}",
   "vocabulary.runner.needs_answer.unnamed": "Attend une réponse",
   "vocabulary.offer.everySpace": "{offer} dans tous les espaces",
-  "vocabulary.templateNoun.goal.one": "Processus d’objectif",
-  "vocabulary.templateNoun.goal.other": "Processus d’objectif",
-  "vocabulary.templateNoun.work.one": "Processus",
-  "vocabulary.templateNoun.work.other": "Processus",
+  "vocabulary.templateNoun.goal.one": "Playbook d’objectif",
+  "vocabulary.templateNoun.goal.other": "Playbooks d’objectif",
+  "vocabulary.templateNoun.work.one": "Playbook",
+  "vocabulary.templateNoun.work.other": "Playbooks",
   "vocabulary.templateNoun.space.one": "Modèle d’espace",
   "vocabulary.templateNoun.space.other": "Modèles d’espace",
   "vocabulary.packageNoun.template.one": "Modèle",
@@ -966,7 +966,7 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
     "Ajouter des packs et des modèles à votre pod",
   "vocabulary.needsYou.count.uncurated":
     "{n, plural, one {# {noun}} many {# de {nouns}} other {# {nouns}}}",
-  // ── Process health: `vocabulary.processHealth.<code>.label|reason` ──
+  // ── Playbook health: `vocabulary.processHealth.<code>.label|reason` ──
   "vocabulary.processHealth.config_invalid.label": "Erreur de configuration",
   "vocabulary.processHealth.config_invalid.reason":
     "La définition enregistrée est invalide ou ne peut pas être activée.",
@@ -1008,7 +1008,7 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "vocabulary.processHealth.not_enough_activity.reason":
     "Il n’y a pas assez d’activité chargée pour déterminer l’état actuel.",
   "vocabulary.job.startedHere":
-    "{n, plural, one {# travail lancé d’ici} many {# de travaux lancés d’ici} other {# travaux lancés d’ici}}",
+    "{n, plural, one {# session lancée d’ici} many {# de sessions lancées d’ici} other {# sessions lancées d’ici}}",
   "vocabulary.accessLevel.none": "Aucun",
   "vocabulary.accessLevel.see": "Voir",
   "vocabulary.accessLevel.change": "Modifier",
@@ -1097,7 +1097,7 @@ export const vocabularyFrNouns: Readonly<Record<NounSlug, FrenchNounGrammar>> =
     project: { gender: "m", elides: false },
     track: { gender: "m", elides: true },
     stage: { gender: "f", elides: true },
-    session: { gender: "m", elides: false },
+    session: { gender: "f", elides: false },
     workspace: { gender: "m", elides: true },
     skill: { gender: "m", elides: true },
     instruction_skill: { gender: "f", elides: false },

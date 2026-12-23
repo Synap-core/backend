@@ -71,6 +71,11 @@ const ALIGNED: Record<string, string> = {
   Cell: "cell",
   View: "view",
   "Connected app": "application",
+  // Founder, 23 Dec 2026: a run of work is a Session (it replaced G1's "Job"),
+  // a method a Playbook (it replaced D1's "Process"); the kind tokens are the
+  // same words, so the glossary and the registry agree.
+  Session: "session",
+  Playbook: "playbook",
 };
 /**
  * The word is the vocabulary's backend-only NOUN for a token no registry kind
@@ -121,10 +126,6 @@ const WORK_KIND: Record<string, string> = {
 };
 /** No registry row carries this word, and why. */
 const NO_ROW: Record<string, string> = {
-  // D1 (founder, 2026-11-16): a playbook is a Process ("Template" now names
-  // only a space template).
-  Process: "derived — resolveTemplateNoun(scope), checked below",
-  Work: "no noun by design; the action is 'Start work'",
   Approvals: "governance rules are not an object kind in the registry",
   "To review":
     "list-header COPY over the `proposal` kind (vocabulary.md: copy is not vocabulary)",
@@ -211,7 +212,7 @@ describe("tripwire: concepts.md is classified against the vocabulary", () => {
     }
   });
 
-  it("the process nouns the glossary names are the vocabulary's", () => {
+  it("the playbook nouns the glossary names are the vocabulary's", () => {
     const text = readFileSync(CONCEPTS, "utf8").toLowerCase();
     for (const scope of ["session", "project"] as const) {
       expect(text).toContain(resolveTemplateNoun(scope).toLowerCase());

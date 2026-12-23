@@ -76,7 +76,7 @@ describe("draftProcessForKind", () => {
     });
     expect(arg.plan.playbooks).toEqual([
       expect.objectContaining({
-        name: "Goal process",
+        name: "Goal playbook",
         status: "draft",
         subjectProfile: {
           profileSlug: "track",

@@ -19,8 +19,8 @@
  *                  (`./next-steps.ts`).
  *
  * User words come from `@synap-core/types/vocabulary`, never from here: a
- * request is the `proposal` noun ("Request"), a child job is a Job, folded as
- * `resolveJobsStartedHereLabel(n)` ("3 jobs started from here").
+ * request is the `proposal` noun ("Request"), a child session is a Session, folded as
+ * `resolveJobsStartedHereLabel(n)` ("3 sessions started from here").
  */
 
 export * from "./requests.js";

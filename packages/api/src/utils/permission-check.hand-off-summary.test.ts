@@ -16,7 +16,7 @@ describe("buildProposalSummary — handing a session to an agent", () => {
         addAgentId: "a",
         agentName: "Claude Code devbox",
       })
-    ).toBe('Hand job "Fix the worker" to Claude Code devbox');
+    ).toBe('Hand session "Fix the worker" to Claude Code devbox');
   });
 
   it("an unnamed agent still reads as a hand-off", () => {
@@ -27,7 +27,7 @@ describe("buildProposalSummary — handing a session to an agent", () => {
         addAgentId: "a",
         agentName: null,
       })
-    ).toBe("Hand a job to another agent");
+    ).toBe("Hand a session to another agent");
   });
 
   it("its other half (`remove_agent`) names who is taken off", () => {
@@ -38,7 +38,7 @@ describe("buildProposalSummary — handing a session to an agent", () => {
         removeAgentId: "a",
         agentName: "Claude Code devbox",
       })
-    ).toBe('Take Claude Code devbox off job "Fix the worker"');
+    ).toBe('Take Claude Code devbox off session "Fix the worker"');
   });
 
   it("a REASSIGN (one hand-off carrying the removal) names both agents, never reads as a removal", () => {
@@ -51,7 +51,9 @@ describe("buildProposalSummary — handing a session to an agent", () => {
         removeAgentId: "b",
         removedAgentName: "Claude Code devbox",
       })
-    ).toBe('Hand job "Fix the worker" to Codex in place of Claude Code devbox');
+    ).toBe(
+      'Hand session "Fix the worker" to Codex in place of Claude Code devbox'
+    );
     // CONTROL: a removal filed under the hand-off door before it had its own
     // (no `addAgentId`) still reads as a removal.
     expect(
@@ -61,7 +63,7 @@ describe("buildProposalSummary — handing a session to an agent", () => {
         removeAgentId: "b",
         agentName: "Claude Code devbox",
       })
-    ).toBe('Take Claude Code devbox off job "Fix the worker"');
+    ).toBe('Take Claude Code devbox off session "Fix the worker"');
   });
 
   it("a hand that names a role says it: the role travels with the hand-off", () => {
@@ -73,7 +75,7 @@ describe("buildProposalSummary — handing a session to an agent", () => {
         agentName: "Claude Code devbox",
         handedRole: { slug: "reviewer", label: "Reviewer" },
       })
-    ).toBe('Hand job "Fix the worker" to Claude Code devbox as Reviewer');
+    ).toBe('Hand session "Fix the worker" to Claude Code devbox as Reviewer');
   });
 
   it("a proposed start that hands its agents a role says it too", () => {
@@ -83,7 +85,7 @@ describe("buildProposalSummary — handing a session to an agent", () => {
         agentIds: ["a"],
         handedRole: { slug: "reviewer", label: "Reviewer" },
       })
-    ).toBe('Start job "Review the change", its agents handed as Reviewer');
+    ).toBe('Start session "Review the change", its agents handed as Reviewer');
   });
 
   it("control: a start with no role reads as before", () => {
@@ -92,6 +94,6 @@ describe("buildProposalSummary — handing a session to an agent", () => {
         goal: "Review the change",
         agentIds: ["a"],
       })
-    ).toBe('Start job "Review the change"');
+    ).toBe('Start session "Review the change"');
   });
 });

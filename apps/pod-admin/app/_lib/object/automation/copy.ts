@@ -17,7 +17,8 @@ export const en = {
   "sentence.then": "Then",
   "sentence.thenNone": "Nothing the sentence can show.",
   "sentence.change": "Change: {what}",
-  "sentence.startOf": "This is how {process} starts. Change it on the process.",
+  "sentence.startOf":
+    "This is how {process} starts. Change it on the playbook.",
   "sentence.startOfDoor": "Open {process}",
   "start.name": "{when}: start {process}",
   "start.mark": "Starts {process}",
@@ -31,9 +32,9 @@ export const en = {
   "outline.nothing": "Nothing",
   "outline.again": "Goes on to “{step}”",
   "step.processGone":
-    "{verb} a process that no longer exists or that you can’t open",
-  "step.processUnread": "{verb} a process (its name couldn’t be read)",
-  "step.processLoading": "{verb} a process",
+    "{verb} a playbook that no longer exists or that you can’t open",
+  "step.processUnread": "{verb} a playbook (its name couldn’t be read)",
+  "step.processLoading": "{verb} a playbook",
   "partial.open": "Open the map",
   "edit.save": "Save",
   "edit.cancel": "Cancel",
@@ -70,16 +71,17 @@ export const en = {
   "focus.stoppedHint": "Fix what made it fail, then turn it back on.",
   "focus.latestFailed": "The latest run failed",
   "focus.noReason": "The run left no reason.",
-  "reason.childCause": "The process it started failed: {cause}",
+  "reason.childCause": "The playbook it started failed: {cause}",
   "reason.childNoCause":
-    "The process it started failed without saying why. Open the run to see what it did.",
+    "The playbook it started failed without saying why. Open the run to see what it did.",
   "reason.childrenCause":
-    "{failed} of the {total} processes it started failed. The first: {cause}",
+    "{failed} of the {total} playbooks it started failed. The first: {cause}",
   "reason.childrenNoCause":
-    "{failed} of the {total} processes it started failed without saying why.",
-  "reason.budgetCause": "The process it started stopped at its budget: {cause}",
+    "{failed} of the {total} playbooks it started failed without saying why.",
+  "reason.budgetCause":
+    "The playbook it started stopped at its budget: {cause}",
   "reason.budgetNoCause":
-    "The process it started stopped at its budget before finishing.",
+    "The playbook it started stopped at its budget before finishing.",
   "focus.failsOften": "Fails often",
   "focus.silent": "Quiet for longer than usual",
   "focus.silentHint":
@@ -106,7 +108,7 @@ export const fr: Catalog<typeof en> = {
   "sentence.thenNone": "Rien que la phrase puisse montrer.",
   "sentence.change": "Modifier : {what}",
   "sentence.startOf":
-    "C’est ainsi que {process} démarre. Modifiez-le sur le processus.",
+    "C’est ainsi que {process} démarre. Modifiez-le sur le playbook.",
   "sentence.startOfDoor": "Ouvrir {process}",
   "start.name": "{when} : lancer {process}",
   "start.mark": "Lance {process}",
@@ -120,9 +122,9 @@ export const fr: Catalog<typeof en> = {
   "outline.nothing": "Rien",
   "outline.again": "Continue avec « {step} »",
   "step.processGone":
-    "{verb} un processus qui n’existe plus ou que vous ne pouvez pas ouvrir",
-  "step.processUnread": "{verb} un processus (son nom n’a pas pu être lu)",
-  "step.processLoading": "{verb} un processus",
+    "{verb} un playbook qui n’existe plus ou que vous ne pouvez pas ouvrir",
+  "step.processUnread": "{verb} un playbook (son nom n’a pas pu être lu)",
+  "step.processLoading": "{verb} un playbook",
   "partial.open": "Ouvrir la carte",
   "edit.save": "Enregistrer",
   "edit.cancel": "Annuler",
@@ -162,17 +164,17 @@ export const fr: Catalog<typeof en> = {
   "focus.stoppedHint": "Corrigez ce qui l’a fait échouer, puis réactivez-la.",
   "focus.latestFailed": "La dernière exécution a échoué",
   "focus.noReason": "L’exécution n’a laissé aucune raison.",
-  "reason.childCause": "Le processus qu’elle a lancé a échoué : {cause}",
+  "reason.childCause": "Le playbook qu’elle a lancé a échoué : {cause}",
   "reason.childNoCause":
-    "Le processus qu’elle a lancé a échoué sans dire pourquoi. Ouvrez l’exécution pour voir ce qu’il a fait.",
+    "Le playbook qu’elle a lancé a échoué sans dire pourquoi. Ouvrez l’exécution pour voir ce qu’il a fait.",
   "reason.childrenCause":
-    "{failed} des {total} processus qu’elle a lancés ont échoué. Le premier : {cause}",
+    "{failed} des {total} playbooks qu’elle a lancés ont échoué. Le premier : {cause}",
   "reason.childrenNoCause":
-    "{failed} des {total} processus qu’elle a lancés ont échoué sans dire pourquoi.",
+    "{failed} des {total} playbooks qu’elle a lancés ont échoué sans dire pourquoi.",
   "reason.budgetCause":
-    "Le processus qu’elle a lancé s’est arrêté à son budget : {cause}",
+    "Le playbook qu’elle a lancé s’est arrêté à son budget : {cause}",
   "reason.budgetNoCause":
-    "Le processus qu’elle a lancé s’est arrêté à son budget avant de finir.",
+    "Le playbook qu’elle a lancé s’est arrêté à son budget avant de finir.",
   "focus.failsOften": "Échoue souvent",
   "focus.silent": "Silencieuse plus longtemps que d’habitude",
   "focus.silentHint":

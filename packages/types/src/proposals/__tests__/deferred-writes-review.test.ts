@@ -76,7 +76,7 @@ describe("deriveDeferredWritesReview", () => {
     expect(review.rows.map((r) => r.title)).toEqual([
       'Create Task "Ship v2"',
       "Create Note",
-      'Create Job "Draft the launch post"',
+      'Create Session "Draft the launch post"',
       'Update Task "Ship v3"',
     ]);
   });

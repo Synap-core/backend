@@ -153,12 +153,12 @@ export const NAV_PAGES = [
     audience: "member",
   },
   {
-    // A process is a playbook seen whole: its steps, needs, automations
-    // and who may run it (plan 0adf8352 W4, founder D1: "Process"
+    // A playbook seen whole: its steps, needs, automations
+    // and who may run it (plan 0adf8352 W4, founder D1, then 23 Dec 2026: "Playbook"
     // replaces "Template"). Its runs are worked on the desktop (D4).
     id: "processes",
     href: "/processes",
-    label: "Processes",
+    label: "Playbooks",
     icon: "Workflow",
     kind: "playbook",
     legacy: [

@@ -376,15 +376,18 @@ const OBJECT_KIND_ROWS = {
     label: "Step",
     labelPlural: "Steps",
   },
-  // Founder G1 (2026-10-30): a person's unit of work is a "Job" ("Travail");
-  // `session` stays the kind token, table, API param and MCP tool stem.
+  // The user word is "Session" ("Session", feminine in French; founder, 23 Dec
+  // 2026, replacing "Job"); `session` is also the kind token, table, API param
+  // and MCP tool stem.
   session: {
     kind: "session",
     category: "session",
     icon: "Rss",
     color: ID(11),
-    label: "Job",
-    labelPlural: "Jobs",
+    label: "Session",
+    labelPlural: "Sessions",
+    // Stored text filed before 23 Dec 2026 says "Job" (founder G1, 30 Oct 2026).
+    formerLabels: ["Job", "Jobs"],
   },
   workspace: {
     kind: "workspace",
@@ -456,27 +459,26 @@ const OBJECT_KIND_ROWS = {
     labelPlural: "Automations",
     glyph: "⚡",
   },
-  // The user word is "Process" (founder D1, 16 Nov 2026, Process wave plan
-  // 0adf8352; it replaced "Template", concepts.md D2 of 31 Oct). "Template"
-  // now names only the space package (`resolvePackageNoun`, "Space template").
-  // A goal's method says WHICH process through `resolveTemplateNoun(scope)`
-  // ("Goal process").
+  // The user word is "Playbook" (founder, 23 Dec 2026, replacing "Process",
+  // D1 of 16 Nov 2026). "Template" now names only the space package
+  // (`resolvePackageNoun`, "Space template"). A goal's method says WHICH
+  // playbook through `resolveTemplateNoun(scope)` ("Goal playbook").
   playbook: {
     kind: "playbook",
     category: "playbook",
     icon: "BookOpen",
     color: ID(8),
-    label: "Process",
-    labelPlural: "Processes",
+    label: "Playbook",
+    labelPlural: "Playbooks",
     // Stored summaries filed before D1 say "Template" ("Update Template"),
-    // "Work/Goal template", or the older "Playbook".
+    // "Work/Goal template"; those filed between D1 and 23 Dec 2026 say "Process".
     formerLabels: [
       "Template",
       "Templates",
       "Work template",
       "Goal template",
-      "Playbook",
-      "Playbooks",
+      "Process",
+      "Processes",
     ],
   },
   // Concept glossary (`skills/synap/concepts.md` → Tools, founder D2): skill,
@@ -544,7 +546,7 @@ const OBJECT_KIND_ROWS = {
 
   // ── Graph-only kinds ──
   // `source`, `participant` and `run` are returned by `getObjectGraph`
-  // (`GRAPH_KINDS`) and by the Processes queue, but had no identity entry, so
+  // (`GRAPH_KINDS`) and by the Playbooks queue, but had no identity entry, so
   // every surface that showed them either fell back to the neutral `Box` or
   // kept its own hand-written glyph/label map beside the registry. Registered
   // here so there is one answer.
@@ -1082,12 +1084,12 @@ export const resolveObjectLabel = (
  * The user noun for a playbook or a space template, DERIVED from what it is —
  * never a field the author declares (`skills/synap/concepts.md`).
  *
- * A playbook is a "Process" (founder D1, 16 Nov 2026, Process wave plan
- * 0adf8352: it replaced "Work template" / "Goal template"). Its `scope`
- * qualifies it: `"project"` is a method a project runs over weeks as a goal
- * → "Goal process" (starting a goal from it COPIES its steps and params into
+ * A playbook is a "Playbook" (founder, 23 Dec 2026, replacing "Process", D1
+ * of 16 Nov 2026, which replaced "Work template" / "Goal template"). Its
+ * `scope` qualifies it: `"project"` is a method a project runs over weeks as a
+ * goal → "Goal playbook" (starting a goal from it COPIES its steps and params into
  * the goal, `buildTrackSnapshot`); `"session"` (the playbook default) is one
- * sitting of work → "Process". A missing scope reads as session because the
+ * sitting of work → "Playbook". A missing scope reads as session because the
  * schema says so (`playbooks.scope`: "NULL reads as session"), not as a guess
  * about the row. `"space"` names a space template (the New space dialog's, a
  * `workspace` package): "Template" now names only that package (founder D3,

@@ -1,7 +1,7 @@
 /**
  * The one object a proposal draws, read as that object (founder, 29 Nov 2026):
  * a surface create as the document it makes, never its request's plumbing
- * ("Body: document", "Spec: Content, Workspace ID", "Anchor: Job"); an
+ * ("Body: document", "Spec: Content, Workspace ID", "Anchor: Session"); an
  * automation archive without the field that names the automation again.
  */
 import { describe, expect, it } from "vitest";

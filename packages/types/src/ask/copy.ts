@@ -7,7 +7,7 @@
  *
  * `{job}` and `{step}` are the vocabulary's nouns for a session and a stage
  * in the same locale (`resolveObjectNoun`), lower-cased for a sentence. The
- * French articles agree with today's nouns ("le travail", "la prochaine
+ * French articles agree with today's nouns ("la session", "la prochaine
  * étape"): a new French noun re-reads these four messages.
  */
 import { ambientCatalogLocale } from "../i18n/ambient.js";
@@ -56,8 +56,8 @@ export const en = {
   "ask.provideAddSecretInApp":
     "New secrets are added in the Synap app, never typed here.",
   // The cap said as a cap, "up to" (review S11), as the option says it. The
-  // noun is the vocabulary's ({job}): the card face never says "session"
-  // (founder G1, `card-words.test.ts`).
+  // noun is the vocabulary's ({job}), never a literal
+  // (`card-words.test.ts`).
   "ask.provideGrantNote":
     "{agent} can read it for up to {minutes, plural, one {# minute} other {# minutes}}, in this {job} only.",
   "ask.provideGrantOnceNote":
@@ -217,9 +217,9 @@ export const fr: Catalog<typeof en> = {
   "ask.provideAddSecretInApp":
     "Les nouveaux secrets s’ajoutent dans l’app Synap, jamais saisis ici.",
   "ask.provideGrantNote":
-    "{agent} peut le lire jusqu’à {minutes, plural, one {# minute} other {# minutes}}, dans ce {job} seulement.",
+    "{agent} peut le lire jusqu’à {minutes, plural, one {# minute} other {# minutes}}, dans cette {job} seulement.",
   "ask.provideGrantOnceNote":
-    "{agent} peut le lire une fois, dans les {minutes, plural, one {# minute} other {# minutes}}, dans ce {job} seulement.",
+    "{agent} peut le lire une fois, dans les {minutes, plural, one {# minute} other {# minutes}}, dans cette {job} seulement.",
   "ask.provideStandingGrantNote":
     "{agent} peut déjà lire ce secret, jusqu’à ce que vous le repreniez. Rien de nouveau n’est accordé.",
   "ask.provideNoPurpose": "L’agent n’a pas dit à quoi il sert.",
@@ -246,7 +246,7 @@ export const fr: Catalog<typeof en> = {
   "ask.relayConfirmedReceipt": "Confirmé · {heading}",
   "ask.relayRejectedReceipt": "Non enregistré · la question vous revient",
   "ask.withdrawn": "{noted, select, yes {Retirée · {note}} other {Retirée}}",
-  "ask.closedSessionEnded": "Close · le {job} est terminé",
+  "ask.closedSessionEnded": "Close · la {job} est terminée",
   "ask.quoted": "« {words} »",
   "ask.askedAgo": "Demandé il y a {span}",
   "ask.addNote": "Ajouter une note",
@@ -256,12 +256,12 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {Autre option (#)} other {Autres options (#)}}",
   "ask.notNow": "Pas maintenant",
   "ask.cause.decision": "D’une décision proposée",
-  "ask.cause.gate": "Avant la prochaine {step} du {job}",
+  "ask.cause.gate": "Avant la prochaine {step} de la {job}",
   "ask.cause.run": "De l’exécution",
   "ask.cause.external_approval": "De l’exécution de l’agent externe",
   "ask.cause.param": "Des entrées du playbook",
-  "ask.cause.criterion": "Des vérifications du {job}",
-  "ask.cause.unknown": "Du {job}",
+  "ask.cause.criterion": "Des vérifications de la {job}",
+  "ask.cause.unknown": "De la {job}",
   "ask.cause.withDate": "{cause} · {at}",
   "ask.resolvesWhen.changeMerged": "Se ferme seule quand {pr} est fusionnée",
   "ask.resolvesWhen.changeClosed":

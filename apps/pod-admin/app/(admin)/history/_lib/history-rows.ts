@@ -148,7 +148,7 @@ function pastTitle(p: HistoryProposal): string {
   });
   if (verbRun) return verbRun.recordTitle;
   // The object by its kind and its name ("Updated Decision “Ship Monday”"),
-  // never "Updated Job" five times (review 0d30741a).
+  // never "Updated Session" five times (review 0d30741a).
   return buildObjectActionTitle({
     action: String(p.proposalType ?? "change"),
     objectKind: subjectKindOf(p),

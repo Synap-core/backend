@@ -155,7 +155,7 @@ describe("permissionLabel", () => {
     ["proposal.reject", "Reject changes waiting for your review"],
     // Everything an agent key may hold (apps = agents, 2026-10-26), nouns
     // and verbs from the vocabulary door.
-    ["playbook.run", "Run processes"],
+    ["playbook.run", "Run playbooks"],
     ["capability.run", "Run tools"],
     ["tool.create", "Create tools"],
     ["entity.deal.transition", "Move deals"],
@@ -607,7 +607,7 @@ describe("rows group the ask by object", () => {
       ["Inspirations", "off/view"],
       ["Documents", "off/view"],
       ["Links", "off/view"],
-      ["Jobs", "off/view"],
+      ["Sessions", "off/view"],
       ["Changes waiting for your review", "off/view"],
     ]);
     // Every permission sits in exactly one top-level row; the folded row's

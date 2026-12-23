@@ -43,7 +43,7 @@ describe("a step that starts a process names it (cd806df5)", () => {
       name: COLLECTER_PLAYBOOK_NAME,
       state: "named",
     });
-    expect(step?.words).not.toContain("Run process");
+    expect(step?.words).not.toContain("Run playbook");
     // The editable line reads the same words.
     expect(read.then.map((l) => l.words)).toEqual([step?.words]);
     expect(read.partial).toBeNull();

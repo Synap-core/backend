@@ -64,11 +64,11 @@ describe("matchSessionTemplate — template kind on every candidate", () => {
     const byId = Object.fromEntries(out.candidates.map((c) => [c.id, c]));
     expect(byId["pb-track"]).toMatchObject({
       scope: "project",
-      templateKind: "Goal process",
+      templateKind: "Goal playbook",
     });
     expect(byId["pb-twin"]).toMatchObject({
       scope: "session",
-      templateKind: "Process",
+      templateKind: "Playbook",
     });
   });
 
@@ -105,7 +105,7 @@ describe("matchSessionTemplate — template kind on every candidate", () => {
     });
     expect(session.candidates.map((c) => c.id)).toEqual(["pb-twin"]);
     expect(
-      session.candidates.some((c) => c.templateKind === "Goal process")
+      session.candidates.some((c) => c.templateKind === "Goal playbook")
     ).toBe(false);
     const find = await matchSessionTemplate(input);
     expect(find.candidates.map((c) => c.id)).toContain("pb-track");

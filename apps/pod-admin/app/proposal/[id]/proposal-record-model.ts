@@ -824,7 +824,7 @@ export function documentReading(content: string): {
  * A surface create that carries its body's text (a document's markdown, an
  * HTML artifact's page), read as the object it makes: the document itself,
  * named and kinded by the page header. Its diff listed the request's plumbing
- * instead ("Body: document", "Spec: Content, Workspace ID", "Anchor: Job"),
+ * instead ("Body: document", "Spec: Content, Workspace ID", "Anchor: Session"),
  * under a heading that repeated the title (founder, 29 Nov 2026). Null when
  * the payload carries no text (a view, a cell): those keep the pod's diff.
  */

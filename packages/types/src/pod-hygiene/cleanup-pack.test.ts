@@ -648,7 +648,7 @@ describe("cleanup pack v3", () => {
       "Merge 2 duplicate entities"
     );
     expect(describeCleanupAction("merge_playbooks", 1)).toBe(
-      "Merge 1 overlapping process"
+      "Merge 1 overlapping playbook"
     );
     expect(describeCleanupAction("add_link", 4)).toBe("Add 4 missing links");
     // The act it really does: an idle agent is paused, never retired.

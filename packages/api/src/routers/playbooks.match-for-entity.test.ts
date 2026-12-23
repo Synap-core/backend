@@ -566,8 +566,8 @@ describe("playbooks.matchForEntity", () => {
       projectId: "00000000-0000-4000-8000-0000000000aa",
     });
     expect(lensed.map((r) => [r.id, r.scope, r.templateKind])).toEqual([
-      ["pb-track", "project", "Goal process"],
-      ["pb-twin", "session", "Process"],
+      ["pb-track", "project", "Goal playbook"],
+      ["pb-twin", "session", "Playbook"],
     ]);
   });
 

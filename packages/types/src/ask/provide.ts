@@ -23,7 +23,7 @@ export const PROVIDE_SECRET_ONCE_MINUTES = 15;
 
 /**
  * How long the asking agent may read it: `once` (one read, then the grant is
- * spent) or `session` (until the job closes or the hour ends). The ask
+ * spent) or `session` (until the session closes or the hour ends). The ask
  * declares one (`provide.uses`, default `session`); the person may pick the
  * other on the answer (`secretUses`).
  */

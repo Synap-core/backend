@@ -127,7 +127,7 @@ export const COLLECTER_SOIREES: AutomationSentenceSource = {
         type: "playbook_run",
         position: { x: 0, y: 150 },
         data: {
-          label: "Run process",
+          label: "Run playbook",
           playbookId: COLLECTER_PLAYBOOK_ID,
           paramsMapping: {},
         },

@@ -22,7 +22,7 @@ describe("run choice words", () => {
     ["named", "Chosen for this run"],
     ["stored", "Your choice"],
     ["fallback", "Your agent couldn't take it"],
-    ["default", "The process's default"],
+    ["default", "The playbook's default"],
   ])("%s → %s", (via, words) => {
     expect(resolveRunChoiceViaLabel(via)).toBe(words);
   });

@@ -12,7 +12,7 @@ export const en = {
   "about.data":
     "What your pod holds: the kinds of things, the things themselves and your documents.",
   "about.engine":
-    "What runs by itself: the event, the automation that reacts, the process it starts, and the tools they use.",
+    "What runs by itself: the event, the automation that reacts, the playbook it starts, and the tools they use.",
   "about.knowhow":
     "What the work is told: skills when it calls for them, rules every time, personalities any agent can take on.",
   "about.status":
@@ -88,7 +88,7 @@ export const fr: Catalog<typeof en> = {
   "about.data":
     "Ce que contient votre pod : les types de choses, les choses elles-mêmes et vos documents.",
   "about.engine":
-    "Ce qui tourne tout seul : l’évènement, l’automatisation qui réagit, le processus qu’elle lance et les outils qu’ils utilisent.",
+    "Ce qui tourne tout seul : l’évènement, l’automatisation qui réagit, le playbook qu’elle lance et les outils qu’ils utilisent.",
   "about.knowhow":
     "Ce qui guide le travail : les compétences quand il en a besoin, les règles à chaque fois, les personnalités que tout agent peut adopter.",
   "about.status":

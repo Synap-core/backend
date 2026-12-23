@@ -116,10 +116,12 @@ describe("the instruction-skill noun", () => {
 });
 
 describe("a renamed kind's former words", () => {
-  it("a playbook was a Template (and a Playbook): recognisable, never its current word", () => {
+  it("a playbook was a Template (and a Process): recognisable, never its current word", () => {
     const former = resolveFormerObjectNouns("playbook");
-    expect(former).toEqual(expect.arrayContaining(["Template", "Playbook"]));
+    expect(former).toEqual(expect.arrayContaining(["Template", "Process"]));
     expect(former).not.toContain(resolveObjectNoun("playbook"));
+    // A session was a Job (founder G1), until 23 Dec 2026.
+    expect(resolveFormerObjectNouns("session")).toEqual(["Job", "Jobs"]);
     expect(resolveFormerObjectNouns("task")).toEqual([]);
     expect(resolveFormerObjectNouns(null)).toEqual([]);
   });

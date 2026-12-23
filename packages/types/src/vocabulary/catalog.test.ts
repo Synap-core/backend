@@ -159,7 +159,7 @@ describe("French: words", () => {
   it("nouns, plurals and their grammar", () => {
     expect(resolveObjectNoun("task", "fr")).toBe("Tâche");
     expect(resolveObjectNounPlural("person", "fr")).toBe("Personnes");
-    expect(resolveObjectNoun("focus_session", "fr")).toBe("Travail");
+    expect(resolveObjectNoun("focus_session", "fr")).toBe("Session");
     expect(resolveObjectNounPlural("channel", "fr")).toBe("Canaux");
     expect(resolveNoun("idea", "fr")).toEqual({
       one: "Idée",
@@ -229,10 +229,10 @@ describe("French: words", () => {
 
   it("template nouns", () => {
     expect(resolveTemplateNoun("project", { locale: "fr" })).toBe(
-      "Processus d’objectif"
+      "Playbook d’objectif"
     );
     expect(resolveTemplateNoun(null, { plural: true, locale: "fr" })).toBe(
-      "Processus"
+      "Playbooks"
     );
   });
 });
@@ -285,7 +285,7 @@ describe("French: sentences agree with the noun", () => {
       "Mettre à jour le récit du projet"
     );
     expect(title("session_narrative_update", "session")).toBe(
-      "Mettre à jour le récit du travail"
+      "Mettre à jour le récit de la session"
     );
     expect(title("widen_scopes", "issuer")).toBe(
       "Élargir l’accès pour l’émetteur de confiance"
@@ -333,7 +333,7 @@ describe("French: sentences agree with the noun", () => {
 
   it("private and members-decide marks agree", () => {
     expect(resolvePrivateObjectLabel("focus_session", "fr")).toBe(
-      "Travail privé"
+      "Session privée"
     );
     expect(resolvePrivateObjectLabel("project", "fr")).toBe("Projet privé");
     expect(resolvePrivateObjectLabel("recipe", "fr")).toBe(
@@ -341,7 +341,7 @@ describe("French: sentences agree with the noun", () => {
     );
     expect(resolvePrivateObjectLabel(undefined, "fr")).toBe("Élément privé");
     expect(resolveMembersDecideLabel("focus_session", "fr")).toBe(
-      "Les membres du travail décident"
+      "Les membres de la session décident"
     );
     expect(resolveMembersDecideLabel("project", "fr")).toBe(
       "Les membres du projet décident"
