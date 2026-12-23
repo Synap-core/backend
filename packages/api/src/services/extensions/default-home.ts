@@ -28,6 +28,7 @@ import {
 import { entities, entityPropertyIndex } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
 import { withArticle } from "@synap-core/types/automations";
+import { profilePlural } from "@synap-core/types/lens";
 import { TERMINAL_LIFECYCLE_CATEGORIES } from "@synap-core/types/lifecycle";
 import { dayStartIn, startOfTodayIn } from "@synap-core/types/time";
 import { resolveFacetVisibilityScope } from "../../utils/workspace-membership.js";
@@ -60,7 +61,11 @@ export interface HomeFirstStep {
 export interface HomeType {
   slug: string;
   name: string;
+  plural: string;
   icon: string | null;
+  color: string | null;
+  /** Worn by records of other types, never made. */
+  role: boolean;
   count: number;
 }
 export interface HomeRecord {
@@ -82,7 +87,11 @@ export interface HomeExtension {
 }
 export interface DefaultHome {
   extensions: HomeExtension[];
-  own: { types: HomeType[]; firstStep: HomeFirstStep | null };
+  own: {
+    types: HomeType[];
+    firstStep: HomeFirstStep | null;
+    recent: HomeRecord[];
+  };
   available:
     | {
         status: "ok";
@@ -217,12 +226,22 @@ async function countTypes(
   return (type) => ({
     slug: type.slug,
     name: type.displayName,
+    plural: profilePlural({
+      slug: type.slug,
+      name: type.displayName,
+      plural: type.plural,
+    }),
     icon: str(bag(type.uiHints).icon),
+    color: str(bag(type.uiHints).color),
+    role: type.profileKind === "role",
     count: counts.get(type.id) ?? 0,
   });
 }
 
-/** The declared step when the reader resolves its type, else one derived. */
+/**
+ * The declared step when the reader resolves its type, else one derived: never
+ * from a role, which is worn, not made.
+ */
 function firstStepOf(
   r: Reading,
   template: ResolvedWorkspaceTemplate | null | undefined,
@@ -247,7 +266,8 @@ function firstStepOf(
       };
     }
   }
-  const type = types.find((t) => r.withLifecycle.has(t.id)) ?? types[0];
+  const made = types.filter((t) => t.profileKind !== "role");
+  const type = made.find((t) => r.withLifecycle.has(t.id)) ?? made[0];
   if (!type) return null;
   const noun = type.displayName.toLowerCase();
   return {
@@ -385,6 +405,23 @@ async function recentOf(r: Reading, type: KindRow): Promise<HomeRecord[]> {
     status: (isRole ? roleStatus.get(row.id) : row.status) ?? null,
     date: dateOf(row.id),
   }));
+}
+
+/**
+ * The space's own recent records: its first step's type, else its most used.
+ */
+async function ownRecent(
+  r: Reading,
+  first: KindRow | undefined,
+  kinds: KindRow[],
+  counted: (type: KindRow) => HomeType
+): Promise<HomeRecord[]> {
+  const recent = first ? await recentOf(r, first) : [];
+  if (recent.length > 0) return recent;
+  const [most] = kinds
+    .filter((k) => k.profileKind !== "role" && counted(k).count > 0)
+    .sort((a, b) => counted(b).count - counted(a).count);
+  return most ? recentOf(r, most) : [];
 }
 
 /** The kinds an extension brought here, in the order its template lists them. */
@@ -549,6 +586,7 @@ export async function readDefaultHome(
     ...read.flatMap((x) => x.types),
     ...ownKinds,
   ]);
+  const first = firstStepOf(reading, identity, ownKinds);
 
   return {
     extensions: read.map((x) => ({
@@ -557,7 +595,8 @@ export async function readDefaultHome(
     })),
     own: {
       types: ownKinds.map(counted),
-      firstStep: firstStepOf(reading, identity, ownKinds)?.step ?? null,
+      firstStep: first?.step ?? null,
+      recent: await ownRecent(reading, first?.type, ownKinds, counted),
     },
     available: await availableFor(space),
   };

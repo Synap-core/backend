@@ -36089,7 +36089,11 @@ export interface HomeFirstStep {
 export interface HomeType {
 	slug: string;
 	name: string;
+	plural: string;
 	icon: string | null;
+	color: string | null;
+	/** Worn by records of other types, never made. */
+	role: boolean;
 	count: number;
 }
 export interface HomeRecord {
@@ -36113,6 +36117,7 @@ export interface DefaultHome {
 	extensions: HomeExtension[];
 	own: {
 		firstStep: HomeFirstStep | null;
+		recent: HomeRecord[];
 		types: HomeType[];
 	};
 	available: {
@@ -36734,6 +36739,8 @@ export interface AdminKindOverview {
 	spaceIds: string[];
 	/** Processes (playbooks, archived left out) whose subject is this slug. */
 	processes: AdminKindProcess[];
+	/** Processes (archived left out) that declare this slug as an output. */
+	madeBy: AdminKindProcess[];
 }
 /**
  * Where a binding was found. `binding` = a `renderer_bindings` row. `entity`
