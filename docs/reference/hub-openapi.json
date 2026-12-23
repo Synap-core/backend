@@ -63081,7 +63081,8 @@
                         },
                         "required": ["source", "error"]
                       }
-                    }
+                    },
+                    "homeHidden": { "type": "boolean", "enum": [true] }
                   },
                   "required": ["rows", "unavailable"]
                 }

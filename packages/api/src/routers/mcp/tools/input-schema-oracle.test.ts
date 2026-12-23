@@ -242,6 +242,8 @@ const ACCEPTED: Record<string, string> = {
   "synap_update_workspace.properties.extension": EXTENSION_SWITCH,
   "synap_set_start_page.properties.documentId": HOME_ANY_SURFACE,
   "synap_set_start_page.properties.projectId": HOME_ANY_SURFACE,
+  "synap_set_start_page.properties.trackId":
+    "a goal has its own Home (founder, 22 Dec 2026, concept 3adcbe61), after the manifest was frozen",
   "synap_set_start_page.properties.workspaceId.description": HOME_ANY_SURFACE,
   "synap_set_start_page.required": HOME_ANY_SURFACE,
   "synap_create_playbook.properties.work": DECLARED_WORK,

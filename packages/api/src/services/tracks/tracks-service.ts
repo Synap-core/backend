@@ -1369,6 +1369,15 @@ async function completeTrackBirth(p: {
         message: `Goal "${track.name}" could not be linked to the version it reopens, so it was not started: ${linked.error}`,
       });
     }
+    // It opens on what the closed version opened on (its Home).
+    const { carryTrackHome } = await import("../surfaces/scope-home.js");
+    await carryTrackHome({
+      fromTrackId: replaces.track.id,
+      toTrackId: track.id,
+      userId: actor.userId,
+      agentUserId: input.approval?.agentUserId ?? actor.agentUserId,
+      proposalId: input.approval?.proposalId ?? null,
+    });
   }
   if (spawnedFrom) {
     // R6: the operation says where it came from (the neighbourhood reads

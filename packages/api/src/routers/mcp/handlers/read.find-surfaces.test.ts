@@ -93,6 +93,24 @@ describe("synap_find_surfaces", () => {
     );
   });
 
+  it("says a Home is set that the person cannot open, never that there is none", async () => {
+    surfacesForObject.mockResolvedValue({
+      rows: [],
+      unavailable: [],
+      homeHidden: true,
+    });
+    const body = JSON.parse(
+      text(await readHandlers.synap_find_surfaces!(makeCtx()))
+    );
+    expect(body.homeHidden).toBe(true);
+    expect(body.homeNote).toMatch(/replaces it for everyone/);
+    surfacesForObject.mockResolvedValue({ rows: [], unavailable: [] });
+    const none = JSON.parse(
+      text(await readHandlers.synap_find_surfaces!(makeCtx()))
+    );
+    expect(none).not.toHaveProperty("homeHidden");
+  });
+
   it("refuses an unknown anchor kind at the door, before the handler", () => {
     const out = parseToolArgs("synap_find_surfaces", {
       kind: "planet",
