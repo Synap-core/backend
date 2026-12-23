@@ -33945,6 +33945,15 @@ export type ReactionDo =
  */
  | {
 	effect: "route_answer";
+}
+/**
+ * The target ask (a slot), or the session holding it, is over: the asks
+ * other sessions merged into it are settled by the same answer, or one of
+ * them becomes the card (api `focus-sessions/merged-asks.ts`). An act: the
+ * asks' own doors move them.
+ */
+ | {
+	effect: "settle_merged_asks";
 };
 export interface ReactionDeclaration {
 	/** Stable: the dedupe key, the log's subject and the cause's `reactionId`. */
