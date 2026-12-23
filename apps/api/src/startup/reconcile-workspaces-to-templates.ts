@@ -57,7 +57,7 @@ import {
   workspaces,
   reconcileWorkspaceFromDefinition,
   readTemplateState,
-  lifecycleRefusalLines,
+  layerOneUnconvergedLines,
   templateNamesOffered,
   type WorkspaceDefinitionInput,
 } from "@synap/database";
@@ -217,6 +217,9 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
   let versionHeld = 0;
   let leftAsIs = 0;
 
+  // What this start creates is new to every space: any of them that declares it
+  // gets it. What existed before is never shared further by a start.
+  const createdInPass = new Set<string>();
   for (const { ws, subtype: templateKey } of ordered) {
     // No subtype (e.g. a bare "personal" workspace) or no template resolves for
     // it (cache miss AND not in the frozen bundle) → nothing to converge to.
@@ -355,17 +358,19 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
         ...(guess
           ? { installedByPackage: templateKey }
           : { packageSlug: templateKey }),
+        createdInPass,
       });
       // A template lifecycle layer 1 could not declare (the `campaign` kind
       // two spaces reuse, 2026-12-07: no lifecycle on the pod while health
       // read "current") did not converge: it withholds the stamp exactly like
       // playbooks and rules do, and the next boot tries again.
-      const lifecycleRefusals = lifecycleRefusalLines(report);
-      const lifecyclesConverged = lifecycleRefusals.length === 0;
-      if (!lifecyclesConverged) {
+      // So does a kind it declares that this space does not use.
+      const layerOneLines = layerOneUnconvergedLines(report);
+      const layerOneConverged = layerOneLines.length === 0;
+      if (!layerOneConverged) {
         logger.warn(
-          { workspaceId: ws.id, templateKey, lifecycles: lifecycleRefusals },
-          "Template lifecycles did not converge — packageVersion stamp withheld"
+          { workspaceId: ws.id, templateKey, notConverged: layerOneLines },
+          "Template layer 1 did not converge — packageVersion stamp withheld"
         );
       }
 
@@ -386,7 +391,7 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
         !guess &&
         playbooksConverged &&
         rulesConverged &&
-        lifecyclesConverged &&
+        layerOneConverged &&
         // A rename waits for an update a person accepts: stamping the version
         // would hide that update.
         templateNamesOffered(report).length === 0 &&
@@ -495,6 +500,7 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
         ownerId: ws.ownerId,
         settings: ws.settings as Record<string, unknown> | null,
         resolve: resolvePack,
+        createdInPass,
         catalog: overlayCatalog,
       });
       const notable = outcomes.filter(

@@ -1,0 +1,178 @@
+"""The server's contract, with a fake engine: no model, no install.
+
+NOT covered: decoding, voice detection and Whisper itself (WhisperEngine needs
+the image). smoke/smoke.py covers those, in the built image.
+"""
+
+import http.client
+import json
+import socket
+import threading
+import unittest
+
+import server
+
+
+class FakeEngine:
+    name = "fake"
+    languages = frozenset({"fr", "en"})
+
+    def __init__(self):
+        self.calls = []
+        self.act = lambda client_gone: None
+
+    def transcribe(self, audio, language, client_gone):
+        self.calls.append((audio, language))
+        self.act(client_gone)
+        return {"text": "Bonjour à tous", "durationMs": 1200, "model": self.name}
+
+
+def form(fields, boundary="XbX"):
+    body = b""
+    for name, value, filename in fields:
+        disposition = f'form-data; name="{name}"'
+        if filename:
+            disposition += f'; filename="{filename}"'
+        body += f"--{boundary}\r\nContent-Disposition: {disposition}\r\n".encode()
+        if filename:
+            body += b"Content-Type: audio/webm\r\n"
+        body += b"\r\n" + value + b"\r\n"
+    return body + f"--{boundary}--\r\n".encode()
+
+
+class ServerTest(unittest.TestCase):
+    def setUp(self):
+        self.engine = FakeEngine()
+        self.server = server.make_server(self.engine, ("127.0.0.1", 0))
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def request(self, method, path, body=None, content_type=None):
+        conn = http.client.HTTPConnection(*self.server.server_address, timeout=20)
+        headers = {"Content-Type": content_type} if content_type else {}
+        conn.request(method, path, body, headers)
+        response = conn.getresponse()
+        payload = json.loads(response.read())
+        conn.close()
+        return response.status, payload
+
+    def post(self, *fields):
+        return self.request(
+            "POST", "/transcribe", form(fields), "multipart/form-data; boundary=XbX"
+        )
+
+    def assertRefused(self, answer, status, code):
+        self.assertEqual((answer[0], answer[1].get("code")), (status, code))
+
+    def test_health(self):
+        self.assertEqual(
+            self.request("GET", "/health"), (200, {"ok": True, "model": "fake"})
+        )
+
+    def test_the_clip_reaches_the_engine_byte_for_byte(self):
+        audio = bytes(range(256)) + b"\r\n--Xb\r\n\r\n--\n\r" + b"\r\n"
+        status, payload = self.post(
+            ("language", b"FR", None), ("file", audio, "mémo.webm")
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            payload, {"text": "Bonjour à tous", "durationMs": 1200, "model": "fake"}
+        )
+        self.assertEqual(self.engine.calls, [(audio, "fr")])
+
+    def test_no_language_or_auto_means_detect(self):
+        self.post(("file", b"a", "a.wav"))
+        self.post(("file", b"a", "a.wav"), ("language", b"auto", None))
+        self.assertEqual([call[1] for call in self.engine.calls], [None, None])
+
+    def test_an_unsure_guess_is_french(self):
+        self.assertEqual(server.choose_language("en", 0.9), "en")
+        self.assertEqual(server.choose_language("cy", 0.3), "fr")
+
+    def test_invalid_requests(self):
+        for answer in (
+            self.post(("language", b"fr", None)),
+            self.post(("file", b"", "empty.wav")),
+            self.post(("file", b"a", "a.wav"), ("language", b"zz", None)),
+            self.request("POST", "/transcribe", b"{}", "application/json"),
+            self.request("POST", "/transcribe", b"raw"),
+        ):
+            self.assertRefused(answer, 400, "invalid_request")
+        self.assertEqual(self.engine.calls, [])
+
+    def test_too_large(self):
+        clip = bytes(server.MAX_AUDIO_BYTES + 1)
+        answer = self.post(("file", clip, "a.wav"))
+        self.assertRefused(answer, 413, "audio_too_large")
+        self.assertEqual(answer[1]["maxBytes"], server.MAX_AUDIO_BYTES)
+        clip = bytes(server.MAX_REQUEST_BYTES + 1)
+        self.assertRefused(self.post(("file", clip, "a.wav")), 413, "audio_too_large")
+        self.assertEqual(self.engine.calls, [])
+
+    def test_a_failure_is_named_and_frees_the_engine(self):
+        def fail_with(err):
+            def act(_client_gone):
+                raise err
+
+            return act
+
+        self.engine.act = fail_with(server.UnsupportedAudio("not audio"))
+        self.assertRefused(
+            self.post(("file", b"a", "a.txt")), 415, "unsupported_audio_type"
+        )
+        self.engine.act = fail_with(RuntimeError("expected by this test"))
+        self.assertRefused(self.post(("file", b"a", "a.wav")), 500, "engine_failed")
+        self.engine.act = lambda _client_gone: None
+        self.assertEqual(self.post(("file", b"a", "a.wav"))[0], 200)
+
+    def test_a_second_clip_is_refused_while_one_runs(self):
+        started, finish = threading.Event(), threading.Event()
+
+        def act(_client_gone):
+            started.set()
+            finish.wait(20)
+
+        self.engine.act = act
+        first = []
+        thread = threading.Thread(
+            target=lambda: first.append(self.post(("file", b"a", "a.wav")))
+        )
+        thread.start()
+        try:
+            self.assertTrue(started.wait(20))
+            self.assertRefused(self.post(("file", b"b", "b.wav")), 503, "busy")
+            self.assertEqual(self.request("GET", "/health")[0], 200)
+        finally:
+            finish.set()
+            thread.join(20)
+        self.assertEqual(first[0][0], 200)
+        self.assertEqual(self.post(("file", b"c", "c.wav"))[0], 200)
+
+    def test_a_caller_that_hangs_up_frees_the_engine(self):
+        started, noticed = threading.Event(), threading.Event()
+
+        def act(client_gone):
+            started.set()
+            for _ in range(200):
+                if client_gone():
+                    noticed.set()
+                    raise server.ClientGone()
+                threading.Event().wait(0.05)
+
+        self.engine.act = act
+        body = form([("file", b"a", "a.wav")])
+        conn = socket.create_connection(self.server.server_address, timeout=20)
+        conn.sendall(
+            b"POST /transcribe HTTP/1.1\r\nHost: engine\r\n"
+            b"Content-Type: multipart/form-data; boundary=XbX\r\n"
+            b"Content-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body
+        )
+        self.assertTrue(started.wait(20))
+        self.assertFalse(noticed.wait(0.3), "a caller still waiting was called gone")
+        conn.close()
+        self.assertTrue(noticed.wait(20))
+
+
+if __name__ == "__main__":
+    unittest.main()
