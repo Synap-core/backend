@@ -625,25 +625,15 @@ export function pairChangedTiles(input: {
     );
   const taken = new Set<Record<string, unknown>>();
   return input.template.flatMap((now) => {
-    if (here.has(keyOf(now))) return [];
+    // Here already, or listed with no answer: the person took it away.
+    if (here.has(keyOf(now)) || given?.[keyOf(now)] === "") return [];
     const same = free.filter((b) => !taken.has(b) && cellOf(b) === cellOf(now));
     const inPlace = (list: typeof same) =>
       list.filter((b) => placeOf(b) === placeOf(now));
     const ours = same.filter((b) => !!given && keyOf(b) in given);
-    const answered = given?.[keyOf(now)];
-    // Listed with no answer: the person took this very tile away.
-    const others =
-      lost && answered !== ""
-        ? inPlace(same.filter((b) => !ours.includes(b)))
-        : [];
+    const others = lost ? inPlace(same.filter((b) => !ours.includes(b))) : [];
     const fits =
-      answered === ""
-        ? []
-        : ours.length === 1
-          ? ours
-          : ours.length > 1
-            ? inPlace(ours)
-            : others;
+      ours.length === 1 ? ours : ours.length > 1 ? inPlace(ours) : others;
     if (fits.length !== 1) return [];
     taken.add(fits[0]!);
     return [{ was: fits[0]!, now }];
@@ -1766,7 +1756,9 @@ export async function reconcileWorkspaceFromDefinition(
     const kept = pathStart && !pathStart.take ? pathStart.value : undefined;
     const firstStatus =
       kept !== undefined
-        ? profile.lifecycle?.options.some((o) => o.key === kept)
+        ? normalizeEnumOptions(profile.lifecycle?.options)?.some(
+            (o) => o.key === kept
+          )
           ? (kept as string)
           : undefined
         : profile.lifecycle &&

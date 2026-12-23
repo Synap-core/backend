@@ -1054,6 +1054,8 @@ describe("a pod start asks first", () => {
         `Home block "${title}" becomes "Software"`,
         'Starting value of "Status" (Story) becomes "draft"',
       ].sort();
+    /** With no record, a field the space lacks may be one they removed. */
+    const BUDGET = 'Field "budget" (Story)';
     const OLD = { about: "Old words", starts: "active", first: null };
     const NEW = { about: "New words", starts: "draft", first: null };
 
@@ -1107,10 +1109,12 @@ describe("a pod start asks first", () => {
           Object.values(report.items.left)
             .map((l) => l.label)
             .sort()
-        ).toEqual(LINES("Mine"));
+        ).toEqual(known ? LINES("Mine") : [...LINES("Mine"), BUDGET].sort());
         // Nobody can tell whose a changed tile is: it is asked either way.
         expect(templateWaits(report).sort()).toEqual(
-          known ? ['Home block "Mine" becomes "Software"'] : LINES("Mine")
+          known
+            ? ['Home block "Mine" becomes "Software"']
+            : [...LINES("Mine"), BUDGET].sort()
         );
         // Left unticked, they stay for good; ticked, the template's.
         for (const yes of [false, true]) {
@@ -1199,7 +1203,7 @@ describe("a pod start asks first", () => {
 
       // Another template on the same space, and another space's: neither made it.
       await pass(id, def("theirs", 1), { accepted: "install" });
-      await pass(id, def("theirs", 2), { accepted: "update", by: "other" });
+      await pass(id, def("theirs", 2), { accepted: "install", by: "other" });
       expect(await where("theirs")).toEqual([id]);
       await pass(id, def("elsewhere", 1), { accepted: "install" });
       const guest = await space();
