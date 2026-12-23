@@ -71,7 +71,7 @@ Take the smallest that fits. A role is a hat on **any kind** its `applicableKind
 - **One small thing the person asked for directly:** start it.
 - **A plan that opens a project or a goal, or starts several pieces of work:** show it in a few lines, wait for one yes, then file it.
 
-The lines say, in the person's words: what exists and is reused; what will be made; the goal in one sentence; its 2 to 5 checks and who proves each; the first sessions. That plan is your **one next write**. Read the reply: `proposed` waits for the person, otherwise it is already done. Never a 7-step sequence, never a twin, never a new space the person did not ask for.
+The lines say, in the person's words: what exists and is reused; what will be made; the goal in one sentence; its 2 to 5 checks and who proves each; the first sessions. That plan is your **one next write**. Read the reply: `proposed` waits for the person; otherwise, unless refused, it is already done. Never a 7-step sequence, never a twin, never a new space the person did not ask for.
 
 #### ONE write may be a whole connected PLAN
 
