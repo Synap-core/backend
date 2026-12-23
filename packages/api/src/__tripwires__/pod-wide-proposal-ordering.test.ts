@@ -3,8 +3,8 @@
  * door, `notifyProposalCreatedOrdered`.
  *
  * WHY: `notifyPodWideProposal` is reached by TWO arms — the writer, and the
- * `pod-wide-proposal-notify` reactor off the writer's `proposal.created` side
- * effect. Its idempotency guard is durable and order-independent, but not
+ * `pod-wide-proposal-notify` reactor off the proposal's owed
+ * `proposal.created` fact. Its idempotency guard is durable and order-independent, but not
  * simultaneity-proof: two arms started un-awaited both run the guard's SELECT
  * before either INSERT commits, and the human is told twice (observed live,
  * 2026-09-12: two bell rows 5 ms apart). The fix is sequencing, and sequencing
