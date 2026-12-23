@@ -17,7 +17,7 @@
  *     reconcile writes (a template update replaces the list);
  *   - automations: the row layer 2 overwrites (`findTemplateAutomationRow`):
  *     its description, trigger, flow and status become the template's;
- *   - playbooks: the three-way merge layer 2 runs (`planPlaybookReconcile`);
+ *   - playbooks: the three-way merge layer 2 runs (`planInstalledPlaybook`);
  *   - names: the one naming rule (`template-item-name.ts`),
  *     read once for the tick boxes, these lines and the apply
  *     (`template-apply/template-items.ts`).
@@ -44,7 +44,7 @@ import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 
 import { deepEqual } from "../capabilities/market-source.js";
 import { findTemplateAutomationRow } from "../automations/template-automation-row.js";
-import { planPlaybookReconcile } from "../playbooks/playbook-market-source.js";
+import { planInstalledPlaybook } from "../playbooks/template-triggers.js";
 import {
   findArchivedTemplatePlaybookRow,
   findTemplatePlaybookRow,
@@ -148,7 +148,7 @@ async function playbookChanges(
         out.playbooksAdded.push(p.name);
       continue;
     }
-    const plan = planPlaybookReconcile({
+    const plan = await planInstalledPlaybook({
       row: row as unknown as Record<string, unknown>,
       templateElement: p,
       packageSlug,
@@ -159,7 +159,11 @@ async function playbookChanges(
       continue;
     }
     if (plan.applied.length > 0)
-      out.playbooksUpdated.push({ name: p.name, fields: plan.applied });
+      out.playbooksUpdated.push({
+        name: p.name,
+        fields: plan.applied,
+        ...(plan.toolsAdded.length > 0 ? { toolsAdded: plan.toolsAdded } : {}),
+      });
     if (plan.ownerOwned.length > 0)
       out.playbooksKept.push({ name: p.name, fields: plan.ownerOwned });
   }
@@ -244,6 +248,7 @@ export async function previewSpaceTemplateUpdate(input: {
       definition: layerOne,
       playbooks: layerTwo.playbooks,
       capabilities: layers.layerTwo.capabilities,
+      rules: layers.layerTwo.rules,
     });
     const playbooks = await withSureFormerNames(layerTwo.playbooks ?? []);
     const { automations } = await withLivePlaybookNames(layerTwo, {

@@ -61,6 +61,8 @@ export interface LeftItem {
   key: string;
   why: TemplateItemLeft;
   label: string;
+  /** What a yes writes on the record under its key. */
+  answer?: string;
   /** They were asked before and left it. */
   declined: boolean;
 }
@@ -75,7 +77,8 @@ export interface SpaceTemplateItems {
 async function readLeftItems(
   workspaceId: string,
   packageSlug: string | undefined,
-  definition: TemplateNamesSource
+  definition: TemplateNamesSource,
+  body: Pick<Parameters<typeof readTemplateItems>[0], "playbooks" | "rules">
 ): Promise<
   Pick<TemplateItems, "left" | "settled"> & { declined: Set<string> }
 > {
@@ -99,18 +102,82 @@ async function readLeftItems(
   const items = report.items ?? { held: {}, added: {}, left: {}, views: [] };
   const declined = new Set(readTemplateState(ws.settings)?.declinedItems);
   const idOf = (key: string) => templateItemChoiceId(workspaceId, key);
-  const here = { ...items.held, ...items.added };
+  const here: Record<string, string> = { ...items.held, ...items.added };
+  for (const { key, asks } of await readAutomationEdits(
+    { workspaceId, packageSlug, userId: ws.ownerId },
+    body
+  ))
+    if (asks) items.left[key] = { why: "edited", ...asks };
+    else here[key] = "";
   return {
-    left: Object.entries(items.left).map(([key, { why, label }]) => ({
+    left: Object.entries(items.left).map(([key, { why, label, answer }]) => ({
       id: idOf(key),
       key,
       why,
       label,
       declined: declined.has(idOf(key)),
+      ...(answer ? { answer } : {}),
     })),
     settled: Object.keys(here).map(idOf),
     declined,
   };
+}
+
+/**
+ * The template's rules and playbooks whose automation a person changed or
+ * deleted, and the template now says otherwise (`asks`); without, there is
+ * nothing to ask. Each read by the rule its applier runs.
+ */
+async function readAutomationEdits(
+  at: { workspaceId: string; packageSlug: string; userId: string },
+  body: Pick<Parameters<typeof readTemplateItems>[0], "playbooks" | "rules">
+): Promise<Array<{ key: string; asks?: { label: string; answer: string } }>> {
+  const out: Awaited<ReturnType<typeof readAutomationEdits>> = [];
+  if (body.rules?.length) {
+    const { applyTemplateRules } = await import("../rules/template-rules.js");
+    for (const { key, asks } of await applyTemplateRules({
+      workspaceId: at.workspaceId,
+      userId: at.userId,
+      templateSlug: at.packageSlug,
+      rules: body.rules,
+      dryRun: true,
+    }))
+      out.push({
+        key: templateItemKey.rule(key),
+        ...(asks
+          ? {
+              asks: {
+                label:
+                  asks.was === asks.says
+                    ? `Rule "${asks.says}"`
+                    : `Rule "${asks.was}" becomes "${asks.says}"`,
+                answer: asks.answer,
+              },
+            }
+          : {}),
+      });
+  }
+  if (body.playbooks?.length) {
+    const { findTemplatePlaybookRow, withSureFormerNames } =
+      await import("../playbooks/template-playbook-names.js");
+    const { planInstalledPlaybook } =
+      await import("../playbooks/template-triggers.js");
+    for (const element of await withSureFormerNames([...body.playbooks])) {
+      const row = await findTemplatePlaybookRow({ ...at, element });
+      if (!row) continue;
+      const { asks } = await planInstalledPlaybook({
+        row: row as unknown as Record<string, unknown>,
+        templateElement: element,
+        packageSlug: at.packageSlug,
+        packageVersion: null,
+      });
+      out.push({
+        key: templateItemKey.trigger((element as { name: string }).name),
+        ...(asks ? { asks } : {}),
+      });
+    }
+  }
+  return out;
 }
 
 export async function readTemplateItems(input: {
@@ -118,14 +185,16 @@ export async function readTemplateItems(input: {
   packageSlug: string | undefined;
   /** Layer 1's definition: the space's name, its kinds and views. */
   definition: TemplateNamesSource;
-  /** Layer 2's playbooks and capabilities. */
+  /** Layer 2's playbooks, capabilities and rules. */
   playbooks: readonly unknown[] | undefined;
   capabilities: readonly unknown[] | undefined;
+  rules: readonly unknown[] | undefined;
 }): Promise<TemplateItems> {
   const { declined, ...left } = await readLeftItems(
     input.workspaceId,
     input.packageSlug,
-    input.definition
+    input.definition,
+    input
   );
   const reach = (
     await readTemplateSkillReach(input.workspaceId, input.capabilities)
@@ -167,10 +236,11 @@ export async function templateLayersFor(input: {
 }): Promise<{
   overlay: boolean;
   layerOne: TemplateNamesSource & Record<string, unknown>;
-  layerTwo: { playbooks?: unknown[]; capabilities?: unknown[] } & Record<
-    string,
-    unknown
-  >;
+  layerTwo: {
+    playbooks?: unknown[];
+    capabilities?: unknown[];
+    rules?: unknown[];
+  } & Record<string, unknown>;
 }> {
   const { resolveWorkspaceTemplate } =
     await import("../capabilities/resolve-workspace-template.js");
@@ -212,6 +282,7 @@ export async function readSpaceTemplateItems(
       definition: layerOne,
       playbooks: layerTwo.playbooks,
       capabilities: layerTwo.capabilities,
+      rules: layerTwo.rules,
     }),
   };
 }

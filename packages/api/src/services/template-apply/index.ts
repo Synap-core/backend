@@ -529,6 +529,9 @@ export async function applyTemplate(
               capabilities: (
                 (layerOne?.packageDefinition ?? callerBody) as LayerTwoBody
               ).capabilities,
+              rules: (
+                (layerOne?.packageDefinition ?? callerBody) as LayerTwoBody
+              ).rules,
             })
           );
     return finishWithTruth(

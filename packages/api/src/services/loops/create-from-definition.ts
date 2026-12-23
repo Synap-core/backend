@@ -31,7 +31,11 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 
-import type { FlowDefinition } from "@synap/database";
+import {
+  recordTemplateGiven,
+  templateItemKey,
+  type FlowDefinition,
+} from "@synap/database";
 import type { LoopDefinition } from "@synap/playbooks";
 import { resolveComposedPlaybooks } from "@synap/playbooks";
 
@@ -117,6 +121,19 @@ export function resolveLoopApplySource(
   agentUserId: string | null | undefined
 ): "agent" | "user" {
   return agentUserId ? "agent" : "user";
+}
+
+async function readGiven(
+  workspaceId: string,
+  packageSlug: string
+): Promise<Record<string, string> | undefined> {
+  const { db, eq, workspaces } = await import("@synap/database");
+  const [ws] = await db
+    .select({ settings: workspaces.settings })
+    .from(workspaces)
+    .where(eq(workspaces.id, workspaceId))
+    .limit(1);
+  return ws?.settings?.templateGiven?.[packageSlug]?.given;
 }
 
 const NAME_TAKEN =
@@ -344,6 +361,42 @@ export async function createLoopFromDefinition(
   //    a trigger → single `playbook_run` node. Resolve playbookRef → id.
   const automationsCaller = automationsRouter.createCaller(ctx as never);
   const createdTriggers: CreateLoopResult["created"]["triggers"] = [];
+  // An automation the loop made and that is not there: the person deleted it.
+  // On a loop older than the record nobody can tell, so it is left out too.
+  const loopKeyOf = (name: string) =>
+    templateItemKey.loopTrigger(def.key, name);
+  const given =
+    workspaceId && packageSlug
+      ? await readGiven(workspaceId, packageSlug)
+      : undefined;
+  const recorded = Object.keys(given ?? {}).some((k) =>
+    k.startsWith(loopKeyOf(""))
+  );
+  const theirs = new Set<string>();
+  const deletedByPerson = async (trig: {
+    name: string;
+    playbookRef: string;
+  }): Promise<boolean> => {
+    if (!workspaceId || !packageSlug) return false;
+    const reused =
+      createdPlaybooks.find((p) => p.ref === trig.playbookRef)?.status ===
+      "reused";
+    if (recorded ? !(loopKeyOf(trig.name) in (given ?? {})) : !reused)
+      return false;
+    const { db, and, eq, drizzleSql, automations } =
+      await import("@synap/database");
+    const [row] = await db
+      .select({ id: automations.id })
+      .from(automations)
+      .where(
+        and(
+          eq(automations.workspaceId, workspaceId),
+          drizzleSql`lower(${automations.name}) = lower(${trig.name})`
+        )
+      )
+      .limit(1);
+    return !row;
+  };
   for (const trig of def.triggers ?? []) {
     if (trig.trigger.type === "cron") {
       const pbStatus = createdPlaybooks.find(
@@ -376,6 +429,20 @@ export async function createLoopFromDefinition(
         reason:
           createdPlaybooks.find((p) => p.ref === trig.playbookRef)?.reason ??
           "its playbook was proposed or not created: an automation needs its id",
+      });
+      continue;
+    }
+
+    if (await deletedByPerson(trig)) {
+      theirs.add(trig.name);
+      createdTriggers.push({
+        name: trig.name,
+        status: "skipped",
+        automationId: null,
+        proposalId: null,
+        reason: recorded
+          ? "you deleted this automation: it stays deleted"
+          : "this automation is not in the space: left out, as you may have deleted it",
       });
       continue;
     }
@@ -429,6 +496,25 @@ export async function createLoopFromDefinition(
       status: result.status === "created" ? "created" : "proposed",
       automationId: result.id,
       proposalId: result.proposalId,
+    });
+  }
+
+  // One left out is listed too: it is theirs to bring back, not the next
+  // update's.
+  const listed = createdTriggers.filter(
+    (t) => t.status === "created" || theirs.has(t.name)
+  );
+  if (workspaceId && packageSlug && listed.length > 0) {
+    const { db } = await import("@synap/database");
+    await recordTemplateGiven(db, {
+      workspaceId,
+      packageSlug,
+      seen: {
+        held: Object.fromEntries(listed.map((t) => [loopKeyOf(t.name), ""])),
+        added: {},
+        left: {},
+        views: [],
+      },
     });
   }
 

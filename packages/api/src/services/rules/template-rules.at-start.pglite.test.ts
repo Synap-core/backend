@@ -165,7 +165,30 @@ describe("a template's rules at a pod start", () => {
     expect(await pass(false)).toBe("created");
   });
 
-  it("an untouched rule the template reworded waits, whatever its automation; the accepted update rewrites it", async () => {
+  it.each([
+    [
+      "changed its hour",
+      `update automations set trigger_config = trigger_config || '{"expression":"0 18 * * *"}'::jsonb`,
+    ],
+    ["deleted its automation", `delete from automations`],
+  ])(
+    "one whose person %s: a yes keeps theirs until they take these words",
+    async (_what, edit) => {
+      await installed();
+      await q(edit);
+      // Theirs for good: it does not hold the update back either.
+      expect(await pass(true)).toBe("kept");
+      expect(await pass(false)).toBe("kept");
+      expect(doors.update).not.toHaveBeenCalled();
+      await q(
+        `update workspaces set settings = settings || jsonb_build_object('templateGiven', jsonb_build_object('crm', jsonb_build_object('given', jsonb_build_object('rule:k', $1::text), 'unsure', '[]'::jsonb)))`,
+        [templateRuleHash(V2)]
+      );
+      expect(await pass(false)).toBe("updated");
+    }
+  );
+
+  it("an untouched rule the template reworded waits; the accepted update rewrites it", async () => {
     await installed();
     const [before] = (await q(`select settings from workspaces`)).rows;
     expect(await pass(true)).toBe("held");

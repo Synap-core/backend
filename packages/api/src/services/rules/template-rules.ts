@@ -36,6 +36,8 @@ import {
   eventRepository,
   WorkspaceRepository,
   drizzleSql,
+  templateItemKey,
+  type WorkspaceSettings,
 } from "@synap/database";
 import {
   normalizeSpaceBrief,
@@ -80,6 +82,8 @@ export interface TemplateRuleOutcome {
   ruleId?: string;
   proposalId?: string;
   reason?: string;
+  /** Kept: a person changed or deleted its automation. A yes writes `answer`. */
+  asks?: { was: string; says: string; answer: string };
 }
 
 function stableStringify(value: unknown): string {
@@ -252,6 +256,9 @@ export async function applyTemplateRules(input: {
   if (!ws) throw new Error(`workspace ${input.workspaceId} not found`);
   const rawBrief = (ws.settings as Record<string, unknown> | null)?.onboarding;
   const brief = normalizeSpaceBrief(rawBrief);
+  const taken = (ws.settings as WorkspaceSettings | null)?.templateGiven?.[
+    input.templateSlug
+  ]?.given;
   const refs = new Map<string, SpaceBriefRuleRef>(
     (brief?.rules ?? []).map((r) => [r.key, r])
   );
@@ -313,6 +320,28 @@ export async function applyTemplateRules(input: {
           key: decl.key,
           status: d.status,
           ...(found ? { ruleId: found.id } : {}),
+        });
+        continue;
+      }
+      // Its automation is not as it was compiled: a person changed its hour, or
+      // deleted it. Theirs stays until they take these very words.
+      if (
+        d.action === "update" &&
+        found &&
+        !found.meta.draft &&
+        found.meta.behaviours.length > 0 &&
+        taken?.[templateItemKey.rule(decl.key)] !== seed.hash &&
+        !(await ruleRunsAsCompiled(found.id, found.meta))
+      ) {
+        outcomes.push({
+          key: decl.key,
+          status: "kept",
+          ruleId: found.id,
+          asks: {
+            was: found.meta.intent,
+            says: decl.intent,
+            answer: seed.hash,
+          },
         });
         continue;
       }
