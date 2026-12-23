@@ -54,7 +54,8 @@ vi.mock("./import/structuring.js", async (importOriginal) => ({
   })),
   buildCsvTablePlan: h.tablePlan,
 }));
-vi.mock("../import/import-deep.js", () => ({
+vi.mock("../import/import-deep.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   deepStructureImportItems: h.deep,
   makeGraphResolver: () => async () => null,
 }));

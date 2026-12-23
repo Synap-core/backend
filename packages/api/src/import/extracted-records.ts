@@ -97,6 +97,10 @@
  *      states that day unambiguously (`statedDates`: "06/09/2023" says
  *      nothing); an empty string is dropped. The dropped fields are named
  *      (`inventedFields`) so the quality report can count them.
+ *  10. DRAWN BEFORE (round 24, a re-import of a moved vault). A record drawn
+ *      again from a note that an earlier import already read is linked to the
+ *      older record, not made twice (`drawnBeforeMatch`). Only the records
+ *      already drawn from the SAME note are compared, never the pod at large.
  *
  * Pure. No I/O.
  */
@@ -1694,4 +1698,69 @@ export function buildKindShapes(
     });
   }
   return out;
+}
+
+/** A title with fewer words than this is never matched by its words (rule 10). */
+export const DRAWN_BEFORE_MIN_WORDS = 4;
+/** The share of a record's title words an older record says to be the same. */
+export const DRAWN_BEFORE_TITLE_SHARE = 0.8;
+
+/** A record an earlier import drew from the same note (rule 10). */
+export interface DrawnBeforeRecord {
+  title: string | null;
+  properties: Record<string, unknown>;
+  /** The text of its body document, when it has one. */
+  body?: { content: string };
+}
+
+const titleWords = (text: string): string[] =>
+  foldedWords(text)
+    .filter((w) => w.length > 1 && !TITLE_FILLER.has(w))
+    .map(singular);
+
+/**
+ * The first of `candidates` (oldest first) that the record repeats (rule 10):
+ * the same title whatever its kind, its title said by the candidate's title
+ * and text, or the same passage of the note. A candidate text that holds most
+ * of the note (`noteText`; a stand-in made before rules 2 and 6) says
+ * everything the note says, so it is evidence of no one record: it is not
+ * read. Pure.
+ */
+export function drawnBeforeMatch<T extends DrawnBeforeRecord>(
+  record: { title: string; excerpt?: string },
+  candidates: ReadonlyArray<T>,
+  {
+    titleKey,
+    noteText,
+  }: {
+    /** The key that makes two drawn records one (`variantTitleKey`). */
+    titleKey: (title: string) => string;
+    noteText?: string;
+  }
+): T | undefined {
+  const key = titleKey(record.title);
+  const words = [...new Set(titleWords(record.title))];
+  return candidates.find((c) => {
+    if (c.title && titleKey(c.title) === key) return true;
+    const texts = [
+      c.properties.content,
+      c.properties.description,
+      c.body?.content,
+    ]
+      .filter(hasText)
+      .filter(
+        (t) =>
+          (copiedShare(noteText, sourceText(t)) ?? 0) <
+          FILE_NOTE_RESTATEMENT_SHARE
+      );
+    if (words.length >= DRAWN_BEFORE_MIN_WORDS) {
+      const said = new Set(titleWords([c.title ?? "", ...texts].join(" ")));
+      const found = words.filter((w) => said.has(w)).length;
+      if (found / words.length >= DRAWN_BEFORE_TITLE_SHARE) return true;
+    }
+    return texts.some(
+      (t) =>
+        (copiedShare(record.excerpt, sourceText(t)) ?? 0) >= NEAR_COPY_SHARE
+    );
+  });
 }

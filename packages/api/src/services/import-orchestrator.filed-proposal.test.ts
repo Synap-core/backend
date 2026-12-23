@@ -103,7 +103,8 @@ vi.mock("./intake/record-import-intake.js", async (importOriginal) => ({
 vi.mock("../utils/event-backed-proposal.js", () => ({
   createEventBackedProposal: h.propose,
 }));
-vi.mock("../import/import-deep.js", () => ({
+vi.mock("../import/import-deep.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   deepStructureImportItems: vi.fn(),
   makeGraphResolver: () => async () => null,
 }));
