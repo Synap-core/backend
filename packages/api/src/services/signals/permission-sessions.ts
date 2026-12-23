@@ -73,6 +73,7 @@ import { readDependencyFacts } from "../links/dependency-links.js";
 import { sessionListConditions } from "../focus-sessions/session-list-conditions.js";
 import type { SessionSubject } from "../focus-sessions/session-subject-where.js";
 import type { PermissionSessionSignalInput } from "./needs-you-union.js";
+import { readOpenBlocks } from "../focus-sessions/session-blocks.js";
 import {
   listSessionsNobodyRuns,
   type NobodyRunningSession,
@@ -345,7 +346,8 @@ export async function listSessionsWithDroppedDependency(
  * ({@link listSessionsWithDroppedDependency}: the person re-plans). One row
  * per session: a terminal wait outranks the rest, then a dropped dependency
  * (re-plan before starting an agent on a broken plan). The reads run
- * together; a failed one THROWS.
+ * together; a failed one THROWS. A session nobody runs also carries the fix
+ * of its newest open block, read once for all of them.
  */
 export async function listSessionsWaitingOnYouToRun(
   q: Parameters<typeof listSessionsWaitingForPermission>[0]
@@ -358,6 +360,15 @@ export async function listSessionsWaitingOnYouToRun(
   const drawn = new Set(terminal.sessions.map((r) => r.id));
   const replan = dropped.sessions.filter((r) => !drawn.has(r.id));
   for (const r of replan) drawn.add(r.id);
+  // Newest first, so the first fix seen per session is the one kept.
+  const blocks = await readOpenBlocks(
+    notRunning.sessions.filter((r) => !drawn.has(r.id)).map((r) => r.id),
+    q.database
+  );
+  const fixes = new Map<string, NonNullable<(typeof blocks)[number]["fix"]>>();
+  for (const b of blocks) {
+    if (b.fix && !fixes.has(b.sessionId)) fixes.set(b.sessionId, b.fix);
+  }
   const handed = (
     r: NobodyRunningSession,
     by: "notRunning" | "finished"
@@ -375,6 +386,7 @@ export async function listSessionsWaitingOnYouToRun(
               ...agent,
               // Why its run cannot run (0557): the row says it, with its door.
               ...(r.cannotRun ? { cannotRun: r.cannotRun } : {}),
+              ...(fixes.has(r.id) ? { blockFix: fixes.get(r.id) } : {}),
             },
           }),
       since: r.since,
