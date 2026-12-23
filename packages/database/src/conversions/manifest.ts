@@ -325,18 +325,6 @@ export interface ReconcileEntityScopeOp extends BaseOp {
   op: "reconcileEntityScope";
   /** Restrict to one kind's entities; omit to reconcile all pod-scope kinds. */
   slug?: string;
-  /**
-   * Move ONLY a template's own seed records that nobody has touched, and move
-   * them as the create door places a pod-wide record: `workspace_id` NULL and
-   * `home_workspace_id` the space they sit in, so exactly the people who read
-   * them before read them after. A seed counts as untouched when it carries the
-   * onboarding scaffold marker, was made by the system, and has no edit event,
-   * comment, proposal, role, or link that is not another untouched seed of the
-   * same space written in the same install (`untouchedSeedWhere`, engine).
-   * Anything else stays and is asked about by the plain op of the same kind.
-   * Runs at boot: nothing to agree to.
-   */
-  seedsOnly?: boolean;
 }
 
 /**
@@ -1726,16 +1714,6 @@ export const CONVERSION_MANIFEST: ConversionManifest = {
       opKey: "w2b.reconcile.company",
       slug: "company",
       deferAtBoot: true,
-    },
-    // A template's own untouched seeds of a pod-wide kind (the Business Model
-    // space's nine questions) were filed IN the space by the installer. They
-    // move pod-wide, filed for that space, at boot; no one is asked. The
-    // deferred op below still asks about any a person made or edited.
-    {
-      op: "reconcileEntityScope" as const,
-      opKey: "seed.reconcile-scope.question",
-      slug: "question",
-      seedsOnly: true,
     },
     // W4b — the remaining pod-scope kinds W2b measured stamped (live GET
     // 2026-09-25: question 18 — Foundation 9, Builder 7, Research 2; bookmark 5;
