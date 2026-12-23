@@ -36070,6 +36070,53 @@ export interface SpaceExtension {
 	/** Why the switch cannot be used now, or null. `adds` is then null. */
 	refusal: string | null;
 }
+export interface HomeFirstStep {
+	type: string;
+	typeName: string;
+	title: string;
+	body: string;
+	button: string;
+}
+export interface HomeType {
+	slug: string;
+	name: string;
+	icon: string | null;
+	count: number;
+}
+export interface HomeRecord {
+	id: string;
+	title: string;
+	type: string;
+	status: string | null;
+	date: string | null;
+}
+export interface HomeExtension {
+	slug: string;
+	name: string;
+	icon: string | null;
+	state: "off" | "on";
+	installedAt: string | null;
+	firstStep: HomeFirstStep | null;
+	types: HomeType[];
+	recent: HomeRecord[];
+}
+export interface DefaultHome {
+	extensions: HomeExtension[];
+	own: {
+		firstStep: HomeFirstStep | null;
+		types: HomeType[];
+	};
+	available: {
+		items: Array<{
+			description: string | null;
+			name: string;
+			slug: string;
+		}>;
+		status: "ok";
+	} | {
+		status: "unavailable";
+	};
+}
 export type UpdateSpaceBriefResult = {
 	changes: SpaceBriefFieldChange[];
 	status: "updated";
@@ -83051,6 +83098,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				id: string;
 				token: string;
 			};
+		}>;
+		defaultHome: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				workspaceId: string;
+			};
+			meta: object;
+			output: DefaultHome;
 		}>;
 		delete: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
