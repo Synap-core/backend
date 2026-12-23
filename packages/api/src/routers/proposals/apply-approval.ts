@@ -1660,6 +1660,16 @@ async function applyProposalApprovalInner(
           }))
         )
         .onConflictDoNothing();
+      // This path records no artifact, so it says what it created itself.
+      const { recordCreatedLine } =
+        await import("../../services/focus-sessions/session-record-line.js");
+      for (const refId of producedEntityIds) {
+        await recordCreatedLine({
+          sessionId: proposal.sessionId,
+          kind: "entity",
+          refId,
+        });
+      }
     }
     // Membership: project lens (entity → belongs_to_project → project).
     await stampProjectMembership(proposal, producedEntityIds, userId);

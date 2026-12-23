@@ -44,8 +44,25 @@ export const ROOM_POST_META_KEY = "roomPost" as const;
 /** Bound on a slot label carried by a question post (matches the slot doors). */
 export const ROOM_POST_SLOT_LABEL_MAX = 500;
 
+/**
+ * The pod's own record line in a session room ("Created task …", "Opened PR
+ * …"): what was made, so a surface can draw the line as a door to it.
+ * `id` of a `pull_request` is `owner/name#n`; only it carries a `url`.
+ */
+export interface RoomPostRecord {
+  action: "created";
+  object: {
+    kind: "entity" | "document" | "view" | "pull_request";
+    id: string;
+    title: string;
+    url?: string;
+  };
+}
+
 export interface RoomPostMeta {
   kind: RoomPostKind;
+  /** Server-owned, on the pod's own system line (`kind: "update"`). */
+  record?: RoomPostRecord;
   /** The owed slot a `question` is about — its declared label. */
   slotLabel?: string;
   /**

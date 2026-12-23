@@ -54,6 +54,7 @@ import {
   ROOM_POST_META_KEY,
   roomPostMeta,
   type RoomPostKind,
+  type RoomPostRecord,
 } from "./room-post-kind.js";
 import type { AutoRespondSkip } from "../../utils/trigger-auto-respond.js";
 
@@ -152,6 +153,12 @@ export interface PostChannelMessageParams {
    * only by `wakeSessionHolder` (`wake-session-holder.ts`), never from a wire.
    */
   holderWake?: "pending";
+  /**
+   * The pod's record of what a session created
+   * (`messages.metadata.roomPost.record`). SERVER-INTERNAL — written only by
+   * `session-record-line.ts`, on a system line, never from a wire.
+   */
+  record?: RoomPostRecord;
   /**
    * ⚠️ NOT written to `messages.sessionId`. That column FKs to `sessions` (the
    * channel-scoped conversation-memory session), whereas `X-Session-Id` carries
@@ -493,7 +500,8 @@ export async function postChannelMessage(
         ...(agentUserId ||
         params.comment?.anchor ||
         params.routeChoice ||
-        params.holderWake
+        params.holderWake ||
+        params.record
           ? {
               metadata: {
                 ...(params.holderWake ? { holderWake: params.holderWake } : {}),
@@ -510,6 +518,14 @@ export async function postChannelMessage(
                         params.slotLabel,
                         params.providerConfirmationId
                       ),
+                    }
+                  : {}),
+                ...(params.record
+                  ? {
+                      [ROOM_POST_META_KEY]: {
+                        kind: "update",
+                        record: params.record,
+                      },
                     }
                   : {}),
                 ...(params.comment?.anchor
