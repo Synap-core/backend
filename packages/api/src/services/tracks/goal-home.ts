@@ -168,13 +168,14 @@ async function existingHomes(
       )
     );
   const stored = new Map(rows.map((r) => [r.id, r.metadata]));
-  const found = children.flatMap((c) =>
-    sameHome(recordOf(stored.get(c.id)), record)
-      ? [{ id: c.id, name: c.name, why: "same_home" as const }]
-      : normalizeProjectName(c.name) === normalizeProjectName(name)
-        ? [{ id: c.id, name: c.name, why: "same_name" as const }]
-        : []
-  );
+  const found: GoalHomeReading["existing"] = [];
+  for (const { id, name: childName } of children) {
+    if (sameHome(recordOf(stored.get(id)), record)) {
+      found.push({ id, name: childName, why: "same_home" });
+    } else if (normalizeProjectName(childName) === normalizeProjectName(name)) {
+      found.push({ id, name: childName, why: "same_name" });
+    }
+  }
   return found.sort((a, b) => a.why.localeCompare(b.why));
 }
 
