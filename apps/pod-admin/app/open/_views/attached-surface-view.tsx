@@ -123,9 +123,12 @@ function useAnchorIdentity(anchor: HostedAnchor): AnchorIdentity {
     document: (document.data as DocumentRead | undefined)?.document?.title,
   };
   const title = named[kind]?.trim() || null;
+  // Waited for once. A read that failed is asked again when the surface's own
+  // page mounts a reader of it: waiting again would take that page away.
+  const loading = read.isLoading && !read.errorUpdateCount;
   if (kind !== "entity") {
     return {
-      loading: read.isLoading,
+      loading,
       title,
       kind,
       profile: null,
@@ -136,7 +139,7 @@ function useAnchorIdentity(anchor: HostedAnchor): AnchorIdentity {
   const slug =
     data?.entity?.profileSlug?.trim() || data?.profile?.slug?.trim() || null;
   return {
-    loading: read.isLoading,
+    loading,
     title,
     kind: slug ?? kind,
     profile:
