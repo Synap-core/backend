@@ -645,7 +645,7 @@ export async function applyPackagePostWorkspace(
   // ── Automations ─────────────────────────────────────────────────────────
   if (body.automations?.length) {
     const { automationsRouter } = await import("../routers/automations.js");
-    const { findTemplateAutomationRow } =
+    const { judgeTemplateAutomation } =
       await import("./automations/template-automation-row.js");
     const {
       withoutServerOwnedAutomationMetadata,
@@ -654,6 +654,11 @@ export async function applyPackagePostWorkspace(
     } = await import("./automations/server-metadata.js");
     const caller = automationsRouter.createCaller(ctx as never);
     const autos: unknown[] = [];
+    // For the space's record of what the template gave it.
+    const { addTemplateGiven, templateItemKey } =
+      await import("@synap/database");
+    const known: string[] = [];
+    let allKnown = true;
     // The package this apply installs (`_meta.slug`; an added source's is
     // `<source>/<slug>`), stamped on every automation it creates or reuses as
     // `metadata.installedByPackage` — what lets that same package re-install
@@ -666,9 +671,29 @@ export async function applyPackagePostWorkspace(
         metadata: withoutServerOwnedAutomationMetadata(definition.metadata),
       };
       try {
-        // The ONE lookup a space update's preview reads too
-        // (`findTemplateAutomationRow`): the row this apply overwrites.
-        const existing = await findTemplateAutomationRow(workspaceId, a);
+        // The ONE rule a space update's preview and tick boxes read too: a
+        // person's edit, removal or own automation is left as it is.
+        const { row: existing, verdict } = await judgeTemplateAutomation({
+          workspaceId,
+          packageSlug: installedByPackage,
+          automation: a,
+        });
+        if (verdict !== "create" && verdict !== "replace") {
+          if (verdict === "same" && existing) {
+            await stampInstalledByPackage(existing.id, installedByPackage!);
+            await stampAsInstalled(existing.id);
+          }
+          if (verdict !== "unsure" && verdict !== "theirs")
+            known.push(templateItemKey.automation(a));
+          allKnown &&= verdict !== "unsure";
+          autos.push({
+            name: a.name,
+            status: "kept",
+            ...(existing ? { id: existing.id } : {}),
+          });
+          continue;
+        }
+        known.push(templateItemKey.automation(a));
         if (existing) {
           // Template definitions are declarative ownership, not a one-time
           // seed. Reconcile refreshes the same workflow row so a pod never
@@ -795,6 +820,28 @@ export async function applyPackagePostWorkspace(
     // throw here converges this door onto the partial-install-with-warnings
     // pattern used by createCapabilityFromDefinition and market.install.
     result.automations = autos;
+    if (workspaceId && installedByPackage) {
+      const { db } = await import("@synap/database");
+      const landed = new Set(
+        autos
+          .filter((r) =>
+            ["created", "updated", "kept"].includes(
+              (r as { status: string }).status
+            )
+          )
+          .map((r) => (r as { name: string }).name)
+      );
+      await addTemplateGiven(db, {
+        workspaceId,
+        packageSlug: installedByPackage,
+        // One that failed or waits for an approval was not given yet.
+        keys: body.automations
+          .filter((a) => landed.has(a.name))
+          .map((a) => templateItemKey.automation(a))
+          .filter((k) => known.includes(k)),
+        listed: allKnown,
+      });
+    }
   }
 
   // ── Playbooks ───────────────────────────────────────────────────────────

@@ -699,6 +699,7 @@ describe("the names a person takes", () => {
       packageSlug: "brand-library",
       definition: h.template,
       playbooks: h.playbooks,
+      automations: undefined,
     });
     const ids = items.names.map((n) => n.id);
     expect(ids).toHaveLength(3);

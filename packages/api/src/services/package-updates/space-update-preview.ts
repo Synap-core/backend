@@ -15,7 +15,7 @@
  *     as `template-apply/layer-one.ts` does);
  *   - space capabilities: `nextWorkspaceCapabilities`, the rule that
  *     reconcile writes (a template update replaces the list);
- *   - automations: the row layer 2 overwrites (`findTemplateAutomationRow`):
+ *   - automations: the row layer 2 overwrites (`judgeTemplateAutomation`):
  *     its description, trigger, flow and status become the template's;
  *   - playbooks: the three-way merge layer 2 runs (`planPlaybookReconcile`);
  *   - names: the one naming rule (`template-item-name.ts`),
@@ -41,7 +41,10 @@ import {
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 
 import { deepEqual } from "../capabilities/market-source.js";
-import { findTemplateAutomationRow } from "../automations/template-automation-row.js";
+import {
+  judgeTemplateAutomation,
+  type DeclaredAutomation,
+} from "../automations/template-automation-row.js";
 import { planPlaybookReconcile } from "../playbooks/playbook-market-source.js";
 import {
   findArchivedTemplatePlaybookRow,
@@ -75,29 +78,29 @@ const AUTOMATION_PARTS = [
   ["flowDefinition", "flow"],
 ] as const;
 
-type TemplateAutomation = {
-  key?: string;
-  name: string;
-  description?: string;
-  triggerType?: string;
-  triggerConfig?: unknown;
-  flowDefinition?: unknown;
-};
-
 async function automationChanges(
   workspaceId: string,
-  declared: TemplateAutomation[]
+  packageSlug: string,
+  declared: DeclaredAutomation[]
 ): Promise<
-  Pick<SpaceUpdateChanges, "automationsAdded" | "automationsReplaced">
+  Pick<
+    SpaceUpdateChanges,
+    "automationsAdded" | "automationsReplaced" | "automationsTheirs"
+  >
 > {
   const added: string[] = [];
   const replaced: ReplacedAutomation[] = [];
+  const theirs: string[] = [];
   for (const a of declared) {
-    const row = await findTemplateAutomationRow(workspaceId, a);
-    if (!row) {
-      added.push(a.name);
-      continue;
-    }
+    const { row, verdict } = await judgeTemplateAutomation({
+      workspaceId,
+      packageSlug,
+      automation: a,
+    });
+    if (verdict === "create") added.push(a.name);
+    if (verdict === "theirs") theirs.push(a.name);
+    // Any other verdict changes nothing; the ones to choose are tick boxes.
+    if (verdict !== "replace" || !row) continue;
     // What layer 2 writes (`caller.update`): an absent description is left as
     // it is; the flow is always written; the row's status is never written.
     const desired: Record<string, unknown> = {
@@ -116,7 +119,11 @@ async function automationChanges(
     ).map(([, label]) => label);
     replaced.push({ name: row.name, differs, status: row.status });
   }
-  return { automationsAdded: added, automationsReplaced: replaced };
+  return {
+    automationsAdded: added,
+    automationsReplaced: replaced,
+    automationsTheirs: theirs,
+  };
 }
 
 async function playbookChanges(
@@ -210,7 +217,7 @@ export async function previewSpaceTemplateUpdate(input: {
     const layers = await templateLayersFor(input);
     const layerOne = layers.layerOne as unknown as WorkspaceDefinitionInput;
     const layerTwo = layers.layerTwo as unknown as {
-      automations?: TemplateAutomation[];
+      automations?: DeclaredAutomation[];
       playbooks?: Array<{ name: string } & Record<string, unknown>>;
     };
     const report = await reconcileWorkspaceFromDefinition({
@@ -237,6 +244,7 @@ export async function previewSpaceTemplateUpdate(input: {
       packageSlug: input.slug,
       definition: layerOne,
       playbooks: layerTwo.playbooks,
+      automations: layerTwo.automations,
     });
     const playbooks = await withSureFormerNames(layerTwo.playbooks ?? []);
     const { automations } = await withLivePlaybookNames(layerTwo, {
@@ -252,7 +260,11 @@ export async function previewSpaceTemplateUpdate(input: {
       viewsAdded: report.views.added,
       linksAdded: report.entityLinks.added,
       documentsAdded: report.documents.added,
-      ...(await automationChanges(input.workspaceId, automations ?? [])),
+      ...(await automationChanges(
+        input.workspaceId,
+        input.slug,
+        automations ?? []
+      )),
       capabilitiesRemoved: capabilities?.removed ?? [],
       names: items.names,
       leftForThem: items.left.map((l) => l.label),
