@@ -156,17 +156,13 @@ export function AddSource() {
           <ScratchFormStep key={step} flow={flow} way={step} />
         )}
         {step === "webhook" && (
-          <WebhookStep flow={flow} onMinted={setMinted} onBack={back} />
+          <WebhookStep onMinted={setMinted} onBack={back} />
         )}
-        {step === "minted" && minted && (
-          <MintedStep flow={flow} minted={minted} />
-        )}
+        {step === "minted" && minted && <MintedStep minted={minted} />}
         {step === "synced" && flow.service && (
-          <SyncedStep flow={flow} sourceId={flow.service} />
+          <SyncedStep sourceId={flow.service} />
         )}
-        {step === "done" && flow.service && (
-          <DoneStep flow={flow} service={flow.service} />
-        )}
+        {step === "done" && flow.service && <DoneStep service={flow.service} />}
       </div>
     </PageShell>
   );
@@ -963,11 +959,9 @@ function ConnectStep({ flow, service }: { flow: FlowState; service: string }) {
 // ─── Step 3: a webhook ──────────────────────────────────────────────
 
 function WebhookStep({
-  flow,
   onBack,
   onMinted,
 }: {
-  flow: FlowState;
   onBack: () => void;
   onMinted: (m: Minted) => void;
 }) {
@@ -1081,7 +1075,7 @@ function MintedValue({
   );
 }
 
-function MintedStep({ flow, minted }: { flow: FlowState; minted: Minted }) {
+function MintedStep({ minted }: { minted: Minted }) {
   const t = useT(ADD_SOURCE_CATALOGS);
   const router = useRouter();
   const [copied, setCopied] = useState<boolean | null>(null);
@@ -1143,7 +1137,7 @@ function MintedStep({ flow, minted }: { flow: FlowState; minted: Minted }) {
  * again every couple of seconds while it runs. A failed read says so; it is
  * never drawn as "nothing yet".
  */
-function SyncedStep({ flow, sourceId }: { flow: FlowState; sourceId: string }) {
+function SyncedStep({ sourceId }: { sourceId: string }) {
   const t = useT(ADD_SOURCE_CATALOGS);
   const locale = useConsoleLocale();
   const router = useRouter();
@@ -1218,7 +1212,7 @@ function SyncedStep({ flow, sourceId }: { flow: FlowState; sourceId: string }) {
 
 // ─── The landing ─────────────────────────────────────────────────────────
 
-function DoneStep({ flow, service }: { flow: FlowState; service: string }) {
+function DoneStep({ service }: { service: string }) {
   const t = useT(ADD_SOURCE_CATALOGS);
   const router = useRouter();
   const { q, entries } = useServices();
