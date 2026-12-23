@@ -724,10 +724,11 @@ describe("metadata.goal — the one template-owned key of the owner's bag", () =
       metadataOf(plan(installed(template(first)), template(next)))!.goal
     ).toEqual(next);
     const mine = { movedBy: { a: ["My own way"] } };
-    const kept = plan(
-      installed(template(first), { goal: mine }),
-      template(next)
-    );
+    // Edited AFTER the install stamped what the template wrote.
+    const edited = installed(template(first));
+    edited.metadata = { ...(edited.metadata as object), goal: mine };
+    const kept = plan(edited, template(next));
+    expect(metadataOf(kept)?.goal ?? mine).toEqual(mine);
     expect(kept.ownerOwned).toContain("metadata.goal");
   });
 
