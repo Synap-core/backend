@@ -229,6 +229,24 @@ export async function ruleRunsAsCompiled(
 }
 
 /**
+ * Switched off: a draft, or its automation is paused or archived (what pausing
+ * leaves). A deleted automation is not "off".
+ */
+export async function ruleIsOff(
+  ruleId: string,
+  meta: RuleMetadata
+): Promise<boolean> {
+  if (meta.draft) return true;
+  const ids = await readRuleAutomationIds(ruleId);
+  if (ids.length === 0) return false;
+  const rows = await db
+    .select({ status: automations.status })
+    .from(automations)
+    .where(inArray(automations.id, ids));
+  return rows.some((r) => r.status === "paused" || r.status === "archived");
+}
+
+/**
  * Install / converge a template's rules in one space. Non-fatal per rule;
  * returns one outcome per declared rule. Writes the brief's rule refs through
  * the brief's compare-and-set door.
