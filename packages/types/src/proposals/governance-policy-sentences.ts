@@ -65,7 +65,7 @@ export const GOVERNANCE_POLICY_SENTENCES = {
   RELEASES_BLOCKER_NOT_ITS_OWN:
     "An agent wants to stop a session waiting on something it did not set up itself (a wait you set, one set to end on its own, or one on work it is not on), so you decide.",
   APPROVED_SKILL_EDIT:
-    "An agent wants to change a skill or rule you approved. The approved version stays in use until you approve the change, and no rule can skip that.",
+    "An agent wants to change a skill or rule you approved, so the approved version stays in use until you approve the change, and no rule can skip that.",
 } as const;
 
 /** A governance reason code: a key of {@link GOVERNANCE_POLICY_SENTENCES}. */
