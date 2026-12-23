@@ -1,6 +1,6 @@
 /**
- * A box left empty is not written: spaces whose new names nobody took.
- * See `template-edits/trial.ts`.
+ * The same trial on a pod made before the pod kept what a template gave: Clients and Content.
+ * See `madeBefore` in `template-edits/trial.ts`.
  */
 import { vi } from "vitest";
 
@@ -35,10 +35,7 @@ vi.mock(
   })
 );
 
-import {
-  ROWS_UNTICKED,
-  WHOLE_SPACE_RED_UNTICKED,
-} from "./template-edits/edits.js";
+import { ROWS, WHOLE_SPACE_RED } from "./template-edits/edits.js";
 import { trial } from "./template-edits/trial.js";
 
-trial(ROWS_UNTICKED, WHOLE_SPACE_RED_UNTICKED, { boxes: "none" });
+trial(ROWS, WHOLE_SPACE_RED, { madeBefore: true });

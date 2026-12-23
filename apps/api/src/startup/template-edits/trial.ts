@@ -161,6 +161,11 @@ const unfinished = new Map<string, string>();
  * written), then a second yes. Whether each happened, per template.
  */
 let stopFirstYes = false;
+/**
+ * The pod was made before the pod kept what a template gave: a pod of today,
+ * at its first start on the new version.
+ */
+let madeBefore = false;
 const stopped = new Map<string, boolean>();
 const finishedAfterStop = new Map<string, boolean>();
 /** The new version's own playbooks that the space does not have. */
@@ -325,11 +330,6 @@ async function play(): Promise<void> {
 
   // 1. Install what is published today.
   await installAll("live", unfinished);
-  // A pod of today: its starting records were made before the installer began
-  // to mark them with the template's key.
-  await q(
-    `update entities set system_data = system_data - 'seedKey' where system_data ? 'seedKey'`
-  );
   const installed = await photos();
 
   // 2. The person's edits, all on the same used pod.
@@ -345,6 +345,13 @@ async function play(): Promise<void> {
   }
   const known = await knownTypes(q);
   const edited = await photos();
+  if (madeBefore) {
+    notes.push("a pod made before the record");
+    await q(`update workspaces set settings = settings - 'templateGiven'`);
+    await q(
+      `update entities set system_data = system_data - 'seedKey' where system_data ? 'seedKey'`
+    );
+  }
 
   // 3. The catalog moved; the pod starts.
   await catalogServes("next");
@@ -553,10 +560,15 @@ function judge(ok: boolean, mark: string | undefined, detail: string): void {
 export function trial(
   theRows: EditRow[],
   wholeSpaceRed: Record<string, WholeSpaceRed>,
-  opts: { stopFirstYes?: boolean; boxes?: "page" | "none" } = {}
+  opts: {
+    stopFirstYes?: boolean;
+    boxes?: "page" | "none";
+    madeBefore?: boolean;
+  } = {}
 ): void {
   boxes = opts.boxes ?? "page";
   stopFirstYes = opts.stopFirstYes ?? false;
+  madeBefore = opts.madeBefore ?? false;
   rows = theRows;
   templates = [...new Set(rows.map((r) => r.template))];
   needed = withRequired();

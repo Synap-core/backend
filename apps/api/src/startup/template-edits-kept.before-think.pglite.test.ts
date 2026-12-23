@@ -1,7 +1,6 @@
 /**
- * The same used pod, whose accepted update stops half way: a second yes
- * finishes it, with every edit still there. Every box is left empty, and what
- * they offer is not written. See `template-edits/trial.ts`.
+ * The same trial on a pod made before the pod kept what a template gave: Market, Strategy, Business Model, Notes and Meetings.
+ * See `madeBefore` in `template-edits/trial.ts`.
  */
 import { vi } from "vitest";
 
@@ -36,10 +35,7 @@ vi.mock(
   })
 );
 
-import { ROWS, WHOLE_SPACE_RED } from "./template-edits/edits.js";
+import { ROWS_THINK, WHOLE_SPACE_RED_THINK } from "./template-edits/edits.js";
 import { trial } from "./template-edits/trial.js";
 
-trial(ROWS, WHOLE_SPACE_RED, {
-  stopFirstYes: true,
-  boxes: "none",
-});
+trial(ROWS_THINK, WHOLE_SPACE_RED_THINK, { madeBefore: true });

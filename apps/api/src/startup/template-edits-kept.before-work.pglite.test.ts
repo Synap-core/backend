@@ -1,6 +1,6 @@
 /**
- * A template update loses no edit, and brings the rest: Client work, Money and Brand.
- * See `template-edits/trial.ts`.
+ * The same trial on a pod made before the pod kept what a template gave: Client work, Money and Brand.
+ * See `madeBefore` in `template-edits/trial.ts`.
  */
 import { vi } from "vitest";
 
@@ -38,4 +38,4 @@ vi.mock(
 import { ROWS_WORK, WHOLE_SPACE_RED_WORK } from "./template-edits/edits.js";
 import { trial } from "./template-edits/trial.js";
 
-trial(ROWS_WORK, WHOLE_SPACE_RED_WORK);
+trial(ROWS_WORK, WHOLE_SPACE_RED_WORK, { madeBefore: true });

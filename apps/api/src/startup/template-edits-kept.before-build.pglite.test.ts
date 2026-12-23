@@ -1,6 +1,6 @@
 /**
- * A template update loses no edit, and brings the rest: Market, Strategy, Business Model, Notes and Meetings.
- * See `template-edits/trial.ts`.
+ * The same trial on a pod made before the pod kept what a template gave: Software and Research.
+ * See `madeBefore` in `template-edits/trial.ts`.
  */
 import { vi } from "vitest";
 
@@ -35,7 +35,7 @@ vi.mock(
   })
 );
 
-import { ROWS_THINK, WHOLE_SPACE_RED_THINK } from "./template-edits/edits.js";
+import { ROWS_BUILD, WHOLE_SPACE_RED_BUILD } from "./template-edits/edits.js";
 import { trial } from "./template-edits/trial.js";
 
-trial(ROWS_THINK, WHOLE_SPACE_RED_THINK);
+trial(ROWS_BUILD, WHOLE_SPACE_RED_BUILD, { madeBefore: true });
