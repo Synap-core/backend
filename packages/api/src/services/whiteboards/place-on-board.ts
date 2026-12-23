@@ -336,7 +336,8 @@ export async function materializeBoardResources(
       r.kind !== "view" &&
       r.kind !== "cellInstance" &&
       r.kind !== "image" &&
-      r.kind !== "document"
+      r.kind !== "document" &&
+      r.kind !== "board"
   );
   if (needsCell && !ctx.workspaceId) {
     throw new BoardPlaceError(
@@ -359,6 +360,8 @@ export async function materializeBoardResources(
         r.kind === "cellInstance"
       ) {
         out.push(r);
+      } else if (r.kind === "board") {
+        out.push({ kind: "board", viewId: r.viewId, title: r.title ?? null });
       } else if (r.kind === "document") {
         out.push({
           kind: "document",
@@ -702,7 +705,7 @@ export async function resolveBoardReferences(
   const automationIds = new Set<string>();
   for (const r of resources) {
     if (r.kind === "entity") entityIds.add(r.entityId);
-    else if (r.kind === "view") viewIds.add(r.viewId);
+    else if (r.kind === "view" || r.kind === "board") viewIds.add(r.viewId);
     else if (r.kind === "cellInstance") cellIds.add(r.cellInstanceId);
     else if (r.kind === "automation") automationIds.add(r.automationId);
   }
@@ -816,6 +819,17 @@ export async function resolveBoardReferences(
         entityId: file.id,
         entityType: "file",
         title: r.title ?? file.title,
+      };
+    }
+    if (r.kind === "board") {
+      // Another board: a whiteboard the person reads, from this board's reach.
+      const row = viewById.get(r.viewId);
+      if (!row || row.type !== "whiteboard" || !inConfined(row.workspaceId))
+        throw notFound("Board", r.viewId);
+      return {
+        kind: "board",
+        viewId: row.id,
+        title: r.title ?? row.name ?? undefined,
       };
     }
     if (r.kind === "document") {

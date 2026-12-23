@@ -219,12 +219,13 @@ export const PlacementResourceDoc = zOpenapi
       "url",
       "image",
       "document",
+      "board",
     ]),
   })
   .passthrough()
   .openapi({
     description:
-      "One thing to place (`BoardResourceRef`): entity {entityId, title?}, view {viewId}, cellInstance {cellInstanceId}, cellDefinition {cellKey, props?}, html {name, html}, artboard-deck {preset, title?, slides:[{html, title?}]}, automation {automationId, mode}, url {url, title?}, image {fileId | svg, title?} (a stored file: its file card; an svg: tldraw's image shape, copied onto the board), document {documentId} (a document card).",
+      "One thing to place (`BoardResourceRef`): entity {entityId, title?}, view {viewId}, cellInstance {cellInstanceId}, cellDefinition {cellKey, props?}, html {name, html}, artboard-deck {preset, title?, slides:[{html, title?}]}, automation {automationId, mode}, url {url, title?}, image {fileId | svg, title?} (a stored file: its file card; an svg: tldraw's image shape, copied onto the board), document {documentId} (a document card), board {viewId, title?} (another board's card).",
   });
 /** Exported for the parity tripwire (same keys as `PlaceOnBoardRequestObject`). */
 export const PlacementRequestDoc = zOpenapi

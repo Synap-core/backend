@@ -35,6 +35,8 @@ export const BOARD_SHAPE_TYPES = {
   cell: "cell",
   sticky: "sticky",
   artboard: "artboard",
+  /** Another board's card (synap-app `BoardCardShapeUtil`). */
+  boardCard: "boardCard",
   /** Legacy Synap frame (tldraw's native section is `frame`). */
   synapFrame: "synap-frame",
 } as const;
@@ -141,6 +143,12 @@ export type PlaceableBoardResource =
       fileSize: number;
     }
   | {
+      /** Another board's card: a `boardCard` shape. */
+      kind: "board";
+      viewId: string;
+      title?: string | null;
+    }
+  | {
       /** A document card: a `cell` shape drawn by the `document` cell. */
       kind: "document";
       documentId: string;
@@ -181,6 +189,8 @@ export const AUTOMATION_CELL_BY_MODE: Record<
 export const DOCUMENT_CELL_KEY = "document";
 /** Grid size of a document card. */
 export const DOCUMENT_CELL_GRID_SIZE = { w: 6, h: 5 } as const;
+/** A board card's size (synap-app `BOARD_CARD_SIZE`). */
+export const BOARD_CARD_SIZE = { w: 280, h: 120 } as const;
 /** Longest side an image piece is drawn at by default (the board's drop rule). */
 export const BOARD_IMAGE_DISPLAY_MAX_SIDE = 640;
 /** Prefix of every asset id the place door makes. FROZEN. */
@@ -291,6 +301,7 @@ function sizeFor(
   if (resource.kind === "view") return DEFAULT_VIEW_SIZE;
   if (resource.kind === "cellInstance") return cellPixels(resource.defaultSize);
   if (resource.kind === "document") return cellPixels(DOCUMENT_CELL_GRID_SIZE);
+  if (resource.kind === "board") return BOARD_CARD_SIZE;
   if (resource.kind === "image") return imageDisplaySize(resource);
   return DEFAULT_CELL_SIZE;
 }
@@ -945,6 +956,23 @@ export function buildPlacementRecords(
             crop: null,
             flipX: false,
             flipY: false,
+          },
+          baseMeta()
+        )
+      );
+    } else if (resource.kind === "board") {
+      // synap-app `BoardCardShape` props: { w, h, viewId, title? }.
+      records.push(
+        shape(
+          id,
+          BOARD_SHAPE_TYPES.boardCard,
+          at.x,
+          at.y,
+          {
+            w: size.w,
+            h: size.h,
+            viewId: resource.viewId,
+            ...(resource.title ? { title: resource.title } : {}),
           },
           baseMeta()
         )

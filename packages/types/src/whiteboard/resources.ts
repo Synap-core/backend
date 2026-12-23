@@ -213,6 +213,15 @@ export const BoardResourceRefSchema = z.discriminatedUnion("kind", [
   }),
   z.object({
     /**
+     * A card of another board the caller can read (`boardCard` shape: its
+     * name and live counts; a double-click opens it). Never its canvas.
+     */
+    kind: z.literal("board"),
+    viewId: z.string().uuid(),
+    title: title.optional(),
+  }),
+  z.object({
+    /**
      * A card of a document the caller can read: a `cell` shape drawn by the
      * `document` cell (`cellProps.documentId`). Its title is the document's.
      */
@@ -268,7 +277,8 @@ export function placementCellCount(
             r.kind === "view" ||
             r.kind === "cellInstance" ||
             r.kind === "image" ||
-            r.kind === "document"
+            r.kind === "document" ||
+            r.kind === "board"
           ? 0
           : 1),
     0

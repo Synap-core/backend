@@ -1495,6 +1495,41 @@ describe("image and document pieces (report 42c47956, #4)", () => {
     expect(m.applies).toHaveLength(0);
   });
 
+  it("another board the person reads lands as its boardCard; a view that is not a board, or none, is refused", async () => {
+    const OTHER_BOARD = "aeaeaeae-0000-4000-8000-0000000000a3";
+    m.viewRows = [
+      { id: OTHER_BOARD, type: "whiteboard", name: "Roadmap", workspaceId: WS },
+    ];
+    const res = await place({
+      resources: [{ kind: "board", viewId: OTHER_BOARD }],
+    });
+    expect(res.status).toBe(200);
+    const card = put().find((r) => r.typeName === "shape")!;
+    expect(card.type).toBe("boardCard");
+    expect(card.props).toEqual({
+      w: 280,
+      h: 120,
+      viewId: OTHER_BOARD,
+      title: "Roadmap",
+    });
+
+    for (const rows of [
+      [{ id: OTHER_BOARD, type: "kanban", name: "Tasks", workspaceId: WS }],
+      [],
+    ]) {
+      m.applies = [];
+      m.gateCalls = [];
+      m.viewRows = rows;
+      const refused = await place({
+        resources: [{ kind: "board", viewId: OTHER_BOARD }],
+      });
+      expect(refused.status).toBe(400);
+      expect((await refused.json()).reason).toBe("reference_not_found");
+      expect(m.gateCalls).toHaveLength(0);
+      expect(m.applies).toHaveLength(0);
+    }
+  });
+
   it("a document the person reads lands as a document cell with ITS title; one they cannot is refused", async () => {
     m.docRows = [{ id: DOCUMENT, title: "Q1 brief", workspaceId: WS }];
     const res = await place({

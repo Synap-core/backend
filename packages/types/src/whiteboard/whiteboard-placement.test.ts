@@ -791,7 +791,9 @@ describe("image and document pieces become shapes the board draws (report 42c479
   it("an SVG image is tldraw 2.4.6's image shape over its asset record, the asset first", () => {
     const { records, shapeIds } = built();
     const assetAt = records.findIndex((r) => r.typeName === "asset");
-    const imageAt = records.findIndex((r) => r.type === "image");
+    const imageAt = records.findIndex(
+      (r) => r.typeName === "shape" && r.type === "image"
+    );
     expect(assetAt).toBeGreaterThan(-1);
     expect(assetAt).toBeLessThan(imageAt);
     const asset = records[assetAt]!;
@@ -845,6 +847,27 @@ describe("image and document pieces become shapes the board draws (report 42c479
       JSON.parse(String((cell.props as Record<string, unknown>).cellProps))
     ).toEqual({
       documentId: "d-1",
+    });
+  });
+
+  it("a board piece is S2a's boardCard shape naming the other board", () => {
+    const { records } = buildPlacementRecords({
+      resources: [{ kind: "board", viewId: "v-2", title: "Roadmap" }],
+      placementKey: "board-card",
+      context: boardPlacementContext(board()),
+      placedBy: PLACED_BY,
+      placedAt: AT,
+      pending: true,
+    });
+    const card = records.find((r) => r.typeName === "shape")!;
+    expectTldrawShapeEnvelope(card);
+    expect(card.type).toBe("boardCard");
+    // synap-app `BoardCardShape` props, key for key.
+    expect(card.props).toEqual({
+      w: 280,
+      h: 120,
+      viewId: "v-2",
+      title: "Roadmap",
     });
   });
 
