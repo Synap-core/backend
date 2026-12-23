@@ -94,10 +94,12 @@ describe("a refused option when an update adds it", () => {
   });
 
   it("is today's message when the lookup fails", async () => {
-    h.hint.mockImplementation(async () => {
+    h.hint.mockImplementation(() => {
       throw new Error("read failed");
     });
-    const { status, error } = await call("write");
+    const { status, error } = await call("write").catch((e: unknown) => {
+      throw new Error(`the call itself threw: ${(e as Error).stack}`);
+    });
     expect(status).toBe(400);
     expect(error.message).toBe(PLAIN);
   });
