@@ -21,7 +21,6 @@
  */
 
 import { TRPCError } from "@trpc/server";
-import { z } from "zod";
 import {
   EventRepository,
   getDb,
@@ -40,7 +39,7 @@ import { humanizeToken } from "@synap-core/types/vocabulary";
 import { readGoalTemplate } from "../../schemas/goal-template.js";
 import { hydrateUsedWorkspaces } from "../../utils/project-workspace.js";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
-import { createLink, type LinkWriter } from "../links/links-service.js";
+import { insertLinks, type LinkInsert } from "../links/links-service.js";
 import {
   writeGovernedProject,
   type CreateProjectGovernedInput,
@@ -50,6 +49,12 @@ import {
   checkProjectParent,
   readProjectFamilies,
 } from "../projects/project-parent.js";
+import {
+  goalHomeRecordSchema,
+  type GoalHomeChoice,
+  type GoalHomeOpening,
+  type GoalHomeRecord,
+} from "./goal-home-input.js";
 import { goalHomeName } from "./goal-template.js";
 import { resolveStageDomainWorkspace } from "./stage-domain.js";
 import { resolveGoalOwnerPerson } from "./track-participant-store.js";
@@ -58,44 +63,6 @@ type Db = Awaited<ReturnType<typeof getDb>>;
 
 /** The key of `projects.metadata` that says which template opened a home. */
 export const GOAL_HOME_KEY = "goalHome" as const;
-
-const goalHomeRecordSchema = z.object({
-  /** The goal template (a playbook) that opened it. */
-  playbookId: z.string().min(1),
-  /** The answers its name was made with, by param. */
-  answers: z.record(z.string(), z.string()),
-});
-export type GoalHomeRecord = z.infer<typeof goalHomeRecordSchema>;
-
-/** What a caller says about the home, at a start. */
-export const goalHomeChoiceSchema = z
-  .object({
-    /** Put the goal in this home, one the start offered. */
-    projectId: z.string().uuid().optional(),
-    /** Open a new home although one may be there. */
-    open: z.literal(true).optional(),
-    /** The new home's name, when the template's is taken. */
-    name: z.string().trim().min(1).max(200).optional(),
-    /** Start although a space the goal needs cannot be used. */
-    withoutSpaces: z.literal(true).optional(),
-  })
-  .strict()
-  .refine((c) => !(c.projectId && (c.open || c.name)), {
-    message: "Pass projectId, or open (with a name), not both.",
-  });
-export type GoalHomeChoice = z.infer<typeof goalHomeChoiceSchema>;
-
-const spaceRef = z.object({ id: z.string(), name: z.string() });
-
-/** The home an approved start opens, exactly as the person read it. */
-const goalHomeOpeningSchema = z.object({
-  name: z.string().min(1),
-  record: goalHomeRecordSchema,
-  spaces: z.array(spaceRef),
-  /** The homes the asker was shown and chose to leave. */
-  besides: z.array(z.string()),
-});
-export type GoalHomeOpening = z.infer<typeof goalHomeOpeningSchema>;
 
 export interface GoalHomeReading {
   /** The new home a start would open. */
@@ -330,20 +297,6 @@ export function goalHomePayload(
 }
 
 /**
- * The home an approved request opens, or `null` when it opens none.
- * Unreadable is refused, never read as "no home".
- */
-export function approvedGoalHome(raw: unknown): GoalHomeOpening | null {
-  const opens = (raw as { opens?: unknown } | null | undefined)?.opens;
-  if (opens === undefined || opens === null) return null;
-  const parsed = goalHomeOpeningSchema.safeParse(opens);
-  if (parsed.success) return parsed.data;
-  throw conflict(
-    "This request's record of the sub-project it opens cannot be read. Nothing was started. Reject it, then start the goal again."
-  );
-}
-
-/**
  * The same checks again when a request is approved, as the approver: a home
  * opened since, a name taken, a space they cannot edit. What they read is what
  * is written, or nothing is.
@@ -397,6 +350,8 @@ export async function openHomeWithGoal(p: {
   userId: string;
   agentUserId?: string | null;
   sessionId?: string | null;
+  /** The request this start was approved from. */
+  proposalId?: string | null;
   door: CreateProjectGovernedInput["door"];
 }): Promise<{ track: ProjectTrack; projectId: string }> {
   const { opening, parent, userId, fact } = p;
@@ -418,21 +373,33 @@ export async function openHomeWithGoal(p: {
     parentProjectId: parent.id,
     sessionId: p.sessionId,
     within: async (tx, home) => {
-      const link = (toType: "workspace" | "playbook", toId: string) =>
-        createLink(
-          {
-            workspaceId: toType === "workspace" ? toId : parent.workspaceId,
-            fromType: "project",
-            fromId: home.id,
-            toType,
-            toId,
-            linkType: toType === "workspace" ? "uses" : "instantiated_from",
-          },
-          tx as unknown as LinkWriter
-        );
-      for (const id of spaces) await link("workspace", id);
-      if (p.playbookId) await link("playbook", p.playbookId);
-
+      const edge = (
+        linkType: "uses" | "instantiated_from",
+        toType: "workspace" | "playbook",
+        toId: string
+      ): LinkInsert => ({
+        workspaceId: toType === "workspace" ? toId : parent.workspaceId,
+        fromType: "project",
+        fromId: home.id,
+        toType,
+        toId,
+        linkType,
+      });
+      const edges = await insertLinks(
+        tx,
+        [
+          ...[...spaces].map((id) => edge("uses", "workspace", id)),
+          ...(p.playbookId
+            ? [edge("instantiated_from", "playbook", p.playbookId)]
+            : []),
+        ],
+        {
+          userId,
+          agentUserId: p.agentUserId,
+          sessionId: p.sessionId,
+          proposalId: p.proposalId,
+        }
+      );
       const { track, created } = await new TrackRepository(
         tx,
         echoes.repo
@@ -456,7 +423,7 @@ export async function openHomeWithGoal(p: {
         data: { ...p.factData, trackId: track.id, projectId: home.id },
         delivery: "full",
       });
-      return { track, owed };
+      return { track, owed, edges };
     },
   });
   if (written.status === "deduped") {
@@ -465,7 +432,8 @@ export async function openHomeWithGoal(p: {
     );
   }
   await echoes.flush();
-  const { track, owed } = written.within!;
+  const { track, owed, edges } = written.within!;
+  await edges.afterCommit();
   await dispatchOwed(owed);
   return { track, projectId: written.projectId };
 }

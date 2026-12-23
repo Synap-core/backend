@@ -57,7 +57,7 @@ import {
 import { GOAL_ACCEPTANCE_DECISIONS } from "@synap-core/types/units";
 import { trackGoalInputSchema } from "../../../services/tracks/goal-content.js";
 import { goalPlacementInputSchema } from "../../../services/tracks/goal-placement.js";
-import { goalHomeChoiceSchema } from "../../../services/tracks/goal-home.js";
+import { goalHomeChoiceSchema } from "../../../services/tracks/goal-home-input.js";
 import { lifecycleConflictOf } from "../../../services/lifecycle/conflict.js";
 import {
   advanceTrackStage,

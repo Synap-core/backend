@@ -56,7 +56,7 @@ import {
 } from "../services/tracks/convert-to-goal.js";
 import { trackGoalInputSchema } from "../services/tracks/goal-content.js";
 import { goalPlacementInputSchema } from "../services/tracks/goal-placement.js";
-import { goalHomeChoiceSchema } from "../services/tracks/goal-home.js";
+import { goalHomeChoiceSchema } from "../services/tracks/goal-home-input.js";
 import { GOAL_ACCEPTANCE_DECISIONS } from "@synap-core/types/units";
 import {
   changeTrackParticipants,

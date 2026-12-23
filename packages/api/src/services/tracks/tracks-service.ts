@@ -136,17 +136,8 @@ import {
 } from "@synap-core/types/focus-sessions";
 import type { ActivityActor } from "@synap-core/types/activity";
 import { trackRepository } from "./track-repo.js";
-import {
-  goalHomePayload,
-  openHomeWithGoal,
-  planGoalHome,
-  readGoalHome,
-  recheckGoalHome,
-  type GoalHomeChoice,
-  type GoalHomeOpening,
-  type GoalHomePlan,
-  type GoalHomeReading,
-} from "./goal-home.js";
+import type { GoalHomeChoice, GoalHomeOpening } from "./goal-home-input.js";
+import type { GoalHomePlan, GoalHomeReading } from "./goal-home.js";
 import {
   goalContentFromTemplate,
   goalOriginOf,
@@ -246,6 +237,12 @@ import {
 } from "../playbooks/stage-gate.js";
 
 const logger = createLogger({ module: "tracks" });
+
+/**
+ * The home a goal template opens, loaded when a start needs it: it brings the
+ * project door with it, which most readers of this file never use.
+ */
+const goalHomes = () => import("./goal-home.js");
 
 /** Who is acting. `agentUserId` set ⇒ an AI drove it (governed ladder). */
 export interface TrackActor {
@@ -1097,14 +1094,18 @@ export async function startTrack(
   // or its home opens with it. Settled before anything is filed or written.
   let home: GoalHomePlan | null = null;
   if (input.approvedHome) {
-    await recheckGoalHome({
+    await (
+      await goalHomes()
+    ).recheckGoalHome({
       opening: input.approvedHome,
       project: chosen,
       userId: actor.userId,
     });
     home = { kind: "open", opening: input.approvedHome };
   } else if (template) {
-    home = await planGoalHome({
+    home = await (
+      await goalHomes()
+    ).planGoalHome({
       template,
       answers: input.params
         ? resolveTrackParams(template.params, input.params)
@@ -1355,7 +1356,9 @@ export async function startTrack(
       // Its parent goal and pillars — re-checked by the door at approval.
       ...pickGoalPlacementInput(placement),
       // The sub-project, in words and as it will be written.
-      ...(home ? { home: goalHomePayload(home, chosen) } : {}),
+      ...(home
+        ? { home: (await goalHomes()).goalHomePayload(home, chosen) }
+        : {}),
     },
   });
   if ("denied" in perm && perm.denied) {
@@ -1405,7 +1408,9 @@ export async function startTrack(
     ...(goalPatch ? { goal: goalPatch } : {}),
   };
   if (opening) {
-    const born = await openHomeWithGoal({
+    const born = await (
+      await goalHomes()
+    ).openHomeWithGoal({
       opening,
       parent: chosen,
       track: row,
@@ -1415,6 +1420,7 @@ export async function startTrack(
       userId: actor.userId,
       agentUserId: input.approval?.agentUserId ?? actor.agentUserId,
       sessionId: actor.sessionId,
+      proposalId: input.approval?.proposalId,
       door:
         actor.source === "mcp"
           ? "mcp"
@@ -1515,7 +1521,9 @@ export async function previewGoalHome(input: {
   await assertProjectWrite(project, actor.userId);
   const template = await loadTrackMethod(input.playbookId, actor);
   if (!isGoalTemplate(template)) return null;
-  const read = await readGoalHome({
+  const read = await (
+    await goalHomes()
+  ).readGoalHome({
     template,
     answers: input.params
       ? resolveTrackParams(template.params, input.params)

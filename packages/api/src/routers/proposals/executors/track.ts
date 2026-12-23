@@ -74,7 +74,7 @@ import {
   pickGoalPlacementInput,
 } from "../../../services/tracks/goal-placement.js";
 import { trackRepository } from "../../../services/tracks/track-repo.js";
-import { approvedGoalHome } from "../../../services/tracks/goal-home.js";
+import { approvedGoalHome } from "../../../services/tracks/goal-home-input.js";
 import { readTrackFromEntity } from "../../../services/tracks/goal-source-entity.js";
 import { loadVisibleProject } from "../../../services/projects/load-visible-project.js";
 import { assertWorkspaceWrite } from "../../../utils/workspace-write-access.js";

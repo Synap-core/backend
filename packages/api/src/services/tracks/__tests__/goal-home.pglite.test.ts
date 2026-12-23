@@ -311,7 +311,7 @@ describe("opening the home", () => {
         .filter((f) => f.action === "create")
         .map((f) => f.subjectType)
         .sort()
-    ).toEqual(["link", "project", "track"]);
+    ).toEqual(["link", "link", "link", "link", "project", "track"]);
   });
 
   it("the project rules hold: too deep is refused, and nothing is written", async () => {
@@ -327,25 +327,41 @@ describe("opening the home", () => {
     const synap = await project("Atomic");
     const count = async () =>
       q(
-        `select (select count(*)::int from projects) as p, (select count(*)::int from links) as l`
+        `select (select count(*)::int from projects) as projects,
+                (select count(*)::int from links) as links,
+                (select count(*)::int from project_tracks) as goals,
+                (select count(*)::int from event_outbox) as facts`
       );
     const before = await count();
+    // The database refuses the goal, and says whether its project was written
+    // before it: only then does the count below prove anything.
     await client.exec(`
-      create function refuse_goal() returns trigger language plpgsql as
-        $$ begin raise exception 'goal write failed'; end $$;
+      create function refuse_goal() returns trigger language plpgsql as $$
+        begin
+          if exists (
+            select 1 from projects p join links l on l.from_id = p.id::text
+             where p.id = new.project_id and l.link_type = 'uses'
+          ) then
+            raise exception 'refused after its project';
+          end if;
+          raise exception 'refused with no project';
+        end $$;
       create trigger refuse_goal before insert on project_tracks
         for each row execute function refuse_goal();`);
     try {
-      await expect(start(synap, "Pricing")).rejects.toThrow();
+      const said: string[] = [];
+      let err: unknown = await start(synap, "Pricing").then(
+        () => new Error("it started"),
+        (e: unknown) => e
+      );
+      for (; err instanceof Error; err = err.cause) said.push(err.message);
+      expect(said.join("\n")).toContain("refused after its project");
     } finally {
       await client.exec(
         `drop trigger refuse_goal on project_tracks; drop function refuse_goal();`
       );
     }
     expect(await count()).toEqual(before);
-    expect(
-      await q(`select id from event_outbox where subject_type = 'project'`)
-    ).toEqual([]);
     // Nothing holds the name: the same start works.
     await start(synap, "Pricing");
     expect(await homesIn(synap)).toHaveLength(1);

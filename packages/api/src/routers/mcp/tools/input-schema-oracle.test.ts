@@ -355,7 +355,6 @@ const ACCEPTED: Record<string, string> = {
   ...Object.fromEntries(
     [
       "properties.home",
-      "properties.playbookId.description",
       "properties.params.description",
       "properties.direction.description",
       "properties.kpi.description",

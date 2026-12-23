@@ -29,7 +29,7 @@ import {
   type TrackView,
 } from "../../../services/tracks/tracks-service.js";
 import { pickTrackGoalInput } from "../../../services/tracks/goal-content.js";
-import { goalHomeChoiceSchema } from "../../../services/tracks/goal-home.js";
+import { goalHomeChoiceSchema } from "../../../services/tracks/goal-home-input.js";
 import { openGoalCriteriaLine } from "../../../services/tracks/goal-run-criteria.js";
 import {
   pickGoalPlacementInput,
