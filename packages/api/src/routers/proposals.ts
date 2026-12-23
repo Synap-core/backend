@@ -3105,7 +3105,7 @@ export const proposalsRouter = router({
           reviewedAt: new Date(),
           updatedAt: new Date(),
           // What a rule's card was about, as it is at the no.
-          ...declinedStateSet(proposal),
+          
         },
         actor: reviewer.actor,
         where: eq(proposals.id, input.proposalId),
@@ -4961,7 +4961,7 @@ export const proposalsRouter = router({
             reviewedAt: new Date(),
             updatedAt: new Date(),
             // As the single `reject` door.
-            ...declinedStateSet(target),
+            
           },
           actor: reviewer.actor,
           where: and(
