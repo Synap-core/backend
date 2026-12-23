@@ -32,6 +32,7 @@
     "synap_declare_lifecycle": {"chars": 2797},
     "synap_declare_workspace_source": {"chars": 2141},
     "synap_define_kind": {"chars": 5279},
+    "synap_define_relation": {"chars": 1723},
     "synap_define_role": {"chars": 2252},
     "synap_delete_document": {"chars": 1328},
     "synap_delete_entity": {"chars": 1412},
