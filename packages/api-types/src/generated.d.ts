@@ -8347,6 +8347,13 @@ export type RendererSingleContentType = (typeof RENDERER_SINGLE_CONTENT_TYPES)[n
 export type RendererViewContentType = `${typeof RENDERER_VIEW_CONTENT_TYPE_PREFIX}${string}`;
 /** What a pack can draw: a single key of its defaults, or `views.<type>`. */
 export type RendererContentType = RendererSingleContentType | RendererViewContentType;
+declare const CELL_BRIDGE_LIVE_OPS: {
+	readonly "chat.markRead": {};
+	readonly "chat.send": {};
+	readonly dictate: {};
+	readonly "document.room": {};
+};
+export type CellBridgeLiveOp = keyof typeof CELL_BRIDGE_LIVE_OPS;
 declare const CELL_BRIDGE_READ_OPS: {
 	readonly "ask.answer": readonly [
 		"query",
@@ -8774,12 +8781,6 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 	};
 };
 export type CellBridgeWriteOp = keyof typeof CELL_BRIDGE_WRITE_OPS;
-declare const CELL_BRIDGE_LIVE_OPS: {
-	readonly "chat.markRead": {};
-	readonly "chat.send": {};
-	readonly "document.room": {};
-};
-export type CellBridgeLiveOp = keyof typeof CELL_BRIDGE_LIVE_OPS;
 declare const CELL_BRIDGE_ANY_VALUE: "*";
 /** One declared read: an op of the ceiling, optionally pinned params. */
 export interface CellBridgeDeclaredRead {
