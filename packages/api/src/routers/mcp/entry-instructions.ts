@@ -39,5 +39,5 @@ export const ENTRY_REFLEX_PROSE = [
   // `yourTools` use (`tool-guidance.ts`): a client that drops `instructions`
   // still reads them there. An entry key needs them here: it lists no other
   // group's tools.
-  `More tools: unlock with \`${loadSkillCall("load_skill")}\`: ${toolGroupList("`")}, or \`${BUILDER_REF}\` for all. ${callToolNote("call_tool", "`")} Guides: \`catalog\`; words: \`concepts\`.`,
+  `More tools: \`${loadSkillCall("load_skill")}\`: ${toolGroupList("`")}, or \`${BUILDER_REF}\` for all. ${callToolNote("call_tool", "`")} Guides: \`load_skill\` \`catalog\`; words: \`concepts\`.`,
 ].join("\n");
