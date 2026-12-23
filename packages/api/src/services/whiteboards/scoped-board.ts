@@ -21,7 +21,9 @@
  *
  * ACCESS (never wider than the place): the space must be readable
  * (`verifyPermission` read) and the project visible (`loadVisibleProject`, the
- * one single-project floor). A key bound to one space reaches only that
+ * one single-project floor); a project's existing board must also be readable
+ * by the caller through the views floor (exposed to the project, read by its
+ * members; 0566 exposed the boards made before). A key bound to one space reaches only that
  * space's places; a key whose grant names spaces reaches only those spaces,
  * and no place without a space (the pod's or a project's own board).
  *
@@ -60,6 +62,7 @@ import {
   type BoardResolveReply,
 } from "@synap-core/types/whiteboard";
 import { workspaceLensWhere } from "../../utils/user-visible-where.js";
+import { viewReadableWhere } from "../../utils/view-visibility.js";
 import { loadVisibleProject } from "../projects/load-visible-project.js";
 import { grantedWorkspaceIdsOf } from "../intake/capture-schema-linking.js";
 import { grantWriteDenial } from "../../utils/grant-write-check.js";
@@ -212,8 +215,27 @@ export async function resolveScopedSurface(
     );
   };
 
+  // A project's own board is found whoever made it; it is the caller's only
+  // when the views floor lets them read it (exposed to the project and they
+  // are a member, or they made it). Never hand back an id the caller cannot
+  // open: they could not make their own either (the index holds one).
+  const readable = async (view: ViewRow): Promise<ViewRow> => {
+    if (place.kind !== "project") return view;
+    const row = await db.query.views.findFirst({
+      where: and(eq(views.id, view.id), viewReadableWhere(userId, undefined)),
+      columns: { id: true },
+    });
+    if (!row) {
+      throw new ScopedBoardError(
+        "forbidden",
+        "This project's board is shared with the project's members, and you are not one of them."
+      );
+    }
+    return view;
+  };
+
   const existing = await findCanonicalSurface();
-  if (existing) return { view: existing, status: "resolved" };
+  if (existing) return { view: await readable(existing), status: "resolved" };
   if (input.create === false) return { view: null, status: "none" };
 
   // The key's grant bounds the make: a key may make a place's board only
@@ -346,7 +368,7 @@ export async function resolveScopedSurface(
     }
 
     const winner = await findCanonicalSurface();
-    if (winner) return { view: winner, status: "resolved" };
+    if (winner) return { view: await readable(winner), status: "resolved" };
     // The winner exists (the index refused us) but this caller's find does
     // not see it: a desktop session surface (`metadata.sessionId`) shares its
     // place's key, since the index ignores metadata.

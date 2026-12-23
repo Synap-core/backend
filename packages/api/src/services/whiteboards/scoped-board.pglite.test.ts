@@ -175,18 +175,47 @@ import {
   resolveScopedSurface,
 } from "./scoped-board.js";
 import { placeOnBoard } from "./place-on-board.js";
+import { viewReadableWhere } from "../../utils/view-visibility.js";
+import { and, eq } from "drizzle-orm";
+import { views } from "@synap/database/schema";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const ALICE = randomUUID();
 const BOB = randomUUID();
 const CAROL = randomUUID(); // a pod member, not in the space
+const DAN = randomUUID(); // a space viewer, in no project
 const SPACE = randomUUID();
 const OTHER_SPACE = randomUUID();
 const PROJECT = randomUUID(); // filed in SPACE
 const PRIVATE_PROJECT = randomUUID(); // Alice's pod-personal project
+const LEGACY_PROJECT = randomUUID(); // in SPACE, its board made before 0566
 const ENTITY = randomUUID();
 
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
+/** Through the views floor, as the board's room and every list read it. */
+const readableBy = async (userId: string, viewId: string) =>
+  Boolean(
+    await (h.db as typeof import("@synap/database").db).query.views.findFirst({
+      where: and(eq(views.id, viewId), viewReadableWhere(userId, undefined)),
+      columns: { id: true },
+    })
+  );
+/** 0566's UPDATE that exposes existing project boards, as written there. */
+const backfillOf0566 = () => {
+  const sql = readFileSync(
+    join(
+      dirname(fileURLToPath(import.meta.url)),
+      "../../../../database/migrations/0566_views_scoped_surface_per_person_pod.sql"
+    ),
+    "utf8"
+  );
+  const m = sql.match(/UPDATE "views"[\s\S]*?;/);
+  if (!m) throw new Error("0566 has no UPDATE of views");
+  return m[0];
+};
 const boardCount = async () =>
   Number(
     (
@@ -209,6 +238,7 @@ beforeAll(async () => {
     [ALICE, "alice@x.test"],
     [BOB, "bob@x.test"],
     [CAROL, "carol@x.test"],
+    [DAN, "dan@x.test"],
   ] as const) {
     await q(
       `insert into users (id, email, user_type) values ($1, $2, 'human')`,
@@ -224,6 +254,7 @@ beforeAll(async () => {
   for (const [user, role] of [
     [ALICE, "owner"],
     [BOB, "editor"],
+    [DAN, "viewer"],
   ] as const) {
     await q(
       `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, $4)`,
@@ -238,6 +269,17 @@ beforeAll(async () => {
     `insert into projects (id, user_id, workspace_id, name) values ($1, $2, null, 'Private')`,
     [PRIVATE_PROJECT, ALICE]
   );
+  await q(
+    `insert into projects (id, user_id, workspace_id, name) values ($1, $2, $3, 'Legacy')`,
+    [LEGACY_PROJECT, ALICE, SPACE]
+  );
+  // Bob is a member of both shared projects; Dan of none.
+  for (const project of [PROJECT, LEGACY_PROJECT]) {
+    await q(
+      `insert into project_members (id, project_id, user_id, role) values ($1, $2, $3, 'editor')`,
+      [randomUUID(), project, BOB]
+    );
+  }
   await q(
     `insert into entities (id, user_id, workspace_id, type, title) values ($1, $2, $3, 'task', 'Acme')`,
     [ENTITY, ALICE, SPACE]
@@ -388,10 +430,16 @@ describe("the board of a place: one resolver", () => {
     expect(await boardCount()).toBe(before);
   });
 
-  it("a project's own board is one, shared: made exposed to the project", async () => {
+  it("a project's own board is one, shared: a second member resolves it and can read it", async () => {
     const place = { kind: "project" as const, projectId: PROJECT };
     const alice = await resolveBoardOfPlace({ userId: ALICE, place });
     const bob = await resolveBoardOfPlace({ userId: BOB, place });
+    expect(await readableBy(BOB, alice.viewId!)).toBe(true);
+    // Dan sees the project (a space viewer) but is no member of it: the
+    // board is not his to read, so he is refused, not handed its id.
+    await expect(
+      resolveScopedSurface({ userId: DAN, type: "whiteboard", place })
+    ).rejects.toMatchObject({ reason: "forbidden" });
     expect(alice.created).toBe(true);
     expect(bob).toEqual({
       viewId: alice.viewId,
@@ -405,6 +453,30 @@ describe("the board of a place: one resolver", () => {
     );
     expect(row.rows[0]!.project_id).toBe(PROJECT);
     expect(row.rows[0]!.exposed_at).not.toBeNull();
+  });
+});
+
+describe("a project board made before 0566 (per creator, not exposed)", () => {
+  it("is refused to another member until 0566 exposes it; then they resolve and read the same board", async () => {
+    const place = { kind: "project" as const, projectId: LEGACY_PROJECT };
+    // As the previous resolver left it: Alice's board, no exposure.
+    const legacy = randomUUID();
+    await q(
+      `insert into views (id, type, category, name, project_id, user_id, metadata)
+       values ($1, 'whiteboard', 'canvas', 'whiteboard', $2, $3, '{"scopedSurface": true}'::jsonb)`,
+      [legacy, LEGACY_PROJECT, ALICE]
+    );
+    expect(await readableBy(BOB, legacy)).toBe(false);
+    await expect(
+      resolveScopedSurface({ userId: BOB, type: "whiteboard", place })
+    ).rejects.toMatchObject({ reason: "forbidden" });
+
+    // The migration's own backfill statement, as written there.
+    await h.client!.exec(backfillOf0566());
+    const bob = await resolveBoardOfPlace({ userId: BOB, place });
+    expect(bob).toMatchObject({ viewId: legacy, created: false });
+    expect(await readableBy(BOB, legacy)).toBe(true);
+    expect(await readableBy(DAN, legacy)).toBe(false);
   });
 });
 

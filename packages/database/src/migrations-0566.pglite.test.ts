@@ -35,22 +35,35 @@ const indexOf = (sql: string, from: string): string => {
   return m[0];
 };
 const M0166_INDEX = indexOf(read("0166_views_project_id.sql"), "0166");
+/** 0276's two exposure columns on `views` (the marker the backfill sets). */
+const EXPOSURE_COLUMNS = (
+  read("0276_exposure_substrate.sql").match(
+    /ALTER TABLE "views" ADD COLUMN IF NOT EXISTS "exposed_(?:at|by)"[^;]*;/g
+  ) ?? []
+).join("\n");
 const BASELINE_INDEX = indexOf(read("0000_baseline_schema.sql"), "baseline");
 
-/** The columns the index reads, as `views` has them. */
-const VIEWS = `CREATE TABLE "views" (
-  "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  "type" text NOT NULL,
-  "workspace_id" uuid,
-  "project_id" uuid,
-  "user_id" text NOT NULL,
-  "metadata" jsonb DEFAULT '{}'::jsonb
-);`;
+const BASELINE = read("0000_baseline_schema.sql");
+/**
+ * `views` as the baseline creates it (DERIVED, never a hand-built copy:
+ * `pglite-ddl-ratchet`), minus its two foreign keys, whose target tables this
+ * test does not build. The pattern skips the statement's first word on
+ * purpose: the match starts at the line, so it reads the whole statement.
+ */
+const VIEWS = (() => {
+  const m = BASELINE.match(/^.*TABLE IF NOT EXISTS "views" \([\s\S]*?\n\);/m);
+  if (!m) throw new Error("baseline has no views table");
+  return m[0].replace(
+    /\s+REFERENCES "[a-z_]+"\("id"\) ON DELETE (?:CASCADE|SET NULL)/g,
+    ""
+  );
+})();
 
 const ALICE = "alice";
 const BOB = "bob";
 const SPACE = randomUUID();
 const PROJECT = randomUUID();
+const LEGACY_PROJECT = randomUUID();
 
 let pg: PGlite;
 
@@ -65,8 +78,8 @@ async function board(
   }
 ): Promise<void> {
   await client.query(
-    `INSERT INTO views (type, workspace_id, project_id, user_id, metadata)
-     VALUES ($1, $2, $3, $4, $5::jsonb)`,
+    `INSERT INTO views (type, category, name, workspace_id, project_id, user_id, metadata)
+     VALUES ($1, 'canvas', $1, $2, $3, $4, $5::jsonb)`,
     [
       over.type ?? "whiteboard",
       over.workspaceId ?? null,
@@ -87,9 +100,19 @@ async function indexDef(client: PGlite): Promise<string | undefined> {
 beforeAll(async () => {
   pg = new PGlite();
   await pg.exec(VIEWS);
+  await pg.exec(EXPOSURE_COLUMNS);
   await pg.exec(M0166_INDEX);
-  // A pod as 0166 left it: one person's pod board.
+  // A pod as 0166 left it: one person's pod board, a project's own board
+  // made per creator (not exposed), a space board, an unmarked project view.
   await board(pg, { user: ALICE });
+  await board(pg, { user: ALICE, projectId: LEGACY_PROJECT });
+  await board(pg, { user: ALICE, type: "bento", workspaceId: SPACE });
+  await board(pg, {
+    user: ALICE,
+    projectId: LEGACY_PROJECT,
+    type: "table",
+    marked: false,
+  });
   await pg.exec(M0566);
   await pg.exec(M0566);
 }, 60_000);
@@ -98,6 +121,56 @@ afterAll(async () => {
 });
 
 describe("migration 0566 — one pod board per person, one board per other place", () => {
+  it("an existing project board is shared: exposed to its project, by its creator; nothing else is marked", async () => {
+    const r = await pg.query<{
+      type: string;
+      marked: string | null;
+      workspace_id: string | null;
+      exposed: boolean;
+      exposed_by: string | null;
+    }>(
+      `SELECT type, metadata->>'scopedSurface' AS marked, workspace_id,
+              exposed_at IS NOT NULL AS exposed, exposed_by
+         FROM views WHERE user_id = $1
+        ORDER BY type, exposed_at IS NOT NULL`,
+      [ALICE]
+    );
+    expect(r.rows).toEqual([
+      // the space board: shared through the space, no marker
+      {
+        type: "bento",
+        marked: "true",
+        workspace_id: SPACE,
+        exposed: false,
+        exposed_by: null,
+      },
+      // the unmarked project view: not a board, untouched
+      {
+        type: "table",
+        marked: null,
+        workspace_id: null,
+        exposed: false,
+        exposed_by: null,
+      },
+      // the pod board stays private
+      {
+        type: "whiteboard",
+        marked: "true",
+        workspace_id: null,
+        exposed: false,
+        exposed_by: null,
+      },
+      // the project's own board: exposed, by its creator
+      {
+        type: "whiteboard",
+        marked: "true",
+        workspace_id: null,
+        exposed: true,
+        exposed_by: ALICE,
+      },
+    ]);
+  });
+
   it("a second person gets their own pod board", async () => {
     await expect(board(pg, { user: BOB })).resolves.toBeUndefined();
   });
@@ -143,6 +216,7 @@ describe("migration 0566 — one pod board per person, one board per other place
     const fresh = new PGlite();
     try {
       await fresh.exec(VIEWS);
+      await fresh.exec(EXPOSURE_COLUMNS);
       await fresh.exec(BASELINE_INDEX);
       await fresh.exec(M0166_INDEX); // IF NOT EXISTS: a no-op on the baseline's
       await fresh.exec(M0566);

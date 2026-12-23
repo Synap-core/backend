@@ -142,7 +142,13 @@ const REPLY_CONVERSES =
 const PROJECT_HOSTED_ON =
   "a project can link to another pod, or to one project there (`hostedOn`, projects.metadata.hostedOn; plan team-pod-link); the `sample` description is tightened to pay for it, after the manifest was frozen";
 
+const BOARD_OF_A_PLACE =
+  "synap_place_on_board names its board by `viewId` OR by `place` (the board of a pod, space, project or junction, made by the first placement; plan 'boards per place' S1), so `viewId` is optional, after the manifest was frozen";
+
 const ACCEPTED: Record<string, string> = {
+  "synap_place_on_board.properties.viewId.description": BOARD_OF_A_PLACE,
+  "synap_place_on_board.properties.place": BOARD_OF_A_PLACE,
+  "synap_place_on_board.required": BOARD_OF_A_PLACE,
   "synap_update_project.properties.hostedOn": PROJECT_HOSTED_ON,
   "synap_update_project.properties.sample.description": PROJECT_HOSTED_ON,
   "synap_post_message.properties.cause.description": REPLY_CONVERSES,

@@ -23,7 +23,19 @@
 -- index. `lock_timeout` gives up rather than queue readers behind a long
 -- transaction; the next attempt runs the file again.
 --
--- Idempotent: dropped if present and created again.
+-- SHARED, as the founder decided: a space, project or junction board is
+-- shared with the place's members; only the pod board is per person.
+--   - A space or junction board (`workspace_id` set) is read through the
+--     space's membership (the views floor's workspace branch): nothing to mark.
+--   - A project's own board (no space) is read by the project's members only
+--     when it is EXPOSED to the project (`exposed_at`, 0276; the floor's
+--     exposure branch). The resolver makes new ones exposed; the UPDATE below
+--     marks the existing ones (made by the previous resolver, per creator, so
+--     another member was handed an id they could not read and could not make
+--     their own past the unique index). `exposed_by` = the board's creator.
+--
+-- Idempotent: the index is dropped if present and created again; the UPDATE
+-- touches only marked project surfaces not yet exposed.
 
 SET LOCAL lock_timeout = '5s';
 
@@ -37,3 +49,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS "views_scoped_surface_uniq_idx"
           THEN "user_id" ELSE '' END)
   )
   WHERE ("metadata"->>'scopedSurface') = 'true';
+
+UPDATE "views"
+   SET "exposed_at" = now(),
+       "exposed_by" = "user_id"
+ WHERE ("metadata"->>'scopedSurface') = 'true'
+   AND "workspace_id" IS NULL
+   AND "project_id" IS NOT NULL
+   AND "exposed_at" IS NULL;
