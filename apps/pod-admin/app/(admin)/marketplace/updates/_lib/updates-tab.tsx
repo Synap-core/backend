@@ -19,6 +19,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { formatRelative } from "@synap-core/types/value-format";
 import { kindIcon } from "../../../../_lib/object/kind-icon";
+import { personError } from "../../../../_lib/person-error";
 import {
   useConsoleLocale,
   useT,
@@ -99,7 +100,7 @@ export function UpdatesTab() {
       {groups.length === 0 &&
         unreadable.length === 0 &&
         toName.length === 0 && (
-          <div className="flex items-center gap-2 rounded-lg px-3 py-6 text-[13px] text-foreground/75">
+          <div className="flex items-center gap-2 rounded-lg px-3 py-6 type-caption text-foreground/75">
             <CheckCircle2
               aria-hidden
               className="h-4 w-4 shrink-0 text-status-healthy"
@@ -136,11 +137,11 @@ export function UpdatesTab() {
           <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
             <h2
               id="updates-to-name"
-              className="text-[14px] font-medium tracking-tight text-foreground"
+              className="type-row-title font-medium tracking-tight text-foreground"
             >
               {t("toName.title")}
             </h2>
-            <span className="text-[12px] text-foreground/65">
+            <span className="type-meta text-foreground/65">
               {t("toName.meta")}
             </span>
           </div>
@@ -275,7 +276,7 @@ function SpaceToNameRow({ space }: { space: SpaceToName }) {
   const name = useNameSpaceTemplate();
   return (
     <div className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2">
-      <span className="min-w-0 flex-1 basis-40 text-[13px] font-medium text-foreground">
+      <span className="min-w-0 flex-1 basis-40 type-caption font-medium text-foreground">
         {t("toName.ask", { name: space.name })}
       </span>
       <span className="flex flex-wrap gap-2">
@@ -299,8 +300,8 @@ function SpaceToNameRow({ space }: { space: SpaceToName }) {
         ))}
       </span>
       {name.isError && (
-        <p role="alert" className="basis-full text-[12.5px] text-status-down">
-          {t("toName.failed")} {name.error.message}
+        <p role="alert" className="basis-full type-meta text-status-down">
+          {personError(name.error, t("toName.failed"))}
         </p>
       )}
     </div>
