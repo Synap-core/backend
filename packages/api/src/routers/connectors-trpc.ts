@@ -88,6 +88,7 @@ import {
   reconcileLiveConnections,
   setConnectionKeepSyncing,
 } from "../services/capabilities/capability-nango-sync.js";
+import { removeKeySource } from "../services/capabilities/capability-connections.js";
 import { resolveCapabilityNangoProviderKeys } from "../services/capabilities/capability-provider-resolution.js";
 import { refreshUnreadConnectionScopes } from "../services/capabilities/connection-scopes.js";
 import {
@@ -753,6 +754,30 @@ export const connectorsRouter = router({
         });
       }
       return { success: true };
+    }),
+
+  /**
+   * Remove a key-only source (`connectors.sources` row with `keyOnly`): the
+   * keys of one capability held by one owner. Its id is a `secrets` id, never a
+   * broker connection id, so `disconnect` (broker list only) cannot find it.
+   * Each key goes through the capability credential-remove door. NOT_FOUND =
+   * no such live key (already removed); FORBIDDEN = not the owner and not pod
+   * admin, nothing removed.
+   */
+  removeKeySource: protectedProcedure
+    .input(z.object({ sourceId: z.string().uuid() }))
+    .mutation(async ({ ctx, input }) => {
+      const out = await removeKeySource({
+        sourceId: input.sourceId,
+        actorUserId: ctx.userId,
+      });
+      if (!out.ok) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "This key source was not found. It may already be removed.",
+        });
+      }
+      return { success: true as const, removed: out.removed };
     }),
 
   /**
