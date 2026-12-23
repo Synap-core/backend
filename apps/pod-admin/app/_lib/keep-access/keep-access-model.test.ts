@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { keepAccessHref, passwordOffer } from "./keep-access-model";
 
 const read = (
-  data: { hasPassword: boolean; cloudLinked: boolean } | undefined,
+  data:
+    { hasPassword: boolean | null; cloudLinked: boolean | null } | undefined,
   extra: { isLoading?: boolean; error?: unknown } = {}
 ) => ({
   isLoading: extra.isLoading ?? false,
@@ -34,6 +35,21 @@ describe("passwordOffer", () => {
       kind: "loading",
     });
   });
+});
+
+describe("passwordOffer, unmeasured facts (null)", () => {
+  it.each([
+    [null, true],
+    [false, null],
+    [null, null],
+  ])(
+    "hasPassword %s, cloudLinked %s: a failed read, never 'none' nor an offer",
+    (hasPassword, cloudLinked) => {
+      expect(passwordOffer(read({ hasPassword, cloudLinked }))).toEqual({
+        kind: "failed",
+      });
+    }
+  );
 });
 
 describe("keepAccessHref", () => {

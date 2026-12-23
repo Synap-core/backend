@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { trpc } from "../../../lib/trpc";
 import {
+  accessFactOf,
   accountsFact,
   appsFact,
   type ApprovedAppLike,
@@ -104,7 +105,7 @@ export function useMemberSetupFacts(): {
                 own.isError ? null : own.data!.map((a) => a.public_id)
               )
             ),
-      access: readOf(factors, (f) => ({ passkeys: f.passkeys })),
+      access: readOf(factors, accessFactOf),
       skipped,
     };
   }, [tools, providers, approved, own, factors, skipped]);

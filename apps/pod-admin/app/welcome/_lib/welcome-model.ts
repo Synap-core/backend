@@ -84,8 +84,9 @@ export interface AppsFact {
 export interface AccessFact {
   passkeys: number;
   /**
-   * A password backup is due (a Synap Cloud joiner without one). Set by the
-   * keep-your-access read (lane ACCESS) once it lands; false until then.
+   * A password backup is due (a Synap Cloud joiner without one). Set from
+   * `presence.factors` (`use-member-setup-facts.ts`); an unmeasured read
+   * (null) is false, so it never opens the step by itself.
    */
   passwordDue?: boolean;
 }
@@ -165,6 +166,22 @@ export function accountsFact(
   }
   offered.sort((a, b) => a.name.localeCompare(b.name));
   return { state: "read", data: { kind: "read", offered } };
+}
+
+/**
+ * The access fact from `presence.factors`. A password is due only for a
+ * Synap Cloud joiner KNOWN to hold none: null (unmeasured) is never due, so
+ * a failed Kratos read cannot open the step by itself.
+ */
+export function accessFactOf(f: {
+  passkeys: number;
+  hasPassword: boolean | null;
+  cloudLinked: boolean | null;
+}): AccessFact {
+  return {
+    passkeys: f.passkeys,
+    passwordDue: f.cloudLinked === true && f.hasPassword === false,
+  };
 }
 
 /**

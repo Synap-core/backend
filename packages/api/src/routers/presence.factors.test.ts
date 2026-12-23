@@ -148,7 +148,7 @@ describe("presence.factors", () => {
     expect(h.signIn).toHaveBeenCalledWith(PERSON);
   });
 
-  it("a failed sign-in read fails the call, never 'no password'", async () => {
+  it("a failed sign-in read leaves the counts intact and both fields null, never false", async () => {
     h.counts.mockResolvedValue({
       passkeys: 1,
       deviceKeys: 0,
@@ -156,7 +156,12 @@ describe("presence.factors", () => {
       recoveryCodes: 0,
     });
     h.signIn.mockRejectedValue(new Error("kratos: 503"));
-    await expect(caller().factors()).rejects.toThrow();
+    await expect(caller().factors()).resolves.toMatchObject({
+      passkeys: 1,
+      waysIn: 1,
+      hasPassword: null,
+      cloudLinked: null,
+    });
   });
 
   it("a failed read fails the call, never 'no factor'", async () => {

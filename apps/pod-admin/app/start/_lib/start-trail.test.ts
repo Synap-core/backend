@@ -11,6 +11,8 @@ import {
   startBandStep,
   startStepHref,
   startStepNumber,
+  stepCountsOf,
+  type StartState,
 } from "./start-model";
 
 describe("the one-flow trail", () => {
@@ -46,5 +48,35 @@ describe("the one-flow trail", () => {
     expect(startBandStep("apps")).toBe("start:apps");
     expect(startBandStep("defaults")).toBeNull();
     expect(startBandStep("nonsense")).toBeNull();
+  });
+});
+
+describe("stepCountsOf", () => {
+  // The REAL `onboarding.startState` shape: the counts sit under `facts`.
+  const state = (facts: StartState["facts"]): StartState => ({
+    due: true,
+    journey: null,
+    next: "start:tools",
+    cloud: null,
+    facts,
+  });
+
+  it("reads the counts the router nests under facts", () => {
+    expect(
+      stepCountsOf(state({ toolsInstalled: 3, projectsCount: 2, waysIn: 1 }))
+    ).toEqual({ toolsInstalled: 3, projectsCount: 2 });
+  });
+
+  it("keeps 0 (an empty pod) apart from null (a failed read)", () => {
+    expect(
+      stepCountsOf(state({ toolsInstalled: 0, projectsCount: null, waysIn: 0 }))
+    ).toEqual({ toolsInstalled: 0, projectsCount: null });
+  });
+
+  it("is null when the pod sends no facts", () => {
+    expect(stepCountsOf(state(null))).toEqual({
+      toolsInstalled: null,
+      projectsCount: null,
+    });
   });
 });

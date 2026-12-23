@@ -9,8 +9,8 @@
  * in with Synap Cloud and holds no password of their own is offered one, so
  * they can still reach their pod if Synap Cloud has a problem. The two facts
  * come from the pod (`presence.factors`: `cloudLinked`, `hasPassword`, the
- * caller's own). A FAILED read is its own state: never "has a password" and
- * never "has none".
+ * caller's own, null when unmeasured). A FAILED read, or a null, is its own
+ * state: never "has a password" and never "has none".
  */
 import type { ConsoleRole } from "../../../lib/route-policy";
 import type { QueryLike } from "../../proposal/[id]/proposal-session-model";
@@ -45,6 +45,11 @@ export function passwordOffer(
 ): PasswordOffer {
   if (read.error != null) return { kind: "failed" };
   if (read.isLoading || !read.data) return { kind: "loading" };
+  // null = the pod could not read the sign-in service: unmeasured, so a
+  // failed read with a retry, never "has none".
+  if (read.data.hasPassword === null || read.data.cloudLinked === null) {
+    return { kind: "failed" };
+  }
   return read.data.cloudLinked && !read.data.hasPassword
     ? { kind: "offer" }
     : { kind: "none" };

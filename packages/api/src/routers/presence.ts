@@ -63,6 +63,7 @@ import {
   presenceSensitivitySchema,
   presenceWaysIn,
 } from "@synap-core/types/presence";
+import { createLogger } from "@synap-core/core";
 import { PROPOSAL_BATCH_MAX } from "@synap-core/types/proposals";
 import {
   and,
@@ -83,7 +84,10 @@ import {
   notifyFactorChanged,
   presenceFactorCounts,
 } from "../services/presence/factors.js";
-import { readSignInFacts } from "../services/presence/sign-in-facts.js";
+import {
+  readSignInFacts,
+  type SignInFactsRead,
+} from "../services/presence/sign-in-facts.js";
 import {
   activeTotpFactor,
   beginTotpEnrolment,
@@ -134,6 +138,8 @@ import {
   presencePodOrigin,
   PresenceError,
 } from "../services/presence/proof.js";
+
+const logger = createLogger({ module: "presence-router" });
 
 const SIGNED_IN = "Confirm it is you while signed in to your pod.";
 const LABEL_MAX = 64;
@@ -416,10 +422,19 @@ export const presenceRouter = router({
    */
   factors: protectedProcedure.query(async ({ ctx }) => {
     assertSignedInPerson(ctx, SIGNED_IN);
-    const [counts, mode, signIn] = await Promise.all([
+    // The Kratos read must not take down the DB-backed counts that feed the
+    // nudge, the access step and /welcome: a failure is null (unmeasured),
+    // never false.
+    const signIn: Promise<SignInFactsRead> = readSignInFacts(ctx.userId).catch(
+      (err) => {
+        logger.warn({ err }, "could not read the caller's sign-in facts");
+        return { hasPassword: null, cloudLinked: null };
+      }
+    );
+    const [counts, mode, signInFacts] = await Promise.all([
       countsOf(ctx.userId),
       readPresenceMode(),
-      readSignInFacts(ctx.userId),
+      signIn,
     ]);
     return {
       /**
@@ -439,11 +454,12 @@ export const presenceRouter = router({
       waysIn: presenceWaysIn(counts),
       /**
        * A password the caller set (never the random one a Synap Cloud join
-       * creates). The caller's own fact only; a failed read fails the call.
+       * creates). The caller's own fact only; null when the sign-in service
+       * could not be read (the counts above still hold).
        */
-      hasPassword: signIn.hasPassword,
-      /** The caller's account signs in with Synap Cloud. */
-      cloudLinked: signIn.cloudLinked,
+      hasPassword: signInFacts.hasPassword,
+      /** The caller's account signs in with Synap Cloud; null as above. */
+      cloudLinked: signInFacts.cloudLinked,
     };
   }),
 

@@ -144,6 +144,21 @@ describe("deriveStartSteps (§2.2 table)", () => {
     expect(nextStartStep(deriveStartSteps(all))).toBeNull();
   });
 
+  it.each(["completed", "dismissed"])(
+    "11b. a %s journey has every step done and no next, whatever values it holds",
+    (journeyStatus) => {
+      const facts = f({ values: { v: 1, intent }, journeyStatus });
+      expect(done(facts)).toEqual([...START_STEP_IDS]);
+      expect(nextStartStep(deriveStartSteps(facts))).toBeNull();
+    }
+  );
+
+  it("11c. an active journey with nothing done still starts at intent", () => {
+    const facts = f({ journeyStatus: "active" });
+    expect(done(facts)).toEqual([]);
+    expect(nextStartStep(deriveStartSteps(facts))).toBe("start:intent");
+  });
+
   it("12. a journey stored by the old model (defaults, intent, access) resolves from facts: next is tools, no unknown id leaks", () => {
     const legacy = f({
       values: { v: 1, intent, access: past, defaults: past },

@@ -27,7 +27,7 @@ import {
 } from "../../settings/security/SecurityView";
 import { KEEP_ACCESS_ADMIN_HREF, PASSWORD_HREF } from "./keep-access-model";
 import { en, fr } from "./copy";
-import { usePasswordOffer } from "./use-access-facts";
+import { usePasswordOffer } from "./use-password-offer";
 
 const CATALOGS = { en, fr };
 

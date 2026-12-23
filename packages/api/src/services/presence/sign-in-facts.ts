@@ -28,6 +28,15 @@ export interface SignInFacts {
   cloudLinked: boolean;
 }
 
+/**
+ * What `presence.factors` returns: the same two facts, or null when the
+ * Kratos read failed (unmeasured, never false).
+ */
+export interface SignInFactsRead {
+  hasPassword: boolean | null;
+  cloudLinked: boolean | null;
+}
+
 function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)

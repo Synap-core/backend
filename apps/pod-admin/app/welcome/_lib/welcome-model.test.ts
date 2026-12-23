@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  accessFactOf,
   accountsFact,
   appsFact,
   memberSetupSteps,
@@ -184,6 +185,21 @@ describe("memberSetupSteps", () => {
         facts({ access: read({ passkeys: 2, passwordDue: true }) })
       ).steps[2]!.state
     ).toBe("open");
+  });
+
+  it("a Cloud joiner with a passkey and no password keeps step 3 open; with one it is done; unmeasured stays done by the passkey", () => {
+    const st = (hasPassword: boolean | null, cloudLinked: boolean | null) =>
+      memberSetupSteps(
+        facts({
+          access: read(accessFactOf({ passkeys: 1, hasPassword, cloudLinked })),
+        })
+      ).steps[2]!.state;
+    expect(st(false, true)).toBe("open");
+    expect(st(true, true)).toBe("done");
+    expect(st(false, false)).toBe("done");
+    expect(st(null, null)).toBe("done");
+    expect(st(null, true)).toBe("done");
+    expect(st(false, null)).toBe("done");
   });
 
   it("approved apps and none connected: open; one connected: done; own list unreadable: open", () => {

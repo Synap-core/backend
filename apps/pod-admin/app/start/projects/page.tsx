@@ -16,7 +16,11 @@ import { redirect } from "next/navigation";
 import { callPodQuery } from "../../../lib/pod-trpc";
 import { podHostOf } from "../_lib/pod-host";
 import { StartIsland } from "../_lib/start-island";
-import { stepPageDestination, type StartState } from "../_lib/start-model";
+import {
+  stepCountsOf,
+  stepPageDestination,
+  type StartState,
+} from "../_lib/start-model";
 import { ProjectsStepForm } from "./ProjectsStepForm";
 
 export const dynamic = "force-dynamic";
@@ -40,7 +44,7 @@ export default async function StartProjectsPage() {
     >
       <ProjectsStepForm
         intent={state.journey?.progress?.values?.start?.intent?.slug ?? null}
-        projectsCount={state.projectsCount ?? null}
+        projectsCount={stepCountsOf(state).projectsCount}
       />
     </StartIsland>
   );

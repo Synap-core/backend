@@ -70013,8 +70013,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: {
+				cloudLinked: boolean | null;
 				deviceKeys: number;
 				enforce: boolean;
+				hasPassword: boolean | null;
 				passkeys: number;
 				recoveryCodes: number;
 				totp: boolean;

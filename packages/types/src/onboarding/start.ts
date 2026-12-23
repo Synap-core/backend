@@ -118,7 +118,14 @@ const DONE_RULES: Record<StartStepId, (f: StartFacts) => boolean> = {
 };
 
 export function deriveStartSteps(facts: StartFacts): StartStepState[] {
-  return START_STEP_IDS.map((id) => ({ id, done: DONE_RULES[id](facts) }));
+  // A finished journey has nothing left to do: an old completed journey has no
+  // `values.apps`, and would otherwise send the person back into the steps.
+  const finished =
+    facts.journeyStatus === "completed" || facts.journeyStatus === "dismissed";
+  return START_STEP_IDS.map((id) => ({
+    id,
+    done: finished || DONE_RULES[id](facts),
+  }));
 }
 
 /** The first step not done, or null when every step is. */

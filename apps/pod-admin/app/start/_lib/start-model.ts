@@ -63,12 +63,28 @@ export interface StartState {
     progress?: { values?: { start?: StartValues } };
   } | null;
   next: StartStepId | null;
-  /** Tools on the pod (a fact the pod derives); null = it could not count. */
-  toolsInstalled?: number | null;
-  /** Projects on the pod (a fact the pod derives); null = it could not count. */
-  projectsCount?: number | null;
+  /**
+   * What the pod counted (a fact it derives); null = it could not count. The
+   * whole object is null for a member, who is not onboarded.
+   */
+  facts?: {
+    toolsInstalled: number | null;
+    projectsCount: number | null;
+    waysIn: number | null;
+  } | null;
   cloud: CloudState | null;
   starts?: StartCard[];
+}
+
+/** The counts a step page shows; null = unmeasured, never 0. */
+export function stepCountsOf(state: StartState): {
+  toolsInstalled: number | null;
+  projectsCount: number | null;
+} {
+  return {
+    toolsInstalled: state.facts?.toolsInstalled ?? null,
+    projectsCount: state.facts?.projectsCount ?? null,
+  };
 }
 
 // ── Pages ───────────────────────────────────────────────────────────────────
