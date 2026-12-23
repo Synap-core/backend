@@ -95,10 +95,12 @@ vi.mock("@synap/events", async (importOriginal) => {
 
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
-import { SQL, is } from "drizzle-orm";
-import { PgTable, getTableConfig } from "drizzle-orm/pg-core";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import * as schema from "@synap/database/schema";
+import {
+  linksUniqueEdgeDdl,
+  pgliteAllTablesDdl,
+} from "../../__tests__/pglite-ddl.js";
 import { grantOfScope, runWithGrant } from "@synap/database";
 import { eventVisibleWhere } from "../../access/event-visibility.js";
 import { enrichProposalsForDisplay } from "../../routers/proposals/display.js";
@@ -147,29 +149,6 @@ const q = async <T = Record<string, unknown>>(
   sql: string,
   params: unknown[] = []
 ) => (await client.query<T>(sql, params)).rows;
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const columns = cfg.columns.map((c) => {
-    let type = c.getSQLType();
-    if (/vector/.test(type) || c.columnType === "PgEnumColumn") type = "text";
-    let def = "";
-    const d = c.default as unknown;
-    if (d !== undefined && !(d instanceof SQL)) {
-      if (typeof d === "string") def = ` default '${d.replace(/'/g, "''")}'`;
-      else if (typeof d === "number" || typeof d === "boolean")
-        def = ` default ${d}`;
-      else if (type.endsWith("[]")) def = ` default '{}'`;
-      else def = ` default '${JSON.stringify(d).replace(/'/g, "''")}'::jsonb`;
-    } else if (type.startsWith("timestamp") && c.hasDefault) {
-      def = " default now()";
-    } else if (c.primary && type === "uuid") {
-      def = " default gen_random_uuid()";
-    }
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}${def}`;
-  });
-  return `create table if not exists "${cfg.name}" (${columns.join(", ")});`;
-}
 
 const caller = (userId = U, agent = false) =>
   projectsRouter.createCaller({
@@ -296,14 +275,8 @@ async function approveFiled(
 
 beforeAll(async () => {
   client = new PGlite();
-  const tables = (Object.values(schema) as unknown[]).filter(
-    (t): t is PgTable => is(t, PgTable)
-  );
-  expect(tables.length).toBeGreaterThan(50);
-  await client.exec(tables.map(ddlFor).join("\n"));
-  await client.exec(
-    `create unique index if not exists idx_links_unique_edge on links (from_type, from_id, to_type, to_id, link_type) where state = 'active';`
-  );
+  await client.exec(pgliteAllTablesDdl());
+  await client.exec(linksUniqueEdgeDdl());
   h.db = drizzle(client, { schema });
   for (const id of [U, V, X]) {
     await q(`insert into users (id, email, name) values ($1,$2,'n')`, [
