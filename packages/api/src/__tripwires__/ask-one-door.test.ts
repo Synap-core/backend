@@ -75,7 +75,7 @@ const HUMAN_SLOT_BUILDERS: Record<string, { count: number; reaches: string }> =
         "block (the writer behind fileAsk: its stamp, and the slot as stamped for the push and the guidance)",
     },
     [`${FOCUS}/param-slots.ts`]: {
-      count: 1,
+      count: 2,
       reaches:
         "session_start_playbook, follow_playbook, playbook_run, proposal_start, external_agent_param",
     },

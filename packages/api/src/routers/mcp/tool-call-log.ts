@@ -14,6 +14,7 @@
 import { createLogger } from "@synap-core/core";
 import { McpError } from "@modelcontextprotocol/sdk/types.js";
 import { MCP_CALL_REFUSED_CODE } from "./call-fence.js";
+import { mcpToolTimings, type ToolTimings } from "./tool-timings.js";
 
 const logger = createLogger({ module: "mcp-tool-call" });
 
@@ -37,7 +38,8 @@ export function withToolCallLog<
   Res extends { isError?: boolean },
 >(
   handler: (request: Req, extra: Extra, line: ToolCallLine) => Promise<Res>,
-  fields: { key?: string } = {}
+  fields: { key?: string } = {},
+  timings: Pick<ToolTimings, "record"> = mcpToolTimings
 ): (request: Req, extra: Extra) => Promise<Res> {
   return async (request, extra) => {
     const line: ToolCallLine = { tool: request.params.name };
@@ -54,16 +56,19 @@ export function withToolCallLog<
           : "error";
       throw err;
     } finally {
+      const ms = Math.round(performance.now() - started);
       logger.info(
         {
           tool: line.tool,
           ...(line.via ? { via: line.via } : {}),
           ...(fields.key ? { key: fields.key } : {}),
-          ms: Math.round(performance.now() - started),
+          ms,
           outcome,
         },
         "mcp tool call"
       );
+      // The same call, kept per tool for `perf.report` (tool-timings.ts).
+      timings.record(line.tool, ms, outcome !== "ok");
     }
   };
 }

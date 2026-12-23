@@ -2588,6 +2588,45 @@ export function toolDefinitions() {
       }),
     }),
     defineTool({
+      name: "synap_define_relation",
+      group: "schema",
+      access: fence.WRITE,
+      brief: {
+        governance: { subjectType: "relation_def", action: "create" },
+        postureSlug: null,
+      },
+      annotations: {
+        title: "Define relation type",
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+      description:
+        "Add a RELATION TYPE to a space that already exists (a link's meaning, e.g. supports / contradicts), so link_entities and capture relations[] can name it. Read the space's types first (synap_list_profiles relationTypes). Slug-idempotent: an existing slug in that space has its label, description and direction updated; nothing else is touched. Governed like any schema change: 'proposed' is success. For a NEW space, declare relationDefs on the plan's `workspaces[]` step instead. isDirectional false = symmetric (A same_as B = B same_as A); `inverseLabel` is how the link reads from the other end.",
+      input: z.object({
+        workspaceId: z.string().describe("The space that owns the type."),
+        slug: z
+          .string()
+          .describe(
+            "Lowercase letters, digits and underscores, starting with a letter: supports, same_as."
+          ),
+        displayName: z
+          .string()
+          .describe("How the link reads from its source: 'supports'."),
+        inverseLabel: z
+          .string()
+          .optional()
+          .describe(
+            "How it reads from its target: 'supported by'. Omit for a symmetric type."
+          ),
+        description: z.string().optional().describe("When to use it."),
+        isDirectional: z
+          .boolean()
+          .optional()
+          .describe("Default true; false when A→B means the same as B→A."),
+      }),
+    }),
+    defineTool({
       name: "synap_define_kind",
       group: "schema",
       access: fence.WRITE,
@@ -7135,11 +7174,18 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Put things on a whiteboard, or change what it holds, in ONE governed write. `resources` CREATES shapes: entity cards (`{kind:'entity', entityId}`), live views (`{kind:'view', viewId}`), cells (`cellInstance` / `cellDefinition`), HTML (`{kind:'html', name, html}`), web pages (`{kind:'url', url}`), automations (`{kind:'automation', automationId, mode}`) and decks or carousels (`{kind:'artboard-deck', preset, slides:[{html, title?}]}`, one artboard per slide). They appear at once, marked pending until the person keeps or rejects them. `update` (x, y, w, h, props) and `remove` change shapes already there (ids from synap_read_board) and are proposals by default: `proposed` is success. Placed to the right of what the board holds unless you give `options.x`/`y`; `options.frameId` places inside a frame or artboard; `options.layout` stack | grid | flow | freeform. Pass the same `idempotencyKey` to retry: it replaces what the first call placed, never duplicates. Works whether or not the board is open. Everything granted lands in ONE write, and a refusal (an error with a `reason`: not_found, read_only, frame_not_found, shape_not_found, reference_not_found, load_failed, unavailable…) wrote nothing to the board. A shape the person already kept is skipped, never reset (`skipped`). `timeout` means the write may have landed: retry the same call. Get a board's viewId from synap_list_views.",
+        "Put things on a whiteboard, or change what it holds, in ONE governed write. Name the board by `viewId` (synap_list_views) or by `place`: the first placement makes a place's board. `resources` CREATES shapes: entity cards (`{kind:'entity', entityId}`), live views (`{kind:'view', viewId}`), cells (`cellInstance` / `cellDefinition`), HTML (`{kind:'html', name, html}`), web pages (`{kind:'url', url}`), automations (`{kind:'automation', automationId, mode}`) and decks (`{kind:'artboard-deck', preset, slides:[{html, title?}]}`). They appear at once, marked pending until the person keeps or rejects them. `update` (x, y, w, h, props) and `remove` change shapes already there (ids from synap_read_board) and are proposals by default: `proposed` is success. With no `options.x`/`y`: centred on an empty board, else right of what it holds; `options.frameId` places inside a frame, below what it holds, and the frame grows. The same `idempotencyKey` retries: it replaces, never duplicates. Everything granted lands in ONE write; a refusal (an error with a `reason`) wrote nothing. A shape the person kept is skipped, never reset. `timeout`: the write may have landed, retry the same call.",
       input: z.object({
         viewId: z
           .string()
-          .describe("The whiteboard view's id (synap_list_views)."),
+          .optional()
+          .describe("The whiteboard's id (synap_list_views), or give place."),
+        place: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe(
+            "Instead of viewId, a place's board: {kind: pod|space|project|junction, workspaceId?, projectId?}."
+          ),
         resources: z
           .array(z.record(z.string(), z.unknown()))
           .optional()
@@ -8297,7 +8343,7 @@ export function toolDefinitions() {
         "FULL SHAPE, not a patch: send the rule as it should be stored. `intent` and `scope` are REQUIRED and replace the stored ones (send the old wording/scope unchanged if you are only fixing the sentence). `expiresAt` and `sentence` have THREE states: omit to KEEP the stored value, `null` to CLEAR it (a `null` sentence makes the rule prose-only and retires its automation), a value to REPLACE it. `draft` defaults to false — editing a draft rule therefore ACTIVATES it, which recompiles the sentence and is refused by clause if it still has a hole; pass `draft: true` to keep it a draft.\n" +
         "`ruleId`: the `ruleId` on synap_create_rule's receipt. If that create came back `proposed`, call synap_get_proposal with its proposalId after a person approved it — the id is `data.materialized.ruleId`. There is no dedicated rule listing on MCP. A workspace rule is only found under its workspace (pass its `workspaceId`); `not_found` means no rule with that id is visible to you.\n" +
         "Refusals are the same as synap_create_rule's: status='denied' with `failure.clause` (WHEN | WHERE | THEN) — fix that clause and resend.\n" +
-        "Governed like every write: status='proposed' is SUCCESS, not an error — nothing changes until a person approves it. Surface the returned link as a markdown link and never report a proposed edit as already in effect.",
+        "Governed like every write: status='proposed' is SUCCESS, not an error — the approved rule stays in use until a person approves the edit. Surface the returned link as a markdown link and never report a proposed edit as already in effect.",
       input: z.object({
         reasoning: z
           .string()
@@ -8639,7 +8685,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Revise an existing skill on this pod — its `body` (the teaching prose), `description` or `name`, and for a CODE skill its `code`, `parameters`, `timeoutSeconds` and `requiredTools` — by `slug` or `id`. Use it when a skill goes stale or its code breaks; never create a twin under another name or slug. Governed like every write: status='proposed' is success. An agent rewrite of a skill's body, and any change to what a code skill runs (code, parameters, timeout, a tool added to requiredTools), leaves it UNAPPROVED until the owner approves it again — do not report it as live; synap_list_capabilities shows it `not_enabled`.",
+        "Revise an existing skill on this pod — its `body` (the teaching prose), `description` or `name`, and for a CODE skill its `code`, `parameters`, `timeoutSeconds` and `requiredTools` — by `slug` or `id`. Use it when a skill goes stale or its code breaks; never create a twin under another name or slug. Governed like every write: status='proposed' is success. On an APPROVED skill, an agent's edit of the body, of what its code runs (code, parameters, timeout, a tool added to requiredTools) or of who it reaches always stays proposed: the approved version stays in use until a person approves the edit — do not report it as live.",
       input: z.object({
         reasoning: z
           .string()

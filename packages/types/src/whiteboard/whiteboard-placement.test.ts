@@ -582,3 +582,185 @@ describe("options.frame: a conversation frame made by the place door", () => {
     expect(bad.success).toBe(false);
   });
 });
+
+describe("where a placement lands (plan 'boards per place' S1)", () => {
+  const ctxOf = (recs: Record<string, unknown>) => boardPlacementContext(recs);
+  const entity = (id: string) => ({ kind: "entity" as const, entityId: id });
+  /** The page-space box of a built shape (its parent frame's offset added). */
+  const boxOf = (
+    r: BoardRecord,
+    frameAt: { x: number; y: number } = { x: 0, y: 0 }
+  ) => {
+    const p = r.props as { w: number; h: number };
+    const x = (r.x as number) + frameAt.x;
+    const y = (r.y as number) + frameAt.y;
+    return { x, y, w: p.w, h: p.h };
+  };
+  const overlaps = (
+    a: { x: number; y: number; w: number; h: number },
+    b: { x: number; y: number; w: number; h: number }
+  ) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+  it("centres the first placement on an empty board on (0, 0)", () => {
+    const built = buildPlacementRecords({
+      resources: [entity("e-1")],
+      placementKey: "first",
+      context: ctxOf(board()),
+      placedBy: PLACED_BY,
+      placedAt: AT,
+      pending: true,
+    });
+    const card = built.records.find((r) => r.typeName === "shape")!;
+    expect([card.x, card.y]).toEqual([-120, -80]);
+  });
+
+  it("centres a group, and a new section with it, on an empty board", () => {
+    const flow = buildPlacementRecords({
+      resources: [entity("e-1"), entity("e-2")],
+      options: { layout: "flow" },
+      placementKey: "group",
+      context: ctxOf(board()),
+      placedBy: PLACED_BY,
+      placedAt: AT,
+      pending: true,
+    });
+    const [a, b] = flow.records.filter((r) => r.typeName === "shape");
+    // Two 240-wide cards 32 apart: 512 wide, centred.
+    expect(a!.x).toBe(-256);
+    expect((b!.x as number) + 240).toBe(256);
+    expect(a!.y).toBe(-80);
+
+    const sectioned = buildPlacementRecords({
+      resources: [entity("e-1")],
+      options: { frame: { key: "s-1", title: "Plan" } },
+      placementKey: "sectioned",
+      context: ctxOf(board()),
+      placedBy: PLACED_BY,
+      placedAt: AT,
+      pending: true,
+    });
+    const frame = sectioned.records.find((r) => r.id === "shape:conv-s-1")!;
+    const p = frame.props as { w: number; h: number };
+    expect((frame.x as number) + p.w / 2).toBe(0);
+    expect((frame.y as number) + p.h / 2).toBe(0);
+  });
+
+  it("does not move a placement the caller anchored on an empty board", () => {
+    const anchored = buildPlacementRecords({
+      resources: [entity("e-1")],
+      options: { x: 500, y: 300 },
+      placementKey: "k",
+      context: ctxOf(board()),
+      placedBy: PLACED_BY,
+      placedAt: AT,
+      pending: true,
+    });
+    const card = anchored.records.find((r) => r.typeName === "shape")!;
+    expect([card.x, card.y]).toEqual([500 - 120, 300 - 80]);
+  });
+
+  describe("into a section the board holds", () => {
+    const FRAME_AT = { x: 1000, y: 500 };
+    const sectionBoard = () =>
+      board(
+        shape("shape:sec", {
+          type: "frame",
+          x: FRAME_AT.x,
+          y: FRAME_AT.y,
+          index: "a2",
+          props: { w: 320, h: 200, name: "Session" },
+        }),
+        shape("shape:kept", {
+          type: "entityCard",
+          parentId: "shape:sec",
+          x: 24,
+          y: 24,
+          index: "a1",
+          props: { w: 240, h: 160 },
+        })
+      );
+    const placeInto = (recs: Record<string, unknown>, key: string) =>
+      buildPlacementRecords({
+        resources: [entity(`e-${key}`)],
+        options: { frameId: "shape:sec" },
+        placementKey: key,
+        context: ctxOf(recs),
+        placedBy: PLACED_BY,
+        placedAt: AT,
+        pending: true,
+      });
+
+    it("takes the next free spot below what it holds, and the section grows to fit", () => {
+      const built = placeInto(sectionBoard(), "one");
+      const card = built.records.find((r) => r.typeName === "shape")!;
+      expect(card.parentId).toBe("shape:sec");
+      // Below the kept card (24 + 160) with the grid gap, at the padding.
+      expect([card.x, card.y]).toEqual([24, 24 + 160 + 32]);
+      expect(
+        overlaps(boxOf(card, FRAME_AT), {
+          x: FRAME_AT.x + 24,
+          y: FRAME_AT.y + 24,
+          w: 240,
+          h: 160,
+        })
+      ).toBe(false);
+      // The section grows to hold both, with padding; its width already fits.
+      expect(built.touch).toEqual([
+        { shapeId: "shape:sec", w: 320, h: 216 + 160 + 24 },
+      ]);
+      const plan = planBoardApply(sectionBoard(), {
+        create: built.records,
+        patch: built.touch,
+      });
+      expect(plan.put.find((r) => r.id === "shape:sec")?.props).toMatchObject({
+        w: 320,
+        h: 400,
+        name: "Session",
+      });
+    });
+
+    it("a second placement never overlaps the first; a retry stays where it was", () => {
+      const first = placeInto(sectionBoard(), "one");
+      const plan = planBoardApply(sectionBoard(), {
+        create: first.records,
+        patch: first.touch,
+      });
+      const after = { ...sectionBoard() } as Record<string, BoardRecord>;
+      for (const r of plan.put) after[r.id] = r;
+
+      const second = placeInto(after, "two");
+      const a = first.records.find((r) => r.typeName === "shape")!;
+      const b = second.records.find((r) => r.typeName === "shape")!;
+      expect(overlaps(boxOf(a, FRAME_AT), boxOf(b, FRAME_AT))).toBe(false);
+      expect(b.y).toBe((a.y as number) + 160 + 32);
+      expect(second.touch).toEqual([
+        { shapeId: "shape:sec", w: 320, h: 400 + 160 + 32 },
+      ]);
+
+      // The first call retried on the board that holds it: same spot, no growth.
+      const retry = placeInto(after, "one");
+      const r = retry.records.find((x) => x.typeName === "shape")!;
+      expect([r.x, r.y]).toEqual([a.x, a.y]);
+      expect(retry.touch).toEqual([]);
+    });
+
+    it("an artboard takes the next spot but keeps its size", () => {
+      const recs = board(
+        shape("shape:sec", {
+          type: "artboard",
+          x: 0,
+          y: 0,
+          props: { w: 320, h: 200 },
+        }),
+        shape("shape:kept", {
+          parentId: "shape:sec",
+          x: 24,
+          y: 24,
+          props: { w: 240, h: 160 },
+        })
+      );
+      const built = placeInto(recs, "art");
+      expect(built.touch).toEqual([]);
+    });
+  });
+});

@@ -489,6 +489,9 @@ describe("the read allowlist", () => {
         "lifecycle.throughput",
         "attention.needsYou",
         "attention.count",
+        "attention.needsYouCount",
+        "resources.recentOpened",
+        "launcher.get",
         "sessions.list",
         "lifecycle.home",
         "lifecycle.moving",
@@ -556,7 +559,7 @@ describe("the read allowlist", () => {
         "chat.memberCandidates",
         // Frame contract 51: the palette door.
         "palette.search",
-        // Frame contract 58: what a board places.
+        // Frame contract 60: what a board places.
         "cellInstances.get",
         "page.read",
       ].sort()

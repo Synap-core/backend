@@ -687,6 +687,7 @@ export function registerAgentSkillsRoutes(app: HubHono): void {
         return jsonGoverned(c, {
           status: "proposed" as const,
           proposalId: result.proposalId,
+          ...(result.note ? { note: result.note } : {}),
         });
       }
 

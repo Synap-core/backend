@@ -78,6 +78,8 @@ import {
   PALETTE_MAX_LIMIT,
   paletteSearchAnswer,
   spaceHealthAnswer,
+  RECENT_OPENED_KINDS,
+  RECENT_OPENED_MAX,
   podForecastsAnswer,
   podHealthAnswer,
   surfacesOfAnswer,
@@ -1696,7 +1698,25 @@ export async function runFrameReadOp(
       const { readFrameImage } = await import("./frame-room-reads.js");
       return readFrameImage(ctx, id);
     }
-    // One placed cell (frame contract 58): the read its own surface makes, on
+    // The command bar at rest (frame contract 58): the person's own reads,
+    // `frame-launcher-reads.ts` (their access rule is there).
+    case "attention.needsYouCount": {
+      const { readNeedsYouCount } = await import("./frame-launcher-reads.js");
+      return readNeedsYouCount(ctx);
+    }
+    case "resources.recentOpened": {
+      const { readRecentOpened } = await import("./frame-launcher-reads.js");
+      return readRecentOpened(ctx, {
+        limit: int(p.limit, 1, RECENT_OPENED_MAX),
+        kinds: listOfKnown(p.kinds, RECENT_OPENED_KINDS) as
+          Array<(typeof RECENT_OPENED_KINDS)[number]> | undefined,
+      });
+    }
+    case "launcher.get": {
+      const { readLauncher } = await import("./frame-launcher-reads.js");
+      return readLauncher(ctx);
+    }
+    // One placed cell (frame contract 60): the read its own surface makes, on
     // the viewer's floor (their own, or their space's). Another person's is
     // the procedure's NOT_FOUND, never an empty cell.
     case "cellInstances.get": {
@@ -1726,7 +1746,7 @@ export async function runFrameReadOp(
       return cellInstanceAnswer(cell);
     }
     // One read of an HTML page drawn inside a Synap frame (frame contract
-    // 57): THE door again, as that page. The page's floor, declaration,
+    // 60): THE door again, as that page. The page's floor, declaration,
     // space, budget and log are the door's; nothing of the outer frame's
     // reaches it. A page never asks as a page (the op is Synap-only).
     case "page.read": {

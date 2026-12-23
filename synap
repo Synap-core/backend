@@ -3534,7 +3534,13 @@ EOF
     # The UI-lab marker: written ONLY here, at install time, from the Control
     # Plane's cloud-init (--lab 1). 0 or absent writes nothing; no later
     # command sets it (a pod never becomes a lab, so real data never sits on one).
-    if [ "$INSTALL_LAB" = 1 ]; then update_env_value "SYNAP_LAB_POD" "1"; fi
+    # A lab follows main (founder, 22 Dec 2026): its update channel is fast, so
+    # its nightly update moves to the newest green main build instead of stable.
+    # A channel already in .env is kept.
+    if [ "$INSTALL_LAB" = 1 ]; then
+        update_env_value "SYNAP_LAB_POD" "1"
+        [ -n "$(_ue_env_get SYNAP_UPDATE_CHANNEL)" ] || update_env_value "SYNAP_UPDATE_CHANNEL" "fast"
+    fi
     if [ -n "$WITH_POD_AGENT" ]; then
         update_env_value "SYNAP_WITH_POD_AGENT" "1"
         update_env_value "POD_AGENT_ISSUER_URL" "$POD_AGENT_ISSUER"
