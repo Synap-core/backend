@@ -67,7 +67,7 @@ export async function planOldRunBatch(): Promise<OldRunPlan> {
     plan.total.runs++;
     plan.total.criteria += n;
     full ||=
-      plan.batch.sessionIds.length >= OLD_RUN_BATCH.runs ||
+      
       plan.batch.criteria + n > OLD_RUN_BATCH.criteria;
     if (full) continue;
     plan.batch.sessionIds.push(id);
