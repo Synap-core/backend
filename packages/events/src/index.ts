@@ -122,6 +122,7 @@ export {
   MESSAGE_FACT_DOOR,
   WAIT_FACT_DOOR,
   PROPOSAL_FACT_DOOR,
+  AUTOMATION_MATCHER_REACTOR_ID,
   type OwedFact,
   type OwedEvent,
   type OweExecutor,
