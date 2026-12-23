@@ -83,7 +83,6 @@ export function playbookParamFieldType(type: string | undefined): string {
 export function playbookParamAsk(param: PlaybookParamLike): Ask | null {
   if (isCredentialFieldName(param.name) || isCredentialFieldName(param.label))
     return null;
-  const label = param.label?.trim() || humanizeToken(param.name);
   const options = (param.options ?? []).filter(
     (o) => typeof o === "string" && o.length > 0
   );
@@ -107,14 +106,21 @@ export function playbookParamAsk(param: PlaybookParamLike): Ask | null {
     };
   }
   if (param.type === "boolean") return { mode: "confirm" };
+  return { mode: "form", form: { fields: [playbookParamField(param)] } };
+}
 
+/** The form field that asks for one param, keyed by the param's name. */
+export function playbookParamField(param: PlaybookParamLike): DynamicFormField {
+  const options = (param.options ?? []).filter(
+    (o) => typeof o === "string" && o.length > 0
+  );
   const type =
     param.type === "choice" && options.length === 0
       ? PLAYBOOK_PARAM_FIELD_TYPE.text
       : playbookParamFieldType(param.type);
-  const field: DynamicFormField = {
+  return {
     key: param.name,
-    label,
+    label: param.label?.trim() || humanizeToken(param.name),
     type,
     required: true,
     ...(type === PLAYBOOK_PARAM_FIELD_TYPE.choice
@@ -122,5 +128,4 @@ export function playbookParamAsk(param: PlaybookParamLike): Ask | null {
       : {}),
     ...(param.description ? { help: param.description } : {}),
   };
-  return { mode: "form", form: { fields: [field] } };
 }

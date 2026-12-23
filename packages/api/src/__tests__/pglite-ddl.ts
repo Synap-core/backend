@@ -175,6 +175,30 @@ export function linksUniqueEdgeDdl(): string {
   return m[0];
 }
 
+const VIEWS_SCOPED_SURFACE_MIGRATION = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../database/migrations/0573_views_scoped_surface_per_person_pod.sql"
+);
+
+/**
+ * The migration's `views_scoped_surface_uniq_idx` statement (one board per
+ * place, one pod board per person), as written there: the board resolver
+ * converges a racing second create on it. Throws when the migration no
+ * longer has it.
+ */
+export function viewsScopedSurfaceIndexDdl(): string {
+  const sql = readFileSync(VIEWS_SCOPED_SURFACE_MIGRATION, "utf8");
+  const m = sql.match(
+    /CREATE UNIQUE INDEX IF NOT EXISTS "views_scoped_surface_uniq_idx"[\s\S]*?;/
+  );
+  if (!m) {
+    throw new Error(
+      `pglite-ddl: ${VIEWS_SCOPED_SURFACE_MIGRATION} has no views_scoped_surface_uniq_idx index statement.`
+    );
+  }
+  return m[0];
+}
+
 const ACCESS_REQUESTS_MIGRATION = join(
   dirname(fileURLToPath(import.meta.url)),
   "../../../database/migrations/0465_access_requests.sql"

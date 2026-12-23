@@ -1467,15 +1467,19 @@ CREATE INDEX IF NOT EXISTS "views_type_idx"
 CREATE INDEX IF NOT EXISTS "views_project_id_idx"
   ON "views" ("project_id");
 
--- One canonical scoped surface per (type, workspace_id, project_id) for MARKED
--- surfaces (metadata.scopedSurface = 'true') only. COALESCE the nullable scope
--- columns to a sentinel so NULL workspace / NULL project participate in
--- uniqueness. Mirrors 0166_views_project_id.sql.
+-- One canonical scoped surface per place for MARKED surfaces
+-- (metadata.scopedSurface = 'true') only: per (type, workspace_id, project_id),
+-- plus the owner for the pod place (no space, no project), so each person has
+-- their own pod board. COALESCE the nullable scope columns to a sentinel so
+-- NULL workspace / NULL project participate in uniqueness. Mirrors
+-- 0573_views_scoped_surface_per_person_pod.sql (which replaced 0166's index).
 CREATE UNIQUE INDEX IF NOT EXISTS "views_scoped_surface_uniq_idx"
   ON "views" (
     "type",
     COALESCE("workspace_id", '00000000-0000-0000-0000-000000000000'::uuid),
-    COALESCE("project_id",   '00000000-0000-0000-0000-000000000000'::uuid)
+    COALESCE("project_id",   '00000000-0000-0000-0000-000000000000'::uuid),
+    (CASE WHEN "workspace_id" IS NULL AND "project_id" IS NULL
+          THEN "user_id" ELSE '' END)
   )
   WHERE ("metadata"->>'scopedSurface') = 'true';
 
@@ -4601,6 +4605,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS "artifacts_session_ref_unique"
     AND "ref_id" IS NOT NULL;
 CREATE INDEX IF NOT EXISTS "idx_artifacts_user_id"
   ON "artifacts" ("user_id");
+-- 0567: the documents read rule's per-row probe (session-document artifacts
+-- by the object they point at).
+CREATE INDEX IF NOT EXISTS "idx_artifacts_session_ref_id"
+  ON "artifacts" ("ref_id")
+  WHERE "session_id" IS NOT NULL
+    AND "ref_id" IS NOT NULL;
 
 -- ── Playbooks & Capability Substrate (0126_playbooks_capability_substrate.sql catch-up) ──
 CREATE TABLE IF NOT EXISTS "tools" (
@@ -7634,6 +7644,50 @@ ALTER TABLE "needs_you_items" ADD COLUMN IF NOT EXISTS "cause_key" text;
 CREATE INDEX IF NOT EXISTS "idx_needs_you_items_open_cause"
   ON "needs_you_items" ("user_id", "cause_key")
   WHERE "settled_at" IS NULL AND "cause_key" IS NOT NULL;
+
+-- 0570: perf report — Postgres statement intervals and MCP tool timings the
+-- pod measures itself (perf.report). Mirrors 0570_perf_report.sql.
+CREATE TABLE IF NOT EXISTS "perf_statement_baseline" (
+  "id"          text        PRIMARY KEY DEFAULT 'statements' CHECK ("id" = 'statements'),
+  "taken_at"    timestamptz NOT NULL,
+  "stats_reset" timestamptz,
+  "counters"    jsonb       NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS "perf_intervals" (
+  "id"               uuid             PRIMARY KEY DEFAULT gen_random_uuid(),
+  "started_at"       timestamptz      NOT NULL,
+  "ended_at"         timestamptz      NOT NULL,
+  "status"           text             NOT NULL CHECK ("status" IN ('measured', 'unavailable')),
+  "reason"           text,
+  "total_exec_ms"    double precision,
+  "total_plan_ms"    double precision,
+  "total_calls"      bigint,
+  "statements"       integer,
+  "reset_statements" integer
+);
+
+CREATE INDEX IF NOT EXISTS "perf_intervals_ended_at_idx"
+  ON "perf_intervals" ("ended_at");
+
+CREATE TABLE IF NOT EXISTS "perf_interval_statements" (
+  "interval_id" uuid             NOT NULL REFERENCES "perf_intervals"("id") ON DELETE CASCADE,
+  "queryid"     text             NOT NULL,
+  "calls"       bigint           NOT NULL,
+  "exec_ms"     double precision NOT NULL,
+  "plan_ms"     double precision NOT NULL DEFAULT 0,
+  CONSTRAINT "perf_interval_statements_pk" PRIMARY KEY ("interval_id", "queryid")
+);
+
+CREATE TABLE IF NOT EXISTS "perf_tool_buckets" (
+  "bucket_start" timestamptz NOT NULL,
+  "tool"         text        NOT NULL,
+  "calls"        integer     NOT NULL DEFAULT 0,
+  "failures"     integer     NOT NULL DEFAULT 0,
+  "total_ms"     bigint      NOT NULL DEFAULT 0,
+  "max_ms"       integer     NOT NULL DEFAULT 0,
+  CONSTRAINT "perf_tool_buckets_pk" PRIMARY KEY ("bucket_start", "tool")
+);
 
 -- 0572: what stopped a session. Mirrors 0572_session_blocks.sql.
 CREATE TABLE IF NOT EXISTS "session_blocks" (

@@ -2769,23 +2769,29 @@ export async function resolveAgentGovernanceDecision(
  *
  * Reach: every caller of the resolver: chat (`checkPermissionOrPropose`),
  * automation, the dry run, connection-governance, host-seed, webhooks-inbound
- * and proposal-governance-decision. A person's EXPLICIT `propose` rule is
- * relaxed too on a lab (only `deny` stands); the relaxed result keeps that
- * rule's `governanceRuleId` for the receipt.
+ * and proposal-governance-decision.
+ *
+ * The lab's review switch (founder, 22 Dec 2026, option A): a person's
+ * EXPLICIT `propose` rule (a `governance_rules` row, `governanceRuleId` on the
+ * resolution) still files a proposal on a lab. That is how a preview of a
+ * review screen gets a real waiting change: add the rule to turn review on for
+ * those writes, remove it to turn it off. Only the defaults are relaxed.
  */
 function applyLabPodRelaxation(
   resolution: AgentGovernanceResolution,
   input: ResolveAgentGovernanceInput
 ): AgentGovernanceResolution {
-  if (resolution.decision !== "propose" || input.heldAsDraft || !isLabPod()) {
+  if (
+    resolution.decision !== "propose" ||
+    input.heldAsDraft ||
+    resolution.governanceRuleId ||
+    !isLabPod()
+  ) {
     return resolution;
   }
   return {
     decision: "execute",
     ...(resolution.decidedBy ? { decidedBy: resolution.decidedBy } : {}),
-    ...(resolution.governanceRuleId
-      ? { governanceRuleId: resolution.governanceRuleId }
-      : {}),
     labPod: true,
   };
 }
@@ -3680,6 +3686,8 @@ export function reasonToRung(reason: string): string {
       return "withdraws-persons-ask";
     case PROPOSE_REASON.RELEASES_BLOCKER_NOT_ITS_OWN:
       return "releases-blocker-not-its-own";
+    case PROPOSE_REASON.APPROVED_SKILL_EDIT:
+      return "approved-skill-edit";
     case PROPOSE_REASON.CRITERIA_CHANGE:
       return "criteria-change";
     case PROPOSE_REASON.POSSIBLE_DUPLICATE:

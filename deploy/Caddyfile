@@ -17,12 +17,14 @@
 # is HTTPS (TLS ends at the tunnel's edge), so the header is honoured and is the
 # same promise the TLS block makes; a browser ignores it over plain HTTP (RFC
 # 6797 §8.1), and every outside cleartext client is redirected to HTTPS anyway.
+# `>` on the two headers the upstreams also send (the API and pod-admin): set
+# when the response is written, so theirs is replaced and one copy goes out.
 # No X-XSS-Protection: current browsers ignore it and OWASP advises omitting it
 # (the filter it switched on was itself an XSS vector); a CSP is the defence.
 (security_headers) {
     header {
-        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
-        X-Content-Type-Options "nosniff"
+        >Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+        >X-Content-Type-Options "nosniff"
         X-Frame-Options "{args[0]}"
         Referrer-Policy "strict-origin-when-cross-origin"
     }

@@ -901,6 +901,11 @@ declare const AskSchema: z.ZodDiscriminatedUnion<[
 					pattern: z.ZodOptional<z.ZodString>;
 				}, z.core.$strip>>;
 				help: z.ZodOptional<z.ZodString>;
+				initial: z.ZodOptional<z.ZodUnion<readonly [
+					z.ZodString,
+					z.ZodNumber,
+					z.ZodBoolean
+				]>>;
 				key: z.ZodString;
 				label: z.ZodString;
 				required: z.ZodOptional<z.ZodBoolean>;
@@ -913,6 +918,7 @@ declare const AskSchema: z.ZodDiscriminatedUnion<[
 					pattern?: string | undefined;
 				} | undefined;
 				help?: string | undefined;
+				initial?: string | number | boolean | undefined;
 				key: string;
 				label: string;
 				required?: boolean | undefined;
@@ -925,6 +931,7 @@ declare const AskSchema: z.ZodDiscriminatedUnion<[
 					pattern?: string | undefined;
 				} | undefined;
 				help?: string | undefined;
+				initial?: string | number | boolean | undefined;
 				key: string;
 				label: string;
 				required?: boolean | undefined;
@@ -6590,6 +6597,551 @@ export interface WorkspaceSettings {
 }
 /** What an invite admits to: one space, the whole pod, or one project as a guest. */
 export type InviteType = "pod" | "project" | "workspace";
+declare const views: import("drizzle-orm/pg-core").PgTableWithColumns<{
+	columns: {
+		category: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "category";
+			notNull: true;
+			tableName: "views";
+		}, {}, {}>;
+		columns: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgJsonb";
+			data: unknown;
+			dataType: "json";
+			driverParam: unknown;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "columns";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		config: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgJsonb";
+			data: unknown;
+			dataType: "json";
+			driverParam: unknown;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "config";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		createdAt: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgTimestamp";
+			data: Date;
+			dataType: "date";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "created_at";
+			notNull: true;
+			tableName: "views";
+		}, {}, {}>;
+		description: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "description";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		documentId: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgUUID";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "document_id";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		embeddedViewIds: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: import("drizzle-orm").Column<{
+				baseColumn: never;
+				columnType: "PgUUID";
+				data: string;
+				dataType: "string";
+				driverParam: string;
+				enumValues: undefined;
+				generated: undefined;
+				hasDefault: false;
+				hasRuntimeDefault: false;
+				identity: undefined;
+				isAutoincrement: false;
+				isPrimaryKey: false;
+				name: "embedded_view_ids";
+				notNull: false;
+				tableName: "views";
+			}, {}, {}>;
+			columnType: "PgArray";
+			data: string[];
+			dataType: "array";
+			driverParam: string | string[];
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "embedded_view_ids";
+			notNull: false;
+			tableName: "views";
+		}, {}, {
+			baseBuilder: import("drizzle-orm/pg-core").PgColumnBuilder<{
+				columnType: "PgUUID";
+				data: string;
+				dataType: "string";
+				driverParam: string;
+				enumValues: undefined;
+				name: "embedded_view_ids";
+			}, {}, {}, import("drizzle-orm").ColumnBuilderExtraConfig>;
+			size: undefined;
+		}>;
+		exposedAt: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgTimestamp";
+			data: Date;
+			dataType: "date";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "exposed_at";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		exposedBy: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "exposed_by";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		filter: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgJsonb";
+			data: unknown;
+			dataType: "json";
+			driverParam: unknown;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "filter";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		id: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgUUID";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: true;
+			name: "id";
+			notNull: true;
+			tableName: "views";
+		}, {}, {}>;
+		layoutConfig: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgJsonb";
+			data: unknown;
+			dataType: "json";
+			driverParam: unknown;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "layout_config";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		metadata: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgJsonb";
+			data: unknown;
+			dataType: "json";
+			driverParam: unknown;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "metadata";
+			notNull: true;
+			tableName: "views";
+		}, {}, {}>;
+		name: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "name";
+			notNull: true;
+			tableName: "views";
+		}, {}, {}>;
+		projectId: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgUUID";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "project_id";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		query: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgJsonb";
+			data: unknown;
+			dataType: "json";
+			driverParam: unknown;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "query";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		schemaSnapshot: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgJsonb";
+			data: unknown;
+			dataType: "json";
+			driverParam: unknown;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "schema_snapshot";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		scopeMode: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "scope_mode";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		scopeProfileIds: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: import("drizzle-orm").Column<{
+				baseColumn: never;
+				columnType: "PgUUID";
+				data: string;
+				dataType: "string";
+				driverParam: string;
+				enumValues: undefined;
+				generated: undefined;
+				hasDefault: false;
+				hasRuntimeDefault: false;
+				identity: undefined;
+				isAutoincrement: false;
+				isPrimaryKey: false;
+				name: "scope_profile_ids";
+				notNull: false;
+				tableName: "views";
+			}, {}, {}>;
+			columnType: "PgArray";
+			data: string[];
+			dataType: "array";
+			driverParam: string | string[];
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "scope_profile_ids";
+			notNull: false;
+			tableName: "views";
+		}, {}, {
+			baseBuilder: import("drizzle-orm/pg-core").PgColumnBuilder<{
+				columnType: "PgUUID";
+				data: string;
+				dataType: "string";
+				driverParam: string;
+				enumValues: undefined;
+				name: "scope_profile_ids";
+			}, {}, {}, import("drizzle-orm").ColumnBuilderExtraConfig>;
+			size: undefined;
+		}>;
+		snapshotUpdatedAt: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgTimestamp";
+			data: Date;
+			dataType: "date";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "snapshot_updated_at";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		sort: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgJsonb";
+			data: unknown;
+			dataType: "json";
+			driverParam: unknown;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "sort";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		thumbnailUrl: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "thumbnail_url";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		type: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "type";
+			notNull: true;
+			tableName: "views";
+		}, {}, {}>;
+		updatedAt: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgTimestamp";
+			data: Date;
+			dataType: "date";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "updated_at";
+			notNull: true;
+			tableName: "views";
+		}, {}, {}>;
+		userId: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "user_id";
+			notNull: true;
+			tableName: "views";
+		}, {}, {}>;
+		workspaceId: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgUUID";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "workspace_id";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+		yjsRoomId: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "yjs_room_id";
+			notNull: false;
+			tableName: "views";
+		}, {}, {}>;
+	};
+	dialect: "pg";
+	name: "views";
+	schema: undefined;
+}>;
 declare const REVIEW_PACKAGES: readonly [
 	"questions",
 	"access",
@@ -8386,6 +8938,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"trackId",
 		"limit"
 	];
+	readonly "attention.needsYouCount": readonly [
+	];
 	readonly "automations.get": readonly [
 		"id"
 	];
@@ -8547,6 +9101,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "kinds.map": readonly [
 	];
+	readonly "launcher.get": readonly [
+	];
 	readonly "lens.page": readonly [
 		"since"
 	];
@@ -8626,6 +9182,10 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"type",
 		"limit",
 		"offset"
+	];
+	readonly "resources.recentOpened": readonly [
+		"limit",
+		"kinds"
 	];
 	readonly "search.records": readonly [
 		"query",
@@ -33453,6 +34013,15 @@ export type ReactionDo =
  */
  | {
 	effect: "route_answer";
+}
+/**
+ * The target ask (a slot), or the session holding it, is over: the asks
+ * other sessions merged into it are settled by the same answer, or one of
+ * them becomes the card (api `focus-sessions/merged-asks.ts`). An act: the
+ * asks' own doors move them.
+ */
+ | {
+	effect: "settle_merged_asks";
 };
 export interface ReactionDeclaration {
 	/** Stable: the dedupe key, the log's subject and the cause's `reactionId`. */
@@ -33817,6 +34386,22 @@ export interface CapabilityCredentialView {
 	 */
 	persisted: boolean;
 }
+export interface KeyRepointOutcome {
+	/** Tools now reading the new key. */
+	repointed: string[];
+	/** Tools whose re-point waits for a person's approval (an agent asked). */
+	proposed: {
+		proposalId: string;
+		toolId: string;
+	}[];
+	/** Tools still on their own live fixed key: nothing was replaced. */
+	keptFixedKey: string[];
+	/** Tools the re-point could not be written for, and why. */
+	failed: {
+		reason: string;
+		toolId: string;
+	}[];
+}
 export type AutomationCardStatus = "available" | "installed";
 export interface AutomationCard {
 	/** Discriminator — this is an AUTOMATION card, never a capability. */
@@ -33898,6 +34483,8 @@ export interface CreateCapabilityResult {
 		}[];
 		skills: {
 			name: string;
+			/** Present when an approved version stays in use meanwhile. */
+			note?: string;
 			proposalId: string | null;
 			skillId: string | null;
 			status: "created" | "proposed";
@@ -35317,6 +35904,11 @@ export type PaginatedResponse<T> = {
 		offset: number;
 		total?: number;
 	};
+};
+export type ViewRow = typeof views.$inferSelect;
+export type ResolvedScopedSurface = {
+	status: "created" | "resolved";
+	view: ViewRow;
 };
 export interface RailPin {
 	/** `view:<viewId>`, `kind:<profileSlug>`, `track:<trackId>` or `doc:<documentId>` — one pin per surface. */
@@ -48053,7 +48645,20 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					value?: string | undefined;
 				};
 				meta: object;
-				output: CapabilityCredentialView;
+				output: {
+					accountHint: string | null;
+					contextId: string | null;
+					contextType: string | null;
+					health: "connected" | "needs_reauth";
+					id: string;
+					isDefault: boolean;
+					isPodWide: boolean;
+					keyUse: KeyRepointOutcome;
+					kind: "nango" | "source" | "vault";
+					label: string;
+					persisted: boolean;
+					provider: string | null;
+				};
 			}>;
 			disconnect: import("@trpc/server").TRPCMutationProcedure<{
 				input: {
@@ -56474,6 +57079,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								pattern?: string | undefined;
 							} | undefined;
 							help?: string | undefined;
+							initial?: string | number | boolean | undefined;
 							key: string;
 							label: string;
 							required?: boolean | undefined;
@@ -57142,6 +57748,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									pattern?: string | undefined;
 								} | undefined;
 								help?: string | undefined;
+								initial?: string | number | boolean | undefined;
 								key: string;
 								label: string;
 								required?: boolean | undefined;
@@ -58623,6 +59230,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									pattern?: string | undefined;
 								} | undefined;
 								help?: string | undefined;
+								initial?: string | number | boolean | undefined;
 								key: string;
 								label: string;
 								required?: boolean | undefined;
@@ -59026,6 +59634,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 										pattern?: string | undefined;
 									} | undefined;
 									help?: string | undefined;
+									initial?: string | number | boolean | undefined;
 									key: string;
 									label: string;
 									required?: boolean | undefined;
@@ -59260,6 +59869,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 										pattern?: string | undefined;
 									} | undefined;
 									help?: string | undefined;
+									initial?: string | number | boolean | undefined;
 									key: string;
 									label: string;
 									required?: boolean | undefined;
@@ -67029,6 +67639,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									pattern?: string | undefined;
 								} | undefined;
 								help?: string | undefined;
+								initial?: string | number | boolean | undefined;
 								key: string;
 								label: string;
 								required?: boolean | undefined;
@@ -67270,6 +67881,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 										pattern?: string | undefined;
 									} | undefined;
 									help?: string | undefined;
+									initial?: string | number | boolean | undefined;
 									key: string;
 									label: string;
 									required?: boolean | undefined;
@@ -67504,6 +68116,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 										pattern?: string | undefined;
 									} | undefined;
 									help?: string | undefined;
+									initial?: string | number | boolean | undefined;
 									key: string;
 									label: string;
 									required?: boolean | undefined;
@@ -68562,6 +69175,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									pattern?: string | undefined;
 								} | undefined;
 								help?: string | undefined;
+								initial?: string | number | boolean | undefined;
 								key: string;
 								label: string;
 								required?: boolean | undefined;
@@ -68804,6 +69418,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 										pattern?: string | undefined;
 									} | undefined;
 									help?: string | undefined;
+									initial?: string | number | boolean | undefined;
 									key: string;
 									label: string;
 									required?: boolean | undefined;
@@ -69038,6 +69653,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 										pattern?: string | undefined;
 									} | undefined;
 									help?: string | undefined;
+									initial?: string | number | boolean | undefined;
 									key: string;
 									label: string;
 									required?: boolean | undefined;
@@ -76025,6 +76641,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				expiresAt: string | null;
 				id: string;
+				note: string;
+				proposalId: string;
+				status: "proposed";
+			} | {
+				expiresAt: string | null;
+				id: string;
+				note?: undefined;
+				proposalId?: undefined;
+				status: "updated";
 			};
 		}>;
 		setApproved: import("@trpc/server").TRPCMutationProcedure<{
@@ -76144,6 +76769,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				everyTurn?: boolean | undefined;
 				executionMode?: "async" | "sync" | undefined;
 				id: string;
+				inputMap?: Record<string, unknown> | null | undefined;
+				intent?: string | null | undefined;
 				kind?: "builtin" | "code" | "declarative" | "instruction" | undefined;
 				metadata?: Record<string, unknown> | undefined;
 				name?: string | undefined;
@@ -76153,13 +76780,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				requiredToolIds?: string[] | undefined;
 				scope?: "pod" | "user" | "workspace" | undefined;
 				timeoutSeconds?: number | undefined;
+				urlPatterns?: string[] | null | undefined;
 			};
 			meta: object;
 			output: {
+				note?: string | undefined;
 				proposalId: string;
 				status: "proposed";
 			} | {
-				proposalId?: undefined;
 				status: "updated";
 			};
 		}>;
@@ -76188,6 +76816,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				scopeNote?: string;
 				status: "updated";
 			} | {
+				note?: string;
 				proposalId: string;
 				scopeNote?: string;
 				status: "proposed";
@@ -79732,69 +80361,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				workspaceId?: string | undefined;
 			};
 			meta: object;
-			output: {
-				status: "resolved";
-				view: {
-					category: string;
-					columns: unknown;
-					config: unknown;
-					createdAt: Date;
-					description: string | null;
-					documentId: string | null;
-					embeddedViewIds: string[] | null;
-					exposedAt: Date | null;
-					exposedBy: string | null;
-					filter: unknown;
-					id: string;
-					layoutConfig: unknown;
-					metadata: unknown;
-					name: string;
-					projectId: string | null;
-					query: unknown;
-					schemaSnapshot: unknown;
-					scopeMode: string | null;
-					scopeProfileIds: string[] | null;
-					snapshotUpdatedAt: Date | null;
-					sort: unknown;
-					thumbnailUrl: string | null;
-					type: string;
-					updatedAt: Date;
-					userId: string;
-					workspaceId: string | null;
-					yjsRoomId: string | null;
-				};
-			} | {
-				status: "created";
-				view: {
-					category: string;
-					columns: unknown;
-					config: unknown;
-					createdAt: Date;
-					description: string | null;
-					documentId: string | null;
-					embeddedViewIds: string[] | null;
-					exposedAt: Date | null;
-					exposedBy: string | null;
-					filter: unknown;
-					id: string;
-					layoutConfig: unknown;
-					metadata: unknown;
-					name: string;
-					projectId: string | null;
-					query: unknown;
-					schemaSnapshot: unknown;
-					scopeMode: string | null;
-					scopeProfileIds: string[] | null;
-					snapshotUpdatedAt: Date | null;
-					sort: unknown;
-					thumbnailUrl: string | null;
-					type: string;
-					updatedAt: Date;
-					userId: string;
-					workspaceId: string | null;
-					yjsRoomId: string | null;
-				};
-			};
+			output: ResolvedScopedSurface;
 		}>;
 		save: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -81227,6 +81794,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 											pattern?: string | undefined;
 										} | undefined;
 										help?: string | undefined;
+										initial?: string | number | boolean | undefined;
 										key: string;
 										label: string;
 										required?: boolean | undefined;
@@ -81469,6 +82037,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 												pattern?: string | undefined;
 											} | undefined;
 											help?: string | undefined;
+											initial?: string | number | boolean | undefined;
 											key: string;
 											label: string;
 											required?: boolean | undefined;
@@ -81703,6 +82272,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 												pattern?: string | undefined;
 											} | undefined;
 											help?: string | undefined;
+											initial?: string | number | boolean | undefined;
 											key: string;
 											label: string;
 											required?: boolean | undefined;
