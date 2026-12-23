@@ -499,7 +499,11 @@ describe("reconcile fills the template's initial status", () => {
     const { lifecycle: _lc, ...before } = design();
     await reconcile([before as CatalogProfile]);
     const start = await reconcile([design()], { accepted: undefined });
-    expect(start.waiting).toEqual(['The path of "Design"']);
+    // Its states get the path's categories: a change of its own.
+    expect(start.waiting).toEqual([
+      'States of "Status" (Design)',
+      'The path of "Design"',
+    ]);
     expect(await lifecycleOf("ui-design")).toBeNull();
 
     await reconcile([design()]);

@@ -383,43 +383,50 @@ describe("what a template gave a space", () => {
 });
 
 describe("a pod start asks first", () => {
-  /** The next version differs from the first in every row at once. */
-  const V1 = {
-    ...template("mike", { fields: ["note"] }),
-    workspaceCapabilities: ["one"],
-  };
-  const V2 = {
-    ...V1,
-    workspaceCapabilities: ["two"],
-    profiles: [
-      ...template("mike", {
-        fields: ["note", "size"],
-        states: [
-          ["open", "Opened"],
-          ["won", "Won"],
-        ],
-      }).profiles,
-      {
-        slug: "november",
-        displayName: "November",
-        properties: [field("name")],
-      },
-    ],
-    views: [...V1.views, { name: "Second list", type: "whiteboard" }],
-    bentoLayout: [
-      ...V1.bentoLayout,
-      { widgetType: "notes", pos: { x: 2, y: 0, w: 2, h: 2 }, config: {} },
-    ],
-    layoutConfig: {
-      sidebarItems: [
-        ...V1.layoutConfig.sidebarItems,
-        { kind: "profile", profileSlug: "november" },
+  /**
+   * The next version differs from the first in every row at once. Types are
+   * the pod's, so each test brings its own (`added`).
+   */
+  const versions = (added: string) => {
+    const V1 = {
+      ...template("mike", { fields: ["note"] }),
+      workspaceCapabilities: ["one"],
+    };
+    const V2 = {
+      ...V1,
+      workspaceCapabilities: ["two"],
+      profiles: [
+        ...template("mike", {
+          fields: ["note", "size"],
+          states: [
+            ["open", "Opened"],
+            ["won", "Won"],
+          ],
+        }).profiles,
+        {
+          slug: added,
+          displayName: added,
+          properties: [field("name")],
+        },
       ],
-    },
-    documents: [{ slug: "guide", title: "Guide", content: "# Guide" }],
+      views: [...V1.views, { name: "Second list", type: "whiteboard" }],
+      bentoLayout: [
+        ...V1.bentoLayout,
+        { widgetType: "notes", pos: { x: 2, y: 0, w: 2, h: 2 }, config: {} },
+      ],
+      layoutConfig: {
+        sidebarItems: [
+          ...V1.layoutConfig.sidebarItems,
+          { kind: "profile", profileSlug: added },
+        ],
+      },
+      documents: [{ slug: "guide", title: "Guide", content: "# Guide" }],
+    };
+    return { V1, V2 };
   };
 
   it("adds the new type and the new field, and touches nothing else in the database", async () => {
+    const { V1, V2 } = versions("november");
     const id = await space();
     await pass(id, V1, { accepted: "install" });
     const before = await wholeDatabase();
@@ -450,6 +457,7 @@ describe("a pod start asks first", () => {
   });
 
   it("the accepted update then brings the rest", async () => {
+    const { V1, V2 } = versions("papa");
     const id = await space();
     await pass(id, V1, { accepted: "install" });
     await pass(id, V2);
