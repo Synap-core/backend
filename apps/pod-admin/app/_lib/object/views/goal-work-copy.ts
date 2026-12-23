@@ -58,7 +58,17 @@ export const en = {
     "{n, plural, =0 {You have not finished a run of it yet} one {You finished one run of it} other {You finished # runs of it}}",
   "goal.next.checked":
     "{n, plural, =0 {nobody checked the result} one {one was checked} other {# were checked}}",
-  "goal.next.needsRecord": "It works on a record you choose on its page.",
+  "goal.next.ofGoal": "This goal’s own playbook",
+  "goal.next.blocked.record":
+    "It works on one record, and this goal is not about one it takes.",
+  "goal.next.blocked.noSpace":
+    "This project is in no space, so nothing says where it would run.",
+  "goal.next.blocked.noAccess": "You can’t start work in the space it runs in.",
+  "goal.next.blocked.input": "It needs something this page can’t ask for yet.",
+  "goal.next.noneStarts":
+    "No playbook can start from here. Start a session for this check instead.",
+  "goal.next.blockedOnes":
+    "{n, plural, one {# playbook that can’t start here} other {# playbooks that can’t start here}}",
   "goal.next.others":
     "{n, plural, one {# other playbook} other {# other playbooks}}",
   "goal.next.none": "No playbook fits this check yet.",
@@ -68,10 +78,8 @@ export const en = {
     "No playbook fits this check. Someone outside decides it: record their answer.",
   "goal.next.startPlain": "Start a session",
   "goal.next.startNamed": "Start {name}",
-  "goal.next.mayNot":
-    "You can read this goal, but not start work in its space.",
   "goal.next.failed": "The playbooks for this check couldn’t be loaded.",
-  "goal.next.busy": "That session works on something else.",
+  "goal.next.busy": "That session is not on this check.",
   "goal.next.another": "Start another for this check",
 };
 
@@ -126,8 +134,19 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, =0 {Vous n’en avez encore terminé aucune exécution} one {Vous en avez terminé une exécution} other {Vous en avez terminé # exécutions}}",
   "goal.next.checked":
     "{n, plural, =0 {personne n’a vérifié le résultat} one {une a été vérifiée} other {# ont été vérifiées}}",
-  "goal.next.needsRecord":
-    "Il travaille sur une fiche que vous choisissez sur sa page.",
+  "goal.next.ofGoal": "Le playbook de cet objectif",
+  "goal.next.blocked.record":
+    "Il travaille sur une fiche, et cet objectif n’en vise aucune qu’il accepte.",
+  "goal.next.blocked.noSpace":
+    "Ce projet n’est dans aucun espace : rien ne dit où il s’exécuterait.",
+  "goal.next.blocked.noAccess":
+    "Vous ne pouvez pas démarrer de travail dans l’espace où il s’exécute.",
+  "goal.next.blocked.input":
+    "Il lui faut quelque chose que cette page ne sait pas encore demander.",
+  "goal.next.noneStarts":
+    "Aucun playbook ne peut démarrer d’ici. Démarrez plutôt une session pour ce critère.",
+  "goal.next.blockedOnes":
+    "{n, plural, one {# playbook qui ne peut pas démarrer ici} other {# playbooks qui ne peuvent pas démarrer ici}}",
   "goal.next.others":
     "{n, plural, one {# autre playbook} other {# autres playbooks}}",
   "goal.next.none": "Aucun playbook ne convient encore à ce critère.",
@@ -137,10 +156,8 @@ export const fr: Catalog<typeof en> = {
     "Aucun playbook ne convient à ce critère. Quelqu’un d’extérieur en décide : notez sa réponse.",
   "goal.next.startPlain": "Démarrer une session",
   "goal.next.startNamed": "Démarrer {name}",
-  "goal.next.mayNot":
-    "Vous pouvez lire cet objectif, mais pas démarrer de travail dans son espace.",
   "goal.next.failed": "Les playbooks de ce critère n’ont pas pu être chargés.",
-  "goal.next.busy": "Cette session travaille sur autre chose.",
+  "goal.next.busy": "Cette session ne porte pas sur ce critère.",
   "goal.next.another": "En démarrer une autre pour ce critère",
 };
 

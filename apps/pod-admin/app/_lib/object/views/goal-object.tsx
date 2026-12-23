@@ -1043,7 +1043,9 @@ function CriterionItem({
             <Button
               size="sm"
               radius="md"
-              color="primary"
+              {...(filled
+                ? { color: "primary" as const }
+                : { variant: "flat" as const })}
               isDisabled={!note.trim()}
               isLoading={busy}
               onPress={() =>

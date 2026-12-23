@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
   runs: [] as unknown[],
   creates: [] as unknown[],
   answer: null as unknown,
+  made: null as unknown,
 }));
 
 vi.mock("../../../../lib/trpc", () => ({
@@ -49,7 +50,7 @@ vi.mock("../../../../lib/trpc", () => ({
           isPending: false,
           mutateAsync: async (input: unknown) => {
             h.creates.push(input);
-            return { id: "plain-session" };
+            return h.made;
           },
         }),
       },
@@ -96,15 +97,13 @@ const PLAYBOOK = {
   params: [],
   workspaceId: "space-1",
   subjectId: "subject-1",
-  startsHere: true,
-  mayStart: true,
+  blocked: null,
   runs: { ended: 3, checked: 1 },
 };
 const reads = (playbooks: unknown[], over: object = {}) => ({
   criterionKey: "live",
   playbooks,
   subjectId: "subject-1",
-  mayStart: true,
   ...over,
 });
 
@@ -145,6 +144,7 @@ beforeEach(() => {
   h.readFailed = false;
   h.runs.length = 0;
   h.creates.length = 0;
+  h.made = { id: "plain-session" };
   h.answer = {
     status: "running",
     message: "",
@@ -176,6 +176,29 @@ describe("Start, under a criterion", () => {
     ]);
     expect(h.creates).toEqual([]);
     expect(started).toHaveBeenCalledWith("new-session");
+  });
+
+  it("a second press after the session started sends nothing: the page is on its way", async () => {
+    show();
+    await press("Start");
+    await press("Start");
+    expect(h.runs).toHaveLength(1);
+    expect(started).toHaveBeenCalledTimes(1);
+  });
+
+  it("when Start gives way to an answer, the keyboard's place moves to it", async () => {
+    h.answer = {
+      status: "proposed",
+      message: "",
+      proposalId: "22222222-0000-4000-8000-000000000002",
+      session: null,
+    };
+    show();
+    button("Start")!.focus();
+    await press("Start");
+    expect(document.activeElement).toBe(
+      host.querySelector('[data-testid="criterion-next"]')
+    );
   });
 
   it("sent for approval is said, and Start is gone: it is never sent twice", async () => {
@@ -264,20 +287,65 @@ describe("no playbook fits", () => {
   });
 });
 
-describe("a person who may not start work here", () => {
-  it("sees the playbook as a door and why, with no Start", () => {
-    h.read = reads([{ ...PLAYBOOK, mayStart: false }], { mayStart: false });
+describe("a session with the same words is already open", () => {
+  it("on this check: it opens", async () => {
+    h.read = reads([]);
+    h.made = { id: "twin", title: "The page is live.", deduped: true };
     show();
-    expect(host.textContent).toContain("Landing page");
-    expect(host.textContent).toContain(en["goal.next.mayNot"]);
-    expect(button("Start")).toBeUndefined();
-    expect(filled()).toBe(0);
+    await press(en["goal.next.startPlain"]);
+    expect(started).toHaveBeenCalledWith("twin");
   });
 
-  it("and no session without a playbook either", () => {
-    h.read = reads([], { mayStart: false });
+  it("not on this check: said, with its door, and another one only when asked", async () => {
+    h.read = reads([]);
+    h.made = {
+      id: "twin",
+      title: "Write it",
+      deduped: true,
+      goalCriteria: "This open session does not carry live yet",
+    };
     show();
-    expect(host.textContent).toContain(en["goal.next.mayNot"]);
+    await press(en["goal.next.startPlain"]);
+    expect(started).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("Write it");
+    expect(host.textContent).toContain(en["goal.next.busy"]);
+    expect(host.querySelector('a[href*="twin"]')).toBeTruthy();
     expect(button(en["goal.next.startPlain"])).toBeUndefined();
+    h.made = { id: "second" };
+    await press(en["goal.next.another"]);
+    expect(h.creates[1]).toMatchObject({ forceCreate: true });
+    expect(started).toHaveBeenCalledWith("second");
   });
+});
+
+describe("why it is offered", () => {
+  it("only the template's own naming is 'for this check'; the goal's playbook is the goal's", () => {
+    h.read = reads([{ ...PLAYBOOK, why: "goal" }]);
+    show();
+    expect(host.textContent).toContain(en["goal.next.ofGoal"]);
+    expect(host.textContent).not.toContain(en["goal.next.declared"]);
+  });
+});
+
+describe("no playbook can start from here", () => {
+  const blocked = [
+    ["record", en["goal.next.blocked.record"]],
+    ["no_space", en["goal.next.blocked.noSpace"]],
+    ["no_access", en["goal.next.blocked.noAccess"]],
+  ] as const;
+  it.each(blocked)(
+    "%s: says why, and a session on this check is still one press away",
+    async (why, sentence) => {
+      h.read = reads([{ ...PLAYBOOK, blocked: why }]);
+      show();
+      expect(host.textContent).toContain(en["goal.next.noneStarts"]);
+      expect(host.textContent).toContain(sentence);
+      expect(button("Start")).toBeUndefined();
+      expect(filled()).toBe(1);
+      await press(en["goal.next.startPlain"]);
+      expect(h.creates).toEqual([
+        expect.objectContaining({ trackId: GOAL, goalCriterionKeys: ["live"] }),
+      ]);
+    }
+  );
 });

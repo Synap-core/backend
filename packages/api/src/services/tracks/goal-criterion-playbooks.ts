@@ -4,10 +4,11 @@
  * `goalCriterionKeys`, the one start door, with its own checks and approval.
  *
  * No ranking is invented here. In this order:
- *   declared   the goal's template names it for this criterion
- *              (`metadata.goal.movedBy`, by playbook name), then the playbook
- *              the goal's own next run follows (its method, else its primary
- *              worker's, as the goal loop picks it);
+ *   declared   the goal's template names it for THIS criterion
+ *              (`metadata.goal.movedBy`, by playbook name);
+ *   goal       the playbook the goal's own next run follows (its method, else
+ *              its primary worker's, as the goal loop picks it): the goal's,
+ *              not named for this check;
  *   suggested  the ONE playbook matcher (`matchPlaybooks`, with the envelope of
  *              `synap_match_playbooks`) on the criterion's words, in its
  *              order, kept only when enough words match (`isStrongWordMatch`).
@@ -15,18 +16,25 @@
  * Everything is on the READER's floor: a declared playbook they cannot see is
  * left out, never named. A method run as a goal (`scope: project`) is left
  * out: it does not run as a session.
+ *
+ * WHERE a start lands is the run door's answer, not one of this file:
+ * `playbookRunRefusal` (home, pod-wide or shared) and its ladder
+ * `resolvePlaybookRunWriteWorkspace`, with the door's own two access checks.
  */
 import { TRPCError } from "@trpc/server";
 import {
   and,
+  drizzleSql,
   entities,
   eq,
+  focusSessions,
   getDb,
   inArray,
   loadFacetSlugsBatch,
   or,
   playbooks,
   projects,
+  sessionEvaluations,
 } from "@synap/database";
 import type { Playbook } from "@synap/database/schema";
 import {
@@ -38,44 +46,60 @@ import { readGoalTemplate } from "../../schemas/goal-template.js";
 import { AccessContext } from "../../access/context.js";
 import { scopedDb } from "../../access/scoped-db.js";
 import { loadProjectSubjects } from "../../utils/project-subject.js";
+import { assertWorkspaceUsable } from "../../trpc.js";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import { dedicatedSubjectId } from "../playbooks/pinned-subject.js";
+import { playbookRunRefusal } from "../playbooks/playbook-lifecycle.js";
+import { resolvePlaybookRunWriteWorkspace } from "../playbooks/resolve-playbook-name.js";
 import { playbookDescriptionPreview } from "../playbooks/playbook-search-text.js";
 import { readGoalCriteria } from "./goal-content.js";
 import { primaryWorkerPlaybookOf } from "./goal-loop.js";
 import { goalStartedFrom } from "./goal-template.js";
 import { getTrack, type TrackActor } from "./tracks-service.js";
 
+type Db = Awaited<ReturnType<typeof getDb>>;
+
 /** Playbooks returned for one criterion. */
 export const CRITERION_PLAYBOOKS_MAX = 5;
+
+/**
+ * Why a playbook cannot start from this goal, or `null` when it can:
+ *   record     it works on a record this goal does not name;
+ *   no_space   nothing says which space it would run in (a pod-wide playbook,
+ *              a project in no space);
+ *   no_access  the reader may not write in the space it would run in.
+ */
+export type CriterionPlaybookBlock = "record" | "no_space" | "no_access";
 
 export interface CriterionPlaybook {
   id: string;
   name: string;
   /** When to use it, in its author's words. */
   description: string | null;
-  why: "declared" | "suggested";
+  why: "declared" | "goal" | "suggested";
   /** Its declared params: what a start must answer. */
   params: unknown;
   /** The space a start from here lands in. */
   workspaceId: string | null;
   /** The record a start from here is about: the goal's subject, where it fits. */
   subjectId: string | null;
-  /** `false` = it works on a record this goal does not name: open it to pick one. */
-  startsHere: boolean;
-  /** The reader may write in the space it lands in. */
-  mayStart: boolean;
-  /** The READER's own runs of it (sessions are owner-private). */
+  blocked: CriterionPlaybookBlock | null;
+  /**
+   * The READER's own runs of it (sessions are owner-private): ended, and of
+   * those the ones somebody or something graded, a goal's check included.
+   */
   runs: { ended: number; checked: number };
 }
 
 export interface CriterionPlaybooks {
   criterionKey: string;
   playbooks: CriterionPlaybook[];
-  /** The goal's subject (its project's), for a session started with no playbook. */
+  /**
+   * The goal's subject (its project's), for a session started with no
+   * playbook. That start is always open to who can read the goal: a session is
+   * their own, placed in the goal's space only where they may write.
+   */
   subjectId: string | null;
-  /** The reader may start work in the goal's own space. */
-  mayStart: boolean;
 }
 
 /** One row of the injected matcher (`matchPlaybooks`), as this file reads it. */
@@ -196,17 +220,37 @@ export async function readCriterionPlaybooks(input: {
     }
   };
   for (const name of names) add(ofName(name), "declared");
-  add(ofId(runPlaybookId), "declared");
+  add(ofId(runPlaybookId), "goal");
   for (const m of strong) add(ofId(m.id), "suggested");
   const chosen = [...picked.values()].slice(0, CRITERION_PLAYBOOKS_MAX);
 
   const writable = new Map<string, Promise<boolean>>();
-  const mayWrite = (workspaceId: string | null): Promise<boolean> => {
-    if (!workspaceId) return Promise.resolve(false);
+  const mayRunIn = (workspaceId: string): Promise<boolean> => {
     const asked =
-      writable.get(workspaceId) ?? canWrite(db, actor.userId, workspaceId);
+      writable.get(workspaceId) ??
+      passesRunFloor(db, actor.userId, workspaceId);
     writable.set(workspaceId, asked);
     return asked;
+  };
+  /**
+   * The goal's own space where the run door takes the playbook there, else
+   * where the door's ladder puts it; of the two, the first this person may
+   * run in.
+   */
+  const landingOf = async (
+    row: Playbook
+  ): Promise<{ workspaceId: string | null; allowed: boolean }> => {
+    const here =
+      home && (await playbookRunRefusal(row, home, db)) === null ? home : null;
+    const own = resolvePlaybookRunWriteWorkspace({
+      playbookWorkspaceId: row.workspaceId,
+      subjectWorkspaceId: aboutRow?.workspaceId ?? null,
+    });
+    for (const workspaceId of [here, own]) {
+      if (workspaceId && (await mayRunIn(workspaceId)))
+        return { workspaceId, allowed: true };
+    }
+    return { workspaceId: here ?? own, allowed: false };
   };
   const cards: Record<string, PlaybookScorecard> =
     chosen.length > 0
@@ -215,6 +259,11 @@ export async function readCriterionPlaybooks(input: {
           userId: actor.userId,
         })
       : {};
+  const graded = await gradedRuns(
+    db,
+    chosen.map((c) => c.row.id),
+    actor.userId
+  );
   // The run door takes a subject that is pod-wide or lives in the run's space.
   const fits = (workspaceId: string | null) =>
     aboutRow !== null &&
@@ -225,7 +274,7 @@ export async function readCriterionPlaybooks(input: {
     criterionKey: criterion.key,
     playbooks: await Promise.all(
       chosen.map(async ({ row, why }) => {
-        const workspaceId = row.workspaceId ?? home;
+        const { workspaceId, allowed } = await landingOf(row);
         const takes =
           (row.subjectProfile as { profileSlug?: string } | null)
             ?.profileSlug ?? null;
@@ -247,33 +296,71 @@ export async function readCriterionPlaybooks(input: {
           params: row.params,
           workspaceId,
           subjectId,
-          startsHere:
-            workspaceId !== null &&
-            ((takes === null && only === null) || subjectId !== null),
-          mayStart: await mayWrite(workspaceId),
+          blocked: !workspaceId
+            ? ("no_space" as const)
+            : (takes !== null || only !== null) && subjectId === null
+              ? ("record" as const)
+              : allowed
+                ? null
+                : ("no_access" as const),
           runs: {
             ended: card?.runs.closed ?? 0,
-            checked: card?.runs.evaluated ?? 0,
+            checked: graded.get(row.id) ?? 0,
           },
         };
       })
     ),
     subjectId: about?.entityId ?? null,
-    mayStart: home ? await mayWrite(home) : true,
   };
 }
 
-/** The write floor as a question: a refusal is `false`, a failed read throws. */
-async function canWrite(
-  db: Awaited<ReturnType<typeof getDb>>,
+/**
+ * The run door's access checks as a question: a member of a space in use, who
+ * may write there. A refusal is `false`, a failed read throws.
+ */
+async function passesRunFloor(
+  db: Db,
   userId: string,
   workspaceId: string
 ): Promise<boolean> {
   try {
+    await assertWorkspaceUsable(userId, workspaceId);
     await assertWorkspaceWrite(db, userId, { workspaceId });
     return true;
   } catch (err) {
     if (err instanceof TRPCError && err.code === "FORBIDDEN") return false;
     throw err;
   }
+}
+
+/**
+ * How many of the reader's ended runs of each playbook carry a grade. The
+ * scorecard's own count leaves a goal's checks out (they are not the
+ * playbook's); here a run that passed one WAS checked.
+ */
+async function gradedRuns(
+  db: Db,
+  playbookIds: string[],
+  userId: string
+): Promise<Map<string, number>> {
+  if (playbookIds.length === 0) return new Map();
+  const rows = await db
+    .select({
+      playbookId: focusSessions.playbookId,
+      n: drizzleSql<number>`count(distinct ${focusSessions.id})::int`,
+    })
+    .from(focusSessions)
+    .innerJoin(
+      sessionEvaluations,
+      eq(sessionEvaluations.sessionId, focusSessions.id)
+    )
+    .where(
+      and(
+        inArray(focusSessions.playbookId, playbookIds),
+        eq(focusSessions.userId, userId),
+        eq(focusSessions.status, "closed")
+      )
+    )
+    .groupBy(focusSessions.playbookId);
+  return new Map(rows.map((r) => [r.playbookId!, r.n]));
 }

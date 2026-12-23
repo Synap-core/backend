@@ -12,7 +12,7 @@ import type { GoalCriterionRow } from "@synap-core/types/goal";
 import type { GoalCriterionServer } from "@synap-core/types/units";
 import {
   processAct,
-  type ProcessAct,
+  type ProcessInput,
   type ProcessMatchLike,
 } from "../command-bar/routes-model";
 
@@ -71,37 +71,45 @@ export function nextCriterion(
 export interface CriterionPlaybookLike {
   id: string;
   name: string;
-  why: "declared" | "suggested";
+  why: "declared" | "goal" | "suggested";
   params: unknown;
   workspaceId: string | null;
   subjectId: string | null;
-  startsHere: boolean;
-  mayStart: boolean;
+  /** The pod's reason it cannot start from this goal; `null` when it can. */
+  blocked: "record" | "no_space" | "no_access" | null;
   runs: { ended: number; checked: number };
 }
 
-/** How it starts from here: at once, after its questions, or from its page. */
-export function playbookAct(p: CriterionPlaybookLike): ProcessAct {
+/** How it starts from here, or why it cannot. */
+export type PlaybookMove =
+  | { act: "run" }
+  | { act: "ask"; inputs: ProcessInput[] }
+  /** `input`: it requires a record or a secret this page cannot ask for. */
+  | {
+      act: "blocked";
+      why: NonNullable<CriterionPlaybookLike["blocked"]> | "input";
+    };
+
+export function playbookMove(p: CriterionPlaybookLike): PlaybookMove {
+  if (p.blocked) return { act: "blocked", why: p.blocked };
   const like: ProcessMatchLike = {
     ...p,
     reason: "",
     scope: "session",
-    runsWithoutSubject: p.startsHere,
+    runsWithoutSubject: true,
     signals: [],
   };
-  return processAct(like);
+  const how = processAct(like);
+  return how.act === "page" ? { act: "blocked", why: "input" } : how;
 }
 
 /**
- * The one to lead with: the first, in the pod's order, this person can start
- * from here; with none, the first (its page says what it needs).
+ * The one to lead with: the first, in the pod's order, that can start from
+ * here. `null` when none can: the page then offers a session without one, so
+ * there is always one way forward.
  */
 export function leadPlaybook<P extends CriterionPlaybookLike>(
   playbooks: readonly P[]
 ): P | null {
-  return (
-    playbooks.find((p) => p.mayStart && playbookAct(p).act !== "page") ??
-    playbooks[0] ??
-    null
-  );
+  return playbooks.find((p) => playbookMove(p).act !== "blocked") ?? null;
 }

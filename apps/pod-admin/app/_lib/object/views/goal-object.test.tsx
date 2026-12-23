@@ -65,7 +65,6 @@ vi.mock("../../../../lib/trpc", () => {
         criterionPlaybooks: query(() => ({
           playbooks: h.playbooks,
           subjectId: null,
-          mayStart: true,
         })),
       },
       playbooks: { run: mutation },
@@ -603,8 +602,7 @@ describe("GoalObject — the page follows the goal's status (one derivation)", (
     params: [],
     workspaceId: SPACE,
     subjectId: null,
-    startsHere: true,
-    mayStart: true,
+    blocked: null,
     runs: { ended: 0, checked: 0 },
   };
   const ASK2 = { ...ASK, id: "s-ask2", title: "Name the plan" };

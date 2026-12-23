@@ -3,7 +3,7 @@ import {
   criterionMove,
   leadPlaybook,
   nextCriterion,
-  playbookAct,
+  playbookMove,
   type CriterionPlaybookLike,
 } from "./goal-next-model";
 
@@ -92,8 +92,7 @@ const playbook = (
   params: [],
   workspaceId: "w",
   subjectId: null,
-  startsHere: true,
-  mayStart: true,
+  blocked: null,
   runs: { ended: 0, checked: 0 },
   ...over,
 });
@@ -104,20 +103,25 @@ describe("leadPlaybook: the pod's order, the first that can start here", () => {
     expect(leadPlaybook([])).toBeNull();
   });
 
-  it("passes over one that needs a record, or that this person may not start", () => {
-    const record = playbook("record", { startsHere: false });
-    const locked = playbook("locked", { mayStart: false });
-    expect(leadPlaybook([record, locked, playbook("ok")])!.id).toBe("ok");
-    expect(leadPlaybook([record, locked])!.id).toBe("record");
+  it("passes over the ones that cannot start here, and leads with none when none can", () => {
+    const stuck = [
+      playbook("record", { blocked: "record" }),
+      playbook("nowhere", { blocked: "no_space" }),
+      playbook("locked", { blocked: "no_access" }),
+    ];
+    expect(leadPlaybook([...stuck, playbook("ok")])!.id).toBe("ok");
+    expect(leadPlaybook(stuck)).toBeNull();
   });
 
-  it("asks for what it requires before it starts", () => {
-    expect(
-      playbookAct(
-        playbook("p", {
-          params: [{ name: "headline", type: "string", required: true }],
-        })
-      )
-    ).toMatchObject({ act: "ask", inputs: [{ name: "headline" }] });
+  it("asks for what it requires; what this page cannot ask for is a reason, not a start", () => {
+    const asks = (type: string) =>
+      playbookMove(
+        playbook("p", { params: [{ name: "headline", type, required: true }] })
+      );
+    expect(asks("string")).toMatchObject({
+      act: "ask",
+      inputs: [{ name: "headline" }],
+    });
+    expect(asks("entity")).toEqual({ act: "blocked", why: "input" });
   });
 });

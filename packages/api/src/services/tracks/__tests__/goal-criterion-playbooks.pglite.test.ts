@@ -96,21 +96,23 @@ async function playbook(
 
 async function goal(
   statement: string,
-  snapshot: unknown = {}
+  snapshot: unknown = {},
+  over: { projectId?: string; playbookId?: string } = {}
 ): Promise<string> {
   const id = randomUUID();
   await q(
-    `insert into project_tracks (id, project_id, user_id, name, definition_snapshot, method_version, status, criteria, params, stage_history, metadata, created_at, updated_at)
-     values ($1, $2, $3, 'Goal', $4::jsonb, '1', 'active', $5::jsonb, '{}'::jsonb, '[]'::jsonb, '{}'::jsonb, now(), now())`,
+    `insert into project_tracks (id, project_id, user_id, name, definition_snapshot, method_version, status, criteria, playbook_id, params, stage_history, metadata, created_at, updated_at)
+     values ($1, $2, $3, 'Goal', $4::jsonb, '1', 'active', $5::jsonb, $6, '{}'::jsonb, '[]'::jsonb, '{}'::jsonb, now(), now())`,
     [
       id,
-      PROJECT,
+      over.projectId ?? PROJECT,
       OWNER,
       JSON.stringify(snapshot),
       JSON.stringify([
         { key: "live", statement, check: { kind: "human" } },
         { key: "other", statement: "Zzz qqq", check: { kind: "human" } },
       ]),
+      over.playbookId ?? null,
     ]
   );
   return id;
@@ -196,8 +198,7 @@ describe("tracks.criterionPlaybooks", () => {
       id: landing,
       subjectId: PAGE,
       workspaceId: HOME,
-      startsHere: true,
-      mayStart: true,
+      blocked: null,
       runs: { ended: 0, checked: 0 },
     });
   });
@@ -212,7 +213,7 @@ describe("tracks.criterionPlaybooks", () => {
     });
     const id = await goal("Money arrives.", { playbookId: template });
     expect((await ask(OWNER, id)).playbooks).toEqual([
-      expect.objectContaining({ startsHere: false, subjectId: null }),
+      expect.objectContaining({ blocked: "record", subjectId: null }),
     ]);
   });
 
@@ -235,12 +236,11 @@ describe("tracks.criterionPlaybooks", () => {
       "Secret launch plan",
       "Outside review",
     ]);
-    expect(mine.mayStart).toBe(true);
+    expect(mine.playbooks.map((p) => p.blocked)).toEqual([null, null]);
     const theirs = await ask(VIEWER, id);
-    expect(theirs.playbooks.map((p) => [p.name, p.mayStart])).toEqual([
-      ["Outside review", false],
+    expect(theirs.playbooks.map((p) => [p.name, p.blocked])).toEqual([
+      ["Outside review", "no_access"],
     ]);
-    expect(theirs.mayStart).toBe(false);
     expect(JSON.stringify(theirs)).not.toContain("Secret");
   });
 
@@ -267,6 +267,113 @@ describe("tracks.criterionPlaybooks", () => {
     const id = await goal("Somebody agrees.", { playbookId: template });
     expect((await ask(OWNER, id)).playbooks[0]!.runs).toEqual({
       ended: 2,
+      checked: 1,
+    });
+  });
+
+  it("a playbook of another space, shared with the goal's: a member of the goal's space only can start it, there", async () => {
+    const member = randomUUID();
+    await q(
+      `insert into users (id, email, name, user_type) values ($1, 'c@x.test', 'Member', 'human')`,
+      [member]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'editor')`,
+      [randomUUID(), HOME, member]
+    );
+    const shared = await playbook("Shared from elsewhere", {
+      workspaceId: PRIVATE,
+    });
+    await q(
+      `insert into space_access (object_type, object_id, workspace_id, granted_by, granted_at) values ('playbook', $1, $2, $3, now())`,
+      [shared, HOME, OWNER]
+    );
+    const template = await playbook("Sharing goal", {
+      scope: "project",
+      metadata: { goal: { movedBy: { live: ["Shared from elsewhere"] } } },
+    });
+    const id = await goal("Sharing works.", { playbookId: template });
+    expect((await ask(member, id)).playbooks).toEqual([
+      expect.objectContaining({
+        id: shared,
+        workspaceId: HOME,
+        blocked: null,
+      }),
+    ]);
+  });
+
+  it("a project in no space: a pod-wide playbook has nowhere to run, and that is the reason given", async () => {
+    const loose = randomUUID();
+    await q(
+      `insert into projects (id, user_id, workspace_id, name, status, created_at, updated_at)
+       values ($1, $2, null, 'Loose', 'active', now(), now())`,
+      [loose, OWNER]
+    );
+    await playbook("Pod wide method", { workspaceId: null });
+    const template = await playbook("Loose goal", {
+      scope: "project",
+      metadata: {
+        goal: { movedBy: { live: ["Pod wide method", "Outside review"] } },
+      },
+    });
+    const id = await goal(
+      "It is true.",
+      { playbookId: template },
+      { projectId: loose }
+    );
+    // One with a home of its own still runs there.
+    expect(
+      (await ask(OWNER, id)).playbooks.map((p) => [
+        p.name,
+        p.workspaceId,
+        p.blocked,
+      ])
+    ).toEqual([
+      ["Pod wide method", null, "no_space"],
+      ["Outside review", HOME, null],
+    ]);
+  });
+
+  it("the playbook the goal itself follows is the goal's, never 'named for this check'", async () => {
+    const id = await goal("Something else.", {}, { playbookId: review });
+    expect((await ask(OWNER, id)).playbooks.map((p) => [p.id, p.why])).toEqual([
+      [review, "goal"],
+    ]);
+  });
+
+  it("a run that passed only the goal's check was checked", async () => {
+    const own = await playbook("Checked by the goal");
+    const template = await playbook("Checked goal", {
+      scope: "project",
+      metadata: { goal: { movedBy: { live: ["Checked by the goal"] } } },
+    });
+    const id = await goal("Somebody agrees again.", { playbookId: template });
+    const run = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, playbook_id, track_id, goal, status, criteria, closed_at, created_at) values ($1, $2, $3, $4, $5, 'Run', 'closed', $6::jsonb, now(), now())`,
+      [
+        run,
+        OWNER,
+        HOME,
+        own,
+        id,
+        JSON.stringify([
+          {
+            key: "live",
+            statement: "Somebody agrees again.",
+            check: { kind: "human" },
+            required: false,
+            fromGoal: id,
+          },
+        ]),
+      ]
+    );
+    await q(
+      `insert into session_evaluations (id, session_id, criterion_key, verdict, evaluator_kind, attempt, created_at) values ($1, $2, 'live', 'pass', 'human', 1, now())`,
+      [randomUUID(), run]
+    );
+    expect((await ask(OWNER, id)).playbooks[0]!.runs).toEqual({
+      ended: 1,
       checked: 1,
     });
   });
