@@ -44,7 +44,7 @@ export function thingStateSql(subjectId: SQL, write: ThingWrite = {}): SQL {
     sql`jsonb_build_array(f.profile_id, f.context_entity_id, f.workspace_id, ${values})`;
   const plain = role(sql`f.status, COALESCE(f.properties, '{}'::jsonb)`);
   const roles = write.facetId
-    ? sql`CASE WHEN f.id::text = ${write.facetId}::text THEN ${role(patched("f"))} ELSE ${plain} END`
+    ? sql`CASE WHEN f.id = ${write.facetId}::uuid THEN ${role(patched("f"))} ELSE ${plain} END`
     : plain;
   return sql`(SELECT md5(jsonb_build_array(COALESCE(${write.title ?? null}::text, e.title), e.type, ${kind}, (
       SELECT jsonb_agg(${roles} ORDER BY f.id)

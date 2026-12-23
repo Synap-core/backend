@@ -68,9 +68,10 @@ vi.mock("../../utils/automation-governance.js", async (importOriginal) => ({
   checkAutomationWriteOrPropose: async () => ({ granted: true }),
 }));
 
-import { is, SQL, eq } from "drizzle-orm";
-import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
+import { is, eq } from "drizzle-orm";
+import { PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
+import { pgliteTableDdl } from "@synap/database/testing/pglite-table-ddl";
 import {
   buildStoredConstraints,
   declareLifecycle,
@@ -80,43 +81,6 @@ import {
 import { handleAutomationExecute } from "../automation-executor.js";
 import { registerPlaybookReadinessGate } from "../capability-dispatch.js";
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function sqlDefault(d: unknown): string {
-  if (is(d, SQL)) {
-    return (d as SQL).queryChunks
-      .map((c) => {
-        const v = (c as { value?: unknown }).value;
-        return Array.isArray(v) ? v.join("") : "";
-      })
-      .join("");
-  }
-  if (typeof d === "string") return `'${d.replace(/'/g, "''")}'`;
-  if (typeof d === "number" || typeof d === "boolean") return String(d);
-  if (d && typeof d === "object") return `'${JSON.stringify(d)}'::jsonb`;
-  return "";
-}
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = t.endsWith("[]")
-      ? t
-      : BASIC.test(t)
-        ? t.replace(/\(.*\)/, "")
-        : "text";
-    const def =
-      !c.hasDefault ||
-      (c.default !== null &&
-        typeof c.default === "object" &&
-        !is(c.default, SQL) &&
-        !/^json/.test(type))
-        ? ""
-        : sqlDefault(c.default);
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}${def ? ` default ${def}` : ""}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -268,7 +232,7 @@ async function end(
 
 beforeAll(async () => {
   for (const value of Object.values(schema)) {
-    if (is(value, PgTable)) await h.client!.exec(ddlFor(value as PgTable));
+    if (is(value, PgTable)) await h.client!.exec(pgliteTableDdl(value));
   }
   await q(
     `insert into users (id, email, user_type) values ($1, 'o@example.test', 'human')`,
@@ -284,7 +248,7 @@ beforeAll(async () => {
   await db.insert(schema.propertyDefs).values({
     id: stage,
     slug: "leadStage",
-    valueType: "string",
+    valueType: schema.PropertyValueType.STRING,
     profileId: LEAD_ROLE,
     constraints: buildStoredConstraints({
       enumOptions: [
