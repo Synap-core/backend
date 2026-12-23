@@ -1,0 +1,211 @@
+/**
+ * A start (`ensureSystemProfiles`, on PGlite) loses nothing of a person's on a
+ * built-in type. The four rows of finding 3777b21f:
+ *   - Question: a renamed state keeps its name, a state the person added keeps
+ *     its place;
+ *   - Issue: a state the person added keeps its place;
+ *   - Decision: a field the person took off stays off.
+ * plus: a first start fills the pod, an old pod's first start (no record of
+ * what it was given) leaves a missing field alone, a field new to the pod does
+ * arrive, a field Synap needs is put back, and a declared state the list does
+ * not hold waits (logged, never added).
+ * The cases share ONE pod and run in order: run the file, not `-t`.
+ */
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+import { and, eq } from "drizzle-orm";
+import { makeLifecyclePglite } from "../services/lifecycle/__tests__/lifecycle-pglite.js";
+import * as schema from "../schema/index.js";
+import { ProfileScope } from "../schema/profiles.js";
+import { readStoredEnumOptions } from "./property-enum.js";
+
+const h = vi.hoisted(() => ({ db: null as unknown }));
+vi.mock("../client-pg.js", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return { ...actual, getDb: async () => h.db };
+});
+
+import { ensureSystemProfiles } from "./ensure-system-profiles.js";
+
+let pglite: Awaited<ReturnType<typeof makeLifecyclePglite>>;
+let db: any;
+
+beforeAll(async () => {
+  pglite = await makeLifecyclePglite();
+  db = pglite.db;
+  h.db = db;
+}, 120_000);
+afterAll(async () => pglite?.pg.close());
+
+const profile = async (slug: string) =>
+  (
+    await db
+      .select()
+      .from(schema.profiles)
+      .where(
+        and(
+          eq(schema.profiles.slug, slug),
+          eq(schema.profiles.scope, ProfileScope.SYSTEM)
+        )
+      )
+  )[0];
+
+/** The def (and its stored states) a profile links under `propertySlug`. */
+async function linked(profileId: string, propertySlug: string) {
+  const rows = await db
+    .select({ def: schema.propertyDefs })
+    .from(schema.profileProperties)
+    .innerJoin(
+      schema.propertyDefs,
+      eq(schema.propertyDefs.id, schema.profileProperties.propertyDefId)
+    )
+    .where(
+      and(
+        eq(schema.profileProperties.profileId, profileId),
+        eq(schema.propertyDefs.slug, propertySlug)
+      )
+    );
+  return rows[0]?.def as
+    { id: string; constraints: Record<string, unknown> } | undefined;
+}
+const states = async (slug: string, field: string) => {
+  const p = await profile(slug);
+  const d = await linked(p.id, field);
+  return readStoredEnumOptions({ constraints: d!.constraints }) ?? [];
+};
+async function setStates(slug: string, field: string, opts: unknown[]) {
+  const p = await profile(slug);
+  const d = await linked(p.id, field);
+  await db
+    .update(schema.propertyDefs)
+    .set({
+      constraints: {
+        ...d!.constraints,
+        enum: (opts as Array<{ key: string }>).map((o) => o.key),
+        enumOptions: opts,
+      },
+    })
+    .where(eq(schema.propertyDefs.id, d!.id));
+}
+async function unlink(slug: string, field: string) {
+  const p = await profile(slug);
+  const d = await linked(p.id, field);
+  await db
+    .delete(schema.profileProperties)
+    .where(
+      and(
+        eq(schema.profileProperties.profileId, p.id),
+        eq(schema.profileProperties.propertyDefId, d!.id)
+      )
+    );
+}
+async function setGiven(slug: string, given: string[] | null) {
+  const p = await profile(slug);
+  const hints = { ...((p.uiHints ?? {}) as Record<string, unknown>) };
+  if (given === null) delete hints.systemFieldsGiven;
+  else hints.systemFieldsGiven = given;
+  await db
+    .update(schema.profiles)
+    .set({ uiHints: hints })
+    .where(eq(schema.profiles.id, p.id));
+}
+const has = async (slug: string, field: string) =>
+  !!(await linked((await profile(slug)).id, field));
+const given = async (slug: string) =>
+  ((await profile(slug)).uiHints?.systemFieldsGiven ?? null) as string[] | null;
+
+describe("a start keeps what a person did to a built-in type", () => {
+  it("first start on a new pod: fields and states arrive, and what it gave is recorded", async () => {
+    const r = await ensureSystemProfiles();
+    expect(r.error, r.error).toBeUndefined();
+    expect(await has("decision", "alternatives")).toBe(true);
+    expect(
+      (await states("question", "questionStatus")).map((o) => o.key)
+    ).toEqual(["open", "exploring", "answered", "abandoned"]);
+    expect(await given("decision")).toContain("alternatives");
+  }, 120_000);
+
+  it("Question: a renamed state keeps its name, an added one keeps its place", async () => {
+    const q = await states("question", "questionStatus");
+    await setStates("question", "questionStatus", [
+      { ...q[0], label: "Still open" },
+      { key: "parked", label: "Parked", category: "open" },
+      ...q.slice(1),
+    ]);
+    await ensureSystemProfiles();
+    const after = await states("question", "questionStatus");
+    expect(after.map((o) => o.key)).toEqual([
+      "open",
+      "parked",
+      "exploring",
+      "answered",
+      "abandoned",
+    ]);
+    expect(after[0]!.label).toBe("Still open");
+    expect(after[1]!.label).toBe("Parked");
+  }, 120_000);
+
+  it("Issue: an added state keeps its place", async () => {
+    const i = await states("issue", "issueStatus");
+    await setStates("issue", "issueStatus", [
+      i[0],
+      { key: "triaged", category: "open" },
+      ...i.slice(1),
+    ]);
+    await ensureSystemProfiles();
+    expect((await states("issue", "issueStatus")).map((o) => o.key)).toEqual([
+      "open",
+      "triaged",
+      "investigating",
+      "fixed",
+      "wont_fix",
+    ]);
+  }, 120_000);
+
+  it("a declared state the person removed is not brought back: it waits", async () => {
+    const q = await states("question", "questionStatus");
+    await setStates(
+      "question",
+      "questionStatus",
+      q.filter((o) => o.key !== "abandoned")
+    );
+    const r = await ensureSystemProfiles();
+    expect(
+      (await states("question", "questionStatus")).map((o) => o.key)
+    ).not.toContain("abandoned");
+    const waiting = (r.lifecycles as any).waiting as Array<{
+      profileSlug: string;
+      keys: string[];
+    }>;
+    expect(waiting).toContainEqual(
+      expect.objectContaining({ profileSlug: "question", keys: ["abandoned"] })
+    );
+  }, 120_000);
+
+  it("Decision: a field the person took off stays off", async () => {
+    await unlink("decision", "alternatives");
+    await ensureSystemProfiles();
+    expect(await has("decision", "alternatives")).toBe(false);
+    await ensureSystemProfiles();
+    expect(await has("decision", "alternatives")).toBe(false);
+  }, 120_000);
+
+  it("an old pod's first start (no record of what it was given): a missing field waits, what Synap needs comes back", async () => {
+    await setGiven("decision", null);
+    await unlink("decision", "rationale");
+    await unlink("decision", "title");
+    await ensureSystemProfiles();
+    expect(await has("decision", "rationale")).toBe(false);
+    expect(await has("decision", "title")).toBe(true);
+    expect(await given("decision")).not.toBeNull();
+    expect(await given("decision")).not.toContain("rationale");
+  }, 120_000);
+
+  it("a field new to the pod (not on its record, not linked) arrives alone", async () => {
+    const g = (await given("decision"))!.filter((x) => x !== "summary");
+    await setGiven("decision", g);
+    await unlink("decision", "summary");
+    await ensureSystemProfiles();
+    expect(await has("decision", "summary")).toBe(true);
+    expect(await given("decision")).toContain("summary");
+  }, 120_000);
+});

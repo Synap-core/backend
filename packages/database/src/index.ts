@@ -300,6 +300,7 @@ export {
   ensureTeamMemberRoleProfile,
   RETIRED_PROFILE_PROPERTIES,
   SYSTEM_PROFILE_PROPERTY_LINKS,
+  neededSystemFields,
   SYSTEM_PROFILE_PRESENTATIONS,
   planRetirementUnlink,
   reportEnsureSystemProfilesResult,

@@ -167,6 +167,12 @@ export function systemLifecycleKeyIn(
 export interface EnsureSystemLifecyclesResult {
   declared: string[];
   optionsUpdated: string[];
+  /**
+   * States Synap declares that this pod's list does not hold. They wait: a
+   * start does not add a state a person may have removed (Synap's defaults
+   * offers them). Written in the start's log, never recorded as done.
+   */
+  waiting: Array<{ profileSlug: string; propertySlug: string; keys: string[] }>;
   refused: Array<{ profileSlug: string; reason: string }>;
 }
 
@@ -176,6 +182,7 @@ export async function ensureSystemLifecycles(
   const out: EnsureSystemLifecyclesResult = {
     declared: [],
     optionsUpdated: [],
+    waiting: [],
     refused: [],
   };
   for (const decl of SYSTEM_LIFECYCLES) {
@@ -223,18 +230,42 @@ export async function ensureSystemLifecycles(
       continue;
     }
 
-    // Converge the option objects: the declared ones first (exactly as this
-    // table says), then any value the pod added, kept as stored.
+    // Nothing of a person's is lost at a start. Their list is the base: its
+    // order, labels, colours, own states and removals all stay. A start fills
+    // only what is ABSENT: the first time a def's options are declared, every
+    // part Synap declares on a state the list holds; afterwards a state's
+    // missing category. A declared state the list does not hold waits (it may
+    // have been removed on purpose); a def with no list at all gets Synap's.
     const stored = (def.constraints ?? {}) as Record<string, unknown>;
     const live =
       readStoredEnumOptions({
         constraints: stored,
         uiHints: def.uiHints as Record<string, unknown> | null,
       }) ?? [];
-    const merged = [
-      ...decl.options,
-      ...live.filter((o) => !decl.options.some((d) => d.key === o.key)),
-    ];
+    const declaredBefore = normalizeEnumOptions(stored.enumOptions) != null;
+    const merged =
+      live.length === 0
+        ? decl.options
+        : live.map((o) => {
+            const d = decl.options.find((x) => x.key === o.key);
+            if (!d) return o;
+            return declaredBefore
+              ? o.category === undefined && d.category !== undefined
+                ? { ...o, category: d.category }
+                : o
+              : { ...d, ...o, category: o.category ?? d.category };
+          });
+    if (live.length > 0) {
+      const missing = decl.options
+        .filter((d) => !live.some((o) => o.key === d.key))
+        .map((d) => d.key);
+      if (missing.length > 0)
+        out.waiting.push({
+          profileSlug: decl.profileSlug,
+          propertySlug: decl.propertySlug,
+          keys: missing,
+        });
+    }
     const current = normalizeEnumOptions(stored.enumOptions) ?? null;
     if (
       JSON.stringify(normalizeEnumOptions(merged)) !== JSON.stringify(current)

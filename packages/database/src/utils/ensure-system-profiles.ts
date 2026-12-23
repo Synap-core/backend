@@ -25,6 +25,7 @@ import { APP_KIND, APP_MADE_BY, APP_TYPES } from "./app-record.js";
 import { MAIL_KIND } from "./mail-record.js";
 import { WORKSPACE_MEMBERSHIP_ROLE_CATEGORY } from "./facet-visibility.js";
 import {
+  SYSTEM_LIFECYCLES,
   ensureSystemLifecycles,
   systemLifecycleKeys,
   type EnsureSystemLifecyclesResult,
@@ -749,6 +750,25 @@ export const SYSTEM_PROFILE_PROPERTY_LINKS: ReadonlyArray<{
   },
 ];
 
+/**
+ * The fields Synap's own code needs on a built-in type, declared ONCE here:
+ * `title` everywhere, `url` on the three link kinds, the status field of each
+ * lifecycle (`SYSTEM_LIFECYCLES`), and a field the seed marks `required`. A
+ * start puts these back when missing; the normal door refuses to delete one
+ * (the person may rename its label or leave it off their views). Every other
+ * field a person removed stays removed.
+ */
+export function neededSystemFields(profileSlug: string): Set<string> {
+  const out = new Set<string>(["title"]);
+  if (["bookmark", "website", "article"].includes(profileSlug)) out.add("url");
+  for (const l of SYSTEM_LIFECYCLES)
+    if (l.profileSlug === profileSlug) out.add(l.propertySlug);
+  for (const link of SYSTEM_PROFILE_PROPERTY_LINKS)
+    if (link.profileSlug === profileSlug)
+      for (const p of link.propertySlugs) if (p.required) out.add(p.slug);
+  return out;
+}
+
 export interface EnsureSystemProfilesResult {
   /** The core kinds' lifecycle declarations (`ensure-system-lifecycles.ts`). */
   lifecycles?: EnsureSystemLifecyclesResult | { error: string };
@@ -798,6 +818,16 @@ export function reportEnsureSystemProfilesResult(
     return;
   }
   logger.info({ ...result }, messages.ok);
+  const waiting =
+    result.lifecycles && "waiting" in result.lifecycles
+      ? result.lifecycles.waiting
+      : [];
+  if (waiting.length > 0) {
+    logger.warn(
+      { waiting },
+      "Synap declares states a built-in type's list does not hold: they wait (nothing was added, nothing is recorded as done)"
+    );
+  }
   if (result.retirementsRefused && result.retirementsRefused.length > 0) {
     logger.warn(
       { retirementsRefused: result.retirementsRefused },
@@ -2427,6 +2457,7 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
       "tool_request",
     ]);
 
+    const newProfileSlugs = new Set<string>();
     // First pass: create all profiles without parent links
     for (const profile of profiles) {
       const existing = await profileRepo.getBySlug(profile.slug);
@@ -2470,6 +2501,7 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
           origin: "core",
         });
         createdProfiles.set(profile.slug, created.id);
+        newProfileSlugs.add(profile.slug);
         profilesCreated++;
       }
       // Presentation backfill — new AND existing rows, only where absent.
@@ -2764,9 +2796,47 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
 
     // 4. Link properties to profiles — the table is SYSTEM_PROFILE_PROPERTY_LINKS
     // (module scope, exported so diagnose derives "what the seed declares" from it).
+    // A start puts back only what Synap needs and brings in only what is NEW to
+    // this pod: a field a person took off a built-in type stays off, and a
+    // difference we cannot prove is theirs or ours is left as it is. What the
+    // pod has been given is recorded on the profile (`systemFieldsGiven`, the
+    // slugs linked here at a start): a declared field that is neither linked
+    // nor on that list is new and arrives; one on the list that is not linked
+    // was removed and stays removed; a pod with no list yet (its first start
+    // under this rule) cannot tell, so a missing field waits, unless Synap
+    // needs it (`neededSystemFields`). An existing link is never rewritten.
+    // What each profile held before THIS start (read once: a profile may have
+    // several link groups below, and none may see another's stamp).
+    const fieldsBefore = new Map<
+      string,
+      { stamp: Set<string> | null; hints: Record<string, unknown> }
+    >();
+    const fieldsGiven = new Map<string, Set<string>>();
+    for (const link of SYSTEM_PROFILE_PROPERTY_LINKS) {
+      if (fieldsBefore.has(link.profileSlug)) continue;
+      if (!createdProfiles.has(link.profileSlug)) continue;
+      const hints = ((await profileRepo.getBySlug(link.profileSlug))?.uiHints ??
+        {}) as Record<string, unknown>;
+      const raw = hints.systemFieldsGiven;
+      fieldsBefore.set(link.profileSlug, {
+        hints,
+        stamp: Array.isArray(raw)
+          ? new Set(raw.filter((x): x is string => typeof x === "string"))
+          : null,
+      });
+      fieldsGiven.set(link.profileSlug, new Set());
+    }
+
     for (const link of SYSTEM_PROFILE_PROPERTY_LINKS) {
       const profileId = createdProfiles.get(link.profileSlug);
       if (!profileId) continue;
+
+      const isNew = newProfileSlugs.has(link.profileSlug);
+      const { stamp } = fieldsBefore.get(link.profileSlug)!;
+      const given = fieldsGiven.get(link.profileSlug)!;
+      const existingLinks = await profilePropertyRepo.getByProfile(profileId);
+      const linkedIds = new Set(existingLinks.map((l) => l.propertyDefId));
+      const needed = neededSystemFields(link.profileSlug);
 
       for (const prop of link.propertySlugs) {
         const propertyDefId =
@@ -2776,25 +2846,36 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
           createdPropertyDefs.get(prop.slug);
         if (!propertyDefId) continue;
 
-        // Link is idempotent (onConflictDoUpdate), so safe to call always
-        // Check if link exists first to count accurately
-        const existingLinks = await profilePropertyRepo.getByProfile(profileId);
-        const linkExists = existingLinks.some(
-          (link) => link.propertyDefId === propertyDefId
-        );
-
-        await profilePropertyRepo.link({
-          profileId,
-          propertyDefId,
-          required: prop.required || false,
-          defaultValue: prop.defaultValue,
-          displayOrder: prop.displayOrder,
-        });
-
-        if (!linkExists) {
+        if (!linkedIds.has(propertyDefId)) {
+          const arrives =
+            isNew ||
+            needed.has(prop.slug) ||
+            (stamp !== null && !stamp.has(prop.slug));
+          if (!arrives) continue;
+          await profilePropertyRepo.link({
+            profileId,
+            propertyDefId,
+            required: prop.required || false,
+            defaultValue: prop.defaultValue,
+            displayOrder: prop.displayOrder,
+          });
           linksCreated++;
         }
+        given.add(prop.slug);
       }
+    }
+    for (const [slug, given] of fieldsGiven) {
+      const { stamp, hints } = fieldsBefore.get(slug)!;
+      const next = new Set([...(stamp ?? []), ...given]);
+      if (
+        stamp !== null &&
+        next.size === stamp.size &&
+        [...next].every((x) => stamp.has(x))
+      )
+        continue;
+      await profileRepo.update(createdProfiles.get(slug)!, {
+        uiHints: { ...hints, systemFieldsGiven: [...next].sort() },
+      });
     }
 
     // ── RETIREMENT PASS ──────────────────────────────────────────────────
