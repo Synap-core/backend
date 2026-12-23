@@ -42,7 +42,8 @@ export const en = {
     "This connection asks to go to an address your Synap doesn’t allow, so nothing was created. Ask your administrator.",
   "failed.noReturn":
     "This connection has no address to return to, so nothing was created. Ask your administrator.",
-  "failed.reference": "Reference: {id}",
+  "failed.referenceLabel": "Reference",
+  "failed.detail": "What the pod answered",
   "failed.trace": "See the details",
   "copy.title": "Copy this key now",
   "copy.hint": "It is shown only once.",
@@ -52,6 +53,7 @@ export const en = {
   "copy.failed": "Couldn’t copy. Select the key and copy it yourself.",
   "done.address": "Address:",
   "done.space": "Space:",
+  "done.spaceId": "Space ID",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -92,7 +94,8 @@ export const fr: Catalog<typeof en> = {
     "Cette connexion veut aller vers une adresse que votre Synap n’autorise pas : rien n’a été créé. Demandez à votre administrateur.",
   "failed.noReturn":
     "Cette connexion n’a pas d’adresse de retour : rien n’a été créé. Demandez à votre administrateur.",
-  "failed.reference": "Référence : {id}",
+  "failed.referenceLabel": "Référence",
+  "failed.detail": "Réponse du pod",
   "failed.trace": "Voir le détail",
   "copy.title": "Copiez cette clé maintenant",
   "copy.hint": "Elle ne s’affiche qu’une fois.",
@@ -103,4 +106,5 @@ export const fr: Catalog<typeof en> = {
     "Impossible de copier. Sélectionnez la clé et copiez-la vous-même.",
   "done.address": "Adresse :",
   "done.space": "Espace :",
+  "done.spaceId": "Identifiant de l’espace",
 };
