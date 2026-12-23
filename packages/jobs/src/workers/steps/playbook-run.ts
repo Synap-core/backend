@@ -779,7 +779,7 @@ function subjectPickedByRule(
     resolved.entityId != null ? mapping?.entityId : mapping?.subjectId;
   if (typeof from !== "string") return false;
   return [...from.matchAll(/\{\{(.+?)\}\}/g)].some(([, path]) =>
-    ["loop", "steps"].includes(parseContextPath(path!)?.[0] ?? "")
+    /\b(loop|steps)\./.test(path!)
   );
 }
 
