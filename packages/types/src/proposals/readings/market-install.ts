@@ -10,6 +10,10 @@
  * files it (`marketInstallCardWords`, pinned against revision); a request
  * filed before that names its slug, humanized.
  *
+ * An extension makes no space: it is added to its base ("Add {name} to
+ * {base}", `addsTo`); a suite neither ("Install {name}", `suite`). Both are
+ * stamped by the pod; a request filed without them reads as a space.
+ *
  * Only a template: a tool, a card or an automation install keeps the generic
  * title, which names the package through the same `name` (`proposalSubjectName`).
  */
@@ -21,7 +25,7 @@ import { proposalsT } from "../copy.js";
 export const MARKET_INSTALL_PROPOSAL_TYPE = "capability.install" as const;
 
 export interface MarketInstallReading {
-  /** What approving does: "Install the Finance space". */
+  /** What approving does: "Install the Finance space", "Add X to Y". */
   title: string;
   /** The template's name as the card says it. */
   name: string;
@@ -49,8 +53,14 @@ export function describeMarketInstallProposal(p: {
   const slug = text(data.slug);
   const name = text(data.name) ?? (slug ? humanizeToken(slug) : null);
   if (!name) return null;
+  const base = text(data.addsTo);
+  const t = proposalsT();
   return {
-    title: proposalsT()("proposals.reading.install.space", { name }),
+    title: base
+      ? t("proposals.reading.install.extension", { name, base })
+      : data.suite === true
+        ? t("proposals.reading.install.suite", { name })
+        : t("proposals.reading.install.space", { name }),
     name,
     description: text(data.description),
   };

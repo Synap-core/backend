@@ -2720,6 +2720,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "cause_key",
     addedBy: "0569_needs_you_items_cause_key.sql",
   },
+  // What stopped a session (0572). Absence means a run's end, a GitHub pass
+  // refusal and a push grant cannot write (each writes it in its transaction).
+  {
+    table: "session_blocks",
+    column: "block_key",
+    addedBy: "0572_session_blocks.sql",
+  },
   // Skill and rule versions (0554). Absence means every skills read that
   // selects `revision` and every write to `skills` (its trigger writes the
   // version row) fails (42703 / 42P01).
@@ -3922,6 +3929,29 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "server_faults",
     column: "causes",
     addedBy: "0392_server_faults.sql",
+  },
+  // Perf report (0570): the 10-minute statement snapshot writes the baseline
+  // and intervals, every API process flushes MCP tool timings, and
+  // `perf.report` reads all four. Absence fails each of them (42P01).
+  {
+    table: "perf_statement_baseline",
+    column: "counters",
+    addedBy: "0570_perf_report.sql",
+  },
+  {
+    table: "perf_intervals",
+    column: "total_exec_ms",
+    addedBy: "0570_perf_report.sql",
+  },
+  {
+    table: "perf_interval_statements",
+    column: "exec_ms",
+    addedBy: "0570_perf_report.sql",
+  },
+  {
+    table: "perf_tool_buckets",
+    column: "max_ms",
+    addedBy: "0570_perf_report.sql",
   },
 ];
 

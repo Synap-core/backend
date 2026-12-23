@@ -12,6 +12,7 @@ import { proposals } from "../schema/proposals.js";
 import { links } from "../schema/links.js";
 import { webhookSubscriptions } from "../schema/webhook_subscriptions.js";
 import { retireWebhookSecretRefs } from "../utils/webhook-secret-refs.js";
+import { keepKindsUsedElsewhere } from "../utils/keep-kinds-used-elsewhere.js";
 import { documents, documentVersions } from "../schema/documents.js";
 import { BaseRepository } from "./base-repository.js";
 import type { EventRepository } from "./event-repository.js";
@@ -511,7 +512,7 @@ export class WorkspaceRepository extends BaseRepository<
    *
    * Config tables (views, profiles, property_defs, relation_defs, members,
    * invites) already FK-cascade when the `workspaces` row is deleted, so they
-   * are NOT touched here.
+   * are NOT touched here (`delete` first re-homes the kinds used elsewhere).
    *
    * Returns the collected entity/document ids + MinIO storage keys so the
    * caller can clean MinIO blobs + the Typesense index AFTER the tx commits.
@@ -625,6 +626,10 @@ export class WorkspaceRepository extends BaseRepository<
    * FK cascade, so the vault row of each inbound source's secret (0562,
    * `secret_ref`) is soft-deleted in the same transaction
    * (`retireWebhookSecretRefs`, the step every subscription delete takes).
+   *
+   * A kind this space installed that something outside it still uses moves to a
+   * space that uses it (`keepKindsUsedElsewhere`); the others cascade. Throws a
+   * `ConflictError` naming the kinds when no space can take them.
    */
   async delete(id: string, userId: string): Promise<void> {
     await this.db.transaction(async (tx: any) => {
@@ -645,6 +650,8 @@ export class WorkspaceRepository extends BaseRepository<
             and(eq(links.fromType, "workspace"), eq(links.fromId, id))
           )
         );
+
+      await keepKindsUsedElsewhere(tx, id);
 
       const result = await tx
         .delete(workspaces)

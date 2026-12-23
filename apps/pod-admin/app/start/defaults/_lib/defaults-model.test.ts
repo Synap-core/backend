@@ -162,6 +162,8 @@ describe("factorNote: what the presence row says about the person's factors", ()
     totp = false,
     recoveryCodes = 0
   ) => ({
+    cloudLinked: null,
+    hasPassword: null,
     enforce: true,
     passkeys,
     deviceKeys,

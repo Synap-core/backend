@@ -71,6 +71,7 @@ import {
   type PasskeyRow,
 } from "./passkeys-model";
 import { signInHref } from "../../../lib/sign-in-href";
+import { actionLook } from "../keep-access/quiet-action";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
 
 const CATALOGS = { en, fr };
@@ -100,7 +101,10 @@ function isLastPasskeyRefusal(err: unknown): boolean {
 export function PasskeysCard({
   returnTo,
   onAdded,
+  quiet,
 }: {
+  /** Actions drawn flat, not filled (inside "Keep your access"). */
+  quiet?: boolean;
   /** Where sign-in brings the person back (this page, `#passkeys`). */
   returnTo: string;
   /**
@@ -469,7 +473,7 @@ export function PasskeysCard({
                 <Button
                   size="sm"
                   radius="md"
-                  color="primary"
+                  {...actionLook(quiet)}
                   onPress={() => setLinking(true)}
                 >
                   {t("passkeys.relayOnly.action")}
@@ -481,7 +485,7 @@ export function PasskeysCard({
                   {t("passkeys.grant.ready")}
                 </p>
                 <PasskeyPlacementMenu
-                  button={{ size: "sm", radius: "md", color: "primary" }}
+                  button={{ size: "sm", radius: "md", ...actionLook(quiet) }}
                   isLoading={busy}
                   onChoose={(placement) => void add(placement)}
                 >
@@ -527,8 +531,7 @@ export function PasskeysCard({
                 button={{
                   size: "sm",
                   radius: "md",
-                  variant: "solid",
-                  color: "primary",
+                  ...actionLook(quiet),
                 }}
                 isLoading={busy}
                 onChoose={(placement) => void add(placement)}

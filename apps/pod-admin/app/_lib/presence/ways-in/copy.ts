@@ -40,20 +40,8 @@ export const en = {
   "devices.twoWays":
     "Not removed: approvals need you in person, and this would leave you fewer than two ways in. Add another way first.",
 
-  "nudge.first-way.title": "Add a way to confirm it’s you",
-  "nudge.first-way.line":
-    "Approvals that need you in person are refused until you add a passkey, an authenticator app or recovery codes.",
-  "nudge.second-way.title": "Add a second way to confirm it’s you",
-  "nudge.second-way.line":
-    "You have one. If you lose it, getting back in takes 24 hours.",
-  "nudge.codes.title": "Save your recovery codes",
-  "nudge.codes.line":
-    "If you lose your password and Synap Cloud, they are the only way back in without the server.",
-  "nudge.this-device.title": "Set up a passkey on this device",
-  "nudge.this-device.line": "Then you can approve from here too.",
-  "nudge.this-device.action": "Set up",
-  "nudge.open": "Open Security",
-  "nudge.skip": "Skip for now",
+  "nudge.line": "A few steps are left to keep your access.",
+  "nudge.open": "Keep your access",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -91,19 +79,6 @@ export const fr: Catalog<typeof en> = {
   "devices.twoWays":
     "Rien n’a été retiré : les approbations demandent votre présence, et il vous resterait moins de deux moyens. Ajoutez-en un autre d’abord.",
 
-  "nudge.first-way.title": "Ajoutez un moyen de confirmer que c’est vous",
-  "nudge.first-way.line":
-    "Les approbations qui demandent votre présence sont refusées jusqu’à ce que vous ajoutiez une clé d’accès, une app d’authentification ou des codes de récupération.",
-  "nudge.second-way.title":
-    "Ajoutez un deuxième moyen de confirmer que c’est vous",
-  "nudge.second-way.line":
-    "Vous en avez un. Si vous le perdez, revenir prend 24 heures.",
-  "nudge.codes.title": "Enregistrez vos codes de secours",
-  "nudge.codes.line":
-    "Si vous perdez votre mot de passe et Synap Cloud, ils sont le seul moyen de revenir sans le serveur.",
-  "nudge.this-device.title": "Configurez une clé d’accès sur cet appareil",
-  "nudge.this-device.line": "Vous pourrez alors approuver d’ici aussi.",
-  "nudge.this-device.action": "Configurer",
-  "nudge.open": "Ouvrir Sécurité",
-  "nudge.skip": "Plus tard",
+  "nudge.line": "Il reste quelques étapes pour garder votre accès.",
+  "nudge.open": "Gardez votre accès",
 };

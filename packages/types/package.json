@@ -418,6 +418,10 @@
       "types": "./dist/space-brief/index.d.ts",
       "import": "./dist/space-brief/index.js"
     },
+    "./blocked": {
+      "types": "./dist/blocked/index.d.ts",
+      "import": "./dist/blocked/index.js"
+    },
     "./needs-you": {
       "types": "./dist/needs-you/index.d.ts",
       "import": "./dist/needs-you/index.js"
