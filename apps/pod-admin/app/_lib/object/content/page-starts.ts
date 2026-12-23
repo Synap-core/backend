@@ -46,9 +46,8 @@ export function keepsPageStarts(cell: {
     { trustLevel?: unknown; workspaceId?: unknown } | null | undefined;
   return (
     cell.cellKey === BOARD_CELL_KEY &&
-    !cell.review &&
     !cell.local &&
-    row?.trustLevel === "installed" &&
+    !!row &&
     row.workspaceId === null
   );
 }
