@@ -28,7 +28,7 @@ const h = vi.hoisted(() => {
     db: null as unknown,
     facts: [] as Array<Record<string, unknown>>,
     /** What the fake IS answers on `/api/judge-criteria`, and how often it was asked. */
-    judge: null as null | ((keys: string[]) => Response),
+    judge: null as null | ((keys: string[]) => Response | Promise<Response>),
     judgeCalls: 0,
     /** The criterion keys of each judge call. */
     asked: [] as string[][],
@@ -136,6 +136,7 @@ import { completeFocusSession } from "../complete-session.js";
 import { evaluateSession } from "../evaluations/evaluate.js";
 import { closeEndedRunSessions } from "../session-lifecycle-sweep.js";
 import { endedRunGradeReactor, gradeEndedRun } from "../grade-ended-run.js";
+import { planOldRunBatch, startOldRunBatch } from "../old-run-batch.js";
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -581,6 +582,120 @@ describe("an old run graded late (backfill)", () => {
   });
 });
 
+describe("an old run stays quiet", () => {
+  it("joined a goal while the judge answered: no grade is written, the goal hears nothing", async () => {
+    const id = await run("completed");
+    await completeFocusSession({ sessionId: id, userId: USER });
+    h.judge = async (keys) => {
+      await q(`update focus_sessions set track_id = $2 where id = $1`, [
+        id,
+        randomUUID(),
+      ]);
+      return ANSWER(keys);
+    };
+    await gradeEndedRun({ sessionId: id, backfill: true });
+    expect(h.judgeCalls).toBe(1);
+    expect(await grades(id)).toEqual([]);
+    const claim = await claimOf(id);
+    expect(claim).toMatchObject({
+      status: "not_graded",
+      reason: expect.stringContaining("in a goal now"),
+    });
+    // Not an outage: it is not tried again.
+    expect(claim).not.toHaveProperty("retryable");
+  });
+
+  it("a late fail leaves both attempts; an ordinary fail uses one", async () => {
+    const recordedAfter = async (backfill?: true) => {
+      const id = await run("completed");
+      await completeFocusSession({ sessionId: id, userId: USER });
+      await gradeEndedRun({ sessionId: id, backfill });
+      expect(await grades(id)).toHaveLength(1);
+      for (let i = 0; i < 3; i++) {
+        await evaluateSession({ sessionId: id, userId: USER });
+      }
+      return (await grades(id)).length - 1;
+    };
+    expect(await recordedAfter(true)).toBe(2);
+    expect(await recordedAfter()).toBe(1);
+  });
+});
+
+describe("a batch of old runs", () => {
+  /** Runs closed two days ago, each with `n` judge criteria. */
+  const oldRuns = async (count: number, n: number, closedDaysAgo = 2) => {
+    const ids: string[] = [];
+    for (let i = 0; i < count; i++) {
+      const id = await run(
+        "completed",
+        POD,
+        {},
+        {
+          criteria: Array.from({ length: n }, (_, k) =>
+            judgeCriterion(`c-${k}`)
+          ),
+        }
+      );
+      await q(
+        `update focus_sessions set status = 'closed', closed_at = now() - ($2::int * interval '1 day') where id = $1`,
+        [id, closedDaysAgo]
+      );
+      ids.push(id);
+    }
+    return ids;
+  };
+  const fakeQueue = (unfinished: number) => {
+    const sent: string[] = [];
+    return {
+      sent,
+      unfinished: async () => unfinished,
+      send: async (ids: readonly string[]) => void sent.push(...ids),
+    };
+  };
+
+  it("takes at most 25 runs and leaves the rest", async () => {
+    await oldRuns(27, 1);
+    const queue = fakeQueue(0);
+    const res = await startOldRunBatch(queue);
+    expect(res).toMatchObject({
+      status: "started",
+      plan: { total: { runs: 27, criteria: 27 } },
+    });
+    expect(new Set(queue.sent).size).toBe(25);
+  });
+
+  it("takes at most 100 criteria", async () => {
+    await oldRuns(5, 24);
+    const queue = fakeQueue(0);
+    await startOldRunBatch(queue);
+    // Four runs are 96 criteria; the fifth would pass 100.
+    expect(queue.sent).toHaveLength(4);
+  });
+
+  it("queues nothing while the last batch is unfinished", async () => {
+    await oldRuns(1, 1);
+    const queue = fakeQueue(1);
+    expect(await startOldRunBatch(queue)).toEqual({
+      status: "busy",
+      unfinished: 1,
+    });
+    expect(queue.sent).toEqual([]);
+  });
+
+  it("leaves out a run closed today, one in a goal and one already graded; takes one an outage missed", async () => {
+    await oldRuns(1, 1, 0);
+    const [inGoal, graded, missed] = await oldRuns(3, 1);
+    await q(`update focus_sessions set track_id = $2 where id = $1`, [
+      inGoal,
+      randomUUID(),
+    ]);
+    await gradeEndedRun({ sessionId: graded!, backfill: true });
+    h.judge = QUOTA_429;
+    await gradeEndedRun({ sessionId: missed!, backfill: true });
+    expect((await planOldRunBatch()).batch.sessionIds).toEqual([missed]);
+  });
+});
+
 describe("a grading that could not be done says so on the session", () => {
   it("an error after the claim: the reason is kept, and a retry spends nothing", async () => {
     const id = await run("completed");
@@ -643,7 +758,7 @@ describe("a grading that could not be done says so on the session", () => {
 });
 
 describe("a judge that cannot run", () => {
-  it("leaves the criterion not judged, never failed, and is not asked again", async () => {
+  it("leaves the criterion not judged, never failed, and does not use the run up", async () => {
     h.judge = QUOTA_429;
     const id = await run("completed");
     await closeEndedRunSessions();
@@ -657,9 +772,15 @@ describe("a judge that cannot run", () => {
     expect(await grades(id)).toEqual([]);
     expect(await statusOf(id)).toBe("closed");
 
+    // Credits are back: the same run is graded, once.
+    h.judge = ANSWER;
+    expect(await gradeEndedRun({ sessionId: id })).toMatchObject({
+      status: "graded",
+    });
     const calls = h.judgeCalls;
-    expect(calls).toBeGreaterThan(0);
-    await gradeEndedRun({ sessionId: id });
+    expect(await gradeEndedRun({ sessionId: id })).toEqual({
+      status: "skipped",
+    });
     expect(h.judgeCalls).toBe(calls);
   });
 });
