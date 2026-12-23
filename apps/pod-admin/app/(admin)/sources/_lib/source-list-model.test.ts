@@ -369,6 +369,8 @@ describe("the list draws services, and the Show control is ONE chip for admins",
   it("reads `services`, never one row per connection (`sources`)", () => {
     expect(src).toContain("read.data?.services");
     expect(src).not.toMatch(/buildCards|SourceRowInput/);
+    // The list never splits a service back into one entry per connection.
+    expect(src).not.toMatch(/connections:\s*\[\s*c\s*\]/);
   });
   it("Mine / Everyone's is a single filter chip shown only to a pod admin", () => {
     const chip = src.indexOf("<FilterChip<Whose>");
