@@ -26,7 +26,18 @@ const h = vi.hoisted(() => {
 
 vi.mock("../client-pg.js", async () => {
   const db = await h.init();
-  return { db, sql: undefined, getDb: async () => db };
+  // The settings door writes its event through the raw client: give it one, on
+  // the same database, so the event is really stored (it was `undefined`).
+  const sql = Object.assign(
+    () => {
+      throw new Error("tagged sql is not available in this suite");
+    },
+    {
+      unsafe: async (text: string, params: unknown[] = []) =>
+        (await h.client!.query(text, params)).rows,
+    }
+  );
+  return { db, sql, getDb: async () => db };
 });
 
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
@@ -190,6 +201,19 @@ describe("Research's declared requests, on a pod that has the space", () => {
     await write(st);
     await apply(next);
     expect((await brief()).onboarding.intents).toEqual(mine);
+  });
+  it("CONTROL: when the catalog changes them again, untouched ones follow and edited ones do not", async () => {
+    const later = structuredClone(next);
+    later.onboarding.intents = [{ phrase: "a later catalog phrase", locale: "en" }];
+    await apply(next);
+    await apply(later);
+    expect((await brief()).onboarding.intents).toEqual(later.onboarding.intents);
+    const st = await brief();
+    st.onboarding.intents = mine;
+    await write(st);
+    const r = await apply(next);
+    expect((await brief()).onboarding.intents).toEqual(mine);
+    expect(r.brief?.conflicts).toContainEqual({ field: "intents", reason: "edited" });
   });
   it("removed after the update: not brought back", async () => {
     await apply(next);

@@ -26,7 +26,18 @@ const h = vi.hoisted(() => {
 
 vi.mock("../client-pg.js", async () => {
   const db = await h.init();
-  return { db, sql: undefined, getDb: async () => db };
+  // The settings door writes its event through the raw client: give it one, on
+  // the same database, so the event is really stored (it was `undefined`).
+  const sql = Object.assign(
+    () => {
+      throw new Error("tagged sql is not available in this suite");
+    },
+    {
+      unsafe: async (text: string, params: unknown[] = []) =>
+        (await h.client!.query(text, params)).rows,
+    }
+  );
+  return { db, sql, getDb: async () => db };
 });
 
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
