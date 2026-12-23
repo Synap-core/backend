@@ -40,7 +40,7 @@ export function criterionMove(
     }
     // Met, or a mark that was not read: never a guessed Start.
     default:
-      return { kind: "none" };
+      return { kind: "start" };
   }
 }
 
@@ -89,7 +89,7 @@ export function playbookAct(p: CriterionPlaybookLike): ProcessAct {
     runsWithoutSubject: p.startsHere,
     signals: [],
   };
-  return processAct(like);
+  return processAct({ ...like, params: [] });
 }
 
 /**
@@ -100,7 +100,9 @@ export function leadPlaybook<P extends CriterionPlaybookLike>(
   playbooks: readonly P[]
 ): P | null {
   return (
-    playbooks.find((p) => p.mayStart && playbookAct(p).act !== "page") ??
+    [...playbooks]
+      .reverse()
+      .find((p) => p.mayStart && playbookAct(p).act !== "page") ??
     playbooks[0] ??
     null
   );

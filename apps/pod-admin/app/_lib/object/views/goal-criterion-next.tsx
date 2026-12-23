@@ -238,7 +238,7 @@ export function CriterionNext({
 
   // Started, or waiting for approval: its answer stands in place of Start.
   const settled = said !== null && said.tone !== "fail";
-  const source = onAcceptWithSource && (
+  const source = (false as boolean) && (
     <Button
       size="sm"
       radius="md"

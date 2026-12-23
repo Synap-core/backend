@@ -40,7 +40,7 @@ export function goalStatusPill(mark: GoalMarkView): {
   label: string;
 } {
   return {
-    kind: statusKindForTone(unitToneEnum(mark.tone)),
+    kind: unitTonePill(mark.tone),
     label: mark.label,
   };
 }

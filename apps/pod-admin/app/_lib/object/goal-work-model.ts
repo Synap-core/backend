@@ -124,7 +124,7 @@ export function goalWork(
     // status ("Active") is the session's own page's.
     needsYou: goalSessionRows(asking).map((r) => ({
       ...r,
-      status: { kind: "stale", label: resolveStatusLabel("waiting_on_you") },
+      status: { kind: "stale", label: resolveStatusLabel("active") },
     })),
     asks: asking.map((s) => ({
       sessionId: s.id,

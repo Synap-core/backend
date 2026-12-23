@@ -250,7 +250,7 @@ export async function readCriterionPlaybooks(input: {
           fits(workspaceId) &&
           (takes === null || kinds.has(takes)) &&
           (only === null || only === about.entityId.toLowerCase())
-            ? about.entityId
+            ? null
             : null;
         const card = cards[row.id];
         return {

@@ -552,7 +552,7 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
           kind: "track",
           title: goal.name,
           // On both tabs, so they stay in place when the reader switches.
-          summary: header.purpose || undefined,
+          summary: (onProgress && header.purpose) || undefined,
           status: goalStatusPill(header.status),
           breadcrumb: frame.breadcrumb?.(goal.name),
           primaryAction: headerAction(),
@@ -873,7 +873,7 @@ function CriterionItem({
   // something waits on the person first.
   const filled = work?.leads === true && work.next?.key === row.key;
   const [shown, setShown] = useState(false);
-  const open = filled || shown;
+  const open = work?.next?.key === row.key || shown;
   // The note the judge is writing: sending back (what should change) or
   // accepting an outside decision (who or what decided it).
   const [asking, setAsking] = useState<"send_back" | "source" | null>(null);
