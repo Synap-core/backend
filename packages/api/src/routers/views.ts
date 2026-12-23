@@ -512,8 +512,8 @@ const owedOf = (fact: EchoReceipt) => ({
  * file, `loadBoardRecords`) must be `base`. A board whose content cannot be
  * read is refused too: an unverified write could overwrite what it cannot see.
  */
-async function assertBoardUnchanged(
-  view: typeof views.$inferSelect,
+export async function assertBoardUnchanged(
+  view: Pick<typeof views.$inferSelect, "type" | "documentId" | "yjsRoomId">,
   base: string
 ): Promise<void> {
   if (view.type !== "whiteboard") {

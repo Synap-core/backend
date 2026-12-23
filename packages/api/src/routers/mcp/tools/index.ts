@@ -7041,7 +7041,7 @@ export function toolDefinitions() {
         destructiveHint: false,
         openWorldHint: false,
       },
-      description: `Replace a whiteboard's whole saved content with a tldraw store. Replaces everything, a person's notes included: for new boards only; to add, move or remove shapes use synap_place_on_board. Load \`whiteboards/make-a-board\` first. Read the board first (synap_read_board) and pass its \`contentVersion\` as \`baseContentVersion\`: a board that changed since is refused (reason board_changed, with currentContentVersion) and nothing is written. \`version\` is the content format version: always 1; it does not protect against overwriting. Not governed today: this write applies at once, with no proposal, even for an agent. To rename a view or change its config use synap_update_view.`,
+      description: `Replace a whiteboard's whole saved content with a tldraw store. Replaces everything, a person's notes included: for new boards only; to add, move or remove shapes use synap_place_on_board. Load \`whiteboards/make-a-board\` first. Read the board first (synap_read_board) and pass its \`contentVersion\` as \`baseContentVersion\`: a board that changed since is refused (reason board_changed, with currentContentVersion) and nothing is written. \`version\` is the content format version: always 1; it does not protect against overwriting. Governed: an agent's write is a proposal unless the person's trust rules let it apply at once (\`proposed\` is success); a board changed between filing and approval is refused at approval too. To rename a view or change its config use synap_update_view.`,
       input: z.object({
         viewId: z.string().describe("View UUID to update"),
         store: z
