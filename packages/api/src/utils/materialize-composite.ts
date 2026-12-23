@@ -1609,7 +1609,6 @@ export async function materializeCompositeGraph(
         const made = await workspaceCaller.create({
           ref: op.ref,
           name: op.name,
-          ...(op.description ? { description: op.description } : {}),
           ...(op.relationDefs?.length ? { relationDefs: op.relationDefs } : {}),
         });
         registerEntityRef(refToRealId, i, op.ref, made.id, false);

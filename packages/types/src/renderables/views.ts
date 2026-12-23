@@ -642,8 +642,6 @@ export const COMPOSITE_VIEW_TYPES = [
   // A map of how the things relate / a chronological stream
   // (`config.timeField`): both are types `synap_create_view` takes, so a plan
   // that builds a space (a thinking space's graph, a history) files them too.
-  "graph",
-  "timeline",
   "pipeline",
   "bento",
 ] as const;
