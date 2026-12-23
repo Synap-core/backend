@@ -41796,6 +41796,11 @@ export type StartStageSessionResult = ({
 	reviewUrl?: string;
 	stageKey: string | null;
 })) & StageSessionDomainOutcome;
+/** How many there are, and how many of those the reader cannot open. */
+export interface GoalMoveCount {
+	total: number;
+	notVisible: number;
+}
 export interface Named {
 	id: string;
 	name: string;
@@ -41845,16 +41850,12 @@ export interface GoalMovePreview {
 		key: string;
 		statement: string;
 	}>;
-	/** Workers enabled on a moved goal, of playbooks the reader can see. */
-	workers: number;
+	/** Workers enabled on a moved goal. */
+	workers: GoalMoveCount;
 	/** Requests waiting for a yes that a moved goal or its sessions carry. */
-	pendingRequests: number;
+	pendingRequests: GoalMoveCount;
 	/** Records those sessions made that are filed in the old project. */
-	recordsFiled: {
-		/** Of `total`: those the reader cannot open. */
-		notVisible: number;
-		total: number;
-	};
+	recordsFiled: GoalMoveCount;
 	/** Surfaces attached to a moved goal. */
 	homeSurfaces: number;
 	people: {
@@ -41866,7 +41867,7 @@ export interface GoalMovePreview {
 	/** Empty = nothing known stands in the way. */
 	blockers: GoalMoveBlocker[];
 	/** What this answer does not cover, in words. */
-	leftOut: readonly string[];
+	leftOut: string[];
 }
 export type ChangeTrackParticipantsResult = {
 	participants: TrackParticipant[];

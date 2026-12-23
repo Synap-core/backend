@@ -32,7 +32,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import * as schema from "@synap/database/schema";
-import { grantOfScope, runWithGrant } from "@synap/database";
+import { runWithGrant } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { tracksRouter } from "../../../routers/tracks.js";
 import {
@@ -468,9 +468,18 @@ describe("what this reader cannot open", () => {
   it("a space the key does not reach: counted, never named", async () => {
     const root = await goal("Key");
     await link(["track", root], "advances", ["workspace", CUT_SPACE]);
+    // A goal has no space of its own: a key limited to spaces reads it only
+    // when it also names the goal's project, as its own scope.
     const limitedTo = (workspaceIds: string[]) =>
-      runWithGrant(grantOfScope({ permissions: ["*"], workspaceIds }), () =>
-        preview(root)
+      runWithGrant(
+        {
+          scopes: [
+            { permissions: ["*"], workspaceIds },
+            { permissions: ["*"], projectIds: [FROM, TO] },
+          ],
+          clientId: null,
+        },
+        () => preview(root)
       );
     const named = [{ id: CUT_SPACE, name: "Cut" }];
     expect(
