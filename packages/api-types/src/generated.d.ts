@@ -34422,6 +34422,8 @@ export interface CreateCapabilityResult {
 		}[];
 		skills: {
 			name: string;
+			/** Present when an approved version stays in use meanwhile. */
+			note?: string;
 			proposalId: string | null;
 			skillId: string | null;
 			status: "created" | "proposed";
@@ -76578,6 +76580,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				expiresAt: string | null;
 				id: string;
+				note: string;
+				proposalId: string;
+				status: "proposed";
+			} | {
+				expiresAt: string | null;
+				id: string;
+				note?: undefined;
+				proposalId?: undefined;
+				status: "updated";
 			};
 		}>;
 		setApproved: import("@trpc/server").TRPCMutationProcedure<{
@@ -76697,6 +76708,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				everyTurn?: boolean | undefined;
 				executionMode?: "async" | "sync" | undefined;
 				id: string;
+				inputMap?: Record<string, unknown> | null | undefined;
+				intent?: string | null | undefined;
 				kind?: "builtin" | "code" | "declarative" | "instruction" | undefined;
 				metadata?: Record<string, unknown> | undefined;
 				name?: string | undefined;
@@ -76706,13 +76719,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				requiredToolIds?: string[] | undefined;
 				scope?: "pod" | "user" | "workspace" | undefined;
 				timeoutSeconds?: number | undefined;
+				urlPatterns?: string[] | null | undefined;
 			};
 			meta: object;
 			output: {
+				note?: string | undefined;
 				proposalId: string;
 				status: "proposed";
 			} | {
-				proposalId?: undefined;
 				status: "updated";
 			};
 		}>;
@@ -76741,6 +76755,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				scopeNote?: string;
 				status: "updated";
 			} | {
+				note?: string;
 				proposalId: string;
 				scopeNote?: string;
 				status: "proposed";
