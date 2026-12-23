@@ -27,7 +27,14 @@
  * ends an `answer:` wait, `answerWaitMet`). Best-effort: a line that fails is
  * logged, the close stands.
  */
-import { db, eq, focusSessions, proposals, users } from "@synap/database";
+import {
+  db,
+  eq,
+  focusSessions,
+  proposals,
+  users,
+  workspaces,
+} from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import { isUuid } from "@synap-core/types/property-render";
 import { isOwedByYouIn } from "@synap-core/types/units";
@@ -44,6 +51,7 @@ import type {
   AskCloseInput,
   AskCloseResult,
 } from "@synap/jobs/workers/waits.js";
+import { getWorkspaceRole } from "../../utils/workspace-role.js";
 import { updateExpectedOutputsLocked } from "./delegate-output.js";
 
 const logger = createLogger({ module: "close-ask" });
@@ -202,6 +210,15 @@ export async function nameOfAwaited(
       : [];
     const found = outputs.find((o) => o?.key === slot || o?.label === slot);
     return found?.label ?? null;
+  }
+  if (target.kind === "template") {
+    if (!(await getWorkspaceRole(ownerId, target.workspaceId))) return null;
+    const [row] = await db
+      .select({ name: workspaces.name })
+      .from(workspaces)
+      .where(eq(workspaces.id, target.workspaceId))
+      .limit(1);
+    return row?.name?.trim() || null;
   }
   if (target.kind === "subject" && target.subjectType === "focus_session") {
     if (!isUuid(target.subjectId)) return null;

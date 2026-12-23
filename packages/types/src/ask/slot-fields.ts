@@ -81,8 +81,9 @@ export const RESOLVES_WHEN_MOVES_MAX_CHARS = 600;
 
 /**
  * The event that answers a question without the person: EXACTLY a hold's
- * `until.moves` + `until.to` (`HoldUntil`, `../lifecycle/hold.ts`), plus one
- * form a hold spells as `until.date`: `date:<ISO>`.
+ * `until.moves` + `until.to` (`HoldUntil`, `../lifecycle/hold.ts`), plus
+ * `date:<ISO>` (a hold spells it `until.date`) and `template:<workspace id>`
+ * (that space is current with its template; no hold takes it).
  */
 export interface AskResolvesWhen {
   moves: string;
@@ -107,7 +108,7 @@ export const AskResolvesWhenSchema = z
     // `date:` that has since passed must still parse (no `now` here).
     const problem = untilProblem(
       { ...rw, moves: rw.moves.trim() },
-      { field: "resolvesWhen", dateRef: true }
+      { field: "resolvesWhen", dateRef: true, templateRef: true }
     );
     if (problem) ctx.addIssue({ code: "custom", message: problem });
   });

@@ -60,6 +60,17 @@ describe("requestSizeLimit — dictation audio reaches its route", () => {
     expect(res.status).toBe(413);
   });
 
+  it("the Hub dictation door gets it at both mounts, its exact route only", async () => {
+    for (const path of [
+      "/api/hub/media/transcribe",
+      "/api/hub-protocol/media/transcribe/",
+    ]) {
+      expect((await post(makeApp(), path, 20 * MB)).status, path).toBe(200);
+    }
+    const other = "/self-service/api/hub/media/transcribe";
+    expect((await post(makeApp(), other, 20 * MB)).status).toBe(413);
+  });
+
   it("the exemption is still bounded", async () => {
     const res = await post(makeApp(), "/api/media/transcribe", 40 * MB);
     expect(res.status).toBe(413);

@@ -83,9 +83,9 @@ const dependencyEdgeInput = z.object({
 });
 
 /**
- * The create input: a `serves` edge from a session may name ONE of the goal's
- * criteria (stored in `links.metadata.criterionKey`; the door refuses a key
- * the goal does not have, or one on any other edge).
+ * The create input. `criterionKey` is kept only to be REFUSED in words, never
+ * dropped in silence: a session names its goal's criteria on itself
+ * (`goalCriterionKeys`), not on a `serves` edge.
  */
 const addDependencyInput = dependencyEdgeInput.extend({
   criterionKey: z.string().min(1).max(200).optional(),

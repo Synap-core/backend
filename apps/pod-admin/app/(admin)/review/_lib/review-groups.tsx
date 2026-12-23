@@ -309,6 +309,7 @@ function AskCards({
                   holds={view.holds}
                   who={view.who}
                   hero={view.hero}
+                  detail={view.detail}
                 />
                 <div>
                   {opens ? (

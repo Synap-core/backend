@@ -33,6 +33,8 @@
 
 import type { WorkspaceSettings } from "@synap/database";
 import { createLogger } from "@synap-core/core";
+import { untilMovesRef } from "@synap-core/types/waits";
+import { wakeWaits } from "@synap/jobs/workers/waits-wake.js";
 import {
   describeLayerItem,
   postWorkspaceLayersConverged,
@@ -222,6 +224,19 @@ export async function finishTemplateApply(
   input: FinishTemplateApplyInput
 ): Promise<FinishTemplateApplyResult> {
   const result = await finishTemplateApplyOutcome(input);
+  // The space may be current now: judge what waits on it (`template:<space>`)
+  // at once. A wake only: the evaluator reads template health itself, and the
+  // one sweeper re-reads it every 5 minutes when this send is lost.
+  if (result.state === "converged") {
+    await wakeWaits(
+      {
+        refs: [
+          untilMovesRef({ kind: "template", workspaceId: input.workspaceId }),
+        ],
+      },
+      { eventId: null }
+    );
+  }
   if (result.state !== "failed") await fillSpaceNeedsAfterApply(input);
   return result;
 }

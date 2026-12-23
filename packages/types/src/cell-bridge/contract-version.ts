@@ -456,5 +456,24 @@
  *      scope; never a replace, never a widen. A bundle that sends them
  *      needs 55: an older host drops the params and shows the whole view,
  *      so it holds the bundle. (Renumbered from 54: #2410 took 54 first.)
+ *  57  a microphone for any module frame (`frame-dictation.ts`; founder, Dec
+ *      2026: dictation in the room): the live op `dictate` a cell declares
+ *      in its `writes` (only a renderer bundle from Synap stores it). The
+ *      HOST owns the microphone and the pod's transcription door; the frame
+ *      is told `synap:dictation` (`available` or `unavailable`, once it has
+ *      started and on a change), asks with `synap:dictate` (`start`, `stop`,
+ *      `cancel`; or `synap:dictation:ask` to be told the state again, for a frame
+ *      that mounted after the host's first one), and hears `synap:dictated` (`listening`, `transcribing`,
+ *      then `idle` with the words to add, or `error` with a reason). The
+ *      vocabulary is the command bar's 52, moved to one shared file. A bundle
+ *      that declares `dictate` needs 57: an older host does not know the op
+ *      and never answers, so it holds the bundle. (Renumbered from 55: main took 55 for the view narrow, #2471 takes 56.)
+ *  58  the command bar at rest (`read-ops.ts`): the person's own reads
+ *      `attention.needsYouCount`, `resources.recentOpened` (`limit`, `kinds`)
+ *      and `launcher.get`. The last two are Synap-only
+ *      (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`). A bundle that reads one needs 58;
+ *      a pod on 57 or less refuses it, so it holds the bundle. (Planned as
+ *      56, but 57 landed first: a pod on 57 lacks these reads, so 56 stays
+ *      unused.)
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 55;
+export const CELL_BRIDGE_CONTRACT_VERSION = 58;

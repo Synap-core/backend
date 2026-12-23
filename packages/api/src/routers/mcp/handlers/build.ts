@@ -158,7 +158,7 @@ async function promoteOntoAttachment(
   ctx: McpToolContext,
   input: {
     anchor: {
-      kind: "playbook" | "workspace" | "project" | "document";
+      kind: "playbook" | "workspace" | "project" | "document" | "track";
       id: string;
     };
     target: { kind: string; id: string };
@@ -212,8 +212,10 @@ async function promoteOntoAttachment(
     );
   }
   // Clear: every look the playbook carries in that slot comes off.
-  const { attachmentsInSlot, detachSurface } =
+  const { attachmentsInSlot, detachSurface, hiddenHomeClearRefusal } =
     await import("../../../services/surfaces/attach.js");
+  const hidden = await hiddenHomeClearRefusal(anchor, input.slot, userId);
+  if (hidden) return surfaceAnswer(toolName, hidden);
   const inSlot = await attachmentsInSlot(anchor, input.slot);
   const outcomes = [];
   for (const row of inSlot) {
@@ -350,6 +352,7 @@ export async function launchPlaybook(
     projectId: trimmed(args.projectId),
     trackId: trimmed(args.trackId),
     trackStage: trimmed(args.trackStage),
+    goalCriterionKeys: args.goalCriterionKeys,
     handToAgentId: trimmed(args.handToAgentId),
     // Checked by `playbooks.run` (`hand-role.ts`), never dropped.
     role: trimmed(args.role),
@@ -571,13 +574,13 @@ export const buildHandlers = {
       });
     }
     // ONE document's look (Look picker slice 3, `RENDERER_TARGETS.document`,
-    // store `attaches`): the same alias, the cell attached in the document's
-    // `detail` slot (made in the document's space unless `workspaceId` names
+    // store `attaches`), or ONE goal's Home (`RENDERER_TARGETS.track`): the same alias, the cell attached in the document's
+    // `detail` slot (made in the object's own space unless `workspaceId` names
     // another), the slot's earlier look taken off.
-    if (target.kind === "document") {
+    if (target.kind === "document" || target.kind === "track") {
       return promoteOntoAttachment(ctx, {
-        anchor: { kind: "document", id: target.id },
-        target: { kind: "document", id: target.id },
+        anchor: { kind: target.kind, id: target.id },
+        target: { kind: target.kind, id: target.id },
         slot,
         cellKey: clear ? null : cellKey!,
         props,
@@ -1465,19 +1468,38 @@ export const buildHandlers = {
       keyWorkspaceId,
     } = ctx;
     requireScope(apiKeyScopes, "mcp.write", toolName);
-    // The schema takes "": a blank viewId is refused here.
-    const viewId = args.viewId.trim();
-    if (!viewId)
+    const {
+      PlaceOnBoardRequestSchema,
+      BoardPlaceSchema,
+      BOARD_NAMED_TWICE_MESSAGE,
+    } = await import("@synap-core/types/whiteboard");
+    // The board: by its id, or by the place it belongs to (made by the first
+    // placement). Exactly one; a blank viewId counts as none.
+    const viewId = args.viewId?.trim() || undefined;
+    if (viewId && args.place !== undefined)
+      return toolError(`Tool '${toolName}': ${BOARD_NAMED_TWICE_MESSAGE}`);
+    let place: import("@synap-core/types/whiteboard").BoardPlace | undefined;
+    if (viewId) {
+      const badId = fullUuidError(toolName, "viewId", viewId);
+      if (badId) return badId;
+    } else if (args.place !== undefined) {
+      const parsedPlace = BoardPlaceSchema.safeParse(args.place);
+      if (!parsedPlace.success) {
+        return toolError(
+          `Tool '${toolName}': place: ${parsedPlace.error.issues
+            .map((i) => `${i.path.join(".") || "place"}: ${i.message}`)
+            .join("; ")}`
+        );
+      }
+      place = parsedPlace.data;
+    } else {
       return toolError(
-        `Tool '${toolName}': viewId is required: the whiteboard view's id (synap_list_views).`
+        `Tool '${toolName}': name the board: viewId (synap_list_views) or place ({kind: pod|space|project|junction, workspaceId?, projectId?}).`
       );
-    const badId = fullUuidError(toolName, "viewId", viewId);
-    if (badId) return badId;
-    const { PlaceOnBoardRequestSchema } =
-      await import("@synap-core/types/whiteboard");
+    }
     // The board request's own schema (shared with Hub REST), stricter than
     // the open objects the input advertises.
-    const { viewId: _viewId, ...request } = args;
+    const { viewId: _viewId, place: _place, ...request } = args;
     const parsed = PlaceOnBoardRequestSchema.safeParse(request);
     if (!parsed.success) {
       return toolError(
@@ -1491,7 +1513,7 @@ export const buildHandlers = {
     try {
       return ok(
         await placeOnBoard({
-          viewId,
+          ...(viewId ? { viewId } : { place }),
           userId,
           agentUserId: agentUserId ?? null,
           confinedWorkspaceId: keyWorkspaceId ?? null,

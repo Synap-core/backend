@@ -39,6 +39,7 @@ import {
   createBrowserFlow,
   createLoginFlow,
   fetchFlow,
+  flowOffersCloud,
   FlowLoadError,
   submitSelfServiceFlow,
   type KratosFlow,
@@ -225,10 +226,7 @@ function RecoveryHub() {
       const csrf = flow?.ui.nodes.find(
         (n) => n.attributes?.name === "csrf_token"
       )?.attributes?.value;
-      const hasCloud = flow?.ui.nodes.some(
-        (n) => n.group === "oidc" && n.attributes?.value === "cp"
-      );
-      if (!flow || !hasCloud) {
+      if (!flow || !flowOffersCloud(flow)) {
         setDoorError({
           message: "Synap Cloud sign-in isn't available on this pod right now.",
         });

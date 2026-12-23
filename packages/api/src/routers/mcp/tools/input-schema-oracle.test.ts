@@ -136,13 +136,22 @@ const RELEASE_ON_PR =
 const REPLY_WAKES_ASKER =
   "a reply wakes the session that asked (finding 1c64219e, plan ee2121e6 A): SESSION_POST_INTENTS gains `reply`, the default with a `cause`, after the manifest was frozen";
 
+const PROJECT_PARENT =
+  "a project can sit inside another (`parentProjectId`; design e896d1aa slice 1, founder 22 Dec 2026); the `phase` and `targetDate` descriptions are tightened to pay for it, after the manifest was frozen";
+
 const REPLY_CONVERSES =
   "a message with a `cause` wakes the session that sent its cause, so two agents can hold a conversation (caps: 3 per pair per 10 minutes, 8 per conversation, 10 fresh per pair per hour), after the manifest was frozen";
 
 const PROJECT_HOSTED_ON =
   "a project can link to another pod, or to one project there (`hostedOn`, projects.metadata.hostedOn; plan team-pod-link); the `sample` description is tightened to pay for it, after the manifest was frozen";
 
+const BOARD_OF_A_PLACE =
+  "synap_place_on_board names its board by `viewId` OR by `place` (the board of a pod, space, project or junction, made by the first placement; plan 'boards per place' S1), so `viewId` is optional, after the manifest was frozen";
+
 const ACCEPTED: Record<string, string> = {
+  "synap_place_on_board.properties.viewId.description": BOARD_OF_A_PLACE,
+  "synap_place_on_board.properties.place": BOARD_OF_A_PLACE,
+  "synap_place_on_board.required": BOARD_OF_A_PLACE,
   "synap_update_project.properties.hostedOn": PROJECT_HOSTED_ON,
   "synap_update_project.properties.sample.description": PROJECT_HOSTED_ON,
   "synap_post_message.properties.cause.description": REPLY_CONVERSES,
@@ -178,6 +187,10 @@ const ACCEPTED: Record<string, string> = {
   "synap_relay_answer.properties.messageId.description": RELAY_ANY_OWNER,
   "synap_get_document.properties.limit.description": DOCUMENT_DOORS_HONEST,
   "synap_get_document.properties.offset.description": DOCUMENT_DOORS_HONEST,
+  "synap_create_project.properties.parentProjectId": PROJECT_PARENT,
+  "synap_update_project.properties.parentProjectId": PROJECT_PARENT,
+  "synap_update_project.properties.phase.description": PROJECT_PARENT,
+  "synap_update_project.properties.targetDate.description": PROJECT_PARENT,
   "synap_create_document.properties.reads.description": DOCUMENT_DOORS_HONEST,
   "synap_get_timeline.properties.goalId.description": TIMELINE_RANGE,
   "synap_get_timeline.properties.sessionId.description": TIMELINE_RANGE,
@@ -213,6 +226,20 @@ const ACCEPTED: Record<string, string> = {
       "required",
     ].map((p) => [`synap_start_session.${p}`, LAUNCH])
   ),
+  ...Object.fromEntries(
+    [
+      "synap_start_session.properties.goalCriterionKeys",
+      "synap_start_session.properties.trackId.description",
+      "synap_start_session.properties.subjectEntityId.description",
+      "synap_start_session.properties.title.description",
+      "synap_update_session.properties.goalCriterionKeys",
+      "synap_update_session.properties.trackId.description",
+      "synap_update_session.properties.projectId.description",
+    ].map((p) => [
+      p,
+      "work under a goal names the goal criteria it is on (`goalCriterionKeys`), so a pass moves the goal; the texts beside it are tightened to pay for it, after the manifest was frozen",
+    ])
+  ),
   "synap_run_playbook.properties.playbookId.type": ALIAS_PLAYBOOK_ID,
   "synap_run_playbook.properties.parentSessionId.format": ALIAS_PARENT_FORMAT,
   "synap_run_playbook.properties.suspendedIntent.maxLength": ALIAS_INTENT_MAX,
@@ -228,6 +255,8 @@ const ACCEPTED: Record<string, string> = {
   "synap_update_workspace.properties.extension": EXTENSION_SWITCH,
   "synap_set_start_page.properties.documentId": HOME_ANY_SURFACE,
   "synap_set_start_page.properties.projectId": HOME_ANY_SURFACE,
+  "synap_set_start_page.properties.trackId":
+    "a goal has its own Home (founder, 22 Dec 2026, concept 3adcbe61), after the manifest was frozen",
   "synap_set_start_page.properties.workspaceId.description": HOME_ANY_SURFACE,
   "synap_set_start_page.required": HOME_ANY_SURFACE,
   "synap_create_playbook.properties.work": DECLARED_WORK,
@@ -300,6 +329,18 @@ const ACCEPTED: Record<string, string> = {
     ].map((p) => [
       `synap_capture.${p}`,
       "plan lanes carry their door's whole body (stages, activators, metadata…), after the manifest was frozen",
+    ])
+  ),
+  ...Object.fromEntries(
+    [
+      "synap_capture.properties.projects.description",
+      "synap_create_project.properties.evidenceEntityIds.description",
+      "synap_create_project.properties.workspaceId.description",
+      "synap_start_track.properties.criteria.description",
+      "synap_update_track.properties.criteria.description",
+    ].map((p) => [
+      p,
+      "the object model's words (founder, 23 Dec 2026): a goal carries 2 to 5 criteria, too few evidence entities only marks a project, and with no home space the create is refused, after the manifest was frozen",
     ])
   ),
   "synap_create_view.properties.initialContent.description":

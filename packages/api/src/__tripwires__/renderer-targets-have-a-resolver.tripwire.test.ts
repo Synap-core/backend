@@ -129,6 +129,21 @@ const OBJECT: Record<
       [id, USER, space]
     );
   },
+  // A goal in a project whose space its writer owns: its Home is a cell here.
+  track: async (id) => {
+    const space = randomUUID();
+    await OBJECT.home(space);
+    const project = randomUUID();
+    await q(
+      `insert into projects (id, user_id, workspace_id, name, status, created_at, updated_at)
+         values ($1, $2, $3, 'Renderer target goal project', 'active', now(), now())`,
+      [project, USER, space]
+    );
+    await q(
+      `insert into project_tracks (id, project_id, user_id, name, status) values ($1, $2, $3, 'Renderer target goal', 'active')`,
+      [id, project, USER]
+    );
+  },
 };
 
 /**
@@ -177,7 +192,7 @@ const WRITE: Record<
       scope: "workspace",
     });
   },
-  // A document's look (Look picker slice 3): the store write of the surface
+  // A document's look (Look picker slice 3) and a goal's Home: the store write of the surface
   // doors, the cell attached in the document's `detail` slot, in the
   // document's space (`replaceDetailCellLook`, as the aliased per-object
   // doors call it once their gate passed). Never a binding row.
@@ -185,10 +200,11 @@ const WRITE: Record<
     const id = (target as { id: string }).id;
     await OBJECT[target.kind as PerObjectBindingTargetKind](id);
     expect(slot).toBe("detail");
+    const anchor = { kind: target.kind as "document" | "track", id };
     await replaceDetailCellLook({
-      anchor: { kind: "document", id },
+      anchor,
       cellKey,
-      workspaceId: await anchorWorkspaceId({ kind: "document", id }),
+      workspaceId: await anchorWorkspaceId(anchor),
       ownerUserId: USER,
     });
   },

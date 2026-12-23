@@ -89,7 +89,7 @@ export function roomIdentity(channelId: string) {
 /**
  * Where this tab's room cell comes from (`roomPlacement`), and the Retry of
  * the renderer status read. `ChannelView` reads it to choose its frame's
- * member; `ChannelRoom` to draw the room (one cached read).
+ * member, and hands it to `ChannelRoom` to draw the room.
  */
 export function useRoomPlacement(): {
   placement: BundleCellPlacement;
@@ -107,11 +107,18 @@ export function useRoomPlacement(): {
 }
 
 export function ChannelRoom({
+  room,
   channelId,
   workspaceId,
   title,
   page,
 }: {
+  /**
+   * Where the cell comes from, as the page read it. Handed over, never read
+   * again here: a second reader mounting on a failed read asks again, and
+   * the page goes back to waiting and takes the room away, without end.
+   */
+  room: ReturnType<typeof useRoomPlacement>;
   channelId: string;
   workspaceId: string | null;
   title: string;
@@ -121,7 +128,7 @@ export function ChannelRoom({
    */
   page?: PageCellPlace;
 }) {
-  const { placement, retry } = useRoomPlacement();
+  const { placement, retry } = room;
   const transcript = <RoomMessages channelId={channelId} />;
   switch (placement.state) {
     case "loading":

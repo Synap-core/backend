@@ -3,12 +3,15 @@
  * composite keys): put the event projections in place as a pod has them
  * (`repo_state`, `session_activity`, `session_agent_clock`,
  * `subject_entered_status`, their triggers on `events`: 0548, then 0549's
- * back-stamp trigger, then 0550, then 0556, then 0558), from the
+ * back-stamp trigger, then 0550, then 0556, then 0558, then 0559, then 0566), from the
  * migration files themselves, so a test never runs a hand-copied twin of
- * them. REBUILD of `subject_entered_status`: `TRUNCATE subject_entered_status`,
- * then run 0558's SQL again (0556's SQL alone no longer works on a populated
- * table: its ON CONFLICT key changed to four columns). Call it once `events` exists; rows already in `events` are
- * backfilled.
+ * them. REBUILD of `subject_entered_status` (0556's SQL alone no longer works
+ * on a populated table: its ON CONFLICT key changed to four columns), in ONE
+ * transaction: `BEGIN; LOCK TABLE events IN SHARE ROW EXCLUSIVE MODE;
+ * TRUNCATE subject_entered_status;` then 0558's SQL again, then `COMMIT;`. The
+ * lock is the point: the trigger's guard skips the backfill when a live row
+ * lands first, and the lock fixes the order (events, then the projection).
+ * Call it once `events` exists; rows already in `events` are backfilled.
  */
 import { readFileSync } from "node:fs";
 
@@ -53,6 +56,15 @@ export const REPO_STATE_ACTING_TRUST_SQL = readFileSync(
   "utf8"
 );
 
+/** The text of 0566: the back-stamp function of repo_state, without the uuid-to-text cast. */
+export const REPO_STATE_RESTAMP_NO_CAST_SQL = readFileSync(
+  new URL(
+    "../../migrations/0566_repo_state_restamp_no_cast.sql",
+    import.meta.url
+  ),
+  "utf8"
+);
+
 export async function installEventProjections(
   exec: (sql: string) => Promise<unknown>
 ): Promise<void> {
@@ -64,6 +76,7 @@ export async function installEventProjections(
   await exec(SUBJECT_ENTERED_STATUS_SQL);
   await exec(SUBJECT_ENTERED_STATUS_EXT_SQL);
   await exec(REPO_STATE_ACTING_TRUST_SQL);
+  await exec(REPO_STATE_RESTAMP_NO_CAST_SQL);
 }
 
 /**

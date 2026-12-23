@@ -25,7 +25,8 @@
  * It stays on the request page (null) for everything with no such object:
  *   - any other create still waiting, a create refused (no object, nor ever
  *     one), a create with no readable target id; a delete or removal (the
- *     object is going away; no door files a document delete for review);
+ *     object is going away; a document delete (`document/delete`) opens on
+ *     the request page too, until the object page draws a pending delete);
  *   - a capture graph (many objects at once), or an item pack (N records
  *     reviewed item by item; its target is the pack's own id, no object);
  *   - a failed or stopped approval, a withdrawn or expired request (the

@@ -47,6 +47,8 @@ import {
   attachmentMetaProblem,
   insertAttachment,
   replaceSlot,
+  hiddenHomeWarning,
+  homeWriteRefusal,
   isOneLookSlot,
   slotBodyProblem,
   surfaceShapeProblem,
@@ -60,8 +62,9 @@ export type CreateOutcome =
       /**
        * An html body's advisory page warnings (what will not run in a frame,
        * a `synap.query` call with no declared reads): the same sentences the
-       * `synap_create_document` receipt carries (`readHtmlPage`). Never a
-       * refusal; absent when there are none.
+       * `synap_create_document` receipt carries (`readHtmlPage`), and that a
+       * Home the caller cannot open is replaced. Never a refusal; absent when
+       * there are none.
        */
       warnings?: string[];
     })
@@ -198,6 +201,22 @@ export async function createSurface(
     null
   );
   if (anchorRefusal) return refuse(anchorRefusal.status, anchorRefusal.error);
+  const homeRefusal = await homeWriteRefusal(
+    input.anchor,
+    input.slot,
+    actor.userId
+  );
+  if (homeRefusal) return homeRefusal;
+  const replaced = await hiddenHomeWarning(
+    input.anchor,
+    input.slot,
+    actor.userId
+  );
+  const warnings = [
+    ...(pageWarnings.warnings ?? []),
+    ...(replaced.warnings ?? []),
+  ];
+  const said = warnings.length > 0 ? { warnings } : {};
   const anchorWs = await anchorWorkspaceId(input.anchor);
   const bodyWs = spec.workspaceId ?? anchorWs;
   const bodyProblem = await bodySpaceProblem(
@@ -253,7 +272,7 @@ export async function createSurface(
       proposalId: perm.proposalId,
       ...(perm.reviewPath ? { reviewPath: perm.reviewPath } : {}),
       ...(perm.reviewUrl ? { reviewUrl: perm.reviewUrl } : {}),
-      ...pageWarnings,
+      ...said,
     };
   }
   const receiptId = "granted" in perm ? perm.autoApprovedProposalId : undefined;
@@ -273,7 +292,7 @@ export async function createSurface(
     status: "created",
     surface: applied.surface,
     openUrl: attachedSurfaceOpenUrl(input.anchor, applied.surface.id),
-    ...pageWarnings,
+    ...said,
   };
 }
 
@@ -362,6 +381,12 @@ export async function applyCreateSurface(input: {
       why: `${anchorRefusal.error}. The object must still exist and be visible to the proposal's owner.`,
     };
   }
+  const homeRefusal = await homeWriteRefusal(
+    anchor,
+    d.slot as string | undefined,
+    owner
+  );
+  if (homeRefusal) return { ok: false, why: homeRefusal.error };
   const bodyWs =
     typeof d.bodyWorkspaceId === "string" ? d.bodyWorkspaceId : null;
   const bodyProblem = await bodySpaceProblem(body, spec, bodyWs, owner);

@@ -18,6 +18,12 @@
  * card (a link from outside) and the project's own page
  * `/projects/<p>/goals/<id>` (the project's sidebar kept).
  *
+ * A goal that has a HOME (founder, 22 Dec 2026, concept 3adcbe61) opens on
+ * it, and this standard page is the tab beside it, "Progress"
+ * (`goal-tabs-model.ts`). The header (name, status, the ONE filled button)
+ * stays above both tabs, so a Home never hides what waits on the person. With
+ * no Home there are no tabs and no invitation: "Give it a Home" is in ⋯.
+ *
  * Reads: `tracks.get` (floored on the goal's project), `users.me` (who is
  * looking — no identity, no judge verb), `projects.get` (the project's name),
  * `focusSessions.list({ trackId, nextMove })` (in `GoalWork`). Writes:
@@ -46,8 +52,8 @@ import {
 } from "@heroui/react";
 import { MoreHorizontal } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useCallback, useMemo, useState, type MouseEvent } from "react";
 import {
   goalViewFor,
   goalWriteFailure,
@@ -63,14 +69,44 @@ import {
   type VerdictEnding,
 } from "@synap-core/types/goal";
 import type { TrackVerdict } from "@synap-core/types/units";
+import { resolveActionLabel } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
 import { openIn } from "../../../../lib/open-in";
+import { usePushParams } from "../../../../lib/use-replace-params";
+import { useConsoleRole } from "../../../(admin)/components/side-nav-role";
+import { ResourceRowSkeleton } from "../../../(admin)/components/resource-row";
+import { SegmentedChoice } from "../../../(admin)/components/segmented-choice";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import { couldNotLoad, loadFailure } from "../load-failure";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import { goalPill, goalSummaryText, goalWriteNotice } from "../goal-page-model";
 import { useT } from "../../../../lib/i18n/locale-provider";
-import { goalPageLayout, type GoalSectionKey } from "../goal-sections-model";
+import {
+  ASK_VERB_KEY,
+  goalPageLayout,
+  type GoalSectionKey,
+} from "../goal-sections-model";
+import {
+  GOAL_TABS,
+  goalHomeAct,
+  goalTabs,
+  type GoalTab,
+} from "../goal-tabs-model";
+import { OBJECT_TAB_PARAM } from "../object-page";
+import {
+  homeAccessOf,
+  HomePicker,
+  ScopeHome,
+  useHomeControl,
+  useHomeState,
+  type HomeControl,
+  type HomeScope,
+} from "../../scope-home/scope-home";
+import { opensBesideOnClick } from "../../beside/beside-model";
+import { FrameOwnGoalProvider } from "../../lens/frame-own-goal";
+import { isGoalPage } from "../../lens/hrefs";
+import { SCOPE_HOME_CATALOGS } from "../../scope-home/copy";
+import type { HomeState } from "../../scope-home/model";
 import { GoalRollup, useGoalStanding } from "./goal-standing";
 import { GoalMoving, GoalNeedsYou, useGoalSessions } from "./goal-work";
 import { GoalGallery } from "./goal-gallery";
@@ -93,10 +129,31 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
   const reopen = trpc.tracks.reopen.useMutation();
   const startWork = trpc.focusSessions.create.useMutation();
   const t = useT(GOAL_WORK_CATALOGS);
+  const tHome = useT(SCOPE_HOME_CATALOGS);
   const [declaring, setDeclaring] = useState(false);
   useReauthOnUnauthorized(query.error);
 
   const goal = query.data;
+  const homeScope: HomeScope = {
+    of: "track",
+    id,
+    name: goal?.name ?? "",
+    // A goal's Home lives in its project's space, as the project's does.
+    workspaceId: project.data?.project.workspaceId ?? null,
+  };
+  const home = useHomeState(homeScope);
+  const homeControl = useHomeControl(homeScope);
+  // The picker lists views through a pod-admin read: a member is not shown
+  // one that can only fail (as `/open/project/<id>`).
+  const canPickView = useConsoleRole() === "admin";
+  const tabParam = frame.tabParam ?? OBJECT_TAB_PARAM;
+  const asked = useSearchParams()?.get(tabParam);
+  const pushParams = usePushParams();
+  const selectTab = useCallback(
+    (tab: GoalTab) => pushParams((p) => p.set(tabParam, tab)),
+    [pushParams, tabParam]
+  );
+  const toProgress = useCallback(() => selectTab("progress"), [selectTab]);
   const viewerId = me.data?.id ?? null;
   const sits = useGoalStanding({
     goalId: id,
@@ -221,6 +278,7 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
       : "unread",
   });
   const closed = layout.state === "closed";
+  const { tabs, shown } = goalTabs({ home: home.state, closed, asked });
 
   const startGoalWork = async () => {
     try {
@@ -244,8 +302,35 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
     }
   };
 
+  // Its Home, set or changed from ⋯: once whether it has one is known, for a
+  // reader who may write in the goal's space.
+  const homeAct = goalHomeAct(home.state);
+  const homeWaits = homeControl.write.state.kind === "proposed";
+  const homeMenu =
+    homeAct &&
+    project.data &&
+    homeAccessOf(homeScope, homeControl.write) !== "read-only"
+      ? [
+          {
+            key: "home",
+            label: homeWaits
+              ? tHome("home.waiting.title")
+              : homeAct === "give"
+                ? t("goal.menu.giveHome")
+                : tHome("home.change"),
+            disabled: homeWaits,
+            run: homeControl.open,
+          },
+        ]
+      : [];
+
   // ⋯: the quieter moves, Reopen and the summary (never at rest on the page).
-  const menu: Array<{ key: string; label: string; run: () => void }> = [
+  const menu: Array<{
+    key: string;
+    label: string;
+    disabled?: boolean;
+    run: () => void;
+  }> = [
     ...(view.declare && layout.primary?.kind !== "declare"
       ? [
           {
@@ -269,8 +354,65 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
           },
         ]
       : []),
+    ...homeMenu,
     { key: "copy", label: t("goal.menu.copy"), run: () => void copySummary() },
   ];
+
+  const startButton = (
+    <Button
+      size="sm"
+      radius="md"
+      color="primary"
+      isLoading={startWork.isPending}
+      onPress={() => void startGoalWork()}
+    >
+      {t("goal.start")}
+    </Button>
+  );
+
+  /**
+   * The header's filled button. With tabs it is the page's one move whatever
+   * it is, above both; without, only Declare done sits here and the others
+   * stay in their section.
+   */
+  const headerAction = () => {
+    const primary = layout.primary;
+    if (view.declare && primary?.kind === "declare") {
+      return (
+        <Button
+          size="sm"
+          radius="md"
+          color="primary"
+          onPress={() => setDeclaring(true)}
+        >
+          {view.declare.label}
+        </Button>
+      );
+    }
+    if (!tabs || !primary) return undefined;
+    if (primary.kind === "start") return startButton;
+    if (primary.kind === "ask") {
+      const verb = resolveActionLabel(
+        ASK_VERB_KEY[primary.reason],
+        "imperative"
+      );
+      const about = ready?.work.needsYou.find(
+        (s) => s.id === primary.sessionId
+      )?.title;
+      return (
+        <Button
+          size="sm"
+          radius="md"
+          color="primary"
+          aria-label={about ? `${verb}: ${about}` : undefined}
+          onPress={() => openSession(primary.sessionId)}
+        >
+          {verb}
+        </Button>
+      );
+    }
+    return undefined;
+  };
 
   const section = (key: GoalSectionKey) => {
     switch (key) {
@@ -285,7 +427,12 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
         );
       case "needs-you":
         return (
-          <GoalNeedsYou key={key} sessions={sessions} onOpen={openSession} />
+          <GoalNeedsYou
+            key={key}
+            sessions={sessions}
+            onOpen={openSession}
+            quiet={tabs}
+          />
         );
       case "moving":
         return (
@@ -320,40 +467,37 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
             <p className="text-[12.5px] text-foreground/70">
               {t("goal.invite.body")}
             </p>
-            <Button
-              size="sm"
-              radius="md"
-              color="primary"
-              isLoading={startWork.isPending}
-              onPress={() => void startGoalWork()}
-            >
-              {t("goal.start")}
-            </Button>
+            {!tabs && startButton}
           </section>
         );
     }
   };
 
+  const tabStrip = tabs ? (
+    <SegmentedChoice<GoalTab>
+      ariaLabel={t("goal.tabs.aria")}
+      radio
+      active={shown === "home" ? "home" : "progress"}
+      onSelect={selectTab}
+      options={GOAL_TABS.map((key) => ({
+        key,
+        label: key === "home" ? tHome("home.tab") : t("goal.tab.progress"),
+      }))}
+    />
+  ) : null;
+  const onProgress = shown === "progress";
+
   return (
     <>
       {frame.object({
+        wide: true,
         header: {
           kind: "track",
           title: goal.name,
-          summary: header.purpose ?? undefined,
+          summary: (onProgress && header.purpose) || undefined,
           status: goalPill(header.status),
           breadcrumb: frame.breadcrumb?.(goal.name),
-          primaryAction:
-            view.declare && layout.primary?.kind === "declare" ? (
-              <Button
-                size="sm"
-                radius="md"
-                color="primary"
-                onPress={() => setDeclaring(true)}
-              >
-                {view.declare.label}
-              </Button>
-            ) : undefined,
+          primaryAction: headerAction(),
           overflow: (
             <Dropdown placement="bottom-end">
               <DropdownTrigger>
@@ -370,6 +514,7 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
               </DropdownTrigger>
               <DropdownMenu
                 aria-label={t("goal.menu.aria")}
+                disabledKeys={menu.filter((m) => m.disabled).map((m) => m.key)}
                 onAction={(key) => menu.find((m) => m.key === key)?.run()}
               >
                 {menu.map((m) => (
@@ -379,41 +524,45 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
             </Dropdown>
           ),
         },
-        facts: [
-          ...(projectName && projectId
-            ? [
-                {
-                  label: "Project",
-                  value: (
-                    <Link
-                      href={
-                        openIn({
-                          kind: "object",
-                          objectKind: "project",
-                          id: projectId,
-                        }).href
-                      }
-                      className="underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground"
-                    >
-                      {projectName}
-                    </Link>
-                  ),
-                },
-              ]
-            : []),
-          ...sits.facts,
-          ...(header.owner?.label
-            ? [{ label: header.owner.role, value: header.owner.name ?? "" }]
-            : []),
-          ...(header.judge?.label
-            ? [{ label: header.judge.role, value: header.judge.name ?? "" }]
-            : []),
-          ...(header.kind
-            ? [{ label: "Kind of work", value: header.kind.mark.label }]
-            : []),
-        ],
+        // The Home fills the page: the facts, the rail and Advanced are
+        // Progress's.
+        facts: !onProgress
+          ? undefined
+          : [
+              ...(projectName && projectId
+                ? [
+                    {
+                      label: "Project",
+                      value: (
+                        <Link
+                          href={
+                            openIn({
+                              kind: "object",
+                              objectKind: "project",
+                              id: projectId,
+                            }).href
+                          }
+                          className="underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground"
+                        >
+                          {projectName}
+                        </Link>
+                      ),
+                    },
+                  ]
+                : []),
+              ...sits.facts,
+              ...(header.owner?.label
+                ? [{ label: header.owner.role, value: header.owner.name ?? "" }]
+                : []),
+              ...(header.judge?.label
+                ? [{ label: header.judge.role, value: header.judge.name ?? "" }]
+                : []),
+              ...(header.kind
+                ? [{ label: "Kind of work", value: header.kind.mark.label }]
+                : []),
+            ],
         railLabel: t("goal.rail.aria"),
-        rail: (
+        rail: !onProgress ? undefined : (
           <>
             {header.marks.length > 0 && (
               <div className="flex flex-wrap gap-2">
@@ -443,17 +592,38 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
         ),
         children: (
           <div className="flex flex-col gap-6">
-            {layout.sections.map(section)}
+            {tabStrip}
+            {shown === "home" && !project.isLoading ? (
+              <GoalHome
+                scope={homeScope}
+                read={home}
+                control={homeControl}
+                onProgress={toProgress}
+              />
+            ) : shown !== "progress" ? (
+              // Whether it has a Home, or the space its Home reads in, is
+              // still being read.
+              <ResourceRowSkeleton count={3} />
+            ) : (
+              layout.sections.map(section)
+            )}
           </div>
         ),
-        advanced: {
-          ids: [
-            { label: "Goal id", value: goal.id },
-            { label: "Project id", value: goal.projectId },
-          ],
-          raw: goal,
-        },
+        advanced: !onProgress
+          ? undefined
+          : {
+              ids: [
+                { label: "Goal id", value: goal.id },
+                { label: "Project id", value: goal.projectId },
+              ],
+              raw: goal,
+            },
       })}
+      <HomePicker
+        scope={homeScope}
+        control={homeControl}
+        canPickView={canPickView}
+      />
       {view.declare && (
         <DeclareDone
           open={declaring}
@@ -485,6 +655,50 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
         />
       )}
     </>
+  );
+}
+
+// ── Home ────────────────────────────────────────────────────────────────────
+
+/**
+ * The goal's Home: the shared `ScopeHome`, read and chosen as a project's is.
+ * The header above it holds the page's one filled button, so nothing here is
+ * filled (`quiet`).
+ *
+ * A link of the Home to its OWN goal goes to Progress, never to the same Home
+ * again: a frame's link or open (`FrameOwnGoalProvider`), and a console link
+ * the Home itself draws (the click below).
+ */
+function GoalHome({
+  scope,
+  read,
+  control,
+  onProgress,
+}: {
+  scope: HomeScope;
+  read: HomeState;
+  control: HomeControl;
+  onProgress: () => void;
+}) {
+  const own = useMemo(
+    () => ({ goalId: scope.id, toProgress: onProgress }),
+    [scope.id, onProgress]
+  );
+  const onClickCapture = (event: MouseEvent) => {
+    if (!opensBesideOnClick(event)) return;
+    const link = (event.target as Element | null)?.closest?.("a[href]");
+    const href = link?.getAttribute("href");
+    if (!href || !isGoalPage(href, scope.id)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    onProgress();
+  };
+  return (
+    <div data-testid="goal-home" onClickCapture={onClickCapture}>
+      <FrameOwnGoalProvider value={own}>
+        <ScopeHome scope={scope} read={read} control={control} quiet />
+      </FrameOwnGoalProvider>
+    </div>
   );
 }
 
