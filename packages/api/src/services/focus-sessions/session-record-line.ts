@@ -52,7 +52,7 @@ async function readCreated(kind: "entity" | "document" | "view", id: string) {
     const [r] = await db
       .select({
         title: entities.title,
-        noun: entities.profileSlug,
+        noun: entities.type,
         createdAt: entities.createdAt,
       })
       .from(entities)
@@ -60,12 +60,18 @@ async function readCreated(kind: "entity" | "document" | "view", id: string) {
       .limit(1);
     return r;
   }
-  const table = kind === "document" ? documents : views;
-  const title = kind === "document" ? documents.title : views.name;
+  if (kind === "document") {
+    const [r] = await db
+      .select({ title: documents.title, createdAt: documents.createdAt })
+      .from(documents)
+      .where(eq(documents.id, id))
+      .limit(1);
+    return r && { ...r, noun: kind };
+  }
   const [r] = await db
-    .select({ title, createdAt: table.createdAt })
-    .from(table)
-    .where(eq(table.id, id))
+    .select({ title: views.name, createdAt: views.createdAt })
+    .from(views)
+    .where(eq(views.id, id))
     .limit(1);
   return r && { ...r, noun: kind };
 }
