@@ -29,6 +29,7 @@ import { loadRouteSuggestions } from "../../../services/routing/load-route-sugge
 import { captureStatusForReceiptState } from "../../../services/capture-agent/capture-receipt-state.js";
 import {
   CAPTURE_PLAN_KEYS,
+  captureInputKeyProblems,
   captureSkillStepProblems,
 } from "../../../services/capture-agent/capture-plan.js";
 import {
@@ -36,7 +37,9 @@ import {
   describeDegradedCapture,
 } from "../../../services/capture-agent/capture-degraded-guidance.js";
 import type { AiFailureClass } from "../../../utils/ai-failure.js";
+import { captureDryRunReply } from "../../../services/capture-agent/capture-dry-run-reply.js";
 import {
+  dryRunCaptureGraph,
   submitCaptureGraph,
   CaptureGraphValidationError,
 } from "../../../services/capture-agent/submit-capture-graph.js";
@@ -1668,6 +1671,9 @@ export function registerCaptureRoutes(app: HubHono): void {
    * Entities may CREATE (profileSlug + title/properties) or LINK an existing
    * entity (existingEntityId) so the graph mixes new + known without duplicates.
    * Relations reference entities by their `ref` (resolved to real ids on approve).
+   *
+   * `validate: true` is the dry run `synap_capture` runs: every validator, no
+   * write. 200 with `status: "valid" | "invalid"`; a malformed body stays a 400.
    */
   app.post("/capture/graph", async (c) => {
     if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
@@ -1711,6 +1717,8 @@ export function registerCaptureRoutes(app: HubHono): void {
         title?: string;
       }>;
       summary?: string;
+      /** Dry run: every validator runs, NOTHING is written. */
+      validate?: boolean;
     } | null;
 
     // Every plan step array (`CAPTURE_PLAN_KEYS`, the list `synap_capture`
@@ -1739,6 +1747,11 @@ export function registerCaptureRoutes(app: HubHono): void {
         400
       );
     }
+    // Refused, never read as "false": a caller that asked for a dry run must
+    // not file a real proposal.
+    if (body.validate !== undefined && typeof body.validate !== "boolean") {
+      return c.json({ error: "validate must be true or false" }, 400);
+    }
     if (!Array.isArray(body.entities)) body.entities = [];
     for (const [key, items] of Object.entries(planArrays)) {
       const bad = items.findIndex(
@@ -1749,11 +1762,23 @@ export function registerCaptureRoutes(app: HubHono): void {
       }
     }
     // A teaching skill needs its `slug` — the ONE authoring rule
-    // `synap_create_skill` applies — or nothing is filed.
-    const skillProblems = captureSkillStepProblems(planArrays.skills);
-    if (skillProblems.length > 0) {
+    // `synap_create_skill` applies — and every key sent must be one the
+    // operations builder reads (checked on the RAW items: it drops the rest).
+    const inputProblems = [
+      ...captureSkillStepProblems(planArrays.skills),
+      ...captureInputKeyProblems({
+        entities: body.entities,
+        relations: Array.isArray(body.relations) ? body.relations : [],
+        plan: planArrays,
+      }),
+    ];
+    if (inputProblems.length > 0) {
       return c.json(
-        { error: skillProblems.join("; "), problems: skillProblems },
+        {
+          ...(body.validate ? { status: "invalid", dryRun: true } : {}),
+          error: inputProblems.join("; "),
+          problems: inputProblems,
+        },
         400
       );
     }
@@ -1847,6 +1872,42 @@ export function registerCaptureRoutes(app: HubHono): void {
     const graphAgentUserId = c.get("agentUserId") as string | undefined;
     const graphActor = await resolveActorId(graphAgentUserId, userId);
     if ("error" in graphActor) return c.json({ error: graphActor.error }, 400);
+
+    // ── DRY RUN (`validate: true`) ─────────────────────────────────────────
+    // Before the raw source is staged and before the submit, both writes: the
+    // SAME dry run and the SAME answer as `synap_capture`.
+    if (body.validate) {
+      try {
+        const checked = await dryRunCaptureGraph(db, {
+          userId,
+          workspaceId: workspaceId ?? null,
+          entities: body.entities,
+          relations,
+          bindingCount: bindings.length,
+          ...(planStepCount > 0
+            ? {
+                plan: planArrays as unknown as NonNullable<
+                  Parameters<typeof dryRunCaptureGraph>[1]["plan"]
+                >,
+              }
+            : {}),
+        });
+        return c.json({
+          ...captureDryRunReply(checked),
+          scope: {
+            workspaceId: workspaceId ?? null,
+            projectId: body.projectId ?? null,
+            sessionId: body.sessionId ?? null,
+          },
+        });
+      } catch (err) {
+        logger.error({ err, userId }, "POST /capture/graph dry run failed");
+        return c.json(
+          { error: err instanceof Error ? err.message : "Unknown error" },
+          httpStatusForTrpcError(err)
+        );
+      }
+    }
 
     // The RAW door (Raycast and every hub-rest-client graph caller): the text /
     // url this graph was made from is staged as a capture source BEFORE the

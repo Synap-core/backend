@@ -377,7 +377,13 @@ describe("playbook definition round trip — grants.yaml Grant Process", () => {
       const { materializeCompositeGraph } =
         await import("../utils/materialize-composite.js");
       const gp = grantProcess((await grantsPackage()).playbooks);
-      const op = { ...gp, op: "create_playbook" as const, ref: "grant" };
+      // `grants` is the PACKAGE form's tool list; a plan step names `tools`.
+      const { grants: _packageOnly, ...definition } = gp;
+      const op = {
+        ...definition,
+        op: "create_playbook" as const,
+        ref: "grant",
+      };
       expect(
         validatePlanOperations([op] as never, { workspaceId: WS }),
         "plan lane validation"
