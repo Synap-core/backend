@@ -5870,11 +5870,12 @@
         "type": "object",
         "properties": {
           "viewId": { "type": ["string", "null"] },
+          "documentId": { "type": ["string", "null"] },
           "title": { "type": ["string", "null"] },
           "created": { "type": "boolean" },
           "place": { "$ref": "#/components/schemas/BoardPlace" }
         },
-        "required": ["viewId", "title", "created", "place"]
+        "required": ["viewId", "documentId", "title", "created", "place"]
       },
       "BoardResolveRequest": {
         "type": "object",
