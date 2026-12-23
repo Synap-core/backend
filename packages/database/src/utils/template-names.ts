@@ -562,7 +562,7 @@ export async function applyTemplateNames<T = undefined>(
         await writeStamp(tx, { what: c.what, rowId: c.rowId, name: c.to }, row);
         wrote.push(c);
       }
-      const owed = await opts.owe?.(tx, wrote);
+      const owed = await opts.owe?.(tx, wrote).catch(() => undefined);
       return { wrote, owed };
     })
   );
