@@ -6,6 +6,7 @@ import {
   pickTemplateItemRow,
   readFormerNames,
   sureFormerNames,
+  sureKeys,
   TEMPLATE_ITEMS_MAX,
   TEMPLATE_NAME_MAX,
   unreadFormerNames,
@@ -28,6 +29,42 @@ describe("readFormerNames", () => {
     expect(readFormerNames(Array(50).fill("CRM"))).toHaveLength(
       FORMER_NAMES_MAX
     );
+  });
+});
+
+describe("sureKeys", () => {
+  const item = (
+    name: string,
+    key: string | null,
+    ...formerNames: string[]
+  ) => ({
+    name,
+    key,
+    formerNames,
+  });
+  it("keeps a key only when no other item claims it, or any of the item's names", () => {
+    expect(
+      sureKeys([item("B", "b", "A"), item("D", "d", "C"), item("E", null)])
+    ).toEqual(["b", "d", null]);
+    // A chain: a row called B is really C.
+    expect(sureKeys([item("B", "b", "A"), item("C", "c", "b ")])).toEqual([
+      null,
+      null,
+    ]);
+    // A swap, a former name two items share, a key used twice.
+    expect(sureKeys([item("L", "l", "R"), item("R", "r", "L")])).toEqual([
+      null,
+      null,
+    ]);
+    expect(sureKeys([item("B", "b", "Old"), item("C", "c", "Old")])).toEqual([
+      null,
+      null,
+    ]);
+    expect(sureKeys([item("B", "k"), item("C", "k"), item("D", "d")])).toEqual([
+      null,
+      null,
+      "d",
+    ]);
   });
 });
 

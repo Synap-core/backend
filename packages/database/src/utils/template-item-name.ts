@@ -85,6 +85,38 @@ export function unreadFormerNames(
   return names.join(", ") + (unlisted > 0 ? ` and ${unlisted} more` : "");
 }
 
+type NamedItem = { name: string; formerNames: readonly string[] };
+
+/** How many items of the list each name leads to, now or as a former name. */
+function nameUses(items: readonly NamedItem[]): Map<string, number> {
+  const uses = new Map<string, number>();
+  for (const i of items)
+    for (const key of new Set([i.name, ...i.formerNames].map(templateNameKey)))
+      uses.set(key, (uses.get(key) ?? 0) + 1);
+  return uses;
+}
+
+/**
+ * Each item's key, or null when it could land on another item's row: a key two
+ * items claim, or an item one of whose names, its own included, another item
+ * claims (A to B while B becomes C: a row called B is really C). A key stays on
+ * its row for good, so an unsure one is not written.
+ */
+export function sureKeys(
+  items: ReadonlyArray<NamedItem & { key: string | null }>
+): Array<string | null> {
+  const uses = nameUses(items);
+  const keys = new Map<string, number>();
+  for (const { key } of items) if (key) keys.set(key, (keys.get(key) ?? 0) + 1);
+  return items.map((i) =>
+    i.key &&
+    keys.get(i.key) === 1 &&
+    [i.name, ...i.formerNames].every((n) => uses.get(templateNameKey(n)) === 1)
+      ? i.key
+      : null
+  );
+}
+
 /**
  * The former names that name ONE item of their list. A former name that is
  * also another item's name, or another item's former name (a chain A to B and
@@ -94,10 +126,7 @@ export function unreadFormerNames(
 export function sureFormerNames(
   items: ReadonlyArray<{ name: string; formerNames: readonly string[] }>
 ): string[][] {
-  const uses = new Map<string, number>();
-  for (const i of items)
-    for (const key of new Set([i.name, ...i.formerNames].map(templateNameKey)))
-      uses.set(key, (uses.get(key) ?? 0) + 1);
+  const uses = nameUses(items);
   return items.map((i) =>
     i.formerNames.filter((n) => uses.get(templateNameKey(n)) === 1)
   );
