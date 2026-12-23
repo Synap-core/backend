@@ -78,6 +78,8 @@ import {
   PALETTE_MAX_LIMIT,
   paletteSearchAnswer,
   spaceHealthAnswer,
+  RECENT_OPENED_KINDS,
+  RECENT_OPENED_MAX,
   podForecastsAnswer,
   podHealthAnswer,
   surfacesOfAnswer,
@@ -1694,6 +1696,24 @@ export async function runFrameReadOp(
       if (!isUuid(id)) throw badRequest(`"${op}" id is not a file's id.`);
       const { readFrameImage } = await import("./frame-room-reads.js");
       return readFrameImage(ctx, id);
+    }
+    // The command bar at rest (frame contract 58): the person's own reads,
+    // `frame-launcher-reads.ts` (their access rule is there).
+    case "attention.needsYouCount": {
+      const { readNeedsYouCount } = await import("./frame-launcher-reads.js");
+      return readNeedsYouCount(ctx);
+    }
+    case "resources.recentOpened": {
+      const { readRecentOpened } = await import("./frame-launcher-reads.js");
+      return readRecentOpened(ctx, {
+        limit: int(p.limit, 1, RECENT_OPENED_MAX),
+        kinds: listOfKnown(p.kinds, RECENT_OPENED_KINDS) as
+          Array<(typeof RECENT_OPENED_KINDS)[number]> | undefined,
+      });
+    }
+    case "launcher.get": {
+      const { readLauncher } = await import("./frame-launcher-reads.js");
+      return readLauncher(ctx);
     }
     default: {
       // Every op of the one table has a case: a new op fails the build here.

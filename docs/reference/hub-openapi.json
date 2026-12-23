@@ -1323,7 +1323,14 @@
                               }
                             },
                             "required": { "type": "boolean" },
-                            "help": { "type": "string" }
+                            "help": { "type": "string" },
+                            "initial": {
+                              "anyOf": [
+                                { "type": "string", "maxLength": 2000 },
+                                { "type": "number" },
+                                { "type": "boolean" }
+                              ]
+                            }
                           },
                           "required": ["key", "label", "type"]
                         },
@@ -1435,6 +1442,19 @@
                       "maxLength": 200
                     },
                     "maxItems": 7
+                  },
+                  "nextTime": {
+                    "type": "object",
+                    "properties": {
+                      "line": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "proposalId": { "type": "string", "format": "uuid" }
+                    },
+                    "required": ["line"],
+                    "additionalProperties": false
                   },
                   "lookedAt": {
                     "type": "array",
@@ -5806,6 +5826,52 @@
           "sourceMessageId": { "type": "string" }
         }
       },
+      "BoardPlacementByPlaceRequest": {
+        "allOf": [
+          { "$ref": "#/components/schemas/BoardPlacementRequest" },
+          {
+            "type": "object",
+            "properties": {
+              "place": { "$ref": "#/components/schemas/BoardPlace" }
+            },
+            "required": ["place"]
+          }
+        ]
+      },
+      "BoardPlace": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["pod", "space", "project", "junction"]
+          },
+          "workspaceId": { "type": "string" },
+          "projectId": { "type": "string" }
+        },
+        "required": ["kind"],
+        "description": "A place (`BoardPlace`, @synap-core/types/whiteboard): {kind:'pod'} (your own board, one per person), {kind:'space', workspaceId}, {kind:'project', projectId}, {kind:'junction', workspaceId, projectId} (a space within a project). Space, project and junction boards are shared with their members."
+      },
+      "BoardResolveReply": {
+        "type": "object",
+        "properties": {
+          "viewId": { "type": ["string", "null"] },
+          "title": { "type": ["string", "null"] },
+          "created": { "type": "boolean" },
+          "place": { "$ref": "#/components/schemas/BoardPlace" }
+        },
+        "required": ["viewId", "title", "created", "place"]
+      },
+      "BoardResolveRequest": {
+        "type": "object",
+        "properties": {
+          "place": { "$ref": "#/components/schemas/BoardPlace" },
+          "create": {
+            "type": "boolean",
+            "description": "Default true: make the board when the place has none. false: only look, write nothing (`viewId` null when there is none)."
+          }
+        },
+        "required": ["place"]
+      },
       "McpServer": {
         "type": "object",
         "properties": {
@@ -7405,6 +7471,36 @@
         },
         "required": ["sources", "unavailable"]
       },
+      "ConnectorSourceItems": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "entityId": { "type": "string" },
+                "title": { "type": "string" },
+                "url": { "type": ["string", "null"] },
+                "profileSlug": { "type": ["string", "null"] },
+                "relevanceScore": { "type": ["number", "null"] },
+                "at": { "type": "string" }
+              },
+              "required": [
+                "entityId",
+                "title",
+                "url",
+                "profileSlug",
+                "relevanceScore",
+                "at"
+              ]
+            }
+          },
+          "nextCursor": { "type": ["string", "null"] },
+          "readThrough": { "type": ["string", "null"] }
+        },
+        "required": ["items", "nextCursor", "readThrough"]
+      },
       "ConnectorConnectResult": {
         "type": "object",
         "properties": {
@@ -7859,7 +7955,14 @@
                               }
                             },
                             "required": { "type": "boolean" },
-                            "help": { "type": "string" }
+                            "help": { "type": "string" },
+                            "initial": {
+                              "anyOf": [
+                                { "type": "string", "maxLength": 2000 },
+                                { "type": "number" },
+                                { "type": "boolean" }
+                              ]
+                            }
                           },
                           "required": ["key", "label", "type"]
                         },
@@ -7971,6 +8074,19 @@
                       "maxLength": 200
                     },
                     "maxItems": 7
+                  },
+                  "nextTime": {
+                    "type": "object",
+                    "properties": {
+                      "line": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "proposalId": { "type": "string", "format": "uuid" }
+                    },
+                    "required": ["line"],
+                    "additionalProperties": false
                   },
                   "lookedAt": {
                     "type": "array",
@@ -8716,7 +8832,14 @@
                               }
                             },
                             "required": { "type": "boolean" },
-                            "help": { "type": "string" }
+                            "help": { "type": "string" },
+                            "initial": {
+                              "anyOf": [
+                                { "type": "string", "maxLength": 2000 },
+                                { "type": "number" },
+                                { "type": "boolean" }
+                              ]
+                            }
                           },
                           "required": ["key", "label", "type"]
                         },
@@ -8828,6 +8951,19 @@
                       "maxLength": 200
                     },
                     "maxItems": 7
+                  },
+                  "nextTime": {
+                    "type": "object",
+                    "properties": {
+                      "line": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "proposalId": { "type": "string", "format": "uuid" }
+                    },
+                    "required": ["line"],
+                    "additionalProperties": false
                   },
                   "lookedAt": {
                     "type": "array",
@@ -19027,6 +19163,147 @@
         }
       }
     },
+    "/media/transcribe": {
+      "get": {
+        "tags": ["Media"],
+        "summary": "Can speech be written down (dictation status)",
+        "description": "Requires hub-protocol.read and chat.stream. Not charged to the AI limit.",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "available": { "type": "boolean" },
+                    "model": { "type": ["string", "null"] },
+                    "provider": { "type": ["string", "null"] },
+                    "reason": { "type": "string" }
+                  },
+                  "required": ["available", "model", "provider"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing scope, or the grant lacks chat.stream (`code: GRANT_PERMISSION_MISSING`)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "Synap AI is not connected, or paused",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "502": {
+            "description": "The Intelligence Service or the provider failed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": ["Media"],
+        "summary": "Transcribe one recording (dictation)",
+        "description": "multipart/form-data: `file` (audio/*, at most 25 MB), `language?` (ISO-639-1). Stores nothing. Requires hub-protocol.read and chat.stream; takes one unit of the person's AI limit.",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Transcript",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "text": { "type": "string" },
+                    "language": { "type": "string" },
+                    "durationMs": { "type": "number" },
+                    "model": { "type": "string" },
+                    "provider": { "type": "string" }
+                  },
+                  "required": ["text", "model", "provider"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No `file` part",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing scope, or the grant lacks chat.stream (`code: GRANT_PERMISSION_MISSING`)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "Synap AI is not connected, or paused",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "413": {
+            "description": "Audio too large",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "415": {
+            "description": "Not audio",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "429": {
+            "description": "AI limit or budget reached",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "502": {
+            "description": "The Intelligence Service or the provider failed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "503": {
+            "description": "Transcription not configured",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/skills": {
       "post": {
         "tags": ["Skills"],
@@ -20843,7 +21120,7 @@
       "post": {
         "tags": ["Capabilities"],
         "summary": "Apply a capability template",
-        "description": "Instantiates a set of {vault secrets · tools · skills} from a config descriptor (inline `definition` or a seed `templateKey`) + `params`. `{{param}}` placeholders are interpolated; each tool/skill is created through the governed routers (proposal-gated — proposal ids are surfaced in `proposals`). Requires hub-protocol.write scope.",
+        "description": "Instantiates a set of {vault secrets · tools · skills} from a config descriptor (inline `definition` or a seed `templateKey`) + `params`. `{{param}}` placeholders are interpolated; each tool/skill is created through the governed routers (proposal-gated — proposal ids are surfaced in `proposals`). An agent's re-apply that changes what an approved skill says, runs or reaches is proposed (`status: \"proposed\"` and a `note` on that skill): the approved version stays in use until a person approves it. Requires hub-protocol.write scope.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -21689,7 +21966,19 @@
                                                     "required": {
                                                       "type": "boolean"
                                                     },
-                                                    "help": { "type": "string" }
+                                                    "help": {
+                                                      "type": "string"
+                                                    },
+                                                    "initial": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "string",
+                                                          "maxLength": 2000
+                                                        },
+                                                        { "type": "number" },
+                                                        { "type": "boolean" }
+                                                      ]
+                                                    }
                                                   },
                                                   "required": [
                                                     "key",
@@ -21819,6 +22108,22 @@
                                               "maxLength": 200
                                             },
                                             "maxItems": 7
+                                          },
+                                          "nextTime": {
+                                            "type": "object",
+                                            "properties": {
+                                              "line": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 200
+                                              },
+                                              "proposalId": {
+                                                "type": "string",
+                                                "format": "uuid"
+                                              }
+                                            },
+                                            "required": ["line"],
+                                            "additionalProperties": false
                                           },
                                           "lookedAt": {
                                             "type": "array",
@@ -22781,6 +23086,20 @@
                                                           },
                                                           "help": {
                                                             "type": "string"
+                                                          },
+                                                          "initial": {
+                                                            "anyOf": [
+                                                              {
+                                                                "type": "string",
+                                                                "maxLength": 2000
+                                                              },
+                                                              {
+                                                                "type": "number"
+                                                              },
+                                                              {
+                                                                "type": "boolean"
+                                                              }
+                                                            ]
                                                           }
                                                         },
                                                         "required": [
@@ -22918,6 +23237,22 @@
                                                     "maxLength": 200
                                                   },
                                                   "maxItems": 7
+                                                },
+                                                "nextTime": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "line": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 200
+                                                    },
+                                                    "proposalId": {
+                                                      "type": "string",
+                                                      "format": "uuid"
+                                                    }
+                                                  },
+                                                  "required": ["line"],
+                                                  "additionalProperties": false
                                                 },
                                                 "lookedAt": {
                                                   "type": "array",
@@ -24241,6 +24576,20 @@
                                                         },
                                                         "help": {
                                                           "type": "string"
+                                                        },
+                                                        "initial": {
+                                                          "anyOf": [
+                                                            {
+                                                              "type": "string",
+                                                              "maxLength": 2000
+                                                            },
+                                                            {
+                                                              "type": "number"
+                                                            },
+                                                            {
+                                                              "type": "boolean"
+                                                            }
+                                                          ]
                                                         }
                                                       },
                                                       "required": [
@@ -24378,6 +24727,22 @@
                                                   "maxLength": 200
                                                 },
                                                 "maxItems": 7
+                                              },
+                                              "nextTime": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "line": {
+                                                    "type": "string",
+                                                    "minLength": 1,
+                                                    "maxLength": 200
+                                                  },
+                                                  "proposalId": {
+                                                    "type": "string",
+                                                    "format": "uuid"
+                                                  }
+                                                },
+                                                "required": ["line"],
+                                                "additionalProperties": false
                                               },
                                               "lookedAt": {
                                                 "type": "array",
@@ -27663,7 +28028,19 @@
                                                     "required": {
                                                       "type": "boolean"
                                                     },
-                                                    "help": { "type": "string" }
+                                                    "help": {
+                                                      "type": "string"
+                                                    },
+                                                    "initial": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "string",
+                                                          "maxLength": 2000
+                                                        },
+                                                        { "type": "number" },
+                                                        { "type": "boolean" }
+                                                      ]
+                                                    }
                                                   },
                                                   "required": [
                                                     "key",
@@ -27793,6 +28170,22 @@
                                               "maxLength": 200
                                             },
                                             "maxItems": 7
+                                          },
+                                          "nextTime": {
+                                            "type": "object",
+                                            "properties": {
+                                              "line": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 200
+                                              },
+                                              "proposalId": {
+                                                "type": "string",
+                                                "format": "uuid"
+                                              }
+                                            },
+                                            "required": ["line"],
+                                            "additionalProperties": false
                                           },
                                           "lookedAt": {
                                             "type": "array",
@@ -28755,6 +29148,20 @@
                                                           },
                                                           "help": {
                                                             "type": "string"
+                                                          },
+                                                          "initial": {
+                                                            "anyOf": [
+                                                              {
+                                                                "type": "string",
+                                                                "maxLength": 2000
+                                                              },
+                                                              {
+                                                                "type": "number"
+                                                              },
+                                                              {
+                                                                "type": "boolean"
+                                                              }
+                                                            ]
                                                           }
                                                         },
                                                         "required": [
@@ -28892,6 +29299,22 @@
                                                     "maxLength": 200
                                                   },
                                                   "maxItems": 7
+                                                },
+                                                "nextTime": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "line": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 200
+                                                    },
+                                                    "proposalId": {
+                                                      "type": "string",
+                                                      "format": "uuid"
+                                                    }
+                                                  },
+                                                  "required": ["line"],
+                                                  "additionalProperties": false
                                                 },
                                                 "lookedAt": {
                                                   "type": "array",
@@ -30215,6 +30638,20 @@
                                                         },
                                                         "help": {
                                                           "type": "string"
+                                                        },
+                                                        "initial": {
+                                                          "anyOf": [
+                                                            {
+                                                              "type": "string",
+                                                              "maxLength": 2000
+                                                            },
+                                                            {
+                                                              "type": "number"
+                                                            },
+                                                            {
+                                                              "type": "boolean"
+                                                            }
+                                                          ]
                                                         }
                                                       },
                                                       "required": [
@@ -30352,6 +30789,22 @@
                                                   "maxLength": 200
                                                 },
                                                 "maxItems": 7
+                                              },
+                                              "nextTime": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "line": {
+                                                    "type": "string",
+                                                    "minLength": 1,
+                                                    "maxLength": 200
+                                                  },
+                                                  "proposalId": {
+                                                    "type": "string",
+                                                    "format": "uuid"
+                                                  }
+                                                },
+                                                "required": ["line"],
+                                                "additionalProperties": false
                                               },
                                               "lookedAt": {
                                                 "type": "array",
@@ -37078,7 +37531,17 @@
                                                 "required": {
                                                   "type": "boolean"
                                                 },
-                                                "help": { "type": "string" }
+                                                "help": { "type": "string" },
+                                                "initial": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string",
+                                                      "maxLength": 2000
+                                                    },
+                                                    { "type": "number" },
+                                                    { "type": "boolean" }
+                                                  ]
+                                                }
                                               },
                                               "required": [
                                                 "key",
@@ -37204,6 +37667,22 @@
                                           "maxLength": 200
                                         },
                                         "maxItems": 7
+                                      },
+                                      "nextTime": {
+                                        "type": "object",
+                                        "properties": {
+                                          "line": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 200
+                                          },
+                                          "proposalId": {
+                                            "type": "string",
+                                            "format": "uuid"
+                                          }
+                                        },
+                                        "required": ["line"],
+                                        "additionalProperties": false
                                       },
                                       "lookedAt": {
                                         "type": "array",
@@ -38423,7 +38902,17 @@
                                                 }
                                               },
                                               "required": { "type": "boolean" },
-                                              "help": { "type": "string" }
+                                              "help": { "type": "string" },
+                                              "initial": {
+                                                "anyOf": [
+                                                  {
+                                                    "type": "string",
+                                                    "maxLength": 2000
+                                                  },
+                                                  { "type": "number" },
+                                                  { "type": "boolean" }
+                                                ]
+                                              }
                                             },
                                             "required": ["key", "label", "type"]
                                           },
@@ -38545,6 +39034,22 @@
                                         "maxLength": 200
                                       },
                                       "maxItems": 7
+                                    },
+                                    "nextTime": {
+                                      "type": "object",
+                                      "properties": {
+                                        "line": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200
+                                        },
+                                        "proposalId": {
+                                          "type": "string",
+                                          "format": "uuid"
+                                        }
+                                      },
+                                      "required": ["line"],
+                                      "additionalProperties": false
                                     },
                                     "lookedAt": {
                                       "type": "array",
@@ -40018,7 +40523,7 @@
       "post": {
         "tags": ["Playbooks"],
         "summary": "Run a playbook",
-        "description": "Launches a playbook via its executor. Governed: an agent launch gets 202 `status: 'proposed'`. A playbook that depends on skills not enabled yet returns `status: 'blocked'` with `unenabledSkills` and `enableProposals` — nothing ran. While you already have a live run of the playbook on `subjectId` (or an agent's draft of it waiting for you), it returns `status: 'already_running'` with that run's `session`, its `run` (null for a draft) and a `reason` (`live_run` | `draft_awaiting_acceptance`) — nothing started; pass `startAnother: true` to start a second run. Same door as MCP synap_start_session with launch: true.",
+        "description": "Launches a playbook via its executor. Governed: an agent launch gets 202 `status: 'proposed'`. A playbook that depends on skills not enabled yet returns `status: 'blocked'` with `unenabledSkills` and `enableProposals` — nothing ran. While you already have a live run of the playbook on `subjectId`, or with no subject on the goal criteria `goalCriterionKeys` names (or an agent's draft of it waiting for you), it returns `status: 'already_running'` with that run's `session`, its `run` (null for a draft) and a `reason` (`live_run` | `draft_awaiting_acceptance`) — nothing started; pass `startAnother: true` to start a second run. Same door as MCP synap_start_session with launch: true.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -40438,7 +40943,7 @@
                   },
                   "startAnother": {
                     "type": "boolean",
-                    "description": "Start a second run even though one of this playbook is live on the subject. Without it, a live run (or an agent's draft of it waiting for you) comes back as status already_running with its session, and nothing starts."
+                    "description": "Start a second run even though one of this playbook is live on the subject, or with no subject on the same goal criteria. Without it, a live run (or an agent's draft of it waiting for you) comes back as status already_running with its session, and nothing starts."
                   }
                 }
               }
@@ -41361,7 +41866,7 @@
       "post": {
         "tags": ["Views"],
         "summary": "Place things on a whiteboard, or change what it holds",
-        "description": "The ONE governed place door (`placeOnBoard`, the same function as MCP `synap_place_on_board`). `resources` CREATES shapes: entity cards, live views, cells, html (an html-embed cell), urls (an iframe-embed cell), automations, and artboard decks (one artboard per slide). By default they appear at once; an agent's are marked `meta.pending` (with `meta.placedBy` / `meta.placedAt`) until the person keeps or rejects them on the board. `update` (position, size, props) and `remove` change shapes already there and are proposals by default. Written into the open board (every viewer sees it) or, when nobody has it open, into its saved file. Shape ids are fixed by `idempotencyKey` (else by the request), so a retry replaces what the first call placed. Needs edit access to the board; a board of another space than `workspaceId` is not found. A refusal is an error with a `reason`; a refused call wrote nothing to the board, and everything granted lands in one write.",
+        "description": "The ONE governed place door (`placeOnBoard`, the same function as MCP `synap_place_on_board`). `resources` CREATES shapes: entity cards, live views, cells, html (an html-embed cell), urls (an iframe-embed cell), automations, and artboard decks (one artboard per slide). By default they appear at once; an agent's are marked `meta.pending` (with `meta.placedBy` / `meta.placedAt`) until the person keeps or rejects them on the board. `update` (position, size, props) and `remove` change shapes already there and are proposals by default. Written into the open board (every viewer sees it) or, when nobody has it open, into its saved file. Shape ids are fixed by `idempotencyKey` (else by the request), so a retry replaces what the first call placed. Needs edit access to the board; a board of another space than `workspaceId` is not found. A body that also names a `place` is refused (400): a request names its board once (use `POST /whiteboards/placements` to name it by place). A refusal is an error with a `reason`; a refused call wrote nothing to the board, and everything granted lands in one write.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -41709,6 +42214,427 @@
                         "save_failed",
                         "materialize_failed",
                         "embed_refused"
+                      ]
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/whiteboards/placements": {
+      "post": {
+        "tags": ["Views"],
+        "summary": "Place things on the board of a place, made by the first placement",
+        "description": "The same governed place door as `POST /whiteboards/{viewId}/placements` (`placeOnBoard`, MCP `synap_place_on_board` with `place`), naming the board by its PLACE instead of its id: your pod, a space, a project, or a space within a project. A body that also names a `viewId` is refused (400): a request names its board once. When the place has no board yet, the first call that creates shapes makes it (an empty board is infrastructure; what goes on it is governed as usual: an agent's shapes stay pending until the person keeps them). A call that only updates or removes never makes one. Reading the place follows its own access: the space must be readable, the project visible, and a key reaches only the places its binding and grant name. The result's `viewId` is the board.",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BoardPlacementByPlaceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What was placed, changed or proposed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardPlacementResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": { "type": "string" },
+                    "reason": {
+                      "type": "string",
+                      "enum": [
+                        "not_found",
+                        "not_a_board",
+                        "not_initialized",
+                        "read_only",
+                        "wrong_workspace",
+                        "bad_request",
+                        "frame_not_found",
+                        "shape_not_found",
+                        "reference_not_found",
+                        "denied",
+                        "load_failed",
+                        "unavailable",
+                        "timeout",
+                        "unreadable",
+                        "save_failed",
+                        "materialize_failed",
+                        "embed_refused"
+                      ]
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing scope, read-only, denied, or the place is out of reach",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": { "type": "string" },
+                    "reason": {
+                      "type": "string",
+                      "enum": [
+                        "not_found",
+                        "not_a_board",
+                        "not_initialized",
+                        "read_only",
+                        "wrong_workspace",
+                        "bad_request",
+                        "frame_not_found",
+                        "shape_not_found",
+                        "reference_not_found",
+                        "denied",
+                        "load_failed",
+                        "unavailable",
+                        "timeout",
+                        "unreadable",
+                        "save_failed",
+                        "materialize_failed",
+                        "embed_refused"
+                      ]
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such place, or it has no board to change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": { "type": "string" },
+                    "reason": {
+                      "type": "string",
+                      "enum": [
+                        "not_found",
+                        "not_a_board",
+                        "not_initialized",
+                        "read_only",
+                        "wrong_workspace",
+                        "bad_request",
+                        "frame_not_found",
+                        "shape_not_found",
+                        "reference_not_found",
+                        "denied",
+                        "load_failed",
+                        "unavailable",
+                        "timeout",
+                        "unreadable",
+                        "save_failed",
+                        "materialize_failed",
+                        "embed_refused"
+                      ]
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": { "type": "string" },
+                    "reason": {
+                      "type": "string",
+                      "enum": [
+                        "not_found",
+                        "not_a_board",
+                        "not_initialized",
+                        "read_only",
+                        "wrong_workspace",
+                        "bad_request",
+                        "frame_not_found",
+                        "shape_not_found",
+                        "reference_not_found",
+                        "denied",
+                        "load_failed",
+                        "unavailable",
+                        "timeout",
+                        "unreadable",
+                        "save_failed",
+                        "materialize_failed",
+                        "embed_refused"
+                      ]
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": { "type": "string" },
+                    "reason": {
+                      "type": "string",
+                      "enum": [
+                        "not_found",
+                        "not_a_board",
+                        "not_initialized",
+                        "read_only",
+                        "wrong_workspace",
+                        "bad_request",
+                        "frame_not_found",
+                        "shape_not_found",
+                        "reference_not_found",
+                        "denied",
+                        "load_failed",
+                        "unavailable",
+                        "timeout",
+                        "unreadable",
+                        "save_failed",
+                        "materialize_failed",
+                        "embed_refused"
+                      ]
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The realtime server or storage did not answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": { "type": "string" },
+                    "reason": {
+                      "type": "string",
+                      "enum": [
+                        "not_found",
+                        "not_a_board",
+                        "not_initialized",
+                        "read_only",
+                        "wrong_workspace",
+                        "bad_request",
+                        "frame_not_found",
+                        "shape_not_found",
+                        "reference_not_found",
+                        "denied",
+                        "load_failed",
+                        "unavailable",
+                        "timeout",
+                        "unreadable",
+                        "save_failed",
+                        "materialize_failed",
+                        "embed_refused"
+                      ]
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The write took too long and may have landed: retry is safe",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": { "type": "string" },
+                    "reason": {
+                      "type": "string",
+                      "enum": [
+                        "not_found",
+                        "not_a_board",
+                        "not_initialized",
+                        "read_only",
+                        "wrong_workspace",
+                        "bad_request",
+                        "frame_not_found",
+                        "shape_not_found",
+                        "reference_not_found",
+                        "denied",
+                        "load_failed",
+                        "unavailable",
+                        "timeout",
+                        "unreadable",
+                        "save_failed",
+                        "materialize_failed",
+                        "embed_refused"
+                      ]
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/boards/resolve": {
+      "post": {
+        "tags": ["Views"],
+        "summary": "The board of a place: find it, or make it",
+        "description": "The ONE resolver of a place's board (`resolveBoardOfPlace`; tRPC `views.resolveScopedSurface` calls the same function). Places: your pod (your own board, one per person), a space, a project, or a space within a project (each shared with its members). `create` defaults to true: the board is made when the place has none (`created: true`). With `create: false` it only looks and writes nothing: `viewId` is null when the place has no board yet. The space must be readable and the project visible; a key bound to a space reaches only that space's places, and a key whose grant names spaces reaches no place outside them. A place's board is separate from its Home.",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/BoardResolveRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The board, or null",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/BoardResolveReply" }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": { "type": "string" },
+                    "reason": {
+                      "type": "string",
+                      "enum": [
+                        "forbidden",
+                        "not_found",
+                        "conflict",
+                        "bad_request"
+                      ]
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing scope, or the place is out of your reach",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": { "type": "string" },
+                    "reason": {
+                      "type": "string",
+                      "enum": [
+                        "forbidden",
+                        "not_found",
+                        "conflict",
+                        "bad_request"
+                      ]
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project, or not visible to you",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": { "type": "string" },
+                    "reason": {
+                      "type": "string",
+                      "enum": [
+                        "forbidden",
+                        "not_found",
+                        "conflict",
+                        "bad_request"
+                      ]
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The board exists but is not visible to you",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": { "type": "string" },
+                    "reason": {
+                      "type": "string",
+                      "enum": [
+                        "forbidden",
+                        "not_found",
+                        "conflict",
+                        "bad_request"
+                      ]
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": { "type": "string" },
+                    "reason": {
+                      "type": "string",
+                      "enum": [
+                        "forbidden",
+                        "not_found",
+                        "conflict",
+                        "bad_request"
                       ]
                     }
                   },
@@ -46553,6 +47479,98 @@
         }
       }
     },
+    "/connectors/sources/{sourceConfigId}/items": {
+      "get": {
+        "tags": ["Connectors"],
+        "summary": "What a source brought since you last read it (stateless: pass readThrough back as since)",
+        "parameters": [
+          {
+            "schema": { "type": "string" },
+            "required": true,
+            "name": "sourceConfigId",
+            "in": "path"
+          },
+          {
+            "schema": { "type": "string", "format": "date-time" },
+            "required": false,
+            "name": "since",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string", "minLength": 1, "maxLength": 200 },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "integer", "minimum": 1, "maximum": 100 },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Items newest first, a cursor and what was read through",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorSourceItems"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid cursor",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "Source not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict — a refusal the caller can act on",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "412": {
+            "description": "Precondition failed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Failed to read the source's items",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/connectors/connect": {
       "post": {
         "tags": ["Connectors"],
@@ -49246,7 +50264,17 @@
                                             }
                                           },
                                           "required": { "type": "boolean" },
-                                          "help": { "type": "string" }
+                                          "help": { "type": "string" },
+                                          "initial": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "maxLength": 2000
+                                              },
+                                              { "type": "number" },
+                                              { "type": "boolean" }
+                                            ]
+                                          }
                                         },
                                         "required": ["key", "label", "type"]
                                       },
@@ -49362,6 +50390,22 @@
                                     "maxLength": 200
                                   },
                                   "maxItems": 7
+                                },
+                                "nextTime": {
+                                  "type": "object",
+                                  "properties": {
+                                    "line": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "proposalId": {
+                                      "type": "string",
+                                      "format": "uuid"
+                                    }
+                                  },
+                                  "required": ["line"],
+                                  "additionalProperties": false
                                 },
                                 "lookedAt": {
                                   "type": "array",
@@ -51899,7 +52943,17 @@
                                             }
                                           },
                                           "required": { "type": "boolean" },
-                                          "help": { "type": "string" }
+                                          "help": { "type": "string" },
+                                          "initial": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "maxLength": 2000
+                                              },
+                                              { "type": "number" },
+                                              { "type": "boolean" }
+                                            ]
+                                          }
                                         },
                                         "required": ["key", "label", "type"]
                                       },
@@ -52015,6 +53069,22 @@
                                     "maxLength": 200
                                   },
                                   "maxItems": 7
+                                },
+                                "nextTime": {
+                                  "type": "object",
+                                  "properties": {
+                                    "line": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "proposalId": {
+                                      "type": "string",
+                                      "format": "uuid"
+                                    }
+                                  },
+                                  "required": ["line"],
+                                  "additionalProperties": false
                                 },
                                 "lookedAt": {
                                   "type": "array",
@@ -54154,7 +55224,17 @@
                                             }
                                           },
                                           "required": { "type": "boolean" },
-                                          "help": { "type": "string" }
+                                          "help": { "type": "string" },
+                                          "initial": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "maxLength": 2000
+                                              },
+                                              { "type": "number" },
+                                              { "type": "boolean" }
+                                            ]
+                                          }
                                         },
                                         "required": ["key", "label", "type"]
                                       },
@@ -54270,6 +55350,22 @@
                                     "maxLength": 200
                                   },
                                   "maxItems": 7
+                                },
+                                "nextTime": {
+                                  "type": "object",
+                                  "properties": {
+                                    "line": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "proposalId": {
+                                      "type": "string",
+                                      "format": "uuid"
+                                    }
+                                  },
+                                  "required": ["line"],
+                                  "additionalProperties": false
                                 },
                                 "lookedAt": {
                                   "type": "array",
@@ -56807,7 +57903,17 @@
                                             }
                                           },
                                           "required": { "type": "boolean" },
-                                          "help": { "type": "string" }
+                                          "help": { "type": "string" },
+                                          "initial": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "maxLength": 2000
+                                              },
+                                              { "type": "number" },
+                                              { "type": "boolean" }
+                                            ]
+                                          }
                                         },
                                         "required": ["key", "label", "type"]
                                       },
@@ -56923,6 +58029,22 @@
                                     "maxLength": 200
                                   },
                                   "maxItems": 7
+                                },
+                                "nextTime": {
+                                  "type": "object",
+                                  "properties": {
+                                    "line": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "proposalId": {
+                                      "type": "string",
+                                      "format": "uuid"
+                                    }
+                                  },
+                                  "required": ["line"],
+                                  "additionalProperties": false
                                 },
                                 "lookedAt": {
                                   "type": "array",
@@ -58450,7 +59572,14 @@
                                       }
                                     },
                                     "required": { "type": "boolean" },
-                                    "help": { "type": "string" }
+                                    "help": { "type": "string" },
+                                    "initial": {
+                                      "anyOf": [
+                                        { "type": "string", "maxLength": 2000 },
+                                        { "type": "number" },
+                                        { "type": "boolean" }
+                                      ]
+                                    }
                                   },
                                   "required": ["key", "label", "type"]
                                 },
@@ -58566,6 +59695,22 @@
                               "maxLength": 200
                             },
                             "maxItems": 7
+                          },
+                          "nextTime": {
+                            "type": "object",
+                            "properties": {
+                              "line": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "proposalId": {
+                                "type": "string",
+                                "format": "uuid"
+                              }
+                            },
+                            "required": ["line"],
+                            "additionalProperties": false
                           },
                           "lookedAt": {
                             "type": "array",
@@ -65883,7 +67028,7 @@
       "patch": {
         "tags": ["Rules"],
         "summary": "Edit a rule (governed)",
-        "description": "Governed full-shape edit — the same door `skills.updateRule` calls. Send the rule as it should be stored: `intent` and `scope` are required and REPLACE the stored ones; `expiresAt` / `sentence` are three-state (a value sets, `null` clears, absent keeps the stored one); `draft: false` (the default) activates a draft by recompiling it. A `{status:\"proposed\", proposalId}` body is a SUCCESS (HTTP 200) — an agent's edit is queued for review and nothing changes until a person approves it. A rule the caller cannot see is a 404. `{status:\"denied\"}` (with `failure.clause` when the compiler refused) is a 403.",
+        "description": "Governed full-shape edit — the same door `skills.updateRule` calls. Send the rule as it should be stored: `intent` and `scope` are required and REPLACE the stored ones; `expiresAt` / `sentence` are three-state (a value sets, `null` clears, absent keeps the stored one); `draft: false` (the default) activates a draft by recompiling it. A `{status:\"proposed\", proposalId}` body is a SUCCESS (HTTP 200) — an agent's edit is queued for review and the approved version stays in use until a person approves it. A rule the caller cannot see is a 404. `{status:\"denied\"}` (with `failure.clause` when the compiler refused) is a 403.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -66125,7 +67270,8 @@
                       "properties": {
                         "status": { "type": "string", "enum": ["proposed"] },
                         "proposalId": { "type": "string" },
-                        "scopeNote": { "type": "string" }
+                        "scopeNote": { "type": "string" },
+                        "note": { "type": "string" }
                       },
                       "required": ["status", "proposalId"]
                     }

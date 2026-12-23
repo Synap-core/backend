@@ -33,8 +33,12 @@ import {
   type AccessReadingLike,
 } from "../../../_lib/access/access-view";
 import { AccessLevelMark, alarmsOnFull } from "../../../_lib/access/level-mark";
-import { WHO_CAN_CATALOGS } from "./copy";
-import { cellView, holderHref, type AccessGridRow } from "./who-can-model";
+import { WHO_CAN_CATALOGS } from "../../components/access-grid/copy";
+import {
+  cellView,
+  holderHref,
+  type AccessGridRow,
+} from "../../components/access-grid/who-can-model";
 import { SourceDoor } from "../../../_lib/access/source-door";
 
 export interface WhyTarget {

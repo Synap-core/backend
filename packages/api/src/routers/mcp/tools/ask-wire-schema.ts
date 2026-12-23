@@ -33,10 +33,16 @@ export const ASK_WIRE_DESCRIPTION =
   "confirm {prompt, yes?, no?} | choose {options 1-8, at most one recommended} | " +
   "form {form:{fields}} | act {steps, url?} | provide {provide:{kind: connection|file|secret}}.";
 
+/** An act's `nextTime`, taught where every ask door advertises it. */
+export const ASK_NEXT_TIME_WIRE =
+  "act: how to automate it: {line, proposalId?}";
+
 export const ASK_INPUT = z
   .looseObject({
     mode: z.enum(["confirm", "choose", "form", "act", "provide"]),
-    prompt: z.string().optional().describe("confirm: the question"),
+    // `prompt`, `url`, `steps`: ASK_WIRE_DESCRIPTION says which mode takes
+    // them (the token ratchet: a tool definition never grows).
+    prompt: z.string().optional(),
     yes: OBJ.optional().describe(
       "confirm: {label?, description?, recommended?}"
     ),
@@ -53,14 +59,13 @@ export const ASK_INPUT = z
     presentation: z
       .enum(ASK_CHOOSE_PRESENTATIONS)
       .optional()
-      .describe(
-        "choose: 'recommendation' leads with the one recommended option"
-      ),
+      .describe("choose: lead with the recommended one"),
     form: OBJ.optional().describe(
       "form: {fields:[{key,label,type}], title?, note?}"
     ),
-    url: z.string().optional().describe("act: link"),
-    steps: z.array(z.string()).optional().describe("act: up to 7"),
+    url: z.string().optional(),
+    steps: z.array(z.string()).optional(),
+    nextTime: OBJ.optional().describe(ASK_NEXT_TIME_WIRE),
     provide: OBJ.optional().describe(
       "provide: {kind:'connection',service} | {kind:'file',accept?} | {kind:'secret',name}"
     ),

@@ -486,6 +486,10 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // trigger (rate-limited) and the pod's own sweep of what it acts on.
       // Only reactors that opt in hear an observation (plan c9b5b7ac D5a).
       api.registerObservationReactors();
+      // A stored code-host delivery (`inbound_deliveries`, source
+      // `github-app`) is acted on from its row by this handler, in the door's
+      // inline attempt and in the sweeper's retries, whichever process runs it.
+      api.registerCodeHostDeliveryHandler();
       // The reactors @synap/jobs owns: they only enqueue (the worker runs
       // their jobs), and they must see the moves the API makes. Last, as
       // when the pg-boss workers starter registered them, so `all` keeps its
@@ -844,7 +848,7 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/workers/prompt-quality-cron.js");
         const { registerSessionRecapRunner } =
           await import("@synap/jobs/workers/session-recap.js");
-        const { registerNeedsYouProjector } =
+        const { registerNeedsYouProjector, registerNeedsYouShadowTick } =
           await import("@synap/jobs/workers/needs-you-projection.js");
         const { registerSignalRouter } =
           await import("@synap/jobs/utils/proactive-post.js");
@@ -1011,6 +1015,10 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // pod-care card runs the fix the pod owner picked.
         registerReactionEffect(api.askReactionEffect);
         registerReactionEffect(api.routeAnswerReactionEffect);
+        // One card per cause (`builtin:ended-ask-settles-merged`,
+        // `builtin:ended-session-frees-merged`): the asks merged into one
+        // that ended are settled by it, or the next one becomes the card.
+        registerReactionEffect(api.settleMergedAsksReactionEffect);
         // The words of the notices built-in rules send (R5d): a session that
         // ENDED with required criteria still unmet is news its owner is told
         // once, on the phone (`builtin:ended-with-criteria-unmet-told`). The
@@ -1170,6 +1178,7 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         );
         registerSessionRecapRunner((input) => api.runSessionRecap(input));
         registerNeedsYouProjector((fact) => api.projectNeedsYouFact(fact));
+        registerNeedsYouShadowTick(() => api.runNeedsYouShadowTick());
         registerSignalRouter((input) => api.routeSignal(input));
         // The 2-minute IS health cron used to only log a degraded verdict.
         // It now nudges the operator through the SAME connector-health door

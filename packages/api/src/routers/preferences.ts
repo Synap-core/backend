@@ -53,19 +53,23 @@ const SAVED_LINKS_PAGE = 1000;
  * is no more: a tool past a window is never silently left out.
  */
 async function readAllSavedLinks(ctx: Context) {
-  const entities = entitiesRouter.createCaller(ctx);
   const rows = [];
   for (let offset = 0; ; offset += SAVED_LINKS_PAGE) {
-    const page = await entities.list({
-      profileSlug: "bookmark",
-      includeDescendants: true,
-      workspaceId: null,
-      limit: SAVED_LINKS_PAGE,
-      offset,
-    });
+    const page = await readSavedLinksPage(ctx, offset);
     rows.push(...page.items);
     if (!page.pagination.hasMore) return rows;
   }
+}
+
+/** One page of the websites arm: the launcher's bounded read uses one. */
+export function readSavedLinksPage(ctx: Context, offset: number) {
+  return entitiesRouter.createCaller(ctx).list({
+    profileSlug: "bookmark",
+    includeDescendants: true,
+    workspaceId: null,
+    limit: SAVED_LINKS_PAGE,
+    offset,
+  });
 }
 
 /**

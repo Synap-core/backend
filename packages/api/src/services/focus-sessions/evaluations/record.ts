@@ -55,6 +55,7 @@ import {
 import {
   CRITERION_SLOT_KIND,
   computeSessionVerdict,
+  isTerminalSessionStatus,
   latestEvaluationPerCriterion,
   resolveSessionTitle,
   type EvaluationVerdict,
@@ -106,6 +107,18 @@ export function isClippedUnmeasured(
   );
 }
 
+/** A judge grade given late to an old run (`BACKFILL_GRADE_EVIDENCE`, `@synap/jobs`). */
+function isBackfillGrade(row: {
+  evaluatorKind: string;
+  evidence?: unknown;
+}): boolean {
+  return (
+    row.evaluatorKind === "judge" &&
+    (row.evidence as { backfill?: unknown } | null | undefined)?.backfill ===
+      true
+  );
+}
+
 /**
  * THE rule for how far a criterion's non-human checks have gone, read by the
  * write door (refusal and `exhausted`), `pendingCriteria` (whose move it is,
@@ -115,7 +128,8 @@ export function isClippedUnmeasured(
  * `spentAt` = the rows of the bound reached (the counted checks for
  * `attempts`, the clipped verdicts for `clipped`), never the two added: a
  * clipped verdict is not a failed check, so "checked N times and still not
- * passing" counts only the counted ones.
+ * passing" counts only the counted ones. A grade given late to an old run
+ * counts for neither: nobody was working on the criterion.
  */
 export function criterionAttempts(
   rows: ReadonlyArray<
@@ -130,7 +144,7 @@ export function criterionAttempts(
   let attempts = 0;
   let clipped = 0;
   for (const r of rows) {
-    if (r.evaluatorKind === "human") continue;
+    if (r.evaluatorKind === "human" || isBackfillGrade(r)) continue;
     if (isClippedUnmeasured(r)) clipped++;
     else attempts++;
   }
@@ -269,6 +283,23 @@ export async function recordSessionEvaluation(
       )
       .for("update");
     if (!session) return { status: "not_found" as const };
+    // An old run's late grade is read again under the row lock, after the
+    // judge answered. Meanwhile the session may have joined a goal (a pass
+    // there asks the goal's judge) or been continued (a pass could advance its
+    // live step).
+    if (isBackfillGrade(params)) {
+      const moved = session.trackId
+        ? "is in a goal now"
+        : !isTerminalSessionStatus(session.status)
+          ? "was continued"
+          : null;
+      if (moved) {
+        return {
+          status: "refused" as const,
+          reason: `This session ${moved}: an old run is not graded there.`,
+        };
+      }
+    }
 
     const criterion = readCriteria(session.criteria).find(
       (c) => c.key === criterionKey

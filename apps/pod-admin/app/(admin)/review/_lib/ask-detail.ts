@@ -22,6 +22,7 @@
 import {
   ASK_COPY,
   actView,
+  askNextTimeView,
   answerProvenanceMark,
   askCardSlotOf,
   askCardView,
@@ -40,6 +41,7 @@ import {
   type AskCause,
   type AskAnswerValue,
   type AskLookedAtKind,
+  type AskNextTimeView,
   type AskProvideKind,
   type AskProvideRef,
   type DynamicFormField,
@@ -200,6 +202,8 @@ export interface FormFieldView {
   min: number | null;
   max: number | null;
   pattern: string | null;
+  /** The value it opens with (`DynamicFormField.initial`). */
+  initial?: string | boolean;
 }
 
 export type AskControlView =
@@ -223,7 +227,13 @@ export type AskControlView =
       note: string | null;
       fields: FormFieldView[];
     }
-  | { mode: "act"; url: string | null; steps: string[] }
+  | {
+      mode: "act";
+      url: string | null;
+      steps: string[];
+      /** How it could be automated next time, when the agent said. */
+      nextTime?: AskNextTimeView;
+    }
   | {
       mode: "provide";
       kind: AskProvideKind;
@@ -288,6 +298,12 @@ function fieldView(f: DynamicFormField): FormFieldView {
     min: f.constraints?.min ?? null,
     max: f.constraints?.max ?? null,
     pattern: f.constraints?.pattern ?? null,
+    ...(f.initial === undefined
+      ? {}
+      : {
+          initial:
+            control === "switch" ? f.initial === true : String(f.initial),
+        }),
   };
 }
 
@@ -341,7 +357,13 @@ function controlOf(ask: Ask | null, card: AskCardView): AskControlView {
       };
     case "act": {
       const act = actView(ask);
-      return { mode: "act", url: act?.url ?? null, steps: act?.steps ?? [] };
+      const nextTime = askNextTimeView(ask);
+      return {
+        mode: "act",
+        url: act?.url ?? null,
+        steps: act?.steps ?? [],
+        ...(nextTime ? { nextTime } : {}),
+      };
     }
     case "provide":
       return {
@@ -390,10 +412,13 @@ export function askView(slot: AskSlot, now: number = Date.now()): AskView {
 /** What the form holds while it is being filled. */
 export type FormDraft = Record<string, string | boolean>;
 
-/** Every field at its empty value (a switch starts off). */
+/** Every field at the value it opens with, else empty (a switch starts off). */
 export function initialFormDraft(fields: readonly FormFieldView[]): FormDraft {
   return Object.fromEntries(
-    fields.map((f) => [f.key, f.control === "switch" ? false : ""])
+    fields.map((f) => [
+      f.key,
+      f.initial ?? (f.control === "switch" ? false : ""),
+    ])
   );
 }
 
