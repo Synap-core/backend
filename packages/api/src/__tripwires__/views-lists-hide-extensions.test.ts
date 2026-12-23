@@ -47,9 +47,13 @@ interface Reader {
 const READERS: Record<string, Reader> = {
   // ── Lists a person or an agent browses ───────────────────────────────────
   "packages/api/src/routers/views.ts": {
-    reads: 5,
+    reads: 4,
     lists: 1,
-    why: "views.list; the others find a view by its identity on create, the Home (two) and a lens's canonical board",
+    why: "views.list; the others find a view by its identity on create and the Home (two)",
+  },
+  "packages/api/src/services/whiteboards/scoped-board.ts": {
+    reads: 1,
+    why: "the canonical board of a place, by the place's own predicate (a hidden board is still the place's one board: making a twin would hit the unique index)",
   },
   "packages/api/src/routers/views-admin-list.ts": {
     reads: 3,
@@ -75,6 +79,11 @@ const READERS: Record<string, Reader> = {
     reads: 2,
     lists: 1,
     why: "the views anchored to a thing; the other names surfaces by id",
+  },
+  "packages/api/src/services/surfaces/frame-launcher-reads.ts": {
+    reads: 1,
+    lists: 1,
+    why: "the command bar's Recent: the views the person opened",
   },
   // ── The helper and the switch ────────────────────────────────────────────
   "packages/api/src/services/extensions/hidden.ts": {

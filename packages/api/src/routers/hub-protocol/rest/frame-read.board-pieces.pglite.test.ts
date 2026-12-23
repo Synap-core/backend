@@ -1,5 +1,5 @@
 /**
- * What a board places, read through the frame read door (frame contract 58):
+ * What a board places, read through the frame read door (frame contract 59):
  * `cellInstances.get` (one placed cell) and `page.read` (one read of an HTML
  * page the board draws, answered AS that page). Driven through the REAL Hub
  * route, the REAL `frameRead` and the REAL procedures, on PGlite.

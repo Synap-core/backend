@@ -469,7 +469,14 @@
  *      vocabulary is the command bar's 52, moved to one shared file. A bundle
  *      that declares `dictate` needs 57: an older host does not know the op
  *      and never answers, so it holds the bundle. (Renumbered from 55: main took 55 for the view narrow, #2471 takes 56.)
- *  58  what a board places draws inside it: the reads `cellInstances.get`
+ *  58  the command bar at rest (`read-ops.ts`): the person's own reads
+ *      `attention.needsYouCount`, `resources.recentOpened` (`limit`, `kinds`)
+ *      and `launcher.get`. The last two are Synap-only
+ *      (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`). A bundle that reads one needs 58;
+ *      a pod on 57 or less refuses it, so it holds the bundle. (Planned as
+ *      56, but 57 landed first: a pod on 57 lacks these reads, so 56 stays
+ *      unused.)
+ *  59  what a board places draws inside it: the reads `cellInstances.get`
  *      (`id`: one placed cell on the viewer's floor, `cellInstanceAnswer`)
  *      and `page.read` (`documentId`, `op`, `params` as JSON: one read of an
  *      HTML page the frame draws, answered by the frame read door AS that
@@ -478,7 +485,7 @@
  *      (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`). `documents.get` hands over a
  *      whole page (`CELL_FRAME_MAX_BYTES`), and an answer past its cap is
  *      typed `ANSWER_TOO_LARGE` (`CELL_BRIDGE_ERROR_CODES`). A bundle that reads either needs
- *      58; an older pod refuses them, so it holds the bundle. (Renumbered
- *      from 57: the microphone took it first.)
+ *      59; an older pod refuses them, so it holds the bundle. (Renumbered
+ *      from 57, then 58: the microphone and the command bar took them.)
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 58;
+export const CELL_BRIDGE_CONTRACT_VERSION = 59;

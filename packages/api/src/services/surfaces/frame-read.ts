@@ -155,7 +155,7 @@
  *      or with no lens (403 `FRAME_SPACE_FORBIDDEN`). Its declared reads,
  *      the budget, the log and every op's own floor are as for any frame.
  *
- *  17. A PAGE ON A BOARD (`page.read`, frame contract 58): a Synap frame asks
+ *  17. A PAGE ON A BOARD (`page.read`, frame contract 59): a Synap frame asks
  *      one read AS an html page it draws. The outer call is judged as any
  *      frame's (Synap-only, declared) and hands over to {@link readAsPage}:
  *      the page's own floor, declaration, space and log. Two rules of its

@@ -32,6 +32,7 @@ import {
   CELL_BRIDGE_PROJECT_SPACE_OPS,
   CELL_BRIDGE_READ_OPS,
   CELL_BRIDGE_WRITE_OPS,
+  isCellBridgeSynapOnlyReadOp,
   FRAME_CONTEXT_RESULT_TYPE,
   FRAME_OPEN_KINDS,
   FRAME_OPEN_SLUG_KINDS,
@@ -154,7 +155,9 @@ import {
  * 57 adds a microphone for any module frame (`dictation`: the three
  * messages, the actions, states, reasons and the text's limit, and the live
  * op `dictate`, which `live` already carries).
- * 58 adds what a board places: the reads `cellInstances.get` and `page.read`,
+ * 58 adds the reads of the command bar at rest (`attention.needsYouCount`,
+ * `resources.recentOpened`, `launcher.get`).
+ * 59 adds what a board places: the reads `cellInstances.get` and `page.read`,
  * and the error code `ANSWER_TOO_LARGE`.
  */
 const RECORDED_SHAPES: Record<number, string> = {
@@ -213,8 +216,10 @@ const RECORDED_SHAPES: Record<number, string> = {
   55: "35ffcbcd2b6a053e174a1293e0ac4b51fc92ca703ae6a2009326138b16c854b0",
   // 57: recorded from CI's run of this test on 7aaa61b2 (the Mac runs no tests).
   57: "a0bc716625dd153b9c0b37ba74078664990c870b14e10025140556fbd8353438",
-  // 58: computed from this file's own shape on the Mac; the devbox run checks it.
-  58: "d675028015fa8b5c329c2f791e8516dac169ce709d96e53a364fe6c89be88d01",
+  // 58: the test's own shape code run with tsx on the merge (the Mac runs no tests).
+  58: "28b16290b6214e4ab7f48db8df6f818d3800cbc32c37e02bd2d05dfcad1f9b1e",
+  // 59: computed from this file's own shape on the Mac; the devbox run checks it.
+  59: "ac9d3506b903eb0051624d445322665ca1a2e475a930a0c7df3cedbe66a05d3b",
 };
 
 describe("the frame contract's version", () => {
@@ -325,8 +330,8 @@ describe("the frame contract's version", () => {
     expect(CELL_FRAME_PROPOSED_DECISIONS).toEqual(["accept", "reject"]);
   });
 
-  it("is at least 58 from what a board places on (one placed cell, a page's own reads)", () => {
-    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(58);
+  it("is at least 59 from what a board places on (one placed cell, a page's own reads)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(59);
     expect(CELL_BRIDGE_READ_OPS["cellInstances.get"]).toEqual(["id"]);
     expect(CELL_BRIDGE_READ_OPS["page.read"]).toEqual([
       "documentId",
@@ -373,7 +378,7 @@ describe("the frame contract's version", () => {
       "FORBIDDEN",
       "BAD_REQUEST",
       "FRAME_READ_UNDECLARED",
-      // Frame contract 58.
+      // Frame contract 59.
       "ANSWER_TOO_LARGE",
     ]);
   });
@@ -575,5 +580,19 @@ describe("the frame contract at 57", () => {
       "synap:dictated",
     ]);
     expect(declaresFrameDictation([{ op: "dictate" }])).toBe(true);
+  });
+});
+
+describe("the frame contract at 58", () => {
+  it("is at least 58 from the command bar at rest on (the person's three reads; what they opened and pinned is Synap-only)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(58);
+    expect(CELL_BRIDGE_READ_OPS["attention.needsYouCount"]).toEqual([]);
+    expect(CELL_BRIDGE_READ_OPS["resources.recentOpened"]).toEqual([
+      "limit",
+      "kinds",
+    ]);
+    expect(CELL_BRIDGE_READ_OPS["launcher.get"]).toEqual([]);
+    expect(isCellBridgeSynapOnlyReadOp("resources.recentOpened")).toBe(true);
+    expect(isCellBridgeSynapOnlyReadOp("launcher.get")).toBe(true);
   });
 });

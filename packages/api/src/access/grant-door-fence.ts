@@ -1453,6 +1453,9 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   // the gate is the verb that lets an app use it, `chat.stream` (an app that
   // may not run a turn has no use for the list), as POST /chat/stream.
   [/^\/ai-providers\/available\/?$/, NARROWED("chat", [], "stream")],
+  // Dictation status (rest/media-transcribe.ts): no pod content; whether an
+  // app that may spend the person's AI can record. The POST's gate.
+  [/^\/media\/transcribe\/?$/, NARROWED("chat", [], "stream")],
   // GET /chat/turns/:turnId/events (the replay of an app's durable turn): the
   // turn is found through the grant's person and refused when its workspace is
   // beyond `chat.stream` (`findAppTurn`, rest/chat.ts), so the verb that lets an
@@ -1473,6 +1476,15 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   // `/connectors/broker-diagnostics` (pod admin only) and
   // `/connectors/connections/:provider` stay unclassified: they are not the
   // health read.
+  // GET /connectors/sources/:id/items (Sources S6b): what one feed source
+  // brought. Three reads, each through the access layer's grant-aware
+  // predicate: the source (`source`), the arrival events of its subscriptions
+  // (`event`) and the records they made (`entity`). The subscription ids are
+  // read by the source's id once it is visible. A key bounded on any of the
+  // three could not see every row the route returns by the same rule, so it is
+  // declared READS: a fenced key passes only when one scope reads all three
+  // unnarrowed.
+  [route("/connectors/sources/:id/items"), READS("source", "event", "entity")],
   [/^\/connectors\/sync-status\/?$/, PERSON("tool")],
   [/^\/connectors\/providers\/?$/, PERSON("tool")],
   // Which agents the person has (id, name, agent type, presence; never a
@@ -1939,6 +1951,9 @@ export const GRANT_REST_POST_READS: ReadonlyArray<
   // `readableFileEntity`) and that entity's owner-locked document, then calls
   // the transcription provider (rate class `ai_interactive`).
   [route("/files/:id/transcribe"), SEAMED],
+  // Dictation (rest/media-transcribe.ts): reads and stores no pod object, so
+  // no read grant could bound the spend: `chat.stream`, as an app's chat turn.
+  [/^\/media\/transcribe\/?$/, NARROWED("chat", [], "stream")],
   [/^\/memory\/search\/?$/, MEMORY_RECALL],
   // THE frame read door (`frameRead`, services/surfaces/frame-read.ts): writes
   // no pod data (its own `frame_read_log` line only). It runs one frame read
