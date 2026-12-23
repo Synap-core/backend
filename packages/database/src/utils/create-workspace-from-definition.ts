@@ -15,6 +15,8 @@ import { EventRepository } from "../repositories/event-repository.js";
 import { WorkspaceRepository } from "../repositories/workspace-repository.js";
 import { WorkspaceMemberRepository } from "../repositories/workspace-member-repository.js";
 import { templateStateSettings, writeTemplateState } from "./template-state.js";
+import { VIEW_NAME_STAMP_KEY } from "./template-item-name.js";
+import { kindNameStamps } from "./template-names.js";
 import {
   ProfileRepository,
   declaredProfilePresentation,
@@ -925,6 +927,16 @@ export async function createWorkspaceFromDefinition(
               slug: packageSlug ?? null,
               state: "building",
               completedSteps: [],
+              // Named by its template (not by the person installing it).
+              ...(packageSlug &&
+              definition.workspaceName &&
+              (workspaceName ?? definition.workspaceName) ===
+                definition.workspaceName
+                ? {
+                    nameFromTemplate: definition.workspaceName,
+                    builtByTemplate: true as const,
+                  }
+                : {}),
             },
             provisioningStartedAt
           ),
@@ -1253,6 +1265,7 @@ export async function createWorkspaceFromDefinition(
               icon: resolvedIcon,
               color: resolvedColor,
               description: resolvedDescription,
+              ...kindNameStamps(profile.displayName, packageSlug),
             },
             // NOT the raw declared `scope`: the resolver downgrades it to
             // `workspace` on a deferred promotion, because a `shared` create
@@ -1607,6 +1620,11 @@ export async function createWorkspaceFromDefinition(
     .filter((v) => v.name.length > 0);
 
   const viewRepo = new ViewRepository(dbConn, eventRepo);
+  /** Who installed a view, and the name the template gave it. */
+  const viewStamps = (name: string) =>
+    packageSlug
+      ? { installedByPackage: packageSlug, [VIEW_NAME_STAMP_KEY]: name }
+      : {};
   const flowViews: Array<(typeof normalizedViews)[number]> = [];
   const bentoViews: Array<(typeof normalizedViews)[number]> = [];
   const viewMap: Record<string, string> = {};
@@ -1674,6 +1692,7 @@ export async function createWorkspaceFromDefinition(
               ? scopeProfileIds
               : undefined,
             config: mergedConfig,
+            metadata: viewStamps(view.name),
             workspaceId,
             userId,
           },
@@ -1771,9 +1790,12 @@ export async function createWorkspaceFromDefinition(
             };
 
       const isProfileBento = !!scopeProfileSlug;
-      const metadata = isProfileBento
-        ? { isProfileBento: true, profileSlug: scopeProfileSlug }
-        : undefined;
+      const metadata = {
+        ...(isProfileBento
+          ? { isProfileBento: true, profileSlug: scopeProfileSlug }
+          : {}),
+        ...viewStamps(view.name),
+      };
 
       let viewResult;
       try {
@@ -2037,6 +2059,7 @@ export async function createWorkspaceFromDefinition(
               ? scopeProfileIds
               : undefined,
             config,
+            metadata: viewStamps(view.name),
             workspaceId,
             userId,
           },
