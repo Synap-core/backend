@@ -313,7 +313,9 @@ export function templateLifecycleWarning(
       : `The "${packageSlug}" template was retired.${why} It has no replacement; this space keeps working but gets no updates.`;
   }
   if (lifecycle === "unlisted") {
-    return `The "${packageSlug}" template is no longer in the catalog. This space keeps working but gets no updates.`;
+    // Hidden from the public list or removed: the pod reads only that list, so
+    // it cannot tell which. Say what is true of both.
+    return `The "${packageSlug}" template is no longer offered to new pods. Yours keeps working; it gets no updates while it is not offered.`;
   }
   return null;
 }
