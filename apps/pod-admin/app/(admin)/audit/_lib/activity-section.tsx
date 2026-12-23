@@ -5,7 +5,7 @@
  *
  * Backed by `trpc.system.listAuditLogs`. Renders as a vertical timeline
  * (denser than ResourceRow): timestamp · actor · action · subject. Click
- * a row → side Drawer with the full event payload (data + metadata).
+ * a row → side Drawer with the event in words; ids and payload behind Details.
  *
  * Pagination is a "Load more" button — `listAuditLogs` already returns
  * up to 200 per page; we increment limit in 50-row chunks until we hit
@@ -17,9 +17,14 @@ import { keepPreviousData } from "@tanstack/react-query";
 import { Activity } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import {
+  buildObjectActionTitle,
+  humanizeToken,
   normalizeObjectKind,
+  resolveActionLabel,
   resolveObjectNoun,
 } from "@synap-core/types/vocabulary";
+import { AdvancedPanel } from "../../../_lib/object/advanced-panel";
+import { FactsGrid } from "../../../_lib/object/facts-grid";
 import { trpc } from "../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { DetailDrawer } from "../../components/detail-drawer";
@@ -37,7 +42,7 @@ import {
   type AuditFilters,
   type WorkspaceSummary,
 } from "./filter-bar";
-import { formatTimestamp, shortId } from "../../../../lib/format";
+import { formatTimestamp } from "../../../../lib/format";
 import { NEEDS_YOU_POLL_MS } from "../../components/attention-live";
 import { AUDIT_PAGE_SIZE, auditQueryInput } from "./audit-live";
 import { TimelineList } from "../../../_lib/timeline/timeline-list";
@@ -180,14 +185,14 @@ export function ActivitySection({
           timestamp: ev.timestamp,
           action: ev.action,
           phase: ev.phase,
-          subject: `${subjectTypeLabel(ev.subjectType)} ${shortId(ev.subjectId)}`,
+          subject: subjectTypeLabel(ev.subjectType),
           subjectType: ev.subjectType,
           subjectId: ev.subjectId,
           userId: ev.userId,
-          actorName: actor?.email ?? actor?.name ?? shortId(ev.userId),
+          actorName: actor?.name ?? actor?.email ?? t("event.someone"),
         });
       }),
-    [filtered, auditQuery.data]
+    [filtered, auditQuery.data, t]
   );
 
   const [selected, setSelected] = useState<AuditEvent | null>(null);
@@ -284,13 +289,19 @@ function EventDrawer({
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const t = useT(CATALOGS);
   return (
     <DetailDrawer
       isOpen={isOpen}
       onClose={() => onOpenChange(false)}
-      title="Event detail"
-      subtitle={
-        event ? <code className="font-mono">{event.eventType}</code> : undefined
+      title={
+        event
+          ? buildObjectActionTitle({
+              action: event.action,
+              objectKind: normalizeObjectKind(event.subjectType),
+              mood: "past",
+            })
+          : t("event.title")
       }
       headerAccessory={
         <span
@@ -302,66 +313,62 @@ function EventDrawer({
       }
     >
       {event ? (
-        <>
-          <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-[11.5px]">
-            <Field k="When" v={formatTimestamp(event.timestamp)} />
-            <Field k="Action" v={event.action || "—"} />
-            <Field k="Phase" v={event.phase || "—"} />
-            <Field k="Subject" v={subjectTypeLabel(event.subjectType)} />
-            <Field k="Subject ID" v={event.subjectId} mono />
-            <Field k="Actor" v={actor?.email ?? actor?.name ?? event.userId} />
-            <Field k="Actor ID" v={event.userId} mono />
-            <Field
-              k="Space"
-              v={
-                workspace
-                  ? `${workspace.name}`
-                  : (event.workspaceId ?? "Pod-wide")
-              }
-            />
-            <Field k="Source" v={event.source} />
-            <Field k="Correlation" v={event.correlationId ?? "—"} mono />
-          </dl>
+        <div className="flex flex-col gap-4">
+          <FactsGrid
+            columns={2}
+            facts={[
+              {
+                label: t("event.when"),
+                value: formatTimestamp(event.timestamp),
+              },
+              {
+                label: t("event.action"),
+                value: resolveActionLabel(event.action, "past"),
+              },
+              {
+                label: t("event.subject"),
+                value: subjectTypeLabel(event.subjectType),
+              },
+              {
+                label: t("event.actor"),
+                value: actor?.name ?? actor?.email ?? t("event.someone"),
+              },
+              {
+                label: t("event.space"),
+                value: event.workspaceId
+                  ? (workspace?.name ?? resolveObjectNoun("workspace"))
+                  : t("podWide"),
+              },
+              {
+                label: t("event.source"),
+                value: humanizeToken(event.source),
+              },
+            ]}
+          />
 
-          <div className="mt-4">
-            <p className="mb-1 text-[10.5px] font-semibold uppercase tracking-wide text-foreground/65">
-              Data
-            </p>
-            <pre className="overflow-auto rounded-md bg-foreground/[0.04] p-3 font-mono text-[11px] text-foreground/85 ring-1 ring-inset ring-foreground/10">
-              {JSON.stringify(event.data, null, 2)}
-            </pre>
-          </div>
-
-          {event.metadata && (
-            <div className="mt-4">
-              <p className="mb-1 text-[10.5px] font-semibold uppercase tracking-wide text-foreground/65">
-                Metadata
-              </p>
-              <pre className="overflow-auto rounded-md bg-foreground/[0.04] p-3 font-mono text-[11px] text-foreground/85 ring-1 ring-inset ring-foreground/10">
-                {JSON.stringify(event.metadata, null, 2)}
-              </pre>
-            </div>
-          )}
-        </>
+          {/* The row as the log holds it: ids, type and payload. */}
+          <AdvancedPanel
+            ids={[
+              { label: t("event.type"), value: event.eventType },
+              { label: t("event.phase"), value: event.phase },
+              { label: t("event.subjectId"), value: event.subjectId },
+              { label: t("event.actorId"), value: event.userId },
+              ...(event.workspaceId
+                ? [{ label: t("event.spaceId"), value: event.workspaceId }]
+                : []),
+              ...(event.correlationId
+                ? [
+                    {
+                      label: t("event.correlation"),
+                      value: event.correlationId,
+                    },
+                  ]
+                : []),
+            ]}
+            raw={{ data: event.data, metadata: event.metadata }}
+          />
+        </div>
       ) : null}
     </DetailDrawer>
-  );
-}
-
-function Field({ k, v, mono }: { k: string; v: string; mono?: boolean }) {
-  return (
-    <div className="flex flex-col gap-0.5">
-      <dt className="text-[10.5px] uppercase tracking-wide text-foreground/65">
-        {k}
-      </dt>
-      <dd
-        className={[
-          "break-all text-foreground/85",
-          mono ? "font-mono text-[10.5px]" : "",
-        ].join(" ")}
-      >
-        {v}
-      </dd>
-    </div>
   );
 }
