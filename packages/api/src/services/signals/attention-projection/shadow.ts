@@ -39,6 +39,7 @@ import {
   sessionRunners,
 } from "@synap/database";
 import { distinctKeyOf } from "@synap-core/types/needs-you";
+import { DAY_MS } from "@synap-core/types/time";
 import { resolveScope } from "../../../utils/scope-filter.js";
 import {
   readPodSettingsKey,
@@ -69,8 +70,6 @@ const KEPT_USERS = 50;
 const KEPT_SAMPLES = 10;
 /** The most one `needsYou` fold page holds (the procedure's own maximum). */
 const PAGE = 200;
-
-const DAY_MS = 86_400_000;
 
 const UNFINISHED = SESSION_STATUSES.filter((s) => !isTerminalSessionStatus(s));
 
