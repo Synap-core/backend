@@ -1478,9 +1478,11 @@ export function reviewExtractedRecord(
     copiesSource(properties.description, source);
   if (fieldDescriptionCopied) delete properties.description;
   // A body lifted from the note is held to what an excerpt is.
-  const lifted = verifiedExcerpt(claimedContent, source);
+  const liftedBody = verifiedExcerpt(claimedContent, source);
   let content =
-    hasText(claimedContent) && !contentCopied && !(lifted && !carries(lifted))
+    hasText(claimedContent) &&
+    !contentCopied &&
+    !(liftedBody && !carries(liftedBody))
       ? claimedContent
       : undefined;
   let description =
