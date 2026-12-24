@@ -259,6 +259,8 @@ beforeEach(async () => {
         JSON.stringify({
           packageSlug: slug,
           template: { slug, version: "h-1", state: "active" },
+          // What the template gave it: anything else it brings is new here.
+          templateGiven: { [slug]: { given: { "kind:deal": "" }, unsure: [] } },
         }),
       ]
     );

@@ -273,11 +273,11 @@ export async function finishBothHalves(input: {
   return landedOn(input.pkg.slug, input.workspaceId);
 }
 
-const DONE: PackageUpdateApplyResult = {
+const DONE = {
   status: "applied",
   receipt: null,
   warning: ALREADY_ACCEPTED,
-};
+} satisfies PackageUpdateApplyResult;
 
 export async function applyOwnSpaceUpdate(
   ctx: Pick<Context, "userId"> & { agentUserId?: string | null },
