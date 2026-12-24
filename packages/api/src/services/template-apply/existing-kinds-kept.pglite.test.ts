@@ -306,9 +306,9 @@ it("a rename onto a name the space already uses says so, unticked", () => {
     suggested: false,
     sameName: true as const,
   };
-  expect(
+  const choices = (name: object) =>
     itemChoices({
-      names: [rename],
+      names: [{ ...rename, ...name }],
       left: [],
       reach: [],
       moves: [],
@@ -316,8 +316,12 @@ it("a rename onto a name the space already uses says so, unticked", () => {
       doubles: [],
       settled: [],
       unread: null,
-    })
-  ).toEqual([
+    });
+  // Other spaces see the new name too: one reason never hides the other.
+  expect(choices({ otherSpaces: 2 })[0]!.note).toBe(
+    'You already have a type called "Job". 2 other spaces use this kind and will see the new name'
+  );
+  expect(choices({})).toEqual([
     {
       id: "name:kind:1",
       label: 'Kind "Engagement" becomes "Job"',

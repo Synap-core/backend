@@ -51,6 +51,7 @@ const h = vi.hoisted(() => {
 vi.mock("../../../../database/dist/client-pg.js", () => h.clientPgModule());
 vi.mock("../../../../database/src/client-pg.js", () => h.clientPgModule());
 
+import { TEMPLATE_RECORD_KINDS } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { appliedPackageVersion } from "../applied-package-version.js";
 import {
@@ -257,12 +258,17 @@ describe("what is not proven leaves the person asked", () => {
     expect(await installed(resolved(ONE))).toBeUndefined();
   });
 
-  it("a space that has a record already: it is never written over", async () => {
-    await space({
-      ...has(versionOf(ONE)),
-      templateGiven: { crm: { given: {}, unsure: ["kind:deal"] } },
-    });
+  it("a space whose record is whole is never read again; a partial one is", async () => {
+    const recorded = (record: object) =>
+      space({ ...has(versionOf(ONE)), templateGiven: { crm: record } });
+    const record = { given: {}, unsure: ["kind:deal"] };
+    await recorded({ ...record, knows: TEMPLATE_RECORD_KINDS });
     expect(await installed(resolved(ONE))).toBeUndefined();
+    // As the first software to keep one wrote it, and one with a kind less.
+    await recorded(record);
+    expect(await proven(resolved(ONE))).toBeDefined();
+    await recorded({ ...record, knows: TEMPLATE_RECORD_KINDS.slice(1) });
+    expect(await proven(resolved(ONE))).toBeDefined();
   });
 });
 

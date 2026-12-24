@@ -68,6 +68,7 @@ import { createUnifiedEvent } from "./create-unified-event.js";
 import { readTemplateNames } from "./template-names.js";
 import {
   AUTOMATIONS_LISTED,
+  TEMPLATE_RECORD_KINDS,
   templateItemKey as key,
   type TemplateGiven,
 } from "./template-given.js";
@@ -706,6 +707,25 @@ describe("a space older than the record, on a proven version", () => {
     ).toEqual([]);
   });
 
+  it("behind: a value only the later version says something of is never taken for new", async () => {
+    const later = {
+      ...VERSION_2,
+      profiles: VERSION_2.profiles.map((p: any) =>
+        p.slug === "quote" ? { ...p, description: "What you offer" } : p
+      ),
+    };
+    await forget();
+    await firstStart(later, { current: false });
+    const about = key.about("quote");
+    expect((await record()).given).toHaveProperty([about]);
+    const r = await apply(later, { accepted: "update" });
+    expect(lines(r)).toHaveProperty([about]);
+    const [quote] = await q<{ d: string | null }>(
+      `select ui_hints->>'description' as d from profiles where slug = 'quote'`
+    );
+    expect(quote!.d).toBeNull();
+  });
+
   it("what a former start put back counts as given", async () => {
     await edit();
     await forget();
@@ -839,7 +859,7 @@ describe("a space older than the record, on a proven version", () => {
     await forget();
     const first = await firstStart();
     expect(first.recorded).toEqual({
-      given: Object.keys((await record()).given).length - 1, // the list mark
+      given: Object.keys((await record()).given).length,
       edited: 1, // a renamed state
       removed: 1, // a board
       unsure: 3, // a field, a state, a menu item
@@ -924,5 +944,133 @@ describe("a space older than the record, on a proven version", () => {
       },
     });
     expect(await record()).toBeNull();
+  });
+
+  describe("a pod that ran the first software that kept a record", () => {
+    const FULL = {
+      ...VERSION_1,
+      profiles: [
+        {
+          ...DEAL,
+          uiHints: { presentation: { shape: "card" } },
+          properties: DEAL.properties.map((p: any) =>
+            p.slug === "amount" ? { ...p, role: "amount" } : p
+          ),
+        },
+        QUOTE,
+      ],
+      bentoLayout: [
+        ...VERSION_1.bentoLayout,
+        {
+          widgetType: "text",
+          pos: { x: 4, y: 0, w: 2, h: 2 },
+          // Several settings: that software kept them in this very order.
+          config: { title: "Hello", big: true },
+        },
+      ],
+      relationDefs: [{ slug: "follows", displayName: "Follows" }],
+      entityLinks: [
+        {
+          sourceProfileSlug: "deal",
+          targetProfileSlug: "quote",
+          type: "follows",
+          required: true,
+        },
+      ],
+    };
+    const HELLO = 'text:{"title":"Hello","big":true}';
+    /**
+     * Its record of FULL after `edit()`, as its own code wrote it (backend
+     * a447f2eb9a, run on this very test), but for the tile `HELLO`.
+     */
+    const ITS_RECORD: TemplateGiven = {
+      given: {
+        "kind:deal": "",
+        "kind:quote": "",
+        "view:Deals": "",
+        "field:deal.stage": "",
+        "field:deal.amount": "",
+        "menu:profile:deal": "",
+        "state:deal.stage.won": "",
+        "home:39696281b0c8d415": "",
+        "home:d24bb336fe962d96": "",
+        "state:deal.stage.open": "Open",
+        [key.home(HELLO)]: "",
+      },
+      unsure: [
+        "field:deal.note",
+        "menu:profile:quote",
+        "state:deal.stage.lost",
+        "view:Notes",
+      ],
+    };
+    const store = (record: TemplateGiven) =>
+      q(
+        `update workspaces set settings = jsonb_set(settings, '{templateGiven}', jsonb_build_object($2::text, $3::jsonb)) where id = $1`,
+        [WS, SLUG, JSON.stringify(record)]
+      );
+    const start = () => firstStart(FULL, { definition: FULL as never });
+
+    it("its record is completed once, and no key it has is touched", async () => {
+      await apply(FULL, { accepted: "install" });
+      await edit();
+      // They also cleared single values, a link, and a tile it had listed.
+      await q(
+        `update profiles set ui_hints = ui_hints - 'description' - 'presentation' where slug = 'deal'`
+      );
+      await q(`update profile_properties set semantic_role = null`);
+      await q(`delete from profile_relations`);
+      await q(
+        `update views set config = jsonb_set(config, '{blocks}', (select jsonb_agg(b) from jsonb_array_elements(config->'blocks') b where b::text not like '%Hello%')) where type = 'bento'`
+      );
+      await store(ITS_RECORD);
+
+      expect((await start()).recorded).toBeDefined();
+      const { given, unsure, knows } = await record();
+      const { [key.home(HELLO)]: hello, ...its } = ITS_RECORD.given;
+      expect(given).toMatchObject(its);
+      // The same tile, under the key of today.
+      const tile = key.home('text:{"big":true,"title":"Hello"}');
+      expect(given[tile]).toBe(hello);
+      expect(given).not.toHaveProperty([key.home(HELLO)]);
+      expect(unsure).toEqual(expect.arrayContaining(ITS_RECORD.unsure));
+      expect(knows).toEqual(TEMPLATE_RECORD_KINDS);
+      // By the same readings: rewritten at every start = cleared, else asked.
+      expect(given[key.look("deal")]).toBeTruthy();
+      expect(given).toMatchObject({
+        [key.about("deal")]: "",
+        [key.role("deal", "amount")]: "",
+      });
+      expect(unsure).toContain(key.link("deal->quote:follows"));
+
+      // Once: what is cleared from here on is known from the record.
+      expect((await start()).recorded).toBeUndefined();
+
+      const next = {
+        ...FULL,
+        views: [...FULL.views, { name: "Won deals", type: "whiteboard" }],
+      };
+      const r = await apply(next, { accepted: "update" });
+      expect(lines(r)).toMatchObject({
+        [tile]: "removed",
+        [key.about("deal")]: "unsure",
+        [key.role("deal", "amount")]: "unsure",
+        [key.link("deal->quote:follows")]: "unsure",
+      });
+      expect(r.views.added).toEqual(["Won deals"]);
+      expect(await q(`select 1 from profile_relations`)).toEqual([]);
+      const [deal] = await q<{ h: Record<string, unknown> }>(
+        `select ui_hints as h from profiles where slug = 'deal'`
+      );
+      expect(deal!.h).not.toHaveProperty("presentation");
+      expect(deal!.h).not.toHaveProperty("description");
+    });
+
+    it("the catalog did not answer: its record stays as it is for the next start", async () => {
+      await apply(FULL, { accepted: "install" });
+      await store(ITS_RECORD);
+      await apply(FULL, { recordLater: true });
+      expect(await record()).toEqual(ITS_RECORD);
+    });
   });
 });

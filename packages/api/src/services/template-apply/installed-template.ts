@@ -1,7 +1,8 @@
 /**
  * What did a space older than the record of what its template gave
  * (`settings.templateGiven`) last receive WHOLE? Answered once, at the first
- * start that finds no record, so that start can write it
+ * start that finds no record, or one an earlier software wrote with only some
+ * kinds of key (`recordIsWhole`), so that start can write or complete it
  * (`ReconcileOptions.installed`) instead of asking the person about everything.
  *
  * A definition is only used when it is PROVEN to be the installed one:
@@ -19,7 +20,7 @@
 import {
   db,
   eq,
-  hasTemplateRecord,
+  recordIsWhole,
   readTemplateState,
   templateItemKey,
   workspaces,
@@ -100,7 +101,9 @@ export async function installedTemplateOf(input: {
     .from(workspaces)
     .where(eq(workspaces.id, input.workspaceId))
     .limit(1);
-  if (!ws || hasTemplateRecord(ws.settings, slug)) return undefined;
+  // A record that is whole is never filled; a partial one is, once.
+  if (!ws || recordIsWhole(ws.settings?.templateGiven?.[slug]))
+    return undefined;
   const state = readTemplateState(ws.settings, ws);
   if (!state || state.state !== "active" || state.pendingVersion)
     return undefined;

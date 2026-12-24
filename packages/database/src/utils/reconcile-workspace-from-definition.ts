@@ -50,13 +50,18 @@
  */
 
 import { createHash } from "crypto";
+import { isLifecycleCategory } from "./lifecycle-model.js";
 import {
   accessKey,
   carryFormerNames,
   countOfInstalled,
-  nextTemplateGiven,
+  fillTemplateGiven,
+  givenBy,
+  recordIsWhole,
+  recordKnows,
   recordTemplateGiven,
   seenOfInstalled,
+  TEMPLATE_RECORD_KINDS,
   templateItemKey,
   templateTextPrint,
   type TemplateItemLeft,
@@ -678,12 +683,25 @@ export type ViewRefResolution =
  * this merge put in. The order of its settings says nothing: the database
  * stores them in its own.
  */
-export function homeTileKey(b: Record<string, unknown>): string {
+export function homeTileKey(
+  b: Record<string, unknown>,
+  print: (settings: unknown) => string = stableStringify
+): string {
   const block = readLegacyBlock(b);
   return block?.kind === "cell"
-    ? `${block.cellKey ?? block.instanceId}:${stableStringify(block.props ?? {})}`
-    : `${String(b.widgetType ?? b.cellKey)}:${stableStringify(b.config ?? b.props ?? {})}`;
+    ? `${block.cellKey ?? block.instanceId}:${print(block.props ?? {})}`
+    : `${String(b.widgetType ?? b.cellKey)}:${print(b.config ?? b.props ?? {})}`;
 }
+
+/** The template's tiles as the first records spelled them, and as now. */
+const formerTileKeys = (definition: WorkspaceDefinitionInput) =>
+  (definition.bentoLayout ?? []).map((widget) => {
+    const tile = { ...widget, kind: "widget", config: widget.config ?? {} };
+    return [
+      templateItemKey.home(homeTileKey(tile, JSON.stringify)),
+      templateItemKey.home(homeTileKey(tile)),
+    ] as const;
+  });
 
 /**
  * The Home tiles of a template that take the place of one the space has: the
@@ -1146,13 +1164,12 @@ async function recordInstalled(
   );
   // LAST: a space with a record is never read this way again, so a start that
   // stops before this line does it all again next time, to the same end.
-  await recordTemplateGiven(dbConn, {
+  const record = (await fillTemplateGiven(dbConn, {
     workspaceId,
     packageSlug,
     seen,
     listed: installed.current,
-  });
-  const record = nextTemplateGiven(undefined, seen);
+  })) ?? { given: {}, unsure: [] };
   return {
     record,
     recorded: {
@@ -1196,6 +1213,7 @@ export async function reconcileWorkspaceFromDefinition(
       formerNames: readFormerNames(v.formerNames),
     }))
   );
+  const formerKeys = formerTileKeys(definition);
   const templateViews = normalizedViews.flatMap((v, i) =>
     formerViewNames[i]!.length > 0
       ? [{ name: v.name, formerNames: formerViewNames[i]! }]
@@ -1236,7 +1254,13 @@ export async function reconcileWorkspaceFromDefinition(
     layout: { sidebarItemsAdded: [], primarySurfaceChanged: false },
     automations: { created: [], updated: [], skipped: [] },
     commands: { created: [], skipped: [] },
-    items: { held: {}, added: {}, left: {}, views: templateViews },
+    items: {
+      held: {},
+      added: {},
+      left: {},
+      views: templateViews,
+      formerKeys,
+    },
     waiting: [],
     alsoChanged: [],
     notAdded: [],
@@ -1246,17 +1270,19 @@ export async function reconcileWorkspaceFromDefinition(
   const { accepted } = opts;
   const installer = opts.installedByPackage ?? opts.packageSlug;
   let stored: TemplateGiven | undefined = opts.readsGiven
-    ? { given: {}, unsure: [] }
+    ? { given: {}, unsure: [], knows: [...TEMPLATE_RECORD_KINDS] }
     : installer
       ? (ws.settings as WorkspaceSettings | null)?.templateGiven?.[installer]
       : undefined;
-  if (!stored && installer && !dryRun && accepted !== "install")
+  // None, or one an earlier software wrote with only some kinds of key.
+  const partial = !!installer && !opts.readsGiven && !recordIsWhole(stored);
+  if (partial && !dryRun && accepted !== "install")
     await markRenamedBoards(dbConn, {
       workspaceId,
       packageSlug: installer,
       declared: (opts.installed?.definition ?? definition).views ?? [],
     });
-  if (!stored && installer && opts.installed && !dryRun) {
+  if (partial && opts.installed && !dryRun) {
     const wrote = await recordInstalled(
       dbConn,
       opts,
@@ -1266,7 +1292,7 @@ export async function reconcileWorkspaceFromDefinition(
     stored = wrote.record;
     report.recorded = wrote.recorded;
   }
-  const record = stored && carryFormerNames(stored, templateViews);
+  const record = stored && carryFormerNames(stored, templateViews, formerKeys);
   const hold = (key: string, label = "") => {
     report.items.held[key] = label;
   };
@@ -1291,7 +1317,8 @@ export async function reconcileWorkspaceFromDefinition(
   const whyLeft = (key: string): "removed" | "unsure" | null => {
     if (accepted === "install" || !installer) return null;
     if (!record || record.unsure.includes(key)) return "unsure";
-    return key in record.given ? "removed" : null;
+    if (key in record.given) return "removed";
+    return recordKnows(record, key) ? null : "unsure";
   };
   const declaredKind = (slug: string) =>
     (definition.profiles ?? []).find((p) => p.slug === slug);
@@ -1349,7 +1376,7 @@ export async function reconcileWorkspaceFromDefinition(
     listed = false
   ): boolean => {
     // With no package there is no record to miss: nothing was ever given.
-    const given = record ? record.given[key] : installer ? "" : undefined;
+    const given = installer ? givenBy(record, key) : undefined;
     // Not here, and never given: it is new, which "" would not say.
     if (here || given !== undefined) hold(key, here === says ? says : "");
     if (here === says || takesAll) return false;
@@ -1730,7 +1757,7 @@ export async function reconcileWorkspaceFromDefinition(
           if (
             record &&
             has[part] === undefined &&
-            !(stateKey(prop.slug, state.key, part) in record.given)
+            givenBy(record, stateKey(prop.slug, state.key, part)) === undefined
           )
             continue;
           hold(
@@ -1914,6 +1941,8 @@ export async function reconcileWorkspaceFromDefinition(
       (prop.constraints as Record<string, unknown> | undefined)?.defaultValue;
     /** The path's first status, when the space already had a starting value. */
     let pathStart: { take: boolean; value: unknown } | undefined;
+    /** The states its field has after this pass, the person's own included. */
+    let pathStates: readonly StoredEnumOption[] | undefined;
     // `getBySlug` FALLS BACK to a pod-wide GLOBAL def (`profile_id IS NULL`)
     // when the profile-scoped lookup misses. Accepting that hit as "the live
     // def" made the enum sync below UNION this template's enum INTO the global
@@ -2057,7 +2086,7 @@ export async function reconcileWorkspaceFromDefinition(
                 live: liveStatesOf(live),
                 template: statesOf(prop),
                 given: (key, part) =>
-                  record ? record.given[stateKey(prop.slug, key, part)] : "",
+                  givenBy(record, stateKey(prop.slug, key, part)),
                 mayAdd: (o) => {
                   const itemKey = stateKey(prop.slug, o.key);
                   const line = `State "${o.label ?? o.key}" (${profile.displayName})`;
@@ -2187,9 +2216,17 @@ export async function reconcileWorkspaceFromDefinition(
           const here = link ? link.defaultValue : liveConstraints?.defaultValue;
           const startKey = templateItemKey.starts(profile.slug, prop.slug);
           /** The template said one before, or nobody can tell. */
-          const saidBefore = record ? startKey in record.given : !!installer;
+          const saidBefore =
+            !!installer && givenBy(record, startKey) !== undefined;
+          /** The person took the path away: its start is no question either. */
+          const pathTaken =
+            isPath &&
+            !link &&
+            !!record?.given[templateItemKey.path(profile.slug)];
+          if (isPath) pathStates = mergedOptions ?? liveOptions;
           if (
             says != null &&
+            !pathTaken &&
             (isOurs ||
               (!isPath && live.workspaceId === workspaceId) ||
               // Whoever made the type, one a person cleared is not filled in.
@@ -2309,6 +2346,15 @@ export async function reconcileWorkspaceFromDefinition(
       templateItemKey.field(profile.slug, slug) in report.items.left;
     if (profile.lifecycle && leftOut(profile.lifecycle.property))
       lifecycleFolded = false;
+    // A state the person removed is not where new things start, and a start
+    // they chose stays theirs, one of their own states included.
+    const kept = pathStart && !pathStart.take ? pathStart.value : undefined;
+    const keptState = [
+      ...(normalizeEnumOptions(profile.lifecycle?.options) ?? []),
+      ...(pathStates ?? []),
+    ].filter((o) => o.key === kept);
+    // A path starts only on a state with a category.
+    const keptStarts = keptState.some((o) => isLifecycleCategory(o.category));
     // Nor has one the person took off the type.
     if (lifecycleFolded && profile.lifecycle && !isNew) {
       const { property } = profile.lifecycle;
@@ -2323,15 +2369,21 @@ export async function reconcileWorkspaceFromDefinition(
         )
       )
         lifecycleFolded = false;
+      else if (
+        keptState.length > 0 &&
+        !keptStarts &&
+        !links.some((l) => l.isLifecycle)
+      ) {
+        // The path would take their start away: the field stays as it is.
+        lifecycleFolded = false;
+        report.notAdded.push(
+          `The path of "${profile.displayName}": new ones start as "${keptState[0]!.label ?? keptState[0]!.key}", which has no category yet`
+        );
+      }
     }
-    // A state the person removed is not where new things start, and a start
-    // they chose stays theirs.
-    const kept = pathStart && !pathStart.take ? pathStart.value : undefined;
     const firstStatus =
       kept !== undefined
-        ? normalizeEnumOptions(profile.lifecycle?.options)?.some(
-            (o) => o.key === kept
-          )
+        ? keptStarts
           ? (kept as string)
           : undefined
         : profile.lifecycle &&
@@ -3120,7 +3172,7 @@ export async function reconcileWorkspaceFromDefinition(
         const baseWidgetSigs = new Set(
           baseBlocks
             .filter((b) => readLegacyBlock(b)?.kind === "cell")
-            .map(homeTileKey)
+            .map((b) => homeTileKey(b))
         );
         const dedupedWidgets = overlayWidgetBlocks.filter(
           (b) => !baseWidgetSigs.has(homeTileKey(b))
@@ -3718,7 +3770,7 @@ export async function reconcileWorkspaceFromDefinition(
   });
   report.names = names.changes;
   if (accepted && !dryRun) await stampTemplateNames(dbConn, names);
-  const later = !accepted && !stored && !!opts.recordLater;
+  const later = !accepted && partial && !!opts.recordLater;
   if (installer && !dryRun && !later)
     await recordTemplateGiven(dbConn, {
       workspaceId,

@@ -152,6 +152,8 @@ it("a birth records every item, by the names an update reads them under", async 
   expect(rows[0]!.r).toEqual({
     given: { ...items.held, [AUTOMATIONS_LISTED]: AUTOMATIONS_TO_COME },
     unsure: [],
+    // Written by software that keeps links: a missing one is told apart.
+    knows: expect.arrayContaining(["kind", "link", "view"]),
   });
 });
 

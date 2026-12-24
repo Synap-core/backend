@@ -136,30 +136,82 @@ export interface TemplateItemsSeen {
   >;
   /** The template's views and the names it gave them before. */
   views: ReadonlyArray<{ name: string; formerNames: readonly string[] }>;
+  /** Keys an earlier software spelled otherwise: as it wrote them, as now. */
+  formerKeys?: ReadonlyArray<readonly [was: string, is: string]>;
 }
+
+const prefixOf = (key: string) => key.slice(0, key.indexOf(":"));
+/** Every prefix of `templateItemKey`; "" = a state's part, named by its own. */
+const PREFIXES = new Set(
+  Object.values(templateItemKey).map((make) =>
+    prefixOf(
+      (make as (...parts: never[]) => string)(...(["", "", "", ""] as never[]))
+    )
+  )
+);
+/** The kind of a key: `link` of `link:a->b:c`, `part` of `tone:a.b.c`. */
+const keyKind = (key: string) =>
+  PREFIXES.has(prefixOf(key)) ? prefixOf(key) || "part" : "part";
+
+/**
+ * Every kind of key this software records, read off `templateItemKey`: a kind
+ * added there is on the next record by itself, and not known on every one
+ * written before it.
+ */
+export const TEMPLATE_RECORD_KINDS: readonly string[] = [...PREFIXES]
+  .map((prefix) => prefix || "part")
+  .sort();
+
+/** What a record kept before it said so (`knows` absent). Never add to it. */
+const FIRST_KINDS = ["kind", "field", "state", "view", "home", "menu"];
+
+/**
+ * Would this record list the key if the template had given the item? Then one
+ * it does not list was never given; else nobody knows.
+ */
+export const recordKnows = (record: TemplateGiven, key: string): boolean => {
+  const knows = record.knows ?? FIRST_KINDS;
+  return knows.includes(keyKind(key)) || knows.includes(key);
+};
+
+/**
+ * What the template gave under a key: "" = not known (no record, or one that
+ * says nothing of it), undefined = it never gave one.
+ */
+export const givenBy = (
+  record: TemplateGiven | undefined,
+  key: string
+): string | undefined =>
+  record && !record.unsure.includes(key)
+    ? (record.given[key] ?? (recordKnows(record, key) ? undefined : ""))
+    : "";
 
 /** The record under the template's names of today. Pure. */
 export function carryFormerNames(
   record: TemplateGiven,
-  views: TemplateItemsSeen["views"]
+  views: TemplateItemsSeen["views"],
+  formerKeys: TemplateItemsSeen["formerKeys"] = []
 ): TemplateGiven {
   const given = { ...record.given };
   const unsure = new Set(record.unsure);
+  const carry = (was: string, is: string) => {
+    if (was === is) return;
+    if (was in given) {
+      given[is] ??= given[was]!;
+      delete given[was];
+    }
+    if (unsure.delete(was) && !(is in given)) unsure.add(is);
+  };
+  for (const [was, is] of formerKeys) carry(was, is);
   for (const { name, formerNames } of views)
     for (const former of formerNames)
       for (const key of [
         templateItemKey.view,
         templateItemKey.homeView,
         templateItemKey.menuView,
-      ]) {
-        const [was, is] = [key(former), key(name)];
-        if (was in given) {
-          given[is] ??= given[was]!;
-          delete given[was];
-        }
-        if (unsure.delete(was) && !(is in given)) unsure.add(is);
-      }
-  return { given, unsure: [...unsure].sort() };
+      ])
+        carry(key(former), key(name));
+  return { ...record, given, unsure: [...unsure].sort() };
 }
 
 /** Did this package's template ever record on the space? */
@@ -199,7 +251,8 @@ export function nextTemplateGiven(
   stored: TemplateGiven | undefined,
   seen: TemplateItemsSeen
 ): TemplateGiven {
-  const before = stored && carryFormerNames(stored, seen.views);
+  const before =
+    stored && carryFormerNames(stored, seen.views, seen.formerKeys);
   const given = { ...before?.given };
   for (const [key, label] of [
     ...Object.entries(seen.held),
@@ -221,7 +274,12 @@ export function nextTemplateGiven(
     // The kind is here: the yes to its access is used.
     if (key.startsWith("kind:")) delete given[accessKey(key)];
   }
-  return { given, unsure: [...unsure].sort() };
+  // What it could not tell is among the unsure now: from here on it knows.
+  return {
+    given,
+    unsure: [...unsure].sort(),
+    knows: [...TEMPLATE_RECORD_KINDS],
+  };
 }
 
 /** Items a pass adds, by their key; the rest of the keys say something of one. */
@@ -271,7 +329,43 @@ export function seenOfInstalled(
   ])
     if (!(key in held) && !(key in added))
       left[key] = { why: "unsure", label: key };
-  return { held, added, left, views: installed.views };
+  // One value only that version says something of: a start may have written it,
+  // and a person cleared it since. Listed, so it never reads as new.
+  for (const [key, says] of Object.entries({ ...later?.added, ...later?.held }))
+    if (!ITEM.test(key) && !(key in held) && !(key in added)) held[key] = says;
+  const { views, formerKeys } = installed;
+  return { held, added, left, views, formerKeys };
+}
+
+/** Does the record tell new from cleared for every kind of key there is? */
+export const recordIsWhole = (record: TemplateGiven | undefined): boolean =>
+  !!record &&
+  TEMPLATE_RECORD_KINDS.every((kind) => record.knows?.includes(kind));
+
+/**
+ * A record an earlier software wrote, with what it did not keep yet, taken
+ * from the installed version (`filled`). A key it lists stays as it is, and so
+ * does what it knows by not listing it. Pure.
+ */
+export function completeTemplateGiven(
+  before: TemplateGiven | undefined,
+  filled: TemplateGiven
+): TemplateGiven {
+  if (!before) return filled;
+  const listed = new Set([...Object.keys(before.given), ...before.unsure]);
+  const missing = (key: string) =>
+    !listed.has(key) && !recordKnows(before, key);
+  return {
+    ...before,
+    given: {
+      ...Object.fromEntries(
+        Object.entries(filled.given).filter(([key]) => missing(key))
+      ),
+      ...before.given,
+    },
+    unsure: [...before.unsure, ...filled.unsure.filter(missing)].sort(),
+    knows: filled.knows,
+  };
 }
 
 /** What such a reading says of the person: what they changed and removed. */
@@ -312,11 +406,15 @@ export async function answerTemplateItems(
     // the record does not list is new.
     if (Object.keys(input.left).some((k) => k.startsWith("automation:")))
       given[AUTOMATIONS_LISTED] = "";
+    // Nothing recorded yet: nothing is known but what they answer here.
+    const knows = new Set(before ? (before.knows ?? FIRST_KINDS) : []);
     for (const [key, { why, now, answer }] of Object.entries(input.left)) {
       const yes = input.ticked(key);
       // From here on it reads as what the template gave: the pass takes the new.
       if (yes && now) given[key.replace(/^label:/, "state:")] = now;
       if (yes && answer) given[key] = answer;
+      // Taken off the record below: missing, it must read as new.
+      if (yes) knows.add(key);
       if (why === "access" && yes) given[accessKey(key)] = "";
       if (why === "removed" && yes) delete given[key];
       if (why === "unsure") {
@@ -326,7 +424,7 @@ export async function answerTemplateItems(
         else given[key] = "";
       }
     }
-    return { given, unsure: [...unsure].sort() };
+    return { given, unsure: [...unsure].sort(), knows: [...knows] };
   });
 }
 
@@ -363,16 +461,39 @@ export const recordTemplateGiven = (
     seen: TemplateItemsSeen;
     /** The template's first time here: its automations are all new. */
     install?: boolean;
-    /** The space has them already, and `seen` lists them. */
-    listed?: boolean;
   }
 ): Promise<void> =>
   changeRecord(db, input, (before) => {
     const next = nextTemplateGiven(before, input.seen);
     if (input.install) next.given[AUTOMATIONS_LISTED] ??= AUTOMATIONS_TO_COME;
-    if (input.listed) next.given[AUTOMATIONS_LISTED] = "";
     return next;
   });
+
+/** Write what the installed version gave, over no record or a partial one. */
+export async function fillTemplateGiven(
+  db: any,
+  input: {
+    workspaceId: string;
+    packageSlug: string;
+    seen: TemplateItemsSeen;
+    /** `seen` lists every automation of the template. */
+    listed: boolean;
+  }
+): Promise<TemplateGiven | undefined> {
+  let written: TemplateGiven | undefined;
+  await changeRecord(db, input, (before) => {
+    const filled = nextTemplateGiven(undefined, input.seen);
+    before &&= carryFormerNames(
+      before,
+      input.seen.views,
+      input.seen.formerKeys
+    );
+    if (input.listed) filled.given[AUTOMATIONS_LISTED] = "";
+    written = completeTemplateGiven(before, filled);
+    return written;
+  });
+  return written;
+}
 
 /** Add items another layer brought (`listed`: all of its kind are known now). */
 export const addTemplateGiven = (
@@ -391,6 +512,8 @@ export const addTemplateGiven = (
       ...(input.listed ? { [AUTOMATIONS_LISTED]: "" } : {}),
     },
     unsure: before?.unsure ?? [],
+    // No pass has read this space yet: of the rest nothing is known.
+    ...(before ? (before.knows ? { knows: before.knows } : {}) : { knows: [] }),
   }));
 
 async function changeRecord(
