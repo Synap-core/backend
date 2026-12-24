@@ -893,9 +893,9 @@ export function answeredItems(
       .filter((m) => seen.has(m.id) || of(m.own).length > 0)
       .map((m) => ({
         ...m,
-        own: m.own.map((a) =>
-          seen.has(a.id) ? a : { ...a, unseen: true as const }
-        ),
+        own: m.own
+          .map((a) => (seen.has(a.id) ? a : { ...a, unseen: true as const }))
+          .filter((a) => !a.unseen),
       })),
     removed: of(items.removed),
   };
@@ -1097,7 +1097,7 @@ export async function applyItemChoices(input: {
         );
       } catch (err) {
         // It changed since `assertMovable`. The rest is written: say so.
-        if (!(err instanceof TRPCError)) throw err;
+        if (!(err instanceof TRPCError) || workspaceId) throw err;
         stayed.add(workspaceId);
         warnings.push(
           `"${move.from}" did not come here, and stays in ${move.fromSpaceName}: ${err.message} The other changes you ticked were made.`
@@ -1117,7 +1117,7 @@ export async function assertMovable(
     for (const move of items.moves) {
       if (!ticked.has(move.id)) continue;
       const refused = await refusalOf(move, { workspaceId, userId, ticked });
-      if (refused !== null)
+      if (refused !== null && !refused)
         throw packageUpdateRefusal(
           "CONFLICT",
           "CANNOT_OPEN",
