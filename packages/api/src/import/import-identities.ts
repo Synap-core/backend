@@ -624,16 +624,22 @@ export function summarizeIdentities(
 ): ImportIdentitiesSummary {
   const pod = (list: ImportIdentityDecision[]) =>
     list.filter((d) => d.target && isUuid(d.target));
+  // A moved file was matched on its identical text, not its name alone; it is
+  // said as moved (`plan.moved`).
+  const movedIds = new Set(plan.moved.map((m) => m.entityId));
+  const byName = pod(plan.matchedByName).filter(
+    (d) => !movedIds.has(d.target!)
+  );
   const inFile = [...plan.linkedBySignal, ...plan.matchedByName].filter(
     (d) => !d.target || !isUuid(d.target)
   );
   return {
     linkedBySignal: pod(plan.linkedBySignal).length,
-    matchedByName: pod(plan.matchedByName).length,
+    matchedByName: byName.length,
     foldedInFile: inFile.length,
     separate: plan.separate.length,
     rows: {
-      matchedByName: pod(plan.matchedByName).slice(0, IDENTITY_LIST_CAP),
+      matchedByName: byName.slice(0, IDENTITY_LIST_CAP),
       separate: plan.separate.slice(0, IDENTITY_LIST_CAP),
       linkedBySignal: pod(plan.linkedBySignal).slice(0, IDENTITY_LIST_CAP),
     },
