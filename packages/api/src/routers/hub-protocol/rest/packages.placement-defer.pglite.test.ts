@@ -35,22 +35,26 @@ const h = vi.hoisted(() => ({
   materialize: null as null | ((...a: unknown[]) => unknown),
   proposedName: "Qualify a lead",
   filedProposalId: "",
+  unreadable: false,
 }));
 
 // The space is a stand-in here: what the re-sync leaves for a person has its
 // own suites (`template-given.pglite.test.ts`, `whole-package-updates`).
 vi.mock("../../../services/template-apply/template-items.js", async (o) => ({
   ...(await o<Record<string, unknown>>()),
-  readTemplateItems: async () => ({
-    names: [],
-    reach: [],
-    left: [],
-    moves: [],
-    removed: [],
-    doubles: [],
-    settled: [],
-    unread: null,
-  }),
+  readTemplateItems: async () => {
+    if (h.unreadable) throw new Error("connection lost");
+    return {
+      names: [],
+      reach: [],
+      left: [],
+      moves: [],
+      removed: [],
+      doubles: [],
+      settled: [],
+      unread: null,
+    };
+  },
 }));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -308,6 +312,46 @@ describe("an action placement waiting on a proposed playbook is deferred", () =>
       deferred: [{ ref: "win a deal", proposalId: pending }],
     });
     expect((await settings()).packageVersion).toBe("h-v1");
+  });
+
+  it("(2a) what waits cannot be read: the apply stands, and the update stays offered", async () => {
+    h.unreadable = true;
+    const { status, body } = await apply({ actionPlacements: [] });
+    h.unreadable = false;
+    expect(status, JSON.stringify(body)).toBe(201);
+    const s = await settings();
+    expect(s.packageVersion).toBe("h-v1");
+    expect(s.template).toMatchObject({
+      state: "partial",
+      failures: [expect.stringContaining("could not be read")],
+    });
+  });
+
+  it("(2b) a type passed over and the view that goes with it are both in the reply", async () => {
+    const made = h.materialize!;
+    h.materialize = async () => {
+      const r = (await made()) as { created: object };
+      return {
+        ...r,
+        created: {
+          ...r.created,
+          reconciled: {
+            passedOver: ['Type "Quote": something here already has this name'],
+            notAdded: ['View "Quotes": it shows "Quote", which is not here'],
+          },
+        },
+      };
+    };
+    const { status, body } = await apply({ actionPlacements: [] });
+    h.materialize = made;
+    expect(status, JSON.stringify(body)).toBe(201);
+    expect(JSON.stringify(body)).toContain('Not added: Type \\"Quote\\"');
+    expect(JSON.stringify(body)).toContain('Not added: View \\"Quotes\\"');
+    // It landed: back to the version the next tests start from.
+    await q(
+      `update workspaces set settings = (settings - 'template') || '{"packageVersion":"h-v1"}'::jsonb where id = $1`,
+      [WS]
+    );
   });
 
   it("(3) a placement naming a playbook that exists nowhere is a typed 422, not a 500", async () => {

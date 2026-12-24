@@ -51,7 +51,6 @@ export type SkillReach = {
   /** An automation of the capability the space lacks (`automations-given`). */
   | {
       automation: { containerId: string; name: string };
-      why: "given" | "unsure";
     }
 );
 
@@ -62,14 +61,8 @@ export const skillReachChoice = (r: SkillReach): PackageUpdateItemChoice => ({
   note:
     "set" in r
       ? "Today fewer can use it: tick it only if you want this"
-      : r.why === "given"
-        ? "You removed it: tick it to bring it back"
-        : "New, or removed by you: tick it if you want it",
+      : "New, or removed by you: tick it if you want it",
 });
-
-/** One they deleted for sure: it is offered, and nothing waits for it. */
-export const isSettledReach = (r: SkillReach): boolean =>
-  "automation" in r && r.why === "given";
 
 /** What one capability's definition would let more people or agents do. Pure. */
 export function skillReachOf(
@@ -219,12 +212,12 @@ async function missingAutomations(ref: CapabilityRef): Promise<SkillReach[]> {
       const why = here.has(name.toLowerCase())
         ? null
         : whyAutomationLeft(given, name);
-      if (why)
+      // One they deleted for sure stays away, with no question.
+      if (why === "unsure")
         out.push({
           id: `automation:${c.id}:${templateTextPrint(name)}`,
           label: `Automation "${name}"`,
           automation: { containerId: c.id, name },
-          why,
         });
     }
   }

@@ -50,7 +50,6 @@ import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates"
 import { fieldList } from "../package-updates/space-update-preview-rows.js";
 import {
   answerMissingAutomations,
-  isSettledReach,
   readTemplateSkillReach,
   skillReachChoice,
   widenSkills,
@@ -94,6 +93,8 @@ export interface LeftItem {
   now?: string;
   /** What a yes writes on the record under its key. */
   answer?: string;
+  /** What a tick does, when the reason alone would say it wrong. */
+  note?: string;
   /** They were asked before and left it. */
   declined: boolean;
 }
@@ -152,7 +153,8 @@ async function readLeftItems(
       playbooks: body.playbooks,
       beforeUpdate: true,
     });
-    if (verdict === "theirs" || verdict === "runs-theirs") continue;
+    // One they archived or deleted stays away, with no question.
+    if (["theirs", "runs-theirs", "removed"].includes(verdict)) continue;
     if (["create", "replace", "same"].includes(verdict)) here[key] = "";
     else {
       items.left[key] = {
@@ -171,12 +173,16 @@ async function readLeftItems(
       items.left[m.key] = { why: m.edited, label: m.label };
       rowOf.set(m.key, m.automationId);
     } else here[m.key] = "";
+  const noteOfKey = new Map<string, string>();
   for (const { key, asks } of await readAutomationEdits(
     { workspaceId, packageSlug, userId: ws.ownerId },
     body
   ))
-    if (asks) items.left[key] = { why: "edited", ...asks };
-    else here[key] = "";
+    if (asks) {
+      const { note, ...ask } = asks;
+      items.left[key] = { why: "edited", ...ask };
+      if (note) noteOfKey.set(key, note);
+    } else here[key] = "";
   return {
     left: Object.entries(items.left).map(
       ([key, { why, label, now, answer }]) => ({
@@ -188,6 +194,7 @@ async function readLeftItems(
         ...(rowOf.has(key) ? { rowId: rowOf.get(key) } : {}),
         ...(now ? { now } : {}),
         ...(answer ? { answer } : {}),
+        ...(noteOfKey.has(key) ? { note: noteOfKey.get(key)! } : {}),
       })
     ),
     // A state that is there has its label too, once a yes took it.
@@ -208,7 +215,12 @@ async function readLeftItems(
 async function readAutomationEdits(
   at: { workspaceId: string; packageSlug: string; userId: string },
   body: Pick<Parameters<typeof readTemplateItems>[0], "playbooks" | "rules">
-): Promise<Array<{ key: string; asks?: { label: string; answer: string } }>> {
+): Promise<
+  Array<{
+    key: string;
+    asks?: { label: string; answer: string; note?: string };
+  }>
+> {
   const out: Awaited<ReturnType<typeof readAutomationEdits>> = [];
   if (body.rules?.length) {
     const { applyTemplateRules } = await import("../rules/template-rules.js");
@@ -475,7 +487,7 @@ export function itemChoices(items: TemplateItems): PackageUpdateItemChoice[] {
       id: l.id,
       label: l.label,
       suggested: false,
-      note: LEFT_NOTE[l.why],
+      note: l.note ?? LEFT_NOTE[l.why],
     })),
     ...items.reach.map(skillReachChoice),
     ...items.moves
@@ -549,7 +561,7 @@ export function itemsWaiting(items: TemplateItems): string[] {
           (l.why === "edited" && !isMovedSchedule(l)) ||
           l.declined
       ),
-      ...items.reach.filter((r) => r.declined || isSettledReach(r)),
+      ...items.reach.filter((r) => r.declined),
     ].map((l) => l.id)
   );
   // One it no longer ships stays as it is: nothing waits on that.

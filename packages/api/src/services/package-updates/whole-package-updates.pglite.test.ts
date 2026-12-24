@@ -1347,10 +1347,13 @@ describe("a skill the new version lets more people or agents use", () => {
     expect(await boxes()).toEqual([
       [LINE, expect.stringMatching(/^New, or removed by you/)],
     ]);
+    // A no is an answer: it is not asked again.
     await take([]);
-    expect(await boxes()).toEqual([
-      [LINE, expect.stringMatching(/^You removed it/)],
-    ]);
+    expect(await boxes()).toEqual([]);
+    await q(
+      `update capabilities set metadata = metadata - 'automationsGiven' where id = $1`,
+      [CAP_GMAIL]
+    );
     await take([(await plan()).choices![0]!.id]);
     // From here on it counts as new: the apply makes it.
     expect(await boxes()).toEqual([]);

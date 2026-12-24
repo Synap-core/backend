@@ -131,6 +131,19 @@ export async function judgeTemplateAutomation(
   return theirs ? { ...judged, verdict: "runs-theirs" } : judged;
 }
 
+/** Did this package write the row? */
+async function installedFrom(
+  metadata: Record<string, unknown> | null,
+  packageSlug: string,
+  key: string | undefined
+): Promise<boolean> {
+  const { INSTALLED_BY_PACKAGE_KEY } = await import("./server-metadata.js");
+  const installer = metadata?.[INSTALLED_BY_PACKAGE_KEY];
+  return installer
+    ? installer === packageSlug
+    : !!key && metadata?.templateKey === key;
+}
+
 async function judgeRow(input: AutomationToJudge): Promise<Judged> {
   const { workspaceId, packageSlug, automation: a } = input;
   const found = await findTemplateAutomationRow(workspaceId, a);
@@ -148,26 +161,28 @@ async function judgeRow(input: AutomationToJudge): Promise<Judged> {
       .limit(1);
     const record = ws?.settings?.templateGiven?.[packageSlug];
     const key = templateItemKey.automation(a);
+    // Theirs to archive: the row itself says it, whatever the record knows.
+    const putAway =
+      !!found && (await installedFrom(found.metadata, packageSlug, a.key));
     const verdict = !record
-      ? input.beforeUpdate
-        ? "unsure"
-        : "create"
-      : key in record.given
+      ? !input.beforeUpdate
+        ? "create"
+        : putAway
+          ? "removed"
+          : "unsure"
+      : putAway || key in record.given
         ? "removed"
         : AUTOMATIONS_LISTED in record.given && !record.unsure.includes(key)
           ? "create"
           : "unsure";
     return { row, verdict };
   }
-  const { AS_INSTALLED_KEY, INSTALLED_BY_PACKAGE_KEY, automationFingerprint } =
+  const { AS_INSTALLED_KEY, automationFingerprint } =
     await import("./server-metadata.js");
   const { stableStringify } = await import("../../utils/stable-stringify.js");
   const meta = row.metadata ?? {};
-  const installer = meta[INSTALLED_BY_PACKAGE_KEY];
-  const ours = installer
-    ? installer === packageSlug
-    : !!a.key && meta.templateKey === a.key;
-  if (!ours) return { row, verdict: "theirs" };
+  if (!(await installedFrom(meta, packageSlug, a.key)))
+    return { row, verdict: "theirs" };
   // What the apply writes: an absent part is left as it is.
   const differs = [
     [a.name, row.name],

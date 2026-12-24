@@ -381,6 +381,43 @@ describe("a space older than the record, on a proven version", () => {
     expect(Object.values(lines(r))).not.toContain("removed");
   });
 
+  it("a colour they cleared stays cleared, and is offered", async () => {
+    const toned = (definition: typeof VERSION_1) => ({
+      ...definition,
+      profiles: definition.profiles.map((p: any) => ({
+        ...p,
+        properties: p.properties.map((f: any) =>
+          f.enumOptions
+            ? {
+                ...f,
+                enumOptions: f.enumOptions.map((o: any) => ({
+                  ...o,
+                  tone: "success",
+                })),
+              }
+            : f
+        ),
+      })),
+    });
+    const one = toned(VERSION_1);
+    await apply(one, { accepted: "install" });
+    const { enumOptions } = await stage();
+    await setStage(
+      enumOptions.map(({ tone, ...o }) =>
+        o.key === "won" ? o : { ...o, tone }
+      )
+    );
+    await forget();
+    await firstStart(one, { definition: one as never });
+    const colour = key.statePart("tone", "deal", "stage", "won");
+    expect((await record()).given[colour]).toBe("success");
+    const r = await apply(toned(VERSION_2 as never), { accepted: "update" });
+    expect(lines(r)).toEqual({ [colour]: "removed" });
+    const won = (await stage()).enumOptions.find((o) => o.key === "won");
+    expect(won).toMatchObject({ label: "Signed" });
+    expect(won).not.toHaveProperty("tone");
+  });
+
   it("a board that comes from another template, and is not here, is asked about", async () => {
     await forget();
     const withMoved = {

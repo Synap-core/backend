@@ -524,23 +524,35 @@ export async function applyTemplate(
       outcome !== "unchanged" &&
       identity.packageSlug
     ) {
-      const items = await readTemplateItems({
-        workspaceId,
-        packageSlug: identity.packageSlug,
-        definition: layerOne?.resyncedDefinition ?? definition,
-        playbooks: layerTwo.playbooks,
-        capabilities: layerTwo.capabilities,
-        automations: layerTwo.automations as DeclaredAutomation[] | undefined,
-        rules: layerTwo.rules,
-        userId,
-      });
-      waiting = itemsWaiting(
-        // Just made: nothing of a person's to ask about. An item that sits in
-        // another template still waits there.
-        outcome === "created"
-          ? { ...items, names: [], left: [], reach: [] }
-          : items
-      );
+      try {
+        const items = await readTemplateItems({
+          workspaceId,
+          packageSlug: identity.packageSlug,
+          definition: layerOne?.resyncedDefinition ?? definition,
+          playbooks: layerTwo.playbooks,
+          capabilities: layerTwo.capabilities,
+          automations: layerTwo.automations as DeclaredAutomation[] | undefined,
+          rules: layerTwo.rules,
+          userId,
+        });
+        waiting = itemsWaiting(
+          // Just made: nothing of a person's to ask about. An item that sits in
+          // another template still waits there.
+          outcome === "created"
+            ? { ...items, names: [], left: [], reach: [] }
+            : items
+        );
+      } catch (err) {
+        // Both layers are in: this must not turn them into a failed apply. Nor
+        // is it "nothing waits": the update stays offered, with the reason.
+        logger.error(
+          { err, workspaceId, packageSlug: identity.packageSlug },
+          "template apply: what waits for the person could not be read"
+        );
+        waiting = [
+          "What waits for your choice could not be read. Update again to see it",
+        ];
+      }
     }
     return finishWithTruth(
       { workspaceId, userId, source: input.source, layer2 },
@@ -650,7 +662,10 @@ export async function applyTemplate(
         : null;
   // What a person took away and the update left so: nothing is unfinished.
   const leftOut = [
-    ...(resync?.passedOver ?? []).map((line) => `Not added: ${line}.`),
+    // A view goes with a type that was passed over: both are said.
+    ...[...(resync?.passedOver ?? []), ...(resync?.notAdded ?? [])].map(
+      (line) => `Not added: ${line}.`
+    ),
     ...leftOutLines(layer2.status === "applied" ? layer2.post : undefined),
     // A space just built had nothing to delete.
     ...(outcome === "created"

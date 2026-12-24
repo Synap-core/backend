@@ -302,6 +302,26 @@ describe("the automations of the installed version", () => {
       here: ["automation:chase"],
       missing: [],
     });
+    // Put away: its row says so, before an update and in it. A first install
+    // brings it all the same: an extension put back has its automations.
+    const archived = async (beforeUpdate: boolean) =>
+      (
+        await judgeTemplateAutomation({
+          workspaceId: WS,
+          packageSlug: "crm",
+          automation: CHASE,
+          playbooks: [],
+          beforeUpdate,
+        })
+      ).verdict;
+    expect(await archived(true)).toBe("removed");
+    expect(await archived(false)).toBe("create");
+    await q(
+      `update workspaces set settings = jsonb_set(settings, '{templateGiven}', '{"crm":{"given":{"automations:":""},"unsure":[]}}'::jsonb) where id = $1`,
+      [WS]
+    );
+    expect(await archived(true)).toBe("removed");
+    expect(await archived(false)).toBe("removed");
 
     const verdict = async (record?: object, beforeUpdate = false) => {
       await space({
