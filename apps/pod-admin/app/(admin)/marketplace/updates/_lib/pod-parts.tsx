@@ -93,11 +93,13 @@ function Part({
 }) {
   const t = useT(CATALOGS);
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
-  const choices = part.choices ?? [];
+  const choices = part.choices?.filter((c) => !c.saidNo) ?? [];
+  const refused = part.choices?.filter((c) => c.saidNo) ?? [];
+  const [unfolded, setUnfolded] = useState(false);
   const [all, setAll] = useState(choices.length <= BOXES_SHOWN);
   const shown = all ? choices : choices.slice(0, BOXES_SHOWN);
   // Only what was on the page can be a no: the rest is still asked.
-  const shownItems = shown.map((c) => c.id);
+  const shownItems = [...shown, ...(unfolded ? refused : [])].map((c) => c.id);
   return (
     <li className="flex flex-wrap items-end justify-between gap-3 rounded-lg bg-foreground/[0.02] p-3 ring-1 ring-inset ring-foreground/10">
       <div className="flex min-w-0 flex-1 basis-60 flex-col gap-3">
@@ -111,7 +113,23 @@ function Part({
         <ChoiceBoxes
           title={t("parts.choices")}
           reaches={t("space.reaches")}
-          choices={shown}
+          foldTitle={(n) => t("space.saidNo", { n })}
+          onUnfold={() => setUnfolded(true)}
+          more={
+            !all && (
+              <Button
+                size="sm"
+                variant="light"
+                radius="md"
+                className="w-fit"
+                isDisabled={busy}
+                onPress={() => setAll(true)}
+              >
+                {t("parts.showAll", { n: choices.length })}
+              </Button>
+            )
+          }
+          choices={[...shown, ...refused]}
           ticked={ticked}
           disabled={busy}
           onTick={(id, on) =>
@@ -123,18 +141,6 @@ function Part({
             })
           }
         />
-        {!all && (
-          <Button
-            size="sm"
-            variant="light"
-            radius="md"
-            className="w-fit"
-            isDisabled={busy}
-            onPress={() => setAll(true)}
-          >
-            {t("parts.showAll", { n: choices.length })}
-          </Button>
-        )}
       </div>
       <div className="flex items-center gap-2">
         <Button

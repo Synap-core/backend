@@ -646,7 +646,7 @@ export function initialAccepted(
   return new Set(
     [plan, ...(plan.spaces ?? [])]
       .flatMap((s) => s.choices ?? [])
-      .filter((c) => c.suggested)
+      .filter((c) => c.suggested && !c.saidNo)
       .map((c) => c.id)
   );
 }

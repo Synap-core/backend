@@ -482,6 +482,14 @@ describe("the changes to what a space holds", () => {
     expect(applyInput(p, {}, {}).acceptItems).toEqual([]);
   });
 
+  it("what somebody said no to before never opens ticked, and is sent once ticked", () => {
+    const p = plan([], {
+      spaces: [space([{ ...choice("a", true), saidNo: true as const }])],
+    });
+    expect([...initialAccepted(p)]).toEqual([]);
+    expect(applyInput(p, {}, {}, new Set(["a"])).acceptItems).toEqual(["a"]);
+  });
+
   it("a space with nothing to tick, or a private one, does not drop the other's ticks", () => {
     const p = plan([], { spaces: [space([choice("a", true)]), space([])] });
     expect(applyInput(p, {}, {}, new Set(["a"])).acceptItems).toEqual(["a"]);

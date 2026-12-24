@@ -193,4 +193,47 @@ describe("a pod admin's half", () => {
     expect(boxes()).toHaveLength(2);
     expect(box.querySelectorAll("li li")).toHaveLength(0);
   });
+
+  describe("with lines somebody already said no to", () => {
+    const REFUSED = {
+      ...PART,
+      choices: [
+        ...MANY.choices.slice(0, 5),
+        { ...PART.choices[0]!, id: "r1", saidNo: true as const },
+        { ...PART.choices[1]!, id: "r2", saidNo: true as const },
+      ],
+    };
+    const fold = () => box.querySelector("details")!;
+    const unfold = () =>
+      act(async () => {
+        fold().open = true;
+        fold().dispatchEvent(new Event("toggle"));
+      });
+
+    it("they are folded and not counted, and left folded they are not sent as shown", async () => {
+      show([REFUSED]);
+      expect(fold().open).toBe(false);
+      expect(fold().textContent).toContain("You said no before (2)");
+      expect(box.textContent).toContain("Show all 5");
+      await press("Leave them out");
+      expect(h.sent).toEqual([
+        { id: "part-1", answer: "no", shownItems: ["m1", "m2", "m3", "m4"] },
+      ]);
+    });
+
+    it("opened, one can still be ticked", async () => {
+      show([REFUSED]);
+      await unfold();
+      act(() => fold().querySelectorAll("input")[1]!.click());
+      await press("Accept");
+      expect(h.sent).toEqual([
+        {
+          id: "part-1",
+          answer: "yes",
+          acceptItems: ["r2"],
+          shownItems: ["m1", "m2", "m3", "m4", "r1", "r2"],
+        },
+      ]);
+    });
+  });
 });

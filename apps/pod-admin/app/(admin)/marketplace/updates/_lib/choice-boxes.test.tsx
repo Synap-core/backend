@@ -17,12 +17,16 @@ const CHOICES = [
     reachesOthers: true as const,
   },
 ];
-const draw = (reaches: string) =>
+const draw = (
+  reaches: string,
+  choices: Parameters<typeof ChoiceBoxes>[0]["choices"] = CHOICES
+) =>
   renderToStaticMarkup(
     <ChoiceBoxes
       title="Tick"
       reaches={reaches}
-      choices={CHOICES}
+      foldTitle={(n) => `Said no (${n})`}
+      choices={choices}
       ticked={new Set()}
       disabled={false}
       onTick={() => {}}
@@ -36,5 +40,25 @@ describe("ChoiceBoxes", () => {
     expect(out.indexOf(en["space.reaches"])).toBeGreaterThan(
       out.indexOf("You changed it")
     );
+  });
+
+  it("folds, closed and below, what somebody already said no to", () => {
+    const out = draw("", [{ ...CHOICES[0]!, saidNo: true }, CHOICES[1]!]);
+    const [open, folded] = out.split("<details");
+    expect(open).toContain("There too");
+    expect(open).not.toContain("Here");
+    expect(folded).toContain("Said no (1)");
+    expect(folded).toContain("Here");
+    expect(folded).not.toMatch(/^[^>]*open/);
+  });
+
+  it("with only refused lines it asks nothing, and with none there is no fold", () => {
+    const out = draw(
+      "",
+      CHOICES.map((c) => ({ ...c, saidNo: true as const }))
+    );
+    expect(out).toContain("Said no (2)");
+    expect(out).not.toContain("<legend");
+    expect(draw("")).not.toContain("<details");
   });
 });

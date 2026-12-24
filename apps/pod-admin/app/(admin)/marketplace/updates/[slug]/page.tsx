@@ -519,6 +519,7 @@ function ReviewUpdate({
       <ChoiceBoxes
         title={t("space.choices")}
         reaches={t("space.reaches")}
+        foldTitle={(n) => t("space.saidNo", { n })}
         choices={plan.choices}
         ticked={accepted}
         disabled={busy}
@@ -1096,12 +1097,15 @@ function SpaceChanges({
       <ChoiceBoxes
         title={t("space.choices")}
         reaches={t("space.reaches")}
+        foldTitle={(n) => t("space.saidNo", { n })}
         choices={space.choices}
         ticked={ticked}
         disabled={disabled}
         onTick={onTick}
       />
-      {space.choices?.some((c) => c.id.startsWith("move:")) && (
+      {space.choices?.some(
+        (c) => c.id.startsWith("move:") && (!c.saidNo || ticked.has(c.id))
+      ) && (
         <p className="pt-1 type-meta text-foreground/65">{t("space.moves")}</p>
       )}
     </section>
