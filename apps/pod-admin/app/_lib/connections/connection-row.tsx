@@ -94,7 +94,7 @@ export function ConnectionRow({
             <li className="flex">
               <Link
                 href={href}
-                data-connection-add=""
+                data-x=""
                 aria-label={
                   serviceName
                     ? t("row.addOpen", { service: serviceName })
