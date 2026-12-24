@@ -52,6 +52,7 @@ import { getPackageUpdatePlan } from "../../../../../packages/api/src/services/p
 import { applyPackageUpdate } from "../../../../../packages/api/src/services/package-updates/apply.js";
 import { listInstalledPackages } from "../../../../../packages/api/src/services/package-updates/standing.js";
 import type { Context } from "../../../../../packages/api/src/types/context.js";
+import { appliedPackageVersion } from "../../../../../packages/api/src/services/applied-package-version.js";
 import { appOf } from "./doors.js";
 import { redOf, type EditRow, type WholeSpaceRed } from "./edits.js";
 import {
@@ -66,9 +67,11 @@ import {
   changes,
   knownTypes,
   make,
+  newHours,
   notRefreshed,
   photograph,
   runLater,
+  schedulesOf,
   say,
   see,
   stable,
@@ -128,8 +131,8 @@ async function catalogServes(which: Which): Promise<void> {
         officialCatalogUrl(),
         slug,
         String(body.workspaceName),
-        // A catalog version is a content hash; only its prefix matters here.
-        `h-${which}`,
+        // As the catalog names it: the hash of what it serves.
+        appliedPackageVersion(body),
         JSON.stringify(body),
       ]
     );
@@ -182,6 +185,8 @@ let stopFirstYes = false;
  * at its first start on the new version.
  */
 let madeBefore = false;
+/** The new software starts once on the version the pod has. */
+let ownStart = false;
 const stopped = new Map<string, boolean>();
 const finishedAfterStop = new Map<string, boolean>();
 /** The new version's own playbooks that the space does not have. */
@@ -416,10 +421,28 @@ async function openOldPod(): Promise<Map<EditRow, string>> {
 /**
  * How the person answers the boxes. `page`: as pod admin sends them when they
  * just press the button, the suggested ones ticked. `none`: every box empty.
+ * `schedules`: as `page`, and the new hour of each paused schedule too.
  */
-let boxes: "page" | "none" = "page";
+let boxes: "page" | "none" | "schedules" = "page";
+/** The lines that name each paused playbook, and what became of its schedule. */
+const pausedAsked = new Map<
+  EditRow,
+  Array<{ label: string; suggested?: boolean }>
+>();
+const pausedNow = new Map<EditRow, Array<{ state: string; cron?: string }>>();
+const pausedIn = (slug: string) =>
+  rows.flatMap((row) =>
+    row.template === slug && row.edit.do === "pauseSchedule"
+      ? [{ row, playbook: row.edit.playbook }]
+      : []
+  );
 /** Boxes left empty, `template → what would have changed name`. */
 const leftEmpty = new Map<string, Array<{ from: string; to: string }>>();
+/** What the page says under the line. */
+const notedOn = (c: object): string => {
+  const { note } = c as { note?: string };
+  return note ? ` (says: ${note})` : "";
+};
 async function answers(
   slug: string
 ): Promise<{ acceptItems: string[]; acceptDataChanges: string[] }> {
@@ -432,12 +455,23 @@ async function answers(
   const offered = (plan.spaces ?? []).flatMap((x) => x.choices ?? []);
   notes.push(
     ...offered.map(
-      (c) => `box ${slug}: ${c.suggested ? "[x]" : "[ ]"} ${c.label}`
+      (c) =>
+        `box ${slug}: ${c.suggested ? "[x]" : "[ ]"} ${c.label}${notedOn(c)}`
     )
   );
-  if (boxes === "page")
+  const hours = new Set<string>();
+  for (const { row, playbook } of pausedIn(slug)) {
+    const about = offered.filter((c) => c.label.includes(`"${playbook}"`));
+    pausedAsked.set(row, about);
+    about.forEach((c) => hours.add(c.id));
+  }
+  if (boxes !== "none")
     return {
-      acceptItems: offered.filter((c) => c.suggested).map((c) => c.id),
+      acceptItems: offered
+        .filter(
+          (c) => c.suggested || (boxes === "schedules" && hours.has(c.id))
+        )
+        .map((c) => c.id),
       acceptDataChanges,
     };
   const names = offered.flatMap((c) => {
@@ -448,10 +482,25 @@ async function answers(
   return { acceptItems: [], acceptDataChanges };
 }
 
+/** Exact versions the pod asked the catalog for. */
+const versionsAsked = new Set<string>();
+function versionOf(slug: string, version: string): object | undefined {
+  return (["october", "december", "live", "next"] as const)
+    .filter((which) => hasBody(slug, which))
+    .map((which) => templateBody(slug, which))
+    .find((body) => appliedPackageVersion(body) === version);
+}
+
 async function play(): Promise<void> {
-  // Nothing outside answers: a start and an update must not depend on it.
-  vi.stubGlobal("fetch", async () => {
-    throw new Error("no network in this test");
+  // Nothing outside answers, but the catalog about one exact version.
+  vi.stubGlobal("fetch", async (url: unknown) => {
+    const asked = /\/api\/packages\/([^/]+)\/(h-[0-9a-f]{12})$/.exec(
+      String(url)
+    );
+    const body = asked && versionOf(asked[1]!, asked[2]!);
+    if (!body) throw new Error("no network in this test");
+    versionsAsked.add(`${asked[1]} ${asked[2]}`);
+    return new Response(JSON.stringify({ package: { definition: body } }));
   });
   let installed = new Map<string, Map<string, string>>();
   let wanted = new Map<EditRow, string>();
@@ -481,6 +530,13 @@ async function play(): Promise<void> {
     await q(
       `update entities set system_data = system_data - 'seedKey' where system_data ? 'seedKey'`
     );
+  }
+
+  // An old pod first starts on the new software, then the catalog moves.
+  if (ownStart) {
+    await catalogServes("live");
+    await start();
+    notes.push("the new software started once before the new version came");
   }
 
   // 3. The catalog moved; the pod starts.
@@ -563,6 +619,10 @@ async function play(): Promise<void> {
         (await newPlaybooksMissing(slug)).length === 0
       );
   await lookAt("update", wanted);
+  for (const slug of templates)
+    for (const { row, playbook } of pausedIn(slug))
+      if (wanted.has(row))
+        pausedNow.set(row, await schedulesOf(spaces.get(slug)!, playbook));
   const updated = await photos();
   for (const slug of templates)
     for (const { from, to } of leftEmpty.get(slug) ?? []) {
@@ -666,6 +726,17 @@ function report(): void {
     "## Updates that did not finish",
     ...[...broken].map(([slug, why]) => `${slug}: ${why}`),
     "",
+    "## Exact versions asked from the catalog",
+    ...versionsAsked,
+    "",
+    "## Paused schedules after the update",
+    ...[...pausedNow].map(
+      ([row, now]) =>
+        `${say(row.edit)}: ${now.map((x) => `${x.state} ${x.cron}`).join(", ")}; asked: ${
+          (pausedAsked.get(row) ?? []).map((c) => c.label).join(" / ") || "no"
+        }`
+    ),
+    "",
     "## Notes",
     ...notes,
   ];
@@ -699,10 +770,12 @@ export function trial(
   wholeSpaceRed: Record<string, WholeSpaceRed>,
   opts: {
     stopFirstYes?: boolean;
-    boxes?: "page" | "none";
+    boxes?: "page" | "none" | "schedules";
     madeBefore?: boolean;
     /** Start from `fixtures/pods/<name>.json.gz`, saved by `makeOldPod`. */
     oldPod?: string;
+    /** Default: yes for an old pod. No: software and version come at once. */
+    ownStart?: boolean;
     /** The new version runs every schedule three hours later. */
     laterHours?: boolean;
   } = {}
@@ -710,6 +783,7 @@ export function trial(
   boxes = opts.boxes ?? "page";
   stopFirstYes = opts.stopFirstYes ?? false;
   madeBefore = opts.madeBefore ?? false;
+  ownStart = opts.ownStart ?? !!(opts.madeBefore || opts.oldPod);
   oldPod = opts.oldPod;
   runLater(opts.laterHours ?? false);
   rows = theRows;
@@ -775,6 +849,22 @@ export function trial(
       }
     );
 
+    it.for(pausedIn(slug))(
+      "the new hour of paused $playbook is offered, never taken alone",
+      ({ row, playbook }, ctx) => {
+        // Put back or not made: there is no pause to respect.
+        if (!pausedNow.has(row)) ctx.skip();
+        expect(pausedAsked.get(row)?.map((c) => !!c.suggested)).toEqual([
+          false,
+        ]);
+        const now = pausedNow.get(row)!;
+        expect(now.map((x) => x.state)).toEqual(["paused"]);
+        const later = newHours(slug, playbook);
+        expect(later).toHaveLength(1);
+        if (boxes === "schedules") expect(now[0]!.cron).toBe(later[0]);
+        else expect(now[0]!.cron).not.toBe(later[0]);
+      }
+    );
     it.runIf(boxes === "none")("a box left empty is not written", () => {
       if (wholeSpaceRed[slug]?.offersNames)
         expect(leftEmpty.get(slug), "no name was offered").toBeDefined();

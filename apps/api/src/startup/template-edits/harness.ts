@@ -311,6 +311,24 @@ async function board(s: Space, name: string): Promise<string> {
   );
   return one(rows, `board "${name}"`).id;
 }
+/** A playbook's own schedules: whether each runs, and when. */
+export async function schedulesOf(
+  s: Space,
+  playbook: string
+): Promise<Array<{ state: string; cron?: string }>> {
+  return (await schedules(s, playbook)).map((w) => ({
+    state: w.state,
+    cron: w.activator?.cron,
+  }));
+}
+/** When the new version runs a playbook by itself. */
+export function newHours(slug: string, playbook: string): string[] {
+  type P = { name: string; activators?: Array<{ on: string; cron?: string }> };
+  const all = (templateBody(slug, "next").playbooks ?? []) as P[];
+  return (all.find((x) => x.name === playbook)?.activators ?? [])
+    .filter((a) => a.on === "schedule")
+    .map((a) => a.cron!);
+}
 async function schedules(s: Space, playbook: string) {
   const row = one(await playbookRow(s, playbook), `playbook "${playbook}"`);
   const all = await s.app.workers.list({ playbookId: row.id as string });
