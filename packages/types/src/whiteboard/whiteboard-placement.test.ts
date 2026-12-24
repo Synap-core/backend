@@ -134,7 +134,7 @@ describe("buildPlacementRecords", () => {
           kind: "cellInstance",
           cellInstanceId: "c-1",
           cellKey: "html-embed",
-          props: { url: "https://example.com" },
+          props: { url: "https://example.com", sourceDocumentId: "d-1" },
           title: "Plan",
           defaultSize: { w: 6, h: 4 },
         },
@@ -185,7 +185,7 @@ describe("buildPlacementRecords", () => {
       h: 240,
       cellInstanceId: "c-1",
       cellKey: "html-embed",
-      cellProps: "{}",
+      cellProps: '{"sourceDocumentId":"d-1"}',
     });
     expect(built.shapeIds).toEqual(built.records.map((r) => r.id));
   });

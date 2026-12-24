@@ -121,7 +121,12 @@ export type PlaceableBoardResource =
       kind: "artboard-deck-materialized";
       preset: string;
       title?: string;
-      slides: Array<{ cellInstanceId: string; title?: string }>;
+      slides: Array<{
+        cellInstanceId: string;
+        /** The slide's page, written on its cell shape. */
+        sourceDocumentId?: string;
+        title?: string;
+      }>;
     };
 
 /** The cell each automation mode is shown as (synap-app AUTOMATION_CELL_BY_MODE). */
@@ -499,6 +504,15 @@ function json<T extends Rec>(record: T): T {
   ) as T;
 }
 
+/** What a cell shape carries beside its instance: its page's id, when it has one. */
+function cellReference(sourceDocumentId: unknown): string {
+  return JSON.stringify(
+    typeof sourceDocumentId === "string" && sourceDocumentId
+      ? { sourceDocumentId }
+      : {}
+  );
+}
+
 /** Grow a new frame to hold its direct children, with padding. */
 function fitFrameToChildren(frame: BoardRecord, records: BoardRecord[]): void {
   let w = 0;
@@ -799,7 +813,7 @@ export function buildPlacementRecords(
               h: props.h,
               cellInstanceId: slide.cellInstanceId,
               cellKey: HTML_CELL_KEY,
-              cellProps: "{}",
+              cellProps: cellReference(slide.sourceDocumentId),
             },
             baseMeta(),
             artboardId,
@@ -872,7 +886,7 @@ export function buildPlacementRecords(
             cellInstanceId: resource.cellInstanceId,
             cellKey: resource.cellKey ?? "",
             // The instance holds its own name and settings.
-            cellProps: "{}",
+            cellProps: cellReference(resource.props?.sourceDocumentId),
           },
           baseMeta()
         )

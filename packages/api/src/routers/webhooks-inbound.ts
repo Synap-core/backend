@@ -54,7 +54,6 @@ import {
   calBookingIdempotencyKey,
 } from "../services/calcom/booking-graph.js";
 import { mapMailgunInboundToMessage } from "../services/mailgun/map-inbound-to-message.js";
-import { bodyLimit } from "hono/body-limit";
 import { collectMailgunAttachments } from "../services/mailgun/collect-mailgun-attachments.js";
 import { holdMailgunAttachments } from "../services/mailgun/hold-mailgun-attachments.js";
 import { resolveToolByWebhookToken } from "../services/webhooks/resolve-tool-by-webhook-token.js";
@@ -775,20 +774,14 @@ interface MailgunWebhookConfig {
   seen?: Record<string, string>;
 }
 
-// The Content-Length check in the handler stops a declared oversize cheaply,
-// before any lookup; this cuts a CHUNKED body (no Content-Length) at the same
-// bound. Form parsing buffers the whole body, and the bound is 40x the other
-// webhooks' (the email's files ride it), so it must hold for every body.
-webhooksInboundRouter.use(
-  // A wildcard path, not the token route's own: the inbound-webhook-providers
-  // tripwire reads every token-route literal in this file as a provider route.
-  "/mailgun/*",
-  bodyLimit({
-    maxSize: MAX_MAILGUN_INBOUND_BODY,
-    onError: (c) => c.json({ error: "Payload too large" }, 413),
-  })
-);
-
+// The size bound. A declared oversize is refused in the handler, before any
+// lookup. A CHUNKED body (no Content-Length) is cut at the same bound by the
+// app's streamed cap (`requestSizeLimit`, apps/api security.ts: 40 MB for
+// this route), which counts bytes only as the handler reads them. No route
+// `bodyLimit` here: Hono's buffers a chunked body before the handler runs,
+// so anyone could make the pod read 40 MB before the token was looked up
+// (security review 24 Dec; the same shape as finding E). The handler parses
+// the form only after the token matched.
 webhooksInboundRouter.post("/mailgun/:token", async (c) => {
   const token = c.req.param("token");
 
