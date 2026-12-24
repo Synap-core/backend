@@ -16,7 +16,9 @@ import {
   eq,
   inArray,
   isNull,
+  ne,
   or,
+  playbooks,
   widgetDefinitions,
   workspaces,
   type WorkspaceSettings,
@@ -33,6 +35,8 @@ import {
 } from "../rules/template-rules.js";
 import { applyTemplateSkills } from "../skills/template-skills.js";
 import type { LayerTwoKey } from "../template-apply/layer-two-keys.js";
+import { capabilityUpdateActions } from "./capability-actions.js";
+import { catalogCapability } from "./skill-reach.js";
 
 export interface LayerTwoLines {
   /** Added, or brought up to date where nobody's edit is at stake. */
@@ -68,6 +72,24 @@ const line = (kind: string, name: string, more = ""): string =>
   `${resolveObjectNoun(kind)} "${name}"${more}`;
 const UP_TO_DATE = ": brought up to date";
 
+/** Does the version applied differ from the capability set up here? */
+async function movesCapability(
+  slug: string,
+  item: unknown,
+  containerIds: string[]
+): Promise<boolean> {
+  const definition =
+    (itemOf(item).definition as Record<string, unknown> | undefined) ??
+    (await catalogCapability(slug));
+  // Not compared is not "nothing changes".
+  if (!definition) return true;
+  const { added, changed, removed } = await capabilityUpdateActions(
+    containerIds,
+    definition
+  );
+  return added.length + changed.length + removed.length > 0;
+}
+
 const READERS: Record<LayerTwoKey, Reader | "has its own rows"> = {
   automations: "has its own rows",
   playbooks: "has its own rows",
@@ -80,7 +102,7 @@ const READERS: Record<LayerTwoKey, Reader | "has its own rows"> = {
     const keys = items.map(keyOf);
     const [held, named] = await Promise.all([
       db
-        .select({ key: capabilities.templateKey })
+        .select({ id: capabilities.id, key: capabilities.templateKey })
         .from(capabilities)
         .where(
           and(
@@ -101,20 +123,50 @@ const READERS: Record<LayerTwoKey, Reader | "has its own rows"> = {
           )
         ),
     ]);
-    return {
-      applied: items.map((item, n) =>
+    const applied: string[] = [];
+    for (const [n, item] of items.entries()) {
+      const here = held.filter((c) => c.key === keys[n]).map((c) => c.id);
+      if (here.length > 0 && !(await movesCapability(keys[n]!, item, here)))
+        continue;
+      applied.push(
         line(
           "capability",
           named.find((c) => c.slug === keys[n])?.name ?? nameOf(item),
-          held.some((c) => c.key === keys[n]) ? UP_TO_DATE : ""
+          here.length > 0 ? UP_TO_DATE : ""
         )
-      ),
-    };
+      );
+    }
+    return { applied };
   },
 
-  loops: async (items) => ({
-    applied: items.map((item) => line("loop", nameOf(item))),
-  }),
+  // A loop reuses the playbooks that are here: with all of them, it adds none.
+  loops: async (items, at) => {
+    const rows = await db
+      .select({ name: playbooks.name })
+      .from(playbooks)
+      .where(
+        and(
+          eq(playbooks.workspaceId, at.workspaceId),
+          ne(playbooks.status, "archived")
+        )
+      );
+    const here = new Set(rows.map((r) => r.name.toLowerCase()));
+    const complete = (item: unknown): boolean => {
+      const declared = itemOf(itemOf(item).definition ?? {}).playbooks;
+      return (
+        Array.isArray(declared) &&
+        declared.length > 0 &&
+        declared.every((p) =>
+          here.has((text(itemOf(p).name) ?? "").toLowerCase())
+        )
+      );
+    };
+    return {
+      applied: items
+        .filter((item) => !complete(item))
+        .map((item) => line("loop", nameOf(item))),
+    };
+  },
 
   cells: async (items, at) => {
     const out: LayerTwoLines = { applied: [], replaced: [] };
@@ -137,7 +189,6 @@ const READERS: Record<LayerTwoKey, Reader | "has its own rows"> = {
       if (!row) out.applied.push(line("cell", nameOf(item)));
       else if (row.code !== itemOf(item).code)
         out.replaced.push(line("cell", nameOf(item)));
-      else out.applied.push(line("cell", nameOf(item), UP_TO_DATE));
     }
     return out;
   },

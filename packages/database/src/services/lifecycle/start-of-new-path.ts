@@ -1,7 +1,7 @@
 /**
  * Where a type's path starts when a field it already has becomes that path.
- * The ONE rule for the template doors, so they cannot part:
- * `createWorkspaceFromDefinition` reads it on a type it reuses. Pure.
+ * The ONE rule of both template doors (`createWorkspaceFromDefinition` on a
+ * type it reuses, and the re-sync), so they cannot part. Pure.
  *
  * The start the field has goes with it. A path starts only on a state with a
  * category: with none, the path would take that start away, so it is not

@@ -403,6 +403,7 @@ export function boardResolveReply(
 ): BoardResolveReply {
   return {
     viewId: found.view?.id ?? null,
+    documentId: found.view?.documentId ?? null,
     title: found.view?.name ?? null,
     created: found.status === "created",
     place,

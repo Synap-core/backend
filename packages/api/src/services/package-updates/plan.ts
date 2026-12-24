@@ -46,7 +46,8 @@ import {
 } from "@synap-core/types/package-updates";
 import { resolvePackageFieldLabel } from "@synap-core/types/vocabulary";
 
-import { readSkillReach, skillReachChoice } from "./skill-reach.js";
+import { askedOf, readSkillReach, skillReachChoice } from "./skill-reach.js";
+import { spacesToName } from "./space-template-choice.js";
 
 import {
   threeWayMergeFields,
@@ -412,7 +413,10 @@ async function wholePackagePlan(
   const choices =
     p.kind === "capability"
       ? await readSkillReach([{ slug: p.slug, containerIds: p.containerIds }])
-          .then((reach) => reach.map(skillReachChoice))
+          .then((reach) =>
+            // With no reader it is the pod's own look: every line.
+            (readerId ? askedOf(reach, readerId) : reach).map(skillReachChoice)
+          )
           .catch((err: unknown) => {
             logger.warn(
               { err, slug: p.slug },
@@ -556,5 +560,12 @@ export async function listPackageUpdates(
       });
     }
   }
-  return { updates, unreadable, installed: packages.map(toStanding) };
+  // A person is asked; the pod's own read has nobody to ask.
+  const toName = viewer ? await spacesToName(readable) : [];
+  return {
+    updates,
+    unreadable,
+    ...(toName.length > 0 ? { spacesToName: toName } : {}),
+    installed: packages.map(toStanding),
+  };
 }

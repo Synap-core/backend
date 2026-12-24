@@ -328,6 +328,8 @@ describe("TRIPWIRE: pod admin approves only through the proof-of-presence helper
         "action access.change",
         // Access P3: a refusal's request widens its existing key.
         "action access.requests.allow",
+        // D2: an edited role written to the agents that hold it.
+        "action grantRoles.reapply",
         "action apps.setWriteMode",
         // W3b: a pod app's access on its page (`apps.updateAccess`).
         "action apps.updateAccess",

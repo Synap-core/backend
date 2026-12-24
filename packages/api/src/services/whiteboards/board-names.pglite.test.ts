@@ -122,6 +122,13 @@ describe("the names on a board, for one reader", () => {
       cellInstanceId: ids.hiddenCell,
       cellKey: "html-embed",
     }),
+    shape("board", "boardCard", { viewId: ids.view }),
+    shape("hiddenBoard", "boardCard", { viewId: ids.hiddenView }),
+    shape("document", "cell", { cellKey: "document", documentId: ids.page }),
+    shape("hiddenDocument", "cell", {
+      cellKey: "document",
+      documentId: ids.hiddenPage,
+    }),
     shape("sticky", "sticky", undefined),
   ];
   const read = async (userId: string, confinedWorkspaceId?: string) =>
@@ -139,6 +146,8 @@ describe("the names on a board, for one reader", () => {
     });
     expect(alice.view!.title).toBe("Open view");
     expect(alice.page!.title).toBe("Open page");
+    expect(alice.board!.title).toBe("Open view");
+    expect(alice.document!.title).toBe("Open page");
     await q(`update entities set title = 'Renamed' where id = $1`, [ids.open]);
     expect((await read(ALICE)).open!.title).toBe("Renamed");
   });
@@ -153,6 +162,8 @@ describe("the names on a board, for one reader", () => {
     }
     expect(alice.hiddenView!.title).toBeUndefined();
     expect(alice.hiddenPage!.title).toBeUndefined();
+    expect(alice.hiddenBoard!.title).toBeUndefined();
+    expect(alice.hiddenDocument!.title).toBeUndefined();
     expect(JSON.stringify(alice)).not.toContain("SECRET");
   });
 
@@ -166,6 +177,7 @@ describe("the names on a board, for one reader", () => {
     const bound = await read(BOB, WA);
     expect(bound.hidden!.title).toBeUndefined();
     expect(bound.hiddenView!.title).toBeUndefined();
+    expect(bound.hiddenDocument!.title).toBeUndefined();
   });
 
   it("200 cards cost no more reads than one", async () => {

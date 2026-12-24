@@ -12,6 +12,7 @@ import { cellInstances, entities, views } from "@synap/database/schema";
 import { isUuid } from "@synap-core/types/property-render";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { loadReadableDocumentTitles } from "../../utils/document-edit-access.js";
+import { readableBoardDocuments } from "./board-pieces.js";
 import type { BoardSceneShape } from "./board-scene.js";
 
 export interface BoardNamesReader {
@@ -27,17 +28,20 @@ export async function withBoardNames(
   shapes: readonly BoardSceneShape[],
   reader: BoardNamesReader
 ): Promise<BoardSceneShape[]> {
-  const ids = (key: "entityId" | "viewId" | "cellInstanceId") => [
+  const ids = (
+    key: "entityId" | "viewId" | "cellInstanceId" | "documentId"
+  ) => [
     ...new Set(
       shapes
         .map((s) => s.refs?.[key])
         .filter((id): id is string => !!id && isUuid(id))
     ),
   ];
-  const [entityIds, viewIds, cellIds] = [
+  const [entityIds, viewIds, cellIds, documentIds] = [
     ids("entityId"),
     ids("viewId"),
     ids("cellInstanceId"),
+    ids("documentId"),
   ];
   const access = scopedDb(AccessContext.operator({ userId: reader.userId }));
   const confined = reader.confinedWorkspaceId ?? null;
@@ -46,7 +50,7 @@ export async function withBoardNames(
     row.workspaceId === confined ||
     (row.workspaceId === null && home === confined);
 
-  const [entityRows, viewRows, cellRows] = await Promise.all([
+  const [entityRows, viewRows, cellRows, documentRows] = await Promise.all([
     entityIds.length
       ? access.findMany<
           Placed & {
@@ -87,6 +91,7 @@ export async function withBoardNames(
           },
         })
       : [],
+    readableBoardDocuments(reader.userId, documentIds),
   ]);
   // A cell that shows a page is called what the page is called.
   const pageIds = cellRows.flatMap((c) => c.sourceDocumentId ?? []);
@@ -104,6 +109,10 @@ export async function withBoardNames(
   );
   const cellById = new Map(
     cellRows.filter((r) => inReach(r)).map((r) => [r.id, r])
+  );
+
+  const documentById = new Map(
+    documentRows.filter((r) => inReach(r)).map((r) => [r.id, r])
   );
 
   return shapes.map((shape) => {
@@ -128,6 +137,10 @@ export async function withBoardNames(
       const name = cell?.sourceDocumentId
         ? pageTitles.get(cell.sourceDocumentId)
         : cell?.name;
+      return name ? { ...shape, title: name } : shape;
+    }
+    if (refs?.documentId) {
+      const name = documentById.get(refs.documentId)?.title;
       return name ? { ...shape, title: name } : shape;
     }
     return shape;

@@ -6,7 +6,7 @@
  *   entityCard  title, properties, status, updatedAt, brandMeta go;
  *   view        title, viewType go; a board's card (boardCard) the same;
  *   cell        title goes; with an instance, its settings too (its page's id
- *               stays);
+ *               stays, and a web page's address);
  *   artboard    a slide still named after its page takes its default name.
  *
  * What a person wrote stays: a sticky, a text, a label, a section, an
@@ -18,6 +18,7 @@ import {
   ARTBOARD_PRESET_SIZES,
   BOARD_SHAPE_TYPES,
   HTML_CELL_KEY,
+  URL_CELL_KEY,
 } from "./records.js";
 
 type Rec = Record<string, unknown>;
@@ -25,8 +26,12 @@ const isRec = (v: unknown): v is Rec =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
-/** What a cell shape carries beside its instance: its page's id, when it has one. */
-export function cellReference(cellProps: unknown): string {
+/**
+ * What a cell shape carries beside its instance: its page's id, when it has
+ * one, and where a web page is (an http(s) address names nothing in the pod,
+ * and an app that reads no cell opens it from here).
+ */
+export function cellReference(cellProps: unknown, cellKey: unknown): string {
   let given = cellProps;
   if (typeof given === "string") {
     try {
@@ -35,10 +40,17 @@ export function cellReference(cellProps: unknown): string {
       given = null;
     }
   }
-  const id = isRec(given) ? given.sourceDocumentId : undefined;
-  return JSON.stringify(
-    typeof id === "string" && UUID.test(id) ? { sourceDocumentId: id } : {}
-  );
+  const { sourceDocumentId: id, url } = isRec(given) ? given : {};
+  return JSON.stringify({
+    ...(typeof id === "string" && UUID.test(id)
+      ? { sourceDocumentId: id }
+      : {}),
+    ...(cellKey === URL_CELL_KEY &&
+    typeof url === "string" &&
+    /^https?:\/\//i.test(url)
+      ? { url }
+      : {}),
+  });
 }
 
 const without = (props: Rec, keys: readonly string[]): Rec =>
@@ -65,7 +77,8 @@ export function boardRecordReference<T>(record: T): T {
     } as T;
   if (record.type === BOARD_SHAPE_TYPES.cell) {
     const rest = without(props, ["title"]);
-    if (rest.cellInstanceId) rest.cellProps = cellReference(rest.cellProps);
+    if (rest.cellInstanceId)
+      rest.cellProps = cellReference(rest.cellProps, rest.cellKey);
     return { ...record, props: rest } as T;
   }
   return record;

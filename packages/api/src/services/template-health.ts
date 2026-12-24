@@ -421,9 +421,12 @@ export function packWire(
  * installed (profile/view packs) — so an overlay absent from the template
  * catalog is NOT proof it was a template that left it.
  */
-export function readOverlayLedger(
-  settings: unknown
-): Array<{ slug: string; version: string | null; off?: PackOffWire }> {
+export function readOverlayLedger(settings: unknown): Array<{
+  slug: string;
+  version: string | null;
+  off?: PackOffWire;
+  started?: true;
+}> {
   const state = readTemplateState(settings);
   const identity = state?.slug ?? null;
   const seen = new Set<string>();
@@ -435,6 +438,7 @@ export function readOverlayLedger(
       slug: p.slug,
       version: p.version,
       ...(p.off ? { off: packOffWire(p.off) } : {}),
+      ...(p.started ? { started: true as const } : {}),
     });
   }
   return out;
