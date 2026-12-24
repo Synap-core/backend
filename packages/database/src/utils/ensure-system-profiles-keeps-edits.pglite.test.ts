@@ -587,4 +587,53 @@ describe("a start keeps what a person did to a built-in type", () => {
         ).toBeNull();
     }
   }, 120_000);
+
+  it("the same on an OLD pod, whose kinds and fields carry no record at all: nothing cleared is written back", async () => {
+    // An old pod at its first start with this software: no kind has a record
+    // of the fields given, no field a record of the states given. Absent is
+    // not empty: only a record written as [] at a kind's creation means new.
+    for (const p of await db.select().from(schema.profiles)) {
+      const { systemFieldsGiven: _g, ...hints } = (p.uiHints ?? {}) as Record<
+        string,
+        unknown
+      >;
+      await db
+        .update(schema.profiles)
+        .set({ uiHints: hints })
+        .where(eq(schema.profiles.id, p.id));
+    }
+    for (const d of await db.select().from(schema.propertyDefs)) {
+      const {
+        systemStatesGiven: _s,
+        systemStatesLogged: _l,
+        ...hints
+      } = (d.uiHints ?? {}) as Record<string, unknown>;
+      await db
+        .update(schema.propertyDefs)
+        .set({ uiHints: hints })
+        .where(eq(schema.propertyDefs.id, d.id));
+    }
+    for (let i = 0; i < 2; i++) {
+      const r = await startOnce();
+      expect(r.error, r.error).toBeUndefined();
+      for (const decl of SYSTEM_LIFECYCLES)
+        for (const o of await states(decl.profileSlug, decl.propertySlug))
+          expect(
+            statePartsOf(o),
+            `${decl.profileSlug}.${o.key} stays bare (start ${i + 1})`
+          ).toEqual([]);
+      for (const slug of Object.keys(SYSTEM_PROFILE_PRESENTATIONS))
+        expect(
+          ((await profile(slug)).uiHints as Record<string, unknown>)
+            .presentation,
+          `${slug} presentation (start ${i + 1})`
+        ).toBeUndefined();
+      for (const p of await db.select().from(schema.profiles))
+        if (p.scope === ProfileScope.SYSTEM)
+          expect(
+            Object.keys(p.defaultRenderers ?? {}),
+            `${p.slug} renderers`
+          ).toEqual([]);
+    }
+  }, 120_000);
 });
