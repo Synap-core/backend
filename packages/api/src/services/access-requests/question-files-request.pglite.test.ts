@@ -6,7 +6,9 @@
  *
  * Negative control: make `fileRequestForPermissionQuestions` return
  * undefined, or drop `closeQuestionsAllowedBy` from the router's
- * `onAllowed`, and the matching rows go red.
+ * `onAllowed`, and the matching rows go red. The last block and "a question
+ * that names another permission..." go red when what a question asked, what
+ * the key holds, or which key asked stops being checked.
  */
 
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
@@ -95,6 +97,7 @@ import {
 } from "../focus-sessions/file-ask-list.js";
 import { projectOwedSlots } from "../focus-sessions/owed-outputs.js";
 import { FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE } from "../focus-sessions/lifecycle-events.js";
+import { oweSlotsAsked } from "../focus-sessions/slot-asked-event.js";
 
 const OWNER = "owner-p3";
 
@@ -248,8 +251,13 @@ async function sessionWith(slots: ExpectedOutput[]): Promise<string> {
   return id;
 }
 
-/** The `slot_asked` fact the asking agent's write leaves. */
-async function askedBy(agentUserId: string, sessionId: string, label: string) {
+/** The `slot_asked` fact the asking agent's write leaves (no key = an old one). */
+async function askedBy(
+  agentUserId: string,
+  sessionId: string,
+  label: string,
+  apiKeyId?: string
+) {
   await h.client!.query(
     `insert into events (id, timestamp, type, subject_id, subject_type, data)
      values ($1, now(), $2, $3, 'focus_session', $4::jsonb)`,
@@ -262,6 +270,7 @@ async function askedBy(agentUserId: string, sessionId: string, label: string) {
         expectedLabel: label,
         blockedReason: "permission",
         askedByAgentUserId: agentUserId,
+        ...(apiKeyId ? { askedByApiKeyId: apiKeyId } : {}),
       }),
     ]
   );
@@ -366,6 +375,59 @@ describe("a permission question files its own request (step 1)", () => {
   });
 });
 
+const refuse = (keyId: string, sessionId: string, permissions: string[]) =>
+  runWithNamedSession(sessionId, () =>
+    noteAccessRefusal({ keyId, permissions, door: "a_door" })
+  );
+
+describe("a question joins only a request that asks what it names", () => {
+  it("a question that names another permission than the session was refused gets it asked; one with choices stays a card", async () => {
+    const w = await world();
+    const s = await sessionWith([]);
+    await refuse(w.agentKey, s, ["document.update"]);
+    const [open] = await openRequests(w.agentKey);
+    expect(open!.permissions).toEqual(["document.update"]);
+
+    // Real choices: nothing filed, and never folded into the other request.
+    const choices = await read(w.agentKey, s, [
+      permissionQuestion({
+        ask: {
+          mode: "choose",
+          options: [{ label: "a" }, { label: "b" }, { label: "c" }],
+        },
+      } as never),
+    ]);
+    expect(choices.openAccessRequestId).toBeUndefined();
+    // No name: it is about what this session was refused.
+    const unnamed = await read(w.agentKey, s, [
+      permissionQuestion({ blockerKey: undefined }),
+    ]);
+    expect(unnamed.openAccessRequestId).toBe(open!.id);
+    expect((await openRequests(w.agentKey))[0]!.permissions).toEqual([
+      "document.update",
+    ]);
+
+    const ctx = await read(w.agentKey, s, [permissionQuestion()]);
+    const rows = await openRequests(w.agentKey);
+    expect(rows).toHaveLength(1);
+    expect([...rows[0]!.permissions].sort()).toEqual([
+      "document.update",
+      "health.read",
+    ]);
+    expect(ctx.openAccessRequestId).toBe(rows[0]!.id);
+  });
+
+  it("a question on a permission the key holds never rides along with another one", async () => {
+    const w = await world();
+    const ctx = await read(w.agentKey, await sessionWith([]), [
+      permissionQuestion(),
+      permissionQuestion({ label: "Read it there", blockerKey: "entity.read" }),
+    ]);
+    expect(ctx.openAccessRequestId).toBeUndefined();
+    expect(await openRequests(w.agentKey)).toEqual([]);
+  });
+});
+
 describe("Allow closes the questions that waited on it (step 2)", () => {
   // The health permission has the pod-admin role as its floor (decider.ts): only an
   // admin allows it, so the person allowing in this suite is one.
@@ -373,7 +435,7 @@ describe("Allow closes the questions that waited on it (step 2)", () => {
     h.admins.add(OWNER);
   });
 
-  const allow = (id: string) =>
+  const allow = (id: string, levels?: Record<string, string>) =>
     accessRouter
       .createCaller({
         db: h.db,
@@ -381,7 +443,7 @@ describe("Allow closes the questions that waited on it (step 2)", () => {
         userId: OWNER,
         session: { identity: { id: OWNER } },
       } as never)
-      .requests.allow({ id });
+      .requests.allow({ id, ...(levels ? { levels: levels as never } : {}) });
 
   it("closes the key's open question for that permission, with a receipt; not another permission, another key, or a question with choices", async () => {
     const w = await world();
@@ -400,10 +462,10 @@ describe("Allow closes the questions that waited on it (step 2)", () => {
     } as never);
     const s = await sessionWith([mine, otherPermission, withChoices]);
     for (const q of [mine, otherPermission, withChoices])
-      await askedBy(w.agent, s, q.label);
+      await askedBy(w.agent, s, q.label, w.agentKey);
     // Another key's agent asked the same permission in its own session.
     const foreign = await sessionWith([permissionQuestion()]);
-    await askedBy(other.agent, foreign, mine.label);
+    await askedBy(other.agent, foreign, mine.label, other.agentKey);
     // The request that asks only `health.read`.
     await read(w.agentKey, await sessionWith([]), [mine]);
     const [open] = await openRequests(w.agentKey);
@@ -423,6 +485,105 @@ describe("Allow closes the questions that waited on it (step 2)", () => {
       slots.find((x) => x.label === withChoices.label)?.retiredAt
     ).toBeUndefined();
     expect((await slotsOf(foreign))[0]?.retiredAt).toBeUndefined();
+  });
+
+  it("leaves open a question that names no permission, posed where the key was refused nothing", async () => {
+    const w = await world();
+    const unnamed = permissionQuestion({ blockerKey: undefined });
+    const s = await sessionWith([unnamed]);
+    await askedBy(w.agent, s, unnamed.label, w.agentKey);
+    await read(w.agentKey, await sessionWith([]), [permissionQuestion()]);
+    const [open] = await openRequests(w.agentKey);
+    await allow(open!.id);
+    expect((await slotsOf(s))[0]?.retiredAt).toBeUndefined();
+  });
+
+  it("Allow less: closes only what the key now holds", async () => {
+    const w = await world();
+    await grant(w.macKey, w.mac, ["agent.read"]);
+    const got = permissionQuestion({
+      label: "Read the agents",
+      blockerKey: "agent.read",
+    });
+    const notGot = permissionQuestion({
+      label: "Update the page",
+      blockerKey: "document.update",
+    });
+    const s = await sessionWith([got, notGot]);
+    for (const q of [got, notGot])
+      await askedBy(w.agent, s, q.label, w.agentKey);
+    // No name, in a session refused both: one of them is still refused.
+    const unnamed = await sessionWith([
+      permissionQuestion({ blockerKey: undefined }),
+    ]);
+    await refuse(w.agentKey, unnamed, ["agent.read"]);
+    await refuse(w.agentKey, unnamed, ["document.update"]);
+    const [open] = await openRequests(w.agentKey);
+    expect([...open!.permissions].sort()).toEqual([
+      "agent.read",
+      "document.update",
+    ]);
+
+    await allow(open!.id, { agents: "see" });
+
+    const slots = await slotsOf(s);
+    expect(slots.find((x) => x.label === got.label)).toMatchObject({
+      retiredReason: "resolved",
+    });
+    expect(
+      slots.find((x) => x.label === notGot.label)?.retiredAt
+    ).toBeUndefined();
+    expect((await slotsOf(unnamed))[0]?.retiredAt).toBeUndefined();
+  });
+
+  it("the same agent's other key: its question stays, and so does one whose key is not on file", async () => {
+    const w = await world();
+    const keyB = await addKey(w.agent, "claude-code, second key");
+    await grant(keyB, w.agent, ["entity.read", "entity.create"]);
+    const q = permissionQuestion();
+    const [byA, byB, unknown] = [
+      await sessionWith([q]),
+      await sessionWith([q]),
+      await sessionWith([q]),
+    ];
+    await askedBy(w.agent, byA, q.label, w.agentKey);
+    await askedBy(w.agent, byB, q.label, keyB);
+    await askedBy(w.agent, unknown, q.label);
+    await read(w.agentKey, await sessionWith([]), [q]);
+    const [open] = await openRequests(w.agentKey);
+
+    await allow(open!.id);
+
+    expect((await slotsOf(byA))[0]).toMatchObject({
+      retiredReason: "resolved",
+    });
+    expect((await slotsOf(byB))[0]?.retiredAt).toBeUndefined();
+    expect((await slotsOf(unknown))[0]?.retiredAt).toBeUndefined();
+  });
+
+  it("the asking write records its key on the fact the close reads", async () => {
+    const w = await world();
+    const q = permissionQuestion();
+    const s = await sessionWith([q]);
+    const [owed] = await runWithCallingKey(w.agentKey, () =>
+      oweSlotsAsked(h.db as never, {
+        userId: OWNER,
+        sessionId: s,
+        before: [],
+        after: [q],
+        agentUserId: w.agent,
+      })
+    );
+    const [row] = (
+      await h.client!.query<{ payload: { data: Record<string, unknown> } }>(
+        `select payload from event_outbox where id = $1`,
+        [owed!.id]
+      )
+    ).rows;
+    expect(row!.payload.data).toMatchObject({
+      askedByAgentUserId: w.agent,
+      askedByApiKeyId: w.agentKey,
+    });
   });
 
   it("closes a question of a session the key was refused in, even with no name on it", async () => {
