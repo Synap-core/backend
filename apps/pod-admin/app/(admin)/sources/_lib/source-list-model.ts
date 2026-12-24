@@ -215,7 +215,10 @@ export function capCards<T>(cards: readonly T[], showAll: boolean): T[] {
 export function ownerMark(
   card: Pick<ServiceCard, "mine" | "owners">,
   whose: Whose
-): { key: "card.mine" | "card.notMine" } | { key: "card.members"; n: number } | null {
+):
+  | { key: "card.mine" | "card.notMine" }
+  | { key: "card.members"; n: number }
+  | null {
   if (whose !== "everyone") return null;
   if (card.owners > 1) return { key: "card.members", n: card.owners };
   return { key: card.mine ? "card.mine" : "card.notMine" };

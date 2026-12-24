@@ -22,7 +22,12 @@ import {
   addToast,
 } from "@heroui/react";
 import { resolveServiceName } from "@synap-core/types/service-marks";
-import { AlertTriangle, CheckCircle2, MoreHorizontal, Plug } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  MoreHorizontal,
+  Plug,
+} from "lucide-react";
 import { trpc } from "../../../../lib/trpc";
 import { navHref, navLabel } from "../../../../lib/console-nav";
 import {

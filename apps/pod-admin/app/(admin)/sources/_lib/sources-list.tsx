@@ -28,7 +28,13 @@ import {
   PauseCircle,
   XCircle,
 } from "lucide-react";
-import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from "react";
 import {
   resolveObjectIdentity,
   resolveObjectNoun,

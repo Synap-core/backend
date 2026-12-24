@@ -142,13 +142,16 @@ function SourceRouteBody({ id }: { id: string }) {
     );
   }
   if (row?.store === "source_config") {
-    return <FeedSourcePage
+    return (
+      <FeedSourcePage
         id={row.id}
         state={row.state}
         serviceCrumb={serviceCrumb}
-      />;
+      />
+    );
   }
-  if (row && isKeySource(row)) return <KeySourcePage row={row} serviceCrumb={serviceCrumb} />;
+  if (row && isKeySource(row))
+    return <KeySourcePage row={row} serviceCrumb={serviceCrumb} />;
   if (row?.store === "code_host") {
     return (
       <GithubAccountPage
