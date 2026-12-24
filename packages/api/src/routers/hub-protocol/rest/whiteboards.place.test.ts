@@ -1457,8 +1457,9 @@ describe("image and document pieces (report 42c47956, #4)", () => {
     expect(card.props).toMatchObject({
       entityId: FILE,
       entityType: "file",
-      title: "diagram.png",
     });
+    // Its name is read by its id, per reader: never stored on the board.
+    expect(JSON.stringify(card)).not.toContain("diagram.png");
     expect(card.meta).toMatchObject({ pending: true, fitToMedia: true });
     expect(put().some((r) => r.typeName === "asset")).toBe(false);
   });
