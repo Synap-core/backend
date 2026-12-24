@@ -49,7 +49,7 @@ export function addAnotherHref(input: {
     q.set("step", "service");
     q.set("service", input.service);
   }
-  if (input.returnTo && /^\/(?!\/)/.test(input.returnTo)) {
+  if (input.returnTo && input.returnTo.length > 0) {
     q.set("return", input.returnTo);
   }
   const s = q.toString();
