@@ -100,6 +100,11 @@ const m = vi.hoisted(() => ({
   transitions: 0,
 }));
 
+/** The page a made cell shows: another id of the same shape. */
+const { pageOf, KEPT_PAGE } = vi.hoisted(() => ({
+  pageOf: (cellId: string) => `d0c${cellId.slice(3)}`,
+  KEPT_PAGE: "d0c00000-0000-4000-8000-000000000001",
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   const db = {
@@ -181,7 +186,7 @@ vi.mock("../../../services/cells/create-cell-instance.js", () => ({
   },
   createHtmlCellInstance: async (input: Record<string, unknown>) => {
     m.htmlCells.push(input);
-    return { id: input.id, sourceDocumentId: `doc-${input.id}` };
+    return { id: input.id, sourceDocumentId: pageOf(String(input.id)) };
   },
 }));
 vi.mock("./_shared.js", async (importOriginal) => ({
@@ -440,12 +445,12 @@ describe("creating shapes: applied at once, marked pending, retry-safe", () => {
     expect(body.created.shapeIds).toEqual(boards.map((b) => b.id));
     // Each slide's record names its page: a frame opens it without a cell row.
     expect(cells.map((c) => JSON.parse(c.props.cellProps))).toEqual(
-      m.htmlCells.map((c) => ({ sourceDocumentId: `doc-${c.id}` }))
+      m.htmlCells.map((c) => ({ sourceDocumentId: pageOf(String(c.id)) }))
     );
 
     // Retried: the same cells (ids) are reused, never created twice.
     m.existingCells = [
-      { id: "x", workspaceId: WS, sourceDocumentId: "doc-kept" },
+      { id: "x", workspaceId: WS, sourceDocumentId: KEPT_PAGE },
     ];
     m.htmlCells = [];
     await place({
@@ -466,7 +471,7 @@ describe("creating shapes: applied at once, marked pending, retry-safe", () => {
     const again = m.applies.at(-1)!.put as Array<Record<string, any>>;
     expect(
       again.filter((r) => r.type === "cell").map((c) => c.props.cellProps)
-    ).toEqual(Array(2).fill(JSON.stringify({ sourceDocumentId: "doc-kept" })));
+    ).toEqual(Array(2).fill(JSON.stringify({ sourceDocumentId: KEPT_PAGE })));
   });
 
   it("html, url and automation become cells as the browser placer makes them", async () => {
@@ -493,7 +498,7 @@ describe("creating shapes: applied at once, marked pending, retry-safe", () => {
       ["cell", "automation-status"],
     ]);
     expect(JSON.parse(put[0]!.props.cellProps)).toEqual({
-      sourceDocumentId: `doc-${m.htmlCells[0]!.id}`,
+      sourceDocumentId: pageOf(String(m.htmlCells[0]!.id)),
     });
   });
 

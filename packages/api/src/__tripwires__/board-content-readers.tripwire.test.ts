@@ -187,7 +187,9 @@ describe("who reads a stored body", () => {
 
   it("notifications, templates and exports read no board body", () => {
     const apart = readers.filter((path) =>
-      /notif|template|export|pack|market|share|sharing/i.test(path)
+      /notif|template|export|pack|market|shar/i.test(
+        path.replace(/^packages\/[^/]+\/src\//, "")
+      )
     );
     expect(apart).toEqual([api("services/sharing/public-read.ts")]);
   });
