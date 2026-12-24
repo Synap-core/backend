@@ -463,6 +463,34 @@ describe("apply, receipt and undo", () => {
     expect((await fieldOf("facecam-edit", "body")).state).toBe("yours");
   });
 
+  it("a no to what the catalog alone changed keeps the text, is not asked again, and can be taken back", async () => {
+    const answer = (choice: "mine" | "catalog") =>
+      applyPackageUpdate(person(), {
+        slug: "notes-skill",
+        expectedVersion: "h-2",
+        choices: { [`${UPD}:body`]: choice },
+      });
+    const waits = async () =>
+      (await listPackageUpdates()).updates
+        .filter((u) => u.needs !== "nothing")
+        .map((u) => u.slug);
+    expect(await waits()).toContain("notes-skill");
+    await answer("mine");
+    expect((await skill(UPD)).body).toBe("old notes");
+    expect(await waits()).not.toContain("notes-skill");
+    expect(await fieldOf("notes-skill", "body")).toMatchObject({
+      state: "yours",
+      saidNo: true,
+    });
+    // An edit nobody was asked about is not a no.
+    expect(await fieldOf("notes-skill", "description")).not.toHaveProperty(
+      "saidNo"
+    );
+    await answer("catalog");
+    expect((await skill(UPD)).body).toBe("new notes");
+    expect((await fieldOf("notes-skill", "body")).state).toBe("same");
+  });
+
   it("an agent's apply is a proposal and writes nothing", async () => {
     const res = await applyPackageUpdate(agent(), {
       slug: "facecam-edit",

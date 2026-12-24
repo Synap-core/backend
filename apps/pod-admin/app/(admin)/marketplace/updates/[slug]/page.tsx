@@ -546,6 +546,22 @@ function ReviewUpdate({
         // A part with nothing changed says nothing (OMIT): What's new
         // counted it in its "same" line.
         if (changed.length === 0) return null;
+        const refused = changed.filter((f) => f.saidNo);
+        const card = (field: (typeof changed)[number]) => {
+          const key = choiceKey(row.rowId, field.key);
+          return (
+            <FieldCard
+              key={key}
+              field={field}
+              recommended={recommendedChoice(field, plan.recommended?.[key])}
+              choice={chosen[key]}
+              edited={edits[key]}
+              disabled={busy}
+              onChoose={(c) => setChosen((prev) => ({ ...prev, [key]: c }))}
+              onEdit={(text) => setEdits((prev) => ({ ...prev, [key]: text }))}
+            />
+          );
+        };
         return (
           <section key={row.rowId} className="flex flex-col gap-3">
             {severalParts && (
@@ -556,26 +572,17 @@ function ReviewUpdate({
                 </span>
               </h3>
             )}
-            {changed.map((field) => {
-              const key = choiceKey(row.rowId, field.key);
-              return (
-                <FieldCard
-                  key={key}
-                  field={field}
-                  recommended={recommendedChoice(
-                    field,
-                    plan.recommended?.[key]
-                  )}
-                  choice={chosen[key]}
-                  edited={edits[key]}
-                  disabled={busy}
-                  onChoose={(c) => setChosen((prev) => ({ ...prev, [key]: c }))}
-                  onEdit={(text) =>
-                    setEdits((prev) => ({ ...prev, [key]: text }))
-                  }
-                />
-              );
-            })}
+            {changed.filter((f) => !f.saidNo).map(card)}
+            {refused.length > 0 && (
+              <details>
+                <summary className="w-fit cursor-pointer rounded-sm type-meta text-foreground/75 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+                  {t("space.saidNo", { n: refused.length })}
+                </summary>
+                <div className="flex flex-col gap-3 pt-2">
+                  {refused.map(card)}
+                </div>
+              </details>
+            )}
           </section>
         );
       })}

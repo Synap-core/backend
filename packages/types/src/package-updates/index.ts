@@ -21,7 +21,7 @@ import type { RendererBundleChange } from "../renderables/renderer-bundle.js";
 /**
  * What the comparison says about one field:
  *   updates — the catalog changed it and the pod did not: it takes the
- *             catalog's value (on its own at the next start, or now on apply);
+ *             catalog's value once a person says yes;
  *   yours   — the pod changed it and the catalog did not: nothing to decide;
  *   both    — both changed it, to different values: a person chooses;
  *   same    — nothing differs, or the pod's edit equals the catalog's value.
@@ -38,8 +38,7 @@ export type PackageFieldState = (typeof PACKAGE_FIELD_STATES)[number];
  * What an update needs from a person, the group it is listed under:
  *   consent — it would change existing records (a space update's data change);
  *   choice  — at least one field changed on both sides;
- *   review  — only catalog changes. Compared field by field it applies on its
- *             own at the next start; a whole package waits for a person's yes;
+ *   review  — only catalog changes: a person's yes is all it waits for;
  *   nothing — the catalog moved, but every field is the same or the pod's own.
  * Ordered most to least urgent; `derivePackageUpdateNeeds` is the one rule.
  */
@@ -385,6 +384,11 @@ export interface PackageUpdateField {
   merged?: string | null;
   /** `both` text fields only: the two edits touch the same lines. */
   overlap?: boolean;
+  /**
+   * `yours` only: a person said no to the catalog's value, and the catalog
+   * has the same since. Folded, still theirs to take.
+   */
+  saidNo?: true;
 }
 
 /**
@@ -780,8 +784,7 @@ export function derivePackageUpdateNeeds(
 /**
  * What a whole-package update (`comparedBy: "package"`) needs from a person:
  * its consent when it would change existing records, else a look. There are
- * no fields to choose between, and it never applies on its own (a space's
- * template declares parts the start-up pass does not apply unattended).
+ * no fields to choose between.
  */
 export function deriveWholePackageNeeds(dataChanges = 0): PackageUpdateNeeds {
   return dataChanges > 0 ? "consent" : "review";

@@ -216,8 +216,6 @@ function GroupMeta({ group }: { group: UpdateGroup }) {
       return <>{t("group.approval.meta")}</>;
     case "review":
       return <>{t("group.review.meta")}</>;
-    case "auto":
-      return <>{t("group.auto.meta")}</>;
     case "elsewhere":
       return <>{t("group.elsewhere.meta")}</>;
     case "nothing":

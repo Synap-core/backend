@@ -121,6 +121,7 @@ function buildRowWrites(
     const merged: Record<string, unknown> = {};
     const nextBaseline: Record<string, unknown> = { ...merge.nextBaseline };
     const changes: PackageUpdateChange[] = [];
+    const saidNo = new Set(resolved.source.saidNo);
 
     for (const field of p.fields) {
       const key = `${rowId}:${field.key}`;
@@ -135,6 +136,8 @@ function buildRowWrites(
       const value = valueFor(choice, field, key);
       // Decided: the catalog's value is the new starting point (D4).
       nextBaseline[field.key] = field.desired;
+      if (choice === "mine") saidNo.add(field.key);
+      else saidNo.delete(field.key);
       if (value && !deepEqual(value.write, resolved.live[field.key])) {
         merged[field.key] = value.write;
         changes.push({
@@ -154,6 +157,7 @@ function buildRowWrites(
         ...resolved.source,
         packageVersion: version,
         comparatorVersion: MARKET_SOURCE_COMPARATOR_VERSION,
+        saidNo: [...saidNo],
         baseline: nextBaseline,
       },
     };

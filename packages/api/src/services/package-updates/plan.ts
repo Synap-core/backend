@@ -122,6 +122,9 @@ export function planRow(resolved: ResolvedStandaloneRow): PlannedRow {
       base: base[key] ?? null,
       desired: desired[key] ?? null,
       live: live[key] ?? null,
+      ...(state === "yours" && source.saidNo?.includes(key)
+        ? { saidNo: true as const }
+        : {}),
     };
     if (
       state === "both" &&

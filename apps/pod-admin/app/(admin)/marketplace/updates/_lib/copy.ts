@@ -17,7 +17,7 @@ export const en = {
   "list.currentCount":
     "{n, plural, one {# package already matches the catalog: {names}.} other {# packages already match the catalog: {names}.}}",
   "list.applyNothing":
-    "{n, plural, one {Apply # update that needs nothing from you} other {Apply # updates that need nothing from you}}",
+    "{n, plural, one {Accept # update with nothing to choose} other {Accept # updates with nothing to choose}}",
   "list.applying": "Applying {done} of {n}…",
   "list.applied":
     "{n, plural, one {# update applied.} other {# updates applied.}}",
@@ -27,8 +27,6 @@ export const en = {
   "group.choice.meta": "You edited what the catalog changed",
   "group.consent.meta": "The update changes existing records",
   "group.review.meta": "Nothing changes until you say yes",
-  "group.auto": "Updates by itself, unless you edited it",
-  "group.auto.meta": "At the pod’s next start, or now",
   "group.elsewhere": "Not yours to accept",
   "group.elsewhere.meta": "Private spaces no pod admin is in",
   "group.approval.meta": "Approve the proposals first, then update",
@@ -49,7 +47,6 @@ export const en = {
   "mark.choice": "Your edit and a catalog change",
   "mark.consent": "Changes your records",
   "mark.review": "Ready",
-  "mark.auto": "Ready",
   "mark.owner": "Its owner accepts",
   "mark.nobody": "Nobody can accept it",
   "mark.nothing": "Yours",
@@ -57,7 +54,7 @@ export const en = {
   "mark.current": "Up to date",
   "count.both": "{n, plural, one {# to choose} other {# to choose}}",
   "count.updates":
-    "{n, plural, one {# field updates on its own} other {# fields update on their own}}",
+    "{n, plural, one {# field is new in the catalog} other {# fields are new in the catalog}}",
   "count.yours": "{n, plural, one {# stays yours} other {# stay yours}}",
   "count.same": "{n, plural, one {# the same} other {# the same}}",
   "count.data":
@@ -108,7 +105,7 @@ export const en = {
   "review.summary.consent":
     "This update changes records on your pod. Read what it does, then give your OK.",
   "review.summary.auto":
-    "The catalog changed this {kind}; nobody edited what changed, so it can update on its own.",
+    "The catalog changed this {kind}; nobody edited what changed. Untick what you do not want.",
   "review.summary.yours":
     "You edited this {kind}; the catalog has not changed what you edited.",
   "review.version": "Version",
@@ -131,7 +128,9 @@ export const en = {
   "tab.result": "Result",
   "tabs.aria": "Read this field as",
   "reading.same": "No difference here.",
-  "field.updates": "Updates to the catalog’s value on its own.",
+  "field.take": "Take the catalog’s",
+  "field.take.no":
+    "It stays as it is. Synap asks again only when the catalog changes it again.",
   "field.yours": "Stays as you wrote it: the catalog did not change it.",
   "choice.question": "What should {field} be?",
   "choice.recommended": "Recommended",
@@ -151,7 +150,7 @@ export const en = {
   "choice.mine.hint": "Stay on your text, without the catalog’s change.",
   "choice.edit.hint": "Start from both, write it yourself.",
   "consequence.catalog":
-    "{field} becomes the catalog’s. Future catalog changes reach it on their own again, until someone edits it.",
+    "{field} becomes the catalog’s. Synap asks you before the next catalog change reaches it.",
   "consequence.catalogOverlap":
     "{field} becomes the catalog’s. You lose nothing: your change is in it.",
   "consequence.combine":
@@ -273,7 +272,7 @@ export const en = {
   "installed.failed": "Couldn’t compare your installed copy with the catalog.",
   "installed.current": "Matches the catalog.",
   "installed.promise":
-    "When the catalog changes it, what nobody edited follows on its own and what you edit waits for your choice in Updates.",
+    "When the catalog changes it, the change waits for your yes in Updates.",
   "actions.title": "Its actions",
   "actions.added": "{n, plural, one {Adds # action} other {Adds # actions}}",
   "actions.changed":
@@ -301,7 +300,7 @@ export const fr: Catalog<typeof en> = {
   "list.currentCount":
     "{n, plural, one {# paquet correspond déjà au catalogue : {names}.} other {# paquets correspondent déjà au catalogue : {names}.}}",
   "list.applyNothing":
-    "{n, plural, one {Appliquer # mise à jour qui ne demande rien} other {Appliquer # mises à jour qui ne demandent rien}}",
+    "{n, plural, one {Accepter # mise à jour sans choix à faire} other {Accepter # mises à jour sans choix à faire}}",
   "list.applying": "Application {done} sur {n}…",
   "list.applied":
     "{n, plural, one {# mise à jour appliquée.} other {# mises à jour appliquées.}}",
@@ -312,8 +311,6 @@ export const fr: Catalog<typeof en> = {
   "group.choice.meta": "Vous avez modifié ce que le catalogue a changé",
   "group.consent.meta": "La mise à jour modifie des fiches existantes",
   "group.review.meta": "Rien ne change sans votre accord",
-  "group.auto": "Se met à jour seul, sauf si vous l’avez modifié",
-  "group.auto.meta": "Au prochain démarrage du pod, ou maintenant",
   "group.elsewhere": "Pas à vous d’accepter",
   "group.elsewhere.meta":
     "Des espaces privés dont aucun administrateur du pod n’est membre",
@@ -331,7 +328,6 @@ export const fr: Catalog<typeof en> = {
   "mark.choice": "Votre modification et celle du catalogue",
   "mark.consent": "Modifie vos fiches",
   "mark.review": "Prête",
-  "mark.auto": "Prête",
   "mark.owner": "À son propriétaire",
   "mark.nobody": "Personne ne peut l’accepter",
   "mark.nothing": "À vous",
@@ -344,7 +340,7 @@ export const fr: Catalog<typeof en> = {
   "mark.current": "À jour",
   "count.both": "{n, plural, one {# à choisir} other {# à choisir}}",
   "count.updates":
-    "{n, plural, one {# champ se met à jour seul} other {# champs se mettent à jour seuls}}",
+    "{n, plural, one {# champ est nouveau au catalogue} other {# champs sont nouveaux au catalogue}}",
   "count.yours": "{n, plural, one {# reste à vous} other {# restent à vous}}",
   "count.same": "{n, plural, one {# identique} other {# identiques}}",
   "count.data":
@@ -399,7 +395,7 @@ export const fr: Catalog<typeof en> = {
   "review.summary.consent":
     "Cette mise à jour modifie des fiches sur votre pod. Lisez ce qu’elle fait, puis donnez votre accord.",
   "review.summary.auto":
-    "Le catalogue a changé cet élément ({kind}) ; personne n’a modifié ce qui a changé, il peut donc se mettre à jour seul.",
+    "Le catalogue a changé cet élément ({kind}) ; personne n’a modifié ce qui a changé. Décochez ce dont vous ne voulez pas.",
   "review.summary.yours":
     "Vous avez modifié cet élément ({kind}) ; le catalogue n’a pas changé ce que vous avez modifié.",
   "review.version": "Version",
@@ -422,7 +418,9 @@ export const fr: Catalog<typeof en> = {
   "tab.result": "Résultat",
   "tabs.aria": "Lire ce champ comme",
   "reading.same": "Aucune différence ici.",
-  "field.updates": "Prend seul la valeur du catalogue.",
+  "field.take": "Prendre celle du catalogue",
+  "field.take.no":
+    "Il reste tel quel. Synap ne redemande que si le catalogue le change encore.",
   "field.yours":
     "Reste tel que vous l’avez écrit : le catalogue ne l’a pas changé.",
   "choice.question": "Que doit devenir {field} ?",
@@ -445,7 +443,7 @@ export const fr: Catalog<typeof en> = {
     "Rester sur votre texte, sans la modification du catalogue.",
   "choice.edit.hint": "Partir des deux, l’écrire vous-même.",
   "consequence.catalog":
-    "{field} prend la valeur du catalogue. Les prochains changements du catalogue s’y appliquent seuls, jusqu’à ce que quelqu’un le modifie.",
+    "{field} prend la valeur du catalogue. Synap vous demande avant d’y appliquer le prochain changement du catalogue.",
   "consequence.catalogOverlap":
     "{field} prend la valeur du catalogue. Vous ne perdez rien : votre modification y est.",
   "consequence.combine":
@@ -574,7 +572,7 @@ export const fr: Catalog<typeof en> = {
     "Impossible de comparer votre copie installée avec le catalogue.",
   "installed.current": "Correspond au catalogue.",
   "installed.promise":
-    "Quand le catalogue le change, ce que personne n’a modifié suit seul, et ce que vous modifiez attend votre choix dans Mises à jour.",
+    "Quand le catalogue le change, le changement attend votre accord dans Mises à jour.",
   "actions.title": "Ses actions",
   "actions.added":
     "{n, plural, one {Ajoute # action} other {Ajoute # actions}}",
