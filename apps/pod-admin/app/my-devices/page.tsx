@@ -15,7 +15,8 @@
 import { Suspense, useEffect } from "react";
 import { trpc } from "../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../lib/auth-redirect";
-import { navHref, navLabel } from "../../lib/console-nav";
+import { navHref } from "../../lib/console-nav";
+import { navWord } from "../(admin)/components/copy";
 import {
   PageHeader,
   PageShell,
@@ -57,7 +58,7 @@ function MyComputersInner() {
         {/* Where the console starts for every member (Home). */}
         <Breadcrumbs
           crumbs={[
-            { label: navLabel("home"), href: navHref("home") },
+            { label: navWord("home"), href: navHref("home") },
             { label: t("user.devices") },
           ]}
         />

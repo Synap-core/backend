@@ -28,7 +28,8 @@ import { Plus, SquareCode } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, type ReactNode } from "react";
-import { navHref, navLabel } from "../../../lib/console-nav";
+import { navHref } from "../../../lib/console-nav";
+import { navWord } from "../components/copy";
 import { trpc } from "../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { formatRelative } from "../../../lib/format";
@@ -142,7 +143,7 @@ function ApplicationsInner() {
   return (
     <PageShell>
       <PageHeader
-        title={navLabel("apps")}
+        title={navWord("apps")}
         description={DESCRIPTION}
         actions={
           // Connecting is the member's own act (their key, their app), so it

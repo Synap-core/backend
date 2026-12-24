@@ -21,7 +21,8 @@ import { Plug } from "lucide-react";
 import type { TFunction } from "@synap-core/types/i18n";
 import { useMemo } from "react";
 import { trpc } from "../../../../lib/trpc";
-import { navHref, navLabel } from "../../../../lib/console-nav";
+import { navHref } from "../../../../lib/console-nav";
+import { navWord } from "../../components/copy";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { useReauthOnUnauthorized } from "../../../_lib/object/use-reauth";
 import { ObjectPage } from "../../../_lib/object/object-page";
@@ -109,7 +110,7 @@ export function ServicePage({ serviceKey }: { serviceKey: string }) {
   );
 
   if (read.isLoading) return <PageFallback />;
-  const crumbs = [{ label: navLabel("sources"), href: navHref("sources") }];
+  const crumbs = [{ label: navWord("sources"), href: navHref("sources") }];
   if (read.isError) {
     return (
       <PageShell width="wide">

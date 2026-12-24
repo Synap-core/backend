@@ -9,12 +9,15 @@
  */
 
 import { useParams, useRouter } from "next/navigation";
-import { navHref, navLabel } from "../../../../lib/console-nav";
+import { navHref } from "../../../../lib/console-nav";
+import { navWord } from "../../components/copy";
 import { consoleFrame } from "../../../_lib/object/views/object-frame";
 import { ProcessObject } from "../../../_lib/object/views/process-object";
 
 const FRAME = consoleFrame({
-  label: navLabel("processes"),
+  get label() {
+    return navWord("processes");
+  },
   href: navHref("processes"),
 });
 

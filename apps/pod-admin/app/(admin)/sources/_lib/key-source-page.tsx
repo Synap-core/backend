@@ -22,7 +22,8 @@ import { resolveObjectIdentity } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
 import { readableError } from "../../../../lib/format";
 import { ConfirmModal } from "../../components/confirm-modal";
-import { navHref, navLabel } from "../../../../lib/console-nav";
+import { navHref } from "../../../../lib/console-nav";
+import { navWord } from "../../components/copy";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { ObjectPage } from "../../../_lib/object/object-page";
 import { PageShell } from "../../components/page-header";
@@ -118,7 +119,7 @@ export function KeySourcePage({
             </Dropdown>
           ),
           breadcrumb: [
-            { label: navLabel("sources"), href: navHref("sources") },
+            { label: navWord("sources"), href: navHref("sources") },
             ...(serviceCrumb ? [serviceCrumb] : []),
             { label: row.name },
           ],

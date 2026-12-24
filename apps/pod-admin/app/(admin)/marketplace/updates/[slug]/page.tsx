@@ -26,7 +26,8 @@ import { useParams } from "next/navigation";
 import { Suspense, useEffect, useState, type ReactNode } from "react";
 import type { TFunction } from "@synap-core/types/i18n";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
-import { navHref, navLabel } from "../../../../../lib/console-nav";
+import { navHref } from "../../../../../lib/console-nav";
+import { navWord } from "../../../components/copy";
 import {
   useConsoleLocale,
   useT,
@@ -149,7 +150,7 @@ function PackageUpdate() {
     <PageShell className="flex flex-col gap-4">
       <Breadcrumbs
         crumbs={[
-          { label: navLabel("marketplace"), href: navHref("marketplace") },
+          { label: navWord("marketplace"), href: navHref("marketplace") },
           { label: t("review.trail"), href: UPDATES_HREF },
         ]}
       />
@@ -271,7 +272,7 @@ function ReviewUpdate({
     title: plan.name,
     summary: finished ? null : reviewSummary(t, group, kindWord, plan),
     breadcrumb: [
-      { label: navLabel("marketplace"), href: navHref("marketplace") },
+      { label: navWord("marketplace"), href: navHref("marketplace") },
       { label: t("review.trail"), href: UPDATES_HREF },
       { label: plan.name },
     ],

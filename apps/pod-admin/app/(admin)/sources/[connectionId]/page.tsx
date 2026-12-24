@@ -19,7 +19,8 @@ import { useParams } from "next/navigation";
 import { Suspense } from "react";
 import { Plug } from "lucide-react";
 import { trpc } from "../../../../lib/trpc";
-import { navHref, navLabel } from "../../../../lib/console-nav";
+import { navHref } from "../../../../lib/console-nav";
+import { navWord } from "../../components/copy";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { ObjectPage } from "../../../_lib/object/object-page";
 import { StopNote } from "../../components/stop-note";
@@ -82,7 +83,7 @@ function SourceRouteBody({ id }: { id: string }) {
             kind: "source",
             title: t("read.failed"),
             breadcrumb: [
-              { label: navLabel("sources"), href: navHref("sources") },
+              { label: navWord("sources"), href: navHref("sources") },
               { label: t("read.failed") },
             ],
           }}
@@ -108,7 +109,7 @@ function SourceRouteBody({ id }: { id: string }) {
             kind: "source",
             title: t("notFound.title"),
             breadcrumb: [
-              { label: navLabel("sources"), href: navHref("sources") },
+              { label: navWord("sources"), href: navHref("sources") },
               { label: t("notFound.title") },
             ],
           }}

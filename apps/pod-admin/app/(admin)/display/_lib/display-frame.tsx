@@ -30,7 +30,7 @@ import { AlertTriangle } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Suspense, useMemo, useState, type ReactNode } from "react";
-import { navLabel } from "../../../../lib/console-nav";
+import { navWord } from "../../components/copy";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../lib/trpc";
 import { FilterChip, FilterRow } from "../../components/filter-chip";
@@ -103,7 +103,7 @@ function PlaceBrowseFrame({
   return (
     <PageShell width="wide">
       <PageHeader
-        title={views ? navLabel("views") : navLabel("buildingBlocks")}
+        title={views ? navWord("views") : navWord("buildingBlocks")}
         description={t(
           views ? "page.description.views" : "page.description.blocks"
         )}

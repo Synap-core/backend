@@ -25,7 +25,8 @@ import {
   resolveObjectNoun,
   resolveToolLabel,
 } from "@synap-core/types/vocabulary";
-import { agentHref, navHref, navLabel } from "../../../../../lib/console-nav";
+import { agentHref, navHref } from "../../../../../lib/console-nav";
+import { navWord } from "../../../components/copy";
 import { readableError } from "../../../../../lib/format";
 import { useT } from "../../../../../lib/i18n/locale-provider";
 import { openIn } from "../../../../../lib/open-in";
@@ -53,7 +54,9 @@ import {
 } from "../../../../_lib/knowhow/knowhow-model";
 
 const FRAME = consoleFrame({
-  label: navLabel("personalities"),
+  get label() {
+    return navWord("personalities");
+  },
   href: navHref("personalities"),
 });
 

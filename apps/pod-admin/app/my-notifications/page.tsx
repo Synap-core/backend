@@ -24,7 +24,8 @@ import {
 import { trpc } from "../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../lib/auth-redirect";
 import { readableError } from "../../lib/format";
-import { navHref, navLabel } from "../../lib/console-nav";
+import { navHref } from "../../lib/console-nav";
+import { navWord } from "../(admin)/components/copy";
 import {
   PageHeader,
   PageShell,
@@ -50,7 +51,12 @@ import {
 } from "./_lib/devices-model";
 
 const CRUMBS = [
-  { label: navLabel("home"), href: navHref("home") },
+  {
+    get label() {
+      return navWord("home");
+    },
+    href: navHref("home"),
+  },
   { label: "My notifications" },
 ];
 

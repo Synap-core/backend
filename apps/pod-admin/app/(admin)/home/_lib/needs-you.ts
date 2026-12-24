@@ -27,11 +27,11 @@ import {
   DIAGNOSE_IN_APP,
   navHref,
   navItem,
-  navLabel,
   navVisibleTo,
   type NavAudience,
   type NavId,
 } from "../../../../lib/console-nav";
+import { navWord } from "../../components/copy";
 import { openIn, type Exit } from "../../../../lib/open-in";
 import { isRunFlowType } from "../../../open/open-model";
 import type { UpdateIssue } from "../../updates/_lib/updates-model";
@@ -146,7 +146,7 @@ function openPageAs(id: NavId, label: string): NeedsYouAction {
 function midSentence(label: string): string {
   return label
     .split(" ")
-    .map((w) => (w.length > 1 && w === w.toUpperCase() ? w : w.toLowerCase()))
+    .map((w) => (/.\p{Lu}/u.test(w) ? w : w.toLowerCase()))
     .join(" ");
 }
 
@@ -157,7 +157,7 @@ function openPage(
 ): NeedsYouAction {
   return {
     kind: "link",
-    label: homeT()("open.page", { page: midSentence(navLabel(id)) }),
+    label: homeT()("open.page", { page: midSentence(navWord(id)) }),
     exit: consoleRoute(navHref(id, params)),
   };
 }

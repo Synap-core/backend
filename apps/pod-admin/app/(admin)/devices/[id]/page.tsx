@@ -12,7 +12,8 @@
 
 import { useParams } from "next/navigation";
 import { trpc } from "../../../../lib/trpc";
-import { agentHref, navHref, navLabel } from "../../../../lib/console-nav";
+import { agentHref, navHref } from "../../../../lib/console-nav";
+import { navWord } from "../../components/copy";
 import { useReauthOnUnauthorized } from "../../../_lib/object/use-reauth";
 import { consoleFrame } from "../../../_lib/object/views/object-frame";
 import { ComputerObject, type ComputerLinks } from "../_lib/computer-object";
@@ -20,7 +21,9 @@ import { usePodKeyDefaults } from "../_lib/pod-key-lifetime";
 import { computersRefetchMs } from "../_lib/computer-model";
 
 const FRAME = consoleFrame({
-  label: navLabel("computers"),
+  get label() {
+    return navWord("computers");
+  },
   href: navHref("computers"),
 });
 
