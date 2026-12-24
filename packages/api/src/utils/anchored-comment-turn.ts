@@ -388,8 +388,7 @@ export async function planSlotAnchorTurn(params: {
   const outputs: ExpectedOutput[] = Array.isArray(row?.expectedOutputs)
     ? (row.expectedOutputs as ExpectedOutput[])
     : [];
-  const slot =
-    outputs[findSlotIndex(outputs, { label: anchor.label })] ?? null;
+  const slot = outputs[findSlotIndex(outputs, { label: anchor.label })] ?? null;
   const askChanged = slot
     ? askFingerprint(slot.ask ?? null) !== anchor.askFingerprint
     : false;

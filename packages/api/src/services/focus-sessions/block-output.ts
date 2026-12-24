@@ -696,8 +696,7 @@ export async function unblockExpectedOutput(
   const stamped = await updateExpectedOutputsLocked(
     params.sessionId,
     (current) => {
-      locked.before =
-        current[findSlotIndex(current, { label: slot.label })];
+      locked.before = current[findSlotIndex(current, { label: slot.label })];
       return stampUnblocked(current, slot.label);
     },
     {
