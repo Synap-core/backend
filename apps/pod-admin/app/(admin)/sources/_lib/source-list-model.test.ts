@@ -28,7 +28,7 @@ const conn = (over: Partial<ConnectionInput>): ConnectionInput => ({
   provider: "google-mail",
   kind: "account",
   name: "Gmail",
-  accountHint: null,
+  account: null,
   workspaceId: null,
   ownerUserId: null,
   intakes: [{ type: "mail", lastArrivalAt: null }],

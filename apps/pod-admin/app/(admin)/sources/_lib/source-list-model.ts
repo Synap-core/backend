@@ -85,7 +85,7 @@ export interface ConnectionInput {
   kind: ConnectionKind;
   /** Its package for a key, the service for an account, the hook's own name. */
   name: string;
-  accountHint: string | null;
+  account: string | null;
   workspaceId: string | null;
   ownerUserId: string | null;
   intakes: readonly {

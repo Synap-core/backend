@@ -18,7 +18,7 @@ const conn = (over: Partial<ConnectionInput>): ConnectionInput => ({
   provider: "google",
   kind: "account",
   name: "Google",
-  accountHint: null,
+  account: null,
   workspaceId: null,
   ownerUserId: null,
   intakes: [{ type: "mail", lastArrivalAt: null }],
@@ -34,7 +34,7 @@ const google: ServiceInput = {
   name: "Google",
   state: "needs_you",
   connections: [
-    conn({ id: "acct", accountHint: "me@example.com" }),
+    conn({ id: "acct", account: "me@example.com" }),
     conn({
       id: "key1",
       kind: "key",
@@ -221,9 +221,9 @@ describe("the breadcrumb names the service, and an account label of null draws n
     const entry: ServiceInput = {
       ...google,
       connections: [
-        conn({ id: "a", accountHint: null }),
-        conn({ id: "b", accountHint: "  " }),
-        conn({ id: "c", name: "octo", accountHint: "Octo" }),
+        conn({ id: "a", account: null }),
+        conn({ id: "b", account: "  " }),
+        conn({ id: "c", name: "octo", account: "Octo" }),
       ],
     };
     const out = connectionRows(entry, { isAdmin: false, mineIds: new Set() });

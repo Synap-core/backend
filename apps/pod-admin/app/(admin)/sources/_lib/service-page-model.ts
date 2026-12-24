@@ -109,7 +109,7 @@ function kindWord(c: ConnectionInput): ConnectionKindWord {
 }
 
 function accountHintOf(c: ConnectionInput): string | null {
-  const hint = c.accountHint?.trim();
+  const hint = c.account?.trim();
   if (!hint) return null;
   return hint.toLowerCase() === c.name.trim().toLowerCase() ? null : hint;
 }
