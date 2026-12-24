@@ -303,10 +303,10 @@ describe("the automations of the installed version", () => {
       missing: [],
     });
 
-    const verdict = async (record: object) => {
+    const verdict = async (record?: object) => {
       await space({
         ...has(versionOf(ONE)),
-        templateGiven: { crm: record },
+        ...(record ? { templateGiven: { crm: record } } : {}),
       });
       return (
         await judgeTemplateAutomation({
@@ -322,6 +322,8 @@ describe("the automations of the installed version", () => {
       "unsure"
     );
     expect(await verdict({ given, unsure: [] })).toBe("create");
+    // No record at all: the page must not promise what the apply will not do.
+    expect(await verdict()).toBe("unsure");
   });
 
   it("one nobody changed is marked as the template's; one they changed is not", async () => {

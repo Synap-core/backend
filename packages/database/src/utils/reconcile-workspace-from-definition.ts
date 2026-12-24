@@ -816,15 +816,19 @@ export function nextWorkspaceCapabilities(
   return { next, removed: current.filter((c) => !kept.has(c)) };
 }
 
+/** How far back that is read. Older: it is asked about, like any other. */
+const ONCE_HERE_DAYS = 180;
+
 /**
  * Which of these missing items were here once: the event log says a board or a
- * starting record of that name was created in this space. No other sort of
- * item leaves such a trace. A board that is still here under another name was
- * not removed, so it proves nothing.
+ * starting record of that name was created in this space BY THE TEMPLATE. A
+ * person's own of the same name proves nothing, nor does a board that is still
+ * here under another name. No other sort of item leaves such a trace.
  */
 async function readOnceHere(
   dbConn: any,
-  space: { id: string; createdAt: Date },
+  workspaceId: string,
+  packageSlug: string,
   missing: Record<string, string>
 ): Promise<Set<string>> {
   const keys = Object.keys(missing).filter((k) => /^(view|seed):/.test(k));
@@ -832,7 +836,7 @@ async function readOnceHere(
   const rows: Array<{ key: string }> = await readEvents(
     {
       types: ["view.create.completed", "entity.create.completed"],
-      since: space.createdAt,
+      since: new Date(Date.now() - ONCE_HERE_DAYS * 86_400_000),
     },
     ({ from, c, where }) => {
       const key = drizzleSql<string>`case when ${c.subjectType} = 'view'
@@ -844,7 +848,11 @@ async function readOnceHere(
         .where(
           and(
             where,
-            drizzleSql`coalesce(${c.workspaceId}, ${c.data} ->> 'workspaceId') = ${space.id}`,
+            drizzleSql`coalesce(${c.workspaceId}, ${c.data} ->> 'workspaceId') = ${workspaceId}`,
+            // The marks an install writes on a board, and on a starting record.
+            drizzleSql`(${c.data} #>> '{metadata,installedByPackage}' = ${packageSlug}
+              or (${c.data} ->> 'createdByKind' = 'system'
+                and ${c.data} #>> array['systemData', ${ONBOARDING_SCAFFOLD_SYSTEM_DATA_KEY}::text] = 'true'))`,
             inArray(key, keys),
             drizzleSql`not exists (select 1 from ${views} where ${views.id}::text = ${c.subjectId})`
           )
@@ -941,8 +949,7 @@ async function recordInstalled(
   dbConn: unknown,
   opts: ReconcileOptions,
   packageSlug: string,
-  installed: NonNullable<ReconcileOptions["installed"]>,
-  space: { id: string; createdAt: Date }
+  installed: NonNullable<ReconcileOptions["installed"]>
 ): Promise<{
   record: TemplateGiven;
   recorded: NonNullable<ReconcileReport["recorded"]>;
@@ -962,7 +969,12 @@ async function recordInstalled(
       })
     ).items;
   const reading = await read(installed.definition);
-  const onceHere = await readOnceHere(dbConn, space, reading.added);
+  const onceHere = await readOnceHere(
+    dbConn,
+    workspaceId,
+    packageSlug,
+    reading.added
+  );
   const seen = seenOfInstalled(
     reading,
     // Starts of the former software brought parts of a newer version without
@@ -1091,8 +1103,7 @@ export async function reconcileWorkspaceFromDefinition(
       dbConn,
       opts,
       installer,
-      opts.installed,
-      ws
+      opts.installed
     );
     stored = wrote.record;
     report.recorded = wrote.recorded;

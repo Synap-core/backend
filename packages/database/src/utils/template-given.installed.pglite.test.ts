@@ -220,20 +220,30 @@ const setStage = async (options: any[]) =>
     [JSON.stringify({ enumOptions: options, enum: options.map((o) => o.key) })]
   );
 /** A board's creation, in the event log. */
-const createdBoard = (name: string, id: string, workspaceId = WS) => {
+const createdBoard = (
+  name: string,
+  id: string,
+  workspaceId = WS,
+  { by = SLUG, daysAgo = 0 }: { by?: string | null; daysAgo?: number } = {}
+) => {
   // As a repository writes it (`BaseRepository.emitCompleted`).
   const event = createUnifiedEvent({
     subjectType: "view",
     action: "create",
     phase: "completed",
     subjectId: id,
-    data: { id, name, workspaceId },
+    data: {
+      id,
+      name,
+      workspaceId,
+      metadata: by ? { installedByPackage: by } : {},
+    },
     userId: USER,
   });
   return q(
     `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id)
-     values (gen_random_uuid(), now(), $4, $1, 'view', $2::jsonb, $3)`,
-    [id, JSON.stringify(event.data), USER, event.type]
+     values (gen_random_uuid(), now() - $5::int * interval '1 day', $4, $1, 'view', $2::jsonb, $3)`,
+    [id, JSON.stringify(event.data), USER, event.type, daysAgo]
   );
 };
 /** The person's edits, one of each sort. Only the board leaves a trace: the
@@ -351,6 +361,11 @@ describe("a space older than the record, on a proven version", () => {
       `select id from views where name = 'Deals'`
     );
     await createdBoard("Notes", deals!.id);
+    // Nor is a person's own, another package's, or one from long ago.
+    const gone = () => globalThis.crypto.randomUUID();
+    await createdBoard("Notes", gone(), WS, { by: null });
+    await createdBoard("Notes", gone(), WS, { by: "other" });
+    await createdBoard("Notes", gone(), WS, { daysAgo: 400 });
     await forget();
     const { recorded } = await firstStart(VERSION_1, {
       automations: { here: [], missing: ["automation:chase"] },

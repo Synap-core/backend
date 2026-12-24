@@ -177,7 +177,13 @@ describe("an extension's starting records, renamed or deleted before the first s
          values (gen_random_uuid(), now(), 'entity.create.completed', $1, 'entity', $2::jsonb, $3)`,
         [
           randomUUID(),
-          JSON.stringify({ type: "note", title, workspaceId: ws }),
+          JSON.stringify({
+            type: "note",
+            title,
+            workspaceId: ws,
+            createdByKind: "system",
+            systemData: { onboardingScaffold: true },
+          }),
           OWNER,
         ]
       );

@@ -138,8 +138,10 @@ async function judgeRow(input: AutomationToJudge): Promise<Judged> {
       .limit(1);
     const record = ws?.settings?.templateGiven?.[packageSlug];
     const key = templateItemKey.automation(a);
+    // No record: nobody can tell. The apply writes one before it comes here, so
+    // "new" now would be a promise the apply does not keep.
     const verdict = !record
-      ? "create"
+      ? "unsure"
       : key in record.given
         ? "removed"
         : AUTOMATIONS_LISTED in record.given && !record.unsure.includes(key)
