@@ -97,6 +97,11 @@
  *      states that day unambiguously (`statedDates`: "06/09/2023" says
  *      nothing); an empty string is dropped. The dropped fields are named
  *      (`inventedFields`) so the quality report can count them.
+ *   9. TYPING (round 24, founder: "code check after the AI"). A `decision`
+ *      needs a chosen option in its passage, a `task` an action of the note's
+ *      author (`typingEvidence`); otherwise it is `knowledge`: an open list
+ *      of possible solutions is not a decision, a talk's "Needs" list is not
+ *      the author's to-do.
  *  10. DRAWN BEFORE (round 24, a re-import of a moved vault). A record drawn
  *      again from a note that an earlier import already read is linked to the
  *      older record, not made twice (`drawnBeforeMatch`). Only the records
@@ -1410,6 +1415,79 @@ export function structureFields(kind: KindShape): string[] {
     : [];
 }
 
+/** An option taken, said in words (EN, FR; accents kept, lower case). */
+const CHOSEN_OPTION =
+  /(?<!\p{L})(?:decided|chose|chosen|opted|we will|we'll|we use|going with|we go with|we thought of|that(?: is|'s) why we|(?:a|ont|avons) opté|opté pour|(?:a|ont|avons) choisi|choisie?s? de|(?:a|ont|avons) décidé|décidé de|on part sur|retenue?s?|c'est pourquoi nous|nous allons utiliser|on va utiliser)(?!\p{L})|→ *(?:chosen|retenu|choisi)/u;
+
+/** A line that states the option taken ("Solution: ...", "Status: accepted"). */
+const CHOSEN_LINE =
+  /^(?:solution|decision|décision|choice|choix) *:|(?<!\p{L})(?:status|statut) *: *(?:accepted|decided|approved|acceptée?|validée?)(?!\p{L})/u;
+
+/**
+ * A passage that is one filled slot, "runtime: bun": one value picked, not a
+ * question, not an alternative.
+ */
+const FILLED_SLOT =
+  /^[\p{L} ]{2,24} ?: ?(?!(?:or|ou) )[^\s:?/,;]+(?: [^\s:?/,;]+)?$/u;
+
+/** An action the author gives themself: a checkbox, a to-do mark. */
+const TODO_MARK = /^\[[ x]?\]|(?<!\p{L})(?:todo|to-do|à faire)(?!\p{L})/u;
+
+/** ... or says they owe ("I need to", "je dois"). */
+const OWN_OBLIGATION =
+  /(?<!\p{L})(?:(?:i|we) (?:need to|have to|must|should|will)|remember to|don't forget|je dois|je vais|il faut que (?:je|j'|nous|on)|nous devons|on doit|ne pas oublier)/u;
+
+/**
+ * ... or an order written to themself: a line starting with one of these.
+ * Short on purpose: a verb missed makes knowledge, which loses nothing.
+ */
+const IMPERATIVE_START =
+  /^(?:add|ask|book|build|buy|call|check|clean|contact|create|draft|email|finish|fix|implement|make|pay|plan|prepare|publish|read|register|reply|review|schedule|send|set up|test|try|update|write|acheter|ajouter|appeler|contacter|corriger|créer|envoyer|écrire|faire|finir|lire|payer|préparer|publier|relancer|réserver|tester|vérifier)(?!\p{L})/u;
+
+/** A heading that lists the author's own actions. */
+const ACTION_HEADING =
+  /^(?:to-?dos?|à faire|next steps|prochaines étapes|actions?|tasks?|tâches)(?!\p{L})/u;
+
+/** A heading that lists what a talk, or someone, says is needed or wrong. */
+const NOT_OWN_ACTION_HEADING =
+  /^(?:needs?|besoins?|problems?|problèmes?|challenges?|défis?)(?!\p{L})/u;
+
+/**
+ * Does the passage bear out the model's `decision` or `task` (rule 9)? A
+ * record with no passage is not judged, nor is any other kind. Pure.
+ */
+export function typingEvidence(
+  slug: string,
+  passage: string | undefined,
+  source: SourceText
+): boolean {
+  if ((slug !== "decision" && slug !== "task") || !passage) return true;
+  const lines = passage
+    .split("\n")
+    .map((l) => normLine(l).toLowerCase())
+    .filter(Boolean);
+  if (slug === "decision")
+    return (
+      lines.some((l) => CHOSEN_OPTION.test(l) || CHOSEN_LINE.test(l)) ||
+      (lines.length === 1 && FILLED_SLOT.test(lines[0]))
+    );
+  // The note's own lines holding the passage: the quote may have left the
+  // checkbox off, and the heading is only known from the note.
+  const inNote = [...source.lines].filter((noteLine) =>
+    lines.some((l) => noteLine.toLowerCase().includes(l))
+  );
+  const all = [...lines, ...inNote.map((l) => l.toLowerCase())];
+  if (all.some((l) => TODO_MARK.test(l))) return true;
+  const headings = inNote.map((l) =>
+    (source.context?.get(l)?.[0] ?? "").toLowerCase()
+  );
+  if (headings.some((h) => NOT_OWN_ACTION_HEADING.test(h))) return false;
+  return (
+    headings.some((h) => ACTION_HEADING.test(h)) ||
+    lines.some((l) => OWN_OBLIGATION.test(l) || IMPERATIVE_START.test(l))
+  );
+}
+
 /**
  * The fields a record keeps when it is retyped to `kind`: those the kind
  * declares, and bookkeeping. A `description` the kind does not declare is
@@ -1553,6 +1631,10 @@ export function reviewExtractedRecord(
       retype(product ?? "note");
     }
   }
+  // 9. A decision without a chosen option, a task without an action of the
+  // author, is knowledge.
+  if (!typingEvidence(slug, excerpt ?? content, source))
+    retype(validSlugs.has("knowledge") ? "knowledge" : "note");
   // Rule 8 reads the whole note, what it says outside its body included.
   const noteText = `${context.noteHeader ?? ""}\n${source.collapsed}`;
   // A retyped record keeps what its new kind declares.
