@@ -105,7 +105,7 @@ const GENERIC_ON_PURPOSE: Record<string, string> = {
   "capability/capability.install": FIELD_DIFF,
   "capability/capability.update": FIELD_DIFF,
   "capability/create": FIELD_DIFF,
-  "capability/delete_credential": FIELD_DIFF,
+  "capability/delete_credential": REMOVAL,
   "capability/renderer.set": FIELD_DIFF,
   "capability/run": TOOL_RUN,
   "cell/create": FIELD_DIFF,
@@ -257,8 +257,12 @@ const GENERIC_ON_PURPOSE: Record<string, string> = {
  * A third: 161 (was 160) for `document/delete`, the governed document delete
  * (founder decisions D1-D9, 20 Dec 2026), a removal read like `entity/delete`,
  * generic for the same reason.
+ * A fourth: 162 (was 161) for `capability/delete_credential`, an agent's ask to
+ * remove a credential (`DELETE /capabilities/:id/credentials/:id`), a removal
+ * read like `tool/delete` and `apiKey/delete` (`review.removal`), generic for
+ * the same reason: no reading kind fits a removal yet.
  */
-const GENERIC_CEILING = 161;
+const GENERIC_CEILING = 162;
 
 const LEFT: string[] = [
   ...Object.keys(GOVERNED_WRITE_DOORS),

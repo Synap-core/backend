@@ -14,13 +14,14 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 
 const h = vi.hoisted(() => ({
   removeCredential: vi.fn(),
+  listCredentials: vi.fn(),
   checkPermissionOrPropose: vi.fn(),
 }));
 
 vi.mock("../../../services/capabilities/capability-connections.js", () => ({
   addCredential: vi.fn(),
   addCredentialWithKeyUse: vi.fn(),
-  listCredentials: vi.fn(),
+  listCredentials: h.listCredentials,
   removeCredential: h.removeCredential,
   updateCredential: vi.fn(),
 }));
@@ -56,6 +57,7 @@ const del = (app: HubHono) =>
 
 beforeEach(() => {
   for (const m of Object.values(h)) m.mockReset();
+  h.listCredentials.mockResolvedValue([{ id: CRED, label: "Work key" }]);
   h.removeCredential.mockResolvedValue({ ok: true, promotedDefaultId: null });
   // The gate's destructive floor: an agent's delete files a proposal, a person's runs.
   h.checkPermissionOrPropose.mockImplementation(
@@ -86,7 +88,11 @@ describe("Hub REST credentials.remove is governed", () => {
         subjectType: "capability",
         action: "delete_credential",
         agentUserId: "agent-1",
-        data: expect.objectContaining({ id: CRED, capabilityId: CAP }),
+        data: expect.objectContaining({
+          id: CRED,
+          capabilityId: CAP,
+          label: "Work key",
+        }),
       })
     );
     expect(h.removeCredential).not.toHaveBeenCalled();

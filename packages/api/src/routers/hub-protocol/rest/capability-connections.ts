@@ -372,6 +372,15 @@ export function registerCapabilityConnectionsRoutes(app: HubHono): void {
       // always a proposal (`delete_credential` carries the destructive verb
       // `delete`) and the removal runs when the person approves it
       // (`proposals/executors/capability-credential.ts`).
+      // The review card names the credential: best-effort label (a failed
+      // lookup files the proposal bare, never blocks it).
+      let label: string | null = null;
+      try {
+        const rows = await listCredentials(capabilityId, acting.userId);
+        label = rows.find((r) => r.id === id)?.label ?? null;
+      } catch {
+        label = null;
+      }
       const perm = await checkPermissionOrPropose({
         userId: acting.userId,
         agentUserId: c.get("agentUserId") as string | undefined,
@@ -380,7 +389,12 @@ export function registerCapabilityConnectionsRoutes(app: HubHono): void {
         action: "delete_credential",
         reasoning:
           "Remove this credential: it stops working for the capability and another one may become the default.",
-        data: { id, credentialId: id, capabilityId },
+        data: {
+          id,
+          credentialId: id,
+          capabilityId,
+          ...(label ? { name: label, label } : {}),
+        },
       });
       if ("denied" in perm && perm.denied) {
         return c.json({ error: perm.reason ?? "Not permitted" }, 403);

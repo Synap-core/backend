@@ -15,18 +15,11 @@ export function registerCapabilityCredentialExecutors(): void {
   // /capabilities/:id/credentials/:credentialId`). Approving removes it through
   // the same service door as the person's own call, as the approver: the
   // service's owner / pod-admin floor decides, so a person who may not remove it
-  // cannot approve its removal. Re-approving does nothing.
+  // cannot approve its removal. A re-approve finds the credential gone and fails
+  // as a conflict (no status read here: `proposals` is a scoped table).
   registerProposalExecutor({
     key: "capability/delete_credential",
     async execute({ proposal, payload, userId, input, deps }) {
-      const [current] = await db
-        .select({ status: proposals.status })
-        .from(proposals)
-        .where(eq(proposals.id, input.proposalId));
-      if (current?.status === ProposalStatus.APPROVED) {
-        return { success: true, alreadyApproved: true };
-      }
-
       const raw = (payload ?? {}) as Record<string, unknown>;
       const inner = (raw.data ?? raw) as Record<string, unknown>;
       const capabilityId = inner.capabilityId as string | undefined;
