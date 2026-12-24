@@ -133,7 +133,7 @@ import {
   paramOwedSlots,
 } from "./param-slots.js";
 import { fillRunParams } from "../playbooks/fill-run-params.js";
-import { notifySessionNeedsYou } from "./notify-needs-you.js";
+import { dispatchNeedsYou, oweSessionNeedsYou } from "./needs-you-raised.js";
 import { enqueueSessionRecall } from "./session-recall.js";
 import {
   gateAgentHandOff,
@@ -1755,7 +1755,15 @@ export async function createFocusSession(
         definitionSnapshot: buildDefinitionSnapshot(playbook),
       });
     }
-    return { session: session!, adopted, deduped: undefined };
+    // A slot born owed by the person, filed by an AGENT, tells them. The
+    // person starting their own session is not news.
+    const needsYou = await oweSessionNeedsYou(tx as unknown as typeof db, {
+      sessionId: session!.id,
+      byAgent: !!agentUserId,
+      agentUserId,
+      reason: { kind: "slots", before: [], after: session!.expectedOutputs },
+    });
+    return { session: session!, adopted, deduped: undefined, needsYou };
   });
   if (outcome.deduped) {
     return {
@@ -1840,7 +1848,10 @@ export async function createFocusSession(
   // failure is logged), and the reply shows the slots it filed.
   if (sessionCriteria.some((c) => c.check.kind === "human" && c.outputKey)) {
     const { fileDeclaredGradeSlots } = await import("./evaluations/record.js");
-    const grades = await fileDeclaredGradeSlots(sessionOut.id);
+    const grades = await fileDeclaredGradeSlots(sessionOut.id, {
+      handOff: { byAgent: !!agentUserId, agentUserId },
+    });
+    await dispatchNeedsYou(grades.needsYou);
     if (grades.outputs) {
       sessionOut = { ...sessionOut, expectedOutputs: grades.outputs };
     }
@@ -1981,14 +1992,7 @@ export async function createFocusSession(
     ),
   });
 
-  // A slot born owed by the person, filed by an AGENT, tells them — once per
-  // session window. The person starting their own session is not news.
-  await notifySessionNeedsYou({
-    sessionId: sessionOut.id,
-    byAgent: !!agentUserId,
-    agentUserId,
-    reason: { kind: "slots", before: [], after: sessionOut.expectedOutputs },
-  });
+  await dispatchNeedsYou(outcome.needsYou);
 
   const warnings = droppedAskWarnings(
     (expectedOutputs ?? []) as Parameters<typeof droppedAskWarnings>[0],

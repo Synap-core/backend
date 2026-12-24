@@ -40,6 +40,7 @@
  * Design doc: team/platform/playbooks-capability-substrate.mdx (§4.4).
  */
 
+import type { OwedEvent } from "@synap/events";
 import type {
   Executor,
   ExpectedOutput,
@@ -91,7 +92,10 @@ import { paramOwedSlots } from "../../focus-sessions/param-slots.js";
 import { fileAskList } from "../../focus-sessions/file-ask-list.js";
 import { normalizeExpectedLabel } from "../../focus-sessions/expected-label.js";
 import { updateExpectedOutputsLocked } from "../../focus-sessions/delegate-output.js";
-import { notifySessionNeedsYou } from "../../focus-sessions/notify-needs-you.js";
+import {
+  dispatchNeedsYou,
+  oweSessionNeedsYou,
+} from "../../focus-sessions/needs-you-raised.js";
 import { attachSessionAgent } from "../../focus-sessions/attach-session-agent.js";
 import { openTypedLink, podPublicOrigin } from "../../../utils/deep-links.js";
 
@@ -215,40 +219,44 @@ async function oweChooseAgentSlot(p: {
     kind: PARAM_SLOT_KIND,
     ask,
   };
-  let before: ExpectedOutput[] = [];
-  let after: ExpectedOutput[] = [];
-  await updateExpectedOutputsLocked(p.session.id, (current) => {
-    // Merged by label: a second failed run never files the question twice.
-    const owed = current.some(
-      (o) =>
-        normalizeExpectedLabel(o?.label) ===
-          normalizeExpectedLabel(CHOOSE_AGENT_SLOT_LABEL) && o.status !== "done"
-    );
-    if (owed) return null;
-    before = current;
-    after = fileAskList(
-      current,
-      [
-        ...current.filter(
-          (o) =>
-            normalizeExpectedLabel(o?.label) !==
-            normalizeExpectedLabel(CHOOSE_AGENT_SLOT_LABEL)
-        ),
-        chooseSlot,
-      ],
-      { door: "external_agent_param" }
-    );
-    return after;
-  });
-  if (after.length > 0) {
-    // A headless run handed the person a question — tell them.
-    await notifySessionNeedsYou({
-      sessionId: p.session.id,
-      byAgent: true,
-      recipientUserId: p.session.userId,
-      reason: { kind: "slots", before, after },
-    });
-  }
+  // A headless run hands the person a question: owed with its write.
+  let needsYou: OwedEvent | null = null;
+  await updateExpectedOutputsLocked(
+    p.session.id,
+    (current) => {
+      // Merged by label: a second failed run never files the question twice.
+      const owed = current.some(
+        (o) =>
+          normalizeExpectedLabel(o?.label) ===
+            normalizeExpectedLabel(CHOOSE_AGENT_SLOT_LABEL) &&
+          o.status !== "done"
+      );
+      if (owed) return null;
+      return fileAskList(
+        current,
+        [
+          ...current.filter(
+            (o) =>
+              normalizeExpectedLabel(o?.label) !==
+              normalizeExpectedLabel(CHOOSE_AGENT_SLOT_LABEL)
+          ),
+          chooseSlot,
+        ],
+        { door: "external_agent_param" }
+      );
+    },
+    {
+      owe: async (tx, slots) => {
+        needsYou = await oweSessionNeedsYou(tx, {
+          sessionId: p.session.id,
+          byAgent: true,
+          recipientUserId: p.session.userId,
+          reason: { kind: "slots", ...slots },
+        });
+      },
+    }
+  );
+  await dispatchNeedsYou(needsYou);
 }
 
 async function playbookNameOf(playbookId: string | undefined): Promise<string> {

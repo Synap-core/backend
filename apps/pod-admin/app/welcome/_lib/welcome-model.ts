@@ -1,5 +1,5 @@
 /**
- * The invited member's setup (`/welcome`), the pure half: at most THREE
+ * The invited member's setup (`/welcome`), the pure half: at most FOUR
  * steps, none of them stored as a checklist. A step is done when the pod
  * shows it:
  *
@@ -9,6 +9,8 @@
  *             `tools.list` says which tools need one);
  *   apps      none is approved for everyone (`apps.podApproved`), or the
  *             member already holds a connection to one (`apps.list`);
+ *   ai        an AI is connected for the member (`apiKeys.list` marks a key
+ *             `connectedAgent`: one fact, the pod's, shared with admin setup);
  *   access    the member has a passkey (`presence.factors`).
  *
  * The one thing kept is a person's "Skip for now" on a step: a dismissal, not
@@ -32,7 +34,7 @@ import {
 } from "../../accounts/_lib/accounts-model";
 import { findProviderRow } from "../../_lib/connect/provider-connect-model";
 
-export const WELCOME_STEP_IDS = ["accounts", "apps", "access"] as const;
+export const WELCOME_STEP_IDS = ["accounts", "apps", "ai", "access"] as const;
 export type WelcomeStepId = (typeof WELCOME_STEP_IDS)[number];
 
 /** A read in flight, a failed read, or its answer. */
@@ -81,6 +83,11 @@ export interface AppsFact {
   connected: number | null;
 }
 
+export interface AiFact {
+  /** AIs connected for the member (keys `apiKeys.list` marks `connectedAgent`). */
+  connected: number;
+}
+
 export interface AccessFact {
   passkeys: number;
   /**
@@ -94,6 +101,7 @@ export interface AccessFact {
 export interface MemberSetupFacts {
   accounts: Read<AccountsFact>;
   apps: Read<AppsFact>;
+  ai: Read<AiFact>;
   access: Read<AccessFact>;
   /** The member's "Skip for now" on a step: mutes an OPEN step only. */
   skipped?: ReadonlySet<WelcomeStepId>;
@@ -185,6 +193,14 @@ export function accessFactOf(f: {
 }
 
 /**
+ * The ai fact from `apiKeys.list`: the keys the pod itself marks
+ * `connectedAgent` (`isConnectedAgentKey`), never a second rule here.
+ */
+export function aiFactOf(keys: readonly { connectedAgent: boolean }[]): AiFact {
+  return { connected: keys.filter((k) => k.connectedAgent).length };
+}
+
+/**
  * How many of the approved apps the member already connected: an approved
  * app's `clientId` is the `public_id` of the member's own app. A failed read
  * of their own list is `null`, never zero-by-guess.
@@ -234,6 +250,10 @@ export function memberSetupSteps(facts: MemberSetupFacts): MemberSetup {
       // An unreadable own list is never read as "connected": stays open.
       open: a.offered > 0 && (a.connected === null || a.connected === 0),
       nothingToDo: a.offered === 0,
+    })),
+    ai: readState(facts.ai, (a) => ({
+      open: a.connected === 0,
+      nothingToDo: false,
     })),
     access: readState(facts.access, (a) => ({
       open: a.passkeys === 0 || a.passwordDue === true,

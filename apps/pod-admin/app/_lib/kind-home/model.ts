@@ -375,8 +375,8 @@ export type NextMove =
 /**
  * The header's one filled button, per state (concept §5). Something of the
  * kind waits on you: that move leads. A role is worn, never made. A kind is
- * made (the first record is the first value). Loading or failed: none (Try
- * again lives inside the card).
+ * made. A kind with no records: none, its card's button is the filled one.
+ * Loading or failed: none (Try again lives inside the card).
  */
 export function nextMove(input: {
   read: "loading" | "failed" | "ready";
@@ -387,6 +387,7 @@ export function nextMove(input: {
 }): NextMove {
   if (input.read !== "ready" || input.editing) return { kind: "none" };
   if (input.shape === "role") return { kind: "mark" };
+  if (input.shape === "empty") return { kind: "none" };
   if (input.asksYou > 0) return { kind: "waiting", n: input.asksYou };
   return { kind: "new" };
 }
@@ -418,16 +419,4 @@ export function fieldsHeld(
   const rest = fields.filter((f) => !f.required);
   const ordered = [...needed, ...rest];
   return { shown: ordered.slice(0, cap), more: ordered.slice(cap) };
-}
-
-// ─── The empty kind's invitation ────────────────────────────────────────────
-
-/**
- * The process the empty kind's card names ("The nearest one: ‹process›"): the
- * first ACTIVE process that works the kind, else the first, else none.
- */
-export function nearestProcess<T extends ProcessRefLike>(
-  processes: readonly T[]
-): T | null {
-  return processes.find((p) => p.status === "active") ?? processes[0] ?? null;
 }
