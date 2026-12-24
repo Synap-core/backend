@@ -171,7 +171,8 @@ async function answerUnderLock(
 ): Promise<PackageUpdatePartResult> {
   const part = (await allParts()).find((p) => p.id === id);
   if (!part) return notShown(id);
-  if (part.adminSaid) return { outcome: "already" };
+  // Answered, and still here: the space's owner has not finished theirs.
+  if (part.adminSaid) return { outcome: "already-waits" };
   const { workspaceId, version, lines, pkg } = part;
   await recordHalf(
     { workspaceId, slug: pkg.slug, version },

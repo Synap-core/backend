@@ -46,6 +46,7 @@ import {
 import { assertUpdateStillWaits, runAgreedDataChanges } from "./apply-whole.js";
 import {
   ALREADY_ACCEPTED,
+  HALF_ACCEPTED,
   answerFor,
   readHalves,
   recordHalf,
@@ -302,7 +303,7 @@ async function applyOwnUnderLock(
   assertUpdateStillWaits(pkg, expectedVersion);
   const at = { workspaceId, slug: pkg.slug, version: expectedVersion };
   const said = await readHalves(workspaceId, pkg.slug, expectedVersion);
-  if (said.owner) return DONE;
+  if (said.owner) return { ...DONE, warning: HALF_ACCEPTED };
   // Read before the first write: what is ticked must still be offered.
   const read = async () => {
     const { items } = await readSpaceTemplateItems(

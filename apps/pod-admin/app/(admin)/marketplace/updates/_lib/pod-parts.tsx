@@ -26,7 +26,11 @@ export function PodParts({ parts }: { parts: readonly PackageUpdatePart[] }) {
     try {
       const r = await answer.mutateAsync({ id, answer: yes ? "yes" : "no" });
       setSaid(
-        r.outcome === "left-out" ? t("parts.leftOut") : t(`parts.${r.outcome}`)
+        r.outcome === "left-out"
+          ? t("parts.leftOut")
+          : r.outcome === "already-waits"
+            ? t("parts.alreadyWaits")
+            : t(`parts.${r.outcome}`)
       );
     } catch (err) {
       setSaid(

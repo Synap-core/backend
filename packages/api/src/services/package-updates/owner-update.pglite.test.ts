@@ -749,14 +749,23 @@ describe("an update that also reaches every space is answered in two halves", ()
     expect(await answer("no", id)).toEqual({ outcome: "already" });
   });
 
-  it("two owners at once: one lands, the other is told it is done", async () => {
+  it("two admins before the owner: the second is told the other part still waits", async () => {
+    const { id } = await part();
+    const both = await Promise.all([answer("yes", id), answer("yes", id)]);
+    expect(both.map((r) => r.outcome).sort()).toEqual([
+      "agreed",
+      "already-waits",
+    ]);
+  });
+
+  it("two owners at once: one lands, the other is told what still waits", async () => {
     await q(
       `update workspace_members set role = 'owner' where workspace_id = $1`,
       [MINE]
     );
     const both = await Promise.all([accept(ANN), accept(EVE)]);
     expect(both.map((r) => ("warning" in r ? r.warning : null)).sort()).toEqual(
-      ["Somebody else accepted this update just before you: it is done.", null]
+      ["Your part is already accepted; the other part still waits.", null]
     );
     expect(h.layerTwo).toHaveLength(1);
   });

@@ -19,6 +19,9 @@ export const UPDATE_LOCK = "space-update";
 /** Two people accept at once: the second is told it is done, not refused. */
 export const ALREADY_ACCEPTED =
   "Somebody else accepted this update just before you: it is done.";
+/** Their half was accepted; the update is not done yet. */
+export const HALF_ACCEPTED =
+  "Your part is already accepted; the other part still waits.";
 
 type Halves = NonNullable<WorkspaceSettings["updateParts"]>[string];
 export type AdminAnswer = NonNullable<Halves["admin"]>;

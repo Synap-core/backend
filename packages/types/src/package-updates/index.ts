@@ -222,10 +222,17 @@ export const answerPackageUpdatePartInputSchema = z.object({
 
 /**
  * `added` with the owner's half done; `agreed`, it comes with the owner's own
- * yes; `already`, another admin answered first; `unfinished`, still offered.
+ * yes; `already`, another admin answered first and it is done;
+ * `already-waits`, they did and the owner's part still waits; `unfinished`, still offered.
  */
 export interface PackageUpdatePartResult {
-  outcome: "added" | "agreed" | "left-out" | "already" | "unfinished";
+  outcome:
+    | "added"
+    | "agreed"
+    | "left-out"
+    | "already"
+    | "already-waits"
+    | "unfinished";
   warning?: string;
 }
 

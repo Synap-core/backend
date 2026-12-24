@@ -79,6 +79,8 @@ export const en = {
   "parts.agreed": "Accepted. They come when the space’s owner says yes too.",
   "parts.leftOut": "Left out. The space keeps the rest of its update.",
   "parts.already": "Another admin answered first: it is done.",
+  "parts.alreadyWaits":
+    "Your part is already answered; the other part still waits.",
   "parts.changed":
     "These parts changed since you opened the page. Read them again.",
   "parts.unfinished":
@@ -356,6 +358,8 @@ export const fr: Catalog<typeof en> = {
   "parts.leftOut":
     "Laissés de côté. L’espace garde le reste de sa mise à jour.",
   "parts.already": "Un autre administrateur a déjà répondu : c’est fait.",
+  "parts.alreadyWaits":
+    "Votre part a déjà sa réponse ; l’autre part attend encore.",
   "parts.changed":
     "Ces éléments ont changé depuis l’ouverture de la page. Relisez-les.",
   "parts.unfinished":
