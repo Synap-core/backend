@@ -81,9 +81,22 @@ import {
   ProviderConnectSection,
   useProviderConnect,
 } from "../../../../_lib/connect/provider-connect";
+import {
+  ProposalReviewBody,
+  reviewStatus,
+  useProposalReview,
+} from "../../../../proposal/[id]/ProposalReviewCard";
+import { requestReadFailure } from "../../../../proposal/[id]/request-read-failure";
+import { RequestUnreadable } from "../../../../proposal/[id]/RequestUnreadable";
+import { DECISION_BAR_PIN } from "../../../../_lib/request/decision-footer";
 import { ADD_SOURCE_CATALOGS } from "./add-source-copy";
 import { KEY_USE_CATALOGS, keyUseLine, type KeyUseLine } from "./key-use";
 import {
+  afterConnectHref,
+  connectStepView,
+  installProposalOf,
+  readConnectParams,
+  type InstallRead,
   backHref,
   capRows,
   createRefusalOf,
@@ -996,27 +1009,153 @@ function ScratchFormStep({
 
 // ─── Step 3: a service ──────────────────────────────────────────────
 
-function ConnectStep({ flow, service }: { flow: FlowState; service: string }) {
+/** The install proposal, read only when the step follows one. */
+function useInstallRead(proposalId: string | null): InstallRead {
+  const q = trpc.proposals.get.useQuery(
+    { proposalId: proposalId ?? "" },
+    { enabled: proposalId !== null, retry: false }
+  );
+  if (!proposalId) return { state: "none" };
+  if (q.error) return { state: "failed" };
+  if (!q.data) return { state: "loading" };
+  return { state: "read", status: reviewStatus(q.data) };
+}
+
+/**
+ * The install proposal's own review, inline: the same body as its page.
+ * Approving moves the step on (the proposal read is refetched by the body's
+ * own invalidation).
+ */
+function InstallReview({ proposalId }: { proposalId: string }) {
+  const { query, sourceExits, sourceState, workspaceName } =
+    useProposalReview(proposalId);
+  const utils = trpc.useUtils();
+  const p = query.data;
+  if (query.isLoading) {
+    return (
+      <div aria-busy="true" className="flex flex-col gap-2">
+        <span className="h-5 w-64 animate-pulse rounded bg-foreground/[0.08]" />
+        <span className="h-24 w-full animate-pulse rounded-lg bg-foreground/[0.06]" />
+      </div>
+    );
+  }
+  const failure = requestReadFailure(query.error, !!p);
+  if (failure || !p) {
+    return (
+      <RequestUnreadable
+        failure={failure}
+        retrying={query.isFetching}
+        onRetry={() => void query.refetch()}
+      />
+    );
+  }
+  return (
+    <ProposalReviewBody
+      proposal={p}
+      sourceExits={sourceExits}
+      sourceState={sourceState}
+      workspaceName={workspaceName}
+      barClassName={DECISION_BAR_PIN}
+      onDecided={() => {
+        void utils.proposals.get.invalidate({ proposalId });
+        void utils.connectors.providers.invalidate();
+      }}
+    />
+  );
+}
+
+export function ConnectStep({
+  flow,
+  service,
+}: {
+  flow: FlowState;
+  service: string;
+}) {
   const t = useT(ADD_SOURCE_CATALOGS);
   const router = useRouter();
+  const search = useSearchParams();
   const isAdmin = useConsoleRole() === "admin";
   const { entries } = useServices();
   const name =
     entries.find((e) => e.id === service)?.name ?? resolveServiceName(service);
+  // What the link carries: an owed ask the connection answers, an install to
+  // approve, a page to go back to (a path this console serves).
+  const link = readConnectParams(search);
   // Replace, not push: Back from the next step must not land on a step that
   // moves on again by itself.
   const next = () =>
-    router.replace(flowHref({ step: "done", service, intent: flow.intent }));
-  const connect = useProviderConnect(service, { onChange: next });
+    router.replace(afterConnectHref(flow, service, link.returnTo));
+  const connect = useProviderConnect(service, {
+    onChange: next,
+    answerFor: link.ask,
+  });
   const connected = connect?.view.kind === "connected";
   useEffect(() => {
     if (connected) next();
-    // `next` only reads the router and the service id.
+    // `next` only reads the router and the link.
   }, [connected]);
+  // The install followed: the link's, else the one the account's row names
+  // while it waits, remembered once seen (a decided install is no longer
+  // named by the row, and a declined one must still read declined).
+  const [seen, setSeen] = useState<string | null>(null);
+  const proposalId = installProposalOf({
+    proposalId: link.proposalId,
+    connect: connect?.view ?? null,
+    seen,
+  });
+  useEffect(() => {
+    if (proposalId && proposalId !== seen && !link.proposalId) {
+      setSeen(proposalId);
+    }
+  }, [proposalId, seen, link.proposalId]);
+  const install = useInstallRead(proposalId);
+  const view = connectStepView({
+    proposalId,
+    install,
+    connect: connect?.view ?? null,
+  });
   return (
     <>
       <StepHead step="service" title={t("connect.title", { service: name })} />
-      {connect && (
+      {view.kind === "approve" && (
+        <>
+          {isAdmin ? (
+            <>
+              <p className="type-body text-foreground">
+                {t("connect.needsApproval", { service: name })}
+              </p>
+              <p className="type-meta text-foreground/65">
+                {t("connect.needsApprovalWhy", { service: name })}
+              </p>
+            </>
+          ) : (
+            <p
+              className="type-body text-foreground"
+              data-connect-member-wait=""
+            >
+              {t("connect.needsApprovalMember", { service: name })}
+            </p>
+          )}
+          <InstallReview proposalId={view.proposalId} />
+        </>
+      )}
+      {view.kind === "declined" && (
+        <>
+          <p className="type-body text-foreground">
+            {t("connect.declined", { service: name })}
+          </p>
+          <p className="type-meta text-foreground/65">
+            {t("connect.declinedNext")}
+          </p>
+          <a
+            href={`/proposal/${encodeURIComponent(view.proposalId)}?details=1`}
+            className="self-start type-meta font-medium text-primary underline underline-offset-2"
+          >
+            {t("connect.seeRequest")}
+          </a>
+        </>
+      )}
+      {view.kind === "connect" && connect && (
         <ProviderConnectSection
           connect={connect}
           withAction

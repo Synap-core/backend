@@ -11,7 +11,7 @@
  *   200 {
  *     status: "needs_person",
  *     provider: "<the service asked for, as given>",
- *     connectUrl: "<pod admin>/accounts/connect?service=<service>" | null,
+ *     connectUrl: "<pod admin>/sources/add?step=service&service=<service>" | null,
  *     ask: { mode: "provide", provide: { kind: "connection", service } },
  *     message: "<what to tell the person>"
  *   }
@@ -23,7 +23,7 @@
  *    room (`synap_post_message` `ask`), and the person's card speaks its copy
  *    (`ASK_COPY.provideConnect`, `types/src/ask/card.ts`).
  *  - `connectUrl` is where the person connects it themselves: the pod-admin
- *    Accounts landing (`accountsConnectUrl`, `utils/pod-admin-origin.ts`;
+ *    Add-a-source service step (`sourcesConnectUrl`, `utils/pod-admin-origin.ts`;
  *    never `/connect`, which mints keys), with the owed ask and a Back path
  *    when the caller has them; null when the pod has no public URL (hand them
  *    the ask instead).
@@ -36,8 +36,8 @@
  */
 import { isFencedGrant } from "../access/grant-door-fence.js";
 import {
-  accountsConnectUrl,
-  type AccountsConnectAsk,
+  sourcesConnectUrl,
+  type SourcesConnectAsk,
 } from "../utils/pod-admin-origin.js";
 import { ASK_LIMITS } from "@synap-core/types/ask";
 import type { KeyGrant } from "@synap/database";
@@ -89,9 +89,9 @@ export function connectServiceOf(
 /** The answer for an agent or a limited caller (see the module doc). */
 export function connectNeedsPerson(
   service: string,
-  link: { ask?: AccountsConnectAsk | null; returnTo?: string | null } = {}
+  link: { ask?: SourcesConnectAsk | null; returnTo?: string | null } = {}
 ): ConnectNeedsPerson {
-  const connectUrl = accountsConnectUrl({ service, ...link });
+  const connectUrl = sourcesConnectUrl({ service, ...link });
   return {
     status: "needs_person",
     provider: service,
