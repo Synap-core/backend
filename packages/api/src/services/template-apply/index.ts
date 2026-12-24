@@ -536,6 +536,7 @@ export async function applyTemplate(
               automations: layerTwo.automations as
                 DeclaredAutomation[] | undefined,
               rules: layerTwo.rules,
+              userId,
             })
           );
     return finishWithTruth(

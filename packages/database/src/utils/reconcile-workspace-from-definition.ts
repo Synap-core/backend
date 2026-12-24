@@ -144,6 +144,7 @@ import {
   pickTemplateItemRow,
   readFormerNames,
   sureFormerNames,
+  viewNameStamp,
   type TemplateNameChange,
 } from "./template-item-name.js";
 import {
@@ -253,6 +254,12 @@ export interface ReconcileOptions {
    * `automations.rejected`.
    */
   validateFlow?: (flow: unknown) => string | null;
+  /**
+   * The caller took out of `definition` the views that still sit in another
+   * template (`withoutItemsElsewhere`, @synap/api), so a `movedFrom` view left
+   * in it is nowhere and may be made. Unset (the start-up passes), none is.
+   */
+  movedViewsChecked?: boolean;
   /**
    * Create and refresh the definition's `flowAutomations` (step 7). TRUE only
    * for the pod's own `base` defaults (`template-apply/base-defaults.ts`). A
@@ -445,7 +452,16 @@ export interface ReconcileReport {
      */
     relations?: PropertyRelationResolutionReport;
   };
-  views: { added: string[]; skipped: string[]; deferred: string[] };
+  views: {
+    added: string[];
+    skipped: string[];
+    deferred: string[];
+    /**
+     * Views that come from another template (`movedFrom`), not made because
+     * the caller did not say where they are (`movedViewsChecked`).
+     */
+    awaiting?: string[];
+  };
   /**
    * Template documents (`utils/template-documents.ts`, the installer the create
    * door shares), keyed on `metadata.templateDocument.slug` in the space.
@@ -2062,12 +2078,6 @@ export async function reconcileWorkspaceFromDefinition(
 
   // ── 3. Views — find-or-create by name (bento/flow deferred) ─────────────────
   const installedBy = installer ? { installedByPackage: installer } : {};
-  const viewNameStamp = (metadata: unknown): string | null => {
-    const s = (metadata as Record<string, unknown> | null)?.[
-      VIEW_NAME_STAMP_KEY
-    ];
-    return typeof s === "string" ? s : null;
-  };
   const spaceViews =
     normalizedViews.length > 0
       ? await dbConn.query.views.findMany({
@@ -2105,6 +2115,13 @@ export async function reconcileWorkspaceFromDefinition(
     if (existing) {
       hold(viewKey);
       report.views.skipped.push(view.name);
+      continue;
+    }
+    if (
+      (view as { movedFrom?: unknown }).movedFrom &&
+      !opts.movedViewsChecked
+    ) {
+      (report.views.awaiting ??= []).push(view.name);
       continue;
     }
     // No type of the view is on this space: there is nothing for it to show,
