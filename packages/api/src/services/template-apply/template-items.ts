@@ -147,7 +147,8 @@ async function readLeftItems(
       automation,
       playbooks: body.playbooks,
     });
-    if (verdict === "theirs" || verdict === "runs-theirs") continue;
+    // One they archived or deleted stays away, with no question.
+    if (["theirs", "runs-theirs", "removed"].includes(verdict)) continue;
     if (["create", "replace", "same"].includes(verdict)) here[key] = "";
     else {
       items.left[key] = {
