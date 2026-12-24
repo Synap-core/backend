@@ -56,7 +56,6 @@
     "hub.generateAccessToken",
     "hub.submitInsight",
     "import.applyImport",
-    "integrations.adminSetInboundSourceService",
     "integrations.delete",
     "integrations.update",
     "intelligenceRegistry.setDefault",

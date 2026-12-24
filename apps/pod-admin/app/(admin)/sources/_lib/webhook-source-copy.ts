@@ -78,6 +78,18 @@ export const en = {
   "deliveries.noRule":
     "No rule ran from it. Add a rule that listens to this source.",
   "deliveries.rules": "Open Automations",
+  "deliveries.arrival.fact": "Recorded as {type}: {subject}",
+  "deliveries.arrival.factAgain": "Already recorded as {type}: {subject}",
+  "deliveries.arrival.not_used": "Kept as received, not used yet",
+  "deliveries.arrival.failed": "Couldn’t be turned into a fact",
+  "deliveries.arrival.retry": "Not recorded yet, trying again",
+  "summary.github":
+    "GitHub posts its events here; each becomes a fact in the space.",
+  "rail.githubNote":
+    "Marked as GitHub’s: what arrives is recorded as facts in this space, as its owner. What GitHub sends that is not covered stays as received.",
+  "adopt.done": "Adopted as GitHub events",
+  "adopt.doneBody": "What GitHub sends here is now recorded as facts.",
+  "adopt.failed": "Couldn’t adopt this source",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -157,6 +169,19 @@ export const fr: Catalog<typeof en> = {
   "deliveries.noRule":
     "Aucune règle ne s’est lancée. Ajoutez une règle qui écoute cette source.",
   "deliveries.rules": "Ouvrir les automatisations",
+  "deliveries.arrival.fact": "Enregistré comme {type} : {subject}",
+  "deliveries.arrival.factAgain": "Déjà enregistré comme {type} : {subject}",
+  "deliveries.arrival.not_used": "Conservé tel que reçu, pas encore utilisé",
+  "deliveries.arrival.failed": "N’a pas pu devenir un fait",
+  "deliveries.arrival.retry": "Pas encore enregistré, nouvel essai en cours",
+  "summary.github":
+    "GitHub envoie ses événements ici ; chacun devient un fait dans l’espace.",
+  "rail.githubNote":
+    "Marquée comme source GitHub : ce qui arrive est enregistré comme des faits dans cet espace, au nom de son propriétaire. Ce que GitHub envoie sans être couvert reste tel que reçu.",
+  "adopt.done": "Adoptée comme événements GitHub",
+  "adopt.doneBody":
+    "Ce que GitHub envoie ici est désormais enregistré comme des faits.",
+  "adopt.failed": "Impossible d’adopter cette source",
 };
 
 export const WEBHOOK_SOURCE_CATALOGS = { en, fr };

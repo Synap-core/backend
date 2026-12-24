@@ -12,6 +12,7 @@ const GRANTED: Record<string, ConnectionAction[]> = {
   "account broken": ["reconnect", "disconnect"],
   key: ["remove"],
   "hook healthy": ["rotate", "pause", "remove"],
+  "hook plain": ["adopt", "rotate", "pause", "remove"],
   "hook paused": ["rotate", "resume", "remove"],
   feed: ["remove"],
   "not the owner": [],
@@ -51,6 +52,20 @@ describe("controlsOf", () => {
   it("no move granted draws nothing", () => {
     const c = controlsOf(GRANTED["not the owner"]!);
     expect(c).toEqual({ filled: null, menu: [] });
+  });
+});
+
+describe("adopt", () => {
+  it("is the first move in the ⋯ of a plain hook, and not destructive", () => {
+    const c = controlsOf(GRANTED["hook plain"]!);
+    expect(c.filled).toBeNull();
+    expect(c.menu.map((m) => m.action)).toEqual([
+      "adopt",
+      "rotate",
+      "pause",
+      "remove",
+    ]);
+    expect(c.menu[0]!.destructive).toBe(false);
   });
 });
 

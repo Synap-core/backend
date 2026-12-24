@@ -23,7 +23,14 @@ import {
   drizzleSql,
   liveLinkWhere,
 } from "@synap/database";
-import { capabilities, links, secrets, tools } from "@synap/database/schema";
+import {
+  capabilities,
+  links,
+  secrets,
+  tools,
+  webhookSubscriptions,
+  type InboundSourceService,
+} from "@synap/database/schema";
 import { makeVaultReference } from "@synap-core/types/vault";
 import { isPodAdmin } from "../../utils/workspace-role.js";
 import {
@@ -42,6 +49,7 @@ export const CONNECTION_ACTIONS = [
   "pause",
   "resume",
   "refresh",
+  "adopt",
 ] as const;
 export type ConnectionAction = (typeof CONNECTION_ACTIONS)[number];
 
@@ -60,6 +68,11 @@ export interface ConnectionRead {
   service: { key: string; name: string };
   usedBy: UsedBy;
   actions: ConnectionAction[];
+  /**
+   * The service an events hook was marked as (`github`: its deliveries become
+   * typed facts); null = a plain hook, or not a hook.
+   */
+  inboundService: InboundSourceService | null;
   /** When it was last used (a key read, or the latest arrival); null = never / not kept. */
   lastUsedAt: string | null;
 }
@@ -83,7 +96,8 @@ export class ConnectionUnreadError extends Error {
 export function actionsOf(
   c: Pick<ServiceConnection, "kind" | "store" | "state" | "ownerUserId">,
   callerId: string,
-  admin: boolean
+  admin: boolean,
+  inboundService: InboundSourceService | null = null
 ): ConnectionAction[] {
   const owner = c.ownerUserId === callerId;
   const broken = c.state === "needs_you" || c.state === "failing";
@@ -102,7 +116,13 @@ export function actionsOf(
     case "webhook":
       // A tool's own webhook address lives on its tool's page.
       if (c.store !== "webhook_subscription" || !admin) return [];
-      return ["rotate", c.state === "paused" ? "resume" : "pause", "remove"];
+      return [
+        // Only a hook no service has claimed can be adopted as one.
+        ...(inboundService === null ? (["adopt"] as const) : []),
+        "rotate",
+        c.state === "paused" ? "resume" : "pause",
+        "remove",
+      ];
     case "feed":
       return owner || admin ? ["remove"] : [];
   }
@@ -208,6 +228,15 @@ export async function readConnection(
     } catch {
       usedBy = { status: "unavailable" };
     }
+    let inboundService: InboundSourceService | null = null;
+    if (connection.store === "webhook_subscription") {
+      const [hook] = await db
+        .select({ service: webhookSubscriptions.service })
+        .from(webhookSubscriptions)
+        .where(eq(webhookSubscriptions.id, connection.id))
+        .limit(1);
+      inboundService = hook?.service ?? null;
+    }
     const arrival =
       connection.intakes
         .map((i) => i.lastArrivalAt)
@@ -218,7 +247,8 @@ export async function readConnection(
       connection,
       service: { key: service.key, name: service.name },
       usedBy,
-      actions: actionsOf(connection, input.userId, admin),
+      actions: actionsOf(connection, input.userId, admin, inboundService),
+      inboundService,
       lastUsedAt: lastUsedAt ?? arrival,
     };
   }

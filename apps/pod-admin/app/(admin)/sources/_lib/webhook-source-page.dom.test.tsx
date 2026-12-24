@@ -16,6 +16,7 @@ import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 
 const h = vi.hoisted(() => ({
   rotate: vi.fn(),
+  adopt: vi.fn(),
   toggle: vi.fn(),
   remove: vi.fn(),
   role: { current: "admin" },
@@ -54,6 +55,9 @@ vi.mock("../../../../lib/trpc", () => ({
       },
       adminRotateInboundSourceSecret: {
         useMutation: () => ({ mutate: h.rotate, isPending: false }),
+      },
+      adminSetInboundSourceService: {
+        useMutation: () => ({ mutate: h.adopt, isPending: false }),
       },
       adminToggleForWorkspace: {
         useMutation: () => ({ mutate: h.toggle, isPending: false }),
@@ -128,7 +132,7 @@ const ROW = {
   intakes: [{ lastArrivalAt: null }],
 };
 
-function draw(actions: ConnectionAction[]) {
+function draw(actions: ConnectionAction[], service: "github" | null = null) {
   act(() => {
     root = createRoot(host);
     root.render(
@@ -137,6 +141,7 @@ function draw(actions: ConnectionAction[]) {
         actions={actions}
         serviceCrumb={null}
         spaceName="Builder"
+        service={service}
       />
     );
   });
@@ -186,6 +191,23 @@ describe("the events-hook page's header moves", () => {
     });
     expect(h.remove).not.toHaveBeenCalled();
     expect(h.rotate).not.toHaveBeenCalled();
+  });
+
+  it("Adopt as GitHub events calls the service door with github, and is not the filled button", () => {
+    draw(["adopt", "rotate", "pause", "remove"]);
+    expect(menu()[0]).toBe("Adopt as GitHub events");
+    press("Adopt as GitHub events");
+    expect(h.adopt).toHaveBeenCalledWith({
+      id: "src-1",
+      workspaceId: ROW.workspaceId,
+      service: "github",
+    });
+  });
+
+  it("once it is GitHub's the page says so, and Adopt is gone", () => {
+    draw(["rotate", "pause", "remove"], "github");
+    expect(menu()).not.toContain("Adopt as GitHub events");
+    expect(host.textContent).toContain("Marked as GitHub’s");
   });
 
   it("a member (no actions) has no moves and is told only an admin can change it", () => {

@@ -66,8 +66,11 @@ export function WebhookSourcePage({
   spaceName,
   serviceCrumb,
   extras,
+  service = null,
 }: {
   row: WebhookSourceRow;
+  /** The service the hook is marked as (`connectors.connection` → `inboundService`). */
+  service?: "github" | null;
   /** The moves the server offers this caller (`connectors.connection`). */
   actions: readonly ConnectionAction[];
   /** The connection page's shared sections (last used, what uses it). */
@@ -128,6 +131,17 @@ export function WebhookSourcePage({
     },
     onError: failed(t("rotate.failed")),
   });
+  const adopt = trpc.integrations.adminSetInboundSourceService.useMutation({
+    onSuccess: () => {
+      addToast({
+        title: t("adopt.done"),
+        description: t("adopt.doneBody"),
+        color: "success",
+      });
+      refresh();
+    },
+    onError: failed(t("adopt.failed")),
+  });
   const toggle = trpc.integrations.adminToggleForWorkspace.useMutation({
     onSuccess: refresh,
     onError: failed(t("toggle.failed")),
@@ -157,6 +171,9 @@ export function WebhookSourcePage({
         </summary>
         <p className="mt-1.5">{t("rail.howTo")}</p>
       </details>
+      {service === "github" && (
+        <p className="text-[12px] text-foreground/65">{t("rail.githubNote")}</p>
+      )}
       {!canAct && (
         <p className="text-[12px] text-foreground/65">{t("rail.adminOnly")}</p>
       )}
@@ -194,7 +211,13 @@ export function WebhookSourcePage({
         header={{
           kind: "source",
           title: row.name,
-          summary: t(active ? "summary.live" : "summary.paused"),
+          summary: t(
+            !active
+              ? "summary.paused"
+              : service === "github"
+                ? "summary.github"
+                : "summary.live"
+          ),
           status: {
             kind: toneOfState(state),
             label: tList(`state.${state}`),
@@ -205,6 +228,12 @@ export function WebhookSourcePage({
               handlers={
                 canAct
                   ? {
+                      adopt: () =>
+                        adopt.mutate({
+                          id: row.id,
+                          workspaceId: workspaceId!,
+                          service: "github",
+                        }),
                       rotate: () => setRotating(true),
                       pause: () =>
                         toggle.mutate({

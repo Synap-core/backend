@@ -15,11 +15,13 @@ export type ConnectionAction =
   | "remove"
   | "pause"
   | "resume"
-  | "refresh";
+  | "refresh"
+  | "adopt";
 
 /** Moves that end the connection: always inside the ⋯, last, in danger colour. */
 const DESTRUCTIVE: readonly ConnectionAction[] = ["disconnect", "remove"];
 const MENU_ORDER: readonly ConnectionAction[] = [
+  "adopt",
   "refresh",
   "rotate",
   "pause",
