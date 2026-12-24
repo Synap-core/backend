@@ -54,13 +54,18 @@ import { events } from "../schema/index.js";
  */
 export const EVENTS_EPOCH = new Date(0);
 
+/** What an undo of a goal's move puts back (`goal-move-apply.ts`). */
+export const GOAL_MOVE_RECORD_TYPE = "track.move.recorded";
+
 /**
  * Records the pod keeps for ONE reader of its own, in the log because they are
  * facts of an instant and live as long as it does. No general read returns
  * them: not the repository's searches, not a lookup by id, not the visibility
- * floor. Their reader names the type, and filters for the person who asks.
+ * floor; and no hook of the log hears them (realtime, SSE, pod sync). Their
+ * reader names the type, and filters for the person who asks. Never named
+ * `.completed`: that is the suffix pod sync sends to other pods.
  */
-export const OWN_READER_EVENT_TYPES = ["track.move.recorded"] as const;
+export const OWN_READER_EVENT_TYPES = [GOAL_MOVE_RECORD_TYPE] as const;
 
 /**
  * How long this pod keeps its events, in days (the retention an operator set,

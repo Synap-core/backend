@@ -28,6 +28,10 @@ const h = vi.hoisted(() => ({
   db: undefined as unknown,
   filed: [] as Array<{ data: Record<string, unknown> }>,
   owed: [] as Array<Record<string, unknown>>,
+  /** The type whose owe fails now. */
+  refuseOwe: null as string | null,
+  /** Deliver what is owed, as the outbox does after the commit. */
+  deliver: async (_owed: unknown): Promise<number> => 0,
   rebuilds: [] as string[],
   outcome: "updated" as string,
   /** Rebuild the workers for real. */
@@ -92,11 +96,13 @@ vi.mock("@synap/events", async (importOriginal) => {
   const { captureOwedFacts } = await import("../../../__tests__/owed-facts.js");
   return {
     ...actual,
-    ...captureOwedFacts(actual, (fact) =>
-      h.owed.push(fact as unknown as Record<string, unknown>)
+    ...captureOwedFacts(
+      actual,
+      (fact) => h.owed.push(fact as unknown as Record<string, unknown>),
+      { failType: () => h.refuseOwe }
     ),
     emitSideEffects: async () => undefined,
-    dispatchOwed: async () => 0,
+    dispatchOwed: (owed: unknown) => h.deliver(owed),
   };
 });
 
@@ -147,6 +153,34 @@ const q = async <T = Record<string, unknown>>(
   sql: string,
   params: unknown[] = []
 ) => (await client.query<T>(sql, params)).rows;
+
+type Heard = { id: string; eventType: string };
+let log: import("@synap/database").EventRepository;
+/** What the log's hooks heard: realtime, SSE and pod sync are such hooks. */
+const heard: Heard[] = [];
+/** The delivery of an owed row: the real append, then the row settled. */
+async function deliver(owed: unknown): Promise<number> {
+  const all = [owed].flat() as Array<{ id: string }>;
+  for (const { id } of all) {
+    const [row] = await q<any>(`select * from event_outbox where id = $1`, [
+      id,
+    ]);
+    await log.append({
+      id,
+      version: "v1",
+      type: row.type,
+      subjectId: row.payload.subjectId,
+      subjectType: row.payload.subjectType,
+      data: row.payload.data,
+      metadata: {},
+      userId: row.user_id,
+      source: "system",
+      timestamp: new Date(row.created_at),
+    } as never);
+    await q(`update event_outbox set emitted_at = now() where id = $1`, [id]);
+  }
+  return all.length;
+}
 
 let FROM: string;
 let TO: string;
@@ -358,6 +392,12 @@ beforeAll(async () => {
      create unique index on playbook_automations (playbook_id, automation_id);`
   );
   h.db = drizzle(client, { schema });
+  const { EventRepository } =
+    await vi.importActual<typeof import("@synap/database")>("@synap/database");
+  log = new EventRepository({
+    unsafe: (text: string, params: unknown[]) => q(text, params),
+  } as never);
+  log.addEventHook((e) => void heard.push(e));
   for (const id of [U, V, OLD_ONLY, NEW_ONLY]) {
     await q(
       `insert into users (id, email, name, user_type) values ($1,$2,'n','human')`,
@@ -398,6 +438,8 @@ beforeAll(async () => {
 beforeEach(async () => {
   h.filed.length = 0;
   h.owed.length = 0;
+  h.deliver = deliver;
+  heard.length = 0;
   h.rebuilds.length = 0;
   h.outcome = "updated";
   h.real = false;
@@ -457,8 +499,11 @@ describe("the move", () => {
         [w.record]
       )
     ).toEqual([{ target_entity_id: FROM }]);
-    // One fact, which does not name the project it left.
-    const facts = h.owed.filter((f) => f.subjectType === "track");
+    // One fact, which does not name the project it left, beside the undo's
+    // record.
+    const facts = h.owed.filter(
+      (f) => f.subjectType === "track" && f.type !== "track.move.recorded"
+    );
     expect(facts).toHaveLength(1);
     expect(JSON.stringify(facts)).not.toContain(FROM);
   });
@@ -541,13 +586,12 @@ describe("the move", () => {
       `insert into events (id, type, subject_type, subject_id, user_id, data) values ($1,'track.update.completed','track',$2,$3,'{}'::jsonb)`,
       [seen, w.root, U]
     );
-    const { EventRepository } =
-      await vi.importActual<typeof import("@synap/database")>(
-        "@synap/database"
-      );
-    const log = new EventRepository({
-      unsafe: (text: string, params: unknown[]) => q(text, params),
-    } as never);
+    const fact = h.owed.find((f) => f.type === "track.update.completed")!
+      .eventId as string;
+    // Realtime, the event stream and pod sync hear the fact, not the record.
+    expect(heard.map((e) => e.id)).toContain(fact);
+    expect(heard.map((e) => e.eventType)).not.toContain("track.move.recorded");
+    const both = [fact, seen].sort();
     const ids = async (visibleWhere?: SQL) =>
       (
         await log.searchEvents({
@@ -555,11 +599,13 @@ describe("the move", () => {
           fromDate: new Date(0),
           ...(visibleWhere ? { visibleWhere } : { userId: U }),
         })
-      ).map((e) => e.id);
-    expect(await ids()).toEqual([seen]);
-    expect(await ids(eventVisibleWhere({ userId: U, roster: true }))).toEqual([
-      seen,
-    ]);
+      )
+        .map((e) => e.id)
+        .sort();
+    expect(await ids()).toEqual(both);
+    expect(await ids(eventVisibleWhere({ userId: U, roster: true }))).toEqual(
+      both
+    );
     const floored = await (h.db as ReturnType<typeof drizzle>)
       .select({ id: schema.events.id })
       .from(schema.events)
@@ -574,6 +620,39 @@ describe("the move", () => {
     expect(replayed.map((e) => e.id)).not.toContain(kept!.id);
     expect(await log.findById(kept!.id)).toBeNull();
     expect(await log.findById(seen)).not.toBeNull();
+  });
+
+  it("the undo's record is written with the move or not at all, and read before its delivery", async () => {
+    const root = await goal("Owed");
+    const owedRows = () =>
+      q(
+        `select id from event_outbox where type = 'track.move.recorded' and payload->>'subjectId' = $1`,
+        [root]
+      );
+    const before = await state();
+    for (const type of ["track.move.recorded", "track.update.completed"]) {
+      h.refuseOwe = type;
+      try {
+        await expect(move(root)).rejects.toThrow(`owe failed (test): ${type}`);
+      } finally {
+        h.refuseOwe = null;
+      }
+      expect(await state()).toBe(before);
+      expect(await owedRows()).toEqual([]);
+    }
+
+    // The delivery is late: the undo works all the same.
+    h.deliver = async () => 0;
+    await move(root);
+    expect(await owedRows()).toHaveLength(1);
+    expect(
+      await q(`select id from events where subject_id = $1`, [root])
+    ).toEqual([]);
+    expect(await caller().moveState({ id: root })).toMatchObject({
+      undo: "yes",
+    });
+    await undo(root);
+    expect(await projectOf("project_tracks", root)).toBe(FROM);
   });
 
   it("the page is told whether it can be undone, until when, or that its record is gone", async () => {
@@ -598,8 +677,8 @@ describe("the move", () => {
     // An operator keeps events 30 days.
     await client.exec(`
       create schema timescaledb_information;
-      create table timescaledb_information.jobs (proc_name text, hypertable_name text, config jsonb);
-      insert into timescaledb_information.jobs values ('policy_retention', 'events', '{"drop_after":"30 days"}');`);
+      create view timescaledb_information.jobs as
+        select 'policy_retention' as proc_name, 'events' as hypertable_name, '{"drop_after":"30 days"}'::jsonb as config;`);
     try {
       const { undoUntil } = await state();
       const days = (Date.parse(undoUntil!) - Date.now()) / 86_400_000;

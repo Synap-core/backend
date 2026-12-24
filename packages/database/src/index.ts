@@ -573,6 +573,7 @@ export {
   freshOwedRipensInMs,
   orderOwedEvents,
   listUndeliveredOwedOf,
+  undeliveredOwedData,
   pruneOwedEvents,
   countParkedEvents,
   summarizeParkedEventTypes,

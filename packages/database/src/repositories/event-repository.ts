@@ -267,6 +267,9 @@ function profileSlugOfSql(column: "data" | "metadata"): string {
   return `(CASE WHEN jsonb_typeof(${direct}) = 'string' THEN ${direct} #>> '{}' WHEN jsonb_typeof(${nested}) = 'string' THEN ${nested} #>> '{}' END)`;
 }
 
+const isOwnReaderEvent = (type: string) =>
+  (OWN_READER_EVENT_TYPES as readonly string[]).includes(type);
+
 /** The records with a reader of their own ({@link OWN_READER_EVENT_TYPES}). */
 const NOT_FOR_OTHERS = `type NOT IN (${OWN_READER_EVENT_TYPES.map((t) => `'${t}'`).join(", ")})`;
 
@@ -486,10 +489,13 @@ export class EventRepository {
 
       // Notify hooks (real-time broadcasting, etc.)
       // Fire and forget - don't block the response
-      this.notifyHooks(eventRecord).catch((err) => {
-        // Log but don't throw - hooks failing shouldn't break event storage
-        console.error("Event hook error:", err);
-      });
+      // A record with a reader of its own is nobody else's: no hook hears it.
+      if (!isOwnReaderEvent(eventRecord.eventType)) {
+        this.notifyHooks(eventRecord).catch((err) => {
+          // Log but don't throw - hooks failing shouldn't break event storage
+          console.error("Event hook error:", err);
+        });
+      }
 
       return eventRecord;
     } catch (error) {
