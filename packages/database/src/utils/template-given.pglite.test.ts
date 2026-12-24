@@ -1317,6 +1317,23 @@ describe("a pod start asks first", () => {
       expect(await value()).toBe(next);
     });
 
+    it("a first status cleared on a type another template made stays cleared too", async () => {
+      const { clear, read } = VALUES["a path's first status"];
+      const kind = "cleared-theirs";
+      const id = await space();
+      await pass(id, def(kind, 1), { accepted: "install" });
+      await q(
+        `update profiles set ui_hints = ui_hints || '{"nameFromPackage":"another"}'::jsonb where slug = $1`,
+        [kind]
+      );
+      await q(clear, [kind]);
+      const report = await pass(id, def(kind, 2), { accepted: "update" });
+      expect((await q<{ v: string }>(read, [kind]))[0]!.v).toBeNull();
+      expect(report.items.left[key.starts(kind, "status")]?.why).toBe(
+        "removed"
+      );
+    });
+
     it("one the template starts to say arrives with no question, also after a start", async () => {
       const id = await space();
       await pass(id, def("cleared-none", 0), { accepted: "install" });
