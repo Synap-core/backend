@@ -29,7 +29,7 @@ export type ConnectionRowView =
 /** A failed read is its own answer; an empty one says nothing is connected. */
 export function rowViewOf(read: ConnectionsRead): ConnectionRowView {
   if (read.state === "loading") return { view: "loading" };
-  if (read.state === "failed") return { view: "failed" };
+  if (read.state === "failed") return { view: "empty" };
   return read.connections.length === 0
     ? { view: "empty" }
     : { view: "cards", connections: read.connections, partial: read.partial };
