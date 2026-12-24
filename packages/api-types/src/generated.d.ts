@@ -68250,6 +68250,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				acceptItems?: string[] | undefined;
 				expectedVersion: string;
+				shownItems?: string[] | undefined;
 				slug: string;
 				workspaceId: string;
 			};
@@ -68264,6 +68265,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					value: unknown;
 				}> | undefined;
 				expectedVersion: string;
+				shownItems?: string[] | undefined;
 				slug: string;
 			};
 			meta: object;
@@ -68337,6 +68339,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				acceptItems?: string[] | undefined;
 				expectedVersion: string;
+				shownItems?: string[] | undefined;
 				slug: string;
 				workspaceId: string;
 			};
