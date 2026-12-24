@@ -425,7 +425,7 @@ function SourceBody({
             label: tList(`state.${cardStateOfPhase(state.phase)}`),
           },
           primaryAction:
-            controls.filled === "reconnect" && reconnectHref ? (
+            reconnectHref ? (
               <ReconnectButton controls={controls} href={reconnectHref} />
             ) : (
               <PrimaryMove
