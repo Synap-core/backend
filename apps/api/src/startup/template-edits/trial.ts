@@ -474,12 +474,19 @@ async function openOldPod(): Promise<Map<EditRow, string>> {
     else putBack.set(row, `${was} → ${now}`);
   }
   // Again, after the old software's last start: nothing puts these back.
-  for (const row of redo ? [...putBack.keys()] : []) {
+  // A row younger than the saved pod is made here, the first time.
+  const young = rows.filter(
+    (row) =>
+      saved.made[rowKey(row)] === undefined &&
+      saved.refused[rowKey(row)] === undefined
+  );
+  for (const row of redo ? [...putBack.keys(), ...young] : []) {
     const space = spaces.get(row.template)!;
     try {
       await make(space, row.edit);
       wanted.set(row, stable(await see(space, row.edit)));
       putBack.delete(row);
+      refused.delete(row);
       notes.push(`made again: ${row.template} ${say(row.edit)}`);
     } catch (err) {
       notes.push(

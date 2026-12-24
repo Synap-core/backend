@@ -834,6 +834,11 @@ export const ROWS_MORE: EditRow[] = [
     edit: { do: "clearStart", kind: "narrative", field: "status" },
   },
   {
+    // The new version makes this field the type's path, at the same start.
+    template: "foundation",
+    edit: { do: "clearStart", kind: "offer", field: "offer-status" },
+  },
+  {
     template: "builder-workspace",
     edit: { do: "clearStart", kind: "ui-design", field: "design-status" },
   },
