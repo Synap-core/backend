@@ -320,7 +320,7 @@ it("a rename onto a name the space already uses says so, unticked", () => {
   ).toEqual([
     {
       id: "name:kind:1",
-      label: 'Type "Engagement" becomes "Job"',
+      label: 'Kind "Engagement" becomes "Job"',
       suggested: false,
       note: 'You already have a type called "Job"',
     },
