@@ -1722,6 +1722,20 @@ describe("in the admin's half, what somebody of the space touched has its own bo
       expect(await records()).toEqual(made);
     });
 
+    it("refused, then taken back from the fold: it is made once", async () => {
+      await asExtension();
+      await setRecord({}, [templateItemKey.seed(SEED)]);
+      await release("h-2", { seed: "one", about: "One" });
+      await answers("h-2", []);
+      await say([]);
+      await release("h-3", { seed: "one", about: "Two" });
+      await answers("h-3", [(await box())!.id]);
+      await say([]);
+      expect(await records()).toEqual([["First deal", MINE]]);
+      await release("h-4", { seed: "one", about: "Three" });
+      expect(await box()).toBeUndefined();
+    });
+
     it("one known to be removed is not asked, nor brought back", async () => {
       await asExtension();
       await setRecord({ [templateItemKey.seed(SEED)]: "" });

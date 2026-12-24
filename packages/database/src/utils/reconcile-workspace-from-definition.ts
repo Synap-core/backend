@@ -62,6 +62,7 @@ import {
   recordTemplateGiven,
   seenOfInstalled,
   TEMPLATE_RECORD_KINDS,
+  templateItemChoiceId,
   templateItemKey,
   templateTextPrint,
   type TemplateItemLeft,
@@ -4100,10 +4101,14 @@ export async function reconcileWorkspaceFromDefinition(
       seeds,
       mark: !dryRun,
     });
+    const nos = readTemplateState(ws.settings, ws)?.declinedItems ?? [];
+    const refused = (key: string) =>
+      nos.includes(templateItemChoiceId(workspaceId, key));
     for (const seed of seeds) {
       const key = templateItemKey.seed(seed);
       if (here.has(key)) hold(key);
-      else if (whyLeft(key) !== "removed")
+      // One they were asked about and refused stays listed: theirs to take back.
+      else if (whyLeft(key) !== "removed" || refused(key))
         mayAdd(key, "other", `Starting record "${seed.title}"`, true, seed);
     }
   }
