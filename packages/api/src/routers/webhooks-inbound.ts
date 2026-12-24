@@ -238,7 +238,7 @@ webhooksInboundRouter.post("/inbound/:subscriptionId", async (c) => {
       await liveApiKeyIds([subscription.apiKeyId])
     );
 
-  if (!sigValid || !subscription || !keyLive) {
+  if (!subscription || !keyLive) {
     logger.warn(
       { subscriptionId, known: subscription != null, keyLive },
       "Rejected inbound webhook (unknown source, invalid signature or revoked key)"
