@@ -804,9 +804,20 @@ export interface SourceText {
   context?: Map<string, string[]>;
 }
 
-/** A row of a Markdown table, and its separator row ("| --- | :-: |"). */
+/** A row of a Markdown table. */
 const TABLE_ROW = /^\s*\|/;
-const TABLE_SEPARATOR = /^\s*\|?[\s:|-]+\|[\s:|-]*$/;
+/** Only what a separator row is made of: spaces, colons, pipes, dashes. */
+const SEPARATOR_CHARS = /^[\s:|-]*$/;
+
+/**
+ * A table's separator row ("| --- | :-: |"): only spaces, colons, pipes and
+ * dashes, with a pipe after its first character. Linear (security review,
+ * 24 Dec 2026): the pattern it replaces, `^\s*\|?[\s:|-]+\|[\s:|-]*$`, tried
+ * every split of a run of pipes, so one line of 50,000 "|" and an "x" held
+ * the API for about 10 s. Pure.
+ */
+export const isTableSeparator = (line: string): boolean =>
+  SEPARATOR_CHARS.test(line) && line.indexOf("|", 1) !== -1;
 const HEADING = /^\s*#{1,6}\s/;
 
 /** Each line's heading and table header row, keyed by its normalised line. Pure. */
@@ -829,7 +840,7 @@ function lineContexts(body: string): Map<string, string[]> {
     const row = TABLE_ROW.test(raw);
     if (row && !inTable) header = line;
     inTable = row;
-    if (row && TABLE_SEPARATOR.test(raw)) continue;
+    if (row && isTableSeparator(raw)) continue;
     const context = [
       ...(heading ? [heading] : []),
       ...(row && header !== line ? [header as string] : []),
