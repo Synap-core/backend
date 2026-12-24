@@ -684,6 +684,18 @@ export function askClosedRoomLine(
   );
 }
 
+/** Its room's line when the permission it waited on was allowed, by anyone. */
+export function askAllowedRoomLine(
+  question: string,
+  permission: string,
+  opts: { locale?: Locale } = {}
+): string {
+  return askT(isLocale(opts.locale) ? opts.locale : ambientCatalogLocale())(
+    "ask.allowed.room",
+    { question, permission }
+  );
+}
+
 /**
  * The door's reply for a question NOT asked because its `resolvesWhen` had
  * already happened when it was filed (the birth policy, plan b4e8769a A7):

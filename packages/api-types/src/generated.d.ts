@@ -22051,6 +22051,7 @@ declare const OperationalEventTypes: {
 			ask: import("zod").ZodUnknown;
 			askFingerprint: import("zod").ZodNullable<import("zod").ZodString>;
 			askedByAgentUserId: import("zod").ZodNullable<import("zod").ZodString>;
+			askedByApiKeyId: import("zod").ZodOptional<import("zod").ZodString>;
 			blockedReason: import("zod").ZodNullable<import("zod").ZodString>;
 			decisionId: import("zod").ZodOptional<import("zod").ZodString>;
 			expectedLabel: import("zod").ZodString;

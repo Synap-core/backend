@@ -2226,6 +2226,7 @@
       "filterKeys": [
         "askFingerprint",
         "askedByAgentUserId",
+        "askedByApiKeyId",
         "blockedReason",
         "decisionId",
         "expectedLabel",
@@ -2245,6 +2246,7 @@
           "ask": {},
           "askFingerprint": { "type": ["string", "null"] },
           "askedByAgentUserId": { "type": ["string", "null"] },
+          "askedByApiKeyId": { "type": "string" },
           "decisionId": { "type": "string" },
           "repose": { "type": "boolean", "const": true }
         },

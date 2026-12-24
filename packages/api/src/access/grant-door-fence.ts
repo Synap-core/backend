@@ -52,6 +52,7 @@ import {
   AI_MARKET_VERBS,
   holderOfGrant,
   parsePlace,
+  parsePermission,
 } from "@synap-core/types/grants";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
 import { HEALTH_READ_PERMISSION } from "../services/access-requests/decider.js";
@@ -2059,6 +2060,35 @@ export const GRANT_REST_POST_READS: ReadonlyArray<
   // conversations door that shows reach).
   [route("/channels/linkedin-reach/:id"), NARROWED("channel", [])],
 ];
+
+let doorActions: ReadonlyMap<string, ReadonlySet<string>> | null = null;
+
+/**
+ * Every subject a door of this fence checks by name → the actions it checks
+ * (`chat` → `stream`, `package` → `install`, `health` → `read`), read from the
+ * door tables themselves: a door added to them is known here.
+ */
+export function doorCheckedActions(): ReadonlyMap<string, ReadonlySet<string>> {
+  if (doorActions) return doorActions;
+  const out = new Map<string, Set<string>>();
+  const add = (subject: string, action: string) =>
+    out.set(subject, (out.get(subject) ?? new Set<string>()).add(action));
+  const addNamed = (permission: string) => {
+    const segs = parsePermission(permission);
+    add(segs[0]!, segs[segs.length - 1]!);
+  };
+  for (const [, door] of [...GRANT_REST_GET_READS, ...GRANT_REST_POST_READS]) {
+    if (door.bound === "person") add(door.subject, "read");
+    if (door.bound === "reads") for (const s of door.subjects) add(s, "read");
+    if (door.bound === "narrowed") {
+      add(door.subject, door.action);
+      door.orHolds?.forEach(addNamed);
+    }
+  }
+  Object.values(FENCED_RAW_VERB_PERMISSIONS).forEach(addNamed);
+  doorActions = out;
+  return out;
+}
 
 /** How an MCP tool is bounded for a fenced key: a write, or a read door. */
 export type McpToolDoor = { readonly bound: "write" } | FencedReadDoor;
