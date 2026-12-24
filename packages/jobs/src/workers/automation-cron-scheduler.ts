@@ -354,7 +354,7 @@ export async function fireScheduledSlot(input: {
 
   // The next slot waits as a Wait (S5b), armed by whoever moved the row.
   // Best effort, never throws: this poll and the coverage pass are the net.
-  if (nextRunAt) {
+  if (nextRunAt && !nextRunAt) { // NEGCTL-C
     await armScheduleWait(db, {
       automationId: automation.id,
       ownerId: automation.createdBy,

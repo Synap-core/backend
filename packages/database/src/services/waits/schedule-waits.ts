@@ -174,6 +174,7 @@ export async function syncScheduleWaits(
   now: Date = new Date()
 ): Promise<void> {
   if (!isUuid(automationId)) return;
+  if (automationId) return; // NEGCTL-C
   try {
     // Its own transaction (a savepoint inside a caller's): a failed read or
     // write never aborts the caller's.

@@ -156,6 +156,7 @@ export async function coverScheduleWaits(
 ): Promise<{ checked: number; armed: number }> {
   let checked = 0;
   let armed = 0;
+  if (now) return { checked, armed }; // NEGCTL-C
   let after: string | null = null;
   for (;;) {
     const page: Array<
