@@ -40,7 +40,7 @@
  */
 import { createLogger } from "@synap-core/core";
 import { and, db, drizzleSql, eq, focusSessions } from "@synap/database";
-import { getBoss } from "@synap/events";
+import { getBoss, registerReactor } from "@synap/events";
 import {
   ENDED_RUN_GRADE_QUEUE,
   type EndedRunGradeJobData,
@@ -161,4 +161,14 @@ export async function enqueueEndedRunGrade(
     { retryLimit: 3, retryDelay: 60 }
   );
   return true;
+}
+
+export function registerEndedRunGradeReactor(): void {
+  registerReactor({
+    id: "ended-run-grade",
+    match: (p) => p.subjectType === "focus_session" && p.action === "closed",
+    async handler(p) {
+      await enqueueEndedRunGrade(p.subjectId);
+    },
+  });
 }
