@@ -1,0 +1,234 @@
+/**
+ * A live board holds references only, whoever writes to it, and what the room
+ * SENDS never carries more, not even for the time of one update. Driven
+ * through the real persistence adapter and the real y-socket.io hooks, on real
+ * Y.Docs; storage and the document row are mocked.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
+import * as Y from "yjs";
+
+const BOARD = "44444444-4444-4444-8444-444444444444";
+const ROOM = `whiteboard-${BOARD}`;
+const KEY = `whiteboards/u/${BOARD}.json`;
+
+const mocks = vi.hoisted(() => ({
+  findDocument: vi.fn(),
+  download: vi.fn(),
+  upload: vi.fn(),
+  updateSet: vi.fn(),
+}));
+
+vi.mock("@synap/api/document-access", () => ({
+  resolveDocumentRoomAccess: vi.fn(),
+}));
+vi.mock("@synap/auth", () => ({
+  getKratosSessionByToken: vi.fn(),
+  getKratosSessionByCookie: vi.fn(),
+}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: {
+      query: { documents: { findFirst: mocks.findDocument } },
+      update: () => ({
+        set: (values: unknown) => {
+          mocks.updateSet(values);
+          return { where: async () => undefined };
+        },
+      }),
+    },
+    eq: (_column: unknown, value: unknown) => ({ value }),
+    and: vi.fn(),
+    claimDocumentRevision: vi.fn(),
+    INHERIT_LAST_AUTHOR: Symbol("inherit"),
+  })
+);
+vi.mock("@synap/database/schema", () => ({
+  documents: { id: "documents.id" },
+  documentSessions: {},
+}));
+vi.mock("@synap/storage", () => ({
+  storage: { downloadBuffer: mocks.download, upload: mocks.upload },
+}));
+vi.mock("@synap/database/person-devices", () => ({
+  isPersonDeviceToken: () => false,
+  resolvePersonDeviceSession: async () => null,
+  liveDeviceIds: async () => new Set<string>(),
+}));
+
+import { Server as SocketIOServer } from "socket.io";
+import { setupYjsServer } from "../yjs-server.js";
+
+type Persistence = {
+  bindState: (name: string, doc: Y.Doc) => Promise<void>;
+  writeState: (name: string, doc: Y.Doc) => Promise<void>;
+};
+type Hooks = {
+  initSyncListeners: (s: unknown, d: Y.Doc) => void;
+  startSynchronization: (s: unknown, d: Y.Doc) => void;
+  persistence: Persistence;
+};
+
+const server = () =>
+  setupYjsServer({ io: new SocketIOServer() }) as unknown as Hooks;
+
+/** A room's Y.Doc as y-socket.io hands it to the hooks (named, with awareness). */
+function roomDoc(): Y.Doc {
+  return Object.assign(new Y.Doc(), {
+    name: ROOM,
+    awareness: {
+      getStates: () => new Map(),
+      states: new Map(),
+      meta: new Map(),
+    },
+  });
+}
+
+function fakeSocket(access: "edit" | "read") {
+  const handlers = new Map<string, (...args: any[]) => void>();
+  const emits: Array<[string, ...any[]]> = [];
+  return {
+    data: { yjsAccess: access },
+    handlers,
+    emits,
+    on(event: string, fn: (...args: any[]) => void) {
+      handlers.set(event, fn);
+      return this;
+    },
+    emit(event: string, ...args: any[]) {
+      emits.push([event, ...args]);
+      return true;
+    },
+  };
+}
+
+const MAP = `tl_map_${BOARD}`;
+const card = (id: string, title?: string) => ({
+  typeName: "shape",
+  id: `shape:${id}`,
+  type: "entityCard",
+  x: 1,
+  props: { entityId: id, entityType: "task", ...(title ? { title } : {}) },
+});
+const sticky = {
+  typeName: "shape",
+  id: "shape:sticky",
+  type: "sticky",
+  props: { content: "Written by a person" },
+};
+const text = (d: Y.Doc) => JSON.stringify(d.getMap(MAP));
+
+/** A browser holding `records`, as an app that stores copies would send them. */
+function browser(...records: Array<{ id: string }>): Y.Doc {
+  const d = new Y.Doc();
+  for (const r of records) d.getMap(MAP).set(r.id, r);
+  return d;
+}
+
+/** An open room, and every byte it sent since. */
+async function openRoom() {
+  const s = server();
+  const doc = roomDoc();
+  const sent: Uint8Array[] = [];
+  doc.on("update", (u: Uint8Array) => sent.push(u));
+  await s.persistence.bindState(ROOM, doc);
+  const socket = fakeSocket("edit");
+  s.initSyncListeners(socket, doc);
+  s.startSynchronization(socket, doc);
+  const answer = socket.emits.find(([e]) => e === "sync-step-1")![2] as (
+    u: Uint8Array
+  ) => void;
+  return {
+    s,
+    doc,
+    sent: () => sent.map((u) => Buffer.from(u).toString("latin1")).join(""),
+    update: (u: Uint8Array) => socket.handlers.get("sync-update")!(u),
+    answer,
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.findDocument.mockResolvedValue({
+    id: BOARD,
+    type: "whiteboard",
+    storageKey: KEY,
+    userId: "u",
+  });
+  mocks.download.mockResolvedValue(
+    Buffer.from(
+      JSON.stringify({
+        store: { "shape:a": card("a", "COPY a"), "shape:sticky": sticky },
+      })
+    )
+  );
+  mocks.upload.mockResolvedValue({ path: KEY });
+});
+
+describe("a live board holds references only", () => {
+  it("the stored file as it loads; what a person wrote stays", async () => {
+    const room = await openRoom();
+    expect(room.doc.getMap(MAP).get("shape:a")).toEqual(card("a"));
+    expect(room.doc.getMap(MAP).get("shape:sticky")).toEqual(sticky);
+    expect(room.sent()).not.toContain("COPY");
+  });
+
+  it("an older body, kept as editor state", async () => {
+    const old = Y.encodeStateAsUpdate(browser(card("a", "COPY a")));
+    mocks.download.mockResolvedValue(
+      Buffer.from(`yjs:${Buffer.from(old).toString("base64")}`)
+    );
+    const room = await openRoom();
+    expect(room.doc.getMap(MAP).get("shape:a")).toEqual(card("a"));
+    expect(room.sent()).not.toContain("COPY");
+  });
+
+  it.each(["update", "answer"] as const)(
+    "an app that sends a copy (%s): the room never sends it on, and corrects the sender",
+    async (door) => {
+      const room = await openRoom();
+      const app = browser(card("a", "COPY a"), card("b", "COPY b"));
+      room[door](Y.encodeStateAsUpdate(app));
+      expect(room.sent()).toContain("shape:b");
+      expect(room.sent()).not.toContain("COPY");
+      const late = Y.encodeStateAsUpdate(room.doc);
+      expect(Buffer.from(late).toString("latin1")).not.toContain("COPY");
+      Y.applyUpdate(app, late);
+      expect(text(app)).not.toContain("COPY");
+      expect(app.getMap(MAP).size).toBe(3);
+    }
+  );
+
+  it("a move keeps the card and is not lost", async () => {
+    const room = await openRoom();
+    const app = new Y.Doc();
+    Y.applyUpdate(app, Y.encodeStateAsUpdate(room.doc));
+    app.getMap(MAP).set("shape:a", { ...card("a", "COPY a"), x: 99 });
+    room.update(Y.encodeStateAsUpdate(app));
+    expect(room.doc.getMap(MAP).get("shape:a")).toEqual({
+      ...card("a"),
+      x: 99,
+    });
+  });
+
+  it("a clean write is passed on as it is: the room adds nothing", async () => {
+    const room = await openRoom();
+    const app = new Y.Doc();
+    Y.applyUpdate(app, Y.encodeStateAsUpdate(room.doc));
+    app.getMap(MAP).set("shape:c", card("c"));
+    room.update(Y.encodeStateAsUpdate(app));
+    expect(Y.encodeStateVector(room.doc)).toEqual(Y.encodeStateVector(app));
+  });
+
+  it("every record is saved, as a reference", async () => {
+    const room = await openRoom();
+    room.update(Y.encodeStateAsUpdate(browser(card("b", "COPY b"))));
+    await room.s.persistence.writeState(ROOM, room.doc);
+    const saved = JSON.parse(String(mocks.upload.mock.calls[0]![1]));
+    expect(saved.store).toEqual({
+      "shape:a": card("a"),
+      "shape:b": card("b"),
+      "shape:sticky": sticky,
+    });
+  });
+});

@@ -57,6 +57,7 @@ import {
   whiteboardLoadFailed,
   WHITEBOARD_LOAD_FAILED_MESSAGE,
 } from "./whiteboard-room-state.js";
+import { writeAsReferences } from "./whiteboard-room-references.js";
 import { RoomLockTimeoutError, withRoomLock } from "./room-lock.js";
 import {
   BoardApplyError,
@@ -321,10 +322,14 @@ function applyBoardRecords(
     }
     throw err;
   }
-  ydoc.transact(() => {
-    for (const record of plan.put) yMap.set(record.id, record);
-    for (const id of plan.delete) yMap.delete(id);
-  }, request.origin);
+  ydoc.transact(
+    () =>
+      writeAsReferences(ydoc, () => {
+        for (const record of plan.put) yMap.set(record.id, record);
+        for (const id of plan.delete) yMap.delete(id);
+      }),
+    request.origin
+  );
   const patchedIds = new Set((request.patch ?? []).map((u) => u.shapeId));
   return {
     put: plan.created.length,
@@ -425,7 +430,7 @@ class DatabasePersistence {
           // Legacy: content might be yjs:base64 from old document_versions backfill
           if (content.startsWith("yjs:")) {
             const state = Buffer.from(content.substring(4), "base64");
-            Y.applyUpdate(ydoc, state);
+            writeAsReferences(ydoc, () => Y.applyUpdate(ydoc, state));
             // A pre-fix save may have persisted a `synap-room.loadError` key
             // in this body: it means nothing here (the flag is server-side).
             stripWhiteboardLoadErrorKey(ydoc);
@@ -447,7 +452,7 @@ class DatabasePersistence {
             throw new Error("the stored body is not a tldraw store");
           }
           const yMap = ydoc.getMap(boardStoreMapName(documentId));
-          ydoc.transact(() => {
+          writeAsReferences(ydoc, () => {
             for (const [key, val] of Object.entries(store)) {
               if (val != null && typeof val === "object") {
                 yMap.set(key, val);
@@ -916,7 +921,7 @@ export function installReadOnlySync(yServer: unknown): void {
           return socket.on(event, (...args: unknown[]) => {
             if (whiteboardLoadFailed(doc)) return;
             if (!editorOutdated(socket, doc)) {
-              listener(...args);
+              writeAsReferences(doc, () => listener(...args));
               // A whiteboard room has no client-writable failure mark.
               stripWhiteboardLoadErrorKey(doc);
               return;
@@ -963,7 +968,8 @@ export function installReadOnlySync(yServer: unknown): void {
             whiteboardLoadFailed(doc)
           )
             return;
-          if (typeof apply === "function") apply(...reply);
+          if (typeof apply === "function")
+            writeAsReferences(doc, () => apply(...reply));
           stripWhiteboardLoadErrorKey(doc);
         });
       }
