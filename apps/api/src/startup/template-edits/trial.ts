@@ -321,6 +321,19 @@ interface OldPod {
   data: SavedPod;
 }
 
+function printPod(name: string, saved: OldPod): void {
+  const text = gzipSync(JSON.stringify(saved), { level: 9 }).toString("base64");
+  const lines = text.match(/.{1,4000}/g)!;
+  console.log(
+    [
+      `OLD-POD ${name} ${lines.length}`,
+      ...lines.map((l, i) => `OLD-POD-LINE ${name} ${i} ${l}`),
+      ...notes.map((n) => `OLD-POD-NOTE ${name} ${n}`),
+      `END-OLD-POD ${name}`,
+    ].join("\n")
+  );
+}
+
 /**
  * The old software's part, run on ITS checkout. The pod is printed, gzipped, in
  * base64 lines: `fixtures/pods/<name>.json.gz` is what comes out.
@@ -406,18 +419,7 @@ export function makeOldPod(
       notes,
       data: await savePod(),
     };
-    const text = gzipSync(JSON.stringify(saved), { level: 9 }).toString(
-      "base64"
-    );
-    const lines = text.match(/.{1,4000}/g)!;
-    console.log(
-      [
-        `OLD-POD ${name} ${lines.length}`,
-        ...lines.map((l, i) => `OLD-POD-LINE ${name} ${i} ${l}`),
-        ...notes.map((n) => `OLD-POD-NOTE ${name} ${n}`),
-        `END-OLD-POD ${name}`,
-      ].join("\n")
-    );
+    printPod(name, saved);
     expect(Object.keys(made).length).toBeGreaterThan(0);
     expect(behind, "not on today's version").toEqual([]);
   }, 900_000);
@@ -450,6 +452,71 @@ async function acceptAsBefore(which: Which): Promise<void> {
 let oldPod: string | undefined;
 /** The person makes again, last, each edit the old software put back. */
 let redo = false;
+/**
+ * Between two merges a pod updates itself: the saved pod `from` starts once on
+ * the software of THIS checkout (main), and is saved again as `name`. Of what
+ * the old software had put back, the person makes one half again before that
+ * start and the other half after it.
+ */
+export function passThroughMain(
+  theRows: EditRow[],
+  from: string,
+  name: string
+): void {
+  rows = theRows;
+  templates = [...new Set(rows.map((r) => r.template))];
+  needed = withRequired();
+  it("starts once on main, edited before and after", async () => {
+    onlyTheCatalogAnswers();
+    oldPod = from;
+    const wanted = await openOldPod();
+    const why: Record<string, string> = {};
+    const makeAgain = async (some: EditRow[], when: string) => {
+      for (const row of some)
+        try {
+          const space = spaces.get(row.template)!;
+          await make(space, row.edit);
+          wanted.set(row, stable(await see(space, row.edit)));
+          notes.push(`${when}: made ${row.template} ${say(row.edit)}`);
+        } catch (err) {
+          why[rowKey(row)] = (err as Error).message;
+        }
+    };
+    const again = rows.filter((row) => !wanted.has(row));
+    await makeAgain(
+      again.filter((_, i) => i % 2 === 0),
+      "before main"
+    );
+    await catalogServes("live");
+    await start();
+    for (const [row, was] of wanted) {
+      const now = stable(await see(spaces.get(row.template)!, row.edit));
+      if (now !== was) notes.push(`main: put back ${say(row.edit)}`);
+    }
+    await makeAgain(
+      again.filter((_, i) => i % 2 === 1),
+      "after main"
+    );
+    for (const w of await q<{ slug: string; keys: string }>(
+      `select settings->'template'->>'slug' as slug,
+              (select string_agg(k, ',') from jsonb_object_keys(coalesce(settings->'templateGiven', '{}'::jsonb)) k) as keys
+         from workspaces where settings->'template' is not null`
+    ))
+      notes.push(`main wrote a record on ${w.slug}: ${w.keys ?? "none"}`);
+    printPod(name, {
+      owner: OWNER,
+      spaces: Object.fromEntries([...spaces].map(([s, x]) => [s, x.id])),
+      made: Object.fromEntries(
+        [...wanted].map(([row, was]) => [rowKey(row), was])
+      ),
+      refused: why,
+      notes,
+      data: await savePod(),
+    });
+    expect(wanted.size).toBeGreaterThan(0);
+  }, 900_000);
+}
+
 /** Rows the old software had put back before the new one came. */
 const putBack = new Map<EditRow, string>();
 async function openOldPod(): Promise<Map<EditRow, string>> {
@@ -577,8 +644,8 @@ function versionOf(slug: string, version: string): object | undefined {
     .find((body) => appliedPackageVersion(body) === version);
 }
 
-async function play(): Promise<void> {
-  // Nothing outside answers, but the catalog about one exact version.
+/** Nothing outside answers, but the catalog about one exact version. */
+function onlyTheCatalogAnswers(): void {
   vi.stubGlobal("fetch", async (url: unknown) => {
     const asked = /\/api\/packages\/([^/]+)\/(h-[0-9a-f]{12})$/.exec(
       String(url)
@@ -592,6 +659,10 @@ async function play(): Promise<void> {
     if (!body) throw new Error("no network in this test");
     return new Response(JSON.stringify({ package: { definition: body } }));
   });
+}
+
+async function play(): Promise<void> {
+  onlyTheCatalogAnswers();
   let installed = new Map<string, Map<string, string>>();
   let wanted = new Map<EditRow, string>();
   if (oldPod) wanted = await openOldPod();
