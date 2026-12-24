@@ -18517,9 +18517,11 @@ export interface PropertyRelationResolutionReport {
  *   unsure  — the space is older than the record: new or removed, not known;
  *   waits   — new, and only an update a person accepts brings it;
  *   access  — it exists elsewhere on the pod, and using it here would widen
- *             who reaches it.
+ *             who reaches it;
+ *   edited  — the space holds it, and a person changed it since the template
+ *             wrote it.
  */
-export type TemplateItemLeft = "access" | "removed" | "unsure" | "waits";
+export type TemplateItemLeft = "access" | "edited" | "removed" | "unsure" | "waits";
 /**
  * One pass's reading: what the space held before it, what the pass added
  * (would add, in a dry run) and what it left. The value is a state's label, ""
@@ -18529,6 +18531,8 @@ export interface TemplateItemsSeen {
 	held: Record<string, string>;
 	added: Record<string, string>;
 	left: Record<string, {
+		/** What a yes writes under its key: the template's version they took. */
+		answer?: string;
 		label: string;
 		why: TemplateItemLeft;
 	}>;
