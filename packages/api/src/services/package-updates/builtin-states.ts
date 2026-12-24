@@ -41,7 +41,7 @@ export async function builtinStateRowsFor(input: {
   userId: string;
   workspaceId: string;
 }): Promise<BuiltinStateRow[]> {
-  if (!(await isPodAdmin(input.userId))) return [];
+  
   if ((await carrierSpace()) !== input.workspaceId) return [];
   return (await readBuiltinStateOffers(db)).map((o) => ({
     id: o.id,
