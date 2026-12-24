@@ -16,6 +16,7 @@
  */
 
 import { TRPCError } from "@trpc/server";
+import { ANOTHER_SPACE, ASKER_CANNOT_MOVE } from "./other-space-words.js";
 import {
   answerTemplateItems,
   applyTemplateNames,
@@ -79,6 +80,7 @@ import {
 } from "../package-updates/admin-asks.js";
 import {
   planItemMoves,
+  withoutItsSpace,
   planRemovedItems,
   takeOverItem,
   withoutItemsElsewhere,
@@ -897,6 +899,16 @@ export function assertShown(sent: {
   if (unseen.length > 0) throw choicesMoved(unseen.length);
 }
 
+/** The items in words any reader may have, whichever spaces they are in. */
+export const forAnyReader = (items: TemplateItems): TemplateItems => ({
+  ...items,
+  moves: items.moves.map((m) => ({
+    ...withoutItsSpace(m, ANOTHER_SPACE),
+    refused: m.refused && ASKER_CANNOT_MOVE,
+  })),
+  doubles: items.doubles.map((d) => ({ ...d, spaceName: ANOTHER_SPACE })),
+});
+
 /**
  * The questions still open for the reader: ONLY boxes the page draws
  * (`itemChoices`), so an update never waits on something nobody can answer.
@@ -920,8 +932,12 @@ export function itemsWaiting(
   );
   return itemChoices({
     ...items,
-    // Asked with its move: alone, only once the move is answered.
-    moves: items.moves.map((m) => (seen.has(m.id) ? m : { ...m, own: [] })),
+    // Asked with its move: alone, only once the move is answered. These lines
+    // are kept on the space, for all its people: not the other space's words.
+    moves: items.moves.map((m) => ({
+      ...withoutItsSpace(m, ANOTHER_SPACE),
+      own: seen.has(m.id) ? m.own : [],
+    })),
     // One it no longer ships stays as it is: nothing waits on that.
     removed: [],
   })
@@ -929,9 +945,12 @@ export function itemsWaiting(
     .map((c) => `Waits for your choice: ${c.label}`);
 }
 
-/** What cannot come from another space: told, and nothing waits on it. */
+/**
+ * What cannot come from another space: told, and nothing waits on it. An
+ * approved request keeps it, for others: the page has the reason.
+ */
 export const movesRefused = (items: TemplateItems): string[] =>
-  items.moves.flatMap((m) =>
+  forAnyReader(items).moves.flatMap((m) =>
     m.refused === null
       ? []
       : [`"${m.from}" cannot come from ${m.fromSpaceName}: ${m.refused}`]

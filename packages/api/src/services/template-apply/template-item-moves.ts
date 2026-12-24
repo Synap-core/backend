@@ -109,7 +109,57 @@ export interface TemplateItemMove {
 export interface TemplateItemDouble {
   name: string;
   /** The space where the first one stays. */
+  fromSpaceId: string;
   spaceName: string;
+}
+
+const NOT_IN = "a space you are not in";
+
+/** A move without the words of the space it comes from: its name there, too. */
+export const withoutItsSpace = (
+  m: TemplateItemMove,
+  space: string
+): TemplateItemMove => ({
+  ...m,
+  from: m.item,
+  to: m.item,
+  fromSpaceName: space,
+  brings: [],
+  own: [],
+  warnings: [],
+});
+
+/**
+ * As `userId` may read them: a space they are not in keeps its name, and what
+ * its people wrote. Nothing comes from there: only somebody of it may move it.
+ */
+async function asReadBy(
+  userId: string,
+  found: {
+    moves: TemplateItemMove[];
+    settled: string[];
+    doubles: TemplateItemDouble[];
+  }
+): Promise<typeof found> {
+  const ids = [...found.moves, ...found.doubles].map((i) => i.fromSpaceId);
+  if (ids.length === 0) return found;
+  const { validateWorkspaceAccess } =
+    await import("../../utils/workspace-membership.js");
+  const may = new Set(await validateWorkspaceAccess(userId, ids));
+  return {
+    ...found,
+    moves: found.moves.map((m) =>
+      may.has(m.fromSpaceId)
+        ? m
+        : {
+            ...withoutItsSpace(m, NOT_IN),
+            refused: "only somebody of that space can move it",
+          }
+    ),
+    doubles: found.doubles.map((d) =>
+      may.has(d.fromSpaceId) ? d : { ...d, spaceName: NOT_IN }
+    ),
+  };
 }
 
 export interface MoveScope {
@@ -400,10 +450,15 @@ export async function planItemMoves(
         read
       );
       if (unsaid)
-        doubles.push({ name: item.name, spaceName: unsaid.space.name });
+        doubles.push({
+          name: item.name,
+          fromSpaceId: unsaid.space.id,
+          spaceName: unsaid.space.name,
+        });
     }
   }
-  return { moves, settled, doubles };
+  const found = { moves, settled, doubles };
+  return userId ? asReadBy(userId, found) : found;
 }
 
 const carryId = (automationId: string) => `carry:automation:${automationId}`;

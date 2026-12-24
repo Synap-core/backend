@@ -2339,6 +2339,10 @@ describe("in the admin's half, what somebody of the space touched has its own bo
     const movesHere = async (automation = false) => {
       const [playbook, mine] = [randomUUID(), randomUUID()];
       await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'editor')`,
+        [randomUUID(), THEIRS, ANN]
+      );
+      await q(
         `insert into playbooks (id, workspace_id, created_by, name, goal_template, status, executor, metadata) values ($1,$2,$3,'Run it','g','active','is-agent',$4::jsonb)`,
         [
           playbook,
@@ -2509,7 +2513,7 @@ describe("in the admin's half, what somebody of the space touched has its own bo
         );
         // An apply without a page says it too, and is done.
         const told = (await page.yes({})) as { warning?: string };
-        expect(told.warning).toContain("You are not in that space.");
+        expect(told.warning).toContain("cannot come from another space");
         expect(await offered()).toBe(false);
       });
     });
@@ -2620,5 +2624,208 @@ describe("in the admin's half, what somebody of the space touched has its own bo
     ])
       expect(all).not.toContain(hidden);
     expect(all).not.toMatch(/already a type/i);
+  });
+});
+
+describe("an item that waits in a space the reader is not in", () => {
+  const [AWAY, POD, CAT] = [randomUUID(), randomUUID(), randomUUID()];
+  /** What a person of that space wrote, and its ids. */
+  const HIDDEN = ["Quiet room", "Our own plan", AWAY];
+  const ITEMS = {
+    playbooks: [
+      { name: "Run it", key: "run-it", goalTemplate: "g", movedFrom: "away" },
+    ],
+    views: [
+      ...IN_THE_SPACE.views,
+      { name: "Run board", type: "table", movedFrom: "away" },
+    ],
+  };
+  beforeEach(async () => {
+    await q(
+      `insert into users (id, email, name, user_type) values ($1,$2,'P','human') on conflict do nothing`,
+      [CAT, `${CAT}@x.test`]
+    );
+    await q(
+      `insert into workspaces (id, name, owner_id, system_slug, settings) values ($1,'Pod Admin',$2,'pod-admin','{"systemSlug":"pod-admin"}'::jsonb)`,
+      [POD, BOB]
+    );
+    await q(
+      `insert into workspaces (id, name, owner_id, package_slug, settings) values ($1,'Quiet room',$2,'away','{"packageSlug":"away"}'::jsonb)`,
+      [AWAY, CAT]
+    );
+    for (const [space, user, role] of [
+      [POD, BOB, "admin"],
+      [AWAY, CAT, "owner"],
+    ])
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,$4)`,
+        [randomUUID(), space, user, role]
+      );
+    await q(`delete from playbooks where workspace_id = $1`, [AWAY]);
+    await q(
+      `insert into playbooks (id, workspace_id, created_by, name, goal_template, status, executor, metadata) values ($1,$2,$3,'Our own plan','g','active','is-agent','{"marketSource":{"packageSlug":"away","key":"run-it"}}'::jsonb)`,
+      [randomUUID(), AWAY, CAT]
+    );
+    await q(
+      `insert into views (id, workspace_id, user_id, name, type) values ($1,$2,$3,'Run board','table')`,
+      [randomUUID(), AWAY, CAT]
+    );
+    publish({ ...FOR_EVERY_SPACE, views: ITEMS.views }, ITEMS);
+  });
+  const seat = (user: string) =>
+    q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'editor')`,
+      [randomUUID(), AWAY, user]
+    );
+  const noNames = (read: unknown) => {
+    const all = JSON.stringify(read);
+    expect(HIDDEN.filter((word) => all.includes(word))).toEqual([]);
+  };
+  const wholePage = () => getPackageUpdatePlan("crm", { userId: ANN });
+  const wholeYes = async (sent: object) => {
+    const { applyWholeUpdateAsPerson: apply } =
+      await import("./apply-whole.js");
+    return apply(
+      ANN,
+      (await listSpacePackages()).find((p) => p.slug === "crm")!,
+      { expectedVersion: "h-2", ...sent } as never
+    );
+  };
+  const saved = () =>
+    q(`select settings from workspaces where id = $1`, [MINE]);
+
+  it("the owner's page says it neutrally", async () => {
+    const plan = await getOwnSpaceUpdatePlan(as(ANN), at);
+    noNames(plan);
+    expect(JSON.stringify(plan)).toContain("a space you are not in");
+    expect(JSON.stringify(plan)).toContain("Run it");
+  });
+  it("the page of the whole space says it neutrally", async () => {
+    const plan = await wholePage();
+    noNames(plan);
+    expect(JSON.stringify(plan)).toContain("a space you are not in");
+  });
+  it("the owner's receipt", async () => {
+    noNames(await accept());
+    noNames(await saved());
+  });
+  it("the receipt of the whole space, with a list and without", async () => {
+    noNames(await wholeYes({ acceptItems: [], shownItems: [] }));
+    noNames(await wholeYes({}).catch((err: Error) => err.message));
+    noNames(await saved());
+  });
+  it("the pod admin's half, its answer and every notice, even when the owner is in that space", async () => {
+    await seat(ANN);
+    const before = await listPackageUpdates({ userId: BOB });
+    expect(before.parts).toHaveLength(1);
+    noNames(before);
+    await accept();
+    const { id, choices } = (await listPackageUpdates({ userId: BOB }))
+      .parts[0]!;
+    noNames(
+      await answerAdminPart(as(BOB), {
+        id,
+        answer: "yes",
+        acceptItems: [],
+        shownItems: (choices ?? []).map((c) => c.id),
+      } as never)
+    );
+    await syncSpaceUpdateNotices();
+    noNames(
+      await q(
+        `select title, body, data from notifications where user_id <> $1`,
+        [CAT]
+      )
+    );
+  });
+  it("one who is in both spaces reads the names; what is saved on the space holds none", async () => {
+    await seat(ANN);
+    expect(JSON.stringify(await getOwnSpaceUpdatePlan(as(ANN), at))).toContain(
+      "Quiet room"
+    );
+    const { installTemplateFromCatalog } =
+      await import("../../routers/workspaces.js");
+    await installTemplateFromCatalog(
+      { userId: ANN, agentUserId: null },
+      { slug: "crm", workspaceId: MINE }
+    );
+    expect(JSON.stringify(await saved())).toContain("Waits for your choice");
+    noNames(await saved());
+  });
+  it("the preview an agent's request keeps, whoever filed it", async () => {
+    await seat(ANN);
+    const { previewSpaceTemplateUpdate } =
+      await import("./space-update-preview.js");
+    noNames(
+      await previewSpaceTemplateUpdate({
+        userId: ANN,
+        workspaceId: MINE,
+        slug: "crm",
+        installedVersion: "h-1",
+        targetVersion: "h-2",
+        body: {},
+        anyReader: true,
+      } as never)
+    );
+  });
+
+  it("what was kept before is said neutrally when read, and stays as it is in the data", async () => {
+    const old = {
+      choice: `Waits for your choice: Playbook "Our own plan" comes here from Quiet room, and becomes "Run it"`,
+      refused: `"Our own plan" cannot come from Quiet room: You cannot change the playbook "Our own plan"`,
+    };
+    const { templateApplyWarning } = await import("../template-health.js");
+    for (const line of Object.values(old)) {
+      const settings = {
+        template: { slug: "crm", state: "partial", at: "", failures: [line] },
+      };
+      const said = templateApplyWarning("crm", settings, []);
+      noNames(said);
+      expect(said).toContain("another space");
+      expect(settings.template.failures).toEqual([line]);
+    }
+    const inner = {
+      operation: "template_update",
+      updatePreview: {
+        installedVersion: "h-1",
+        targetVersion: "h-2",
+        changes: {
+          itemsMoved: [
+            { what: "playbook", name: "Our own plan", from: "Quiet room" },
+            {
+              what: "playbook",
+              name: "Our own plan",
+              from: "Quiet room",
+              refused: old.refused,
+            },
+          ],
+          secondCopies: [{ name: "Run board", from: "Quiet room" }],
+        },
+      },
+      runResult: { finished: false, reason: `Not finished (${old.choice}).` },
+    };
+    const { projectProposalRowForViewer, projectProposalDataForViewer } =
+      await import("../../routers/proposals/failure-projection.js");
+    const { buildProposalChanges } =
+      await import("../../routers/proposals/changes.js");
+    const row = { id: "p", data: { ...inner, data: inner } };
+    const before = JSON.stringify(row);
+    noNames(projectProposalRowForViewer(row));
+    noNames(projectProposalDataForViewer(inner));
+    const rows = buildProposalChanges(inner, "update");
+    expect(JSON.stringify(rows)).toContain("another space");
+    noNames(rows);
+    expect(JSON.stringify(row)).toBe(before);
+    // What is kept now passes as it is.
+    const now = `Waits for your choice: Playbook "Run it" comes here from another space`;
+    expect(
+      templateApplyWarning(
+        "crm",
+        {
+          template: { slug: "crm", state: "partial", at: "", failures: [now] },
+        },
+        []
+      )
+    ).toContain(now);
   });
 });

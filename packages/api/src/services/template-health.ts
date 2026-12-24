@@ -17,6 +17,7 @@
  * `dryRun` stays for the on-demand "what exactly would change" preview.
  */
 
+import { keptLine } from "./template-apply/other-space-words.js";
 import {
   db,
   and,
@@ -708,7 +709,7 @@ export function templateApplyWarning(
       // What did not land, with its reason (the finisher records each line).
       // Only setup left → the person's step, never "retry": a retry cannot
       // supply a key or connect an account.
-      const failures = recorded?.failures ?? [];
+      const failures = (recorded?.failures ?? []).map(keptLine);
       const needsSetup = recorded?.needsSetup ?? [];
       if (failures.length === 0 && needsSetup.length > 0)
         return `Not finished: part of ${slug} waits on your setup (${listReasons(needsSetup)}). Set it up, then run ${run}.`;
