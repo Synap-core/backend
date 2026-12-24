@@ -712,6 +712,13 @@ const CATCH_ALL_VALUES = new Set([
 const isJudgementKey = (k: string): boolean =>
   /(status|confidence|verdict)$/i.test(k);
 
+/** A text as compared for an alias: case, accents, spacing and final stop aside. */
+const aliasKey = (text: string): string =>
+  fold(text)
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[.!\u2026]+$/, "");
+
 const NEVER_CATCH_ALL = new Set(["title", "content", "description", "tags"]);
 
 /** Keys of the record itself: a model copy of one is not a field (rule 8). */
@@ -821,7 +828,8 @@ const isClassificationKey = (k: string): boolean =>
  * note's declared tags), a claim states no number its passage does not, an
  * option or classification value needs its words in the note, an explanation most of its words (`STATED_EXPLANATION_SHARE`; a
  * `description` only when the record has a body of its own), a
- * date field a day the note states unambiguously, and tags are only those the
+ * date field a day the note states unambiguously, a knowledge form one the
+ * passage states (as a status), and tags are only those the
  * note declares, in its spelling. Pure.
  */
 export function withoutInvention(
@@ -833,6 +841,8 @@ export function withoutInvention(
     tags?: ReadonlyArray<string>;
     /** The record has a body of its own: a `description` is then extra. */
     hasBody?: boolean;
+    /** What the record already says: its title, body and description. */
+    says?: ReadonlyArray<string | undefined>;
   }
 ): { properties: Record<string, unknown>; dropped: string[] } {
   const stated = new Set(foldedWords(excerpt ?? ""));
@@ -857,7 +867,13 @@ export function withoutInvention(
       kept[k] = v;
       continue;
     }
-    if (isJudgementKey(k)) {
+    const field = fieldsBySlug.get(k.toLowerCase());
+    // The knowledge form classifies the record: found anywhere in the note
+    // ("+ FACT" under another heading), it says nothing about this record.
+    if (
+      isJudgementKey(k) ||
+      (k === "knowledgeForm" && field?.options?.length)
+    ) {
       const words = foldedWords(String(v));
       if (words.length === 0 || !words.every((w) => stated.has(w))) {
         dropped.push(k);
@@ -881,7 +897,6 @@ export function withoutInvention(
       dropped.push(k);
       continue;
     }
-    const field = fieldsBySlug.get(k.toLowerCase());
     if (note && /^(ek_)?tags?$/i.test(k)) {
       const claimed = new Set(noteTags({ tags: v }, []).map(tagKey));
       const declared = note.tags ?? [];
@@ -919,6 +934,32 @@ export function withoutInvention(
       }
     }
     kept[k] = v;
+  }
+  // An alias: a field the kind does not declare that only says again what the
+  // record already says ("statement" beside the claim). Declared fields, the
+  // claim among them, always stay.
+  if (note && fieldsBySlug.size > 0) {
+    const isUndeclared = (k: string) =>
+      !fieldsBySlug.has(k.toLowerCase()) && !isBookkeepingKey(k);
+    const said = new Set(
+      [
+        ...(note.says ?? []),
+        ...Object.entries(kept)
+          .filter(([k]) => !isUndeclared(k))
+          .map(([, v]) => v),
+      ]
+        .filter(hasText)
+        .map(aliasKey)
+    );
+    for (const [k, v] of Object.entries(kept)) {
+      if (!isUndeclared(k) || !hasText(v)) continue;
+      const key = aliasKey(v);
+      if (!said.has(key)) said.add(key);
+      else {
+        delete kept[k];
+        dropped.push(k);
+      }
+    }
   }
   return { properties: kept, dropped };
 }
@@ -1858,6 +1899,7 @@ export function reviewExtractedRecord(
     fields: context.kinds?.get(slug)?.fields ?? [],
     tags: context.noteTags ?? [],
     hasBody: Boolean(content),
+    says: [record.title, content, description],
   });
   properties = invention.properties;
   const inventedFields = invention.dropped;
