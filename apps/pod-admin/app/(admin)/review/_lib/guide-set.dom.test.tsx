@@ -83,13 +83,15 @@ const open = (read: Record<string, unknown>) => {
   h.read = read;
   act(() => root.render(<ReviewPage viewer={{} as never} />));
 };
+const G1 = "6f1c2c1e-0000-4000-8000-000000000001";
+const G2 = "6f1c2c1e-0000-4000-8000-000000000002";
 const PACK = {
   slug: "club-kit",
   name: "Club kit",
   at: new Date(),
   guides: [
-    { id: "g1", name: "Greet members", description: "When one joins" },
-    { id: "g2", name: "Name amounts", description: null },
+    { id: G1, name: "Greet members", description: "When one joins" },
+    { id: G2, name: "Name amounts", description: null },
   ],
 };
 
@@ -102,12 +104,12 @@ describe("the guides one package brought that are off", () => {
     const doors = [...host.querySelectorAll("a")].map((a) =>
       a.getAttribute("href")
     );
-    for (const id of ["g1", "g2"])
+    for (const id of [G1, G2])
       expect(doors.some((href) => href?.includes(id))).toBe(true);
     const buttons = [...host.querySelectorAll("button")];
     expect(buttons.map((b) => b.textContent)).toEqual(["Leave them off"]);
     await act(async () => buttons[0]!.click());
-    expect(h.left).toEqual([{ ids: ["g1", "g2"] }]);
+    expect(h.left).toEqual([{ ids: [G1, G2] }]);
   });
 
   it("none waits, or the read failed: two different things said", () => {

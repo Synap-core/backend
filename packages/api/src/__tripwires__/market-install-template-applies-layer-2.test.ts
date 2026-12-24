@@ -135,8 +135,15 @@ describe("tripwire: market.install template branch applies post-workspace layer 
       const next = rest.search(/\n(export )?(async )?function /);
       return next > 0 ? rest.slice(0, next) : rest;
     };
-    const body = fnBody("export async function applyTemplate(");
-    expect(body.length, "applyTemplate() not found").toBeGreaterThan(100);
+    // `applyTemplate` tells which guides were left off around the apply itself.
+    expect(
+      fnBody("export async function applyTemplate(").includes(
+        "applyOnce(input)"
+      ),
+      "applyTemplate() no longer runs applyOnce(), the apply itself."
+    ).toBe(true);
+    const body = fnBody("async function applyOnce(");
+    expect(body.length, "applyOnce() not found").toBeGreaterThan(100);
     expect(body.includes("applyLayerOne(")).toBe(true);
     expect(body.includes("materializeWorkspaceCore(")).toBe(true);
     expect(
