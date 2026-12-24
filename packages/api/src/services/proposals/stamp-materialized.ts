@@ -652,7 +652,7 @@ function buildByOp(
   const entityKeyByIndex = new Map<number, string>();
   let entityOrdinal = 0;
   for (const e of [...result.entities].sort((a, b) => a.opIndex - b.opIndex)) {
-    const key = keys?.[e.opIndex] ?? e.ref ?? opRef(entityOrdinal);
+    const key = e.ref ?? opRef(entityOrdinal);
     entityOrdinal++;
     entityKeyByIndex.set(e.opIndex, key);
     byOp[key] = {
