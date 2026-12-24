@@ -5,34 +5,37 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const h = vi.hoisted(() => ({
   created: [] as Array<Record<string, unknown>>,
   html: [] as Array<Record<string, unknown>>,
 }));
 
-vi.mock("@synap/database", () => ({
-  db: {},
-  DocumentRepository: class {},
-  eventRepository: {},
-  normalizeDocumentType: (t: string) => t,
-  createDocumentWithContent: async (
-    _db: unknown,
-    _repo: unknown,
-    input: Record<string, unknown>
-  ) => {
-    h.created.push(input);
-    return { id: input.id };
-  },
-  createHtmlPage: async (
-    _db: unknown,
-    _repo: unknown,
-    input: Record<string, unknown>
-  ) => {
-    h.html.push(input);
-    return { id: input.id };
-  },
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: {},
+    DocumentRepository: class {},
+    eventRepository: {},
+    normalizeDocumentType: (t: string) => t,
+    createDocumentWithContent: async (
+      _db: unknown,
+      _repo: unknown,
+      input: Record<string, unknown>
+    ) => {
+      h.created.push(input);
+      return { id: input.id };
+    },
+    createHtmlPage: async (
+      _db: unknown,
+      _repo: unknown,
+      input: Record<string, unknown>
+    ) => {
+      h.html.push(input);
+      return { id: input.id };
+    },
+  })
+);
 
 import { materializeApprovedDocument } from "./materialize-approved-document.js";
 

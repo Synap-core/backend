@@ -70,6 +70,7 @@
     "synap_list_automations": {"chars": 1168},
     "synap_list_capabilities": {"chars": 2908},
     "synap_list_cells": {"chars": 1391},
+    "synap_list_document_versions": {"chars": 1065},
     "synap_list_installations": {"chars": 1676},
     "synap_list_playbooks": {"chars": 1687},
     "synap_list_profiles": {"chars": 2143},
