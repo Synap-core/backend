@@ -85,6 +85,39 @@ export function resetRefusalWindow(): void {
   windowByKeySet.clear();
 }
 
+/** A refusal made in a session, with the request that would fix it. */
+export interface SessionRefusal {
+  readonly sessionId: string;
+  readonly requestId: string;
+  readonly permissions: readonly string[];
+  /** The refused agent; null = a person's own key. */
+  readonly agentUserId: string | null;
+}
+
+/**
+ * Who opens the session's block (`access-block.ts`), registered at boot: this
+ * module takes no import of it, realtime bundles the write gate.
+ */
+let onSessionRefusal: ((r: SessionRefusal) => Promise<void>) | null = null;
+export function registerSessionRefusalBlocker(
+  fn: ((r: SessionRefusal) => Promise<void>) | null
+): void {
+  onSessionRefusal = fn;
+}
+
+/** Never throws: the refusal stands whatever the block does. */
+async function blockSession(r: SessionRefusal): Promise<void> {
+  try {
+    await onSessionRefusal?.(r);
+  } catch (err) {
+    console.warn(
+      `[access-refusal] the session was not marked blocked: ${
+        err instanceof Error ? err.message : String(err)
+      }`
+    );
+  }
+}
+
 export interface AccessRefusalInput {
   /** The refused key; absent = the calling key (`getRequestApiKeyId`); none = nothing recorded. */
   readonly keyId: string | null | undefined;
@@ -135,7 +168,8 @@ export function noteAccessRefusal(
           runOutsideRequestContext(() =>
             markRefusalSession({
               keyId,
-              permissionsKey: requestPermissionsKey(permissions),
+              permissions,
+              requestId: seen.requestId,
               sessionId,
               now,
             })
@@ -251,7 +285,25 @@ async function recordRefusal(args: {
     filedBy: "refusal",
     now: args.now,
   });
+  if (filed.id && sessionId) {
+    await blockSession({
+      sessionId,
+      requestId: filed.id,
+      permissions: args.permissions,
+      agentUserId: agentOfKey(key),
+    });
+  }
   return filed.id;
+}
+
+/** The agent a key belongs to; a key a person holds for themself has none. */
+function agentOfKey(key: {
+  userId: string;
+  linkedUserId: string | null;
+}): string | null {
+  return key.linkedUserId && key.linkedUserId !== key.userId
+    ? key.userId
+    : null;
 }
 
 /**
@@ -276,7 +328,8 @@ async function sessionOfKey(
 /** Mark a refusal row with the session a deduped refusal was made in. */
 async function markRefusalSession(args: {
   keyId: string;
-  permissionsKey: string;
+  permissions: string[];
+  requestId: string | null;
   sessionId: string;
   now: number;
 }): Promise<void> {
@@ -292,9 +345,20 @@ async function markRefusalSession(args: {
     .where(
       and(
         eq(accessRefusals.apiKeyId, args.keyId),
-        eq(accessRefusals.permissionsKey, args.permissionsKey)
+        eq(
+          accessRefusals.permissionsKey,
+          requestPermissionsKey(args.permissions)
+        )
       )
     );
+  if (args.requestId) {
+    await blockSession({
+      sessionId: args.sessionId,
+      requestId: args.requestId,
+      permissions: args.permissions,
+      agentUserId: agentOfKey(key),
+    });
+  }
 }
 
 /**

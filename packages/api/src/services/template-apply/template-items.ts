@@ -703,7 +703,7 @@ export async function applyItemChoices(input: {
         ticked: (key) => ticked.has(templateItemChoiceId(workspaceId, key)),
       });
     await answerMissingAutomations(items.reach, ticked);
-    await widenSkills(items.reach, ticked);
+    await widenSkills(input.userId, items.reach, ticked);
     await rememberDeclinedItems(db, workspaceId, {
       offered: [
         ...items.names.filter((n) => n.outcome === "offered"),
