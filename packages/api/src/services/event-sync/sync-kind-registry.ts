@@ -173,6 +173,16 @@ export interface SyncKindHandler {
    * (what "open where it lives" can actually open). Never guessed.
    */
   openableProfileSlugs: string[];
+  /**
+   * The space this connection's records of the kind land in, resolved per
+   * connection and kind BEFORE the run reads (a kind declared as data is not
+   * homed on the tool row: its space is the person's choice, or the one space
+   * they can write to that has the kind). The runner sets `ctx.workspaceId` to
+   * it, so the proposal, the upsert, the dedup and every fact use it; a throw
+   * fails the kind where the person sees it, and nothing is read. Absent = the
+   * tool row's space (every kind registered in code).
+   */
+  landingSpace?(ctx: SyncKindContext): Promise<string | null>;
   fetchPage(
     ctx: SyncKindContext,
     req: SyncFetchRequest

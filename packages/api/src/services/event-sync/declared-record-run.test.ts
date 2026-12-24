@@ -65,6 +65,13 @@ const h = vi.hoisted(() => ({
   landRecord: vi.fn(),
   bindRecord: vi.fn(),
   /** What a matched event already holds, as its refresh reads it. */
+  /** The tool row's own space (null: a pod-wide row). */
+  toolWorkspace: "ws-1" as string | null,
+  /** What an entity update / link update set, in order. */
+  updates: [] as Array<{ table: unknown; values: Record<string, unknown> }>,
+  /** The record's external link, as the refresh reads it. */
+  storedLink: null as null | Record<string, unknown>,
+  storedUpdatedAt: undefined as Date | undefined,
   storedProps: null as null | Record<string, unknown>,
   storedTitle: undefined as string | undefined,
 }));
@@ -128,7 +135,7 @@ vi.mock("./sync-state-store.js", async (importOriginal) => {
     resolveSyncTool: vi.fn(async () => ({
       id: "tool-1",
       createdBy: "creator",
-      workspaceId: "ws-1",
+      workspaceId: h.toolWorkspace,
       // The tool row carries the kinds' config only (never a run state).
       metadata: { sync: h.sync },
     })),
@@ -260,17 +267,32 @@ vi.mock("@synap/database", async (importOriginal) => {
           // A matched event's refresh writes through the transaction.
           update: (...args: unknown[]) => {
             h.dbUpdate(...args);
-            return { set: () => ({ where: async () => undefined }) };
+            return {
+              set: (values: Record<string, unknown>) => {
+                h.updates.push({ table: args[0], values });
+                return { where: async () => undefined };
+              },
+            };
           },
           // ...after reading what the record holds (`h.storedProps`: none
-          // stored = every volatile value differs, so it writes).
+          // stored = no record) and its external link (`h.storedLink`).
           select: () => ({
-            from: () => ({
+            from: (table: unknown) => ({
               where: () => ({
                 limit: async () =>
-                  h.storedProps
-                    ? [{ properties: h.storedProps, title: h.storedTitle }]
-                    : [],
+                  table === entityExternalLinks
+                    ? h.storedLink
+                      ? [h.storedLink]
+                      : []
+                    : h.storedProps
+                      ? [
+                          {
+                            properties: h.storedProps,
+                            title: h.storedTitle,
+                            updatedAt: h.storedUpdatedAt,
+                          },
+                        ]
+                      : [],
               }),
             }),
           }),
@@ -300,12 +322,29 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
-import { runConnectionSync } from "./connection-sync.js";
-import { recordKindLookup } from "./declared-record-kinds.js";
+import { entityExternalLinks } from "@synap/database";
+import {
+  getConnectionSyncStatus,
+  runConnectionSync,
+} from "./connection-sync.js";
+import {
+  digestOf,
+  parseDigests,
+  recordKindLookup,
+  serializeDigests,
+} from "./declared-record-kinds.js";
 
 const PROVIDER = "acme-music";
 const KEY = "record.playlist";
 const lookup = vi.fn();
+const canWrite = vi.fn();
+const writableSpaces = vi.fn();
+const PROPS = [
+  { slug: "description", valueType: "string" },
+  { slug: "mood", valueType: "string" },
+];
+const SPACE_A = "11111111-1111-4111-8111-111111111111";
+const SPACE_B = "22222222-2222-4222-8222-222222222222";
 
 const MAPPING = {
   version: 1,
@@ -322,7 +361,7 @@ const MAPPING = {
     id: "id",
     title: "name",
     url: "links.web",
-    properties: { description: "about" },
+    properties: { description: "about", mood: "mood" },
   },
 };
 
@@ -351,6 +390,19 @@ function scriptPages() {
   );
 }
 
+/** The text parameters of a drizzle `sql` value (what the merge writes). */
+function sqlParams(value: unknown): string[] {
+  const chunks = (value as { queryChunks?: unknown[] } | undefined)
+    ?.queryChunks;
+  return (chunks ?? []).flatMap((c) =>
+    c &&
+    typeof c === "object" &&
+    typeof (c as { value?: unknown }).value === "string"
+      ? [(c as { value: string }).value]
+      : []
+  );
+}
+
 /** A page of ONE record: what the mocked stored row stands for. */
 function one() {
   h.executeCapability.mockImplementation(async () =>
@@ -366,7 +418,6 @@ type UpsertInput = {
   workspaceId: string | null;
 };
 const upserts = () => h.upsert.mock.calls.map((c) => c[0] as UpsertInput);
-
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -431,11 +482,20 @@ beforeEach(() => {
   h.storedProps = null;
   h.storedTitle = undefined;
   scriptPages();
-  recordKindLookup.propertySlugs = lookup;
+  h.toolWorkspace = "ws-1";
+  h.updates = [];
+  h.storedLink = null;
+  h.storedUpdatedAt = undefined;
   lookup.mockReset();
-  lookup.mockResolvedValue(["description", "owner"]);
+  lookup.mockResolvedValue(PROPS);
+  canWrite.mockReset();
+  canWrite.mockResolvedValue(true);
+  writableSpaces.mockReset();
+  writableSpaces.mockResolvedValue([]);
+  recordKindLookup.properties = lookup;
+  recordKindLookup.canWrite = canWrite;
+  recordKindLookup.writableSpaces = writableSpaces;
 });
-
 
 describe("first run: proposed for review, as every source is", () => {
   beforeEach(() => {
@@ -478,7 +538,11 @@ describe("steady run under an auto rule", () => {
   beforeEach(() => {
     h.sync = { enabled: true, kinds: { [KEY]: { mapping: MAPPING } } };
     h.state[KEY] = { phase: "synced", cursor: CURSOR };
-    h.decision.mockResolvedValue({ verdict: "auto", source: "rule", ruleId: "r1" });
+    h.decision.mockResolvedValue({
+      verdict: "auto",
+      source: "rule",
+      ruleId: "r1",
+    });
   });
 
   it("lands each record as the declared kind in the space the source is used in", async () => {
@@ -509,11 +573,13 @@ describe("steady run under an auto rule", () => {
     h.dbUpdate.mockClear();
     one();
     h.state[KEY] = { phase: "synced", cursor: CURSOR };
-    h.upsert.mockImplementation(async (input: { source: string; externalId: string }) => ({
-      entity: { id: `id:${input.source}:${input.externalId}` },
-      action: "updated",
-      changed: false,
-    }));
+    h.upsert.mockImplementation(
+      async (input: { source: string; externalId: string }) => ({
+        entity: { id: `id:${input.source}:${input.externalId}` },
+        action: "updated",
+        changed: false,
+      })
+    );
     h.storedProps = { description: "Soft start" };
     h.storedTitle = "Morning";
     await runConnectionSync({ provider: PROVIDER });
@@ -528,11 +594,13 @@ describe("steady run under an auto rule", () => {
   });
 
   it("a changed record updates the record it already made", async () => {
-    h.upsert.mockImplementation(async (input: { source: string; externalId: string }) => ({
-      entity: { id: `existing:${input.externalId}` },
-      action: "updated",
-      changed: false,
-    }));
+    h.upsert.mockImplementation(
+      async (input: { source: string; externalId: string }) => ({
+        entity: { id: `existing:${input.externalId}` },
+        action: "updated",
+        changed: false,
+      })
+    );
     one();
     // The stored record holds yesterday's description.
     h.storedProps = { description: "Old words" };
@@ -542,7 +610,8 @@ describe("steady run under an auto rule", () => {
     expect(
       h.owe.mock.calls.some(
         (c) =>
-          (c[0] as { action?: string; subjectId?: string }).action === "update" &&
+          (c[0] as { action?: string; subjectId?: string }).action ===
+            "update" &&
           (c[0] as { subjectId?: string }).subjectId === "existing:playlist:p1"
       )
     ).toBe(true);
@@ -553,7 +622,11 @@ describe("the space decides", () => {
   beforeEach(() => {
     h.sync = { enabled: true, kinds: { [KEY]: { mapping: MAPPING } } };
     h.state[KEY] = { phase: "synced", cursor: "2026-09-10T00:00:00.000Z" };
-    h.decision.mockResolvedValue({ verdict: "auto", source: "rule", ruleId: "r1" });
+    h.decision.mockResolvedValue({
+      verdict: "auto",
+      source: "rule",
+      ruleId: "r1",
+    });
   });
 
   it("a kind the space does not have fails the sync kind: nothing read, proposed or written", async () => {
@@ -573,7 +646,7 @@ describe("the space decides", () => {
   });
 
   it("a property the kind does not declare fails the sync kind", async () => {
-    lookup.mockResolvedValue(["owner"]);
+    lookup.mockResolvedValue([PROPS[0]]);
     await runConnectionSync({ provider: PROVIDER });
     expect(h.state[KEY]).toMatchObject({
       phase: "failed",
@@ -587,7 +660,10 @@ describe("the space decides", () => {
       enabled: true,
       kinds: {
         [KEY]: {
-          mapping: { ...MAPPING, record: { ...MAPPING.record, title: "constructor.name" } },
+          mapping: {
+            ...MAPPING,
+            record: { ...MAPPING.record, title: "constructor.name" },
+          },
         },
       },
     };
@@ -598,6 +674,227 @@ describe("the space decides", () => {
     });
     expect(h.executeCapability).not.toHaveBeenCalled();
     expect(h.upsert).not.toHaveBeenCalled();
+  });
+
+  it("an owner who cannot write in the space is refused on this run", async () => {
+    canWrite.mockResolvedValue(false);
+    const res = await runConnectionSync({ provider: PROVIDER });
+    expect(res.connections?.[0]?.kinds[KEY]).toMatchObject({
+      phase: "failed",
+      failure: { errorClass: "permission" },
+    });
+    expect(h.executeCapability).not.toHaveBeenCalled();
+    expect(h.upsert).not.toHaveBeenCalled();
+  });
+});
+
+describe("a pod-wide tool row: the space is found per connection and kind", () => {
+  const CURSOR = "2026-09-10T00:00:00.000Z";
+  beforeEach(() => {
+    h.toolWorkspace = null;
+    h.sync = { enabled: true, kinds: { [KEY]: { mapping: MAPPING } } };
+    h.decision.mockResolvedValue({
+      verdict: "auto",
+      source: "rule",
+      ruleId: "r1",
+    });
+    writableSpaces.mockResolvedValue([SPACE_A, SPACE_B]);
+    lookup.mockImplementation(async (_k: string, space: string | null) =>
+      space === SPACE_B ? PROPS : null
+    );
+  });
+
+  it("the kind is in ONE space: records, proposal, rule and state all use it", async () => {
+    h.state[KEY] = { phase: "synced", cursor: CURSOR };
+    await runConnectionSync({ provider: PROVIDER });
+    expect(upserts().length).toBeGreaterThan(0);
+    for (const u of upserts()) expect(u.workspaceId).toBe(SPACE_B);
+    expect(h.decision).toHaveBeenCalledWith(
+      expect.objectContaining({ workspaceId: SPACE_B })
+    );
+    expect(h.state[KEY]).toMatchObject({ landedIn: SPACE_B });
+  });
+
+  it("a first run is proposed in that space", async () => {
+    await runConnectionSync({ provider: PROVIDER });
+    expect(h.submit.mock.calls[0]![0].workspaceId).toBe(SPACE_B);
+  });
+
+  it("two candidate spaces and no choice: fails with the reason, writes nothing", async () => {
+    lookup.mockImplementation(async (_k: string, space: string | null) =>
+      space ? PROPS : null
+    );
+    h.state[KEY] = { phase: "synced", cursor: CURSOR };
+    const res = await runConnectionSync({ provider: PROVIDER });
+    expect(res.connections?.[0]?.kinds[KEY]).toMatchObject({
+      phase: "failed",
+      error: expect.stringContaining("choose the space"),
+      failure: { errorClass: "conflict" },
+    });
+    expect(h.executeCapability).not.toHaveBeenCalled();
+    expect(h.upsert).not.toHaveBeenCalled();
+    expect(h.submit).not.toHaveBeenCalled();
+  });
+
+  it("the space the person chose settles it", async () => {
+    lookup.mockImplementation(async (_k: string, space: string | null) =>
+      space ? PROPS : null
+    );
+    h.intake[KEY] = { "conn-1": { exclude: [], space: SPACE_A } };
+    h.state[KEY] = { phase: "synced", cursor: CURSOR };
+    await runConnectionSync({ provider: PROVIDER });
+    for (const u of upserts()) expect(u.workspaceId).toBe(SPACE_A);
+  });
+});
+
+describe("a refresh never overwrites a person's edit", () => {
+  const CURSOR = "2026-09-10T00:00:00.000Z";
+  const LAST = new Date("2026-09-09T00:00:00.000Z");
+  const wrote = (title: string, props: Record<string, string>) =>
+    serializeDigests({
+      t: digestOf(title),
+      p: Object.fromEntries(
+        Object.entries(props).map(([k, v]) => [k, digestOf(v)])
+      ),
+    });
+  beforeEach(() => {
+    h.sync = { enabled: true, kinds: { [KEY]: { mapping: MAPPING } } };
+    h.state[KEY] = { phase: "synced", cursor: CURSOR };
+    h.decision.mockResolvedValue({
+      verdict: "auto",
+      source: "rule",
+      ruleId: "r1",
+    });
+    h.executeCapability.mockImplementation(async () =>
+      run({
+        nextPageToken: null,
+        items: [
+          {
+            id: "p1",
+            name: "Source title",
+            about: "Source words",
+            mood: "calm",
+          },
+        ],
+      })
+    );
+    h.upsert.mockImplementation(async (input: { externalId: string }) => ({
+      entity: { id: `existing:${input.externalId}` },
+      action: "updated",
+      changed: false,
+    }));
+  });
+
+  it("an edited title and an edited property survive; an untouched property updates", async () => {
+    h.storedTitle = "My title";
+    h.storedProps = { description: "My words", mood: "old mood" };
+    h.storedLink = {
+      id: "link-1",
+      syncHash: wrote("Source title", {
+        description: "Old source words",
+        mood: "old mood",
+      }),
+      lastSyncedAt: LAST,
+    };
+    await runConnectionSync({ provider: PROVIDER });
+    const entityUpdate = h.updates.find(
+      (u) => "updatedAt" in u.values && !("syncHash" in u.values)
+    );
+    expect(entityUpdate).toBeDefined();
+    // The title is not in the write; the properties write holds only the mood.
+    expect("title" in entityUpdate!.values).toBe(false);
+    const props = sqlParams(entityUpdate!.values.properties).join(" ");
+    expect(props).toContain("calm");
+    expect(props).not.toContain("Source words");
+    // The stamp now holds what the source believes, for next time.
+    const link = h.updates.find((u) => "syncHash" in u.values)!;
+    expect(parseDigests(link.values.syncHash as string)?.p.mood).toBe(
+      digestOf("calm")
+    );
+  });
+
+  it("everything edited by a person: nothing is written, no fact is owed", async () => {
+    h.storedTitle = "My title";
+    h.storedProps = { description: "My words", mood: "My mood" };
+    h.storedLink = {
+      id: "link-1",
+      syncHash: wrote("Source title", { description: "a", mood: "b" }),
+      lastSyncedAt: LAST,
+    };
+    await runConnectionSync({ provider: PROVIDER });
+    expect(h.dbUpdate).not.toHaveBeenCalled();
+  });
+
+  it("an untouched record follows the source: title, then properties", async () => {
+    h.storedTitle = "Old source title";
+    h.storedProps = { description: "Old source words", mood: "old mood" };
+    h.storedLink = {
+      id: "link-1",
+      syncHash: wrote("Old source title", {
+        description: "Old source words",
+        mood: "old mood",
+      }),
+      lastSyncedAt: LAST,
+    };
+    await runConnectionSync({ provider: PROVIDER });
+    const entityUpdate = h.updates.find(
+      (u) => "updatedAt" in u.values && !("syncHash" in u.values)
+    )!;
+    expect(entityUpdate.values.title).toBe("Source title");
+  });
+
+  it("a record the approved import made (no stamp) updates while nothing touched it since", async () => {
+    h.storedTitle = "Old";
+    h.storedProps = { description: "Old words" };
+    h.storedUpdatedAt = new Date("2026-09-01T00:00:00.000Z");
+    h.storedLink = { id: "link-1", syncHash: null, lastSyncedAt: LAST };
+    await runConnectionSync({ provider: PROVIDER });
+    expect(h.updates.some((u) => u.values.title === "Source title")).toBe(true);
+  });
+
+  it("the same record, edited after the last sync (no stamp): the edit stays", async () => {
+    h.storedTitle = "Old";
+    h.storedProps = { description: "Old words" };
+    h.storedUpdatedAt = new Date("2026-09-09T12:00:00.000Z");
+    h.storedLink = { id: "link-1", syncHash: null, lastSyncedAt: LAST };
+    await runConnectionSync({ provider: PROVIDER });
+    expect(h.updates.some((u) => "title" in u.values)).toBe(false);
+  });
+});
+
+describe("the person sees a declared kind and its failure", () => {
+  const ROW = (metadata: unknown) => ({
+    id: "tool-1",
+    name: PROVIDER,
+    workspaceId: null,
+    metadata,
+  });
+
+  it("the status lists the declared kind with its profile, where it landed and why it failed", async () => {
+    h.toolRows = [
+      ROW({ sync: { enabled: true, kinds: { [KEY]: { mapping: MAPPING } } } }),
+    ];
+    h.state[KEY] = {
+      phase: "failed",
+      error: 'The kind "playlist" does not exist',
+      failure: { errorClass: "kind_missing" },
+      landedIn: SPACE_B,
+    };
+    const rows = await getConnectionSyncStatus({ provider: PROVIDER });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      provider: PROVIDER,
+      kind: KEY,
+      profileSlugs: ["playlist"],
+      phase: "failed",
+      workspaceId: SPACE_B,
+      failure: { errorClass: "kind_missing" },
+    });
+  });
+
+  it("a row with no declaration lists nothing", async () => {
+    h.toolRows = [ROW({ sync: { enabled: true, kinds: {} } })];
+    expect(await getConnectionSyncStatus({ provider: PROVIDER })).toEqual([]);
   });
 });
 

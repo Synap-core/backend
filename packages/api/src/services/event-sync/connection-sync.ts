@@ -59,6 +59,7 @@ import {
   and,
   inArray,
   isNull,
+  or,
   EntityUpsertService,
   RelationRepository,
   eventRepository,
@@ -154,7 +155,7 @@ import {
   type SyncSkipCounts,
 } from "./sync-skips.js";
 import {
-  declaredRecordKeys,
+  declaredRecordRowsWhere,
   syncKindsFor,
 } from "./declared-record-kinds.js";
 import "./google-sync-kinds.js";
@@ -1902,6 +1903,16 @@ export type KindSyncResult =
       failure?: SyncFailure;
     };
 
+/** Runs grouped by the space they land in, in order of first appearance. */
+function bySpace(runs: KindRun[]): Array<[string | null, KindRun[]]> {
+  const groups = new Map<string | null, KindRun[]>();
+  for (const run of runs) {
+    const space = run.ctx.workspaceId ?? null;
+    groups.set(space, [...(groups.get(space) ?? []), run]);
+  }
+  return [...groups];
+}
+
 export interface RunConnectionSyncResult {
   skipped?: boolean;
   reason?: string;
@@ -1974,6 +1985,8 @@ export async function runConnectionSync(opts: {
     const kinds: Record<string, KindSyncResult> = {};
     const initial: KindRun[] = [];
     const steady: KindRun[] = [];
+    // Kinds whose landing space could not be resolved: failed before any read.
+    const unplaced: KindRun[] = [];
 
     for (const handler of handlers) {
       const kindConfig = resolveKindConfig(handler, syncCfg);
@@ -1995,7 +2008,11 @@ export async function runConnectionSync(opts: {
         provider: opts.provider,
         kind: handler.kind,
         owner: conn.userId,
-        workspaceId,
+        // A kind that resolves its own landing space starts from the tool
+        // row's (never the caller's): who triggered a run never moves it.
+        workspaceId: handler.landingSpace
+          ? (tool.workspaceId ?? null)
+          : workspaceId,
         connectionId: conn.id,
         runId: resumedRunId(state) ?? randomUUID(),
         kindConfig,
@@ -2026,6 +2043,18 @@ export async function runConnectionSync(opts: {
           continue;
         }
       }
+      if (handler.landingSpace) {
+        // Resolved per connection and kind, on every run: everything after
+        // (proposal, upsert, dedup, facts) uses THIS space.
+        try {
+          ctx.workspaceId = await handler.landingSpace(ctx);
+          await patchKindState(ctx, { landedIn: ctx.workspaceId });
+        } catch (err) {
+          await run.fail(err);
+          unplaced.push(run);
+          continue;
+        }
+      }
       (state.cursor ? steady : initial).push(run);
     }
 
@@ -2037,34 +2066,37 @@ export async function runConnectionSync(opts: {
     const initialTurn = longestWaitingFirst(initial);
     const steadyTurn = longestWaitingFirst(steady);
     const runInitial = async () => {
-      if (initialTurn.length > 0) {
-        await runGroupedProposal(initialTurn, "initial", quota);
+      // One proposal per landing space: the kinds registered in code share
+      // the tool row's; a declared kind may land in another.
+      for (const [, group] of bySpace(initialTurn)) {
+        await runGroupedProposal(group, "initial", quota);
       }
     };
     const runSteady = async () => {
-      if (steadyTurn.length === 0) return;
-      // The connection's rule. Approving the first import mints it for BOTH
-      // workspace-scoped and pod-wide proposals (the proposal approval door), so a
-      // steady run only reads it — it never mints one itself.
-      const decision = await resolveConnectionSyncDecision({
-        userId: conn.userId,
-        // The SAME workspace the grouped proposal was filed under — rules are
-        // workspace-scoped.
-        workspaceId,
-        connectionId: conn.id,
-      });
-      if (decision.verdict === "auto") {
-        for (const run of steadyTurn) {
-          if (await quota.holds(run)) continue;
-          try {
-            await runAuto(run);
-          } catch (err) {
-            await run.fail(err);
+      for (const [space, group] of bySpace(steadyTurn)) {
+        // The connection's rule. Approving the first import mints it for BOTH
+        // workspace-scoped and pod-wide proposals (the proposal approval door), so a
+        // steady run only reads it — it never mints one itself.
+        const decision = await resolveConnectionSyncDecision({
+          userId: conn.userId,
+          // The SAME workspace the grouped proposal was filed under — rules are
+          // workspace-scoped.
+          workspaceId: space,
+          connectionId: conn.id,
+        });
+        if (decision.verdict === "auto") {
+          for (const run of group) {
+            if (await quota.holds(run)) continue;
+            try {
+              await runAuto(run);
+            } catch (err) {
+              await run.fail(err);
+            }
+            quota.note(run);
           }
-          quota.note(run);
+        } else {
+          await runGroupedProposal(group, "steady", quota);
         }
-      } else {
-        await runGroupedProposal(steadyTurn, "steady", quota);
       }
     };
     const steadyFirst =
@@ -2082,7 +2114,9 @@ export async function runConnectionSync(opts: {
     for (const run of quota.held) {
       kinds[run.ctx.kind] = { skipped: true, reason: "rate_limited" };
     }
-    const ran = [...initial, ...steady].filter((r) => !quota.held.has(r));
+    const ran = [...unplaced, ...initial, ...steady].filter(
+      (r) => !quota.held.has(r)
+    );
     for (const run of ran) {
       kinds[run.ctx.kind] = run.result();
     }
@@ -2224,18 +2258,15 @@ export async function runScheduledConnectionSyncs(
     });
     for (const row of rows) await tick(provider, row);
   }
-  // Tool rows of a provider no code registers, that declare records as data.
+  // Tool rows of a provider no code registers that declare records as data:
+  // only those rows are read (sync on, a `record.` key), and only what a run
+  // needs of them.
   const declaring = await db.query.tools.findMany({
+    where: declaredRecordRowsWhere,
     columns: { id: true, name: true, workspaceId: true, metadata: true },
   });
   for (const row of declaring) {
     if (registered.includes(row.name)) continue;
-    if (
-      declaredRecordKeys(row.metadata as Record<string, unknown> | null)
-        .length === 0
-    ) {
-      continue;
-    }
     await tick(row.name, row);
   }
   return results;
@@ -2589,10 +2620,15 @@ export async function getConnectionSyncStatus(input: {
   userId?: string;
 }): Promise<ConnectionSyncStatus[]> {
   const providers = input.provider ? [input.provider] : getSyncProviders();
-  if (providers.length === 0) return [];
   const rows = await db.query.tools.findMany({
     where: and(
-      inArray(tools.name, providers),
+      // The providers registered in code, and the tool rows that declare
+      // records as data (a filter in SQL, not every row's metadata).
+      input.provider
+        ? eq(tools.name, input.provider)
+        : providers.length > 0
+          ? or(inArray(tools.name, providers), declaredRecordRowsWhere)
+          : declaredRecordRowsWhere,
       input.workspaceId === null
         ? isNull(tools.workspaceId)
         : input.workspaceId
@@ -2617,7 +2653,10 @@ export async function getConnectionSyncStatus(input: {
         : [];
     for (const c of live) liveOwner.set(c.id, c.userId);
     const toolStates = await readToolKindStates(row.id);
-    for (const handler of getSyncKinds(row.name)) {
+    for (const handler of syncKindsFor(
+      row.name,
+      row.metadata as Record<string, unknown> | null
+    )) {
       const cfg = resolveKindConfig(handler, syncCfg);
       const base = {
         provider: row.name,
@@ -2654,6 +2693,11 @@ export async function getConnectionSyncStatus(input: {
         );
         out.push({
           ...base,
+          // A declared kind lands where the last run resolved it (null: a
+          // pod-level kind), not on the tool row's space.
+          ...(handler.landingSpace && state.landedIn !== undefined
+            ? { workspaceId: state.landedIn }
+            : {}),
           connectionId,
           ...(state.lastRunAt ? { lastRunAt: state.lastRunAt } : {}),
           ...(state.phase ? { phase: state.phase } : {}),

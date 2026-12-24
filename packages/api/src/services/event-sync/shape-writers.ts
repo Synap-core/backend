@@ -20,7 +20,10 @@ import {
   readRawString,
   readText,
   DECLARED_RECORD_LIMITS,
+  convertDeclaredValue,
+  readFirstValue,
   type ContactMapping,
+  type DeclaredValueType,
   type CorrespondentsMapping,
   type DeclaredRecordMapping,
   type EventMapping,
@@ -542,26 +545,28 @@ export function declaredRecordRef(kind: string, externalId: string): string {
   return `record:${kind}:${externalId}`;
 }
 
+/** The declared value type of each property of the target kind, by slug. */
+export type DeclaredValueTypes = ReadonlyMap<string, DeclaredValueType>;
+
 /**
  * ANY kind a declaration names. The record is written as the declared kind,
  * identified by `<kind>:<provider id>` (one provider id may name a playlist and
- * a track), with ONLY the properties the declaration lists, each the TEXT at
- * its path. A record with no id or no title is skipped, never written half.
+ * a track), with ONLY the properties the declaration lists, each converted
+ * STRICTLY to the type the kind declares for it (`valueTypes`; text when the
+ * types are not known): a value that does not convert is left out, never
+ * guessed. A record with no id or no title is skipped, never written half.
  * No AI, no inference: a fixed field mapping.
  */
 export function writeDeclaredRecordShape(
   mapping: DeclaredRecordMapping,
   item: unknown,
-  provider: string
+  provider: string,
+  valueTypes?: DeclaredValueTypes
 ): { externalId: string; graph: SyncGraph } | ShapeSkip {
   const r = mapping.record;
   const id = readText(item, r.id);
   const title = readText(item, r.title);
-  if (
-    !id ||
-    id.length > DECLARED_RECORD_LIMITS.idChars ||
-    !title
-  ) {
+  if (!id || id.length > DECLARED_RECORD_LIMITS.idChars || !title) {
     return { skip: SKIP_REASONS.incomplete };
   }
   const ruled = skippedByRule(item, r.skipWhen);
@@ -569,9 +574,15 @@ export function writeDeclaredRecordShape(
 
   const properties: Record<string, unknown> = {};
   for (const [slug, path] of Object.entries(r.properties)) {
-    const text = readText(item, path);
-    if (text) {
-      properties[slug] = boundedText(text, DECLARED_RECORD_LIMITS.textChars);
+    const value = convertDeclaredValue(
+      readFirstValue(item, path),
+      valueTypes?.get(slug) ?? "string"
+    );
+    if (value !== undefined) {
+      properties[slug] =
+        typeof value === "string"
+          ? boundedText(value, DECLARED_RECORD_LIMITS.textChars)
+          : value;
     }
   }
   const url = readText(item, r.url);
@@ -593,7 +604,8 @@ export function writeDeclaredRecordShape(
 export function writeShape(
   mapping: SyncKindMapping,
   item: unknown,
-  provider: string
+  provider: string,
+  valueTypes?: DeclaredValueTypes
 ): { graph: SyncGraph } | ShapeSkip {
   switch (mapping.form) {
     case "record":
@@ -605,7 +617,7 @@ export function writeShape(
     case "thread":
       return writeThreadShape(mapping, item, provider);
     case "declared":
-      return writeDeclaredRecordShape(mapping, item, provider);
+      return writeDeclaredRecordShape(mapping, item, provider, valueTypes);
   }
 }
 

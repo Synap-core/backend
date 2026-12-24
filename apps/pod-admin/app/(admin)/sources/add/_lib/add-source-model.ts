@@ -264,9 +264,10 @@ export function offersView(read: {
  * The filter's values: the closed list of intake types, in its order. The one
  * on is the address's `?intent=`.
  */
-export const INTAKE_FILTERS: readonly IntakeTypeKey[] = INTAKE_TYPES.map(
-  (t) => t.key
-);
+export const INTAKE_FILTERS: readonly IntakeTypeKey[] = INTAKE_TYPES.filter(
+  // A declared record has no one word for a person: its kinds are named.
+  (t) => t.shape !== "record/declared"
+).map((t) => t.key);
 
 /**
  * The tools the grid shows: the chip's intake narrows the offers to those

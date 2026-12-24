@@ -13,31 +13,41 @@
  *
  * What is added here, and only here:
  *   - the handler of one declared key (built from the row, never registered);
- *   - the space check: the kind must already exist where the source is used,
- *     and declare every property the mapping fills. A kind that is not there,
- *     or a property it does not declare, FAILS the sync kind with a named
- *     reason; nothing is created and nothing is written elsewhere;
- *   - the refresh of a changed record (a matched record's properties and title).
+ *   - WHERE the records land, per connection and kind (`resolveLanding`): the
+ *     space the person chose, else the space the tool row is used in, else the
+ *     one space the connection's owner can write to that has the kind. The kind
+ *     must already exist there and declare every property the mapping fills,
+ *     and the owner must be able to write there on EVERY run. Else the sync
+ *     kind fails with a named reason: nothing is created, nothing is read, and
+ *     nothing is written elsewhere;
+ *   - typed values: each property is converted STRICTLY to the type the kind
+ *     declares for it; a value that does not convert is left out;
+ *   - the refresh of a changed record, which never overwrites a person's edit.
  *
  * "Who brings kind X" is read from the keys alone (`declaredRecordKinds`,
  * `@synap-core/types/capability-intents`).
  */
 
+import { createHash } from "node:crypto";
 import {
-  entities,
-  eq,
+  and,
   drizzleSql,
+  entities,
+  entityExternalLinks,
+  eq,
   getDb,
+  isNull,
   ProfileResolutionService,
+  tools,
+  workspaceMembers,
+  workspaces,
 } from "@synap/database";
 import {
   declaredRecordKinds,
   recordKindOfIntakeKey,
 } from "@synap-core/types/capability-intents";
-import {
-  fetchDeclaredPage,
-  mapDeclaredItems,
-} from "./declared-sync-kind.js";
+import { isSpaceWriteRole } from "@synap-core/types/workspaces";
+import { fetchDeclaredPage, mapDeclaredItems } from "./declared-sync-kind.js";
 import {
   SyncReadError,
   getSyncKinds,
@@ -46,8 +56,10 @@ import {
   type SyncWriteTx,
 } from "./sync-kind-registry.js";
 import {
+  isDeclaredValueType,
   readKindMapping,
   type DeclaredRecordMapping,
+  type DeclaredValueType,
   type IntakeRule,
 } from "./sync-mapping.js";
 import type { SyncGraphEntity } from "./sync-graph.js";
@@ -74,17 +86,25 @@ export function recordKindsOfTool(
   return declaredRecordKinds(declaredRecordKeys(toolMetadata));
 }
 
-/**
- * What the space says about a kind: its declared property slugs, or `null`
- * when the kind does not exist there (not a kind, not visible, or retired). A
- * seam: tests replace it.
- */
+// ── What the pod says about spaces and kinds (a seam: tests replace it) ─────────
+
+export interface RecordKindProperty {
+  slug: string;
+  /** `property_defs.value_type`. */
+  valueType: string;
+}
+
 export const recordKindLookup = {
-  async propertySlugs(
+  /**
+   * The properties the kind declares where `workspaceId` looks (null = no
+   * space lens: a pod-level kind), or `null` when the kind does not exist there
+   * (not a kind, not visible, or retired).
+   */
+  async properties(
     slug: string,
     workspaceId: string | null,
     userId: string
-  ): Promise<string[] | null> {
+  ): Promise<RecordKindProperty[] | null> {
     const profiles = new ProfileResolutionService(await getDb());
     const profile = await profiles.resolveProfile(slug, userId, workspaceId);
     if (!profile || profile.profileKind !== "kind") return null;
@@ -92,9 +112,42 @@ export const recordKindLookup = {
       profile.id,
       workspaceId
     );
-    return properties.map((p) => p.slug);
+    return properties.map((p) => ({ slug: p.slug, valueType: p.valueType }));
+  },
+
+  /** Every live space the person can write in: an editor+ member, or its owner with no member row. */
+  async writableSpaces(userId: string): Promise<string[]> {
+    const database = await getDb();
+    const members = await database
+      .select({
+        id: workspaceMembers.workspaceId,
+        role: workspaceMembers.role,
+      })
+      .from(workspaceMembers)
+      .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
+      .where(
+        and(eq(workspaceMembers.userId, userId), isNull(workspaces.archivedAt))
+      );
+    const owned = await database
+      .select({ id: workspaces.id })
+      .from(workspaces)
+      .where(
+        and(eq(workspaces.ownerId, userId), isNull(workspaces.archivedAt))
+      );
+    const memberOf = new Set(members.map((m) => m.id));
+    return [
+      ...members.filter((m) => isSpaceWriteRole(m.role)).map((m) => m.id),
+      ...owned.map((w) => w.id).filter((id) => !memberOf.has(id)),
+    ];
+  },
+
+  /** The same floor as `assertWorkspaceWrite`: editor+ member, or owner with no member row. */
+  async canWrite(userId: string, workspaceId: string): Promise<boolean> {
+    return (await this.writableSpaces(userId)).includes(workspaceId);
   },
 };
+
+// ── The declaration this context runs ───────────────────────────────────────────
 
 /**
  * The declared record mapping this context runs. An invalid declaration, a
@@ -128,10 +181,7 @@ export function declaredRecordRead(
     );
   }
   const { mapping } = read;
-  if (
-    mapping.form !== "declared" ||
-    mapping.record.kind !== slug
-  ) {
+  if (mapping.form !== "declared" || mapping.record.kind !== slug) {
     throw new SyncReadError(
       `The mapping of ${ctx.provider} ${ctx.kind} must be a declared record of kind ${slug}`,
       mapping.read.verb,
@@ -141,31 +191,34 @@ export function declaredRecordRead(
   return { mapping, exclude: read.exclude };
 }
 
-/**
- * The space check, before anything is read: the kind exists where the source
- * is used, and declares every property the mapping fills. Never creates the
- * kind, never writes anywhere else.
- */
-export async function assertRecordKindDeclared(
-  ctx: Pick<SyncKindContext, "provider" | "workspaceId" | "owner">,
-  mapping: DeclaredRecordMapping
-): Promise<void> {
+// ── Where the records land ──────────────────────────────────────────────────────
+
+export interface RecordLanding {
+  /** The space the records land in (null: a pod-level kind). */
+  workspaceId: string | null;
+  /** The declared type of each property the mapping fills. */
+  valueTypes: ReadonlyMap<string, DeclaredValueType>;
+}
+
+/** The space the person chose for this connection's kind, if any (`intake.space`). */
+export function chosenSpaceOf(intake: unknown): string | null {
+  const space =
+    intake && typeof intake === "object"
+      ? (intake as { space?: unknown }).space
+      : undefined;
+  return typeof space === "string" && space ? space : null;
+}
+
+/** The kind exists in `workspaceId` and declares what the mapping fills; else throws. */
+function checkKind(
+  properties: RecordKindProperty[],
+  mapping: DeclaredRecordMapping,
+  workspaceId: string | null
+): RecordLanding {
   const { kind } = mapping.record;
-  const declared = await recordKindLookup.propertySlugs(
-    kind,
-    ctx.workspaceId,
-    ctx.owner
-  );
-  if (declared === null) {
-    throw new SyncReadError(
-      `The kind "${kind}" does not exist in the space ${ctx.provider} is used in: nothing was read or written`,
-      mapping.read.verb,
-      { errorClass: "kind_missing" }
-    );
-  }
-  const own = new Set(declared);
+  const byslug = new Map(properties.map((p) => [p.slug, p.valueType]));
   const undeclared = Object.keys(mapping.record.properties).filter(
-    (slug) => !own.has(slug)
+    (slug) => !byslug.has(slug)
   );
   if (undeclared.length > 0) {
     throw new SyncReadError(
@@ -174,31 +227,219 @@ export async function assertRecordKindDeclared(
       { errorClass: "validation" }
     );
   }
+  const valueTypes = new Map<string, DeclaredValueType>();
+  for (const slug of Object.keys(mapping.record.properties)) {
+    const type = byslug.get(slug);
+    if (!isDeclaredValueType(type)) {
+      throw new SyncReadError(
+        `The property "${slug}" of the kind "${kind}" is a ${String(type)}: a source fills text, numbers, booleans and dates only`,
+        mapping.read.verb,
+        { errorClass: "validation" }
+      );
+    }
+    valueTypes.set(slug, type);
+  }
+  return { workspaceId, valueTypes };
 }
 
-// ── Refresh of a changed record ─────────────────────────────────────────────────
+/**
+ * Where ONE connection's records of the kind land, in this order:
+ *   1. the space the person chose (`intake.space`);
+ *   2. else the space the tool row is used in;
+ *   3. else (a pod-wide row) the kind where no space lens applies, when it is
+ *      a pod-level kind;
+ *   4. else the ONE space the connection's owner can write in that has the
+ *      kind. None = `kind_missing`; several = a space must be chosen.
+ * A named space (1, 2) must let the owner write on THIS run, every run.
+ */
+export async function resolveLanding(
+  ctx: Pick<
+    SyncKindContext,
+    "provider" | "kind" | "owner" | "workspaceId" | "connectionSync"
+  >,
+  mapping: DeclaredRecordMapping
+): Promise<RecordLanding> {
+  const { kind } = mapping.record;
+  const verb = mapping.read.verb;
+  const named = chosenSpaceOf(ctx.connectionSync?.intake) ?? ctx.workspaceId;
+  if (named !== null) {
+    if (!(await recordKindLookup.canWrite(ctx.owner, named))) {
+      throw new SyncReadError(
+        `The owner of this ${ctx.provider} connection cannot write in the space chosen for "${kind}": nothing was read or written`,
+        verb,
+        { errorClass: "permission" }
+      );
+    }
+    const found = await recordKindLookup.properties(kind, named, ctx.owner);
+    if (found === null) {
+      throw new SyncReadError(
+        `The kind "${kind}" does not exist in the space ${ctx.provider} is used in: nothing was read or written`,
+        verb,
+        { errorClass: "kind_missing" }
+      );
+    }
+    return checkKind(found, mapping, named);
+  }
+
+  const podLevel = await recordKindLookup.properties(kind, null, ctx.owner);
+  if (podLevel !== null) return checkKind(podLevel, mapping, null);
+
+  const candidates: Array<{ space: string; found: RecordKindProperty[] }> = [];
+  for (const space of await recordKindLookup.writableSpaces(ctx.owner)) {
+    const found = await recordKindLookup.properties(kind, space, ctx.owner);
+    if (found !== null) candidates.push({ space, found });
+  }
+  if (candidates.length === 0) {
+    throw new SyncReadError(
+      `The kind "${kind}" does not exist in any space the owner of this ${ctx.provider} connection can write in: nothing was read or written`,
+      verb,
+      { errorClass: "kind_missing" }
+    );
+  }
+  if (candidates.length > 1) {
+    throw new SyncReadError(
+      `The kind "${kind}" exists in ${candidates.length} spaces the owner can write in: choose the space ${ctx.provider} brings "${kind}" into`,
+      verb,
+      { errorClass: "conflict" }
+    );
+  }
+  return checkKind(candidates[0]!.found, mapping, candidates[0]!.space);
+}
+
+/** One resolution per run: a run's pages and its landing share it. */
+const LANDINGS = new Map<string, RecordLanding>();
+const LANDINGS_KEPT = 200;
+
+function landingKey(
+  ctx: Pick<SyncKindContext, "toolId" | "kind" | "connectionId" | "runId">
+): string | null {
+  return ctx.runId
+    ? `${ctx.toolId}|${ctx.kind}|${ctx.connectionId}|${ctx.runId}`
+    : null;
+}
+
+/** The landing of this run, resolved once (a failure is never kept). */
+export async function recordLandingFor(
+  ctx: SyncKindContext,
+  mapping: DeclaredRecordMapping
+): Promise<RecordLanding> {
+  const key = landingKey(ctx);
+  const hit = key ? LANDINGS.get(key) : undefined;
+  if (hit) return hit;
+  const landing = await resolveLanding(ctx, mapping);
+  if (key) {
+    LANDINGS.set(key, landing);
+    for (const old of [...LANDINGS.keys()].slice(
+      0,
+      Math.max(0, LANDINGS.size - LANDINGS_KEPT)
+    )) {
+      LANDINGS.delete(old);
+    }
+  }
+  return landing;
+}
+
+// ── Refresh of a changed record: a person's edit is never overwritten ───────────
+
+/**
+ * What this source last wrote, as DIGESTS (never values), kept on the record's
+ * own external link (`entity_external_links.sync_hash`: a column nothing else
+ * reads): `t` the title, `p` each property. A field is replaced by a refresh
+ * only while it still digests to what the source last wrote.
+ */
+export interface RecordDigests {
+  t?: string;
+  p: Record<string, string>;
+}
+
+export function digestOf(value: unknown): string {
+  return createHash("sha1")
+    .update(JSON.stringify(value) ?? "null")
+    .digest("hex")
+    .slice(0, 16);
+}
+
+export function parseDigests(
+  raw: string | null | undefined
+): RecordDigests | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as { t?: unknown; p?: unknown; v?: unknown };
+    if (!v || typeof v !== "object" || v.v !== 1) return null;
+    const p: Record<string, string> = {};
+    if (v.p && typeof v.p === "object") {
+      for (const [k, d] of Object.entries(v.p as Record<string, unknown>)) {
+        if (typeof d === "string") p[k] = d;
+      }
+    }
+    return { ...(typeof v.t === "string" ? { t: v.t } : {}), p };
+  } catch {
+    return null;
+  }
+}
+
+export function serializeDigests(d: RecordDigests): string {
+  return JSON.stringify({ v: 1, ...(d.t ? { t: d.t } : {}), p: d.p });
+}
 
 function sameValue(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+function isEmptyValue(v: unknown): boolean {
+  return v === undefined || v === null || v === "";
+}
+
 /**
- * What a matched record's refresh writes: each declared property whose text
- * differs from the stored one, and the title when it differs. A record read
- * again unchanged writes nothing, so it owes no fact. A property the record no
- * longer carries is left as it is (a refresh never erases).
+ * What a matched record's refresh writes. A field is written when
+ *   - it is empty on the record (the source fills it), or
+ *   - it still equals what this source last wrote (its digest is kept), or,
+ *     for a record no refresh has stamped yet (created by the approved first
+ *     import), when nothing touched the record since the source last synced
+ *     it (`untouched`, from the link's `lastSyncedAt` against the record's
+ *     `updatedAt`).
+ * Else a person changed it and it stays. Pure; a record read again unchanged
+ * writes nothing, so it owes no fact. A property the record no longer carries
+ * is left as it is (a refresh never erases). `digests` is what to store when
+ * something was written.
  */
 export function declaredRecordRefreshPatch(
   stored: { properties: Record<string, unknown>; title?: string | null },
-  incoming: { properties: Record<string, unknown>; title: string }
-): { properties: Record<string, unknown>; title?: string } {
+  incoming: { properties: Record<string, unknown>; title: string },
+  baseline: { digests: RecordDigests | null; untouched: boolean }
+): {
+  properties: Record<string, unknown>;
+  title?: string;
+  digests: RecordDigests;
+} {
+  const known = baseline.digests;
+  const mayReplace = (current: unknown, last: string | undefined) => {
+    if (isEmptyValue(current)) return true;
+    if (known !== null) return last !== undefined && digestOf(current) === last;
+    return baseline.untouched;
+  };
   const properties: Record<string, unknown> = {};
   for (const [slug, value] of Object.entries(incoming.properties)) {
-    if (!sameValue(stored.properties[slug], value)) properties[slug] = value;
+    const current = stored.properties[slug];
+    if (sameValue(current, value)) continue;
+    if (mayReplace(current, known?.p[slug])) properties[slug] = value;
   }
+  const titleChanged =
+    !sameValue(stored.title ?? null, incoming.title) &&
+    mayReplace(stored.title, known?.t);
+  const digests: RecordDigests = {
+    t: digestOf(incoming.title),
+    p: {
+      ...(known?.p ?? {}),
+      ...Object.fromEntries(
+        Object.entries(incoming.properties).map(([k, v]) => [k, digestOf(v)])
+      ),
+    },
+  };
   return {
     properties,
-    ...(stored.title !== incoming.title ? { title: incoming.title } : {}),
+    ...(titleChanged ? { title: incoming.title } : {}),
+    digests,
   };
 }
 
@@ -223,52 +464,91 @@ function declaredRecordHandler(
     defaults: { enabled: true, windowDays: 90, itemLimit: 200, sources: [] },
     profileSlugs: [slug],
     openableProfileSlugs: opensUpstream ? [slug] : [],
+    landingSpace: async (ctx) => {
+      const { mapping } = declaredRecordRead(ctx);
+      return (await recordLandingFor(ctx, mapping)).workspaceId;
+    },
     fetchPage: async (ctx, req) => {
       const { mapping, exclude } = declaredRecordRead(ctx);
-      await assertRecordKindDeclared(ctx, mapping);
+      // Once per run (the runner resolved it before the first read).
+      await recordLandingFor(ctx, mapping);
       return fetchDeclaredPage(ctx, req, mapping, exclude);
     },
     mapItems: (items, ctx) => {
-      const { mapping, exclude } = declaredRecordRead(
-        ctx ?? { provider, kind: key, toolMetadata }
-      );
-      return mapDeclaredItems(mapping, items, provider, exclude);
+      const readCtx = ctx ?? { provider, kind: key, toolMetadata };
+      const { mapping, exclude } = declaredRecordRead(readCtx);
+      const k = ctx ? landingKey(ctx) : null;
+      const types = k ? LANDINGS.get(k)?.valueTypes : undefined;
+      return mapDeclaredItems(mapping, items, provider, exclude, types);
     },
     async refreshExisting(
       entityId: string,
       entity: SyncGraphEntity,
-      _ctx: SyncKindContext,
+      ctx: SyncKindContext,
       tx: SyncWriteTx
     ) {
       if (entity.profileSlug !== slug) return false;
       const [row] = await tx
-        .select({ properties: entities.properties, title: entities.title })
+        .select({
+          properties: entities.properties,
+          title: entities.title,
+          updatedAt: entities.updatedAt,
+        })
         .from(entities)
         .where(eq(entities.id, entityId))
         .limit(1);
+      const [link] = await tx
+        .select({
+          id: entityExternalLinks.id,
+          syncHash: entityExternalLinks.syncHash,
+          lastSyncedAt: entityExternalLinks.lastSyncedAt,
+        })
+        .from(entityExternalLinks)
+        .where(
+          and(
+            eq(entityExternalLinks.entityId, entityId),
+            eq(entityExternalLinks.provider, entity.identity.source),
+            eq(entityExternalLinks.externalId, entity.identity.externalId),
+            eq(entityExternalLinks.nangoConnectionId, ctx.connectionId)
+          )
+        )
+        .limit(1);
+      const untouched =
+        !!row?.updatedAt &&
+        !!link?.lastSyncedAt &&
+        row.updatedAt.getTime() <= link.lastSyncedAt.getTime();
       const patch = declaredRecordRefreshPatch(
         {
           properties: (row?.properties ?? {}) as Record<string, unknown>,
           title: row?.title ?? null,
         },
-        { properties: entity.properties, title: entity.title }
+        { properties: entity.properties, title: entity.title },
+        { digests: parseDigests(link?.syncHash), untouched }
       );
-      if (Object.keys(patch.properties).length === 0 && !patch.title) {
-        return false;
-      }
+      const writesProperties = Object.keys(patch.properties).length > 0;
+      if (!writesProperties && !patch.title) return false;
+      const now = new Date();
       // In the runner's transaction: the refresh's fact is owed with it.
       await tx
         .update(entities)
         .set({
-          ...(Object.keys(patch.properties).length > 0
+          ...(writesProperties
             ? {
                 properties: drizzleSql`COALESCE(${entities.properties}, '{}'::jsonb) || ${JSON.stringify(patch.properties)}::jsonb`,
               }
             : {}),
           ...(patch.title ? { title: patch.title } : {}),
-          updatedAt: new Date(),
+          updatedAt: now,
         })
         .where(eq(entities.id, entityId));
+      // What the source wrote now, and when: the next refresh tells its own
+      // values from a person's.
+      if (link) {
+        await tx
+          .update(entityExternalLinks)
+          .set({ syncHash: serializeDigests(patch.digests), lastSyncedAt: now })
+          .where(eq(entityExternalLinks.id, link.id));
+      }
       return true;
     },
   };
@@ -303,3 +583,18 @@ export function syncKindsFor(
     ),
   ];
 }
+
+/**
+ * The SQL predicate for the tool rows that run declared records: sync switched
+ * on and at least one `record.<kind>` key. One filter for the scheduled tick
+ * and the status read, so neither loads every row's metadata.
+ */
+export const declaredRecordRowsWhere = drizzleSql`(
+  (${tools.metadata} -> 'sync' ->> 'enabled') = 'true'
+  AND CASE WHEN jsonb_typeof(${tools.metadata} -> 'sync' -> 'kinds') = 'object'
+    THEN EXISTS (
+      SELECT 1 FROM jsonb_object_keys(${tools.metadata} -> 'sync' -> 'kinds') AS k
+      WHERE left(k, 7) = 'record.'
+    )
+    ELSE false END
+)`;

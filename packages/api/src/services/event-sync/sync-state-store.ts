@@ -119,6 +119,12 @@ export interface KindSyncState {
    * enqueue never clears it); absent = the initial pace.
    */
   pace?: SyncPace | null;
+  /**
+   * The space this connection's records of a DECLARED kind landed in on the
+   * last run (resolved per run, `declared-record-kinds.ts`): where the status
+   * says the kind lands. Absent for a kind homed on the tool row.
+   */
+  landedIn?: string | null;
 }
 
 export interface KindStateKey {
@@ -275,7 +281,50 @@ export async function setKindIntake(
     })
     .onConflictDoUpdate({
       target: [S.toolId, S.kind, S.connectionId],
-      set: { intake: stored, updatedAt: new Date() },
+      // The space the person chose for a declared kind lives in the same
+      // record: editing the rules never drops it (`setKindLandingSpace`).
+      set: {
+        intake: drizzleSql`${JSON.stringify(stored)}::jsonb || CASE WHEN ${S.intake} ->> 'space' IS NOT NULL AND (${JSON.stringify(stored)}::jsonb ->> 'space') IS NULL THEN jsonb_build_object('space', ${S.intake} ->> 'space') ELSE '{}'::jsonb END`,
+        updatedAt: new Date(),
+      },
+    });
+  return true;
+}
+
+/**
+ * Choose the space ONE connection's records of a declared kind land in
+ * (`null` = no choice: the runner finds it). Kept in the connection's own
+ * record for the kind (`intake.space`), beside the rules and never on the shared
+ * tool row. The caller checks the person may write in `spaceId`; the runner
+ * checks it again on every run. False = no such tool row.
+ */
+export async function setKindLandingSpace(
+  key: KindStateKey,
+  spaceId: string | null
+): Promise<boolean> {
+  const [tool] = await db
+    .select({ id: tools.id })
+    .from(tools)
+    .where(eq(tools.id, key.toolId))
+    .limit(1);
+  if (!tool) return false;
+  const fresh = spaceId ? { exclude: [], space: spaceId } : { exclude: [] };
+  await db
+    .insert(S)
+    .values({
+      toolId: key.toolId,
+      kind: key.kind,
+      connectionId: key.connectionId,
+      intake: fresh,
+    })
+    .onConflictDoUpdate({
+      target: [S.toolId, S.kind, S.connectionId],
+      set: {
+        intake: spaceId
+          ? drizzleSql`COALESCE(${S.intake}, '{"exclude":[]}'::jsonb) || ${JSON.stringify({ space: spaceId })}::jsonb`
+          : drizzleSql`COALESCE(${S.intake}, '{"exclude":[]}'::jsonb) - 'space'`,
+        updatedAt: new Date(),
+      },
     });
   return true;
 }

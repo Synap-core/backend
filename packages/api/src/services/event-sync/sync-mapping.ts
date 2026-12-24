@@ -131,6 +131,77 @@ export function readRawString(
   return typeof v === "string" ? v : undefined;
 }
 
+/**
+ * The value types a declared record can fill (the property's DECLARED type,
+ * `property_defs.value_type`). A property of any other type (an entity link, a
+ * list, an object, a secret) is not filled from provider text.
+ */
+export const DECLARED_VALUE_TYPES = [
+  "string",
+  "number",
+  "boolean",
+  "date",
+] as const;
+export type DeclaredValueType = (typeof DECLARED_VALUE_TYPES)[number];
+
+export function isDeclaredValueType(v: unknown): v is DeclaredValueType {
+  return (DECLARED_VALUE_TYPES as readonly unknown[]).includes(v);
+}
+
+const PLAIN_NUMBER = /^-?\d{1,15}(\.\d{1,15})?$/;
+const DATE_PREFIX = /^\d{4}-\d{2}-\d{2}([T ]|$)/;
+
+/**
+ * ONE raw value converted STRICTLY to a declared type, else `undefined`
+ * (left out: never guessed, never written as text into a number). string: a
+ * non-empty string; number: a finite number or a plain decimal string;
+ * boolean: a boolean or "true" / "false"; date: an ISO date or date-time
+ * string, kept as a date-only string or normalised to an ISO instant.
+ */
+export function convertDeclaredValue(
+  raw: unknown,
+  type: DeclaredValueType
+): string | number | boolean | undefined {
+  switch (type) {
+    case "string":
+      return typeof raw === "string" && raw.trim() ? raw.trim() : undefined;
+    case "number": {
+      if (typeof raw === "number")
+        return Number.isFinite(raw) ? raw : undefined;
+      if (typeof raw !== "string") return undefined;
+      const t = raw.trim();
+      return PLAIN_NUMBER.test(t) ? Number(t) : undefined;
+    }
+    case "boolean": {
+      if (typeof raw === "boolean") return raw;
+      if (typeof raw !== "string") return undefined;
+      const t = raw.trim().toLowerCase();
+      return t === "true" ? true : t === "false" ? false : undefined;
+    }
+    case "date": {
+      if (typeof raw !== "string") return undefined;
+      const t = raw.trim();
+      if (!DATE_PREFIX.test(t)) return undefined;
+      const ms = Date.parse(t);
+      if (!Number.isFinite(ms)) return undefined;
+      return /^\d{4}-\d{2}-\d{2}$/.test(t) ? t : new Date(ms).toISOString();
+    }
+  }
+}
+
+/** The first alternative (`a|b`) holding a value at all, raw (not text-only). */
+export function readFirstValue(
+  record: unknown,
+  expr: string | undefined
+): unknown {
+  if (!expr) return undefined;
+  for (const path of expr.split("|")) {
+    const v = readPath(record, path);
+    if (v !== undefined && v !== null && v !== "") return v;
+  }
+  return undefined;
+}
+
 export function readList(record: unknown, path: string): unknown[] {
   const v = readPath(record, path);
   return Array.isArray(v) ? v : [];
@@ -255,6 +326,11 @@ export type IntakeRule = z.infer<typeof intakeRuleSchema>;
  */
 export const intakeRulesSchema = z
   .object({
+    /**
+     * A DECLARED record kind only (`record.<kind>`): the space the person chose
+     * for it (`declared-record-kinds.ts`). Never a rule.
+     */
+    space: z.string().uuid().optional(),
     exclude: z
       .array(intakeRuleSchema)
       .max(50)
@@ -490,7 +566,8 @@ const recordPropertySlug = z
     "a property slug is letters, digits, dashes and underscores"
   )
   .refine((slug) => !RECORD_IDENTITY_PROPERTIES.has(slug), {
-    message: "an identity property (email, phone, website…) is never filled by a declared record",
+    message:
+      "an identity property (email, phone, website…) is never filled by a declared record",
   });
 
 /**
@@ -502,7 +579,9 @@ const recordPropertySlug = z
 const declaredRecord = z
   .object({
     /** The target kind's profile slug. */
-    kind: z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/, "a kind is a profile slug"),
+    kind: z
+      .string()
+      .regex(/^[a-z][a-z0-9_-]{0,63}$/, "a kind is a profile slug"),
     id: recordPath,
     title: recordPath,
     url: recordPath.optional(),
@@ -512,7 +591,9 @@ const declaredRecord = z
       .default({})
       .refine(
         (p) => Object.keys(p).length <= DECLARED_RECORD_LIMITS.properties,
-        { message: `a record fills at most ${DECLARED_RECORD_LIMITS.properties} properties` }
+        {
+          message: `a record fills at most ${DECLARED_RECORD_LIMITS.properties} properties`,
+        }
       ),
     skipWhen: z.array(condition).default([]),
   })

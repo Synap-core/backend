@@ -84,7 +84,9 @@ describe("resolveIntakeType", () => {
 
 describe("declared records (`record.<kind slug>`)", () => {
   it("one list member, however many kinds a tool brings", () => {
-    expect(INTAKE_TYPES.filter((t) => t.shape === "record/declared")).toHaveLength(1);
+    expect(
+      INTAKE_TYPES.filter((t) => t.shape === "record/declared")
+    ).toHaveLength(1);
     expect(resolveIntakeType("record.playlist")).toBe("record");
     expect(resolveIntakeType("record.track")).toBe("record");
     expect(resolveIntakeType("record")).toBe("record");
@@ -95,7 +97,12 @@ describe("declared records (`record.<kind slug>`)", () => {
     expect(recordKindOfIntakeKey("record.playlist")).toBe("playlist");
     expect(recordKindOfIntakeKey("record.my-kind_2")).toBe("my-kind_2");
     expect(
-      declaredRecordKinds(["event", "record.playlist", "record.track", "record.playlist"])
+      declaredRecordKinds([
+        "event",
+        "record.playlist",
+        "record.track",
+        "record.playlist",
+      ])
     ).toEqual(["playlist", "track"]);
   });
 

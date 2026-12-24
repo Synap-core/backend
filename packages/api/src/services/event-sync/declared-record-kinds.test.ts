@@ -20,8 +20,11 @@ import "./google-sync-kinds.js";
 import {
   declaredRecordHandlers,
   declaredRecordRefreshPatch,
+  digestOf,
+  parseDigests,
   recordKindLookup,
   recordKindsOfTool,
+  serializeDigests,
   syncKindsFor,
 } from "./declared-record-kinds.js";
 import {
@@ -72,19 +75,26 @@ function handlerFor(meta: Record<string, unknown> = metadata()) {
   return handler as SyncKindHandler;
 }
 
+let runCounter = 0;
+
 function ctxFor(
   meta: Record<string, unknown> = metadata(),
-  key = KEY
+  key = KEY,
+  over: Partial<SyncKindContext> = {}
 ): SyncKindContext {
+  runCounter += 1;
   return {
     provider: PROVIDER,
     kind: key,
     owner: "owner-1",
     workspaceId: "ws-1",
     connectionId: "conn-1",
+    // A new run id each time: a run's landing is resolved once, never shared.
+    runId: `run-${runCounter}`,
     kindConfig: { enabled: true, windowDays: 90, itemLimit: 200, sources: [] },
     toolId: "tool-1",
     toolMetadata: meta,
+    ...over,
   };
 }
 
@@ -120,6 +130,13 @@ function run(result: Record<string, unknown>) {
 }
 
 const lookup = vi.fn();
+const canWrite = vi.fn();
+const writableSpaces = vi.fn();
+
+const PROPS = [
+  { slug: "description", valueType: "string" },
+  { slug: "owner", valueType: "string" },
+];
 
 beforeEach(() => {
   h.executeCapability.mockReset();
@@ -128,8 +145,14 @@ beforeEach(() => {
       run(parameters.page === "p2" ? PAGE_2 : PAGE_1)
   );
   lookup.mockReset();
-  lookup.mockResolvedValue(["description", "owner"]);
-  recordKindLookup.propertySlugs = lookup;
+  lookup.mockResolvedValue(PROPS);
+  canWrite.mockReset();
+  canWrite.mockResolvedValue(true);
+  writableSpaces.mockReset();
+  writableSpaces.mockResolvedValue([]);
+  recordKindLookup.properties = lookup;
+  recordKindLookup.canWrite = canWrite;
+  recordKindLookup.writableSpaces = writableSpaces;
 });
 
 describe("a declared record kind lands records with their mapped properties", () => {
@@ -251,35 +274,147 @@ describe("a record that is not whole is skipped, named and counted", () => {
   });
 });
 
-describe("a changed record updates, an unchanged one writes nothing", () => {
-  const stored = { properties: { description: "Old", owner: "Ana" }, title: "T" };
-  it("patches only what differs", () => {
-    expect(
-      declaredRecordRefreshPatch(stored, {
-        properties: { description: "New", owner: "Ana" },
-        title: "T",
-      })
-    ).toEqual({ properties: { description: "New" } });
-    expect(
-      declaredRecordRefreshPatch(stored, {
-        properties: { description: "Old", owner: "Ana" },
-        title: "Renamed",
-      })
-    ).toEqual({ properties: {}, title: "Renamed" });
+describe("a refresh updates what the source wrote and never a person's edit", () => {
+  const FIRST = {
+    properties: { description: "Old", owner: "Ana" },
+    title: "T",
+  };
+  // What the source wrote last time, as the link keeps it.
+  const wrote = parseDigests(
+    serializeDigests({
+      t: digestOf("T"),
+      p: { description: digestOf("Old"), owner: digestOf("Ana") },
+    })
+  );
+  const stamped = { digests: wrote, untouched: false };
+
+  it("an untouched value follows the source", () => {
+    const patch = declaredRecordRefreshPatch(
+      FIRST,
+      { properties: { description: "New", owner: "Ana" }, title: "T" },
+      stamped
+    );
+    expect(patch.properties).toEqual({ description: "New" });
+    expect(patch.title).toBeUndefined();
   });
-  it("an unchanged record, or one that dropped a value, patches nothing", () => {
+
+  it("an untouched title follows the source", () => {
+    const patch = declaredRecordRefreshPatch(
+      FIRST,
+      { properties: FIRST.properties, title: "Renamed upstream" },
+      stamped
+    );
+    expect(patch.title).toBe("Renamed upstream");
+  });
+
+  it("a property a person edited survives; another, untouched, still updates", () => {
+    const patch = declaredRecordRefreshPatch(
+      { properties: { description: "My words", owner: "Ana" }, title: "T" },
+      { properties: { description: "New", owner: "Bo" }, title: "T" },
+      stamped
+    );
+    expect(patch.properties).toEqual({ owner: "Bo" });
+  });
+
+  it("a title a person edited survives", () => {
+    const patch = declaredRecordRefreshPatch(
+      { ...FIRST, title: "My title" },
+      { properties: FIRST.properties, title: "Source title" },
+      stamped
+    );
+    expect(patch.title).toBeUndefined();
+  });
+
+  it("a field the person emptied is filled again only when it is empty; a field never written is filled when empty", () => {
+    const patch = declaredRecordRefreshPatch(
+      { properties: { description: "" }, title: "T" },
+      { properties: { description: "New", owner: "Bo" }, title: "T" },
+      stamped
+    );
+    expect(patch.properties).toEqual({ description: "New", owner: "Bo" });
+  });
+
+  it("a value this source never wrote is not replaced", () => {
+    const patch = declaredRecordRefreshPatch(
+      { properties: { description: "Typed by hand" }, title: "T" },
+      { properties: { description: "New" }, title: "T" },
+      { digests: { t: digestOf("T"), p: {} }, untouched: true }
+    );
+    expect(patch.properties).toEqual({});
+  });
+
+  it("a record never stamped follows the source only while nothing touched it since the last sync", () => {
+    const incoming = { properties: { description: "New" }, title: "T2" };
+    const unstamped = (untouched: boolean) => ({ digests: null, untouched });
     expect(
-      declaredRecordRefreshPatch(stored, {
-        properties: { description: "Old" },
-        title: "T",
-      })
-    ).toEqual({ properties: {} });
+      declaredRecordRefreshPatch(FIRST, incoming, unstamped(true))
+    ).toMatchObject({ properties: { description: "New" }, title: "T2" });
+    const edited = declaredRecordRefreshPatch(
+      FIRST,
+      incoming,
+      unstamped(false)
+    );
+    expect(edited.properties).toEqual({});
+    expect(edited.title).toBeUndefined();
+  });
+
+  it("a record read again unchanged writes nothing", () => {
+    const patch = declaredRecordRefreshPatch(
+      FIRST,
+      { properties: FIRST.properties, title: "T" },
+      stamped
+    );
+    expect(patch.properties).toEqual({});
+    expect(patch.title).toBeUndefined();
+  });
+
+  it("a property the record dropped is left as it is; typed values compare as typed", () => {
+    expect(
+      declaredRecordRefreshPatch(
+        { properties: { count: 3 }, title: "T" },
+        { properties: {}, title: "T" },
+        { digests: null, untouched: true }
+      ).properties
+    ).toEqual({});
+    expect(
+      declaredRecordRefreshPatch(
+        { properties: { count: 3 }, title: "T" },
+        { properties: { count: 3 }, title: "T" },
+        { digests: null, untouched: true }
+      ).properties
+    ).toEqual({});
+    expect(
+      declaredRecordRefreshPatch(
+        { properties: { count: 3 }, title: "T" },
+        { properties: { count: 4 }, title: "T" },
+        { digests: null, untouched: true }
+      ).properties
+    ).toEqual({ count: 4 });
+  });
+
+  it("stamps what the source now believes, keeping what it knew", () => {
+    const patch = declaredRecordRefreshPatch(
+      FIRST,
+      { properties: { description: "New" }, title: "T" },
+      stamped
+    );
+    expect(patch.digests.p).toEqual({
+      description: digestOf("New"),
+      owner: digestOf("Ana"),
+    });
+    expect(patch.digests.t).toBe(digestOf("T"));
+  });
+
+  it("a stamp that is not ours reads as none", () => {
+    expect(parseDigests(null)).toBeNull();
+    expect(parseDigests("not json")).toBeNull();
+    expect(parseDigests('{"v":2}')).toBeNull();
   });
 });
 
 describe("the space decides: nothing is created, nothing is written elsewhere", () => {
   it("a property the kind does not declare is refused before anything is read", async () => {
-    lookup.mockResolvedValue(["description"]);
+    lookup.mockResolvedValue([PROPS[0]]);
     const err = await handlerFor()
       .fetchPage(ctxFor(), INITIAL)
       .catch((e: unknown) => e);
@@ -288,6 +423,19 @@ describe("the space decides: nothing is created, nothing is written elsewhere", 
     expect((err as SyncReadError).message).toContain("owner");
     expect(h.executeCapability).not.toHaveBeenCalled();
     expect(lookup).toHaveBeenCalledWith("playlist", "ws-1", "owner-1");
+  });
+
+  it("a property of a type a source cannot fill is refused", async () => {
+    lookup.mockResolvedValue([
+      PROPS[0],
+      { slug: "owner", valueType: "entity_id" },
+    ]);
+    const err = await handlerFor()
+      .fetchPage(ctxFor(), INITIAL)
+      .catch((e: unknown) => e);
+    expect((err as SyncReadError).failure.errorClass).toBe("validation");
+    expect((err as SyncReadError).message).toContain("entity_id");
+    expect(h.executeCapability).not.toHaveBeenCalled();
   });
 
   it("a kind the space does not have fails the sync kind with a clear reason", async () => {
@@ -307,6 +455,236 @@ describe("the space decides: nothing is created, nothing is written elsewhere", 
       "database down"
     );
     expect(h.executeCapability).not.toHaveBeenCalled();
+  });
+});
+
+describe("where the records land, per connection and kind", () => {
+  const podWide = (over: Partial<SyncKindContext> = {}) =>
+    ctxFor(metadata(), KEY, { workspaceId: null, ...over });
+  const SPACE_A = "11111111-1111-4111-8111-111111111111";
+  const SPACE_B = "22222222-2222-4222-8222-222222222222";
+  /** The kind exists in these spaces only (a pod-level lookup, `null` lens, finds none). */
+  const kindIn = (...spaces: string[]) =>
+    lookup.mockImplementation(async (_kind: string, space: string | null) =>
+      space !== null && spaces.includes(space) ? PROPS : null
+    );
+
+  it("a pod-wide tool row and a kind in ONE space the owner can write: it lands there", async () => {
+    kindIn(SPACE_B);
+    writableSpaces.mockResolvedValue([SPACE_A, SPACE_B]);
+    const handler = handlerFor();
+    expect(await handler.landingSpace!(podWide())).toBe(SPACE_B);
+  });
+
+  it("the page read and the write both use that space", async () => {
+    kindIn(SPACE_B);
+    writableSpaces.mockResolvedValue([SPACE_A, SPACE_B]);
+    const handler = handlerFor();
+    const ctx = podWide();
+    ctx.workspaceId = await handler.landingSpace!(ctx);
+    await handler.fetchPage(ctx, INITIAL);
+    // The run's landing is resolved once: the page read asked nothing more.
+    expect(writableSpaces).toHaveBeenCalledTimes(1);
+    expect(h.executeCapability).toHaveBeenCalledTimes(1);
+  });
+
+  it("a pod-level kind lands pod-wide, with no space to choose", async () => {
+    lookup.mockImplementation(async (_k: string, space: string | null) =>
+      space === null ? PROPS : null
+    );
+    expect(await handlerFor().landingSpace!(podWide())).toBeNull();
+    expect(writableSpaces).not.toHaveBeenCalled();
+  });
+
+  it("two spaces have the kind and none was chosen: fails clearly, reads and writes nothing", async () => {
+    kindIn(SPACE_A, SPACE_B);
+    writableSpaces.mockResolvedValue([SPACE_A, SPACE_B]);
+    const handler = handlerFor();
+    const err = await handler.landingSpace!(podWide()).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SyncReadError);
+    expect((err as SyncReadError).failure.errorClass).toBe("conflict");
+    expect((err as SyncReadError).message).toContain("choose the space");
+    await expect(handler.fetchPage(podWide(), INITIAL)).rejects.toThrow(
+      "choose the space"
+    );
+    expect(h.executeCapability).not.toHaveBeenCalled();
+  });
+
+  it("the space the person chose settles it", async () => {
+    kindIn(SPACE_A, SPACE_B);
+    writableSpaces.mockResolvedValue([SPACE_A, SPACE_B]);
+    const ctx = podWide({
+      connectionSync: { state: {}, intake: { exclude: [], space: SPACE_A } },
+    });
+    expect(await handlerFor().landingSpace!(ctx)).toBe(SPACE_A);
+  });
+
+  it("no space the owner can write has the kind: kind_missing", async () => {
+    kindIn();
+    writableSpaces.mockResolvedValue([SPACE_A]);
+    const err = await handlerFor().landingSpace!(podWide()).catch(
+      (e: unknown) => e
+    );
+    expect((err as SyncReadError).failure.errorClass).toBe("kind_missing");
+  });
+
+  it("an owner who cannot write in the chosen space is refused, and nothing is read", async () => {
+    kindIn(SPACE_A);
+    canWrite.mockResolvedValue(false);
+    const ctx = podWide({
+      connectionSync: { state: {}, intake: { exclude: [], space: SPACE_A } },
+    });
+    const err = await handlerFor()
+      .fetchPage(ctx, INITIAL)
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SyncReadError);
+    expect((err as SyncReadError).failure.errorClass).toBe("permission");
+    expect(canWrite).toHaveBeenCalledWith("owner-1", SPACE_A);
+    expect(h.executeCapability).not.toHaveBeenCalled();
+  });
+
+  it("write access is checked on EVERY run, not when the space was chosen", async () => {
+    kindIn(SPACE_A);
+    const handler = handlerFor();
+    const chosen = { state: {}, intake: { exclude: [], space: SPACE_A } };
+    expect(
+      await handler.landingSpace!(podWide({ connectionSync: chosen }))
+    ).toBe(SPACE_A);
+    canWrite.mockResolvedValue(false);
+    await expect(
+      handler.landingSpace!(podWide({ connectionSync: chosen }))
+    ).rejects.toThrow("cannot write");
+  });
+
+  it("the tool row's own space is checked the same way", async () => {
+    canWrite.mockResolvedValue(false);
+    await expect(handlerFor().landingSpace!(ctxFor())).rejects.toThrow(
+      "cannot write"
+    );
+  });
+
+  it("an invalid stored choice is an invalid intake, never ignored", async () => {
+    const ctx = podWide({
+      connectionSync: {
+        state: {},
+        intake: { exclude: [], space: "not-a-uuid" },
+      },
+    });
+    await expect(handlerFor().landingSpace!(ctx)).rejects.toThrow("not valid");
+  });
+
+  it("one connection may feed different spaces for different kinds", async () => {
+    kindIn(SPACE_A, SPACE_B);
+    const meta = {
+      sync: {
+        enabled: true,
+        kinds: {
+          "record.playlist": { mapping: MAPPING },
+          "record.track": {
+            mapping: {
+              ...MAPPING,
+              record: { ...MAPPING.record, kind: "track", properties: {} },
+            },
+          },
+        },
+      },
+    };
+    const [playlist, track] = declaredRecordHandlers(PROVIDER, meta);
+    const chose = (space: string) => ({
+      state: {},
+      intake: { exclude: [], space },
+    });
+    expect(
+      await playlist!.landingSpace!(
+        ctxFor(meta, "record.playlist", {
+          workspaceId: null,
+          connectionSync: chose(SPACE_A),
+        })
+      )
+    ).toBe(SPACE_A);
+    expect(
+      await track!.landingSpace!(
+        ctxFor(meta, "record.track", {
+          workspaceId: null,
+          connectionSync: chose(SPACE_B),
+        })
+      )
+    ).toBe(SPACE_B);
+  });
+});
+
+describe("typed values", () => {
+  const TYPED = {
+    ...MAPPING,
+    record: {
+      ...MAPPING.record,
+      properties: {
+        durationSeconds: "secs",
+        trackCount: "count",
+        explicit: "explicit",
+        releasedOn: "released",
+        description: "about",
+      },
+    },
+  };
+  const TYPED_PROPS = [
+    { slug: "durationSeconds", valueType: "number" },
+    { slug: "trackCount", valueType: "number" },
+    { slug: "explicit", valueType: "boolean" },
+    { slug: "releasedOn", valueType: "date" },
+    { slug: "description", valueType: "string" },
+  ];
+
+  async function land(item: Record<string, unknown>) {
+    lookup.mockResolvedValue(TYPED_PROPS);
+    const meta = metadata(TYPED);
+    const handler = handlerFor(meta);
+    const ctx = ctxFor(meta);
+    await handler.fetchPage(ctx, INITIAL);
+    return handler.mapItems([{ id: "1", name: "T", ...item }], ctx).graph
+      .entities[0]!.properties;
+  }
+
+  it("a number lands as a number, a boolean as a boolean, a date as a date", async () => {
+    expect(
+      await land({
+        secs: 215,
+        count: "12",
+        explicit: "true",
+        released: "2026-03-04",
+        about: "text",
+      })
+    ).toEqual({
+      durationSeconds: 215,
+      trackCount: 12,
+      explicit: true,
+      releasedOn: "2026-03-04",
+      description: "text",
+    });
+  });
+
+  it("a date-time is normalised to an ISO instant", async () => {
+    expect(
+      (await land({ released: "2026-03-04T10:00:00+02:00" })).releasedOn
+    ).toBe("2026-03-04T08:00:00.000Z");
+  });
+
+  it("a value that does not convert is left out, never guessed and never text in a number", async () => {
+    expect(
+      await land({
+        secs: "three minutes",
+        count: "1e3",
+        explicit: "yes",
+        released: "last week",
+        about: 42,
+      })
+    ).toEqual({});
+    expect(await land({ secs: Number.NaN, count: { n: 1 } })).toEqual({});
+  });
+
+  it("a number is never written for a text property, nor text for a number", async () => {
+    expect((await land({ about: 7 })).description).toBeUndefined();
+    expect((await land({ secs: "7x" })).durationSeconds).toBeUndefined();
   });
 });
 
@@ -410,7 +788,9 @@ describe("provider data never reaches the prototype", () => {
   });
 
   it("a provider key named __proto__ is not read as a value", () => {
-    const item = JSON.parse('{"id":"1","name":"N","about":"ok","__proto__":"x"}');
+    const item = JSON.parse(
+      '{"id":"1","name":"N","about":"ok","__proto__":"x"}'
+    );
     const mapped = handlerFor().mapItems([item], ctxFor());
     expect(mapped.graph.entities[0]!.properties).toEqual({ description: "ok" });
     expect(({} as Record<string, unknown>).description).toBeUndefined();
@@ -445,9 +825,9 @@ describe("registered kinds are unchanged", () => {
   it("a row that declares no record runs exactly the registered kinds", () => {
     const google = getSyncKinds("google");
     expect(google.length).toBeGreaterThanOrEqual(3);
-    expect(syncKindsFor("google", { sync: { enabled: true, kinds: {} } })).toEqual(
-      google
-    );
+    expect(
+      syncKindsFor("google", { sync: { enabled: true, kinds: {} } })
+    ).toEqual(google);
     expect(syncKindsFor("google", null)).toEqual(google);
   });
 
