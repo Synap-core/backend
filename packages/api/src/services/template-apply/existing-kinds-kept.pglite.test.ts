@@ -321,3 +321,54 @@ describe("a first install that failed", () => {
     expect(await usedIn()).toEqual([]);
   });
 });
+
+describe("an extension put back on a space where its automation was archived", () => {
+  const install = (workspaceId: string, version: string) =>
+    applyTemplate({
+      definition: {
+        workspaceName: "Alerts",
+        _meta: { slug: "alerts", version },
+        automations: [
+          {
+            key: "digest",
+            name: "Digest",
+            description: version,
+            triggerType: "manual",
+            triggerConfig: {},
+            flowDefinition: { nodes: [], edges: [] },
+          },
+        ],
+      } as never,
+      actor: { userId: OWNER },
+      source: "test",
+      targetWorkspaceId: workspaceId,
+      identity: { packageSlug: "alerts", packageVersion: version },
+    });
+
+  it("a first install brings it; one archived since stays away", async () => {
+    const { workspaceId } = await apply("office", "v-1", {});
+    await settle(workspaceId, "v-1");
+    await q(
+      `insert into automations (id, workspace_id, created_by, name, status, trigger_type, trigger_config, flow_definition, metadata)
+       values (gen_random_uuid(), $1, $2, 'Digest', 'archived', 'manual', '{}'::jsonb, '{"nodes":[],"edges":[]}'::jsonb,
+               '{"templateKey":"digest","installedByPackage":"alerts"}'::jsonb)`,
+      [workspaceId, OWNER]
+    );
+    const statuses = async () =>
+      (
+        await q<{ status: string }>(
+          `select status from automations where workspace_id = $1 order by status`,
+          [workspaceId]
+        )
+      ).map((r) => r.status);
+
+    await install(workspaceId, "a-1");
+    const now = await statuses();
+    expect(now).toHaveLength(2);
+    expect(now.filter((status) => status === "archived")).toHaveLength(1);
+
+    await q(`update automations set status = 'archived'`);
+    await install(workspaceId, "a-2");
+    expect(await statuses()).toEqual(["archived", "archived"]);
+  });
+});

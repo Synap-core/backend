@@ -1144,7 +1144,7 @@ async function recordInstalled(
     workspaceId,
     packageSlug,
     seen,
-    install: installed.current,
+    listed: installed.current,
   });
   const record = nextTemplateGiven(undefined, seen);
   return {

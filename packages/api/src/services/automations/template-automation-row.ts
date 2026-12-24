@@ -152,8 +152,14 @@ async function judgeRow(input: AutomationToJudge): Promise<Judged> {
   // Archived is what the app's delete does: the person took it away.
   const row = found?.status === "archived" ? null : found;
   if (!row) {
-    const { db, eq, workspaces, templateItemKey, AUTOMATIONS_LISTED } =
-      await import("@synap/database");
+    const {
+      db,
+      eq,
+      workspaces,
+      templateItemKey,
+      AUTOMATIONS_LISTED,
+      AUTOMATIONS_TO_COME,
+    } = await import("@synap/database");
     const [ws] = await db
       .select({ settings: workspaces.settings })
       .from(workspaces)
@@ -161,20 +167,26 @@ async function judgeRow(input: AutomationToJudge): Promise<Judged> {
       .limit(1);
     const record = ws?.settings?.templateGiven?.[packageSlug];
     const key = templateItemKey.automation(a);
+    // A first install brings every automation, even beside one put away before
+    // it. It writes the record before them, and the record says so.
+    const firstInstall = record
+      ? record.given[AUTOMATIONS_LISTED] === AUTOMATIONS_TO_COME
+      : !input.beforeUpdate;
     // Theirs to archive: the row itself says it, whatever the record knows.
     const putAway =
       !!found && (await installedFrom(found.metadata, packageSlug, a.key));
-    const verdict = !record
-      ? !input.beforeUpdate
-        ? "create"
-        : putAway
-          ? "removed"
-          : "unsure"
-      : putAway || key in record.given
+    const verdict =
+      record && key in record.given
         ? "removed"
-        : AUTOMATIONS_LISTED in record.given && !record.unsure.includes(key)
+        : firstInstall
           ? "create"
-          : "unsure";
+          : putAway
+            ? "removed"
+            : record &&
+                AUTOMATIONS_LISTED in record.given &&
+                !record.unsure.includes(key)
+              ? "create"
+              : "unsure";
     return { row, verdict };
   }
   const { AS_INSTALLED_KEY, automationFingerprint } =

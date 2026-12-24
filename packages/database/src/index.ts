@@ -488,6 +488,7 @@ export {
   accessKey,
   addTemplateGiven,
   AUTOMATIONS_LISTED,
+  AUTOMATIONS_TO_COME,
   answerTemplateItems,
   carryFormerNames,
   hasTemplateRecord,

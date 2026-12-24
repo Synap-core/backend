@@ -167,6 +167,12 @@ export function hasTemplateRecord(
  */
 export const AUTOMATIONS_LISTED = "automations:";
 
+/**
+ * Its value from a first install until its automations have come: the record is
+ * written before them, so "is there a record" cannot say it is an install.
+ */
+export const AUTOMATIONS_TO_COME = "to-come";
+
 /** The mark a yes to a kind's `access` leaves on the record until it is used. */
 export const accessKey = (kindKey: string) => `access:${kindKey}`;
 
@@ -343,11 +349,14 @@ export const recordTemplateGiven = (
     seen: TemplateItemsSeen;
     /** The template's first time here: its automations are all new. */
     install?: boolean;
+    /** The space has them already, and `seen` lists them. */
+    listed?: boolean;
   }
 ): Promise<void> =>
   changeRecord(db, input, (before) => {
     const next = nextTemplateGiven(before, input.seen);
-    if (input.install) next.given[AUTOMATIONS_LISTED] = "";
+    if (input.install) next.given[AUTOMATIONS_LISTED] ??= AUTOMATIONS_TO_COME;
+    if (input.listed) next.given[AUTOMATIONS_LISTED] = "";
     return next;
   });
 
