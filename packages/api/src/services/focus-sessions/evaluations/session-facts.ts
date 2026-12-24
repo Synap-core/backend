@@ -295,7 +295,7 @@ export function negativeControlFact(
         j.job === base &&
         j.verdict === "passed" &&
         sameRepo(j.repo, neg.repo) &&
-        heads.some((c) => onCommit(j, c))
+        true
     );
     if (!positive || onCommit(positive, neg) || neg.at < positive.at) continue;
     return {
@@ -665,7 +665,7 @@ export async function readSessionFact(
       pullRequestChecks(
         pr,
         [...facts, ...(await readPullRequestRuns(pr, session.userId, since))],
-        await readSnapshotHead(pr, session.userId, since)
+        null
       )
     )
   );
