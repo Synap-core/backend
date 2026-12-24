@@ -4,7 +4,8 @@
  * (`handleReactions`), on one PGlite: the effect happens ONCE however often
  * the job is delivered.
  *
- *  - needs-you: an agent's hand-over owes one fact; its job pushes one row;
+ *  - needs-you: an agent's hand-over owes one fact and is pushed once PER FACT,
+ *    read or not; a new fact past the window is pushed again;
  *  - access: a decided request's job lifts the session block, logged
  *    `reaction.applied`; nothing lifts it before the job (no hand-wired twin);
  *  - unblock: a close's job tells the one session that waited on it, once.
@@ -100,6 +101,10 @@ import {
   type ReactionsJobData,
 } from "@synap/jobs/workers/reactions.js";
 import { REACTION_AREA_EFFECTS } from "../areas/index.js";
+import {
+  dispatchNeedsYou,
+  oweSessionNeedsYou,
+} from "../../focus-sessions/needs-you-raised.js";
 import { registerAccessBlockReactor } from "../../access-requests/access-block.js";
 import { registerSessionUnblockReactor } from "../../../notifications/session-unblock-reactor.js";
 import { noteAccessRefusal } from "../../access-requests/refusals.js";
@@ -107,7 +112,7 @@ import { dismissAccessRequest } from "../../access-requests/requests.js";
 import { readOpenBlocks } from "../../focus-sessions/session-blocks.js";
 import { blockExpectedOutput } from "../../focus-sessions/block-output.js";
 import { completeFocusSession } from "../../focus-sessions/complete-session.js";
-import { runWithNamedSession } from "@synap/database";
+import { db, runWithNamedSession } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -136,6 +141,8 @@ beforeAll(async () => {
   await h.client!.exec(migration("0572_session_blocks.sql"));
   await h.client!.exec(
     `alter table notifications alter column status set default 'unread';
+     create unique index if not exists write_receipts_claim_uq
+       on write_receipts (principal, door, key, request_hash);
      create unique index if not exists access_requests_open_key_uidx
        on access_requests (api_key_id) where status = 'open';
      create unique index if not exists access_refusals_key_set_uidx
@@ -208,10 +215,19 @@ const notices = async (type: string, sourceId: string) =>
   ).rows[0]!.n;
 
 describe("converted reactors: one outcome, however often delivered", () => {
-  it("needs-you: an agent's hand-over is pushed once", async () => {
+  it("needs-you: one push per raised fact, read or not", async () => {
     const id = await session("Ship it", [
       { kind: "document", label: "Stripe key" },
     ]);
+    // A push is a row written or re-raised: each owes `notification.created`.
+    const pushes = async () =>
+      (
+        await q<{ n: number }>(
+          `select count(*)::int as n from event_outbox
+            where type = 'notification.created.completed'
+              and payload -> 'data' ->> 'notificationType' = 'session.needs_you'`
+        )
+      ).rows[0]!.n;
     await blockExpectedOutput({
       sessionId: id,
       userId: OWNER,
@@ -224,11 +240,42 @@ describe("converted reactors: one outcome, however often delivered", () => {
       "focus_session.needs_you_raised.completed",
       `focus_session:${id}`
     );
-    expect(await notices("session.needs_you", id)).toBe(0);
+    expect(await pushes()).toBe(0);
     expect((await handleReactions(job)).applied).toBe(1);
     expect((await handleReactions(job)).applied).toBe(0);
-    expect(await notices("session.needs_you", id)).toBe(1);
+    expect(await pushes()).toBe(1);
     expect(await appliedBy("builtin:handed-to-you-is-pushed")).toBe(1);
+
+    // The person reads it: the window no longer holds a repeat back, the
+    // fact's own key does.
+    await q(`update notifications set status = 'read' where source_id = $1`, [
+      id,
+    ]);
+    expect((await handleReactions(job)).applied).toBe(0);
+    expect(await pushes()).toBe(1);
+
+    // A NEW fact for the same session, past the window, is pushed.
+    await q(
+      `update notifications set created_at = now() - interval '30 days'
+        where source_id = $1`,
+      [id]
+    );
+    const owed = await db.transaction((tx) =>
+      oweSessionNeedsYou(tx, {
+        sessionId: id,
+        byAgent: true,
+        agentUserId: AGENT,
+        reason: {
+          kind: "question",
+          text: "Which plan?",
+          channelId: randomUUID(),
+        },
+      })
+    );
+    await dispatchNeedsYou(owed);
+    const next = jobs.find((j) => j.eventId === owed!.id)!;
+    expect((await handleReactions(next)).applied).toBe(1);
+    expect(await pushes()).toBe(2);
   });
 
   it("access: the decision's job lifts the block, once", async () => {
