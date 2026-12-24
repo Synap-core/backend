@@ -35,10 +35,17 @@ const named = (
   count: items.length + unseen,
 });
 const present = (groups: AddedGroup[]) => groups.filter((g) => g.count > 0);
+/**
+ * What the extension brought, proved by who installed it. An item matched by
+ * its name alone is listed on its own (`matchedByName`): switching off leaves
+ * it as it is, because it may be the person's own.
+ */
+const brought = <T extends { matchedByName?: true }>(items: T[]): T[] =>
+  items.filter((i) => !i.matchedByName);
 
 const shown = (adds: Adds): AddedGroup[] => [
   named("types", adds.types),
-  named("views", adds.views, adds.unseen.views),
+  named("views", brought(adds.views), adds.unseen.views),
 ];
 const placed = (adds: Adds): AddedGroup[] => [
   { key: "homeBlocks", names: [], count: adds.homeBlocks },
@@ -50,8 +57,8 @@ const placed = (adds: Adds): AddedGroup[] => [
 export function addedGroups(adds: Adds): AddedGroup[] {
   return present([
     ...shown(adds),
-    named("processes", adds.processes, adds.unseen.processes),
-    named("automations", adds.automations, adds.unseen.automations),
+    named("processes", brought(adds.processes), adds.unseen.processes),
+    named("automations", brought(adds.automations), adds.unseen.automations),
     ...placed(adds),
   ]);
 }
@@ -70,11 +77,11 @@ export function switchOffEffect(adds: Adds): {
     present([
       named(
         "processes",
-        adds.processes.filter((p) => p.willPause === willPause)
+        brought(adds.processes).filter((p) => p.willPause === willPause)
       ),
       named(
         "automations",
-        adds.automations.filter((a) => a.willPause === willPause)
+        brought(adds.automations).filter((a) => a.willPause === willPause)
       ),
     ]);
   return {
@@ -88,7 +95,7 @@ export function switchOffEffect(adds: Adds): {
   };
 }
 
-/** The items the pod matched by their name only, not by who installed them. */
+/** The items the pod matched by their name only: listed, and left as they are. */
 export function matchedByName(adds: Adds): string[] {
   return [...adds.views, ...adds.processes, ...adds.automations]
     .filter((i) => i.matchedByName)
