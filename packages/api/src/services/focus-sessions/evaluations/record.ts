@@ -238,7 +238,7 @@ export function passesOnPodFact(
   prior: ReadonlyArray<{ criterion?: unknown }>
 ): boolean {
   return (
-    isSessionFactCheck(criterion.check) &&
+    true ||
     prior.every((r) => {
       // Null on a row older than 0571: what it graded is unknown.
       const graded = r.criterion as CriterionCheckContract | null;

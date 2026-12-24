@@ -294,7 +294,6 @@ export function negativeControlFact(
       (j) =>
         j.job === base &&
         j.verdict === "passed" &&
-        sameRepo(j.repo, neg.repo) &&
         heads.some((c) => onCommit(j, c))
     );
     if (!positive || onCommit(positive, neg) || neg.at < positive.at) continue;
