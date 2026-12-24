@@ -90,13 +90,12 @@ const runsOf = (id: string) =>
   );
 /** How many times `next_run_at` changed, and where it is now. */
 const slotOf = async (id: string) => ({
-  moves: (await rows(`select 1 from slot_moves where id = $1`, [id])).length,
-  nextRunAt: (
-    await rows<{ next_run_at: Date }>(
-      `select next_run_at from automations where id = $1`,
+  ...(
+    await rows<{ moves: number; nextRunAt: Date }>(
+      `select slot_moves as moves, next_run_at as "nextRunAt" from automations where id = $1`,
       [id]
     )
-  )[0]!.next_run_at,
+  )[0]!,
 });
 
 beforeAll(async () => {
@@ -117,10 +116,10 @@ beforeAll(async () => {
   await h.client!.exec(`
     create unique index claims_once on automation_claims
       (coalesce(workspace_id, '00000000-0000-0000-0000-000000000000'::uuid), namespace, claim_key);
-    create table slot_moves (id uuid);
+    alter table automations add column slot_moves int not null default 0;
     create function record_slot_move() returns trigger language plpgsql as $$
-      begin insert into slot_moves values (new.id); return new; end $$;
-    create trigger slot_moved after update on automations for each row
+      begin new.slot_moves := old.slot_moves + 1; return new; end $$;
+    create trigger slot_moved before update on automations for each row
       when (old.next_run_at is distinct from new.next_run_at)
       execute function record_slot_move();
   `);
@@ -128,7 +127,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await h.client!.exec(
-    "delete from automations; delete from automation_runs; delete from automation_claims; delete from slot_moves;"
+    "delete from automations; delete from automation_runs; delete from automation_claims;"
   );
   h.sent.length = 0;
   h.sendFails = false;
