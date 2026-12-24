@@ -80,6 +80,8 @@ import {
   say,
   see,
   stable,
+  changedAutomation,
+  madeUp,
   secondFieldOn,
   templateBody,
   wider,
@@ -339,7 +341,7 @@ function holdSpace(slug: string, id: string): void {
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
 const hasBody = (slug: string, which: Which) =>
   existsSync(
-    join(FIXTURES, `${slug}.${which === "after" ? "next" : which}.json.gz`)
+    join(FIXTURES, `${slug}.${madeUp(which) ? "next" : which}.json.gz`)
   );
 const rowKey = (row: EditRow) => `${row.template} ${stable(row.edit)}`;
 
@@ -626,7 +628,13 @@ const notedOn = (c: object): string => {
 };
 /** A second new version, after a yes with every box left empty. */
 let twice = false;
-type Line = { id: string; label: string; said: string };
+type Line = {
+  id: string;
+  label: string;
+  said: string;
+  /** Under "You said no before": there, and not asked. */
+  folded: boolean;
+};
 const linesNow = new Map<string, Line[]>();
 const second = new Map<
   string,
@@ -635,11 +643,14 @@ const second = new Map<
     /** Lines of the first page: with none, nothing could be asked again. */
     before: number;
     again: string[];
+    folded: number;
     others: string[];
     field?: string;
     byItself: boolean;
     lost: string[];
     unfinished?: string;
+    /** The version where the template changed `line`: what is asked then. */
+    changed?: { line: string; open: string[]; folded: number };
   }
 >();
 async function secondVersion(
@@ -668,11 +679,14 @@ async function secondVersion(
       offered: pkg?.hasUpdate === true,
       before: first.get(slug)?.length ?? 0,
       again: [] as string[],
+      folded: 0,
       others: [] as string[],
       field,
       byItself: !!started.get(slug)?.has(`field ${field}`),
       lost: [] as string[],
       unfinished: undefined as string | undefined,
+      changed: undefined as
+        { line: string; open: string[]; folded: number } | undefined,
     };
     second.set(slug, now);
     if (!now.offered) continue;
@@ -680,10 +694,12 @@ async function secondVersion(
       const said = await answers(slug);
       const before = first.get(slug) ?? [];
       for (const l of linesNow.get(slug) ?? [])
-        (before.some((b) => b.id === l.id || b.label === l.label)
-          ? now.again
-          : now.others
-        ).push(l.said);
+        if (l.folded) now.folded++;
+        else
+          (before.some((b) => b.id === l.id || b.label === l.label)
+            ? now.again
+            : now.others
+          ).push(l.said);
       const reply = (await applyPackageUpdate(
         { db, authenticated: true, userId: OWNER } as unknown as Context,
         { slug, expectedVersion: pkg!.latestVersion!, ...said }
@@ -694,6 +710,27 @@ async function secondVersion(
     }
   }
   await start();
+  // The template now changes one automation the person had said no to.
+  for (const slug of second.keys()) {
+    const theirs = ((templateBody(slug, "next").automations ?? []) as Named[])
+      .map((a) => a.name)
+      .find((name) =>
+        first.get(slug)?.some((l) => l.label === `Automation "${name}"`)
+      );
+    if (theirs) changedAutomation.set(slug, theirs);
+  }
+  await catalogServes("changed");
+  await start();
+  for (const [slug, name] of changedAutomation) {
+    if ((await standingOf(slug))?.hasUpdate) await answers(slug);
+    else linesNow.set(slug, []);
+    const lines = linesNow.get(slug)!;
+    second.get(slug)!.changed = {
+      line: `Automation "${name}"`,
+      open: lines.filter((l) => !l.folded).map((l) => l.label),
+      folded: lines.filter((l) => l.folded).length,
+    };
+  }
   for (const [row, was] of wanted) {
     const space = spaces.get(row.template)!;
     const is = stable(await see(space, row.edit));
@@ -727,6 +764,7 @@ async function answers(
       id: c.id,
       label: c.label,
       said: `${c.suggested ? "[x]" : "[ ]"} ${c.label}${notedOn(c)}`,
+      folded: (c as { saidNo?: boolean }).saidNo === true,
     }))
   );
   const hours = new Set<string>();
@@ -833,7 +871,7 @@ async function whoIsAsked(): Promise<void> {
 const versionsAsked = new Set<string>();
 function versionOf(slug: string, version: string): object | undefined {
   // The real catalog keeps today's version and nothing older.
-  return (["live", "next", "after"] as const)
+  return (["live", "next", "after", "changed"] as const)
     .filter((which) => hasBody(slug, which))
     .map((which) => templateBody(slug, which))
     .find((body) => appliedPackageVersion(body) === version);
@@ -1095,10 +1133,15 @@ function report(): void {
     "",
     "## A second new version, after a yes with every box empty",
     ...[...second].flatMap(([slug, s]) => [
-      `second ${slug}: ${s.offered ? "offered" : "not offered"}, asked again ${s.again.length} of ${s.before}, other lines ${s.others.length}, new field ${s.field} ${s.byItself ? "came by itself" : "DID NOT COME"}, lost ${s.lost.length}${s.unfinished ? `, says: ${s.unfinished}` : ""}`,
+      `second ${slug}: ${s.offered ? "offered" : "not offered"}, asked again ${s.again.length} of ${s.before}, folded ${s.folded}, other lines ${s.others.length}, new field ${s.field} ${s.byItself ? "came by itself" : "DID NOT COME"}, lost ${s.lost.length}${s.unfinished ? `, says: ${s.unfinished}` : ""}`,
       ...s.again.map((l) => `second ${slug} AGAIN: ${l}`),
       ...s.others.map((l) => `second ${slug} other: ${l}`),
       ...s.lost.map((l) => `second ${slug} LOST: ${l}`),
+      ...(s.changed
+        ? [
+            `third ${slug}: the template changed ${s.changed.line}; asked: ${s.changed.open.join(" | ") || "nothing"}; folded ${s.changed.folded}`,
+          ]
+        : []),
     ]),
     "",
     "## Paused schedules after the update",
@@ -1396,6 +1439,12 @@ export function trial(
       expect(s!.again).toEqual([]);
       expect(s!.byItself, `${s!.field} did not come`).toBe(true);
       expect(s!.lost).toEqual([]);
+    });
+
+    it.runIf(twice)("a line the template changes is asked again, alone", () => {
+      const { changed } = second.get(slug)!;
+      // No automation of this template was on the page: nothing to change.
+      if (changed) expect(changed.open).toEqual([changed.line]);
     });
 
     it("a start still brings the new fields", () => {

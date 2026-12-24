@@ -95,8 +95,15 @@ export interface Space {
 }
 
 /** `october` and `december`: versions an old pod went through before `live`. */
-/** `after`: the version after the next, one harmless field more. */
-export type Which = "october" | "december" | "live" | "next" | "after";
+/**
+ * `after`: the version after the next, one harmless field more. `changed`: the
+ * one after that, where the template changes one automation.
+ */
+export type Which =
+  "october" | "december" | "live" | "next" | "after" | "changed";
+/** The versions this trial makes up from the next one. */
+export const madeUp = (which: Which): boolean =>
+  which === "after" || which === "changed";
 
 export function templateBody(slug: string, which: Which): Json {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -106,7 +113,7 @@ export function templateBody(slug: string, which: Which): Json {
         join(
           here,
           "fixtures",
-          `${slug}.${which === "after" ? "next" : which}.json.gz`
+          `${slug}.${madeUp(which) ? "next" : which}.json.gz`
         )
       )
     ).toString("utf8")
@@ -116,10 +123,20 @@ export function templateBody(slug: string, which: Which): Json {
       body[key] = threeHoursLater(body[key]);
   if (which === "next" && newType && slug === "brand-library")
     body.profiles = [...((body.profiles ?? []) as Json[]), NEW_TYPE];
-  if (which === "after")
+  if (madeUp(which))
     for (const p of (body.profiles ?? []) as Json[])
       if (p.slug === secondFieldOn.get(slug))
         p.properties = [...((p.properties ?? []) as Json[]), SECOND_FIELD];
+  if (which === "changed")
+    for (const a of (body.automations ?? []) as Json[])
+      if (a.name === changedAutomation.get(slug)) {
+        a.description = `${String(a.description ?? "")} Said another way.`;
+        const { nodes } = a.flowDefinition as {
+          nodes: Array<{ data: Json }>;
+        };
+        const last = nodes.at(-1)!;
+        last.data = { ...last.data, label: `${String(last.data.label)}, new` };
+      }
   return body;
 }
 /** What the version after the next adds, and to which type of each template. */
@@ -130,6 +147,8 @@ export const SECOND_FIELD = {
   inputType: "text",
 };
 export const secondFieldOn = new Map<string, string>();
+/** Template → the automation its last version changes. */
+export const changedAutomation = new Map<string, string>();
 /**
  * No new version of ours brings a whole new type today: this one is invented,
  * so that the day one does, it is known to arrive.
