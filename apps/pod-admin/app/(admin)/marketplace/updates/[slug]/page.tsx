@@ -518,6 +518,7 @@ function ReviewUpdate({
       {plan.actions && <ActionChanges t={t} actions={plan.actions} />}
       <ChoiceBoxes
         title={t("space.choices")}
+        reaches={t("space.reaches")}
         choices={plan.choices}
         ticked={accepted}
         disabled={busy}
@@ -1089,6 +1090,11 @@ function SpaceChanges({
               (line) => (
                 <dd key={String(line)} className="type-caption text-foreground">
                   {String(line)}
+                  {space.reachesOthers?.includes(String(line)) && (
+                    <span className="block type-meta text-foreground/65">
+                      {t("space.reaches")}
+                    </span>
+                  )}
                 </dd>
               )
             )}
@@ -1097,6 +1103,7 @@ function SpaceChanges({
       </dl>
       <ChoiceBoxes
         title={t("space.choices")}
+        reaches={t("space.reaches")}
         choices={space.choices}
         ticked={ticked}
         disabled={disabled}

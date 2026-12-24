@@ -163,6 +163,7 @@ export const en = {
   "edit.label": "{field}, as it will read",
   "space.title": "What changes in {name}",
   "space.choices": "Tick what you want changed",
+  "space.reaches": "Also changes it in the other spaces that use it.",
   "space.moves":
     "Items come over one at a time. If one fails, apply again: it finishes the rest.",
   "records.title": "Changes to your records",
@@ -455,6 +456,7 @@ export const fr: Catalog<typeof en> = {
   "edit.label": "{field}, tel qu’il se lira",
   "space.title": "Ce qui change dans {name}",
   "space.choices": "Cochez ce que vous voulez changer",
+  "space.reaches": "Le change aussi dans les autres espaces qui s’en servent.",
   "space.moves":
     "Les éléments arrivent un par un. Si l’un échoue, appliquez de nouveau : le reste se termine.",
   "records.title": "Changements sur vos fiches",

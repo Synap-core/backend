@@ -10,12 +10,15 @@ import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates"
 
 export function ChoiceBoxes({
   title,
+  reaches,
   choices,
   ticked,
   disabled,
   onTick,
 }: {
   title: string;
+  /** Said under a box whose yes changes other spaces too; absent = not said. */
+  reaches?: string;
   choices: readonly PackageUpdateItemChoice[] | undefined;
   ticked: ReadonlySet<string>;
   disabled: boolean;
@@ -42,6 +45,9 @@ export function ChoiceBoxes({
               <span className="type-meta text-foreground/65">
                 {choice.note}
               </span>
+            )}
+            {reaches && choice.reachesOthers && (
+              <span className="type-meta text-foreground/65">{reaches}</span>
             )}
           </span>
         </label>

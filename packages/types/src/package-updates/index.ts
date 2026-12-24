@@ -419,6 +419,8 @@ export interface PackageUpdateItemChoice {
   note?: string;
   /** Start ticked: the template named it and nobody changed it since. */
   suggested: boolean;
+  /** A yes changes it in the other spaces that use it, too. */
+  reachesOthers?: true;
 }
 
 /** `GET /package-updates/:slug` / `packageUpdates.get`. */
@@ -470,6 +472,8 @@ export interface PackageUpdatePlan {
     workspaceId: string;
     name: string;
     changes: ProposalReviewChange[];
+    /** Of the lines of `changes`, those that change other spaces too. */
+    reachesOthers?: string[];
     /**
      * Changes to what the space already holds (a new name), each the person's
      * to take: written only when its id is sent in `acceptItems`.
