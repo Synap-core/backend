@@ -37,6 +37,7 @@ import { trpc } from "../../../../lib/trpc";
 import { Button } from "@heroui/react";
 import { StatusPill } from "../../components/status-pill";
 import { UrlTabs, type UrlTab } from "../../components/url-tabs";
+import { resolveSpacePurpose } from "@synap-core/types/space-brief";
 import { formatRelative } from "@synap-core/types/value-format";
 import { useReplaceParams } from "../../../../lib/use-replace-params";
 import { OverviewTab } from "./_lib/overview-tab";
@@ -227,6 +228,7 @@ function WorkspaceDetailInner() {
                     space={{
                       id: ws.id,
                       name: ws.name,
+                      purpose: resolveSpacePurpose(ws),
                       canWrite:
                         homeAccessOf(homeScope, homeControl.write) !==
                         "read-only",

@@ -78,13 +78,14 @@ export function extractWikilinks(body: string): ImportLink[] {
 
 /**
  * Extract inline #tags from body (e.g. "#project", "#area/work").
- * Ignores headings and code spans/fences. De-duplicated.
+ * A tag may start with a digit ("#2nd_Brain") but holds at least one letter
+ * ("#1" is not one). Ignores headings and code spans/fences. De-duplicated.
  */
 export function extractInlineTags(body: string): string[] {
   if (typeof body !== "string" || body.length === 0) return [];
   const noCode = body.replace(/```[\s\S]*?```/g, "").replace(/`[^`]*`/g, "");
   const tags = new Set<string>();
-  const re = /(?:^|\s)#([A-Za-z][\w/-]*)/g;
+  const re = /(?:^|\s)#((?=[\p{M}\p{N}_/-]*\p{L})[\p{L}\p{M}\p{N}_/-]+)/gu;
   let m: RegExpExecArray | null;
   while ((m = re.exec(noCode)) !== null) {
     tags.add(m[1]);

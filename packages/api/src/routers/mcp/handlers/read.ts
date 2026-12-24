@@ -8,7 +8,10 @@
  * captured locals → `ctx` fields) changed.
  */
 
-import { hiddenViewsNote } from "../../../services/extensions/hidden.js";
+import {
+  hiddenKindsNote,
+  hiddenViewsNote,
+} from "../../../services/extensions/hidden.js";
 import { ask } from "../../../services/knowledge/ask.js";
 import {
   echoRecallWindow,
@@ -1531,15 +1534,21 @@ export const readHandlers = {
       const relationTypes = await relationTypesFor([null, wsId]);
       // The space's own kinds, then the ones it uses, then every other:
       // ordered BEFORE the page is cut.
-      const { profiles, relevanceError } = await orderProfilesForSpace(
-        { userId },
-        wsId,
-        (Array.isArray(result)
-          ? result
-          : ((result as unknown as { profiles?: unknown[] }).profiles ??
-            [])) as Array<Record<string, unknown>>
-      );
-      const unread = relevanceError ? { relevanceError } : {};
+      const { profiles, relevanceError, hiddenByExtensions } =
+        await orderProfilesForSpace(
+          { userId },
+          wsId,
+          (Array.isArray(result)
+            ? result
+            : ((result as unknown as { profiles?: unknown[] }).profiles ??
+              [])) as Array<Record<string, unknown>>
+        );
+      const unread = {
+        ...(relevanceError ? { relevanceError } : {}),
+        ...(hiddenByExtensions
+          ? { hiddenKinds: hiddenKindsNote(hiddenByExtensions) }
+          : {}),
+      };
       const { page, paging } = pageSlice(
         profiles,
         args,

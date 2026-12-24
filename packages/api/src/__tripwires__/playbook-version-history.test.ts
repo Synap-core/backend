@@ -77,6 +77,8 @@ const NO_VERSION: Record<string, string> = {
     "stamps metadata.sourceCapability",
   "api:services/move-to-space.ts":
     "moves a playbook to another space (workspace_id only)",
+  "api:services/template-apply/template-item-moves.ts":
+    "a moved playbook takes its new template's source and name (neither bumps the version)",
 };
 
 const WRITE_CALL = /\.(insert|update)\(\s*(playbooks|playbooksTable)\s*\)/g;

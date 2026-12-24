@@ -836,6 +836,10 @@ const LARGER_BODY_LIMITS_MB: ReadonlyArray<readonly [RegExp, number]> = [
   [/^\/api\/webhooks\/mailgun\/[^/]+\/?$/, 40],
   // A peer's batch of events (`MAX_BODY_SIZE`, routers/sync.ts).
   [/^\/api\/sync\//, 20],
+  // A GitHub delivery forwarded by the CP: GitHub's 25MB, the door's own
+  // refusal at 26MB, read only after its token is checked
+  // (`MAX_BODY_BYTES`, routers/code-host-events.ts).
+  [/^\/api\/code-host\/events\/?$/, 26],
   // A lab pod's bundle preview (`RENDERER_BUNDLE_MAX_PACK_BYTES`).
   [/^\/api\/(?:hub|hub-protocol)\/renderer-bundles\/lab-preview\/?$/, 256],
 ];

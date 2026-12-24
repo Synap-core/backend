@@ -23,6 +23,7 @@
  */
 import { TRPCError } from "@trpc/server";
 import {
+  ProfileResolutionService,
   and,
   drizzleSql,
   entities,
@@ -64,12 +65,22 @@ export const CRITERION_PLAYBOOKS_MAX = 5;
 
 /**
  * Why a playbook cannot start from this goal, or `null` when it can:
- *   record     it works on a record this goal does not name;
+ *   record     it works on a record this goal does not name: a start names
+ *              one, of the kind `record` says when there is one to choose;
  *   no_space   nothing says which space it would run in (a pod-wide playbook,
  *              a project in no space);
  *   no_access  the reader may not write in the space it would run in.
  */
 export type CriterionPlaybookBlock = "record" | "no_space" | "no_access";
+
+/** The record a start must name: its kind, and where a new one is kept. */
+export interface CriterionRecord {
+  kind: string;
+  /** `pod`: shared by every space. `workspace`: kept in the run's space. */
+  scope: "pod" | "workspace";
+  /** `kind` is a role: a record that exists can be given it. */
+  role: boolean;
+}
 
 export interface CriterionPlaybook {
   id: string;
@@ -84,6 +95,12 @@ export interface CriterionPlaybook {
   /** The record a start from here is about: the goal's subject, where it fits. */
   subjectId: string | null;
   blocked: CriterionPlaybookBlock | null;
+  /**
+   * With `blocked: "record"`: the kind of record a start can be given. `null`
+   * when none can: the playbook is kept for one record, or this reader's
+   * space has no such kind.
+   */
+  record: CriterionRecord | null;
   /**
    * The READER's own runs of it (sessions are owner-private): ended, and of
    * those the ones somebody or something graded, a goal's check included.
@@ -253,6 +270,19 @@ export async function readCriterionPlaybooks(input: {
     chosen.map((c) => c.row.id),
     actor.userId
   );
+  const kindsOf = new ProfileResolutionService(db);
+  const recordOf = async (
+    kind: string,
+    workspaceId: string
+  ): Promise<CriterionRecord | null> => {
+    const known = await kindsOf.resolveProfile(kind, actor.userId, workspaceId);
+    if (!known) return null;
+    return {
+      kind,
+      scope: known.entityScope === "workspace" ? "workspace" : "pod",
+      role: known.profileKind === "role",
+    };
+  };
   // The run door takes a subject that is pod-wide or lives in the run's space.
   const fits = (workspaceId: string | null) =>
     aboutRow !== null &&
@@ -277,6 +307,15 @@ export async function readCriterionPlaybooks(input: {
             ? about.entityId
             : null;
         const card = cards[row.id];
+        // A person who may not start there is told that, never asked for a
+        // record first.
+        const blocked: CriterionPlaybookBlock | null = !workspaceId
+          ? "no_space"
+          : !allowed
+            ? "no_access"
+            : (takes !== null || only !== null) && subjectId === null
+              ? "record"
+              : null;
         return {
           id: row.id,
           name: row.name,
@@ -285,13 +324,11 @@ export async function readCriterionPlaybooks(input: {
           params: row.params,
           workspaceId,
           subjectId,
-          blocked: !workspaceId
-            ? ("no_space" as const)
-            : (takes !== null || only !== null) && subjectId === null
-              ? ("record" as const)
-              : allowed
-                ? null
-                : ("no_access" as const),
+          blocked,
+          record:
+            blocked === "record" && takes !== null && only === null
+              ? await recordOf(takes, workspaceId!)
+              : null,
           runs: {
             ended: card?.runs.closed ?? 0,
             checked: graded.get(row.id) ?? 0,
