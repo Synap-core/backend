@@ -81,7 +81,6 @@ import {
 import {
   collectPlaybookCriteria,
   mergeCriteria,
-  readPlaybookParams,
   type ChannelSpec,
   type RunResult,
   type InputStrategy,
@@ -98,7 +97,6 @@ import {
   resolveGoal,
   RUN_PARAMS_METADATA_KEY,
 } from "./playbook-lifecycle.js";
-import { announceRunInputs } from "./announce-run-inputs.js";
 import { playbookAtVersion } from "./playbook-versions.js";
 import {
   STAGE_OF_METADATA_KEY,
@@ -2527,16 +2525,6 @@ async function executeSingleRun(
       ...(parentLink ? { parentLink } : {}),
     };
   }
-
-  // The inputs it started with that nobody gave (a declared default, a value
-  // the subject holds): one plain line in the room, never a question.
-  await announceRunInputs({
-    session: { id: session.id, userId: input.userId, channelId: channel.id },
-    declared: readPlaybookParams(playbook.params),
-    supplied: input.params,
-    subjectId: input.subjectId ?? null,
-    workspaceId: input.workspaceId,
-  });
 
   const updated = await dispatchRunOnSession({
     playbook,
