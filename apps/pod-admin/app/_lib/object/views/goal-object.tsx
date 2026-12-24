@@ -56,14 +56,7 @@ import {
 import { MoreHorizontal } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import {
-  useCallback,
-  useMemo,
-  useState,
-  type Dispatch,
-  type MouseEvent,
-  type SetStateAction,
-} from "react";
+import { useCallback, useMemo, useState, type MouseEvent } from "react";
 import {
   goalViewFor,
   goalWriteFailure,
@@ -152,8 +145,6 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
   const t = useT(GOAL_WORK_CATALOGS);
   const tHome = useT(SCOPE_HOME_CATALOGS);
   const [declaring, setDeclaring] = useState(false);
-  /** The criterion whose start form is open: the page keeps to that one job. */
-  const [startingKey, setStartingKey] = useState<string | null>(null);
   useReauthOnUnauthorized(query.error);
 
   const goal = query.data;
@@ -469,8 +460,6 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
                 ? null
                 : {
                     goalId: id,
-                    startingKey,
-                    onStarting: setStartingKey,
                     projectId: goal.projectId,
                     next,
                     leads: criterionLeads,
@@ -507,7 +496,6 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
             key={key}
             sessions={sessions}
             onOpen={openSession}
-            aside={startingKey !== null}
             nothingWaits={
               layout.state === "moving" &&
               ready?.work.asks.length === 0 &&
@@ -786,9 +774,6 @@ interface CriterionWork {
   judgeName: string | null;
   judgedByPerson: ReadonlySet<string>;
   onStarted: (sessionId: string) => void;
-  /** The criterion whose start form is open; the others step back meanwhile. */
-  startingKey: string | null;
-  onStarting: Dispatch<SetStateAction<string | null>>;
 }
 
 function DoneWhen({
@@ -893,20 +878,6 @@ function CriterionItem({
   const filled = work?.leads === true && work.next?.key === row.key;
   const [shown, setShown] = useState(false);
   const open = filled || shown;
-  // One start form at a time: while another check's is open this one only
-  // steps back, kept as it was (what a start answered is not lost). The open
-  // form then holds the filled button, unless a claim waits on the person.
-  const starting = work?.startingKey ?? null;
-  const steppedBack = starting !== null && starting !== row.key;
-  const formLeads =
-    starting === row.key && work?.leads === true && work.next?.act === "start";
-  const onStarting = work?.onStarting;
-  const key = row.key;
-  const onAsking = useCallback(
-    (on: boolean) =>
-      onStarting?.((was) => (on ? key : was === key ? null : was)),
-    [onStarting, key]
-  );
   // The note the judge is writing: sending back (what should change) or
   // accepting an outside decision (who or what decided it).
   const [asking, setAsking] = useState<"send_back" | "source" | null>(null);
@@ -961,7 +932,7 @@ function CriterionItem({
             })}
           </span>
         )}
-        {move?.kind === "start" && !filled && starting === null && (
+        {move?.kind === "start" && !filled && (
           <button
             type="button"
             aria-expanded={shown}
@@ -1009,20 +980,17 @@ function CriterionItem({
         </div>
       )}
       {work && move?.kind === "start" && open && asking === null && (
-        <div hidden={steppedBack}>
-          <CriterionNext
-            onAsking={onAsking}
-            goalId={work.goalId}
-            projectId={work.projectId}
-            row={row}
-            judgedByPerson={work.judgedByPerson.has(row.key)}
-            primary={filled || formLeads}
-            onStarted={work.onStarted}
-            onAcceptWithSource={
-              row.acceptWithSource ? () => setAsking("source") : undefined
-            }
-          />
-        </div>
+        <CriterionNext
+          goalId={work.goalId}
+          projectId={work.projectId}
+          row={row}
+          judgedByPerson={work.judgedByPerson.has(row.key)}
+          primary={filled}
+          onStarted={work.onStarted}
+          onAcceptWithSource={
+            row.acceptWithSource ? () => setAsking("source") : undefined
+          }
+        />
       )}
       {(row.judgeable || (row.acceptWithSource && !(work && open))) &&
         asking === null && (

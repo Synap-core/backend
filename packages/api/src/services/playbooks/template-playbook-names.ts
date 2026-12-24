@@ -27,10 +27,7 @@ const nameOf = (element: unknown): string | undefined => {
 };
 
 /** The name THIS package last gave the row, or null. */
-export function playbookNameStamp(
-  row: Playbook,
-  packageSlug: string | undefined
-) {
+function nameStampOf(row: Playbook, packageSlug: string | undefined) {
   const source = readMarketSource(
     row.metadata as Record<string, unknown> | null
   );
@@ -136,7 +133,7 @@ async function pick(
     { name, formerNames, key: itemKey },
     (row) => ({
       name: row.name,
-      stamp: playbookNameStamp(row, ref.packageSlug),
+      stamp: nameStampOf(row, ref.packageSlug),
       key: keyStampOf(row, ref.packageSlug),
       // The start-up pass takes over what this finds, unseen: a former name
       // counts only on a row this package holds already.

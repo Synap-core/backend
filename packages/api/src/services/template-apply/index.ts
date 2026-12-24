@@ -520,7 +520,6 @@ export async function applyTemplate(
               playbooks: (
                 (layerOne?.packageDefinition ?? callerBody) as LayerTwoBody
               ).playbooks,
-              userId,
             })
           );
     return finishWithTruth(

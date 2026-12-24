@@ -68,7 +68,6 @@ vi.mock("../../../../lib/trpc", () => {
         })),
       },
       playbooks: { run: mutation },
-      entities: { create: mutation, attachFacet: mutation },
       users: { me: query(() => ({ id: h.viewerId })) },
       projects: {
         get: query(() => ({
@@ -791,7 +790,7 @@ describe("GoalObject — the rail and Produced", () => {
     const out = render();
     const rail = out.slice(out.indexOf('data-testid="goal-progress"'));
     expect(rail).toContain("Builder");
-    expect(rail).toContain("2 open jobs");
+    expect(rail).toContain("2 open sessions");
     expect(rail).toContain("Relay");
     expect(rail).toContain("Nothing open");
     // The rail is beside the body, not above it.

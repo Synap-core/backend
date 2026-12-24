@@ -379,8 +379,7 @@ async function resolveVisibleSubjectId(
   if (subj) return subj.id;
   throw new TRPCError({
     code: "NOT_FOUND",
-    message:
-      "The record you chose can’t be used in this space: it is kept in another one, or it no longer exists.",
+    message: `Subject entity ${subjectId} not found in this workspace`,
   });
 }
 

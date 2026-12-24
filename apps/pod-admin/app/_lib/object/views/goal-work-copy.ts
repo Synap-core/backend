@@ -12,19 +12,19 @@ export const en = {
   "goal.moving.noWait": "Working, no wait named",
   "goal.work.showAll": "Show all {n}",
   "goal.work.showLess": "Show fewer",
-  "goal.work.empty": "No open job is filed in this goal.",
-  "goal.work.failed": "Its jobs couldn’t be loaded.",
+  "goal.work.empty": "No open session is filed in this goal.",
+  "goal.work.failed": "Its sessions couldn’t be loaded.",
   "goal.work.retry": "Try again",
   "goal.work.truncated":
-    "This goal holds more open jobs than the {n} read here.",
+    "This goal holds more open sessions than the {n} read here.",
   "goal.work.group": "{label} ({n})",
   "goal.produced.title": "Produced",
   "goal.produced.group": "{label} ({n})",
   "goal.produced.more": "{n} more",
-  "goal.produced.failed": "What its jobs made couldn’t be read.",
+  "goal.produced.failed": "What its sessions made couldn’t be read.",
   "goal.produced.empty": "Nothing has been made for this goal yet.",
   "goal.invite.title": "Nothing is moving on this goal yet",
-  "goal.invite.body": "Start work and its jobs show up here.",
+  "goal.invite.body": "Start work and its sessions show up here.",
   "goal.start": "Start work",
   "goal.start.failed": "Work couldn’t be started. Nothing was created.",
   "goal.nothingWaits": "Nothing waits on you",
@@ -32,10 +32,10 @@ export const en = {
   "goal.wait.all": "All",
   "goal.progress.title": "Progress by space",
   "goal.progress.open":
-    "{n, plural, =0 {Nothing open} one {# open job} other {# open jobs}}",
+    "{n, plural, =0 {Nothing open} one {# open session} other {# open sessions}}",
   "goal.progress.asking": "{n} wait on you",
   "goal.progress.elsewhere":
-    "{n, plural, one {# more open job is filed in another space} other {# more open jobs are filed in other spaces}}",
+    "{n, plural, one {# more open session is filed in another space} other {# more open sessions are filed in other spaces}}",
   "goal.drop.fold": "{label} · {n}",
   "goal.menu.aria": "More about this goal",
   "goal.menu.copy": "Copy goal summary",
@@ -51,7 +51,7 @@ export const en = {
     "{named, select, yes {Waits on {name} to accept it.} other {Waits on the goal’s judge to accept it.}}",
   /** Followed by the session's title, a link. */
   "goal.next.workedIn": "Worked on in",
-  "goal.next.working": "Someone works on it, in a job you can’t open.",
+  "goal.next.working": "Someone works on it, in a session you can’t open.",
   "goal.next.declared": "This goal names it for this check",
   "goal.next.suggested": "Its words match this check",
   "goal.next.runs":
@@ -59,33 +59,27 @@ export const en = {
   "goal.next.checked":
     "{n, plural, =0 {nobody checked the result} one {one was checked} other {# were checked}}",
   "goal.next.ofGoal": "This goal’s own playbook",
-  "goal.next.asksRecord":
-    "It works on {objV, select, yes {an {obj}} other {a {obj}}}: you choose or create it next.",
   "goal.next.blocked.record":
     "It works on one record, and this goal is not about one it takes.",
   "goal.next.blocked.noSpace":
     "This project is in no space, so nothing says where it would run.",
   "goal.next.blocked.noAccess": "You can’t start work in the space it runs in.",
   "goal.next.blocked.input": "It needs something this page can’t ask for yet.",
-  "goal.next.passed.record":
-    "{name} can’t start here yet: it asks for a record ({label}) that this form can’t choose.",
-  "goal.next.passed.secret":
-    "{name} can’t start here yet: it asks for a secret ({label}) that this form can’t take.",
   "goal.next.noneStarts":
-    "No playbook can start from here. Start a job for this check instead.",
+    "No playbook can start from here. Start a session for this check instead.",
   "goal.next.blockedOnes":
     "{n, plural, one {# playbook that can’t start here} other {# playbooks that can’t start here}}",
   "goal.next.others":
     "{n, plural, one {# other playbook} other {# other playbooks}}",
   "goal.next.none": "No playbook fits this check yet.",
   "goal.next.noneHuman":
-    "No playbook fits this check yet. A person judges it: start a job for it, and judge it there.",
+    "No playbook fits this check yet. A person judges it: start a session for it, and judge it there.",
   "goal.next.noneOutside":
     "No playbook fits this check. Someone outside decides it: record their answer.",
-  "goal.next.startPlain": "Start a job",
+  "goal.next.startPlain": "Start a session",
   "goal.next.startNamed": "Start {name}",
   "goal.next.failed": "The playbooks for this check couldn’t be loaded.",
-  "goal.next.busy": "That job is not on this check.",
+  "goal.next.busy": "That session is not on this check.",
   "goal.next.another": "Start another for this check",
 };
 
@@ -95,19 +89,19 @@ export const fr: Catalog<typeof en> = {
   "goal.moving.noWait": "En cours, aucune attente nommée",
   "goal.work.showAll": "Tout afficher ({n})",
   "goal.work.showLess": "Afficher moins",
-  "goal.work.empty": "Aucun travail ouvert n’est rattaché à cet objectif.",
-  "goal.work.failed": "Ses travaux n’ont pas pu être chargés.",
+  "goal.work.empty": "Aucune session ouverte n’est rattachée à cet objectif.",
+  "goal.work.failed": "Ses sessions n’ont pas pu être chargées.",
   "goal.work.retry": "Réessayer",
   "goal.work.truncated":
-    "Cet objectif compte plus de travaux ouverts que les {n} lus ici.",
+    "Cet objectif compte plus de sessions ouvertes que les {n} lues ici.",
   "goal.work.group": "{label} ({n})",
   "goal.produced.title": "Produit",
   "goal.produced.group": "{label} ({n})",
   "goal.produced.more": "{n} de plus",
-  "goal.produced.failed": "Ce que ses travaux ont produit n’a pas pu être lu.",
+  "goal.produced.failed": "Ce que ses sessions ont produit n’a pas pu être lu.",
   "goal.produced.empty": "Rien n’a encore été produit pour cet objectif.",
   "goal.invite.title": "Rien n’avance encore sur cet objectif",
-  "goal.invite.body": "Démarrez un travail et il apparaîtra ici.",
+  "goal.invite.body": "Démarrez un travail et ses sessions apparaîtront ici.",
   "goal.start": "Démarrer le travail",
   "goal.start.failed": "Le travail n’a pas pu démarrer. Rien n’a été créé.",
   "goal.nothingWaits": "Rien n’attend votre réponse",
@@ -115,10 +109,10 @@ export const fr: Catalog<typeof en> = {
   "goal.wait.all": "Tout",
   "goal.progress.title": "Avancement par espace",
   "goal.progress.open":
-    "{n, plural, =0 {Rien d’ouvert} one {# travail ouvert} other {# travaux ouverts}}",
+    "{n, plural, =0 {Rien d’ouvert} one {# session ouverte} other {# sessions ouvertes}}",
   "goal.progress.asking": "{n} attendent votre réponse",
   "goal.progress.elsewhere":
-    "{n, plural, one {# autre travail ouvert est rattaché à un autre espace} other {# autres travaux ouverts sont rattachés à d’autres espaces}}",
+    "{n, plural, one {# autre session ouverte est rattachée à un autre espace} other {# autres sessions ouvertes sont rattachées à d’autres espaces}}",
   "goal.drop.fold": "{label} · {n}",
   "goal.menu.aria": "Plus d’actions sur cet objectif",
   "goal.menu.copy": "Copier le résumé de l’objectif",
@@ -133,7 +127,7 @@ export const fr: Catalog<typeof en> = {
     "{named, select, yes {En attente de l’accord de {name}.} other {En attente de l’accord du juge de l’objectif.}}",
   "goal.next.workedIn": "En cours dans",
   "goal.next.working":
-    "Quelqu’un y travaille, dans un travail que vous ne pouvez pas ouvrir.",
+    "Quelqu’un y travaille, dans une session que vous ne pouvez pas ouvrir.",
   "goal.next.declared": "Cet objectif le désigne pour ce critère",
   "goal.next.suggested": "Ses mots correspondent à ce critère",
   "goal.next.runs":
@@ -141,8 +135,6 @@ export const fr: Catalog<typeof en> = {
   "goal.next.checked":
     "{n, plural, =0 {personne n’a vérifié le résultat} one {une a été vérifiée} other {# ont été vérifiées}}",
   "goal.next.ofGoal": "Le playbook de cet objectif",
-  "goal.next.asksRecord":
-    "Il travaille sur {objG, select, f {une {obj}} m {un {obj}} other {un élément ({obj})}} : à choisir ou à créer à l’étape suivante.",
   "goal.next.blocked.record":
     "Il travaille sur une fiche, et cet objectif n’en vise aucune qu’il accepte.",
   "goal.next.blocked.noSpace":
@@ -151,26 +143,22 @@ export const fr: Catalog<typeof en> = {
     "Vous ne pouvez pas démarrer de travail dans l’espace où il s’exécute.",
   "goal.next.blocked.input":
     "Il lui faut quelque chose que cette page ne sait pas encore demander.",
-  "goal.next.passed.record":
-    "{name} ne peut pas encore démarrer d’ici : il demande une fiche ({label}) que ce formulaire ne sait pas choisir.",
-  "goal.next.passed.secret":
-    "{name} ne peut pas encore démarrer d’ici : il demande un secret ({label}) que ce formulaire ne sait pas recevoir.",
   "goal.next.noneStarts":
-    "Aucun playbook ne peut démarrer d’ici. Démarrez plutôt un travail pour ce critère.",
+    "Aucun playbook ne peut démarrer d’ici. Démarrez plutôt une session pour ce critère.",
   "goal.next.blockedOnes":
     "{n, plural, one {# playbook qui ne peut pas démarrer ici} other {# playbooks qui ne peuvent pas démarrer ici}}",
   "goal.next.others":
     "{n, plural, one {# autre playbook} other {# autres playbooks}}",
   "goal.next.none": "Aucun playbook ne convient encore à ce critère.",
   "goal.next.noneHuman":
-    "Aucun playbook ne convient encore à ce critère. Une personne en juge : démarrez un travail, puis jugez-le là.",
+    "Aucun playbook ne convient encore à ce critère. Une personne en juge : démarrez une session, puis jugez-le là.",
   "goal.next.noneOutside":
     "Aucun playbook ne convient à ce critère. Quelqu’un d’extérieur en décide : notez sa réponse.",
-  "goal.next.startPlain": "Démarrer un travail",
+  "goal.next.startPlain": "Démarrer une session",
   "goal.next.startNamed": "Démarrer {name}",
   "goal.next.failed": "Les playbooks de ce critère n’ont pas pu être chargés.",
-  "goal.next.busy": "Ce travail ne porte pas sur ce critère.",
-  "goal.next.another": "En démarrer un autre pour ce critère",
+  "goal.next.busy": "Cette session ne porte pas sur ce critère.",
+  "goal.next.another": "En démarrer une autre pour ce critère",
 };
 
 export const GOAL_WORK_CATALOGS = { en, fr };

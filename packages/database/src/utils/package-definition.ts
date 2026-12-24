@@ -222,8 +222,6 @@ export interface PackageDefinition {
   workspaceName?: string;
   /** Names this template gave its space before (`template-item-name.ts`). */
   formerWorkspaceNames?: string[];
-  /** Names of the items this template no longer ships. */
-  removedItems?: { playbooks?: string[]; views?: string[] };
   description?: string;
   // workspacePurpose removed — redundant with workspace_type, fixed enums are bad engineering
   workspaceSubtype?: string;

@@ -33,7 +33,6 @@
  * cannot both read "1 attempt so far" and write a third.
  */
 
-import { oweSessionNeedsYou } from "../needs-you-raised.js";
 import {
   db,
   focusSessions,
@@ -586,18 +585,11 @@ export async function fileDeclaredGradeSlots(
      * `askedOwed` (`dispatchOwed`). Absent: none owed.
      */
     asked?: { userId: string; agentUserId: string | null };
-    /**
-     * Who hands the grade cards to the person: the needs-you fact is owed in
-     * this write's transaction, and the caller delivers `needsYou`
-     * (`dispatchNeedsYou`). Absent: the person is not told.
-     */
-    handOff?: { byAgent: boolean; agentUserId?: string | null };
   } = {}
 ): Promise<{
   filed: string[];
   outputs: ExpectedOutput[] | null;
   askedOwed: OwedEvent[];
-  needsYou?: OwedEvent | null;
   error?: string;
 }> {
   let askedOwed: OwedEvent[] = [];
@@ -622,8 +614,7 @@ export async function fileDeclaredGradeSlots(
         .map((r) => r.criterionKey)
     );
     let result: ReturnType<typeof reconcileGradeSlots> = null;
-    const { asked, handOff } = opts;
-    let needsYou: OwedEvent | null = null;
+    const asked = opts.asked;
     await updateExpectedOutputsLocked(
       sessionId,
       (current) => {
@@ -635,25 +626,16 @@ export async function fileDeclaredGradeSlots(
             })
           : null;
       },
-      asked || handOff
+      asked
         ? {
             owe: async (tx, slots) => {
-              if (asked) {
-                askedOwed = await oweSlotsAsked(tx, {
-                  userId: asked.userId,
-                  sessionId,
-                  before: slots.before,
-                  after: slots.after,
-                  agentUserId: asked.agentUserId,
-                });
-              }
-              if (handOff) {
-                needsYou = await oweSessionNeedsYou(tx, {
-                  sessionId,
-                  ...handOff,
-                  reason: { kind: "slots", ...slots },
-                });
-              }
+              askedOwed = await oweSlotsAsked(tx, {
+                userId: asked.userId,
+                sessionId,
+                before: slots.before,
+                after: slots.after,
+                agentUserId: asked.agentUserId,
+              });
             },
           }
         : {}
@@ -667,7 +649,6 @@ export async function fileDeclaredGradeSlots(
     });
     return {
       filed: written.filed,
-      needsYou,
       outputs: Array.isArray(row?.expectedOutputs)
         ? (row.expectedOutputs as ExpectedOutput[])
         : written.outputs,

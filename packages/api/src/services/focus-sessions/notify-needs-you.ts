@@ -27,9 +27,8 @@
  * ({@link relayAwaitsTapGroupKey}), so the push that asked the question —
  * still unread inside the window, most likely — does not swallow it.
  *
- * HOW IT IS REACHED. A door owes `focus_session.needs_you_raised` in its own
- * write (`needs-you-raised.ts`) and that fact's reactor calls this, asking for
- * failures to be thrown so the fact is retried. Never touches governance.
+ * Side effect only: never throws, never gates the write it follows, never
+ * touches governance (`NotificationService.create` is itself non-fatal).
  */
 import {
   db,
@@ -284,8 +283,6 @@ export async function notifySessionNeedsYou(p: {
    */
   recipientUserId?: string;
   reason: Reason;
-  /** Throw on a failure instead of logging it: the fact's reactor retries. */
-  rethrow?: boolean;
 }): Promise<boolean> {
   if (!p.byAgent) return false;
   try {
@@ -381,7 +378,6 @@ export async function notifySessionNeedsYou(p: {
       ...(agentUserId ? { agentUserId } : {}),
     };
     const id = await NotificationService.create({
-      ...(p.rethrow ? { rethrowFailure: true } : {}),
       type: SESSION_NEEDS_YOU_NOTIFICATION_TYPE,
       ...(priority ? { priority } : {}),
       // The session's OWNER — for an agent key that is its operator.
@@ -420,8 +416,7 @@ export async function notifySessionNeedsYou(p: {
     });
     return !!id;
   } catch (err) {
-    // The hand-off has committed: its reactor retries, any other caller goes on.
-    if (p.rethrow) throw err;
+    // A failed notification must never fail the hand-off it follows.
     logger.warn(
       { err, sessionId: p.sessionId },
       "session.needs_you notification failed"

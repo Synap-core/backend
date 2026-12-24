@@ -70,9 +70,9 @@ const GUARDED: ReadonlyArray<{ name: string; home: string; door: string }> = [
 const HUMAN_SLOT_BUILDERS: Record<string, { count: number; reaches: string }> =
   {
     [`${FOCUS}/block-output.ts`]: {
-      count: 3,
+      count: 4,
       reaches:
-        "block (the writer behind fileAsk: its stamp, and the slot as stamped for the guidance)",
+        "block (the writer behind fileAsk: its stamp, and the slot as stamped for the push and the guidance)",
     },
     [`${FOCUS}/param-slots.ts`]: {
       count: 2,

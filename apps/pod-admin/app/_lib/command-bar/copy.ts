@@ -41,67 +41,24 @@ export const en = {
   "route.run.generated": "{name} drafted something for your review.",
   "route.run.alreadyRunning": "{name} is already running.",
   "route.run.draft":
-    "{name} is created as a draft. It starts once it is accepted in its job.",
+    "{name} is created as a draft. It starts once it is accepted in its session.",
   "route.run.skipped": "{name} did not start: no record was ready for it.",
   "route.run.blocked": "{name} can’t run yet.",
   "route.run.notStarted": "{name} did not start.",
   "route.run.failed": "Couldn’t run the process.",
   "route.session.alreadyOpen": "{name} is already open with the same words.",
-  "route.session.failed": "Couldn’t start the job.",
+  "route.session.failed": "Couldn’t start the session.",
   "route.keep.done": "Kept as a note in your pod.",
   "route.keep.already": "Already in your pod: it matched a note you kept.",
   "route.keep.proposed": "The note waits for approval before it is saved.",
   "route.keep.none": "The note was not saved.",
   "route.keep.failed": "Couldn’t keep the note.",
   "route.door.request": "Open the request",
-  "route.door.session": "Open the job",
+  "route.door.session": "Open the session",
   "route.door.note": "Open the note",
   "ask.title": "{name} needs",
   "ask.run": "Run",
   "ask.back": "Back",
-  // The record a start is about, chosen or created in the same form.
-  "ask.record.search":
-    "Search or name {objV, select, yes {an {obj}} other {a {obj}}}",
-  "ask.record.new": "New {obj}",
-  "ask.record.create": "Create “{name}”",
-  "ask.record.updated": "Updated {when}",
-  "ask.record.untitled": "Untitled",
-  "ask.record.sameName": "Already here with this name",
-  "ask.record.makeRole":
-    "“{name}” is already here as {objV, select, yes {an {obj}} other {a {obj}}}. Make them {roleV, select, yes {an {role}} other {a {role}}} and start?",
-  "ask.record.use": "Use “{name}”",
-  "ask.record.isItThem":
-    "“{name}” is already here as {objV, select, yes {an {obj}} other {a {obj}}}. Is it them?",
-  "ask.record.isItThemRole":
-    "“{name}” is already here as {objV, select, yes {an {obj}} other {a {obj}}}. Is it them? Start also makes them {roleV, select, yes {an {role}} other {a {role}}}.",
-  "ask.record.anyway": "Create “{name}” anyway",
-  "ask.record.another": "Create another “{name}”",
-  "ask.record.second": "A second {obj} with the same name",
-  "ask.record.waiting":
-    "A new “{name}” already waits for approval. Creating another makes two.",
-  "ask.record.elsewhere":
-    "Kept in another space, so a run here can’t use it: {names}.",
-  "ask.record.unchecked":
-    "Couldn’t fully check whether this name is already here.",
-  "ask.record.justMade": "Just created",
-  "ask.record.made": "“{name}” was created, but the job did not start.",
-  "ask.record.madeTwin":
-    "“{name}” was created, and looks like one that was already here. Choose which one to start with.",
-  "ask.record.found":
-    "{n, plural, =0 {Nothing found} one {# result} other {# results}}",
-  "ask.record.none":
-    "Nothing here yet. Type a name to create {objV, select, yes {an {obj}} other {a {obj}}}.",
-  "ask.record.noMatch": "Nothing has this name yet.",
-  "ask.record.more":
-    "{n, plural, one {# more: type its name to find it.} other {# more: type a name to find one.}}",
-  "ask.record.failed": "The records couldn’t be loaded.",
-  "route.record.proposed":
-    "“{name}” waits for approval. Start again once it is created.",
-  "route.record.roleProposed":
-    "Giving “{name}” this role waits for approval. Start again once it is approved.",
-  "route.record.roleFailed":
-    "Couldn’t give “{name}” this role. Nothing was started.",
-  "route.record.failed": "Couldn’t create “{name}”. Nothing was started.",
   // A file attached to the input: it rides on the two routes only.
   "attach.add": "Attach a file",
   "attach.remove": "Remove {name}",
@@ -140,21 +97,21 @@ export const en = {
   "voice.notStarted": "Couldn’t start recording.",
   "voice.nothingHeard": "Nothing was recorded. Try again.",
   "voice.tooLong":
-    "The recording is larger than {limit}, the most that can be turned into text at once. Record a shorter one.",
+    "The recording is larger than {limit}, the most the pod writes down at once. Record a shorter one.",
   "voice.refused.signIn":
     "Your sign-in has expired. Sign in again, then retry.",
-  "voice.refused.type": "Your browser’s recording format isn’t supported.",
+  "voice.refused.type": "The pod can’t read this browser’s recording format.",
   "voice.refused.budget":
-    "The AI budget is used up. Nothing was turned into text.",
+    "The pod’s AI budget is used up: nothing was written down.",
   "voice.refused.notConfigured":
-    "Dictation isn’t set up yet. Nothing was turned into text.",
+    "Dictation is not set up on this pod: nothing was written down.",
   "voice.refused.cloudOff":
-    "Online services are off and dictation isn’t installed here. Nothing was turned into text.",
+    "Cloud engines are off for this pod, and it has no speech engine of its own: nothing was written down.",
   "voice.refused.engineBusy":
-    "Dictation is busy with another recording. Nothing was turned into text. Try again in a moment.",
+    "The pod is writing down another recording: nothing was written down. Try again in a moment.",
   "voice.refused.engineDown":
-    "Dictation isn’t answering right now. Nothing was turned into text. Try again in a few minutes.",
-  "voice.refused.other": "Couldn’t turn what you said into text. Try again.",
+    "The pod’s speech engine is not answering: nothing was written down. Try again later.",
+  "voice.refused.other": "Couldn’t write down what you said. Try again.",
   "voice.empty": "The pod heard no words in the recording.",
 } as const;
 
@@ -192,14 +149,14 @@ export const fr: Catalog<typeof en> = {
   "route.run.generated": "{name} a rédigé un brouillon à relire.",
   "route.run.alreadyRunning": "{name} est déjà en cours.",
   "route.run.draft":
-    "{name} est créé en brouillon. Il démarre une fois accepté dans son travail.",
+    "{name} est créé en brouillon. Il démarre une fois accepté dans sa session.",
   "route.run.skipped":
     "{name} n’a pas démarré : aucun enregistrement n’était prêt.",
   "route.run.blocked": "{name} ne peut pas encore être lancé.",
   "route.run.notStarted": "{name} n’a pas démarré.",
   "route.run.failed": "Impossible de lancer le processus.",
-  "route.session.alreadyOpen": "{name} est déjà ouvert avec les mêmes mots.",
-  "route.session.failed": "Impossible de démarrer le travail.",
+  "route.session.alreadyOpen": "{name} est déjà ouverte avec les mêmes mots.",
+  "route.session.failed": "Impossible de démarrer la session.",
   "route.keep.done": "Gardée comme note dans votre pod.",
   "route.keep.already":
     "Déjà dans votre pod : elle correspond à une note que vous avez gardée.",
@@ -208,52 +165,11 @@ export const fr: Catalog<typeof en> = {
   "route.keep.none": "La note n’a pas été enregistrée.",
   "route.keep.failed": "Impossible de garder la note.",
   "route.door.request": "Ouvrir la demande",
-  "route.door.session": "Ouvrir le travail",
+  "route.door.session": "Ouvrir la session",
   "route.door.note": "Ouvrir la note",
   "ask.title": "{name} a besoin de",
   "ask.run": "Lancer",
   "ask.back": "Retour",
-  "ask.record.search":
-    "Chercher ou nommer {objG, select, f {une {obj}} m {un {obj}} other {un élément ({obj})}}",
-  "ask.record.new": "À créer : {obj}",
-  "ask.record.create": "Créer « {name} »",
-  "ask.record.updated": "Modifié {when}",
-  "ask.record.untitled": "Sans titre",
-  "ask.record.sameName": "Déjà ici avec ce nom",
-  "ask.record.makeRole":
-    "« {name} » est déjà ici ({obj}). Lui donner le rôle {roleV, select, yes {d’{role}} other {de {role}}} et démarrer ?",
-  "ask.record.use": "Utiliser « {name} »",
-  "ask.record.isItThem": "« {name} » est déjà ici ({obj}). Est-ce bien cela ?",
-  "ask.record.isItThemRole":
-    "« {name} » est déjà ici ({obj}). Est-ce bien cela ? Démarrer lui donne aussi le rôle {roleV, select, yes {d’{role}} other {de {role}}}.",
-  "ask.record.anyway": "Créer « {name} » quand même",
-  "ask.record.another": "Créer un autre « {name} »",
-  "ask.record.second": "Un doublon de même nom : {obj}",
-  "ask.record.waiting":
-    "Un nouveau « {name} » attend déjà une approbation. En créer un autre en ferait deux.",
-  "ask.record.elsewhere":
-    "Dans un autre espace, donc inutilisable ici : {names}.",
-  "ask.record.unchecked":
-    "Impossible de vérifier entièrement si ce nom est déjà pris.",
-  "ask.record.justMade": "Vient d’être créé",
-  "ask.record.made": "« {name} » a été créé, mais le travail n’a pas démarré.",
-  "ask.record.madeTwin":
-    "« {name} » a été créé et ressemble à un élément déjà présent. Choisissez avec lequel démarrer.",
-  "ask.record.found":
-    "{n, plural, =0 {Aucun résultat} one {# résultat} other {# résultats}}",
-  "ask.record.none":
-    "Rien ici pour l’instant. Tapez un nom pour créer {objG, select, f {une {obj}} m {un {obj}} other {un élément ({obj})}}.",
-  "ask.record.noMatch": "Rien ne porte encore ce nom.",
-  "ask.record.more":
-    "{n, plural, one {# autre : tapez son nom pour l’afficher.} other {# autres : tapez un nom pour en trouver un.}}",
-  "ask.record.failed": "Les fiches n’ont pas pu être chargées.",
-  "route.record.proposed":
-    "« {name} » attend une approbation. Recommencez une fois la fiche créée.",
-  "route.record.roleProposed":
-    "Donner ce rôle à « {name} » attend une approbation. Recommencez une fois approuvé.",
-  "route.record.roleFailed":
-    "Impossible de donner ce rôle à « {name} ». Rien n’a démarré.",
-  "route.record.failed": "Impossible de créer « {name} ». Rien n’a démarré.",
   "attach.add": "Joindre un fichier",
   "attach.remove": "Retirer {name}",
   "attach.with": "{line} · avec {name}",
@@ -294,22 +210,22 @@ export const fr: Catalog<typeof en> = {
   "voice.notStarted": "Impossible de démarrer l’enregistrement.",
   "voice.nothingHeard": "Rien n’a été enregistré. Réessayez.",
   "voice.tooLong":
-    "L’enregistrement dépasse {limit}, le maximum transformé en texte en une fois. Enregistrez-en un plus court.",
+    "L’enregistrement dépasse {limit}, le maximum que le pod écrit en une fois. Enregistrez-en un plus court.",
   "voice.refused.signIn":
     "Votre session a expiré. Reconnectez-vous, puis réessayez.",
   "voice.refused.type":
-    "Le format d’enregistrement de votre navigateur n’est pas pris en charge.",
-  "voice.refused.budget": "Le budget IA est épuisé. Rien n’a été transcrit.",
+    "Le pod ne sait pas lire le format d’enregistrement de ce navigateur.",
+  "voice.refused.budget":
+    "Le budget IA du pod est épuisé : rien n’a été écrit.",
   "voice.refused.notConfigured":
-    "La dictée n’est pas encore activée. Rien n’a été transcrit.",
+    "La dictée n’est pas configurée sur ce pod : rien n’a été écrit.",
   "voice.refused.cloudOff":
-    "Les services en ligne sont désactivés et la dictée n’est pas installée ici. Rien n’a été transcrit.",
+    "Les moteurs cloud sont désactivés pour ce pod, et il n’a pas son propre moteur de dictée : rien n’a été écrit.",
   "voice.refused.engineBusy":
-    "La dictée traite un autre enregistrement. Rien n’a été transcrit. Réessayez dans un instant.",
+    "Le pod écrit un autre enregistrement : rien n’a été écrit. Réessayez dans un instant.",
   "voice.refused.engineDown":
-    "La dictée ne répond pas pour le moment. Rien n’a été transcrit. Réessayez dans quelques minutes.",
-  "voice.refused.other":
-    "Impossible de transcrire ce que vous avez dit. Réessayez.",
+    "Le moteur de dictée du pod ne répond pas : rien n’a été écrit. Réessayez plus tard.",
+  "voice.refused.other": "Impossible d’écrire ce que vous avez dit. Réessayez.",
   "voice.empty": "Le pod n’a entendu aucun mot dans l’enregistrement.",
 };
 

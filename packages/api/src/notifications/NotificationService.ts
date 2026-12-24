@@ -182,8 +182,6 @@ export interface CreateNotificationInput {
 
   // Override registry defaults (optional)
   groupKey?: string;
-  /** Throw when the row cannot be written, so a retrying producer retries. */
-  rethrowFailure?: boolean;
   expiresAt?: Date;
   /**
    * WHOSE ACTION RAISED THE NOTICE: the `notification.created` fact's actor
@@ -1130,7 +1128,6 @@ export const NotificationService = {
         { err, type: input.type, workspaceId: input.workspaceId },
         "Failed to create notification (non-fatal)"
       );
-      if (input.rethrowFailure) throw err;
       return undefined;
     }
   },

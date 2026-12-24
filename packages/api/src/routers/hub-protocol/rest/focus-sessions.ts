@@ -22,7 +22,6 @@
  * so getCaller() (which creates a hubProtocolRouter caller) cannot reach it.
  */
 
-import type { OwedEvent } from "@synap/events";
 import { isDeepStrictEqual } from "node:util";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import { sessionGrantWorkspaceId } from "../../../access/session-counted-spaces.js";
@@ -213,10 +212,7 @@ import {
   guidanceForBlockedSlots,
   newlyBlockedSlots,
 } from "../../../services/focus-sessions/block-guidelines.js";
-import {
-  dispatchNeedsYou,
-  oweSessionNeedsYou,
-} from "../../../services/focus-sessions/needs-you-raised.js";
+import { notifySessionNeedsYou } from "../../../services/focus-sessions/notify-needs-you.js";
 import {
   BLOCKED_REASONS,
   readCriteria,
@@ -3571,29 +3567,9 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
             rosterChange.replaced = change;
           },
         });
-      // The IS hands the person a slot through THIS wholesale array too: an
-      // agent's newly person-owned slot is owed in the row's transaction.
-      let needsYou: OwedEvent | null = null;
-      const writeAndOwe = () =>
-        db.transaction(async (tx) => {
-          const rows = await writeRow(tx);
-          needsYou = await oweSessionNeedsYou(tx, {
-            sessionId: id,
-            byAgent: !!agentUserId,
-            agentUserId,
-            reason: {
-              kind: "slots",
-              before: existing.expectedOutputs,
-              after: set.expectedOutputs,
-            },
-          });
-          return rows;
-        });
       try {
         [updated] = !personReassign
-          ? patch.expectedOutputs !== undefined
-            ? await writeAndOwe()
-            : await writeRow(db)
+          ? await writeRow(db)
           : await db.transaction(async (tx) => {
               const rows = await writeRow(tx);
               // AFTER the row update, as the append below: a wholesale
@@ -3797,7 +3773,20 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
             })
           : undefined;
 
-      await dispatchNeedsYou(needsYou);
+      // The IS hands the person a slot through THIS wholesale array too: an
+      // agent's newly person-owned slot tells them, once per session window.
+      if (patch.expectedOutputs !== undefined) {
+        await notifySessionNeedsYou({
+          sessionId: id,
+          byAgent: !!agentUserId,
+          agentUserId,
+          reason: {
+            kind: "slots",
+            before: existing.expectedOutputs,
+            after: set.expectedOutputs,
+          },
+        });
+      }
 
       // What the session still owes — the SAME loader the MCP
       // `update_session` door answers with (`session-nudges.ts`), so an IS,

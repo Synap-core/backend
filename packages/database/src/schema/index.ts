@@ -350,9 +350,6 @@ export * from "./event-projections.js";
 // `sessionAgentEventClocks` (utils/needs-you-predicate.ts) for an unbounded page.
 export * from "./session-agent-clock.js";
 
-// When the standing rules were last served to an agent that connects (0564,
-// K2 W1); written by `stampStandingServed` (api services/knowhow).
-export * from "./agent-standing-served.js";
 // Needs-you as one table (0568): one row per attention item.
 export * from "./needs-you-items.js";
 

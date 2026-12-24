@@ -167,11 +167,6 @@ export interface WorkspacePlaybooksReconcileReport {
   failed: Array<{ name: string; error: string }>;
   /** Names the template changed. This pass writes none: a rename is `offered`. */
   names?: TemplateNameChange[];
-  /**
-   * Playbooks this template takes over from another one, still there: they
-   * wait for the person, so the stamp does too.
-   */
-  moves?: string[];
 }
 
 /**
@@ -187,13 +182,12 @@ export interface WorkspacePlaybooksReconcileReport {
 export function playbookReportConverged(
   report: Pick<
     WorkspacePlaybooksReconcileReport,
-    "results" | "failed" | "missing" | "names" | "moves"
+    "results" | "failed" | "missing" | "names"
   >
 ): boolean {
   return (
     // A rename waits for an accepted update: a stamp would hide that update.
     !(report.names ?? []).some((n) => n.outcome === "offered") &&
-    !report.moves?.length &&
     report.failed.length === 0 &&
     report.missing.length === 0 &&
     report.results.every((r) => r.kind !== "proposed" && r.kind !== "held")
@@ -233,20 +227,7 @@ export async function reconcileWorkspacePlaybooksToTemplate(args: {
     atStart: true,
   } as unknown as Context;
 
-  const { planItemMoves, withoutItemsElsewhere } =
-    await import("../template-apply/template-item-moves.js");
-  const { moves } = args.workspaceId
-    ? await planItemMoves({
-        workspaceId: args.workspaceId,
-        packageSlug: args.packageSlug,
-        playbooks: args.templatePlaybooks,
-      })
-    : { moves: [] };
-  report.moves = moves.map((m) => m.from);
-  const templatePlaybooks = await withSureFormerNames(
-    withoutItemsElsewhere({ playbooks: args.templatePlaybooks }, moves)
-      .playbooks
-  );
+  const templatePlaybooks = await withSureFormerNames(args.templatePlaybooks);
   const { readTemplateNames, stampTemplateNames } =
     await import("@synap/database");
   const names = await readTemplateNames(db, {

@@ -3930,14 +3930,6 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "causes",
     addedBy: "0392_server_faults.sql",
   },
-  // When the standing rules were last served to an agent that connects
-  // (0564, K2 W1). Absence means every stamp fails (logged): the rules still
-  // reach the agent, and Know-how cannot say when they last did.
-  {
-    table: "agent_standing_served",
-    column: "version",
-    addedBy: "0564_agent_standing_served.sql",
-  },
   // Perf report (0570): the 10-minute statement snapshot writes the baseline
   // and intervals, every API process flushes MCP tool timings, and
   // `perf.report` reads all four. Absence fails each of them (42P01).

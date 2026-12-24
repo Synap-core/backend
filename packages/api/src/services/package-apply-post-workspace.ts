@@ -407,7 +407,6 @@ export interface PackagePostWorkspaceBody {
     /** What the playbook is known by whatever its name (`marketSource.key`). */
     key?: string;
     formerNames?: string[];
-    movedFrom?: string;
     description?: string;
     goalTemplate?: string;
     params?: unknown;
@@ -549,27 +548,20 @@ export async function applyPackagePostWorkspace(
   const { workspaceId, userId, agentUserId } = input;
   const { withLivePlaybookNames, withSureFormerNames } =
     await import("./playbooks/template-playbook-names.js");
-  const { planItemMoves, withoutItemsElsewhere } =
-    await import("./template-apply/template-item-moves.js");
-  // A playbook that still sits in another template is not made here twice.
-  const { moves } = await planItemMoves({
-    workspaceId: workspaceId ?? null,
-    packageSlug: input.body._meta?.slug,
-    playbooks: input.body.playbooks,
-  });
-  const sent = withoutItemsElsewhere(input.body, moves);
-  const declaredPlaybooks = await withSureFormerNames(sent.playbooks ?? []);
+  const declaredPlaybooks = await withSureFormerNames(
+    input.body.playbooks ?? []
+  );
   // A playbook the person calls otherwise is still the one the template's
   // automations and buttons name.
   const body: PackagePostWorkspaceBody = {
     ...(workspaceId
-      ? await withLivePlaybookNames(sent, {
+      ? await withLivePlaybookNames(input.body, {
           workspaceId,
           packageSlug: input.body._meta?.slug,
           playbooks: declaredPlaybooks,
         })
-      : sent),
-    ...(sent.playbooks ? { playbooks: declaredPlaybooks } : {}),
+      : input.body),
+    ...(input.body.playbooks ? { playbooks: declaredPlaybooks } : {}),
   };
   const scopes = input.scopes ?? [];
   const result: Record<string, unknown> = {};

@@ -307,8 +307,6 @@ export interface WorkspaceDefinitionInput {
   views?: Array<{
     /** Names this template gave the view before (see `formerWorkspaceNames`). */
     formerNames?: string[];
-    /** The template this view came from: the installed one is taken over. */
-    movedFrom?: string;
     /** View name in proposal format. Accepts both 'name' and 'displayName' (registry format). */
     name?: string;
     displayName?: string;

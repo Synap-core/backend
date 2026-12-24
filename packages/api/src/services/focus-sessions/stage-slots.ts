@@ -25,7 +25,7 @@
 import { db, focusSessions, eq } from "@synap/database";
 import type { ExpectedOutput } from "@synap/playbooks";
 import { normalizeExpectedLabel } from "./expected-label.js";
-import { dispatchNeedsYou, oweSessionNeedsYou } from "./needs-you-raised.js";
+import { notifySessionNeedsYou } from "./notify-needs-you.js";
 import { deriveSlotKeys } from "./slot-keys.js";
 import { declaredStageOutputs } from "./stage-outputs-approved.js";
 import {
@@ -90,14 +90,14 @@ export function stageSlotsThrough(
  * the session row lock. `stages` is the run's own stage list (its definition
  * snapshot, as `loadSessionProcess` reads it). Returns the labels it added.
  * A stage may owe the PERSON a slot (`owner: 'human'`): when an agent drove the
- * advance the hand-off is owed with the write (`needs-you-raised.ts`)
- * — needs-you-every-handoff-door.
+ * advance they are told through the ONE producer, after the lock (it never
+ * throws) — needs-you-every-handoff-door.
  */
 export async function mergeEnteredStageSlots(input: {
   sessionId: string;
   stageKey: string;
   stages: unknown;
-  /** An agent drove the advance — see `SessionNeedsYouInput.byAgent`. */
+  /** An agent drove the advance — see `notifySessionNeedsYou.byAgent`. */
   byAgent: boolean;
 }): Promise<{ added: string[] }> {
   if (declaredStageOutputs(input.stages, input.stageKey).length === 0) {
@@ -120,21 +120,22 @@ export async function mergeEnteredStageSlots(input: {
       .update(focusSessions)
       .set({ expectedOutputs: next, updatedAt: new Date() })
       .where(eq(focusSessions.id, input.sessionId));
-    const needsYou = await oweSessionNeedsYou(tx, {
-      sessionId: input.sessionId,
-      byAgent: input.byAgent,
-      reason: { kind: "slots", before: current, after: next },
-    });
-    return { after: next, added: added.map((o) => o.label), needsYou };
+    return { before: current, after: next, added: added.map((o) => o.label) };
   });
   if (!merged) return { added: [] };
   // GRADES DECLARED UP FRONT (W5): the stage's outputs are in, so its grade
-  // slots are kept in step with them (never throws).
+  // slots are kept in step with them (never throws); the push reads the list
+  // as the reconcile left it.
   const { fileDeclaredGradeSlots } = await import("./evaluations/record.js");
-  const grades = await fileDeclaredGradeSlots(input.sessionId, {
-    handOff: { byAgent: input.byAgent },
+  const grades = await fileDeclaredGradeSlots(input.sessionId);
+  await notifySessionNeedsYou({
+    sessionId: input.sessionId,
+    byAgent: input.byAgent,
+    reason: {
+      kind: "slots",
+      before: merged.before,
+      after: grades.outputs ?? merged.after,
+    },
   });
-  await dispatchNeedsYou(merged.needsYou);
-  await dispatchNeedsYou(grades.needsYou);
   return { added: merged.added };
 }
