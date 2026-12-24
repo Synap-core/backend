@@ -225,6 +225,11 @@ function keepBody(key: string, body: PackageDefinitionOutput): void {
   }
 }
 
+/** Test-only: a fixture serves other contents under one version. */
+export function __forgetTemplateBodiesForTest(): void {
+  admittedBodies.clear();
+}
+
 /** The row's body, kept or fetched. The caller has it admitted before use. */
 async function officialBody(
   row: { source: string; version: string | null },
