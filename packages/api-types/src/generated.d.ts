@@ -2056,6 +2056,7 @@ declare const CARD_DOORS: readonly [
 	"invite:accept",
 	"goals:convert",
 	"target:open",
+	"link:open",
 	"pod-admin:health",
 	"connections:open",
 	"capabilities:updates"
@@ -6791,11 +6792,12 @@ export interface WorkspaceSettings {
 		proposalApprovalPolicy?: "admins_only" | "any_editor" | "owner_and_admins";
 	};
 	/**
-	 * The updates the pod's admins were told of: template slug to the version and
-	 * who was told (`services/package-updates/space-update-notices.ts`,
+	 * The updates people were told of: template slug to the version, who was told
+	 * and who said "Not now" to it (`services/package-updates/space-update-notices.ts`,
 	 * @synap/api). Server-owned.
 	 */
 	updateNotices?: Record<string, {
+		notNow?: string[];
 		to: string[];
 		version: string;
 	}>;
@@ -17312,6 +17314,8 @@ export interface PackageStanding {
 	off?: true;
 	reason?: string;
 }
+/** Who may accept a space's update when no pod admin may. */
+export type PackageUpdateWaitsFor = "nobody" | "owner";
 /** One row of `GET /package-updates` / `packageUpdates.list`. */
 export interface PackageUpdateSummary {
 	slug: string;
@@ -17327,6 +17331,12 @@ export interface PackageUpdateSummary {
 	/** Records the update would change (space updates only; 0 otherwise). */
 	dataChanges: number;
 	needs: PackageUpdateNeeds;
+	/**
+	 * A space's update no pod admin may accept, none being in the space: its
+	 * owner may (`owner`), or nobody on the pod may (`nobody`). Absent = a pod
+	 * admin may.
+	 */
+	waitsFor?: PackageUpdateWaitsFor;
 	/** The pod path that opens the review page (`/open/update/<slug>`). */
 	reviewUrl: string;
 }
@@ -17496,6 +17506,8 @@ export interface PackageUpdatePlan {
 	slug: string;
 	kind: string;
 	/** `package`: no field rows; the update applies as a whole (see the type). */
+	/** As the list's: no pod admin may accept it. */
+	waitsFor?: PackageUpdateWaitsFor;
 	comparedBy: PackageUpdateComparedBy;
 	name: string;
 	installedVersion: string | null;
@@ -17547,6 +17559,12 @@ export interface PackageUpdatePlan {
 		name: string;
 		workspaceId: string;
 	}>;
+	/**
+	 * Read for the owner of one space (`packageUpdates.getForSpace`): what this
+	 * update changes for every space, one line each. Their yes leaves it, and it
+	 * waits for a pod admin. Absent = read as a pod admin.
+	 */
+	forAdmin?: string[];
 	/**
 	 * The choice the pod recommends per `both` field, keyed `<rowId>:<field>`:
 	 * `catalog` when the pod's edit is already inside the catalog's text,
@@ -18660,6 +18678,13 @@ export interface InstallLayerReport {
 	/** Operator-facing failure detail. Present only for `failed`. */
 	message?: string;
 }
+/** Something other spaces read too, that a pass within one space left alone. */
+export interface HeldForAdmin {
+	what: "choices" | "kind" | "link" | "path";
+	profile: string;
+	/** The field (`choices`, `path`) or the other kind (`link`). */
+	slug?: string;
+}
 export interface ReconcileReport {
 	workspaceId: string;
 	dryRun: boolean;
@@ -18671,6 +18696,8 @@ export interface ReconcileReport {
 	 * This pass writes none of them, accepted or not.
 	 */
 	names?: TemplateNameChange[];
+	/** `withinSpace` only: what waits for a pod admin. Empty = nothing. */
+	heldForAdmin?: HeldForAdmin[];
 	/**
 	 * The space brief's three-way convergence (`settings.onboarding`). Absent
 	 * when this reconcile does not own the brief (no identity: a compose
@@ -43228,6 +43255,8 @@ export interface Signal {
 	occurredAt: Date;
 	/** Object-nav address, or null when the source has no addressable target. */
 	target: SignalTarget | null;
+	/** A page of the pod it opens when it is about no object (`/open/…`). */
+	link?: string;
 	/** Notification category vocabulary: governance | data | ai | system | inbox. */
 	category: string;
 	/**
@@ -43656,6 +43685,8 @@ export interface NotificationSignalInput {
 	 * registry row, never a per-type map here.
 	 */
 	actions?: unknown;
+	/** The row's own link (`notifications.workspace_url`): read for a `link` rule. */
+	workspaceUrl?: string | null;
 	/**
 	 * The producer's collapse key (`notifications.group_key`). Read ONLY for a
 	 * type whose registry `foldBy` is `"groupKey"` ({@link foldNotifications}).
@@ -67627,6 +67658,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		applyForSpace: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				acceptItems?: string[] | undefined;
+				expectedVersion: string;
+				slug: string;
+				workspaceId: string;
+			};
+			meta: object;
+			output: PackageUpdateApplyResult;
+		}>;
 		applyUpdate: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				acceptDataChanges?: string[] | undefined;
@@ -67655,6 +67696,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: PackageUpdatePlan;
 		}>;
+		getForSpace: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				slug: string;
+				workspaceId: string;
+			};
+			meta: object;
+			output: PackageUpdatePlan;
+		}>;
 		history: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				limit?: number | undefined;
@@ -67667,6 +67716,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: PackageUpdateList;
+		}>;
+		notNow: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				slug: string;
+				workspaceId?: string | undefined;
+			};
+			meta: object;
+			output: {
+				ok: true;
+			};
 		}>;
 		pauseUpdates: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
