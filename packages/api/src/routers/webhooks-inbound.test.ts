@@ -797,6 +797,50 @@ describe("mailgun inbound webhook", () => {
     expect(recordInboundMessageMock).not.toHaveBeenCalled();
   });
 
+  describe("the body is read only after the token matched (security review 24 Dec)", () => {
+    /** A chunked body (no Content-Length) that counts the bytes pulled from it. */
+    function countedBody(text: string) {
+      const bytes = new TextEncoder().encode(text);
+      const seen = { pulled: 0 };
+      let sent = false;
+      const stream = new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            if (sent) return controller.close();
+            sent = true;
+            seen.pulled += bytes.byteLength;
+            controller.enqueue(bytes);
+          },
+        },
+        { highWaterMark: 0 }
+      );
+      return { stream, seen };
+    }
+    const postStream = (token: string, stream: ReadableStream<Uint8Array>) =>
+      app.request(`/api/webhooks/mailgun/${token}`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: stream,
+        duplex: "half",
+      } as RequestInit);
+
+    it("a wrong token is 404 before one byte is read", async () => {
+      const { stream, seen } = countedBody("timestamp=1&token=t&signature=s");
+      const res = await postStream("not-the-token", stream);
+      expect(res.status).toBe(404);
+      expect(seen.pulled).toBe(0);
+      expect(recordInboundMessageMock).not.toHaveBeenCalled();
+    });
+
+    it("a pod with no mailgun tool is 404 before one byte is read", async () => {
+      toolRow = null;
+      const { stream, seen } = countedBody("timestamp=1&token=t&signature=s");
+      const res = await postStream(MG_TOKEN, stream);
+      expect(res.status).toBe(404);
+      expect(seen.pulled).toBe(0);
+    });
+  });
+
   it("returns 404 when no mailgun tool is configured", async () => {
     toolRow = null;
     const res = await postMailgun(MG_TOKEN, mailgunForm());
