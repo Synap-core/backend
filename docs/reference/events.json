@@ -5,7 +5,7 @@
     "packages/types/src/fact-catalog (payload schemas)",
     "packages/types/src/events/unified.ts (naming grammar)"
   ],
-  "eventCount": 191,
+  "eventCount": 192,
   "events": [
     {
       "key": "ENTITY_CREATED",
