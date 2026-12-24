@@ -385,15 +385,18 @@ export function makeOldPod(
       await start();
       await lost(`${which}, after two more starts`);
     }
+    const behind: string[] = [];
     for (const slug of needed) {
       const pkg = await standingOf(slug);
       notes.push(
         `ends: ${slug} at ${pkg?.installedVersion ?? "no version"}, ${pkg?.hasUpdate ? "behind" : "up to date"}${pkg?.reason ? `, ${pkg.reason}` : ""}`
       );
-      if (opts.accepts)
-        expect(`${slug} ${pkg?.installedVersion}`).toBe(
-          `${slug} ${appliedPackageVersion(templateBody(slug, "live"))}`
-        );
+      if (
+        opts.accepts &&
+        pkg?.installedVersion !==
+          appliedPackageVersion(templateBody(slug, "live"))
+      )
+        behind.push(slug);
     }
     const saved: OldPod = {
       owner: OWNER,
@@ -416,6 +419,7 @@ export function makeOldPod(
       ].join("\n")
     );
     expect(Object.keys(made).length).toBeGreaterThan(0);
+    expect(behind, "not on today's version").toEqual([]);
   }, 900_000);
 }
 
