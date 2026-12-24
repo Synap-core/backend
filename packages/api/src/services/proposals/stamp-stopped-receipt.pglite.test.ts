@@ -36,8 +36,9 @@ async function stampOn(
 ) {
   const id = randomUUID();
   await client.query(
-    `insert into proposals (id, status, data) values ($1, $2, $3::jsonb)`,
-    [id, status, data === null ? null : JSON.stringify(data)]
+    `insert into proposals (id, status, target_type, target_id, proposal_type, data)
+     values ($1, $2, 'entity', 't', 'edit', $3::jsonb)`,
+    [id, status, JSON.stringify(data ?? {})]
   );
   const err = await materializeCompositeGraph(
     OPERATIONS,
