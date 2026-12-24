@@ -27,7 +27,7 @@ import { useT } from "../../../../lib/i18n/locale-provider";
 import { useReauthOnUnauthorized } from "../../../_lib/object/use-reauth";
 import { ObjectPage } from "../../../_lib/object/object-page";
 import { ServiceMark } from "../../../_lib/object/service-mark";
-import { ConnectionRow } from "../../../_lib/connections";
+import { ConnectionRow as ConnectionsRow } from "../../../_lib/connections";
 import { PageFallback, PageShell } from "../../components/page-header";
 import { ResourceRowError } from "../../components/resource-row";
 import { StatusPill } from "../../components/status-pill";
@@ -203,7 +203,7 @@ export function ServicePage({ serviceKey }: { serviceKey: string }) {
           breadcrumb: [...crumbs, { label: entry.name }],
         }}
       >
-        <ConnectionRow
+        <ConnectionsRow
           read={{
             state: "ok",
             connections: entry.connections,
