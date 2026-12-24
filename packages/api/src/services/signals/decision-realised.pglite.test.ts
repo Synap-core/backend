@@ -154,7 +154,7 @@ describe("a decision is done once what carries it out is seen", () => {
       applications: [],
       landed: rows.filter((r) => r.id === ready || r.id === waiting),
     });
-    expect(signals.map((s) => [s.target.kind, s.target.id])).toEqual([
+    expect(signals.map((s) => [s.target?.kind, s.target?.id])).toEqual([
       ["entity", ready],
       ["decision-set", waiting],
     ]);
