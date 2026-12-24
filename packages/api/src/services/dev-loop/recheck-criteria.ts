@@ -139,3 +139,43 @@ export async function recheckSessionFacts(input: {
         : [],
   };
 }
+
+/**
+ * Read again the fact checks of the sessions a recorded fact is about: the
+ * ones given, else the ones it names itself (`sessionsOfFact`). Returns them;
+ * `null` when the fact is of a kind that names none (its own reaction says
+ * which). Every session is tried; a failure then THROWS, so the job retries.
+ */
+export async function recheckFactsOf(
+  fact: {
+    eventType: string;
+    eventId: string;
+    userId: string;
+    data: Record<string, unknown>;
+  },
+  about?: readonly string[]
+): Promise<string[] | null> {
+  let sessionIds = about ? [...about] : null;
+  if (!sessionIds) {
+    const { sessionsOfFact } =
+      await import("../focus-sessions/evaluations/session-facts.js");
+    sessionIds = await sessionsOfFact(fact);
+  }
+  if (!sessionIds) return null;
+  const failed: string[] = [];
+  for (const sessionId of sessionIds) {
+    try {
+      await recheckSessionFacts({ sessionId, userId: fact.userId });
+    } catch (err) {
+      failed.push(
+        `${sessionId}: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
+  if (failed.length > 0) {
+    throw new Error(
+      `fact re-check after ${fact.eventType} (event ${fact.eventId}) failed for ${failed.join("; ")}`
+    );
+  }
+  return sessionIds;
+}

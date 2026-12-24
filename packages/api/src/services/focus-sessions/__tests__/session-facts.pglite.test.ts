@@ -70,7 +70,7 @@ vi.mock("../../messaging/post-message.js", async (importOriginal) => ({
   postChannelMessage: async () => ({ messageId: "m-1", ackState: "acked" }),
 }));
 
-import { runWithGrant } from "@synap/database";
+import { recordSessionSpawn, runWithGrant } from "@synap/database";
 import {
   recordObservation,
   registerObservationReactors,
@@ -83,7 +83,10 @@ import {
   recordSessionEvaluation,
 } from "../evaluations/record.js";
 import { sessionCriterionSchema } from "../../../schemas/session-criteria.js";
-import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import {
+  linksUniqueEdgeDdl,
+  pgliteAllTablesDdl,
+} from "../../../__tests__/pglite-ddl.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const M0502 = readFileSync(
@@ -114,6 +117,7 @@ let clock = 0;
 beforeAll(async () => {
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
+  await h.client!.exec(linksUniqueEdgeDdl());
   await h.client!.exec(`DROP TABLE IF EXISTS "event_outbox"`);
   await h.client!.exec(M0502);
   (globalThis as Record<string, unknown>).__synap_pg_boss__ = {
@@ -226,6 +230,34 @@ const pull = (
 });
 const openPr = (n: number, sessionId: string, commit: string) =>
   post("dev.pr_opened", pull(n, sessionId, commit));
+/** The repo's snapshot, as the devbox's producer posts it: `n` is open at `commit`. */
+const snapshot = (n: number, commit: string, opts = {}) => {
+  const observedAt = new Date(clock + 60_000).toISOString();
+  return post(
+    "dev.repo_snapshot",
+    {
+      observedAt,
+      visibility: "public",
+      main: { sha: sha("0"), health: "ok", source: "github-checks" },
+      prs: [
+        {
+          number: n,
+          title: `PR ${n}`,
+          url: `https://github.com/${REPO}/pull/${n}`,
+          headSha: commit,
+          draft: false,
+          author: "someone",
+          updatedAt: observedAt,
+          mergeable: "dirty",
+          checks: "none",
+          autoMerge: false,
+        },
+      ],
+      mergedToday: [],
+    },
+    opts
+  );
+};
 /** A push the pod hears of: a run began on the new commit. */
 const pushed = (n: number, commit: string) =>
   post("ci.started", { pr: n, sha: commit, workflow: "CI" });
@@ -262,11 +294,13 @@ const evaluate = (id: string, evidence?: Record<string, { passed: boolean }>) =>
 /** A live child session of `id`; returns it. */
 async function linkChild(id: string): Promise<string> {
   const child = await seed([]);
-  await q(
-    `insert into links (id, from_type, from_id, to_type, to_id, link_type, metadata, state, created_at)
-     values ($1, 'session', $2, 'session', $3, 'spawned_from', '{}'::jsonb, 'active', now())`,
-    [randomUUID(), child, id]
-  );
+  expect(
+    await recordSessionSpawn({
+      childSessionId: child,
+      parentSessionId: id,
+      userId: USER,
+    })
+  ).toMatchObject({ linked: true });
   return child;
 }
 
@@ -616,6 +650,42 @@ describe("the other facts", () => {
     expect(await grades(id)).toEqual([]);
     await post("ci.finished", ci(7, sha("c"), "green"));
     expect(await grades(id)).toEqual(["pass"]);
+  });
+
+  it("an old commit's run that ends green after the next push does not count", async () => {
+    const id = await seed([factCheck({ fact: "checks" })]);
+    await openPr(14, id, sha("a"));
+    await pushed(14, sha("a"));
+    await pushed(14, sha("b"));
+    await post("ci.finished", ci(14, sha("a"), "green"));
+    await evaluate(id);
+    expect(await grades(id)).toEqual([]);
+    await post("ci.finished", ci(14, sha("b"), "green"));
+    await evaluate(id);
+    expect(await grades(id)).toEqual(["pass"]);
+  });
+
+  it("a push no CI ran on is known from the repo's snapshot; an agent's snapshot is not read", async () => {
+    const id = await seed([
+      factCheck({ fact: "checks" }),
+      factCheck({ fact: "gate", job: "lane" }, { key: "gate" }),
+    ]);
+    await openPr(15, id, sha("a"));
+    await snapshot(15, sha("b"));
+    await post("ci.finished", ci(15, sha("a"), "green"));
+    await post("ci.finished", job(id, "lane", "success", sha("a")));
+    await evaluate(id);
+    expect(await grades(id)).toEqual([]);
+    await post("ci.finished", ci(15, sha("b"), "green"));
+    await evaluate(id);
+    expect(await grades(id)).toEqual(["pass"]);
+
+    const other = await seed([factCheck({ fact: "checks" })]);
+    await openPr(16, other, sha("c"));
+    await snapshot(16, sha("d"), forge);
+    await post("ci.finished", ci(16, sha("c"), "green"));
+    await evaluate(other);
+    expect(await grades(other)).toEqual(["pass"]);
   });
 
   it("a gate on an older commit than the pull request's newest does not count", async () => {

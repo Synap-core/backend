@@ -18,8 +18,15 @@
  * or merged pull request, or withdraw the red one.
  *
  * TIED TO A COMMIT: the checks, a gate and a negative control count on the pull
- * request's newest commit the pod knows. LIMIT: a push is no fact, so between
- * a push and its run's `ci.started` the newest commit known is the old one.
+ * request's newest commit the pod knows: the newest of its own facts, its CI
+ * runs and the repo's newest snapshot (posted every few minutes), which is the
+ * only one to name a commit no CI ran on (a conflicting pull request gets
+ * none). LIMIT: a push is no fact, so until the first of these reports it the
+ * newest commit known is the old one.
+ *
+ * THIS FILE NAMES PULL REQUESTS AND DEVBOX JOBS on purpose: it is the one
+ * allowlisted home of that vocabulary for the checks
+ * (`scripts/agnostic-backend-detector.mjs`, founder, 24 Dec 2026).
  */
 
 import {
@@ -57,6 +64,7 @@ import {
   prFactsSinceFor,
   readPullRequestStates,
 } from "../../dev-loop/pr-state.js";
+import { resolvePullRequestSessions } from "../../dev-loop/pr-session-resolver.js";
 import { sessionPullRequestRefs } from "../session-changes.js";
 import {
   readSessionDevboxJobs,
@@ -117,16 +125,29 @@ export interface PullRequestChecksFact {
   green: boolean | null;
 }
 
+/** The head a repo's newest snapshot saw a pull request on. */
+export interface SnapshotHead {
+  sha: string;
+  /** When the producer read it (ms). */
+  at: number;
+}
+
 /**
  * Pure: the required checks on the PR's newest commit, by THE rule a `pr:`
  * wait reads them with (`holdSettled`), over that commit's runs only: a green
  * on an older commit says nothing, and neither does one with a newer run going.
  * `rows`: its CI runs and its own facts, whose `headSha` (or, opened, `sha`)
- * is a head too.
+ * is a head too. The newest commit is the one FIRST heard of last, not the one
+ * reported on last: an old commit's run may end after the next push. (A branch
+ * forced back to an earlier commit therefore stays unanswered until a new one.)
+ * `seen`: a commit only the snapshot names, read after that, is the head and
+ * has no checks yet; one the rows name already says nothing new (a snapshot may
+ * be read just before a push it does not show).
  */
 export function pullRequestChecks(
   pr: PullRequestRef,
-  rows: readonly DevLoopEventRowLike[]
+  rows: readonly DevLoopEventRowLike[],
+  seen: SnapshotHead | null = null
 ): PullRequestChecksFact {
   const started = (r: DevLoopEventRowLike) =>
     r.type === DEV_LOOP_EVENT_TYPES.ciStarted;
@@ -149,11 +170,25 @@ export function pullRequestChecks(
     .sort(
       (a, b) => b.at - a.at || Number(started(a.row)) - Number(started(b.row))
     );
-  const newest = runs[0];
-  if (!newest) return { pr, head: null, green: null };
-  const head = newest.sha;
-  if (started(newest.row)) return { pr, head, green: null };
-  const onHead = runs.filter((r) => sameCommit(r.sha, head)).map((r) => r.row);
+  const firstHeard = (sha: string) =>
+    Math.min(...runs.filter((r) => sameCommit(r.sha, sha)).map((r) => r.at));
+  let head: string | null = null;
+  let headAt = -Infinity;
+  for (const { sha } of runs) {
+    const first = firstHeard(sha);
+    if (first > headAt) [head, headAt] = [sha, first];
+  }
+  if (head === null) return { pr, head: null, green: null };
+  const known = head;
+  if (
+    seen &&
+    seen.at > headAt &&
+    !runs.some((r) => sameCommit(r.sha, seen.sha))
+  ) {
+    return { pr, head: seen.sha, green: null };
+  }
+  const onHead = runs.filter((r) => sameCommit(r.sha, known)).map((r) => r.row);
+  if (started(onHead[0]!)) return { pr, head, green: null };
   const since = new Date(0).toISOString();
   const ends = (to: "checks_green" | "checks_failed") =>
     holdSettled(
@@ -484,6 +519,70 @@ async function readPullRequestRuns(
   );
 }
 
+/** The pull request's head in its repo's newest recorded snapshot, if open there. */
+async function readSnapshotHead(
+  pr: PullRequestRef,
+  userId: string,
+  since: Date
+): Promise<SnapshotHead | null> {
+  const [row] = await readEvents(
+    { types: [DEV_LOOP_EVENT_TYPES.repoSnapshot], since },
+    (ev) =>
+      db
+        .select({
+          observedAt: drizzleSql<unknown>`${ev.c.data}->>'observedAt'`,
+          prs: drizzleSql<unknown>`${ev.c.data}->'prs'`,
+        })
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            drizzleSql`lower(${ev.c.data}->>'repo') = ${pr.repo.toLowerCase()}`,
+            podRecordedWhere(ev.c.data),
+            eventVisibleWhere({ userId, roster: false })
+          )
+        )
+        .orderBy(desc(ev.c.timestamp))
+        .limit(1)
+  );
+  const at = Date.parse(String(row?.observedAt));
+  const open = Array.isArray(row?.prs)
+    ? (row.prs as Array<{ number?: unknown; headSha?: unknown }>)
+    : [];
+  const sha = open.find((p) => p?.number === pr.number)?.headSha;
+  return typeof sha === "string" && Number.isFinite(at) ? { sha, at } : null;
+}
+
+/**
+ * The sessions a finished run or a deploy is about, to read their checks
+ * again; `null` for any other fact (a merge's are the ones it swept).
+ */
+export async function sessionsOfFact(fact: {
+  eventType: string;
+  userId: string;
+  data: Record<string, unknown>;
+}): Promise<string[] | null> {
+  const { data } = fact;
+  if (fact.eventType === DEV_LOOP_EVENT_TYPES.deployed) {
+    // The pod's own derivation (`sessionsInDeploy`), never the producer's.
+    return Array.isArray(data.sessionIds)
+      ? data.sessionIds.filter((id): id is string => typeof id === "string")
+      : [];
+  }
+  if (fact.eventType !== DEV_LOOP_EVENT_TYPES.ciFinished) return null;
+  const ids = new Set<string>();
+  if (typeof data.sessionId === "string") ids.add(data.sessionId);
+  if (typeof data.repo === "string" && typeof data.pr === "number") {
+    for (const m of await resolvePullRequestSessions({
+      userId: fact.userId,
+      pr: { repo: data.repo, number: data.pr },
+    })) {
+      ids.add(m.sessionId);
+    }
+  }
+  return [...ids];
+}
+
 /** The session's lanes: live `spawned_from` edges to it, not called off. */
 async function countLanes(session: FactSession): Promise<number> {
   const [row] = await db
@@ -563,10 +662,11 @@ export async function readSessionFact(
         ).items;
   const checks = await Promise.all(
     mine.map(async ({ pr, facts }) =>
-      pullRequestChecks(pr, [
-        ...facts,
-        ...(await readPullRequestRuns(pr, session.userId, since)),
-      ])
+      pullRequestChecks(
+        pr,
+        [...facts, ...(await readPullRequestRuns(pr, session.userId, since))],
+        await readSnapshotHead(pr, session.userId, since)
+      )
     )
   );
   if (fact === "negative_control")

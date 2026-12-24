@@ -11,7 +11,7 @@
  *
  * FACT CHECKS: a finished run or a deploy moves no work, but may MEET a
  * session's `session.facts` check, as a merge may: those checks are read again
- * (`recheckSessionFacts`). Only for a fact the pod recorded
+ * (`recheckFactsOf`). Only for a fact the pod recorded
  * (`isPodRecordedFact`), and outside the posting key's grant: the pod grades
  * its own record, and that key may do nothing but post.
  *
@@ -62,8 +62,7 @@ import {
 import { actsOnTrust } from "../observations/accept-unverified-fact.js";
 import { proposeAssertedFact } from "./propose-asserted-pr.js";
 import { postSweepNotices } from "./sweep-notice.js";
-import { resolvePullRequestSessions } from "./pr-session-resolver.js";
-import { recheckSessionFacts } from "./recheck-criteria.js";
+import { recheckFactsOf } from "./recheck-criteria.js";
 
 export type DevLoopRunResult =
   | { status: "swept"; outcomes: MergeSweepOutcome[] }
@@ -84,53 +83,6 @@ const SWEEPS = {
   },
 } as const;
 
-/** The sessions a finished run or a deploy is about; null for any other fact. */
-async function sessionsToRecheck(
-  job: DevLoopObservationJobData
-): Promise<string[] | null> {
-  const data = job.data as Record<string, unknown>;
-  if (job.eventType === DEV_LOOP_EVENT_TYPES.deployed) {
-    // The pod's own derivation (`sessionsInDeploy`), never the producer's.
-    return Array.isArray(data.sessionIds)
-      ? data.sessionIds.filter((id): id is string => typeof id === "string")
-      : [];
-  }
-  if (job.eventType !== DEV_LOOP_EVENT_TYPES.ciFinished) return null;
-  const ids = new Set<string>();
-  if (typeof data.sessionId === "string") ids.add(data.sessionId);
-  if (typeof data.repo === "string" && typeof data.pr === "number") {
-    for (const m of await resolvePullRequestSessions({
-      userId: job.userId,
-      pr: { repo: data.repo, number: data.pr },
-    })) {
-      ids.add(m.sessionId);
-    }
-  }
-  return [...ids];
-}
-
-/** Every session is tried; a failure then THROWS, so pg-boss retries the job. */
-async function recheckAll(
-  job: DevLoopObservationJobData,
-  sessionIds: readonly string[]
-): Promise<void> {
-  const failed: string[] = [];
-  for (const sessionId of sessionIds) {
-    try {
-      await recheckSessionFacts({ sessionId, userId: job.userId });
-    } catch (err) {
-      failed.push(
-        `${sessionId}: ${err instanceof Error ? err.message : String(err)}`
-      );
-    }
-  }
-  if (failed.length > 0) {
-    throw new Error(
-      `fact re-check after ${job.eventType} (event ${job.eventId}) failed for ${failed.join("; ")}`
-    );
-  }
-}
-
 export async function runDevLoopObservation(
   job: DevLoopObservationJobData
 ): Promise<DevLoopRunResult> {
@@ -143,11 +95,8 @@ export async function runDevLoopObservation(
   const unverified = !actsOnTrust(job.trust);
   const podRecorded = isPodRecordedFact(job.data as Record<string, unknown>);
   if (podRecorded) {
-    const sessionIds = await sessionsToRecheck(job);
-    if (sessionIds) {
-      await recheckAll(job, sessionIds);
-      return { status: "rechecked", sessionIds };
-    }
+    const sessionIds = await recheckFactsOf(job);
+    if (sessionIds) return { status: "rechecked", sessionIds };
   }
   if (!entry && !unverified)
     return { status: "ignored", eventType: job.eventType };
@@ -203,7 +152,7 @@ export async function runDevLoopObservation(
     );
   }
   if (podRecorded) {
-    await recheckAll(job, [...new Set(outcomes.map((o) => o.sessionId))]);
+    await recheckFactsOf(job, [...new Set(outcomes.map((o) => o.sessionId))]);
   }
   return { status: "swept", outcomes };
 }
