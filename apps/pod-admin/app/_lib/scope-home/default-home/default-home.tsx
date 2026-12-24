@@ -65,7 +65,12 @@ export function DefaultHome({
       {lead ? (
         <ExtensionLead ext={lead} space={space} reload={reload} />
       ) : (
-        <OwnLead own={home.own} space={space} reload={reload} />
+        <OwnLead
+          own={home.own}
+          space={space}
+          unread={home.extensions.some((e) => e.failed)}
+          reload={reload}
+        />
       )}
       <TypeTiles
         types={spaceTypes(home)}

@@ -45,11 +45,12 @@ export const onExtensions = (home: DefaultHomeRead): HomeExtension[] =>
 
 /**
  * The extension that leads a space with no type of its own: the newest that
- * has a next move, else the newest. Null: the space leads itself.
+ * has a next move, else the newest; never one that could not be read. Null:
+ * the space leads itself.
  */
 export function leadExtension(home: DefaultHomeRead): HomeExtension | null {
   if (home.own.types.some((x) => !x.role)) return null;
-  const on = onExtensions(home);
+  const on = onExtensions(home).filter((e) => !e.failed);
   return on.find((e) => e.firstStep) ?? on[0] ?? null;
 }
 

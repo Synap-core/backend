@@ -480,12 +480,22 @@ describe("a space with no type of its own", () => {
     expect(filled()).toEqual(["Continue Friday set"]);
   });
 
-  it("one that could not be read never leads one that could; alone, it says so with Try again", () => {
+  it("one that could not be read never leads: another does, else the space says so", () => {
     open(home({ own: NO_OWN, extensions: [FAILED, CREATION] }));
     expect(filled()).toEqual(["Add a music project"]);
     act(() => root!.unmount());
-    open(home({ own: NO_OWN, extensions: [FAILED] }));
-    expect(text()).toContain("What Tapes holds couldn’t be read.");
+    // Its types were read, its latest records were not.
+    open(
+      home({
+        own: NO_OWN,
+        extensions: [{ ...FAILED, types: [type("tape", "Tape", 40)] }],
+      })
+    );
+    expect(text()).toContain("What Music holds couldn’t be read.");
+    expect(section("Extensions").textContent).toContain(
+      "What Tapes holds couldn’t be read."
+    );
+    expect(section("Extensions").textContent).not.toContain("40");
     expect(text()).not.toMatch(/Add your first|Just added|is empty/);
     expect(filled()).toEqual([]);
     press("Try again");
@@ -508,7 +518,7 @@ describe("a read that failed is never drawn as empty", () => {
         own: { ...home().own, firstStep: null, failed: true },
       })
     );
-    expect(text()).toContain("What Music holds couldn’t be read.");
+    expect(text()).toContain("The latest records of Music couldn’t be read.");
     expect(text()).not.toMatch(/Add your first|is empty/);
     expect(filled()).toEqual([]);
     press("Try again");

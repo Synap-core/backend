@@ -25,6 +25,7 @@ export const en = {
   "ext.notStarted": "Not started: {title}",
   "ext.noTypes": "It adds no types of its own.",
   unread: "What {name} holds couldn’t be read.",
+  "unread.latest": "The latest records of {name} couldn’t be read.",
   incomplete: "Some types may be missing: an extension couldn’t be read.",
   "ext.noTypes.button": "See it in Extensions",
 
@@ -65,6 +66,7 @@ export const fr: Catalog<typeof en> = {
   "ext.notStarted": "Pas commencé : {title}",
   "ext.noTypes": "Elle n’ajoute aucun type.",
   unread: "Impossible de lire ce que contient {name}.",
+  "unread.latest": "Impossible de lire les dernières fiches de {name}.",
   incomplete:
     "Il manque peut-être des types : une extension n’a pas pu être lue.",
   "ext.noTypes.button": "La voir dans Extensions",

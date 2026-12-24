@@ -101,11 +101,19 @@ function FirstMove({
 }
 
 /** A part that could not be read: said, with Try again, never as empty. */
-export function Unread({ name, reload }: { name: string; reload: Reload }) {
+export function Unread({
+  what = "unread",
+  name,
+  reload,
+}: {
+  what?: "unread" | "unread.latest";
+  name: string;
+  reload: Reload;
+}) {
   const t = useT(DEFAULT_HOME_CATALOGS);
   return (
     <ResourceRowError
-      message={t("unread", { name })}
+      message={t(what, { name })}
       onRetry={reload.run}
       retrying={reload.running}
     />
@@ -125,9 +133,8 @@ export function ExtensionLead({
   const extensions = spaceTabHref(space.id, "extensions");
   const { firstStep: step, recent } = ext;
   const count = ext.types.find((x) => x.slug === step?.type)?.count ?? 0;
-  const mark = ext.failed
-    ? null
-    : recent.length === 0
+  const mark =
+    recent.length === 0
       ? justAdded(ext) && t("mark.justAdded")
       : count === 1 && t("mark.firstDone");
   return (
@@ -151,9 +158,7 @@ export function ExtensionLead({
         </span>
       }
     >
-      {ext.failed ? (
-        <Unread name={ext.name} reload={reload} />
-      ) : !step ? (
+      {!step ? (
         <Move title={t("ext.noTypes")}>
           <Button as={Link} href={extensions} color="primary" radius="md">
             {t("ext.noTypes.button")}
@@ -214,10 +219,13 @@ function InUse({ recent }: { recent: HomeRecord[] }) {
 export function OwnLead({
   own,
   space,
+  unread,
   reload,
 }: {
   own: DefaultHomeRead["own"];
   space: HomeSpace;
+  /** An extension could not be read: having no type is not being empty. */
+  unread: boolean;
   reload: Reload;
 }) {
   const t = useT(DEFAULT_HOME_CATALOGS);
@@ -231,7 +239,9 @@ export function OwnLead({
           {purpose}
         </p>
       )}
-      {own.failed || (own.incomplete && !step) ? (
+      {own.failed ? (
+        <Unread what="unread.latest" name={space.name} reload={reload} />
+      ) : unread && !step ? (
         <Unread name={space.name} reload={reload} />
       ) : recent.length > 0 ? (
         <InUse recent={recent} />
