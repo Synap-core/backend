@@ -477,7 +477,7 @@ function markNotOffered(
   offers: IntakeOffer[],
   answer: ProvidersAnswer | null
 ): IntakeOffer[] {
-  if (!answer || answer.nangoStatus === "error") return offers;
+  if (!answer) return offers;
   const held = new Set(
     answer.providers.flatMap((p) => [p.id, normalizeServiceId(p.id)])
   );
