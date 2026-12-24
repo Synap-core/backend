@@ -4,10 +4,19 @@
  */
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { consolePath } from "@synap-core/types/console";
 import { NEEDS_YOU_DOORS } from "@synap-core/types/needs-you";
 import { navHref } from "../../../lib/console-nav";
+
+// DoorActs accepts a decision in place (`decision:accept`): its tRPC hooks,
+// never called while rendering.
+vi.mock("../../../lib/trpc", () => ({
+  trpc: {
+    useUtils: () => ({}),
+    entities: { update: { useMutation: () => ({ mutate: () => {} }) } },
+  },
+}));
 import { DoorActs } from "./door-acts";
 import { needsYouDoorHref, type DoorContext } from "./door-route";
 
