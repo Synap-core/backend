@@ -18773,6 +18773,11 @@ export interface ReconcileReport {
 	};
 	views: {
 		added: string[];
+		/**
+		 * Views that come from another template (`movedFrom`), not made because
+		 * the caller did not say where they are (`movedViewsChecked`).
+		 */
+		awaiting?: string[];
 		deferred: string[];
 		skipped: string[];
 	};
@@ -21534,6 +21539,35 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "focus_session.conversion_reverted.completed";
 		readonly waitable: false;
+	};
+	readonly FOCUS_SESSION_NEEDS_YOU_RAISED: {
+		readonly class: "fact";
+		readonly description: "An agent handed a session's person something: slots, a question, a relayed answer or an ask back from Later.";
+		readonly domain: "Focus sessions";
+		readonly label: "Needs you";
+		readonly payload: import("zod").ZodObject<{
+			agentUserId: import("zod").ZodNullable<import("zod").ZodString>;
+			byAgent: import("zod").ZodBoolean;
+			channelId: import("zod").ZodOptional<import("zod").ZodString>;
+			labels: import("zod").ZodArray<import("zod").ZodString>;
+			reason: import("zod").ZodEnum<{
+				back: "back";
+				question: "question";
+				relay: "relay";
+				slots: "slots";
+			}>;
+			recipientUserId: import("zod").ZodString;
+			sessionId: import("zod").ZodString;
+			text: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "focus_session.needs_you_raised.completed";
+		readonly waitable: true;
 	};
 	readonly FOCUS_SESSION_PROMOTED_PLAYBOOK: {
 		readonly class: "fact";
@@ -26353,6 +26387,27 @@ kind?: string): {
 	targetProjectId: string | null;
 	targetWorkspaceId: string | null;
 };
+export interface NamedRecord {
+	id: string;
+	title: string | null;
+	/** What it is: its own kind, not the role that was asked for. */
+	kind: string;
+	/**
+	 *   ready        a run there can be about it;
+	 *   needs_role   it is here, and does not have the role yet;
+	 *   other_space  it is kept in another space, so a run there cannot use it.
+	 */
+	fit: "needs_role" | "other_space" | "ready";
+	/** Not this name: the same one with other accents. Maybe somebody else. */
+	near: boolean;
+}
+export interface RecordsNamed {
+	/** `unchecked`: the lookup failed or was partial, never "nobody". */
+	status: "clear" | "possible" | "unchecked";
+	records: NamedRecord[];
+	/** The caller's own pending request already creates one with this name. */
+	waiting: boolean;
+}
 export type MoveStatusResult = ApplyStatusMoveResult | {
 	/**
 	 * The same move (same thing, same destination) was already pending: it
@@ -42245,12 +42300,21 @@ export type StartStageSessionResult = ({
 })) & StageSessionDomainOutcome;
 /**
  * Why a playbook cannot start from this goal, or `null` when it can:
- *   record     it works on a record this goal does not name;
+ *   record     it works on a record this goal does not name: a start names
+ *              one, of the kind `record` says when there is one to choose;
  *   no_space   nothing says which space it would run in (a pod-wide playbook,
  *              a project in no space);
  *   no_access  the reader may not write in the space it would run in.
  */
 export type CriterionPlaybookBlock = "no_access" | "no_space" | "record";
+/** The record a start must name: its kind, and where a new one is kept. */
+export interface CriterionRecord {
+	kind: string;
+	/** `pod`: shared by every space. `workspace`: kept in the run's space. */
+	scope: "pod" | "workspace";
+	/** `kind` is a role: a record that exists can be given it. */
+	role: boolean;
+}
 export interface CriterionPlaybook {
 	id: string;
 	name: string;
@@ -42264,6 +42328,12 @@ export interface CriterionPlaybook {
 	/** The record a start from here is about: the goal's subject, where it fits. */
 	subjectId: string | null;
 	blocked: CriterionPlaybookBlock | null;
+	/**
+	 * With `blocked: "record"`: the kind of record a start can be given. `null`
+	 * when none can: the playbook is kept for one record, or this reader's
+	 * space has no such kind.
+	 */
+	record: CriterionRecord | null;
 	/**
 	 * The READER's own runs of it (sessions are owner-private): ended, and of
 	 * those the ones somebody or something graded, a goal's check included.
@@ -56106,6 +56176,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					proposalId: string;
 				}[];
 			};
+		}>;
+		named: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				profileSlug: string;
+				title: string;
+				workspaceId: string;
+			};
+			meta: object;
+			output: RecordsNamed;
 		}>;
 		promotePropertyToBody: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
