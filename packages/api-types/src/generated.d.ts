@@ -18557,6 +18557,8 @@ export interface TemplateItemsSeen {
 		label: string;
 		/** What it says here, as the record keeps it: a yes takes the template's. */
 		now?: string;
+		/** What the template says there. Only when read for the record. */
+		says?: string;
 		why: TemplateItemLeft;
 	}>;
 	/**
@@ -18569,6 +18571,11 @@ export interface TemplateItemsSeen {
 		formerNames: readonly string[];
 		name: string;
 	}>;
+	/** Keys an earlier software spelled otherwise: as it wrote them, as now. */
+	formerKeys?: ReadonlyArray<readonly [
+		was: string,
+		is: string
+	]>;
 }
 export interface TemplatePropertyRolesReport {
 	declared: Array<{
@@ -19012,6 +19019,17 @@ export interface ReconcileReport {
 	 * only channel the caller has back to the installer.
 	 */
 	layers?: InstallLayerReport[];
+	/**
+	 * Set by the one pass that wrote the record of a space older than it
+	 * (`ReconcileOptions.installed`): how many items it says the person changed,
+	 * how many they removed, and how many nobody can tell about.
+	 */
+	recorded?: {
+		edited: number;
+		given: number;
+		removed: number;
+		unsure: number;
+	};
 }
 export type DeclareTemporalRoleResult = {
 	/** Index rows written (declared) or dropped (cleared). */
@@ -38681,9 +38699,18 @@ export interface IntakeOffer {
 	state: IntakeOfferState;
 	connect: "broker" | "none" | "vault";
 	arrival: IntakeArrival;
+	/** Every intake type it brings, in the closed list's order. */
+	intakes: IntakeTypeKey[];
+	/**
+	 * The caller's connection (its page), when the broker names it: the
+	 * REGISTRY row id (`secrets.id`) the `/sources/<id>` page matches, never the
+	 * broker's own connection id.
+	 */
+	connectionId?: string;
 }
 export interface IntakeOffersResult {
-	intake: IntakeTypeKey;
+	/** The type asked for; `null` = every type. */
+	intake: IntakeTypeKey | null;
 	offers: IntakeOffer[];
 	/** Sources whose read failed or was partial: offers may be MISSING. */
 	unavailable: IntakeOfferSource[];
@@ -54251,7 +54278,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		intakeOffers: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
-				intake: string;
+				intake?: string | undefined;
 			};
 			meta: object;
 			output: IntakeOffersResult;
