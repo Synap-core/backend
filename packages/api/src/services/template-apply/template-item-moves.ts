@@ -463,7 +463,7 @@ export async function planItemMoves(
     }
   }
   const found = { moves, settled, doubles };
-  return userId ? asReadBy(userId, found) : found;
+  return userId && !found ? asReadBy(userId, found) : found;
 }
 
 const carryId = (automationId: string) => `carry:automation:${automationId}`;

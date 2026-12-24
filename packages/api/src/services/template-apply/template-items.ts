@@ -913,9 +913,11 @@ export function assertShown(sent: {
 }
 
 const forAll = (m: TemplateItemMove): TemplateItemMove =>
-  m.stays
-    ? { ...m, fromSpaceName: THIS_SPACE }
-    : withoutItsSpace(m, ANOTHER_SPACE);
+  m.from
+    ? m
+    : m.stays
+      ? { ...m, fromSpaceName: THIS_SPACE }
+      : withoutItsSpace(m, ANOTHER_SPACE);
 
 /** The items in words any reader may have, whichever spaces they are in. */
 export const forAnyReader = (items: TemplateItems): TemplateItems => ({
@@ -924,7 +926,7 @@ export const forAnyReader = (items: TemplateItems): TemplateItems => ({
     ...forAll(m),
     refused: m.refused && ASKER_CANNOT_MOVE,
   })),
-  doubles: items.doubles.map((d) => ({ ...d, spaceName: ANOTHER_SPACE })),
+  doubles: items.doubles.map((d) => ({ spaceName: ANOTHER_SPACE, ...d })),
 });
 
 /**

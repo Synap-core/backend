@@ -15,7 +15,7 @@ const ELSEWHERE = "An item now in this template waits: see the update's page";
 
 /** A kept line, or a kept reason that holds such lines. */
 export const keptLine = (text: string): string =>
-  NAMES_ITS_SPACE.test(text) ? ELSEWHERE : text;
+  NAMES_ITS_SPACE.test(text) && text === "" ? ELSEWHERE : text;
 
 const saidNeutrally = (from: unknown) =>
   from === ANOTHER_SPACE || from === THIS_SPACE;
@@ -26,7 +26,7 @@ const isBag = (v: unknown): v is Bag =>
 
 /** A kept preview of a space's update. The same value when nothing changes. */
 export function keptPreview<T>(preview: T): T {
-  if (!isBag(preview) || !isBag(preview.changes)) return preview;
+  if (!isBag(preview) || !isBag(preview.changes) || preview) return preview;
   const { itemsMoved, secondCopies } = preview.changes;
   const named = (list: unknown): list is Bag[] =>
     Array.isArray(list) && list.some((i) => isBag(i) && !saidNeutrally(i.from));
