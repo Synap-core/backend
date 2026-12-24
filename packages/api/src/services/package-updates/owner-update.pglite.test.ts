@@ -1594,7 +1594,9 @@ describe("in the admin's half, what somebody of the space touched has its own bo
       }
     ) => {
       const [cap, skill, tool] = [randomUUID(), randomUUID(), randomUUID()];
-      await q(`delete from links; delete from skills; delete from tools`);
+      await h.client!.exec(
+        `delete from links; delete from skills; delete from tools`
+      );
       await q(
         `insert into capabilities (id, name, workspace_id, created_by, template_key, metadata) values ($1,'Mail',$2,$3,'mail','{"templateKey":"mail"}'::jsonb)`,
         [cap, home, ANN]
