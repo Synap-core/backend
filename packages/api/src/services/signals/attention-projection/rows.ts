@@ -29,12 +29,15 @@ export function toAttentionRow(
   placement: RowPlacement
 ): ComputedAttentionRow {
   const groupKey = signal.groupKey && storedId(signal.groupKey);
+  // Not unique in the table: two live asks of one cause are two rows, as the
+  // union draws them, and `distinctKeyOf` counts them as one item.
+  const causeKey = signal.causeKey ? storedId(signal.causeKey) : null;
   return {
     ...placement,
     attentionKey: storedId(placement.attentionKey),
     kind: signal.kind,
     groupKey,
-    causeKey: null,
+    causeKey,
     title: signal.title,
     why: signal.why ?? null,
     action: null,
