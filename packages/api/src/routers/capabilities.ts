@@ -104,6 +104,7 @@ import {
   applyCapabilityDefinition,
   capabilityInstallParamsSchema,
 } from "../services/capabilities/marketplace-install.js";
+import { SYNAP_CATALOG } from "../services/capabilities/container-address.js";
 import { assertMayApplyCapabilityDefinition } from "../services/capabilities/install-scope.js";
 import { executeCapability } from "../services/capabilities/execute-capability.js";
 import { CapabilityExecuteInput } from "../contracts/capability-execute.js";
@@ -991,10 +992,12 @@ export const capabilitiesRouter = router({
         workspaceId: input.workspaceId,
       });
 
-      return applyCapabilityDefinition(definition, input.params, {
-        ...ctx,
-        workspaceId: input.workspaceId,
-      });
+      return applyCapabilityDefinition(
+        definition,
+        input.params,
+        { ...ctx, workspaceId: input.workspaceId },
+        input.definition ? {} : { catalogSource: SYNAP_CATALOG }
+      );
     }),
 
   /**
