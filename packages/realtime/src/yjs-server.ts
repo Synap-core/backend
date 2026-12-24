@@ -440,9 +440,11 @@ class DatabasePersistence {
             return;
           }
 
-          const parsed = JSON.parse(content || "{}") as {
-            store?: TldrawStoreSnapshot;
-          };
+          // `elements`, an old list beside the records, is read by nothing: a
+          // body with no `store` must not bring it into the room.
+          const { elements: _unread, ...parsed } = JSON.parse(
+            content || "{}"
+          ) as { store?: TldrawStoreSnapshot; elements?: unknown };
           const store = parsed.store ?? parsed;
           if (
             typeof store !== "object" ||

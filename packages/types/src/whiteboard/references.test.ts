@@ -194,7 +194,13 @@ describe("a board as references", () => {
   it("reads every shape a stored body takes", () => {
     for (const content of [
       { store: BOARD },
-      { version: 2, category: "canvas", store: BOARD, elements: [] },
+      {
+        version: 2,
+        category: "canvas",
+        store: BOARD,
+        elements: [{ text: "COPY old list" }],
+      },
+      { ...BOARD, elements: [{ text: "COPY old list" }] },
       { store: { store: BOARD, schema: { v: 1 } } },
       BOARD,
     ]) {

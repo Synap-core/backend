@@ -152,10 +152,13 @@ export function boardReferences<T extends Record<string, unknown>>(
 
 /**
  * A board's whole content (`{ store }` with whatever sits beside it, or the
- * bare records) as references. Anything else holds no board: `{}`.
+ * bare records) as references. Anything else holds no board: `{}`. An old
+ * list beside the records (`elements`) is read by nothing and held to no rule:
+ * it is neither served nor stored.
  */
-export function boardContentReferences(content: unknown): Rec {
-  if (!isRec(content)) return {};
+export function boardContentReferences(stored: unknown): Rec {
+  if (!isRec(stored)) return {};
+  const { elements: _unread, ...content } = stored;
   if (isRec(content.store)) {
     // An older body nests the records once more (`store.store`).
     return {

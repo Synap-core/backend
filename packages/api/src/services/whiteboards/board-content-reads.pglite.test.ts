@@ -106,6 +106,8 @@ const BODY = JSON.stringify({
       props: { w: 1, h: 1, content: "Call Bob" },
     },
   },
+  // An old list nothing reads: it stays in the file, and goes nowhere.
+  elements: [{ text: "SECRET old list" }],
 });
 
 const ctx = () =>
@@ -229,5 +231,19 @@ describe("a board saved whole", () => {
     });
     expectReferences(h.files.get("k/board"));
     expectReferences(h.files.get("version"));
+  });
+
+  it("takes no old list from a caller that still sends one", async () => {
+    const { store } = JSON.parse(BODY);
+    await views().updateContent({
+      viewId: STORED_VIEW!,
+      version: 1,
+      store,
+      elements: [{ text: "SECRET new list" }],
+    });
+    expectReferences(h.files.get("k/board"));
+    expect(JSON.parse(String(h.files.get("k/board")))).not.toHaveProperty(
+      "elements"
+    );
   });
 });

@@ -635,7 +635,6 @@ export const hubViewsRouter = router({
           version: input.version,
           // What waits for review holds references, as what it becomes.
           store: input.store ? boardReferences(input.store) : undefined,
-          elements: input.elements,
           embeddedEntities: input.embeddedEntities,
           ...(input.baseContentVersion !== undefined
             ? { baseContentVersion: input.baseContentVersion }
@@ -675,7 +674,6 @@ export const hubViewsRouter = router({
       const result = await caller.updateContent({
         viewId: input.viewId,
         store: input.store,
-        elements: input.elements,
         embeddedEntities: input.embeddedEntities,
         version: input.version,
         ...(input.baseContentVersion !== undefined

@@ -173,6 +173,21 @@ describe("a live board holds references only", () => {
     expect(room.sent()).not.toContain("COPY");
   });
 
+  it.each([
+    ["beside the records", (r: object) => ({ store: r })],
+    ["among them", (r: object) => r],
+  ])("an old list %s stays in the file", async (_where, body) => {
+    const file = JSON.stringify({
+      ...body({ "shape:a": card("a") }),
+      elements: [{ text: "COPY old list" }],
+    });
+    mocks.download.mockResolvedValue(Buffer.from(file));
+    const room = await openRoom();
+    expect([...room.doc.getMap(MAP).keys()]).toEqual(["shape:a"]);
+    expect(room.sent()).not.toContain("COPY");
+    expect(mocks.upload).not.toHaveBeenCalled();
+  });
+
   it("an older body, kept as editor state", async () => {
     const old = Y.encodeStateAsUpdate(browser(card("a", "COPY a")));
     mocks.download.mockResolvedValue(
