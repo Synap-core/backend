@@ -25,6 +25,28 @@ import {
 import { sql } from "drizzle-orm";
 import { webhookSubscriptions } from "./webhook_subscriptions.js";
 
+/**
+ * What a delivery of a source that belongs to a service BECAME (0577): the
+ * typed arrival a page lists. `fact` = the typed fact recorded (type, subject,
+ * a link to the thing); `not_used` = the service's map does not cover the
+ * event, kept as received ("not used yet"); `failed` = the act could not be
+ * done (`retry`: the row stays owed and the sweeper tries again, e.g. the
+ * package that declares the map is not installed yet). NULL = the source
+ * belongs to no service, or the act has not run.
+ */
+export type InboundArrival =
+  | {
+      kind: "fact";
+      type: string;
+      subjectType: string;
+      subjectRef: string;
+      link: string | null;
+      /** True when the same fact was already recorded (another door, or a retry). */
+      duplicate?: true;
+    }
+  | { kind: "not_used"; reason: string }
+  | { kind: "failed"; reason: string; retry: boolean };
+
 export const inboundDeliveries = pgTable(
   "inbound_deliveries",
   {
@@ -49,6 +71,8 @@ export const inboundDeliveries = pgTable(
     event: text("event"),
     /** The body: parsed JSON, or the raw text when it is not JSON. */
     payload: jsonb("payload").notNull(),
+    /** What it became, for a source that belongs to a service (0577). */
+    arrival: jsonb("arrival").$type<InboundArrival>(),
     /** Reactors already delivered, so a retry never re-sends one. */
     delivered: text("delivered").array().notNull().default([]),
     attempts: integer("attempts").notNull().default(0),

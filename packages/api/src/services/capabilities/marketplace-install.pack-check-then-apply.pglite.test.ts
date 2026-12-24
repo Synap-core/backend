@@ -98,6 +98,8 @@ import {
   profiles,
   propertyDefs,
   skills,
+  users,
+  apiKeys,
 } from "@synap/database/schema";
 import { pgliteSchemaDdl } from "../../__tests__/pglite-ddl.js";
 import { resolvePackageDependencies } from "../package-dependency-resolver.js";
@@ -133,6 +135,9 @@ beforeAll(async () => {
       profiles,
       propertyDefs,
       skills,
+      // Who holds a membership is read through them.
+      users,
+      apiKeys,
     ] as unknown as PgTable[])
   );
 }, 120_000);

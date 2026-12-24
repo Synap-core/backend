@@ -13,6 +13,9 @@
  * Posts nothing when the room already holds an open question for the slot
  * (the `post_message` path wrote one; a re-pose keeps its card), and is keyed
  * on the slot's `owedSince`, so a retry writes once per ask.
+ *
+ * A playbook's own asks carry no asker stamp (the method declared them, not an
+ * agent), so the door that files them says so (`declaredByPlaybook`).
  */
 
 import { db, focusSessions, eq } from "@synap/database";
@@ -30,15 +33,22 @@ export async function postRoomAskCards(p: {
   before: readonly ExpectedOutput[];
   after: readonly ExpectedOutput[];
   agentUserId?: string | null;
+  /** The write filed a playbook's declarations: its typed asks are asked. */
+  declaredByPlaybook?: boolean;
 }): Promise<void> {
   try {
     const posed = posedBy(p.before, p.after);
-    // Asked BY the session (an agent, a system cause, a grade), never what the
-    // person hands themselves.
+    // Asked BY the session (an agent, a system cause, a grade, a playbook's
+    // typed ask), never what the person hands themselves.
     const asks = p.after.filter(
       (o): o is ExpectedOutput =>
         posed(o) &&
-        !!(o.askedBy || o.askCause || o.kind === CRITERION_SLOT_KIND)
+        !!(
+          o.askedBy ||
+          o.askCause ||
+          o.kind === CRITERION_SLOT_KIND ||
+          (p.declaredByPlaybook && o.ask)
+        )
     );
     if (asks.length === 0) return;
 

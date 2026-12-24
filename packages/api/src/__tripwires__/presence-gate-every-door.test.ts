@@ -427,6 +427,8 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       "FOUNDER: an inbound source posts INTO the pod with its own secret",
     "integrations.adminRotateInboundSourceSecret":
       "replaces an inbound source's secret (the old one stops)",
+    "integrations.adminSetInboundSourceService":
+      "FOUNDER: marks an inbound source as a service's (its events are typed); no secret, key or grant changes",
     "routers/workspaces.ts installFromCatalog":
       "FOUNDER: installs a workspace template the person chose",
     "routers/workspaces.ts ensureTemplate":
