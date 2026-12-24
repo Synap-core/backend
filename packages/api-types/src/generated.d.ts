@@ -6635,6 +6635,17 @@ export interface WorkspaceSettings {
 	 * `installedPacks`) until W6 folds them in. Server-owned.
 	 */
 	template?: TemplateState;
+	/**
+	 * What each template or extension gave the space, by package slug
+	 * (`utils/template-given.ts`, @synap/database, its one writer). `given`: item
+	 * key to a state's label, "" for anything else. `unsure`: declared by the
+	 * template and not on a space older than the record, so nobody can tell new
+	 * from removed. Server-owned.
+	 */
+	templateGiven?: Record<string, {
+		given: Record<string, string>;
+		unsure: string[];
+	}>;
 	/** Who/what created this workspace: user, control-plane provisioning, or plugin seed */
 	createdBy?: "plugin" | "provisioning" | "user";
 	/** ISO timestamp when provisioning started (set immediately on workspace creation) */
@@ -18464,6 +18475,25 @@ export interface PropertyRelationResolutionReport {
 		reason: PropertyRelationRefusedReason;
 	}>;
 }
+/**
+ * One pass's reading: what the space held before it, and what the pass added
+ * (would add, in a dry run). The value is a state's label, "" for anything
+ * else and for a label that is not the template's.
+ */
+export interface TemplateItemsSeen {
+	held: Record<string, string>;
+	added: Record<string, string>;
+	/**
+	 * Declared, not here, and not brought: a kind that lives in another space
+	 * (reaching it is not having been given it), a block whose view is gone.
+	 */
+	absent: string[];
+	/** The template's views and the names it gave them before. */
+	views: ReadonlyArray<{
+		formerNames: readonly string[];
+		name: string;
+	}>;
+}
 export interface TemplatePropertyRolesReport {
 	declared: Array<{
 		profile: string;
@@ -18865,6 +18895,8 @@ export interface ReconcileReport {
 		created: string[];
 		skipped: string[];
 	};
+	/** What the space held of the template before this pass, and what it added. */
+	items: TemplateItemsSeen;
 	/**
 	 * Relation defs seeded create-if-missing (keyed on `slug`), carrying full
 	 * metadata (description/isDirectional/uiHints). DISTINCT from `entityLinks`,
@@ -29494,6 +29526,17 @@ export interface RefusedLatelyRow {
 	/** The key's open request, the row's Allow and its door; null = none open. */
 	readonly requestId: string | null;
 }
+export interface RoleReapplyResult {
+	/** Agents written now. */
+	readonly updated: number;
+	/** Agents whose change waits for approval (nothing written yet). */
+	readonly proposed: number;
+	/** Agents left as they were, by name. */
+	readonly failed: ReadonlyArray<{
+		id: string;
+		name: string | null;
+	}>;
+}
 /** An approval as the pod admin reads it. */
 export interface AdminPodApproval extends PodAppApproval {
 	domain: string | null;
@@ -35005,6 +35048,11 @@ export interface CapabilityReconcileReport {
 	/** Drift detected but re-apply could not safely resolve it (e.g. a required
 	 *  param the reconcile has no value for) — reported, never forced. */
 	conflicts: CapabilityReconcileEntry[];
+	/**
+	 * Pod-wide, switched off, beside the one a space uses: left as it is, for a
+	 * person to remove. Absent when there is none.
+	 */
+	secondCopies?: CapabilityReconcileEntry[];
 }
 /**
  * Enhance the pod at a limit (founder, 17 Dec 2026, phase session 59201ff4:
@@ -42483,6 +42531,7 @@ declare const START_STEP_IDS: readonly [
 	"start:tools",
 	"start:projects",
 	"start:apps",
+	"start:ai",
 	"start:access",
 	"start:done"
 ];
@@ -46518,6 +46567,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				access: KeyAccess;
 				actsAsYou: boolean;
 				awaitingApproval: boolean;
+				connectedAgent: boolean;
 				createdAt: Date;
 				expiresAt: Date | null;
 				grants: Pick<{
@@ -61886,6 +61936,49 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				uses?: ("chat" | "hub" | "mcp" | "n8n" | "n8n-analyze" | "realtime" | "skills")[] | undefined;
 			}[];
 		}>;
+		reapply: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				id: string;
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
+				previous: {
+					entityIds?: string[] | undefined;
+					permissions: string[];
+					projectIds?: string[] | undefined;
+					workspaceIds?: string[] | undefined;
+				};
+			};
+			meta: object;
+			output: RoleReapplyResult;
+		}>;
 		update: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				description?: string | undefined;
@@ -61925,6 +62018,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					permissions: string[];
 					projectIds?: string[] | undefined;
 					workspaceIds?: string[] | undefined;
+				};
+				holders: {
+					customised: number;
+					holds: number;
+					narrowed: number;
 				};
 				id: string;
 				name: string;
@@ -65157,9 +65255,24 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: {
+				connect: {
+					address: "both" | "managed" | "pod";
+					checked: string;
+					command?: string | undefined;
+					deeplink?: string | undefined;
+					docs?: string | undefined;
+					method: "cli" | "command" | "deeplink" | "steps";
+					needsComputer: boolean;
+					rank?: number | undefined;
+					steps?: string[] | undefined;
+				} | null;
+				description: string | null;
 				harness: string;
+				mark: string | null;
 				name: string;
 				slug: string;
+				tags: string[];
+				worker: boolean;
 			}[];
 		}>;
 		list: import("@trpc/server").TRPCQueryProcedure<{
@@ -67469,7 +67582,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				cloud: null;
 				counts: {
 					done: number;
-					total: 6;
+					total: 7;
 				};
 				due: boolean;
 				facts: null;
@@ -67513,6 +67626,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				};
 				due: boolean;
 				facts: {
+					agentsConnected: number | null;
 					projectsCount: number | null;
 					toolsInstalled: number | null;
 					waysIn: number | null;
@@ -67546,7 +67660,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					updatedAt: string;
 					userId: string;
 				} | null;
-				next: "start:access" | "start:apps" | "start:done" | "start:intent" | "start:projects" | "start:tools" | null;
+				next: "start:access" | "start:ai" | "start:apps" | "start:done" | "start:intent" | "start:projects" | "start:tools" | null;
 				starts: StartCard[] | undefined;
 				steps: StartStepState[];
 			};
@@ -71342,7 +71456,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				action: {
 					input: unknown;
-					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOrchestratorHandOff" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodMode" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.addAgent" | "machines.setAutoUpdate" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setTakes" | "machines.setTrustedFolders" | "machines.setWakesAgents" | "machines.updateCli" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
+					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOrchestratorHandOff" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodMode" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "grantRoles.reapply" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.addAgent" | "machines.setAutoUpdate" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setTakes" | "machines.setTrustedFolders" | "machines.setWakesAgents" | "machines.updateCli" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
 				};
 			} | {
 				oauthConsent: {
