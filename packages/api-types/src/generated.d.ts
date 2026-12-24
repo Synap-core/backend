@@ -18559,6 +18559,11 @@ export interface TemplateItemsSeen {
 		now?: string;
 		why: TemplateItemLeft;
 	}>;
+	/**
+	 * Keys the pass never weighed (their type, their view or their field is not
+	 * here) and the record says nothing of: they stay unknown, by name.
+	 */
+	passedOver?: readonly string[];
 	/** The template's views and the names it gave them before. */
 	views: ReadonlyArray<{
 		formerNames: readonly string[];

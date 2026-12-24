@@ -134,6 +134,11 @@ export interface TemplateItemsSeen {
       says?: string;
     }
   >;
+  /**
+   * Keys the pass never weighed (their type, their view or their field is not
+   * here) and the record says nothing of: they stay unknown, by name.
+   */
+  passedOver?: readonly string[];
   /** The template's views and the names it gave them before. */
   views: ReadonlyArray<{ name: string; formerNames: readonly string[] }>;
   /** Keys an earlier software spelled otherwise: as it wrote them, as now. */
@@ -263,6 +268,7 @@ export function nextTemplateGiven(
   // tile a person may have changed: its key is the template's new one.
   const unsure = new Set([
     ...(before?.unsure ?? []),
+    ...(seen.passedOver ?? []),
     ...Object.keys(seen.left).filter(
       (k) =>
         ["unsure", "access"].includes(seen.left[k]!.why) ||
@@ -333,8 +339,8 @@ export function seenOfInstalled(
   // and a person cleared it since. Listed, so it never reads as new.
   for (const [key, says] of Object.entries({ ...later?.added, ...later?.held }))
     if (!ITEM.test(key) && !(key in held) && !(key in added)) held[key] = says;
-  const { views, formerKeys } = installed;
-  return { held, added, left, views, formerKeys };
+  const { views, formerKeys, passedOver } = installed;
+  return { held, added, left, views, formerKeys, passedOver };
 }
 
 /** Does the record tell new from cleared for every kind of key there is? */
@@ -343,9 +349,10 @@ export const recordIsWhole = (record: TemplateGiven | undefined): boolean =>
   TEMPLATE_RECORD_KINDS.every((kind) => record.knows?.includes(kind));
 
 /**
- * A record an earlier software wrote, with what it did not keep yet, taken
- * from the installed version (`filled`). A key it lists stays as it is, and so
- * does what it knows by not listing it. Pure.
+ * A record an earlier software wrote, with what it does not list, taken from
+ * the installed version (`filled`). A key it lists stays as it is. Any other is
+ * filled, also of a kind it kept: it passed over the items of a type that was
+ * not here without a word, and the version it has is known to hold them. Pure.
  */
 export function completeTemplateGiven(
   before: TemplateGiven | undefined,
@@ -353,8 +360,7 @@ export function completeTemplateGiven(
 ): TemplateGiven {
   if (!before) return filled;
   const listed = new Set([...Object.keys(before.given), ...before.unsure]);
-  const missing = (key: string) =>
-    !listed.has(key) && !recordKnows(before, key);
+  const missing = (key: string) => !listed.has(key);
   return {
     ...before,
     given: {

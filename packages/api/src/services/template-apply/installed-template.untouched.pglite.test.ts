@@ -143,13 +143,19 @@ describe("a template installed and left alone", () => {
         },
       });
       const { edited, removed } = report.recorded!;
-      const [{ unsure }] = (await q<{ unsure: string[] }>(
-        `select settings->'templateGiven'->$2::text->'unsure' as unsure from workspaces where id = $1`,
-        [workspaceId, slug]
-      )) as [{ unsure: string[] }];
-      // What an install itself does not always make, and nothing else.
+      // What its page asks: only what an install itself does not always make.
+      const page = await reconcileWorkspaceFromDefinition({
+        workspaceId,
+        userId: OWNER,
+        definition,
+        installedByPackage: slug,
+        accepted: "update",
+        dryRun: true,
+      });
       expect(
-        unsure.filter((k) => !/^(relation|state):/.test(k)),
+        Object.keys(page.items.left).filter(
+          (k) => !/^(relation|state):/.test(k)
+        ),
         slug
       ).toEqual([]);
       // Accepting the version it has puts nothing in twice.

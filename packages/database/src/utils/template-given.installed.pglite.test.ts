@@ -750,41 +750,65 @@ describe("a space older than the record, on a proven version", () => {
     });
   });
 
-  it("a type of another space this one cannot use stays asked about", async () => {
-    const here = WS;
-    WS = globalThis.crypto.randomUUID();
-    await q(
-      `insert into workspaces (id, name, owner_id, settings) values ($1,'Kitchen',$2,'{}'::jsonb)`,
-      [WS, USER]
-    );
-    const recipe = {
-      slug: "recipe",
-      displayName: "Recipe",
-      scope: "shared",
-      properties: [{ slug: "course", label: "Course", valueType: "string" }],
-    };
-    await apply(
-      { profiles: [recipe] },
-      { accepted: "install", installedByPackage: "kitchen" }
-    );
-    WS = here;
-    const both = {
-      ...VERSION_1,
-      profiles: [...VERSION_1.profiles, recipe],
-    } as never;
-    await forget();
-    await firstStart(both, { definition: both });
-    const { given, unsure } = await record();
-    expect(unsure).toEqual([key.kind("recipe")]);
-    expect(given).not.toHaveProperty([key.kind("recipe")]);
-    // The start gave nobody the use of it.
-    expect(
+  it.each([
+    ["no record", undefined],
+    // It kept views, and passed over this one without a word.
+    [
+      "a partial record",
+      { given: { "kind:deal": "", "view:Deals": "" }, unsure: ["kind:recipe"] },
+    ],
+  ])(
+    "a type of another space, and the view on it, stay asked about: %s",
+    async (_, partial) => {
+      const here = WS;
+      WS = globalThis.crypto.randomUUID();
       await q(
-        `select 1 from space_access a join profiles p on p.id = a.object_id where p.slug = 'recipe' and a.workspace_id = $1`,
-        [WS]
-      )
-    ).toEqual([]);
-  });
+        `insert into workspaces (id, name, owner_id, settings) values ($1,'Kitchen',$2,'{}'::jsonb)`,
+        [WS, USER]
+      );
+      const recipe = {
+        slug: "recipe",
+        displayName: "Recipe",
+        scope: "shared",
+        properties: [{ slug: "course", label: "Course", valueType: "string" }],
+      };
+      await apply(
+        { profiles: [recipe] },
+        { accepted: "install", installedByPackage: "kitchen" }
+      );
+      WS = here;
+      const both = {
+        ...VERSION_1,
+        profiles: [...VERSION_1.profiles, recipe],
+        views: [
+          ...VERSION_1.views,
+          { name: "Recipes", type: "table", scopeProfileSlug: "recipe" },
+        ],
+      } as never;
+      await forget();
+      if (partial)
+        await q(
+          `update workspaces set settings = settings || jsonb_build_object('templateGiven', jsonb_build_object($2::text, $3::jsonb)) where id = $1`,
+          [WS, SLUG, JSON.stringify(partial)]
+        );
+      await firstStart(both, { definition: both });
+      const { given, unsure } = await record();
+      expect(unsure).toEqual([
+        key.field("recipe", "course"),
+        key.kind("recipe"),
+        key.view("Recipes"),
+      ]);
+      expect(given).not.toHaveProperty([key.view("Recipes")]);
+      expect(given).not.toHaveProperty([key.kind("recipe")]);
+      // The start gave nobody the use of it.
+      expect(
+        await q(
+          `select 1 from space_access a join profiles p on p.id = a.object_id where p.slug = 'recipe' and a.workspace_id = $1`,
+          [WS]
+        )
+      ).toEqual([]);
+    }
+  );
 
   it("a name nobody changed is known as the template's, so its new name comes ticked; a person's own stays", async () => {
     const renamed = {

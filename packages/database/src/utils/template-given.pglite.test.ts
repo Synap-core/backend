@@ -948,6 +948,65 @@ describe("a pod start asks first", () => {
     expect(report.views.skipped).toEqual(["Mine to keep"]);
   });
 
+  it("what a pass never reached stays unknown by name: it is asked once its type is back", async () => {
+    const id = await space();
+    const [one, two] = ["reach-one", "reach-two"];
+    const def = {
+      profiles: [one, two].map((slug) => ({
+        slug,
+        displayName: slug,
+        description: "Words",
+        properties: [{ ...field("size"), enumValues: ["s"] }, field("name")],
+      })),
+      views: [
+        { name: "Two's board", type: "table", scopeProfileSlug: two },
+        { name: "One's board", type: "table", scopeProfileSlug: one },
+      ],
+      relationDefs: [{ slug: "reach_of", displayName: "Of" }],
+      entityLinks: [
+        { sourceProfileSlug: one, targetProfileSlug: two, type: "reach_of" },
+      ],
+      layoutConfig: { sidebarItems: [{ kind: "profile", profileSlug: two }] },
+    };
+    await pass(id, def, { accepted: "install" });
+    await q(
+      `delete from views where workspace_id = $1 and name = 'Two''s board'`,
+      [id]
+    );
+    const [row] = await q<{ id: string }>(
+      `select id from profiles where slug = $1`,
+      [two]
+    );
+    await new ProfileRepository(h.db as never).delete(row!.id);
+    await q(
+      `update workspaces set settings = settings - 'templateGiven' where id = $1`,
+      [id]
+    );
+
+    const report = await pass(id, def, { accepted: "update" });
+    // Its type is what stands in the way: no question about it now.
+    const waiting = [
+      key.view("Two's board"),
+      key.link(`${one}->${two}:reach_of`),
+      key.menu(`profile:${two}`),
+      key.field(two!, "size"),
+      key.state(two!, "size", "s"),
+      key.about(two!),
+    ];
+    for (const one of waiting)
+      expect(report.items.left, one).not.toHaveProperty([one]);
+    const { unsure } = await recordOf(id);
+    expect(unsure).toEqual(expect.arrayContaining(waiting));
+    // What the pass did weigh is not among them.
+    expect(unsure).not.toContain(key.view("One's board"));
+
+    // The app's own way to bring a deleted type back.
+    await new ProfileRepository(h.db as never).reactivate(row!.id);
+    const back = await pass(id, def, { accepted: "update" });
+    expect(back.views.added).toEqual([]);
+    expect(back.items.left[key.view("Two's board")]?.why).toBe("unsure");
+  });
+
   describe("the states of a type", () => {
     type State = [string, string];
     const deal = (kind: string, states: State[], initialStatus?: string) => ({
@@ -1932,6 +1991,26 @@ describe("a pod start asks first", () => {
           );
         }
       );
+
+      it("a type another template made keeps its field's start as it becomes the path, and it is asked", async () => {
+        const kind = "first-theirs";
+        const id = await space();
+        await pass(id, story(kind, 1, false), {
+          accepted: "install",
+          by: "another",
+        });
+        await pass(id, story(kind, 1, false), { accepted: "install" });
+        const report = await pass(id, story(kind, 2, true), {
+          accepted: "update",
+        });
+        expect(await first(kind)).toEqual({ v: "active", path: true });
+        expect(report.items.left[key.starts(kind, "status")]).toMatchObject({
+          why: "maybe-edited",
+          now: "active",
+        });
+        await tick(id, kind, report);
+        expect(await first(kind)).toEqual({ v: "draft", path: true });
+      });
 
       it("arrives with the path when the template never said one before", async () => {
         const kind = "first-new";
