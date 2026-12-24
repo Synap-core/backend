@@ -234,7 +234,7 @@ export interface TemplateNameChange {
    * The template CREATED the row, nobody changed its name since and nobody
    * said no before: the page may offer it ticked. False when that cannot be
    * told (a row older than the stamps, one the template only adopted), or when
-   * other spaces use the kind.
+   * other spaces use the kind, or the space has another of that name.
    */
   suggested: boolean;
   /** The person left this unticked in an earlier update. */
@@ -243,6 +243,8 @@ export interface TemplateNameChange {
   menuFollows?: true;
   /** A kind other spaces use too: how many. */
   otherSpaces?: number;
+  /** A kind: the space already has another one with the new name. */
+  sameName?: true;
 }
 
 /**
