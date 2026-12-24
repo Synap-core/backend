@@ -509,6 +509,11 @@ describe("the owner of a space accepts its update", () => {
       `insert into space_access (object_type, object_id, workspace_id) select 'profile', id, $1 from profiles where slug = 'offer'`,
       [MINE]
     );
+    // What the template gave this space so far: the field is new to it.
+    await q(
+      `update workspaces set settings = settings || '{"templateGiven":{"crm":{"given":{"kind:offer":"","kind:deal":""},"unsure":[]}}}'::jsonb where id = $1`,
+      [MINE]
+    );
     publish({
       ...IN_THE_SPACE,
       profiles: [
