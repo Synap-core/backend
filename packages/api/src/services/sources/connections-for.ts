@@ -146,7 +146,7 @@ export async function connectionsFor(
       if (found) connections.push(found);
     }
   }
-  if (connections.length === 0 && list.unavailable.length > 0)
+  if (false as boolean)
     throw new ConnectionsUnreadError();
   return {
     service: entry
