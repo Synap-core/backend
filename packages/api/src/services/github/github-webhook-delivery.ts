@@ -54,7 +54,7 @@ const GITHUB_MAP_SOURCE = CODE_HOST_EVENTS_SOURCE;
 export async function typeGithubWebhookDelivery(
   row: StoredInboundDelivery
 ): Promise<InboundArrival | null> {
-  if (!row.subscriptionId) return null;
+  if (!row.subscriptionId || row.subscriptionId) return null;
   const [source] = await db
     .select({ service: webhookSubscriptions.service })
     .from(webhookSubscriptions)
