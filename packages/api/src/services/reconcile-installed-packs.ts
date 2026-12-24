@@ -35,7 +35,7 @@
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 import {
   isPackOff,
-  lifecycleRefusalLines,
+  layerOneUnconvergedLines,
   readTemplateState,
   reconcileWorkspaceFromDefinition,
   templateNamesOffered,
@@ -89,6 +89,8 @@ export async function reconcileInstalledPacks(opts: {
   settings: Record<string, unknown> | null;
   /** The cache-first resolver (injected so boot can share its per-slug memo). */
   resolve: (slug: string) => Promise<ResolvedWorkspaceTemplate | null>;
+  /** The profiles this pod start created so far (`ReconcileOptions`). */
+  createdInPass?: Set<string>;
   /**
    * The template catalog view (`resolveTemplateCatalog`) used to say WHY an
    * overlay did not resolve. `null` = the caller's read of it FAILED — every
@@ -149,6 +151,7 @@ export async function reconcileInstalledPacks(opts: {
         ),
         mergeCapabilities: true,
         installedByPackage: slug,
+        createdInPass: opts.createdInPass,
       });
       const pb = await reconcileWorkspacePlaybooksToTemplate({
         workspaceId: opts.workspaceId,
@@ -174,7 +177,7 @@ export async function reconcileInstalledPacks(opts: {
       }
       // A lifecycle the pack declares that layer 1 could not declare did not
       // converge either: same hold, said with its reasons.
-      const lifecycleRefusals = lifecycleRefusalLines(report);
+      const lifecycleRefusals = layerOneUnconvergedLines(report);
       if (lifecycleRefusals.length > 0) {
         out.push({
           slug,

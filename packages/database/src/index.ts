@@ -460,15 +460,17 @@ export {
   type ReconcileReport,
   type InstallLayerReport,
 } from "./utils/reconcile-workspace-from-definition.js";
-export { lifecycleRefusalLines } from "./utils/lifecycle-convergence.js";
+export { layerOneUnconvergedLines } from "./utils/lifecycle-convergence.js";
 export {
   FORMER_NAMES_MAX,
+  TEMPLATE_ITEMS_MAX,
   decideTemplateName,
   pickTemplateItemRow,
   readFormerNames,
   sureFormerNames,
   templateNameKey,
   templateNamesOffered,
+  viewNameStamp,
   type TemplateNameChange,
 } from "./utils/template-item-name.js";
 export {
@@ -480,6 +482,14 @@ export {
   type TemplateNames,
   type TemplateNamesSource,
 } from "./utils/template-names.js";
+export {
+  carryFormerNames,
+  nextTemplateGiven,
+  recordTemplateGiven,
+  templateItemKey,
+  type TemplateGiven,
+  type TemplateItemsSeen,
+} from "./utils/template-given.js";
 export {
   readRequiredLinkMark,
   withRequiredLinkMark,
