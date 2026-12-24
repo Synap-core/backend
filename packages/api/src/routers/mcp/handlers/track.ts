@@ -29,6 +29,7 @@ import {
   type TrackView,
 } from "../../../services/tracks/tracks-service.js";
 import { pickTrackGoalInput } from "../../../services/tracks/goal-content.js";
+import { goalHomeChoiceSchema } from "../../../services/tracks/goal-home-input.js";
 import { openGoalCriteriaLine } from "../../../services/tracks/goal-run-criteria.js";
 import {
   pickGoalPlacementInput,
@@ -202,6 +203,13 @@ export const trackHandlers = {
           "playbookId must be a uuid (a project-scoped playbook) — or omit it to start a track with no method.",
       });
     }
+    const home = goalHomeChoiceSchema.optional().safeParse(ctx.args.home);
+    if (!home.success) {
+      return ok({
+        error:
+          "home is { projectId } or { open: true, name? }, with withoutSpaces: true when the person accepts to start without a space.",
+      });
+    }
     return run(async () => {
       const result = await startTrack({
         projectId,
@@ -212,6 +220,7 @@ export const trackHandlers = {
           ? { direction: str(ctx.args.direction) }
           : {}),
         ...(ctx.args.kpi != null ? { kpi: ctx.args.kpi } : {}),
+        ...(home.data ? { home: home.data } : {}),
         // What the goal holds (0345) — parsed (2–5 criteria, meanings) by
         // the service; a malformed one comes back as `{ error }` words.
         ...pickTrackGoalInput(ctx.args),
@@ -225,6 +234,7 @@ export const trackHandlers = {
       }
       return {
         status: result.status,
+        ...(result.home ? { home: result.home } : {}),
         track: await loadWrittenTrackView(result.track, ctx),
         missingDomains: result.missingDomains,
         ...(domainsNote ? { domainsNote } : {}),

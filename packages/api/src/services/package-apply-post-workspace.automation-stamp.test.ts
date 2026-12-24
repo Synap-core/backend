@@ -30,6 +30,8 @@ vi.mock("../routers/hub-protocol/utils.js", () => ({
 vi.mock("./automations/server-metadata.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   stampInstalledByPackage: h.stamp,
+  // Its own test runs on a database (`….automation-status.pglite.test.ts`).
+  stampAsInstalled: async () => undefined,
 }));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();

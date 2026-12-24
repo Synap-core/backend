@@ -44,10 +44,7 @@ import { PropertyDefRepository } from "../repositories/property-def-repository.j
 import { ProfilePropertyRepository } from "../repositories/profile-property-repository.js";
 import { ViewRepository } from "../repositories/view-repository.js";
 import { views } from "../schema/views.js";
-import {
-  entities,
-  ONBOARDING_SCAFFOLD_SYSTEM_DATA,
-} from "../schema/entities.js";
+import { entities, onboardingSeedSystemData } from "../schema/entities.js";
 import { EntityRepository } from "../repositories/entity-repository.js";
 import { RelationRepository } from "../repositories/relation-repository.js";
 import { RelationDefRepository } from "../repositories/relation-def-repository.js";
@@ -1958,7 +1955,7 @@ export async function createWorkspaceFromDefinition(
               // reached value. A dedicated system-data marker distinguishes
               // them from real imports and automations that also run as system.
               createdByKind: "system",
-              systemData: ONBOARDING_SCAFFOLD_SYSTEM_DATA,
+              systemData: onboardingSeedSystemData(refKey),
               // Skip strict validation for template seed data — property slugs in the
               // template may differ from system profile property defs, and required
               // properties on system profiles (like 'title') are entity-level fields,
@@ -1983,7 +1980,7 @@ export async function createWorkspaceFromDefinition(
           .update(entities)
           .set({
             systemData: drizzleSql`${entities.systemData} || ${JSON.stringify(
-              ONBOARDING_SCAFFOLD_SYSTEM_DATA
+              onboardingSeedSystemData(refKey)
             )}::jsonb`,
           })
           .where(eq(entities.id, entityId));

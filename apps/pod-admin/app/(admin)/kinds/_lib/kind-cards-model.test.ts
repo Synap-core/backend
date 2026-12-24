@@ -79,6 +79,7 @@ const OVERVIEW: KindOverviewLike[] = [
     ],
     spaceIds: ["w1", "w2"],
     processes: [{ id: "pb1", name: "Qualify a lead", status: "active" }],
+    madeBy: [],
   },
   {
     profileId: "p-task",
@@ -96,6 +97,7 @@ const OVERVIEW: KindOverviewLike[] = [
     ],
     spaceIds: [],
     processes: [],
+    madeBy: [],
   },
 ];
 

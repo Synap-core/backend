@@ -19,7 +19,7 @@ import { catalogDetailHref } from "../../../(admin)/marketplace/_lib/catalog-mod
 import { useMarketplaceModal } from "../../../(admin)/marketplace/_lib/marketplace-modal";
 import { DEFAULT_HOME_CATALOGS } from "./copy";
 import type { DefaultHomeRead } from "./model";
-import { useCapped } from "./type-rows";
+import { useCapped } from "./type-tiles";
 
 export function Discover({
   available,

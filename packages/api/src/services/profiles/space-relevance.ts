@@ -356,6 +356,8 @@ export async function withKindRelevance<P extends object>(
 ): Promise<{
   profiles: Array<P & { relevance?: KindRelevance }>;
   relevanceError?: string;
+  /** How many of the rows an extension that is off hides here; absent = none. */
+  hiddenByExtensions?: number;
 }> {
   type Labelled = P & { relevance?: KindRelevance };
   if (!workspaceId || profiles.length === 0)
@@ -371,10 +373,14 @@ export async function withKindRelevance<P extends object>(
         "How each kind matters to this space could not be read; rows carry no `relevance`.",
     };
   }
+  const hidden = profiles.filter((p) =>
+    facts.hiddenKinds.has((p as unknown as KindDecl).slug)
+  ).length;
   return {
     profiles: profiles.map((p) => {
       const relevance = kindRelevanceIn(p as unknown as KindDecl, facts);
       return (relevance ? { ...p, relevance } : p) as Labelled;
     }),
+    ...(hidden > 0 ? { hiddenByExtensions: hidden } : {}),
   };
 }

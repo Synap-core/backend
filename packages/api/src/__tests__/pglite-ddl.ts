@@ -9,7 +9,8 @@
  * column in an INSERT (`default` for the ones not given). Deriving the DDL from
  * `getTableConfig` means a new column joins the fixture by existing.
  *
- * Kept deliberately small: every column, its primary key, and simple defaults
+ * Kept deliberately small: every column, its primary key (one over several
+ * columns too: writers name it in their ON CONFLICT), and simple defaults
  * (numbers, booleans, strings, `gen_random_uuid()` for uuid, `now()` for
  * timestamps, `'{}'` for jsonb). Enums and other non-basic types map to `text`.
  * NOT emitted: NOT NULL, foreign keys, indexes, checks — a test that needs a
@@ -72,7 +73,12 @@ export function pgliteTableDdl(table: PgTable): string {
     }
     return `"${c.name}" ${type}${c.primary ? " primary key" : ""}${def}`;
   });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
+  // A key over several columns, which an ON CONFLICT names. As `unique`, not
+  // `primary key`: the latter would add the NOT NULLs left out on purpose.
+  const keys = cfg.primaryKeys.map(
+    (k) => `unique (${k.columns.map((c) => `"${c.name}"`).join(", ")})`
+  );
+  return `create table "${cfg.name}" (${[...cols, ...keys].join(", ")});`;
 }
 
 /**
