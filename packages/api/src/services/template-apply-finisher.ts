@@ -428,6 +428,39 @@ async function finishTemplateApplyOutcome(
   return { state: templateApply.state, versionStamped: false, templateApply };
 }
 
+/** The version is recorded with nothing of it applied: its owner refused it. */
+export async function recordRefusedVersion(
+  at: { workspaceId: string; slug: string; version: string },
+  userId: string
+): Promise<void> {
+  const { getDb, writeTemplateState, withPack } =
+    await import("@synap/database");
+  await writeTemplateState(
+    await getDb(),
+    at.workspaceId,
+    (current) => {
+      const { slug, version } = at;
+      if (current?.packs?.some((p) => p.slug === slug))
+        return {
+          packs: withPack(
+            current.packs,
+            { slug, version },
+            new Date().toISOString()
+          ),
+        };
+      return {
+        state: "active",
+        version,
+        pendingVersion: null,
+        proposals: null,
+        failures: null,
+        needsSetup: null,
+      };
+    },
+    { userId }
+  );
+}
+
 /**
  * Re-open a space whose last apply did not end — LAYER 2 failed
  * (`isFailedInLayerTwo`), a re-sync failed, or a build was left "building" —

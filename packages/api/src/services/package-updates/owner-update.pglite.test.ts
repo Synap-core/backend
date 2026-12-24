@@ -20,6 +20,7 @@ const h = vi.hoisted(() => {
     /** Changes to records the engine says are pending. */
     pending: [] as Array<Record<string, unknown>>,
     ran: [] as string[],
+    layerTwoFails: null as string | null,
     locks: new Map<string, Promise<unknown>>(),
     async init(): Promise<unknown> {
       if (!state.db) {
@@ -114,6 +115,7 @@ vi.mock("../package-apply-post-workspace.js", async (importOriginal) => ({
     body: Record<string, unknown>;
   }) => {
     h.layerTwo.push(input.body);
+    if (h.layerTwoFails) throw new Error(h.layerTwoFails);
     return {};
   },
 }));
@@ -234,6 +236,7 @@ beforeEach(async () => {
   h.layerTwo.length = 0;
   h.pending = [];
   h.ran.length = 0;
+  h.layerTwoFails = null;
   await h.client!.exec(
     `delete from notifications; delete from profile_relations; delete from relation_defs; delete from space_access; delete from views; delete from profile_properties; delete from property_defs; delete from profiles; delete from workspace_members; delete from workspaces; delete from cp_catalog_cache; delete from users;`
   );
@@ -784,5 +787,49 @@ describe("an update that also reaches every space is answered in two halves", ()
     await accept();
     expect(await invoice()).toBe(0);
     expect(await offered()).toBe(true);
+  });
+
+  it("nothing is left for an admin, it arrived another way: the owner's yes is finished", async () => {
+    // Only a kind is left to them.
+    h.pending = [];
+    publish({
+      ...IN_THE_SPACE,
+      profiles: [
+        ...IN_THE_SPACE.profiles,
+        { slug: "invoice", displayName: "Invoice", properties: [] },
+      ],
+    });
+    await accept();
+    expect(await offered()).toBe(true);
+    expect((await listed()).parts).toHaveLength(1);
+    const kind = randomUUID();
+    await q(
+      `insert into profiles (id, slug, display_name, scope, profile_kind, entity_scope, is_active, ui_hints) values ($1,'invoice','Invoice','system','kind','pod',true,'{}'::jsonb)`,
+      [kind]
+    );
+    expect((await listed()).parts).toEqual([]);
+    expect(await offered()).toBe(true);
+    await syncSpaceUpdateNotices();
+    expect(await offered()).toBe(false);
+    expect(await toldTo(BOB)).toEqual([]);
+  });
+
+  it("a yes that does not finish: the admin reads nothing of the space, its owner is asked again with why", async () => {
+    await syncSpaceUpdateNotices();
+    await accept();
+    h.layerTwoFails = 'the view "Secret plans" was refused';
+    const said = await answer("yes");
+    expect(said).toEqual({
+      outcome: "unfinished",
+      warning: "The rest of this update waits in a space you cannot see.",
+    });
+    expect((await listed()).parts).toEqual([]);
+    expect(await toldTo(ANN)).toEqual(['"Space of crm" has an update waiting']);
+    const plan = await getOwnSpaceUpdatePlan(as(ANN), at);
+    expect(plan.answered).toEqual({ admin: "yes" });
+    expect(plan.unfinished).toContain("Secret plans");
+    h.layerTwoFails = null;
+    await accept();
+    expect(await offered()).toBe(false);
   });
 });

@@ -26,11 +26,7 @@ export function PodParts({ parts }: { parts: readonly PackageUpdatePart[] }) {
     try {
       const r = await answer.mutateAsync({ id, answer: yes ? "yes" : "no" });
       setSaid(
-        r.outcome === "unfinished"
-          ? (r.warning ?? t("parts.failed"))
-          : r.outcome === "left-out"
-            ? t("parts.leftOut")
-            : t(`parts.${r.outcome}`)
+        r.outcome === "left-out" ? t("parts.leftOut") : t(`parts.${r.outcome}`)
       );
     } catch (err) {
       setSaid(
@@ -47,16 +43,14 @@ export function PodParts({ parts }: { parts: readonly PackageUpdatePart[] }) {
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
         <h2
           id="updates-parts"
-          className="text-[14px] font-medium tracking-tight text-foreground"
+          className="type-row-title font-medium tracking-tight text-foreground"
         >
           {t("parts.title")}
         </h2>
-        <span className="text-[12px] text-foreground/65">
-          {t("parts.meta")}
-        </span>
+        <span className="type-meta text-foreground/65">{t("parts.meta")}</span>
       </div>
       {said && (
-        <p role="status" className="mb-2 text-[12.5px] text-foreground/75">
+        <p role="status" className="mb-2 type-caption text-foreground/75">
           {said}
         </p>
       )}
@@ -66,7 +60,7 @@ export function PodParts({ parts }: { parts: readonly PackageUpdatePart[] }) {
             key={part.id}
             className="flex flex-wrap items-end justify-between gap-3 rounded-lg bg-foreground/[0.02] p-3 ring-1 ring-inset ring-foreground/10"
           >
-            <ul className="flex min-w-0 flex-1 basis-60 flex-col gap-1 text-[13px] text-foreground">
+            <ul className="flex min-w-0 flex-1 basis-60 flex-col gap-1 type-caption text-foreground">
               {part.lines.map((line) => (
                 <li key={line}>{line}</li>
               ))}

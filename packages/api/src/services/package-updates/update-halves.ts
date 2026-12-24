@@ -10,10 +10,7 @@ import {
   db,
   drizzleSql,
   eq,
-  getDb,
-  withPack,
   workspaces,
-  writeTemplateState,
   type WorkspaceSettings,
 } from "@synap/database";
 
@@ -87,37 +84,6 @@ export const partId = (
     .digest("hex")
     .slice(0, 32);
 
-/** The version is recorded with nothing of it applied: its owner refused it. */
-export async function landRefusedVersion(
-  at: { workspaceId: string; slug: string; version: string },
-  userId: string
-): Promise<void> {
-  await writeTemplateState(
-    await getDb(),
-    at.workspaceId,
-    (current) => {
-      const { slug, version } = at;
-      if (current?.packs?.some((p) => p.slug === slug))
-        return {
-          packs: withPack(
-            current.packs,
-            { slug, version },
-            new Date().toISOString()
-          ),
-        };
-      return {
-        state: "active",
-        version,
-        pendingVersion: null,
-        proposals: null,
-        failures: null,
-        needsSetup: null,
-      };
-    },
-    { userId }
-  );
-}
-
 /** Was this part answered by a pod admin, whatever became of it since? */
 export async function answeredPart(id: string): Promise<boolean> {
   const rows = await db
@@ -128,4 +94,17 @@ export async function answeredPart(id: string): Promise<boolean> {
     )
     .limit(1);
   return rows.length > 0;
+}
+
+/** Their yes did not finish it: it is theirs again, and they are told anew. */
+export async function askOwnerAgain(at: {
+  workspaceId: string;
+  slug: string;
+}): Promise<void> {
+  await db
+    .update(workspaces)
+    .set({
+      settings: drizzleSql`(${workspaces.settings} #- array['updateParts', ${at.slug}::text, 'owner']) #- array['updateNotices', ${at.slug}::text]`,
+    })
+    .where(eq(workspaces.id, at.workspaceId));
 }

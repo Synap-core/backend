@@ -218,6 +218,8 @@ function adminLines(
 export async function syncSpaceUpdateNotices(): Promise<Told> {
   const done: Told = { sent: 0, refreshed: 0, closed: 0 };
   try {
+    const { finishSettled } = await import("./admin-part.js");
+    await finishSettled();
     const open = await openNotices();
     const notices = await noticesFor(await waitingUpdates());
     const isFor = (n: Notice, o: (typeof open)[number]) =>

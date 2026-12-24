@@ -185,32 +185,51 @@ export async function applyWholePackageUpdate(
     assertUpdateStillWaits(pkg, input.expectedVersion);
     return fileWholePackageUpdate(userId, agentUserId, pkg, input);
   }
+  return applyWholeUpdateAsPerson(userId, pkg, input);
+}
+
+/**
+ * The person's apply: what a person does on pod admin, and what approving an
+ * agent's capability update runs (as the approver). One at a time: the second
+ * of two people who accept together reads what the first left, and is told it
+ * is done.
+ */
+export async function applyWholeUpdateAsPerson(
+  userId: string,
+  pkg: InstalledPackage,
+  input: WholeInput
+): Promise<PackageUpdateApplyResult> {
   // Synap's defaults: accepting them twice changes nothing.
   if (pkg.slug === BASE_DEFAULTS_SLUG) {
     assertUpdateStillWaits(pkg, input.expectedVersion);
-    return applyWholeUpdateAsPerson(userId, pkg, input);
+    return applyUnderLock(userId, pkg, input);
   }
-  // One at a time: the second of two people who accept together reads what the
-  // first left, and is told it is done.
-  return withAdvisoryLock(UPDATE_LOCK, pkg.slug, async () => {
+  const result = await withAdvisoryLock(UPDATE_LOCK, pkg.slug, async () => {
     const { listInstalledPackages } = await import("./standing.js");
     const now =
       (await listInstalledPackages()).find(
         (p) => p.kind === pkg.kind && p.slug === pkg.slug
       ) ?? pkg;
     if (now.hasUpdate === false && now.latestVersion === input.expectedVersion)
-      return { status: "applied", receipt: null, warning: ALREADY_ACCEPTED };
+      return {
+        status: "applied" as const,
+        receipt: null,
+        warning: ALREADY_ACCEPTED,
+      };
     assertUpdateStillWaits(now, input.expectedVersion);
-    return applyWholeUpdateAsPerson(userId, now, input);
+    return applyUnderLock(userId, now, input);
   });
+  if (pkg.kind === "workspace") {
+    // The pod's admins were told it waits: that is settled now. Outside the
+    // lock: it may finish another space's update of this same template.
+    const { syncSpaceUpdateNotices } =
+      await import("./space-update-notices.js");
+    await syncSpaceUpdateNotices();
+  }
+  return result;
 }
 
-/**
- * The person's apply: what a person does on pod admin, and what approving an
- * agent's capability update runs (as the approver). The caller checked that
- * the update still waits (`assertUpdateStillWaits`).
- */
-export async function applyWholeUpdateAsPerson(
+async function applyUnderLock(
   userId: string,
   pkg: InstalledPackage,
   input: WholeInput
@@ -234,6 +253,9 @@ export async function applyWholeUpdateAsPerson(
       workspaceIds: pkg.workspaceIds,
       version: input.expectedVersion,
     });
+    const { syncSpaceUpdateNotices } =
+      await import("./space-update-notices.js");
+    await syncSpaceUpdateNotices();
     return {
       status: "applied",
       receipt: null,
@@ -323,10 +345,6 @@ export async function applyWholeUpdateAsPerson(
           ? "1 private space on this template keeps waiting for its owner."
           : `${left} private spaces on this template keep waiting for their owners.`
       );
-    // The pod's admins were told it waits: that is settled now.
-    const { syncSpaceUpdateNotices } =
-      await import("./space-update-notices.js");
-    await syncSpaceUpdateNotices();
   } else if (pkg.kind === "capability") {
     const report = await reconcileCapabilitiesToTemplates({
       dryRun: false,

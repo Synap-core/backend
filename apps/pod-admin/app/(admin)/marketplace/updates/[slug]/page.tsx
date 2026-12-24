@@ -227,7 +227,7 @@ function ReviewUpdate({
 }) {
   const t = useT(CATALOGS);
   const tf = useT(FRAME_CATALOGS);
-  const { space } = useSpace();
+  const { space, backHref } = useSpace();
   const breadcrumb = useCrumbs(plan.name);
   const { holds } = useUpdateHolds();
   const [chosen, setChosen] = useState<Record<string, ChoiceId>>(() =>
@@ -304,7 +304,15 @@ function ReviewUpdate({
       </span>
     ),
     title: plan.name,
-    summary: finished ? null : reviewSummary(t, group, kindWord, plan),
+    summary: finished
+      ? null
+      : ownerDone
+        ? t(
+            plan.forAdmin?.length && !plan.answered?.admin
+              ? "yourPart.done"
+              : "yourPart.finishing"
+          )
+        : reviewSummary(t, group, kindWord, plan),
     breadcrumb,
     primaryAction: queue && <Queue queue={queue} />,
   };
@@ -312,7 +320,7 @@ function ReviewUpdate({
   const from = readableVersion(plan.installedVersion);
   const to = readableVersion(plan.latestVersion);
   const versions = from && to ? { from, to } : null;
-  const at: UpdateStepKey = finished ? "updated" : step;
+  const at: UpdateStepKey = finished || ownerDone ? "updated" : step;
   const steps = updateSteps(tf, {
     at,
     from: versions?.from ?? null,
@@ -340,7 +348,8 @@ function ReviewUpdate({
               change: tf("rail.change"),
               done: tf("rail.done"),
               attention: tf("rail.attention"),
-              reassure: finished ? null : tf("rail.reassure.update"),
+              reassure:
+                finished || ownerDone ? null : tf("rail.reassure.update"),
             }}
           />
         }
@@ -443,9 +452,58 @@ function ReviewUpdate({
     );
   }
 
+  // Its owner's page: what reaches other spaces is not theirs to accept.
+  const forAdmin =
+    plan.forAdmin && plan.forAdmin.length > 0 ? (
+      <section className="flex flex-col gap-2" data-for-admin>
+        <h3 className="type-row-title font-medium tracking-tight text-foreground">
+          {t("forAdmin.title")}
+        </h3>
+        <div className="flex flex-col gap-2 rounded-lg bg-foreground/[0.02] p-4 ring-1 ring-inset ring-foreground/10">
+          <ul className="flex flex-col gap-1 type-caption text-foreground">
+            {plan.forAdmin.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+          <p className="type-meta text-foreground/65">
+            {t(
+              plan.answered?.admin === "yes"
+                ? "forAdmin.agreed"
+                : plan.answered?.admin === "no"
+                  ? "forAdmin.leftOut"
+                  : "forAdmin.note"
+            )}
+          </p>
+        </div>
+      </section>
+    ) : null;
+
+  // They answered, now or on an earlier visit: only an admin's half is left.
+  if (ownerDone)
+    return frame(
+      <>
+        {forAdmin}
+        <Button
+          as={Link}
+          href={backHref}
+          size="sm"
+          variant="flat"
+          radius="md"
+          className="w-fit"
+        >
+          {t("receipt.space")}
+        </Button>
+      </>
+    );
+
   return frame(
     <>
       {conflict}
+      {plan.unfinished && outcome.kind === "editing" && (
+        <Notice tone="warning">
+          <p className="min-w-0 flex-1 text-foreground">{plan.unfinished}</p>
+        </Notice>
+      )}
 
       {/* A capability's update, said as actions, and what it can break. */}
       {plan.actions && <ActionChanges t={t} actions={plan.actions} />}
@@ -469,30 +527,7 @@ function ReviewUpdate({
         />
       ))}
 
-      {/* Its owner's page: what reaches other spaces is not theirs to accept. */}
-      {plan.forAdmin && plan.forAdmin.length > 0 && (
-        <section className="flex flex-col gap-2" data-for-admin>
-          <h3 className="type-row-title font-medium tracking-tight text-foreground">
-            {t("forAdmin.title")}
-          </h3>
-          <div className="flex flex-col gap-2 rounded-lg bg-foreground/[0.02] p-4 ring-1 ring-inset ring-foreground/10">
-            <ul className="flex flex-col gap-1 type-caption text-foreground">
-              {plan.forAdmin.map((line) => (
-                <li key={line}>{line}</li>
-              ))}
-            </ul>
-            <p className="type-meta text-foreground/65">
-              {t(
-                plan.answered?.admin === "yes"
-                  ? "forAdmin.agreed"
-                  : plan.answered?.admin === "no"
-                    ? "forAdmin.leftOut"
-                    : "forAdmin.note"
-              )}
-            </p>
-          </div>
-        </section>
-      )}
+      {forAdmin}
 
       {/* The change: each changed field, with its choice. */}
       {plan.rows.map((row) => {
@@ -901,41 +936,38 @@ function DecisionBar({
   const notNow = useNotNow(space);
   const skip = useSkipUpdate();
   const router = useRouter();
-  const ownerDone = plan.answered?.owner === "yes";
   const blocked = decision.blocked !== null;
-  const line = ownerDone
-    ? t("yourPart.done")
-    : plan.waitsFor
-      ? t(plan.waitsFor === "owner" ? "bar.owner" : "bar.nobody")
-      : decision.blocked === "choices"
-        ? t("bar.missing", {
-            n: decision.missing.length,
-            fields: decision.missing.join(", "),
-          })
-        : decision.blocked === "version"
-          ? t("bar.version")
-          : decision.blocked === "records"
-            ? t("bar.records")
-            : isWholePackage(plan)
-              ? t(
-                  plan.spaces?.some((s) => s.choices?.length)
-                    ? "bar.ticked"
-                    : "bar.package",
-                  { edits: editsOf(plan) }
-                )
-              : [
-                  decision.primary === "keep"
-                    ? t("bar.nothing")
-                    : t("bar.update", { changing: decision.changing }),
-                  decision.primary === "update" && decision.keeping > 0
-                    ? t("bar.keep", { keeping: decision.keeping })
-                    : null,
-                  decision.recordsSkipped > 0
-                    ? t("bar.withoutRecords", { n: decision.recordsSkipped })
-                    : null,
-                ]
-                  .filter(Boolean)
-                  .join(" · ");
+  const line = plan.waitsFor
+    ? t(plan.waitsFor === "owner" ? "bar.owner" : "bar.nobody")
+    : decision.blocked === "choices"
+      ? t("bar.missing", {
+          n: decision.missing.length,
+          fields: decision.missing.join(", "),
+        })
+      : decision.blocked === "version"
+        ? t("bar.version")
+        : decision.blocked === "records"
+          ? t("bar.records")
+          : isWholePackage(plan)
+            ? t(
+                plan.spaces?.some((s) => s.choices?.length)
+                  ? "bar.ticked"
+                  : "bar.package",
+                { edits: editsOf(plan) }
+              )
+            : [
+                decision.primary === "keep"
+                  ? t("bar.nothing")
+                  : t("bar.update", { changing: decision.changing }),
+                decision.primary === "update" && decision.keeping > 0
+                  ? t("bar.keep", { keeping: decision.keeping })
+                  : null,
+                decision.recordsSkipped > 0
+                  ? t("bar.withoutRecords", { n: decision.recordsSkipped })
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(" · ");
   const primaryLabel =
     decision.primary === "keep"
       ? t("bar.keepMine")
@@ -971,7 +1003,7 @@ function DecisionBar({
           </Button>
         )}
         {/* The owner's no: this version is not offered again. */}
-        {space && !ownerDone && plan.latestVersion && (
+        {space && plan.latestVersion && (
           <Button
             size="sm"
             variant="light"
@@ -1004,7 +1036,7 @@ function DecisionBar({
         >
           {t("bar.notNow")}
         </Button>
-        {!plan.waitsFor && !ownerDone && (
+        {!plan.waitsFor && (
           <Button
             size="sm"
             color="primary"

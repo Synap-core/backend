@@ -454,6 +454,8 @@ export interface PackageUpdatePlan {
   forAdmin?: string[];
   /** With `forAdmin`: what was already said of the two halves. */
   answered?: { owner?: "yes"; admin?: "yes" | "no" };
+  /** With `forAdmin`: why an update both answered did not finish. */
+  unfinished?: string;
   /**
    * The choice the pod recommends per `both` field, keyed `<rowId>:<field>`:
    * `catalog` when the pod's edit is already inside the catalog's text,

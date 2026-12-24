@@ -20,6 +20,7 @@ import {
   and,
   eq,
   isNull,
+  readTemplateState,
   withAdvisoryLock,
   workspaces,
 } from "@synap/database";
@@ -46,7 +47,6 @@ import { assertUpdateStillWaits, runAgreedDataChanges } from "./apply-whole.js";
 import {
   ALREADY_ACCEPTED,
   answerFor,
-  landRefusedVersion,
   readHalves,
   recordHalf,
   UPDATE_LOCK,
@@ -59,6 +59,8 @@ import {
 import { actingAgentOf, refuseAgentCaller } from "./refusals.js";
 import { assertPodAdmin } from "../../trpc.js";
 import { BASE_DEFAULTS_SLUG } from "../template-apply/base-defaults.js";
+import { recordRefusedVersion } from "../template-apply-finisher.js";
+import { templateApplyWarningFor } from "../template-health.js";
 import { presentOwners } from "./space-writers.js";
 import { listSpacePackages, type InstalledPackage } from "./standing.js";
 
@@ -143,6 +145,21 @@ export async function ownerPlan(
   });
 }
 
+/** The pod's sentence for the last apply, with the cause it recorded. */
+async function whyUnfinished(workspaceId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ settings: workspaces.settings })
+    .from(workspaces)
+    .where(eq(workspaces.id, workspaceId))
+    .limit(1);
+  const cause = readTemplateState(row?.settings)?.error;
+  return (
+    [await templateApplyWarningFor(workspaceId), cause]
+      .filter(Boolean)
+      .join(" ") || null
+  );
+}
+
 export async function getOwnSpaceUpdatePlan(
   ctx: Pick<Context, "userId"> & { agentUserId?: string | null },
   input: OwnerCall
@@ -154,9 +171,13 @@ export async function getOwnSpaceUpdatePlan(
     pkg.slug,
     pkg.latestVersion ?? ""
   );
-  const admin = answerFor(said.admin, plan.forAdmin ?? []);
+  const admin = said.admin && answerFor(said.admin, plan.forAdmin ?? []);
+  // Both answered and still here: why, for the one whose space it is.
+  const unfinished =
+    admin && !said.owner ? await whyUnfinished(input.workspaceId) : null;
   return {
     ...plan,
+    ...(unfinished ? { unfinished } : {}),
     answered: {
       ...(said.owner ? { owner: "yes" as const } : {}),
       ...(admin ? { admin } : {}),
@@ -234,24 +255,21 @@ async function writeAsOwner(input: {
   return { reply, notes };
 }
 
-/** The owner accepted first; a pod admin answers now: the update is finished. */
+/** Both halves are answered: write what is left, as the owner. Did it land? */
 export async function finishBothHalves(input: {
   ownerId: string;
   pkg: InstalledPackage;
   workspaceId: string;
   admin: "yes" | "no";
   lines: readonly string[];
-}): Promise<{ landed: boolean; warning?: string }> {
-  const { reply, notes } = await writeAsOwner({
+}): Promise<boolean> {
+  await writeAsOwner({
     ...input,
     held: input.lines,
     // The owner ticked theirs when they accepted.
     itemChoicesMade: true,
   });
-  return {
-    landed: await landedOn(input.pkg.slug, input.workspaceId),
-    ...withWarning([...notes, ...(reply.warning ? [reply.warning] : [])]),
-  };
+  return landedOn(input.pkg.slug, input.workspaceId);
 }
 
 const DONE: PackageUpdateApplyResult = {
@@ -365,7 +383,7 @@ export async function skipOwnSpaceUpdate(
   await withAdvisoryLock(UPDATE_LOCK, input.slug, async () => {
     const { userId, pkg } = await ownedUpdate(ctx, input);
     assertUpdateStillWaits(pkg, input.expectedVersion);
-    await landRefusedVersion(
+    await recordRefusedVersion(
       {
         workspaceId: input.workspaceId,
         slug: pkg.slug,

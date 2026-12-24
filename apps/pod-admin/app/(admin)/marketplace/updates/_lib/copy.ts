@@ -81,15 +81,18 @@ export const en = {
   "parts.already": "Another admin answered first: it is done.",
   "parts.changed":
     "These parts changed since you opened the page. Read them again.",
+  "parts.unfinished":
+    "The rest of this update waits in a space you cannot see.",
   "parts.failed": "It didn’t apply. Nothing was written.",
   "forAdmin.agreed": "A pod admin accepted these: they come with your update.",
   "forAdmin.leftOut":
     "A pod admin left these out. The rest is yours to accept.",
   "yourPart.done": "Your part is done; an admin has theirs.",
+  "yourPart.finishing": "Your part is done; the pod is finishing the rest.",
   "bar.skip": "Skip this version",
   "forAdmin.title": "For the pod’s admin",
   "forAdmin.note":
-    "Every space would use these, so a pod admin answers for them. Your update does not wait.",
+    "Every space would use these, so a pod admin answers for them. The rest of your update does not wait.",
   "review.summary.choose":
     "The catalog changed this {kind}, and it was also edited on your pod. Choose what to keep.",
   "review.summary.consent":
@@ -355,12 +358,15 @@ export const fr: Catalog<typeof en> = {
   "parts.already": "Un autre administrateur a déjà répondu : c’est fait.",
   "parts.changed":
     "Ces éléments ont changé depuis l’ouverture de la page. Relisez-les.",
+  "parts.unfinished":
+    "Le reste de cette mise à jour attend dans un espace que vous ne voyez pas.",
   "parts.failed": "Rien n’a été appliqué ni écrit.",
   "forAdmin.agreed":
     "Un administrateur du pod les a acceptés : ils arrivent avec votre mise à jour.",
   "forAdmin.leftOut":
     "Un administrateur du pod les a laissés de côté. Le reste vous appartient.",
   "yourPart.done": "Votre part est faite ; un administrateur a la sienne.",
+  "yourPart.finishing": "Votre part est faite ; le pod termine le reste.",
   "bar.skip": "Passer cette version",
   "forAdmin.title": "Pour l’administrateur du pod",
   "forAdmin.note":

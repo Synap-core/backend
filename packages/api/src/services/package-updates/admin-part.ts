@@ -21,6 +21,7 @@ import { listSpacePackages, type InstalledPackage } from "./standing.js";
 import {
   answeredPart,
   answerFor,
+  askOwnerAgain,
   partId,
   readHalves,
   recordHalf,
@@ -36,11 +37,16 @@ interface Part extends PackageUpdatePart {
   /** Whose half it completes: the owner who answered, else the space's owner. */
   ownerId: string;
   ownerSaidYes: boolean;
-  answered: boolean;
+  /** No admin is in the space: its part is listed for them. */
+  forAdmins: boolean;
+  adminSaid: "yes" | "no" | undefined;
 }
 
-/** Every private space's part for the pod's admins, answered ones included. */
-async function allParts(slug?: string): Promise<Part[]> {
+/**
+ * Every waiting update of a space with an owner, and what of it is left for a
+ * pod admin now (`lines`, read each time: it may have come another way since).
+ */
+async function halvesNow(slug?: string): Promise<Part[]> {
   const waits = (await listSpacePackages()).filter(
     (p) =>
       p.hasUpdate === true &&
@@ -48,11 +54,9 @@ async function allParts(slug?: string): Promise<Part[]> {
       p.slug !== BASE_DEFAULTS_SLUG &&
       (slug === undefined || p.slug === slug)
   );
-  const who = await waitsForOf([
-    ...new Set(waits.flatMap((p) => p.workspaceIds)),
-  ]);
-  const withOwner = [...who].filter(([, w]) => w === "owner").map(([id]) => id);
-  const owners = await presentOwners(withOwner);
+  const ids = [...new Set(waits.flatMap((p) => p.workspaceIds))];
+  const who = await waitsForOf(ids);
+  const owners = await presentOwners(ids);
   const out: Part[] = [];
   for (const pkg of waits)
     for (const workspaceId of pkg.workspaceIds) {
@@ -62,10 +66,13 @@ async function allParts(slug?: string): Promise<Part[]> {
       const at = { workspaceId, slug: pkg.slug, version };
       try {
         const said = await readHalves(workspaceId, pkg.slug, version);
+        // An admin in the space takes the whole update there; a yes already
+        // given by its owner is still finished.
+        const forAdmins = who.get(workspaceId) === "owner";
+        if (!forAdmins && !said.owner) continue;
         const by = said.owner?.by;
         const ownerId = by && others.includes(by) ? by : firstOwner;
         const lines = (await ownerPlan(ownerId, pkg, workspaceId)).forAdmin!;
-        if (lines.length === 0) continue;
         out.push({
           id: partId(at, lines),
           lines,
@@ -74,7 +81,8 @@ async function allParts(slug?: string): Promise<Part[]> {
           version,
           ownerId,
           ownerSaidYes: !!said.owner,
-          answered: answerFor(said.admin, lines) !== undefined,
+          forAdmins,
+          adminSaid: answerFor(said.admin, lines),
         });
       } catch (err) {
         // One space that cannot be read does not hide the others.
@@ -84,9 +92,46 @@ async function allParts(slug?: string): Promise<Part[]> {
   return out;
 }
 
+/** The parts of private spaces, answered ones included. */
+const allParts = async (slug?: string): Promise<Part[]> =>
+  (await halvesNow(slug)).filter((p) => p.forAdmins && p.lines.length > 0);
+
 /** What waits for a pod admin's answer. */
 export const waitingParts = async (): Promise<Part[]> =>
-  (await allParts()).filter((p) => !p.answered);
+  (await allParts()).filter((p) => !p.adminSaid);
+
+/**
+ * Finish the updates whose owner said yes and where nothing is left for an
+ * admin to answer: they answered, or what it needed arrived another way.
+ */
+export async function finishSettled(): Promise<void> {
+  const settled = (p: Part) =>
+    p.ownerSaidYes && (p.lines.length === 0 || !!p.adminSaid);
+  for (const { pkg, workspaceId } of (await halvesNow()).filter(settled))
+    await withAdvisoryLock(UPDATE_LOCK, pkg.slug, async () => {
+      const now = (await halvesNow(pkg.slug)).find(
+        (p) => p.workspaceId === workspaceId && settled(p)
+      );
+      if (now) await finish(now, now.adminSaid ?? "no");
+    });
+}
+
+/**
+ * Both halves are answered: write what is left. When it does not land, the
+ * owner is asked again, with the detail: it is their space's.
+ */
+async function finish(part: Part, admin: "yes" | "no"): Promise<boolean> {
+  const { pkg, workspaceId, ownerId, lines, version } = part;
+  const at = { workspaceId, slug: pkg.slug, version };
+  try {
+    if (await finishBothHalves({ ownerId, pkg, workspaceId, admin, lines }))
+      return true;
+  } catch (err) {
+    logger.warn({ err, ...at }, "an answered update did not finish");
+  }
+  await askOwnerAgain(at);
+  return false;
+}
 
 /** The same, as an admin reads it: the lines, and no space. */
 export const partsForAdmins = async (): Promise<PackageUpdatePart[]> =>
@@ -126,23 +171,8 @@ async function answerUnderLock(
 ): Promise<PackageUpdatePartResult> {
   const part = (await allParts()).find((p) => p.id === id);
   if (!part) return notShown(id);
-  if (part.answered) return { outcome: "already" };
+  if (part.adminSaid) return { outcome: "already" };
   const { workspaceId, version, lines, pkg } = part;
-  if (part.ownerSaidYes) {
-    const { landed, warning } = await finishBothHalves({
-      ownerId: part.ownerId,
-      pkg,
-      workspaceId,
-      admin: answer,
-      lines,
-    });
-    // Not landed: it stays offered, so the same answer finishes it.
-    if (!landed)
-      return {
-        outcome: "unfinished",
-        warning: warning ?? "Part of it did not apply. Answer again to finish.",
-      };
-  }
   await recordHalf(
     { workspaceId, slug: pkg.slug, version },
     {
@@ -155,6 +185,12 @@ async function answerUnderLock(
       },
     }
   );
+  // The detail of what did not land is the space's: said to its owner alone.
+  if (part.ownerSaidYes && !(await finish(part, answer)))
+    return {
+      outcome: "unfinished",
+      warning: "The rest of this update waits in a space you cannot see.",
+    };
   if (answer === "no") return { outcome: "left-out" };
   return { outcome: part.ownerSaidYes ? "added" : "agreed" };
 }
