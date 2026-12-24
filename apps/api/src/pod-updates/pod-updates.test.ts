@@ -174,6 +174,28 @@ describe("buildPodUpdatesStatus — the section the CP reads", () => {
     expect(s.settingsRead).toBe("failed");
   });
 
+  // Catches: a caller (the status the CP reads, the reconcile) losing the lab
+  // default. The marker is read at call time, through the real status.
+  it("a lab with no setting reports fast (SYNAP_LAB_POD=1)", async () => {
+    const before = process.env.SYNAP_LAB_POD;
+    process.env.SYNAP_LAB_POD = "1";
+    try {
+      const s = await buildPodUpdatesStatus({
+        readSettingsRaw: async () => undefined,
+        readLastUpdate: async () => ({ read: "absent" }),
+        readHostAutoUpdate: async () => ({ read: "absent" }),
+      });
+      expect(s.settings).toEqual({
+        auto: true,
+        channel: "fast",
+        explicit: false,
+      });
+    } finally {
+      if (before === undefined) delete process.env.SYNAP_LAB_POD;
+      else process.env.SYNAP_LAB_POD = before;
+    }
+  });
+
   it("a healthy pod reports its setting and outcome", async () => {
     const s = await buildPodUpdatesStatus({
       readSettingsRaw: async () => ({

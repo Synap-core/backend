@@ -26,6 +26,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { isLabPod } from "@synap/shared-utils";
+
 // ── U3: the setting ──────────────────────────────────────────────────────────
 
 export const UPDATE_CHANNELS = ["stable", "fast"] as const;
@@ -53,11 +55,12 @@ export function isUpdateChannel(value: unknown): value is UpdateChannel {
  * `explicit` says whether the OWNER chose it (a stored, valid value) or it is
  * the default — the CP uses it to log when it overwrites a legacy CP-side
  * choice with a pod default. A malformed stored field falls back per field.
- * `lab` (`isLabPod()`) only moves the default channel to fast.
+ * `lab` (default `isLabPod()`, read at call time) only moves the default
+ * channel to fast; tests pass it.
  */
 export function resolvePodUpdateSettings(
   raw: unknown,
-  { lab }: { lab: boolean } = { lab: false }
+  { lab = isLabPod() }: { lab?: boolean } = {}
 ): PodUpdateSettings & { explicit: boolean } {
   const obj =
     raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
@@ -196,14 +199,11 @@ export async function writeHostUpdateSetting(
  */
 export async function reconcileHostUpdateSetting(deps: {
   readSettingsRaw: () => Promise<unknown>;
-  lab?: boolean;
   dir?: string;
   fs?: HostSettingFs;
   now?: Date;
 }): Promise<"written" | "unchanged"> {
-  const setting = resolvePodUpdateSettings(await deps.readSettingsRaw(), {
-    lab: deps.lab ?? false,
-  });
+  const setting = resolvePodUpdateSettings(await deps.readSettingsRaw());
   const dir = deps.dir ?? UPDATE_SETTING_DIR;
   const fs = deps.fs ?? hostSettingFs;
   const current = await fs
@@ -494,7 +494,6 @@ export async function buildPodUpdatesStatus(deps: {
   readSettingsRaw: () => Promise<unknown>;
   readLastUpdate: () => Promise<LastUpdateRead>;
   readHostAutoUpdate: () => Promise<HostAutoUpdateRead>;
-  lab?: boolean;
 }): Promise<PodUpdatesStatus> {
   const [settingsResult, lastUpdate, host] = await Promise.all([
     deps.readSettingsRaw().then(
@@ -512,7 +511,7 @@ export async function buildPodUpdatesStatus(deps: {
   ]);
   return {
     settings: settingsResult.ok
-      ? resolvePodUpdateSettings(settingsResult.raw, { lab: deps.lab ?? false })
+      ? resolvePodUpdateSettings(settingsResult.raw)
       : null,
     settingsRead: settingsResult.ok ? "ok" : "failed",
     lastUpdate,

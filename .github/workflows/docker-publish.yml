@@ -905,6 +905,7 @@ jobs:
           RESOLVED_REF: ${{ needs.build-and-push-backend-api.outputs.resolved_ref }}
         run: |
           not_told() {
+            echo  # curl --fail-with-body may leave the line open; ::warning:: must start one
             echo "::warning::The Control Plane was not told about $RELEASE_ID ($1): labs update at their nightly window instead."
             exit 0
           }

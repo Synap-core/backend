@@ -204,6 +204,10 @@ need(re.findall(r"/webhooks/[a-z-]+", fast_run) == ["/webhooks/github-fast"],
      "notify-control-plane-fast does not post to /webhooks/github-fast only")
 need(fast.get("steps") and all(s.get("continue-on-error") is True for s in fast["steps"]),
      "a failed fast notice would fail the publish run")
+need("publish-release" in (fast.get("needs") or []),
+     "notify-control-plane-fast does not wait for publish-release (its release_id would be empty: it never runs)")
+need(any("needs.publish-release.outputs.release_id" in str((st.get("env") or {}).get("RELEASE_ID", "")) for st in fast.get("steps", [])),
+     "notify-control-plane-fast does not send the published release's tag (RELEASE_ID)")
 auto = "(github.event_name == 'schedule' || github.event_name == 'workflow_run')"
 for j in ("release-checks", "build-and-push-backend-api", "build-and-push-pod-agent", "build-and-push-pod-admin"):
     need(f"{auto} && needs.ci-gate.outputs.build == 'true'" in str(jobs.get(j, {}).get("if", "")),

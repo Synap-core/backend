@@ -347,13 +347,11 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         await import("../routers/pod-updates-deps.js");
       const { reconcileHostUpdateSetting } =
         await import("../pod-updates/index.js");
-      const { isLabPod } = await import("@synap/shared-utils");
       let lastProblem: string | null = null;
       const pass = async () => {
         try {
           const r = await reconcileHostUpdateSetting({
             readSettingsRaw: readPodUpdateSettingsRaw,
-            lab: isLabPod(),
           });
           if (r === "written")
             log.info("Pod update setting written to the host's setting file");
@@ -684,7 +682,6 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("../routers/pod-updates-deps.js");
         const { resolvePodUpdateSettings } =
           await import("../pod-updates/index.js");
-        const { isLabPod } = await import("@synap/shared-utils");
         registerOfficialCatalogSyncedHandler(async () => {
           // The catalog installs every official agent template on every pod
           // (founder decision D8), then links the agents whose program is
@@ -701,8 +698,7 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
               null;
             try {
               settings = resolvePodUpdateSettings(
-                await readPodUpdateSettingsRaw(),
-                { lab: isLabPod() }
+                await readPodUpdateSettingsRaw()
               );
             } catch (err) {
               log.warn(

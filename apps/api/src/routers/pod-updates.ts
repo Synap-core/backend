@@ -33,8 +33,6 @@ export interface PodUpdatesDeps {
   isPodAdmin(userId: string): Promise<boolean>;
   /** Raw `pod_settings.settings.updates`. Throws on a failed read. */
   readSettingsRaw(): Promise<unknown>;
-  /** `isLabPod()`: a lab's default channel is fast. Absent = not a lab. */
-  lab?: boolean;
   /** Persists the FULL effective setting (never a partial). */
   writeSettings(next: PodUpdateSettings): Promise<void>;
   readLastUpdate(): Promise<LastUpdateRead>;
@@ -68,15 +66,13 @@ export interface PodUpdatesDeps {
 export async function applyPodUpdateSettings(
   deps: Pick<
     PodUpdatesDeps,
-    "readSettingsRaw" | "writeSettings" | "writeHostSetting" | "warn" | "lab"
+    "readSettingsRaw" | "writeSettings" | "writeHostSetting" | "warn"
   >,
   patch: Partial<PodUpdateSettings>
 ): Promise<{ previous: PodUpdateSettings; next: PodUpdateSettings } | null> {
   let previous;
   try {
-    previous = resolvePodUpdateSettings(await deps.readSettingsRaw(), {
-      lab: deps.lab ?? false,
-    });
+    previous = resolvePodUpdateSettings(await deps.readSettingsRaw());
   } catch {
     return null;
   }
