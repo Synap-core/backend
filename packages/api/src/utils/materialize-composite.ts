@@ -52,6 +52,10 @@ import {
   type IdentityReceipt,
   type IdentityResolutionInput,
 } from "../routers/proposals/executors/identity-resolution.js";
+import {
+  classifyThrownFailure,
+  safeFailureSentence,
+} from "../routers/proposals/failure-classification.js";
 import { readWeakDedupWire, rethrowIfWeakDedup } from "./weak-dedup-wire.js";
 import { isImportSourceProvider } from "../import/import-stable-identity.js";
 import type { DocumentEditRecord } from "../services/document-patch/document-edit-undo.js";
@@ -258,6 +262,17 @@ export interface MaterializeRelationFailure {
 
 function errorReason(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * Why an op did not apply, as a person may read it. A thrown error goes through
+ * the ONE classifier (its text may quote SQL); a string is a sentence written
+ * here.
+ */
+function shownReason(err: unknown): string {
+  return typeof err === "string"
+    ? err
+    : safeFailureSentence(err, classifyThrownFailure(err));
 }
 
 export interface MaterializeEntityResult {
@@ -562,7 +577,7 @@ export interface MaterializeLinkRemovalResult {
 export interface MaterializeOpNote {
   opIndex: number;
   outcome: MaterializeOpOutcome;
-  /** RAW (a thrown message, or a sentence): redacted when the record is built. */
+  /** SAFE to show (`shownReason`), never a thrown message. */
   reason?: string;
 }
 
@@ -1406,7 +1421,7 @@ export async function materializeCompositeGraph(
   // whose facet did not attach).
   const failPlanStep = (opIndex: number, err: unknown): void => {
     if (!planMode) {
-      leaveOut(opIndex, errorReason(err));
+      leaveOut(opIndex, shownReason(err));
       return;
     }
     const op = operations[opIndex];
@@ -1911,7 +1926,7 @@ export async function materializeCompositeGraph(
           { err, ref: op.ref, name: op.name },
           "Skipping create_project op (batch continues, its members file into no project)"
         );
-        leaveOut(i, errorReason(err));
+        leaveOut(i, shownReason(err));
       }
     }
     // The refs of resilient projects that did not apply: what is filed into
@@ -2552,8 +2567,8 @@ export async function materializeCompositeGraph(
       {
         resolveRelationType: options?.resolveRelationType,
         onError: (err, type, refs) => {
-          relationError = errorReason(err);
-          relationsFailed.push({ ...refs, type, reason: relationError });
+          relationError = shownReason(err);
+          relationsFailed.push({ ...refs, type, reason: errorReason(err) });
           onRelationError?.(err, type);
         },
         relationExists: options?.idempotency?.relationExists,

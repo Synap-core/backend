@@ -8,6 +8,7 @@
  */
 
 import { describe, it, expect } from "vitest";
+import { TRPCError } from "@trpc/server";
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 import { applyGraphDispositions } from "../../routers/proposals/graph-dispositions.js";
 import {
@@ -41,6 +42,15 @@ const MIXED = [
   { op: "create_relation", sourceRef: "a", targetRef: "b", type: "about" },
 ] as unknown as CompositeProposalOperation[];
 
+/** A drizzle error, as tRPC re-throws it out of a procedure: same message. */
+function databaseError(): TRPCError {
+  const cause = Object.assign(
+    new Error('Failed query: select "id" from "relations"\nparams: secret'),
+    { query: 'select "id" from "relations"' }
+  );
+  return new TRPCError({ code: "INTERNAL_SERVER_ERROR", cause });
+}
+
 /** In-memory doors. `broken`: the skill and the entity "Broken" are refused. */
 function apply(
   operations: CompositeProposalOperation[],
@@ -57,7 +67,13 @@ function apply(
     } as never,
     {
       create: async (input: { type: string }) => {
-        if (input.type === "unknown") throw new Error("Unknown relation type");
+        if (input.type === "unknown") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Unknown relation type",
+          });
+        }
+        if (input.type === "database") throw databaseError();
         return input.type === "already"
           ? { status: "exists", id: "rel-old" }
           : { status: "created", id: `rel-${++n}` };
@@ -70,7 +86,12 @@ function apply(
       },
       skillCaller: {
         create: async () => {
-          if (broken) throw new Error("the slug is taken");
+          if (broken) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: "the slug is taken",
+            });
+          }
           return { id: "skill-1" };
         },
       },
@@ -336,5 +357,26 @@ describe("the apply receipt", () => {
       ["a", "not_run"],
       ["d", "skipped"],
     ]);
+  });
+
+  it("a skip reason never shows a database error's text", async () => {
+    const record = buildMaterializedRecord(
+      await apply([
+        MIXED[2],
+        MIXED[3],
+        {
+          op: "create_relation",
+          sourceRef: "a",
+          targetRef: "b",
+          type: "database",
+        },
+      ] as CompositeProposalOperation[])
+    );
+    const edge = record.receipt![2]!;
+    expect(edge.state).toBe("skipped");
+    expect(edge.reason).toBe("Couldn't apply — an internal error occurred.");
+    expect(JSON.stringify(record.receipt)).not.toMatch(
+      /Failed query|select|secret/
+    );
   });
 });
