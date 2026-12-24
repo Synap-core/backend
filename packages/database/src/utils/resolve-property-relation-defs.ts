@@ -101,6 +101,8 @@ export interface ResolvePropertyRelationsOptions {
   relDefRepo: RelationDefRepository;
   /** Profiles owned by another space or the pod: their base defs are shared. */
   foreignProfileSlugs?: ReadonlySet<string>;
+  /** Kinds other spaces read: only this space's own fields on them are written. */
+  onlyOverlaysOf?: ReadonlySet<string>;
   /** Compute the diff without writing (reconcile's `dryRun`). */
   dryRun?: boolean;
 }
@@ -202,6 +204,8 @@ export async function resolvePropertyRelationDefs(
         continue;
       }
       if (live.relationDefId === relDefId) continue;
+      if (live.workspaceId == null && opts.onlyOverlaysOf?.has(entry.profile))
+        continue;
       if (
         live.workspaceId == null &&
         relDef.workspaceId != null &&

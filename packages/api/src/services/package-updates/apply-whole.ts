@@ -45,6 +45,7 @@ import {
   dataChangeConsent,
   runConsentedDataChanges,
   getActingAgentUserId,
+  withAdvisoryLock,
 } from "@synap/database";
 import {
   packageUpdateReviewPath,
@@ -56,7 +57,9 @@ import { RENDERER_BUNDLE_KIND } from "@synap-core/types/renderables";
 import { reconcileCapabilitiesToTemplates } from "../capabilities/reconcile-capabilities-to-templates.js";
 import { createPendingProposal } from "../../utils/permission-check.js";
 import type { Context } from "../../types/context.js";
-import type { InstalledPackage } from "./standing.js";
+import { listSpacePackages, type InstalledPackage } from "./standing.js";
+import { spacesWritableBy } from "./space-writers.js";
+import { ALREADY_ACCEPTED, UPDATE_LOCK } from "./update-halves.js";
 import {
   acceptBaseDefaultsOn,
   BASE_DEFAULTS_NAME,
@@ -90,7 +93,7 @@ export const PACKAGE_UPDATES_VIA = "package-updates.apply";
 const logger = createLogger({ module: "package-updates-apply" });
 
 /** The data changes a space update runs first, with the person's consent. */
-async function runAgreedDataChanges(
+export async function runAgreedDataChanges(
   slug: string,
   accept: string[] | undefined
 ): Promise<void> {
@@ -184,12 +187,12 @@ export async function applyWholePackageUpdate(
   pkg: InstalledPackage,
   input: WholeInput
 ): Promise<PackageUpdateApplyResult> {
-  assertUpdateStillWaits(pkg, input.expectedVersion);
   const userId = ctx.userId as string;
   const agentUserId =
     getActingAgentUserId() ??
     ((ctx as { agentUserId?: string | null }).agentUserId || undefined);
   if (agentUserId) {
+    assertUpdateStillWaits(pkg, input.expectedVersion);
     return fileWholePackageUpdate(userId, agentUserId, pkg, input);
   }
   return applyWholeUpdateAsPerson(userId, pkg, input);
@@ -197,10 +200,46 @@ export async function applyWholePackageUpdate(
 
 /**
  * The person's apply: what a person does on pod admin, and what approving an
- * agent's capability update runs (as the approver). The caller checked that
- * the update still waits (`assertUpdateStillWaits`).
+ * agent's capability update runs (as the approver). One at a time: the second
+ * of two people who accept together reads what the first left, and is told it
+ * is done.
  */
 export async function applyWholeUpdateAsPerson(
+  userId: string,
+  pkg: InstalledPackage,
+  input: WholeInput
+): Promise<PackageUpdateApplyResult> {
+  // Synap's defaults: accepting them twice changes nothing.
+  if (pkg.slug === BASE_DEFAULTS_SLUG) {
+    assertUpdateStillWaits(pkg, input.expectedVersion);
+    return applyUnderLock(userId, pkg, input);
+  }
+  const result = await withAdvisoryLock(UPDATE_LOCK, pkg.slug, async () => {
+    const { listInstalledPackages } = await import("./standing.js");
+    const now =
+      (await listInstalledPackages()).find(
+        (p) => p.kind === pkg.kind && p.slug === pkg.slug
+      ) ?? pkg;
+    if (now.hasUpdate === false && now.latestVersion === input.expectedVersion)
+      return {
+        status: "applied" as const,
+        receipt: null,
+        warning: ALREADY_ACCEPTED,
+      };
+    assertUpdateStillWaits(now, input.expectedVersion);
+    return applyUnderLock(userId, now, input);
+  });
+  if (pkg.kind === "workspace") {
+    // The pod's admins were told it waits: that is settled now. Outside the
+    // lock: it may finish another space's update of this same template.
+    const { syncSpaceUpdateNotices } =
+      await import("./space-update-notices.js");
+    await syncSpaceUpdateNotices();
+  }
+  return result;
+}
+
+async function applyUnderLock(
   userId: string,
   pkg: InstalledPackage,
   input: WholeInput
@@ -224,6 +263,9 @@ export async function applyWholeUpdateAsPerson(
       workspaceIds: pkg.workspaceIds,
       version: input.expectedVersion,
     });
+    const { syncSpaceUpdateNotices } =
+      await import("./space-update-notices.js");
+    await syncSpaceUpdateNotices();
     return {
       status: "applied",
       receipt: null,
@@ -236,6 +278,24 @@ export async function applyWholeUpdateAsPerson(
   }
 
   if (pkg.kind === "workspace") {
+    // Only where this person may write: a private space on the same template
+    // keeps waiting for its owner.
+    const waitingFor = async () =>
+      new Set(
+        (await listSpacePackages())
+          .filter((p) => p.slug === pkg.slug && p.hasUpdate === true)
+          .flatMap((p) => p.workspaceIds)
+      );
+    const writable = await spacesWritableBy(
+      [userId],
+      [...(await waitingFor())]
+    );
+    if (writable.size === 0)
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message:
+          "Only the owner of this private space can accept its update. Nothing was written.",
+      });
     // Read before the first write: what the person ticked must still be
     // offered, or nothing runs.
     const ids = input.acceptItems ?? [];
@@ -274,7 +334,7 @@ export async function applyWholeUpdateAsPerson(
     const { installTemplateFromCatalog } =
       await import("../../routers/workspaces.js");
     const stopped: unknown[] = [];
-    for (const workspaceId of pkg.workspaceIds) {
+    for (const workspaceId of writable) {
       try {
         const reply = await installTemplateFromCatalog(
           { userId, agentUserId: null },
@@ -295,14 +355,23 @@ export async function applyWholeUpdateAsPerson(
         );
       }
     }
-    if (stopped.length === pkg.workspaceIds.length && stopped.length > 0)
+    if (stopped.length === writable.size && stopped.length > 0)
       throw stopped[0];
     if (stopped.length > 0)
       warnings.push(
-        `The update stopped half way on ${stopped.length} of ${pkg.workspaceIds.length} spaces. Accept it again to finish them.`
+        `The update stopped half way on ${stopped.length} of ${writable.size} spaces. Accept it again to finish them.`
       );
     if (ids.length > 0)
       await archiveItemChoices({ userId, ids, spaces: await readItems() });
+    const left = [...(await waitingFor())].filter(
+      (id) => !writable.has(id)
+    ).length;
+    if (left > 0)
+      warnings.push(
+        left === 1
+          ? "1 private space on this template keeps waiting for its owner."
+          : `${left} private spaces on this template keep waiting for their owners.`
+      );
   } else if (pkg.kind === "capability") {
     // Compared before the first write: a ticked line must still be offered.
     const ticked = new Set(input.acceptItems);

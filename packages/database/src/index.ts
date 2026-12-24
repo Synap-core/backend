@@ -460,6 +460,8 @@ export {
   sidebarItemKey,
   type ReconcileOptions,
   type ReconcileReport,
+  type HeldForAdmin,
+  ownKind,
   type InstallLayerReport,
 } from "./utils/reconcile-workspace-from-definition.js";
 export { layerOneUnconvergedLines } from "./utils/lifecycle-convergence.js";

@@ -729,10 +729,16 @@ export function templateApplyWarning(
  * the pod sends on to pod admin's review page), absolute when the pod knows
  * its public origin, else pod-relative.
  */
-export function packageUpdateLink(slug: string): string {
-  const path = packageUpdateReviewPath(slug);
+export function packageUpdateLink(slug: string, workspaceId?: string): string {
+  const path = packageUpdateReviewPath(slug, workspaceId);
   const origin = podPublicOrigin();
   return origin ? `${origin}${path}` : path;
+}
+
+/** The page of every update that waits (`/open/updates`), by the same rule. */
+export function packageUpdatesLink(): string {
+  const origin = podPublicOrigin();
+  return origin ? `${origin}/open/updates` : "/open/updates";
 }
 
 /** How many recorded reasons the sentence names before "and N more". */

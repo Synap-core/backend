@@ -66,7 +66,10 @@ import {
 } from "../template-apply/base-defaults.js";
 import { resolveWorkspaceTemplate } from "../capabilities/resolve-workspace-template.js";
 import { layerTwoLines } from "./layer-two-lines.js";
-import { templateWords } from "./space-update-preview-rows.js";
+import {
+  heldForAdminLines,
+  templateWords,
+} from "./space-update-preview-rows.js";
 import type {
   ReplacedAutomation,
   SpaceUpdateChanges,
@@ -226,6 +229,8 @@ export async function previewSpaceTemplateUpdate(input: {
   targetVersion: string;
   /** The filed body: what layer 2 applies when the catalog resolves nothing. */
   body: Record<string, unknown>;
+  /** Read for the space's owner, who writes in this space alone. */
+  withinSpace?: boolean;
 }): Promise<SpaceUpdatePreview> {
   const head = {
     installedVersion: input.installedVersion,
@@ -262,6 +267,7 @@ export async function previewSpaceTemplateUpdate(input: {
       installedByPackage: input.slug,
       accepted: "update",
       dryRun: true,
+      ...(input.withinSpace ? { withinSpace: true } : {}),
     });
     const [ws] = await db
       .select({ settings: workspaces.settings })
@@ -341,7 +347,13 @@ export async function previewSpaceTemplateUpdate(input: {
         input.targetVersion
       )),
     };
-    return { ...head, changes };
+    return {
+      ...head,
+      changes,
+      ...(input.withinSpace
+        ? { forAdmin: heldForAdminLines(report.heldForAdmin, layerOne) }
+        : {}),
+    };
   } catch (err) {
     return {
       ...head,

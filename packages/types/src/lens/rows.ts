@@ -172,6 +172,7 @@ export const NEEDS_YOU_DOOR_LABELS: Readonly<Record<NeedsYouDoor, string>> = {
   "invite:accept": resolveActionLabel("accept", "imperative"),
   "goals:convert": resolveActionLabel("review", "imperative"),
   "target:open": resolveActionLabel("open", "imperative"),
+  "link:open": resolveActionLabel("open", "imperative"),
   "pod-admin:health": "Open Pod health",
   "connections:open": "Open connections",
   "capabilities:updates": "See updates",
@@ -381,6 +382,8 @@ export interface LensNeedsYouSignal extends GroupableSignal {
   /** Notification registry type — `placeSignal` reads it for the banner rule. */
   notificationType?: string | null;
   target?: LensDoor | null;
+  /** A page of the pod it opens when it is about no object (the pod's `Signal.link`). */
+  link?: string | null;
   /**
    * The row's one line of reason: an `owed-slot`'s description of what is
    * missing, or why nobody runs a `session-permission` row.

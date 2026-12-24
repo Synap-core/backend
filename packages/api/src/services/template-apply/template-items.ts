@@ -21,7 +21,10 @@ import {
   applyTemplateNames,
   db,
   eq,
+  inArray,
   isUniqueViolation,
+  ownKind,
+  profiles,
   readTemplateNames,
   readTemplateState,
   reconcileWorkspaceFromDefinition,
@@ -421,6 +424,70 @@ export async function readSpaceTemplateItems(
       removedItems: layerTwo.removedItems,
       userId,
     }),
+  };
+}
+
+/**
+ * What the owner of one space may take of it: every change but what other
+ * spaces read, or what lets more people in. Those are a pod admin's: the name
+ * of a shared kind, the use of another space's kind, a skill's reach.
+ */
+export async function ownItems(
+  items: TemplateItems,
+  workspaceId: string
+): Promise<{
+  items: TemplateItems;
+  /** Its lines. The kinds are said by the re-sync itself (`heldForAdmin`). */
+  forAdmin: string[];
+  /** The changes left to a pod admin, and nothing else. */
+  shared: TemplateItems;
+}> {
+  const kinds = items.names.filter(
+    (n) => n.what === "kind" && n.outcome === "offered"
+  );
+  const own = new Set(
+    kinds.length === 0
+      ? []
+      : (
+          await db
+            .select({
+              id: profiles.id,
+              scope: profiles.scope,
+              workspaceId: profiles.workspaceId,
+              entityScope: profiles.entityScope,
+            })
+            .from(profiles)
+            .where(
+              inArray(
+                profiles.id,
+                kinds.map((k) => k.rowId)
+              )
+            )
+        )
+          .filter((k) => ownKind(k, workspaceId))
+          .map((k) => k.id)
+  );
+  const names = kinds.filter((k) => !own.has(k.rowId));
+  return {
+    items: {
+      ...items,
+      names: items.names.filter((n) => !names.includes(n)),
+      left: items.left.filter((l) => l.why !== "access"),
+      reach: [],
+    },
+    forAdmin: [
+      ...names.map((k) => `Kind "${k.from}" becomes "${k.to}"`),
+      ...items.reach.map((r) => r.label),
+    ],
+    shared: {
+      ...items,
+      names,
+      left: items.left.filter((l) => l.why === "access"),
+      moves: [],
+      removed: [],
+      doubles: [],
+      settled: [],
+    },
   };
 }
 

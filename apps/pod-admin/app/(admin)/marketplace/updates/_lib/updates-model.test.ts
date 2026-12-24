@@ -87,7 +87,18 @@ describe("updateGroupOf — the pod's needs, never re-derived", () => {
   it("groups by what the pod says the update needs", () => {
     expect(updateGroupOf(summary({ needs: "consent" }))).toBe("consent");
     expect(updateGroupOf(summary({ needs: "choice" }))).toBe("choice");
-    expect(updateGroupOf(summary({ needs: "review" }))).toBe("review");
+    // Only what the start applies by itself is said to; a space waits for a yes.
+    expect(updateGroupOf(summary({ needs: "review" }))).toBe("auto");
+    expect(
+      updateGroupOf(summary({ needs: "review", comparedBy: "package" }))
+    ).toBe("review");
+    // A private space no admin is in is not theirs to say yes to.
+    for (const waitsFor of ["owner", "nobody"] as const)
+      expect(
+        updateGroupOf(
+          summary({ needs: "consent", comparedBy: "package", waitsFor })
+        )
+      ).toBe("elsewhere");
     expect(
       updateGroupOf(
         summary({ needs: "nothing", counts: { ...ZERO, yours: 2 } })
@@ -116,7 +127,7 @@ describe("groupUpdates — the list's sections", () => {
     expect(groupUpdates(list).groups.map((g) => g.group)).toEqual([
       "consent",
       "choice",
-      "review",
+      "auto",
       "nothing",
     ]);
   });

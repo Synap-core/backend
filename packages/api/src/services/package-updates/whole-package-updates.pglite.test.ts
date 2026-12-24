@@ -51,6 +51,9 @@ const h = vi.hoisted(() => ({
   installFails: false as boolean | string,
   /** The catalog's definition of a capability; null = the real read. */
   capability: null as null | Record<string, unknown>,
+  /** The apply lands its version, as the real one does. */
+  lands: false,
+  locks: new Map<string, Promise<unknown>>(),
   /** What the repositories announced on the event bus. */
   announced: [] as string[],
 }));
@@ -84,6 +87,19 @@ vi.mock("@synap/database", async (importOriginal) => {
     reconcileWorkspaceFromDefinition: async () => ({
       items: { held: {}, added: {}, left: {} },
     }),
+    // One at a time per key, as the real lock.
+    withAdvisoryLock: async (k1: string, k2: string, fn: () => unknown) => {
+      const key = `${k1}:${k2}`;
+      const run = (h.locks.get(key) ?? Promise.resolve()).then(fn, fn);
+      h.locks.set(
+        key,
+        run.then(
+          () => undefined,
+          () => undefined
+        )
+      );
+      return run;
+    },
     pendingTemplateDataChanges: async () => h.pending,
     runConsentedDataChanges: async (_sql: unknown, keys: string[]) => {
       h.ranOps.push([...keys]);
@@ -135,6 +151,11 @@ vi.mock("../../routers/workspaces.js", () => ({
     if (h.installFails === true || h.installFails === input.workspaceId)
       throw new Error("the template could not be applied");
     h.installCalls.push(input);
+    if (h.lands)
+      await h.client!.query(
+        `update workspaces set settings = jsonb_set(settings, '{template,version}', '"h-336546"') where id = $1`,
+        [input.workspaceId]
+      );
     return { warning: null };
   },
   // The catalog's body, as the server resolves it (never the caller's).
@@ -264,6 +285,10 @@ async function seedWorkspace(
       JSON.stringify({ template, baseDefaults: { version: "h-base" } }),
     ]
   );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+    [randomUUID(), id, OWNER]
+  );
 }
 
 async function seedCache(
@@ -307,7 +332,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await h.client!.exec(
-    `delete from workspaces; delete from capabilities; delete from cp_catalog_cache; delete from proposals;`
+    `delete from workspace_members; delete from workspaces; delete from capabilities; delete from cp_catalog_cache; delete from proposals;`
   );
   h.pending = [];
   h.installCalls = [];
@@ -319,6 +344,7 @@ beforeEach(async () => {
   h.playbooks = undefined;
   h.installFails = false;
   h.capability = null;
+  h.lands = false;
   const at = "2026-10-20T00:00:00.000Z";
   // brand-library: stamped behind the catalog, with an overlay pack behind too.
   await seedWorkspace(WS_BRAND, "Brand Library", {
@@ -869,6 +895,10 @@ describe("the names a person takes", () => {
       SOMEONE,
     ]);
     await q(
+      `update workspace_members set user_id = $2 where workspace_id = $1`,
+      [WS_OPS, SOMEONE]
+    );
+    await q(
       `update views set metadata = '{"installedByPackage":"business-model","nameFromTemplate":"Assets"}'::jsonb`
     );
     // The private space has the same rename to choose.
@@ -898,8 +928,8 @@ describe("the names a person takes", () => {
       acceptItems: ids,
     });
     expect(await names()).toMatchObject({ view: "All assets" });
-    // Nobody saw it there, so nobody said no: it keeps waiting, and the apply
-    // is told that no choice was made.
+    // Nobody saw it there, so nobody said no: it keeps waiting, and nothing is
+    // tried on it.
     const { rows } = await q(
       `select v.name, w.settings #> '{template,declinedItems}' as declined
        from workspaces w join views v on v.workspace_id = w.id where w.id = $1`,
@@ -913,7 +943,7 @@ describe("the names a person takes", () => {
           (c as { itemChoicesMade?: boolean }).itemChoicesMade,
         ])
       )
-    ).toMatchObject({ [WS_BRAND]: true, [WS_OPS]: false });
+    ).toEqual({ [WS_BRAND]: true, [WS_CRM]: true });
   });
 
   it("an adopted playbook is not ticked for the person", async () => {
@@ -1423,5 +1453,46 @@ describe("a skill the new version lets more people or agents use", () => {
     expect(itemChoices(await read())).toHaveLength(2);
     await answer([itemChoices(first)[1]!.id]);
     expect(await skill()).toEqual({ scope: "user", agent_types: null });
+  });
+});
+
+describe("a template held by a space of theirs and by a private one", () => {
+  const accept = () =>
+    applyPackageUpdate(person(), {
+      slug: "brand-library",
+      expectedVersion: "h-336546",
+      choices: {},
+      acceptItems: [],
+    });
+
+  it("is applied where they may write; the private space keeps waiting, and it is said", async () => {
+    const PRIVATE = randomUUID();
+    await seedWorkspace(PRIVATE, "Secret plans", {
+      slug: "brand-library",
+      version: "h-ee6503",
+      state: "active",
+    });
+    await q(`delete from workspace_members where workspace_id = $1`, [PRIVATE]);
+    h.lands = true;
+    const done = await accept();
+    expect(h.installCalls.map((c) => c.workspaceId)).toEqual([WS_BRAND]);
+    expect(done).toMatchObject({
+      status: "applied",
+      warning: "1 private space on this template keeps waiting for its owner.",
+    });
+    expect(JSON.stringify(done)).not.toContain("Secret plans");
+    // Nothing of theirs left: refused before any write.
+    h.installCalls.length = 0;
+    await expect(accept()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(h.installCalls).toEqual([]);
+  });
+
+  it("two people at once: one lands, the other is told it is done", async () => {
+    h.lands = true;
+    const both = await Promise.all([accept(), accept()]);
+    expect(h.installCalls).toHaveLength(1);
+    expect(both.map((r) => ("warning" in r ? r.warning : null)).sort()).toEqual(
+      ["Somebody else accepted this update just before you: it is done.", null]
+    );
   });
 });
