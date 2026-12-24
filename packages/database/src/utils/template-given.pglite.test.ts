@@ -1573,6 +1573,11 @@ describe("a pod start asks first", () => {
       expect(await value()).toBeNull();
       if (same && when === "proven") {
         expect(report.items.left).toEqual({});
+        // Nor does a path taken away move where its field starts.
+        if (what === "a type's path")
+          expect(
+            report.alsoChanged.filter((line) => line.includes('"status"'))
+          ).toEqual([]);
         return;
       }
       expect(report.items.left[keyOf(kind)]?.why).toBe(
@@ -1739,6 +1744,47 @@ describe("a pod start asks first", () => {
         expect(refilled.sort()).toEqual(Object.keys(REFILLED).sort());
       }, 300_000);
     });
+
+    it.each(["one of the first records", "no record"])(
+      "a yes given on the page, before any update ran, brings it at once: %s",
+      async (when) => {
+        const {
+          clear,
+          read,
+          next,
+          key: keyOf,
+        } = VALUES["a type's description"]!;
+        const kind = `cleared-page-${when.length}`;
+        const id = await space();
+        await pass(id, def(kind, 1), { accepted: "install" });
+        if (when === "no record")
+          await q(
+            `update workspaces set settings = settings - 'templateGiven' where id = $1`,
+            [id]
+          );
+        else await asFirstWritten(id);
+        await q(clear, [kind]);
+        // The page reads, the person answers, then the update runs.
+        const page = await reconcileWorkspaceFromDefinition({
+          workspaceId: id,
+          userId: USER,
+          definition: def(kind, 2) as never,
+          installedByPackage: "tpl",
+          accepted: "update",
+          dryRun: true,
+        });
+        expect(page.items.left[keyOf(kind)]?.why).toBe("unsure");
+        await answerTemplateItems(h.db, {
+          workspaceId: id,
+          packageSlug: "tpl",
+          left: page.items.left,
+          ticked: (one) => one === keyOf(kind),
+        });
+        const report = await pass(id, def(kind, 2), { accepted: "update" });
+        expect((await q<{ v: string }>(read, [kind]))[0]!.v).toBe(next);
+        expect(report.items.left).not.toHaveProperty([keyOf(kind)]);
+      }
+    );
 
     it("a cleared list of choices stays absent, never an empty one", async () => {
       const kind = "cleared-choices";

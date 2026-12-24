@@ -217,7 +217,7 @@ describe("a template property declares the relation it creates", () => {
     expect(await relationOf(tag)).toBe("part_of_campaign");
   });
 
-  it("a new space asks nothing: its path's first status, a required link and a kind of link only a field names are there", async () => {
+  it("a new space leaves its next start nothing to write: its path's first status, a required link and a kind of link only a field names are there", async () => {
     const tag = uniq();
     const props = [
       campaignProp(tag, "sponsored_by_campaign"),
@@ -281,6 +281,10 @@ describe("a template property declares the relation it creates", () => {
       installedByPackage: `pkg-${tag}`,
       dryRun: true,
     });
+    expect(report.properties.relations).toEqual({ set: [], refused: [] });
+    expect(report.properties.lifecycles?.declared).toEqual([]);
+    expect(report.relationDefs.created).toEqual([]);
+    expect(report.entityLinks).toMatchObject({ added: [], updated: [] });
     expect(report.items.left).toEqual({});
     expect(report.waiting).toEqual([]);
   });
@@ -289,7 +293,7 @@ describe("a template property declares the relation it creates", () => {
     ["with a category", true],
     ["without one", false],
   ])(
-    "a new space on a type it reuses: a field that starts on a state %s becomes the path as the re-sync decides it",
+    "a new space on a type it reuses: a field that starts on a state %s becomes the path with that start, or stays as it is",
     async (_what, sorted) => {
       const tag = uniq();
       const kind = `${tag}-story`;

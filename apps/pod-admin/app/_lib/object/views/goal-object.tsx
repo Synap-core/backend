@@ -28,7 +28,8 @@
  * looking — no identity, no judge verb), `projects.get` (the project's name),
  * `focusSessions.list({ trackId, nextMove })` (in `GoalWork`). Writes:
  * `tracks.acceptCriterion`, `tracks.setStatus` (with `expectedStatus`),
- * `tracks.reopen`. Editing the goal, staffing it and its loop are not on
+ * `tracks.reopen`; moving it to another project, and back (`goal-move/`), from
+ * ⋯. Editing the goal, staffing it and its loop are not on
  * this page. Its pillars and KPI sit among the header facts
  * (`goal-standing.tsx`, founder 9 Dec 2026). Under each open criterion of an
  * open goal: who works on it, or the playbook that can move it and Start
@@ -55,10 +56,11 @@ import {
 } from "@heroui/react";
 import { MoreHorizontal } from "lucide-react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   useCallback,
   useMemo,
+  useRef,
   useState,
   type Dispatch,
   type MouseEvent,
@@ -80,11 +82,15 @@ import {
 } from "@synap-core/types/goal";
 import type { TrackVerdict } from "@synap-core/types/units";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
+import { formatDate } from "../../../../lib/format";
 import { trpc } from "../../../../lib/trpc";
 import { openIn } from "../../../../lib/open-in";
 import { usePushParams } from "../../../../lib/use-replace-params";
 import { useConsoleRole } from "../../../(admin)/components/side-nav-role";
-import { ResourceRowSkeleton } from "../../../(admin)/components/resource-row";
+import {
+  ResourceRowError,
+  ResourceRowSkeleton,
+} from "../../../(admin)/components/resource-row";
 import { SegmentedChoice } from "../../../(admin)/components/segmented-choice";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import { couldNotLoad, loadFailure } from "../load-failure";
@@ -122,9 +128,17 @@ import {
   type HomeControl,
   type HomeScope,
 } from "../../scope-home/scope-home";
+import { afterMenu } from "../../after-menu";
 import { opensBesideOnClick } from "../../beside/beside-model";
 import { FrameOwnGoalProvider } from "../../lens/frame-own-goal";
-import { isGoalPage } from "../../lens/hrefs";
+import { isGoalPage, projectGoalHref } from "../../lens/hrefs";
+import { GOAL_MOVE_CATALOGS } from "../goal-move/copy";
+import { GoalMoveSheet } from "../goal-move/goal-move-sheet";
+import {
+  GoalMovedLines,
+  UndoGoalMoveSheet,
+  useUndoGoalMove,
+} from "../goal-move/goal-moved";
 import { SCOPE_HOME_CATALOGS } from "../../scope-home/copy";
 import type { HomeState } from "../../scope-home/model";
 import { GoalRollup, useGoalStanding } from "./goal-standing";
@@ -134,6 +148,9 @@ import { GoalGallery } from "./goal-gallery";
 import { GoalProgress } from "./goal-progress";
 import { GOAL_WORK_CATALOGS } from "./goal-work-copy";
 import type { ObjectFrame } from "./object-frame";
+
+/** `?moved=1`: the reader just moved it here. */
+const MOVED_PARAM = "moved";
 
 export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
   const router = useRouter();
@@ -154,9 +171,30 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
   const [declaring, setDeclaring] = useState(false);
   /** The criterion whose start form is open: the page keeps to that one job. */
   const [startingKey, setStartingKey] = useState<string | null>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const [movingAway, setMovingAway] = useState(false);
+  const tMove = useT(GOAL_MOVE_CATALOGS);
+  const pathname = usePathname();
   useReauthOnUnauthorized(query.error);
 
   const goal = query.data;
+  const moveState = trpc.tracks.moveState.useQuery(
+    { id },
+    { enabled: Boolean(goal?.movedAt), retry: false }
+  );
+  /** It now sits in another project: read it, and its page, there. */
+  const landIn = (projectId: string, justMoved: boolean) => {
+    void utils.tracks.invalidate();
+    void utils.projects.invalidate();
+    const page = pathname?.startsWith("/projects/")
+      ? projectGoalHref(projectId, id)
+      : (pathname ?? "");
+    router.replace(justMoved ? `${page}?${MOVED_PARAM}=1` : page);
+  };
+  const undoMove = useUndoGoalMove({
+    goalId: id,
+    onUndone: (to) => landIn(to.id, false),
+  });
   const homeScope: HomeScope = {
     of: "track",
     id,
@@ -170,7 +208,8 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
   // one that can only fail (as `/open/project/<id>`).
   const canPickView = useConsoleRole() === "admin";
   const tabParam = frame.tabParam ?? OBJECT_TAB_PARAM;
-  const asked = useSearchParams()?.get(tabParam);
+  const searchParams = useSearchParams();
+  const asked = searchParams?.get(tabParam);
   const pushParams = usePushParams();
   const selectTab = useCallback(
     (tab: GoalTab) => pushParams((p) => p.set(tabParam, tab)),
@@ -381,6 +420,29 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
         ]
       : []),
     ...homeMenu,
+    {
+      key: "move-project",
+      label: tMove("move.menu"),
+      run: () => setMovingAway(true),
+    },
+    ...(moveState.data?.undo === "yes" || moveState.data?.undo === "gone"
+      ? [
+          {
+            key: "undo-move",
+            // Never gone without a word: how long, or why it no longer can.
+            label:
+              moveState.data.undo === "gone"
+                ? tMove("undo.menu.gone")
+                : moveState.data.undoUntil
+                  ? tMove("undo.menu.until", {
+                      date: formatDate(moveState.data.undoUntil),
+                    })
+                  : tMove("undo.menu"),
+            disabled: moveState.data.undo === "gone" || undoMove.pending,
+            run: undoMove.start,
+          },
+        ]
+      : []),
     { key: "copy", label: t("goal.menu.copy"), run: () => void copySummary() },
   ];
 
@@ -577,6 +639,7 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
                   size="sm"
                   radius="md"
                   variant="light"
+                  ref={moreRef}
                   isLoading={moving || reopen.isPending}
                   aria-label={t("goal.menu.aria")}
                 >
@@ -586,7 +649,11 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
               <DropdownMenu
                 aria-label={t("goal.menu.aria")}
                 disabledKeys={menu.filter((m) => m.disabled).map((m) => m.key)}
-                onAction={(key) => menu.find((m) => m.key === key)?.run()}
+                onAction={(key) =>
+                  afterMenu(moreRef.current, () =>
+                    menu.find((m) => m.key === key)?.run()
+                  )
+                }
               >
                 {menu.map((m) => (
                   <DropdownItem key={m.key}>{m.label}</DropdownItem>
@@ -663,6 +730,25 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
         ),
         children: (
           <div className="flex flex-col gap-6">
+            {goal.movedAt && moveState.isError && (
+              <ResourceRowError
+                compact
+                message={tMove("state.failed")}
+                onRetry={() => void moveState.refetch()}
+                retrying={moveState.isFetching}
+              />
+            )}
+            {moveState.data && (
+              <GoalMovedLines
+                goalId={id}
+                projectName={projectName}
+                justMoved={searchParams?.get(MOVED_PARAM) === "1"}
+                state={moveState.data}
+                pausedWorkers={moveState.data.pausedWorkers}
+                undo={undoMove}
+                onRetried={() => moveState.refetch()}
+              />
+            )}
             {tabStrip}
             {shown === "home" && !project.isLoading ? (
               <GoalHome
@@ -694,6 +780,17 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
         scope={homeScope}
         control={homeControl}
         canPickView={canPickView}
+      />
+      <GoalMoveSheet
+        goal={goal}
+        open={movingAway}
+        onClose={() => setMovingAway(false)}
+        onMoved={(to) => landIn(to.id, true)}
+      />
+      <UndoGoalMoveSheet
+        undo={undoMove}
+        goalName={goal.name}
+        projectName={projectName}
       />
       {view.declare && (
         <DeclareDone

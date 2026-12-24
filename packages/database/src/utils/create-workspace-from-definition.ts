@@ -1486,6 +1486,10 @@ export async function createWorkspaceFromDefinition(
       }
       if (starts.blocked) {
         notAdded.push(starts.blocked);
+        logger.warn(
+          { slug: profile.slug, reason: starts.blocked },
+          "Path left out of a new space"
+        );
       } else if (profile.lifecycle) {
         const declared = await declareLifecycle(dbConn, {
           profileId: created!.id,
