@@ -240,7 +240,7 @@ describe("an update of what starts a playbook", () => {
     expect(itemChoices(await items({ playbooks: [V2] }))).toEqual([]);
   });
 
-  it.each([
+  it.each<[string, (rule: string) => Promise<unknown>, string]>([
     [
       "changed its hour",
       () =>
@@ -252,7 +252,7 @@ describe("an update of what starts a playbook", () => {
     ["deleted its automation", () => removeAutomations(U, "delete"), LABEL],
     ["archived its automation", () => removeAutomations(U, "archive"), PAUSED],
     ["paused its automation", () => removeAutomations(U, "pause"), PAUSED],
-    ["deleted its rule", () => removeRules(U), LABEL],
+    ["deleted its rule", (rule) => removeRules(U, [rule]), LABEL],
     [
       "paused its rule",
       () =>
@@ -264,8 +264,8 @@ describe("an update of what starts a playbook", () => {
   ])(
     "a person %s: theirs is kept, the rest arrives",
     async (_what, edit, label) => {
-      const { id } = await installed();
-      await edit();
+      const { id, rule } = await installed();
+      await edit(rule);
       const p = await plan(id);
       expect(p.applied).toEqual(["description"]);
       expect(p.patch).not.toHaveProperty("subjectProfile");
