@@ -130,24 +130,14 @@ export async function repointStaleToolKeys(input: {
       out.keptFixedKey.push(t.id);
       continue;
     }
-    let res: Awaited<ReturnType<UpdateToolDoor>>;
     try {
-      res = await input.updateTool({ id: t.id, credentialRef: newRef });
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
-      logger.warn({ toolId: t.id, err }, "stale key re-point not written");
-      out.failed.push({ toolId: t.id, reason });
-      continue;
-    }
-    if (res.status === "proposed" && res.proposalId) {
-      out.proposed.push({ toolId: t.id, proposalId: res.proposalId });
-      continue;
-    }
-    // The update is the truth: the tool reads the new key now.
-    out.repointed.push(t.id);
-    // The tool's history: what it read, what it reads now, and why. A failure
-    // here is logged apart; it never turns a written re-point into a failed one.
-    try {
+      const res = await input.updateTool({ id: t.id, credentialRef: newRef });
+      if (res.status === "proposed" && res.proposalId) {
+        out.proposed.push({ toolId: t.id, proposalId: res.proposalId });
+        continue;
+      }
+      out.repointed.push(t.id);
+      // The tool's history: what it read, what it reads now, and why.
       await auditLog({
         subjectType: "tool",
         action: "update",
@@ -164,10 +154,9 @@ export async function repointStaleToolKeys(input: {
         },
       });
     } catch (err) {
-      logger.error(
-        { toolId: t.id, err },
-        "stale key re-point written, but its audit entry was not"
-      );
+      const reason = err instanceof Error ? err.message : String(err);
+      logger.warn({ toolId: t.id, err }, "stale key re-point not written");
+      out.failed.push({ toolId: t.id, reason });
     }
   }
   return out;
