@@ -564,7 +564,7 @@ describe("planVaultStructure: an import's lists show its own records (finding 27
       sourceByRef = new Map(files.map((f, i) => [`src${i}`, f.sourceFile]))
     ) =>
       planImportIdentities({
-        operations: input.operations,
+        operations: [...input.operations],
         podCandidates: new Map([
           [
             "note|pitch",
