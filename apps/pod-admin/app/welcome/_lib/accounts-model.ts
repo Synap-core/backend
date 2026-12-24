@@ -1,7 +1,7 @@
 /**
- * Accounts (`/accounts`), the pure half: the person's provider accounts as
- * `connectors.providers` reads them (P2 slice 6). One derivation, so the page
- * never shows a failed read as "none connected" and never offers to connect
+ * The person's provider accounts as `connectors.providers` reads them, the
+ * pure half `/welcome` draws its account step from. One derivation, so the
+ * step never shows a failed read as "none connected" and never offers to connect
  * what is already connected.
  */
 import type { ProvidersAnswerLike } from "../../_lib/connect/provider-connect-model";

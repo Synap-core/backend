@@ -31,6 +31,7 @@ import type { YjsRoomStateReply } from "@synap/events/realtime-schemas";
 import { resolveDocumentRoomAccess } from "../../utils/document-edit-access.js";
 import { bridgeRequestHeaders } from "../../utils/chat-realtime-broadcast.js";
 import {
+  boardContentVersion,
   buildBoardScene,
   windowBoardScene,
   type BoardSceneWindow,
@@ -90,6 +91,12 @@ export interface BoardSceneRead {
   asOf: string;
   /** Whether the caller may also edit the board (the room floor's answer). */
   access: "read" | "edit";
+  /**
+   * The version of everything the board holds as read (`boardContentVersion`):
+   * pass it to `synap_update_view_content` as `baseContentVersion`; a board
+   * changed since is refused there, never overwritten.
+   */
+  contentVersion: string;
   /** A stored body in the pre-JSON `yjs:<base64>` form. */
   legacyFormat?: true;
   scene: BoardSceneWindowed;
@@ -410,6 +417,7 @@ export async function readBoardScene(
     workspaceId: board.view.workspaceId ?? null,
     title: board.view.name ?? null,
     access: board.access,
+    contentVersion: boardContentVersion(read.records),
     source: read.source,
     asOf: read.asOf,
     ...(read.legacyFormat ? { legacyFormat: true as const } : {}),
