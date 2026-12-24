@@ -230,6 +230,19 @@ export function seenOfInstalled(
   return { held, added: installed.added, left, views: installed.views };
 }
 
+/** What such a reading says of the person: what they changed and removed. */
+export function countOfInstalled(installed: TemplateItemsSeen): {
+  edited: number;
+  removed: number;
+} {
+  return {
+    edited: Object.values(installed.left).filter((i) => i.why !== "access")
+      .length,
+    removed: Object.keys(installed.added).filter((key) => ITEM.test(key))
+      .length,
+  };
+}
+
 /**
  * What a person answered about the left items, kept on the record before the
  * accepted pass reads it: a ticked item is forgotten (so it counts as new) or

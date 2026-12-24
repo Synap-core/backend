@@ -53,6 +53,7 @@ import { createHash } from "crypto";
 import {
   accessKey,
   carryFormerNames,
+  countOfInstalled,
   nextTemplateGiven,
   recordTemplateGiven,
   seenOfInstalled,
@@ -554,6 +555,12 @@ export interface ReconcileReport {
    * only channel the caller has back to the installer.
    */
   layers?: InstallLayerReport[];
+  /**
+   * Set by the one pass that wrote the record of a space older than it
+   * (`ReconcileOptions.installed`): how many items it says the person changed,
+   * how many they removed, and how many nobody can tell about.
+   */
+  recorded?: { given: number; edited: number; removed: number; unsure: number };
 }
 
 type TemplateLink = NonNullable<
@@ -810,7 +817,10 @@ async function recordInstalled(
   opts: ReconcileOptions,
   packageSlug: string,
   installed: NonNullable<ReconcileOptions["installed"]>
-): Promise<TemplateGiven> {
+): Promise<{
+  record: TemplateGiven;
+  recorded: NonNullable<ReconcileReport["recorded"]>;
+}> {
   const { workspaceId } = opts;
   const read = async (definition: WorkspaceDefinitionInput) =>
     (
@@ -825,19 +835,14 @@ async function recordInstalled(
         readsGiven: true,
       })
     ).items;
+  const reading = await read(installed.definition);
   const seen = seenOfInstalled(
-    await read(installed.definition),
+    reading,
     // Starts of the former software brought parts of a newer version without
     // moving the recorded one: what only that version has may have been here.
     installed.current ? undefined : await read(opts.definition),
     installed.automations
   );
-  await recordTemplateGiven(dbConn, {
-    workspaceId,
-    packageSlug,
-    seen,
-    install: installed.current,
-  });
   // A name that is still the template's is known as the template's.
   await stampTemplateNames(
     dbConn,
@@ -847,7 +852,23 @@ async function recordInstalled(
       template: installed.definition,
     })
   );
-  return nextTemplateGiven(undefined, seen);
+  // LAST: a space with a record is never read this way again, so a start that
+  // stops before this line does it all again next time, to the same end.
+  await recordTemplateGiven(dbConn, {
+    workspaceId,
+    packageSlug,
+    seen,
+    install: installed.current,
+  });
+  const record = nextTemplateGiven(undefined, seen);
+  return {
+    record,
+    recorded: {
+      ...countOfInstalled(reading),
+      given: Object.keys(record.given).length,
+      unsure: record.unsure.length,
+    },
+  };
 }
 
 export async function reconcileWorkspaceFromDefinition(
@@ -932,16 +953,21 @@ export async function reconcileWorkspaceFromDefinition(
 
   const { accepted } = opts;
   const installer = opts.installedByPackage ?? opts.packageSlug;
-  const stored = opts.readsGiven
+  let stored: TemplateGiven | undefined = opts.readsGiven
     ? { given: {}, unsure: [] }
     : installer
-      ? ((ws.settings as WorkspaceSettings | null)?.templateGiven?.[
-          installer
-        ] ??
-        (opts.installed && !dryRun
-          ? await recordInstalled(dbConn, opts, installer, opts.installed)
-          : undefined))
+      ? (ws.settings as WorkspaceSettings | null)?.templateGiven?.[installer]
       : undefined;
+  if (!stored && installer && opts.installed && !dryRun) {
+    const wrote = await recordInstalled(
+      dbConn,
+      opts,
+      installer,
+      opts.installed
+    );
+    stored = wrote.record;
+    report.recorded = wrote.recorded;
+  }
   const record = stored && carryFormerNames(stored, templateViews);
   const hold = (key: string, label = "") => {
     report.items.held[key] = label;

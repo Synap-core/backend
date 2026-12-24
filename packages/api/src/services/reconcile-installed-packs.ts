@@ -38,6 +38,7 @@ import {
   layerOneUnconvergedLines,
   readTemplateState,
   reconcileWorkspaceFromDefinition,
+  type ReconcileReport,
   templateNamesOffered,
   templateWaits,
   type WorkspaceDefinitionInput,
@@ -73,6 +74,8 @@ export interface InstalledPackReconcileOutcome {
   lifecycle?: TemplateLifecycle;
   /** Skipped + retired only: the live slug the catalog names as its replacement. */
   replacedBy?: string | null;
+  /** This start wrote the record of what the extension gave (`ReconcileReport`). */
+  recorded?: ReconcileReport["recorded"];
   playbooks?: {
     missing: string[];
     failed: number;
@@ -153,6 +156,13 @@ export async function reconcileInstalledPacks(opts: {
         resolved,
         layer: overlayDefinitionForIdentifiedBase,
       });
+      // Before the record: once it is written, this is never done again.
+      if (installed)
+        await markInstalledAutomations({
+          workspaceId: opts.workspaceId,
+          slug,
+          installed,
+        });
       const report = await reconcileWorkspaceFromDefinition({
         validateFlow: unfilteredAiFanoutError,
         workspaceId: opts.workspaceId,
@@ -165,12 +175,7 @@ export async function reconcileInstalledPacks(opts: {
         createdInPass: opts.createdInPass,
         installed: installed?.option,
       });
-      if (installed)
-        await markInstalledAutomations({
-          workspaceId: opts.workspaceId,
-          slug,
-          installed,
-        });
+      const recorded = report.recorded ? { recorded: report.recorded } : {};
       const pb = await reconcileWorkspacePlaybooksToTemplate({
         workspaceId: opts.workspaceId,
         userId: opts.ownerId,
@@ -190,7 +195,7 @@ export async function reconcileInstalledPacks(opts: {
         held: pb.results.flatMap((r) => r.held.map((f) => `${r.name}.${f}`)),
       };
       if (!playbookReportConverged(pb)) {
-        out.push({ slug, status: "partial", playbooks });
+        out.push({ slug, status: "partial", playbooks, ...recorded });
         continue; // stamp withheld — failed, or only PROPOSED (not applied)
       }
       // A lifecycle the pack declares that layer 1 could not declare did not
@@ -202,6 +207,7 @@ export async function reconcileInstalledPacks(opts: {
           status: "partial",
           reason: lifecycleRefusals.join("; "),
           playbooks,
+          ...recorded,
         });
         continue;
       }
@@ -217,6 +223,7 @@ export async function reconcileInstalledPacks(opts: {
           status: "partial",
           reason: `Waits for the update: ${namesOffered.join("; ")}`,
           playbooks,
+          ...recorded,
         });
         continue;
       }
@@ -233,6 +240,7 @@ export async function reconcileInstalledPacks(opts: {
         status: "reconciled",
         version: resolved.version,
         playbooks,
+        ...recorded,
       });
     } catch (err) {
       out.push({

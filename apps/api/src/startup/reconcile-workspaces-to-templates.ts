@@ -217,6 +217,8 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
 
   let versionHeld = 0;
   let leftAsIs = 0;
+  /** Records written this start, on spaces and extensions older than them. */
+  let recorded = 0;
 
   // What this start creates is new to every space: any of them that declares it
   // gets it. What existed before is never shared further by a start.
@@ -356,6 +358,13 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
             resolved,
             layer,
           });
+      // Before the record: once it is written, this is never done again.
+      if (installed)
+        await markInstalledAutomations({
+          workspaceId: ws.id,
+          slug: templateKey,
+          installed,
+        });
       const report = await reconcileWorkspaceFromDefinition({
         workspaceId: ws.id,
         userId: ws.ownerId,
@@ -366,12 +375,13 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
           : { packageSlug: templateKey }),
         createdInPass,
       });
-      if (installed)
-        await markInstalledAutomations({
-          workspaceId: ws.id,
-          slug: templateKey,
-          installed,
-        });
+      if (report.recorded) {
+        recorded++;
+        logger.info(
+          { workspaceId: ws.id, templateKey, ...report.recorded },
+          "What this space was given is on record now: what the person changed and removed stays theirs"
+        );
+      }
       // A template lifecycle layer 1 could not declare (the `campaign` kind
       // two spaces reuse, 2026-12-07: no lifecycle on the pod while health
       // read "current") did not converge: it withholds the stamp exactly like
@@ -516,6 +526,7 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
         createdInPass,
         catalog: overlayCatalog,
       });
+      recorded += outcomes.filter((o) => o.recorded).length;
       const notable = outcomes.filter(
         (o) => o.status !== "skipped" && o.status !== "off"
       );
@@ -565,6 +576,7 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
       failed,
       archivedSkipped,
       versionHeld,
+      recorded,
       total: rows.length,
     },
     "Workspace→template reconcile pass complete"

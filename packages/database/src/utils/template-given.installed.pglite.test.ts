@@ -60,7 +60,10 @@ import {
   reconcileWorkspaceFromDefinition,
   type ReconcileOptions,
 } from "./reconcile-workspace-from-definition.js";
-import { VIEW_NAME_STAMP_KEY } from "./template-item-name.js";
+import {
+  KIND_NAME_STAMP_KEY,
+  VIEW_NAME_STAMP_KEY,
+} from "./template-item-name.js";
 import { readTemplateNames } from "./template-names.js";
 import {
   AUTOMATIONS_LISTED,
@@ -450,6 +453,85 @@ describe("a space older than the record, on a proven version", () => {
     expect(await offered()).toEqual([["Deals", false]]);
     await firstStart();
     expect(await offered()).toEqual([["Deals", true]]);
+  });
+
+  it("one start is enough, and says what it recorded; the next one records nothing", async () => {
+    await edit();
+    await forget();
+    const first = await firstStart();
+    expect(first.recorded).toEqual({
+      given: Object.keys((await record()).given).length - 1, // the list mark
+      edited: 1, // a renamed state
+      removed: 4, // a field, a board, a state, a menu item
+      unsure: 0,
+    });
+    expect((await firstStart()).recorded).toBeUndefined();
+  });
+
+  it("a start that stops half way is done again in full by the next one", async () => {
+    await edit();
+    await q(`update views set metadata = metadata - $1::text`, [
+      VIEW_NAME_STAMP_KEY,
+    ]);
+    await forget();
+    const breakOn = (table: string) =>
+      h.client!.exec(`
+        create or replace function stop_here() returns trigger as $$ begin raise exception 'stopped'; end $$ language plpgsql;
+        create trigger stop_here before update on ${table} for each row execute function stop_here();`);
+    const mend = (table: string) =>
+      h.client!.exec(`drop trigger stop_here on ${table}`);
+    for (const table of ["views", "workspaces"]) {
+      await breakOn(table);
+      await expect(firstStart()).rejects.toThrow();
+      await mend(table);
+      expect(await record()).toBeNull();
+    }
+    expect((await firstStart()).recorded).toMatchObject({
+      edited: 1,
+      removed: 4,
+    });
+    const stamps = await q<{ s: string | null }>(
+      `select metadata->>$1 as s from views where name = 'Deals'`,
+      [VIEW_NAME_STAMP_KEY]
+    );
+    expect(stamps).toEqual([{ s: "Deals" }]);
+  });
+
+  it("changes nothing a person can see, and tells nobody", async () => {
+    await edit();
+    await q(`update views set metadata = metadata - $1::text`, [
+      VIEW_NAME_STAMP_KEY,
+    ]);
+    // Types made before the name marks.
+    await q(`update profiles set ui_hints = ui_hints - $1::text`, [
+      KIND_NAME_STAMP_KEY,
+    ]);
+    await forget();
+    /** Every row, without the marks this start is there to write. */
+    const everything = async () => {
+      const out: Record<string, unknown[]> = {};
+      for (const value of Object.values(schema)) {
+        if (!(value instanceof PgTable)) continue;
+        const { name } = getTableConfig(value);
+        const rows = await q<any>(`select * from "${name}"`).catch(() => []);
+        if (rows.length === 0) continue;
+        out[name] = rows
+          .map((row) => {
+            const r = structuredClone(row);
+            delete r.settings?.templateGiven;
+            // The template's state, rewritten in its one shape.
+            delete r.settings?.template;
+            delete r.metadata?.[VIEW_NAME_STAMP_KEY];
+            delete r.ui_hints?.[KIND_NAME_STAMP_KEY];
+            return JSON.stringify(r);
+          })
+          .sort();
+      }
+      return out;
+    };
+    const before = await everything();
+    expect((await firstStart()).recorded).toBeDefined();
+    expect(await everything()).toEqual(before);
   });
 
   it("a dry run writes no record", async () => {
