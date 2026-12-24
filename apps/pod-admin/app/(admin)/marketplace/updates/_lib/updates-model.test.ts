@@ -476,6 +476,12 @@ describe("the changes to what a space holds", () => {
     expect(applyInput(p, {}, {}, new Set(["a"])).acceptItems).toEqual(["a"]);
   });
 
+  it("a capability's own boxes are sent too", () => {
+    const p = plan([], { choices: [choice("a", false)] });
+    expect([...initialAccepted(p)]).toEqual([]);
+    expect(applyInput(p, {}, {}, new Set(["a"])).acceptItems).toEqual(["a"]);
+  });
+
   it("sends no list when a space's boxes could not be read: nothing was chosen", () => {
     const p = plan([], { spaces: [space([choice("a", true)]), space()] });
     expect("acceptItems" in applyInput(p, {}, {}, new Set(["a"]))).toBe(false);

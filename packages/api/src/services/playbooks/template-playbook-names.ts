@@ -151,9 +151,60 @@ async function pick(
 export const findTemplatePlaybookRow = (ref: TemplatePlaybookRef) =>
   pick(ref, false);
 
+/**
+ * Did this package install the row? One found by name alone may be the
+ * person's own, or another package's: it is left as it is.
+ */
+export const isPackagesPlaybook = (
+  row: { metadata: unknown },
+  packageSlug: string
+): boolean =>
+  readMarketSource(row.metadata as Record<string, unknown> | null)
+    ?.packageSlug === packageSlug;
+
+/**
+ * The playbooks a template's automation runs that are not the template's: one
+ * it declares that this package did not make here, or any other that neither a
+ * package nor a loop made. Told by what each row records, never by its name.
+ */
+export async function runsPersonsPlaybook(
+  flowDefinition: unknown,
+  ref: {
+    workspaceId: string;
+    packageSlug: string;
+    /** The playbooks the template declares. */
+    playbooks: readonly unknown[] | undefined;
+  }
+): Promise<string | null> {
+  for (const name of playbooksRun(flowDefinition)) {
+    const declared = ref.playbooks?.find((p) => nameOf(p) === name);
+    const row = await findTemplatePlaybookRow({
+      ...ref,
+      element: declared ?? { name },
+    });
+    if (!row) continue;
+    const metadata = row.metadata as Record<string, unknown> | null;
+    const made = declared
+      ? isPackagesPlaybook(row, ref.packageSlug)
+      : !!readMarketSource(metadata) || typeof metadata?.loopKey === "string";
+    if (!made) return row.name;
+  }
+  return null;
+}
+
 /** The one the owner archived, when no live one is left. */
 export const findArchivedTemplatePlaybookRow = (ref: TemplatePlaybookRef) =>
   pick(ref, true);
+
+/** The playbooks a flow runs, by the names it gives them. */
+function playbooksRun(flowDefinition: unknown): string[] {
+  const nodes = (flowDefinition as { nodes?: unknown } | null)?.nodes;
+  return (Array.isArray(nodes) ? nodes : []).flatMap((n) => {
+    const name = (n as { data?: { playbookName?: unknown } } | null)?.data
+      ?.playbookName;
+    return typeof name === "string" && name ? [name] : [];
+  });
+}
 
 /** What a layer-2 body says about playbooks by name. */
 interface NamesPlaybooks {
@@ -175,13 +226,8 @@ export async function withLivePlaybookNames<T extends NamesPlaybooks>(
     playbooks: readonly unknown[];
   }
 ): Promise<T> {
-  const said = new Set([
-    ...(body.automations ?? []).flatMap((a) => {
-      const nodes = (a.flowDefinition as { nodes?: unknown } | null)?.nodes;
-      return (Array.isArray(nodes) ? nodes : []).map(
-        (n) => (n as { data?: { playbookName?: unknown } })?.data?.playbookName
-      );
-    }),
+  const said = new Set<unknown>([
+    ...(body.automations ?? []).flatMap((a) => playbooksRun(a.flowDefinition)),
     ...(body.actionPlacements ?? []).map((p) =>
       p.kind === "playbook" ? p.ref : undefined
     ),

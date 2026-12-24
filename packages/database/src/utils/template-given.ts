@@ -47,9 +47,21 @@ export const templateItemKey = {
   document: (slug: string) => `document:${slug}`,
   link: (link: string) => `link:${link}`,
   relation: (slug: string) => `relation:${slug}`,
+  /**
+   * A rule, and what starts a playbook, that a person changed or deleted.
+   * Listed once they take the template's: the value is what they said yes to.
+   */
+  rule: (key: string) => `rule:${key}`,
+  trigger: (playbook: string) => `trigger:${playbook}`,
+  /** An automation a loop made. */
+  loopTrigger: (loop: string, name: string) => `loop:${loop}.${name}`,
   /** A Home block or a menu item that shows a view, by the view's name. */
   homeView: (name: string) => `home:view:${name}`,
   menuView: (name: string) => `menu:viewName:${name}`,
+  automation: (a: { key?: string; name: string }) =>
+    `automation:${a.key ?? a.name}`,
+  /** An automation switched off once its playbook had the schedule. */
+  movedSchedule: (name: string) => `moved:${name}`,
   /** A tile's identity carries its whole config: kept as a fingerprint. */
   home: (identity: string) =>
     `home:${createHash("sha256").update(identity).digest("hex").slice(0, 16)}`,
@@ -62,9 +74,13 @@ export const templateItemKey = {
  *   unsure  — the space is older than the record: new or removed, not known;
  *   waits   — new, and only an update a person accepts brings it;
  *   access  — it exists elsewhere on the pod, and using it here would widen
- *             who reaches it.
+ *             who reaches it;
+ *   edited  — the space holds it, and a person changed it since the template
+ *             wrote it;
+ *   maybe-edited — held, and written before the pod kept what it wrote.
  */
-export type TemplateItemLeft = "removed" | "unsure" | "waits" | "access";
+export type TemplateItemLeft =
+  "removed" | "unsure" | "waits" | "access" | "edited" | "maybe-edited";
 
 /**
  * One pass's reading: what the space held before it, what the pass added
@@ -74,7 +90,15 @@ export type TemplateItemLeft = "removed" | "unsure" | "waits" | "access";
 export interface TemplateItemsSeen {
   held: Record<string, string>;
   added: Record<string, string>;
-  left: Record<string, { why: TemplateItemLeft; label: string }>;
+  left: Record<
+    string,
+    {
+      why: TemplateItemLeft;
+      label: string;
+      /** What a yes writes under its key: the template's version they took. */
+      answer?: string;
+    }
+  >;
   /** The template's views and the names it gave them before. */
   views: ReadonlyArray<{ name: string; formerNames: readonly string[] }>;
 }
@@ -113,6 +137,12 @@ export function hasTemplateRecord(
     !!(settings as WorkspaceSettings | null)?.templateGiven?.[packageSlug]
   );
 }
+
+/**
+ * On the record once it lists the template's automations (layer 2 brings them,
+ * after the re-sync wrote the rest). Without it a missing one is unsure.
+ */
+export const AUTOMATIONS_LISTED = "automations:";
 
 /** The mark a yes to a kind's `access` leaves on the record until it is used. */
 export const accessKey = (kindKey: string) => `access:${kindKey}`;
@@ -167,8 +197,13 @@ export async function answerTemplateItems(
   await changeRecord(db, input, (before) => {
     const given = { ...before?.given };
     const unsure = new Set(before?.unsure);
-    for (const [key, { why }] of Object.entries(input.left)) {
+    // Every missing automation is among the answered ones: from here on, one
+    // the record does not list is new.
+    if (Object.keys(input.left).some((k) => k.startsWith("automation:")))
+      given[AUTOMATIONS_LISTED] = "";
+    for (const [key, { why, answer }] of Object.entries(input.left)) {
       const yes = input.ticked(key);
+      if (yes && answer) given[key] = answer;
       if (why === "access" && yes) given[accessKey(key)] = "";
       if (why === "removed" && yes) delete given[key];
       if (why === "unsure") {
@@ -206,9 +241,38 @@ export function templateWaits(
 /** Store what one pass saw. Writes only when the record changes. */
 export const recordTemplateGiven = (
   db: any,
-  input: { workspaceId: string; packageSlug: string; seen: TemplateItemsSeen }
+  input: {
+    workspaceId: string;
+    packageSlug: string;
+    seen: TemplateItemsSeen;
+    /** The template's first time here: its automations are all new. */
+    install?: boolean;
+  }
 ): Promise<void> =>
-  changeRecord(db, input, (before) => nextTemplateGiven(before, input.seen));
+  changeRecord(db, input, (before) => {
+    const next = nextTemplateGiven(before, input.seen);
+    if (input.install) next.given[AUTOMATIONS_LISTED] = "";
+    return next;
+  });
+
+/** Add items another layer brought (`listed`: all of its kind are known now). */
+export const addTemplateGiven = (
+  db: any,
+  input: {
+    workspaceId: string;
+    packageSlug: string;
+    keys: readonly string[];
+    listed: boolean;
+  }
+): Promise<void> =>
+  changeRecord(db, input, (before) => ({
+    given: {
+      ...before?.given,
+      ...Object.fromEntries(input.keys.map((k) => [k, ""])),
+      ...(input.listed ? { [AUTOMATIONS_LISTED]: "" } : {}),
+    },
+    unsure: before?.unsure ?? [],
+  }));
 
 async function changeRecord(
   db: any,

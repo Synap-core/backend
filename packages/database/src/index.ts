@@ -488,6 +488,8 @@ export {
 } from "./utils/template-names.js";
 export {
   accessKey,
+  addTemplateGiven,
+  AUTOMATIONS_LISTED,
   answerTemplateItems,
   carryFormerNames,
   hasTemplateRecord,

@@ -208,6 +208,7 @@ const compiled = vi.hoisted(() => ({ asCompiled: true }));
 vi.mock("../rules/template-rules.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   ruleRunsAsCompiled: async () => compiled.asCompiled,
+  ruleIsOff: async (_id: string, meta: { draft?: boolean }) => !!meta.draft,
 }));
 vi.mock("../rules/lineage.js", () => ({
   readRuleAutomationIds: async (ruleId: string) => {
@@ -323,6 +324,71 @@ describe("applyPlaybookActivators", () => {
     expect(again.outcomes.every((o) => o.status === "unchanged")).toBe(true);
     expect(store.rules).toHaveLength(2);
     expect(store.links).toHaveLength(2);
+  });
+
+  it("a template's update leaves an automation a person changed, and takes it only on their yes", async () => {
+    setPlaybook(TWO);
+    await run();
+    (store.playbook as Row).name = "Renamed";
+    compiled.asCompiled = false;
+    try {
+      const pass = (triggers: "keep" | "take") =>
+        applyPlaybookActivators({ playbookId: PB, userId: "user-1", triggers });
+      const kept = await pass("keep");
+      expect(kept.outcomes.map((o) => o.status)).toEqual([
+        "owner_choice",
+        "owner_choice",
+      ]);
+      expect(updateRuleGoverned).not.toHaveBeenCalled();
+      expect((await pass("take")).outcomes.map((o) => o.status)).toEqual([
+        "updated",
+        "updated",
+      ]);
+    } finally {
+      compiled.asCompiled = true;
+    }
+  });
+
+  it("a rule its person deleted comes back only on their yes to the template's", async () => {
+    setPlaybook(TWO);
+    await run();
+    store.rules = store.rules.slice(1);
+    const pass = (triggers: "keep" | "take") =>
+      applyPlaybookActivators({ playbookId: PB, userId: "user-1", triggers });
+    expect((await pass("keep")).outcomes[0]!.status).toBe("owner_choice");
+    expect((await pass("take")).outcomes[0]!.status).toBe("created");
+  });
+
+  it("a paused schedule takes the template's hour on their yes, as the same rule, still paused", async () => {
+    const at = (cron: string) => [{ on: "schedule", cron, mode: "propose" }];
+    const pass = () =>
+      applyPlaybookActivators({
+        playbookId: PB,
+        userId: "user-1",
+        triggers: "take",
+      });
+    setPlaybook(at("0 9 * * *"));
+    await run();
+    const [rule] = store.rules;
+    (rule!.metadata.rule as Row).draft = true; // their pause
+    setPlaybook(at("0 10 * * *"));
+    await pass();
+    expect(store.rules).toHaveLength(1);
+    expect(rule!.metadata.rule).toMatchObject({
+      draft: true,
+      seed: { key: "schedule:0 10 * * *" },
+    });
+    // Paused by them still: no later pass starts it.
+    await pass();
+    await run();
+    expect((rule!.metadata.rule as Row).draft).toBe(true);
+    // A running one is replaced by a running one.
+    (rule!.metadata.rule as Row).draft = false;
+    setPlaybook(at("0 11 * * *"));
+    await pass();
+    expect(
+      store.rules.filter((r) => !(r.metadata.rule as Row).draft)
+    ).toHaveLength(1);
   });
 
   it("a REMOVED activator retires its rule (draft) and drops its link; re-adding re-activates it", async () => {
