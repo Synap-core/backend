@@ -204,12 +204,13 @@ export async function answerTemplateItems(
     const knows = new Set(before ? (before.knows ?? FIRST_KINDS) : []);
     for (const [key, { why }] of Object.entries(input.left)) {
       const yes = input.ticked(key);
+      // Taken off the record below: missing, it must read as new.
+      if (yes) knows.add(key);
       if (why === "access" && yes) given[accessKey(key)] = "";
       if (why === "removed" && yes) delete given[key];
       if (why === "unsure") {
         unsure.delete(key);
-        if (yes) knows.add(key);
-        else given[key] = "";
+        if (!yes) given[key] = "";
       }
     }
     return { given, unsure: [...unsure].sort(), knows: [...knows] };
