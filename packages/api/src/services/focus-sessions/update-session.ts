@@ -784,7 +784,7 @@ export const slotBlocksWireSchema = z
 export const slotBlockerKeyWireSchema = z
   .string()
   .regex(
-    /^[a-z][a-z0-9_]{0,63}(?:\.(?:\*|[a-z0-9][a-z0-9_-]{0,63})){0,2}$/,
+    /^[a-z][a-z0-9_]{0,63}$/,
     "a short snake_case name, e.g. not_connected, or a permission, e.g. health.read"
   );
 export const slotClearedByWireSchema = z.union([

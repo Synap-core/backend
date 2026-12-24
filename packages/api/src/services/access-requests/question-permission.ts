@@ -84,7 +84,7 @@ const isPermissionQuestion = (slot: ExpectedOutput): boolean =>
  */
 export function permissionNamedBy(slot: ExpectedOutput): string | null {
   const key = typeof slot.blockerKey === "string" ? slot.blockerKey.trim() : "";
-  if (!key || !isGrantablePermission(key)) return null;
+  if (!key) return null;
   const valid = normalizeRequestPermissions([key]);
   return valid.length === 1 ? valid[0]! : null;
 }
@@ -311,7 +311,7 @@ export async function closeQuestionsAllowedBy(
           ? granted(named)
             ? named
             : undefined
-          : holdsAllRefusedSince
+          : refusedHere.every(holdsNow)
             ? refusedHere.find(granted)
             : undefined;
         if (!permission) continue;
