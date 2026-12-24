@@ -337,7 +337,7 @@ export { isCodeHostProvider };
  * `code_host:<installationId>` row.
  */
 export function codeHostAccountHref(installationId: string): string {
-  return `/sources/${encodeURIComponent(`code_host:${installationId}`)}`;
+  return "/settings/review";
 }
 
 /** `preferences.codeHostConnections`' read, only what this reads. */
