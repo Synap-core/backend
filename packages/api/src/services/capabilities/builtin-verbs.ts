@@ -81,6 +81,7 @@ import type { Context } from "../../context.js";
 import { measureCheckParams } from "./measure-check.js";
 import { runMeasureCheck } from "./measure-check-read.js";
 import { perfReportParams } from "../perf/perf-report-params.js";
+import { claimNumberParams } from "../numbers/claim-number-params.js";
 // Type-only imports (erased at runtime). The heavy access layer + the channel
 // util are LAZY-imported inside the read/write handlers (mirroring how
 // channelCreateHandler lazy-imports channelsRouter), so this module's load graph
@@ -5069,6 +5070,22 @@ const agentReportMarkFixedHandler: BuiltinVerbHandler = async (params, ctx) => {
   return markAgentReportFixed(input);
 };
 
+// ── Hand out the next number of a shared series ("number.claim") ─────────────
+//
+// Two workers asking at once get two numbers (`services/numbers/claim-number.ts`).
+// A WRITE verb through the full outer gate: an agent's run asks the person
+// until they allow this verb for it.
+
+const numberClaimHandler: BuiltinVerbHandler = async (params, ctx) => {
+  const { claimNumber } = await import("../numbers/claim-number.js");
+  return claimNumber(claimNumberParams.parse(params), {
+    userId: ctx.userId,
+    agentUserId: ctx.agentUserId ?? null,
+    sessionId: ctx.sessionId ?? null,
+    proposalId: ctx.proposalId ?? null,
+  });
+};
+
 // ── Search the web ("web.search") ─────────────────────────────────────────────
 //
 // The agent's door onto `searchWeb` (web-search.ts): runs an installed search
@@ -5887,6 +5904,8 @@ export const BUILTIN_VERBS: Record<string, BuiltinVerbHandler> = {
   "http.allow_host": httpAllowHostHandler,
   // Close an AI report on the CP by its merged PR (proposed for an agent).
   "agent_report.mark_fixed": agentReportMarkFixedHandler,
+  // The next number of a shared series, handed out once.
+  "number.claim": numberClaimHandler,
   // Search the web through a named installed provider (its own gate + meter).
   "web.search": webSearchHandler,
   "library.search": librarySearchHandler,
@@ -5994,6 +6013,7 @@ export const BUILTIN_VERB_PARAM_SCHEMAS: Record<
   "http.get_json": httpGetJsonParams,
   "http.allow_host": httpAllowHostParams,
   "agent_report.mark_fixed": agentReportMarkFixedParams,
+  "number.claim": claimNumberParams,
   "web.search": webSearchParams,
   "library.search": librarySearchParams,
   "library.add": libraryAddParams,

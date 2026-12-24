@@ -64,8 +64,11 @@
  * (`assertOfficialDefinition`, official-catalog-trust.ts) before it applies.
  */
 
+import { capabilityHome } from "./capability-home.js";
+import { SYNAP_CATALOG } from "./container-address.js";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
+import { visibleSkillsWhere } from "../skills/visibility.js";
 import {
   db,
   and,
@@ -77,6 +80,7 @@ import {
   drizzleSql,
   getWorkspaceMembership,
   normalizeEnumOptions,
+  userVisibleWhere,
   automations as automationsTable,
 } from "@synap/database";
 import {
@@ -181,6 +185,8 @@ import { attachTemplateInstallContext } from "../../utils/template-install-failu
 import {
   capabilityDependenciesOf,
   capabilityElementOf,
+  openPackage,
+  type OpenedPackage,
   skillElementOf,
 } from "./package-element.js";
 import {
@@ -542,6 +548,17 @@ export async function resolveCatalogDefinition(
   slug: string,
   entry: CatalogCacheRowFull | null,
   version?: string | null
+): Promise<OpenedPackage | null> {
+  const listed = await readCatalogDefinition(kind, slug, entry, version);
+  return listed && openPackage(kind, listed);
+}
+
+/** The definition as the catalog serves it; {@link resolveCatalogDefinition}. */
+async function readCatalogDefinition(
+  kind: CatalogKind,
+  slug: string,
+  entry: CatalogCacheRowFull | null,
+  version?: string | null
 ): Promise<Record<string, unknown> | null> {
   // A source a person added: the signed listing is the ONLY way in — never a
   // Control Plane fallback — and a showcase source is never fetched at all.
@@ -633,7 +650,11 @@ export async function applyCapabilityDefinition(
     dependencies?: ResolvedPackageDependency[];
   }
 > {
-  const dependencies = await ensureCapabilityDependencies(definition, ctx);
+  const dependencies = await ensureCapabilityDependencies(
+    definition,
+    ctx,
+    opts?.catalogSource
+  );
   const result = await createCapabilityFromDefinition(
     // A CP capability PACKAGE arrives wrapped (`{capability:{…}}`): unwrap it
     // here, where every door converges (`capabilityElementOf`).
@@ -681,7 +702,9 @@ export async function applyCapabilityDefinition(
  */
 async function ensureCapabilityDependencies(
   definition: unknown,
-  ctx: Context
+  ctx: Context,
+  /** The catalog the capability comes from. */
+  catalogSource: string | undefined
 ): Promise<ResolvedPackageDependency[]> {
   const element = capabilityElementOf(definition) as {
     key?: unknown;
@@ -708,6 +731,7 @@ async function ensureCapabilityDependencies(
     userId: requireUserId(ctx.userId),
     agentUserId: ctx.agentUserId ?? undefined,
     workspaceId: ctx.workspaceId ?? null,
+    source: catalogSource,
   });
   const absent = installed.filter((d) => d.action === "required-absent");
   if (absent.length > 0) {
@@ -786,7 +810,7 @@ export interface ApplyMarketInstallInput {
    * from this very catalog row (`runMarketInstall` does, to disclose its
    * risks first). Skips the second fetch; the trust gate still runs here.
    */
-  verifiedDefinition?: Record<string, unknown>;
+  verifiedDefinition?: OpenedPackage;
 }
 
 type Bag = Record<string, unknown>;
@@ -834,23 +858,37 @@ function interpolated(raw: Bag, params: Record<string, unknown>): Bag {
 
 /**
  * One capability a package would apply, as `createCapabilityFromDefinition`
- * will see it (`interpolated`), matched in the scope its rows land in —
- * pod-wide when every skill is pod-scoped, else the space.
+ * will see it (`interpolated`), matched where its rows land: the applier's own
+ * decision (`capabilityHome`). `anySpace`: the space is not known yet, so rows
+ * that land in one are checked against every space.
  */
-function capabilityClaim(
+async function capabilityClaim(
+  source: CatalogSource,
   raw: Bag,
   params: Record<string, unknown>,
-  workspaceId: ClaimScope
-): CapabilityClaim {
-  const skillScopes = bagsOf(raw.skills).map((sk) => sk.scope ?? "pod");
-  const podScoped =
-    skillScopes.length > 0 && skillScopes.every((sc) => sc === "pod");
+  workspaceId: string | null,
+  anySpace: boolean
+): Promise<CapabilityClaim> {
+  const home = await capabilityHome(db, {
+    key: textOf(raw.key),
+    skills: bagsOf(raw.skills),
+    // Only whether it lands in A space matters when which one is not known.
+    workspaceId: anySpace ? UNKNOWN_SPACE : workspaceId,
+    source: source.id,
+  });
+  // It lands nowhere (installed elsewhere, or another catalog's): its key is
+  // already taken, which `whatItReplaces` says to whoever may see it.
+  const lands =
+    home.elsewhere !== undefined || home.otherCatalog ? null : home.workspaceId;
   return {
     raw,
     def: interpolated(raw, params),
-    scope: podScoped ? null : workspaceId,
+    scope: anySpace && lands !== null ? "any" : lands,
   };
 }
+
+/** Stands for a space that does not exist yet; never a row's. */
+const UNKNOWN_SPACE = "00000000-0000-0000-0000-000000000000";
 
 /**
  * The capabilities a definition applies: the definition itself for a
@@ -859,24 +897,27 @@ function capabilityClaim(
  * installs (a new one, or one it composes onto), so its space-scoped rows are
  * checked against EVERY space — closed, never a guess.
  */
-function capabilityClaims(
+async function capabilityClaims(
+  source: CatalogSource,
   kind: CatalogKind,
   definition: Bag,
   params: Record<string, unknown>,
   workspaceId: string | null
-): CapabilityClaim[] {
+): Promise<CapabilityClaim[]> {
   const claims =
     kind === "capability"
-      ? [capabilityClaim(definition, params, workspaceId)]
+      ? [await capabilityClaim(source, definition, params, workspaceId, false)]
       : [];
   for (const cap of bagsOf(definition.capabilities)) {
     const def = bagOf(cap.definition);
     if (!def) continue;
     claims.push(
-      capabilityClaim(
+      await capabilityClaim(
+        source,
         def,
         bagOf(cap.params) ?? {},
-        kind === "template" ? "any" : workspaceId
+        workspaceId,
+        kind === "template"
       )
     );
   }
@@ -889,17 +930,36 @@ function inScope(column: Parameters<typeof isNull>[0], scope: ClaimScope) {
   return scope === null ? isNull(column) : eq(column, scope);
 }
 
-function refuseTakeover(
-  source: CatalogSource,
-  what: string,
-  name: string,
-  where = "already exists on this pod"
-): never {
-  throw new TRPCError({
-    code: "CONFLICT",
-    message: `This package brings ${what} "${name}", which ${where}. A package from ${source.name} can't replace it.`,
-    cause: { code: "MARKET_CAPABILITY_TAKEOVER", item: what, key: name },
-  });
+/** Something here already that a package would replace. */
+interface Replaced {
+  what: string;
+  /** `null`: of a place the reader cannot see, so it is only counted. */
+  name: string | null;
+  where?: string;
+  /** It is the capability of this very key, not a part of the same name. */
+  ofItsKey?: true;
+}
+
+/** Of one kind, at most this many are named. */
+const REPLACED_MAX = 20;
+
+/** Named to who may see it (`seen`, the read floor), else only counted. */
+const seenName = (hit: { name: string; seen: boolean }) =>
+  hit.seen === true ? hit.name : null;
+
+/** Each one in words, those the reader cannot see as one count at the end. */
+function inWords(
+  replaced: readonly Replaced[],
+  words: (r: Replaced) => string
+): string[] {
+  const hidden = replaced.filter((r) => r.name === null).length;
+  const named = [
+    ...new Set(replaced.filter((r) => r.name !== null).map(words)),
+  ];
+  if (hidden === 0) return named;
+  return named.length > 0
+    ? [...named, `and ${hidden} you cannot see`]
+    : [hidden === 1 ? "something you cannot see" : `${hidden} you cannot see`];
 }
 
 /**
@@ -915,57 +975,90 @@ function refuseTakeover(
  *
  * A template's automations and playbooks are matched by name in the space it
  * lands in, so a name already in one of the person's spaces is refused too
- * (`assertNoNamedClash`).
+ * (`namedClashes`).
  *
  * A template's profiles reuse the pod-wide kind of the same slug; their new
  * fields land as space overlays, but a declared lifecycle, or options for a
  * field the pod-wide kind already has, would change that kind for every
- * space (`assertNoPodWideKindChange`). Refused the same way.
+ * space (`podWideKindChanges`). Refused the same way.
  */
 export async function assertNoTakeover(
   source: CatalogSource,
   kind: CatalogKind,
-  definition: Record<string, unknown>,
-  target: {
-    params: Record<string, unknown>;
-    workspaceId: string | null;
-    userId: string;
-    /** What this install is stamped as (`<source>/<slug>`). */
-    packageSlug: string;
-  }
+  definition: OpenedPackage,
+  target: ReplaceTarget
 ): Promise<void> {
-  const claims = capabilityClaims(
+  const replaced = await whatItReplaces(source, kind, definition, target);
+  if (replaced.length === 0) return;
+  const words = inWords(
+    replaced,
+    (r) =>
+      `${r.what} "${r.name}", which ${r.where ?? "already exists on this pod"}`
+  );
+  const first = replaced.find((r) => r.name !== null);
+  throw new TRPCError({
+    code: "CONFLICT",
+    message: `This package brings ${words.join("; ")}. A package from ${source.name} can't replace ${words.length > 1 ? "them" : "it"}.`,
+    cause: {
+      code: "MARKET_CAPABILITY_TAKEOVER",
+      ...(first ? { item: first.what, key: first.name } : {}),
+    },
+  });
+}
+
+interface ReplaceTarget {
+  params: Record<string, unknown>;
+  workspaceId: string | null;
+  /** Who installs, and who reads the answer: it names what they may see. */
+  userId: string;
+  /** What this install is stamped as (`<source>/<slug>`). */
+  packageSlug: string;
+}
+
+/** Everything already here that applying the package would write over. */
+async function whatItReplaces(
+  source: CatalogSource,
+  kind: CatalogKind,
+  definition: OpenedPackage,
+  target: ReplaceTarget
+): Promise<Replaced[]> {
+  const out: Replaced[] = [];
+  const seenIn = (workspaceId: Parameters<typeof userVisibleWhere>[0]) =>
+    drizzleSql<boolean>`${userVisibleWhere(workspaceId, target.userId)}`;
+  const claims = await capabilityClaims(
+    source,
     kind,
     definition,
     target.params,
     target.workspaceId
   );
 
-  // Capability keys: installed on this pod, or used by Synap's catalog. A
-  // capability package may also nest its definition under `capability`.
-  const keys = [
-    ...new Set(
-      [
-        ...claims.map((c) => c.def),
-        ...(kind === "capability" ? [bagOf(definition.capability)] : []),
-      ].flatMap((d) => textOf(d?.key) ?? [])
-    ),
-  ];
+  // Capability keys: installed on this pod, or used by Synap's catalog.
+  const keys = [...new Set(claims.flatMap((c) => textOf(c.def.key) ?? []))];
   if (keys.length > 0) {
-    const [installed] = await db
+    const installed = await db
       .select({
-        key: drizzleSql<string>`${capabilities.metadata}->>'templateKey'`,
+        name: drizzleSql<string>`coalesce(${capabilities.templateKey}, ${capabilities.metadata}->>'templateKey')`,
+        seen: seenIn(capabilities.workspaceId),
       })
       .from(capabilities)
       .where(
-        inArray(
-          drizzleSql<string>`${capabilities.metadata}->>'templateKey'`,
-          keys
+        or(
+          inArray(capabilities.templateKey, keys),
+          inArray(
+            drizzleSql<string>`${capabilities.metadata}->>'templateKey'`,
+            keys
+          )
         )
       )
-      .limit(1);
-    if (installed) refuseTakeover(source, "a capability called", installed.key);
-    const [official] = await db
+      .limit(REPLACED_MAX);
+    for (const i of installed)
+      out.push({
+        what: "a capability called",
+        name: seenName(i),
+        ofItsKey: true,
+      });
+    const official = await db
       .select({ key: cpCatalogCache.slug })
       .from(cpCatalogCache)
       .where(
@@ -975,15 +1068,14 @@ export async function assertNoTakeover(
           inArray(cpCatalogCache.slug, keys)
         )
       )
-      .limit(1);
-    if (official) {
-      refuseTakeover(
-        source,
-        "a capability called",
-        official.key,
-        "Synap's catalog uses"
-      );
-    }
+      .limit(REPLACED_MAX);
+    for (const o of official)
+      out.push({
+        what: "a capability called",
+        name: o.key,
+        where: "Synap's catalog uses",
+        ofItsKey: true,
+      });
   }
 
   for (const { raw, def, scope } of claims) {
@@ -991,18 +1083,18 @@ export async function assertNoTakeover(
     // through a `{{param}}`, which the raw definition does not hold.
     for (const v of bagsOf(raw.vault)) {
       if (textOf(v.value)?.trim().startsWith("vault://")) {
-        refuseTakeover(
-          source,
-          "a link to the secret",
-          textOf(v.name) ?? textOf(v.ref) ?? "unnamed",
-          "is already in this pod's vault"
-        );
+        out.push({
+          what: "a link to the secret",
+          name: textOf(v.name) ?? textOf(v.ref) ?? "unnamed",
+          where: "is already in this pod's vault",
+        });
       }
     }
     const vaultDefs = bagsOf(def.vault);
     const secretNames = vaultDefs.flatMap((v) => textOf(v.name) ?? []);
     if (secretNames.length > 0) {
-      const [hit] = await db
+      const hits = await db
+        // Only the installing person's own are ever matched, so ever named.
         .select({ name: secrets.name })
         .from(secrets)
         .where(
@@ -1013,16 +1105,20 @@ export async function assertNoTakeover(
             isNull(secrets.deletedAt)
           )
         )
-        .limit(1);
-      if (hit) refuseTakeover(source, "a secret called", hit.name);
+        .limit(REPLACED_MAX);
+      for (const hit of hits)
+        out.push({ what: "a secret called", name: hit.name });
     }
 
     const mcpSlugs = bagsOf(def.mcpServers).flatMap(
       (m) => textOf(m.slug) ?? []
     );
     if (mcpSlugs.length > 0) {
-      const [hit] = await db
-        .select({ slug: mcpServers.slug })
+      const hits = await db
+        .select({
+          name: mcpServers.slug,
+          seen: seenIn(mcpServers.workspaceId),
+        })
         .from(mcpServers)
         .where(
           and(
@@ -1030,8 +1126,9 @@ export async function assertNoTakeover(
             inScope(mcpServers.workspaceId, scope)
           )
         )
-        .limit(1);
-      if (hit) refuseTakeover(source, "an MCP server called", hit.slug);
+        .limit(REPLACED_MAX);
+      for (const hit of hits)
+        out.push({ what: "an MCP server called", name: seenName(hit) });
     }
 
     // A tool whose credential is one of the package's OWN secrets gets that
@@ -1055,8 +1152,11 @@ export async function assertNoTakeover(
       }
     }
     if (toolRefs.length > 0) {
-      const [hit] = await db
-        .select({ name: toolsTable.name })
+      const hits = await db
+        .select({
+          name: toolsTable.name,
+          seen: seenIn(toolsTable.workspaceId),
+        })
         .from(toolsTable)
         .where(
           and(
@@ -1064,13 +1164,19 @@ export async function assertNoTakeover(
             inScope(toolsTable.workspaceId, scope)
           )
         )
-        .limit(1);
-      if (hit)
-        refuseTakeover(source, "a tool using the same connection as", hit.name);
+        .limit(REPLACED_MAX);
+      for (const hit of hits)
+        out.push({
+          what: "a tool using the same connection as",
+          name: seenName(hit),
+        });
     }
     if (toolNames.length > 0) {
-      const [hit] = await db
-        .select({ name: toolsTable.name })
+      const hits = await db
+        .select({
+          name: toolsTable.name,
+          seen: seenIn(toolsTable.workspaceId),
+        })
         .from(toolsTable)
         .where(
           and(
@@ -1078,16 +1184,24 @@ export async function assertNoTakeover(
             inScope(toolsTable.workspaceId, scope)
           )
         )
-        .limit(1);
-      if (hit) refuseTakeover(source, "a tool called", hit.name);
+        .limit(REPLACED_MAX);
+      for (const hit of hits)
+        out.push({ what: "a tool called", name: seenName(hit) });
     }
 
     const skillNames = bagsOf(def.skills).flatMap(
       (sk) => textOf(sk.name) ?? []
     );
     if (skillNames.length > 0) {
-      const [hit] = await db
-        .select({ name: skillsTable.name })
+      const hits = await db
+        .select({
+          name: skillsTable.name,
+          seen: drizzleSql<boolean>`${visibleSkillsWhere(
+            target.userId,
+            undefined,
+            { allSpaces: true, includeExpired: true }
+          )}`,
+        })
         .from(skillsTable)
         .where(
           and(
@@ -1095,15 +1209,19 @@ export async function assertNoTakeover(
             inScope(skillsTable.workspaceId, scope)
           )
         )
-        .limit(1);
-      if (hit) refuseTakeover(source, "a skill called", hit.name);
+        .limit(REPLACED_MAX);
+      for (const hit of hits)
+        out.push({ what: "a skill called", name: seenName(hit) });
     }
   }
 
   if (kind === "template") {
-    await assertNoNamedClash(source, definition, target);
-    await assertNoPodWideKindChange(source, definition, target);
+    out.push(
+      ...(await namedClashes(definition, target)),
+      ...(await podWideKindChanges(definition, target))
+    );
   }
+  return out;
 }
 
 /**
@@ -1142,11 +1260,11 @@ function loopPlaybookNames(definition: Bag): string[] {
  * is its own: the playbook's `marketSource.packageSlug`, the automation's
  * `installedByPackage` (stamped at install), compared exactly.
  */
-async function assertNoNamedClash(
-  source: CatalogSource,
+async function namedClashes(
   definition: Bag,
   target: { userId: string; packageSlug: string }
-): Promise<void> {
+): Promise<Replaced[]> {
+  const out: Replaced[] = [];
   const autos = bagsOf(definition.automations);
   const autoNames = [
     ...new Set(autos.flatMap((a) => textOf(a.name)?.toLowerCase() ?? [])),
@@ -1160,7 +1278,8 @@ async function assertNoNamedClash(
       ].map((n) => n.toLowerCase())
     ),
   ];
-  if (autoNames.length + autoKeys.length + playbookNames.length === 0) return;
+  if (autoNames.length + autoKeys.length + playbookNames.length === 0)
+    return out;
 
   const notThisPackage = and(
     eq(workspaceMembers.userId, target.userId),
@@ -1169,7 +1288,7 @@ async function assertNoNamedClash(
   );
 
   if (autoNames.length + autoKeys.length > 0) {
-    const [hit] = await db
+    const hits = await db
       .select({ name: automationsTable.name })
       .from(automationsTable)
       .innerJoin(workspaces, eq(workspaces.id, automationsTable.workspaceId))
@@ -1197,19 +1316,17 @@ async function assertNoNamedClash(
           notThisPackage
         )
       )
-      .limit(1);
-    if (hit) {
-      refuseTakeover(
-        source,
-        "an automation called",
-        hit.name,
-        "is already in one of your spaces"
-      );
-    }
+      .limit(REPLACED_MAX);
+    for (const hit of hits)
+      out.push({
+        what: "an automation called",
+        name: hit.name,
+        where: "is already in one of your spaces",
+      });
   }
 
   if (playbookNames.length > 0) {
-    const [hit] = await db
+    const hits = await db
       .select({ name: playbooksTable.name })
       .from(playbooksTable)
       .innerJoin(workspaces, eq(workspaces.id, playbooksTable.workspaceId))
@@ -1228,16 +1345,15 @@ async function assertNoNamedClash(
           notThisPackage
         )
       )
-      .limit(1);
-    if (hit) {
-      refuseTakeover(
-        source,
-        "a playbook called",
-        hit.name,
-        "is already in one of your spaces"
-      );
-    }
+      .limit(REPLACED_MAX);
+    for (const hit of hits)
+      out.push({
+        what: "a playbook called",
+        name: hit.name,
+        where: "is already in one of your spaces",
+      });
   }
+  return out;
 }
 
 /**
@@ -1268,11 +1384,11 @@ function optionsSignature(...candidates: unknown[]): string {
  *   (`profiles.owner_id`), and that space carries the package's stamp
  *   (`workspaces.package_slug`).
  */
-async function assertNoPodWideKindChange(
-  source: CatalogSource,
+async function podWideKindChanges(
   definition: Record<string, unknown>,
   target: { packageSlug: string }
-): Promise<void> {
+): Promise<Replaced[]> {
+  const out: Replaced[] = [];
   const withLifecycle = new Set<string>();
   /** kind slug → field slug → the options this template declares for it. */
   const withOptions = new Map<string, Map<string, string>>();
@@ -1298,7 +1414,7 @@ async function assertNoPodWideKindChange(
     if (declared.size > 0) withOptions.set(slug, declared);
   }
   const slugs = [...new Set([...withLifecycle, ...withOptions.keys()])];
-  if (slugs.length === 0) return;
+  if (slugs.length === 0) return out;
   const podWide = await db
     .select({
       id: profiles.id,
@@ -1324,12 +1440,11 @@ async function assertNoPodWideKindChange(
       if (owner?.packageSlug === target.packageSlug) continue;
     }
     if (withLifecycle.has(shared.slug)) {
-      refuseTakeover(
-        source,
-        "a lifecycle for the kind",
-        shared.slug,
-        "every space on this pod shares"
-      );
+      out.push({
+        what: "a lifecycle for the kind",
+        name: shared.slug,
+        where: "every space on this pod shares",
+      });
     }
     const declared = withOptions.get(shared.slug);
     if (!declared?.size) continue;
@@ -1353,14 +1468,14 @@ async function assertNoPodWideKindChange(
         optionsSignature(live?.enumOptions, live?.enum) ===
         declared.get(field.slug);
       if (same) continue;
-      refuseTakeover(
-        source,
-        `new options for "${field.slug}" on the kind`,
-        shared.slug,
-        "every space on this pod shares"
-      );
+      out.push({
+        what: `new options for "${field.slug}" on the kind`,
+        name: shared.slug,
+        where: "every space on this pod shares",
+      });
     }
   }
+  return out;
 }
 
 /**
@@ -1493,7 +1608,7 @@ export async function applyMarketInstall(
   // A source a person added: the trust gate runs HERE too, so an approved
   // proposal re-checks it (a source blocked or turned showcase since the
   // proposal was filed installs nothing). The approver is a person.
-  let listed: Record<string, unknown> | null = null;
+  let listed: OpenedPackage | null = null;
   if (!source.official) {
     if (!entry) {
       throw new TRPCError({
@@ -1519,7 +1634,9 @@ export async function applyMarketInstall(
         cause: { code: "MARKET_SOURCE_REFUSED" },
       });
     }
-    listed = input.verifiedDefinition ?? (await resolveListedDefinition(entry));
+    listed =
+      input.verifiedDefinition ??
+      openPackage(input.kind, await resolveListedDefinition(entry));
     await assertNoTakeover(source, input.kind, listed, {
       params: input.params ?? {},
       workspaceId: input.workspaceId,
@@ -1527,7 +1644,9 @@ export async function applyMarketInstall(
       packageSlug: pslug,
     });
   }
-  const supplied = input.definition ?? listed;
+  const supplied = input.definition
+    ? openPackage(input.kind, input.definition)
+    : listed;
 
   // A CAPABILITY is resolvable WITHOUT a cache row. Opt-in capabilities
   // (syncByDefault:false, e.g. unipile-linkedin, arch-backend) never enter
@@ -1572,7 +1691,10 @@ export async function applyMarketInstall(
       input.params,
       ctx,
       // Only Synap's own catalog may ship a reader for more than one domain.
-      { officialSource: source.official }
+      {
+        officialSource: source.official,
+        catalogSource: source.official ? SYNAP_CATALOG : source.id,
+      }
     );
     // What the install turns on: everything for a person's own install, the
     // reads for an approved agent's install, nothing for any other caller
@@ -2623,6 +2745,52 @@ async function templateRequestShape(input: {
 }
 
 /**
+ * What an install request would write over, in words for `readerId`: read from
+ * the package each time the request is read, for the person who reads. Of an
+ * added source, all of it (its install then refuses, by the same read). Of
+ * Synap's catalog, a capability that is not here yet: its parts are matched by
+ * name, and one of that name may be the person's own. Throws when the package
+ * cannot be read.
+ */
+export async function whatARequestReplaces(request: {
+  kind: string;
+  slug: string;
+  source?: string | null;
+  version?: string | null;
+  params: Record<string, unknown>;
+  workspaceId: string | null;
+  readerId: string;
+}): Promise<string[]> {
+  const { slug } = request;
+  if (request.kind === RENDERER_BUNDLE_KIND) return [];
+  const kind = request.kind as CatalogKind;
+  const source = await resolveMarketSource(request.source);
+  if (source.official && kind !== "capability") return [];
+  const definition = await resolveCatalogDefinition(
+    kind,
+    slug,
+    await lookupCatalogEntry(kind, slug, source.cacheKey),
+    request.version
+  );
+  if (!definition) return [];
+  const replaced = await whatItReplaces(source, kind, definition, {
+    params: request.params,
+    workspaceId: request.workspaceId,
+    userId: request.readerId,
+    packageSlug: provenanceSlug(source, slug),
+  });
+  if (!source.official)
+    return inWords(replaced, (r) => `${r.what} "${r.name}"`);
+  // Synap's own capability that is here already is updated, not replaced.
+  return replaced.some((r) => r.ofItsKey && !r.where)
+    ? []
+    : inWords(
+        replaced.filter((r) => !r.ofItsKey),
+        (r) => `${r.what} "${r.name}"`
+      );
+}
+
+/**
  * Entry point for the `market.install` builtin verb and the console's
  * `marketplace.install`. The source's trust level decides first
  * (`decideMarketInstall`):
@@ -2654,6 +2822,9 @@ export async function runMarketInstall(
   // the CP instead of dead-ending here. Official source only: an added source
   // serves nothing it did not sign.
   const actor = input.agentUserId || input.mustPropose ? "agent" : "person";
+  const sent = input.definition
+    ? openPackage(input.kind, input.definition)
+    : undefined;
   let decision = decideMarketInstall(await marketSourceGate(source), actor);
   if (decision.allow === "open_site") {
     throw new TRPCError({
@@ -2676,7 +2847,7 @@ export async function runMarketInstall(
   // An added source: fetch + verify once, and disclose what it brings BEFORE
   // a proposal is filed or anything is written. A person must have confirmed
   // code, network reach and the use of existing connections explicitly.
-  let verifiedDefinition: Record<string, unknown> | undefined;
+  let verifiedDefinition: OpenedPackage | undefined;
   let notices: string[] = [];
   if (!source.official) {
     if (!entry) {
@@ -2692,7 +2863,10 @@ export async function runMarketInstall(
           "A supplied definition installs only as a Synap package — a package from another source installs from its own signed listing.",
       });
     }
-    verifiedDefinition = await resolveListedDefinition(entry);
+    verifiedDefinition = openPackage(
+      input.kind,
+      await resolveListedDefinition(entry)
+    );
     const risks = assessMarketRisks(verifiedDefinition);
     if (actor === "person") {
       const missing = missingAcknowledgements(risks, input.acknowledge);
@@ -2725,7 +2899,7 @@ export async function runMarketInstall(
         slug: input.slug,
         source: source.id,
         version: input.version,
-        definition: input.definition ?? verifiedDefinition ?? null,
+        definition: sent ?? verifiedDefinition ?? null,
       });
   // A person who may not install it where it lands asks for it (decision
   // 8ec6b558: a pod member's install is a request): what they could install
@@ -2752,7 +2926,7 @@ export async function runMarketInstall(
         ? await templateRequestShape({
             slug: input.slug,
             source: source.id,
-            definition: input.definition ?? verifiedDefinition,
+            definition: sent ?? verifiedDefinition,
             userId: input.userId,
           })
         : {};
@@ -2788,7 +2962,7 @@ export async function runMarketInstall(
         // caller), so a template install reads "Install the Finance space"
         // with what it is (`describeMarketInstallProposal`,
         // `@synap-core/types/proposals`) instead of "Install Tool". Pinned
-        // against revision with the slug (`PROTECTED_FIELDS_BY_TYPE`): the
+        // against revision with the slug (`REVISABLE_FIELDS_BY_TYPE`): the
         // card's words cannot be moved off the package it installs.
         ...marketInstallCardWords({
           name: entry?.name || shape.name || null,

@@ -8,8 +8,10 @@
  * derivation (`roomCards`, `@synap-core/types/session-room`): this file reads,
  * it never decides what a card says.
  *
- *   proposals   the pending proposals filed on the session (oldest first,
- *               at most `SESSION_ROOM_MAX_PROPOSALS`), each with its review
+ *   proposals   the proposals filed on the session: the pending ones (oldest
+ *               first, at most `SESSION_ROOM_MAX_PENDING_PROPOSALS`), then
+ *               the last decided, withdrawn or expired ones (at most
+ *               `SESSION_ROOM_MAX_DECIDED_PROPOSALS`), each with its review
  *               graph when it is a graph (`buildProposalGraph`): a plan's
  *               steps come from it;
  *   children    the sessions spawned from it (newest first, at most
@@ -60,6 +62,7 @@ import {
   ProposalStatus,
   users,
   uuidFromTextSql,
+  type SQL,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import {
@@ -70,7 +73,8 @@ import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import {
   roomCards,
   SESSION_ROOM_MAX_CHILDREN,
-  SESSION_ROOM_MAX_PROPOSALS,
+  SESSION_ROOM_MAX_DECIDED_PROPOSALS,
+  SESSION_ROOM_MAX_PENDING_PROPOSALS,
   type RoomChildFacts,
   type RoomProposalFacts,
   type RoomSection,
@@ -83,6 +87,7 @@ import {
   buildObjectActionTitle,
   resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
+import { UNDECIDED_PROPOSAL_STATUSES } from "@synap-core/types/proposals/attention";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { buildProposalGraph } from "../../routers/proposals/display.js";
@@ -243,7 +248,8 @@ export async function readSessionRoom(
 }
 
 /**
- * The pending proposals filed on the session, oldest first, each named by
+ * The proposals filed on the session, pending then decided (each under its
+ * own cap), each named by
  * the ONE title reader (imperative) and, when it is a graph, with its review
  * graph (a plan's steps). A graph that cannot be drawn is no plan: the card
  * stays a proposal card, never a broken plan. A list read never selects the
@@ -256,29 +262,52 @@ async function readRoomProposals(
   userId: string,
   sessionId: string
 ): Promise<Section<RoomProposalFacts>> {
-  const rows = await database
-    .select({
-      id: proposals.id,
-      proposalType: proposals.proposalType,
-      targetType: proposals.targetType,
-      nameData: proposalNameDataSql(),
-      operations: drizzleSql<unknown>`${proposals.data} -> 'operations'`,
-      createdAt: proposals.createdAt,
-    })
-    .from(proposals)
-    .where(
-      and(
-        eq(proposals.sessionId, sessionId),
-        eq(proposals.status, ProposalStatus.PENDING),
-        // The viewer's proposal floor, as `proposals.list` reads it (its
-        // spaces or their own, a Library's for its person only, the key's
-        // grant): a request filed on the session in a space the viewer
-        // cannot read is not theirs to see here either.
-        proposalUserFloor(userId)
+  const read = (statuses: ProposalStatus[], order: SQL, limit: number) =>
+    database
+      .select({
+        id: proposals.id,
+        proposalType: proposals.proposalType,
+        targetType: proposals.targetType,
+        nameData: proposalNameDataSql(),
+        operations: drizzleSql<unknown>`${proposals.data} -> 'operations'`,
+        createdAt: proposals.createdAt,
+        status: proposals.status,
+        reviewedAt: proposals.reviewedAt,
+        updatedAt: proposals.updatedAt,
+      })
+      .from(proposals)
+      .where(
+        and(
+          eq(proposals.sessionId, sessionId),
+          inArray(proposals.status, statuses),
+          // The viewer's proposal floor, as `proposals.list` reads it (its
+          // spaces or their own, a Library's for its person only, the key's
+          // grant): a request filed on the session in a space the viewer
+          // cannot read is not theirs to see here either.
+          proposalUserFloor(userId)
+        )
       )
-    )
-    .orderBy(asc(proposals.createdAt))
-    .limit(SESSION_ROOM_MAX_PROPOSALS);
+      .orderBy(order)
+      .limit(limit);
+  const [pending, decided] = await Promise.all([
+    read(
+      [...UNDECIDED_PROPOSAL_STATUSES],
+      asc(proposals.createdAt),
+      SESSION_ROOM_MAX_PENDING_PROPOSALS
+    ),
+    read(
+      [
+        ProposalStatus.APPROVED,
+        ProposalStatus.REJECTED,
+        ProposalStatus.WITHDRAWN,
+        ProposalStatus.EXPIRED,
+      ],
+      // A move that stamps no review time (an expiry) is dated by its write.
+      drizzleSql`coalesce(${proposals.reviewedAt}, ${proposals.updatedAt}) desc`,
+      SESSION_ROOM_MAX_DECIDED_PROPOSALS
+    ),
+  ]);
+  const rows = [...pending, ...decided];
   return {
     status: "ok",
     items: rows.map((r) => {
@@ -307,7 +336,8 @@ async function readRoomProposals(
         }),
         proposalType: r.proposalType,
         createdAt: iso(r.createdAt),
-        status: "pending",
+        status: r.status,
+        decidedAt: iso(r.reviewedAt ?? r.updatedAt),
         graph,
       };
     }),

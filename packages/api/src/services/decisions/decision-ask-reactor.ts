@@ -528,12 +528,13 @@ export async function ensureDecisionAsk(
     }
   }
 
-  let before: ExpectedOutput[] = [];
-  let after: ExpectedOutput[] = [];
   let wrote = false;
   // The ask AS POSED (`focus_session.slot_asked`), owed in the write's own
   // transaction (durable events E2) and delivered after it.
   let askedOwed: OwedEvent[] = [];
+  let needsYou: OwedEvent | null = null;
+  const { dispatchNeedsYou, oweSessionNeedsYou } =
+    await import("../focus-sessions/needs-you-raised.js");
   await updateExpectedOutputsLocked(
     homeId,
     (current) => {
@@ -542,7 +543,6 @@ export async function ensureDecisionAsk(
       const taken = new Set(
         current.map((o) => normalizeExpectedLabel(o?.label) ?? "")
       );
-      before = current;
       // A slot that already carries this decision (answered, retired) is
       // re-asked IN PLACE rather than duplicated.
       const prior = current.findIndex((o) => o?.decisionId === decision.id);
@@ -575,7 +575,7 @@ export async function ensureDecisionAsk(
               };
             })
           : [...current, fresh];
-      after = fileAskList(current, asked, {
+      const after = fileAskList(current, asked, {
         door: "decision_reactor",
         provenance: {
           askedBy: decision.agentUserId,
@@ -594,20 +594,19 @@ export async function ensureDecisionAsk(
           after: slots.after,
           agentUserId: decision.agentUserId,
         });
+        needsYou = await oweSessionNeedsYou(tx, {
+          sessionId: homeId,
+          // An agent proposing a decision is handing the person a question;
+          // the person filing their own open decision is not news.
+          byAgent: decision.createdByKind === "ai_agent",
+          reason: { kind: "slots", ...slots },
+        });
       },
     }
   );
   if (wrote) {
     await dispatchOwed(askedOwed);
-    const { notifySessionNeedsYou } =
-      await import("../focus-sessions/notify-needs-you.js");
-    await notifySessionNeedsYou({
-      sessionId: homeId,
-      // An agent proposing a decision is handing the person a question; the
-      // person filing their own open decision is not news.
-      byAgent: decision.createdByKind === "ai_agent",
-      reason: { kind: "slots", before, after },
-    });
+    await dispatchNeedsYou(needsYou);
   }
   return { sessionId: homeId, created: wrote };
 }

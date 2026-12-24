@@ -254,6 +254,13 @@ export const PackageApplySchema = z.object({
   // Workspace fields — passthrough to WorkspaceDefinitionInput
   workspaceName: z.string().optional(),
   formerWorkspaceNames: z.array(z.string()).max(FORMER_NAMES_MAX).optional(),
+  // What this template no longer ships (`template-apply/template-items.ts`).
+  removedItems: z
+    .object({
+      playbooks: z.array(z.string()).optional(),
+      views: z.array(z.string()).optional(),
+    })
+    .optional(),
   description: z.string().optional(),
   workspaceType: z
     .enum(["personal", "agent", "project", "operational"])

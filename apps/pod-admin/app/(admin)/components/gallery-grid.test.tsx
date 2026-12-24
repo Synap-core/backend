@@ -22,14 +22,14 @@ describe("GALLERY_GRID", () => {
     expect(GALLERY_GRID).not.toMatch(/\b(sm|md|lg|xl):grid-cols/);
   });
 
-  it("rows stay even by the grid's row stretch, never a fixed or min height", () => {
-    // `align-items` is left at its default (stretch), so a card must fill it.
-    expect(GALLERY_GRID).not.toMatch(/items-(start|center|end)/);
+  it("a card keeps its OWN height: no stretch to a taller neighbour in the row", () => {
+    // A real 3:2 preview in one card must not turn its no-preview neighbours
+    // into tall boxes with an empty void (Building blocks, founder 23 Dec 2026).
+    expect(GALLERY_GRID).toMatch(/\bitems-start\b/);
     const html = renderToStaticMarkup(
       <GalleryCard Icon={Box} title="x" foot={<i />} />
     );
-    expect(html).toMatch(/class="[^"]*\bh-full\b/);
-    expect(html).toMatch(/class="[^"]*\bmt-auto\b/);
+    expect(html).not.toMatch(/class="[^"]*\bh-full\b/);
     expect(html).not.toMatch(/min-h-(24|40)/);
   });
 });

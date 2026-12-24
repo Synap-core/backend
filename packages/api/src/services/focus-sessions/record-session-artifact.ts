@@ -276,7 +276,12 @@ export async function recordSessionArtifact(
         );
       }
     }
-    if (row?.id) return row.id;
+    if (row?.id) {
+      // Dynamic: the line's module reaches the room's post door.
+      const { recordCreatedLine } = await import("./session-record-line.js");
+      await recordCreatedLine({ sessionId, kind, refId, title });
+      return row.id;
+    }
 
     // DO NOTHING returns no row. The caller asked "is this recorded?", and the
     // answer is yes — by the row that won the race. Returning null here would

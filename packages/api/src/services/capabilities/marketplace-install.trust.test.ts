@@ -80,7 +80,8 @@ vi.mock("../../utils/tier-check.js", () => ({
 }));
 // The person installing here is a pod admin: a member's install is a request
 // (decision 8ec6b558), covered in marketplace-install.renderer-bundle.test.ts.
-vi.mock("../../utils/workspace-role.js", () => ({
+vi.mock("../../utils/workspace-role.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   isPodAdmin: async () => true,
   getWorkspaceRole: async () => "owner",
 }));
@@ -111,7 +112,11 @@ vi.mock("@synap/database", async (importOriginal) => {
             ? h.row
               ? [h.row]
               : []
-            : (h.existing.get(table) ?? []);
+            : // What a read answers: the row's name, seen by who reads.
+              (h.existing.get(table) ?? []).map((row) => {
+                const r = row as Record<string, unknown>;
+                return { seen: true, name: r.slug ?? r.key, ...r };
+              });
         const chain = {
           from: (t: unknown) => {
             table = t;
@@ -129,7 +134,13 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
-import { applyMarketInstall, runMarketInstall } from "./marketplace-install.js";
+import {
+  applyMarketInstall,
+  resolveCatalogDefinition,
+  resolveMarketInstallReach,
+  runMarketInstall,
+} from "./marketplace-install.js";
+import { forgetVerifiedDefinitions } from "./market-sources.js";
 
 const CELL = {
   key: "bar",
@@ -203,6 +214,7 @@ const AGENT = { ...PERSON, agentUserId: "agent-1" };
 const ACK = { code: true, network: true, connectors: true };
 
 beforeEach(() => {
+  forgetVerifiedDefinitions();
   h.installCell.mockClear();
   h.propose.mockClear();
   h.tier.mockClear();
@@ -497,9 +509,89 @@ describe("takeover — an added source only ADDS", () => {
       expect(err.code).toBe("CONFLICT");
       expect(err.cause.code).toBe("MARKET_CAPABILITY_TAKEOVER");
       expect(err.message).toContain(String(Object.values(row)[0]));
-      expect(err.message).toContain("Acme can't replace it");
+      expect(err.message).toMatch(/Acme can't replace (it|them)\.$/);
     });
   }
+
+  describe.each([
+    ["listed whole", { capability: CAP }],
+    ["listed whole twice", { capability: { capability: CAP } }],
+  ])(
+    "the preview, the check and the install read the same content: %s",
+    (_shape, listed) => {
+      beforeEach(() => listFromAcme("capability", "acme-mail", listed));
+
+      it("for the preview and for who may approve", async () => {
+        const definition = await resolveCatalogDefinition(
+          "capability",
+          "acme-mail",
+          h.row as never
+        );
+        expect(definition).toMatchObject({
+          key: "acme-mail",
+          skills: CAP.skills,
+        });
+        expect(
+          await resolveMarketInstallReach({
+            kind: "capability",
+            slug: "acme-mail",
+            source: "acme",
+          })
+        ).toBe("pod");
+      });
+
+      it("for the install", async () => {
+        const { createCapabilityFromDefinition } =
+          await import("./create-from-definition.js");
+        vi.mocked(createCapabilityFromDefinition).mockClear();
+        expect((await installCap()).status).toBe("installed");
+        expect(
+          vi.mocked(createCapabilityFromDefinition).mock.calls[0]![0]
+        ).toMatchObject({ key: "acme-mail", skills: CAP.skills });
+      });
+
+      for (const [label, table, row] of clashes) {
+        it(`refuses a clash on ${label}, on install and on approval`, async () => {
+          h.existing.set(table, [row]);
+          const refused = {
+            code: "CONFLICT",
+            cause: "MARKET_CAPABILITY_TAKEOVER",
+          };
+          expect(await refusal(installCap())).toEqual(refused);
+          expect(
+            await refusal(
+              applyMarketInstall({
+                kind: "capability",
+                slug: "acme-mail",
+                source: "acme",
+                ...PERSON,
+                params: { token: "t" },
+                proposedListingSha256: (h.row!.listing as { sha256: string })
+                  .sha256,
+              })
+            )
+          ).toEqual(refused);
+        });
+      }
+    }
+  );
+
+  it("a refusal names every clash", async () => {
+    h.existing.set(skills, [{ name: "acme.send" }]);
+    h.existing.set(secrets, [{ name: "Acme token" }]);
+    const err = (await installCap().catch((e) => e)) as { message: string };
+    expect(err.message).toBe(
+      'This package brings a secret called "Acme token", which already exists on this pod; a skill called "acme.send", which already exists on this pod. A package from Acme can\'t replace them.'
+    );
+  });
+
+  it("what it would replace is read by the card, not kept on the request", async () => {
+    useSource({ agentsMayPropose: true });
+    h.existing.set(skills, [{ name: "acme.send" }]);
+    await installCap({ agentUserId: "agent-1" });
+    const { data } = h.propose.mock.calls[0]![0] as { data: object };
+    expect(JSON.stringify(data)).not.toContain("acme.send");
+  });
 
   it("refuses a key Synap's catalog uses", async () => {
     h.existing.set(cpCatalogCache, [{ key: "acme-mail" }]);
