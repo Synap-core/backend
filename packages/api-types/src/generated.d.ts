@@ -38570,9 +38570,18 @@ export interface IntakeOffer {
 	state: IntakeOfferState;
 	connect: "broker" | "none" | "vault";
 	arrival: IntakeArrival;
+	/** Every intake type it brings, in the closed list's order. */
+	intakes: IntakeTypeKey[];
+	/**
+	 * The caller's connection (its page), when the broker names it: the
+	 * REGISTRY row id (`secrets.id`) the `/sources/<id>` page matches, never the
+	 * broker's own connection id.
+	 */
+	connectionId?: string;
 }
 export interface IntakeOffersResult {
-	intake: IntakeTypeKey;
+	/** The type asked for; `null` = every type. */
+	intake: IntakeTypeKey | null;
 	offers: IntakeOffer[];
 	/** Sources whose read failed or was partial: offers may be MISSING. */
 	unavailable: IntakeOfferSource[];
@@ -54123,7 +54132,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		intakeOffers: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
-				intake: string;
+				intake?: string | undefined;
 			};
 			meta: object;
 			output: IntakeOffersResult;
