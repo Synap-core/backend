@@ -144,7 +144,7 @@ describe("a template installed and left alone", () => {
         },
       });
       const { edited, removed } = report.recorded!;
-      // What its page asks: only what an install itself does not always make.
+      // What its page asks of a person who touched nothing: nothing at all.
       const page = await reconcileWorkspaceFromDefinition({
         workspaceId,
         userId: OWNER,
@@ -153,9 +153,10 @@ describe("a template installed and left alone", () => {
         accepted: "update",
         dryRun: true,
       });
-      const asked = Object.keys(page.items.left).filter(
-        (k) => !/^(relation|state):/.test(k)
-      );
+      const asked = [
+        ...Object.entries(page.items.left).map(([k, v]) => `${k} ${v.why}`),
+        ...page.waiting,
+      ];
       if (asked.length > 0) questions[slug] = asked;
       // Accepting the version it has puts nothing in twice.
       const shown = () =>
@@ -185,7 +186,13 @@ describe("a template installed and left alone", () => {
         };
     }
     expect(claims).toEqual({});
-    expect(questions).toEqual({});
+    // The one that is real: `hr`, made before it here, owns the type "policy",
+    // and a new space adds no state to a type another one made.
+    expect(questions).toEqual({
+      legal: ["in-review", "approved", "published"].map(
+        (state) => `state:policy.status.${state} unsure`
+      ),
+    });
     // Non-vacuity: nearly all were made, and the ones the first pods have.
     expect(read.length).toBeGreaterThanOrEqual(slugs.length - 2);
     expect(read).toEqual(
