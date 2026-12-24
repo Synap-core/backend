@@ -3,9 +3,10 @@
  * exactly-once claim, the daily cap, the caused-runs rate guard (P5), then
  * the one starter (`startAutomationRun`) and the stats. Every path that fires
  * an automation ON SOMETHING THAT HAPPENED comes here: the trigger matcher
- * (an event, an inbound webhook) and a reaction's `run_flow` effect (R3),
- * so a run a rule started is the same run an event started: same claim,
- * same caps, same executor, same governance.
+ * (an event, an inbound webhook), a reaction's `run_flow` effect (R3) and a
+ * cron tick (the slot that came due), so a run a rule or a clock started is
+ * the same run an event started: same claim, same caps, same executor, same
+ * governance.
  *
  * Moved out of the matcher (`automation-trigger-matcher.ts`) unchanged; the
  * matcher still decides WHICH automations fire and in which space, and names
@@ -32,6 +33,7 @@ import {
 import type { TransitionCause } from "@synap-core/types/lifecycle";
 import {
   nextRunCause,
+  rootRunCause,
   startAutomationRun,
   type AutomationStartSender,
 } from "./automation-start.js";
@@ -39,7 +41,10 @@ import { triggerIsUnverifiedSource } from "./observation-door.js";
 
 const logger = createLogger({ module: "automation-fire" });
 
-/** Claim namespace for exactly-once event→automation fire (D5). */
+/**
+ * Claim namespace for exactly-once event→automation fire (D5). A schedule
+ * slot claims here too (`schedule:<automationId>:<slotMs>`).
+ */
 export const AUTOMATION_EVENT_CLAIM_NAMESPACE = "automation-event";
 
 /**
@@ -110,8 +115,12 @@ async function isOverCausedRunRate(input: {
 export interface AutomationFire {
   boss: AutomationStartSender;
   automationId: string;
-  /** The space the run runs in (never null: the caller refuses that case). */
-  runWorkspaceId: string;
+  /**
+   * The space the run runs in. Null only for a pod-wide automation's cron
+   * tick (no event names a space); the matcher and `run_flow` refuse that
+   * case themselves.
+   */
+  runWorkspaceId: string | null;
   /** What `{{trigger.*}}` reads in the steps. */
   triggerPayload: Record<string, unknown>;
   runSubjectEntityId: string | undefined;
@@ -124,8 +133,8 @@ export interface AutomationFire {
    * The run is its next link (`nextRunCause`); a caused one takes P5.
    */
   cause: TransitionCause | null;
-  /** Who the run runs as (`automation_runs.triggered_by`). */
-  triggeredBy: string;
+  /** Who the run runs as (`automation_runs.triggered_by`; a tick: nobody). */
+  triggeredBy: string | null;
   /** The `events` row that fired it, when one did. */
   triggerEventId?: string;
   /**
@@ -134,6 +143,12 @@ export interface AutomationFire {
    * answer (see below).
    */
   durable?: boolean;
+  /**
+   * A cron tick, not something that happened in a chain: the run roots its
+   * own chain (`rootRunCause`), and if the job cannot be sent its claim is
+   * released so the next tick retries the slot.
+   */
+  tick?: boolean;
   /** The causal-chain producer (`ExecutionPayload.producerAgentUserId`). */
   producerAgentUserId: string | null;
   /** What the log names the fire by (the event type, the rule). */
@@ -305,25 +320,36 @@ export async function fireAutomationRun(
   // ── Enqueue execution, through the one starter ───────────────────────
   // The run is the next link of the event's chain: one deeper, same chain,
   // this automation added to the self-cycle list.
-  await startAutomationRun(f.boss, {
-    runId: run.id,
-    automationId,
-    workspaceId: runWorkspaceId,
-    cause: nextRunCause(
-      cause,
-      run.id,
+  try {
+    await startAutomationRun(f.boss, {
+      runId: run.id,
       automationId,
-      triggerIsUnverifiedSource(triggerPayload)
-    ),
-    // Provenance ride-along: NOT read by the depth/cycle guard, only carried
-    // so the playbook_run step can stamp it on the spawned session and
-    // back-stamp `events.session_id`. Omitted when there is no event row.
-    ...(triggerEventId ? { runContext: { triggerEventId } } : {}),
-    // Carry the causal-chain producer so the executor governs THEN-actions
-    // against the agent that fired this trigger (closing the confused-deputy
-    // hole). `null` for a run with no agent producer (manual/webhook/human).
-    producerAgentUserId: producerAgentUserId ?? null,
-  });
+      workspaceId: runWorkspaceId,
+      cause: f.tick
+        ? rootRunCause(run.id, automationId)
+        : nextRunCause(
+            cause,
+            run.id,
+            automationId,
+            triggerIsUnverifiedSource(triggerPayload)
+          ),
+      // Provenance ride-along: NOT read by the depth/cycle guard, only carried
+      // so the playbook_run step can stamp it on the spawned session and
+      // back-stamp `events.session_id`. Omitted when there is no event row.
+      ...(triggerEventId ? { runContext: { triggerEventId } } : {}),
+      // Carry the causal-chain producer so the executor governs THEN-actions
+      // against the agent that fired this trigger (closing the confused-deputy
+      // hole). `null` for a run with no agent producer (manual/webhook/human).
+      producerAgentUserId: producerAgentUserId ?? null,
+    });
+  } catch (err) {
+    if (f.tick) {
+      await db
+        .delete(automationClaims)
+        .where(eq(automationClaims.ownerRunId, run.id));
+    }
+    throw err;
+  }
 
   // Update automation stats. `runCount` is the executor's: it counts a run
   // once, when it ends (ticket 85133a81 — counting the dispatch too doubled
