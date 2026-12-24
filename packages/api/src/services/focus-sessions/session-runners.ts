@@ -170,7 +170,7 @@ import {
 } from "./run-fence.js";
 import {
   liftSessionBlocks,
-  oweSessionBlocked,
+  openSessionBlock,
   readOpenBlocks,
 } from "./session-blocks.js";
 
@@ -290,7 +290,7 @@ async function settleRunBlocks(
   const code = runReasonCode(p.run);
   const block = code ? blockOfCannotRun(code, "run_refused") : null;
   if (!block) return [];
-  const owed = await oweSessionBlocked(tx, {
+  const owed = await openSessionBlock(tx, {
     sessionId: p.sessionId,
     block,
     agentUserId: p.agentUserId,
@@ -380,7 +380,7 @@ export async function recordRunPassReason(
       }
       const block = blockOfCannotRun(p.code, "run_refused");
       const opened = block
-        ? await oweSessionBlocked(tx, {
+        ? await openSessionBlock(tx, {
             sessionId: p.sessionId,
             block,
             agentUserId: p.agentUserId ?? null,

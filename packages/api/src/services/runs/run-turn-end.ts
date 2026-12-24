@@ -136,7 +136,7 @@ import type { RunToolProfile } from "@synap/intelligence-client";
 import { aiWaitOf } from "../../utils/ai-failure.js";
 import { JUDGE_RETRY_AFTER_MS } from "../playbooks/stage-gate.js";
 import { applyRunCapture } from "./apply-run-capture.js";
-import { oweSessionBlocked } from "../focus-sessions/session-blocks.js";
+import { openSessionBlock } from "../focus-sessions/session-blocks.js";
 import {
   refusedRunWords,
   runRefusedPermissions,
@@ -1327,7 +1327,7 @@ async function holdRunOnAi(p: {
       });
       paused = rows.length > 0;
       if (!paused) return;
-      const blocked = await oweSessionBlocked(tx, {
+      const blocked = await openSessionBlock(tx, {
         sessionId: p.session.id,
         block: plan.block,
         agentUserId: null,

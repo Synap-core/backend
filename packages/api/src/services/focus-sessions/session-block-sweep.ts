@@ -39,7 +39,7 @@ import {
 import { lastAgentLinesOfSessions } from "../signals/open-question-sessions.js";
 import {
   liftSessionBlocks,
-  oweSessionBlocked,
+  openSessionBlock,
   readOpenBlocksOfWhats,
   type OpenSessionBlock,
 } from "./session-blocks.js";
@@ -150,7 +150,7 @@ async function raiseNeverStartedOf(userId: string, now: Date): Promise<number> {
     const line = lines.get(s.id);
     const from = line?.agentUserId ? names.get(line.agentUserId) : undefined;
     const fact = await db.transaction((tx) =>
-      oweSessionBlocked(tx, {
+      openSessionBlock(tx, {
         sessionId: s.id,
         agentUserId: s.agentUserId,
         onePerWhat: true,

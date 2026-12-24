@@ -21,7 +21,7 @@ import { resolveActionLabel } from "@synap-core/types/vocabulary";
 
 import {
   liftSessionBlocks,
-  oweSessionBlocked,
+  openSessionBlock,
 } from "../focus-sessions/session-blocks.js";
 import { isAdminFloorPermission } from "./decider.js";
 import {
@@ -31,7 +31,7 @@ import {
 
 export async function raiseAccessBlock(r: SessionRefusal): Promise<void> {
   const owed = await db.transaction((tx) =>
-    oweSessionBlocked(tx, {
+    openSessionBlock(tx, {
       sessionId: r.sessionId,
       agentUserId: r.agentUserId,
       block: {

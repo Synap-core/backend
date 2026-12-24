@@ -1666,7 +1666,8 @@ describe("a session refused access is blocked until the person decides", () => {
     await r.note();
     expect(await readOpenBlocks([r.sid])).toHaveLength(1);
 
-    await as(OWNER).requests.allow({ id: r.id });
+    // Its computer lacks the permission too: the Allow raises its limit.
+    await as(OWNER).requests.allow({ id: r.id, raiseComputer: true });
     const [fact] = await decidedFacts(r.id);
     expect(fact).toMatchObject({ status: "allowed", decidedByUserId: OWNER });
     await hear(fact!);

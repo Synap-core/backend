@@ -59,7 +59,7 @@ import { raiseAccessBlock } from "../../access-requests/access-block.js";
 import { listSessionsWaitingOnYouToRun } from "../../signals/permission-sessions.js";
 import { signalFromPermissionSession } from "../../signals/needs-you-union.js";
 import { sweepSessionBlocks } from "../session-block-sweep.js";
-import { oweSessionBlocked, readOpenBlocks } from "../session-blocks.js";
+import { openSessionBlock, readOpenBlocks } from "../session-blocks.js";
 import { stampSessionRunner } from "../session-runners.js";
 
 const OWNER = randomUUID();
@@ -277,7 +277,7 @@ describe("AI unavailable", () => {
       });
     await move("active", "paused");
     await (holder.db as ReturnType<typeof drizzle>).transaction((tx) =>
-      oweSessionBlocked(tx as never, {
+      openSessionBlock(tx as never, {
         sessionId: s.id,
         agentUserId: null,
         onePerWhat: true,

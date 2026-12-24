@@ -60,7 +60,7 @@ function blockKeyOf(block: SessionBlock, agentUserId: string | null): string {
  * `onePerWhat`: the session holds one open block of this `what`, whatever its
  * words (they may differ from one reading to the next).
  */
-export async function oweSessionBlocked(
+export async function openSessionBlock(
   tx: BlockTx,
   p: {
     sessionId: string;
