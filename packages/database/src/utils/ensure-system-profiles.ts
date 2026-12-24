@@ -3341,7 +3341,13 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
     // The start ran to its end: record the shape it ran (never lowered). A
     // start that threw, or whose lifecycle step failed, records nothing, so
     // the next one judges the same fields again.
-    if (!("error" in lifecycles) && !("error" in temporalRoles)) {
+    // A shape that could not be read stores nothing either: storing now would
+    // make the next start reject, for good, what this one never judged.
+    if (
+      shape.known &&
+      !("error" in lifecycles) &&
+      !("error" in temporalRoles)
+    ) {
       try {
         await storeBuiltinShape(db, BUILTIN_SHAPE);
       } catch {

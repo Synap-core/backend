@@ -215,19 +215,22 @@ describe("fields newer than v1.2.13 on a pod with no record of its fields", () =
     ]);
   }, 120_000);
 
-  it("a shape that cannot be read judges nothing and records nothing; the next start does", async () => {
+  it("a shape that cannot be read once judges nothing, records nothing and stores nothing; the next start brings the fields in", async () => {
     await makeOld({ proofBefore: [PROOF] });
-    await pglite.pg.exec("drop table pod_settings");
+    // Only the read fails (the table is intact), so the end of the start could
+    // store a shape: it must not.
+    const spy = vi.spyOn(db, "select").mockImplementationOnce(() => {
+      throw new Error("read failed");
+    });
     const r = await start();
+    spy.mockRestore();
     expect(await newOnes()).toEqual([]);
     expect(r.fieldsUnproven).toBeUndefined();
-    // The kind is not marked as judged: its record is still absent.
     expect(
       ((await decision()).uiHints as Record<string, unknown>).systemFieldsGiven
     ).toBeUndefined();
+    expect((await settings()).builtinShape.ordinal).toBeUndefined();
 
-    await pglite.pg.exec(ddlFor(schema.podSettings as any));
-    await setShape({ proofBefore: [PROOF] });
     await start();
     expect((await newOnes()).sort()).toEqual([
       "answerMessageId",
