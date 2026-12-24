@@ -95,8 +95,8 @@ async function readWaitingStates(
   // refusal stands.
   // Imported here: `standing.ts` reaches the routers, which import `trpc.ts`,
   // which imports this file (a static import is a cycle at load).
-  const { listSpacePackages } = await import("./standing.js");
-  const listed = await listSpacePackages();
+  const { listInstalledPackages } = await import("./standing.js");
+  const listed = await listInstalledPackages();
   // The space's own template, then each extension on it that is switched on.
   const slugs = [
     slug,
