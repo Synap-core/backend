@@ -109,6 +109,7 @@ function spaceTemplates(): string[] {
 describe("a template installed and left alone", () => {
   it("nothing of any template reads as removed or changed by the person", async () => {
     const claims: Record<string, unknown> = {};
+    const questions: Record<string, string[]> = {};
     const read: string[] = [];
     const slugs = spaceTemplates();
     for (const slug of slugs) {
@@ -152,12 +153,10 @@ describe("a template installed and left alone", () => {
         accepted: "update",
         dryRun: true,
       });
-      expect(
-        Object.keys(page.items.left).filter(
-          (k) => !/^(relation|state):/.test(k)
-        ),
-        slug
-      ).toEqual([]);
+      const asked = Object.keys(page.items.left).filter(
+        (k) => !/^(relation|state):/.test(k)
+      );
+      if (asked.length > 0) questions[slug] = asked;
       // Accepting the version it has puts nothing in twice.
       const shown = () =>
         q(
@@ -186,6 +185,7 @@ describe("a template installed and left alone", () => {
         };
     }
     expect(claims).toEqual({});
+    expect(questions).toEqual({});
     // Non-vacuity: nearly all were made, and the ones the first pods have.
     expect(read.length).toBeGreaterThanOrEqual(slugs.length - 2);
     expect(read).toEqual(
