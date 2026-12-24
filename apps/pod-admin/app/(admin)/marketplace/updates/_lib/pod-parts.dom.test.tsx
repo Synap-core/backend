@@ -98,7 +98,14 @@ describe("a pod admin's half", () => {
   it("a yes with nothing ticked says so, so that each box is a no", async () => {
     show([PART]);
     await press("Accept");
-    expect(h.sent).toEqual([{ id: "part-1", answer: "yes", acceptItems: [] }]);
+    expect(h.sent).toEqual([
+      {
+        id: "part-1",
+        answer: "yes",
+        acceptItems: [],
+        shownItems: ["c1", "c2"],
+      },
+    ]);
   });
 
   it("a yes takes the ticked boxes alone, and one unticked again is left", async () => {
@@ -108,7 +115,12 @@ describe("a pod admin's half", () => {
     act(() => boxes()[0]!.click());
     await press("Accept");
     expect(h.sent).toEqual([
-      { id: "part-1", answer: "yes", acceptItems: ["c2"] },
+      {
+        id: "part-1",
+        answer: "yes",
+        acceptItems: ["c2"],
+        shownItems: ["c1", "c2"],
+      },
     ]);
   });
 
@@ -116,7 +128,54 @@ describe("a pod admin's half", () => {
     show([PART]);
     act(() => boxes()[0]!.click());
     await press("Leave them out");
-    expect(h.sent).toEqual([{ id: "part-1", answer: "no" }]);
+    expect(h.sent).toEqual([
+      { id: "part-1", answer: "no", shownItems: ["c1", "c2"] },
+    ]);
+  });
+
+  const MANY = {
+    ...PART,
+    choices: Array.from({ length: 9 }, (_, i) => ({
+      ...PART.choices[0]!,
+      id: `m${i + 1}`,
+    })),
+  };
+
+  it("nine show four, and an answer says which were on the page", async () => {
+    show([MANY]);
+    expect(boxes()).toHaveLength(4);
+    act(() => boxes()[1]!.click());
+    await press("Accept");
+    await press("Leave them out");
+    const seen = ["m1", "m2", "m3", "m4"];
+    expect(h.sent).toEqual([
+      { id: "part-1", answer: "yes", acceptItems: ["m2"], shownItems: seen },
+      { id: "part-1", answer: "no", shownItems: seen },
+    ]);
+  });
+
+  it("shown all, a tick made before stays, and all nine are answered", async () => {
+    show([MANY]);
+    act(() => boxes()[0]!.click());
+    await press("Show all 9");
+    expect(boxes()).toHaveLength(9);
+    expect(box.textContent).not.toContain("Show all");
+    act(() => boxes()[8]!.click());
+    await press("Accept");
+    expect(h.sent).toEqual([
+      {
+        id: "part-1",
+        answer: "yes",
+        acceptItems: ["m1", "m9"],
+        shownItems: MANY.choices.map((c) => c.id),
+      },
+    ]);
+  });
+
+  it("four are all shown, with nothing to open", () => {
+    show([{ ...MANY, choices: MANY.choices.slice(0, 4) }]);
+    expect(boxes()).toHaveLength(4);
+    expect(box.textContent).not.toContain("Show all");
   });
 
   it("a part that changed starts again, unticked", () => {

@@ -5,12 +5,16 @@
  * answered here. It names what would be added and never the space, which the
  * admin is not in. "Accept" takes what nobody there touched, and what is
  * ticked of the rest: something its people removed or changed has its own box,
- * never ticked for the admin. Hidden when there is none (OMIT).
+ * never ticked for the admin. A long list is folded: what was not shown is sent
+ * as not shown, and is no answer. Hidden when there is none (OMIT).
  */
 
 import { Button } from "@heroui/react";
 import { useState } from "react";
-import type { PackageUpdatePart } from "@synap-core/types/package-updates";
+import type {
+  AnswerPackageUpdatePartInput,
+  PackageUpdatePart,
+} from "@synap-core/types/package-updates";
 import { useT } from "../../../../../lib/i18n/locale-provider";
 import { ChoiceBoxes } from "./choice-boxes";
 import { en, fr } from "./copy";
@@ -18,18 +22,18 @@ import { updateFailureOf } from "./updates-model";
 import { useAnswerPart } from "./use-package-updates";
 
 const CATALOGS = { en, fr };
+/** Boxes a part shows before "Show all". */
+const BOXES_SHOWN = 4;
 
 export function PodParts({ parts }: { parts: readonly PackageUpdatePart[] }) {
   const t = useT(CATALOGS);
   const answer = useAnswerPart();
   const [said, setSaid] = useState<string | null>(null);
 
-  async function onAnswer(id: string, acceptItems: string[] | null) {
+  async function onAnswer(input: AnswerPackageUpdatePartInput) {
     setSaid(null);
     try {
-      const r = await answer.mutateAsync(
-        acceptItems ? { id, answer: "yes", acceptItems } : { id, answer: "no" }
-      );
+      const r = await answer.mutateAsync(input);
       setSaid(
         r.outcome === "left-out"
           ? t("parts.leftOut")
@@ -85,11 +89,15 @@ function Part({
 }: {
   part: PackageUpdatePart;
   busy: boolean;
-  /** The ticked boxes with a yes; null = none of it. */
-  onAnswer: (id: string, acceptItems: string[] | null) => Promise<void>;
+  onAnswer: (input: AnswerPackageUpdatePartInput) => Promise<void>;
 }) {
   const t = useT(CATALOGS);
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
+  const choices = part.choices ?? [];
+  const [all, setAll] = useState(choices.length <= BOXES_SHOWN);
+  const shown = all ? choices : choices.slice(0, BOXES_SHOWN);
+  // Only what was on the page can be a no: the rest is still asked.
+  const shownItems = shown.map((c) => c.id);
   return (
     <li className="flex flex-wrap items-end justify-between gap-3 rounded-lg bg-foreground/[0.02] p-3 ring-1 ring-inset ring-foreground/10">
       <div className="flex min-w-0 flex-1 basis-60 flex-col gap-3">
@@ -102,7 +110,7 @@ function Part({
         )}
         <ChoiceBoxes
           title={t("parts.choices")}
-          choices={part.choices}
+          choices={shown}
           ticked={ticked}
           disabled={busy}
           onTick={(id, on) =>
@@ -114,6 +122,18 @@ function Part({
             })
           }
         />
+        {!all && (
+          <Button
+            size="sm"
+            variant="light"
+            radius="md"
+            className="w-fit"
+            isDisabled={busy}
+            onPress={() => setAll(true)}
+          >
+            {t("parts.showAll", { n: choices.length })}
+          </Button>
+        )}
       </div>
       <div className="flex items-center gap-2">
         <Button
@@ -121,7 +141,9 @@ function Part({
           variant="light"
           radius="md"
           isDisabled={busy}
-          onPress={() => void onAnswer(part.id, null)}
+          onPress={() =>
+            void onAnswer({ id: part.id, answer: "no", shownItems })
+          }
         >
           {t("parts.no")}
         </Button>
@@ -130,7 +152,14 @@ function Part({
           variant="flat"
           radius="md"
           isDisabled={busy}
-          onPress={() => void onAnswer(part.id, [...ticked])}
+          onPress={() =>
+            void onAnswer({
+              id: part.id,
+              answer: "yes",
+              acceptItems: [...ticked],
+              shownItems,
+            })
+          }
         >
           {t("parts.yes")}
         </Button>
