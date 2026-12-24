@@ -237,9 +237,11 @@ describe("a declared slot carries no receipt it did not earn", () => {
         "../routers/proposals/executors/focus-session.ts",
         // Keyed at birth (`stampSlotKeys`, A2) and filed through the question
         // door (`fileAskList`, A3) around the floor — the floor itself is what
-        // this asserts, so the wrappers are allowed, not required.
+        // this asserts, so the wrappers are allowed, not required. The door's
+        // "already there" list may be the track's param slots (they are the
+        // track's, never stamped as the proposing agent's asks).
         [
-          /expectedOutputs:\s*(?:stampSlotKeys\(\s*)?(?:fileAskList\(\s*\[\],\s*)?sanitizeDeclaredOutputs\(/,
+          /expectedOutputs:\s*(?:stampSlotKeys\(\s*)?(?:fileAskList\(\s*(?:\[\]|trackParamSlots),\s*)?sanitizeDeclaredOutputs\(/,
         ],
       ],
     ];

@@ -68,7 +68,7 @@ import { NotificationService } from "../../../notifications/NotificationService.
 import { updateExpectedOutputsLocked } from "../delegate-output.js";
 import { fileAskList } from "../file-ask-list.js";
 import { oweSlotsAsked } from "../slot-asked-event.js";
-import type { OwedEvent } from "@synap/events";
+import { dispatchOwed, type OwedEvent } from "@synap/events";
 import { reconcileOwedSince } from "../update-session.js";
 import { normalizeExpectedLabel } from "../expected-label.js";
 import { attestExpectedOutput } from "../satisfy-expected-output.js";
@@ -473,7 +473,7 @@ export async function escalateFailingCriteria(params: {
     // After any commit: the owed-slot door takes its own row lock.
     if (
       await fileCriterionSlot(
-        session.id,
+        session,
         criterion,
         criterionSlotWhy(criterion, spentBy)
       )
@@ -825,17 +825,33 @@ function criterionSlot(
 
 /** File the human-owned slot for a criterion's grade; idempotent by label. */
 async function fileCriterionSlot(
-  sessionId: string,
+  session: { id: string; userId: string },
   criterion: SessionCriterion,
   why: string
 ): Promise<boolean> {
   const wanted = normalizeExpectedLabel(criterionSlotLabel(criterion));
-  return updateExpectedOutputsLocked(sessionId, (current) => {
-    const next = withEscalationSlot(current, criterion, why, wanted);
-    return next === current
-      ? null
-      : fileAskList(current, next, { door: "criterion_escalation" });
-  });
+  let askedOwed: OwedEvent[] = [];
+  const filed = await updateExpectedOutputsLocked(
+    session.id,
+    (current) => {
+      const next = withEscalationSlot(current, criterion, why, wanted);
+      return next === current
+        ? null
+        : fileAskList(current, next, { door: "criterion_escalation" });
+    },
+    {
+      // The ask's fact, with the write: the room projector's card hangs off it.
+      owe: async (tx, slots) => {
+        askedOwed = await oweSlotsAsked(tx, {
+          userId: session.userId,
+          sessionId: session.id,
+          ...slots,
+        });
+      },
+    }
+  );
+  await dispatchOwed(askedOwed);
+  return filed;
 }
 
 /**

@@ -10,7 +10,8 @@ import { roomAskProjectorReactor } from "../services/focus-sessions/room-project
 type Query = <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
 
 export function roomProjectorInline(query: Query, handedOff: string[] = []) {
-  let after = 0;
+  // By id, not `seq`: the PGlite DDL has no serial, so `seq` reads null.
+  const delivered = new Set<string>();
   const run = async (
     subjectType: string,
     action: string,
@@ -23,15 +24,13 @@ export function roomProjectorInline(query: Query, handedOff: string[] = []) {
   };
   return async function deliver(): Promise<void> {
     const { rows } = await query<{
-      seq: number | string;
+      id: string;
       type: string;
       subject_key: string;
-    }>(
-      `select seq, type, subject_key from event_outbox where seq > $1 order by seq`,
-      [after]
-    );
+    }>(`select id, type, subject_key from event_outbox order by created_at`);
     for (const row of rows) {
-      after = Number(row.seq);
+      if (delivered.has(row.id)) continue;
+      delivered.add(row.id);
       const [subjectType, action] = row.type.split(".");
       const subjectId = row.subject_key.slice(row.subject_key.indexOf(":") + 1);
       await run(subjectType!, action!, subjectId, {});
