@@ -5,7 +5,7 @@
  * line of what it allows, and who holds it as an avatar stack. "Custom" is
  * the only tag: a built-in role is the default and draws nothing (mark the
  * exception, not the default). Never a strip of tiny bars: the levels are on
- * the role's page and in the Roles table.
+ * the role's page and in the Roles grid.
  */
 
 import Link from "next/link";

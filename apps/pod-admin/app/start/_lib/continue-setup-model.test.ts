@@ -27,28 +27,35 @@ const DEEP = "/settings/members";
 
 describe("continueSetupLine", () => {
   it("names each open step, its place and its own page", () => {
-    expect(STEPS_WITH_PAGE.length).toBe(5);
+    expect(STEPS_WITH_PAGE.length).toBe(6);
     expect(
       continueSetupLine({
         role: "admin",
         pathname: DEEP,
         read: { due: true, next: "start:intent" },
       })
-    ).toEqual({ step: "start:intent", n: 1, of: 5, href: "/start" });
+    ).toEqual({ step: "start:intent", n: 1, of: 6, href: "/start" });
     expect(
       continueSetupLine({
         role: "admin",
         pathname: DEEP,
         read: { due: true, next: "start:tools" },
       })
-    ).toEqual({ step: "start:tools", n: 2, of: 5, href: "/start/tools" });
+    ).toEqual({ step: "start:tools", n: 2, of: 6, href: "/start/tools" });
     expect(
       continueSetupLine({
         role: "admin",
         pathname: "/home",
         read: { due: true, next: "start:access" },
       })
-    ).toEqual({ step: "start:access", n: 5, of: 5, href: "/start/access" });
+    ).toEqual({ step: "start:access", n: 6, of: 6, href: "/start/access" });
+    expect(
+      continueSetupLine({
+        role: "admin",
+        pathname: "/home",
+        read: { due: true, next: "start:ai" },
+      })
+    ).toEqual({ step: "start:ai", n: 5, of: 6, href: "/start/ai" });
   });
 
   it("every step with a page gets a line that leads to that page (derived)", () => {

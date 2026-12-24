@@ -94,6 +94,10 @@ const READERS: Record<string, Reader> = {
     reads: 1,
     why: "what an extension brought, hidden or not",
   },
+  "packages/api/src/services/extensions/label-unlabelled.ts": {
+    reads: 2,
+    why: "whether an unlabelled one was made near an install, and the rows to label by id, hidden or not",
+  },
   "packages/api/src/services/extensions/switch.ts": {
     reads: 3,
     why: "the Home, the recorded views, and which ids still exist",
@@ -207,6 +211,10 @@ const READERS: Record<string, Reader> = {
   "packages/database/src/utils/reconcile-workspace-from-definition.ts": {
     reads: 3,
     why: "the template reconcile matches live views by name: a hidden one missed would be made a second time",
+  },
+  "packages/api/src/services/template-apply/template-item-moves.ts": {
+    reads: 2,
+    why: "which view another template takes over, and which one a template dropped: a hidden one is still that template's",
   },
   "packages/database/src/utils/template-names.ts": {
     reads: 2,

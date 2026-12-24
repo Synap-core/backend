@@ -855,6 +855,9 @@ const startPatchSchemas = {
   tools: z.object({}).strict(),
   projects: z.object({}).strict(),
   apps: z.object({}).strict(),
+  // Going past connect-your-AI records only that: an AI is connected through
+  // its own door (the agent grid), and a connected one marks the step itself.
+  ai: z.object({}).strict(),
   // Going past the secure-access step records only that: each way in was
   // added through its own door (passkeys, the authenticator app, codes).
   access: z.object({}).strict(),
@@ -865,6 +868,7 @@ const START_VALUE_KEY: Record<RecordableStep, string> = {
   tools: "tools",
   projects: "projects",
   apps: "apps",
+  ai: "ai",
   access: "access",
 };
 
@@ -1367,6 +1371,7 @@ export const onboardingRouter = router({
       // What the pod observed, so a step page can say "3 tools installed" or
       // show a failed read (null) as a failure, never as zero.
       facts: {
+        agentsConnected: facts.agentsConnected,
         toolsInstalled: facts.toolsInstalled,
         projectsCount: facts.projectsCount,
         waysIn: facts.waysIn,

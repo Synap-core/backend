@@ -26,6 +26,10 @@
  *     layering, never a destructive overwrite, never a second workspace.
  */
 
+import {
+  planItemMoves,
+  withoutItemsElsewhere,
+} from "./template-apply/template-item-moves.js";
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 import {
   db,
@@ -180,7 +184,9 @@ export function overlayDefinitionForIdentifiedBase(
  * Layer `definition` ADDITIVELY onto the base workspace. Throws
  * `ComposeBaseNotFoundError` / `ComposeOverlayError` (callers map to their own
  * status codes). An overlay that is switched OFF on this space is refused before
- * any write: the `ComposeOverlayError`'s cause is an `ExtensionOffError`.
+ * any write: the `ComposeOverlayError`'s cause is an `ExtensionOffError`. One
+ * switched off while it was being layered on ends the same way, with what was
+ * added put away.
  */
 export async function composeOntoBaseWorkspace(
   input: ComposeOntoBaseInput
@@ -211,6 +217,11 @@ export async function composeOntoBaseWorkspace(
   const overlaySlug = input.overlay?.slug ?? input.packageSlug;
   const recordPack = !!overlaySlug && overlaySlug !== baseIdentity;
 
+  // Composed before, at a version: this is an update, not a first install.
+  const landedBefore = stampIdentity
+    ? baseIdentity !== null && !!baseState?.version
+    : !!baseState?.packs?.some((p) => p.slug === overlaySlug && !!p.version);
+
   try {
     await assertWorkspaceWrite(db, userId, {
       workspaceId: baseWs.id,
@@ -221,15 +232,24 @@ export async function composeOntoBaseWorkspace(
       baseState?.packs?.some((p) => p.slug === overlaySlug && isPackOff(p))
     )
       throw new ExtensionOffError(overlaySlug!, baseWs.id);
+    // A view that still sits in another template waits for the person there.
+    const { moves } = await planItemMoves({
+      workspaceId: composeTargetWorkspaceId,
+      packageSlug: overlaySlug,
+      views: definition.views,
+    });
+    const applied = withoutItemsElsewhere(definition, moves);
     const report = await reconcileWorkspaceFromDefinition({
       validateFlow: unfilteredAiFanoutError,
       workspaceId: composeTargetWorkspaceId,
       userId,
       definition:
         baseIdentity !== null && !stampIdentity
-          ? overlayDefinitionForIdentifiedBase(definition)
-          : definition,
+          ? overlayDefinitionForIdentifiedBase(applied)
+          : applied,
+      movedViewsChecked: true,
       mergeCapabilities: true,
+      shareExisting: !landedBefore,
       ...(stampIdentity ? { packageSlug: input.packageSlug } : {}),
       installedByPackage: overlaySlug,
       stampNames: true,
@@ -246,7 +266,7 @@ export async function composeOntoBaseWorkspace(
       // in the transaction that records the pack.
       const handBack = async (record?: PackRecord) => {
         const { handBackToComposed } = await import("./extensions/switch.js");
-        await handBackToComposed({
+        return handBackToComposed({
           workspaceId: composeTargetWorkspaceId,
           slug: overlaySlug,
           userId,
@@ -254,8 +274,9 @@ export async function composeOntoBaseWorkspace(
           ...(record ? { record } : {}),
         });
       };
+      let recorded: TemplatePackEntry[] | undefined;
       if (anotherIsOff(baseState?.packs)) {
-        await handBack(
+        recorded = await handBack(
           records
             ? (packs) =>
                 withPack(packs, { slug: overlaySlug }, new Date().toISOString())
@@ -268,8 +289,27 @@ export async function composeOntoBaseWorkspace(
           { slug: overlaySlug },
           { userId }
         );
+        recorded = written?.packs;
         // One switched off while this compose was running.
-        if (anotherIsOff(written?.packs)) await handBack();
+        if (anotherIsOff(recorded)) recorded = await handBack();
+      }
+      // This one was: what was just added is put away with the rest of it, and
+      // the compose ends as one of an extension that is off, so its processes
+      // are not installed over the switch.
+      if (
+        records &&
+        recorded?.some((p) => p.slug === overlaySlug && isPackOff(p))
+      ) {
+        const { keepComposedOff } = await import("./extensions/switch.js");
+        if (
+          await keepComposedOff({
+            workspaceId: composeTargetWorkspaceId,
+            slug: overlaySlug,
+            userId,
+            definition,
+          })
+        )
+          throw new ExtensionOffError(overlaySlug, baseWs.id);
       }
     }
     // Seeds — adopt what the base already holds, create only what is missing.

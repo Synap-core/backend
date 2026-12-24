@@ -17,7 +17,8 @@
  *
  * NEGATIVE CONTROL: removing the `bodySha256` comparison in
  * routers/code-host-events.ts turns "a body that is not the signed one" red
- * (200 and a stored row).
+ * (200 and a stored row). Reading the body before `verifyCpJwtWithTrust`
+ * (as before finding E) turns the two "before one byte is read" tests red.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import crypto, { randomUUID } from "node:crypto";
@@ -572,6 +573,81 @@ describe("POST /api/code-host/events", () => {
     });
   });
 
+  describe("the body is read only after the token is good (security review 23 Dec, finding E)", () => {
+    /** A chunked body that counts the bytes anyone pulled from it. */
+    function countedBody(text: string) {
+      const bytes = new TextEncoder().encode(text);
+      const seen = { pulled: 0 };
+      let sent = false;
+      const stream = new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            if (sent) return controller.close();
+            sent = true;
+            seen.pulled += bytes.byteLength;
+            controller.enqueue(bytes);
+          },
+        },
+        { highWaterMark: 0 }
+      );
+      return { stream, seen };
+    }
+
+    const postStream = (stream: ReadableStream<Uint8Array>, token?: string) =>
+      codeHostEventsRouter.request("/events", {
+        method: "POST",
+        headers: {
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+          "content-type": "application/json",
+        },
+        body: stream,
+        duplex: "half",
+      } as RequestInit);
+
+    it("a token signed by another key is 401 before one byte is read", async () => {
+      const other = crypto.generateKeyPairSync("ec", {
+        namedCurve: "prime256v1",
+      });
+      const text = delivery();
+      const { stream, seen } = countedBody(text);
+      const res = await postStream(stream, sign(text, {}, other.privateKey));
+      expect(res.status).toBe(401);
+      expect(seen.pulled).toBe(0);
+      expect(await storedRows(deliveryId(text))).toEqual([]);
+    });
+
+    it("no token is 401 before one byte is read", async () => {
+      const { stream, seen } = countedBody(delivery());
+      const res = await postStream(stream);
+      expect(res.status).toBe(401);
+      expect(seen.pulled).toBe(0);
+    });
+
+    it("a good token and a chunked body is read and acted on", async () => {
+      const text = delivery({ payload: prPayload(131) });
+      const { stream, seen } = countedBody(text);
+      const res = await postStream(stream, sign(text));
+      expect(res.status).toBe(200);
+      expect(seen.pulled).toBeGreaterThan(0);
+      expect(await storedRows(deliveryId(text))).toHaveLength(1);
+    });
+
+    it("a good token with a body over 26 MB is 413 and stores nothing", async () => {
+      const text = delivery();
+      const chunk = new Uint8Array(1024 * 1024).fill(0x20);
+      let left = 27;
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (left-- <= 0) return controller.close();
+          controller.enqueue(chunk);
+        },
+      });
+      const res = await postStream(stream, sign(text));
+      expect(res.status).toBe(413);
+      expect(await storedRows(deliveryId(text))).toEqual([]);
+    });
+  });
+
   it("the same delivery id twice acts once", async () => {
     const body = delivery({ payload: prPayload(106) });
     const first = await post(body, sign(body));
@@ -718,41 +794,6 @@ describe("POST /api/code-host/events", () => {
           metadata: { deliveryFacts: DECLARED_FACTS },
         })
       ).rejects.toThrow(/only from an installed package/);
-    });
-  });
-
-  describe("the token is checked before the size limit", () => {
-    it("a bad token with a body over the limit is refused as unauthorised (not 413) and the body is never read", async () => {
-      const read = vi.spyOn(Request.prototype, "arrayBuffer");
-      try {
-        // Over the 26 MB limit.
-        const huge = "x".repeat(27 * 1024 * 1024);
-        const res = await post(huge, "not-a-token");
-        expect(res.status).toBe(401);
-        expect(read).not.toHaveBeenCalled();
-      } finally {
-        read.mockRestore();
-      }
-    });
-  });
-
-  describe("the token is checked before the body is read", () => {
-    it("a bad token is refused without buffering the body", async () => {
-      // The handler reads the exact bytes with `arrayBuffer` (after the
-      // size limit middleware): a refused token must never reach it.
-      const read = vi.spyOn(Request.prototype, "arrayBuffer");
-      try {
-        const body = delivery();
-        const res = await post(body, "not-a-token");
-        expect(res.status).toBe(401);
-        expect(read).not.toHaveBeenCalled();
-        // The control: a good token does read it.
-        const ok = delivery({ payload: prPayload(160) });
-        expect((await post(ok, sign(ok))).status).toBe(200);
-        expect(read).toHaveBeenCalled();
-      } finally {
-        read.mockRestore();
-      }
     });
   });
 });
