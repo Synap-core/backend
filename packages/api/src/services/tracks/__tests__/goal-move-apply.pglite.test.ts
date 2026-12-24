@@ -120,6 +120,7 @@ import {
   workerEnablementKey,
   workerSeedTemplate,
 } from "../../playbooks/playbook-activators.js";
+import { readReplayRows } from "../../rules/dry-run.js";
 import { RULE_CATEGORY } from "../../rules/index.js";
 import {
   GOAL_MOVE_CHANGED_ERROR,
@@ -564,6 +565,13 @@ describe("the move", () => {
       .from(schema.events)
       .where(eventVisibleWhere({ userId: U, roster: true }));
     expect(floored.map((e) => e.id)).not.toContain(kept!.id);
+    const replayed = await readReplayRows({
+      userId: U,
+      eventPattern: "track.*",
+      since: new Date(0),
+    });
+    expect(replayed.map((e) => e.id)).toContain(seen);
+    expect(replayed.map((e) => e.id)).not.toContain(kept!.id);
     expect(await log.findById(kept!.id)).toBeNull();
     expect(await log.findById(seen)).not.toBeNull();
   });
