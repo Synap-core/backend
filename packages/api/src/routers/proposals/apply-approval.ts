@@ -133,8 +133,10 @@ import { handOffBackgroundApproval } from "../../services/proposals/approval-run
 import { CAPABILITY_RUN_PROPOSAL_TYPE } from "../../services/proposals/proposal-class.js";
 import {
   buildMaterializedRecord,
+  failedPlanRecord,
   resumeStoppedOperations,
   stampMaterialized,
+  stampStoppedReceipt,
   stoppedRunRecordOf,
   type ReviewedPlan,
 } from "../../services/proposals/stamp-materialized.js";
@@ -1493,7 +1495,17 @@ async function applyProposalApprovalInner(
           input,
         });
       }
-      if (!(err instanceof CompositePlanApplyError)) throw err;
+      if (!(err instanceof CompositePlanApplyError)) {
+        // An import or a rebuild that stopped (or a twin to answer): the
+        // request stays undecided, and says how far this attempt got.
+        await stampStoppedReceipt({
+          proposalId: proposal.id,
+          err,
+          older: (payload as { materialized?: unknown }).materialized,
+          ...(reviewedPlan ? { reviewed: reviewedPlan } : {}),
+        });
+        throw err;
+      }
       // ALL-OR-NONE failed: every step that had applied was compensated. The
       // proposal is recorded APPROVAL_FAILED (the actionable queue — a retry is
       // allowed) with the per-step reasons and what compensation did, so the
@@ -1526,6 +1538,11 @@ async function applyProposalApprovalInner(
           rejectionReason: safePlanMessage,
           data: {
             ...((proposal.data as Record<string, unknown> | null) ?? {}),
+            materialized: failedPlanRecord(
+              err,
+              reconciledOperations,
+              (payload as { materialized?: unknown }).materialized
+            ),
             failure: failureRecord({ ...planMeta, errorId: planErrorId }),
             planFailure: {
               at: new Date().toISOString(),
@@ -2739,6 +2756,9 @@ async function applyProposalApprovalInner(
             agentUserId: proposal.agentUserId,
           })
         : undefined;
+      //
+      // No receipt here: a graph (the only payload with a plan of ops) returned
+      // or threw in the composite branch above and never reaches this dispatch.
       const nextData = failure
         ? {
             ...((proposal.data as Record<string, unknown> | null) ?? {}),

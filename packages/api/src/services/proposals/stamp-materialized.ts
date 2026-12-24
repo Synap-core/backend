@@ -40,6 +40,8 @@ import { opRef } from "@synap-core/types/proposals";
 import { readMaterializedOps } from "@synap-core/types/proposals/landed";
 import { createLogger } from "@synap-core/core";
 import {
+  CompositePlanApplyError,
+  readFailedPlanRun,
   readPartialMaterialization,
   type MaterializeResult,
   type PartialMaterialization,
@@ -207,7 +209,10 @@ export interface MaterializedReceiptEntry {
    * it failed (`failed`) or because of a step that did.
    */
   state: "landed" | "linked" | "skipped" | "not_run";
-  /** Always set for `skipped` and `not_run`; safe to show. */
+  /**
+   * Always set for `skipped` and `not_run`; on `landed`, only for a failed
+   * plan's row that could not be rolled back. Safe to show.
+   */
   reason?: string;
   /** Set on a `not_run` op that was tried and failed itself. */
   failed?: true;
@@ -1373,6 +1378,96 @@ export function buildStoppedRunRecord(
   };
 }
 
+/**
+ * The record of a connected PLAN that failed: the row's own record with the
+ * receipt, and no rows, because every step that had applied was rolled back.
+ * The step that failed says why; the others name it. A row compensation could
+ * NOT take back is still live, so its op reads `landed`, with that reason.
+ */
+export function failedPlanRecord(
+  err: CompositePlanApplyError,
+  operations: readonly { op: string }[],
+  older: unknown
+): CompleteMaterializedRecord {
+  const ops = operations as unknown as LooseOp[];
+  const keys = opKeys(ops);
+  const run = readFailedPlanRun(err);
+  const stayed = new Set(err.compensation.notCompensated.map((r) => r.id));
+  const byOp = run && stayed.size > 0 ? buildByOp(run.applied, keys) : {};
+  const failedAt = err.steps[0]?.opIndex ?? -1;
+  const failedOp = ops[failedAt];
+  const others = failedOp
+    ? `The plan applies as a whole, and "${opTitle(failedOp) ?? keys[failedAt]}" failed.`
+    : "The plan applies as a whole, and a step of it failed.";
+  return {
+    ...(older && typeof older === "object"
+      ? (older as CompleteMaterializedRecord)
+      : {}),
+    receipt: ops.map((op, opIndex): MaterializedReceiptEntry => {
+      const base = { key: keys[opIndex]!, opIndex, op: op.op };
+      if (opIndex === failedAt) {
+        return {
+          ...base,
+          state: "not_run",
+          reason: run?.shown ?? "This step failed.",
+          failed: true,
+        };
+      }
+      const row = byOp[base.key];
+      if (row && opRowIds(row).some((id) => stayed.has(id))) {
+        return {
+          ...base,
+          state: "landed",
+          reason: "The plan failed, and this could not be rolled back.",
+        };
+      }
+      return { ...base, state: "not_run", reason: others };
+    }),
+  };
+}
+
+/**
+ * Keep the receipt of a graph that stopped while its request stays UNDECIDED:
+ * an import or a rebuild whose op threw, a same-name twin the reviewer must
+ * answer. The door re-throws and the status does not move.
+ *
+ * ONLY the receipt, not the stopped-run record: `opCount` / `byOp` would make
+ * the next approval resume by id (`resumeStoppedOperations`), where these
+ * graphs resume by idempotency key, which is also what tells a file's sibling
+ * from a twin. Written into the row in place: a revision made while it ran is
+ * kept. Best-effort: it never replaces the error the caller is about to throw.
+ */
+export async function stampStoppedReceipt(args: {
+  proposalId: string;
+  err: unknown;
+  older: unknown;
+  reviewed?: ReviewedPlan;
+  database?: Pick<typeof db, "update">;
+}): Promise<void> {
+  try {
+    const meta = classifyThrownFailure(args.err);
+    const receipt = stoppedRunRecordOf(
+      args.err,
+      meta,
+      safeFailureSentence(args.err, meta),
+      args.older,
+      args.reviewed
+    )?.receipt;
+    if (!receipt) return;
+    await (args.database ?? db)
+      .update(proposals)
+      .set({
+        data: drizzleSql`COALESCE(${proposals.data}, '{}'::jsonb) || jsonb_build_object('materialized', COALESCE(${proposals.data} -> 'materialized', '{}'::jsonb) || jsonb_build_object('receipt', ${JSON.stringify(receipt)}::jsonb))`,
+      })
+      .where(eq(proposals.id, args.proposalId));
+  } catch (stampErr) {
+    logger.warn(
+      { err: stampErr, proposalId: args.proposalId },
+      "a stopped graph's receipt was not stored (the approval's own error is unchanged)"
+    );
+  }
+}
+
 /** One failed member's error, as its record entry carries it. */
 export interface MemberFailureReading {
   /** The SAFE, classified sentence. */
@@ -1419,7 +1514,8 @@ const SKIPPED_REASON_MAX = 300;
 /**
  * The stopped-run record a thrown materialization carries, merged over the
  * row's own record — or undefined when the throw carried no partial result
- * (a refusal before any op, a plan, a non-graph door).
+ * (a refusal before any op, a non-graph door). A failed plan kept no rows: its
+ * record is its receipt ({@link failedPlanRecord}).
  */
 export function stoppedRunRecordOf(
   err: unknown,
@@ -1429,7 +1525,15 @@ export function stoppedRunRecordOf(
   reviewed?: ReviewedPlan
 ): CompleteMaterializedRecord | undefined {
   const partial = readPartialMaterialization(err);
-  if (!partial) return undefined;
+  if (!partial) {
+    const plan =
+      err instanceof CompositePlanApplyError
+        ? readFailedPlanRun(err)?.applied.operations
+        : undefined;
+    return plan
+      ? failedPlanRecord(err as CompositePlanApplyError, plan, older)
+      : undefined;
+  }
   const record = buildStoppedRunRecord(
     partial,
     {

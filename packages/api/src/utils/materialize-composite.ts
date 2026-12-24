@@ -1204,9 +1204,12 @@ export interface MaterializeOptions {
 /** Internal: stops a plan at its first failed step (never escapes the materializer). */
 class PlanStepAbort extends Error {
   readonly failure: PlanStepFailure;
-  constructor(failure: PlanStepFailure) {
+  /** `failure.reason` as a person may read it (`shownReason`). */
+  readonly shown: string;
+  constructor(failure: PlanStepFailure, shown: string) {
     super(failure.reason);
     this.failure = failure;
+    this.shown = shown;
   }
 }
 
@@ -1258,6 +1261,27 @@ export function readPartialMaterialization(
   err: unknown
 ): PartialMaterialization | undefined {
   return err && typeof err === "object" ? PARTIAL_BY_ERROR.get(err) : undefined;
+}
+
+/**
+ * What a plan's failure needs for its receipt, carried beside the error like
+ * {@link PartialMaterialization}, but apart from it: a plan's rows were handed
+ * to compensation, so they must never be recorded as what stayed.
+ */
+export interface FailedPlanRun {
+  /** What had applied when the step failed (then rolled back). */
+  applied: MaterializeResult;
+  /** Why the step failed, SAFE to show. */
+  shown: string;
+}
+
+const FAILED_PLAN_BY_ERROR = new WeakMap<object, FailedPlanRun>();
+
+/** The run a failed plan's error carries, when the materializer threw it. */
+export function readFailedPlanRun(
+  err: CompositePlanApplyError
+): FailedPlanRun | undefined {
+  return FAILED_PLAN_BY_ERROR.get(err);
 }
 
 /** The ids a partial result names — what compensation must account for. */
@@ -1419,19 +1443,26 @@ export async function materializeCompositeGraph(
   // Outside a plan the op is left out and the run goes on: its reason is kept
   // for the receipt (ignored there when the op itself landed, e.g. an entity
   // whose facet did not attach).
-  const failPlanStep = (opIndex: number, err: unknown): void => {
+  const failPlanStep = (
+    opIndex: number,
+    err: unknown,
+    shown = shownReason(err)
+  ): void => {
     if (!planMode) {
-      leaveOut(opIndex, shownReason(err));
+      leaveOut(opIndex, shown);
       return;
     }
     const op = operations[opIndex];
     const ref = (op as { ref?: unknown } | undefined)?.ref;
-    throw new PlanStepAbort({
-      opIndex,
-      ...(typeof ref === "string" && ref ? { ref } : {}),
-      op: op?.op ?? "create_entity",
-      reason: errorReason(err),
-    });
+    throw new PlanStepAbort(
+      {
+        opIndex,
+        ...(typeof ref === "string" && ref ? { ref } : {}),
+        op: op?.op ?? "create_entity",
+        reason: errorReason(err),
+      },
+      shown
+    );
   };
 
   // Pass 1 — entities → ref→realId map. An op may LINK an existing entity
@@ -2597,9 +2628,12 @@ export async function materializeCompositeGraph(
           r.targetRef === failed.targetRef &&
           r.type === failed.type
       );
+      const failedAt = relationOpIndexes[at] ?? relationOpIndexes[0];
       failPlanStep(
-        relationOpIndexes[at] ?? relationOpIndexes[0],
-        failed.reason
+        failedAt,
+        failed.reason,
+        opNotes.find((n) => n.opIndex === failedAt)?.reason ??
+          "The connection could not be made."
       );
     }
 
@@ -3153,7 +3187,12 @@ export async function materializeCompositeGraph(
         })),
       };
     }
-    throw new CompositePlanApplyError([failure], compensation);
+    const planError = new CompositePlanApplyError([failure], compensation);
+    FAILED_PLAN_BY_ERROR.set(planError, {
+      applied,
+      shown: err instanceof PlanStepAbort ? err.shown : shownReason(err),
+    });
+    throw planError;
   }
 
   // Every remaining operation (config, plan, updates) has settled with the

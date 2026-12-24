@@ -1331,9 +1331,11 @@ export async function mergeProposalRevision(
 
     const { merged, revision } = computeRevisedEnvelope({
       proposalType: existing.proposalType,
-      envelope: reopening
-        ? withoutFailureRecord(existing.data)
-        : ((existing.data ?? {}) as Record<string, unknown>),
+      envelope: withoutReceipt(
+        reopening
+          ? withoutFailureRecord(existing.data)
+          : ((existing.data ?? {}) as Record<string, unknown>)
+      ),
       patch,
       summary: params.summary,
       reasoning: params.reasoning,
@@ -1539,6 +1541,28 @@ export function assertReopenable(data: unknown): void {
         "Part of this plan was applied and could not be undone, so it cannot be reopened. Withdraw it and file what is still missing as a new plan.",
     });
   }
+}
+
+/**
+ * The envelope without the last attempt's receipt: it names the OLD version's
+ * operations by index. What landed (`byOp`) stays: the next approval reads it.
+ */
+function withoutReceipt(
+  data: Record<string, unknown>
+): Record<string, unknown> {
+  const materialized = data.materialized;
+  if (
+    !materialized ||
+    typeof materialized !== "object" ||
+    !("receipt" in materialized)
+  ) {
+    return data;
+  }
+  const { receipt: _receipt, ...record } = materialized;
+  const { materialized: _materialized, ...rest } = data;
+  return Object.keys(record).length > 0
+    ? { ...rest, materialized: record }
+    : rest;
 }
 
 /**

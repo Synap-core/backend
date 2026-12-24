@@ -99,6 +99,45 @@ function apply(
   );
 }
 
+/** A connected plan whose session step is refused, after its project landed. */
+async function failedPlan(
+  notCompensated: Array<{ kind: string; id: string; reason: string }> = []
+): Promise<CompleteMaterializedRecord> {
+  const err = await materializeCompositeGraph(
+    [
+      { op: "create_project", ref: "p", name: "Launch" },
+      { op: "create_session", ref: "s0", goal: "Plan it" },
+      { op: "create_session", ref: "s1", goal: "Do it" },
+    ] as unknown as CompositeProposalOperation[],
+    {} as never,
+    {} as never,
+    undefined,
+    {
+      planCallers: {
+        projectCaller: {
+          create: async () => ({ id: "project-1", linked: false }),
+        },
+        sessionCaller: {
+          create: async () => {
+            throw databaseError();
+          },
+        },
+        compensate: async () => ({ undone: {}, notCompensated }),
+      },
+    } as never
+  ).then(
+    () => null,
+    (e: unknown) => e
+  );
+  // What `runMaterializationUnderReceipt` stores for an auto-applied plan.
+  return stoppedRunRecordOf(
+    err,
+    { errorClass: "unknown" } as never,
+    "It could not be filed.",
+    { entityIds: [] }
+  )!;
+}
+
 async function stoppedRecord(): Promise<CompleteMaterializedRecord> {
   const err = await apply(MIXED, { broken: true }).then(
     () => null,
@@ -378,5 +417,48 @@ describe("the apply receipt", () => {
     expect(JSON.stringify(record.receipt)).not.toMatch(
       /Failed query|select|secret/
     );
+  });
+
+  it("a connected plan that failed says no step applied, why, and names the one that failed", async () => {
+    const record = await failedPlan();
+    const others = 'The plan applies as a whole, and "Plan it" failed.';
+    expect(record.receipt).toEqual([
+      {
+        key: "p",
+        opIndex: 0,
+        op: "create_project",
+        state: "not_run",
+        reason: others,
+      },
+      {
+        key: "s0",
+        opIndex: 1,
+        op: "create_session",
+        state: "not_run",
+        reason: "Couldn't apply — an internal error occurred.",
+        failed: true,
+      },
+      {
+        key: "s1",
+        opIndex: 2,
+        op: "create_session",
+        state: "not_run",
+        reason: others,
+      },
+    ]);
+    // Its rows were rolled back: none is recorded as made.
+    expect(record.byOp).toBeUndefined();
+    expect(record.projectIds).toBeUndefined();
+  });
+
+  it("a failed plan's row that could not be rolled back is not called undone", async () => {
+    const record = await failedPlan([
+      { kind: "project", id: "project-1", reason: "edited since" },
+    ]);
+    expect(states(record)).toEqual([
+      ["p", "landed"],
+      ["s0", "not_run"],
+      ["s1", "not_run"],
+    ]);
   });
 });
