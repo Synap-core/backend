@@ -209,7 +209,7 @@ export async function projectRoomAsks(sessionId: string): Promise<void> {
         slotLabel: slot.label,
         slotRef,
         slotCopy: true,
-        idempotencyKey: `room-ask:${sessionId}:${key}:${slot.owedSince ?? ""}`,
+
       });
       continue;
     }
