@@ -173,6 +173,7 @@ export const NEEDS_YOU_DOOR_LABELS: Readonly<Record<NeedsYouDoor, string>> = {
   "invite:accept": resolveActionLabel("accept", "imperative"),
   "goals:convert": resolveActionLabel("review", "imperative"),
   "target:open": resolveActionLabel("open", "imperative"),
+  "decision:accept": resolveActionLabel("accept", "imperative"),
   "pod-admin:health": "Open Pod health",
   "connections:open": "Open connections",
   "capabilities:updates": "See updates",

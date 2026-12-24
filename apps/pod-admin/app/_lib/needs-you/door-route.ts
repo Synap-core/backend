@@ -73,6 +73,8 @@ const DOOR_ROUTES: Record<NeedsYouDoor, (c: DoorContext) => string | null> = {
   "goals:convert": (c) =>
     (c.entityId && objectPage("entity", c.entityId)) || navHref("entities"),
   "target:open": targetPage,
+  // The decision's own page, where Accept is.
+  "decision:accept": targetPage,
   "pod-admin:health": () => navHref("health"),
   "connections:open": () => navHref("sources"),
   "capabilities:updates": () => navHref("tools", { type: "capabilities" }),
