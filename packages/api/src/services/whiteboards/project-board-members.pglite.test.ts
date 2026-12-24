@@ -154,6 +154,7 @@ const OWNER = randomUUID(); // made the board
 const EDITOR = randomUUID(); // project editor
 const VIEWER = randomUUID(); // project viewer
 const OUTSIDER = randomUUID(); // in no project
+const ADMIN = randomUUID(); // project admin, never opened a board
 const PROJECT = randomUUID();
 // A second project of the same people: one scoped whiteboard per project.
 const SESSION_PROJECT = randomUUID();
@@ -220,7 +221,7 @@ beforeAll(async () => {
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
   for (const t of byName.values()) await h.client!.exec(pgliteTableDdl(t));
   await h.client!.exec(viewsScopedSurfaceIndexDdl());
-  for (const [i, id] of [OWNER, EDITOR, VIEWER, OUTSIDER].entries()) {
+  for (const [i, id] of [OWNER, EDITOR, VIEWER, OUTSIDER, ADMIN].entries()) {
     await q(
       `insert into users (id, email, user_type) values ($1, $2, 'human')`,
       [id, `p${i}@x.test`]
@@ -235,6 +236,7 @@ beforeAll(async () => {
       [OWNER, "owner"],
       [EDITOR, "editor"],
       [VIEWER, "viewer"],
+      [ADMIN, "admin"],
     ] as const) {
       await q(
         `insert into project_members (id, project_id, user_id, role) values ($1, $2, $3, $4)`,
@@ -324,6 +326,49 @@ describe("a project's own board", () => {
     await as(OWNER).update({ id: boardId, name: "Plan" });
     await as(OWNER).delete({ id: boardId });
     const left = await q(`select id from views where id = $1`, [boardId]);
+    expect(left.rows).toHaveLength(0);
+  });
+
+  // The rule's two disagreeing inputs (founder, 24 Dec 2026: the project's
+  // owner and admins delete its board): the editor who OPENED it (the row's
+  // owner, allowed under the old rule) is refused; an admin who never opened
+  // it (refused under the old rule, and by the repository's owner filter) is
+  // allowed.
+  it("the project's owner or an admin deletes it, not the editor who opened it", async () => {
+    const project = randomUUID();
+    await q(
+      `insert into projects (id, user_id, name) values ($1, $2, 'Spring')`,
+      [project, OWNER]
+    );
+    for (const [user, role] of [
+      [OWNER, "owner"],
+      [EDITOR, "editor"],
+      [ADMIN, "admin"],
+    ] as const) {
+      await q(
+        `insert into project_members (id, project_id, user_id, role) values ($1, $2, $3, $4)`,
+        [randomUUID(), project, user, role]
+      );
+    }
+    const opened = await resolveBoardOfPlace({
+      userId: EDITOR,
+      place: { kind: "project", projectId: project },
+    });
+    const id = opened.viewId!;
+    const owner = await q<{ user_id: string }>(
+      `select user_id from views where id = $1`,
+      [id]
+    );
+    expect(owner.rows[0]!.user_id).toBe(EDITOR);
+
+    await expect(as(EDITOR).delete({ id })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    await expect(as(VIEWER).delete({ id })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    await as(ADMIN).delete({ id });
+    const left = await q(`select id from views where id = $1`, [id]);
     expect(left.rows).toHaveLength(0);
   });
 

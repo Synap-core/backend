@@ -81,7 +81,11 @@ import {
   viewReadableWhere,
   exposedViewMemberWhere,
 } from "../utils/view-visibility.js";
-import { isProjectBoardEditor } from "../utils/project-board.js";
+import {
+  isProjectBoard,
+  isProjectBoardEditor,
+  isProjectBoardManager,
+} from "../utils/project-board.js";
 import { recordSessionArtifact } from "../services/focus-sessions/record-session-artifact.js";
 import { loadVisibleProject } from "../services/projects/load-visible-project.js";
 import {
@@ -2067,7 +2071,19 @@ export const viewsRouter = router({
       if (!view) {
         throw new TRPCError({ code: "NOT_FOUND", message: "View not found" });
       }
-      await assertViewAccess(view, ctx.userId, "write");
+      // A project's own board is deleted by the project's owner or an admin,
+      // whoever opened it (`utils/project-board.ts`); any other view by its
+      // write floor.
+      if (isProjectBoard(view)) {
+        if (!(await isProjectBoardManager(ctx.userId, view))) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Only the project's owner or an admin deletes its board",
+          });
+        }
+      } else {
+        await assertViewAccess(view, ctx.userId, "write");
+      }
 
       // Delete view via ViewRepository
       const dbInstance = await getDb();
@@ -2080,10 +2096,12 @@ export const viewsRouter = router({
       const echoes = holdEchoes(eventRepo);
       const fact = viewFactReceipt(ctx, view.workspaceId);
       const owed = await dbInstance.transaction(async (tx) => {
+        // The row's owner scopes the delete; the caller is the actor.
         await new ViewRepository(tx, echoes.repo).delete(
           input.id,
-          ctx.userId,
-          fact
+          view.userId,
+          fact,
+          ctx.userId
         );
         return oweEvent(tx, {
           ...owedOf(fact),
