@@ -279,6 +279,22 @@ describe("bindState flags a whiteboard room whose saved content failed to load",
     expect(doc.getMap(`tl_map_${BOARD}`).size).toBe(records);
   });
 
+  it("a legacy yjs: body with a list among its records: the records only", async () => {
+    const old = new Y.Doc();
+    const map = old.getMap(`tl_map_${BOARD}`);
+    map.set("elements", []);
+    map.set("shape:old", { typeName: "shape" });
+    mocks.download.mockResolvedValue(
+      Buffer.from(
+        `yjs:${Buffer.from(Y.encodeStateAsUpdate(old)).toString("base64")}`
+      )
+    );
+    const doc = roomDoc();
+    await server().persistence.bindState(ROOM, doc);
+    expect(whiteboardLoadFailed(doc)).toBe(false);
+    expect([...doc.getMap(`tl_map_${BOARD}`).keys()]).toEqual(["shape:old"]);
+  });
+
   it("CONTROL: a readable body loads its records and is not flagged", async () => {
     const doc = roomDoc();
     await server().persistence.bindState(ROOM, doc);
@@ -300,6 +316,65 @@ describe("bindState flags a whiteboard room whose saved content failed to load",
     expect(whiteboardLoadFailed(doc)).toBe(false);
     expect(doc.getMap(`tl_map_${BOARD}`).get("shape:old")).toBeTruthy();
     expect(roomMeta(doc).has(ROOM_META_KEYS.loadError)).toBe(false);
+  });
+});
+
+describe("a file that holds more than its records", () => {
+  const FILE = JSON.stringify({
+    store: { "shape:a": { typeName: "shape" }, elements: [{ id: "old" }] },
+  });
+  let files: Record<string, string>;
+  beforeEach(() => {
+    files = { [KEY]: FILE };
+    mocks.download.mockImplementation(async (key: string) => {
+      if (!(key in files)) throw NO_SUCH_KEY;
+      return Buffer.from(files[key]!);
+    });
+    mocks.upload.mockImplementation(async (key: string, body: Buffer) => {
+      files[key] = body.toString();
+      return { path: key };
+    });
+  });
+  const open = async () => {
+    const s = server();
+    const doc = roomDoc();
+    await s.persistence.bindState(ROOM, doc);
+    return { s, doc, map: doc.getMap(`tl_map_${BOARD}`) };
+  };
+
+  it("opens without the rest, says so by name, and writes nothing", async () => {
+    const said = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { s, doc, map } = await open();
+    expect(whiteboardLoadFailed(doc)).toBe(false);
+    expect([...map.keys()]).toEqual(["shape:a"]);
+    expect(said).toHaveBeenCalledWith(expect.stringContaining('["elements"]'));
+    said.mockRestore();
+    await s.persistence.writeState(ROOM, doc);
+    expect(files).toEqual({ [KEY]: FILE });
+  });
+
+  it("the first change keeps the file as it was, once", async () => {
+    const { s, doc } = await open();
+    Y.applyUpdate(doc, clientShape("shape:b"));
+    await s.persistence.writeState(ROOM, doc);
+    expect(files[`${KEY}.original`]).toBe(FILE);
+    expect(Object.keys(JSON.parse(files[KEY]!).store).sort()).toEqual([
+      "shape:a",
+      "shape:b",
+    ]);
+  });
+
+  it("the original cannot be kept: not saved, and tried again", async () => {
+    const { s, doc } = await open();
+    Y.applyUpdate(doc, clientShape("shape:b"));
+    const working = mocks.upload.getMockImplementation()!;
+    mocks.upload.mockRejectedValue(new Error("full"));
+    await s.persistence.writeState(ROOM, doc);
+    expect(files).toEqual({ [KEY]: FILE });
+    mocks.upload.mockImplementation(working);
+    await s.persistence.writeState(ROOM, doc);
+    expect(files[`${KEY}.original`]).toBe(FILE);
+    expect(files[KEY]).toContain("shape:b");
   });
 });
 
@@ -532,7 +607,28 @@ describe("closing a failed room never overwrites the last good backup", () => {
     expect(mocks.upload).toHaveBeenCalledTimes(1);
   });
 
+  it("saved, but the answer failed, then undone: the undo is saved too", async () => {
+    const s = server();
+    const doc = roomDoc();
+    await s.persistence.bindState(ROOM, doc);
+    draw(doc);
+    // The file is written; what comes after it fails.
+    mocks.updateSet.mockImplementationOnce(() => {
+      throw new Error("connection terminated");
+    });
+    await s.persistence.writeState(ROOM, doc);
+    doc.getMap(`tl_map_${BOARD}`).delete("shape:new");
+    await s.persistence.writeState(ROOM, doc);
+    const last = JSON.parse(String(mocks.upload.mock.calls.at(-1)![1]));
+    expect(mocks.upload).toHaveBeenCalledTimes(2);
+    expect(Object.keys(last.store)).toEqual(["shape:a"]);
+  });
+
   it.each([
+    [
+      "with its page and nothing on it",
+      '{"store":{"page:p":{"typeName":"page"},"document:document":{"typeName":"document"}}}',
+    ],
     ["with nothing on it", '{"store":{}}'],
     ["damaged", ""],
   ])("a file %s never replaces `.bak`", async (_n, after) => {

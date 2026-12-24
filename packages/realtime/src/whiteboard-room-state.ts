@@ -77,7 +77,7 @@ export function boardText(records: Y.Map<unknown>): string {
 }
 
 /** What the stored file holds, per room: as loaded, then as last saved. */
-const onDisk = new WeakMap<Y.Doc, { text: string; saved: boolean }>();
+const onDisk = new WeakMap<Y.Doc, { text: string | null; saved: boolean }>();
 
 /** Record what the file holds now; `saved`: this room wrote it. */
 export function noteBoardOnDisk(
@@ -86,6 +86,11 @@ export function noteBoardOnDisk(
   saved: boolean
 ): void {
   onDisk.set(doc, { text, saved });
+}
+
+/** A write is on its way: until it is known to be done, the file is unknown. */
+export function forgetBoardOnDisk(doc: Y.Doc): void {
+  onDisk.set(doc, { text: null, saved: hasSavedBoard(doc) });
 }
 
 /** Is `text` what the file already holds? Then there is nothing to save. */

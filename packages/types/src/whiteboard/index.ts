@@ -21,7 +21,7 @@
 
 export * from "./resources.js";
 export * from "./records.js";
-export { storedBoardRecords } from "./stored-body.js";
+export { readStoredBoardBody, type StoredBoardBody } from "./stored-body.js";
 export * from "./apply.js";
 export { indexAbove, isValidIndexKey } from "./fractional-index.js";
 export * from "./proposed-board.js";
