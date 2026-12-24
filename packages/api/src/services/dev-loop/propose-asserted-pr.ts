@@ -21,6 +21,7 @@
  */
 
 import { unverifiedFactHold } from "@synap/jobs/workers/hold-resume.js";
+import { automationsMovingOnFact } from "@synap/jobs/workers/move-named-on-fact.js";
 import { fenceUntrustedData } from "../agent-dispatch/binding-call.js";
 import {
   producerDataOf,
@@ -135,17 +136,30 @@ export async function proposeAssertedFact(
       }
     }
   }
-  // Would anything have acted? An open slot the sweep would move, or a hold,
-  // a Wait or a blocker the fact would settle.
+  // Would anything have acted? An open slot the sweep would move, a hold, a
+  // Wait or a blocker the fact would settle, or one of the person's
+  // automations that would move the records its text names (`move_named`
+  // moves nothing on an unverified fact; finding 56960c4a).
   const holdTarget = await unverifiedFactHold({
     userId,
     type: fact.type,
     data: fact.data,
   });
-  const wouldAct = slots.length > 0 || holdTarget !== null;
+  const automationNames = await automationsMovingOnFact({
+    userId,
+    eventType: fact.type,
+    data: fact.data,
+  });
+  const wouldAct =
+    slots.length > 0 || holdTarget !== null || automationNames.length > 0;
   if (!wouldAct) return outcomes;
 
-  const { says, settles, quoted } = sayings(kind, event, fact.data);
+  const said = sayings(kind, event, fact.data);
+  const { says, quoted } = said;
+  const settles =
+    automationNames.length > 0
+      ? `${said.settles}, and lets ${automationNames.map((n) => `"${n}"`).join(", ")} move the records it names`
+      : said.settles;
   const subjectRef = text(fact.data.subjectRef) ?? fact.eventId;
   const { proposalId } = await proposeAcceptFact({
     userId,

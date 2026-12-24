@@ -572,6 +572,7 @@ export {
   claimTransitionOutbox,
   settleTransitionOutbox,
   listDueTransitions,
+  listUndeliveredTransitionsOf,
   type ClaimedTransition,
 } from "./services/lifecycle/transition-outbox.js";
 export {
@@ -585,6 +586,7 @@ export {
   freshOwedRipensInMs,
   orderOwedEvents,
   listUndeliveredOwedOf,
+  undeliveredOwedData,
   pruneOwedEvents,
   countParkedEvents,
   summarizeParkedEventTypes,

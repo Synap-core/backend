@@ -2306,6 +2306,8 @@ export interface LandedNeedSignalInput {
   dueAt?: Date;
   /** A decision's: an open session waits on it. */
   holdsLiveWork?: true;
+  /** A decision's: what carries it out was seen (`decision-realised.ts`). */
+  realised?: true;
 }
 
 /**
@@ -2316,10 +2318,11 @@ const DECISION_DUE_NEAR_MS = windowMs("decisionTimeoutHorizon");
 
 /**
  * A proposed decision keeps a headline card of its own only when it is due
- * (past or near) or holds up live work (plan 54c5b2d0 §5, option C). Pure.
+ * (past or near), holds up live work (plan 54c5b2d0 §5, option C), or is ready
+ * to accept because what carries it out was seen. Pure.
  */
 function decisionNeedsItsCard(row: LandedNeedSignalInput, now: Date): boolean {
-  if (row.holdsLiveWork) return true;
+  if (row.holdsLiveWork || row.realised) return true;
   return (
     !!row.dueAt && row.dueAt.getTime() - now.getTime() <= DECISION_DUE_NEAR_MS
   );

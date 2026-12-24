@@ -53,6 +53,18 @@ describe("trackHistoryAct", () => {
     });
   });
 
+  it("a move to another project, and its undo: opens the goal, names no project", () => {
+    expect(trackHistoryAct(ev({ kind: "moved", undone: false }), ctx)).toEqual({
+      action: "move",
+      title: "to this project",
+      door: { kind: "track", id: "t1" },
+      outcome: "succeeded",
+    });
+    expect(
+      trackHistoryAct(ev({ kind: "moved", undone: true }), ctx)
+    ).toMatchObject({ action: "undo", title: "the move to another project" });
+  });
+
   it("an open ask WAITS on a person and opens its proposal, else the session it was filed in", () => {
     const a = trackHistoryAct(
       ev({

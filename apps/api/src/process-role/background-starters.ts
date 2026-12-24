@@ -436,6 +436,9 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // registry is process-global, and `emitSideEffects` already no-ops
       // when pg-boss is unavailable (LOCAL_MODE).
       api.registerPodWideProposalReactor();
+      // A proposal's decision, owed by its move: its bell rows are actioned
+      // and the channel it came from is told.
+      api.registerProposalSettleReactor();
       // Same seam for session dependencies: the close door emits
       // `focus_session.closed`, this reactor derives whether the last open
       // blocker just went away and files ONE `session.unblocked` notification.
