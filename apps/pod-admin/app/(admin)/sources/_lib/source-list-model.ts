@@ -177,7 +177,7 @@ export function buildServiceCards(input: {
       kinds: [...new Set(intakes.map((i) => i.type))],
       state: s.state,
       tone: TONE[s.state],
-      connectionCount: s.connections.length,
+      connectionCount: 1,
       workspaceIds,
       workspaceNames: workspaceIds
         .map((w) => input.spaceNames.get(w))
