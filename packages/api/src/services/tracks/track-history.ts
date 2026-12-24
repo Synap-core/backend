@@ -18,6 +18,7 @@
  *       `track.update.completed` events (every `project_tracks` write emits one
  *       carrying the row), read as a status sequence. A pause whose row holds
  *       `metadata.checkGate` is the check's hold, not a person's pause.
+ *   moved — the fact a move or its undo owes, which says only that.
  *   session_started, session_closed — the track's sessions, through THE
  *       session read rule and the ledger's population (`workAndTrackedRunsWhere`);
  *       the close carries the session's graded contract (`computeSessionVerdict`).
@@ -184,6 +185,8 @@ export async function readTrackHistory(
             currentStage: drizzleSql<
               string | null
             >`${ev.c.data}->>'currentStage'`,
+            // The move's own fact (`goal-move-apply.ts`): "here" or "back".
+            moved: drizzleSql<string | null>`${ev.c.data}->>'moved'`,
             checkGate: drizzleSql<unknown>`${ev.c.data}->'metadata'->'checkGate'`,
           })
           .from(ev.from)
@@ -238,8 +241,23 @@ export async function readTrackHistory(
   let prev: string | null = null;
   for (const r of receipts) {
     const status = r.status;
-    if (!status) continue;
     const at = iso(r.at)!;
+    if (r.moved === "here" || r.moved === "back") {
+      out.push({
+        event: {
+          id: `event:${r.id}`,
+          at,
+          stageKey: track.currentStage ?? null,
+          refs: {},
+          kind: "moved",
+          undone: r.moved === "back",
+        },
+        actorId: r.userId,
+        isAgent: false,
+      });
+      continue;
+    }
+    if (!status) continue;
     if (prev !== null && status !== prev) {
       const base = {
         id: `event:${r.id}`,

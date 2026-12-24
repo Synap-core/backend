@@ -28,7 +28,8 @@
  * looking — no identity, no judge verb), `projects.get` (the project's name),
  * `focusSessions.list({ trackId, nextMove })` (in `GoalWork`). Writes:
  * `tracks.acceptCriterion`, `tracks.setStatus` (with `expectedStatus`),
- * `tracks.reopen`. Editing the goal, staffing it and its loop are not on
+ * `tracks.reopen`; moving it to another project, and back (`goal-move/`), from
+ * ⋯. Editing the goal, staffing it and its loop are not on
  * this page. Its pillars and KPI sit among the header facts
  * (`goal-standing.tsx`, founder 9 Dec 2026). Under each open criterion of an
  * open goal: who works on it, or the playbook that can move it and Start
@@ -55,7 +56,7 @@ import {
 } from "@heroui/react";
 import { MoreHorizontal } from "lucide-react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   useCallback,
   useMemo,
@@ -124,7 +125,14 @@ import {
 } from "../../scope-home/scope-home";
 import { opensBesideOnClick } from "../../beside/beside-model";
 import { FrameOwnGoalProvider } from "../../lens/frame-own-goal";
-import { isGoalPage } from "../../lens/hrefs";
+import { isGoalPage, projectGoalHref } from "../../lens/hrefs";
+import { GOAL_MOVE_CATALOGS } from "../goal-move/copy";
+import { GoalMoveSheet } from "../goal-move/goal-move-sheet";
+import {
+  GoalMovedLines,
+  UndoGoalMoveSheet,
+  useUndoGoalMove,
+} from "../goal-move/goal-moved";
 import { SCOPE_HOME_CATALOGS } from "../../scope-home/copy";
 import type { HomeState } from "../../scope-home/model";
 import { GoalRollup, useGoalStanding } from "./goal-standing";
@@ -134,6 +142,9 @@ import { GoalGallery } from "./goal-gallery";
 import { GoalProgress } from "./goal-progress";
 import { GOAL_WORK_CATALOGS } from "./goal-work-copy";
 import type { ObjectFrame } from "./object-frame";
+
+/** `?moved=1`: the reader just moved it here. */
+const MOVED_PARAM = "moved";
 
 export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
   const router = useRouter();
@@ -154,9 +165,29 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
   const [declaring, setDeclaring] = useState(false);
   /** The criterion whose start form is open: the page keeps to that one job. */
   const [startingKey, setStartingKey] = useState<string | null>(null);
+  const [movingAway, setMovingAway] = useState(false);
+  const tMove = useT(GOAL_MOVE_CATALOGS);
+  const pathname = usePathname();
   useReauthOnUnauthorized(query.error);
 
   const goal = query.data;
+  const moveState = trpc.tracks.moveState.useQuery(
+    { id },
+    { enabled: Boolean(goal?.movedAt), retry: false }
+  );
+  /** It now sits in another project: read it, and its page, there. */
+  const landIn = (projectId: string, justMoved: boolean) => {
+    void utils.tracks.invalidate();
+    void utils.projects.invalidate();
+    const page = pathname?.startsWith("/projects/")
+      ? projectGoalHref(projectId, id)
+      : (pathname ?? "");
+    router.replace(justMoved ? `${page}?${MOVED_PARAM}=1` : page);
+  };
+  const undoMove = useUndoGoalMove({
+    goalId: id,
+    onUndone: (to) => landIn(to.id, false),
+  });
   const homeScope: HomeScope = {
     of: "track",
     id,
@@ -170,7 +201,8 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
   // one that can only fail (as `/open/project/<id>`).
   const canPickView = useConsoleRole() === "admin";
   const tabParam = frame.tabParam ?? OBJECT_TAB_PARAM;
-  const asked = useSearchParams()?.get(tabParam);
+  const searchParams = useSearchParams();
+  const asked = searchParams?.get(tabParam);
   const pushParams = usePushParams();
   const selectTab = useCallback(
     (tab: GoalTab) => pushParams((p) => p.set(tabParam, tab)),
@@ -381,6 +413,21 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
         ]
       : []),
     ...homeMenu,
+    {
+      key: "move-project",
+      label: tMove("move.menu"),
+      run: () => setMovingAway(true),
+    },
+    ...(moveState.data?.mayUndo
+      ? [
+          {
+            key: "undo-move",
+            label: tMove("undo.menu"),
+            disabled: undoMove.pending,
+            run: undoMove.start,
+          },
+        ]
+      : []),
     { key: "copy", label: t("goal.menu.copy"), run: () => void copySummary() },
   ];
 
@@ -663,6 +710,17 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
         ),
         children: (
           <div className="flex flex-col gap-6">
+            {moveState.data && (
+              <GoalMovedLines
+                goalId={id}
+                projectName={projectName}
+                justMoved={searchParams?.get(MOVED_PARAM) === "1"}
+                mayUndo={moveState.data.mayUndo}
+                pausedWorkers={moveState.data.pausedWorkers}
+                undo={undoMove}
+                onRetried={() => moveState.refetch()}
+              />
+            )}
             {tabStrip}
             {shown === "home" && !project.isLoading ? (
               <GoalHome
@@ -694,6 +752,18 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
         scope={homeScope}
         control={homeControl}
         canPickView={canPickView}
+      />
+      {movingAway && (
+        <GoalMoveSheet
+          goal={goal}
+          onClose={() => setMovingAway(false)}
+          onMoved={(to) => landIn(to.id, true)}
+        />
+      )}
+      <UndoGoalMoveSheet
+        undo={undoMove}
+        goalName={goal.name}
+        projectName={projectName}
       />
       {view.declare && (
         <DeclareDone

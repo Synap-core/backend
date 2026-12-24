@@ -113,6 +113,7 @@ import { registerTrackExecutors } from "../../../routers/proposals/executors/tra
 import { enrichProposalsForDisplay } from "../../../routers/proposals/display.js";
 import { mergeProposalRevision } from "../../proposals/proposals-service.js";
 import { enableWorker } from "../../playbooks/workers.js";
+import { projectsRouter } from "../../../routers/projects.js";
 import { tracksRouter } from "../../../routers/tracks.js";
 import {
   workerEnablementKey,
@@ -512,6 +513,68 @@ describe("the move", () => {
     await expect(go()).resolves.toMatchObject({ status: "moved" });
   });
 
+  it("neither project's readers learn the other from the rows", async () => {
+    const root = await goal("Quiet");
+    await move(root);
+    const [row] = await q<{ body: string }>(
+      `select metadata::text as body from project_tracks where id = $1`,
+      [root]
+    );
+    expect(row!.body).not.toContain(FROM);
+    const [left] = await q<{ body: string }>(
+      `select metadata::text as body from projects where id = $1`,
+      [FROM]
+    );
+    expect(left!.body).toContain(root);
+    expect(left!.body).not.toContain(TO);
+    // The page is told that it moved, and who may take it back.
+    expect((await caller().get({ id: root })).movedAt).toEqual(
+      expect.any(String)
+    );
+    expect(await caller().moveState({ id: root })).toEqual({
+      mayUndo: true,
+      pausedWorkers: [],
+    });
+    expect(await caller(NEW_ONLY).moveState({ id: root })).toMatchObject({
+      mayUndo: false,
+    });
+    await undo(root);
+    expect(await caller().moveState({ id: root })).toMatchObject({
+      mayUndo: false,
+    });
+  });
+
+  it("a second move leaves only its own trace", async () => {
+    const root = await goal("Twice");
+    await move(root);
+    const THIRD = await project("Third place", OLD_SPACE);
+    await move(root, caller(), THIRD);
+    const left = async (id: string) =>
+      (
+        await q<{ body: string | null }>(
+          `select metadata::text as body from projects where id = $1`,
+          [id]
+        )
+      )[0]!.body ?? "";
+    expect(await left(FROM)).not.toContain(root);
+    expect(await left(TO)).toContain(root);
+    expect((await caller().undoMovePreview({ id: root })).to.id).toBe(TO);
+  });
+
+  it("the projects to choose from are those the person can edit", async () => {
+    const list = async (userId: string) =>
+      (
+        await projectsRouter
+          .createCaller({ authenticated: true, userId } as never)
+          .list({ editable: true, limit: 100 })
+      ).items.map((p) => p.id);
+    expect(await list(U)).toEqual(expect.arrayContaining([FROM, TO]));
+    // V sees the new one and may not edit it.
+    const theirs = await list(V);
+    expect(theirs).toContain(FROM);
+    expect(theirs).not.toContain(TO);
+  });
+
   it("a room it borrowed stays with whoever it is about", async () => {
     const root = await goal("Borrows");
     const host = await session(await goal("Host"));
@@ -645,6 +708,18 @@ describe("an agent's move", () => {
     );
     expect(JSON.stringify(theirs)).not.toContain(TO);
     expect(JSON.stringify(theirs)).not.toContain("Synap: whiteboard");
+    // The full preview, for who may do it; the same as the move's own.
+    expect(await caller().requestedMove({ proposalId: id })).toMatchObject({
+      asAsked: true,
+      preview: { to: { name: "Synap: whiteboard" }, sessions: { total: 2 } },
+    });
+    await expect(
+      caller(OLD_ONLY).requestedMove({ proposalId: id })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await session(w.root);
+    expect(await caller().requestedMove({ proposalId: id })).toMatchObject({
+      asAsked: false,
+    });
 
     // An edit of what they read keeps the move as it was asked.
     await mergeProposalRevision({
@@ -880,6 +955,9 @@ describe("the workers", () => {
     expect(await caller().undoMovePreview({ id: root })).toMatchObject({
       pausedWorkers: 1,
     });
+    expect((await caller().moveState({ id: root })).pausedWorkers).toEqual([
+      "Weekly",
+    ]);
 
     expect(await caller().rebuildWorkers({ id: root })).toMatchObject({
       pausedWorkers: [{ name: "Weekly" }],

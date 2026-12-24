@@ -52,7 +52,9 @@ import { readTrackHistory } from "../services/tracks/track-history.js";
 import { previewGoalMove } from "../services/tracks/goal-move.js";
 import {
   moveGoal,
+  previewRequestedMove,
   previewUndoGoalMove,
+  readGoalMoveState,
   rebuildWorkersOf,
   undoGoalMove,
 } from "../services/tracks/goal-move-apply.js";
@@ -320,6 +322,24 @@ export const tracksRouter = router({
         toProjectId: input.toProjectId,
         fingerprint: input.fingerprint,
         actor: actorOf(ctx, input.reasoning),
+        keyWorkspaceId: ctx.keyWorkspaceId,
+      })
+    ),
+
+  /** Whether the reader may undo the last move, and what it left paused. */
+  moveState: podProcedure
+    .input(z.object({ id: z.string().uuid() }))
+    .query(({ ctx, input }) =>
+      readGoalMoveState({ trackId: input.id, actor: actorOf(ctx) })
+    ),
+
+  /** What a yes to an agent's request to move a goal would do, as things are. */
+  requestedMove: podProcedure
+    .input(z.object({ proposalId: z.string().uuid() }))
+    .query(({ ctx, input }) =>
+      previewRequestedMove({
+        proposalId: input.proposalId,
+        actor: actorOf(ctx),
         keyWorkspaceId: ctx.keyWorkspaceId,
       })
     ),

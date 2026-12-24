@@ -173,6 +173,34 @@ export async function mayEditProject(
   }
 }
 
+/** Those of these projects this person can edit: {@link mayEditProject}'s rule. */
+export async function editableProjects<
+  R extends { workspaceId: string | null; userId: string },
+>(rows: R[], userId: string): Promise<R[]> {
+  const verdicts = new Map<string, boolean>();
+  const out: R[] = [];
+  for (const row of rows) {
+    // One read per space; a project in none is its owner's.
+    const key = row.workspaceId ?? `owner:${row.userId}`;
+    if (!verdicts.has(key)) {
+      const ok = await assertWorkspaceWrite(db, userId, {
+        workspaceId: row.workspaceId,
+        ownerId: row.userId,
+      }).then(
+        () => true,
+        (err: unknown) => {
+          if (err instanceof TRPCError && err.code === "FORBIDDEN")
+            return false;
+          throw err;
+        }
+      );
+      verdicts.set(key, ok);
+    }
+    if (verdicts.get(key)) out.push(row);
+  }
+  return out;
+}
+
 /** The live parent edges (`up`) or sub-project edges (`down`) of these projects. */
 function edgesOf(reader: Reader, ids: string[], way: "up" | "down") {
   return reader

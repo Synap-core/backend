@@ -48,6 +48,7 @@ import { readAdminProjectList } from "../services/projects/admin-list.js";
 import { updateProjectGoverned } from "../services/projects/update-project.js";
 import { deleteProjectGoverned } from "../services/projects/delete-project.js";
 import {
+  editableProjects,
   familyFields,
   readProjectFamilies,
 } from "../services/projects/project-parent.js";
@@ -145,6 +146,11 @@ export const projectsRouter = router({
       paginatedInput
         .extend({
           status: z.enum(["active", "archived", "completed"]).optional(),
+          /**
+           * Only the projects the caller can edit (a picker of where to put
+           * something). Filtered within each page: one may come back shorter.
+           */
+          editable: z.literal(true).optional(),
         })
         .optional()
     )
@@ -179,10 +185,13 @@ export const projectsRouter = router({
         .limit(limit + 1)
         .offset(offset);
 
-      const { items, pagination } = buildPaginatedResponse(results, {
+      const { items: page, pagination } = buildPaginatedResponse(results, {
         limit,
         offset,
       });
+      const items = input?.editable
+        ? await editableProjects(page, ctx.userId)
+        : page;
 
       // The subject rides along on the LIST, not on a per-row follow-up: the
       // list's own headings and row titles are derived from it, so fetching it
