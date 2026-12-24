@@ -147,6 +147,11 @@ import {
   skipOwnSpaceUpdate,
 } from "./owner-update.js";
 import { answerAdminPart } from "./admin-part.js";
+import {
+  assertItemChoices,
+  ownItems,
+  readSpaceTemplateItems,
+} from "../template-apply/template-items.js";
 import { listPackageUpdates } from "./plan.js";
 import { syncSpaceUpdateNotices } from "./space-update-notices.js";
 import { listSpacePackages } from "./standing.js";
@@ -259,7 +264,7 @@ beforeEach(async () => {
         JSON.stringify({
           packageSlug: slug,
           template: { slug, version: "h-1", state: "active" },
-          // What it was given is known: what the template adds is new here.
+          // What the template gave it: anything else it brings is new here.
           templateGiven: { [slug]: { given: { "kind:deal": "" }, unsure: [] } },
         }),
       ]
@@ -548,6 +553,128 @@ describe("the owner of a space accepts its update", () => {
     expect(await everySpaces()).toEqual(before);
     // No copy of it in this space alone either.
     expect((await mine()).fields).toEqual(["budget"]);
+  });
+
+  it("of every kind of choice, only those known to stay in the space are its owner's", async () => {
+    const theirs = randomUUID();
+    const own = randomUUID();
+    for (const [id, slug, scope, entityScope] of [
+      [theirs, "lead", "shared", "pod"],
+      [own, "note-card", "workspace", "workspace"],
+    ])
+      await q(
+        `insert into profiles (id, slug, display_name, scope, workspace_id, profile_kind, entity_scope, is_active, ui_hints) values ($1,$2,$2,$3,$4,'role',$5,true,'{}'::jsonb)`,
+        [id, slug, scope, MINE, entityScope]
+      );
+    const name = (what: string, rowId = randomUUID()) => ({
+      id: `name:${what}:${rowId}`,
+      what,
+      rowId,
+      from: "Old",
+      to: "New",
+      outcome: "offered",
+      suggested: true,
+    });
+    const real = await readSpaceTemplateItems("crm", MINE, ANN);
+    const all = {
+      ...real.items,
+      names: [
+        name("space"),
+        name("view"),
+        name("playbook"),
+        name("kind", own),
+        name("kind", theirs),
+        name("a new sort of name"),
+      ],
+      removed: [
+        { id: "removed:playbook:1", name: "Old review", state: "offer" },
+      ],
+      // A list this code does not know yet.
+      reach: [
+        {
+          id: "reach:1",
+          label: 'Skill "Send" can be used by everyone on the pod',
+        },
+      ],
+    } as unknown as typeof real.items;
+    // Each list there is today is decided on, and none is left to a default.
+    expect(Object.keys(real.items).sort()).toEqual([
+      "doubles",
+      "moves",
+      "names",
+      "removed",
+      "settled",
+      "unread",
+    ]);
+    const split = await ownItems(all, MINE);
+    expect(split.items.names.map((n) => n.what)).toEqual([
+      "space",
+      "view",
+      "playbook",
+      "kind",
+    ]);
+    expect(split.items.names[3]!.rowId).toBe(own);
+    expect(split.items.removed).toHaveLength(1);
+    expect(split.items).toMatchObject({ reach: [] });
+    expect(split.shared.names.map((n) => n.what)).toEqual([
+      "kind",
+      "a new sort of name",
+    ]);
+    expect(split.shared.removed).toEqual([]);
+    expect(split.forAdmin).toEqual([
+      'Kind "Old" becomes "New"',
+      'Kind "Old" becomes "New"',
+      'Skill "Send" can be used by everyone on the pod',
+    ]);
+    // What the owner is not offered, the server refuses from them.
+    for (const id of [
+      `name:kind:${theirs}`,
+      split.shared.names[1]!.id,
+      "reach:1",
+    ])
+      expect(() =>
+        assertItemChoices([id], [{ workspaceId: MINE, items: split.items }])
+      ).toThrow(/can no longer be made/);
+  });
+
+  it("a choice that is an admin's, sent by the owner all the same: refused, and nothing is written", async () => {
+    const offer = randomUUID();
+    await q(
+      `insert into profiles (id, slug, display_name, scope, workspace_id, profile_kind, entity_scope, is_active, ui_hints) values ($1,'offer','Offer','shared',$2,'kind','pod',true,'{}'::jsonb)`,
+      [offer, MINE]
+    );
+    await q(
+      `insert into space_access (object_type, object_id, workspace_id) values ('profile',$1,$2)`,
+      [offer, MINE]
+    );
+    publish({
+      ...IN_THE_SPACE,
+      profiles: [
+        ...IN_THE_SPACE.profiles,
+        {
+          slug: "offer",
+          displayName: "Proposal",
+          formerNames: ["Offer"],
+          scope: "shared",
+          properties: [],
+        },
+      ],
+    });
+    const { items } = await readSpaceTemplateItems("crm", MINE, ANN);
+    const [rename] = items.names.filter((n) => n.rowId === offer);
+    const plan = await getOwnSpaceUpdatePlan(as(ANN), at);
+    expect(plan.forAdmin).toContain('Kind "Offer" becomes "Proposal"');
+    expect(JSON.stringify(plan.spaces)).not.toContain(rename!.id);
+    const before = await everySpaces();
+    await expect(
+      applyOwnSpaceUpdate(as(ANN), {
+        ...at,
+        expectedVersion: "h-2",
+        acceptItems: [rename!.id],
+      })
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(await everySpaces()).toEqual(before);
+    expect((await mine()).fields).toEqual([]);
   });
 
   it("their notice is settled, even while a part waits for a pod admin", async () => {

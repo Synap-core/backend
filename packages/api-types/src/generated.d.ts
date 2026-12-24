@@ -17378,10 +17378,11 @@ export interface PackageUpdatePart {
 }
 /**
  * `added` with the owner's half done; `agreed`, it comes with the owner's own
- * yes; `already`, another admin answered first; `unfinished`, still offered.
+ * yes; `already`, another admin answered first and it is done;
+ * `already-waits`, they did and the owner's part still waits; `unfinished`, still offered.
  */
 export interface PackageUpdatePartResult {
-	outcome: "added" | "agreed" | "already" | "left-out" | "unfinished";
+	outcome: "added" | "agreed" | "already" | "already-waits" | "left-out" | "unfinished";
 	warning?: string;
 }
 export interface PackageUpdateList {
@@ -17616,6 +17617,8 @@ export interface PackageUpdatePlan {
 		admin?: "no" | "yes";
 		owner?: "yes";
 	};
+	/** With `forAdmin`: why an update both answered did not finish. */
+	unfinished?: string;
 	/**
 	 * The choice the pod recommends per `both` field, keyed `<rowId>:<field>`:
 	 * `catalog` when the pod's edit is already inside the catalog's text,
