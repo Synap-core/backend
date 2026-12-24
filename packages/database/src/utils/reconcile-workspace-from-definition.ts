@@ -72,9 +72,10 @@ import { WorkspaceRepository } from "../repositories/workspace-repository.js";
 import {
   ProfileRepository,
   declaredProfilePresentation,
+  setProfileDescription,
   setProfilePresentation,
 } from "../repositories/profile-repository.js";
-import { ProfileScope, profiles, type Profile } from "../schema/profiles.js";
+import { ProfileScope, type Profile } from "../schema/profiles.js";
 import { resolveProfileForApply } from "./resolve-profile-for-apply.js";
 import { ownerAndActor } from "./owner-person.js";
 import { normalizeProfileScope } from "./normalize-profile-scope.js";
@@ -1463,13 +1464,7 @@ export async function reconcileWorkspaceFromDefinition(
         ) &&
         !dryRun
       )
-        await dbConn
-          .update(profiles)
-          .set({
-            uiHints: drizzleSql`coalesce(${profiles.uiHints}, '{}'::jsonb) || jsonb_build_object('description', ${resolvedDescription}::text)`,
-            updatedAt: new Date(),
-          })
-          .where(eq(profiles.id, resolved.id));
+        await setProfileDescription(dbConn, resolved.id, resolvedDescription);
     }
 
     // Property-defs. Reused profile → add as WORKSPACE OVERLAY; freshly created
