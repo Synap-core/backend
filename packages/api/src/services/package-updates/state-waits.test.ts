@@ -21,7 +21,7 @@ const h = vi.hoisted(() => ({
   /** What the update page lists for the spaces. */
   packages: [] as unknown[],
   /** The page's merged list (what the lookup must NOT read). */
-  merged: [] as unknown[],
+  merged: null as unknown[] | null,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -56,7 +56,7 @@ vi.mock("./standing.js", () => ({
   listSpacePackages: async () => h.packages,
   // The page's list merges spaces by template: one entry says "an update waits"
   // for every space of the template as soon as ONE of them has it.
-  listInstalledPackages: async () => h.merged,
+  listInstalledPackages: async () => h.merged ?? h.packages,
 }));
 vi.mock("../template-apply/template-items.js", () => ({
   templateLayersFor: async () => ({ layerOne: {}, layerTwo: {} }),
@@ -95,7 +95,7 @@ beforeEach(() => {
   h.writes = true;
   h.waits = undefined;
   h.state = { slug: "crm" };
-  h.merged = [];
+  h.merged = null;
   h.packages = [
     {
       kind: "workspace",

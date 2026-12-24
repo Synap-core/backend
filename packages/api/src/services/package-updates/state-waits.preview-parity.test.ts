@@ -44,16 +44,17 @@ vi.mock("@synap/database", async (importOriginal) => ({
   withoutAutomationsOn: (automations: unknown) => ({ kept: automations }),
   nextWorkspaceCapabilities: () => null,
 }));
-vi.mock("./standing.js", () => ({
-  listSpacePackages: async () => [
+vi.mock("./standing.js", () => {
+  const list = async () => [
     {
       kind: "workspace",
       slug: "crm",
       hasUpdate: true,
       workspaceIds: ["0bbbbbbb-0000-4000-8000-0000000000aa"],
     },
-  ],
-}));
+  ];
+  return { listSpacePackages: list, listInstalledPackages: list };
+});
 vi.mock("../template-apply/template-items.js", () => ({
   templateLayersFor: async () => ({
     overlay: false,

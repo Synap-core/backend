@@ -66,16 +66,17 @@ vi.mock("../../../services/package-updates/space-writers.js", () => ({
   spacesWritableBy: async (_users: string[], ids: string[]) => new Set(ids),
   waitsForOf: async () => new Map(),
 }));
-vi.mock("../../../services/package-updates/standing.js", () => ({
-  listSpacePackages: async () => [
+vi.mock("../../../services/package-updates/standing.js", () => {
+  const list = async () => [
     {
       kind: "workspace",
       slug: "crm",
       hasUpdate: h.offered,
       workspaceIds: [h.ws],
     },
-  ],
-}));
+  ];
+  return { listSpacePackages: list, listInstalledPackages: list };
+});
 vi.mock("../../../services/template-apply/template-items.js", async (io) => ({
   ...(await io<Record<string, unknown>>()),
   templateLayersFor: async () => ({ layerOne: {}, layerTwo: {} }),
