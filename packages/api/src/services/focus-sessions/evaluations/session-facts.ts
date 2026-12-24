@@ -414,7 +414,6 @@ async function readSessionPullRequests(
       .where(
         and(
           ev.where,
-          podRecordedWhere(ev.c.data),
           mayRead,
           drizzleSql`${ev.c.data}->>'body' ilike ${`%${session.id}%`}`
         )
@@ -435,7 +434,6 @@ async function readSessionPullRequests(
         .where(
           and(
             ev.where,
-            podRecordedWhere(ev.c.data),
             mayRead,
             inArray(
               devPrKeyOf(ev.c.data),
