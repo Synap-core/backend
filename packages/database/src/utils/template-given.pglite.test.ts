@@ -1535,9 +1535,6 @@ describe("a pod start asks first", () => {
       const REFILLED: Record<string, string> = {
         "profiles.ui_hints.nameFromCatalog":
           "the pod's own mark: the name the template gave, never shown",
-        // A plain list, with no options behind it: the test right below.
-        "property_defs.constraints.enum":
-          "the keys of `enumOptions`, which the person still has",
       };
       /** No template writes them: nothing to fill in again. */
       const NOT_THE_TEMPLATES: Record<string, string> = {
@@ -1618,6 +1615,50 @@ describe("a pod start asks first", () => {
       const report = await pass(id, def(kind, 2), { accepted: "update" });
       expect(await read()).toEqual([{ has: false }]);
       expect(report.properties.enumsUpdated).toEqual([]);
+    });
+
+    it("labelled choices a person opened to any value stay open, and still follow the template's labels", async () => {
+      const kind = "opened-choices";
+      const of = (label: string) => ({
+        profiles: [
+          {
+            slug: kind,
+            displayName: "Story",
+            properties: [
+              {
+                ...field("size"),
+                enumValues: ["s"],
+                enumOptions: [{ key: "s", label }],
+              },
+            ],
+          },
+        ],
+      });
+      const id = await space();
+      await pass(id, of("Small"), { accepted: "install" });
+      // The field's own form saves its rules whole: the list left out.
+      const [row] = await q<{ id: string; constraints: object }>(
+        `select d.id, d.constraints from property_defs d join profiles p on p.id = d.profile_id where p.slug = $1 and d.slug = 'size'`,
+        [kind]
+      );
+      const { enum: _list, ...open } = row!.constraints as { enum: unknown };
+      await new PropertyDefRepository(h.db as never).update(row!.id, {
+        constraints: open,
+      });
+      const now = async () =>
+        (
+          await q<{ constraints: object }>(
+            `select constraints from property_defs where id = $1`,
+            [row!.id]
+          )
+        )[0]!.constraints;
+      const same = await pass(id, of("Small"), { accepted: "update" });
+      expect(await now()).toEqual(open);
+      expect(same.properties.enumsUpdated).toEqual([]);
+      await pass(id, of("Little"), { accepted: "update" });
+      expect(await now()).toEqual({
+        enumOptions: [{ key: "s", label: "Little" }],
+      });
     });
 
     it("the kind of link a person chose stays, and is asked about", async () => {

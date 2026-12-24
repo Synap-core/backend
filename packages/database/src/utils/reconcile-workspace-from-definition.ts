@@ -1755,11 +1755,14 @@ export async function reconcileWorkspaceFromDefinition(
                   .map((key) => ({ key })),
               ]
             ).map((o) => o.key);
+            // Options and no closed list: the person lets any value in.
+            const opened = !takesAll && !liveEnum && !!liveOptions?.length;
             const changed =
               optionsChanged ||
-              // A list the person cleared stays absent: never an empty one.
-              merged.length !== (liveEnum?.length ?? 0) ||
-              merged.some((v, idx) => v !== liveEnum?.[idx]);
+              (!opened &&
+                // A list the person cleared stays absent: never an empty one.
+                (merged.length !== (liveEnum?.length ?? 0) ||
+                  merged.some((v, idx) => v !== liveEnum?.[idx])));
             if (
               changed &&
               mayChange(
@@ -1774,7 +1777,7 @@ export async function reconcileWorkspaceFromDefinition(
                 // property whose options no reader could see.
                 liveConstraints = {
                   ...(liveConstraints ?? {}),
-                  enum: merged,
+                  ...(opened ? {} : { enum: merged }),
                   ...(mergedOptions ? { enumOptions: mergedOptions } : {}),
                 };
                 await propDefRepo.update(live.id, {
