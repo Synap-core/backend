@@ -622,6 +622,12 @@ describe("a start keeps what a person did to a built-in type", () => {
     // update's own rule).
     const cleared = new Map<string, string[]>();
     for (const decl of SYSTEM_LIFECYCLES) {
+      // The pod's states as Synap shipped them, then the person's clearing.
+      await setStates(
+        decl.profileSlug,
+        decl.propertySlug,
+        decl.options.map((o) => ({ ...o }))
+      );
       const live = await states(decl.profileSlug, decl.propertySlug);
       cleared.set(
         decl.propertySlug,

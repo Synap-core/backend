@@ -151,7 +151,6 @@ describe("ensureSystemLifecycles", () => {
     expect(await move("proposed")).toBe(false);
   });
 });
-});
 
 // Status-flow W5: the seeder's status selects read their option keys from
 // SYSTEM_LIFECYCLES instead of repeating them. Behaviour-neutral: the keys are
