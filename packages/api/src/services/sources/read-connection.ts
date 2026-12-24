@@ -144,7 +144,7 @@ export async function readUsedBy(
   // by the tools of its capability.
   const byKey =
     c.kind === "key"
-      ? await db
+      ? ([] as { id: string; name: string }[]) ?? await db
           .select({ id: tools.id, name: tools.name })
           .from(tools)
           .where(
