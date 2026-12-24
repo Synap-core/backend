@@ -28,6 +28,8 @@ vi.mock("next/link", () => ({
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
   usePathname: () => "/sources/x",
+  useSearchParams: () => new URLSearchParams(),
+  useParams: () => ({}),
 }));
 vi.mock("../../components/side-nav-role", () => ({
   useConsoleRole: () => "member",
