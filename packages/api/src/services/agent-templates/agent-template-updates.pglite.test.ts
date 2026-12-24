@@ -303,7 +303,7 @@ describe("the update plan of an agent template", () => {
       comparedBy: "field",
       installedVersion: "h-1",
       latestVersion: "h-2",
-      counts: { updates: 2, yours: 1, both: 1, same: 15 },
+      counts: { updates: 2, yours: 1, both: 1, same: 17 },
       needs: "choice",
     });
     expect(plan.rows[0]).toMatchObject({ rowKind: "agent", rowId: CLAUDE_ID });
@@ -328,6 +328,8 @@ describe("the update plan of an agent template", () => {
       launch: "same",
       reopen: "same",
       doors: "same",
+      mark: "same",
+      connect: "same",
     });
     const wake = plan.rows[0]!.fields.find((f) => f.key === "wake")!;
     expect(wake.label).toBe("How a computer starts it");
@@ -786,6 +788,159 @@ describe("the same-program split of the person-only fields (D3)", () => {
       "doors",
       "tried",
     ]);
+  });
+});
+
+describe("0575 — connect is copy text, mark is a name (decision: official applies, a stranger's waits)", () => {
+  const CONNECT = {
+    needsComputer: false,
+    address: "managed",
+    method: "steps",
+    steps: ["Open the settings.", "Add {mcpUrl} as {name}."],
+    checked: "2026-12-20",
+  };
+  const reconcileHermes = () =>
+    reconcileStandaloneConfigsToTemplates({ packageSlugs: ["hermes"] });
+  const stored = async () =>
+    (
+      await q<{ mark: string | null; connect: unknown }>(
+        `select mark, connect from agent_templates where id = $1`,
+        [HERMES_ID]
+      )
+    ).rows[0]!;
+
+  it("an official template's new connect applies on its own, with an Undo receipt", async () => {
+    h.catalogs.hermes = catalog(
+      "h-2",
+      hermes({ wake: WAKE_HERMES, connect: CONNECT })
+    );
+    const report = await reconcileHermes();
+    expect(report.updated.map((e) => e.reason)).toEqual(["updated: [connect]"]);
+    expect(report.skipped).toEqual([]);
+    expect((await stored()).connect).toEqual(CONNECT);
+    const [receipt] = await listPackageUpdateReceipts({ slug: "hermes" });
+    expect(receipt!.changes).toEqual([
+      {
+        rowKind: "agent",
+        rowId: HERMES_ID,
+        field: "connect",
+        before: null,
+        after: CONNECT,
+      },
+    ]);
+  });
+
+  it("an official template with no wake takes its connect on its own too", async () => {
+    const id = (await installAgentTemplate({
+      slug: "chatgpt",
+      packageSlug: "chatgpt",
+      packageVersion: "h-1",
+      official: true,
+      name: "ChatGPT",
+      definition: {
+        name: "ChatGPT",
+        agent: { harness: "chatgpt", worker: false, tried: false },
+      },
+    })) as { id: string };
+    h.catalogs.chatgpt = catalog("h-2", {
+      name: "ChatGPT",
+      agent: {
+        harness: "chatgpt",
+        worker: false,
+        tried: false,
+        connect: CONNECT,
+      },
+    });
+    const report = await reconcileStandaloneConfigsToTemplates({
+      packageSlugs: ["chatgpt"],
+    });
+    expect(report.updated.map((e) => e.reason)).toEqual(["updated: [connect]"]);
+    expect(
+      (
+        await q<{ connect: unknown }>(
+          `select connect from agent_templates where id = $1`,
+          [id.id]
+        )
+      ).rows[0]!.connect
+    ).toEqual(CONNECT);
+  });
+
+  it("a connect rides along when the wake's program changes: the wake is held, the connect applies", async () => {
+    h.catalogs.hermes = catalog(
+      "h-2",
+      hermes({
+        wake: { ...WAKE_HERMES, program: "hermes-agent" },
+        connect: CONNECT,
+      })
+    );
+    const report = await reconcileHermes();
+    expect(report.updated.map((e) => e.reason)).toEqual(["updated: [connect]"]);
+    expect(report.skipped.map((e) => e.reason)).toEqual([
+      `${HELD_FOR_A_PERSON}: [wake]`,
+    ]);
+    expect((await stored()).connect).toEqual(CONNECT);
+  });
+
+  it("a template that is not Synap's own holds its connect for a person", async () => {
+    await q(`update agent_templates set official = false where id = $1`, [
+      HERMES_ID,
+    ]);
+    h.catalogs.hermes = catalog(
+      "h-2",
+      hermes({ wake: WAKE_HERMES, connect: CONNECT })
+    );
+    const report = await reconcileHermes();
+    expect(report.updated).toEqual([]);
+    expect(report.skipped.map((e) => e.reason)).toEqual([
+      `${HELD_FOR_A_PERSON}: [connect]`,
+    ]);
+    expect((await stored()).connect).toBeNull();
+  });
+
+  it("a catalog row another vendor publishes holds its connect for a person, on Synap's own template", async () => {
+    // The reason also names `tried` (held for a person on any row another
+    // vendor publishes, seen in CI); the new fact is that `connect` joins it
+    // instead of applying.
+    h.catalogs.hermes = thirdParty(
+      "h-2",
+      hermes({ wake: WAKE_HERMES, connect: CONNECT })
+    );
+    const report = await reconcileHermes();
+    expect(report.skipped.map((e) => e.reason)).toEqual([
+      `${HELD_FOR_A_PERSON}: [tried,connect]`,
+    ]);
+    expect((await stored()).connect).toBeNull();
+  });
+
+  it("mark is not person-only: a name applies on its own even on a template that is not Synap's own", async () => {
+    await q(`update agent_templates set official = false where id = $1`, [
+      HERMES_ID,
+    ]);
+    h.catalogs.hermes = catalog(
+      "h-2",
+      hermes({ wake: WAKE_HERMES, mark: "hermes" })
+    );
+    const report = await reconcileHermes();
+    expect(report.updated.map((e) => e.reason)).toEqual(["updated: [mark]"]);
+    expect((await stored()).mark).toBe("hermes");
+  });
+
+  it("an agent's write of connect is proposed, never applied; its write of mark goes through the gate as any other", async () => {
+    const { updateAgentTemplate } = await import("./update.js");
+    const asked = await updateAgentTemplate(agent(), {
+      id: HERMES_ID,
+      fields: { connect: CONNECT },
+    });
+    expect(asked.status).toBe("proposed");
+    expect(h.gate.at(-1)).toMatchObject({ forcePropose: true });
+    expect((await stored()).connect).toBeNull();
+    const named = await updateAgentTemplate(agent(), {
+      id: HERMES_ID,
+      fields: { mark: "hermes" },
+    });
+    expect(named.status).toBe("updated");
+    expect(h.gate.at(-1)).toMatchObject({ forcePropose: false });
+    expect((await stored()).mark).toBe("hermes");
   });
 });
 

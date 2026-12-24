@@ -2248,7 +2248,6 @@ describe("a template installed fresh takes over items another one holds", () => 
     ]);
     await applyItemChoices({
       userId: OWNER,
-      packageSlug: NEW,
       ids,
       spaces: [waits],
     });

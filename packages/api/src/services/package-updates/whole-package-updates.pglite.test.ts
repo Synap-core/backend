@@ -795,7 +795,12 @@ describe("the names a person takes", () => {
       views: [{ name: "All assets", formerNames: ["Assets"] }],
     };
     h.playbooks = [
-      { name: "Build a kit", formerNames: ["Make a kit"], key: "build-kit" },
+      {
+        name: "Build a kit",
+        goalTemplate: "Build it",
+        formerNames: ["Make a kit"],
+        key: "build-kit",
+      },
     ];
     // Made by someone who is not the person updating.
     await q(
@@ -980,7 +985,6 @@ describe("the names a person takes", () => {
     const take = (userId: string) =>
       applyItemChoices({
         userId,
-        packageSlug: "brand-library",
         ids,
         spaces: [
           { workspaceId: WS_BRAND, packageSlug: "brand-library", items },
@@ -998,13 +1002,23 @@ describe("the names a person takes", () => {
 
   it("a rename that was not read is said in the update's result", async () => {
     h.playbooks = [
-      { name: "Build a kit", formerNames: ["Make a kit", "x".repeat(501)] },
+      {
+        name: "Build a kit",
+        goalTemplate: "Build it",
+        formerNames: ["Make a kit", "x".repeat(501)],
+      },
     ];
     expect(await update([])).toMatchObject({
       status: "applied",
       warning: expect.stringContaining('Not renamed or moved: "Build a kit"'),
     });
-    h.playbooks = [{ name: "Build a kit", formerNames: ["Make a kit"] }];
+    h.playbooks = [
+      {
+        name: "Build a kit",
+        goalTemplate: "Build it",
+        formerNames: ["Make a kit"],
+      },
+    ];
     expect(await update([])).not.toHaveProperty("warning");
   });
 
@@ -1297,8 +1311,8 @@ describe("a skill the new version lets more people or agents use", () => {
       [SKILL, OWNER, ["writer"]]
     );
     await q(
-      `insert into links (id, from_type, from_id, to_type, to_id, link_type)
-       values (gen_random_uuid(),'skill',$1,'capability',$2,'member_of')`,
+      `insert into links (id, from_type, from_id, to_type, to_id, link_type, state)
+       values (gen_random_uuid(),'skill',$1,'capability',$2,'member_of','active')`,
       [SKILL, CAP_GMAIL]
     );
     h.capability = WIDE;
