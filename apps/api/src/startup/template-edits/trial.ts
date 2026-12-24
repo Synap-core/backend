@@ -1499,6 +1499,23 @@ export function overlaySilentOnPath(
     await start();
     await look("start, the overlay's new version waiting");
     await accept(slug);
+    // The start may have taken it: the person applies it again, by the same door.
+    const again = await installTemplateFromCatalog(
+      { userId: OWNER },
+      { slug, workspaceId: spaces.get(base)!.id }
+    );
+    writeSync(
+      1,
+      `\nOVERLAY ${starts} its second version says: ${again.warning ?? "done"}\n`
+    );
+    const fields = await q<{ slug: string }>(
+      `select d.slug from property_defs d join profile_properties l on l.property_def_id = d.id
+         join profiles p on p.id = l.profile_id
+        where p.slug = $1 and d.slug like 'trial-%' order by 1`,
+      [kind]
+    );
+    // Otherwise "the path is still there" would only say that nothing ran.
+    expect(fields.map((f) => f.slug)).toEqual(["trial-a", "trial-b"]);
     await look("overlay updated");
     await start();
     await look("last start");
