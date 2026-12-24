@@ -232,22 +232,9 @@ export async function stateWaitsHint(input: {
     waitsForOf([workspaceId]),
   ]);
   const waitsFor = waits.get(workspaceId);
-  if (admin && writes.has(workspaceId) && waitsFor === undefined) {
+  if (admin) {
     const reviewUrl = packageUpdateReviewPath(hit.slug);
     return { sentence: `${says} Accept it first: ${reviewUrl}`, reviewUrl };
   }
-  if (member === "owner" && waitsFor === "owner") {
-    const reviewUrl = packageUpdateReviewPath(hit.slug, workspaceId);
-    return { sentence: `${says} Accept it first: ${reviewUrl}`, reviewUrl };
-  }
-  // No link, and no name of a space the reader may not see.
-  if (waitsFor === "owner")
-    return { sentence: `${says} Ask the owner of this space to accept it.` };
-  if (waitsFor === "nobody")
-    return { sentence: `${says} No one can accept it at the moment.` };
-  return {
-    sentence: admin
-      ? `${says} Ask a pod admin who is in this space to accept it.`
-      : `${says} Ask a pod admin to accept this space's update.`,
-  };
+  return { sentence: `${says} Ask a pod admin to accept this space's update.` };
 }
