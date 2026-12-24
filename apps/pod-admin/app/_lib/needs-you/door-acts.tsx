@@ -13,6 +13,7 @@ import { Button, addToast } from "@heroui/react";
 import type { LensRowDoorAct } from "@synap-core/types/lens";
 import type { NeedsYouDoor } from "@synap-core/types/needs-you";
 import { trpc } from "../../../lib/trpc";
+import { personError } from "../person-error";
 import { needsYouDoorHref, type DoorContext } from "./door-route";
 
 /** The decision lifecycle's property and the move a realised decision takes. */
@@ -31,7 +32,8 @@ function useDecisionAccept(context: DoorContext): (() => void) | undefined {
         utils.signals.list.invalidate(),
         utils.entities.get.invalidate(),
       ]),
-    onError: (error) => addToast({ color: "danger", title: error.message }),
+    onError: (error) =>
+      addToast({ color: "danger", title: personError(error) }),
   });
   const target = context.target;
   if (target?.kind !== "entity") return undefined;
