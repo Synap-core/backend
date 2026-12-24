@@ -1023,7 +1023,7 @@ export function mergeMaterializedRecords(
     }
     merged.byOp = byOp;
   }
-  if (newer.receipt) merged.receipt = mergeReceipt(older, newer.receipt);
+  if (newer.receipt) merged.receipt = newer.receipt;
   merged.stampedAt = newer.stampedAt ?? older?.stampedAt;
   // How the LATEST run ended is the newer stamp's to say: a retry that
   // completed must not keep reading "1 could not be filed".
