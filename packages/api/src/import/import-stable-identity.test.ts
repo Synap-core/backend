@@ -808,7 +808,9 @@ describe("mentionExisting", () => {
 
   it("does not file a mention the pod already holds", () => {
     const held = ops.map((o) =>
-      o.ref === "src10" ? { ...o, existingEntityId: NOTE_ID } : o
+      o.op === "create_entity" && o.ref === "src10"
+        ? { ...o, existingEntityId: NOTE_ID }
+        : o
     );
     expect(
       mentionExisting(held, [
