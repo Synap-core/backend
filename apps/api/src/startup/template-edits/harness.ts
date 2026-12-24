@@ -123,6 +123,7 @@ export function templateBody(slug: string, which: Which): Json {
       body[key] = threeHoursLater(body[key]);
   if (which === "next" && newType && slug === "brand-library")
     body.profiles = [...((body.profiles ?? []) as Json[]), NEW_TYPE];
+  if (which === "next" && everything) changeEverything(body);
   if (madeUp(which))
     for (const p of (body.profiles ?? []) as Json[])
       if (p.slug === secondFieldOn.get(slug))
@@ -138,6 +139,31 @@ export function templateBody(slug: string, which: Which): Json {
         last.data = { ...last.data, label: `${String(last.data.label)}, new` };
       }
   return body;
+}
+/**
+ * The new version says everything another way: each description, colour, field
+ * name and state name. What the pod wrongly holds for untouched is overwritten.
+ */
+let everything = false;
+export const sayEverythingAnew = (on: boolean) => void (everything = on);
+function changeEverything(body: Json): void {
+  const list = (v: unknown) => (Array.isArray(v) ? (v as Json[]) : []);
+  const anew = (o: Json, key: string) => {
+    if (typeof o[key] === "string") o[key] = `${o[key]} (anew)`;
+  };
+  for (const p of list(body.profiles)) {
+    anew(p, "description");
+    if (p.color) p.color = p.color === "teal" ? "rose" : "teal";
+    for (const o of list((p.lifecycle as Json | undefined)?.options))
+      anew(o, "label");
+    for (const f of list(p.properties)) {
+      anew(f, "label");
+      for (const o of list((f.constraints as Json | undefined)?.enumOptions))
+        anew(o, "label");
+    }
+  }
+  for (const key of ["views", "playbooks", "automations"])
+    for (const o of list(body[key])) anew(o, "description");
 }
 /** What the version after the next adds, and to which type of each template. */
 export const SECOND_FIELD = {

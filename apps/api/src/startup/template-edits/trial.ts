@@ -75,6 +75,7 @@ import {
   notRefreshed,
   photograph,
   runLater,
+  sayEverythingAnew,
   schedulesOf,
   say,
   see,
@@ -488,7 +489,13 @@ async function acceptAsBefore(which: Which): Promise<void> {
  * THIS checkout, started twice, its waiting updates accepted, started again,
  * and saved under its name. Nobody edits: what a start undoes stays undone.
  */
-export function startedOnTheNext(theRows: EditRow[], name: string): void {
+export function startedOnTheNext(
+  theRows: EditRow[],
+  name: string,
+  /** The person makes again, just before, what older versions had undone. */
+  opts: { editedJustBefore?: boolean } = {}
+): void {
+  redo = opts.editedJustBefore ?? false;
   rows = theRows;
   templates = [...new Set(rows.map((r) => r.template))];
   needed = withRequired();
@@ -538,6 +545,12 @@ export function startedOnTheNext(theRows: EditRow[], name: string): void {
     }
     printPod(name, {
       ...from,
+      made: {
+        ...from.made,
+        ...Object.fromEntries(
+          [...wanted].map(([row, was]) => [rowKey(row), was])
+        ),
+      },
       notes,
       data: await savePod(),
     });
@@ -1440,6 +1453,8 @@ export function trial(
     laterHours?: boolean;
     /** The new version brings an invented type (`NEW_TYPE`, on Brand). */
     newType?: boolean;
+    /** The new version says every text and colour another way. */
+    everything?: boolean;
     /** Every box left empty, then one more new version. */
     twice?: boolean;
   } = {}
@@ -1453,6 +1468,7 @@ export function trial(
   redo = opts.redo ?? false;
   runLater(opts.laterHours ?? false);
   bringNewType(opts.newType ?? false);
+  sayEverythingAnew(opts.everything ?? false);
   rows = theRows;
   templates = [...new Set(rows.map((r) => r.template))];
   needed = withRequired();
