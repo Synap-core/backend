@@ -75,6 +75,7 @@ import { isUuid } from "@synap-core/types/property-render";
 import {
   BODY_PENDING,
   IMPORT_PROVENANCE_PROPERTIES,
+  IMPORT_SOURCE_PROPERTY,
   movedFilePatch,
   type ImportedEntityNow,
   type ReimportChangedRow,
@@ -303,6 +304,12 @@ export function planImportIdentities(args: {
    * as moved (rule 4).
    */
   fileHashByPath?: ReadonlyMap<string, string>;
+  /**
+   * A vault run's source (its source root id). Its lists filter on it, so a
+   * file's note linked to a pod record puts it on that record too, when it
+   * carries none (an earlier source's lists keep theirs).
+   */
+  sourceKey?: string;
 }): ImportIdentityPlan {
   const operations: Array<CompositeProposalOperation | null> = [
     ...args.operations,
@@ -386,6 +393,11 @@ export function planImportIdentities(args: {
       let patch: Record<string, unknown> = {
         ...missingProperties(op.properties, pod.properties),
         ...baselineForLinked(op.properties, pod.properties),
+        ...(args.sourceKey &&
+        source !== undefined &&
+        isEmptyPropertyValue(pod.properties[IMPORT_SOURCE_PROPERTY])
+          ? { [IMPORT_SOURCE_PROPERTY]: args.sourceKey }
+          : {}),
       };
       if (moved && moved.pod.id === pod.id) {
         decision.reason = `moved from ${moved.path}`;

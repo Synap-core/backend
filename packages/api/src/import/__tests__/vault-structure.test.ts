@@ -12,6 +12,7 @@ import {
   planVaultStructure,
   type VaultStructureInput,
 } from "../vault-structure.js";
+import { planImportIdentities } from "../import-identities.js";
 
 const WS = "11111111-1111-1111-1111-111111111111";
 
@@ -553,6 +554,53 @@ describe("planVaultStructure: an import's lists show its own records (finding 27
         o.existingEntityId ? undefined : SOURCE
       );
     }
+  });
+
+  it("lists a note matched to a pod record in the import's Notes view", () => {
+    const input = build(VAULT, { sourceKey: SOURCE });
+    const files = input.items as unknown as Array<{ sourceFile: string }>;
+    const identities = (
+      properties: Record<string, unknown>,
+      sourceByRef = new Map(files.map((f, i) => [`src${i}`, f.sourceFile]))
+    ) =>
+      planImportIdentities({
+        operations: input.operations,
+        podCandidates: new Map([
+          [
+            "note|pitch",
+            [{ id: "pod-pitch", type: "note", title: "Pitch", properties }],
+          ],
+        ]),
+        signalHits: new Map(),
+        sourceByRef,
+        sourceKey: SOURCE,
+      });
+    const filled = (ops: CompositeProposalOperation[]) =>
+      ops.flatMap((o) =>
+        o.op === "update_entity" && o.entityId === "pod-pitch"
+          ? [o.patch.properties ?? {}]
+          : []
+      )[0] ?? {};
+
+    const plan = planVaultStructure({
+      ...input,
+      operations: identities({}).operations,
+    });
+    const list = plan.operations.find(
+      (o) => o.op === "create_view" && o.name === "Notes"
+    );
+    expect(list).toMatchObject({ filters: [fromSource] });
+    // What the pod record holds once its fill is approved.
+    expect(filled(plan.operations).importSource).toBe(fromSource.value);
+
+    // Another source's record keeps it: its lists still show it.
+    expect(
+      filled(identities({ importSource: "dir:other" }).operations)
+    ).not.toHaveProperty("importSource");
+    // A row read from no file of its own is not the vault's note.
+    expect(filled(identities({}, new Map()).operations)).not.toHaveProperty(
+      "importSource"
+    );
   });
 
   it("scopes the kind, calendar and folder lists to its source, keyed by it", () => {
