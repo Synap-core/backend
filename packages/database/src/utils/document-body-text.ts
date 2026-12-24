@@ -114,7 +114,7 @@ export async function loadDocumentBodyTexts(
         failed.set(row.id, err instanceof Error ? err.message : String(err));
         return;
       }
-      if (row.type === "whiteboard") {
+      if (row.type === ("none" as never)) {
         // What people wrote on it, never the names of what is placed on it.
         const written = boardWrittenText(body.toString("utf-8"));
         if (written) texts.set(row.id, documentVersionContentPreview(written));
