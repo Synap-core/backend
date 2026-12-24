@@ -50,6 +50,8 @@ import { BOOT_CONVERSION_OPTIONS } from "../boot-status.js";
 import { installTemplateFromCatalog } from "../../../../../packages/api/src/routers/workspaces.js";
 import { getPackageUpdatePlan } from "../../../../../packages/api/src/services/package-updates/plan.js";
 import { applyPackageUpdate } from "../../../../../packages/api/src/services/package-updates/apply.js";
+import { syncSpaceUpdateNotices } from "../../../../../packages/api/src/services/package-updates/space-update-notices.js";
+import { packageUpdatesRouter } from "../../../../../packages/api/src/routers/package-updates.js";
 import { listInstalledPackages } from "../../../../../packages/api/src/services/package-updates/standing.js";
 import type { Context } from "../../../../../packages/api/src/types/context.js";
 import { appliedPackageVersion } from "../../../../../packages/api/src/services/applied-package-version.js";
@@ -661,6 +663,72 @@ async function answers(
   return { acceptItems: [], acceptDataChanges };
 }
 
+/**
+ * Who gets which question. This person runs the pod AND owns every space: the
+ * whole page is theirs, nothing is left "for a pod admin", nothing comes twice.
+ */
+const wrongAsk: string[] = [];
+let updatesCompared = 0;
+async function whoIsAsked(): Promise<void> {
+  const page = packageUpdatesRouter.createCaller({
+    db,
+    authenticated: true,
+    userId: OWNER,
+  } as never);
+  const twice = (list: string[]) =>
+    list.filter((x, i) => list.indexOf(x) !== i);
+  const list = await page.list();
+  wrongAsk.push(
+    ...list.parts.map((p) => `left for a pod admin: ${p.lines.join("; ")}`),
+    ...twice(list.updates.map((u) => u.slug)).map((s) => `listed twice: ${s}`),
+    ...list.unreadable.map((u) => `not read: ${u.slug}, ${u.reason}`)
+  );
+  for (const slug of needed) {
+    if ((await standingOf(slug))?.hasUpdate !== true) continue;
+    updatesCompared++;
+    const listed = list.updates.find((u) => u.slug === slug);
+    if (!listed) wrongAsk.push(`${slug}: waits and is not listed`);
+    else if (listed.waitsFor)
+      wrongAsk.push(`${slug}: said to wait for ${listed.waitsFor}`);
+    const whole = await page.get({ slug });
+    const own = await page.getForSpace({
+      slug,
+      workspaceId: spaces.get(slug)!.id,
+    });
+    const linesOf = (plan: typeof whole) =>
+      (plan.spaces ?? []).flatMap((x) => x.choices ?? []);
+    const all = linesOf(whole);
+    if ((whole.spaces ?? []).some((x) => !x.choices))
+      wrongAsk.push(`${slug}: its boxes could not be read`);
+    wrongAsk.push(
+      ...twice(all.map((c) => c.id)).map((id) => `${slug}: twice, ${id}`),
+      ...twice(all.map((c) => c.label)).map((l) => `${slug}: twice, ${l}`),
+      ...linesOf(own)
+        .filter((c) => !all.some((a) => a.id === c.id))
+        .map((c) => `${slug}: only on the owner's page, ${c.label}`)
+    );
+    // Worded by another pass, so read by a person, not judged here.
+    const said = JSON.stringify([whole.spaces, whole.dataChanges]);
+    notes.push(
+      `who ${slug}: ${all.length} lines, ${linesOf(own).length} of them the owner's alone, ${(own.forAdmin ?? []).length} for a pod admin`,
+      ...(own.forAdmin ?? [])
+        .filter((l) => !said.includes(JSON.stringify(l).slice(1, -1)))
+        .map((l) => `who ${slug}, not on the page in these words: ${l}`)
+    );
+  }
+  // Told once, however often the pod looks.
+  await syncSpaceUpdateNotices();
+  await syncSpaceUpdateNotices();
+  const told = await q<{ title: string }>(
+    `select title from notifications where type = 'space.update_waiting' and user_id = $1 and status <> 'actioned'`,
+    [OWNER]
+  );
+  notes.push(
+    `who is told: ${told.map((t) => t.title).join(" | ") || "nobody"}`
+  );
+  if (told.length !== 1) wrongAsk.push(`told ${told.length} times`);
+}
+
 /** Exact versions the pod asked the catalog for. */
 const versionsAsked = new Set<string>();
 function versionOf(slug: string, version: string): object | undefined {
@@ -737,6 +805,8 @@ async function play(): Promise<void> {
       slug,
       newFieldsOf(slug).filter((f) => !started.get(slug)!.has(`field ${f}`))
     );
+
+  await whoIsAsked();
 
   // 4. A person accepts.
   const ctx = {
@@ -937,7 +1007,9 @@ function report(): void {
   } catch {
     // The log below carries it too.
   }
-  process.stdout.write(`\nTEMPLATE-EDITS-REPORT\n${text}\nEND-REPORT\n`);
+  process.stdout.write(
+    `\nTEMPLATE-EDITS-REPORT\n${text}\n${wrongAsk.map((w) => `wrong ask: ${w}\n`).join("")}END-REPORT\n`
+  );
 }
 
 /** Red while marked; green when not. */
@@ -1068,6 +1140,11 @@ export function trial(
   templates = [...new Set(rows.map((r) => r.template))];
   needed = withRequired();
   beforeAll(play, 600_000);
+
+  it("who runs the pod and owns the spaces is asked everything, once", () => {
+    expect(updatesCompared).toBeGreaterThan(0);
+    expect(wrongAsk).toEqual([]);
+  });
 
   describe.each(templates)("%s: a person's edits", (slug) => {
     describe.each(rows.filter((r) => r.template === slug))(
