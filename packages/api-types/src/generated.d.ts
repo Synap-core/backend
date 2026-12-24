@@ -39028,6 +39028,24 @@ export interface IntakeOffersResult {
 	/** Sources whose read failed or was partial: offers may be MISSING. */
 	unavailable: IntakeOfferSource[];
 }
+/** Where a declared kind lands, as the person sees it (`connectors.intakeRules`). */
+export interface LandingView {
+	/**
+	 * The space it lands in; null with state "resolved" = a pod-level kind.
+	 * With state "choose" it is the named space that cannot take it now (a
+	 * chosen space no longer writable, or no longer holding the kind), else null.
+	 */
+	spaceId: string | null;
+	/** The person chose `spaceId` (`intake.space`). */
+	chosen: boolean;
+	/** Every space the owner can write in that has the kind: what they may choose. */
+	candidates: Array<{
+		id: string;
+		name: string;
+	}>;
+	/** resolved: lands somewhere; choose: a space must be chosen; none: no space has the kind. */
+	state: "choose" | "none" | "resolved";
+}
 /** One record of a dry run: its id in the provider and what it would become. */
 export interface IntakeTrialItem {
 	externalId: string | null;
@@ -39142,6 +39160,11 @@ export interface KindIntake {
 	exclude: IntakeRule[];
 	/** The rules the tool's author suggests: offered, never applied until accepted. */
 	suggested: IntakeRule[];
+	/**
+	 * A DECLARED record kind only: where its records land and what the person
+	 * may choose (`readLanding`). Absent for a kind registered in code.
+	 */
+	landing?: LandingView;
 	/** Why the kind's mapping or stored rules cannot be read (the kind's sync fails on it). */
 	error?: string;
 	/** Why the author's suggestions cannot be read (only the offer fails). */
@@ -54722,6 +54745,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
+				connectionId: string;
 				kinds: KindIntake[];
 				provider: string;
 			};
@@ -54908,6 +54932,18 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				enabled: boolean;
 				ruleId?: string | undefined;
+			};
+		}>;
+		setLandingSpace: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				connectionId: string;
+				kind: string;
+				spaceId: string | null;
+			};
+			meta: object;
+			output: {
+				kind: string;
+				spaceId: string | null;
 			};
 		}>;
 		sourceFeed: import("@trpc/server").TRPCQueryProcedure<{
