@@ -12923,15 +12923,6 @@
                       "maxLength": 200
                     },
                     "maxItems": 500
-                  },
-                  "shownItems": {
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 200
-                    },
-                    "maxItems": 500
                   }
                 },
                 "required": ["expectedVersion"]

@@ -78,7 +78,7 @@ import { previewSpaceTemplateUpdate } from "./space-update-preview.js";
 
 type WholeInput = Pick<
   ApplyPackageUpdateInput,
-  "expectedVersion" | "acceptDataChanges" | "acceptItems" | "shownItems"
+  "expectedVersion" | "acceptDataChanges" | "acceptItems"
 >;
 
 /** The door name an agent's space update is filed under (`data.via`). */
@@ -217,12 +217,9 @@ export async function applyWholeUpdateAsPerson(
   }
 
   if (pkg.slug === BASE_DEFAULTS_SLUG && pkg.kind === "workspace") {
-    // The pod's own types: a no is only for a line the answer names as shown.
-    await answerBuiltinStates({
-      userId,
-      accept: input.acceptItems ?? [],
-      shown: input.shownItems,
-    });
+    // The pod's own types: a list, even an empty one, is the admin's answer.
+    if (input.acceptItems !== undefined)
+      await answerBuiltinStates({ userId, accept: input.acceptItems });
     const { failed } = await acceptBaseDefaultsOn({
       workspaceIds: pkg.workspaceIds,
       version: input.expectedVersion,

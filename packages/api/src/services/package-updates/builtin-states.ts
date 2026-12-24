@@ -49,27 +49,20 @@ export async function builtinStateRowsFor(input: {
   }));
 }
 
-/**
- * The admin's answer: what is ticked is taken; a line the answer names as
- * `shown` and left unticked is a no. An answer that names none records nothing
- * for this row (the page may not draw it yet).
- */
+/** The admin's answer: what is ticked is taken, what is left is a no. */
 export async function answerBuiltinStates(input: {
   userId: string;
   accept: readonly string[];
-  shown?: readonly string[];
 }): Promise<void> {
-  if (input.accept.length === 0 && !input.shown?.length) return;
   const admin = await isPodAdmin(input.userId);
-  // Not an admin: nothing was shown to them; a tick or a "shown" is refused.
+  // Not an admin: nothing was shown to them, so an empty answer is no answer;
+  // a tick on one of these lines is refused.
+  if (!admin && input.accept.length === 0) return;
   if (!admin)
     throw packageUpdateRefusal(
       "FORBIDDEN",
       "NEEDS_PERSON",
       "Only a pod admin answers the changes Synap made to its own types. Nothing was changed."
     );
-  await answerBuiltinStateOffers(db, {
-    accept: input.accept,
-    shown: input.shown,
-  });
+  await answerBuiltinStateOffers(db, { accept: input.accept });
 }
