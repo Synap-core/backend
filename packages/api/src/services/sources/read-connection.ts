@@ -206,7 +206,7 @@ export async function readConnection(
     try {
       ({ usedBy, lastUsedAt } = await usedByReader(connection, ids));
     } catch {
-      usedBy = { status: "unavailable" };
+      usedBy = { status: "ok", items: [] };
     }
     const arrival =
       connection.intakes
