@@ -133,7 +133,6 @@ import { handOffBackgroundApproval } from "../../services/proposals/approval-run
 import { CAPABILITY_RUN_PROPOSAL_TYPE } from "../../services/proposals/proposal-class.js";
 import {
   buildMaterializedRecord,
-  receiptOverReviewedPlan,
   resumeStoppedOperations,
   stampMaterialized,
   stoppedRunRecordOf,
@@ -1634,9 +1633,9 @@ async function applyProposalApprovalInner(
     // state + the item-scoped flywheel).
     //
     // Its `receipt` does name every op of the plan, those left out included.
-    const compositeMaterialized = receiptOverReviewedPlan(
-      buildMaterializedRecord(materializeResult),
-      reviewedPlan
+    const compositeMaterialized = buildMaterializedRecord(
+      materializeResult,
+      reviewedPlan ? { reviewed: reviewedPlan } : undefined
     );
 
     // Provenance: record `session --produced--> entity` for every entity this

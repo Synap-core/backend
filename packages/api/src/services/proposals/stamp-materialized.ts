@@ -435,8 +435,15 @@ export function materializedIdsOf(
  */
 export function buildMaterializedRecord(
   result: RecordSource,
-  extra?: { facetIds?: string[]; propertyDiffs?: EntityPropertyDiff[] }
+  extra?: {
+    facetIds?: string[];
+    propertyDiffs?: EntityPropertyDiff[];
+    /** The plan as filed, when per-item choices dropped ops from the run. */
+    reviewed?: ReviewedPlan;
+  }
 ): CompleteMaterializedRecord {
+  const operations = result.operations as unknown as LooseOp[] | undefined;
+  const keys = operations ? runKeys(operations, extra?.reviewed) : undefined;
   // A retry's link to a row THIS proposal created (lineage-checked by the
   // materializer) is the run's own creation — a crash before the stamp.
   const created = result.entities.filter((e) => !e.linked || e.linkedByRetry);
@@ -469,14 +476,9 @@ export function buildMaterializedRecord(
     ...rowPatchFields(result),
     ...documentEditFields(result),
     ...planRecordFields(result),
-    byOp: buildByOp(result),
-    ...(result.operations
-      ? {
-          receipt: buildReceipt(
-            result.operations as unknown as LooseOp[],
-            result
-          ),
-        }
+    byOp: buildByOp(result, keys),
+    ...(operations
+      ? { receipt: buildReceipt(operations, result, extra?.reviewed) }
       : {}),
   };
   // A relation op that landed as THE dependency edge (`blocks` /
@@ -629,19 +631,23 @@ function planOnlyRecordFields(
   };
 }
 
-function buildByOp(result: RecordSource): Record<string, MaterializedOpRecord> {
+/** `keys`: each op's key ({@link runKeys}); absent on a result built by hand. */
+function buildByOp(
+  result: RecordSource,
+  keys?: readonly string[]
+): Record<string, MaterializedOpRecord> {
   const byOp: Record<string, MaterializedOpRecord> = {};
   // A ref-less entity is keyed by the CANONICAL positional ref — `opRef(n)` is
   // the Nth create_entity op, the id space dispositions and the scanner use —
   // never by its index among ALL ops (a rule op before it would shift it).
   //
-  // LIMIT, stated: the ordinal counts entity RESULTS. A create_entity op the
-  // materializer skips (the relation-slug guard) has no result, so a ref-less
-  // entity after it is keyed one lower than the canonical ref.
+  // Read from `keys`, the ONE derivation the receipt uses too. LIMIT of a
+  // result with no `operations`: its ordinal counts entity RESULTS, so a
+  // ref-less entity after a skipped one is keyed one too low.
   const entityKeyByIndex = new Map<number, string>();
   let entityOrdinal = 0;
   for (const e of [...result.entities].sort((a, b) => a.opIndex - b.opIndex)) {
-    const key = e.ref ?? opRef(entityOrdinal);
+    const key = keys?.[e.opIndex] ?? e.ref ?? opRef(entityOrdinal);
     entityOrdinal++;
     entityKeyByIndex.set(e.opIndex, key);
     byOp[key] = {
@@ -985,14 +991,30 @@ function opTitle(op: LooseOp): string | undefined {
 
 /**
  * Every op's `byOp` key, the way `buildByOp` keys a result: a create_entity
- * by its ref or `opRef(n)` (n = its ordinal among create_entity ops), a
- * relation by the edge it asked for, anything else by its ref.
+ * by its ref or `opRef(n)` (n = its ordinal among ALL create_entity ops, those
+ * with a ref counted), a relation or a link by the edge it asked for, anything
+ * else by its ref.
  */
 function opKeys(operations: readonly LooseOp[]): string[] {
   let entityOrdinal = 0;
   return operations.map((op, index) => {
     const ref = typeof op.ref === "string" && op.ref ? op.ref : undefined;
-    if (op.op === "create_entity") return ref ?? opRef(entityOrdinal++);
+    if (op.op === "create_entity") {
+      const positional = opRef(entityOrdinal++);
+      return ref ?? positional;
+    }
+    if (op.op === "create_link") {
+      const crossKind =
+        op.toEntityRef || op.toEntityId || op.toTrackRef || op.toTrackId;
+      return linkOpKey({
+        requested: {
+          from: String(op.fromRef || op.fromSessionId || ""),
+          to: String(crossKind || op.toRef || op.toSessionId || ""),
+        },
+        // A step's wait on a decision or a goal is always `blocked_by`.
+        type: crossKind ? "blocked_by" : String(op.type ?? ""),
+      });
+    }
     if (op.op === "create_relation") {
       return relationOpKey({
         sourceRef: String(op.sourceRef ?? ""),
@@ -1002,6 +1024,28 @@ function opKeys(operations: readonly LooseOp[]): string[] {
     }
     return ref ?? `$${op.op}${index}`;
   });
+}
+
+/** The plan as it was filed, when the reviewer's per-item choices dropped ops from it. */
+export interface ReviewedPlan {
+  operations: readonly { op: string }[];
+  /** For each op the run was given, its index in `operations`. */
+  keptIndexes: readonly number[];
+}
+
+/**
+ * The key of each op a run was given. The PLAN is canonical: a run given only
+ * the ops a reviewer kept keys them as the whole plan does, so a dropped op
+ * never lends its key to a kept one. `byOp`, the stopped-run lists and the
+ * receipt all take their keys from here.
+ */
+function runKeys(
+  operations: readonly LooseOp[],
+  reviewed?: ReviewedPlan
+): string[] {
+  if (!reviewed) return opKeys(operations);
+  const plan = opKeys(reviewed.operations as unknown as LooseOp[]);
+  return reviewed.keptIndexes.map((at) => plan[at]!);
 }
 
 /**
@@ -1099,65 +1143,50 @@ function settleOps(
   return { landed, linked, skippedAt };
 }
 
-/** One entry per op, in op order. `unrun` says why an unsettled op did not run. */
+/**
+ * One entry per op of the plan, in plan order. With `reviewed`, the ops the
+ * reviewer dropped before the run are on it as `skipped`; they have no `byOp`
+ * row. `unrun` says why an unsettled op did not run.
+ */
 function buildReceipt(
   operations: readonly LooseOp[],
   result: RecordSource,
+  reviewed?: ReviewedPlan,
   unrun?: ReadonlyMap<number, { reason: string; failed?: true }>
 ): MaterializedReceiptEntry[] {
   const { landed, linked, skippedAt } = settleOps(operations, result);
-  const keys = opKeys(operations);
-  return operations.map((op, opIndex) => {
+  const keys = runKeys(operations, reviewed);
+  const ran = operations.map((op, opIndex): MaterializedReceiptEntry => {
     const base = { key: keys[opIndex]!, opIndex, op: op.op };
-    if (landed.has(opIndex)) return { ...base, state: "landed" as const };
-    if (linked.has(opIndex)) return { ...base, state: "linked" as const };
+    if (landed.has(opIndex)) return { ...base, state: "landed" };
+    if (linked.has(opIndex)) return { ...base, state: "linked" };
     const skipped = skippedAt.get(opIndex);
     if (skipped !== undefined) {
-      return { ...base, state: "skipped" as const, reason: skipped };
+      return { ...base, state: "skipped", reason: skipped };
     }
     return {
       ...base,
-      state: "not_run" as const,
+      state: "not_run",
       ...(unrun?.get(opIndex) ?? {
         reason: "It was not applied, and the run recorded no reason.",
       }),
     };
   });
-}
-
-/** The plan as it was filed, when the reviewer's per-item choices dropped ops from it. */
-export interface ReviewedPlan {
-  operations: readonly { op: string }[];
-  /** For each op the run was given, its index in `operations`. */
-  keptIndexes: readonly number[];
-}
-
-/**
- * The receipt over the WHOLE plan the reviewer saw: a run is given only the ops
- * they kept, so its receipt is re-indexed onto the plan and every op dropped
- * before the run reads `skipped`.
- */
-export function receiptOverReviewedPlan(
-  record: CompleteMaterializedRecord,
-  reviewed: ReviewedPlan | undefined
-): CompleteMaterializedRecord {
-  if (!reviewed || !record.receipt) return record;
-  const ranAt = new Map(
-    record.receipt.map((e) => [reviewed.keptIndexes[e.opIndex], e])
-  );
-  const keys = opKeys(reviewed.operations as unknown as LooseOp[]);
-  return {
-    ...record,
-    receipt: reviewed.operations.map((op, opIndex) => ({
-      ...(ranAt.get(opIndex) ?? {
-        op: op.op,
-        state: "skipped" as const,
-        reason: "Left out in the review.",
-      }),
-      key: keys[opIndex]!,
-      opIndex,
-    })),
-  };
+  if (!reviewed) return ran;
+  const ranAt = new Map(ran.map((e) => [reviewed.keptIndexes[e.opIndex], e]));
+  const planKeys = opKeys(reviewed.operations as unknown as LooseOp[]);
+  return reviewed.operations.map((op, opIndex) => {
+    const entry = ranAt.get(opIndex);
+    return entry
+      ? { ...entry, opIndex }
+      : {
+          key: planKeys[opIndex]!,
+          opIndex,
+          op: op.op,
+          state: "skipped" as const,
+          reason: "Left out in the review.",
+        };
+  });
 }
 
 /**
@@ -1175,11 +1204,12 @@ export function buildStoppedRunRecord(
    * How one failed member's error reads (sentence, class, fix inputs), for a
    * capture that applied what it could. Absent: each reads as `failure`.
    */
-  classifyMember?: (err: unknown) => MemberFailureReading
+  classifyMember?: (err: unknown) => MemberFailureReading,
+  reviewed?: ReviewedPlan
 ): CompleteMaterializedRecord {
   const operations = partial.operations as unknown as LooseOp[];
   const { result } = partial;
-  const keys = opKeys(operations);
+  const keys = runKeys(operations, reviewed);
   const ref = (index: number): MaterializedOpRef => {
     const op = operations[index]!;
     const title = opTitle(op);
@@ -1267,8 +1297,8 @@ export function buildStoppedRunRecord(
   }
 
   return {
-    ...buildMaterializedRecord(result),
-    receipt: buildReceipt(operations, result, unrun),
+    ...buildMaterializedRecord(result, reviewed ? { reviewed } : undefined),
+    receipt: buildReceipt(operations, result, reviewed, unrun),
     opCount: operations.length,
     // The op being applied is unknown when the throw came between ops (the
     // index then names one that landed): no failedOp is better than a wrong one.
@@ -1365,14 +1395,15 @@ export function stoppedRunRecordOf(
           ? { providerRef: memberMeta.providerRef }
           : {}),
       };
-    }
+    },
+    reviewed
   );
   return mergeMaterializedRecords(
     older && typeof older === "object"
       ? (older as CompleteMaterializedRecord)
       : undefined,
     {
-      ...receiptOverReviewedPlan(record, reviewed),
+      ...record,
       stampedAt: new Date().toISOString(),
     }
   );

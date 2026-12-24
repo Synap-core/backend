@@ -17,7 +17,6 @@ import {
 import {
   buildMaterializedRecord,
   mergeMaterializedRecords,
-  receiptOverReviewedPlan,
   resumeStoppedOperations,
   stampMaterialized,
   stoppedRunRecordOf,
@@ -217,10 +216,9 @@ describe("the apply receipt", () => {
       keptIndexes
     );
     expect(keptIndexes).toEqual([1, 3]);
-    const record = receiptOverReviewedPlan(
-      buildMaterializedRecord(await apply(kept)),
-      { operations, keptIndexes }
-    );
+    const record = buildMaterializedRecord(await apply(kept), {
+      reviewed: { operations, keptIndexes },
+    });
     expect(states(record)).toEqual([
       ["c", "skipped"],
       ["a", "landed"],
@@ -249,5 +247,44 @@ describe("the apply receipt", () => {
       ["a->b:about", "landed"],
     ]);
     expect(merged.failedOp).toBeUndefined();
+  });
+
+  it("keys every op as `byOp` does, with a ref-less entity after one that has a ref", async () => {
+    const bare = (title: string) => ({
+      op: "create_entity",
+      profileSlug: "note",
+      title,
+    });
+    const operations = [
+      MIXED[2],
+      bare("No ref"),
+    ] as CompositeProposalOperation[];
+    const record = buildMaterializedRecord(await apply(operations));
+    expect(states(record)).toEqual([
+      ["a", "landed"],
+      ["$op1", "landed"],
+    ]);
+    expect(Object.keys(record.byOp ?? {}).sort()).toEqual(["$op1", "a"]);
+
+    // A reviewer dropped the first ref-less one: the plan's keys stand, so the
+    // kept one is not filed under the dropped one's key.
+    const plan = [
+      bare("Dropped"),
+      bare("Kept"),
+    ] as CompositeProposalOperation[];
+    const keptIndexes: number[] = [];
+    const kept = applyGraphDispositions(
+      plan,
+      { $op0: { status: "reject" } },
+      keptIndexes
+    );
+    const reviewed = buildMaterializedRecord(await apply(kept), {
+      reviewed: { operations: plan, keptIndexes },
+    });
+    expect(states(reviewed)).toEqual([
+      ["$op0", "skipped"],
+      ["$op1", "landed"],
+    ]);
+    expect(Object.keys(reviewed.byOp ?? {})).toEqual(["$op1"]);
   });
 });
