@@ -73,7 +73,7 @@ export const en = {
   "review.trail.space": "This space",
   "parts.title": "Parts for the whole pod",
   "parts.meta": "From a private space: every space would use them",
-  "parts.choices": "Someone changed these. Tick what should change anyway.",
+  "parts.choices": "These only change if you tick them.",
   "parts.showAll": "Show all {n}",
   "parts.partly": "Saved. What was not shown yet still waits for you.",
   "parts.yes": "Accept",
@@ -353,8 +353,7 @@ export const fr: Catalog<typeof en> = {
   "review.trail.space": "Cet espace",
   "parts.title": "Des éléments pour tout le pod",
   "parts.meta": "Venus d’un espace privé : tous les espaces s’en serviraient",
-  "parts.choices":
-    "Quelqu’un a modifié ces éléments. Cochez ce qui doit changer quand même.",
+  "parts.choices": "Ceux-ci ne changent que si vous les cochez.",
   "parts.showAll": "Tout afficher ({n})",
   "parts.partly":
     "Enregistré. Ce qui n’a pas encore été affiché vous attend toujours.",
