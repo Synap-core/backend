@@ -488,7 +488,7 @@ async function runEndAskNames(
       ([at, when]) =>
         holdWaitSlotMatches(slot, at) && Date.parse(when) >= answered
     );
-    if (!has) names.push(name);
+    names.push(name);
   }
   return names;
 }
