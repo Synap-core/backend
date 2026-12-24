@@ -66,6 +66,13 @@ export interface RoomPostMeta {
   /** The owed slot a `question` is about — its declared label. */
   slotLabel?: string;
   /**
+   * The same slot's stable key. A label can be renamed, a key cannot: a reader
+   * matching a card to its slot prefers it and falls back to `slotLabel`.
+   */
+  slotKey?: string;
+  /** The version of the ask this card shows. Absent = 1. */
+  askVersion?: number;
+  /**
    * The provider tool call a dispatched agent is blocked on (e.g. a Managed
    * Agents `always_ask` push) — the event id its binding's `status` verb
    * reported. Set ONLY by the pod's status poll on the approval card it posts;

@@ -136,6 +136,7 @@ const { proposalExecRegistry } =
 const { mergeEnteredStageSlots } = await import("../stage-slots.js");
 const { followPlaybook } = await import("../follow-playbook.js");
 const { createFocusSession } = await import("../create-session.js");
+const { postRoomAskCards } = await import("../room-ask-card.js");
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -609,5 +610,44 @@ describe("every ask lands in the room", () => {
     expect(afterFirst.questions).toBe(1);
     await askAgain(channelId, "EU, US or UK account?", LABEL);
     expect(told()).toEqual(afterFirst);
+  });
+
+  const keyedSlot = () => [{ kind: "document", label: LABEL, key: "billing" }];
+
+  it("a post_message slot question carries the slot's key", async () => {
+    const { channelId } = await seed(keyedSlot());
+    await askAgain(channelId, "EU or US account?", LABEL);
+    const card = await expectOneCard(channelId);
+    expect(card.metadata.roomPost).toMatchObject({ slotKey: "billing" });
+  });
+
+  it("the pod's card carries the slot's key, and a renamed slot keeps that one card", async () => {
+    const { sessionId, channelId } = await seed(keyedSlot());
+    await blockExpectedOutput({
+      sessionId,
+      userId: OWNER,
+      expectedLabel: LABEL,
+      blockedReason: "decision",
+      why: "EU or US?",
+      agentUserId: BOT,
+    });
+    const card = await expectOneCard(channelId);
+    expect(card.metadata.roomPost).toMatchObject({ slotKey: "billing" });
+
+    await postRoomAskCards({
+      sessionId,
+      before: [],
+      after: [
+        {
+          kind: "document",
+          label: "Payment account",
+          key: "billing",
+          owner: "human",
+          askedBy: BOT,
+          owedSince: new Date().toISOString(),
+        } as ExpectedOutput,
+      ],
+    });
+    await expectOneCard(channelId);
   });
 });

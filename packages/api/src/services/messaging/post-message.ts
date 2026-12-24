@@ -55,9 +55,11 @@ import { notifyRoomPost } from "./notify-room-post.js";
 import {
   ROOM_POST_META_KEY,
   roomPostMeta,
+  type RoomPostSlotRef,
   type RoomPostKind,
   type RoomPostRecord,
 } from "./room-post-kind.js";
+import { withRoomPostSlotRef } from "./room-post-slot-sql.js";
 import type { AutoRespondSkip } from "../../utils/trigger-auto-respond.js";
 
 const logger = createLogger({ module: "post-message" });
@@ -89,6 +91,12 @@ export interface PostChannelMessageParams {
    * ask already on its slot. Files nothing, claims no run, pushes nobody.
    */
   slotCopy?: boolean;
+  /**
+   * Pod-internal: the slot's key and ask version, from a caller that already
+   * holds the slot (`postRoomAskCards`). An agent's own question resolves it
+   * here (`checkRoomQuestionSlot`).
+   */
+  slotRef?: RoomPostSlotRef;
   /**
    * What an AGENT's post is: `'question'` (the person is needed — pushes once
    * per session window when the room is a session's) or `'update'` (default:
@@ -400,6 +408,7 @@ async function fileSlotQuestion(
 async function editOpenSlotQuestion(
   params: PostChannelMessageParams,
   slotNames: readonly string[],
+  slotRef: RoomPostSlotRef | undefined,
   newMessageId: string
 ): Promise<string | null> {
   const { channelId, content, userId, agentUserId } = params;
@@ -429,6 +438,7 @@ async function editOpenSlotQuestion(
 
   const { oweEvent, dispatchOwed } = await import("@synap/events");
   const owed = await db.transaction(async (tx) => {
+    const unrelayed = drizzleSql`${messages.metadata} #- ${`{${ROOM_POST_META_KEY},pendingRelay}`}::text[]`;
     const rows = await tx
       .update(messages)
       .set({
@@ -438,7 +448,7 @@ async function editOpenSlotQuestion(
         // Whoever asked last may withdraw it and is woken by the answer.
         routedTeammateId: agentUserId,
         routedSource: RoutedSource.DIRECT,
-        metadata: drizzleSql`${messages.metadata} #- ${`{${ROOM_POST_META_KEY},pendingRelay}`}::text[]`,
+        metadata: slotRef ? withRoomPostSlotRef(unrelayed, slotRef) : unrelayed,
       })
       // Still open: answered or closed meanwhile ⇒ this is a new question.
       .where(and(eq(messages.id, messageId), ...openRoomQuestionConditions()))
@@ -509,6 +519,7 @@ export async function postChannelMessage(
   // EVERY agent question, with a slot or without, meets the escalation stop
   // (P11) here: dropping `slotLabel` is no way around it.
   let slotNames: string[] | undefined;
+  let slotRef = params.slotRef;
   if (agentUserId && params.kind === "question" && !params.slotCopy) {
     const { checkRoomQuestionSlot } =
       await import("../focus-sessions/room-question-slot.js");
@@ -521,7 +532,10 @@ export async function postChannelMessage(
       agentUserId,
       ...(params.ask ? { ask: params.ask } : {}),
     });
-    if (check.status === "ok") slotNames = check.slotNames;
+    if (check.status === "ok") {
+      slotNames = check.slotNames;
+      slotRef = check.slotRef;
+    }
     const refusal = roomQuestionSlotRefusal(check, params.slotLabel);
     if (refusal) throw new TRPCError({ code: "BAD_REQUEST", message: refusal });
   }
@@ -550,7 +564,7 @@ export async function postChannelMessage(
 
   const editedId =
     slotNames && !params.sessionPost && !params.settleSessionPost
-      ? await editOpenSlotQuestion(params, slotNames, msgId)
+      ? await editOpenSlotQuestion(params, slotNames, slotRef, msgId)
       : null;
   if (editedId && agentUserId) {
     await claimRoomRun(channelId, agentUserId);
@@ -658,7 +672,8 @@ export async function postChannelMessage(
                         ...roomPostMeta(
                           params.kind,
                           params.slotLabel,
-                          params.providerConfirmationId
+                          params.providerConfirmationId,
+                          slotRef
                         ),
                         ...(params.slotCopy ? { slotCopy: true } : {}),
                       },
