@@ -2636,6 +2636,7 @@ CREATE INDEX IF NOT EXISTS idx_users_agent_template
 -- One row per AI program, installed pod-wide by the catalog kind `agent`.
 -- `tool_profile` + `tool_groups`: 0407. The run fields and `tried_hash` /
 -- `tried_at`: 0496. `home`: 0512. `official`: 0526.
+-- `mark`, `connect`: 0575.
 
 CREATE TABLE IF NOT EXISTS "agent_templates" (
   "id"           uuid    PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -2660,6 +2661,8 @@ CREATE TABLE IF NOT EXISTS "agent_templates" (
   "reopen"       jsonb,
   "doors"        jsonb,
   "home"         jsonb,
+  "mark"         text,
+  "connect"      jsonb,
   "tried_hash"   text,
   "tried_at"     timestamp with time zone,
   "metadata"     jsonb   NOT NULL DEFAULT '{}',
@@ -7604,6 +7607,18 @@ BEGIN
       WHERE "semantic_role" IS NOT NULL;
   END IF;
 END $$;
+
+-- 0564: when the pod last served its standing rules to an agent that connects
+-- (K2 W1), one row per agent and channel. Mirrors 0564_agent_standing_served.sql's
+-- table; its channel check and its foreign key to `users` are 0564's (it runs
+-- after the baseline on a new pod).
+CREATE TABLE IF NOT EXISTS "agent_standing_served" (
+  "agent_user_id" text NOT NULL,
+  "channel"       text NOT NULL,
+  "version"       text NOT NULL,
+  "served_at"     timestamp with time zone NOT NULL DEFAULT now(),
+  PRIMARY KEY ("agent_user_id", "channel")
+);
 
 -- 0568: needs-you as one table (lane C). Mirrors 0568_needs_you_items.sql.
 CREATE TABLE IF NOT EXISTS "needs_you_items" (

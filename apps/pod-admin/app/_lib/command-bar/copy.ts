@@ -140,21 +140,21 @@ export const en = {
   "voice.notStarted": "Couldn’t start recording.",
   "voice.nothingHeard": "Nothing was recorded. Try again.",
   "voice.tooLong":
-    "The recording is larger than {limit}, the most the pod writes down at once. Record a shorter one.",
+    "The recording is larger than {limit}, the most that can be turned into text at once. Record a shorter one.",
   "voice.refused.signIn":
     "Your sign-in has expired. Sign in again, then retry.",
-  "voice.refused.type": "The pod can’t read this browser’s recording format.",
+  "voice.refused.type": "Your browser’s recording format isn’t supported.",
   "voice.refused.budget":
-    "The pod’s AI budget is used up: nothing was written down.",
+    "The AI budget is used up. Nothing was turned into text.",
   "voice.refused.notConfigured":
-    "Dictation is not set up on this pod: nothing was written down.",
+    "Dictation isn’t set up yet. Nothing was turned into text.",
   "voice.refused.cloudOff":
-    "Cloud engines are off for this pod, and it has no speech engine of its own: nothing was written down.",
+    "Online services are off and dictation isn’t installed here. Nothing was turned into text.",
   "voice.refused.engineBusy":
-    "The pod is writing down another recording: nothing was written down. Try again in a moment.",
+    "Dictation is busy with another recording. Nothing was turned into text. Try again in a moment.",
   "voice.refused.engineDown":
-    "The pod’s speech engine is not answering: nothing was written down. Try again later.",
-  "voice.refused.other": "Couldn’t write down what you said. Try again.",
+    "Dictation isn’t answering right now. Nothing was turned into text. Try again in a few minutes.",
+  "voice.refused.other": "Couldn’t turn what you said into text. Try again.",
   "voice.empty": "The pod heard no words in the recording.",
 } as const;
 
@@ -294,22 +294,22 @@ export const fr: Catalog<typeof en> = {
   "voice.notStarted": "Impossible de démarrer l’enregistrement.",
   "voice.nothingHeard": "Rien n’a été enregistré. Réessayez.",
   "voice.tooLong":
-    "L’enregistrement dépasse {limit}, le maximum que le pod écrit en une fois. Enregistrez-en un plus court.",
+    "L’enregistrement dépasse {limit}, le maximum transformé en texte en une fois. Enregistrez-en un plus court.",
   "voice.refused.signIn":
     "Votre session a expiré. Reconnectez-vous, puis réessayez.",
   "voice.refused.type":
-    "Le pod ne sait pas lire le format d’enregistrement de ce navigateur.",
-  "voice.refused.budget":
-    "Le budget IA du pod est épuisé : rien n’a été écrit.",
+    "Le format d’enregistrement de votre navigateur n’est pas pris en charge.",
+  "voice.refused.budget": "Le budget IA est épuisé. Rien n’a été transcrit.",
   "voice.refused.notConfigured":
-    "La dictée n’est pas configurée sur ce pod : rien n’a été écrit.",
+    "La dictée n’est pas encore activée. Rien n’a été transcrit.",
   "voice.refused.cloudOff":
-    "Les moteurs cloud sont désactivés pour ce pod, et il n’a pas son propre moteur de dictée : rien n’a été écrit.",
+    "Les services en ligne sont désactivés et la dictée n’est pas installée ici. Rien n’a été transcrit.",
   "voice.refused.engineBusy":
-    "Le pod écrit un autre enregistrement : rien n’a été écrit. Réessayez dans un instant.",
+    "La dictée traite un autre enregistrement. Rien n’a été transcrit. Réessayez dans un instant.",
   "voice.refused.engineDown":
-    "Le moteur de dictée du pod ne répond pas : rien n’a été écrit. Réessayez plus tard.",
-  "voice.refused.other": "Impossible d’écrire ce que vous avez dit. Réessayez.",
+    "La dictée ne répond pas pour le moment. Rien n’a été transcrit. Réessayez dans quelques minutes.",
+  "voice.refused.other":
+    "Impossible de transcrire ce que vous avez dit. Réessayez.",
   "voice.empty": "Le pod n’a entendu aucun mot dans l’enregistrement.",
 };
 

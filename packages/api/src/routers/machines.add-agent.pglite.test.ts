@@ -312,12 +312,21 @@ describe("machines.addAgent — the click", () => {
   });
 
   it("offers the installed agent templates by name", async () => {
+    const card = { description: null, tags: [], worker: true, mark: null };
     expect(await caller(HUMAN).agentTemplates()).toEqual([
-      { slug: "claude-code", name: "Claude Code", harness: "claude-code" },
+      {
+        slug: "claude-code",
+        name: "Claude Code",
+        harness: "claude-code",
+        ...card,
+        connect: null,
+      },
       {
         slug: "claude-code-team",
         name: "Claude Code (team)",
         harness: "claude-code",
+        ...card,
+        connect: null,
       },
     ]);
   });

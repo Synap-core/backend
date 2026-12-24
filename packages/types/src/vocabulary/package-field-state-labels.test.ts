@@ -38,6 +38,10 @@ describe("package update words (one mark, every surface)", () => {
     expect(resolvePackageFieldLabel("wake")).toBe("How a computer starts it");
     expect(resolvePackageFieldLabel("harness")).toBe("Agent type");
     expect(resolvePackageFieldLabel("practices")).toBe("Skills its agents get");
+    expect(resolvePackageFieldLabel("mark")).toBe("Its logo");
+    expect(resolvePackageFieldLabel("connect")).toBe(
+      "How a person connects it"
+    );
     expect(resolvePackageFieldStateLabel("rolling-back")).toBe("Rolling back");
   });
 });

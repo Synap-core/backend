@@ -158,6 +158,7 @@ import { relationsRouter } from "../relations.js";
 import { emitChatEvent } from "../../utils/chat-realtime-broadcast.js";
 import { SERVER_CONVERSATION_EVENTS } from "../../realtime/socket-events.js";
 import { dispatchOwed, oweEvent } from "@synap/events";
+import { documentWriteActor } from "../../services/document-patch/document-write-actor.js";
 import { messages } from "@synap/database/schema";
 import { getDefaultActiveService } from "../../utils/intelligence-routing.js";
 import {
@@ -1841,8 +1842,34 @@ async function applyProposalApprovalInner(
     // the accepting human as author erases the agent from the rail and makes
     // the checkpoint a lie about who wrote the words. The row records the
     // AUTHOR only; the accepting human lives on the proposal (`reviewedBy`).
-    // The new text and its fact commit together (durable events W-d1).
+    // The new text and its fact commit together (durable events W-d1). The
+    // fact names the person as owner and the drafting agent as actor; who
+    // decided it rides in `data.reviewedBy`.
+    const actor = await documentWriteActor(
+      db,
+      document.userId,
+      proposal.agentUserId
+        ? { kind: "ai", id: proposal.agentUserId }
+        : { kind: "user", id: userId }
+    );
     const { claimed, owed } = await db.transaction(async (tx) => {
+      // Owed BEFORE the claim, whose body upload is the last step.
+      const owedUpdate = await oweEvent(tx, {
+        subjectType: "document",
+        action: "update",
+        subjectId: proposal.targetId,
+        userId: actor.userId,
+        agentUserId: actor.agentUserId,
+        workspaceId: document.workspaceId ?? null,
+        sessionId: proposal.sessionId ?? null,
+        data: {
+          id: proposal.targetId,
+          title: document.title,
+          proposalId: input.proposalId,
+          reviewedBy: userId,
+        },
+        delivery: "full",
+      });
       const revision = await claimDocumentRevision(
         tx,
         proposal.targetId,
@@ -1861,18 +1888,7 @@ async function applyProposalApprovalInner(
           },
         }
       );
-      return {
-        claimed: revision,
-        owed: await oweEvent(tx, {
-          subjectType: "document",
-          action: "update",
-          subjectId: revision.documentId,
-          userId,
-          workspaceId: revision.workspaceId,
-          data: { id: revision.documentId, title: document.title },
-          delivery: "full",
-        }),
-      };
+      return { claimed: revision, owed: owedUpdate };
     });
 
     // Open editors hold the pre-approval text and would autosave it over this

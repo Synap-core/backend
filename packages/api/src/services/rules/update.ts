@@ -269,14 +269,45 @@ const RULE_EDIT_PATHS = [
   "metadata.strength",
 ] as const;
 
-/** The gate options for this edit: an agent's, on an approved rule, is held. */
+/**
+ * Does this rule own an automation that runs now? An edit then rewrites a live
+ * behaviour in place (`caller.update` below, as the person), whatever the
+ * rule's own approval says.
+ */
+async function ownsActiveAutomation(ruleId: string): Promise<boolean> {
+  const ids = await readRuleAutomationIds(ruleId);
+  if (ids.length === 0) return false;
+  const rows = await db
+    .select({ status: automations.status, metadata: automations.metadata })
+    .from(automations)
+    .where(inArray(automations.id, ids));
+  return rows.some(
+    (a) => a.status === "active" && isRuleOwned(a.metadata, ruleId)
+  );
+}
+
+/**
+ * The gate options for this edit. An agent's edit is held on an approved
+ * rule when it changes what was approved, and ALWAYS on an unapproved rule
+ * that owns an active automation: that edit rewrites the running automation,
+ * and the automation door would have made the same change a proposal, which
+ * no "auto" setting lifts (security review 23 Dec, finding C).
+ */
 async function ruleEditHold(
   row: RuleRow,
   input: UpdateRuleGovernedInput,
   edit: SkillEditToJudge
 ) {
   const byAgent = !!(getActingAgentUserId() ?? input.agentUserId);
-  if (!byAgent || !row.approved) return {};
+  if (!byAgent) return {};
+  if (!row.approved) {
+    return (await ownsActiveAutomation(row.id))
+      ? {
+          forcePropose: true as const,
+          forcedForMemberReason: "LIVE_RULE_AUTOMATION_EDIT",
+        }
+      : {};
+  }
   const needsApproval = await skillEditNeedsApproval({
     edit,
     existing: row,
