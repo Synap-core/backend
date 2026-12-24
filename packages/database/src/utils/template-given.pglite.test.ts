@@ -1242,6 +1242,10 @@ describe("a pod start asks first", () => {
           {
             slug: kind,
             displayName: "Story",
+            scope: "shared",
+            semanticSlug: "story",
+            icon: "book",
+            color: "#123456",
             ...(v === 0
               ? {}
               : {
@@ -1253,6 +1257,8 @@ describe("a pod start asks first", () => {
             properties: [
               {
                 ...field("code"),
+                inputType: "text",
+                placeholder: "ABC-1",
                 ...(v === 0 ? {} : { role: of("reference", "identifier") }),
               },
               {
@@ -1290,6 +1296,14 @@ describe("a pod start asks first", () => {
             displayName: one,
             properties: [],
           })),
+          {
+            slug: `${kind}-role`,
+            displayName: "Role",
+            profileKind: "role",
+            applicableKinds: [kind],
+            roleCategory: "provider",
+            properties: [],
+          },
         ],
         entityLinks: ["r1", "r2"].map((type) => ({
           sourceProfileSlug: kind,
@@ -1440,7 +1454,8 @@ describe("a pod start asks first", () => {
      */
     describe("every stored value of a type, a field and a link", () => {
       const TABLES = {
-        profiles: "slug = $1",
+        // The type, and a role the same template makes.
+        profiles: "slug in ($1, $1 || '-role')",
         property_defs: "profile_id = (select id from profiles where slug = $1)",
         profile_properties:
           "profile_id = (select id from profiles where slug = $1)",
@@ -1517,9 +1532,30 @@ describe("a pod start asks first", () => {
         );
 
       /** Written again on purpose, each with its reason. */
-      const REFILLED: Record<string, string> = {};
+      const REFILLED: Record<string, string> = {
+        "profiles.ui_hints.nameFromCatalog":
+          "the pod's own mark: the name the template gave, never shown",
+      };
       /** No template writes them: nothing to fill in again. */
-      const NOT_THE_TEMPLATES: Record<string, string> = {};
+      const NOT_THE_TEMPLATES: Record<string, string> = {
+        "profile_properties.required": "a person's rule on their field",
+        "profile_properties.temporal_role": "no word in a template",
+        "profile_relations.display_order": "no word in a template",
+        "profile_relations.property_def_id": "no word in a template",
+        "profiles.ai_posture": "a person's choice",
+        "profiles.default_dashboard_renderer": "a person's choice",
+        "profiles.default_detail_renderer": "a person's choice",
+        "profiles.default_list_renderer": "a person's choice",
+        "profiles.default_renderers": "a person's choice",
+        "profiles.default_values": "no word in a template",
+        "profiles.is_active": "off only when the type is deleted",
+        "profiles.lifecycle": "the row's own state, not what it says",
+        "profiles.parent_profile_id": "no word in a template",
+        "profiles.plural": "a person's word",
+        "profiles.synonyms": "a person's words",
+        "profiles.version": "counted by the pod",
+        "property_defs.workspace_id": "set only on a type another space made",
+      };
 
       it("is there after an install, or named as not the template's", async () => {
         const id = await space();
