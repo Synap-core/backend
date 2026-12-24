@@ -239,16 +239,16 @@ export async function materializeWorkspaceCore(
   });
   // The space it is laid on could not be resolved. Do NOT fall back to creating
   // a rogue workspace — surface the reason.
-  if (landing.on !== "own" && !landing.workspaceId)
+  if (landing.on !== "own" && typeof landing.space !== "string")
     throw new ComposeBaseUnavailableError(dependencies);
 
   // ── COMPOSE / INSTALL-ONTO-EXISTING: layer this package ADDITIVELY onto
   // the resolved (or caller-supplied) target workspace ─────────────────────
   if (
     (landing.on === "target" || landing.on === "compose") &&
-    landing.workspaceId
+    typeof landing.space === "string"
   ) {
-    const composeTargetWorkspaceId = landing.workspaceId;
+    const composeTargetWorkspaceId = landing.space;
     // The ONE compose door (shared with the resolver's transitive compose):
     // loads + write-gates the base, then reconciles ADDITIVELY onto it.
     const reconcile: ComposeReport = await composeOntoBaseWorkspace({
@@ -292,8 +292,8 @@ export async function materializeWorkspaceCore(
   // workspace's `installedPacks` — and let the caller's post-workspace layer
   // apply its playbooks/rules there. A legacy suite workspace falls through to
   // the idempotent create below, which reuses it.
-  if (landing.on === "pack" && landing.workspaceId) {
-    const { workspaceId } = landing;
+  if (landing.on === "pack" && typeof landing.space === "string") {
+    const workspaceId = landing.space;
     const reconcile: ComposeReport = await composeOntoBaseWorkspace({
       composeTargetWorkspaceId: workspaceId,
       userId,

@@ -128,6 +128,10 @@ describe("resolvePreflightComposeTarget", () => {
     stamped.mockImplementation(async (asked) =>
       asked.includes("songs/choir") ? "ws-choir" : null
     );
+    resolveTemplate.mockImplementation(
+      async (slug: string, from?: { source?: string }) =>
+        slug === "choir" && from?.source === "songs" ? tpl(["song"]) : null
+    );
     // A space of the same subtype is not that template's.
     findBase.mockResolvedValue({ id: "ws-other" });
     const pack = {
@@ -140,11 +144,11 @@ describe("resolvePreflightComposeTarget", () => {
     };
     expect(
       await resolvePreflightComposeTarget({ ...pack, source: "songs" })
-    ).toEqual({ workspaceId: "ws-choir", dependenciesFirst: true });
+    ).toMatchObject({ workspaceId: "ws-choir" });
     stamped.mockResolvedValue(null);
     expect(
       await resolvePreflightComposeTarget({ ...pack, source: "songs" })
-    ).toBeUndefined();
+    ).toEqual({ baseProfileSlugs: ["song"], dependenciesFirst: true });
   });
 
   it("no compose dependency → undefined (the create door stays strict)", async () => {

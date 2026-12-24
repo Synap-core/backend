@@ -32,15 +32,15 @@ import {
   type DeclaredDependency,
 } from "./pack-definition.js";
 
-/** A dependency the apply will install first: its space does not exist yet. */
-export const NOT_THERE_YET = Symbol("not there yet");
-/** `null`: this dependency gives no space (the apply reports it). */
-export type DependencySpace = string | typeof NOT_THERE_YET | null;
+/**
+ * The space of a dependency: its id; the template whose install will make it
+ * (the apply installs that first); `null`: it gives none (the apply says so).
+ */
+export type DependencySpace = string | { toCome: string } | null;
 
 export type Landing =
-  | { on: "target"; workspaceId: string }
-  /** `workspaceId` null: that space is not there (yet). */
-  | { on: "compose" | "pack"; workspaceId: string | null }
+  | { on: "target"; space: string }
+  | { on: "compose" | "pack"; space: DependencySpace }
   | { on: "own" };
 
 export const isWorkspaceCompose = (d: DeclaredDependency): boolean =>
@@ -56,13 +56,11 @@ export async function resolveLanding(input: {
 }): Promise<Landing> {
   const { definition, packageSlug, userId, spaceOf } = input;
   if (input.targetWorkspaceId)
-    return { on: "target", workspaceId: input.targetWorkspaceId };
+    return { on: "target", space: input.targetWorkspaceId };
 
-  const idOf = (space: DependencySpace) =>
-    typeof space === "string" ? space : null;
   const declared = definition.dependencies ?? [];
   const base = declared.find(isWorkspaceCompose);
-  if (base) return { on: "compose", workspaceId: idOf(await spaceOf(base)) };
+  if (base) return { on: "compose", space: await spaceOf(base) };
 
   if (
     !(await isPackInstall(definition, packageSlug)) ||
@@ -71,9 +69,9 @@ export async function resolveLanding(input: {
     return { on: "own" };
   for (const dep of requiredWorkspaces(declared)) {
     const space = await spaceOf(dep);
-    if (space !== null) return { on: "pack", workspaceId: idOf(space) };
+    if (space !== null) return { on: "pack", space };
   }
-  return { on: "pack", workspaceId: null };
+  return { on: "pack", space: null };
 }
 
 /**

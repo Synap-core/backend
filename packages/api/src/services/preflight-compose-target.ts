@@ -14,9 +14,9 @@
  * The space comes from the apply's own rule (`resolveLanding`), reads only:
  *   1. `targetWorkspaceId` (`--onto`) wins over any declared compose dep.
  *   2. A declared `compose` dep whose base the user already has (editor+, the
- *      resolver's OWN lookup) → that workspace; a pack whose primary required
- *      space is already there → that one, with what its other dependencies
- *      declare (`dependenciesFirst`: they are installed before it lands).
+ *      resolver's OWN lookup) → that workspace. A pack → the space of the first
+ *      it requires, there already or not, with the types what it requires will
+ *      have brought to it (`dependenciesFirst`: installed before it lands).
  *   Both return `{ workspaceId }`: the database preflight resolves undeclared
  *   slugs through that workspace's live lens, the same lookup reconcile's
  *   entityLink step falls back to.
@@ -34,7 +34,7 @@
  *      preflight runs the create door's cross-reference check on it too —
  *      an ok:true followed by the apply's 422 on the base was Synap report
  *      ad4b96dc (an overlay of the official `crm`).
- *   A space of its own, or a pack whose space is not there yet → `undefined`: the create door resolves declared + system
+ *   A space of its own → `undefined`: the create door resolves declared + system
  *   slugs (and its dependencies' pod-wide kinds, `resolveDependencyProfiles`),
  *   and so must the preflight.
  */
@@ -66,41 +66,95 @@ import {
 } from "./landing-space.js";
 import type { DeclaredDependency } from "./pack-definition.js";
 
-/** The space a dependency has NOW, as the dependency step would find it. */
-async function spaceNow(
+interface Looking {
+  userId: string;
+  /** The added catalog source the declaring package comes from. */
+  source?: string | null;
+  /** The packages it is reached through. */
+  above: readonly string[];
+}
+
+/** A dependency as the dependency step would find it: its space, its template. */
+async function lookUp(dep: DeclaredDependency, at: Looking) {
+  const { slug } = dep;
+  const official = await resolveWorkspaceTemplate(slug);
+  const source =
+    at.source &&
+    !official &&
+    (await sourceListsDependency("template", slug, at.source))
+      ? at.source
+      : undefined;
+  return {
+    // Synap's templates require from Synap's catalog only.
+    source,
+    tpl: source ? await resolveWorkspaceTemplate(slug, { source }) : official,
+    // One of an added source is found by its stamp, never by subtype.
+    space: source
+      ? await findSpaceMadeFrom(qualifiedPackageId(source, slug), at.userId)
+      : ((await findDependencySpace(dep, at.userId))?.id ?? null),
+  };
+}
+
+/** Where a dependency is, or will be: an extension or a pack is on another's. */
+async function homeOf(
   dep: DeclaredDependency,
-  ctx: { userId: string; source?: string | null; above: readonly string[] }
+  at: Looking
 ): Promise<DependencySpace> {
   const { slug } = dep;
-  const tpl = await resolveWorkspaceTemplate(slug);
-  // One of an added source is found by its stamp, never by subtype.
-  if (
-    ctx.source &&
-    !tpl &&
-    (await sourceListsDependency("template", slug, ctx.source))
-  )
-    return (
-      (await findSpaceMadeFrom(
-        qualifiedPackageId(ctx.source, slug),
-        ctx.userId
-      )) ?? NOT_THERE_YET
-    );
-  const found = await findDependencySpace(dep, ctx.userId);
-  if (found) return found.id;
-  if (!tpl) return null;
-  if (isWorkspaceCompose(dep) || ctx.above.includes(slug)) return NOT_THERE_YET;
-  // A required overlay or pack has no space of its own: it is on another's.
+  const { space, tpl, source } = await lookUp(dep, at);
+  if (space) return space;
+  if (!tpl) return source ? { toCome: slug } : null;
+  if (at.above.includes(slug)) return { toCome: slug };
   const landing = await resolveLanding({
     definition: {
       ...(tpl.packageDefinition as object),
       dependencies: tpl.dependencies as DeclaredDependency[],
     },
-    packageSlug: slug,
-    userId: ctx.userId,
+    packageSlug: source ? qualifiedPackageId(source, slug) : slug,
+    userId: at.userId,
     spaceOf: (d) =>
-      spaceNow(d, { userId: ctx.userId, above: [...ctx.above, slug] }),
+      homeOf(d, { userId: at.userId, source, above: [...at.above, slug] }),
   });
-  return (landing.on !== "own" && landing.workspaceId) || NOT_THERE_YET;
+  return landing.on === "own" ? { toCome: slug } : landing.space;
+}
+
+const sameSpace = (a: DependencySpace, b: DependencySpace) =>
+  a !== null &&
+  b !== null &&
+  (typeof a === "string" || typeof b === "string"
+    ? a === b
+    : a.toCome === b.toCome);
+
+/**
+ * The types that will be on `space` when a pack lands there, because what it
+ * requires brings them first. One that is there already is not installed again:
+ * its types are read from the space itself.
+ */
+async function typesToCome(
+  definition: { dependencies?: DeclaredDependency[] },
+  space: DependencySpace,
+  at: Looking
+): Promise<string[]> {
+  const types = new Set<string>();
+  const seen = new Set<string>(at.above);
+  const walk = async (
+    deps: readonly DeclaredDependency[],
+    source: string | null | undefined
+  ) => {
+    for (const dep of deps) {
+      if ((dep.kind ?? "workspace") !== "workspace" || seen.has(dep.slug))
+        continue;
+      seen.add(dep.slug);
+      const found = await lookUp(dep, { ...at, source });
+      if (found.space || !found.tpl) continue;
+      await walk(found.tpl.dependencies as DeclaredDependency[], found.source);
+      if (sameSpace(await homeOf(dep, { ...at, source }), space))
+        for (const p of found.tpl.workspaceDefinition.profiles ?? [])
+          types.add(p.slug);
+    }
+  };
+  await walk(definition.dependencies ?? [], at.source);
+  return [...types];
 }
 
 export async function resolvePreflightComposeTarget(input: {
@@ -118,26 +172,34 @@ export async function resolvePreflightComposeTarget(input: {
   const { definition, userId, source } = input;
   const packageSlug =
     input.packageSlug ?? (definition._meta?.slug?.trim() || undefined);
+  const at: Looking = {
+    userId,
+    source,
+    above: packageSlug ? [packageSlug] : [],
+  };
   const landing = await resolveLanding({
     definition,
     packageSlug,
     userId,
     targetWorkspaceId: input.targetWorkspaceId,
-    spaceOf: (dep) =>
-      spaceNow(dep, {
-        userId,
-        source,
-        above: packageSlug ? [packageSlug] : [],
-      }),
+    spaceOf: async (dep) =>
+      isWorkspaceCompose(dep)
+        ? ((await lookUp(dep, at)).space ?? { toCome: dep.slug })
+        : homeOf(dep, at),
   });
-  if (landing.on === "own") return undefined;
-  if (landing.workspaceId)
+  if (landing.on === "own" || landing.space === null) return undefined;
+  const there =
+    typeof landing.space === "string"
+      ? { workspaceId: landing.space }
+      : undefined;
+  if (landing.on === "pack")
     return {
-      workspaceId: landing.workspaceId,
-      ...(landing.on === "pack" ? { dependenciesFirst: true as const } : {}),
+      ...there,
+      baseProfileSlugs: await typesToCome(definition, landing.space, at),
+      dependenciesFirst: true,
     };
   const composeDep = (definition.dependencies ?? []).find(isWorkspaceCompose);
-  if (landing.on === "pack" || !composeDep) return undefined;
+  if (there || !composeDep) return there;
 
   // Base not installed: load its compose chain (read-only, cycle-guarded).
   const bases = new Map<string, WorkspaceYaml>();
@@ -145,7 +207,7 @@ export async function resolvePreflightComposeTarget(input: {
   /** The base the chain ends on — the one the dependency step creates. */
   let created: { slug: string; tpl: ResolvedWorkspaceTemplate } | undefined;
   while (next && !bases.has(next)) {
-    const tpl = await resolveWorkspaceTemplate(next);
+    const tpl = await resolveWorkspaceTemplate(next, { source });
     if (!tpl) break; // unresolvable base → materialize surfaces it (422)
     const ownCompose = (tpl.dependencies as DeclaredDependency[]).find(
       isWorkspaceCompose

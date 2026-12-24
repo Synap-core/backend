@@ -6,7 +6,7 @@
  * Real, on PGlite: `applyTemplate`, the dependency step, the compose, the
  * reconcile, both layers, the finisher, the check (`admitTemplateApply`) and
  * the Extensions read. Stubbed: the catalog read (`h.catalog`), the job queue,
- * the event delivery.
+ * the event delivery, and the gate that files a request (`h.filed`).
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -20,6 +20,7 @@ const h = vi.hoisted(() => {
     db: null as unknown,
     /** What the pod's catalog lists, by slug. */
     catalog: {} as Record<string, Record<string, any>>,
+    filed: [] as Array<{ data: Record<string, unknown> }>,
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -76,6 +77,18 @@ vi.mock("../capabilities/resolve-workspace-template.js", () => ({
       : null;
   },
 }));
+// A template install is a pod admin's; who may run it is not under test.
+vi.mock("../../utils/workspace-role.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodAdmin: async () => true,
+}));
+vi.mock("../../utils/permission-check.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  checkPermissionOrPropose: async (args: { data: Record<string, unknown> }) => {
+    h.filed.push(args);
+    return { proposalId: "p", proposalType: "create", reviewUrl: "" };
+  },
+}));
 vi.mock("../../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 vi.mock("../../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
@@ -98,11 +111,15 @@ import { readSpaceExtensions } from "../extensions/switch.js";
 import { resolvePreflightComposeTarget } from "../preflight-compose-target.js";
 import { templateStateWire } from "../template-health.js";
 import { finishTemplateApply } from "../template-apply-finisher.js";
-import { admitTemplateApply } from "./propose.js";
+import { definitionEngineProcedures } from "../../routers/workspaces/definition-engine.js";
+import { router } from "../../trpc.js";
+import { admitTemplateApply, proposeTemplateApply } from "./propose.js";
 import { applyTemplate } from "./index.js";
 
 const OWNER = randomUUID();
 const MEMBER = randomUUID();
+const AGENT = randomUUID();
+const definitionRouter = router(definitionEngineProcedures);
 const q = async <T = Record<string, any>>(sql: string, params?: unknown[]) =>
   (await h.client!.query<T>(sql, params)).rows;
 
@@ -197,6 +214,7 @@ beforeAll(async () => {
 }, 120_000);
 beforeEach(async () => {
   h.catalog = {};
+  h.filed.length = 0;
   for (const table of [
     "automations",
     "entities",
@@ -296,6 +314,130 @@ describe("a pack on a space that is already there", () => {
   });
 });
 
+/** Types that stay in their space, so only landing there gives them. */
+const own = <T extends { profiles: object[] }>(body: T): T => ({
+  ...body,
+  profiles: body.profiles.map((p) => ({ ...p, scope: "workspace" })),
+});
+
+describe("one click on an empty pod: the pack, the space and the extension it requires", () => {
+  const kit = {
+    ...clubKit(),
+    suggestedEntities: [
+      { profileSlug: "club-member", title: "Ann", properties: {} },
+      { profileSlug: "club-event", title: "Summer party", properties: {} },
+    ],
+  };
+  beforeEach(() => {
+    h.catalog = {
+      club: own(club()),
+      "club-events": own(clubEvents()),
+      "club-kit": kit,
+    };
+  });
+  async function landedWhole() {
+    const spaces = await q(`select id, settings from workspaces`);
+    expect(spaces).toHaveLength(1);
+    expect(
+      readTemplateState(spaces[0]!.settings)!.packs!.map((p) => [
+        p.slug,
+        !!p.version,
+        p.notAdded,
+      ])
+    ).toEqual([
+      ["club-events", true, undefined],
+      ["club-kit", true, undefined],
+    ]);
+    expect(
+      await q(`select title, type, workspace_id from entities order by title`)
+    ).toEqual([
+      { title: "Ann", type: "club-member", workspace_id: spaces[0]!.id },
+      {
+        title: "Summer party",
+        type: "club-event",
+        workspace_id: spaces[0]!.id,
+      },
+    ]);
+  }
+
+  it("by its operator: the check passes, everything lands", async () => {
+    const operator = definitionRouter.createCaller({
+      db: h.db,
+      authenticated: true,
+      userId: OWNER,
+    } as never);
+    // This door sends the slug beside a definition with no `_meta`.
+    const { _meta: _dropped, ...definition } = kit;
+    expect(
+      await operator.preflightFromDefinition({
+        definition,
+        packageSlug: "club-kit",
+      })
+    ).toMatchObject({ ok: true, validationErrors: [] });
+    await operator.createFromDefinition({
+      definition,
+      packageSlug: "club-kit",
+      packageVersion: "1",
+    } as never);
+    await landedWhole();
+  });
+
+  it("by an agent: its request is filed, and lands once approved", async () => {
+    expect(await check(kit)).toEqual({ ok: true });
+    expect(
+      await proposeTemplateApply({
+        userId: OWNER,
+        agentUserId: AGENT,
+        body: kit as never,
+      })
+    ).toMatchObject({ kind: "proposed" });
+    expect(h.filed).toHaveLength(1);
+    expect(h.filed[0]!.data.notAdded).toBeUndefined();
+    await applyTemplate({
+      definition: kit as never,
+      actor: { userId: OWNER, agentUserId: AGENT, approved: true },
+      source: "test",
+      identity: { packageSlug: "club-kit", packageVersion: "1" },
+    });
+    await landedWhole();
+  });
+
+  it("a type nobody brings is refused by name, and so is one that goes to another space", async () => {
+    h.catalog.shop = own(club("shop"));
+    const wants = (profileSlug: string) =>
+      check(
+        clubKit(
+          [needs("club"), needs("club-events"), needs("shop")],
+          profileSlug
+        )
+      );
+    expect(await wants("club-event")).toEqual({ ok: true });
+    for (const slug of ["nowhere", "shop-member"]) {
+      const verdict = await wants(slug);
+      expect(verdict).toMatchObject({ ok: false, refusal: "preflight" });
+      expect(JSON.stringify(verdict)).toContain(`'${slug}'`);
+    }
+  });
+
+  it("a space that is there is not installed again: what only its newer template has is refused", async () => {
+    await install(own(club()));
+    h.catalog.club = {
+      ...own(club()),
+      profiles: [{ ...type("club-fee", "Fee"), scope: "workspace" }],
+    };
+    expect(await check(clubKit(undefined, "club-fee"))).toMatchObject({
+      ok: false,
+    });
+  });
+
+  it("the space is there and the extension is not: its own types count too", async () => {
+    await install(own(club()));
+    expect(await check(kit)).toEqual({ ok: true });
+    await install(kit);
+    await landedWhole();
+  });
+});
+
 describe("what an extension could not add", () => {
   async function clubWithRefusal() {
     const { workspaceId } = await install(club());
@@ -370,6 +512,30 @@ describe("what an extension could not add", () => {
     const entry = await entryOf(workspaceId, "club-events");
     expect(entry.version).not.toBeNull();
     expect(entry.notAdded).toBeUndefined();
+  });
+
+  it("a choice that waits for the person is not something refused", async () => {
+    const { workspaceId } = await install(club());
+    await install(clubEvents());
+    const finish = (lines: { layerOneFailures?: string[] }) =>
+      finishTemplateApply({
+        workspaceId,
+        userId: OWNER,
+        built: false,
+        overlay: true,
+        pendingPack: { slug: "club-events", version: "2" },
+        choicesWaiting: ["Waits for your choice: a new view"],
+        post: {},
+        ...lines,
+      });
+    expect((await finish({})).state).toBe("partial");
+    const entry = await entryOf(workspaceId, "club-events");
+    expect(entry.notAdded).toBeUndefined();
+    expect(entry.version).not.toBe("2");
+    await finish({ layerOneFailures: ["A type was left out"] });
+    expect((await entryOf(workspaceId, "club-events")).notAdded!.items).toEqual(
+      [{ why: "A type was left out" }]
+    );
   });
 
   it("a step that stopped as a whole is said too, without its raw cause", async () => {

@@ -614,7 +614,8 @@ export async function applyTemplate(
         ...rest,
         overlay,
         overlaySlug: identity.packageSlug,
-        layerOneFailures: [...layerOneFailures, ...waiting],
+        layerOneFailures,
+        choicesWaiting: waiting,
       }
     );
   };

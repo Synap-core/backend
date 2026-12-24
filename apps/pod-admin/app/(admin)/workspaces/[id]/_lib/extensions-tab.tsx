@@ -334,6 +334,7 @@ function NotAdded({ ext, t }: { ext: SpaceExtension; t: T }) {
           variant="light"
           radius="md"
           onPress={() => setAll(true)}
+          aria-label={`${t("notAdded.all")}: ${ext.name}`}
         >
           {t("notAdded.all")}
         </Button>
@@ -352,6 +353,7 @@ function NotAdded({ ext, t }: { ext: SpaceExtension; t: T }) {
         <Button
           as={Link}
           href={`/marketplace/updates/${encodeURIComponent(ext.slug)}`}
+          aria-label={`${t("notAdded.door")}: ${ext.name}`}
           size="sm"
           variant="flat"
           radius="md"

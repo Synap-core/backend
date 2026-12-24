@@ -576,8 +576,10 @@ export interface WorkspacePreflightReport {
 export interface PreflightComposeTarget {
   workspaceId?: string;
   /**
-   * A pack: its dependencies are installed before it lands on `workspaceId`, so
-   * what they declare pod-wide (`dependencyProfiles`) resolves too.
+   * A pack: its dependencies are installed before it lands, on `workspaceId` or
+   * on the space one of them makes. What they bring to that space is in
+   * `baseProfileSlugs`; what they declare pod-wide (`dependencyProfiles`)
+   * resolves too.
    */
   dependenciesFirst?: true;
   baseProfileSlugs?: Iterable<string>;

@@ -149,6 +149,12 @@ export interface FinishTemplateApplyInput {
    */
   layerOneFailures?: readonly string[];
   /**
+   * What waits for the person's choice, one line each: not converged either,
+   * but nothing was refused, so an overlay's `notAdded` leaves it out (its
+   * update page asks).
+   */
+  choicesWaiting?: readonly string[];
+  /**
    * The template definition this apply converged the space to. An UPDATE's
    * stamp (a re-hit, not a build: a first install converts nothing) and an
    * already-recorded pack's version are HELD while a consentable data change
@@ -373,9 +379,11 @@ async function finishTemplateApplyOutcome(
   const { getDb, writeTemplateState, withPack } =
     await import("@synap/database");
 
-  const layerOneFailures = (input.layerOneFailures ?? []).map((line) =>
-    line.slice(0, REASON_MAX)
-  );
+  const [refused, choices] = [
+    input.layerOneFailures ?? [],
+    input.choicesWaiting ?? [],
+  ].map((lines) => lines.map((line) => line.slice(0, REASON_MAX)));
+  const layerOneFailures = [...refused!, ...choices!];
   const converged =
     layerOneFailures.length === 0 &&
     (post === null
@@ -452,7 +460,7 @@ async function finishTemplateApplyOutcome(
           current?.packs,
           converged
             ? []
-            : [...layerOneFailures.map((why) => ({ why })), ...landed.items],
+            : [...refused!.map((why) => ({ why })), ...landed.items],
           // It ended, and what is left waits on the person: not "stopped".
           !converged &&
             !!pack &&
