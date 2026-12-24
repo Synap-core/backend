@@ -36537,6 +36537,10 @@ export type ResolvedScopedSurface = {
 	status: "created" | "resolved";
 	view: ViewRow;
 };
+export type ScopedSurfaceLookup = ResolvedScopedSurface | {
+	status: "none";
+	view: null;
+};
 export interface RailPin {
 	/** `view:<viewId>`, `kind:<profileSlug>`, `track:<trackId>` or `doc:<documentId>` — one pin per surface. */
 	key: string;
@@ -81770,7 +81774,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				workspaceId?: string | undefined;
 			};
 			meta: object;
-			output: ResolvedScopedSurface;
+			output: ScopedSurfaceLookup;
 		}>;
 		save: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
