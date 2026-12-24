@@ -61,6 +61,11 @@ vi.mock("../../../utils/workspace-role.js", async (importOriginal) => ({
   getWorkspaceRole: async () => h.role,
   isPodAdmin: async () => h.admin,
 }));
+// Who can accept: an admin writes in this space and no one else is needed.
+vi.mock("../../../services/package-updates/space-writers.js", () => ({
+  spacesWritableBy: async (_users: string[], ids: string[]) => new Set(ids),
+  waitsForOf: async () => new Map(),
+}));
 vi.mock("../../../services/package-updates/standing.js", () => ({
   listInstalledPackages: async () => [
     {

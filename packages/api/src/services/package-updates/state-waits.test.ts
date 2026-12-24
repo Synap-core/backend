@@ -11,6 +11,12 @@ const h = vi.hoisted(() => ({
   rows: [] as unknown[][],
   role: undefined as string | undefined,
   admin: false,
+  /** Does the reader write in the space (`spacesWritableBy`)? */
+  writes: true,
+  /** `waitsForOf`: undefined = an admin may accept; else who alone can. */
+  waits: undefined as "owner" | "nobody" | undefined,
+  /** The space's template record: its template and the extensions on it. */
+  state: { slug: "crm" } as { slug: string; packs?: Array<{ slug: string }> },
   reconcile: vi.fn(),
   /** What the update page lists for the spaces. */
   packages: [] as unknown[],
@@ -27,7 +33,7 @@ vi.mock("@synap/database", async (importOriginal) => {
     },
     eq: () => null,
     workspaces: { settings: "s", packageSlug: "p", id: "i" },
-    readTemplateState: () => ({ slug: "crm" }),
+    readTemplateState: () => h.state,
     reconcileWorkspaceFromDefinition: h.reconcile,
   });
 });
@@ -37,6 +43,12 @@ vi.mock("@synap/database/schema", () => ({
 vi.mock("../../utils/workspace-role.js", () => ({
   getWorkspaceRole: async () => h.role,
   isPodAdmin: async () => h.admin,
+}));
+vi.mock("./space-writers.js", () => ({
+  spacesWritableBy: async (_users: string[], ids: string[]) =>
+    new Set(h.writes ? ids : []),
+  waitsForOf: async (ids: string[]) =>
+    new Map(h.waits ? ids.map((id) => [id, h.waits]) : []),
 }));
 vi.mock("./standing.js", () => ({
   listInstalledPackages: async () => h.packages,
@@ -75,6 +87,9 @@ beforeEach(() => {
   h.rows = [];
   h.role = "editor";
   h.admin = false;
+  h.writes = true;
+  h.waits = undefined;
+  h.state = { slug: "crm" };
   h.packages = [
     {
       kind: "workspace",
@@ -110,6 +125,89 @@ describe("stateWaitsHint", () => {
       "An update of this space adds this state. Ask a pod admin to accept this space's update."
     );
     expect(hint?.reviewUrl).toBeUndefined();
+  });
+
+  it("the owner of a space no admin writes in gets the page the owner accepts on", async () => {
+    h.role = "owner";
+    h.waits = "owner";
+    h.rows = [...profileRow, [{ settings: {}, packageSlug: "crm" }]];
+    const hint = await ask();
+    expect(hint?.reviewUrl).toBe(`/open/update/crm?space=ws-${n}`);
+    expect(hint?.sentence).toBe(
+      `An update of this space adds this state. Accept it first: /open/update/crm?space=ws-${n}`
+    );
+  });
+
+  it("an admin who is not in that space is told who can, with no link", async () => {
+    h.admin = true;
+    h.role = undefined;
+    h.writes = false;
+    h.waits = "owner";
+    h.rows = [...profileRow, [{ settings: {}, packageSlug: "crm" }]];
+    const hint = await ask();
+    expect(hint?.sentence).toBe(
+      "An update of this space adds this state. Ask the owner of this space to accept it."
+    );
+    expect(hint?.reviewUrl).toBeUndefined();
+  });
+
+  it("an admin outside a space another admin writes in is pointed at one who is in it", async () => {
+    h.admin = true;
+    h.role = undefined;
+    h.writes = false;
+    h.rows = [...profileRow, [{ settings: {}, packageSlug: "crm" }]];
+    const hint = await ask();
+    expect(hint?.sentence).toBe(
+      "An update of this space adds this state. Ask a pod admin who is in this space to accept it."
+    );
+    expect(hint?.reviewUrl).toBeUndefined();
+  });
+
+  it("a member of a private space is told its owner accepts, and nobody-case says so", async () => {
+    h.waits = "owner";
+    h.rows = [...profileRow, [{ settings: {}, packageSlug: "crm" }]];
+    expect((await ask())?.sentence).toBe(
+      "An update of this space adds this state. Ask the owner of this space to accept it."
+    );
+    n += 1;
+    h.packages = [
+      {
+        kind: "workspace",
+        slug: "crm",
+        hasUpdate: true,
+        workspaceIds: [`ws-${n}`],
+      },
+    ];
+    h.waits = "nobody";
+    h.rows = [...profileRow, [{ settings: {}, packageSlug: "crm" }]];
+    expect((await ask())?.sentence).toBe(
+      "An update of this space adds this state. No one can accept it at the moment."
+    );
+  });
+
+  it("an agent with no seat in the space, and no admin right, learns nothing", async () => {
+    h.role = undefined;
+    h.admin = false;
+    h.rows = [...profileRow, [{ settings: {}, packageSlug: "crm" }]];
+    expect(await ask({ userId: "agent-1" })).toBeNull();
+    expect(h.reconcile).not.toHaveBeenCalled();
+  });
+
+  it("a state an EXTENSION's update adds is found, and the link is that extension's", async () => {
+    h.admin = true;
+    h.state = { slug: "crm", packs: [{ slug: "crm-pack" }] };
+    h.packages = [
+      {
+        kind: "workspace",
+        slug: "crm-pack",
+        hasUpdate: true,
+        workspaceIds: [`ws-${n}`],
+      },
+    ];
+    h.rows = [...profileRow, [{ settings: {}, packageSlug: "crm" }]];
+    const hint = await ask();
+    expect(hint?.reviewUrl).toBe("/open/update/crm-pack");
+    expect(h.reconcile).toHaveBeenCalledTimes(1);
   });
 
   it("someone who cannot see the space learns nothing, and nothing is read", async () => {

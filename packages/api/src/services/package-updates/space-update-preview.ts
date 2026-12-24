@@ -52,7 +52,6 @@ import {
   withLivePlaybookNames,
   withSureFormerNames,
 } from "../playbooks/template-playbook-names.js";
-import {} from "../template-apply/template-items.js";
 import {
   BASE_DEFAULTS_SLUG,
   readBaseDefaultsChanges,

@@ -14,27 +14,32 @@
  * limit reached or a failed read answers nothing (the caller keeps today's
  * plain message) and is logged: never "no update waits".
  *
- * Who is told what: someone who may accept the update (a pod admin, the right
- * the update page asks, `isPodAdmin`) gets the link; another member of the
- * space is told to ask a pod admin; anyone else learns nothing new.
+ * Who is told what follows who can ACCEPT it (`waitsForOf`, `spacesWritableBy`:
+ * the one answer the notices read): a pod admin who writes in the space gets
+ * the update page; the owner of a space no admin writes in gets the page that
+ * owner accepts on; anyone else who may see the space is told who can, with no
+ * link and no name of a space they may not see; the rest learn nothing new.
+ *
+ * The space's own template and the extensions on it are read the same way:
+ * each one the update page offers for this space is asked, so a state an
+ * extension's update adds is found too.
  */
 
 import { createLogger } from "@synap-core/core";
 import {
   db,
   eq,
+  isPackOff,
   readTemplateState,
-  reconcileWorkspaceFromDefinition,
   workspaces,
   type RefusedOption,
-  type WorkspaceDefinitionInput,
 } from "@synap/database";
 import { profiles } from "@synap/database/schema";
-import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 import { packageUpdateReviewPath } from "@synap-core/types/package-updates";
 
 import { getWorkspaceRole, isPodAdmin } from "../../utils/workspace-role.js";
 import { readUpdateEnginePass } from "./update-engine-pass.js";
+import { spacesWritableBy, waitsForOf } from "./space-writers.js";
 import { BASE_DEFAULTS_SLUG } from "../template-apply/base-defaults.js";
 
 const logger = createLogger({ module: "package-update-state-waits" });
@@ -53,7 +58,13 @@ export const STATE_WAITS_SKIP_MS = 60_000;
 export interface WaitingStates {
   /** The template the space follows: the update page's slug. */
   slug: string;
-  added: Array<{ profile: string; field: string; keys: string[] }>;
+  /** `slug`: the package whose update adds them (the space's or an extension's). */
+  added: Array<{
+    slug: string;
+    profile: string;
+    field: string;
+    keys: string[];
+  }>;
 }
 
 const inflight = new Map<string, Promise<WaitingStates | null>>();
@@ -72,7 +83,8 @@ async function readWaitingStates(
     .from(workspaces)
     .where(eq(workspaces.id, workspaceId))
     .limit(1);
-  const slug = ws ? (readTemplateState(ws.settings, ws)?.slug ?? null) : null;
+  const state = ws ? readTemplateState(ws.settings, ws) : null;
+  const slug = state?.slug ?? null;
   // No template, or Synap's defaults (they add no options): nothing waits.
   if (!slug || slug === BASE_DEFAULTS_SLUG) return { slug: "", added: [] };
   // Only an update the update page OFFERS for this space can be accepted
@@ -82,26 +94,39 @@ async function readWaitingStates(
   // Imported here: `standing.ts` reaches the routers, which import `trpc.ts`,
   // which imports this file (a static import is a cycle at load).
   const { listInstalledPackages } = await import("./standing.js");
-  const offered = (await listInstalledPackages()).some(
-    (p) =>
-      p.kind === "workspace" &&
-      p.slug === slug &&
-      p.hasUpdate === true &&
-      p.workspaceIds.includes(workspaceId)
-  );
-  if (!offered) return { slug, added: [] };
-  // The engine is asked exactly what the update page asks (one shared pass).
-  const { report } = await readUpdateEnginePass({ userId, workspaceId, slug });
-  return {
+  const listed = await listInstalledPackages();
+  // The space's own template, then each extension on it that is switched on.
+  const slugs = [
     slug,
-    added: report.properties.enumsUpdated
-      .filter((e) => e.added.length > 0)
-      .map((e) => ({
-        profile: e.profile,
-        field: e.slug,
-        keys: e.added.map((a) => a.key),
-      })),
-  };
+    ...(state?.packs ?? []).filter((p) => !isPackOff(p)).map((p) => p.slug),
+  ];
+  const offered = slugs.filter((one) =>
+    listed.some(
+      (p) =>
+        p.kind === "workspace" &&
+        p.slug === one &&
+        p.hasUpdate === true &&
+        p.workspaceIds.includes(workspaceId)
+    )
+  );
+  const added: WaitingStates["added"] = [];
+  for (const one of offered) {
+    // The engine is asked exactly what the update page asks (one shared pass).
+    const { report } = await readUpdateEnginePass({
+      userId,
+      workspaceId,
+      slug: one,
+    });
+    for (const e of report.properties.enumsUpdated)
+      if (e.added.length > 0)
+        added.push({
+          slug: one,
+          profile: e.profile,
+          field: e.slug,
+          keys: e.added.map((a) => a.key),
+        });
+  }
+  return { slug, added };
 }
 
 /**
@@ -189,23 +214,40 @@ export async function stateWaitsHint(input: {
   if (!profile) return null;
   const waiting = await waitingStatesOf(workspaceId, userId);
   if (!waiting) return null;
-  const adds = input.refused.some((r) =>
-    waiting.added.some(
-      (a) =>
-        a.profile === profile.slug &&
-        a.field === r.field &&
-        r.rejected.some((v) => a.keys.includes(v))
-    )
+  const hit = waiting.added.find(
+    (a) =>
+      a.profile === profile.slug &&
+      input.refused.some(
+        (r) => a.field === r.field && r.rejected.some((v) => a.keys.includes(v))
+      )
   );
-  if (!adds) return null;
+  if (!hit) return null;
   const many = input.refused.reduce((n, r) => n + r.rejected.length, 0) > 1;
   const what = many ? "these states" : "this state";
-  return admin
-    ? {
-        sentence: `An update of this space adds ${what}. Accept it first: ${packageUpdateReviewPath(waiting.slug)}`,
-        reviewUrl: packageUpdateReviewPath(waiting.slug),
-      }
-    : {
-        sentence: `An update of this space adds ${what}. Ask a pod admin to accept this space's update.`,
-      };
+  const says = `An update of this space adds ${what}.`;
+  // Who can accept it, as the notices read it: an admin who writes in the
+  // space, else its owner, else nobody.
+  const [writes, waits] = await Promise.all([
+    spacesWritableBy([userId], [workspaceId]),
+    waitsForOf([workspaceId]),
+  ]);
+  const waitsFor = waits.get(workspaceId);
+  if (admin && writes.has(workspaceId) && waitsFor === undefined) {
+    const reviewUrl = packageUpdateReviewPath(hit.slug);
+    return { sentence: `${says} Accept it first: ${reviewUrl}`, reviewUrl };
+  }
+  if (member === "owner" && waitsFor === "owner") {
+    const reviewUrl = packageUpdateReviewPath(hit.slug, workspaceId);
+    return { sentence: `${says} Accept it first: ${reviewUrl}`, reviewUrl };
+  }
+  // No link, and no name of a space the reader may not see.
+  if (waitsFor === "owner")
+    return { sentence: `${says} Ask the owner of this space to accept it.` };
+  if (waitsFor === "nobody")
+    return { sentence: `${says} No one can accept it at the moment.` };
+  return {
+    sentence: admin
+      ? `${says} Ask a pod admin who is in this space to accept it.`
+      : `${says} Ask a pod admin to accept this space's update.`,
+  };
 }

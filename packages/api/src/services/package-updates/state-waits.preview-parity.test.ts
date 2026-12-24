@@ -142,7 +142,7 @@ describe("the lookup and the update page read one engine pass", () => {
       .changes.choicesChanged;
     expect(onPage).toEqual(["Stage (Lead)", "Priority (Deal)"]);
     expect(waiting?.added).toEqual([
-      { profile: "lead", field: "stage", keys: ["booked"] },
+      { slug: "crm", profile: "lead", field: "stage", keys: ["booked"] },
     ]);
     // ...every field the lookup says gains states is one the page lists.
     const words = templateWords(DEFINITION as never);
