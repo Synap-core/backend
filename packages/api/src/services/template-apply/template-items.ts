@@ -187,49 +187,104 @@ export async function readSpaceTemplateItems(
   };
 }
 
+type ListOf<K extends keyof TemplateItems> =
+  TemplateItems[K] extends ReadonlyArray<infer T> ? T : never;
+
 /**
- * What the owner of one space may take of it: every change but the name of a
- * kind other spaces read, which is a pod admin's.
+ * The changes known to stay in one space, by the list that holds them: only
+ * these are its owner's. A list, or an item, not said here is a pod admin's,
+ * so a new kind of choice is never an owner's by default.
+ */
+const STAYS_IN_SPACE: {
+  [K in keyof TemplateItems]?: (
+    item: ListOf<K>,
+    ownKinds: ReadonlySet<string>
+  ) => boolean;
+} = {
+  names: (n, ownKinds) =>
+    n.outcome !== "offered" ||
+    n.what === "space" ||
+    n.what === "view" ||
+    n.what === "playbook" ||
+    ownKinds.has(n.rowId),
+  moves: () => true,
+  removed: () => true,
+  doubles: () => true,
+};
+/** Facts about the items, not changes a person takes. */
+const NOT_CHOICES: ReadonlySet<string> = new Set<keyof TemplateItems>([
+  "settled",
+  "unread",
+]);
+
+/**
+ * What the owner of one space may take of it: every change but what other
+ * spaces read, or what lets more people in. Those are a pod admin's.
  */
 export async function ownItems(
   items: TemplateItems,
   workspaceId: string
 ): Promise<{
   items: TemplateItems;
+  /** Its lines. The kinds are said by the re-sync itself (`heldForAdmin`). */
   forAdmin: string[];
-  /** The names left to a pod admin. */
-  shared: TemplateNameChange[];
+  /** The changes left to a pod admin, and nothing else. */
+  shared: TemplateItems;
 }> {
   const kinds = items.names.filter(
     (n) => n.what === "kind" && n.outcome === "offered"
   );
-  if (kinds.length === 0) return { items, forAdmin: [], shared: [] };
   const own = new Set(
-    (
-      await db
-        .select({
-          id: profiles.id,
-          scope: profiles.scope,
-          workspaceId: profiles.workspaceId,
-          entityScope: profiles.entityScope,
-        })
-        .from(profiles)
-        .where(
-          inArray(
-            profiles.id,
-            kinds.map((k) => k.rowId)
-          )
+    kinds.length === 0
+      ? []
+      : (
+          await db
+            .select({
+              id: profiles.id,
+              scope: profiles.scope,
+              workspaceId: profiles.workspaceId,
+              entityScope: profiles.entityScope,
+            })
+            .from(profiles)
+            .where(
+              inArray(
+                profiles.id,
+                kinds.map((k) => k.rowId)
+              )
+            )
         )
-    )
-      .filter((k) => ownKind(k, workspaceId))
-      .map((k) => k.id)
+          .filter((k) => ownKind(k, workspaceId))
+          .map((k) => k.id)
   );
-  const shared = kinds.filter((k) => !own.has(k.rowId));
+  const mine: Record<string, unknown> = { ...items };
+  const shared: Record<string, unknown> = { ...items, settled: [] };
+  const forAdmin: string[] = [];
+  for (const [list, all] of Object.entries(items)) {
+    if (NOT_CHOICES.has(list) || !Array.isArray(all)) continue;
+    const stays = STAYS_IN_SPACE[list as keyof TemplateItems] as
+      ((item: unknown, ownKinds: ReadonlySet<string>) => boolean) | undefined;
+    const theirs = all.filter((item) => !stays?.(item, own));
+    mine[list] = all.filter((item) => !theirs.includes(item));
+    shared[list] = theirs;
+    forAdmin.push(...theirs.map(adminLine));
+  }
   return {
-    items: { ...items, names: items.names.filter((n) => !shared.includes(n)) },
-    forAdmin: shared.map((k) => `Kind "${k.from}" becomes "${k.to}"`),
-    shared,
+    items: mine as unknown as TemplateItems,
+    forAdmin,
+    shared: shared as unknown as TemplateItems,
   };
+}
+
+/** One change left to a pod admin, as they read it. */
+function adminLine(item: {
+  from?: string;
+  to?: string;
+  label?: string;
+}): string {
+  if (item.label) return item.label;
+  return item.from && item.to
+    ? `Kind "${item.from}" becomes "${item.to}"`
+    : "A change that reaches beyond this space";
 }
 
 const NOUN: Record<TemplateNameChange["what"], string> = {

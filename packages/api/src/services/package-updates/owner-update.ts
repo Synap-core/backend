@@ -39,6 +39,7 @@ import {
   applyItemChoices,
   archiveItemChoices,
   assertItemChoices,
+  itemChoices,
   ownItems,
   readSpaceTemplateItems,
   templateLayersFor,
@@ -226,18 +227,15 @@ async function writeAsOwner(input: {
       ownerId
     );
     const { shared } = await ownItems(items, workspaceId);
-    if (shared.length > 0)
+    // Theirs alone: the owner's own lines are not answered by this yes.
+    const ids = itemChoices(shared).map((c) => c.id);
+    if (ids.length > 0)
       notes.push(
         ...(await applyItemChoices({
           userId: ownerId,
           packageSlug: pkg.slug,
-          ids: shared.map((n) => n.id),
-          spaces: [
-            {
-              workspaceId,
-              items: { ...items, names: shared, moves: [], removed: [] },
-            },
-          ],
+          ids,
+          spaces: [{ workspaceId, items: shared }],
         }))
       );
   }
