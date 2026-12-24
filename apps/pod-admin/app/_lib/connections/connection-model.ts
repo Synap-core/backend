@@ -58,7 +58,7 @@ export function menuItemsOf(
   handlers: ConnectionHandlers
 ) {
   return controls.menu.filter(
-    (m) => m.action !== "reconnect" && !!handlers[m.action]
+    (m) => m.action !== "reconnect"
   );
 }
 
