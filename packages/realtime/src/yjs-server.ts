@@ -52,11 +52,16 @@ import { isUuid } from "@synap-core/types/property-render";
 // of the provider module).
 import { isStorageObjectNotFound } from "@synap/storage/interface";
 import {
+  boardText,
+  hasSavedBoard,
+  isBoardOnDisk,
   markWhiteboardLoadFailed,
+  noteBoardOnDisk,
   stripWhiteboardLoadErrorKey,
-  whiteboardLoadFailed,
   WHITEBOARD_LOAD_FAILED_MESSAGE,
+  whiteboardLoadFailed,
 } from "./whiteboard-room-state.js";
+import { readStoredBoard } from "./whiteboard-stored-body.js";
 import { RoomLockTimeoutError, withRoomLock } from "./room-lock.js";
 import {
   BoardApplyError,
@@ -272,6 +277,7 @@ type TldrawStoreSnapshot = Record<string, unknown>;
 /** What one whiteboard save did (`saveWhiteboardRoom`). */
 export type WhiteboardSaveOutcome =
   | "saved"
+  | "unchanged"
   | "no-document"
   | "wrong-type"
   | "load-failed"
@@ -338,7 +344,8 @@ function applyBoardRecords(
 
 /** A save the place door reports as done must be on disk. */
 function assertSaved(outcome: WhiteboardSaveOutcome, roomName: string): void {
-  if (outcome === "saved") return;
+  // "unchanged": the file already holds these very records.
+  if (outcome === "saved" || outcome === "unchanged") return;
   if (outcome === "no-document" || outcome === "wrong-type") {
     throw new WhiteboardApplyError(
       "not_found",
@@ -422,40 +429,25 @@ class DatabasePersistence {
           }
           const content = contentBuffer.toString("utf-8");
 
-          // Legacy: content might be yjs:base64 from old document_versions backfill
-          if (content.startsWith("yjs:")) {
-            const state = Buffer.from(content.substring(4), "base64");
-            Y.applyUpdate(ydoc, state);
+          // Read whole first: a file that is not a board, or not all there,
+          // throws before anything of it is in the room.
+          const stored = readStoredBoard(content, documentId);
+          const yMap = ydoc.getMap(boardStoreMapName(documentId));
+          if (stored.state) {
+            Y.applyUpdate(ydoc, stored.state);
             // A pre-fix save may have persisted a `synap-room.loadError` key
             // in this body: it means nothing here (the flag is server-side).
             stripWhiteboardLoadErrorKey(ydoc);
-            console.log(
-              `[Yjs] Loaded whiteboard from MinIO (legacy Yjs) for ${roomName}`
-            );
-            return;
-          }
-
-          const parsed = JSON.parse(content || "{}") as {
-            store?: TldrawStoreSnapshot;
-          };
-          const store = parsed.store ?? parsed;
-          if (
-            typeof store !== "object" ||
-            store === null ||
-            Array.isArray(store)
-          ) {
-            throw new Error("the stored body is not a tldraw store");
-          }
-          const yMap = ydoc.getMap(boardStoreMapName(documentId));
-          ydoc.transact(() => {
-            for (const [key, val] of Object.entries(store)) {
-              if (val != null && typeof val === "object") {
+          } else {
+            ydoc.transact(() => {
+              for (const [key, val] of Object.entries(stored.records)) {
                 yMap.set(key, val);
               }
-            }
-          });
+            });
+          }
+          noteBoardOnDisk(ydoc, boardText(yMap), false);
           console.log(
-            `[Yjs] Loaded whiteboard from MinIO for ${roomName} (${Object.keys(store).length} records)`
+            `[Yjs] Loaded whiteboard from MinIO${stored.state ? " (legacy Yjs)" : ""} for ${roomName} (${yMap.size} records)`
           );
         } catch (error) {
           // A FAILED read is surfaced, never an empty board: the room is
@@ -583,6 +575,11 @@ class DatabasePersistence {
       }
     });
 
+    // Opening a board is not a change: with the file's own records in the
+    // room, nothing is written.
+    const text = boardText(yMap);
+    if (isBoardOnDisk(ydoc, text)) return "unchanged";
+
     let content: string;
     const storeIsEmpty = Object.keys(store).length === 0;
 
@@ -611,30 +608,12 @@ class DatabasePersistence {
     if (storeIsEmpty && !opts.emptiedByApply) {
       let priorIsNonEmpty = false;
       try {
-        const priorBuf = await storage.downloadBuffer(storageKey);
-        const priorLen = priorBuf.byteLength;
-        if (priorLen > 0) {
-          // Legacy yjs: blob — treat any blob larger than a trivial Yjs header as non-empty
-          const priorStr = priorBuf.toString("utf-8");
-          if (priorStr.startsWith("yjs:")) {
-            priorIsNonEmpty = priorStr.length > 6; // "yjs:" + at least 2 base64 chars
-          } else {
-            // JSON path: check for non-empty store
-            try {
-              const priorParsed = JSON.parse(priorStr) as {
-                store?: TldrawStoreSnapshot;
-              };
-              const priorStore = priorParsed.store ?? priorParsed;
-              priorIsNonEmpty =
-                typeof priorStore === "object" &&
-                priorStore !== null &&
-                Object.keys(priorStore).length > 0;
-            } catch {
-              // Unparseable prior content — treat as non-empty to be safe
-              priorIsNonEmpty = priorLen > 4;
-            }
-          }
-        }
+        const prior = (await storage.downloadBuffer(storageKey)).toString(
+          "utf-8"
+        );
+        // One that cannot be read as a board throws: never written over.
+        priorIsNonEmpty =
+          Object.keys(readStoredBoard(prior, documentId).records).length > 0;
       } catch (error) {
         // No object yet: nothing to clobber, the empty write creates it.
         // Any other failure is uncertain: skip the empty write.
@@ -700,6 +679,7 @@ class DatabasePersistence {
         `[Yjs] Persisted derived storageKey for ${roomName}: ${storageKey}`
       );
     }
+    noteBoardOnDisk(ydoc, text, true);
     recordYjsPersist();
     console.log(
       `[Yjs] Saved whiteboard to MinIO for ${roomName} (${Object.keys(store).length} tldraw records, ${content.length} bytes)`
@@ -802,10 +782,20 @@ class DatabasePersistence {
         // tracked as the Pillar-B follow-up in WHITEBOARD-DURABILITY-ARCHITECTURE.md.)
         // A room that failed to load never touches the backup: its stored body
         // may be the corrupt one, and the last good `.bak` must survive it.
-        if (doc.storageKey && !whiteboardLoadFailed(ydoc)) {
+        // Nor does a session that changed nothing, or a board with nothing on
+        // it: the backup may be the only copy that holds something.
+        if (
+          doc.storageKey &&
+          !whiteboardLoadFailed(ydoc) &&
+          hasSavedBoard(ydoc)
+        ) {
           try {
             const current = await storage.downloadBuffer(doc.storageKey);
-            if (current.byteLength > 2) {
+            const { records } = readStoredBoard(
+              current.toString("utf-8"),
+              documentId
+            );
+            if (Object.keys(records).length > 0) {
               const backupKey = `${doc.storageKey}.bak`;
               await storage.upload(backupKey, current, {
                 contentType: "application/json",
