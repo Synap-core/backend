@@ -93,6 +93,7 @@ import {
   type SourceStateView,
   type SyncRowInput,
 } from "./source-page-model";
+import type { Crumb } from "./service-page-model";
 import { SOURCE_LIST_CATALOGS } from "./source-list-copy";
 import { cardStateOfPhase } from "./source-list-model";
 import { SourceRulesPanel } from "./source-rules-panel";
@@ -117,7 +118,14 @@ type Outcome = (typeof OUTCOMES)[number];
 type Side =
   { type: "rest" } | { type: "rules" } | { type: "trail"; row: FeedRowInput };
 
-export function SourcePage({ connectionId }: { connectionId: string }) {
+export function SourcePage({
+  connectionId,
+  serviceCrumb = null,
+}: {
+  connectionId: string;
+  /** The service step of the breadcrumb; null = it names no service. */
+  serviceCrumb?: Crumb | null;
+}) {
   const t = useT(SOURCE_CATALOGS);
   const status = trpc.connectors.syncStatus.useQuery(undefined, {
     staleTime: 30_000,
@@ -126,6 +134,7 @@ export function SourcePage({ connectionId }: { connectionId: string }) {
   useReauthOnUnauthorized(status.error);
   const crumbs = (title: string) => [
     { label: navLabel("sources"), href: navHref("sources") },
+    ...(serviceCrumb ? [serviceCrumb] : []),
     { label: title },
   ];
 

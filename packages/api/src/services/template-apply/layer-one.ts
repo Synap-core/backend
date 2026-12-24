@@ -15,7 +15,12 @@ import { TRPCError } from "@trpc/server";
 import {
   createWorkspaceFromDefinition,
   hasTemplateRecord,
+  leaveOutDeletedTypes,
+  leftOutItems,
+  type LeftOutItems,
   recordTemplateGiven,
+  sayLeftOut,
+  type LeftOutOfInstall,
   reconcileWorkspaceFromDefinition,
   writeTemplateState,
   db,
@@ -124,7 +129,15 @@ export interface LayerOneResult {
    * Built just now (create / resume) only: what the create core made, in the
    * definition's order — a door's seed step reads the entities positionally.
    */
-  built?: { profileIds: string[]; viewIds: string[]; entityIds: string[] };
+  built?: {
+    profileIds: string[];
+    viewIds: string[];
+    entityIds: string[];
+    /** What the build left out, and why. */
+    notAdded?: string[];
+  };
+  /** What a first install left out: its types were deleted on this pod. */
+  leftOut?: LeftOutItems;
 }
 
 /**
@@ -209,11 +222,13 @@ function builtOf(result: {
   profileIds: string[];
   viewIds: string[];
   entityIds: string[];
+  notAdded?: string[];
 }): NonNullable<LayerOneResult["built"]> {
   return {
     profileIds: result.profileIds,
     viewIds: result.viewIds,
     entityIds: result.entityIds,
+    ...(result.notAdded ? { notAdded: result.notAdded } : {}),
   };
 }
 
@@ -288,7 +303,11 @@ export async function applyLayerOne(
   // way. An item the build did not make is left off: listed, it would read as
   // removed and stay hidden; left off, the next pass brings it as new. A
   // failure costs only the record: the next pass writes it, as on an older space.
-  const recordBirth = async (workspaceId: string): Promise<void> => {
+  // What a deleted type kept out is listed as unsure, so an update asks.
+  const recordBirth = async (
+    workspaceId: string,
+    leftOut?: LeftOutItems
+  ): Promise<void> => {
     if (!packageSlug) return;
     try {
       const { items } = await reconcileWorkspaceFromDefinition({
@@ -303,7 +322,12 @@ export async function applyLayerOne(
       await recordTemplateGiven(db, {
         workspaceId,
         packageSlug,
-        seen: { ...items, added: {}, left: {} },
+        seen: {
+          ...items,
+          added: {},
+          left: {},
+          passedOver: [...(items.passedOver ?? []), ...(leftOut?.keys ?? [])],
+        },
         install: true,
       });
     } catch (err) {
@@ -360,7 +384,7 @@ export async function applyLayerOne(
         startPage: result.startPage,
         userId,
       });
-      await recordBirth(result.workspaceId);
+      await recordBirth(result.workspaceId, result.leftOut);
       // The universal `base` defaults at birth (boot re-converges them).
       await reconcileBaseDefaults({ workspaceId: result.workspaceId, userId });
       try {
@@ -381,6 +405,7 @@ export async function applyLayerOne(
         outcome: "created",
         action: { kind: "create" },
         built: builtOf(result),
+        ...(result.leftOut ? { leftOut: result.leftOut } : {}),
         ...(result.pendingVersionStamp
           ? { pendingVersionStamp: result.pendingVersionStamp }
           : {}),
@@ -443,7 +468,7 @@ export async function applyLayerOne(
         onProgress,
         resumeFrom: { workspaceId, completedSteps: action.completedSteps },
       });
-      await recordBirth(result.workspaceId);
+      await recordBirth(result.workspaceId, result.leftOut);
       await applyDeclaredStartPage({
         workspaceId: result.workspaceId,
         startPage: result.startPage,
@@ -455,6 +480,7 @@ export async function applyLayerOne(
         outcome: "created",
         action,
         built: builtOf(result),
+        ...(result.leftOut ? { leftOut: result.leftOut } : {}),
         ...(result.pendingVersionStamp
           ? { pendingVersionStamp: result.pendingVersionStamp }
           : {}),
@@ -467,34 +493,45 @@ export async function applyLayerOne(
         "template apply: plan answered create for an existing space"
       );
 
-    // resync — additive, never destructive. Leave "failed" first (the
-    // finisher never overwrites it); a layer 2 that throws again re-marks it.
-    if (action.reopen) await reopenFailedLayerTwo(workspaceId, userId, version);
+    // resync — additive, never destructive. Recorded as unfinished before the
+    // first write: one that stops half way is offered again, and says so. It
+    // also leaves "failed", which the finisher never overwrites; a layer 2 that
+    // throws again re-marks it.
+    await reopenFailedLayerTwo(workspaceId, userId, version);
     const resyncDefinition = (resolved?.workspaceDefinition ??
       definition) as WorkspaceDefinitionInput;
+    const firstInstall =
+      isFirstInstall(action) &&
+      !hasTemplateRecord(target.settings, packageSlug);
     let report: ReconcileReport;
+    let leftOut: LeftOutOfInstall | undefined;
     try {
+      const here = await withoutViewsElsewhere(
+        resyncDefinition,
+        packageSlug,
+        workspaceId
+      );
+      if (firstInstall)
+        leftOut = await leaveOutDeletedTypes(db, {
+          definition: here,
+          workspaceId,
+          userId,
+        });
       report = await reconcileWorkspaceFromDefinition({
         validateFlow: unfilteredAiFanoutError,
         workspaceId,
         userId,
-        definition: await withoutViewsElsewhere(
-          resyncDefinition,
-          packageSlug,
-          workspaceId
-        ),
+        definition: leftOut?.definition ?? here,
         movedViewsChecked: true,
         installedByPackage: packageSlug,
         // An adopted space keeps the capabilities it had before it was this
         // template's; a later update converges them to the template.
         ...(action.reason === "adopt" ? { mergeCapabilities: true } : {}),
         // An update of a built space shares nothing new with it.
-        accepted:
-          isFirstInstall(action) &&
-          !hasTemplateRecord(target.settings, packageSlug)
-            ? "install"
-            : "update",
+        accepted: firstInstall ? "install" : "update",
       });
+      if (leftOut)
+        await sayLeftOut(db, { report, leftOut, workspaceId, packageSlug });
     } catch (err) {
       // The space exists: record the layer-1 failure honestly, then surface
       // it. The next apply plans a re-sync of it (`RESYNC_FAILED_STEP`); the
@@ -530,6 +567,7 @@ export async function applyLayerOne(
       outcome: "reconciled",
       action,
       reconciled: report,
+      ...leftOutItems(leftOut),
       resyncedDefinition: resyncDefinition,
       ...(resolved?.packageDefinition
         ? { packageDefinition: resolved.packageDefinition }

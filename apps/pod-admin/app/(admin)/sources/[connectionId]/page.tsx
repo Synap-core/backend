@@ -4,12 +4,14 @@
  * `/sources/[id]`: ONE source. The id is a registry connection (the page of
  * `SourcePage`), an inbound webhook source (`WebhookSourcePage`) or the
  * person's GitHub account (`GithubAccountPage`, `code_host:<installation>`,
- * slice BE5), told apart by the `store` of its row in `connectors.sources`
+ * slice BE5) or an older feed (`FeedSourcePage`), told apart by the `store` of its row in `connectors.sources`
  * (slice U2). A read that
  * fails, or an id the list does not hold, falls to the connection page, which
  * has its own failed and not-yours answers. A connection that is only a key
  * has no sync rows for that page to read: `KeySourcePage` draws it from its
- * list row.
+ * list row. This is each connection's own detail; the list shows a service
+ * once and its page (`/sources/service/<key>`) lists them, so an old
+ * `/sources/<connectionId>` link keeps landing on the connection itself.
  */
 
 import Link from "next/link";
@@ -31,6 +33,8 @@ import { SourcePage } from "../_lib/source-page";
 import { isKeySource } from "../_lib/source-page-model";
 import { WebhookSourcePage } from "../_lib/webhook-source-page";
 import { GithubAccountPage } from "../_lib/github-account-page";
+import { FeedSourcePage } from "../_lib/feed-source-page";
+import { serviceCrumbOf } from "../_lib/service-page-model";
 
 /** A malformed `%` in the address is an id like any other, never a crash. */
 function decodeId(raw: string): string {
@@ -124,10 +128,12 @@ function SourceRouteBody({ id }: { id: string }) {
       </PageShell>
     );
   }
+  const serviceCrumb = serviceCrumbOf(list.data, id);
   if (row?.store === "webhook_subscription") {
     return (
       <WebhookSourcePage
         row={row}
+        serviceCrumb={serviceCrumb}
         spaceName={
           (spaces.data ?? []).find((s) => s.id === row.workspaceId)?.name ??
           null
@@ -135,11 +141,22 @@ function SourceRouteBody({ id }: { id: string }) {
       />
     );
   }
-  if (row && isKeySource(row)) return <KeySourcePage row={row} />;
+  if (row?.store === "source_config") {
+    return (
+      <FeedSourcePage
+        id={row.id}
+        state={row.state}
+        serviceCrumb={serviceCrumb}
+      />
+    );
+  }
+  if (row && isKeySource(row))
+    return <KeySourcePage row={row} serviceCrumb={serviceCrumb} />;
   if (row?.store === "code_host") {
     return (
       <GithubAccountPage
         row={row}
+        serviceCrumb={serviceCrumb}
         spaceName={
           (spaces.data ?? []).find((s) => s.id === row.workspaceId)?.name ??
           null
@@ -147,5 +164,5 @@ function SourceRouteBody({ id }: { id: string }) {
       />
     );
   }
-  return <SourcePage connectionId={id} />;
+  return <SourcePage connectionId={id} serviceCrumb={serviceCrumb} />;
 }
