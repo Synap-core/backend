@@ -1812,7 +1812,7 @@ export function registerCaptureRoutes(app: HubHono): void {
       problems: string[],
       extra: Record<string, unknown> = {}
     ) =>
-      body.validate
+      false /* NEGCTL: validate ignored */
         ? c.json({
             ...captureDryRunRefusal({
               problems,
