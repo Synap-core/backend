@@ -87,11 +87,20 @@ class FakeAv:
 
             def decode(self, audio):
                 assert audio == 0
-                for i in range(outer.frames):
-                    outer.decoded += 1
-                    if i in invalid:
-                        raise InvalidDataError()
-                    yield Frame(outer.frame_samples)
+                index = iter(range(outer.frames))
+
+                class Decoding:  # an iterator that survives an exception
+                    def __iter__(self):
+                        return self
+
+                    def __next__(self):
+                        i = next(index)
+                        outer.decoded += 1
+                        if i in invalid:
+                            raise InvalidDataError()
+                        return Frame(outer.frame_samples)
+
+                return Decoding()
 
         class AudioFifo:
             def __init__(self):
