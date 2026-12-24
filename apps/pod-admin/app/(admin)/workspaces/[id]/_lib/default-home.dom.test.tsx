@@ -136,10 +136,13 @@ const step = (type: string, typeName: string) => ({
   body: `About a ${typeName.toLowerCase()}.`,
   button: `Add a ${typeName.toLowerCase()}`,
 });
-const type = (slug: string, name: string, count = 0) => ({
+const type = (slug: string, name: string, count = 0, role = false) => ({
   slug,
   name,
-  icon: null,
+  plural: `${name}s`,
+  icon: null as string | null,
+  color: null as string | null,
+  role,
   count,
 });
 const ext = (over: Partial<HomeExtension>): HomeExtension => ({
@@ -148,6 +151,7 @@ const ext = (over: Partial<HomeExtension>): HomeExtension => ({
   icon: null,
   state: "on",
   installedAt: new Date().toISOString(),
+  failed: false,
   firstStep: step("mix", "Mix"),
   types: [type("mix", "Mix"), type("transition", "Transition")],
   recent: [],
@@ -173,10 +177,48 @@ const IN_USE = ext({
     { id: "m2", title: "", type: "mix", status: null, date: null },
   ],
 });
-const FAILED = ext({ firstStep: null, types: [] });
+const FAILED = ext({
+  slug: "failed",
+  name: "Tapes",
+  failed: true,
+  firstStep: null,
+  types: [],
+});
+/** Read in full: it brings no type. */
+const TYPELESS = ext({
+  slug: "typeless",
+  name: "Routines",
+  installedAt: "2020-01-01T00:00:00.000Z",
+  firstStep: null,
+  types: [],
+});
+/** A space with no type of its own: an extension leads it. */
+const NO_OWN: DefaultHomeRead["own"] = {
+  types: [],
+  firstStep: null,
+  recent: [],
+  failed: false,
+  incomplete: false,
+};
+const OWN_RECENT = [
+  {
+    id: MIX,
+    title: "Night drive",
+    type: "track",
+    status: "preparing",
+    date: "2099-01-08",
+  },
+  { id: "t2", title: "", type: "track", status: null, date: null },
+];
 const home = (over: Partial<DefaultHomeRead> = {}): DefaultHomeRead => ({
   extensions: [ext({}), CREATION],
-  own: { types: [type("track", "Track")], firstStep: step("track", "Track") },
+  own: {
+    types: [type("track", "Track")],
+    firstStep: step("track", "Track"),
+    recent: [],
+    failed: false,
+    incomplete: false,
+  },
   available: { status: "ok", items: [] },
   ...over,
 });
@@ -230,6 +272,20 @@ const named = (label: string) => {
   return found;
 };
 const press = (label: string) => act(() => named(label).click());
+/** The section under this heading. */
+const section = (label: string) => {
+  const found = host.querySelector<HTMLElement>(
+    `section[aria-label="${label}"]`
+  );
+  if (!found) throw new Error(`no section "${label}" in: ${text()}`);
+  return found;
+};
+const tiles = () => [...section("In Music").querySelectorAll("a")];
+const tile = (label: string) => {
+  const found = tiles().find((a) => a.textContent === label);
+  if (!found) throw new Error(`no tile "${label}" in: ${text()}`);
+  return found;
+};
 
 beforeEach(() => {
   h.answers = {
@@ -259,11 +315,11 @@ afterEach(() => {
 describe("which Home a space's page draws", () => {
   it("nothing chosen: the default Home, a quiet Choose a Home, no invitation, no live map", () => {
     open(home());
-    expect(text()).toContain("Add your first mix");
+    expect(text()).toContain("Add your first track");
     expect(text()).not.toContain("Give this space a Home");
     expect(named("Choose a Home").classList.contains("bg-primary")).toBe(false);
     expect(host.querySelector("[data-live-map]")).toBeNull();
-    expect(filled()).toEqual(["Add a mix"]);
+    expect(filled()).toEqual(["Add a track"]);
   });
 
   it("a chosen Home wins: it, the live map, Change Home, and the read is never made", () => {
@@ -273,7 +329,7 @@ describe("which Home a space's page draws", () => {
     expect(host.querySelectorAll("[data-live-map]")).toHaveLength(1);
     expect(text()).toContain("Change Home");
     expect(text()).not.toContain("Choose a Home");
-    expect(text()).not.toContain("Add your first mix");
+    expect(text()).not.toContain("Add your first track");
     expect(h.asked).not.toContain("workspaces.defaultHome");
   });
 
@@ -317,21 +373,25 @@ describe("which Home a space's page draws", () => {
   });
 });
 
-describe("the open extension", () => {
-  it("just added: says so, its first step, what it adds, and a quiet row for the map", () => {
+describe("the space leads", () => {
+  it("what it is for, in one sentence, then its own first step, never an extension's", () => {
+    h.answers["workspaces.adminGet"] = {
+      data: {
+        ...(h.answers["workspaces.adminGet"]!.data as object),
+        description: "Everything I play. And a second sentence.",
+      },
+    };
     open(home());
-    expect(text()).toContain("Just added");
-    expect(text()).toContain("It addsMixTransition");
-    expect(text()).toContain("Appears here once there are records");
-    expect(text()).not.toContain("Open the map");
-    press("Map");
-    expect(h.pushed).toEqual([`/workspaces/${SPACE}/map`]);
+    expect(text()).toContain("Everything I play.");
+    expect(text()).not.toContain("second sentence");
+    expect(filled()).toEqual(["Add a track"]);
+    expect(text()).not.toContain("Add a mix");
   });
 
   it("the first step opens the console's own sheet, in this space, and reads again", async () => {
     open(home());
     expect(h.asked).not.toContain("profiles.get");
-    await act(async () => named("Add a mix").click());
+    await act(async () => named("Add a track").click());
     const field = document.querySelector<HTMLInputElement>(
       '[role="dialog"] input'
     )!;
@@ -339,14 +399,14 @@ describe("the open extension", () => {
       Object.getOwnPropertyDescriptor(
         HTMLInputElement.prototype,
         "value"
-      )!.set!.call(field, "Friday set");
+      )!.set!.call(field, "Night drive");
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(async () => named("Create").click());
     expect(h.sent).toHaveLength(1);
     expect(h.sent[0]).toMatchObject({
       path: "entities.create",
-      input: { profileSlug: "mix", title: "Friday set" },
+      input: { profileSlug: "track", title: "Night drive" },
       opts: { trpc: { context: { workspaceId: SPACE } } },
     });
     expect(h.refetched).toContain("workspaces.defaultHome");
@@ -355,55 +415,38 @@ describe("the open extension", () => {
   it("a first step on a role marks a record, it never makes one", async () => {
     h.answers["profiles.get"] = { data: { profile: { profileKind: "role" } } };
     open(home());
-    await act(async () => named("Add a mix").click());
-    expect(document.body.textContent).toContain("Mark someone as a Mix");
+    await act(async () => named("Add a track").click());
+    expect(document.body.textContent).toContain("Mark someone as a Track");
   });
 
-  it("in use: the next record by date leads, its button opens the record, the map is one picture", () => {
-    open(home({ extensions: [IN_USE] }));
-    expect(text()).toContain("Friday set is next, on 8 Jan 2099");
+  it("in use: Continue the next record by date, the recent ones, no first step", () => {
+    open(
+      home({
+        own: {
+          ...NO_OWN,
+          types: [type("track", "Track", 214)],
+          firstStep: step("track", "Track"),
+          recent: OWN_RECENT,
+        },
+      })
+    );
+    expect(text()).toContain("Night drive is next, on 8 Jan 2099");
     expect(text()).toContain("Untitled");
     expect(text()).toContain("Preparing");
-    expect(filled()).toEqual(["Continue Friday set"]);
-    expect(named("Continue Friday set").getAttribute("href")).toBe(
+    expect(text()).not.toContain("Add your first track");
+    expect(filled()).toEqual(["Continue Night drive"]);
+    expect(named("Continue Night drive").getAttribute("href")).toBe(
       `/open/entity/${MIX}`
     );
-    expect(named("Transition 14").getAttribute("href")).toBe(
-      `/kinds/transition?scope=workspace%3A${SPACE}`
-    );
-    const map = [...host.querySelectorAll("a")].filter((a) =>
-      a.textContent?.includes("Open the map")
-    );
-    expect(map).toHaveLength(1);
-    expect(map[0]!.getAttribute("href")).toBe(`/workspaces/${SPACE}/map`);
-    expect(text()).not.toMatch(/issue/i);
   });
 
-  it("several: one is open, another opens in its place, still one filled button", () => {
-    open(home());
-    expect(text()).toContain("Not started: Add your first music project");
-    press("Music Creation");
-    expect(filled()).toEqual(["Add a music project"]);
-    expect(text()).toContain("Not started: Add your first mix");
-    expect(host.contains(document.activeElement)).toBe(true);
-    expect(document.activeElement?.textContent).toContain("Music Creation");
-  });
-
-  it("one that could not be read never leads one that could, and is never called empty", () => {
-    open(home({ extensions: [FAILED, CREATION] }));
-    expect(filled()).toEqual(["Add a music project"]);
-    expect(text()).toContain("Its types couldn’t be listed here.");
-    press("Music Live");
-    expect(filled()).toEqual(["See it in Extensions"]);
-  });
-
-  it("off: one line and the way back on; the next extension leads", () => {
-    open(home({ extensions: [ext({ state: "off" }), CREATION] }));
-    expect(text()).toContain("Music Live is off. Its records are kept.");
-    expect(named("Switch back on in Extensions").getAttribute("href")).toBe(
-      `/workspaces/${SPACE}?tab=extensions`
-    );
-    expect(filled()).toEqual(["Add a music project"]);
+  it("with nothing at all, the Marketplace is the one way in", () => {
+    open(home({ extensions: [], own: NO_OWN }));
+    expect(text()).toContain("Music is empty");
+    expect(text()).not.toContain("Add to Music");
+    expect(filled()).toEqual(["Open the Marketplace"]);
+    press("Open the Marketplace");
+    expect(h.opened).toEqual([{ filter: { kind: "template" } }]);
   });
 
   it("a reader who cannot write here is told, with no button that would be refused", () => {
@@ -413,41 +456,245 @@ describe("the open extension", () => {
     open(home());
     expect(filled()).toEqual([]);
     expect(text()).toContain("You can read this space.");
+    press("Music Live");
+    expect(text()).not.toContain("Add a mix");
   });
 });
 
-describe("a space with no extension on", () => {
-  it("leads with its own first step", () => {
-    open(home({ extensions: [] }));
-    expect(text()).toContain("Add your first track");
-    expect(filled()).toEqual(["Add a track"]);
+describe("a space with no type of its own", () => {
+  it("is led by its newest extension, whose row is not repeated", () => {
+    open(home({ own: NO_OWN }));
+    expect(text()).toContain("Just added");
+    expect(filled()).toEqual(["Add a mix"]);
+    expect(section("Extensions").textContent).toContain("Music Creation");
+    expect(section("Extensions").textContent).not.toContain("Music Live");
   });
 
-  it("with records, never says first", () => {
+  it("a role alone is not a type of its own", () => {
+    open(home({ own: { ...NO_OWN, types: [type("fan", "Fan", 3, true)] } }));
+    expect(filled()).toEqual(["Add a mix"]);
+  });
+
+  it("the extension in use leads with its next record", () => {
+    open(home({ own: NO_OWN, extensions: [IN_USE] }));
+    expect(filled()).toEqual(["Continue Friday set"]);
+  });
+
+  it("one that could not be read never leads: another does, else the space says so", () => {
+    open(home({ own: NO_OWN, extensions: [FAILED, CREATION] }));
+    expect(filled()).toEqual(["Add a music project"]);
+    act(() => root!.unmount());
+    // Its types were read, its latest records were not.
+    open(
+      home({
+        own: NO_OWN,
+        extensions: [{ ...FAILED, types: [type("tape", "Tape", 40)] }],
+      })
+    );
+    expect(text()).toContain("What Music holds couldn’t be read.");
+    expect(section("Extensions").textContent).toContain(
+      "What Tapes holds couldn’t be read."
+    );
+    expect(section("Extensions").textContent).not.toContain("40");
+    expect(text()).not.toMatch(/Add your first|Just added|is empty/);
+    expect(filled()).toEqual([]);
+    press("Try again");
+    expect(h.refetched).toEqual(["workspaces.defaultHome"]);
+  });
+
+  it("one that brings no type is not a failure", () => {
+    open(home({ own: NO_OWN, extensions: [TYPELESS] }));
+    expect(text()).toContain("It adds no types of its own.");
+    expect(text()).not.toContain("couldn’t be read");
+    expect(filled()).toEqual(["See it in Extensions"]);
+  });
+});
+
+describe("a read that failed is never drawn as empty", () => {
+  it("the space's own records: one sentence with Try again, no first step", () => {
     open(
       home({
         extensions: [],
+        own: { ...home().own, firstStep: null, failed: true },
+      })
+    );
+    expect(text()).toContain("The latest records of Music couldn’t be read.");
+    expect(text()).not.toMatch(/Add your first|is empty/);
+    expect(filled()).toEqual([]);
+    press("Try again");
+    expect(h.refetched).toEqual(["workspaces.defaultHome"]);
+  });
+
+  it("an unread extension: its row says so, and the types may be incomplete", () => {
+    open(
+      home({
+        extensions: [FAILED, CREATION],
+        own: { ...home().own, incomplete: true },
+      })
+    );
+    expect(section("In Music").textContent).toContain(
+      "Some types may be missing"
+    );
+    expect(section("Extensions").textContent).toContain(
+      "What Tapes holds couldn’t be read."
+    );
+    expect(filled()).toEqual(["Add a track"]);
+  });
+
+  it("no type is known to be the space's: never called empty", () => {
+    open(
+      home({
+        extensions: [{ ...FAILED, state: "off" }],
+        own: { ...NO_OWN, incomplete: true },
+      })
+    );
+    expect(text()).toContain("What Music holds couldn’t be read.");
+    expect(text()).not.toContain("is empty");
+    expect(filled()).toEqual([]);
+  });
+});
+
+describe("In the space: its types", () => {
+  it("own then extensions', the used first, by plural name, a count only above zero", () => {
+    open(home({ extensions: [IN_USE, CREATION] }));
+    expect(tiles().map((a) => a.textContent)).toEqual([
+      "Transitions14",
+      "Mixs4",
+      "Tracks",
+      "Music projects",
+    ]);
+    expect(text()).not.toContain("Nothing yet");
+    expect(tile("Tracks").getAttribute("href")).toBe(
+      `/kinds/track?scope=workspace%3A${SPACE}`
+    );
+  });
+
+  it("each draws its stored icon in its stored colour, not the cube", () => {
+    const looks = { icon: "list-music", color: "rgb(1, 2, 3)" };
+    open(
+      home({
         own: {
-          types: [type("track", "Track", 214)],
+          ...NO_OWN,
+          types: [{ ...type("track", "Track"), ...looks }],
           firstStep: step("track", "Track"),
         },
       })
     );
-    expect(text()).toContain("Keep adding to Music");
-    expect(text()).not.toContain("Add your first track");
-    expect(text()).toContain("214 records");
-    press("Track");
-    expect(h.pushed).toEqual([`/kinds/track?scope=workspace%3A${SPACE}`]);
-    expect(filled()).toEqual(["Add a track"]);
+    const chip = tile("Tracks").querySelector<HTMLElement>("[style]")!;
+    expect(chip.style.color).toBe("rgb(1, 2, 3)");
+    expect(chip.querySelector("svg.lucide-list-music")).not.toBeNull();
+    expect(chip.querySelector("svg.lucide-box")).toBeNull();
   });
 
-  it("with nothing at all, the Marketplace is the one way in", () => {
-    open(home({ extensions: [], own: { types: [], firstStep: null } }));
-    expect(text()).toContain("Music is empty");
-    expect(text()).not.toContain("Add to Music");
-    expect(filled()).toEqual(["Open the Marketplace"]);
-    press("Open the Marketplace");
-    expect(h.opened).toEqual([{ filter: { kind: "template" } }]);
+  it("no role, and a type two extensions bring once", () => {
+    open(
+      home({
+        extensions: [
+          ext({ types: [type("mix", "Mix"), type("dj", "DJ", 9, true)] }),
+          { ...CREATION, types: [type("mix", "Mix")] },
+        ],
+      })
+    );
+    expect(tiles().map((a) => a.textContent)).toEqual(["Tracks", "Mixs"]);
+  });
+
+  it("eight at most, then Show all", () => {
+    const many = Array.from({ length: 10 }, (_, i) => type(`t${i}`, `T${i}`));
+    open(
+      home({
+        extensions: [],
+        own: { ...NO_OWN, types: many, firstStep: step("t0", "T0") },
+      })
+    );
+    expect(tiles()).toHaveLength(8);
+    press("Show all 10");
+    expect(tiles()).toHaveLength(10);
+  });
+});
+
+describe("Extensions", () => {
+  it("one row each: just added, what it holds in words, or what is not started", () => {
+    const held = ext({
+      slug: "studio",
+      name: "Studio",
+      types: [type("plugin", "Audio plugin", 18), type("pack", "Pack", 1)],
+    });
+    open(home({ extensions: [ext({}), held, CREATION, TYPELESS] }));
+    const rows = section("Extensions").textContent;
+    expect(rows).toContain("Music LiveJust added");
+    expect(rows).toContain("Studio18 audio plugins, 1 pack");
+    expect(rows).toContain("Not started: Add your first music project");
+    expect(rows).toContain("RoutinesIt adds no types of its own.");
+  });
+
+  it("opens in place on its own quiet first step and Manage; one at a time", () => {
+    open(home());
+    press("Music Creation");
+    expect(named("Music Creation").getAttribute("aria-expanded")).toBe("true");
+    expect(filled()).toEqual(["Add a track"]);
+    expect(named("Add a music project")).toBeTruthy();
+    expect(named("Manage").getAttribute("href")).toBe(
+      `/workspaces/${SPACE}?tab=extensions`
+    );
+    press("Music Live");
+    expect(named("Add a mix")).toBeTruthy();
+    expect(text()).not.toContain("Add a music project");
+    press("Music Live");
+    expect(text()).not.toContain("Manage");
+  });
+
+  it("off: one line and the way back on, and none of its types", () => {
+    open(home({ extensions: [ext({ state: "off" }), CREATION] }));
+    expect(text()).toContain("Music Live is off. Its records are kept.");
+    expect(named("Switch back on in Extensions").getAttribute("href")).toBe(
+      `/workspaces/${SPACE}?tab=extensions`
+    );
+    expect(tiles().map((a) => a.textContent)).toEqual([
+      "Tracks",
+      "Music projects",
+    ]);
+  });
+});
+
+describe("the whole Home", () => {
+  it("lead, types, extensions, what it could add, then the map", () => {
+    open(home({ extensions: [IN_USE], available: addable(1) }));
+    const at = [
+      "Add your first track",
+      "In Music",
+      "Music Live",
+      "Add to Music",
+      "Open the map",
+    ].map((w) => text().indexOf(w));
+    expect(at.every((i) => i > -1)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    const map = [...host.querySelectorAll("a")].filter((a) =>
+      a.textContent?.includes("Open the map")
+    );
+    expect(map.map((a) => a.getAttribute("href"))).toEqual([
+      `/workspaces/${SPACE}/map`,
+    ]);
+  });
+
+  it("no map before there are records", () => {
+    open(home());
+    expect(text()).not.toContain("Map");
+  });
+
+  it("one filled button and at most 15 controls at rest, a list's rows aside", () => {
+    const many = Array.from({ length: 10 }, (_, i) => type(`t${i}`, `T${i}`));
+    open(
+      home({
+        extensions: [IN_USE, CREATION],
+        own: { ...NO_OWN, types: many, firstStep: step("t0", "T0") },
+        available: addable(5),
+      })
+    );
+    const rows = tiles().length + 2 + 3;
+    expect(filled()).toHaveLength(1);
+    expect(
+      host.querySelectorAll("button, a[href], input, [role=tab]").length - rows
+    ).toBeLessThanOrEqual(15);
   });
 });
 
@@ -478,7 +725,7 @@ describe("Add to the space", () => {
     expect(text()).toContain("couldn’t be listed");
     press("Try again");
     expect(h.refetched).toEqual(["workspaces.defaultHome"]);
-    expect(filled()).toEqual(["Add a mix"]);
+    expect(filled()).toEqual(["Add a track"]);
   });
 });
 
@@ -498,7 +745,7 @@ describe("the read", () => {
     expect(h.refetched).toEqual(["workspaces.defaultHome"]);
     act(() => root!.unmount());
     open(home(), { isError: true });
-    expect(text()).toContain("Add your first mix");
+    expect(text()).toContain("Add your first track");
   });
 });
 
@@ -510,10 +757,29 @@ describe("its words and dates", () => {
     );
   });
 
-  it("today is upcoming, yesterday is not", () => {
-    const now = new Date(2026, 11, 23, 12);
-    expect(upcoming("2026-12-23", now)).toBe("2026-12-23");
-    expect(upcoming("2026-12-22", now)).toBeNull();
+  it("a day is upcoming until it ends where the reader is", () => {
+    // 23 December in Los Angeles, already the 24th in UTC and in Paris.
+    const now = new Date("2026-12-24T03:00:00.000Z");
+    expect(upcoming("2026-12-23", now, "America/Los_Angeles")).toBe(
+      "2026-12-23"
+    );
+    expect(upcoming("2026-12-23", now, "Europe/Paris")).toBeNull();
     expect(upcoming(null, now)).toBeNull();
+  });
+
+  it("a date with a time is upcoming by its instant, never by its UTC day", () => {
+    // 00:30 today in Paris is written on yesterday's UTC day.
+    const paris = "2026-12-22T23:30:00.000Z";
+    expect(
+      upcoming(paris, new Date("2026-12-23T09:00:00.000Z"), "Europe/Paris")
+    ).toBe(paris);
+    // 17:00 yesterday in Los Angeles is written on today's UTC day.
+    expect(
+      upcoming(
+        "2026-12-23T01:00:00.000Z",
+        new Date("2026-12-23T18:00:00.000Z"),
+        "America/Los_Angeles"
+      )
+    ).toBeNull();
   });
 });

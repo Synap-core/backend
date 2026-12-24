@@ -70,6 +70,9 @@ function emptyReport(workspaceId: string, dryRun: boolean) {
     automations: { created: [], updated: [], skipped: [] },
     commands: { created: [], skipped: [] },
     relationDefs: { created: [], skipped: [] },
+    waiting: [],
+    alsoChanged: [],
+    items: { held: {}, added: {}, left: {}, views: [] },
   };
 }
 
@@ -432,7 +435,7 @@ beforeEach(() => {
 });
 
 describe("an agent updates an installed space through synap_apply_package_update", () => {
-  it("files ONE pending template_update proposal, applies nothing, and its card lists the overwritten automation and the removed capability", async () => {
+  it("files ONE pending template_update proposal, applies nothing, and its card lists the automation left alone and the removed capability", async () => {
     const slug = "builder-card";
     h.templates.set(
       slug,
@@ -445,7 +448,7 @@ describe("an agent updates an installed space through synap_apply_package_update
     const ws = await installedSpace(slug, {
       capabilities: ["entities", "documents", "chat"],
     });
-    // The template's automation, edited by hand on this space and paused.
+    // The person's own automation, with the name of the template's, paused.
     await q(
       `insert into automations (id, workspace_id, created_by, name, description, trigger_type, trigger_config, flow_definition, status, metadata, version)
        values ($1,$2,$3,'Triage inbox','My own sorting rules','manual','{}'::jsonb,$4::jsonb,'paused','{}'::jsonb,1)`,
@@ -508,9 +511,13 @@ describe("an agent updates an installed space through synap_apply_package_update
     expect(byLabel["Fields added"]).toEqual(["State (Change)"]);
     expect(byLabel["Views added"]).toEqual(["Changes by state"]);
     expect(byLabel["Also added or changed"]).toEqual(['Home block "clock"']);
-    expect(byLabel["Automations replaced by the template's copy"]).toEqual([
-      "Triage inbox: this space's copy differs from the template (description) and is overwritten; it stays paused",
-    ]);
+    // No template made it: it is the person's own, and stays theirs.
+    expect(byLabel["Automations replaced by the template's copy"]).toBe(
+      undefined
+    );
+    expect(
+      byLabel["Automations not added: you already have one of this name"]
+    ).toEqual(["Triage inbox"]);
     expect(byLabel["Space capabilities removed"]).toEqual(["chat"]);
     expect(byLabel["Existing records"]).toMatch(/^None changed/);
     // Not the whole package's definition bag.

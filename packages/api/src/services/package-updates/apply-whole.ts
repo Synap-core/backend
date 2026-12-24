@@ -64,6 +64,7 @@ import {
 import {
   applyItemChoices,
   archiveItemChoices,
+  schedulesLeftOn,
   assertItemChoices,
   choicesMoved,
   readSpaceTemplateItems,
@@ -254,6 +255,8 @@ export async function applyWholeUpdateAsPerson(
         warnings.push(
           `Not renamed or moved: ${unread}. The template lists too many items, or former names that are too many or too long, so these changes were not read.`
         );
+    for (const { items } of waiting)
+      warnings.push(...schedulesLeftOn(items, new Set(ids)));
     await runAgreedDataChanges(pkg.slug, input.acceptDataChanges);
     // Before the template: its automations then find what they name.
     // A list, even an empty one, is the person's answer; no list is none.

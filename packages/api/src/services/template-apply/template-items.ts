@@ -36,6 +36,12 @@ import {
   type TemplateNameChange,
   type TemplateNamesSource,
 } from "@synap/database";
+import { stampAsInstalled } from "../automations/server-metadata.js";
+import {
+  judgeTemplateAutomation,
+  type DeclaredAutomation,
+} from "../automations/template-automation-row.js";
+import { readMovedSchedules } from "../automations/moved-schedules.js";
 import { dispatchOwed, oweEvent } from "@synap/events";
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 import type { Context } from "../../types/context.js";
@@ -80,6 +86,8 @@ export interface LeftItem {
   key: string;
   why: TemplateItemLeft;
   label: string;
+  /** An automation the space holds: a yes lets the template replace it. */
+  rowId?: string;
   /** What a yes writes on the record under its key. */
   answer?: string;
   /** What a tick does, when the reason alone would say it wrong. */
@@ -102,7 +110,10 @@ async function readLeftItems(
   workspaceId: string,
   packageSlug: string | undefined,
   definition: TemplateNamesSource,
-  body: Pick<Parameters<typeof readTemplateItems>[0], "playbooks" | "rules">
+  body: Pick<
+    Parameters<typeof readTemplateItems>[0],
+    "playbooks" | "automations" | "rules"
+  >
 ): Promise<
   Pick<TemplateItems, "left" | "settled"> & { declined: Set<string> }
 > {
@@ -129,6 +140,35 @@ async function readLeftItems(
   const declined = new Set(readTemplateState(ws.settings)?.declinedItems);
   const idOf = (key: string) => templateItemChoiceId(workspaceId, key);
   const here: Record<string, string> = { ...items.held, ...items.added };
+  const rowOf = new Map<string, string>();
+  for (const automation of body.automations ?? []) {
+    const key = templateItemKey.automation(automation);
+    const { row, verdict } = await judgeTemplateAutomation({
+      workspaceId,
+      packageSlug,
+      automation,
+      playbooks: body.playbooks,
+    });
+    // One they archived or deleted stays away, with no question.
+    if (["theirs", "runs-theirs", "removed"].includes(verdict)) continue;
+    if (["create", "replace", "same"].includes(verdict)) here[key] = "";
+    else {
+      items.left[key] = {
+        why: verdict as TemplateItemLeft,
+        label: `Automation "${automation.name}"`,
+      };
+      if (row) rowOf.set(key, row.id);
+    }
+  }
+  for (const m of await readMovedSchedules({
+    workspaceId,
+    packageSlug,
+    ...body,
+  }))
+    if (m.edited) {
+      items.left[m.key] = { why: m.edited, label: m.label };
+      rowOf.set(m.key, m.automationId);
+    } else here[m.key] = "";
   const noteOfKey = new Map<string, string>();
   for (const { key, asks } of await readAutomationEdits(
     { workspaceId, packageSlug, userId: ws.ownerId },
@@ -146,6 +186,7 @@ async function readLeftItems(
       why,
       label,
       declined: declined.has(idOf(key)),
+      ...(rowOf.has(key) ? { rowId: rowOf.get(key) } : {}),
       ...(answer ? { answer } : {}),
       ...(noteOfKey.has(key) ? { note: noteOfKey.get(key)! } : {}),
     })),
@@ -221,9 +262,10 @@ export async function readTemplateItems(input: {
   packageSlug: string | undefined;
   /** Layer 1's definition: the space's name, its kinds and views. */
   definition: TemplateNamesSource;
-  /** Layer 2's playbooks, capabilities and rules. */
+  /** Layer 2's playbooks, capabilities, automations and rules. */
   playbooks: readonly unknown[] | undefined;
   capabilities: readonly unknown[] | undefined;
+  automations: readonly DeclaredAutomation[] | undefined;
   rules: readonly unknown[] | undefined;
   /** The template's `removedItems`. */
   removedItems?: unknown;
@@ -275,7 +317,10 @@ export async function readTemplateItems(input: {
     packageSlug,
     withoutItemsElsewhere(input.definition, moved.moves),
     {
-      ...withoutItemsElsewhere({ playbooks: input.playbooks }, moved.moves),
+      ...withoutItemsElsewhere(
+        { playbooks: input.playbooks, automations: input.automations },
+        moved.moves
+      ),
       rules: input.rules,
     }
   );
@@ -314,6 +359,7 @@ export async function templateLayersFor(input: {
   layerTwo: {
     playbooks?: unknown[];
     capabilities?: unknown[];
+    automations?: DeclaredAutomation[];
     rules?: unknown[];
     removedItems?: unknown;
   } & Record<string, unknown>;
@@ -359,6 +405,7 @@ export async function readSpaceTemplateItems(
       definition: layerOne,
       playbooks: layerTwo.playbooks,
       capabilities: layerTwo.capabilities,
+      automations: layerTwo.automations,
       rules: layerTwo.rules,
       removedItems: layerTwo.removedItems,
       userId,
@@ -468,13 +515,38 @@ const LEFT_NOTE: Record<TemplateItemLeft, string> = {
     "It is already on your pod, in another space: tick it to let the people of this space use it too",
   waits: "New in the template",
   edited: "You changed it: tick it to replace yours with the template's",
+  "maybe-edited":
+    "It may hold your changes: tick it to replace it with the template's",
 };
+
+const isMovedSchedule = (l: LeftItem): boolean =>
+  l.key.startsWith(templateItemKey.movedSchedule(""));
+
+/** The old schedules a person's update leaves on, beside the playbook's own. */
+export function schedulesLeftOn(
+  items: TemplateItems,
+  ticked: ReadonlySet<string>
+): string[] {
+  return items.left
+    .filter((l) => isMovedSchedule(l) && !ticked.has(l.id))
+    .map(
+      (l) =>
+        `Automation "${l.key.slice(templateItemKey.movedSchedule("").length)}" was changed here and stays on, beside its playbook's own schedule: both run.`
+    );
+}
 
 /** What an apply without choices leaves for the person, one line each. */
 export function itemsWaiting(items: TemplateItems): string[] {
   const settled = new Set(
     [
-      ...items.left.filter((l) => l.why === "removed" || l.declined),
+      ...items.left.filter(
+        (l) =>
+          l.why === "removed" ||
+          // Theirs is kept, and there is nothing more to know. Not so for an
+          // old schedule: kept, it runs beside the playbook's.
+          (l.why === "edited" && !isMovedSchedule(l)) ||
+          l.declined
+      ),
       ...items.reach.filter((r) => r.declined),
     ].map((l) => l.id)
   );
@@ -586,6 +658,9 @@ export async function applyItemChoices(input: {
   );
   await renameTicked(input.userId, names, spaceOf);
   for (const { workspaceId, packageSlug, items } of input.spaces) {
+    // Replaced by the template's own apply, which reads the mark.
+    for (const l of items.left)
+      if (l.rowId && ticked.has(l.id)) await stampAsInstalled(l.rowId);
     if (items.left.length > 0)
       await answerTemplateItems(db, {
         workspaceId,

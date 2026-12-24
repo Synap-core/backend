@@ -90,17 +90,7 @@ export function describeLayerItem(bagKey: string, item: AppliedItem): string {
 export function summarizePostWorkspaceLayers(
   bag: Record<string, unknown> | null | undefined
 ): InstallLayerReport[] {
-  if (!bag) return [];
-  const failures: string[] = [];
-  for (const [key, value] of Object.entries(bag)) {
-    if (Array.isArray(value)) {
-      for (const item of value) {
-        if (isErrorItem(item)) failures.push(describeLayerItem(key, item));
-      }
-    } else if (isErrorItem(value)) {
-      failures.push(describeLayerItem(key, value));
-    }
-  }
+  const failures = failedItemLines(bag);
   if (failures.length === 0) return [];
   return [
     {
@@ -109,6 +99,23 @@ export function summarizePostWorkspaceLayers(
       message: `${failures.length} item(s) failed to apply — ${failures.join("; ")}`,
     },
   ];
+}
+
+/** One line per item of the bag that errored, with its name and why. */
+export function failedItemLines(
+  bag: Record<string, unknown> | null | undefined
+): string[] {
+  const failures: string[] = [];
+  for (const [key, value] of Object.entries(bag ?? {})) {
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (isErrorItem(item)) failures.push(describeLayerItem(key, item));
+      }
+    } else if (isErrorItem(value)) {
+      failures.push(describeLayerItem(key, value));
+    }
+  }
+  return failures;
 }
 
 /** One line per button the update left out because the person took away what it calls. */

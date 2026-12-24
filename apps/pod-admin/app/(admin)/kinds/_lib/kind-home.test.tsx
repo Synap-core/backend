@@ -1,7 +1,6 @@
 /**
- * A kind's Home tab (concept d5b0277c §4), one state at a time: a brand-new
- * empty kind invites and explains (three ways in, what it holds, its stages);
- * a kind at work shows where they stand from the DECLARED stages (finish line,
+ * A kind's Home tab (concept d5b0277c §4), one state at a time (a kind with no
+ * records is `kind-page.dom.test.tsx`): a kind at work shows where they stand from the DECLARED stages (finish line,
  * ended apart, empty ones named not drawn), what is being worked and what came
  * in lately; a role shows its own stages and who moved. A failed read says so
  * with Try again, never "none".
@@ -107,7 +106,6 @@ function ctx(over: Partial<KindCtx> = {}, reads: Partial<KindReads> = {}) {
     onRetryProcesses: () => {},
     openStage: () => {},
     openRecord: () => {},
-    setupRequest: "Set it up",
     ...over,
   };
   return c;
@@ -220,31 +218,6 @@ describe("a kind at work", () => {
     );
     expect(out).toContain(en["stand.noLifecycle"]);
     expect(out).not.toContain(en["section.failed"]);
-  });
-});
-
-describe("a brand-new empty kind", () => {
-  const empty = () => ctx({ shape: "empty", recordCount: 0, processes: [] });
-
-  it("invites with three ways in and explains what it holds, with no records card", () => {
-    const out = draw(empty());
-    expect(out).toContain("Where Finding records will come from");
-    expect(out).toContain(en["empty.process"]);
-    expect(out).toContain(en["empty.process.none"]);
-    expect(out).toContain(en["empty.bring"]);
-    expect(out).toContain(en["empty.ai"]);
-    expect(out).toContain("What a Finding holds");
-    expect(out).toContain(en["holds.needed"]);
-    expect(out).not.toContain(en["stand.title"]);
-    expect(out).not.toContain(en["lately.title"]);
-  });
-
-  it("names the nearest process honestly when one works the kind", () => {
-    const out = draw({
-      ...empty(),
-      processes: [{ id: "p9", name: "Produce Content", status: "active" }],
-    });
-    expect(out).toContain("The nearest one: Produce Content.");
   });
 });
 

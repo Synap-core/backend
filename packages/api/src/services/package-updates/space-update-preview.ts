@@ -15,7 +15,7 @@
  *     as `template-apply/layer-one.ts` does);
  *   - space capabilities: `nextWorkspaceCapabilities`, the rule that
  *     reconcile writes (a template update replaces the list);
- *   - automations: the row layer 2 overwrites (`findTemplateAutomationRow`):
+ *   - automations: the row layer 2 overwrites (`judgeTemplateAutomation`):
  *     its description, trigger, flow and status become the template's;
  *   - playbooks: the three-way merge layer 2 runs (`planInstalledPlaybook`);
  *   - names: the one naming rule (`template-item-name.ts`),
@@ -43,7 +43,11 @@ import {
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 
 import { deepEqual } from "../capabilities/market-source.js";
-import { findTemplateAutomationRow } from "../automations/template-automation-row.js";
+import {
+  judgeTemplateAutomation,
+  type DeclaredAutomation,
+} from "../automations/template-automation-row.js";
+import { readMovedSchedules } from "../automations/moved-schedules.js";
 import { planInstalledPlaybook } from "../playbooks/template-triggers.js";
 import {
   findArchivedTemplatePlaybookRow,
@@ -79,29 +83,36 @@ const AUTOMATION_PARTS = [
   ["flowDefinition", "flow"],
 ] as const;
 
-type TemplateAutomation = {
-  key?: string;
-  name: string;
-  description?: string;
-  triggerType?: string;
-  triggerConfig?: unknown;
-  flowDefinition?: unknown;
-};
-
 async function automationChanges(
   workspaceId: string,
-  declared: TemplateAutomation[]
+  packageSlug: string,
+  declared: DeclaredAutomation[],
+  playbooks: readonly unknown[]
 ): Promise<
-  Pick<SpaceUpdateChanges, "automationsAdded" | "automationsReplaced">
+  Pick<
+    SpaceUpdateChanges,
+    | "automationsAdded"
+    | "automationsReplaced"
+    | "automationsTheirs"
+    | "automationsRunTheirs"
+  >
 > {
   const added: string[] = [];
   const replaced: ReplacedAutomation[] = [];
+  const theirs: string[] = [];
+  const runTheirs: string[] = [];
   for (const a of declared) {
-    const row = await findTemplateAutomationRow(workspaceId, a);
-    if (!row) {
-      added.push(a.name);
-      continue;
-    }
+    const { row, verdict } = await judgeTemplateAutomation({
+      workspaceId,
+      packageSlug,
+      automation: a,
+      playbooks,
+    });
+    if (verdict === "create") added.push(a.name);
+    if (verdict === "theirs") theirs.push(a.name);
+    if (verdict === "runs-theirs") runTheirs.push(a.name);
+    // Any other verdict changes nothing; the ones to choose are tick boxes.
+    if (verdict !== "replace" || !row) continue;
     // What layer 2 writes (`caller.update`): an absent description is left as
     // it is; the flow is always written; the row's status is never written.
     const desired: Record<string, unknown> = {
@@ -120,7 +131,12 @@ async function automationChanges(
     ).map(([, label]) => label);
     replaced.push({ name: row.name, differs, status: row.status });
   }
-  return { automationsAdded: added, automationsReplaced: replaced };
+  return {
+    automationsAdded: added,
+    automationsReplaced: replaced,
+    automationsTheirs: theirs,
+    automationsRunTheirs: runTheirs,
+  };
 }
 
 async function playbookChanges(
@@ -221,7 +237,7 @@ export async function previewSpaceTemplateUpdate(input: {
     const layers = await templateLayersFor(input);
     const layerOne = layers.layerOne as unknown as WorkspaceDefinitionInput;
     const layerTwo = layers.layerTwo as unknown as {
-      automations?: TemplateAutomation[];
+      automations?: DeclaredAutomation[];
       playbooks?: Array<{ name: string } & Record<string, unknown>>;
     };
     const items = await readTemplateItems({
@@ -230,6 +246,7 @@ export async function previewSpaceTemplateUpdate(input: {
       definition: layerOne,
       playbooks: layerTwo.playbooks,
       capabilities: layers.layerTwo.capabilities,
+      automations: layerTwo.automations,
       rules: layers.layerTwo.rules,
       removedItems: layers.layerTwo.removedItems,
       userId: input.userId,
@@ -272,7 +289,12 @@ export async function previewSpaceTemplateUpdate(input: {
         .filter((l) => report.entityLinks.added.includes(templateLinkKey(l)))
         .map((l) => templateLinkWords(layerOne, l)),
       documentsAdded: report.documents.added,
-      ...(await automationChanges(input.workspaceId, automations ?? [])),
+      ...(await automationChanges(
+        input.workspaceId,
+        input.slug,
+        automations ?? [],
+        playbooks
+      )),
       capabilitiesRemoved: capabilities?.removed ?? [],
       names: items.names,
       leftForThem: [...items.left, ...items.reach].map((l) => l.label),
@@ -296,7 +318,19 @@ export async function previewSpaceTemplateUpdate(input: {
         kind: name.kind(l.profile),
         field: name.property(l.profile, l.property),
       })),
-      alsoChanged: report.alsoChanged,
+      alsoChanged: [
+        ...report.alsoChanged,
+        ...(
+          await readMovedSchedules({
+            workspaceId: input.workspaceId,
+            packageSlug: input.slug,
+            automations,
+            playbooks,
+          })
+        )
+          .filter((m) => !m.edited)
+          .map((m) => m.label),
+      ],
       layerTwo: await layerTwoLines(layers.layerTwo, input),
       ...(await playbookChanges(
         input.workspaceId,

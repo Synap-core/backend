@@ -5848,6 +5848,13 @@ export interface TemplatePackEntry {
 	/** The pack version that CONVERGED; `null` = recorded, not yet earned. */
 	version: string | null;
 	installedAt: string;
+	/**
+	 * The version being installed for the FIRST time, set when the pack is first
+	 * recorded and cleared when a version is earned. Only an apply of that same
+	 * version passes as a first install; any other (or an old pack recorded
+	 * without a version) is an update and is held for consent.
+	 */
+	firstInstall?: string;
 	/** Present = the extension is switched off on this space. Absent = on. */
 	off?: TemplatePackOff | TemplatePackOffUnreadable;
 }
@@ -9169,6 +9176,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "capabilities.list": readonly [
 		"limit"
 	];
+	readonly "cellInstances.get": readonly [
+		"id"
+	];
 	readonly "chat.branches": readonly [
 		"channelId"
 	];
@@ -9337,6 +9347,11 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"trackId",
 		"bucket",
 		"count"
+	];
+	readonly "page.read": readonly [
+		"documentId",
+		"op",
+		"params"
 	];
 	readonly "palette.search": readonly [
 		"query",
@@ -18504,9 +18519,10 @@ export interface PropertyRelationResolutionReport {
  *   access  — it exists elsewhere on the pod, and using it here would widen
  *             who reaches it;
  *   edited  — the space holds it, and a person changed it since the template
- *             wrote it.
+ *             wrote it;
+ *   maybe-edited — held, and written before the pod kept what it wrote.
  */
-export type TemplateItemLeft = "access" | "edited" | "removed" | "unsure" | "waits";
+export type TemplateItemLeft = "access" | "edited" | "maybe-edited" | "removed" | "unsure" | "waits";
 /**
  * One pass's reading: what the space held before it, what the pass added
  * (would add, in a dry run) and what it left. The value is a state's label, ""
@@ -30342,6 +30358,13 @@ export interface OwedSlot {
 	 * surface hands the whole row to the card adapter (`askCardSlotOf`).
 	 */
 	paramName?: string;
+	/** What the ask is caused by (`askCauseKeyOf`, over the whole slot). */
+	causeKey?: string;
+	/**
+	 * How many asks this one stands for, itself included, when others were
+	 * merged into it. Set by the NEEDS-YOU read only (`needsYouLens`).
+	 */
+	askCount?: number;
 	/**
 	 * The blocker as DECLARED (`ExpectedOutput.blocks` / `blockerKey` /
 	 * `clearedBy`, plan e7f753db §9): which thing and status it holds up, its
@@ -36221,7 +36244,11 @@ export interface HomeFirstStep {
 export interface HomeType {
 	slug: string;
 	name: string;
+	plural: string;
 	icon: string | null;
+	color: string | null;
+	/** Worn by records of other types, never made. */
+	role: boolean;
 	count: number;
 }
 export interface HomeRecord {
@@ -36237,6 +36264,8 @@ export interface HomeExtension {
 	icon: string | null;
 	state: "off" | "on";
 	installedAt: string | null;
+	/** It could not be read in full: nothing here says it is empty. */
+	failed: boolean;
 	firstStep: HomeFirstStep | null;
 	types: HomeType[];
 	recent: HomeRecord[];
@@ -36244,7 +36273,12 @@ export interface HomeExtension {
 export interface DefaultHome {
 	extensions: HomeExtension[];
 	own: {
+		/** Its records could not be read: nothing here says it is empty. */
+		failed: boolean;
 		firstStep: HomeFirstStep | null;
+		/** An extension is unread, so types that may be its are left out. */
+		incomplete: boolean;
+		recent: HomeRecord[];
 		types: HomeType[];
 	};
 	available: {
@@ -36866,6 +36900,8 @@ export interface AdminKindOverview {
 	spaceIds: string[];
 	/** Processes (playbooks, archived left out) whose subject is this slug. */
 	processes: AdminKindProcess[];
+	/** Processes (archived left out) that declare this slug as an output. */
+	madeBy: AdminKindProcess[];
 }
 /**
  * Where a binding was found. `binding` = a `renderer_bindings` row. `entity`
@@ -40854,8 +40890,10 @@ export interface RoomProposalFacts {
 	proposalType?: string | null;
 	/** ISO. */
 	createdAt?: string | null;
-	/** Absent = pending (the packet lists pending ones only); any other word = decided. */
+	/** Absent = pending (the packet lists pending ones only). */
 	status?: string | null;
+	/** ISO: when it was decided, withdrawn or expired. */
+	decidedAt?: string | null;
 	/** Its review graph: a plan's sessions and the links between them. */
 	graph?: ProposalReviewGraph | null;
 }
@@ -40923,8 +40961,23 @@ export interface RoomPlanStep {
 	/** Run order: 1 starts first; steps with the same number run side by side. */
 	order: number;
 }
-/** A plan waiting on the person: a pending proposal that creates child sessions. */
-export interface RoomPlanCard {
+/**
+ * Where a proposal card's proposal stands. `pending` = nobody has decided it
+ * (`isProposalUndecided`: a failed approval included).
+ */
+export type RoomProposalState = "approved" | "expired" | "pending" | "rejected" | "withdrawn";
+/**
+ * What every card of a proposal carries, plan or not. Optional so a reader
+ * built before decided cards existed still compiles: an absent `state` is
+ * pending (the read always sends it; older reads listed pending ones only).
+ */
+export interface RoomProposalStanding {
+	state?: RoomProposalState;
+	/** ISO: when it was decided; `null` (or absent) while pending, or unread. */
+	decidedAt?: string | null;
+}
+/** A plan: a proposal that creates child sessions. */
+export interface RoomPlanCard extends RoomProposalStanding {
 	proposalId: string;
 	title: string | null;
 	/** In run order, then plan order. */
@@ -41005,8 +41058,8 @@ export interface RoomResultCard {
 		sessionId: string;
 	};
 }
-/** Any other pending proposal filed on the session. */
-export interface RoomProposalCard {
+/** Any other proposal filed on the session. */
+export interface RoomProposalCard extends RoomProposalStanding {
 	proposalId: string;
 	title: string | null;
 	proposalType: string | null;
@@ -43350,7 +43403,10 @@ export interface Signal {
 	action?: NeedsYouAction;
 	/** Human title, taken from data on the row — never composed ad hoc. */
 	title: string;
-	/** How many underlying things this row stands for (1 unless a cluster). */
+	/**
+	 * How many underlying things this row stands for: 1, unless a cluster, an
+	 * owed ask others were merged into, or the grouped decisions row.
+	 */
 	count: number;
 	occurredAt: Date;
 	/** Object-nav address, or null when the source has no addressable target. */
@@ -43476,6 +43532,13 @@ export interface Signal {
 	 * and kind.
 	 */
 	paramName?: string;
+	/**
+	 * `owed-slot`: what the ask is CAUSED by (`askCauseKeyOf`): rows with one
+	 * cause are one thing for the person to do (`distinctKeyOf`). Its `count`
+	 * is then every ask this card stands for, itself and the ones merged into
+	 * it. Absent when the ask names no cause, and on every other kind.
+	 */
+	causeKey?: string;
 	/**
 	 * Decision CLASS of a `proposal-cluster` signal, carried straight off the
 	 * cluster (which derives it through `proposalClassFields`, the one door) —
@@ -43853,6 +43916,13 @@ export interface OwedSlotSignalInput {
 	laterUntil?: string;
 	/** A param slot's param, straight from `listOwedSlots`. */
 	paramName?: string;
+	/** The ask's cause, straight from `listOwedSlots`. */
+	causeKey?: string;
+	/**
+	 * How many asks this one card stands for, itself included, when others were
+	 * merged into it; straight from `listOwedSlots` (`needsYouLens`).
+	 */
+	askCount?: number;
 	/** Who asked and their name, straight from `listOwedSlots`. */
 	askedBy?: string;
 	askedByName?: string;
@@ -43895,8 +43965,15 @@ export interface PermissionSessionSignalInput {
 			door: NeedsYouDoor;
 			label: string;
 		};
+		/** The plain sentence of its newest open block (`blockLine`). */
+		blockWhy?: string;
 		/** A held code of `CANNOT_RUN_REASONS`; read back through `heldCannotRunCode`. */
 		cannotRun?: string;
+		/** The last line an agent wrote in its room, when nothing else says why. */
+		lastLine?: {
+			from: string;
+			text: string;
+		};
 	};
 	/**
 	 * That agent's run FINISHED since it was handed (`finishedSinceHanded`):
@@ -44000,6 +44077,10 @@ export interface LandedNeedSignalInput {
 	action: "decide" | "enable" | "turn_on";
 	/** When the approval that landed it was applied; a decision's: when written. */
 	landedAt: Date;
+	/** A decision's: when its `answerBy` falls due. */
+	dueAt?: Date;
+	/** A decision's: an open session waits on it. */
+	holdsLiveWork?: true;
 }
 /**
  * An AI the one-limit fold held on its old limit (its key reaches more than

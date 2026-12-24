@@ -45,9 +45,13 @@ import {
 import { appliedPackageVersion } from "../applied-package-version.js";
 import { applyLayerOne, type LayerOneResult } from "./layer-one.js";
 import { declaresLayerTwo } from "./layer-two-keys.js";
-import { leftOutLines } from "../capabilities/install-layers.js";
+import {
+  failedItemLines,
+  leftOutLines,
+} from "../capabilities/install-layers.js";
 import { planTemplateApply, type TemplateApplyAction } from "./plan.js";
 import { resolveTarget } from "./resolve-target.js";
+import type { DeclaredAutomation } from "../automations/template-automation-row.js";
 import { itemsWaiting, readTemplateItems } from "./template-items.js";
 
 export { planTemplateApply, type TemplateApplyAction } from "./plan.js";
@@ -526,6 +530,7 @@ export async function applyTemplate(
           definition: layerOne?.resyncedDefinition ?? definition,
           playbooks: layerTwo.playbooks,
           capabilities: layerTwo.capabilities,
+          automations: layerTwo.automations as DeclaredAutomation[] | undefined,
           rules: layerTwo.rules,
           userId,
         });
@@ -643,7 +648,13 @@ export async function applyTemplate(
           finished,
           identity.packageSlug,
           overlay,
-          [...layerOneFailures, ...waiting]
+          [
+            ...layerOneFailures,
+            ...waiting,
+            ...failedItemLines(
+              layer2.status === "applied" ? layer2.post : undefined
+            ),
+          ]
         )
       : finished?.held
         ? dataChangesHeldSentence(identity.packageSlug)

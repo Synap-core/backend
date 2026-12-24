@@ -25,6 +25,7 @@ import { humanizeToken, resolveObjectNoun } from "@synap-core/types/vocabulary";
 
 import { deepEqual } from "../capabilities/market-source.js";
 import { packageCellTypeKey } from "../cells/install-cell-from-definition.js";
+import type { DeclaredAutomation } from "../automations/template-automation-row.js";
 import type { ActionPlacement } from "../package-apply-post-workspace.js";
 import {
   applyTemplateRules,
@@ -46,6 +47,8 @@ interface At {
   workspaceId: string;
   userId: string;
   slug: string;
+  /** The template's own, by which a button knows a deleted one. */
+  automations?: readonly DeclaredAutomation[];
 }
 type Item = Record<string, unknown>;
 type Reader = (items: unknown[], at: At) => Promise<Partial<LayerTwoLines>>;
@@ -159,6 +162,7 @@ const READERS: Record<LayerTwoKey, Reader | "has its own rows"> = {
           ? await placementTakenAway(item, {
               workspaceId: at.workspaceId,
               packageSlug: at.slug,
+              automations: at.automations,
             })
           : null;
       if (gone) {
@@ -226,7 +230,14 @@ export async function layerTwoLines(
     const items = body[key];
     if (typeof read === "string" || !Array.isArray(items) || !items.length)
       continue;
-    const { applied = [], replaced = [], leftOut = [] } = await read(items, at);
+    const {
+      applied = [],
+      replaced = [],
+      leftOut = [],
+    } = await read(items, {
+      ...at,
+      automations: body.automations as DeclaredAutomation[] | undefined,
+    });
     out.applied.push(...applied);
     out.replaced.push(...replaced);
     if (leftOut.length > 0) out.leftOut = [...(out.leftOut ?? []), ...leftOut];

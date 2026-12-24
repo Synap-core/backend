@@ -936,6 +936,7 @@ describe("a playbook that changes template, or leaves one", () => {
     workspaceId: WS,
     packageSlug: SLUG,
     items: await readTemplateItems({
+      automations: undefined,
       capabilities: undefined,
       rules: undefined,
       workspaceId: WS,
@@ -1131,6 +1132,7 @@ describe("a playbook that changes template, or leaves one", () => {
       [randomUUID(), MARKETING, OWNER]
     );
     const items = await readTemplateItems({
+      automations: undefined,
       capabilities: undefined,
       rules: undefined,
       workspaceId: WS,

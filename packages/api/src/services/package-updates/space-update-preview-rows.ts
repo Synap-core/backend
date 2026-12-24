@@ -35,6 +35,10 @@ export interface SpaceUpdateChanges {
   documentsAdded: string[];
   automationsAdded: string[];
   automationsReplaced: ReplacedAutomation[];
+  /** The space has its own of this name: the template's is not added. */
+  automationsTheirs?: string[];
+  /** Each runs a playbook that is not the template's: left out. */
+  automationsRunTheirs?: string[];
   /** Synap's defaults only: automations nobody changed, brought up to date. */
   automationsUpdated?: string[];
   /** Synap's defaults only. */
@@ -311,6 +315,22 @@ export function spaceUpdatePreviewRows(
       "fieldsLeft",
       "Fields left as they are (their type differs from the template's)",
       c.fieldsLeft
+    );
+  }
+  if (c.automationsTheirs?.length) {
+    changed = true;
+    row(
+      "automationsTheirs",
+      "Automations not added: you already have one of this name",
+      c.automationsTheirs
+    );
+  }
+  if (c.automationsRunTheirs?.length) {
+    changed = true;
+    row(
+      "automationsRunTheirs",
+      "Automations left out: each runs a playbook you made yourself",
+      c.automationsRunTheirs
     );
   }
   if (c.automationsReplaced.length > 0) {

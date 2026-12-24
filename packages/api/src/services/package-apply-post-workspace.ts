@@ -6,10 +6,11 @@
  *   - proposals approve executor for workspace/create (agent propose → human approve)
  * must run the same steps so agent package install is never a silent partial.
  *
- * Steps: enroll acting agent → capabilities → automations → playbooks → loops
+ * Steps: enroll acting agent → capabilities → playbooks → automations → loops
  * → cells → action placements → template rules → optional project INDEX (`project --uses--> workspace`) + seed entity links.
  */
 
+import type { DeclaredAutomation } from "./automations/template-automation-row.js";
 import { SYNAP_CATALOG } from "./capabilities/container-address.js";
 import {
   createCapabilityFromDefinition,
@@ -213,7 +214,12 @@ export interface ButtonLeftOut {
  */
 export async function placementTakenAway(
   p: ActionPlacement,
-  at: { workspaceId: string; packageSlug: string | undefined }
+  at: {
+    workspaceId: string;
+    packageSlug: string | undefined;
+    /** The template's automations, by which a deleted one is known. */
+    automations: readonly DeclaredAutomation[] | undefined;
+  }
 ): Promise<string | null> {
   const {
     db,
@@ -243,7 +249,22 @@ export async function placementTakenAway(
       )
     )
     .limit(1);
-  return row ? "its automation is archived" : null;
+  if (row) return "its automation is archived";
+  // Its row is gone, or it was left out (it runs a playbook of the person's).
+  const automation = at.automations?.find((a) => a.name === p.ref);
+  if (!automation) return null;
+  const { judgeTemplateAutomation } =
+    await import("./automations/template-automation-row.js");
+  const { verdict } = await judgeTemplateAutomation({
+    ...at,
+    automation,
+    playbooks: undefined,
+  });
+  return verdict === "removed"
+    ? "its automation was deleted"
+    : verdict === "unsure" || verdict === "runs-theirs"
+      ? "its automation is not in this space"
+      : null;
 }
 
 /**
@@ -353,7 +374,10 @@ async function resolveActionPlacementRefs(
   placements: ActionPlacement[],
   workspaceId: string,
   applied: Record<string, unknown>,
-  packageSlug: string | undefined
+  template: Pick<
+    Parameters<typeof placementTakenAway>[1],
+    "packageSlug" | "automations"
+  >
 ): Promise<{
   resolved: ActionPlacement[];
   deferred: DeferredActionPlacement[];
@@ -391,7 +415,7 @@ async function resolveActionPlacementRefs(
       });
       continue;
     }
-    const why = await placementTakenAway(p, { workspaceId, packageSlug });
+    const why = await placementTakenAway(p, { workspaceId, ...template });
     leftOut.push(
       why
         ? { name: p.label, status: "kept", message: why }
@@ -711,161 +735,6 @@ export async function applyPackagePostWorkspace(
     result.capabilities = caps;
   }
 
-  // ── Automations ─────────────────────────────────────────────────────────
-  if (body.automations?.length) {
-    const { automationsRouter } = await import("../routers/automations.js");
-    const { findTemplateAutomationRow } =
-      await import("./automations/template-automation-row.js");
-    const {
-      withoutServerOwnedAutomationMetadata,
-      stampInstalledByPackage,
-      stampAsInstalled,
-    } = await import("./automations/server-metadata.js");
-    const caller = automationsRouter.createCaller(ctx as never);
-    const autos: unknown[] = [];
-    // The package this apply installs (`_meta.slug`; an added source's is
-    // `<source>/<slug>`), stamped on every automation it creates or reuses as
-    // `metadata.installedByPackage` — what lets that same package re-install
-    // over its own automations elsewhere (`assertNoNamedClash`). Only this
-    // stamp: the author's metadata never carries the key.
-    const installedByPackage = body._meta?.slug;
-    for (const definition of body.automations) {
-      const a = {
-        ...definition,
-        metadata: withoutServerOwnedAutomationMetadata(definition.metadata),
-      };
-      try {
-        // The ONE lookup a space update's preview reads too
-        // (`findTemplateAutomationRow`): the row this apply overwrites.
-        const existing = await findTemplateAutomationRow(workspaceId, a);
-        if (existing) {
-          // Template definitions are declarative ownership, not a one-time
-          // seed. Reconcile refreshes the same workflow row so a pod never
-          // silently keeps an obsolete graph after a template upgrade.
-          // Never `status`: the template's is where a row is BORN (`create`
-          // below). On an existing row it belongs to whoever set it — a
-          // person's pause, a `draft` or an `error` waiting for them — and no
-          // stamp can tell an untouched status from a chosen one.
-          const updated = await caller.update({
-            id: existing.id,
-            workspaceId,
-            name: a.name,
-            description: a.description,
-            triggerType: a.triggerType,
-            triggerConfig: a.triggerConfig,
-            flowDefinition: a.flowDefinition ?? { nodes: [], edges: [] },
-            // Merge author metadata (e.g. `metadata.kind`) with the system
-            // `templateKey` stamp. The system provenance wins LAST and
-            // unconditionally: the row's existing templateKey (or the incoming
-            // `a.key`) always overrides any author-supplied `metadata.templateKey`.
-            metadata: (() => {
-              const stamps = existing.metadata as
-                { templateKey?: string } | null | undefined;
-              const systemTemplateKey = stamps?.templateKey ?? a.key;
-              return a.metadata || systemTemplateKey
-                ? {
-                    ...(existing.metadata ?? {}),
-                    ...a.metadata,
-                    ...(systemTemplateKey
-                      ? { templateKey: systemTemplateKey }
-                      : {}),
-                  }
-                : undefined;
-            })(),
-          } as never);
-          // An agent's change to an existing automation goes to review: the
-          // row is untouched until a person approves it.
-          const proposalId = (updated as { proposalId?: string } | undefined)
-            ?.proposalId;
-          // The first package that installed the row keeps it.
-          if (
-            installedByPackage &&
-            (updated as { status?: string } | undefined)?.status !== "proposed"
-          ) {
-            await stampInstalledByPackage(existing.id, installedByPackage);
-            await stampAsInstalled(existing.id);
-          }
-          autos.push(
-            (updated as { status?: string } | undefined)?.status === "proposed"
-              ? {
-                  name: a.name,
-                  status: "proposed",
-                  id: existing.id,
-                  proposalId,
-                }
-              : { name: a.name, status: "updated", id: existing.id }
-          );
-          continue;
-        }
-        const r = await caller.create({
-          workspaceId,
-          name: a.name,
-          description: a.description,
-          triggerType: a.triggerType,
-          triggerConfig: a.triggerConfig,
-          flowDefinition: a.flowDefinition ?? { nodes: [], edges: [] },
-          status: a.status,
-          // Preserve author metadata (e.g. `metadata.kind`) alongside the
-          // system `templateKey` stamp, last so it wins over the author's.
-          metadata:
-            a.metadata || a.key
-              ? {
-                  ...a.metadata,
-                  ...(a.key ? { templateKey: a.key } : {}),
-                }
-              : undefined,
-          agentUserId,
-          source: "intelligence",
-        } as never);
-        const created = r as {
-          id?: string | null;
-          status?: string;
-          proposalId?: string | null;
-        };
-        if (installedByPackage && created.status !== "proposed" && created.id) {
-          await stampInstalledByPackage(created.id, installedByPackage);
-          await stampAsInstalled(created.id);
-        }
-        autos.push(
-          created.status === "proposed"
-            ? {
-                name: a.name,
-                status: "proposed",
-                proposalId: created.proposalId ?? undefined,
-              }
-            : { name: a.name, status: "created", id: created.id ?? undefined }
-        );
-      } catch (e) {
-        // The write failed, and the flow runs a verb of a capability this
-        // apply could not install until the person sets it up: that is what
-        // it waits on, not an error of its own.
-        const blockedBy = flowVerbIds(a.flowDefinition)
-          .map((verbId) => setupBlockedVerbs.get(verbId))
-          .find((b) => b !== undefined);
-        autos.push(
-          blockedBy
-            ? {
-                name: a.name,
-                status: "error",
-                message: `Waits on ${blockedBy.key}: ${blockedBy.message}`,
-                needsSetup: true,
-              }
-            : {
-                name: a.name,
-                status: "error",
-                message: (e as Error).message,
-              }
-        );
-      }
-    }
-    // Per-item isolation: an automation that fails to apply is reported as
-    // {status:"error"} in `autos` and does NOT abort the package's independent
-    // downstream steps (playbooks/loops/links below). Removing the previous
-    // throw here converges this door onto the partial-install-with-warnings
-    // pattern used by createCapabilityFromDefinition and market.install.
-    result.automations = autos;
-  }
-
   // ── Playbooks ───────────────────────────────────────────────────────────
   if (body.playbooks?.length) {
     const { playbooksRouter } = await import("../routers/playbooks.js");
@@ -1173,6 +1042,284 @@ export async function applyPackagePostWorkspace(
       );
   }
 
+  // ── Automations ─────────────────────────────────────────────────────────
+  // After the playbooks: an automation that runs one of this template is
+  // refused while it does not exist. No playbook needs an automation: its own
+  // triggers compile into rules.
+  if (body.automations?.length) {
+    const { automationsRouter } = await import("../routers/automations.js");
+    const { judgeTemplateAutomation, RUNS_THEIRS } =
+      await import("./automations/template-automation-row.js");
+    const {
+      withoutServerOwnedAutomationMetadata,
+      stampInstalledByPackage,
+      stampAsInstalled,
+    } = await import("./automations/server-metadata.js");
+    const caller = automationsRouter.createCaller(ctx as never);
+    const autos: unknown[] = [];
+    // For the space's record of what the template gave it.
+    const { addTemplateGiven, templateItemKey } =
+      await import("@synap/database");
+    const known: string[] = [];
+    let allKnown = true;
+    /**
+     * On the record as soon as it is written: after an apply that stops half
+     * way, one a person deletes is known as theirs, not as new.
+     */
+    const gaveIt = async (a: { key?: string; name: string }) => {
+      if (!workspaceId || !installedByPackage) return;
+      const { db } = await import("@synap/database");
+      await addTemplateGiven(db, {
+        workspaceId,
+        packageSlug: installedByPackage,
+        keys: [templateItemKey.automation(a)],
+        listed: false,
+      });
+    };
+    // The package this apply installs (`_meta.slug`; an added source's is
+    // `<source>/<slug>`), stamped on every automation it creates or reuses as
+    // `metadata.installedByPackage` — what lets that same package re-install
+    // over its own automations elsewhere (`assertNoNamedClash`). Only this
+    // stamp: the author's metadata never carries the key.
+    const installedByPackage = body._meta?.slug;
+    for (const definition of body.automations) {
+      const a = {
+        ...definition,
+        metadata: withoutServerOwnedAutomationMetadata(definition.metadata),
+      };
+      try {
+        // The ONE rule a space update's preview and tick boxes read too: a
+        // person's edit, removal or own automation is left as it is.
+        const { row: existing, verdict } = await judgeTemplateAutomation({
+          workspaceId,
+          packageSlug: installedByPackage,
+          automation: a,
+          playbooks: body.playbooks,
+        });
+        if (verdict !== "create" && verdict !== "replace") {
+          if (verdict === "same" && existing) {
+            await stampInstalledByPackage(existing.id, installedByPackage!);
+            await stampAsInstalled(existing.id);
+          }
+          if (!["unsure", "theirs", "runs-theirs"].includes(verdict))
+            known.push(templateItemKey.automation(a));
+          allKnown &&= verdict !== "unsure";
+          autos.push({
+            name: a.name,
+            status: "kept",
+            ...(verdict === "runs-theirs" ? { message: RUNS_THEIRS } : {}),
+            ...(existing ? { id: existing.id } : {}),
+          });
+          continue;
+        }
+        known.push(templateItemKey.automation(a));
+        if (existing) {
+          // Template definitions are declarative ownership, not a one-time
+          // seed. Reconcile refreshes the same workflow row so a pod never
+          // silently keeps an obsolete graph after a template upgrade.
+          // Never `status`: the template's is where a row is BORN (`create`
+          // below). On an existing row it belongs to whoever set it — a
+          // person's pause, a `draft` or an `error` waiting for them — and no
+          // stamp can tell an untouched status from a chosen one.
+          const updated = await caller.update({
+            id: existing.id,
+            workspaceId,
+            name: a.name,
+            description: a.description,
+            triggerType: a.triggerType,
+            triggerConfig: a.triggerConfig,
+            flowDefinition: a.flowDefinition ?? { nodes: [], edges: [] },
+            // Merge author metadata (e.g. `metadata.kind`) with the system
+            // `templateKey` stamp. The system provenance wins LAST and
+            // unconditionally: the row's existing templateKey (or the incoming
+            // `a.key`) always overrides any author-supplied `metadata.templateKey`.
+            metadata: (() => {
+              const stamps = existing.metadata as
+                { templateKey?: string } | null | undefined;
+              const systemTemplateKey = stamps?.templateKey ?? a.key;
+              return a.metadata || systemTemplateKey
+                ? {
+                    ...(existing.metadata ?? {}),
+                    ...a.metadata,
+                    ...(systemTemplateKey
+                      ? { templateKey: systemTemplateKey }
+                      : {}),
+                  }
+                : undefined;
+            })(),
+          } as never);
+          // An agent's change to an existing automation goes to review: the
+          // row is untouched until a person approves it.
+          const proposalId = (updated as { proposalId?: string } | undefined)
+            ?.proposalId;
+          // The first package that installed the row keeps it.
+          if (
+            installedByPackage &&
+            (updated as { status?: string } | undefined)?.status !== "proposed"
+          ) {
+            await stampInstalledByPackage(existing.id, installedByPackage);
+            await stampAsInstalled(existing.id);
+            await gaveIt(a);
+          }
+          autos.push(
+            (updated as { status?: string } | undefined)?.status === "proposed"
+              ? {
+                  name: a.name,
+                  status: "proposed",
+                  id: existing.id,
+                  proposalId,
+                }
+              : { name: a.name, status: "updated", id: existing.id }
+          );
+          continue;
+        }
+        const r = await caller.create({
+          workspaceId,
+          name: a.name,
+          description: a.description,
+          triggerType: a.triggerType,
+          triggerConfig: a.triggerConfig,
+          flowDefinition: a.flowDefinition ?? { nodes: [], edges: [] },
+          status: a.status,
+          // Preserve author metadata (e.g. `metadata.kind`) alongside the
+          // system `templateKey` stamp, last so it wins over the author's.
+          metadata:
+            a.metadata || a.key
+              ? {
+                  ...a.metadata,
+                  ...(a.key ? { templateKey: a.key } : {}),
+                }
+              : undefined,
+          agentUserId,
+          source: "intelligence",
+        } as never);
+        const created = r as {
+          id?: string | null;
+          status?: string;
+          proposalId?: string | null;
+        };
+        if (installedByPackage && created.status !== "proposed" && created.id) {
+          await stampInstalledByPackage(created.id, installedByPackage);
+          await stampAsInstalled(created.id);
+          await gaveIt(a);
+        }
+        autos.push(
+          created.status === "proposed"
+            ? {
+                name: a.name,
+                status: "proposed",
+                proposalId: created.proposalId ?? undefined,
+              }
+            : { name: a.name, status: "created", id: created.id ?? undefined }
+        );
+      } catch (e) {
+        // The write failed, and the flow runs a verb of a capability this
+        // apply could not install until the person sets it up: that is what
+        // it waits on, not an error of its own.
+        const blockedBy = flowVerbIds(a.flowDefinition)
+          .map((verbId) => setupBlockedVerbs.get(verbId))
+          .find((b) => b !== undefined);
+        autos.push(
+          blockedBy
+            ? {
+                name: a.name,
+                status: "error",
+                message: `Waits on ${blockedBy.key}: ${blockedBy.message}`,
+                needsSetup: true,
+              }
+            : {
+                name: a.name,
+                status: "error",
+                message: (e as Error).message,
+              }
+        );
+      }
+    }
+    // Per-item isolation: an automation that fails to apply is reported as
+    // {status:"error"} in `autos` and does NOT abort the package's independent
+    // downstream steps (playbooks/loops/links below). Removing the previous
+    // throw here converges this door onto the partial-install-with-warnings
+    // pattern used by createCapabilityFromDefinition and market.install.
+    result.automations = autos;
+    if (workspaceId && installedByPackage) {
+      const { db } = await import("@synap/database");
+      const landed = new Set(
+        autos
+          .filter((r) =>
+            ["created", "updated", "kept"].includes(
+              (r as { status: string }).status
+            )
+          )
+          .map((r) => (r as { name: string }).name)
+      );
+      await addTemplateGiven(db, {
+        workspaceId,
+        packageSlug: installedByPackage,
+        // One that failed or waits for an approval was not given yet.
+        keys: body.automations
+          .filter((a) => landed.has(a.name))
+          .map((a) => templateItemKey.automation(a))
+          .filter((k) => known.includes(k)),
+        listed: allKnown,
+      });
+    }
+  }
+
+  // ── Schedules the template moved into a playbook ────────────────────────
+  if (workspaceId && body._meta?.slug && body.playbooks?.length) {
+    const packageSlug = body._meta.slug;
+    const { readMovedSchedules, startsOnItsSchedule } =
+      await import("./automations/moved-schedules.js");
+    const { addTemplateGiven, db } = await import("@synap/database");
+    const moved: unknown[] = [];
+    const old = await readMovedSchedules({
+      workspaceId,
+      packageSlug,
+      automations: body.automations,
+      playbooks: body.playbooks,
+    }).catch((e: unknown) => {
+      moved.push({
+        name: "Schedules moved into a playbook",
+        status: "error",
+        message: (e as Error).message,
+      });
+      return [];
+    });
+    const stop = async (m: (typeof old)[number]) => {
+      // Never both off: the old one stops only once the new one is on.
+      if (m.edited || !(await startsOnItsSchedule(m.playbookId))) return;
+      const { automationsRouter } = await import("../routers/automations.js");
+      const res = (await automationsRouter
+        .createCaller(ctx as never)
+        .update({ id: m.automationId, status: "paused" })) as {
+        status?: string;
+        proposalId?: string;
+      };
+      const proposed = res?.status === "proposed";
+      if (!proposed)
+        await addTemplateGiven(db, {
+          workspaceId,
+          packageSlug,
+          keys: [m.key],
+          listed: false,
+        });
+      moved.push({
+        name: m.label,
+        status: proposed ? "proposed" : "updated",
+        ...(proposed ? { proposalId: res.proposalId } : {}),
+      });
+    };
+    for (const m of old)
+      await stop(m).catch((e: unknown) =>
+        moved.push({
+          name: m.label,
+          status: "error",
+          message: (e as Error).message,
+        })
+      );
+    if (moved.length > 0) result.movedSchedules = moved;
+  }
+
   // ── Loops ───────────────────────────────────────────────────────────────
   if (body.loops?.length) {
     const loops: unknown[] = [];
@@ -1282,7 +1429,7 @@ export async function applyPackagePostWorkspace(
         body.actionPlacements,
         workspaceId,
         result,
-        body._meta?.slug
+        { packageSlug: body._meta?.slug, automations: body.automations }
       );
       if (leftOut.length > 0) result.buttons = leftOut;
       // A deferred placement reports `proposed` — the ONE rule that holds the

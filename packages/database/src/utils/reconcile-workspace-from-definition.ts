@@ -2659,6 +2659,7 @@ export async function reconcileWorkspaceFromDefinition(
       workspaceId,
       packageSlug: installer,
       seen: report.items,
+      install: accepted === "install",
     });
 
   const lifecycles = report.properties.lifecycles;

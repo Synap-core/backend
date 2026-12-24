@@ -930,6 +930,7 @@ describe("the names a person takes", () => {
       definition: h.template,
       playbooks: h.playbooks,
       capabilities: undefined,
+      automations: undefined,
       rules: undefined,
     });
     const ids = items.names.map((n) => n.id);
@@ -1285,6 +1286,7 @@ describe("a skill the new version lets more people or agents use", () => {
         definition: {},
         playbooks: undefined,
         capabilities: [{ templateKey: "gmail" }],
+        automations: undefined,
         rules: undefined,
       });
     const answer = async (ids: string[]) =>

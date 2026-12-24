@@ -67,6 +67,7 @@ import { pgliteTableDdl } from "../testing/pglite-table-ddl.js";
 import { reconcileWorkspaceFromDefinition } from "./reconcile-workspace-from-definition.js";
 import {
   answerTemplateItems,
+  AUTOMATIONS_LISTED,
   templateItemKey as key,
   templateWaits,
   type TemplateGiven,
@@ -220,6 +221,7 @@ describe("what a template gave a space", () => {
         [key.view("alpha list")]: "",
         [key.home("clock:{}")]: "",
         [key.menu("profile:alpha")]: "",
+        [AUTOMATIONS_LISTED]: "",
       },
       unsure: [],
     });
@@ -374,7 +376,7 @@ describe("what a template gave a space", () => {
       }
       await pass(id, named("All software", ["Software", "Apps"]));
       expect(await recordOf(id)).toEqual({
-        given: { [key.view("All software")]: "" },
+        given: { [key.view("All software")]: "", [AUTOMATIONS_LISTED]: "" },
         unsure: [],
       });
     }
