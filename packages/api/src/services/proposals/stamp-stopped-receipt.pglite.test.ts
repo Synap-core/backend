@@ -4,7 +4,7 @@
  * and never touches a row a concurrent approval has already approved.
  *
  * Seam: the real materializer over a door that refuses the second record, then
- * the real writer. Only the columns the statement reads exist.
+ * the real writer. The table is derived from the schema (`pglite-ddl.ts`).
  */
 import { describe, it, expect, beforeAll } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -12,6 +12,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import * as schema from "@synap/database/schema";
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
+import { pgliteSchemaDdl } from "../../__tests__/pglite-ddl.js";
 import { materializeCompositeGraph } from "../../utils/materialize-composite.js";
 import { stampStoppedReceipt } from "./stamp-materialized.js";
 
@@ -24,9 +25,7 @@ let client: PGlite;
 
 beforeAll(async () => {
   client = new PGlite();
-  await client.exec(
-    `create table proposals (id uuid primary key, status text not null, data jsonb)`
-  );
+  await client.exec(pgliteSchemaDdl([schema.proposals]));
 }, 60_000);
 
 async function stampOn(
