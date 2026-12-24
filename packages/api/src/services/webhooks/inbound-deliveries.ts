@@ -35,6 +35,7 @@ import {
   inboundDeliveries,
   webhookSubscriptions,
   INBOUND_DELIVERY_MAX_ATTEMPTS,
+  type InboundArrival,
 } from "@synap/database";
 import { AUTOMATION_MATCHER_REACTOR_ID } from "@synap/events";
 
@@ -91,6 +92,12 @@ export interface InboundDeliveryItem {
   state: InboundDeliveryState;
   attempts: number;
   lastError: string | null;
+  /**
+   * What it became, for a source that belongs to a service (0577): a typed
+   * fact (type, subject, link), "not used yet", or a failure. Null = a plain
+   * source, or the act has not run.
+   */
+  arrival: InboundArrival | null;
   /** When the sweeper tries again; only while `retrying`. */
   nextTryAt: Date | null;
 }
@@ -151,6 +158,7 @@ export async function listInboundDeliveries(input: {
       dispatchedAt: inboundDeliveries.dispatchedAt,
       attempts: inboundDeliveries.attempts,
       lastError: inboundDeliveries.lastError,
+      arrival: inboundDeliveries.arrival,
       claimedUntil: inboundDeliveries.claimedUntil,
       handedToRules: drizzleSql<boolean>`${inboundDeliveries.delivered} @> ARRAY[${AUTOMATION_MATCHER_REACTOR_ID}]::text[]`,
     })
@@ -180,6 +188,7 @@ export async function listInboundDeliveries(input: {
         state,
         attempts: r.attempts,
         lastError: r.lastError,
+        arrival: r.arrival ?? null,
         nextTryAt: state === "retrying" ? r.claimedUntil : null,
       };
     }),

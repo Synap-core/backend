@@ -8,7 +8,7 @@
     "group": "Which listing group the tool belongs to: 'entry' tools are listed to every key; other groups are listed to an entry-profile key once unlocked with synap_load_skill('tools:<group>'). A group narrows listing only and is not a permission.",
     "scopes": "Tool definitions declare no required API key scopes. Scope checks (mcp.read / mcp.write) run inside the handlers when a tool is called."
   },
-  "toolCount": 146,
+  "toolCount": 147,
   "entryTools": [
     "synap_ask",
     "synap_orient",
@@ -41,6 +41,7 @@
       "synap_get_relations",
       "synap_resolve_identity",
       "synap_get_graph",
+      "synap_list_document_versions",
       "synap_get_flow",
       "synap_get_home",
       "synap_read_board",
@@ -2252,6 +2253,66 @@
           }
         },
         "required": ["documentId", "ops"]
+      }
+    },
+    {
+      "name": "synap_list_document_versions",
+      "title": "List a document's versions",
+      "group": "read",
+      "annotations": {
+        "title": "List a document's versions",
+        "readOnlyHint": true,
+        "openWorldHint": false
+      },
+      "description": "A document's saved versions and releases, newest first — read-only, no body (read one with synap_get_document `at`). Each row: `id`, `version`, `message`, `kind` (draft | release), for a release its `releaseNumber`, `label`, `releasedByName`, `releasedAt`, `isCurrentRelease`, and who wrote it (`authorKind` user | ai | system, `authorName`) and when (`createdAt`). `kind: release` lists releases only. Also `currentReleaseId`, `currentVersion` and `canRelease`. Page with `nextCursor` as `cursor`. Use it before synap_propose_release to pick the version to release.",
+      "parameters": [
+        {
+          "name": "documentId",
+          "type": "string",
+          "required": true,
+          "description": "Document UUID"
+        },
+        {
+          "name": "kind",
+          "type": "enum",
+          "required": false,
+          "description": "all (default) = every version; release = releases only.",
+          "enum": ["all", "release"]
+        },
+        {
+          "name": "cursor",
+          "type": "string",
+          "required": false,
+          "description": "The previous page's `nextCursor`."
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "required": false,
+          "description": "Rows per page (default 50, at most 100)."
+        }
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "documentId": { "type": "string", "description": "Document UUID" },
+          "kind": {
+            "description": "all (default) = every version; release = releases only.",
+            "type": "string",
+            "enum": ["all", "release"]
+          },
+          "cursor": {
+            "description": "The previous page's `nextCursor`.",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Rows per page (default 50, at most 100).",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": ["documentId"]
       }
     },
     {
@@ -13221,7 +13282,7 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
-      "description": "Before first use: synap_load_skill(\"whiteboards/make-a-board\"). Put things on a whiteboard, or change what it holds, in ONE governed write. Name the board by `viewId` (synap_list_views) or by `place`: the first placement makes a place's board. `resources` CREATES shapes: entity cards (`{kind:'entity', entityId}`), live views (`{kind:'view', viewId}`), cells (`cellInstance` / `cellDefinition`), HTML (`{kind:'html', name, html}`), web pages (`{kind:'url', url}`), automations (`{kind:'automation', automationId, mode}`), decks (`{kind:'artboard-deck', preset, slides:[{html, title?}]}`), images (`{kind:'image', fileId}` a stored PNG/JPEG/GIF/WebP, placed as its file card, or `{kind:'image', svg}` with no script or outside reference, copied onto the board), document cards (`{kind:'document', documentId}`) and other boards' cards (`{kind:'board', viewId}`). Views, HTML, cells, decks and document cards do not draw in pod admin yet. They appear at once, marked pending until the person keeps or rejects them. `update` (x, y, w, h, props) and `remove` change shapes already there (ids from synap_read_board) and are proposals by default: `proposed` is success. `options.x`/`y` are the CENTRE of the piece, not its corner. With no `options.x`/`y`: centred on an empty board, else right of what it holds; `options.frameId` places inside a frame, below what it holds, and the frame grows. The same `idempotencyKey` retries: it replaces, never duplicates. Everything granted lands in ONE write; a refusal (an error with a `reason`) wrote nothing. A shape the person kept is skipped, never reset. `timeout`: the write may have landed, retry the same call.",
+      "description": "Before first use: synap_load_skill(\"whiteboards/make-a-board\"). Put things on a whiteboard, or change what it holds, in ONE governed write. Name the board by `viewId` (synap_list_views) or by `place`: the first placement makes a place's board. `resources` CREATES shapes: entity cards (`{kind:'entity', entityId}`), views (`{kind:'view', viewId}`), cells (`cellInstance` / `cellDefinition`), HTML (`{kind:'html', name, html}`), web pages (`{kind:'url', url}`), automations (`{kind:'automation', automationId, mode}`), decks (`{kind:'artboard-deck', preset, slides:[{html, title?}]}`), images (`{kind:'image', fileId}` a stored PNG/JPEG/GIF/WebP, placed as its file card, or `{kind:'image', svg}` with no script or outside reference, copied onto the board), document cards (`{kind:'document', documentId}`) and other boards' cards (`{kind:'board', viewId}`). Views draw in pod admin only as list, grid, gallery, kanban or pipeline. They appear at once, marked pending until the person keeps or rejects them. `update` (x, y, w, h, props) and `remove` change shapes already there (ids from synap_read_board) and are proposals by default: `proposed` is success. `options.x`/`y` are the CENTRE of the piece, not its corner. With no `options.x`/`y`: centred on an empty board, else right of what it holds; `options.frameId` places inside a frame, below what it holds, and the frame grows. The same `idempotencyKey` retries: it replaces, never duplicates. Everything granted lands in ONE write; a refusal (an error with a `reason`) wrote nothing. A shape the person kept is skipped, never reset. `timeout`: the write may have landed, retry the same call.",
       "parameters": [
         {
           "name": "viewId",

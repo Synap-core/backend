@@ -62,6 +62,7 @@ import {
   settleReimportRelations,
   matchedNoteIds,
   settleAgainstPod,
+  mentionExisting,
   stampImportSourceDocuments,
   type KeyedImportFile,
   type KnownImportedItem,
@@ -312,18 +313,16 @@ async function settleAgainstMatchedRecords(
   stats: { drawnBeforeLinked?: number; existingEdgesSkipped?: number };
 }> {
   const entityIds = matchedNoteIds(operations, new Set(noteRefs));
-  if (entityIds.length === 0) return { operations, stats: {} };
-  const settled = settleAgainstPod(
-    operations,
-    await readMatchedRecordEdges({ userId, entityIds }),
-    variantTitleKey
-  );
+  if (entityIds.length === 0)
+    return { operations: mentionExisting(operations), stats: {} };
+  const pod = await readMatchedRecordEdges({ userId, entityIds });
+  const settled = settleAgainstPod(operations, pod, variantTitleKey);
   for (const ref of settled.linkedRefs) {
     delete made.changedBy?.[ref];
     delete made.identityResolutionByRef[ref];
   }
   return {
-    operations: settled.operations,
+    operations: mentionExisting(settled.operations, pod.edges),
     stats: {
       ...(settled.linkedRefs.size > 0
         ? { drawnBeforeLinked: settled.linkedRefs.size }

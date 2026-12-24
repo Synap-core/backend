@@ -186,7 +186,7 @@ describe("planVaultStructure: projects", () => {
     const op = plan.operations.find(
       (o) => o.op === "create_project" && o.ref === wine.ref
     );
-    expect(op).toMatchObject({ name: "winesafe" });
+    expect(op).toMatchObject({ name: "winesafe", existingProjectId: "p-1" });
     expect(op && "subjectRef" in op ? op.subjectRef : undefined).toBe(
       undefined
     );

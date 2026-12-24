@@ -100,8 +100,15 @@ export interface ResolvePropertyRelationsOptions {
   relDefRepo: RelationDefRepository;
   /** Profiles owned by another space or the pod: their base defs are shared. */
   foreignProfileSlugs?: ReadonlySet<string>;
-  /** May this pass write it? Asked with the kind of link the field has now. */
-  decide?: (entry: PropertyRelationEntry, now: string | null) => boolean;
+  /**
+   * May this pass write it? Asked with the kind of link the field has now, and
+   * whether the field is on the type itself (not this space's own).
+   */
+  decide?: (
+    entry: PropertyRelationEntry,
+    now: string | null,
+    onType: boolean
+  ) => boolean;
   /** Compute the diff without writing (reconcile's `dryRun`). */
   dryRun?: boolean;
 }
@@ -200,7 +207,7 @@ export async function resolvePropertyRelationDefs(
         continue;
       }
       if (live.relationDefId === relDefId) {
-        opts.decide?.(entry, entry.relation);
+        opts.decide?.(entry, entry.relation, live.workspaceId == null);
         continue;
       }
       if (
@@ -216,7 +223,7 @@ export async function resolvePropertyRelationDefs(
         const now = live.relationDefId
           ? ((await relDefRepo.getById(live.relationDefId))?.slug ?? null)
           : null;
-        if (!opts.decide(entry, now)) continue;
+        if (!opts.decide(entry, now, live.workspaceId == null)) continue;
       }
 
       const done = live.relationDefId

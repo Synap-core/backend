@@ -75,7 +75,7 @@ import {
   fileAnswerDecision,
   type DecisionFilingOutcome,
 } from "../decisions/file-answer-decision.js";
-import { findSlotIndex } from "./slot-keys.js";
+import { findSlotIndex, slotRefAt } from "./slot-keys.js";
 import { stampUnblocked } from "./block-output.js";
 import { acceptDraftOnEngagement } from "./accept-on-engagement.js";
 import { sendWaitHoldCheck } from "../lifecycle/wait-hold-check.js";
@@ -241,7 +241,9 @@ export function stampAnswered(
   const keepBlocker = isDeclinedValue(answer.value);
   const handedBack =
     slot.owner === "human" && handBack
-      ? stampUnblocked(outputs, slot.label, { keepBlocker })[index]!
+      ? stampUnblocked(outputs, slotRefAt(outputs, index), { keepBlocker })[
+          index
+        ]!
       : { ...slot };
   // A new answer has not been picked up yet — the prior receipt was about the
   // prior answer (`answer-pickup.ts`).

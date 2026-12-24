@@ -177,6 +177,29 @@ describe("returnDelegatedSlot — one message, one un-delegation", () => {
   });
 });
 
+describe("returnDelegatedSlot — two live slots share one label", () => {
+  it("the second, named by its KEY, is the one returned", async () => {
+    const twins = ["first", "second"].map((key) => ({
+      kind: "document",
+      label: "Summary",
+      key,
+      delegatedTo: "workspace-builder",
+    }));
+    sessionRow = { ...sessionRow!, expectedOutputs: twins };
+    lockedOutputs = twins;
+    await returnDelegatedSlot({
+      sessionId: SESSION,
+      expectedLabel: "Summary",
+      expectedKey: "second",
+      reason: "Too long",
+    });
+    expect(written()[0]).toMatchObject({ delegatedTo: "workspace-builder" });
+    expect(written()[0]).not.toHaveProperty("returnedReason");
+    expect(written()[1]).toMatchObject({ returnedReason: "Too long" });
+    expect(written()[1]).not.toHaveProperty("delegatedTo");
+  });
+});
+
 describe("returnDelegatedSlot — silence is the default", () => {
   it("says nothing when the claim names no declared slot", async () => {
     const result = await returnDelegatedSlot({
