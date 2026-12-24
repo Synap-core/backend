@@ -175,7 +175,7 @@ export function pullRequestChecks(
   let head: string | null = null;
   let headAt = -Infinity;
   for (const { sha } of runs) {
-    const first = firstHeard(sha);
+    const first = runs.find((r) => sameCommit(r.sha, sha))!.at;
     if (first > headAt) [head, headAt] = [sha, first];
   }
   if (head === null) return { pr, head: null, green: null };
@@ -297,7 +297,7 @@ export function negativeControlFact(
         sameRepo(j.repo, neg.repo) &&
         heads.some((c) => onCommit(j, c))
     );
-    if (!positive || onCommit(positive, neg) || neg.at < positive.at) continue;
+    if (!positive || onCommit(positive, neg)) continue;
     return {
       met: true,
       detail: `Recorded: ${neg.job} ended red on ${at(neg)}, ${base} green on ${at(positive)}.`,
