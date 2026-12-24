@@ -30,6 +30,7 @@ import {
   eq,
   focusSessions,
   notInArray,
+  or,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import type { ExpectedOutput } from "@synap/playbooks";
@@ -63,6 +64,37 @@ export async function listMergedAsks(
   userId: string,
   first: { sessionId: string; key?: string }
 ): Promise<Array<{ at: AskAt; into: AskAt }>> {
+  return readMergedAsks(userId, [first]);
+}
+
+/** The most sessions holding merged asks one batched read looks at. */
+const MERGED_ASKS_SCAN_MAX = 500;
+
+/**
+ * {@link listMergedAsks} for many sessions in ONE read: how many asks were
+ * merged into each of their asks, keyed by {@link mergedAskCountKey}.
+ */
+export async function countMergedAsks(
+  userId: string,
+  sessionIds: readonly string[]
+): Promise<Map<string, number>> {
+  const firsts = [...new Set(sessionIds)].map((sessionId) => ({ sessionId }));
+  const out = new Map<string, number>();
+  if (firsts.length === 0) return out;
+  for (const { into } of await readMergedAsks(userId, firsts)) {
+    const k = mergedAskCountKey(into);
+    out.set(k, (out.get(k) ?? 0) + 1);
+  }
+  return out;
+}
+
+export const mergedAskCountKey = (first: AskAt): string =>
+  `${first.sessionId}\u0000${first.key}`;
+
+async function readMergedAsks(
+  userId: string,
+  firsts: ReadonlyArray<{ sessionId: string; key?: string }>
+): Promise<Array<{ at: AskAt; into: AskAt }>> {
   const rows = await db
     .select({ id: focusSessions.id, outputs: focusSessions.expectedOutputs })
     .from(focusSessions)
@@ -70,12 +102,18 @@ export async function listMergedAsks(
       and(
         eq(focusSessions.userId, userId),
         notInArray(focusSessions.status, [...TERMINAL_SESSION_STATUSES]),
-        drizzleSql`${focusSessions.expectedOutputs} @> ${JSON.stringify([
-          { retiredReason: "merged", mergedInto: first },
-        ])}::jsonb`
+        or(
+          ...firsts.map(
+            (first) =>
+              drizzleSql`${focusSessions.expectedOutputs} @> ${JSON.stringify([
+                { retiredReason: "merged", mergedInto: first },
+              ])}::jsonb`
+          )
+        )
       )
     )
-    .orderBy(asc(focusSessions.createdAt), asc(focusSessions.id));
+    .orderBy(asc(focusSessions.createdAt), asc(focusSessions.id))
+    .limit(MERGED_ASKS_SCAN_MAX);
   return rows.flatMap((row) => {
     const outputs = (row.outputs ?? []) as ExpectedOutput[];
     const keys = deriveSlotKeys(outputs);
@@ -83,8 +121,12 @@ export async function listMergedAsks(
       const into = o?.mergedInto;
       const key = keys[i];
       return key &&
-        into?.sessionId === first.sessionId &&
-        (first.key === undefined || into.key === first.key) &&
+        into &&
+        firsts.some(
+          (first) =>
+            into.sessionId === first.sessionId &&
+            (first.key === undefined || into.key === first.key)
+        ) &&
         isMergedInto(o, into)
         ? [{ at: { sessionId: row.id, key }, into }]
         : [];

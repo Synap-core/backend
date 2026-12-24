@@ -1839,7 +1839,7 @@ export async function reconcileWorkspaceFromDefinition(
             !!mergedOptions &&
             stableStringify(mergedOptions) !==
               // A plain list of keys reads as options that say nothing more.
-              stableStringify(liveOptions ?? null);
+              stableStringify(liveOptions ?? []);
           if (tplEnum && tplEnum.length) {
             const merged = (
               mergedOptions ??
@@ -1852,9 +1852,9 @@ export async function reconcileWorkspaceFromDefinition(
             ).map((o) => o.key);
             const changed =
               optionsChanged ||
-              !liveEnum ||
-              merged.length !== liveEnum.length ||
-              merged.some((v, idx) => v !== liveEnum[idx]);
+              // A list the person cleared stays absent: never an empty one.
+              merged.length !== (liveEnum?.length ?? 0) ||
+              merged.some((v, idx) => v !== liveEnum?.[idx]);
             if (changed && sharedKind && live.workspaceId !== workspaceId) {
               forAdmin.push({
                 what: "choices",
@@ -1942,7 +1942,13 @@ export async function reconcileWorkspaceFromDefinition(
             );
             if (isPath)
               pathStart = { take, value: take ? says : (here ?? null) };
-            if (take && !dryRun)
+            // A path's start is on its link: the field follows only when it
+            // says one of its own.
+            if (
+              take &&
+              !dryRun &&
+              (!link || liveConstraints?.defaultValue != null)
+            )
               await propDefRepo.update(live.id, {
                 constraints: { ...(liveConstraints ?? {}), defaultValue: says },
               });

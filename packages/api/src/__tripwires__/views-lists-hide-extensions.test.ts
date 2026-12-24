@@ -94,6 +94,10 @@ const READERS: Record<string, Reader> = {
     reads: 1,
     why: "what an extension brought, hidden or not",
   },
+  "packages/api/src/services/extensions/label-unlabelled.ts": {
+    reads: 2,
+    why: "whether an unlabelled one was made near an install, and the rows to label by id, hidden or not",
+  },
   "packages/api/src/services/extensions/switch.ts": {
     reads: 3,
     why: "the Home, the recorded views, and which ids still exist",

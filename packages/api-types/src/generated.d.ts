@@ -18583,15 +18583,18 @@ export interface PropertyRelationResolutionReport {
 export type TemplateItemLeft = "access" | "edited" | "maybe-edited" | "removed" | "unsure" | "waits";
 /**
  * One pass's reading: what the space held before it, what the pass added
- * (would add, in a dry run) and what it left. The value is a state's label, ""
- * for anything else and for a label that is not the template's.
+ * (would add, in a dry run) and what it left. The value is what the template
+ * says there (a state's label, a description, a starting value), "" for what
+ * has none and for one that is not the template's.
  */
 export interface TemplateItemsSeen {
 	held: Record<string, string>;
 	added: Record<string, string>;
 	left: Record<string, {
+		/** What a yes writes under its key: the template's version they took. */
+		answer?: string;
 		label: string;
-		/** A state's part only (`statePart`): what it says here. */
+		/** What it says here, as the record keeps it: a yes takes the template's. */
 		now?: string;
 		why: TemplateItemLeft;
 	}>;
@@ -18697,13 +18700,17 @@ export interface TemplateNameChange {
 	 * The template CREATED the row, nobody changed its name since and nobody
 	 * said no before: the page may offer it ticked. False when that cannot be
 	 * told (a row older than the stamps, one the template only adopted), or when
-	 * other spaces use the kind.
+	 * other spaces use the kind, or the space has another of that name.
 	 */
 	suggested: boolean;
 	/** The person left this unticked in an earlier update. */
 	declined?: true;
+	/** A view: the space's menu or opening board names it, and moves with it. */
+	menuFollows?: true;
 	/** A kind other spaces use too: how many. */
 	otherSpaces?: number;
+	/** A kind: the space already has another one with the new name. */
+	sameName?: true;
 }
 /**
  * INSTALL LAYER — one axis of "did this install fully land?".
@@ -19022,6 +19029,12 @@ export interface ReconcileReport {
 	alsoChanged: string[];
 	/** What the pass left out with no choice to make, and why, one line each. */
 	notAdded: string[];
+	/**
+	 * Items this pass tried to write and passed over, with why: something on
+	 * the space stands in the way (a name already taken, a row deleted
+	 * meanwhile). The rest arrived. Any other error stops the pass.
+	 */
+	passedOver?: string[];
 	/**
 	 * Relation defs seeded create-if-missing (keyed on `slug`), carrying full
 	 * metadata (description/isDirectional/uiHints). DISTINCT from `entityLinks`,
@@ -30427,6 +30440,13 @@ export interface OwedSlot {
 	 * surface hands the whole row to the card adapter (`askCardSlotOf`).
 	 */
 	paramName?: string;
+	/** What the ask is caused by (`askCauseKeyOf`, over the whole slot). */
+	causeKey?: string;
+	/**
+	 * How many asks this one stands for, itself included, when others were
+	 * merged into it. Set by the NEEDS-YOU read only (`needsYouLens`).
+	 */
+	askCount?: number;
 	/**
 	 * The blocker as DECLARED (`ExpectedOutput.blocks` / `blockerKey` /
 	 * `clearedBy`, plan e7f753db §9): which thing and status it holds up, its
@@ -34918,7 +34938,10 @@ export interface CreateCapabilityResult {
 			message?: string;
 			name: string;
 			proposalId: string | null;
-			status: "created" | "error" | "proposed" | "reused";
+			/** `kept`: the person deleted it, or may have. It is left so. */
+			status: "created" | "error" | "kept" | "proposed" | "reused";
+			/** Made where nobody can tell whether a person had deleted it. */
+			untold?: true;
 		}[];
 		/** The capability CONTAINER the seeded tools + skills are grouped under. */
 		container: {
@@ -36306,7 +36329,11 @@ export interface HomeFirstStep {
 export interface HomeType {
 	slug: string;
 	name: string;
+	plural: string;
 	icon: string | null;
+	color: string | null;
+	/** Worn by records of other types, never made. */
+	role: boolean;
 	count: number;
 }
 export interface HomeRecord {
@@ -36322,6 +36349,8 @@ export interface HomeExtension {
 	icon: string | null;
 	state: "off" | "on";
 	installedAt: string | null;
+	/** It could not be read in full: nothing here says it is empty. */
+	failed: boolean;
 	firstStep: HomeFirstStep | null;
 	types: HomeType[];
 	recent: HomeRecord[];
@@ -36329,7 +36358,12 @@ export interface HomeExtension {
 export interface DefaultHome {
 	extensions: HomeExtension[];
 	own: {
+		/** Its records could not be read: nothing here says it is empty. */
+		failed: boolean;
 		firstStep: HomeFirstStep | null;
+		/** An extension is unread, so types that may be its are left out. */
+		incomplete: boolean;
+		recent: HomeRecord[];
 		types: HomeType[];
 	};
 	available: {
@@ -36951,6 +36985,8 @@ export interface AdminKindOverview {
 	spaceIds: string[];
 	/** Processes (playbooks, archived left out) whose subject is this slug. */
 	processes: AdminKindProcess[];
+	/** Processes (archived left out) that declare this slug as an output. */
+	madeBy: AdminKindProcess[];
 }
 /**
  * Where a binding was found. `binding` = a `renderer_bindings` row. `entity`
@@ -43440,7 +43476,10 @@ export interface Signal {
 	action?: NeedsYouAction;
 	/** Human title, taken from data on the row — never composed ad hoc. */
 	title: string;
-	/** How many underlying things this row stands for (1 unless a cluster). */
+	/**
+	 * How many underlying things this row stands for: 1, unless a cluster, an
+	 * owed ask others were merged into, or the grouped decisions row.
+	 */
 	count: number;
 	occurredAt: Date;
 	/** Object-nav address, or null when the source has no addressable target. */
@@ -43568,6 +43607,13 @@ export interface Signal {
 	 * and kind.
 	 */
 	paramName?: string;
+	/**
+	 * `owed-slot`: what the ask is CAUSED by (`askCauseKeyOf`): rows with one
+	 * cause are one thing for the person to do (`distinctKeyOf`). Its `count`
+	 * is then every ask this card stands for, itself and the ones merged into
+	 * it. Absent when the ask names no cause, and on every other kind.
+	 */
+	causeKey?: string;
 	/**
 	 * Decision CLASS of a `proposal-cluster` signal, carried straight off the
 	 * cluster (which derives it through `proposalClassFields`, the one door) —
@@ -43947,6 +43993,13 @@ export interface OwedSlotSignalInput {
 	laterUntil?: string;
 	/** A param slot's param, straight from `listOwedSlots`. */
 	paramName?: string;
+	/** The ask's cause, straight from `listOwedSlots`. */
+	causeKey?: string;
+	/**
+	 * How many asks this one card stands for, itself included, when others were
+	 * merged into it; straight from `listOwedSlots` (`needsYouLens`).
+	 */
+	askCount?: number;
 	/** Who asked and their name, straight from `listOwedSlots`. */
 	askedBy?: string;
 	askedByName?: string;
@@ -43989,8 +44042,15 @@ export interface PermissionSessionSignalInput {
 			door: NeedsYouDoor;
 			label: string;
 		};
+		/** The plain sentence of its newest open block (`blockLine`). */
+		blockWhy?: string;
 		/** A held code of `CANNOT_RUN_REASONS`; read back through `heldCannotRunCode`. */
 		cannotRun?: string;
+		/** The last line an agent wrote in its room, when nothing else says why. */
+		lastLine?: {
+			from: string;
+			text: string;
+		};
 	};
 	/**
 	 * That agent's run FINISHED since it was handed (`finishedSinceHanded`):
@@ -44094,6 +44154,10 @@ export interface LandedNeedSignalInput {
 	action: "decide" | "enable" | "turn_on";
 	/** When the approval that landed it was applied; a decision's: when written. */
 	landedAt: Date;
+	/** A decision's: when its `answerBy` falls due. */
+	dueAt?: Date;
+	/** A decision's: an open session waits on it. */
+	holdsLiveWork?: true;
 }
 /**
  * An AI the one-limit fold held on its old limit (its key reaches more than

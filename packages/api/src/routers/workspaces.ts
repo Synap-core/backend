@@ -1060,7 +1060,8 @@ const coreProcedures = {
           ...gate.data,
           spaceName: plan.space.name,
           extensionName: plan.name,
-          preview: [plan.preview, ...plan.warnings].join(" "),
+          // Read by whoever reviews it: no other space is named.
+          preview: [plan.preview, ...plan.sharedWarnings].join(" "),
         },
       });
       if ("denied" in perm && perm.denied) {
