@@ -97,6 +97,31 @@ describe("the built-in rules", () => {
         40,
       ],
       [
+        "builtin:decided-access-lifts-block",
+        "Your decision on an access request unblocks the session",
+        43,
+      ],
+      [
+        "builtin:handed-to-you-is-pushed",
+        "What an agent hands you is pushed to you",
+        44,
+      ],
+      [
+        "builtin:closed-session-unblocks-waiting",
+        "A session that closes tells whoever waited only on it",
+        45,
+      ],
+      [
+        "builtin:delivered-thing-unblocks-waiting",
+        "A thing that is done frees the sessions waiting on it",
+        46,
+      ],
+      [
+        "builtin:answer-rechecks-what-it-named",
+        "An answer re-checks the work it was said to unblock",
+        47,
+      ],
+      [
         CRITERIA_UNMET_REACTION_ID,
         "A session that ends with required criteria unmet tells you",
         50,
@@ -266,7 +291,11 @@ describe("the built-in rules", () => {
     );
     expect([...new Set(heard)].sort()).toEqual([
       "entity",
+      "fact:access_request.decided.completed",
+      "fact:focus_session.closed.completed",
+      "fact:focus_session.needs_you_raised.completed",
       "fact:focus_session.slot_answered.completed",
+      "fact:focus_session.slot_answered.completed,focus_session.slot_attested.completed",
       "focus_session",
       "playbook_run",
       "proposal",
@@ -355,6 +384,11 @@ describe("the one list", () => {
       BLOCKED_RUN_ASK_REACTION_ID,
       "builtin:approved-output-reaches-status",
       STAGE_MET_REACTION_ID,
+      "builtin:decided-access-lifts-block",
+      "builtin:handed-to-you-is-pushed",
+      "builtin:closed-session-unblocks-waiting",
+      "builtin:delivered-thing-unblocks-waiting",
+      "builtin:answer-rechecks-what-it-named",
       CRITERIA_UNMET_REACTION_ID,
       REPEAT_NEXT_REACTION_ID,
       LANE_ROLLUP_REACTION_ID,
@@ -400,6 +434,11 @@ describe("the one list", () => {
       BUILT_IN_REACTIONS.filter((r) => r.alwaysOn).map((r) => r.id)
     ).toEqual([
       BLOCKED_RUN_ASK_REACTION_ID,
+      "builtin:decided-access-lifts-block",
+      "builtin:handed-to-you-is-pushed",
+      "builtin:closed-session-unblocks-waiting",
+      "builtin:delivered-thing-unblocks-waiting",
+      "builtin:answer-rechecks-what-it-named",
       ANSWER_ROUTER_REACTION_ID,
       ENDED_ASK_REACTION_ID,
       ENDED_SESSION_MERGED_REACTION_ID,
@@ -649,7 +688,12 @@ describe("the guards", () => {
       BUILT_IN_REACTIONS.filter((r) => r.underChainGuard === false).map(
         (r) => r.id
       )
-    ).toEqual([LANE_ROLLUP_REACTION_ID]);
+    ).toEqual([
+      // W1 S4: freeing what DECLARED it waits (`blocked_by`), as the roll-up.
+      "builtin:closed-session-unblocks-waiting",
+      "builtin:delivered-thing-unblocks-waiting",
+      LANE_ROLLUP_REACTION_ID,
+    ]);
     const other = rule("other", { chains: true });
     const atCap = decideReactionWrites({
       source: {
@@ -1024,17 +1068,14 @@ describe("R4: a durable fact as a trigger", () => {
   });
 
   it("the reactor listens to the fact types its sources declare", () => {
-    expect(listenedFactTypes().has("focus_session.closed.completed")).toBe(
-      false
-    );
+    // A type no built-in rule listens to, so only the source can add it.
+    expect(listenedFactTypes().has("entity.create.completed")).toBe(false);
     registerReactionSource({
       id: "facts",
       subjectTypes: [],
-      factTypes: ["focus_session.closed.completed"],
+      factTypes: ["entity.create.completed"],
       list: async () => [onFact],
     });
-    expect(listenedFactTypes().has("focus_session.closed.completed")).toBe(
-      true
-    );
+    expect(listenedFactTypes().has("entity.create.completed")).toBe(true);
   });
 });

@@ -17,9 +17,8 @@ export const ACCESS_REACTIONS: readonly BuiltInReaction<"access">[] = [
     },
     via: { link: "subject" },
     do: { effect: "lift_access_block" },
-    order: 6,
+    order: 43,
     hearsUnchained: true,
-    underChainGuard: false,
     alwaysOn: {
       why: "Without it a session stays blocked on a request you already decided.",
     },

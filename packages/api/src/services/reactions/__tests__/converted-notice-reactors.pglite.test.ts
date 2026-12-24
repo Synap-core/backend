@@ -166,8 +166,8 @@ async function session(
   const id = randomUUID();
   await q(
     `insert into focus_sessions (id, user_id, goal, title, status, expected_outputs, agent_ids, metadata, created_at, updated_at, started_at)
-     values ($1, $2, $3, $3, 'active', $4::jsonb, '{}', '{}'::jsonb, now(), now(), now())`,
-    [id, OWNER, title, JSON.stringify(outputs)]
+     values ($1, $2, $3, $4, 'active', $5::jsonb, '{}', '{}'::jsonb, now(), now(), now())`,
+    [id, OWNER, title, title, JSON.stringify(outputs)]
   );
   return id;
 }

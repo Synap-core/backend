@@ -80,6 +80,12 @@ const EFFECT_TARGET: Record<
   route_answer: null,
   // S4's act: the merged asks' own doors move them.
   settle_merged_asks: null,
+  // W1 S4's acts: a push, a lift, a telling, a re-check. None moves the
+  // subject through its status door.
+  push_needs_you: null,
+  lift_access_block: null,
+  tell_unblocked: null,
+  recheck_answer: null,
 };
 
 /** Does this rule fire when this subject moves? Pure. */
@@ -87,6 +93,9 @@ export function ruleFiresOn(
   r: ReactionDeclaration,
   s: ReactionSubject
 ): boolean {
+  // Acts only when something waits on the subject; nothing here reads that,
+  // so it is not listed on every thing (as D2's rule, `ruleMoves`).
+  if (r.do.effect === "tell_unblocked") return false;
   // A durable fact (R4) fires on what its type is about
   // (`<subjectType>.<action>.completed`).
   if (isFactWhen(r.when)) {

@@ -27,9 +27,8 @@ export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
     },
     via: { link: "subject" },
     do: { effect: "push_needs_you" },
-    order: 5,
+    order: 44,
     hearsUnchained: true,
-    underChainGuard: false,
     alwaysOn: {
       why: "Without it an agent's hand-over is recorded and you are never told.",
     },
@@ -39,8 +38,9 @@ export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
   },
   // W1 S4: the three below were the durable halves of the
   // `session-unblock-notify` reactor (a goal's end is still hand-wired there,
-  // until its `track.update` is owed). Never under the chain cap: each frees
-  // what a DECLARED wait holds, one finite link up.
+  // until its `track.update` is owed). The first two are not under the chain
+  // cap: each finishes a DECLARED wait, one finite link up, and a close deep
+  // in a causal chain must still free what waited on it.
   {
     id: "builtin:closed-session-unblocks-waiting",
     title: "A session that closes tells whoever waited only on it",
@@ -62,7 +62,7 @@ export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
   },
   {
     id: "builtin:delivered-thing-unblocks-waiting",
-    title: "A decision that is taken frees the sessions waiting on it",
+    title: "A thing that is done frees the sessions waiting on it",
     when: { subjectType: "entity", category: ["done"], ownLifecycle: true },
     via: { link: "subject" },
     do: { effect: "tell_unblocked" },
@@ -90,7 +90,6 @@ export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
     do: { effect: "recheck_answer" },
     order: 47,
     hearsUnchained: true,
-    underChainGuard: false,
     alwaysOn: {
       why: "Without it your answer is recorded and the check it unblocks never runs.",
     },
