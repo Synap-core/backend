@@ -107,9 +107,13 @@ vi.mock("./sync-status-facts.js", () => ({
 vi.mock("./sync-lands-scope.js", () => ({
   withLandsScope: async (rows: unknown[]) => rows,
 }));
-vi.mock("../connection-health/notify-connector-unhealthy.js", () => ({
-  notifyConnectorUnhealthy: vi.fn(),
-}));
+vi.mock(
+  "../connection-health/notify-connector-unhealthy.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    notifyConnectorUnhealthy: vi.fn(),
+  })
+);
 vi.mock("../../connectors/index.js", () => ({
   resolveBroker: vi.fn(async () => ({
     ok: true,
@@ -321,7 +325,9 @@ async function steadyRun() {
   });
   h.findApproved.mockResolvedValue({ id: "approved-import" });
   const res = await runConnectionSync({ provider: PROVIDER });
-  expect(h.state[KEY]).toMatchObject({ phase: "synced" });
+  expect(h.state[KEY], JSON.stringify(h.state[KEY])).toMatchObject({
+    phase: "synced",
+  });
   return res;
 }
 
@@ -345,7 +351,9 @@ async function firstRunApproved() {
   h.state = {};
   h.decision.mockResolvedValue({ verdict: "propose", source: "none" });
   await runConnectionSync({ provider: PROVIDER });
-  expect(h.state[KEY]).toMatchObject({ phase: "review_ready" });
+  expect(h.state[KEY], JSON.stringify(h.state[KEY])).toMatchObject({
+    phase: "review_ready",
+  });
   const [proposal] = await q<{ id: string; status: string }>(
     `select id, status from proposals`
   );
