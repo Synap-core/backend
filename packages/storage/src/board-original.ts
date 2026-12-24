@@ -24,9 +24,13 @@ export async function keepBoardOriginal(
   await storage.upload(key, body, { contentType: "application/json" });
 }
 
-/** A stored key and, for a board's, the copies kept beside it: all go together. */
+/**
+ * A stored key and, for a board's, the copies kept beside it: all go together.
+ * A board is at `users/<user>/whiteboards/<id>.json` (`buildPath`), or at
+ * `whiteboards/<user>/<id>.json` (the realtime server's own, for an old one).
+ */
 export function withBoardCopies(key: string): string[] {
-  return /(?:^|\/)whiteboards\/[^/]+\.json$/.test(key)
+  return /(?:^|\/)whiteboards\/(?:[^/]+\/)?[^/]+\.json$/.test(key)
     ? [key, `${key}.bak`, originalKey(key)]
     : [key];
 }
