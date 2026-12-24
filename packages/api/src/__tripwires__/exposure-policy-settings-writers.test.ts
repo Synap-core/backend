@@ -140,6 +140,10 @@ const CLASSIFIED: Record<string, { sites: number; why: string }> = {
     sites: 1,
     why: "no settings (provisioning_proposal_id column only)",
   },
+  "packages/api/src/services/template-apply/base-defaults.ts": {
+    sites: 1,
+    why: "settings || {baseDefaults}",
+  },
   "packages/database/src/utils/create-default-whiteboard.ts": {
     sites: 2,
     why: "{...stored, mainWhiteboardId}",

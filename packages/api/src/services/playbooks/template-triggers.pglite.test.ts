@@ -193,6 +193,7 @@ const items = (body: { playbooks?: unknown[]; rules?: unknown[] }) =>
     definition: {},
     playbooks: body.playbooks,
     capabilities: undefined,
+    automations: undefined,
     rules: body.rules,
   });
 const answer = async (
