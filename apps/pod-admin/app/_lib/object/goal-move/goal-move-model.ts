@@ -27,8 +27,37 @@ const groups = (all: Record<MoveGroupKey, string[]>): MoveGroup[] =>
         all[key].length > 0 ? [{ key, lines: all[key] }] : []
       );
 
-const quoted = (list: ReadonlyArray<{ name: string }>) =>
-  list.map((x) => `“${x.name}”`).join(", ");
+/** "A", "A and B", "A, B and C". */
+const inWords = (list: string[], t: T): string =>
+  list.length < 2
+    ? (list[0] ?? "")
+    : t("list.and", {
+        head: list.slice(0, -1).join(", "),
+        last: list.at(-1)!,
+      });
+const quoted = (list: ReadonlyArray<{ name: string }>, t: T) =>
+  inWords(
+    list.map((x) => `“${x.name}”`),
+    t
+  );
+
+/** Who will no longer see it: the names the reader may see, then a number. */
+function loseLines(people: GoalMovePreview["people"], t: T): string[] {
+  if (people.lose === 0) return [];
+  const unseen = people.lose - people.loseNamed.length;
+  return [
+    t("changes.lose", {
+      n: people.lose,
+      who: inWords(
+        [
+          ...people.loseNamed,
+          ...(unseen > 0 ? [t("changes.lose.unseen", { n: unseen })] : []),
+        ],
+        t
+      ),
+    }),
+  ];
+}
 
 function cutLines(
   cut: GoalMovePreview["cut"],
@@ -42,10 +71,10 @@ function cutLines(
   ];
   return [
     ...(cut.parentGoals.length > 0
-      ? [t("changes.parents", { names: quoted(cut.parentGoals) })]
+      ? [t("changes.parents", { names: quoted(cut.parentGoals, t) })]
       : []),
     ...(spaces.length > 0
-      ? [t("changes.spaces", { names: spaces.join(", ") })]
+      ? [t("changes.spaces", { names: inWords(spaces, t) })]
       : []),
     ...(cut.mainGoal && leaves ? [t("changes.main", { project: leaves })] : []),
   ];
@@ -88,7 +117,7 @@ export function goalMoveGroups(p: GoalMovePreview, t: T): MoveGroup[] {
       ? [
           t("moves.subGoals", {
             n: p.subGoals.length,
-            names: quoted(p.subGoals),
+            names: quoted(p.subGoals, t),
           }),
         ]
       : []),
@@ -132,8 +161,8 @@ export function goalMoveGroups(p: GoalMovePreview, t: T): MoveGroup[] {
         : []),
     ],
     changes: [
+      ...loseLines(p.people, t),
       ...cutLines(p.cut, from, t),
-      ...(p.people.lose > 0 ? [t("changes.lose", { n: p.people.lose })] : []),
       ...(p.leftEmpty ? [t("changes.empty", { project: from })] : []),
     ],
   });
@@ -177,8 +206,8 @@ export function goalMoveUndoGroups(
           ]
         : [],
     changes: [
+      ...loseLines(p.people, t),
       ...cutLines(p.cut, leaves, t),
-      ...(p.people.lose > 0 ? [t("changes.lose", { n: p.people.lose })] : []),
       ...(p.leftEmpty && leaves
         ? [t("changes.empty", { project: leaves })]
         : []),
@@ -202,8 +231,11 @@ export function undoNeedsALook(p: GoalMoveUndoPreview): boolean {
 export function pausedNames(workers: ReadonlyArray<string | null>, t: T) {
   const named = workers.filter((w): w is string => w !== null);
   const unseen = workers.length - named.length;
-  return [
-    ...named.map((n) => `“${n}”`),
-    ...(unseen > 0 ? [t("paused.unseen", { n: unseen })] : []),
-  ].join(", ");
+  return inWords(
+    [
+      ...named.map((n) => `“${n}”`),
+      ...(unseen > 0 ? [t("paused.unseen", { n: unseen })] : []),
+    ],
+    t
+  );
 }

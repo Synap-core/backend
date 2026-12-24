@@ -598,8 +598,32 @@ describe("the move", () => {
       { kind: "session_owners_without_access", people: 1 },
     ]);
     await expect(move(root)).rejects.toThrow(
-      "1 person whose sessions would move cannot see"
+      "1 person whose jobs would move cannot see"
     );
+  });
+
+  it("who loses sight of it is named only to who shares a space with them", async () => {
+    // Ada works in the old space, as the reader does. The other person is in
+    // that project only, and in no space of the reader's.
+    await q(`update users set name = 'Ada' where id = $1`, [OLD_ONLY]);
+    const guest = randomUUID();
+    await q(
+      `insert into users (id, email, name, user_type) values ($1,$2,'Secret Guest','human')`,
+      [guest, `${guest}@example.test`]
+    );
+    await q(
+      `insert into project_members (id, project_id, user_id, role) values ($1,$2,$3,'viewer')`,
+      [randomUUID(), FROM, guest]
+    );
+    const root = await goal("Seen by Ada");
+    const { people } = await caller().movePreview({
+      id: root,
+      toProjectId: TO,
+    });
+    expect(people).toMatchObject({
+      lose: 2,
+      loseNamed: ["Ada"],
+    });
   });
 
   it("a template's sub-project left empty is said, with what to do", async () => {
@@ -680,7 +704,7 @@ describe("an agent's move", () => {
     expect(await state()).toBe(before);
     expect(h.filed.at(-1)!.data.move).toMatchObject({
       toProjectId: TO,
-      says: "With 2 sessions, 1 sub-session, 1 sub-goal. 1 record stays where it is. 2 links cut. 1 person will no longer see it.",
+      says: "With 2 jobs, 1 smaller job, 1 smaller goal. 1 record stays where it is. 2 links cut. 1 person will no longer see it.",
     });
     // An approver who cannot edit the new project moves nothing.
     await expect(approve(V)).rejects.toMatchObject({ code: "FORBIDDEN" });
@@ -698,13 +722,13 @@ describe("an agent's move", () => {
       (await enrichProposalsForDisplay([await rowOf(id)], userId))[0]!;
     const mine = await read(U);
     expect(mine.review.summary).toBe(
-      'Move "Whiteboard" to "Synap: whiteboard"'
+      'Move "Whiteboard" from Synap to Synap: whiteboard'
     );
-    expect(JSON.stringify(mine)).toContain("1 sub-session");
+    expect(JSON.stringify(mine)).toContain("1 smaller job");
     expect(JSON.stringify(mine)).not.toContain(TO);
     const theirs = await read(OLD_ONLY);
     expect(theirs.review.summary).toBe(
-      'Move "Whiteboard" to a project you cannot see'
+      'Move "Whiteboard" from Synap to a project you cannot see'
     );
     expect(JSON.stringify(theirs)).not.toContain(TO);
     expect(JSON.stringify(theirs)).not.toContain("Synap: whiteboard");
@@ -824,9 +848,9 @@ describe("the undo", () => {
     await q(`delete from project_tracks where id = $1`, [w.parent]);
     const { refusals } = await caller().undoMovePreview({ id: w.root });
     expect(refusals).toEqual([
-      'The session "Mine" was moved since.',
-      "1 session you cannot open was moved since.",
-      "1 session was removed since.",
+      'The job "Mine" was moved since.',
+      "1 job you cannot open was moved since.",
+      "1 job was removed since.",
       "1 goal it served was moved or removed since.",
     ]);
     const before = await state();

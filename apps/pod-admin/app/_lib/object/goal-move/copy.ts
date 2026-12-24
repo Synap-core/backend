@@ -36,7 +36,7 @@ export const en = {
   "moves.requests":
     "{n, plural, one {# request} other {# requests}} waiting for a yes",
   "moves.workers":
-    "{n, plural, one {# worker} other {# workers}}, paused then set up again there",
+    "{n, plural, one {# worker} other {# workers}}, stopped for a moment and started again there",
   "stays.records":
     "{n, plural, one {# record its jobs made stays} other {# records its jobs made stay}} in {project}",
   "stays.checks":
@@ -46,8 +46,10 @@ export const en = {
   "changes.spaces.unseen":
     "{n, plural, one {# space} other {# spaces}} you cannot see",
   "changes.main": "{project} has no main goal any more",
-  "changes.lose":
-    "{n, plural, one {# person} other {# people}} will no longer see it",
+  "changes.lose": "{who} will no longer see it",
+  "changes.lose.unseen":
+    "{n, plural, one {# person} other {# people}} you cannot see",
+  "list.and": "{head} and {last}",
   "changes.empty":
     "Nothing is left in {project}: archive it if you no longer need it",
   "stops.name":
@@ -115,7 +117,7 @@ export const fr: Catalog<typeof en> = {
   "moves.requests":
     "{n, plural, one {# demande} other {# demandes}} en attente d’un accord",
   "moves.workers":
-    "{n, plural, one {# automatisme, mis en pause puis réinstallé} other {# automatismes, mis en pause puis réinstallés}} là-bas",
+    "{n, plural, one {# automatisme, arrêté un instant puis relancé} other {# automatismes, arrêtés un instant puis relancés}} là-bas",
   "stays.records":
     "{n, plural, one {# fiche créée par ses travaux reste} other {# fiches créées par ses travaux restent}} dans {project}",
   "stays.checks":
@@ -126,7 +128,10 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {# espace} other {# espaces}} que vous ne pouvez pas voir",
   "changes.main": "{project} n’a plus d’objectif principal",
   "changes.lose":
-    "{n, plural, one {# personne ne le verra} other {# personnes ne le verront}} plus",
+    "{n, plural, one {{who} ne le verra} other {{who} ne le verront}} plus",
+  "changes.lose.unseen":
+    "{n, plural, one {# personne} other {# personnes}} que vous ne pouvez pas voir",
+  "list.and": "{head} et {last}",
   "changes.empty":
     "Il ne reste rien dans {project} : archivez-le si vous n’en avez plus besoin",
   "stops.name":

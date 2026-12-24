@@ -129,7 +129,7 @@ const preview = (over: object = {}) => ({
   pendingRequests: { total: 1, notVisible: 0 },
   recordsFiled: { total: 5, notVisible: 2 },
   homeSurfaces: 0,
-  people: { lose: 1, gain: 0 },
+  people: { lose: 2, gain: 0, loseNamed: ["Ada"] },
   leftEmpty: null,
   blockers: [],
   leftOut: [],
@@ -143,7 +143,7 @@ const back = (over: object = {}) => ({
   newWork: { goals: 0, sessions: 0 },
   staying: { total: 0, notVisible: 0, named: [] },
   cut: { parentGoals: [], spaces: { total: 0, named: [] }, mainGoal: false },
-  people: { lose: 0, gain: 0 },
+  people: { lose: 0, gain: 0, loseNamed: [] },
   leftEmpty: null,
   refusals: [],
   pausedWorkers: 0,
@@ -240,14 +240,21 @@ describe("the sheet", () => {
       "2 smaller jobs started from them",
       "Smaller goal: “Its sketch”",
       "1 request waiting for a yes",
-      "1 worker, paused then set up again there",
+      "1 worker, stopped for a moment and started again there",
       "5 records its jobs made stay in Synap · 2 you cannot see",
       "It no longer serves “Grow”",
-      "It no longer counts for Brand, 1 space you cannot see",
+      "It no longer counts for Brand and 1 space you cannot see",
       "Synap has no main goal any more",
-      "1 person will no longer see it",
+      "Ada and 1 person you cannot see will no longer see it",
     ])
       expect(text()).toContain(line);
+    // What can hurt someone is read first of what changes.
+    const changes = [...document.querySelectorAll("dt")].find(
+      (d) => d.textContent === "Changes"
+    )!;
+    expect(changes.nextElementSibling!.textContent).toContain(
+      "will no longer see it"
+    );
     expect(text().toLowerCase()).not.toContain("session");
     await press("Move goal");
     expect(called("tracks.move")).toEqual([
@@ -383,7 +390,7 @@ describe("after the move", () => {
     await show(<Page just={false} paused={["Weekly", null]} />);
     expect(text()).not.toContain("Moved to");
     expect(text()).toContain(
-      "“Weekly”, A worker you cannot see are paused since the goal moved."
+      "“Weekly” and A worker you cannot see are paused since the goal moved."
     );
     await press("Try again");
     expect(text()).toContain("Still paused: you may not change it.");

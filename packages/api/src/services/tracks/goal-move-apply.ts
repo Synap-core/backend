@@ -556,11 +556,11 @@ async function rebuildAfter(
  */
 export function goalMoveSays(p: GoalMovePreview): string {
   const moves = [
-    some(p.sessions.total, "session"),
+    some(p.sessions.total, "job"),
     ...(p.subSessions.total > 0
-      ? [some(p.subSessions.total, "sub-session")]
+      ? [some(p.subSessions.total, "smaller job")]
       : []),
-    ...(p.subGoals.length > 0 ? [some(p.subGoals.length, "sub-goal")] : []),
+    ...(p.subGoals.length > 0 ? [some(p.subGoals.length, "smaller goal")] : []),
     ...(p.workers.total > 0 ? [some(p.workers.total, "worker")] : []),
   ].join(", ");
   const cuts = p.cut.parentGoals.length + p.cut.spaces.total;
@@ -586,7 +586,7 @@ const blockersInWords = (blockers: GoalMoveBlocker[], to: string): string[] =>
       ? `"${to}" already has a goal named "${b.goal.name.trim()}": rename one first`
       : b.kind === "seats_without_access"
         ? `${some(b.people, "person", "people")} with a seat on the goal cannot see "${to}"`
-        : `${some(b.people, "person", "people")} whose sessions would move cannot see "${to}"`
+        : `${some(b.people, "person", "people")} whose jobs would move cannot see "${to}"`
   );
 
 export interface GoalMoved {
@@ -835,18 +835,18 @@ async function touchedSince(
       )
     );
   for (const s of named) {
-    out.push(`The session "${s.title ?? s.goal}" was moved since.`);
+    out.push(`The job "${s.title ?? s.goal}" was moved since.`);
   }
   const unnamed = sessions!.moved - named.length;
   if (unnamed > 0) {
     out.push(
-      `${some(unnamed, "session")} you cannot open ${unnamed === 1 ? "was" : "were"} moved since.`
+      `${some(unnamed, "job")} you cannot open ${unnamed === 1 ? "was" : "were"} moved since.`
     );
   }
   const removed = record.sessions - sessions!.kept;
   if (removed > 0) {
     out.push(
-      `${some(removed, "session")} ${removed === 1 ? "was" : "were"} removed since.`
+      `${some(removed, "job")} ${removed === 1 ? "was" : "were"} removed since.`
     );
   }
 
@@ -1008,6 +1008,7 @@ export async function previewUndoGoalMove(input: {
     toId: record.fromId,
     goalIds: plan.goalIds,
     sessions: moving,
+    reader: { userId: actor.userId, keyWorkspaceId: input.keyWorkspaceId },
   });
   const liveNames = plan.goals
     .filter((g) => LIVE_PROJECT_TRACK_STATUSES.some((s) => s === g.status))

@@ -59,6 +59,7 @@ import {
 } from "../../access/session-visibility.js";
 import { BELONGS_TO_PROJECT } from "../../utils/project-scope.js";
 import { hydrateUsedWorkspaces } from "../../utils/project-workspace.js";
+import { peopleSharingASpace } from "../messaging/room-people.js";
 import { listWorkerViewsInReach } from "../playbooks/workers.js";
 import { visibleProposalIds } from "../../utils/proposal-visibility.js";
 import { callerPrincipal } from "../surfaces/frame-read.js";
@@ -134,6 +135,8 @@ export interface GoalMoveCuts {
 export interface GoalMovePeople {
   /** They see the project it leaves and not the one it goes to. */
   lose: number;
+  /** The names of those among them who share a space with the reader. */
+  loseNamed: string[];
   /** They see the project it goes to and not the one it leaves. */
   gain: number;
 }
@@ -270,6 +273,7 @@ export async function goalMoveAccess(p: {
   toId: string;
   goalIds: string[];
   sessions: SQL;
+  reader: { userId: string; keyWorkspaceId?: string | null };
 }): Promise<{
   people: GoalMovePeople;
   ownersWithout: number;
@@ -313,11 +317,24 @@ export async function goalMoveAccess(p: {
   const without = (people: string[]) =>
     people.filter((id) => !reach.get(id)!.has(toId)).length;
   const humanReach = humans.map((u) => reach.get(u.id)!);
+  const losing = humans
+    .map((u) => u.id)
+    .filter((id) => reach.get(id)!.has(fromId) && !reach.get(id)!.has(toId));
+  const loseNamed = (
+    await peopleSharingASpace(
+      p.reader.userId,
+      losing,
+      p.reader.keyWorkspaceId ?? undefined
+    )
+  )
+    .flatMap((u) => (u.name?.trim() ? [u.name.trim()] : []))
+    .sort((a, b) => a.localeCompare(b));
   const seatsWithout = without(seats.map((s) => s.id));
   const ownersWithout = without(sessionOwners);
   return {
     people: {
-      lose: humanReach.filter((s) => s.has(fromId) && !s.has(toId)).length,
+      lose: losing.length,
+      loseNamed,
       gain: humanReach.filter((s) => !s.has(fromId) && s.has(toId)).length,
     },
     ownersWithout,
@@ -509,6 +526,7 @@ export async function previewGoalMove(input: {
     toId: toProjectId,
     goalIds: ids,
     sessions: moving,
+    reader: { userId: actor.userId, keyWorkspaceId: input.keyWorkspaceId },
   });
 
   const theirSessions = db

@@ -142,6 +142,13 @@ function changedFieldNames(
   return keys.map((k) => humanizeToken(k.replace(/Id$/, "")).toLowerCase());
 }
 
+/** `subProject` / `movesTo`: what the pod wrote for the reader (`goal-*-words`). */
+function saysMoreThanTheGoal(payload: unknown): boolean {
+  if (!payload || typeof payload !== "object") return false;
+  const { movesTo, subProject } = payload as Record<string, unknown>;
+  return typeof movesTo === "string" || typeof subProject === "string";
+}
+
 export function proposalHeading(
   p: {
     targetType?: string | null;
@@ -251,6 +258,13 @@ export function proposalHeading(
     !special && name && readingKindOf(p) === "release"
       ? proposalsT()("proposals.reading.release.heading", { name })
       : null;
+  // A goal's request that opens a sub-project or moves the goal is titled by
+  // the pod, for this reader ("Move "X" from A to B"): the payload then holds
+  // that in words, not the ids behind it.
+  const goalAsk =
+    !special && p.targetType === "track" && saysMoreThanTheGoal(payload)
+      ? p.request?.summary?.trim() || null
+      : null;
   // An update that only sets properties or fields says which, on what: `Set
   // session on "<PR title>"`, never a bare "Update" that says nothing.
   const setProps =
@@ -272,6 +286,7 @@ export function proposalHeading(
     imported ??
     moveTitle ??
     releaseTitle ??
+    goalAsk ??
     setTitle;
   const heading =
     read ??
@@ -295,6 +310,7 @@ export function proposalHeading(
       imported ??
       moveTitle ??
       releaseTitle ??
+      goalAsk ??
       setTitle ??
       (name ? buildObjectActionTitle({ action, objectName: name }) : heading),
   };

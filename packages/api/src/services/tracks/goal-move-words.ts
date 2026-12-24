@@ -8,7 +8,7 @@
  * passes (`session-content-redaction.ts`); the approval reads the stored row.
  */
 
-import { and, db, inArray, projects } from "@synap/database";
+import { and, db, inArray, projects, projectTracks } from "@synap/database";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { GOAL_MOVE_WORDS_KEY } from "./goal-home-input.js";
 import { withoutKey } from "./goal-home-words.js";
@@ -22,10 +22,26 @@ const moveOf = (row: { targetType: string; data: unknown }) => {
 };
 
 export async function goalMovesInWords<
-  R extends { targetType: string; data: unknown; revisionHistory?: unknown },
+  R extends {
+    targetType: string;
+    targetId?: string | null;
+    data: unknown;
+    revisionHistory?: unknown;
+  },
 >(rows: R[], userId: string): Promise<R[]> {
   const moves = rows.map(moveOf);
   if (!moves.some(Boolean)) return rows;
+  // Where each goal is now: where it would leave from.
+  const goals = await db
+    .select({ id: projectTracks.id, projectId: projectTracks.projectId })
+    .from(projectTracks)
+    .where(
+      inArray(
+        projectTracks.id,
+        rows.flatMap((r, i) => (moves[i] && r.targetId ? [r.targetId] : []))
+      )
+    );
+  const placeOf = new Map(goals.map((g) => [g.id, g.projectId]));
   const ids = moves.flatMap((m) =>
     typeof m?.toProjectId === "string" ? [m.toProjectId] : []
   );
@@ -34,11 +50,11 @@ export async function goalMovesInWords<
     .from(projects)
     .where(
       and(
-        inArray(projects.id, ids),
+        inArray(projects.id, [...ids, ...placeOf.values()]),
         scopedDb(AccessContext.operator({ userId })).predicate(projects)
       )
     );
-  const nameOf = new Map(seen.map((p) => [p.id, `"${p.name}"`]));
+  const nameOf = new Map(seen.map((p) => [p.id, p.name]));
   return rows.map((row, i) => {
     const stored = moves[i];
     if (!stored) return row;
@@ -46,12 +62,15 @@ export async function goalMovesInWords<
     const { move: _move, ...data } = envelope.data;
     const to =
       nameOf.get(String(stored.toProjectId)) ?? "a project you cannot see";
+    const at = placeOf.get(row.targetId ?? "");
+    // Once it moved, it leaves from nowhere.
+    const from = at && at !== stored.toProjectId ? nameOf.get(at) : undefined;
     const goal = typeof data.name === "string" ? `"${data.name}"` : "a goal";
     return {
       ...row,
       data: {
         ...envelope,
-        summary: `Move ${goal} to ${to}`,
+        summary: `Move ${goal}${from ? ` from ${from}` : ""} to ${to}`,
         data: {
           ...data,
           [GOAL_MOVE_WORDS_KEY]: [`Moves this goal to ${to}.`, stored.says]
