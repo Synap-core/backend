@@ -26,6 +26,7 @@ import { db, focusSessions, eq } from "@synap/database";
 import type { ExpectedOutput } from "@synap/playbooks";
 import { normalizeExpectedLabel } from "./expected-label.js";
 import { dispatchNeedsYou, oweSessionNeedsYou } from "./needs-you-raised.js";
+import { postRoomAskCards } from "./room-ask-card.js";
 import { deriveSlotKeys } from "./slot-keys.js";
 import { declaredStageOutputs } from "./stage-outputs-approved.js";
 import {
@@ -125,9 +126,21 @@ export async function mergeEnteredStageSlots(input: {
       byAgent: input.byAgent,
       reason: { kind: "slots", before: current, after: next },
     });
-    return { after: next, added: added.map((o) => o.label), needsYou };
+    return {
+      before: current,
+      after: next,
+      added: added.map((o) => o.label),
+      needsYou,
+    };
   });
   if (!merged) return { added: [] };
+  // A question the stage declares is in the room, after commit.
+  await postRoomAskCards({
+    sessionId: input.sessionId,
+    before: merged.before,
+    after: merged.after,
+    declaredByPlaybook: true,
+  });
   // GRADES DECLARED UP FRONT (W5): the stage's outputs are in, so its grade
   // slots are kept in step with them (never throws).
   const { fileDeclaredGradeSlots } = await import("./evaluations/record.js");

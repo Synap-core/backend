@@ -1999,6 +1999,7 @@ export async function createFocusSession(
     before: [],
     after: (sessionOut.expectedOutputs ?? []) as ExpectedOutput[],
     agentUserId,
+    declaredByPlaybook: !!playbook,
   });
 
   await dispatchNeedsYou(outcome.needsYou);

@@ -777,11 +777,16 @@ export const slotBlocksWireSchema = z
     to: z.string().trim().min(1).max(80).optional(),
   })
   .strict();
+/**
+ * Every door that takes a `blockerKey` parses THIS: a domain name, or the
+ * permission a `permission` slot waits on, in the grant grammar
+ * (`health.read`, `entity.*.update`; its segments may hold `-`).
+ */
 export const slotBlockerKeyWireSchema = z
   .string()
   .regex(
-    /^[a-z][a-z0-9_]{0,63}$/,
-    "a short snake_case name, e.g. not_connected"
+    /^[a-z][a-z0-9_]{0,63}(?:\.(?:\*|[a-z0-9][a-z0-9_-]{0,63})){0,2}$/,
+    "a short snake_case name, e.g. not_connected, or a permission, e.g. health.read"
   );
 export const slotClearedByWireSchema = z.union([
   z.object({ answer: z.literal(true) }).strict(),
