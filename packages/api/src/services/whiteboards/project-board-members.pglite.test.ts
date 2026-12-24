@@ -63,6 +63,7 @@ const fakeStorage = vi.hoisted(() => ({
     size: body.length,
     checksum: "test",
   }),
+  delete: async () => undefined,
 }));
 
 vi.mock("../../../../database/dist/client-pg.js", () => h.clientPgModule());
@@ -172,22 +173,25 @@ const as = (userId: string) =>
 
 let boardId: string;
 let boardDoc: string;
+// A view the editor owns: a board in no space takes entities and views only.
+let editorViewId: string;
 
-/** An exposed, pod-wide view of the project that is NOT its own board. */
+/** An exposed, pod-wide view of the project (its own board when `metadata` says so). */
 async function exposedView(
   type: string,
   metadata: Record<string, unknown>,
-  projectId = PROJECT
+  projectId = PROJECT,
+  owner = OWNER
 ) {
   const id = randomUUID();
   const documentId = randomUUID();
   await q(
     `insert into documents (id, user_id, type, title, storage_url, storage_key, size, mime_type) values ($1, $2, $3, $3, 'memory://x', 'x', 2, 'application/json')`,
-    [documentId, OWNER, type]
+    [documentId, owner, type]
   );
   await q(
     `insert into views (id, user_id, project_id, type, name, document_id, exposed_at, exposed_by, metadata, config) values ($1, $2, $3, $4, 'Other', $5, now(), $2, $6::jsonb, '{}'::jsonb)`,
-    [id, OWNER, projectId, type, documentId, JSON.stringify(metadata)]
+    [id, owner, projectId, type, documentId, JSON.stringify(metadata)]
   );
   return { id, documentId };
 }
@@ -200,7 +204,7 @@ const place = (userId: string) =>
     viewId: boardId,
     userId,
     request: {
-      resources: [{ kind: "url", url: "https://example.com/" }],
+      resources: [{ kind: "view", viewId: editorViewId }],
     },
   } as never);
 
@@ -249,6 +253,7 @@ beforeAll(async () => {
     place: { kind: "project", projectId: PROJECT },
   });
   boardId = made.viewId!;
+  editorViewId = (await exposedView("table", {}, PROJECT, EDITOR)).id;
   boardDoc = (
     await q<{ document_id: string }>(
       `select document_id from views where id = $1`,
@@ -350,16 +355,13 @@ describe("a project's own board", () => {
         [randomUUID(), project, user, role]
       );
     }
-    const opened = await resolveBoardOfPlace({
-      userId: EDITOR,
-      place: { kind: "project", projectId: project },
-    });
-    const id = opened.viewId!;
-    const owner = await q<{ user_id: string }>(
-      `select user_id from views where id = $1`,
-      [id]
+    // The project's board, its row owned by the editor who opened it.
+    const { id } = await exposedView(
+      "whiteboard",
+      { scopedSurface: true },
+      project,
+      EDITOR
     );
-    expect(owner.rows[0]!.user_id).toBe(EDITOR);
 
     await expect(as(EDITOR).delete({ id })).rejects.toMatchObject({
       code: "FORBIDDEN",
