@@ -1,0 +1,150 @@
+name: Transcription engine image
+
+# Builds the dictation engine a pod can run beside its backend (WP6, pod
+# document 95ad38ad): faster-whisper with its weights baked in, from
+# deploy/transcription-engine. It has no auth of its own: it must only ever be
+# reachable by the pod's backend (its own internal network, no published port).
+#
+# Each architecture is built, then proven (a French clip must come back as
+# French text, with no network) BEFORE anything is pushed.
+#
+# Manual only. A new version is published here, then adopted by a reviewed
+# change of the digest in deploy/docker-compose.yml: nothing pulls a tag.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish, without the v (e.g. 1.0.0)"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: transcription-engine-image
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/synap-core/transcription-engine
+  # The Dockerfile's default model: it names the tag.
+  MODEL: small
+
+jobs:
+  build:
+    name: Build ${{ matrix.arch }}
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    env:
+      REF: ghcr.io/synap-core/transcription-engine:${{ inputs.version }}-small-${{ matrix.arch }} # -<MODEL>-<arch>
+    steps:
+      - name: Check the version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::version must look like 1.0.0, got '$VERSION'"
+            exit 1
+          fi
+
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: deploy/transcription-engine
+          platforms: linux/${{ matrix.arch }}
+          load: true
+          provenance: false
+          tags: ${{ env.REF }}
+          build-args: |
+            MODEL=${{ env.MODEL }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/Synap-core/backend
+            org.opencontainers.image.version=${{ inputs.version }}-${{ env.MODEL }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.description=Speech to text for a Synap pod: faster-whisper (int8, CPU) with the Systran/faster-whisper-${{ env.MODEL }} weights. Licences: /app/LICENSE-NOTES in the image.
+
+      # As a pod runs it: no network, nothing writable but /tmp.
+      - name: Smoke test (a French clip must come back as French text)
+        run: |
+          set -euo pipefail
+          docker run -d --name engine --network none --read-only --tmpfs /tmp \
+            --memory 2g -v "$PWD/deploy/transcription-engine/smoke:/smoke:ro" "$REF"
+          docker exec engine python /smoke/smoke.py | tee smoke.log || {
+            docker logs engine 2>&1 | tail -n 80
+            exit 1
+          }
+          {
+            echo "### ${{ matrix.arch }}"
+            echo '```'
+            cat smoke.log
+            echo "size:   $(docker image inspect --format '{{.Size}}' "$REF" | numfmt --to=si)"
+            echo "memory: $(docker stats --no-stream --format '{{.MemUsage}}' engine)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          docker rm -f engine
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push the proven image
+        run: docker push "$REF"
+
+  publish:
+    name: Publish the multi-arch image
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Join the two architectures and print the digest to pin
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          TAG="$IMAGE:$VERSION-$MODEL"
+          docker buildx imagetools create -t "$TAG" "$TAG-amd64" "$TAG-arm64"
+          DIGEST="$(docker buildx imagetools inspect "$TAG" --format '{{json .Manifest}}' | jq -r .digest)"
+          {
+            echo "## Transcription engine $VERSION-$MODEL"
+            echo
+            echo "Pin this in deploy/docker-compose.yml:"
+            echo
+            echo '```'
+            echo "$TAG@$DIGEST"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

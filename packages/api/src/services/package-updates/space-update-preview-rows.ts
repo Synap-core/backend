@@ -6,6 +6,14 @@
  */
 
 import type { ProposalReviewChange } from "@synap-core/types";
+import {
+  humanizeToken,
+  resolvePackageFieldLabel,
+} from "@synap-core/types/vocabulary";
+import type {
+  TemplateNameChange,
+  WorkspaceDefinitionInput,
+} from "@synap/database";
 
 /** One template automation the update overwrites on this space. */
 export interface ReplacedAutomation {
@@ -18,7 +26,7 @@ export interface ReplacedAutomation {
 
 export interface SpaceUpdateChanges {
   kindsAdded: string[];
-  /** `kind.field`. */
+  /** `Field (Kind)`, by the names the template gives them. */
   fieldsAdded: string[];
   /** `kind.field` whose type differs from the template's: left as it is. */
   fieldsLeft: string[];
@@ -33,6 +41,28 @@ export interface SpaceUpdateChanges {
   playbooksUpdated: Array<{ name: string; fields: string[] }>;
   /** Fields edited on this space: kept, never overwritten. */
   playbooksKept: Array<{ name: string; fields: string[] }>;
+  /** Names the template changed. Absent on a preview stored before it was read. */
+  names?: TemplateNameChange[];
+  /** Items taken over from another template. */
+  itemsMoved?: Array<{
+    what: "playbook" | "view";
+    name: string;
+    from: string;
+    /** Why the pod would refuse it: said, never offered. */
+    refused?: string;
+  }>;
+  /** Views the update makes again here: the first cannot be moved. */
+  secondCopies?: Array<{ name: string; from: string }>;
+  /** Items the template removed, all kept unless the person archives one. */
+  itemsRemoved?: Array<{
+    what: "playbook" | "view";
+    name: string;
+    state: "offer" | "edited" | "no-archive";
+  }>;
+  /** `kind.field` whose list of choices the update changes. */
+  choicesChanged?: string[];
+  /** Kinds that get their path (the field that says where a record stands). */
+  pathsAdded?: Array<{ kind: string; field: string }>;
 }
 
 export interface SpaceUpdatePreview {
@@ -45,7 +75,49 @@ export interface SpaceUpdatePreview {
   unread?: string;
 }
 
+const NAME_NOUN: Record<TemplateNameChange["what"], string> = {
+  space: "Space",
+  kind: "Kind",
+  view: "View",
+  playbook: "Playbook",
+};
+
+/**
+ * What the template itself calls its kinds and fields, for a list a person
+ * reads. One it does not name falls to the vocabulary's own reading of a slug.
+ */
+export function templateWords(definition: WorkspaceDefinitionInput) {
+  const kinds = new Map(
+    (definition.profiles ?? []).map((p) => [
+      p.slug,
+      {
+        name: p.displayName,
+        fields: new Map([
+          ...(p.propertyDefs ?? []).map(
+            (d) => [d.slug, d.uiHints?.label] as const
+          ),
+          ...(p.properties ?? []).map((d) => [d.slug, d.label] as const),
+        ]),
+      },
+    ])
+  );
+  const kind = (slug: string): string =>
+    kinds.get(slug)?.name || humanizeToken(slug);
+  const property = (profile: string, slug: string): string =>
+    kinds.get(profile)?.fields.get(slug) || humanizeToken(slug);
+  return {
+    kind,
+    property,
+    field: (f: { profile: string; slug: string }): string =>
+      `${property(f.profile, f.slug)} (${kind(f.profile)})`,
+  };
+}
+
 const list = (items: string[]): string => items.join(", ");
+
+/** A playbook's fields, as a person reads them. */
+export const fieldList = (fields: string[]): string =>
+  list(fields.map(resolvePackageFieldLabel));
 
 /**
  * The card's rows for a stored preview. Read defensively: the stored payload
@@ -95,10 +167,92 @@ export function spaceUpdatePreviewRows(
     ["playbooksAdded", "Playbooks added", c.playbooksAdded],
   ];
   let changed = false;
+  const names = c.names ?? [];
+  const nameLine = (n: TemplateNameChange) =>
+    `${NAME_NOUN[n.what]} "${n.from}" becomes "${n.to}"`;
+  const renamed = names.filter((n) => n.outcome === "offered");
+  if (renamed.length > 0) {
+    changed = true;
+    row(
+      "names",
+      "Names the template changed (a person takes each on the update's page)",
+      renamed.map(nameLine)
+    );
+  }
+  const keptNames = names.filter((n) => n.outcome !== "offered");
+  if (keptNames.length > 0) {
+    changed = true;
+    row(
+      "namesKept",
+      "Names kept",
+      keptNames.map((n) =>
+        n.outcome === "taken"
+          ? `${NAME_NOUN[n.what]} "${n.from}": "${n.to}" is already used here`
+          : `${NAME_NOUN[n.what]} "${n.from}": you chose this name (the template says "${n.to}")`
+      )
+    );
+  }
   for (const [path, label, items] of added) {
     if (items.length === 0) continue;
     changed = true;
     row(path, label, items);
+  }
+  const item = (i: { what: "playbook" | "view"; name: string }) =>
+    `${NAME_NOUN[i.what]} "${i.name}"`;
+  const some = (path: string, label: string, lines: string[]) => {
+    if (lines.length === 0) return;
+    changed = true;
+    row(path, label, lines);
+  };
+  some(
+    "itemsMoved",
+    "Now part of this template (a person brings each over on the update's page)",
+    (c.itemsMoved ?? [])
+      .filter((m) => !m.refused)
+      .map((m) => `${item(m)}, from ${m.from}`)
+  );
+  some(
+    "itemsRefused",
+    "Now part of this template, but cannot come here",
+    (c.itemsMoved ?? []).flatMap((m) =>
+      m.refused ? [`${item(m)}, from ${m.from}: ${m.refused}`] : []
+    )
+  );
+  some(
+    "secondCopies",
+    "A second copy will be added here",
+    (c.secondCopies ?? []).map(
+      (d) =>
+        `View "${d.name}": the one in ${d.from} does not say who made it, so it stays there`
+    )
+  );
+  some(
+    "itemsArchivable",
+    "No longer in the template (a person may archive each on the update's page)",
+    (c.itemsRemoved ?? []).filter((i) => i.state === "offer").map(item)
+  );
+  some(
+    "itemsRemoved",
+    "No longer in the template (kept, and no longer updated)",
+    (c.itemsRemoved ?? [])
+      .filter((i) => i.state !== "offer")
+      .map((i) => `${item(i)}${i.state === "edited" ? ": you changed it" : ""}`)
+  );
+  if (c.pathsAdded?.length) {
+    changed = true;
+    row(
+      "pathsAdded",
+      "Kinds that get a path",
+      c.pathsAdded.map((p) => `${p.kind} (${p.field})`)
+    );
+  }
+  if (c.choicesChanged?.length) {
+    changed = true;
+    row(
+      "choicesChanged",
+      "Lists of choices updated (yours are kept, labels follow the template)",
+      c.choicesChanged
+    );
   }
   if (c.fieldsLeft.length > 0) {
     changed = true;
@@ -134,7 +288,7 @@ export function spaceUpdatePreviewRows(
     row(
       "playbooksUpdated",
       "Playbooks updated from the template",
-      c.playbooksUpdated.map((p) => `${p.name} (${list(p.fields)})`)
+      c.playbooksUpdated.map((p) => `${p.name} (${fieldList(p.fields)})`)
     );
   }
   if (c.playbooksKept.length > 0) {
@@ -142,7 +296,7 @@ export function spaceUpdatePreviewRows(
     row(
       "playbooksKept",
       "Playbook edits kept",
-      c.playbooksKept.map((p) => `${p.name} (${list(p.fields)})`)
+      c.playbooksKept.map((p) => `${p.name} (${fieldList(p.fields)})`)
     );
   }
   if (!changed)

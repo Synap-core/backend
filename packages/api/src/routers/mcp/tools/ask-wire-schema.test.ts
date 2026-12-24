@@ -108,6 +108,7 @@ const VALID: Array<[string, Record<string, unknown>]> = [
     },
   ],
   ["act", { mode: "act", url: "https://x.test", steps: ["one", "two"] }],
+  ["act + nextTime", { mode: "act", nextTime: { line: "A nightly rule" } }],
   [
     "provide connection",
     { mode: "provide", provide: { kind: "connection", service: "github" } },

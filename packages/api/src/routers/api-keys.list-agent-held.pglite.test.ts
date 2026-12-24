@@ -238,6 +238,71 @@ describe("apiKeys.list — who holds each key", () => {
   });
 });
 
+describe("apiKeys.list — connectedAgent is the ONE 'an AI is connected' fact", () => {
+  // Rules out: counting a key waiting for approval, a revoked one, an app's
+  // key, the pod's own Synap AI limit key, or your own token as a connected
+  // AI (the onboarding step and the member flow both read this field).
+  it("is true only for a live key an agent or a computer holds for you", async () => {
+    const ME = "owner-c";
+    const MACHINE = "machine-c";
+    const CLAUDE = "claude-c";
+    const SYNAP_AI = "synap-ai-c";
+    const APP_AGENT = "app-agent-c";
+    await h.client!.query(
+      `insert into users (id, email, name, user_type, agent_type) values
+         ($1, 'me-c@x', 'Me', 'human', null),
+         ($2, 'machine-c@x', 'Mac', 'agent', 'machine'),
+         ($3, 'claude-c@x', 'Claude', 'agent', 'claude'),
+         ($4, 'ai-c@x', 'Synap AI', 'agent', 'synap'),
+         ($5, 'app-c@x', 'app agent', 'agent', 'app')`,
+      [ME, MACHINE, CLAUDE, SYNAP_AI, APP_AGENT]
+    );
+    await h.client!.query(
+      `insert into apps (id, owner_user_id, public_id, name, agent_user_id)
+       values (gen_random_uuid(), $1, 'app_c', 'Invoicer', $2)`,
+      [ME, APP_AGENT]
+    );
+    const k = {
+      own: randomUUID(),
+      machine: randomUUID(),
+      claude: randomUUID(),
+      pending: randomUUID(),
+      revoked: randomUUID(),
+      synapAi: randomUUID(),
+      app: randomUUID(),
+    };
+    await addKey(k.own, ME, null);
+    await addKey(k.machine, MACHINE, ME);
+    await addKey(k.claude, CLAUDE, ME);
+    await addKey(k.pending, CLAUDE, ME);
+    await addKey(k.revoked, CLAUDE, ME);
+    await addKey(k.synapAi, SYNAP_AI, ME);
+    await addKey(k.app, APP_AGENT, ME);
+    await h.client!.query(
+      `update api_keys set is_active = false where id = $1`,
+      [k.pending]
+    );
+    await h.client!.query(
+      `update api_keys set is_active = false, revoked_at = now() where id = $1`,
+      [k.revoked]
+    );
+    await h.client!.query(
+      `update api_keys set key_type = 'service', instance_id = 'synap-ai' where id = $1`,
+      [k.synapAi]
+    );
+    const keys = await caller(ME).list();
+    const connected = (id: string) =>
+      keys.find((x) => x.id === id)!.connectedAgent;
+    expect(connected(k.machine)).toBe(true);
+    expect(connected(k.claude)).toBe(true);
+    expect(connected(k.own)).toBe(false);
+    expect(connected(k.pending)).toBe(false);
+    expect(connected(k.revoked)).toBe(false);
+    expect(connected(k.synapAi)).toBe(false);
+    expect(connected(k.app)).toBe(false);
+  });
+});
+
 describe("apiKeys.adminListAll — a space key says which space", () => {
   // Rules out: the console guessing a key's space from a `hubId` convention
   // nothing mints, while the real `api_keys.workspace_id` never reached it.

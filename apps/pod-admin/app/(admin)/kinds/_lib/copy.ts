@@ -11,6 +11,7 @@ import {
 } from "@synap-core/types/i18n";
 
 export const en = {
+  "header.inSpace": "The kinds this space uses, then the rest of your pod’s.",
   "tidy.title": "Needs tidying",
   "tidy.failed": "Couldn't check what needs tidying.",
   "tidy.hint":
@@ -215,6 +216,8 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
+  "header.inSpace":
+    "Les types utilisés dans cet espace, puis les autres types du pod.",
   "tidy.title": "À ranger",
   "tidy.failed": "Impossible de vérifier ce qui est à ranger.",
   "tidy.hint":

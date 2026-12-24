@@ -465,6 +465,13 @@ export interface PodSettingsBlob {
    * Absent = off.
    */
   needsYouProjection?: boolean;
+  /**
+   * The projector's last backfill, sweep and comparison with today's needs-you
+   * read (api `attention-projection/shadow.ts`). Counts, user and session ids
+   * only. An operator reads it here; clearing `backfilledAt` re-runs the
+   * backfill at the next tick.
+   */
+  needsYouShadow?: Record<string, unknown>;
   presence?: PresenceModeSetting;
   presenceSensitivity?: PresenceSensitivitySetting;
   machineDefaults?: PodMachineDefaults;

@@ -9,6 +9,7 @@
  *   source_config         feed pollers (`source_configs`)                  feed
  *   code_host             the person's verified GitHub installations,      push
  *                         held by the Control Plane (`code-host.ts`)
+ *                         (its space: `code_host_landings`, 0574)
  *
  * The words are the glossary's: a PROVIDER is who sends (a
  * `SERVICE_MARKS` id taken from the STORED row, never a request header), an
@@ -72,6 +73,7 @@ import {
   isCodeHostNotConfigured,
   readCodeHostConnections,
 } from "../github/code-host.js";
+import { readCodeHostLandings } from "../github/code-host-landing.js";
 import { getConnectionSyncStatus } from "../event-sync/connection-sync.js";
 import { INBOUND_WEBHOOK_PROVIDERS } from "../webhooks/inbound-webhook-providers.js";
 import { inboundWebhookAddress } from "../webhooks/inbound-source.js";
@@ -649,9 +651,8 @@ export const readSourceConfigs: SourceReader = async (scope) => {
 const CODE_HOST_LIST_TIMEOUT_MS = 4_000;
 
 export const readCodeHost: SourceReader = async (scope) => {
-  // Not theirs to read (a key), or account-wide rows asked for one space:
-  // none, which is not a failure.
-  if (!scope.signedInPerson || scope.workspaceId) return [];
+  // Not theirs to read (a key): none, which is not a failure.
+  if (!scope.signedInPerson) return [];
   let read: Awaited<ReturnType<typeof readCodeHostConnections>>;
   try {
     read = await readCodeHostConnections({
@@ -663,27 +664,39 @@ export const readCodeHost: SourceReader = async (scope) => {
     if (isCodeHostNotConfigured(err)) return [];
     throw err;
   }
-  return read.connections.map((c): SourceRow => {
-    // The CP's read says nothing about a suspended installation, so a
-    // verified one reads `live`; `needs_you` waits for the CP to say so.
-    const state: SourceState = "live";
-    return {
-      id: `code_host:${c.installationId}`,
-      store: "code_host",
-      provider: "github",
-      name: `${resolveServiceName("github")} · ${c.account.login}`,
-      binding: c.account.login,
-      workspaceId: null,
-      ownerUserId: scope.userId,
-      intakes: [
-        { type: "code-activity", mode: "push", state, lastArrivalAt: null },
-      ],
-      state,
-      // No page under /sources yet (the GitHub provider page is slice BE5):
-      // pod admin sends its card to Settings › Review `#code-host`.
-      href: null,
-    };
-  });
+  if (read.connections.length === 0) return [];
+  // The space each installation lands in is the pod's own record (0574),
+  // read only once there is an installation to place; a failed read fails
+  // the store, never "no space".
+  const landings = await readCodeHostLandings(scope.access);
+  return (
+    read.connections
+      .map((c): SourceRow => {
+        // The CP's read says nothing about a suspended installation, so a
+        // verified one reads `live`; `needs_you` waits for the CP to expose it
+        // (GitHub's `suspended_at` per installation on its connections read).
+        const state: SourceState = "live";
+        const id = `code_host:${c.installationId}`;
+        return {
+          id,
+          store: "code_host",
+          provider: "github",
+          name: `${resolveServiceName("github")} · ${c.account.login}`,
+          binding: c.account.login,
+          // null = no space chosen yet: the page asks "Choose a space".
+          workspaceId: landings.get(c.installationId) ?? null,
+          ownerUserId: scope.userId,
+          intakes: [
+            { type: "code-activity", mode: "push", state, lastArrivalAt: null },
+          ],
+          state,
+          // The GitHub account page (pod admin's `/sources/<id>`, slice BE5).
+          href: hrefOf(id),
+        };
+      })
+      // Asked for one space: only the accounts that land there.
+      .filter((r) => !scope.workspaceId || r.workspaceId === scope.workspaceId)
+  );
 };
 
 export const DEFAULT_SOURCE_READERS: SourceReaders = {

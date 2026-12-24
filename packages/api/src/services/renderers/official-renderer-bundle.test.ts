@@ -713,7 +713,10 @@ describe("the public part: read when there is no plan or no control plane", () =
     expect(url).toBe(
       `https://api.synap.live/api/packages/${PUBLIC_SLUG}/${PUBLIC_VERSION}`
     );
-    expect((init as RequestInit | undefined)?.headers).toBeUndefined();
+    // The pod's level and nothing else: no token.
+    expect((init as RequestInit | undefined)?.headers).toEqual({
+      "X-Synap-Template-Level": expect.stringMatching(/^[1-9]\d*$/),
+    });
     expect(h.authCalls).toBe(0);
     expect(h.install).toHaveBeenCalledTimes(1);
     const [def, opts] = h.install.mock.calls[0]! as unknown as [

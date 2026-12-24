@@ -17,7 +17,10 @@
  *     reconcile writes (a template update replaces the list);
  *   - automations: the row layer 2 overwrites (`findTemplateAutomationRow`):
  *     its description, trigger, flow and status become the template's;
- *   - playbooks: the three-way merge layer 2 runs (`planPlaybookReconcile`).
+ *   - playbooks: the three-way merge layer 2 runs (`planPlaybookReconcile`);
+ *   - names: the one naming rule (`template-item-name.ts`),
+ *     read once for the tick boxes, these lines and the apply
+ *     (`template-apply/template-items.ts`).
  * Existing records: none. A space update that changes existing records is
  * refused for an agent before anything is filed (`fileSpaceUpdate`,
  * NEEDS_PERSON); the template's documents it adds are listed.
@@ -28,11 +31,7 @@
 
 import {
   db,
-  and,
   eq,
-  ne,
-  drizzleSql,
-  playbooks as playbooksTable,
   workspaces,
   nextWorkspaceCapabilities,
   reconcileWorkspaceFromDefinition,
@@ -42,9 +41,20 @@ import {
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 
 import { deepEqual } from "../capabilities/market-source.js";
-import { resolveWorkspaceTemplate } from "../capabilities/resolve-workspace-template.js";
 import { findTemplateAutomationRow } from "../automations/template-automation-row.js";
 import { planPlaybookReconcile } from "../playbooks/playbook-market-source.js";
+import {
+  findArchivedTemplatePlaybookRow,
+  findTemplatePlaybookRow,
+  withLivePlaybookNames,
+  withSureFormerNames,
+} from "../playbooks/template-playbook-names.js";
+import { withoutItemsElsewhere } from "../template-apply/template-item-moves.js";
+import {
+  readTemplateItems,
+  templateLayersFor,
+} from "../template-apply/template-items.js";
+import { templateWords } from "./space-update-preview-rows.js";
 import type {
   ReplacedAutomation,
   SpaceUpdateChanges,
@@ -121,32 +131,13 @@ async function playbookChanges(
     "playbooksAdded" | "playbooksUpdated" | "playbooksKept"
   > = { playbooksAdded: [], playbooksUpdated: [], playbooksKept: [] };
   for (const p of declared) {
-    // The row layer 2 reuses: same name (case-folded), not archived.
-    const [row] = await db
-      .select()
-      .from(playbooksTable)
-      .where(
-        and(
-          drizzleSql`lower(${playbooksTable.name}) = lower(${p.name})`,
-          eq(playbooksTable.workspaceId, workspaceId),
-          ne(playbooksTable.status, "archived")
-        )
-      )
-      .limit(1);
+    // The row layer 2 reuses, by its own lookup.
+    const ref = { workspaceId, packageSlug, element: p };
+    const row = await findTemplatePlaybookRow(ref);
     if (!row) {
-      // An owner-archived one is not brought back (`findOwnerArchivedPlaybook`).
-      const [archived] = await db
-        .select({ id: playbooksTable.id })
-        .from(playbooksTable)
-        .where(
-          and(
-            drizzleSql`lower(${playbooksTable.name}) = lower(${p.name})`,
-            eq(playbooksTable.workspaceId, workspaceId),
-            eq(playbooksTable.status, "archived")
-          )
-        )
-        .limit(1);
-      if (!archived) out.playbooksAdded.push(p.name);
+      // An owner-archived one is not brought back.
+      if (!(await findArchivedTemplatePlaybookRow(ref)))
+        out.playbooksAdded.push(p.name);
       continue;
     }
     const plan = planPlaybookReconcile({
@@ -183,18 +174,28 @@ export async function previewSpaceTemplateUpdate(input: {
     targetVersion: input.targetVersion,
   };
   try {
-    const resolved = await resolveWorkspaceTemplate(input.slug);
-    const layerOne = (resolved?.workspaceDefinition ??
-      input.body) as unknown as WorkspaceDefinitionInput;
-    const layerTwo = (resolved?.packageDefinition ?? input.body) as unknown as {
+    const layers = await templateLayersFor(input);
+    const layerOne = layers.layerOne as unknown as WorkspaceDefinitionInput;
+    const layerTwo = layers.layerTwo as unknown as {
       automations?: TemplateAutomation[];
       playbooks?: Array<{ name: string } & Record<string, unknown>>;
     };
+    const items = await readTemplateItems({
+      workspaceId: input.workspaceId,
+      packageSlug: input.slug,
+      definition: layerOne,
+      playbooks: layerTwo.playbooks,
+      removedItems: layers.layerTwo.removedItems,
+      userId: input.userId,
+    });
+    // As the apply: an item that waits in another template is not made here.
+    const applied = withoutItemsElsewhere(layerTwo, items.moves);
     const report = await reconcileWorkspaceFromDefinition({
       validateFlow: unfilteredAiFanoutError,
       workspaceId: input.workspaceId,
       userId: input.userId,
-      definition: layerOne,
+      definition: withoutItemsElsewhere(layerOne, items.moves),
+      movedViewsChecked: true,
       dryRun: true,
     });
     const [ws] = await db
@@ -205,25 +206,48 @@ export async function previewSpaceTemplateUpdate(input: {
     const capabilities = nextWorkspaceCapabilities(
       (ws?.settings as WorkspaceSettings | null)?.workspaceCapabilities,
       layerOne.workspaceCapabilities,
-      false
+      layers.overlay
     );
+    const playbooks = await withSureFormerNames(applied.playbooks ?? []);
+    const { automations } = await withLivePlaybookNames(applied, {
+      workspaceId: input.workspaceId,
+      packageSlug: input.slug,
+      playbooks,
+    });
+    const name = templateWords(layerOne);
     const changes: SpaceUpdateChanges = {
-      kindsAdded: report.profiles.added,
-      fieldsAdded: report.properties.added.map((p) => `${p.profile}.${p.slug}`),
-      fieldsLeft: report.properties.conflicts.map(
-        (p) => `${p.profile}.${p.slug}`
-      ),
+      kindsAdded: report.profiles.added.map(name.kind),
+      fieldsAdded: report.properties.added.map(name.field),
+      fieldsLeft: report.properties.conflicts.map(name.field),
       viewsAdded: report.views.added,
       linksAdded: report.entityLinks.added,
       documentsAdded: report.documents.added,
-      ...(await automationChanges(
-        input.workspaceId,
-        layerTwo.automations ?? []
-      )),
+      ...(await automationChanges(input.workspaceId, automations ?? [])),
       capabilitiesRemoved: capabilities?.removed ?? [],
+      names: items.names,
+      itemsMoved: items.moves.map((m) => ({
+        what: m.what,
+        name: m.from,
+        from: m.fromSpaceName,
+        ...(m.refused ? { refused: m.refused } : {}),
+      })),
+      secondCopies: items.doubles.map((d) => ({
+        name: d.name,
+        from: d.spaceName,
+      })),
+      itemsRemoved: items.removed.map(({ what, name, state }) => ({
+        what,
+        name,
+        state,
+      })),
+      choicesChanged: report.properties.enumsUpdated.map(name.field),
+      pathsAdded: (report.properties.lifecycles?.declared ?? []).map((l) => ({
+        kind: name.kind(l.profile),
+        field: name.property(l.profile, l.property),
+      })),
       ...(await playbookChanges(
         input.workspaceId,
-        layerTwo.playbooks ?? [],
+        playbooks,
         input.slug,
         input.targetVersion
       )),
