@@ -1253,7 +1253,6 @@ describe("in the admin's half, what somebody of the space touched has its own bo
     );
   });
 
-  const ELSEWHERE = "Also changes it in the other spaces that use it";
   /** A type of another space, which this one may not use now. */
   const lead = async () => {
     await q(
@@ -1274,6 +1273,7 @@ describe("in the admin's half, what somebody of the space touched has its own bo
       later: null,
       label: '"Lead" can be used in one more space',
       note: "Given up in a space you cannot see",
+      reaches: false,
       touch: async () => {
         await lead();
         await setRecord({ [templateItemKey.kind("lead")]: "" });
@@ -1287,6 +1287,7 @@ describe("in the admin's half, what somebody of the space touched has its own bo
       later: null,
       label: '"Lead" can be used in one more space',
       note: "New, or given up in a space you cannot see",
+      reaches: false,
       touch: async () => {
         await lead();
         await setRecord({}, [templateItemKey.kind("lead")]);
@@ -1299,7 +1300,8 @@ describe("in the admin's half, what somebody of the space touched has its own bo
       says: { label: "Sketch" },
       later: { label: "Outline" },
       label: 'State "Sketch" (Offer)',
-      note: `Changed in a space you cannot see. ${ELSEWHERE}`,
+      note: "Changed in a space you cannot see",
+      reaches: true,
       touch: async () => {
         await setRecord({});
         await q(
@@ -1322,7 +1324,8 @@ describe("in the admin's half, what somebody of the space touched has its own bo
       // The same words, another field.
       later: { terms: "Terms", must: true },
       label: 'Field "Terms" (Offer)',
-      note: `Removed in a space you cannot see. ${ELSEWHERE}`,
+      note: "Removed in a space you cannot see",
+      reaches: true,
       touch: () => setRecord({ [templateItemKey.field("offer", "terms")]: "" }),
       here: async () =>
         (
@@ -1332,22 +1335,6 @@ describe("in the admin's half, what somebody of the space touched has its own bo
         ).map((x) => x.slug),
       left: [],
       taken: ["terms"],
-    },
-    "a starting record, new or removed": {
-      says: { seed: "one" },
-      later: null,
-      label: 'Starting record "First deal"',
-      note: "New, or removed in a space you cannot see",
-      touch: async () => {
-        await asExtension();
-        await setRecord({}, [templateItemKey.seed(SEED)]);
-      },
-      here: async () =>
-        (await q<{ title: string }>(`select title from entities`)).map(
-          (x) => x.title
-        ),
-      left: [],
-      taken: ["First deal"],
     },
   } as const;
   const part = async () => (await listPackageUpdates({ userId: BOB })).parts[0];
@@ -1390,6 +1377,7 @@ describe("in the admin's half, what somebody of the space touched has its own bo
           label: t.label,
           note: t.note,
           suggested: false,
+          ...(t.reaches ? { reachesOthers: true } : {}),
         },
       ]);
       expect(shown.lines).not.toContain(t.label);
@@ -1500,19 +1488,28 @@ describe("in the admin's half, what somebody of the space touched has its own bo
       about: "One",
     });
     const { spaces } = await getPackageUpdatePlan("crm", { userId: ANN });
-    const read = Object.fromEntries(
-      spaces!
-        .find((s) => s.workspaceId === MINE)!
-        .choices!.map((c) => [c.label, c.note])
-    );
-    expect(read).toEqual({
-      'State "Private words" (Offer) becomes "Sketch"': `You changed it: tick it to replace yours with the template's. ${ELSEWHERE}`,
-      'Field "Terms" (Offer)': `Removed here: tick it to bring it back. ${ELSEWHERE}`,
-      // Theirs alone, though the type is every space's.
-      'Field "Budget" (Deal)': "Removed here: tick it to bring it back",
-      '"Lead" can be used in this space':
+    const read = spaces!
+      .find((s) => s.workspaceId === MINE)!
+      .choices!.map((c) => [c.label, c.note, c.reachesOthers ?? false]);
+    expect(read.sort()).toEqual([
+      [
+        '"Lead" can be used in this space',
         "Given up here: tick it to use it again",
-    });
+        false,
+      ],
+      // Theirs alone, though the type is every space's.
+      [
+        'Field "Budget" (Deal)',
+        "Removed here: tick it to bring it back",
+        false,
+      ],
+      ['Field "Terms" (Offer)', "Removed here: tick it to bring it back", true],
+      [
+        'State "Private words" (Offer) becomes "Sketch"',
+        "You changed it: tick it to replace yours with the template's",
+        true,
+      ],
+    ]);
   });
 
   it("a box that is not the part's, or ticked and not shown: refused, and nothing is kept", async () => {
@@ -1636,13 +1633,52 @@ describe("in the admin's half, what somebody of the space touched has its own bo
     expect(await offered()).toBe(false);
   });
 
-  it("a starting record known to be removed is not asked, nor brought back", async () => {
-    await asExtension();
-    await setRecord({ [templateItemKey.seed(SEED)]: "" });
-    await release("h-2", { seed: "one", about: "One" });
-    await own("h-2");
-    expect(await part()).not.toHaveProperty("choices");
-    await say([]);
-    expect(await q(`select id from entities`)).toEqual([]);
+  describe("a starting record is stored in the space alone: its owner answers", () => {
+    const records = async () =>
+      (
+        await q<{ title: string; workspace_id: string }>(
+          `select title, workspace_id from entities`
+        )
+      ).map((r) => [r.title, r.workspace_id]);
+    const NAME = 'Starting record "First deal"';
+    const box = async () =>
+      (await getOwnSpaceUpdatePlan(as(ANN), at))
+        .spaces!.flatMap((s) => s.choices ?? [])
+        .find((c) => c.label === NAME);
+    const answers = (expectedVersion: string, acceptItems: string[]) =>
+      applyOwnSpaceUpdate(as(ANN), { ...at, expectedVersion, acceptItems });
+
+    it.each([
+      ["left", []],
+      ["ticked", [["First deal", MINE]]],
+    ] as const)("new or removed, %s", async (said, made) => {
+      await asExtension();
+      await setRecord({}, [templateItemKey.seed(SEED)]);
+      await release("h-2", { seed: "one", about: "One" });
+      const mineToAnswer = (await box())!;
+      expect(mineToAnswer).toMatchObject({ suggested: false });
+      expect(mineToAnswer).not.toHaveProperty("reachesOthers");
+      // No admin reads its title.
+      expect(JSON.stringify(await part())).not.toContain("First deal");
+      await answers("h-2", said === "ticked" ? [mineToAnswer.id] : []);
+      expect(await records()).toEqual(made);
+      await say([]);
+      expect(await offered()).toBe(false);
+      await release("h-3", { seed: "one", about: "Two" });
+      expect(await box()).toBeUndefined();
+      await answers("h-3", []);
+      await say([]);
+      expect(await records()).toEqual(made);
+    });
+
+    it("one known to be removed is not asked, nor brought back", async () => {
+      await asExtension();
+      await setRecord({ [templateItemKey.seed(SEED)]: "" });
+      await release("h-2", { seed: "one", about: "One" });
+      expect(await box()).toBeUndefined();
+      await answers("h-2", []);
+      await say([]);
+      expect(await records()).toEqual([]);
+    });
   });
 });

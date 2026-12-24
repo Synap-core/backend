@@ -60,7 +60,7 @@ import {
 } from "../package-updates/skill-reach.js";
 import {
   adminAsks,
-  elsewhere,
+  reachesOthers,
   takenByYes,
   type AdminAsk,
 } from "../package-updates/admin-asks.js";
@@ -633,15 +633,17 @@ export function itemChoices(items: TemplateItems): PackageUpdateItemChoice[] {
       id: l.id,
       label: l.label,
       suggested: false,
-      ...noteOf([
+      note:
         l.note ??
-          (l.why === "access" && l.was === "removed"
-            ? "Given up here: tick it to use it again"
-            : LEFT_NOTE[l.why]),
-        ...elsewhere(l),
-      ]),
+        (l.why === "access" && l.was === "removed"
+          ? "Given up here: tick it to use it again"
+          : LEFT_NOTE[l.why]),
+      ...reachesOthers(l),
     })),
-    ...items.reach.map(skillReachChoice),
+    ...items.reach.map((r) => ({
+      ...skillReachChoice(r),
+      reachesOthers: true as const,
+    })),
     ...items.moves
       .filter((m) => m.refused === null)
       .flatMap((m) => [

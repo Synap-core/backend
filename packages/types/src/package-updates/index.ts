@@ -416,6 +416,8 @@ export interface PackageUpdateItemChoice {
   note?: string;
   /** Start ticked: the template named it and nobody changed it since. */
   suggested: boolean;
+  /** A yes also changes it in the other spaces that use it: the page says so. */
+  reachesOthers?: true;
 }
 
 /** `GET /package-updates/:slug` / `packageUpdates.get`. */

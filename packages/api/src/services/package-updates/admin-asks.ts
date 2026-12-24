@@ -40,18 +40,14 @@ const NOT_KNOWN = "New, or removed in a space you cannot see";
 const untouched = (l: LeftItem): boolean =>
   l.why === "waits" || (l.why === "access" && !l.was);
 
-/** What a yes does to the other spaces, as the person reads it on the line. */
-export function elsewhere(
+/** Does a yes change the item in other spaces too? The page says it. */
+export const reachesOthers = (
   l: Pick<LeftItem, "key" | "why" | "shared">
-): string[] {
-  // The use of a type, or a record of this space: no other one changes.
-  if (!l.shared || l.why === "access" || l.key.startsWith("seed:")) return [];
-  return [
-    l.key.startsWith("kind:")
-      ? "Every space can use it then"
-      : "Also changes it in the other spaces that use it",
-  ];
-}
+): { reachesOthers?: true } =>
+  // The use of a type changes nothing elsewhere; one not made yet is nowhere.
+  l.shared && l.why !== "access" && !l.key.startsWith("kind:")
+    ? { reachesOthers: true }
+    : {};
 
 type Shared = Pick<TemplateItems, "names" | "left" | "reach">;
 
@@ -75,7 +71,8 @@ export async function adminAsks(
     itemId: string,
     says: readonly (string | undefined)[],
     label: string,
-    note: string
+    note: string,
+    reaches: { reachesOthers?: true } = {}
   ): AdminAsk => ({
     id: createHash("sha256")
       .update(JSON.stringify([workspaceId, itemId, label, ...says]))
@@ -85,6 +82,7 @@ export async function adminAsks(
     label,
     note,
     suggested: false,
+    ...reaches,
   });
   const asks = [
     ...shared.names
@@ -109,18 +107,22 @@ export async function adminAsks(
           l.id,
           [l.says, l.answer],
           l.plain ?? l.label,
-          [
-            l.why === "access"
-              ? l.was === "removed"
-                ? "Given up in a space you cannot see"
-                : "New, or given up in a space you cannot see"
-              : (NOTE[l.why] ?? NOT_KNOWN),
-            ...elsewhere(l),
-          ].join(". ")
+          l.why === "access"
+            ? l.was === "removed"
+              ? "Given up in a space you cannot see"
+              : "New, or given up in a space you cannot see"
+            : (NOTE[l.why] ?? NOT_KNOWN),
+          reachesOthers(l)
         )
       ),
     ...shared.reach.map((r) =>
-      ask(r.id, [], r.label, "set" in r ? "Today fewer can use it" : NOT_KNOWN)
+      ask(
+        r.id,
+        [],
+        r.label,
+        "set" in r ? "Today fewer can use it" : NOT_KNOWN,
+        { reachesOthers: true }
+      )
     ),
   ];
   if (asks.length === 0) return [];
