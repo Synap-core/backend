@@ -17,7 +17,6 @@ export async function keepBoardOriginal(
   const key = originalKey(boardKey);
   try {
     await storage.downloadBuffer(key);
-    return;
   } catch (error) {
     if (!isStorageObjectNotFound(error)) throw error;
   }
@@ -27,6 +26,6 @@ export async function keepBoardOriginal(
 /** A stored key and, for a board's, the copies kept beside it: all go together. */
 export function withBoardCopies(key: string): string[] {
   return /(?:^|\/)whiteboards\/[^/]+\.json$/.test(key)
-    ? [key, `${key}.bak`, originalKey(key)]
+    ? [key]
     : [key];
 }

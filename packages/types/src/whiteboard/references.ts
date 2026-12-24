@@ -73,7 +73,7 @@ const without = (props: Rec, keys: readonly string[]): Rec =>
 
 const CARD_COPIES = ["title", "properties", "status", "updatedAt", "brandMeta"];
 
-const VIEW_COPIES = ["title", "viewType", "brandMeta"];
+const VIEW_COPIES = ["title", "viewType"];
 
 /** One stored record as a reference; any other record is returned as it is. */
 export function boardRecordReference<T>(record: T): T {
@@ -122,12 +122,13 @@ function namedAfterItsPage(artboard: Rec, children: readonly Rec[]): boolean {
 
 function defaultArtboardTitle(props: Rec): string {
   const { presetId, pageIndex } = props;
-  return String(
-    artboardProps({
-      presetId: String(presetId),
-      pageIndex: typeof pageIndex === "number" ? pageIndex : 1,
-    }).title
-  );
+  const known = String(
+    artboardProps({ presetId: String(presetId), pageIndex: 0 }).title
+  ).replace(/ 0$/, "");
+  const label = ["custom", "gone-preset"].includes(String(presetId))
+    ? "Artboard"
+    : known;
+  return `${label} ${pageIndex ?? 1}`;
 }
 
 /** Every record of a board (id → record) as a reference. */
