@@ -142,7 +142,7 @@ export async function ownerPlan(
     workspaceId,
     ownerId
   );
-  const { forAdmin, asks } = await ownItems(items, workspaceId);
+  const { forAdmin, asks } = await ownItems(items, workspaceId, ownerId);
   const plan = await wholePackagePlan(pkg, () => true, ownerId, {
     forAdmin: [
       ...(await waitsForAdmin(ownerId, pkg, workspaceId)),
@@ -246,7 +246,7 @@ async function writeAsOwner(input: {
       ownerId
     );
     // Theirs alone: the owner's own lines are not answered here.
-    const { shared, asks } = await ownItems(items, workspaceId);
+    const { shared, asks } = await ownItems(items, workspaceId, ownerId);
     const shown = asks.filter((a) => answer.choices?.includes(a.id));
     const ticked = new Set(answer.ticked);
     // One that cannot be opened is named and left; the rest goes on.
@@ -360,7 +360,7 @@ async function applyOwnUnderLock(
       workspaceId,
       userId
     );
-    const own = await ownItems(items, workspaceId);
+    const own = await ownItems(items, workspaceId, userId);
     return {
       own,
       space: { workspaceId, packageSlug: pkg.slug, items: own.items },

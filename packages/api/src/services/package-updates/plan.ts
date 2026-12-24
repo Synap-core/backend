@@ -389,7 +389,9 @@ async function spaceChanges(
         : readSpaceTemplateItems(p.slug, ws.id, readerId ?? ws.ownerId).then(
             async ({ items }) =>
               itemChoices(
-                forAdmin ? (await ownItems(items, ws.id)).items : items
+                forAdmin
+                  ? (await ownItems(items, ws.id, readerId ?? ws.ownerId)).items
+                  : items
               )
           )
     ).catch((err: unknown) => {

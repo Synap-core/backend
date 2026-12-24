@@ -341,6 +341,73 @@ describe('the tick "can be used in every space"', () => {
     expect(await refused()).toContain("another person's own skill");
   });
 
+  it.each([
+    ["every space", { scope: "pod" }],
+    ["everyone in its space", { scope: "workspace" }],
+    ["more agents", { agentTypes: null }],
+  ])(
+    "a person's own skill is opened further only by them: %s",
+    async (_what, says) => {
+      h.more = { skills: [{ name: "send_mail", ...says }] };
+      await q(
+        `update skills set scope = 'user', user_id = $1, agent_types = '["writer"]'::jsonb where id = $2`,
+        [BOB, SEND]
+      );
+      const row = () =>
+        q(`select scope, agent_types, workspace_id from skills where id = $1`, [
+          SEND,
+        ]);
+      const before = await row();
+      const [line] = (await getPackageUpdatePlan("mail")).choices!.filter(
+        (c) =>
+          "scope" in says ? c.id.includes(":scope:") : c.id.includes(":agents:")
+      );
+      await expect(update([line!.id])).rejects.toThrow(
+        /another person's own skill/
+      );
+      expect(h.reconciled).toBe(0);
+      expect(await row()).toEqual(before);
+      if ("scope" in says && says.scope === "pod") return;
+      // Their own tick does it.
+      await update([line!.id], BOB);
+      expect(await row()).not.toEqual(before);
+    }
+  );
+
+  it.each([
+    ["a tool", { tools: [{ name: "calendar" }] }],
+    [
+      "a tool by its key",
+      { tools: [{ name: "agenda", credentialRef: "nango://calendar" }] },
+    ],
+    [
+      "a skill",
+      { skills: [{ name: "send_mail", scope: "pod" }, { name: "calendar" }] },
+    ],
+    ["a tool server", { mcpServers: [{ slug: "calendar" }] }],
+  ])(
+    "the new version brings %s every space already has another of: refused before it is written, and fine unticked",
+    async (_what, more) => {
+      h.more = more;
+      await q(
+        `insert into tools (id, name, kind, executor, created_by, approved, credential_ref, config) values ($1,'calendar','external','is-agent',$2,true,'nango://calendar','{}'::jsonb)`,
+        [randomUUID(), ANN]
+      );
+      await q(
+        `insert into skills (id, name, kind, scope, user_id, approved, status, provider_spec, metadata) values ($1,'calendar','declarative','pod',$2,true,'active','{}'::jsonb,'{}'::jsonb)`,
+        [randomUUID(), ANN]
+      );
+      await q(
+        `insert into mcp_servers (id, slug, name, transport, metadata) values ($1,'calendar','calendar','http','{}'::jsonb)`,
+        [randomUUID()]
+      );
+      expect(await refused()).toContain('This update brings "calendar"');
+      await update([]);
+      expect(h.reconciled).toBe(1);
+      expect(await homes()).toEqual(ALL(HOME));
+    }
+  );
+
   it("a tool of that name is in every space already: said, and nothing moves", async () => {
     await q(
       `insert into tools (id, name, kind, executor, created_by, approved, config) values ($1,'mail','external','is-agent',$2,true,'{}'::jsonb)`,
