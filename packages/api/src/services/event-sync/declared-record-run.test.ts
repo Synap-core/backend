@@ -394,12 +394,15 @@ function scriptPages() {
 function sqlParams(value: unknown): string[] {
   const chunks = (value as { queryChunks?: unknown[] } | undefined)
     ?.queryChunks;
+  // A value interpolated into `sql` is kept raw (a string) or as a `Param`.
   return (chunks ?? []).flatMap((c) =>
-    c &&
-    typeof c === "object" &&
-    typeof (c as { value?: unknown }).value === "string"
-      ? [(c as { value: string }).value]
-      : []
+    typeof c === "string"
+      ? [c]
+      : c &&
+          typeof c === "object" &&
+          typeof (c as { value?: unknown }).value === "string"
+        ? [(c as { value: string }).value]
+        : []
   );
 }
 
@@ -568,6 +571,7 @@ describe("steady run under an auto rule", () => {
   it("a second run names the same records by the same identities: the upsert finds them, nothing is made twice", async () => {
     await runConnectionSync({ provider: PROVIDER });
     const first = upserts().map((u) => u.externalId);
+    expect(first).toEqual(["playlist:p1", "playlist:p3"]);
     h.upsert.mockClear();
     h.owe.mockClear();
     h.dbUpdate.mockClear();
@@ -582,8 +586,15 @@ describe("steady run under an auto rule", () => {
     );
     h.storedProps = { description: "Soft start" };
     h.storedTitle = "Morning";
+    h.storedUpdatedAt = new Date("2026-09-01T00:00:00.000Z");
+    h.storedLink = {
+      id: "link-1",
+      syncHash: null,
+      lastSyncedAt: new Date("2026-09-09T00:00:00.000Z"),
+    };
     await runConnectionSync({ provider: PROVIDER });
-    expect(upserts().map((u) => u.externalId)).toEqual(first);
+    // The same record by the same identity as the first run named it.
+    expect(upserts().map((u) => u.externalId)).toEqual([first[0]]);
     // Exact re-read: no refresh written, no fact owed.
     expect(h.dbUpdate).not.toHaveBeenCalled();
     expect(
@@ -602,9 +613,16 @@ describe("steady run under an auto rule", () => {
       })
     );
     one();
-    // The stored record holds yesterday's description.
+    // The stored record holds yesterday's description, untouched since the
+    // source last synced it.
     h.storedProps = { description: "Old words" };
     h.storedTitle = "Morning";
+    h.storedUpdatedAt = new Date("2026-09-01T00:00:00.000Z");
+    h.storedLink = {
+      id: "link-1",
+      syncHash: null,
+      lastSyncedAt: new Date("2026-09-09T00:00:00.000Z"),
+    };
     await runConnectionSync({ provider: PROVIDER });
     expect(h.dbUpdate).toHaveBeenCalled();
     expect(

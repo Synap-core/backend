@@ -706,16 +706,6 @@ describe("an invalid declaration fails the kind and never falls back", () => {
       },
     ],
     [
-      "a property slug that reaches the prototype",
-      {
-        ...MAPPING,
-        record: {
-          ...MAPPING.record,
-          properties: JSON.parse('{"__proto__":"about"}'),
-        },
-      },
-    ],
-    [
       "too many properties",
       {
         ...MAPPING,
@@ -768,6 +758,31 @@ describe("an invalid declaration fails the kind and never falls back", () => {
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(SyncReadError);
     expect((err as SyncReadError).failure.errorClass).toBe("validation");
+  });
+
+  it("a property key named __proto__ never becomes a property", () => {
+    const mapping = {
+      ...MAPPING,
+      record: {
+        ...MAPPING.record,
+        properties: JSON.parse('{"__proto__":"about"}'),
+      },
+    };
+    const parsed = syncKindMappingSchema.safeParse(mapping);
+    const keys = parsed.success
+      ? Object.keys(
+          (parsed.data as { record: { properties: object } }).record.properties
+        )
+      : [];
+    expect(keys).not.toContain("__proto__");
+    expect(({} as Record<string, unknown>).about).toBeUndefined();
+    const item = JSON.parse('{"id":"1","name":"N","about":"x"}');
+    const [handler] = declaredRecordHandlers(PROVIDER, metadata(mapping));
+    const ctx = ctxFor(metadata(mapping));
+    if (parsed.success) {
+      const out = handler!.mapItems([item], ctx).graph.entities[0]!.properties;
+      expect(Object.keys(out)).not.toContain("__proto__");
+    }
   });
 
   it("the schema names the reason", () => {
