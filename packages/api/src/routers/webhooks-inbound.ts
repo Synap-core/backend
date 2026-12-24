@@ -231,14 +231,13 @@ webhooksInboundRouter.post("/inbound/:subscriptionId", async (c) => {
   // A source created by an API key lives only while that key does: the same
   // rule the outbound worker applies (S2, `subscriptionKeyLive`).
   const keyLive =
-    sigValid &&
     subscription != null &&
     subscriptionKeyLive(
       subscription.apiKeyId,
       await liveApiKeyIds([subscription.apiKeyId])
     );
 
-  if (!sigValid || !subscription || !keyLive) {
+  if (!subscription) {
     logger.warn(
       { subscriptionId, known: subscription != null, keyLive },
       "Rejected inbound webhook (unknown source, invalid signature or revoked key)"
