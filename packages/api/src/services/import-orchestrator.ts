@@ -62,6 +62,7 @@ import {
   settleReimportRelations,
   matchedNoteIds,
   settleAgainstPod,
+  mentionExisting,
   stampImportSourceDocuments,
   type KeyedImportFile,
   type KnownImportedItem,
@@ -170,6 +171,17 @@ interface SupersededPending {
   notWithdrawn: Array<{ proposalId: string; reason: string }>;
 }
 
+/** A vault (markdown) import: it has projects and views of its own. */
+const isVaultSource = (source: string): boolean =>
+  source === "markdown" || source === "obsidian";
+
+/** The source its records carry and its lists filter on, else null. */
+const vaultSourceKey = (input: {
+  source: string;
+  sourceRootId?: string;
+}): string | null =>
+  isVaultSource(input.source) ? (input.sourceRootId ?? null) : null;
+
 /**
  * Who each row of a run IS (`planImportIdentities`), plus what the folder
  * notes and the quality report need from it: the row each folded row became,
@@ -187,7 +199,9 @@ async function planRunIdentities(
   operations: CompositeProposalOperation[],
   sourceByRef: ReadonlyMap<string, string>,
   /** The run's file hashes, when it names a source root (a moved file). */
-  fileHashByPath: ReadonlyMap<string, string> | undefined
+  fileHashByPath: ReadonlyMap<string, string> | undefined,
+  /** A vault run's source, when it names one (`vaultSourceKey`). */
+  sourceKey: string | null
 ) {
   const lookup = await lookupImportIdentityCandidates(ctx, operations);
   const plan = planImportIdentities({
@@ -196,6 +210,7 @@ async function planRunIdentities(
     // from different files are two things, never folded by name (rule 4).
     sourceByRef,
     fileHashByPath,
+    ...(sourceKey ? { sourceKey } : {}),
     ...lookup,
   });
   const keptRefs = new Set(
@@ -298,18 +313,16 @@ async function settleAgainstMatchedRecords(
   stats: { drawnBeforeLinked?: number; existingEdgesSkipped?: number };
 }> {
   const entityIds = matchedNoteIds(operations, new Set(noteRefs));
-  if (entityIds.length === 0) return { operations, stats: {} };
-  const settled = settleAgainstPod(
-    operations,
-    await readMatchedRecordEdges({ userId, entityIds }),
-    variantTitleKey
-  );
+  if (entityIds.length === 0)
+    return { operations: mentionExisting(operations), stats: {} };
+  const pod = await readMatchedRecordEdges({ userId, entityIds });
+  const settled = settleAgainstPod(operations, pod, variantTitleKey);
   for (const ref of settled.linkedRefs) {
     delete made.changedBy?.[ref];
     delete made.identityResolutionByRef[ref];
   }
   return {
-    operations: settled.operations,
+    operations: mentionExisting(settled.operations, pod.edges),
     stats: {
       ...(settled.linkedRefs.size > 0
         ? { drawnBeforeLinked: settled.linkedRefs.size }
@@ -814,7 +827,7 @@ export class ImportOrchestrator {
     dispositions: Record<string, ProposalItemDisposition>;
   }> {
     const none = { operations: ops, structure: null, dispositions: {} };
-    if (args.source !== "markdown" && args.source !== "obsidian") return none;
+    if (!isVaultSource(args.source)) return none;
     if (!ops.some((o) => o.op === "create_entity")) return none;
     const context = await readVaultStructureContext({
       userId: args.userId,
@@ -1162,7 +1175,8 @@ export class ImportOrchestrator {
                 it.sourceFile ? [[`src${i}`, it.sourceFile] as const] : []
               )
             ),
-            root ? fileHashesOf(input.items) : undefined
+            root ? fileHashesOf(input.items) : undefined,
+            vaultSourceKey(input)
           );
           identities = summarizeIdentities(ids.plan);
           proposedIdentityResolutionByRef = ids.plan.identityResolutionByRef;
@@ -1275,7 +1289,8 @@ export class ImportOrchestrator {
         this.ctx,
         graphOps,
         fileByRef,
-        root ? fileHashesOf(input.items) : undefined
+        root ? fileHashesOf(input.items) : undefined,
+        vaultSourceKey(input)
       );
       const { plan: identityPlan, foldedInto } = runIds;
       identities = summarizeIdentities(identityPlan);
@@ -2529,7 +2544,8 @@ export class ImportOrchestrator {
             : []
         )
       ),
-      root ? fileHashesOf(input.items) : undefined
+      root ? fileHashesOf(input.items) : undefined,
+      vaultSourceKey(input)
     );
     const baseIdentities = summarizeIdentities(ids.plan);
     const proposedIdentityResolutionByRef = ids.plan.identityResolutionByRef;

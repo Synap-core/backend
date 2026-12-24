@@ -43,8 +43,8 @@ export function ConnectionCard({
       className="flex w-44 shrink-0 flex-col items-start gap-1.5 rounded-lg border border-divider p-3 text-left hover:bg-foreground/5"
     >
       <ServiceMark service={connection.provider} size={24} decorative />
-      <span className="break-all text-[13px] font-medium">{label}</span>
-      <span className="text-[12px] text-foreground/65">
+      <span className="break-all type-caption font-medium">{label}</span>
+      <span className="type-meta text-foreground/65">
         {t(`kind.${connection.kind}`)}
       </span>
       <StatusPill

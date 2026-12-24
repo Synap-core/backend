@@ -24,6 +24,8 @@ export interface DoorContext {
   rowKey: string;
   /** The row's own `target`. */
   target?: { kind: string; id: string; view?: string } | null;
+  /** The row's own `link`: a page of the pod, for a row about no object. */
+  link?: string | null;
   sessionId?: string | null;
   /** `invite:accept`: the invite's token. */
   inviteToken?: string | null;
@@ -73,6 +75,8 @@ const DOOR_ROUTES: Record<NeedsYouDoor, (c: DoorContext) => string | null> = {
   "goals:convert": (c) =>
     (c.entityId && objectPage("entity", c.entityId)) || navHref("entities"),
   "target:open": targetPage,
+  // The pod sends only its own `/open/…` pages (`podLinkOf`).
+  "link:open": (c) => c.link ?? reviewRow(c),
   // The decision's own page, where Accept is.
   "decision:accept": targetPage,
   "pod-admin:health": () => navHref("health"),

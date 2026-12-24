@@ -40,10 +40,19 @@ import { keepGivenOnTheMove } from "./automations-given.js";
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Reader = typeof db | Tx;
 
+/** What the page branches on (`package-updates/refusals.ts`). */
+const CANNOT_OPEN = "CANNOT_OPEN";
+const whyNot = () =>
+  Object.assign(new Error(CANNOT_OPEN), { reasonCode: CANNOT_OPEN });
+
+/** Refused whatever this person does: no box offers it (`askedOf`). */
+export class SkillStaysError extends TRPCError {}
+
 const cannot = (name: string, why: string) =>
   new TRPCError({
     code: "CONFLICT",
     message: `"${name}" can't be opened to every space: ${why}.`,
+    cause: whyNot(),
   });
 
 interface Opening {
@@ -78,7 +87,8 @@ async function planOpening(
   if (!skill)
     throw new TRPCError({ code: "NOT_FOUND", message: "Skill not found" });
   if (skill.scope === "user" && skill.ownerId !== input.userId)
-    throw new TRPCError({
+    throw new SkillStaysError({
+      cause: whyNot(),
       code: "FORBIDDEN",
       message: `"${skill.name}" is another person's own skill: only they can open it to every space.`,
     });
@@ -140,10 +150,11 @@ async function planOpening(
     inASpace.length > 0 &&
     parts.some((p) => p.type === "playbook" || p.type === "automation")
   )
-    throw cannot(
-      skill.name,
-      "its capability also set up playbooks or automations, which belong to one space"
-    );
+    throw new SkillStaysError({
+      cause: whyNot(),
+      code: "CONFLICT",
+      message: `"${skill.name}" can't be opened to every space: its capability also set up playbooks or automations, which belong to one space.`,
+    });
 
   const required = (
     await reader
@@ -224,7 +235,8 @@ async function planOpening(
       (await getWorkspaceMembership(reader, home, input.userId))?.role !==
       "owner"
     )
-      throw new TRPCError({
+      throw new SkillStaysError({
+        cause: whyNot(),
         code: "FORBIDDEN",
         message: `"${skill.name}" belongs to a space you don't own: only its owner can open it to every space.`,
       });

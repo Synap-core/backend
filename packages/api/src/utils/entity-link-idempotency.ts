@@ -71,7 +71,11 @@ export interface EntityLinkIdempotency {
     provider: string,
     externalId: string,
     /** Source-app url + producing connection (secrets row id) for a mirrored record. */
-    link?: { url?: string | null; connectionId?: string | null }
+    link?: {
+      url?: string | null;
+      connectionId?: string | null;
+      syncHash?: string | null;
+    }
   ) => Promise<void>;
   /**
    * Relation-retry idempotency: entities are keyed via external-links, but
@@ -231,6 +235,7 @@ export function makeExternalLinkIdempotency(
       // produced it; an op-keyed idempotency key carries neither (sentinel).
       const linkFields = {
         ...(link?.url ? { url: link.url } : {}),
+        ...(link?.syncHash ? { syncHash: link.syncHash } : {}),
         nangoConnectionId: link?.connectionId ?? DIRECT_IMPORT_CONNECTION_ID,
       };
       await database

@@ -64,6 +64,7 @@ import {
   reviewRows,
   rowOpenHref,
   type ProposalFacts,
+  type ReviewRow,
 } from "../../(admin)/review/_lib/review-rows";
 import { kindIcon, kindLabel } from "../object/kind-icon";
 import { IdentityMark } from "../identity-mark/identity-mark";
@@ -334,9 +335,60 @@ function NoProjectYet() {
 
 // ─── 3a. Needs you ──────────────────────────────────────────────────────────
 
-function NeedsYouSection() {
+/** One thing that waits for the person, as a door: Home's row, an admin's or a member's. */
+export function NeedsYouRow({ row }: { row: ReviewRow }) {
   const t = useT(PROJECTS_HOME_CATALOGS);
   const locale = useConsoleLocale();
+  const Icon = kindIcon(row.nounKind);
+  return (
+    <li>
+      {/* Review's door (`rowOpenHref`): a request opens on its
+                    object, the change drawn there; its kind is the row's
+                    mark, as in Review (review 0d30741a). */}
+      <Link
+        href={rowOpenHref(row)}
+        prefetch={false}
+        className="flex min-h-14 items-center gap-3 px-4 py-2.5 transition-colors hover:bg-foreground/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40"
+      >
+        <span
+          data-row-kind={row.nounKind}
+          role="img"
+          aria-label={kindLabel(row.nounKind)}
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-content3 text-foreground/70"
+        >
+          <Icon aria-hidden className="h-3.5 w-3.5" />
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-[13px] font-medium text-foreground">
+            {row.title}
+          </span>
+          {(row.where || row.who) && (
+            <span className="truncate text-[12px] text-foreground/65">
+              {row.where && row.who
+                ? t("needs.where", {
+                    where: row.where,
+                    who: row.who,
+                  })
+                : (row.where ?? row.who)}
+            </span>
+          )}
+        </span>
+        {row.occurredAt && (
+          <span className="shrink-0 text-[12px] tabular-nums text-foreground/65">
+            {formatRelative(row.occurredAt, Date.now(), { locale })}
+          </span>
+        )}
+        <ChevronRight
+          className="h-3.5 w-3.5 shrink-0 text-foreground/45"
+          aria-hidden
+        />
+      </Link>
+    </li>
+  );
+}
+
+function NeedsYouSection() {
+  const t = useT(PROJECTS_HOME_CATALOGS);
   // Review's population and order, the first rows only.
   const signals = trpc.signals.list.useQuery(
     { lens: "needs-you", limit: HOME_REQUESTS_CAP },
@@ -369,54 +421,9 @@ function NeedsYouSection() {
           </p>
         ) : (
           <ul className="divide-y divide-foreground/[0.05]">
-            {rows.map((row) => {
-              const Icon = kindIcon(row.nounKind);
-              return (
-                <li key={row.key}>
-                  {/* Review's door (`rowOpenHref`): a request opens on its
-                    object, the change drawn there; its kind is the row's
-                    mark, as in Review (review 0d30741a). */}
-                  <Link
-                    href={rowOpenHref(row)}
-                    prefetch={false}
-                    className="flex min-h-14 items-center gap-3 px-4 py-2.5 transition-colors hover:bg-foreground/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40"
-                  >
-                    <span
-                      data-row-kind={row.nounKind}
-                      role="img"
-                      aria-label={kindLabel(row.nounKind)}
-                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-content3 text-foreground/70"
-                    >
-                      <Icon aria-hidden className="h-3.5 w-3.5" />
-                    </span>
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate text-[13px] font-medium text-foreground">
-                        {row.title}
-                      </span>
-                      {(row.where || row.who) && (
-                        <span className="truncate text-[12px] text-foreground/65">
-                          {row.where && row.who
-                            ? t("needs.where", {
-                                where: row.where,
-                                who: row.who,
-                              })
-                            : (row.where ?? row.who)}
-                        </span>
-                      )}
-                    </span>
-                    {row.occurredAt && (
-                      <span className="shrink-0 text-[12px] tabular-nums text-foreground/65">
-                        {formatRelative(row.occurredAt, Date.now(), { locale })}
-                      </span>
-                    )}
-                    <ChevronRight
-                      className="h-3.5 w-3.5 shrink-0 text-foreground/45"
-                      aria-hidden
-                    />
-                  </Link>
-                </li>
-              );
-            })}
+            {rows.map((row) => (
+              <NeedsYouRow key={row.key} row={row} />
+            ))}
           </ul>
         )}
       </div>
