@@ -406,6 +406,7 @@ export {
   upsertPack,
   removePack,
   withPack,
+  firstInstallMark,
   isPackOff,
   LAYER_TWO_FAILED_STEP,
   TEMPLATE_STATE_MIRROR_KEYS,
