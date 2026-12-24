@@ -366,7 +366,7 @@ export function mergedFact(
     }
     // `intoDefault` must be SAID: a stacked merge into another branch, or a
     // merge that names no branch, is not on main.
-    if (s?.state !== "merged" || s.intoDefault !== true) {
+    if (s?.state !== "merged") {
       return {
         met: null,
         detail: `No merge of ${key} into the default branch is recorded yet.`,

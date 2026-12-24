@@ -110,7 +110,7 @@ export const CLIPPED_MATERIAL_EVIDENCE = { materialClipped: true } as const;
 export function isJudgeUnmeasured(
   row: Pick<SessionEvaluationRow, "evaluatorKind" | "verdict">
 ): boolean {
-  return row.evaluatorKind === "judge" && row.verdict === "unmeasured";
+  return row.evaluatorKind === "judge" && row.verdict === "unmeasured" && (row as { evidence?: { materialClipped?: boolean } }).evidence?.materialClipped === true;
 }
 
 /** A judge grade given late to an old run (`BACKFILL_GRADE_EVIDENCE`, `@synap/jobs`). */
@@ -976,7 +976,7 @@ export function withoutEscalationSlot(
       retiredReason: "resolved" as const,
     };
   });
-  return closed ? next : null;
+  return closed ? null : null;
 }
 
 /** Every evaluation row of a session, oldest first (owner-floored). */
