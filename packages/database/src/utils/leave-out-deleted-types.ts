@@ -39,6 +39,7 @@ type Db = ConstructorParameters<typeof ProfileRepository>[0];
 /** What a door hands on, for the layer that comes after the types. */
 export interface LeftOutItems {
   types: string[];
+  known: string[];
   keys: string[];
 }
 
@@ -49,6 +50,8 @@ export interface LeftOutOfInstall<
   definition: T;
   /** The types, by slug. Empty: nothing is left out. */
   types: ReadonlySet<string>;
+  /** Those of them this person may be told of. */
+  known: ReadonlySet<string>;
   /** One line per type, for the person who installs. */
   lines: string[];
   /** What the record lists as unsure. */
@@ -153,34 +156,46 @@ const deletedByAPerson = async (db: Db, slug: string, workspaceId: string) =>
     (p) => readProfileRetirement(p)?.reason === DELETED_BY_A_PERSON
   );
 
-/** May this person be asked whether a deleted type should come back? */
-export async function mayAskForDeletedType(
+/**
+ * The deleted type a yes of this person would bring back. Of two of one name,
+ * the one they could see; none when they saw neither.
+ */
+export async function restorableType(
   db: Db,
   slug: string,
   workspaceId: string,
   userId: string
-): Promise<boolean> {
+): Promise<string | null> {
   for (const type of await deletedByAPerson(db, slug, workspaceId))
-    if (await knew(db, type, userId)) return true;
-  return false;
+    if (await knew(db, type, userId)) return type.id;
+  return null;
 }
 
-/** Bring a deleted type back, for the spaces that used it and no other. */
+/** Bring it back, for the spaces that used it and no other. */
 export async function restoreDeletedType(
   db: Db,
   slug: string,
-  workspaceId: string
+  workspaceId: string,
+  userId: string
 ): Promise<void> {
-  const [type] = await deletedByAPerson(db, slug, workspaceId);
-  if (type) await new ProfileRepository(db).reactivate(type.id);
+  const id = await restorableType(db, slug, workspaceId, userId);
+  if (id) await new ProfileRepository(db).reactivate(id);
 }
 
-export async function leaveOutDeletedTypes<T extends WorkspaceDefinitionInput>(
+interface DeletedTypesAsked<T extends WorkspaceDefinitionInput> {
+  definition: T;
+  workspaceId: string;
+  /** Who reads what comes of it. */
+  userId: string;
+}
+
+/** The types of a template that are deleted here, and which of them are news. */
+async function deletedTypesIn(
   db: Db,
-  input: { definition: T; workspaceId: string; userId: string }
-): Promise<LeftOutOfInstall<T>> {
+  input: DeletedTypesAsked<WorkspaceDefinitionInput>
+): Promise<{ types: Set<string>; unknown: Set<string> }> {
   const { definition, workspaceId, userId } = input;
-  const nothing = { definition, types: new Set<string>(), lines: [], keys: [] };
+  const nothing = { types: new Set<string>(), unknown: new Set<string>() };
   const declared = new Map(
     (definition.profiles ?? []).map((p) => [p.slug, p] as const)
   );
@@ -215,32 +230,90 @@ export async function leaveOutDeletedTypes<T extends WorkspaceDefinitionInput>(
     });
     if (conflict?.retired) types.add(slug);
   }
-  if (types.size === 0) return nothing;
+  const unknown = new Set(types);
+  for (const type of deleted)
+    if (unknown.has(type.slug) && (await knew(db, type, userId)))
+      unknown.delete(type.slug);
+  return { types, unknown };
+}
 
+/** One they could never see: that it was here is not theirs to learn. */
+const unknownLines = (unknown: ReadonlySet<string>): string[] =>
+  unknown.size === 0
+    ? []
+    : [
+        `${unknown.size === 1 ? "a type" : `${unknown.size} types`} this pod does not offer here`,
+      ];
+
+const keysOf = (types: ReadonlySet<string>, uses: { keys: string[] }) => [
+  ...[...types].map((s) => templateItemKey.kind(s)),
+  ...uses.keys,
+];
+
+export async function leaveOutDeletedTypes<T extends WorkspaceDefinitionInput>(
+  db: Db,
+  input: DeletedTypesAsked<T>
+): Promise<LeftOutOfInstall<T>> {
+  const { definition } = input;
+  const { types, unknown } = await deletedTypesIn(db, input);
+  const known = new Set([...types].filter((slug) => !unknown.has(slug)));
+  if (types.size === 0)
+    return { definition, types, known, lines: [], keys: [] };
   const uses = usesOfTypes(definition, types);
-  const lines: string[] = [];
-  let unseen = 0;
-  for (const slug of types) {
-    const known = await Promise.all(
-      deleted.filter((p) => p.slug === slug).map((p) => knew(db, p, userId))
-    );
-    if (known.some(Boolean)) {
-      const names = uses.namesOf(slug);
-      lines.push(
-        `"${templateKindName(definition, slug)}"${names.length ? ` and what uses it (${names.join(", ")})` : ""}: it was removed on this pod`
-      );
-    } else unseen++;
-  }
-  // One they could never see: that it was here is not theirs to learn.
-  if (unseen > 0)
-    lines.push(
-      `${unseen === 1 ? "a type" : `${unseen} types`} this pod does not offer here`
-    );
   return {
-    definition: uses.without,
+    definition: withoutPointersTo(uses.without, unknown),
     types,
-    lines,
-    keys: [...[...types].map((s) => templateItemKey.kind(s)), ...uses.keys],
+    known,
+    lines: [
+      ...[...known].map((slug) => {
+        const names = uses.namesOf(slug);
+        return `"${templateKindName(definition, slug)}"${names.length ? ` and what uses it (${names.join(", ")})` : ""}: it was removed on this pod`;
+      }),
+      ...unknownLines(unknown),
+    ],
+    keys: keysOf(types, uses),
+  };
+}
+
+/**
+ * For a pass over an existing space: the template without the deleted types
+ * its reader could never see, so that nothing the pass answers names one.
+ */
+export async function leaveOutUnknownTypes<T extends WorkspaceDefinitionInput>(
+  db: Db,
+  input: DeletedTypesAsked<T>
+): Promise<Pick<LeftOutOfInstall<T>, "definition" | "lines" | "keys">> {
+  const { definition } = input;
+  const { unknown } = await deletedTypesIn(db, input);
+  if (unknown.size === 0) return { definition, lines: [], keys: [] };
+  const uses = usesOfTypes(definition, unknown);
+  return {
+    definition: withoutPointersTo(uses.without, unknown),
+    lines: unknownLines(unknown),
+    keys: keysOf(unknown, uses),
+  };
+}
+
+/** The fields that stay, without the type they would point to. */
+function withoutPointersTo<T extends WorkspaceDefinitionInput>(
+  definition: T,
+  types: ReadonlySet<string>
+): T {
+  if (types.size === 0) return definition;
+  return {
+    ...definition,
+    profiles: definition.profiles?.map((p) => ({
+      ...p,
+      ...(p.properties
+        ? {
+            properties: p.properties.map((f) =>
+              f.targetProfileSlug && types.has(f.targetProfileSlug)
+                ? { ...f, targetProfileSlug: undefined }
+                : f
+            ),
+          }
+        : {}),
+    })),
   };
 }
 
@@ -394,7 +467,13 @@ export const leftOutItems = (
   leftOut: LeftOutOfInstall | undefined
 ): { leftOut?: LeftOutItems } =>
   leftOut?.types.size
-    ? { leftOut: { types: [...leftOut.types], keys: leftOut.keys } }
+    ? {
+        leftOut: {
+          types: [...leftOut.types],
+          known: [...leftOut.known],
+          keys: leftOut.keys,
+        },
+      }
     : {};
 
 /** After a first install over an existing space: said, and on its record. */

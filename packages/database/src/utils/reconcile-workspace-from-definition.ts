@@ -103,14 +103,12 @@ import {
 } from "../repositories/profile-repository.js";
 import { ProfileScope, type Profile } from "../schema/profiles.js";
 import {
-  mayAskForDeletedType,
+  leaveOutUnknownTypes,
+  restorableType,
   restoreDeletedType,
   usesOfTypes,
 } from "./leave-out-deleted-types.js";
-import {
-  resolveProfileForApply,
-  type ProfileRetirement,
-} from "./resolve-profile-for-apply.js";
+import { resolveProfileForApply } from "./resolve-profile-for-apply.js";
 import { ownerAndActor } from "./owner-person.js";
 import { normalizeProfileScope } from "./normalize-profile-scope.js";
 import {
@@ -429,8 +427,6 @@ export interface ReconcileReport {
       slug: string;
       existingKind: string;
       declaredKind: string;
-      /** Not a clash: the type was deleted or retired on the pod. */
-      retired?: ProfileRetirement;
     }>;
     /**
      * Declared `scope`/`entityScope` on a REUSED slug diverged from the live
@@ -1276,7 +1272,7 @@ async function recordInstalled(
 export async function reconcileWorkspaceFromDefinition(
   opts: ReconcileOptions
 ): Promise<ReconcileReport> {
-  const { workspaceId, userId, definition } = opts;
+  const { workspaceId, userId } = opts;
   const dryRun = !!opts.dryRun;
 
   const dbConn = await getDb();
@@ -1296,6 +1292,14 @@ export async function reconcileWorkspaceFromDefinition(
       `reconcileWorkspaceFromDefinition: workspace ${workspaceId} not found`
     );
   }
+
+  // Before anything is read: what the reader may not know is not in the pass.
+  const unknown = await leaveOutUnknownTypes(dbConn, {
+    definition: opts.definition,
+    workspaceId,
+    userId: opts.reader ?? userId,
+  });
+  const { definition } = unknown;
 
   const normalizedViews = (definition.views ?? [])
     .map((v) => ({ ...v, name: v.name ?? v.displayName ?? "" }))
@@ -1356,7 +1360,7 @@ export async function reconcileWorkspaceFromDefinition(
     },
     waiting: [],
     alsoChanged: [],
-    notAdded: [],
+    notAdded: [...unknown.lines],
     relationDefs: { created: [], skipped: [] },
   };
 
@@ -1789,7 +1793,7 @@ export async function reconcileWorkspaceFromDefinition(
     // A pass within one space (`withinSpace`) must never do this: other
     // spaces use the type, so add `&& !opts.withinSpace` here with that option.
     if (!dryRun && accepted && bringBackKey(kindKey) in (record?.given ?? {}))
-      await restoreDeletedType(dbConn, profile.slug, workspaceId);
+      await restoreDeletedType(dbConn, profile.slug, workspaceId, userId);
     // Read first: a row somebody deleted here is not revived unasked.
     let resolution = await resolveProfileForApply(profileRepo, {
       ...lookup,
@@ -1821,7 +1825,7 @@ export async function reconcileWorkspaceFromDefinition(
       // Left out of the install because it was deleted: they may want it now.
       if (
         record?.unsure.includes(kindKey) &&
-        (await mayAskForDeletedType(
+        (await restorableType(
           dbConn,
           profile.slug,
           workspaceId,
@@ -3950,6 +3954,7 @@ export async function reconcileWorkspaceFromDefinition(
             ([key]) => !key.startsWith("seed:")
           )
         ),
+        passedOver: [...report.items.passedOver, ...unknown.keys],
       },
       install: accepted === "install",
     });

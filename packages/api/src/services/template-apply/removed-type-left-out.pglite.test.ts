@@ -95,13 +95,18 @@ vi.mock("@synap/jobs", async (importOriginal) => ({
   getBoss: () => ({ send: async () => undefined }),
 }));
 
-import { ProfileRepository, readTemplateState } from "@synap/database";
+import {
+  ProfileRepository,
+  readTemplateState,
+  restoreDeletedType,
+} from "@synap/database";
 import {
   linksUniqueEdgeDdl,
   pgliteAllTablesDdl,
 } from "../../__tests__/pglite-ddl.js";
 import { buildProposalChanges } from "../../routers/proposals/changes.js";
 import { admitTemplateApply, proposeTemplateApply } from "./propose.js";
+import { previewSpaceTemplateUpdate } from "../package-updates/space-update-preview.js";
 import { applyTemplate } from "./index.js";
 import {
   applyItemChoices,
@@ -279,6 +284,10 @@ beforeEach(async () => {
   for (const table of ["space_access", "entities", "profiles"])
     await q(`delete from ${table}`);
 });
+
+/** A build stops at its views, after its types. */
+const REFUSE_VIEWS = `create or replace function refuse() returns trigger language plpgsql as $$ begin raise exception 'refused'; end $$;
+  create trigger refuse before insert on views for each row execute function refuse()`;
 
 /** What the template would show of the type, by name. */
 const PARTS = [
@@ -501,6 +510,117 @@ describe("what a person may not know", () => {
     ).toEqual(['Type "Audience"']);
   });
 
+  it("nothing they get back names it: not the install, the page, the request, an error or the next update", async () => {
+    const id = await deletedAudience(STRANGER);
+    await usedIn(id, randomUUID());
+    // The type's name is nowhere else in the template.
+    const body = (slug: string, more: object = {}) =>
+      JSON.parse(
+        JSON.stringify({ ...clients(slug), ...more })
+          .replaceAll("lead-audience", "lead-segment")
+          .replace('"label":"Audience"', '"label":"Segment"')
+      );
+    const v2 = (slug: string) =>
+      body(slug, {
+        views: clientsPlus(slug, "New leads").views,
+        automations: [
+          ...clients(slug).automations,
+          automation("on-audience-too", "audience"),
+        ],
+      });
+    const got: Record<string, unknown> = {};
+    /** All of it but the template itself, which they brought. */
+    const says = (value: unknown) =>
+      JSON.stringify(value, (key, v) =>
+        ["definition", "resyncedDefinition", "packageDefinition"].includes(key)
+          ? undefined
+          : v
+      );
+
+    for (const onto of [undefined, await plainSpace("quiet-host")]) {
+      const slug = onto ? "quiet-pack" : "quiet";
+      const first = await install(slug, onto, body(slug));
+      const { workspaceId } = first;
+      const page = () =>
+        readTemplateItems({
+          workspaceId,
+          packageSlug: slug,
+          definition: v2(slug),
+          playbooks: [],
+          capabilities: undefined,
+          automations: v2(slug).automations,
+          rules: undefined,
+          userId: OWNER,
+        });
+      got[`${slug} install`] = first;
+      got[`${slug} page`] = await page();
+      got[`${slug} approval of the update`] = await previewSpaceTemplateUpdate({
+        userId: OWNER,
+        workspaceId,
+        slug,
+        installedVersion: "1",
+        targetVersion: "2",
+        body: v2(slug),
+      });
+      const next = await install(slug, onto, v2(slug));
+      expect(next.warning).toContain("a type this pod does not offer here");
+      got[`${slug} update`] = next;
+      got[`${slug} page after`] = await page();
+    }
+    const asked = body("quiet-asked") as never;
+    got.admission = await admitTemplateApply({ userId: OWNER, body: asked });
+    await proposeTemplateApply({
+      userId: OWNER,
+      agentUserId: OWNER,
+      body: asked,
+    });
+    expect(h.filed[0]!.data.notAdded).toEqual([
+      "a type this pod does not offer here",
+    ]);
+    got.request = h.filed[0]!.data;
+    await h.client!.exec(REFUSE_VIEWS);
+    try {
+      got.error = await install(
+        "quiet-error",
+        undefined,
+        body("quiet-error")
+      ).then(
+        () => "it installed",
+        (e: Error) => e.message.split("\n")[0]
+      );
+    } finally {
+      await h.client!.exec(`drop trigger refuse on views`);
+    }
+    expect(got.error).toContain("at step 'views[Leads]'");
+
+    expect(got["quiet approval of the update"]).not.toHaveProperty("unread");
+    for (const [what, value] of Object.entries(got))
+      expect(says(value), what).not.toMatch(/audience/i);
+  });
+
+  it("of two deleted types of one name, a yes restores the one they saw", async () => {
+    const { workspaceId } = await install("two-names");
+    const theirs = (await audiences())[0]!.id;
+    await new ProfileRepository(h.db as never).delete(theirs);
+    const other = randomUUID();
+    await q(
+      `insert into profiles (id, slug, display_name, scope, profile_kind, entity_scope, is_active, ui_hints, user_id, created_at)
+       values ($1, 'audience', 'Audience', 'shared', 'kind', 'pod', true, '{}'::jsonb, $2, now() - interval '1 year')`,
+      [other, STRANGER]
+    );
+    await usedIn(other, randomUUID());
+    await new ProfileRepository(h.db as never).delete(other);
+    const restore = (userId: string) =>
+      restoreDeletedType(h.db as never, "audience", workspaceId, userId);
+    const back = async () =>
+      (await audiences()).filter((a) => a.is_active).map((a) => a.id);
+
+    await restore(randomUUID());
+    expect(await back()).toEqual([]);
+    await restore(OWNER);
+    expect(await back()).toEqual([theirs]);
+  });
+
   it("one a space of theirs used is named, whoever made it", async () => {
     const id = await deletedAudience(STRANGER);
     await usedIn(id, await plainSpace("theirs-too"));
@@ -642,10 +762,7 @@ describe("the update page, after such an install", () => {
 it("a type restored while an install was half done: the next try uses it", async () => {
   const id = await deletedAudience();
   // The build stops at its views, after the types.
-  await h.client!.exec(
-    `create or replace function refuse() returns trigger language plpgsql as $$ begin raise exception 'refused'; end $$;
-     create trigger refuse before insert on views for each row execute function refuse()`
-  );
+  await h.client!.exec(REFUSE_VIEWS);
   try {
     for (const slug of ["half", "half-too"])
       await expect(install(slug)).rejects.toThrow("at step 'views[Leads]'");

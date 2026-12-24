@@ -520,6 +520,7 @@ export {
 } from "./utils/required-link-mark.js";
 export {
   leaveOutDeletedTypes,
+  restoreDeletedType,
   leftOutItems,
   sayLeftOut,
   withoutAutomationsOn,

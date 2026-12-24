@@ -22,6 +22,7 @@ import {
   db,
   eq,
   isUniqueViolation,
+  leaveOutDeletedTypes,
   readTemplateNames,
   readTemplateState,
   reconcileWorkspaceFromDefinition,
@@ -147,12 +148,12 @@ async function readLeftItems(
   const here: Record<string, string> = { ...items.held, ...items.added };
   const rowOf = new Map<string, string>();
   // One on a deleted type is asked about once the type is back.
-  const { kept } = withoutAutomationsOn(
-    body.automations ?? [],
-    new Set(
-      report.profiles?.conflicts.flatMap((c) => (c.retired ? [c.slug] : []))
-    )
-  );
+  const { types } = await leaveOutDeletedTypes(db, {
+    definition: definition as WorkspaceDefinitionInput,
+    workspaceId,
+    userId: body.userId ?? ws.ownerId,
+  });
+  const { kept } = withoutAutomationsOn(body.automations ?? [], types);
   for (const automation of kept) {
     const key = templateItemKey.automation(automation);
     const { row, verdict } = await judgeTemplateAutomation({

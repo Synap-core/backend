@@ -20,6 +20,7 @@
 import {
   db,
   layerOneUnconvergedLines,
+  leaveOutDeletedTypes,
   recordTemplateGiven,
   withoutAutomationsOn,
   type WorkspaceDefinitionInput,
@@ -390,6 +391,12 @@ export async function applyCatalogLayerTwo(input: {
   return layer2;
 }
 
+/** Between the layers only: it may hold a type the person may not know. */
+function withoutLeftOut<T extends { leftOut?: unknown }>(result: T): T {
+  const { leftOut: _internal, ...rest } = result;
+  return rest as T;
+}
+
 export async function applyTemplate(
   input: ApplyTemplateInput
 ): Promise<TemplateApplyResult> {
@@ -500,7 +507,6 @@ export async function applyTemplate(
   const deletedHere =
     layerOne?.leftOut ??
     (core.status === "composed" ? core.reconcile.leftOut : undefined);
-  const leftOutTypes = new Set(deletedHere?.types);
   const leftOutKeys = new Set(deletedHere?.keys);
   const automationsOut: string[] = [];
   const runLayerTwo = async (
@@ -508,10 +514,26 @@ export async function applyTemplate(
     posture: { agentUserId?: string }
   ) => {
     let body = asked;
+    // On an update they wait, unsaid, until the type is back.
+    const leftOutTypes =
+      outcome === "created" || deletedHere || !asked.automations?.length
+        ? new Set(deletedHere?.types)
+        : (
+            await leaveOutDeletedTypes(db, {
+              definition: layerOne?.resyncedDefinition ?? definition,
+              workspaceId,
+              userId,
+            })
+          ).types;
     if (leftOutTypes.size > 0 && asked.automations?.length) {
-      const { kept, keys, names } = withoutAutomationsOn(
-        asked.automations as Array<{ key?: string; name: string }>,
-        leftOutTypes
+      const automations = asked.automations as Array<{
+        key?: string;
+        name: string;
+      }>;
+      const { kept, keys } = withoutAutomationsOn(automations, leftOutTypes);
+      const { names } = withoutAutomationsOn(
+        automations,
+        new Set(deletedHere?.known)
       );
       body = { ...asked, automations: kept as typeof asked.automations };
       automationsOut.push(...names);
@@ -714,12 +736,14 @@ export async function applyTemplate(
     workspaceId,
     outcome,
     materializeStatus,
-    ...(layerOne ? { action: layerOne.action, layerOne } : {}),
+    ...(layerOne
+      ? { action: layerOne.action, layerOne: withoutLeftOut(layerOne) }
+      : {}),
     ...(core.status === "composed"
       ? {
           compose: {
             onto: core.composeTargetWorkspaceId,
-            report: core.reconcile,
+            report: withoutLeftOut(core.reconcile),
           },
         }
       : {}),

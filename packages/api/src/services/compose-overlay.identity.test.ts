@@ -39,6 +39,7 @@ vi.mock("@synap/database", async (importOriginal) => {
     leaveOutDeletedTypes: async (_db: unknown, i: { definition: unknown }) => ({
       definition: i.definition,
       types: new Set(),
+      known: new Set(),
       lines: [],
       keys: [],
     }),
