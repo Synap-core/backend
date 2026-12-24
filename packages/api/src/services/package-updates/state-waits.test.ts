@@ -42,7 +42,8 @@ vi.mock("./standing.js", () => ({
   listInstalledPackages: async () => h.packages,
 }));
 vi.mock("../template-apply/template-items.js", () => ({
-  templateLayersFor: async () => ({ layerOne: {} }),
+  templateLayersFor: async () => ({ layerOne: {}, layerTwo: {} }),
+  readTemplateItems: async () => ({ moves: [] }),
 }));
 vi.mock("../template-apply/base-defaults.js", () => ({
   BASE_DEFAULTS_SLUG: "synap-defaults",
