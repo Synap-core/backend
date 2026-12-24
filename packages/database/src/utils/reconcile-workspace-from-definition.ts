@@ -1924,8 +1924,12 @@ export async function reconcileWorkspaceFromDefinition(
             (isOurs ||
               (!isPath && live.workspaceId === workspaceId) ||
               // Whoever made the type, one a person cleared is not filled in,
-              // and one the field has is not replaced as it becomes the path.
-              (isPath && (here == null || !link))) &&
+              // and one the field has is not replaced as it becomes the path:
+              // asked then, and taken once they said yes.
+              (isPath &&
+                (here == null ||
+                  !link ||
+                  record?.given[startKey] === statePartValue(here)))) &&
             // A field that is no path yet, and never had a start, gets both
             // below.
             !(

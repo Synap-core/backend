@@ -996,12 +996,8 @@ describe("a pod start asks first", () => {
     // What the pass did weigh is not among them.
     expect(unsure).not.toContain(key.view("One's board"));
 
-    await answerTemplateItems(h.db, {
-      workspaceId: id,
-      packageSlug: "tpl",
-      left: report.items.left,
-      ticked: (k) => k === key.kind(two!),
-    });
+    // The app's own way to bring a deleted type back.
+    await new ProfileRepository(h.db as never).reactivate(row!.id);
     const back = await pass(id, def, { accepted: "update" });
     expect(back.views.added).toEqual([]);
     expect(back.items.left[key.view("Two's board")]?.why).toBe("unsure");
