@@ -5532,6 +5532,10 @@ export interface RequestedKindGroup {
 	/** Its kinds, each once, in the order given. */
 	kinds: string[];
 }
+declare const INBOUND_SOURCE_SERVICES: readonly [
+	"github"
+];
+export type InboundSourceService = (typeof INBOUND_SOURCE_SERVICES)[number];
 /**
  * Per-user presentation and explicit-open state for user-facing resources.
  */
@@ -14077,6 +14081,31 @@ export interface GuidelineValue {
 	text: string;
 	posture?: "auto" | "propose";
 }
+/**
+ * What a delivery of a source that belongs to a service BECAME (0577): the
+ * typed arrival a page lists. `fact` = the typed fact recorded (type, subject,
+ * a link to the thing); `not_used` = the service's map does not cover the
+ * event, kept as received ("not used yet"); `failed` = the act could not be
+ * done (`retry`: the row stays owed and the sweeper tries again, e.g. the
+ * package that declares the map is not installed yet). NULL = the source
+ * belongs to no service, or the act has not run.
+ */
+export type InboundArrival = {
+	/** True when the same fact was already recorded (another door, or a retry). */
+	duplicate?: true;
+	kind: "fact";
+	link: string | null;
+	subjectRef: string;
+	subjectType: string;
+	type: string;
+} | {
+	kind: "not_used";
+	reason: string;
+} | {
+	kind: "failed";
+	reason: string;
+	retry: boolean;
+};
 /**
  * Field errors of a refused input: dotted input path (`items.0.title`) →
  * the messages for that field; `""` is the input as a whole.
@@ -29973,6 +30002,12 @@ export interface InboundWebhookSource {
 	active: boolean;
 	createdAt: Date;
 	lastTriggeredAt: Date | null;
+	/**
+	 * The service the source belongs to (`github`): its deliveries are typed by
+	 * that service's package map and recorded as facts in the space (0577).
+	 * Null = a plain source.
+	 */
+	service: InboundSourceService | null;
 	/** The door's path, always known. */
 	inboundPath: string;
 	/** The full payload URL, or null when the pod has no `PUBLIC_URL`. */
@@ -29993,6 +30028,12 @@ export interface InboundDeliveryItem {
 	state: InboundDeliveryState;
 	attempts: number;
 	lastError: string | null;
+	/**
+	 * What it became, for a source that belongs to a service (0577): a typed
+	 * fact (type, subject, link), "not used yet", or a failure. Null = a plain
+	 * source, or the act has not run.
+	 */
+	arrival: InboundArrival | null;
 	/** When the sweeper tries again; only while `retrying`. */
 	nextTryAt: Date | null;
 }
@@ -63868,6 +63909,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					retryConfig: unknown;
 					secret: string | null;
 					secretRef: string | null;
+					service: "github" | null;
 					url: string | null;
 					userId: string;
 					workspaceId: string | null;
@@ -63877,6 +63919,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		adminCreateInboundSource: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				name: string;
+				service?: "github" | undefined;
 				workspaceId: string;
 			};
 			meta: object;
@@ -63913,6 +63956,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				retryConfig: unknown;
 				secret: string | null;
 				secretRef: string | null;
+				service: "github" | null;
 				url: string | null;
 				userId: string;
 				workspaceId: string | null;
@@ -63952,6 +63996,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				source: InboundWebhookSource;
 			};
 		}>;
+		adminSetInboundSourceService: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				id: string;
+				service: "github" | null;
+				workspaceId: string;
+			};
+			meta: object;
+			output: InboundWebhookSource;
+		}>;
 		adminToggleForWorkspace: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				active: boolean;
@@ -63971,6 +64024,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				retryConfig: unknown;
 				secret: string | null;
 				secretRef: string | null;
+				service: "github" | null;
 				url: string | null;
 				userId: string;
 				workspaceId: string | null;
@@ -63998,6 +64052,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					retryConfig: unknown;
 					secret: string | null;
 					secretRef: string | null;
+					service: "github" | null;
 					url: string | null;
 					userId: string;
 					workspaceId: string | null;
@@ -64025,6 +64080,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					retryConfig: unknown;
 					secret: string | null;
 					secretRef: string | null;
+					service: "github" | null;
 					url: string | null;
 					userId: string;
 					workspaceId: string | null;
@@ -64094,6 +64150,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				lastTriggeredAt: Date | null;
 				name: string;
 				retryConfig: unknown;
+				service: "github" | null;
 				url: string | null;
 				userId: string;
 				workspaceId: string | null;
@@ -64114,6 +64171,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				retryConfig: unknown;
 				secret: string | null;
 				secretRef: string | null;
+				service: "github" | null;
 				url: string | null;
 				userId: string;
 				workspaceId: string | null;
@@ -64137,6 +64195,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				retryConfig: unknown;
 				secret: string | null;
 				secretRef: string | null;
+				service: "github" | null;
 				url: string | null;
 				userId: string;
 				workspaceId: string | null;
@@ -64163,6 +64222,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				retryConfig: unknown;
 				secret: string | null;
 				secretRef: string | null;
+				service: "github" | null;
 				url: string | null;
 				userId: string;
 				workspaceId: string | null;
