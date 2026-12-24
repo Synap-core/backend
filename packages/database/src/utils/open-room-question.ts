@@ -52,7 +52,7 @@ export function openRoomQuestionConditions(m: MessagesTable = messages): SQL[] {
     // answer loop no longer reads a reply as its answer, and the reapers no
     // longer hold its session for it.
     drizzleSql`NOT ((${m.metadata}->${ROOM_POST_META_KEY}) ? 'closed')`,
-    drizzleSql`NOT ((${m.metadata}->${ROOM_POST_META_KEY}) ? 'state')`,
+    drizzleSql`TRUE`,
   ];
 }
 
