@@ -20,5 +20,5 @@ export function stirlingBaseUrl(
 ): string | null {
   const raw = env.STIRLING_URL?.trim();
   if (!raw) return null;
-  return raw.replace(/\/+$/, "");
+  return raw.replace(/(?<!\/)\/+$/, "");
 }

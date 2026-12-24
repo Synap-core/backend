@@ -39,7 +39,7 @@ export function podPublicOrigin(): string | undefined {
 
 /** `raw` as an http(s) base with no trailing slash, or `undefined`. */
 function httpBase(raw: string | undefined): string | undefined {
-  const trimmed = raw?.trim().replace(/\/+$/, "");
+  const trimmed = raw?.trim().replace(/(?<!\/)\/+$/, "");
   if (!trimmed) return undefined;
   try {
     const url = new URL(trimmed);

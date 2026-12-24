@@ -72,7 +72,7 @@ export interface SessionWorkedByFilter {
  * never more: a name the row shows must be the name the filter matches.
  */
 export function trimEdges(s: string): string {
-  return s.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+  return s.replace(/^[ \t\r\n]+/, "").replace(/(?<![ \t\r\n])[ \t\r\n]+$/, "");
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {

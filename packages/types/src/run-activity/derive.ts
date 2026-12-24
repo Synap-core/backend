@@ -174,7 +174,7 @@ function toDate(value: Date | string | null | undefined): Date | null {
 
 /** The trailing ellipsis belongs to the RUNNING state, which a surface draws itself. */
 function trimEllipsis(text: string): string {
-  return text.replace(/[.…]+$/u, "").trim();
+  return text.replace(/(?<![.…])[.…]+$/u, "").trim();
 }
 
 /**

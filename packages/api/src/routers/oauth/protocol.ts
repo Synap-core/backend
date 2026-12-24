@@ -108,7 +108,7 @@ export function canonicalizeIssuerUrl(
       return null;
     }
   }
-  const pathname = parsed.pathname.replace(/\/+$/, "");
+  const pathname = parsed.pathname.replace(/(?<!\/)\/+$/, "");
   return `${parsed.origin}${pathname}`;
 }
 
@@ -470,7 +470,7 @@ export function resourceForIssuer(
   issuer: string
 ): string | null {
   if (raw === undefined || raw === null) return null;
-  const candidate = raw.trim().replace(/\/+$/, "");
+  const candidate = raw.trim().replace(/(?<!\/)\/+$/, "");
   const match = supportedResources(issuer).find((r) => r === candidate);
   if (!match) {
     throw new OAuthError(
@@ -493,7 +493,7 @@ export function firstPartyResourceForIssuer(
   issuer: string
 ): string | null {
   if (raw === undefined || raw === null) return null;
-  const candidate = raw.trim().replace(/\/+$/, "");
+  const candidate = raw.trim().replace(/(?<!\/)\/+$/, "");
   if (candidate === issuer || candidate === `${issuer}/trpc`) return issuer;
   throw new OAuthError(
     "invalid_target",

@@ -174,7 +174,7 @@ export async function syncStorybook(
 
   const stored: StorybookSyncInput = {
     ...(input.bundleFileId ? { bundleFileId: input.bundleFileId } : {}),
-    ...(input.url ? { url: input.url.replace(/\/+$/, "") } : {}),
+    ...(input.url ? { url: input.url.replace(/(?<!\/)\/+$/, "") } : {}),
     ...(input.appId ? { appId: input.appId } : {}),
     ...(input.brandIdentityId
       ? { brandIdentityId: input.brandIdentityId }

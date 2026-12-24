@@ -69,7 +69,7 @@ export async function probeKratosCloudMethod(
   }
   try {
     const res = await fetch(
-      `${kratosPublicUrl.replace(/\/+$/, "")}/self-service/login/browser`,
+      `${kratosPublicUrl.replace(/(?<!\/)\/+$/, "")}/self-service/login/browser`,
       {
         headers: { Accept: "application/json" },
         redirect: "manual",

@@ -177,7 +177,7 @@ async function pushFilesToPeer(peer: {
   let filesSent = 0;
   let latestCursor = fileCursor;
 
-  const baseUrl = peer.peerPodUrl.replace(/\/+$/, "");
+  const baseUrl = peer.peerPodUrl.replace(/(?<!\/)\/+$/, "");
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     "X-Source-Pod-Id": SOURCE_POD_ID,

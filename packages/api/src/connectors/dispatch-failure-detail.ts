@@ -47,7 +47,7 @@ export function dispatchFailureDetail(args: {
   }
   if (args.errorClass === "provider_setup") {
     const url = FIRST_HTTPS_URL.exec(args.message ?? "")?.[0]?.replace(
-      /[.,;:]+$/,
+      /(?<![.,;:])[.,;:]+$/,
       ""
     );
     const service = resolveServiceIdFor({ provider: args.provider });

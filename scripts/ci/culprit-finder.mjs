@@ -1028,7 +1028,7 @@ export function realShell(
 
 /** The pod door, or null when it is not configured. Posts as the key's owner. */
 export function podClient(env, fetchImpl = globalThis.fetch) {
-  const url = env.SYNAP_POD_URL?.replace(/\/+$/, "");
+  const url = env.SYNAP_POD_URL?.replace(/(?<!\/)\/+$/, "");
   const key = env.SYNAP_OBS_KEY;
   if (!url || !key || !fetchImpl) return null;
   async function req(method, path, body) {

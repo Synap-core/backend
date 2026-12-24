@@ -233,10 +233,13 @@ async function probeIntelligenceService(ctx: {
   try {
     // Probe the IS's own liveness door — the same origin `structure()` posts
     // to, so an unreachable origin here means an unreachable origin there.
-    const response = await fetch(`${endpoint.replace(/\/+$/, "")}/health`, {
-      method: "GET",
-      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-    });
+    const response = await fetch(
+      `${endpoint.replace(/(?<!\/)\/+$/, "")}/health`,
+      {
+        method: "GET",
+        signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+      }
+    );
     const latencyMs = Date.now() - started;
     if (!response.ok) {
       return {

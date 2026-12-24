@@ -881,7 +881,7 @@ export function urlRecordKey(value: unknown): string | undefined {
   }
   url.hash = "";
   url.searchParams.delete("t");
-  const path = url.pathname.replace(/\/+$/, "");
+  const path = url.pathname.replace(/(?<!\/)\/+$/, "");
   const query = url.searchParams.toString();
   return `${host}${path}${query ? `?${query}` : ""}`;
 }

@@ -426,7 +426,7 @@ async function requestPublicPart(input: {
   version?: string | null;
   timer?: RendererInstallTimer;
 }): Promise<PublicPartRow> {
-  const base = officialCatalogUrl().replace(/\/+$/, "");
+  const base = officialCatalogUrl().replace(/(?<!\/)\/+$/, "");
   if (!isSecureControlPlane(base)) {
     throw refused(
       RENDERER_BUNDLE_INSECURE_CONTROL_PLANE,

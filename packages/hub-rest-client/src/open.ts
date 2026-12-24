@@ -15,7 +15,7 @@
  */
 
 function normalizePodUrl(podUrl: string): string {
-  return podUrl.replace(/\/+$/, "");
+  return podUrl.replace(/(?<!\/)\/+$/, "");
 }
 
 /**

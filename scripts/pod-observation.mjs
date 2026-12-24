@@ -408,7 +408,7 @@ export function observationFromEvent(
  */
 async function github(path, token, { text = false } = {}) {
   const base = (process.env.GITHUB_API_URL || "https://api.github.com").replace(
-    /\/+$/,
+    /(?<!\/)\/+$/,
     ""
   );
   const res = await fetch(`${base}/${path}`, {
@@ -838,7 +838,7 @@ export function earlyObservation(payload, input, { runUrl } = {}) {
 /** POST one observation; returns the error text, or null when it was recorded. */
 export async function postObservation(podUrl, key, observation) {
   const res = await fetch(
-    `${podUrl.replace(/\/+$/, "")}/api/hub/trpc/observations.append`,
+    `${podUrl.replace(/(?<!\/)\/+$/, "")}/api/hub/trpc/observations.append`,
     {
       method: "POST",
       headers: {

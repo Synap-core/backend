@@ -46,7 +46,7 @@ export type PublicCopyRead =
 
 /** The one public read of a copy, on this pod. */
 export function publicCopyUrl(podUrl: string, token: string): string {
-  return `${podUrl.replace(/\/+$/, "")}/api/hub/public/shares/${encodeURIComponent(token)}`;
+  return `${podUrl.replace(/(?<!\/)\/+$/, "")}/api/hub/public/shares/${encodeURIComponent(token)}`;
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;

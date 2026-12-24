@@ -281,7 +281,7 @@ function toUnipileProviders(providers?: string[]): string[] | "*:MESSAGING" {
 
 /** The pod's one messaging webhook endpoint under its public URL. */
 function webhookUrlFor(publicUrl: string): string {
-  return `${publicUrl.replace(/\/+$/, "")}/api/webhooks/messaging`;
+  return `${publicUrl.replace(/(?<!\/)\/+$/, "")}/api/webhooks/messaging`;
 }
 
 /** A send's `message_id` (string | string[] | null) → the first id or null. */
@@ -465,7 +465,10 @@ export class UnipileConnector implements MessagingConnector {
 
   constructor(opts: { apiKey: string; baseUrl?: string }) {
     this.apiKey = opts.apiKey;
-    this.baseUrl = (opts.baseUrl ?? UNIPILE_V2_BASE_URL).replace(/\/+$/, "");
+    this.baseUrl = (opts.baseUrl ?? UNIPILE_V2_BASE_URL).replace(
+      /(?<!\/)\/+$/,
+      ""
+    );
   }
 
   isConfigured(): boolean {

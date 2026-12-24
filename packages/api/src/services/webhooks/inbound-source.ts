@@ -79,7 +79,7 @@ export function inboundWebhookAddress(id: string): {
   url: string | null;
 } {
   const path = `${INBOUND_WEBHOOK_PATH_PREFIX}${id}`;
-  const origin = process.env.PUBLIC_URL?.trim().replace(/\/+$/, "");
+  const origin = process.env.PUBLIC_URL?.trim().replace(/(?<!\/)\/+$/, "");
   return { path, url: origin ? `${origin}${path}` : null };
 }
 

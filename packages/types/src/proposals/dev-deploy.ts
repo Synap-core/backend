@@ -85,7 +85,10 @@ export function devDeployStepOf(command: string): DevDeployStep | null {
 function repoLabel(repo: string): string {
   const bare = repo.replace(/\s*\(.*\)\s*$/, "").trim() || repo;
   return /^[/~]/.test(bare)
-    ? (bare.replace(/\/+$/, "").split("/").pop() ?? bare)
+    ? (bare
+        .replace(/(?<!\/)\/+$/, "")
+        .split("/")
+        .pop() ?? bare)
     : bare;
 }
 

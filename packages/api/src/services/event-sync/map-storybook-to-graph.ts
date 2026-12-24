@@ -88,7 +88,7 @@ export const storyUrl = (
   storyId: string
 ): string | null =>
   base
-    ? `${base.replace(/\/+$/, "")}/?path=/story/${encodeURIComponent(storyId)}`
+    ? `${base.replace(/(?<!\/)\/+$/, "")}/?path=/story/${encodeURIComponent(storyId)}`
     : null;
 
 const appRef = (appId: string) => `${APP_EXTERNAL_ID_PREFIX}${appId}`;
