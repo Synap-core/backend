@@ -18,7 +18,8 @@
  *      contract `marketplace-install.ts`'s `resolveDefinition` uses for
  *      capability/template installs, reused in spirit (not import — that
  *      helper THROWS on failure for an install caller that wants a hard stop;
- *      this resolver wants silent, resilient bundle fallback instead).
+ *      this resolver wants silent, resilient bundle fallback instead). A body
+ *      fetched and admitted once is kept in this process (`admittedBodies`).
  *   2. On ANY miss/failure (cache row absent, CP unreachable, malformed body)
  *      — fall back to the frozen `@synap-core/workspace-templates` bundle.
  *      Never throws. Cache-miss behavior is BYTE-IDENTICAL to before this
@@ -181,6 +182,69 @@ async function fetchFullDefinitionResilient(
   } catch {
     return null;
   }
+}
+
+/**
+ * Bodies already fetched from the official catalog AND admitted by the
+ * signature rule, as JSON text (each reader parses its own copy, so none can
+ * change another's). The catalog sync stores rows without their body, so
+ * without this every read of a template is one more request.
+ *
+ * Only what the fetch would return again is kept: the key holds the row's
+ * source and version, and a version is used only when it is a content hash
+ * (`h-…`). Being here is not being admitted: the caller asks the signature
+ * rule again on EVERY read, against the policy and the signed index of that
+ * moment, and drops a body it refuses. A failed fetch is never kept.
+ */
+const admittedBodies = new Map<string, string>();
+const MAX_BODIES = 64;
+/** Characters, over all bodies: a template is far below a megabyte. */
+const MAX_BODIES_SIZE = 16_000_000;
+/** One request for callers that ask for the same body at the same time. */
+const fetching = new Map<string, Promise<PackageDefinitionOutput | null>>();
+
+const bodyKey = (
+  row: { source: string; version: string | null },
+  slug: string
+) =>
+  row.version?.startsWith("h-")
+    ? JSON.stringify([row.source, slug, row.version])
+    : null;
+
+function keepBody(key: string, body: PackageDefinitionOutput): void {
+  // Set again = most recently used; the oldest leave first.
+  const text = admittedBodies.get(key) ?? JSON.stringify(body);
+  admittedBodies.delete(key);
+  admittedBodies.set(key, text);
+  let size = 0;
+  for (const kept of admittedBodies.values()) size += kept.length;
+  for (const [oldest, kept] of admittedBodies) {
+    if (admittedBodies.size <= MAX_BODIES && size <= MAX_BODIES_SIZE) break;
+    admittedBodies.delete(oldest);
+    size -= kept.length;
+  }
+}
+
+/** The row's body, kept or fetched. The caller has it admitted before use. */
+async function officialBody(
+  row: { source: string; version: string | null },
+  slug: string
+): Promise<PackageDefinitionOutput | null> {
+  const key = bodyKey(row, slug);
+  if (!key) return fetchFullDefinitionResilient(row.source, slug, row.version);
+  const kept = admittedBodies.get(key);
+  if (kept) return JSON.parse(kept) as PackageDefinitionOutput;
+  let request = fetching.get(key);
+  if (!request) {
+    request = fetchFullDefinitionResilient(
+      row.source,
+      slug,
+      row.version
+    ).finally(() => fetching.delete(key));
+    fetching.set(key, request);
+  }
+  const body = await request;
+  return body && structuredClone(body);
 }
 
 /**
@@ -369,11 +433,11 @@ async function resolveOfficialTemplate(
     // replacement is the person's call (retire-into).
     if (row?.retiredAt) return null;
     if (row) {
+      const stored =
+        row.definition as unknown as PackageDefinitionOutput | null;
       const fetched =
-        (row.definition as unknown as PackageDefinitionOutput | null) ??
-        (opts.fetchBody === false
-          ? null
-          : await fetchFullDefinitionResilient(row.source, slug, row.version));
+        stored ??
+        (opts.fetchBody === false ? null : await officialBody(row, slug));
       // Synap's signature rule: a template its signed index does not vouch
       // for is not used (enforced), so the bundle answers instead.
       const admitted =
@@ -388,6 +452,9 @@ async function resolveOfficialTemplate(
         ).admitted
           ? fetched
           : null;
+      const key = stored || !fetched ? null : bodyKey(row, slug);
+      if (key && admitted) keepBody(key, admitted);
+      else if (key) admittedBodies.delete(key);
       if (admitted) {
         const packageDefinition = withCatalogRow(admitted, row);
         return {

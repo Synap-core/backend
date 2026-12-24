@@ -189,6 +189,21 @@ export async function playbookTriggerIds(
 }
 
 /**
+ * The live kinds of these slugs a space can hold: its own, the pod's and the
+ * shared ones, never another space's own kind of the same slug. The switch
+ * records slugs by this rule and reads them back by it.
+ */
+export const liveKindsWhere = (workspaceId: string, slugs: string[]) =>
+  and(
+    inArray(profiles.slug, slugs),
+    eq(profiles.isActive, true),
+    or(
+      eq(profiles.workspaceId, workspaceId),
+      inArray(profiles.scope, [ProfileScope.SYSTEM, ProfileScope.SHARED])
+    )
+  );
+
+/**
  * The live rows of these declared kinds, by slug, in one read: the space's own
  * or a shared one, never the pod's system kinds.
  */
@@ -206,19 +221,7 @@ export async function readDeclaredKinds(
           workspaceId: profiles.workspaceId,
         })
         .from(profiles)
-        .where(
-          and(
-            inArray(profiles.slug, slugs),
-            eq(profiles.isActive, true),
-            or(
-              eq(profiles.workspaceId, workspaceId),
-              inArray(profiles.scope, [
-                ProfileScope.SYSTEM,
-                ProfileScope.SHARED,
-              ])
-            )
-          )
-        )
+        .where(liveKindsWhere(workspaceId, slugs))
     : [];
   const kinds = new Map<string, ExtensionContents["kinds"][number]>();
   // The space's own row first: it is the one the space reads.
