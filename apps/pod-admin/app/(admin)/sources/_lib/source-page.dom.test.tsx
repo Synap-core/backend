@@ -25,7 +25,10 @@ vi.mock("next/link", () => ({
     <a href={href}>{children as never}</a>
   ),
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn() }),
+  usePathname: () => "/sources/x",
+}));
 vi.mock("../../components/side-nav-role", () => ({
   useConsoleRole: () => "member",
 }));

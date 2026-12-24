@@ -156,7 +156,12 @@ describe("the events-hook page's header moves", () => {
   it("holds Rotate secret, Pause and Remove in the ⋯, and draws NO filled button (not even Copy)", () => {
     draw(["rotate", "pause", "remove"]);
     expect(menu()).toEqual(["Rotate secret", "Pause", "Remove"]);
-    expect(host.querySelector("[data-header-actions] button")).toBeNull();
+    const filled = [
+      ...host.querySelectorAll(
+        "[data-header-actions] button, [data-header-actions] a"
+      ),
+    ].filter((e) => !e.closest("[data-menu]"));
+    expect(filled).toEqual([]);
     expect(host.textContent).not.toContain("Copy URL");
   });
 
