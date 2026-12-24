@@ -5,7 +5,7 @@
  *
  *   needs you = an open request that only you can settle, raised by a real
  *   asker, not yet answered, on work that is live (an agent moved in the last
- *   7 days; the agent's own question also waits while it works), and either under 7 days old, a
+ *   7 days and is not working right now), and either under 7 days old, a
  *   commitment, or blocking an OPEN pull request (`blocksOpenPr`: the work is
  *   waiting on it, so its age is a reason to ask first, never to fold).
  *
@@ -29,13 +29,8 @@
  *                         became of the agent, and closing never retires it.
  *   `working`           — an agent is on it right now: "asks you when you
  *                         can" (E2). Derived from live state, no agent flag.
- *                         Only the agent's own question (a confirm / choose that
- *                         ends with its session) waits there; a person
- *                         deliverable (act, provide, form, plain work, a
- *                         criterion grade) stays in needs_you while the
- *                         agent works, as it is never Stopped. A pending
- *                         proposal on that session waits there too, unless a
- *                         gate waits on it (F2).
+ *                         A pending proposal on that session waits there too,
+ *                         unless a gate waits on it (F2).
  *   `review_later`      — a real ask, owed more than 7 days, not a commitment,
  *                         blocking no open PR. A pending message to send
  *                         outside the pod is a commitment: it never lands
@@ -551,8 +546,8 @@ export function isParked(slot: { parkedAt?: unknown }): boolean {
  * THE rule for one slot on its session. `null` when the slot is not owed by
  * the person at all (done, retired, optional, the agent's) or its session is
  * a planned step that has not started (P2): it is in no list.
- * On a stopped or working session only the agent's own question is Stopped /
- * Working; a person deliverable goes on to the age clause.
+ * On a stopped session only the agent's own question is Stopped; a person
+ * deliverable goes on to the age clause.
  */
 export function classifyOwedAsk(
   slot: NeedsYouSlotFacts,
@@ -588,9 +583,7 @@ export function classifyOwedAsk(
     // work, so the ask goes on to the age clause, where it never ages.
     if (sessionEnded(session.status) && !blocksPr) return "review_later";
   } else if (live === "working") {
-    // Same as Stopped: only the agent's own question waits behind its work.
-    // A person deliverable is the person's whatever the agent does.
-    if (endsWithSession(slot)) return "working";
+    return "working";
   }
   const stamp = owedStamp(slot);
   if (
