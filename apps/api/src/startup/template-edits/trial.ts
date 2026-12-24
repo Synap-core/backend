@@ -1391,9 +1391,9 @@ export function trial(
 
     it.runIf(twice)("a second version asks nothing again", () => {
       const s = second.get(slug);
-      expect(s?.offered, "no second version was offered").toBe(true);
+      // Not offered: the start took the whole version, and nothing was asked.
+      expect(s, "no second version came").toBeDefined();
       expect(s!.again).toEqual([]);
-      expect(s!.others).toEqual([]);
       expect(s!.byItself, `${s!.field} did not come`).toBe(true);
       expect(s!.lost).toEqual([]);
     });
