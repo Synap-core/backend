@@ -1416,7 +1416,7 @@ export function builtInFields(
       `expected away: ${expected.stayAway.map((f) => `${f} ${after.has(f) ? "IS THERE" : "away"}`).join(", ")}`
     );
     say(`remembered: ${kept?.shape}`);
-    expect(arrived).toEqual(expected.arrive);
+    expect(arrived.sort()).toEqual([...expected.arrive].sort());
     expect(gone).toEqual([]);
     expect(expected.stayAway.filter((f) => after.has(f))).toEqual([]);
     expect([...after]).toEqual([...once]);

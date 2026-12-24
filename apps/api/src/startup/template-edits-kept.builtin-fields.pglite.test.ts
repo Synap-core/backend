@@ -1,7 +1,7 @@
 /**
  * Which new fields of Synap's own types a start brings to a pod that ran
- * before. `main-*`: saved by the software the founder's pod runs; `today-*`:
- * by the one of 21 December. See `builtInFields` in `template-edits/trial.ts`.
+ * before. `main-*`: as the founder's pod is, started on 54e3026e57;
+ * `today-*`: still on v1.2.13. See `builtInFields` in `template-edits/trial.ts`.
  */
 import { vi } from "vitest";
 
@@ -39,6 +39,11 @@ vi.mock(
 import { builtInFields } from "./template-edits/trial.js";
 
 const ANSWER = ["decision.answerMessageId", "decision.answerQuote"];
+/** A whole type v1.2.13 did not have. */
+const MAIL =
+  "body cc direction externalId from fromName provider sentAt threadId title to"
+    .split(" ")
+    .map((f) => `mail.${f}`);
 const AWAY = ["decision.realisedBy"];
 
 builtInFields("main-main", { arrive: [], stayAway: AWAY });
@@ -48,4 +53,4 @@ builtInFields(
   { arrive: [], stayAway: [...AWAY, "decision.answerQuote"] },
   { template: "research-decision", kind: "decision", field: "answerQuote" }
 );
-builtInFields("today-main", { arrive: ANSWER, stayAway: AWAY });
+builtInFields("today-main", { arrive: [...ANSWER, ...MAIL], stayAway: AWAY });
