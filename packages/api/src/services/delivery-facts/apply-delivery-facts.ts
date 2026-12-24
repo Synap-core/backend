@@ -32,7 +32,8 @@ export type CheckedObservation = Extract<
 
 export type DeclaredDeliveryMapping =
   /** The map could not be read: `missing` (no package declares it) or `unreadable`. */
-  | { status: "missing" | "unreadable"; message: string }
+  | { status: "missing"; message: string }
+  | { status: "unreadable"; message: string }
   /** The map is read and says this delivery is no fact. */
   | { status: "unmapped"; message: string }
   /** The map gave a fact the observation door refuses. */
