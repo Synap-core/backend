@@ -43,6 +43,7 @@ import {
   normalizeRequestPermissions,
   permissionLabel,
 } from "@synap-core/types/grants";
+import { DAY_MS } from "@synap-core/types/time";
 import { isOwedByYouIn } from "@synap-core/types/units";
 import { fileAccessRequest } from "./refusals.js";
 import { FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE } from "../focus-sessions/lifecycle-events.js";
@@ -167,7 +168,7 @@ export async function closeQuestionsAllowedBy(
       missingPermissions([p], granted).length === 0;
 
     // Where the key's agent posed a permission question (by session + label).
-    const since = new Date(now.getTime() - ASKED_WINDOW_DAYS * 86_400_000);
+    const since = new Date(now.getTime() - ASKED_WINDOW_DAYS * DAY_MS);
     const posed = await readEvents(
       { types: [FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE], since },
       (ev) =>

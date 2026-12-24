@@ -79,9 +79,7 @@ vi.mock("../../utils/permission-check.js", async (importOriginal) => ({
         : { decision: "deny", reason: "Only a pod admin changes a limit." },
 }));
 
-import { is } from "drizzle-orm";
-import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
-import * as schema from "@synap/database/schema";
+import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import {
   GrantRepository,
   runWithCallingKey,
@@ -99,29 +97,6 @@ import { projectOwedSlots } from "../focus-sessions/owed-outputs.js";
 import { FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE } from "../focus-sessions/lifecycle-events.js";
 
 const OWNER = "owner-p3";
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = t.endsWith("[]")
-      ? t
-      : BASIC.test(t)
-        ? t.replace(/\(.*\)/, "")
-        : "text";
-    const key = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    const def =
-      c.name === "created_at" || c.name === "updated_at"
-        ? " default now()"
-        : "";
-    return `"${c.name}" ${type}${key}${def}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const repo = () =>
   new GrantRepository(h.db as ConstructorParameters<typeof GrantRepository>[0]);
@@ -249,9 +224,7 @@ const owedCards = (slots: ExpectedOutput[]) =>
   } as never);
 
 beforeAll(async () => {
-  for (const value of Object.values(schema)) {
-    if (is(value, PgTable)) await h.client!.exec(ddlFor(value));
-  }
+  await h.client!.exec(pgliteAllTablesDdl());
   await h.client!.exec(
     `create unique index if not exists access_requests_open_key_uidx
        on access_requests (api_key_id) where status = 'open';
@@ -394,6 +367,12 @@ describe("a permission question files its own request (step 1)", () => {
 });
 
 describe("Allow closes the questions that waited on it (step 2)", () => {
+  // The health permission has the pod-admin role as its floor (decider.ts): only an
+  // admin allows it, so the person allowing in this suite is one.
+  beforeAll(() => {
+    h.admins.add(OWNER);
+  });
+
   const allow = (id: string) =>
     accessRouter
       .createCaller({
