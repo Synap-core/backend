@@ -515,7 +515,12 @@ export async function ownItems(
     const theirs = all.filter((item) => !stays?.(item, own));
     mine[list] = all.filter((item) => !theirs.includes(item));
     shared[list] = theirs;
-    forAdmin.push(...theirs.map(adminLine));
+    // The use of another space's type is said by the pass itself, by its name.
+    forAdmin.push(
+      ...theirs
+        .filter((item) => (item as { why?: string }).why !== "access")
+        .map(adminLine)
+    );
   }
   return {
     items: mine as unknown as TemplateItems,

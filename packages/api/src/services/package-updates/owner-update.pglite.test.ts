@@ -138,7 +138,7 @@ vi.mock("../playbooks/playbook-activators.js", () => ({
   convergePlaybookActivatorsSafely: async () => undefined,
 }));
 
-import { runWithActingAgent } from "@synap/database";
+import { runWithActingAgent, TEMPLATE_RECORD_KINDS } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import {
   applyOwnSpaceUpdate,
@@ -265,7 +265,13 @@ beforeEach(async () => {
           packageSlug: slug,
           template: { slug, version: "h-1", state: "active" },
           // What the template gave it: anything else it brings is new here.
-          templateGiven: { [slug]: { given: { "kind:deal": "" }, unsure: [] } },
+          templateGiven: {
+            [slug]: {
+              given: { "kind:deal": "" },
+              unsure: [],
+              knows: TEMPLATE_RECORD_KINDS,
+            },
+          },
         }),
       ]
     );
@@ -358,8 +364,19 @@ async function sharedKindChanges() {
   );
   // What the template gave this space so far: the field is new to it.
   await q(
-    `update workspaces set settings = settings || '{"templateGiven":{"crm":{"given":{"kind:offer":"","kind:deal":""},"unsure":[]}}}'::jsonb where id = $1`,
-    [MINE]
+    `update workspaces set settings = settings || $2::jsonb where id = $1`,
+    [
+      MINE,
+      JSON.stringify({
+        templateGiven: {
+          crm: {
+            given: { "kind:offer": "", "kind:deal": "" },
+            unsure: [],
+            knows: TEMPLATE_RECORD_KINDS,
+          },
+        },
+      }),
+    ]
   );
   publish({
     ...IN_THE_SPACE,
@@ -701,7 +718,6 @@ describe("the owner of a space accepts its update", () => {
     expect(split.forAdmin).toEqual([
       'Kind "Old" becomes "New"',
       'Kind "Old" becomes "New"',
-      "Lead",
       "Start",
       "Later",
       'Skill "Send" can be used by everyone on the pod',

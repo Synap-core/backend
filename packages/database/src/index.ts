@@ -495,6 +495,7 @@ export {
   answerTemplateItems,
   carryFormerNames,
   hasTemplateRecord,
+  TEMPLATE_RECORD_KINDS,
   nextTemplateGiven,
   recordTemplateGiven,
   templateItemChoiceId,
