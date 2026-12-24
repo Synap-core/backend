@@ -681,7 +681,10 @@ async function whoIsAsked(): Promise<void> {
   wrongAsk.push(
     ...list.parts.map((p) => `left for a pod admin: ${p.lines.join("; ")}`),
     ...twice(list.updates.map((u) => u.slug)).map((s) => `listed twice: ${s}`),
-    ...list.unreadable.map((u) => `not read: ${u.slug}, ${u.reason}`)
+    ...list.unreadable
+      // Synap's own defaults: this trial's catalog holds templates only.
+      .filter((u) => u.slug !== "synap-core")
+      .map((u) => `not read: ${u.slug}, ${u.reason}`)
   );
   for (const slug of needed) {
     if ((await standingOf(slug))?.hasUpdate !== true) continue;
@@ -707,13 +710,21 @@ async function whoIsAsked(): Promise<void> {
         .filter((c) => !all.some((a) => a.id === c.id))
         .map((c) => `${slug}: only on the owner's page, ${c.label}`)
     );
-    // Worded by another pass, so read by a person, not judged here.
+    // Another pass words these: the page must name the same type.
     const said = JSON.stringify([whole.spaces, whole.dataChanges]);
+    const typeIn = (line: string) =>
+      /\(([^()]+)\)[^()]*$/.exec(line)?.[1] ?? /"([^"]+)"/.exec(line)?.[1];
+    wrongAsk.push(
+      ...(own.forAdmin ?? [])
+        .filter((l) => !said.includes(typeIn(l) ?? l))
+        .map((l) => `${slug}: a pod admin's, and not on the page, ${l}`)
+    );
     notes.push(
       `who ${slug}: ${all.length} lines, ${linesOf(own).length} of them the owner's alone, ${(own.forAdmin ?? []).length} for a pod admin`,
-      ...(own.forAdmin ?? [])
-        .filter((l) => !said.includes(JSON.stringify(l).slice(1, -1)))
-        .map((l) => `who ${slug}, not on the page in these words: ${l}`)
+      ...(own.forAdmin ?? []).map((l) => `who ${slug}, a pod admin's: ${l}`),
+      ...(whole.spaces ?? [])
+        .flatMap((x) => x.changes)
+        .map((c) => `who ${slug}, the page: ${c.label}: ${stable(c.after)}`)
     );
   }
   // Told once, however often the pod looks.
