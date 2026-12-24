@@ -116,6 +116,7 @@ const overlay = {
 
 async function run(definition: Record<string, unknown>) {
   return reconcileWorkspaceFromDefinition({
+    accepted: "install",
     workspaceId: "ws-1",
     userId: "user-1",
     definition,

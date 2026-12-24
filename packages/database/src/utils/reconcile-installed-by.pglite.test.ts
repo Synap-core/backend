@@ -68,6 +68,7 @@ describe("the installing package on a created view", () => {
         definition: {
           views: names.map((name) => ({ name, type: "whiteboard" })),
         } as never,
+        accepted: "install",
         ...pkg,
       });
     await run(["Mine"], {});

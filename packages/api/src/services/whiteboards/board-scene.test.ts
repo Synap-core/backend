@@ -146,20 +146,40 @@ describe("buildBoardScene: Synap shapes", () => {
     });
   });
 
-  it("reads a view shape's viewId and type", () => {
+  it("reads a view shape's viewId", () => {
     expect(byId["shape:view"]!.refs).toEqual({
       viewId: "22222222-2222-4222-8222-222222222222",
-      viewType: "kanban",
     });
-    expect(byId["shape:view"]!.title).toBe("Pipeline");
+    // Named by reference: the caller reads the view by its id.
+    expect(byId["shape:view"]!.title).toBeUndefined();
   });
 
-  it("reads a cell's instance, key and the url inside its cellProps JSON", () => {
+  it("reads a cell's instance and key; the url in its cellProps only with no instance", () => {
     expect(byId["shape:cell"]!.refs).toEqual({
       cellInstanceId: "33333333-3333-4333-8333-333333333333",
       cellKey: "url-embed",
+    });
+    const inline = buildBoardScene(
+      store(
+        ...BOOKKEEPING,
+        shape("shape:inline", "cell", {
+          x: 0,
+          y: 0,
+          props: {
+            w: 300,
+            h: 200,
+            cellKey: "url-embed",
+            cellProps: JSON.stringify({ url: "https://example.com/a" }),
+            cellInstanceId: "",
+          },
+        })
+      )
+    );
+    expect(inline.shapes[0]!.refs).toEqual({
+      cellKey: "url-embed",
       url: "https://example.com/a",
     });
+    expect(byId["shape:cell"]!.title).toBeUndefined();
   });
 
   it("an empty cellInstanceId is 'no instance', and bad cellProps JSON is not a crash", () => {

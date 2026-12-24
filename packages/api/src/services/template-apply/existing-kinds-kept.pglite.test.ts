@@ -94,6 +94,11 @@ import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { appliedPackageVersion } from "../applied-package-version.js";
 import { composeOntoBaseWorkspace } from "../compose-overlay.js";
 import { applyTemplate } from "./index.js";
+import {
+  applyItemChoices,
+  itemChoices,
+  readTemplateItems,
+} from "./template-items.js";
 import { applyLayerOne } from "./layer-one.js";
 
 const OWNER = randomUUID();
@@ -239,6 +244,41 @@ describe("an update that left something out", () => {
       version: appliedPackageVersion(bodyOf("waits", "v-2")),
       state: "active",
     });
+  });
+
+  it("lets the version land once the person was asked and said no", async () => {
+    const { workspaceId } = await apply("declined", "v-1", {});
+    await settle(workspaceId, "v-1");
+    const read = async () => [
+      {
+        workspaceId,
+        packageSlug: "declined",
+        items: await readTemplateItems({
+          workspaceId,
+          packageSlug: "declined",
+          definition: withRecipe as never,
+          playbooks: [],
+          capabilities: undefined,
+          automations: undefined,
+          rules: undefined,
+        }),
+      },
+    ];
+    const [asked] = await read();
+    expect(itemChoices(asked!.items)).toMatchObject([
+      { label: '"Recipe" can be used in this space', suggested: false },
+    ]);
+    await applyItemChoices({
+      userId: OWNER,
+      ids: [],
+      spaces: await read(),
+    });
+
+    const result = await update("declined", "v-2");
+
+    expect(result.warning).toBeNull();
+    expect(await stateOf(workspaceId)).toMatchObject({ state: "active" });
+    expect(await usedIn()).toEqual([]);
   });
 
   it("does the same for a pack: its name in the result, its version as before", async () => {

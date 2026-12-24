@@ -295,6 +295,7 @@ import {
   SESSION_READ_DETAIL_ERROR,
 } from "../../../services/focus-sessions/session-lean.js";
 import { readSessionBrief } from "../../../services/focus-sessions/session-brief.js";
+import { postRoomAskCards } from "../../../services/focus-sessions/room-ask-card.js";
 
 /**
  * The computer an agent runs on (its host, or itself for a `machine` agent),
@@ -3796,6 +3797,15 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
               ),
             })
           : undefined;
+
+      if (patch.expectedOutputs !== undefined) {
+        await postRoomAskCards({
+          sessionId: id,
+          before: (existing.expectedOutputs ?? []) as ExpectedOutput[],
+          after: (set.expectedOutputs ?? []) as ExpectedOutput[],
+          agentUserId,
+        });
+      }
 
       await dispatchNeedsYou(needsYou);
 

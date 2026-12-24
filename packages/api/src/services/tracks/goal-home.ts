@@ -60,6 +60,7 @@ import {
   readProjectFamilies,
 } from "../projects/project-parent.js";
 import {
+  GOAL_HOME_KEY,
   goalHomeRecordSchema,
   type GoalHomeChoice,
   type GoalHomeOpening,
@@ -74,9 +75,6 @@ import {
 } from "./track-participant-store.js";
 
 type Db = Awaited<ReturnType<typeof getDb>>;
-
-/** The key of `projects.metadata` that says which template opened a home. */
-export const GOAL_HOME_KEY = "goalHome" as const;
 
 export interface GoalHomeReading {
   /** The new home a start would open. */

@@ -48,6 +48,7 @@ import {
   selfHealAgentTemplateLinks,
   backfillCapabilityEmits,
   notifyCapabilityUpdatesAvailable,
+  syncSpaceUpdateNotices,
   normalizeIssuerUrl,
   fetchFederationMetadata,
   syncTrustedIssuerScopeRequest,
@@ -630,12 +631,12 @@ async function ensureLocalUser(): Promise<void> {
       name: "Local Operator",
       emailVerified: true,
     });
-    if (result.generalSpaceCreated && result.workspaceId) {
-      await reconcileBaseDefaults({
-        workspaceId: result.workspaceId,
-        userId: LOCAL_USER_ID,
-      });
-    }
+    for (const workspaceId of [
+      result.generalSpaceCreated && result.workspaceId,
+      result.podAdminSpaceCreated,
+    ])
+      if (workspaceId)
+        await reconcileBaseDefaults({ workspaceId, userId: LOCAL_USER_ID });
     logger.info(
       {
         userId: LOCAL_USER_ID,
@@ -1148,6 +1149,9 @@ async function runStartupHooksInner(): Promise<void> {
       "Failed to migrate the legacy Control Plane record on startup (non-fatal)"
     );
   }
+
+  // What still waits after the pass above: the pod's admins are told. Never throws.
+  await syncSpaceUpdateNotices();
 
   // Converge every installed capability CONTAINER to its Control-Plane template
   // (the capability-layer counterpart to reconcileWorkspacesToTemplates above) —

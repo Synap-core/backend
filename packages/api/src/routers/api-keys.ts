@@ -66,6 +66,7 @@ import {
   isAgentRoleSlug,
 } from "@synap-core/types/agents";
 import { COMPUTER_BELONGS_TO } from "@synap-core/types/computers";
+import { SYNAP_AI_KEY_INSTANCE } from "../services/agent-dispatch/agent-binding.js";
 import {
   checkPermissionOrPropose,
   proposedMessageFor,
@@ -382,6 +383,61 @@ export function keyActsAsYou(
   );
 }
 
+/**
+ * The keys you hold AND the keys your agents hold for you (`linkedUserId`).
+ * Agent keys are owned by the agent user, so a `userId`-only floor hid every
+ * connected agent and OAuth client from /my-connections (D6, 2026-10-06).
+ */
+async function keysHeldFor(userId: string) {
+  return db.query.apiKeys.findMany({
+    where: or(eq(apiKeys.userId, userId), eq(apiKeys.linkedUserId, userId)),
+    orderBy: (apiKeys, { desc }) => [desc(apiKeys.createdAt)],
+  });
+}
+
+/**
+ * An AI is CONNECTED through this key (the onboarding "Connect your AI" step,
+ * on both flows): an agent or a computer holds it for the viewer, it is live
+ * (active, not revoked, not expired), and it is not one the pod keeps for
+ * itself (the Intelligence Service's key, the Synap AI limit key). A key
+ * waiting for approval (`awaitingApproval`: inactive, not revoked) cannot call
+ * yet, so it is not connected; an app's key is the app's, not an AI's.
+ */
+export function isConnectedAgentKey(
+  key: {
+    userId: string;
+    isActive: boolean;
+    revokedAt: Date | null;
+    expiresAt: Date | null;
+    keyType: string;
+    instanceId: string | null;
+  },
+  viewerId: string,
+  holder: KeyHolder | null,
+  now: Date = new Date()
+): boolean {
+  return (
+    key.userId !== viewerId &&
+    key.isActive &&
+    key.revokedAt === null &&
+    (key.expiresAt === null || key.expiresAt > now) &&
+    key.keyType !== "is_internal" &&
+    !(key.keyType === "service" && key.instanceId === SYNAP_AI_KEY_INSTANCE) &&
+    (holder?.kind === "agent" || holder?.kind === "computer")
+  );
+}
+
+/**
+ * How many AIs are connected for this person: the SAME keys and the SAME
+ * predicate as `apiKeys.list`'s `connectedAgent`. A failed read throws.
+ */
+export async function countConnectedAgentKeys(userId: string): Promise<number> {
+  const keys = await keysHeldFor(userId);
+  const holderOf = await loadKeyHolders(keys.map((k) => k.userId));
+  return keys.filter((k) => isConnectedAgentKey(k, userId, holderOf(k.userId)))
+    .length;
+}
+
 export const apiKeysRouter = router({
   /**
    * The canonical set of scopes a key may carry — the SAME `API_KEY_SCOPES` the
@@ -397,16 +453,7 @@ export const apiKeysRouter = router({
    * List API keys for the current user
    */
   list: protectedProcedure.query(async ({ ctx }) => {
-    // The keys you hold AND the keys your agents hold for you (`linkedUserId`).
-    // Agent keys are owned by the agent user, so a `userId`-only floor hid every
-    // connected agent and OAuth client from /my-connections (D6, 2026-10-06).
-    const keys = await db.query.apiKeys.findMany({
-      where: or(
-        eq(apiKeys.userId, ctx.userId),
-        eq(apiKeys.linkedUserId, ctx.userId)
-      ),
-      orderBy: (apiKeys, { desc }) => [desc(apiKeys.createdAt)],
-    });
+    const keys = await keysHeldFor(ctx.userId);
 
     // W1 — what each key may touch, for the connections screen.
     const [reachOf, holderOf] = await Promise.all([
@@ -446,6 +493,12 @@ export const apiKeysRouter = router({
        * approval (`setup/agent` with requireApproval). It cannot call yet.
        */
       awaitingApproval: !key.isActive && key.revokedAt === null,
+      /** An AI is connected through this key: see `isConnectedAgentKey`. */
+      connectedAgent: isConnectedAgentKey(
+        key,
+        ctx.userId,
+        holderOf(key.userId)
+      ),
     }));
   }),
 

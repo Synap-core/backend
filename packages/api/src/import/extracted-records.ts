@@ -80,6 +80,12 @@
  *      record of it that would be made is folded the same way, but a named
  *      one and an act (a task, an event, a decision: each has its own lifecycle),
  *      which restates nothing.
+ *      ONE RECORD PER SECTION (round 24, founder: "one note, one idea"; a
+ *      670-character note of five one-sentence sections gave five records).
+ *      Of the records of rule 6's kinds (not a named one, a link or an act),
+ *      a section of a note keeps at most one, the one whose passage covers
+ *      most of it, and a section of one or two sentences none: the others
+ *      are folded into the note (`recordsPastSectionLimit`).
  *   7. EXCERPT (round 21: 26 of 33 records had no body). The model gives each
  *      record the passage of its note it was drawn from, VERBATIM
  *      (`excerpt`). The code checks it is in the note (whitespace
@@ -97,6 +103,11 @@
  *      states that day unambiguously (`statedDates`: "06/09/2023" says
  *      nothing); an empty string is dropped. The dropped fields are named
  *      (`inventedFields`) so the quality report can count them.
+ *   9. TYPING (round 24, founder: "code check after the AI"). A `decision`
+ *      needs a chosen option in its passage, a `task` an action of the note's
+ *      author (`typingEvidence`); otherwise it is `knowledge`: an open list
+ *      of possible solutions is not a decision, a talk's "Needs" list is not
+ *      the author's to-do.
  *  10. DRAWN BEFORE (round 24, a re-import of a moved vault). A record drawn
  *      again from a note that an earlier import already read is linked to the
  *      older record, not made twice (`drawnBeforeMatch`). Only the records
@@ -575,6 +586,108 @@ export function restatesShortFileNote(input: {
   );
 }
 
+/** A section of this many sentences or fewer gives no record of its own. */
+export const SECTION_FOLD_MAX_SENTENCES = 2;
+
+/**
+ * The sentences of one line: a line or bullet with words is at least one, and
+ * each ".", "!", "?" or "…" followed by a space starts another.
+ */
+const sentencesOfLine = (line: string): number =>
+  normLine(line)
+    .split(/(?<=[.!?…])\s+/)
+    .filter((part) => /[\p{L}\p{N}]/u.test(part)).length;
+
+/**
+ * A note's sections: each heading line with the text under it, up to the next
+ * heading; the whole note when it has none. A heading with no text of its own
+ * opens the section below it. `collapsed` includes the headings; `sentences`
+ * counts the text only. Pure.
+ */
+export function noteSections(
+  body: string
+): Array<{ collapsed: string; sentences: number }> {
+  const sections: Array<{ lines: string[]; sentences: number }> = [
+    { lines: [], sentences: 0 },
+  ];
+  for (const line of body.split("\n")) {
+    const heading = HEADING.test(line);
+    let section = sections[sections.length - 1]!;
+    if (heading && section.sentences > 0) {
+      section = { lines: [], sentences: 0 };
+      sections.push(section);
+    }
+    section.lines.push(line);
+    if (!heading) section.sentences += sentencesOfLine(line);
+  }
+  return sections.map((s) => ({
+    collapsed: collapse(s.lines.join("\n")),
+    sentences: s.sentences,
+  }));
+}
+
+/**
+ * The indices of a note's records past the one-per-section rule (rule 6).
+ * Only a kept record of rule 6's kinds is limited. Its section is the one
+ * holding most of its verified passage; a record with no such passage is
+ * placed only in a note of one section (elsewhere nothing says where it is
+ * from, so it stays). The record covering most of a section is kept, the
+ * first on a tie; a section of SECTION_FOLD_MAX_SENTENCES or fewer keeps
+ * none. Pure.
+ */
+export function recordsPastSectionLimit(
+  records: ReadonlyArray<{
+    keep: boolean;
+    slug: string;
+    urlKey?: string;
+    excerpt?: unknown;
+  }>,
+  body: string
+): Set<number> {
+  const source = sourceText(body);
+  const sections = noteSections(body).filter((s) => s.collapsed);
+  // The sections joined by one space are the collapsed note.
+  let end = -1;
+  const spans = sections.map((s) => {
+    const start = end + 1;
+    end = start + s.collapsed.length;
+    return { start, end, sentences: s.sentences };
+  });
+  const past = new Set<number>();
+  const best = new Map<number, { index: number; covered: number }>();
+  records.forEach((record, index) => {
+    if (!record.keep || record.urlKey) return;
+    if (NAMED_KINDS.has(record.slug) || ACT_KINDS.has(record.slug)) return;
+    const passage = verifiedExcerpt(record.excerpt, source);
+    let section = spans.length === 1 ? 0 : -1;
+    let covered = 0;
+    if (passage) {
+      const flat = collapse(passage);
+      const at = source.collapsed.indexOf(flat);
+      spans.forEach((span, i) => {
+        const overlap =
+          Math.min(span.end, at + flat.length) - Math.max(span.start, at);
+        if (overlap > covered) {
+          covered = overlap;
+          section = i;
+        }
+      });
+    }
+    if (section < 0) return;
+    if (spans[section]!.sentences <= SECTION_FOLD_MAX_SENTENCES) {
+      past.add(index);
+      return;
+    }
+    const held = best.get(section);
+    if (!held) best.set(section, { index, covered });
+    else if (covered > held.covered) {
+      past.add(held.index);
+      best.set(section, { index, covered });
+    } else past.add(index);
+  });
+  return past;
+}
+
 /** Values that say "no answer" in a closed list (rule 8), folded. */
 const CATCH_ALL_VALUES = new Set([
   "other",
@@ -804,9 +917,20 @@ export interface SourceText {
   context?: Map<string, string[]>;
 }
 
-/** A row of a Markdown table, and its separator row ("| --- | :-: |"). */
+/** A row of a Markdown table. */
 const TABLE_ROW = /^\s*\|/;
-const TABLE_SEPARATOR = /^\s*\|?[\s:|-]+\|[\s:|-]*$/;
+/** Only what a separator row is made of: spaces, colons, pipes, dashes. */
+const SEPARATOR_CHARS = /^[\s:|-]*$/;
+
+/**
+ * A table's separator row ("| --- | :-: |"): only spaces, colons, pipes and
+ * dashes, with a pipe after its first character. Linear (security review,
+ * 24 Dec 2026): the pattern it replaces, `^\s*\|?[\s:|-]+\|[\s:|-]*$`, tried
+ * every split of a run of pipes, so one line of 50,000 "|" and an "x" held
+ * the API for about 10 s. Pure.
+ */
+export const isTableSeparator = (line: string): boolean =>
+  SEPARATOR_CHARS.test(line) && line.indexOf("|", 1) !== -1;
 const HEADING = /^\s*#{1,6}\s/;
 
 /** Each line's heading and table header row, keyed by its normalised line. Pure. */
@@ -829,7 +953,7 @@ function lineContexts(body: string): Map<string, string[]> {
     const row = TABLE_ROW.test(raw);
     if (row && !inTable) header = line;
     inTable = row;
-    if (row && TABLE_SEPARATOR.test(raw)) continue;
+    if (row && isTableSeparator(raw)) continue;
     const context = [
       ...(heading ? [heading] : []),
       ...(row && header !== line ? [header as string] : []),
@@ -1410,6 +1534,79 @@ export function structureFields(kind: KindShape): string[] {
     : [];
 }
 
+/** An option taken, said in words (EN, FR; accents kept, lower case). */
+const CHOSEN_OPTION =
+  /(?<!\p{L})(?:decided|chose|chosen|opted|we will|we'll|we use|going with|we go with|we thought of|that(?: is|'s) why we|(?:a|ont|avons) opté|opté pour|(?:a|ont|avons) choisi|choisie?s? de|(?:a|ont|avons) décidé|décidé de|on part sur|retenue?s?|c'est pourquoi nous|nous allons utiliser|on va utiliser)(?!\p{L})|→ *(?:chosen|retenu|choisi)/u;
+
+/** A line that states the option taken ("Solution: ...", "Status: accepted"). */
+const CHOSEN_LINE =
+  /^(?:solution|decision|décision|choice|choix) *:|(?<!\p{L})(?:status|statut) *: *(?:accepted|decided|approved|acceptée?|validée?)(?!\p{L})/u;
+
+/**
+ * A passage that is one filled slot, "runtime: bun": one value picked, not a
+ * question, not an alternative.
+ */
+const FILLED_SLOT =
+  /^[\p{L} ]{2,24} ?: ?(?!(?:or|ou) )[^\s:?/,;]+(?: [^\s:?/,;]+)?$/u;
+
+/** An action the author gives themself: a checkbox, a to-do mark. */
+const TODO_MARK = /^\[[ x]?\]|(?<!\p{L})(?:todo|to-do|à faire)(?!\p{L})/u;
+
+/** ... or says they owe ("I need to", "je dois"). */
+const OWN_OBLIGATION =
+  /(?<!\p{L})(?:(?:i|we) (?:need to|have to|must|should|will)|remember to|don't forget|je dois|je vais|il faut que (?:je|j'|nous|on)|nous devons|on doit|ne pas oublier)/u;
+
+/**
+ * ... or an order written to themself: a line starting with one of these.
+ * Short on purpose: a verb missed makes knowledge, which loses nothing.
+ */
+const IMPERATIVE_START =
+  /^(?:add|ask|book|build|buy|call|check|clean|contact|create|draft|email|finish|fix|implement|make|pay|plan|prepare|publish|read|register|reply|review|schedule|send|set up|test|try|update|write|acheter|ajouter|appeler|contacter|corriger|créer|envoyer|écrire|faire|finir|lire|payer|préparer|publier|relancer|réserver|tester|vérifier)(?!\p{L})/u;
+
+/** A heading that lists the author's own actions. */
+const ACTION_HEADING =
+  /^(?:to-?dos?|à faire|next steps|prochaines étapes|actions?|tasks?|tâches)(?!\p{L})/u;
+
+/** A heading that lists what a talk, or someone, says is needed or wrong. */
+const NOT_OWN_ACTION_HEADING =
+  /^(?:needs?|besoins?|problems?|problèmes?|challenges?|défis?)(?!\p{L})/u;
+
+/**
+ * Does the passage bear out the model's `decision` or `task` (rule 9)? A
+ * record with no passage is not judged, nor is any other kind. Pure.
+ */
+export function typingEvidence(
+  slug: string,
+  passage: string | undefined,
+  source: SourceText
+): boolean {
+  if ((slug !== "decision" && slug !== "task") || !passage) return true;
+  const lines = passage
+    .split("\n")
+    .map((l) => normLine(l).toLowerCase())
+    .filter(Boolean);
+  if (slug === "decision")
+    return (
+      lines.some((l) => CHOSEN_OPTION.test(l) || CHOSEN_LINE.test(l)) ||
+      (lines.length === 1 && FILLED_SLOT.test(lines[0]))
+    );
+  // The note's own lines holding the passage: the quote may have left the
+  // checkbox off, and the heading is only known from the note.
+  const inNote = [...source.lines].filter((noteLine) =>
+    lines.some((l) => noteLine.toLowerCase().includes(l))
+  );
+  const all = [...lines, ...inNote.map((l) => l.toLowerCase())];
+  if (all.some((l) => TODO_MARK.test(l))) return true;
+  const headings = inNote.map((l) =>
+    (source.context?.get(l)?.[0] ?? "").toLowerCase()
+  );
+  if (headings.some((h) => NOT_OWN_ACTION_HEADING.test(h))) return false;
+  return (
+    headings.some((h) => ACTION_HEADING.test(h)) ||
+    lines.some((l) => OWN_OBLIGATION.test(l) || IMPERATIVE_START.test(l))
+  );
+}
+
 /**
  * The fields a record keeps when it is retyped to `kind`: those the kind
  * declares, and bookkeeping. A `description` the kind does not declare is
@@ -1553,6 +1750,10 @@ export function reviewExtractedRecord(
       retype(product ?? "note");
     }
   }
+  // 9. A decision without a chosen option, a task without an action of the
+  // author, is knowledge.
+  if (!typingEvidence(slug, excerpt ?? content, source))
+    retype(validSlugs.has("knowledge") ? "knowledge" : "note");
   // Rule 8 reads the whole note, what it says outside its body included.
   const noteText = `${context.noteHeader ?? ""}\n${source.collapsed}`;
   // A retyped record keeps what its new kind declares.

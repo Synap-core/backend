@@ -18,6 +18,9 @@ import {
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
+// jsdom has no `CSS.escape`; a menu that takes the keyboard asks for it.
+globalThis.CSS ??= { escape: (v: string) => v } as typeof CSS;
+
 const h = vi.hoisted(() => ({
   GOAL: "8ee85334-618c-4b5f-b918-7478337ee227",
   PROJECT: "d4b84ad8-6fbe-4c09-9cee-5715be1637d9",
@@ -28,6 +31,11 @@ const h = vi.hoisted(() => ({
   /** What the playbooks read answers; `null` = it fails. */
   playbooks: null as unknown,
   sessions: [] as unknown[],
+  /** When it last changed project. */
+  movedAt: null as string | null,
+  /** The read of that move fails; how many times it was asked again. */
+  moveUnread: false,
+  askedAgain: 0,
 }));
 
 vi.mock("../../../../lib/trpc", () => {
@@ -53,6 +61,9 @@ vi.mock("../../../../lib/trpc", () => {
       { id: "p", principalKind: "person", principalId: h.ME, role: "owner" },
     ],
     periodReading: null,
+    get movedAt() {
+      return h.movedAt;
+    },
   };
   const answers: Record<string, unknown> = {
     "tracks.get": goal,
@@ -67,6 +78,10 @@ vi.mock("../../../../lib/trpc", () => {
       return h.sessions;
     },
     "entities.list": { items: [], total: 0 },
+    "projects.list": {
+      items: [{ id: "other", name: "Whiteboard", parent: null }],
+      pagination: { hasMore: false },
+    },
     "workspaces.list": [],
     "profiles.getEffectiveRenderers": {
       attached: { "entity-detail": null, "entity-card": null },
@@ -99,6 +114,15 @@ vi.mock("../../../../lib/trpc", () => {
               },
             });
         }
+        if (key === "useQuery" && path === "tracks.moveState" && h.moveUnread)
+          return () => ({
+            data: undefined,
+            isError: true,
+            isFetching: false,
+            refetch: async () => {
+              h.askedAgain += 1;
+            },
+          });
         if (key === "useQuery")
           return () => ({
             data: answers[path],
@@ -123,6 +147,7 @@ vi.mock("../use-reauth", () => ({ useReauthOnUnauthorized: () => undefined }));
 import { ObjectPage } from "../object-page";
 import { GoalObject } from "./goal-object";
 import { en } from "./goal-work-copy";
+import { en as MOVE_EN } from "../goal-move/copy";
 import type { ObjectFrame } from "./object-frame";
 
 const FRAME: ObjectFrame = {
@@ -142,6 +167,9 @@ beforeEach(() => {
   h.asked = 0;
   h.playbooks = null;
   h.sessions = [];
+  h.movedAt = null;
+  h.moveUnread = false;
+  h.askedAgain = 0;
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -248,5 +276,64 @@ describe("a goal's page over the real React Query", () => {
     await settle(20);
     expect(host.querySelector("textarea")).toBeTruthy();
     expect(filled().map((b) => b.textContent)).toEqual(["Accept"]);
+  });
+
+  it("whether its move can be undone was not read: said, with Try again; never on a goal that did not move", async () => {
+    h.criteria = [criterion("a", "claimed")];
+    h.moveUnread = true;
+    h.movedAt = "2026-12-23T10:00:00.000Z";
+    await open();
+    expect(host.textContent).toContain(MOVE_EN["state.failed"]);
+    const again = [...host.querySelectorAll("button")].find((b) =>
+      /again|retry/i.test(b.textContent ?? "")
+    )!;
+    await act(async () => again.click());
+    expect(h.askedAgain).toBe(1);
+
+    act(() => root!.unmount());
+    root = createRoot(host);
+    h.movedAt = null;
+    await open();
+    expect(host.textContent).not.toContain(MOVE_EN["state.failed"]);
+  });
+
+  it("closing the move sheet gives the focus back to ⋯, where it was opened from", async () => {
+    h.criteria = [criterion("a", "claimed")];
+    await open();
+    const more = host.querySelector<HTMLElement>(
+      `button[aria-label="${en["goal.menu.aria"]}"]`
+    )!;
+    const press = async (el: HTMLElement) => {
+      await act(async () => {
+        el.focus();
+        el.click();
+      });
+      await settle(300);
+    };
+    await press(more);
+    const item = [
+      ...document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ].find((i) => i.textContent === MOVE_EN["move.menu"])!;
+    await press(item);
+    for (let i = 0; i < 60 && !document.querySelector('[role="dialog"]'); i++)
+      await settle(100);
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog.textContent).toContain("Whiteboard");
+    // The keyboard is in the sheet, not on the page behind it.
+    for (let i = 0; i < 60 && !dialog.contains(document.activeElement); i++)
+      await settle(50);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    const cancel = [...dialog.querySelectorAll("button")].find(
+      (b) => b.textContent === MOVE_EN["move.cancel"]
+    )!;
+    await press(cancel);
+    for (let i = 0; i < 60 && document.querySelector('[role="dialog"]'); i++)
+      await settle(100);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    for (let i = 0; i < 60 && document.activeElement !== more; i++)
+      await settle(50);
+    expect(document.activeElement?.getAttribute("aria-label")).toBe(
+      en["goal.menu.aria"]
+    );
   });
 });

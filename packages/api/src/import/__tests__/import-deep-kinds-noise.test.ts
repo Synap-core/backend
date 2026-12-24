@@ -270,7 +270,9 @@ describe("rule 5 on a whole note: records of their own, a bounded number (findin
         item(
           "Court",
           // Short, but past the atomic size (rule 6).
-          `Une note courte avec cinq idées et une sixième.\n${"Autre ligne de la note. ".repeat(30)}`
+          // Two sections: with no passage quoted, the one-per-section
+          // rule places none of the ideas, so the cap is what is tested.
+          `Une note courte avec cinq idées et une sixième.\n## Suite\n${"Autre ligne de la note. ".repeat(30)}`
         ),
       ],
       clientAnswering({
@@ -382,7 +384,9 @@ describe("title variants of one record are one record (finding 6dfcf36d)", () =>
       [
         item(
           "Etat investisseur",
-          `Un fonds d'investissement étatique financerait les communs.\n${"Autre ligne de la note. ".repeat(30)}`
+          // Two sections, so no idea (none quotes a passage) is folded by the
+          // one-per-section rule before the merge.
+          `Un fonds d'investissement étatique financerait les communs.\n## Suite\n${"Autre ligne de la note. ".repeat(30)}`
         ),
       ],
       clientAnswering({

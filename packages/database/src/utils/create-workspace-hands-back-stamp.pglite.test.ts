@@ -245,6 +245,7 @@ describe("the create/resume core hands the stamp back", () => {
       version: "h-2",
     });
     await reconcileWorkspaceFromDefinition({
+      accepted: "install",
       workspaceId,
       userId: USER,
       definition: { workspaceName: "Boot identity" },

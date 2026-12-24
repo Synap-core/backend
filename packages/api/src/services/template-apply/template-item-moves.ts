@@ -319,7 +319,6 @@ export async function planItemMoves(
         templateElement: item.element,
         packageSlug,
         packageVersion: source.packageVersion,
-        installedAt: source.installedAt,
       });
       await add(
         "playbook",
@@ -638,7 +637,6 @@ function isPlaybookEdited(row: Playbook, packageSlug: string): boolean {
     },
     packageSlug,
     packageVersion: source.packageVersion,
-    installedAt: source.installedAt,
   });
   return plan.ownerOwned.length > 0 || plan.held.length > 0;
 }
