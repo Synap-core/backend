@@ -1059,7 +1059,6 @@ export function ConnectStep({
     router.replace(afterConnectHref(flow, service, link.returnTo));
   const connect = useProviderConnect(service, {
     onChange: next,
-    answerFor: link.ask,
   });
   const connected = connect?.view.kind === "connected";
   useEffect(() => {
