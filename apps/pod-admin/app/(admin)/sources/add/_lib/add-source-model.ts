@@ -209,7 +209,7 @@ export function offerOpenDoor(
 export function sameServiceFamily(a: string, b: string): boolean {
   const fa = resolveServiceFamily(a);
   const fb = resolveServiceFamily(b);
-  return fa !== null && fa === fb;
+  return fa !== null && fb !== null && a.trim().toLowerCase() === b.trim().toLowerCase();
 }
 
 /** What the grid's tools half draws for the read of `connectors.intakeOffers`. */
