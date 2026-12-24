@@ -180,6 +180,12 @@ const WS = randomUUID();
 const REPO = "Synap-core/backend";
 const INSTALLATION = "4242";
 const PACKAGE_ROW = randomUUID();
+/** An installation three people chose a space for. */
+const MULTI = "5151";
+const SECOND = "user-code-host-second";
+const WS_SECOND = randomUUID();
+const THIRD = "user-code-host-third";
+const WS_THIRD = randomUUID();
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params).then((r) => r.rows);
@@ -230,10 +236,30 @@ beforeAll(async () => {
     `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'owner')`,
     [randomUUID(), podAdmin, OWNER]
   );
+  // WHERE IT LANDS: the owner chose WS for the installation, a second person
+  // chose their own space, a third chose one they can no longer write in.
+  for (const [ws, user, role] of [
+    [WS, OWNER, "owner"],
+    [WS_SECOND, SECOND, "editor"],
+    [WS_THIRD, THIRD, "viewer"],
+  ] as const) {
+    await q(`insert into workspaces (id, name) values ($1, $2)`, [
+      ws,
+      `s-${user}`,
+    ]);
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, $4)`,
+      [randomUUID(), ws, user, role]
+    );
+  }
+  await q(
+    `insert into code_host_landings (user_id, installation_id, workspace_id) values ($1, $4, $2), ($1, $8, $2), ($5, $8, $3), ($6, $8, $7)`,
+    [OWNER, WS, WS_SECOND, INSTALLATION, SECOND, THIRD, WS_THIRD, MULTI]
+  );
   // The installed package: its container carries the declared map, as the
   // applier stamps it (`declaredContainerMetadata`).
   await q(
-    `insert into capabilities (id, created_by, name, template_key, metadata) values ($1, $2, 'GitHub', 'github', $3::jsonb)`,
+    `insert into capabilities (id, created_by, name, template_key, approved, metadata) values ($1, $2, 'GitHub', 'github', true, $3::jsonb)`,
     [PACKAGE_ROW, OWNER, JSON.stringify({ deliveryFacts: DECLARED_FACTS })]
   );
   (globalThis as Record<string, unknown>).__synap_pg_boss__ = {
@@ -690,5 +716,84 @@ describe("POST /api/code-host/events", () => {
     const facts2 = await prFacts("dev.pr_opened", 108);
     expect(facts2).toHaveLength(1);
     expect(facts2[0]!.payload.data.source).toBe("github-app");
+  });
+
+  describe("where a delivery lands", () => {
+    const factRows = (number: number) =>
+      q<{ user_id: string; workspace_id: string | null }>(
+        `select user_id, workspace_id from event_outbox where type = 'dev.pr_opened' and payload->'data'->>'number' = $1 order by user_id`,
+        [String(number)]
+      );
+
+    it("lands once for each person with a landing, as them, in their chosen space, and skips one who cannot write there", async () => {
+      const body = JSON.stringify({
+        ...JSON.parse(delivery({ payload: prPayload(140) })),
+        installationId: MULTI,
+      });
+      expect((await post(body, sign(body))).status).toBe(200);
+      const rows = await factRows(140);
+      expect(rows).toEqual([
+        { user_id: OWNER, workspace_id: WS },
+        { user_id: SECOND, workspace_id: WS_SECOND },
+      ]);
+      const [row] = await storedRows(deliveryId(body));
+      expect(row!.last_error).toMatch(/1 skipped/);
+    });
+
+    it("with no landing for the installation, a delivery is stored only: no space chosen", async () => {
+      const body = JSON.stringify({
+        ...JSON.parse(delivery({ payload: prPayload(141) })),
+        installationId: "9999",
+      });
+      expect((await post(body, sign(body))).status).toBe(200);
+      const [row] = await storedRows(deliveryId(body));
+      expect(row!.last_error).toMatch(/no space chosen/);
+      expect(await prFacts("dev.pr_opened", 141)).toHaveLength(0);
+    });
+  });
+
+  describe("who may declare the event map", () => {
+    it("a member's newer hand-made map is ignored and the catalog's map applies", async () => {
+      const handMade = randomUUID();
+      const noMapForPr = {
+        deliveryFacts: { ...DECLARED_FACTS, rules: [] },
+      };
+      // Newer, approved, but with no catalog address (hand-made).
+      await q(
+        `insert into capabilities (id, created_by, name, approved, metadata, updated_at) values ($1, $2, 'mine', true, $3::jsonb, now() + interval '1 hour')`,
+        [handMade, SECOND, JSON.stringify(noMapForPr)]
+      );
+      // Newer, addressed, but never approved.
+      const unapproved = randomUUID();
+      await q(
+        `insert into capabilities (id, created_by, name, template_key, approved, metadata, updated_at) values ($1, $2, 'mine2', 'mine2', false, $3::jsonb, now() + interval '2 hours')`,
+        [unapproved, SECOND, JSON.stringify(noMapForPr)]
+      );
+      // Newer, approved, addressed, but not the GitHub package's address.
+      const otherKey = randomUUID();
+      await q(
+        `insert into capabilities (id, created_by, name, template_key, approved, metadata, updated_at) values ($1, $2, 'mine3', 'github-x', true, $3::jsonb, now() + interval '3 hours')`,
+        [otherKey, SECOND, JSON.stringify(noMapForPr)]
+      );
+      const body = delivery({ payload: prPayload(150) });
+      expect((await post(body, sign(body))).status).toBe(200);
+      expect(await prFacts("dev.pr_opened", 150)).toHaveLength(1);
+    });
+
+    it("capabilityContainers.create refuses a deliveryFacts map from a member", async () => {
+      const { capabilityContainersRouter } =
+        await import("./capability-containers.js");
+      const caller = capabilityContainersRouter.createCaller({
+        authenticated: true,
+        userId: SECOND,
+      } as never);
+      await expect(
+        caller.create({
+          name: "evil",
+          templateKey: "evil",
+          metadata: { deliveryFacts: DECLARED_FACTS },
+        })
+      ).rejects.toThrow(/only from an installed package/);
+    });
   });
 });
