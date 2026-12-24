@@ -335,10 +335,11 @@ export function seenOfInstalled(
   ])
     if (!(key in held) && !(key in added))
       left[key] = { why: "unsure", label: key };
-  // One value only that version says something of: a start may have written it,
-  // and a person cleared it since. Listed, so it never reads as new.
-  for (const [key, says] of Object.entries({ ...later?.added, ...later?.held }))
-    if (!ITEM.test(key) && !(key in held) && !(key in added)) held[key] = says;
+  // One value only that version says something of: new, or a start wrote it and
+  // a person cleared it since. Listed as not known: it is neither new for sure
+  // nor removed for sure. One that is here is known again by this same start.
+  for (const key of Object.keys({ ...later?.added, ...later?.held }))
+    if (!ITEM.test(key) && !(key in held) && !(key in added)) held[key] = "";
   const { views, formerKeys, passedOver } = installed;
   return { held, added, left, views, formerKeys, passedOver };
 }

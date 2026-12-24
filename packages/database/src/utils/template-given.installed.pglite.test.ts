@@ -711,7 +711,24 @@ describe("a space older than the record, on a proven version", () => {
     const later = {
       ...VERSION_2,
       profiles: VERSION_2.profiles.map((p: any) =>
-        p.slug === "quote" ? { ...p, description: "What you offer" } : p
+        p.slug === "quote"
+          ? { ...p, description: "What you offer" }
+          : {
+              ...p,
+              // Its states say what they are for the first time.
+              properties: p.properties.map((f: any) =>
+                f.enumOptions
+                  ? {
+                      ...f,
+                      enumOptions: f.enumOptions.map((o: any) => ({
+                        ...o,
+                        category: o.key === "won" ? "done" : "open",
+                        tone: "success",
+                      })),
+                    }
+                  : f
+              ),
+            }
       ),
     };
     await forget();
@@ -719,7 +736,16 @@ describe("a space older than the record, on a proven version", () => {
     const about = key.about("quote");
     expect((await record()).given).toHaveProperty([about]);
     const r = await apply(later, { accepted: "update" });
-    expect(lines(r)).toHaveProperty([about]);
+    expect(lines(r)).toMatchObject({
+      [about]: "unsure",
+      [key.statePart("tone", "deal", "stage", "won")]: "unsure",
+    });
+    // No state had a category, and a path needs them: they arrive unasked.
+    const won = (await stage()).enumOptions.find((o) => o.key === "won");
+    expect(won).toMatchObject({ category: "done" });
+    expect(won).not.toHaveProperty("tone");
+    // Nobody removed anything, and no line may say so.
+    expect(Object.values(lines(r))).not.toContain("removed");
     const [quote] = await q<{ d: string | null }>(
       `select ui_hints->>'description' as d from profiles where slug = 'quote'`
     );
