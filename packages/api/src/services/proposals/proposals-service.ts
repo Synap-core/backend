@@ -494,6 +494,8 @@ export const PROTECTED_ENVELOPE_FIELDS = [
   // access. A reviser that could clear it would re-arm that placement on its own
   // pending proposal; one that could plant it would strip a real project.
   "sessionSource",
+  // Why the insert door bound the session: the door's record, never a change.
+  "sessionBoundBy",
   // `asked` — the frozen copy of what an `app/connect` / `agent/connect`
   // request asked for, written at filing. Both executors refuse an approval
   // wider than it, so a revise that could rewrite it could widen the access

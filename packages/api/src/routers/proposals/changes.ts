@@ -76,6 +76,7 @@ const PLUMBING_KEYS = new Set([
   "authorshipMode",
   "materialized",
   "sessionSource",
+  "sessionBoundBy",
   "agentUserId",
   "expectedLabel",
   "expectedKey",
