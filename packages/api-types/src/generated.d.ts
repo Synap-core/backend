@@ -67807,6 +67807,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					value: unknown;
 				}> | undefined;
 				expectedVersion: string;
+				shownItems?: string[] | undefined;
 				slug: string;
 			};
 			meta: object;

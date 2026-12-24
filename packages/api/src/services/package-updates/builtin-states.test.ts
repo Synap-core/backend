@@ -82,18 +82,23 @@ describe("built-in states on Synap's defaults page", () => {
     expect(h.answered).not.toHaveBeenCalled();
   });
 
-  it("a non-admin's empty answer is no answer: no 'no' is recorded", async () => {
+  it("a non-admin's empty answer is no answer, and a shown line is refused", async () => {
     await answerBuiltinStates({ userId: "u", accept: [] });
     expect(h.answered).not.toHaveBeenCalled();
+    await expect(
+      answerBuiltinStates({ userId: "u", accept: [], shown: [OFFER.id] })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
-  it("an admin's list is the answer, even an empty one", async () => {
+  it("an admin's ticks are taken and a shown line left unticked is a no; naming nothing records nothing", async () => {
     h.admin = true;
     await answerBuiltinStates({ userId: "u", accept: [OFFER.id] });
+    await answerBuiltinStates({ userId: "u", accept: [], shown: [OFFER.id] });
     await answerBuiltinStates({ userId: "u", accept: [] });
     expect(h.answered.mock.calls.map((c) => c[1])).toEqual([
-      { accept: [OFFER.id] },
-      { accept: [] },
+      { accept: [OFFER.id], shown: undefined },
+      { accept: [], shown: [OFFER.id] },
     ]);
   });
+});
 });

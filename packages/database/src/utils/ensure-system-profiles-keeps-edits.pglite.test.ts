@@ -242,7 +242,7 @@ describe("a start keeps what a person did to a built-in type", () => {
     expect(await readBuiltinStateOffers(db)).toEqual([]);
   }, 120_000);
 
-  it("a no is remembered over two starts: the part stays cleared and is not offered again", async () => {
+  it("an answer that names nothing as shown records no no: the offer is still there at the next start", async () => {
     const q = await states("question", "questionStatus");
     await setStates(
       "question",
@@ -254,12 +254,23 @@ describe("a start keeps what a person did to a built-in type", () => {
       })
     );
     await ensureSystemProfiles();
-    expect((await readBuiltinStateOffers(db)).length).toBe(1);
-    // The admin leaves it unticked: a no.
     expect(await answerBuiltinStateOffers(db, { accept: [] })).toEqual({
       taken: 0,
-      declined: 1,
+      declined: 0,
     });
+    await ensureSystemProfiles();
+    expect((await readBuiltinStateOffers(db)).map((o) => o.id)).toEqual([
+      "question.questionStatus.exploring.category",
+    ]);
+  }, 120_000);
+
+  it("a no is remembered over two starts: the part stays cleared and is not offered again", async () => {
+    const id = "question.questionStatus.exploring.category";
+    expect((await readBuiltinStateOffers(db)).length).toBe(1);
+    // The page showed it and the admin left it unticked: a no.
+    expect(
+      await answerBuiltinStateOffers(db, { accept: [], shown: [id] })
+    ).toEqual({ taken: 0, declined: 1 });
     for (let i = 0; i < 2; i++) {
       const r = await ensureSystemProfiles();
       expect(

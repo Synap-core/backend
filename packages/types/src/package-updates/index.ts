@@ -478,6 +478,12 @@ export const applyPackageUpdateInputSchema = z.object({
    * offered until they choose.
    */
   acceptItems: z.array(z.string().min(1).max(200)).max(500).optional(),
+  /**
+   * Ids of the offered lines the page displayed (Synap's defaults: its own
+   * types). One shown and not ticked is a no, remembered; absent, nothing is
+   * recorded as a no for them.
+   */
+  shownItems: z.array(z.string().min(1).max(200)).max(500).optional(),
 });
 export type ApplyPackageUpdateInput = z.input<
   typeof applyPackageUpdateInputSchema

@@ -110,17 +110,20 @@ export async function readBuiltinStateOffers(
 }
 
 /**
- * A person's answer: `accept` takes Synap's value (written once), the rest of
- * `offered` is a no, kept so it is not offered again. Ids that are no longer
- * offered are ignored. Returns how many were taken and declined.
+ * A person's answer. `accept` takes Synap's value (written once). A no is
+ * recorded ONLY for an id the answer names as shown (`shown`: what the page
+ * displayed) and did not tick: an answer that lists none records nothing, so
+ * nobody refuses for ever what they never saw. An id offered and in neither
+ * list stays offered. Ids no longer offered are ignored. Returns the counts.
  */
 export async function answerBuiltinStateOffers(
   db: Db,
-  input: { accept: readonly string[] }
+  input: { accept: readonly string[]; shown?: readonly string[] }
 ): Promise<{ taken: number; declined: number }> {
   let taken = 0;
   let declined = 0;
   const accept = new Set(input.accept);
+  const shown = new Set([...(input.shown ?? []), ...input.accept]);
   for (const decl of SYSTEM_LIFECYCLES) {
     const offers = (await readBuiltinStateOffers(db)).filter((o) =>
       o.id.startsWith(`${decl.profileSlug}.${decl.propertySlug}.`)
@@ -139,6 +142,7 @@ export async function answerBuiltinStateOffers(
       const short = o.id.slice(
         `${decl.profileSlug}.${decl.propertySlug}.`.length
       );
+      if (!shown.has(o.id)) continue;
       answered.add(short);
       if (accept.has(o.id)) {
         const template = decl.options.find((t) => t.key === o.state) as
