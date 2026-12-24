@@ -1467,7 +1467,7 @@ export function buildObjectActionTitle(params: {
   // Knowledge "X" + 2 more`, a composite plan's summary) is the whole title:
   // wrapping it again read "Create Create Knowledge …".
   if (isDoorSentence(objectName, verbEn)) return (objectName ?? "").trim();
-  if (actionToken === "decide" && REALISED_DECISION_NAME.test(objectName ?? ""))
+  if (actionToken === "decide" && isRealisedDecisionName(objectName ?? ""))
     return (objectName ?? "").trim();
   if (actionToken && isTitleLead(actionToken)) {
     const lead = nameSlot(objectName, verbEn, verbEn, "");
@@ -1628,10 +1628,16 @@ export function isMachineToken(raw: string, noun = ""): boolean {
  */
 export function realisedDecisionName(ref: string, title: string): string {
   const name = title.trim();
-  return `Done in ${ref}: accept it?${name ? ` "${name}"` : ""}`;
+  return `${REALISED_LEAD}${ref}${REALISED_ASK}${name ? ` "${name}"` : ""}`;
 }
 
-const REALISED_DECISION_NAME = /^Done in .+?: accept it\?( ".*")?$/s;
+const REALISED_LEAD = "Done in ";
+const REALISED_ASK = ": accept it?";
+
+/** A {@link realisedDecisionName}. Plain string reads: a title is input. */
+function isRealisedDecisionName(name: string): boolean {
+  return name.startsWith(REALISED_LEAD) && name.includes(REALISED_ASK);
+}
 
 /**
  * `<Verb> [<Noun>] "<name>"[ + N more]`: the shape a title door writes, handed

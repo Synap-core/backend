@@ -30,10 +30,8 @@ import { markProposalNotificationsActioned } from "./mark-proposal-notifications
 
 const logger = createLogger({ module: "proposal-settle-reactor" });
 
-const REACTOR_ID = "proposal-settle";
-
 export const proposalSettleReactor: Reactor = {
-  id: REACTOR_ID,
+  id: "proposal-settle",
   match: (payload) =>
     payload.subjectType === "proposal" && payload.action === "transition",
   async handler(payload, { boss }) {
@@ -59,7 +57,7 @@ export const proposalSettleReactor: Reactor = {
       {
         id: factJobId(
           transitionId,
-          REACTOR_ID,
+          proposalSettleReactor.id,
           PROPOSAL_REVIEWED_NOTIFY_QUEUE,
           0
         ),
