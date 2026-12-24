@@ -26946,7 +26946,7 @@ export type AutoRespondSkip = "capture_part" | "channel_not_found" | "channel_ty
 export type PostAiTurn = {
 	status: "started";
 } | {
-	reason: AutoRespondSkip | "duplicate_post" | "not_a_user_message";
+	reason: AutoRespondSkip | "duplicate_post" | "edited_post" | "not_a_user_message";
 	status: "skipped";
 };
 export interface PostChannelMessageResult {
@@ -26957,6 +26957,11 @@ export interface PostChannelMessageResult {
 	ackState: WriteAckState;
 	/** Present on a duplicate hit — the prior message id (same as `messageId`). */
 	priorMessageId?: string;
+	/**
+	 * The slot already had an open question: its card (`messageId`) was EDITED
+	 * to this content, no new message.
+	 */
+	updated?: true;
 	/** With `triggerAI`: whether an agent turn started, or why not. */
 	aiTurn?: PostAiTurn;
 	/**

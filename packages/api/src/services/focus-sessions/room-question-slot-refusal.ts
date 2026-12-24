@@ -8,7 +8,11 @@
 
 /** What a question's `slotLabel` names, checked BEFORE the post lands. */
 export type RoomQuestionSlotCheck =
-  | { status: "ok" }
+  /**
+   * `slotNames`: the label and key of the declared slot the question names —
+   * what its open card may be filed under (the post door edits that card).
+   */
+  | { status: "ok"; slotNames?: string[] }
   /** Not the caller's session: the filing reports `not_found`, as before. */
   | { status: "not_owner" }
   | { status: "no_session" }
