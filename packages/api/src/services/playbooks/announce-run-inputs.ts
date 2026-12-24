@@ -60,7 +60,8 @@ export function usedRunInputs(
     used.push({
       name: p.name,
       label: p.label?.trim() || p.name,
-      value: text.length > VALUE_MAX ? `${text.slice(0, VALUE_MAX - 1)}…` : text,
+      value:
+        text.length > VALUE_MAX ? `${text.slice(0, VALUE_MAX - 1)}…` : text,
       source,
     });
   }

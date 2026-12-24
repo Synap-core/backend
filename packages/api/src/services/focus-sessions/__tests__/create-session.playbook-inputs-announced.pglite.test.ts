@@ -45,7 +45,15 @@ vi.mock("../ensure-session-channel.js", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
-    ensureSessionChannel: async () => "99999999-9999-4999-8999-999999999999",
+    // The real door writes the room onto the session row: so does the fake.
+    ensureSessionChannel: async (p: { sessionId: string }) => {
+      const channelId = "99999999-9999-4999-8999-999999999999";
+      await h.client!.query(
+        `update focus_sessions set channel_id = $1 where id = $2`,
+        [channelId, p.sessionId]
+      );
+      return channelId;
+    },
   };
 });
 vi.mock("../../messaging/post-message.js", async (importOriginal) => {
@@ -63,9 +71,7 @@ vi.mock("../../../utils/domain-event-bridge.js", async (importOriginal) => {
   return { ...actual, emitHubRealtimeEvent: () => undefined };
 });
 
-import { is } from "drizzle-orm";
-import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
-import * as schema from "@synap/database/schema";
+import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { PARAM_SLOT_KIND } from "@synap-core/types/focus-sessions";
 import { createFocusSession } from "../create-session.js";
 
@@ -73,18 +79,6 @@ const USER = "11111111-1111-4111-8111-111111111111";
 const AGENT = "22222222-2222-4222-8222-222222222222";
 const WITH_DEFAULTS = "44444444-4444-4444-8444-444444444444";
 const REQUIRED_NO_DEFAULT = "55555555-5555-4555-8555-555555555555";
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = t.endsWith("[]") ? t : BASIC.test(t) ? t : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key default gen_random_uuid()" : ""}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const sessions = async (goal: string) =>
   (
@@ -104,9 +98,7 @@ const insertPlaybook = (id: string, name: string, params: unknown[]) =>
   );
 
 beforeAll(async () => {
-  for (const t of Object.values(schema)) {
-    if (is(t, PgTable)) await h.client!.exec(ddlFor(t));
-  }
+  await h.client!.exec(pgliteAllTablesDdl());
   await h.client!.query(
     `insert into users (id, email, name, user_type) values
       ($1, 'a@x.test', 'Antoine', 'human'),
@@ -127,7 +119,11 @@ beforeEach(() => {
   h.posted.length = 0;
 });
 
-const start = (goal: string, templateId: string, extra: Record<string, unknown>) =>
+const start = (
+  goal: string,
+  templateId: string,
+  extra: Record<string, unknown>
+) =>
   createFocusSession({
     userId: USER,
     goal,
@@ -136,8 +132,9 @@ const start = (goal: string, templateId: string, extra: Record<string, unknown>)
     forceCreate: true,
     ...extra,
   });
-const paramSlots = (row: { expected_outputs: Array<Record<string, unknown>> }) =>
-  row.expected_outputs.filter((o) => o.kind === PARAM_SLOT_KIND);
+const paramSlots = (row: {
+  expected_outputs: Array<Record<string, unknown>>;
+}) => row.expected_outputs.filter((o) => o.kind === PARAM_SLOT_KIND);
 
 describe("a start with a goal still reading {input}", () => {
   it("is REFUSED to an agent, naming the input; nothing is created", async () => {
@@ -149,7 +146,9 @@ describe("a start with a goal still reading {input}", () => {
       })
     ).rejects.toMatchObject({
       code: "BAD_REQUEST",
-      message: expect.stringMatching(/still reads \{audience\}.*Nothing was started/),
+      message: expect.stringMatching(
+        /still reads \{audience\}.*Nothing was started/
+      ),
     });
     expect(await sessions(goal)).toEqual([]);
     expect(h.posted).toEqual([]);
@@ -161,7 +160,10 @@ describe("a start with a goal still reading {input}", () => {
     expect(res.status).toBe("created");
     const [row] = await sessions(goal);
     expect(paramSlots(row!)).toHaveLength(1);
-    expect(paramSlots(row!)[0]).toMatchObject({ label: "Answer: Audience", owner: "human" });
+    expect(paramSlots(row!)[0]).toMatchObject({
+      label: "Answer: Audience",
+      owner: "human",
+    });
   });
 });
 

@@ -4,7 +4,10 @@ import {
   unfilledPlaceholderRefusal,
   unfilledPlaceholders,
 } from "../param-slots.js";
-import { runInputsLine, usedRunInputs } from "../../playbooks/announce-run-inputs.js";
+import {
+  runInputsLine,
+  usedRunInputs,
+} from "../../playbooks/announce-run-inputs.js";
 
 const P = (over: Partial<PlaybookParam> & { name: string }): PlaybookParam =>
   ({ type: "text", ...over }) as PlaybookParam;
@@ -29,10 +32,7 @@ describe("unfilledPlaceholders", () => {
     ).toEqual([]);
   });
   it("the refusal names the input and how to give it", () => {
-    const msg = unfilledPlaceholderRefusal(
-      [DECLARED[0]!],
-      "Prospect list"
-    );
+    const msg = unfilledPlaceholderRefusal([DECLARED[0]!], "Prospect list");
     expect(msg).toMatch(/still reads \{audience\}/);
     expect(msg).toMatch(/Nothing was started/);
     expect(msg).toMatch(/pass it in params/);
@@ -56,10 +56,14 @@ describe("what a run announces", () => {
   });
   it("says nothing when the caller gave everything", () => {
     expect(
-      usedRunInputs(DECLARED, { audience: "a", count: 3, market: "x" }, {
-        values: { audience: "a", count: 3, market: "x" },
-        filledNames: [],
-      })
+      usedRunInputs(
+        DECLARED,
+        { audience: "a", count: 3, market: "x" },
+        {
+          values: { audience: "a", count: 3, market: "x" },
+          filledNames: [],
+        }
+      )
     ).toEqual([]);
     expect(runInputsLine([], null)).toBeNull();
   });
