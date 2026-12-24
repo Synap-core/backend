@@ -145,7 +145,8 @@ describe("the grid on one service's tools (?service=)", () => {
       gridTools(tools, { intake: null, query: "", service: null })
     ).toHaveLength(3);
     expect(sameServiceFamily("google", "google-mail")).toBe(true);
-    expect(sameServiceFamily("google", "Gmail")).toBe(false);
+    expect(sameServiceFamily("google", "Gmail")).toBe(true);
+    expect(sameServiceFamily("gmail", "google-mail")).toBe(true);
     expect(sameServiceFamily("slack", "Slack")).toBe(true);
     expect(sameServiceFamily("google", "slack")).toBe(false);
   });

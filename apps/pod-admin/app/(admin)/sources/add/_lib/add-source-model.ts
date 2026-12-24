@@ -38,7 +38,7 @@ import {
   resolveIntakeType,
   type IntakeTypeKey,
 } from "@synap-core/types/capability-intents";
-import { normalizeServiceId } from "@synap-core/types/service-marks";
+import { resolveServiceFamily } from "@synap-core/types/service-marks";
 import { humanizeToken } from "@synap-core/types/vocabulary";
 import { obtainOf, type Obtain } from "../../../../_lib/secret/obtain";
 
@@ -205,22 +205,11 @@ export function offerOpenDoor(
     : { kind: "open", href: sourcesOfIntake(intake) };
 }
 
-/**
- * The names a service answers to: the raw id's first word (`google-mail` is
- * `google`), its canonical mark id (`gmail`) and that id's first word. Stands
- * in for `resolveServiceFamily` (not on this base): swap it in once it lands.
- */
-function familyNames(raw: string): Set<string> {
-  const word = (v: string) => v.split("-")[0]!;
-  const lower = raw.trim().toLowerCase();
-  const id = normalizeServiceId(lower);
-  return new Set([word(lower), ...(id ? [id, word(id)] : [])]);
-}
-
-/** Two service ids that are one family, as far as the marks door tells. */
+/** Two service ids that are one family (`google` and `google-mail`, `gmail`). */
 export function sameServiceFamily(a: string, b: string): boolean {
-  const names = familyNames(b);
-  return [...familyNames(a)].some((n) => names.has(n));
+  const fa = resolveServiceFamily(a);
+  const fb = resolveServiceFamily(b);
+  return fa !== null && fa === fb;
 }
 
 /** What the grid's tools half draws for the read of `connectors.intakeOffers`. */
