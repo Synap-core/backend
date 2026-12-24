@@ -502,7 +502,12 @@ describe("a space with no type of its own", () => {
 
 describe("a read that failed is never drawn as empty", () => {
   it("the space's own records: one sentence with Try again, no first step", () => {
-    open(home({ own: { ...home().own, firstStep: null, failed: true } }));
+    open(
+      home({
+        extensions: [],
+        own: { ...home().own, firstStep: null, failed: true },
+      })
+    );
     expect(text()).toContain("What Music holds couldn’t be read.");
     expect(text()).not.toMatch(/Add your first|is empty/);
     expect(filled()).toEqual([]);
