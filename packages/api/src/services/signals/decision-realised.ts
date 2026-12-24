@@ -33,13 +33,14 @@ export const DECISION_REALISED_BY = "realisedBy";
 
 /**
  * Rename, in place, each of these proposed decisions of the person's whose
- * realising fact is in.
+ * realising fact is in, and say which.
  */
 export async function nameRealisedDecisions(
   userId: string,
   decisions: Array<{ id: string; title: string | null }>
-): Promise<void> {
-  if (decisions.length === 0) return;
+): Promise<Set<string>> {
+  const realised = new Set<string>();
+  if (decisions.length === 0) return realised;
   const stored = await db
     .select({
       id: entities.id,
@@ -132,6 +133,8 @@ export async function nameRealisedDecisions(
     const ref = seen.get(decision.id);
     if (ref) {
       decision.title = realisedDecisionName(ref, decision.title ?? "");
+      realised.add(decision.id);
     }
   }
+  return realised;
 }

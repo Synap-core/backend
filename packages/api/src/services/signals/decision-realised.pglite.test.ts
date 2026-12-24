@@ -64,7 +64,10 @@ vi.mock("@synap/database", async (importOriginal) => {
 import { DEV_LOOP_EVENT_TYPES } from "@synap-core/types";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { listProposedDecisionsPerson } from "./proposed-decisions.js";
-import { signalFromLandedNeed } from "./needs-you-union.js";
+import {
+  signalFromLandedNeed,
+  signalsFromAccessRequests,
+} from "./needs-you-union.js";
 
 const USER = "user-decision-realised";
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
@@ -138,5 +141,23 @@ describe("a decision is done once what carries it out is seen", () => {
     expect(await titleOf(id)).toBe(
       'Done in Ship the door: accept it? "One door"'
     );
+  });
+
+  it("keeps its own card while the other decisions fold into one row", async () => {
+    const ready = await decision("Ready one", "pr:acme/api#8");
+    const waiting = await decision("Not yet", "pr:acme/api#9");
+    await merged(USER, 8);
+
+    const { rows } = await listProposedDecisionsPerson({ userId: USER });
+    const signals = signalsFromAccessRequests({
+      issuers: [],
+      applications: [],
+      landed: rows.filter((r) => r.id === ready || r.id === waiting),
+    });
+    expect(signals.map((s) => [s.target.kind, s.target.id])).toEqual([
+      ["entity", ready],
+      ["decision-set", waiting],
+    ]);
+    expect(signals[0]!.title).toBe('Done in api#8: accept it? "Ready one"');
   });
 });
