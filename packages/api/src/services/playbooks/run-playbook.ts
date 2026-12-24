@@ -21,6 +21,7 @@
  */
 
 import type { OwedEvent } from "@synap/events";
+import { fillRunParams } from "./fill-run-params.js";
 import {
   getDb,
   eq,
@@ -2094,7 +2095,13 @@ async function executeSingleRun(
       (input.goalTemplateOverride
         ? resolveGoal(
             input.goalTemplateOverride,
-            withDeclaredDefaults(playbook, params),
+            await withDeclaredDefaults(playbook, {
+              supplied: params,
+              subjectId: input.subjectId,
+              userId: input.userId,
+              workspaceId: input.workspaceId,
+              database: db,
+            }),
             playbook.id
           )
         : undefined);
@@ -2318,7 +2325,13 @@ async function executeSingleRun(
       (input.goalTemplateOverride
         ? resolveGoal(
             input.goalTemplateOverride,
-            withDeclaredDefaults(playbook, params),
+            await withDeclaredDefaults(playbook, {
+              supplied: params,
+              subjectId: input.subjectId,
+              userId: input.userId,
+              workspaceId: input.workspaceId,
+              database: db,
+            }),
             playbook.id
           )
         : undefined),
@@ -2803,16 +2816,21 @@ export async function dispatchRunOnSession(p: {
 }
 
 /**
- * The run's params with each declared default filled in where nobody gave a
- * value: what the goal override is rendered against, so `@{arg:count}` reads
- * the default the room line says was used (not a blank).
+ * The run's params as the room line will name them: what the caller gave, what
+ * the run's subject answers (`fillRunParams`, the funnel's own fill), then each
+ * declared default where nobody gave a value. What the goal override is
+ * rendered against, so `@{arg:count}` reads the value the room says was used
+ * (a default, or the subject's field), not a blank or a stale default.
  */
-function withDeclaredDefaults(
+async function withDeclaredDefaults(
   playbook: { params: unknown },
-  params: Record<string, unknown>
-): Record<string, unknown> {
-  const out: Record<string, unknown> = { ...params };
-  for (const p of readPlaybookParams(playbook.params as never)) {
+  fill: Omit<Parameters<typeof fillRunParams>[0], "declared">
+): Promise<Record<string, unknown>> {
+  const declared = readPlaybookParams(playbook.params as never);
+  const out: Record<string, unknown> = {
+    ...(await fillRunParams({ ...fill, declared })).values,
+  };
+  for (const p of declared) {
     if (isAbsentParamValue(out[p.name]) && !isAbsentParamValue(p.default)) {
       out[p.name] = p.default;
     }

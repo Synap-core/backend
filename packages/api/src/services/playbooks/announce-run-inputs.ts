@@ -3,7 +3,7 @@
  *
  * What nobody needs to be asked (a value the playbook declares a default for,
  * or one the run's subject holds) is used, and ONE plain line in the session's
- * room names it, so a wrong guess is seen and changed in the session's inputs.
+ * room names it, so a wrong guess is seen and changed by running it again.
  * The line is news, not a question: a `system` post of kind `update`, with no
  * slot behind it, so it never enters Needs you (decision a93a7086 Q9). Only a
  * required value with no default and no source is still asked, once

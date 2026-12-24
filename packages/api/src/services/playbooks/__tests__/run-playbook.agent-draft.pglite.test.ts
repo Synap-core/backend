@@ -35,6 +35,10 @@ const h = vi.hoisted(() => ({
   posted: [] as Array<Record<string, unknown>>,
   // What the resolved playbook declares (the announce reads its defaults).
   declared: [] as Array<Record<string, unknown>>,
+  // The executor the resolved playbook has ("generate" = the one-shot path).
+  executor: "is-agent" as string,
+  // What the one-shot run was handed (`executeGenerateRun`'s input).
+  generated: [] as Array<Record<string, unknown>>,
   // The dispatch count each post saw: proves the line comes BEFORE dispatch.
   dispatchedAtPost: [] as number[],
 }));
@@ -69,7 +73,7 @@ vi.mock("../playbook-lifecycle.js", async (importOriginal) => {
     resolveRunnablePlaybook: vi.fn(async () => ({
       id: PLAYBOOK,
       name: "Research a Question",
-      executor: "is-agent",
+      executor: h.executor,
       metadata: {},
       inputStrategy: null,
       goalTemplate: "Research it",
@@ -130,6 +134,13 @@ vi.mock("../../tracks/tracks-service.js", async (importOriginal) => ({
       ],
     },
   }),
+}));
+vi.mock("../generate-run.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  executeGenerateRun: async (i: Record<string, unknown>) => {
+    h.generated.push(i);
+    return { run: null, generated: null };
+  },
 }));
 vi.mock("../executors/registry.js", () => ({
   resolveExecutor: () => ({
@@ -251,6 +262,8 @@ beforeEach(async () => {
   h.posted.length = 0;
   h.dispatchedAtPost.length = 0;
   h.declared.length = 0;
+  h.executor = "is-agent";
+  h.generated.length = 0;
   await h.client!.exec(
     "delete from focus_sessions; delete from channels; delete from playbook_runs;"
   );
@@ -470,6 +483,54 @@ describe("a run SAYS the inputs it started with that nobody gave", () => {
     });
     expect(h.instantiated.at(-1)).toMatchObject({
       goalOverride: "Find 25 accounts in France",
+    });
+  });
+  describe("a goal override reads the value the run's SUBJECT answers, not the stale default", () => {
+    const SUBJECT = "77777777-7777-4777-8777-777777777777";
+    const declareFromSubject = () =>
+      h.declared.push({
+        name: "market",
+        label: "Market",
+        type: "text",
+        default: "France",
+        from: "subject.market",
+      });
+    const withSubject = async () => {
+      await q(
+        `insert into entities (id, user_id, workspace_id, type, title, properties)
+         values ($1, $2, $3, 'company', 'Acme', $4::jsonb)`,
+        [SUBJECT, PERSON, WS, JSON.stringify({ market: "Spain" })]
+      );
+    };
+    const run = () =>
+      runPlaybook({
+        playbookId: PLAYBOOK,
+        workspaceId: WS,
+        userId: PERSON,
+        agentIds: [AGENT],
+        subjectId: SUBJECT,
+        goalTemplateOverride: "Find accounts in @{arg:market}",
+      });
+
+    it("the session's goal says Spain, as the room line does", async () => {
+      declareFromSubject();
+      await withSubject();
+      h.instantiated.length = 0;
+      await run();
+      expect(h.posted[0]!.content).toContain("Market: Spain (from Acme)");
+      expect(h.instantiated.at(-1)).toMatchObject({
+        goalOverride: "Find accounts in Spain",
+      });
+    });
+
+    it("the one-shot run is handed the same Spain", async () => {
+      h.executor = "generate";
+      declareFromSubject();
+      await withSubject();
+      await run();
+      expect(h.generated.at(-1)).toMatchObject({
+        goalOverride: "Find accounts in Spain",
+      });
     });
   });
   it("the scheduled step's own resolver output (a bare {param} template, returned unchanged) reaches the funnel raw, to be rendered there", async () => {
