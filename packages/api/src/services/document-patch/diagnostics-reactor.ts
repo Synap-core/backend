@@ -5,8 +5,7 @@
  * revision it checked. For an html page it also stamps the block manifest
  * (`metadata.blocks`, `html-block-manifest.ts`).
  *
- * A reactor, not a line in each save door, for the reason
- * `closing-report-reactor.ts` gives: every content door already emits
+ * A reactor, not a line in each save door: every content door already emits
  * `document.update` / `document.create`, and a reaction registered off it
  * cannot be forgotten by the next door. It runs off the save's request path,
  * so a keystroke never waits for it.

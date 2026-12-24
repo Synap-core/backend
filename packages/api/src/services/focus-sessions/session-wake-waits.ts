@@ -41,6 +41,10 @@
  *     question that ended without an answer (retired, withdrawn) wakes
  *     nobody: the effect ends such a Wait `no_answer`. A Wait bound after its
  *     answer already landed is judged at once, never left to the safety net.
+ *     The binding runs on the queued rules job, so the answer can land before
+ *     it: a door that carried it to the agent records that
+ *     (`recordAnswerReached`); an answer no door carried still gets its Wait,
+ *     which fires at once.
  *
  * WHAT A NEWS WAIT WAITS ON. The news already happened when the Wait is made,
  * and the one `until` grammar names no link and no run end (a link is never a
@@ -75,8 +79,8 @@ import {
   db,
   drizzleSql,
   eq,
+  eventOutbox,
   focusSessions,
-  getActingAgentUserId,
   getParentSessionId,
   waits,
   waitRecordOf,
@@ -86,11 +90,6 @@ import {
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import {
-  registerReactor,
-  type Reactor,
-  type ReactorPayload,
-} from "@synap/events";
-import {
   holdWaitMovesRef,
   holdWaitSlotMatches,
   type TransitionCause,
@@ -99,11 +98,9 @@ import { isUuid } from "@synap-core/types/property-render";
 import { DAY_MS } from "@synap-core/types/time";
 import { isOwedByYouIn, RUN_VERDICTS } from "@synap-core/types/units";
 import { parseWaitUntil, type WaitUntilInput } from "@synap-core/types/waits";
-import {
-  FOCUS_SESSION_CLOSE_ACTION,
-  FOCUS_SESSION_SUBJECT_TYPE,
-} from "./close-event.js";
-import { FOCUS_SESSION_RUN_END_ACTION } from "./lifecycle-events.js";
+import { FOCUS_SESSION_CLOSE_ACTION } from "./close-event.js";
+import { FOCUS_SESSION_RUN_ENDED_EVENT_TYPE } from "./lifecycle-events.js";
+import { ANSWER_REACHED_META_KEY } from "./session-metadata.js";
 import { judgeWaitNow } from "@synap/jobs/workers/waits-wake.js";
 import { newestRunOf } from "../runs/newest-run.js";
 import { runWorkerOf } from "../runs/run-holder.js";
@@ -367,19 +364,19 @@ async function bindLaneWake(
     closer?: string | null;
   },
   now: Date
-): Promise<void> {
+): Promise<boolean> {
   const parentId = await getParentSessionId(childId);
-  if (!parentId) return;
+  if (!parentId) return false;
   const parent = await sessionOf(db, parentId);
   // The producers of `spawned_from` floor it on the child's owner; this
   // floors it again, so another person's session is never woken here.
-  if (!parent || parent.userId !== child.userId) return;
-  if (parent.status !== "active") return;
+  if (!parent || parent.userId !== child.userId) return false;
+  if (parent.status !== "active") return false;
   if (
     news.closer !== undefined &&
     (await leadClosedItsLane(parentId, childId, news.closer))
   ) {
-    return;
+    return false;
   }
   const bound = await bindSessionWake(
     db,
@@ -398,28 +395,109 @@ async function bindLaneWake(
     now
   );
   // Committed (the bind ran on `db`): judged now, not at the sweeper.
-  if (bound?.status === "created") await judgeWaitNow(bound.wait.id);
+  if (bound?.status !== "created") return false;
+  await judgeWaitNow(bound.wait.id);
+  return true;
 }
 
-/** The owed slots of a session, by the name a wait on its answer gives them. */
-async function owedSlotNames(sessionId: string): Promise<string[]> {
+/**
+ * Record that the slot's agent has this answer: the answer door woke it (or a
+ * turn, a relay or a refused run stands in for that wake). Read by
+ * {@link runEndAskNames}. Written only for a session that owes a run's end
+ * (its fact, owed with the end itself): with none, no job can be pending, and
+ * a later run's end is newer than this answer. Best-effort: unrecorded, the
+ * agent is at worst woken once more.
+ */
+export async function recordAnswerReached(
+  sessionId: string,
+  slotName: string,
+  answeredAt: Date
+): Promise<void> {
+  const patch = JSON.stringify({
+    [slotName.trim().toLowerCase()]: answeredAt.toISOString(),
+  });
+  try {
+    await db
+      .update(focusSessions)
+      .set({
+        metadata: drizzleSql`coalesce(${focusSessions.metadata}, '{}'::jsonb) || jsonb_build_object(${ANSWER_REACHED_META_KEY}::text, coalesce(${focusSessions.metadata} -> ${ANSWER_REACHED_META_KEY}::text, '{}'::jsonb) || ${patch}::jsonb)`,
+      })
+      .where(
+        and(
+          eq(focusSessions.id, sessionId),
+          drizzleSql`EXISTS (SELECT 1 FROM ${eventOutbox} WHERE ${eventOutbox.subjectKey} = ${`focus_session:${sessionId}`} AND ${eventOutbox.type} = ${FOCUS_SESSION_RUN_ENDED_EVENT_TYPE})`
+        )
+      );
+    // empty-ok: the answer and its wake stand; a second wake is the worst case
+  } catch (err) {
+    logger.warn(
+      { err, sessionId },
+      "answer: recording that the agent has it failed — it may be woken once more"
+    );
+  }
+}
+
+/** When the owner answered this slot (or said "I did this"), if they did. */
+function answeredAtOf(
+  slot: Record<string, unknown>,
+  ownerId: string
+): number | null {
+  const answer = slot.answer as Record<string, unknown> | null | undefined;
+  const times = [
+    answer?.answeredBy === ownerId ? answer.answeredAt : null,
+    slot.attestedBy === ownerId ? slot.attestedAt : null,
+  ]
+    .map((v) => (typeof v === "string" ? Date.parse(v) : NaN))
+    .filter((v) => !Number.isNaN(v));
+  return times.length > 0 ? Math.max(...times) : null;
+}
+
+/**
+ * The asks a run that ended blocked must be woken on, by the name a wait on
+ * their answer gives them: the slots still owed, AND the ones the person
+ * answered since the run ended that no door has carried to the agent. This
+ * runs on a queued job, so an answer can land first, at a door that found no
+ * Wait to take and nobody to reach: its Wait is bound all the same, judged at
+ * birth, and fires at once.
+ */
+async function runEndAskNames(
+  sessionId: string,
+  ownerId: string,
+  endedAt: Date | null
+): Promise<string[]> {
   const [row] = await db
-    .select({ expectedOutputs: focusSessions.expectedOutputs })
+    .select({
+      expectedOutputs: focusSessions.expectedOutputs,
+      metadata: focusSessions.metadata,
+    })
     .from(focusSessions)
     .where(eq(focusSessions.id, sessionId))
     .limit(1);
   const outputs = Array.isArray(row?.expectedOutputs)
     ? (row.expectedOutputs as Array<Record<string, unknown>>)
     : [];
+  const reached = Object.entries(
+    ((row?.metadata as Record<string, unknown> | null)?.[
+      ANSWER_REACHED_META_KEY
+    ] ?? {}) as Record<string, string>
+  );
   const names: string[] = [];
   for (const slot of outputs) {
-    if (!isOwedByYouIn(slot as Parameters<typeof isOwedByYouIn>[0], outputs)) {
-      continue;
-    }
     // The label is the name the answer doors use (`expectedLabel`); the
     // wait's rule matches the key or the label (`holdWaitSlotMatches`).
     const name = text(slot.label) ?? text(slot.key);
-    if (name) names.push(name);
+    if (!name) continue;
+    if (isOwedByYouIn(slot as Parameters<typeof isOwedByYouIn>[0], outputs)) {
+      names.push(name);
+      continue;
+    }
+    const answered = answeredAtOf(slot, ownerId);
+    if (!endedAt || answered === null || answered < endedAt.getTime()) continue;
+    const has = reached.some(
+      ([at, when]) =>
+        holdWaitSlotMatches(slot, at) && Date.parse(when) >= answered
+    );
+    if (!has) names.push(name);
   }
   return names;
 }
@@ -469,25 +547,42 @@ export async function bindAnswerWake(
   return r;
 }
 
+/** One piece of a session's news, as a durable fact carries it. */
+export interface SessionNewsFact {
+  /** The session the news is about. */
+  subjectId: string;
+  /** `closed` or `run_ended`. */
+  action: string;
+  /** The fact's id: a redelivery names the same one. */
+  eventId?: string | null;
+  data?: Record<string, unknown>;
+  cause?: TransitionCause | null;
+  /** The agent the fact recorded (who closed, who ran). */
+  agentUserId?: string | null;
+}
+
 /**
- * The reactor's work on one fact. A transient fault THROWS: the owed
- * delivery tries this reactor again, and every bind is idempotent.
+ * Bind the wakes one fact owes (the `builtin:session-news-wakes-who-waits`
+ * rule, `services/reactions/wake-session-news-effect.ts`); answers how many
+ * Waits it made. A transient fault THROWS: the reactions job is retried, and
+ * every bind is idempotent.
  */
 export async function bindSessionNewsWakes(
-  payload: ReactorPayload,
+  fact: SessionNewsFact,
   now: Date = new Date()
-): Promise<void> {
-  const sessionId = payload.subjectId;
-  const factId = payload.eventId ?? null;
-  if (!factId) return;
-  const d = payload.data ?? {};
+): Promise<number> {
+  const sessionId = fact.subjectId;
+  const factId = fact.eventId ?? null;
+  if (!factId) return 0;
+  const d = fact.data ?? {};
   const session = await sessionOf(db, sessionId);
-  if (!session) return;
-  const cause = payload.cause ?? null;
+  if (!session) return 0;
+  const cause = fact.cause ?? null;
+  let made = 0;
 
-  if (payload.action === FOCUS_SESSION_CLOSE_ACTION) {
+  if (fact.action === FOCUS_SESSION_CLOSE_ACTION) {
     const status = text(d.status) ?? "closed";
-    await bindLaneWake(
+    const woke = await bindLaneWake(
       sessionId,
       session,
       {
@@ -497,27 +592,38 @@ export async function bindSessionNewsWakes(
         at: happenedAt(session.closedAt, now),
         reason: `A session started from this one ended (${status}): ${text(d.summary) ?? "read its outcome and take the next step"}.`,
         cause,
-        // The delivery runs as the agent the close recorded (`asTheRow`).
-        closer: getActingAgentUserId() ?? null,
+        closer: fact.agentUserId ?? null,
       },
       now
     );
-    return;
+    return woke ? 1 : 0;
   }
 
   const verdict = text(d.verdict);
-  if (!verdict) return;
+  if (!verdict) return 0;
   if (
     verdict === "blocked" &&
     d.personAskOpen === true &&
     session.status === "active"
   ) {
-    for (const slot of await owedSlotNames(sessionId)) {
-      await bindAnswerWake(sessionId, session, slot, { factId, cause }, now);
+    const endedAt = text(d.endedAt);
+    for (const slot of await runEndAskNames(
+      sessionId,
+      session.userId,
+      endedAt ? new Date(endedAt) : null
+    )) {
+      const r = await bindAnswerWake(
+        sessionId,
+        session,
+        slot,
+        { factId, cause },
+        now
+      );
+      if (r?.status === "created") made++;
     }
   }
   if (LANE_NEWS_VERDICTS.has(verdict)) {
-    await bindLaneWake(
+    const woke = await bindLaneWake(
       sessionId,
       session,
       {
@@ -528,27 +634,9 @@ export async function bindSessionNewsWakes(
       },
       now
     );
+    if (woke) made++;
   }
-}
-
-export const sessionWakeReactor: Reactor = {
-  id: "session-wake-waits",
-  match: (payload) =>
-    payload.subjectType === FOCUS_SESSION_SUBJECT_TYPE &&
-    (payload.action === FOCUS_SESSION_RUN_END_ACTION ||
-      payload.action === FOCUS_SESSION_CLOSE_ACTION),
-  async handler(payload) {
-    await bindSessionNewsWakes(payload);
-  },
-};
-
-let registered = false;
-
-/** Register the reactor, in every process role (apps/api's side-effect-reactors starter). */
-export function registerSessionWakeReactor(): void {
-  if (registered) return;
-  registered = true;
-  registerReactor(sessionWakeReactor);
+  return made;
 }
 
 // ── The answer door's half ─────────────────────────────────────────────────

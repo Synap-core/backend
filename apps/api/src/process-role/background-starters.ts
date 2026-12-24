@@ -443,11 +443,10 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // `focus_session.closed`, this reactor derives whether the last open
       // blocker just went away and files ONE `session.unblocked` notification.
       api.registerSessionUnblockReactor();
-      // The owed run end and close of a session: its lead is woken when a
-      // lane's run ends blocked or failed or the lane ends, and a run that
-      // ended blocked on its person waits for the answer to wake it, each
-      // through a `wake_session` Wait (plan "One wake door", D1a, D4a).
-      api.registerSessionWakeReactor();
+      // (A session's run end and close wake whoever waits on the news, write
+      // its closing report, grade an ended run and move its goal on built-in
+      // rules now, their effects registered with the reactions' effects
+      // below: W1 S3.)
       // (A child run working a step of another run settles that step on its
       // own Wait now, `settle_stage_child`, registered with the Waits'
       // effects below: W5a.)
@@ -461,12 +460,9 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // "Nobody started this run", the self-healing card and the pod-care
       // card, go through the question kinds on built-in rules now, their
       // effects registered with the reactions' effects below: R5c.)
-      // Same two events (a run closed, a goal moved or its loop switched on):
-      // the goal proposes its next run while a required criterion is unmet.
+      // A goal moved or its loop switched on (a run closing in it is a
+      // built-in rule): the goal proposes its next run while a required criterion is unmet.
       api.registerGoalLoopReactor();
-      // Same close event: the session document gains its structured closing
-      // report (outcome, definition of done, outputs, decisions).
-      api.registerClosingReportReactor();
       // Any content save (a person's autosave, a restore, an approval): re-check
       // which embeds will not render, stamped with the revision it checked.
       api.registerDocumentDiagnosticsReactor();
@@ -488,8 +484,6 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // A refused agent's session is marked blocked; the person's Allow (the
       // owed `access_request.decided`) lifts it.
       api.registerAccessBlockReactor();
-      // A playbook run the pod ran has closed: one job grades its criteria.
-      api.registerEndedRunGradeReactor();
       // An observation (`dev.*`, `ci.*`) owed by its door: its automation
       // trigger (rate-limited) and the pod's own sweep of what it acts on.
       // Only reactors that opt in hear an observation (plan c9b5b7ac D5a).
