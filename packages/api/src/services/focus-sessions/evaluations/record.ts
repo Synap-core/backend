@@ -12,8 +12,11 @@
  *      that can never count is noise that burns an attempt.
  *   2. BOUNDED RETRIES. At most `MAX_NON_HUMAN_ATTEMPTS` non-human rows per
  *      criterion per session; the next is refused (`attempts_exhausted`). A
- *      judge `unmeasured` over clipped material does not count there; it has
- *      its own bound, `MAX_CLIPPED_JUDGE_VERDICTS` ({@link criterionAttempts}).
+ *      judge `unmeasured` does not count there; it has its own bound,
+ *      `MAX_CLIPPED_JUDGE_VERDICTS` ({@link criterionAttempts}). ONE pass is
+ *      accepted after the bound: a fact the POD recorded (`session.facts`),
+ *      which also closes the card the bound filed. Evidence an agent posts
+ *      never is ({@link RecordSessionEvaluationParams.podRecorded}).
  *   3. ESCALATION, NOT A NEW STATUS — AND NOT MID-SESSION. When the LAST
  *      allowed non-human attempt on a REQUIRED criterion is not a pass, the
  *      row is `exhausted`: the criterion stays the AGENT's work, and the
@@ -63,6 +66,10 @@ import {
   type EvaluatorKind,
   type SessionVerdict,
 } from "@synap-core/types/focus-sessions";
+import {
+  sameCriterionCheck,
+  type CriterionCheckContract,
+} from "@synap-core/types/units";
 import { createLogger } from "@synap-core/core";
 import { NotificationService } from "../../../notifications/NotificationService.js";
 import { updateExpectedOutputsLocked } from "../delegate-output.js";
@@ -72,15 +79,17 @@ import type { OwedEvent } from "@synap/events";
 import { reconcileOwedSince } from "../update-session.js";
 import { normalizeExpectedLabel } from "../expected-label.js";
 import { attestExpectedOutput } from "../satisfy-expected-output.js";
+import { isSessionFactCheck } from "./session-facts-spec.js";
 
 /** Non-human attempts allowed per criterion per session before escalation. */
 export const MAX_NON_HUMAN_ATTEMPTS = 2;
 
 /**
- * Judge `unmeasured` verdicts given over CLIPPED material allowed per
- * criterion before it is spent anyway (finding d294ec18). Such a verdict says
- * the judge could not see enough of the work, not that the work misses the
- * criterion, so it does not spend one of the {@link MAX_NON_HUMAN_ATTEMPTS}.
+ * Judge `unmeasured` verdicts allowed per criterion before it is spent anyway
+ * (finding d294ec18). Such a verdict says the judge could not see enough of
+ * the work (its material was cut, or the proof was not in it), not that the
+ * work misses the criterion, so it does not spend one of the
+ * {@link MAX_NON_HUMAN_ATTEMPTS}.
  * It has its own bound so a criterion whose work never fits the material
  * still reaches the person instead of being re-judged forever.
  */
@@ -88,24 +97,20 @@ export const MAX_CLIPPED_JUDGE_VERDICTS = 2;
 
 /**
  * The `evidence` of a judge row whose material had to be cut. Written only by
- * `evaluate.ts` on a judge verdict; read only by {@link isClippedUnmeasured}.
+ * `evaluate.ts` on a judge verdict: says WHY it saw too little. It changes no
+ * count ({@link isJudgeUnmeasured}).
  */
 export const CLIPPED_MATERIAL_EVIDENCE = { materialClipped: true } as const;
 
 /**
- * True for a judge row that answered `unmeasured` over clipped material. Only
- * a `judge` row counts: an agent's posted evidence lands on `evidence` rows,
- * so it cannot claim the exemption.
+ * True for a judge row that answered `unmeasured`: it could not see the proof.
+ * Only a `judge` row counts: an agent's posted evidence lands on `evidence`
+ * rows, so it cannot claim the exemption.
  */
-export function isClippedUnmeasured(
-  row: Pick<SessionEvaluationRow, "evaluatorKind" | "verdict" | "evidence">
+export function isJudgeUnmeasured(
+  row: Pick<SessionEvaluationRow, "evaluatorKind" | "verdict">
 ): boolean {
-  return (
-    row.evaluatorKind === "judge" &&
-    row.verdict === "unmeasured" &&
-    (row.evidence as { materialClipped?: unknown } | null)?.materialClipped ===
-      true
-  );
+  return row.evaluatorKind === "judge" && row.verdict === "unmeasured";
 }
 
 /** A judge grade given late to an old run (`BACKFILL_GRADE_EVIDENCE`, `@synap/jobs`). */
@@ -124,7 +129,7 @@ function isBackfillGrade(row: {
  * THE rule for how far a criterion's non-human checks have gone, read by the
  * write door (refusal and `exhausted`), `pendingCriteria` (whose move it is,
  * also for the close door) and the escalation. `attempts` = non-human rows
- * that count; `clipped` = judge-unmeasured rows over clipped material;
+ * that count; `clipped` = judge-unmeasured rows (it saw too little);
  * `spentBy` = which bound is reached, `null` while the agent can still check;
  * `spentAt` = the rows of the bound reached (the counted checks for
  * `attempts`, the clipped verdicts for `clipped`), never the two added: a
@@ -146,7 +151,7 @@ export function criterionAttempts(
   let clipped = 0;
   for (const r of rows) {
     if (r.evaluatorKind === "human" || isBackfillGrade(r)) continue;
-    if (isClippedUnmeasured(r)) clipped++;
+    if (isJudgeUnmeasured(r)) clipped++;
     else attempts++;
   }
   const spentBy =
@@ -216,6 +221,30 @@ export interface RecordSessionEvaluationParams {
   evaluatorId?: string | null;
   evidence?: Record<string, unknown>;
   rationale?: string | null;
+  /**
+   * The grade was read from facts the pod recorded (`session.facts`). Set by
+   * `evaluateSession` alone, never from a wire input. A PASS then stands after
+   * the attempts are spent and closes the criterion's card, but only while the
+   * criterion IS that check and every spent attempt was made on the same one
+   * ({@link passesOnPodFact}): re-declaring a spent criterion as an easier fact
+   * does not get past the bound.
+   */
+  podRecorded?: boolean;
+}
+
+/** The checks spent before this pass were all this very check. Pure. */
+export function passesOnPodFact(
+  criterion: Pick<SessionCriterion, "key" | "statement" | "check">,
+  prior: ReadonlyArray<{ criterion?: unknown }>
+): boolean {
+  return (
+    isSessionFactCheck(criterion.check) &&
+    prior.every((r) => {
+      // Null on a row older than 0571: what it graded is unknown.
+      const graded = r.criterion as CriterionCheckContract | null;
+      return !!graded && sameCriterionCheck(criterion.key, graded, criterion);
+    })
+  );
 }
 
 export type RecordSessionEvaluationResult =
@@ -312,6 +341,7 @@ export async function recordSessionEvaluation(
         evaluatorKind: sessionEvaluations.evaluatorKind,
         verdict: sessionEvaluations.verdict,
         evidence: sessionEvaluations.evidence,
+        criterion: sessionEvaluations.criterion,
       })
       .from(sessionEvaluations)
       .where(
@@ -321,6 +351,11 @@ export async function recordSessionEvaluation(
         )
       );
     const spent = criterionAttempts(prior);
+    const onPodFact =
+      params.podRecorded === true &&
+      evaluatorKind === "capability" &&
+      params.verdict === "pass" &&
+      passesOnPodFact(criterion, prior);
 
     let evaluatorId = params.evaluatorId ?? null;
     if (evaluatorKind === "human") {
@@ -332,7 +367,7 @@ export async function recordSessionEvaluation(
           reason: `"${criterionKey}" was already graded by a person — that verdict is final.`,
         };
       }
-      if (spent.spentBy) {
+      if (spent.spentBy && !onPodFact) {
         return {
           status: "attempts_exhausted" as const,
           attempts: spent.spentAt,
@@ -372,6 +407,20 @@ export async function recordSessionEvaluation(
         rationale: params.rationale ?? null,
       })
       .returning(evaluationColumns());
+
+    // The card this criterion was handed over on asks a question the fact
+    // answered: closed with the grade, in its transaction.
+    if (onPodFact) {
+      await updateExpectedOutputsLocked(
+        sessionId,
+        (current) => withoutEscalationSlot(current, criterion),
+        {
+          actor: { kind: "system", userId },
+          reason: "Closed on its own: the pod recorded the fact it asked for.",
+          executor: tx,
+        }
+      );
+    }
 
     const spentBy =
       evaluatorKind !== "human" &&
@@ -518,7 +567,7 @@ export function criterionExhaustedNews(
   spentBy: "attempts" | "clipped" = "attempts"
 ): string {
   return spentBy === "clipped"
-    ? `"${criterion.statement}" could not be measured: the AI judge saw only part of the work ${MAX_CLIPPED_JUDGE_VERDICTS} times (it had to be cut to fit). It stays with the agent; you are asked only if it is still not passing when the session is evaluated.`
+    ? `"${criterion.statement}" could not be measured: the AI judge could not see enough of the work ${MAX_CLIPPED_JUDGE_VERDICTS} times. It stays with the agent; you are asked only if it is still not passing when the session is evaluated.`
     : `"${criterion.statement}" is still not passing after ${MAX_NON_HUMAN_ATTEMPTS} checks. It stays with the agent; you are asked only if it still fails when the session is evaluated.`;
 }
 
@@ -536,10 +585,10 @@ export function criterionSlotWhy(
     criterion.statement.length > CRITERION_WHY_STATEMENT_MAX
       ? `${criterion.statement.slice(0, CRITERION_WHY_STATEMENT_MAX - 1)}…`
       : criterion.statement;
-  // Clipped: the judge could not see enough of the work to decide, which is
+  // The judge could not see enough of the work to decide, which is
   // not a failed check, and the person is told so.
   return spentBy === "clipped"
-    ? `The AI judge saw only part of the work ${MAX_CLIPPED_JUDGE_VERDICTS} times — mark "${statement}" pass or fail.`
+    ? `The AI judge could not see enough of the work ${MAX_CLIPPED_JUDGE_VERDICTS} times — mark "${statement}" pass or fail.`
     : `Checked ${MAX_NON_HUMAN_ATTEMPTS} times and still not passing — mark "${statement}" pass or fail.`;
 }
 
@@ -823,18 +872,49 @@ function criterionSlot(
   );
 }
 
-/** File the human-owned slot for a criterion's grade; idempotent by label. */
-async function fileCriterionSlot(
+/**
+ * File the human-owned slot for a criterion's grade; idempotent by label. The
+ * grades are read AGAIN under the session's row lock, which every grade is
+ * written under: a pass that landed since the caller read them files nothing,
+ * or its card would stand after the pass and nothing would close it. Exported
+ * for its test.
+ */
+export async function fileCriterionSlot(
   sessionId: string,
   criterion: SessionCriterion,
   why: string
 ): Promise<boolean> {
   const wanted = normalizeExpectedLabel(criterionSlotLabel(criterion));
-  return updateExpectedOutputsLocked(sessionId, (current) => {
-    const next = withEscalationSlot(current, criterion, why, wanted);
-    return next === current
-      ? null
-      : fileAskList(current, next, { door: "criterion_escalation" });
+  return db.transaction(async (tx) => {
+    await tx
+      .select({ id: focusSessions.id })
+      .from(focusSessions)
+      .where(eq(focusSessions.id, sessionId))
+      .for("update");
+    const rows = await tx
+      .select(evaluationColumns())
+      .from(sessionEvaluations)
+      .where(
+        and(
+          eq(sessionEvaluations.sessionId, sessionId),
+          eq(sessionEvaluations.criterionKey, criterion.key)
+        )
+      )
+      .orderBy(asc(sessionEvaluations.createdAt));
+    const [latest] = latestEvaluationPerCriterion(rows);
+    if (latest?.verdict === "pass" || latest?.evaluatorKind === "human") {
+      return false;
+    }
+    return updateExpectedOutputsLocked(
+      sessionId,
+      (current) => {
+        const next = withEscalationSlot(current, criterion, why, wanted);
+        return next === current
+          ? null
+          : fileAskList(current, next, { door: "criterion_escalation" });
+      },
+      { executor: tx }
+    );
   });
 }
 
@@ -867,6 +947,36 @@ export function withEscalationSlot(
   return outputs.map((o, i) =>
     i === withdrawn ? { ...slot, ...(was.key ? { key: was.key } : {}) } : o
   );
+}
+
+/**
+ * The slots with the escalation's open slot for `criterion` retired as
+ * resolved, or `null` when there is none. Pure. A grade declared up front
+ * (`outputKey`) is the person's own and is left alone.
+ */
+export function withoutEscalationSlot(
+  outputs: readonly ExpectedOutput[],
+  criterion: SessionCriterion,
+  now: Date = new Date()
+): ExpectedOutput[] | null {
+  const label = normalizeExpectedLabel(criterionSlotLabel(criterion));
+  let closed = false;
+  const next = outputs.map((o) => {
+    const mine =
+      o?.kind === CRITERION_SLOT_KIND &&
+      !isDeclaredGradeSlot(o) &&
+      (o.criterionKey
+        ? o.criterionKey === criterion.key
+        : normalizeExpectedLabel(o.label) === label);
+    if (!mine || o.status === "done" || o.retiredAt != null) return o;
+    closed = true;
+    return {
+      ...o,
+      retiredAt: now.toISOString(),
+      retiredReason: "resolved" as const,
+    };
+  });
+  return closed ? next : null;
 }
 
 /** Every evaluation row of a session, oldest first (owner-floored). */
