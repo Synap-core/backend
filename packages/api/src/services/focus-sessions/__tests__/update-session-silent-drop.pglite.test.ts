@@ -323,6 +323,7 @@ describe("an outcome the door did not file is said, never silent", () => {
     await sendOutcomes(first, [outcome("a")]);
     const second = await session();
     const merged = await sendOutcomes(second, [outcome("a")]);
+    expect((merged.warnings ?? []).join("\n")).toContain("already asks");
     const res = await sendOutcomes(second, [outcome("a2")], {
       retireOutput: "a",
     });
