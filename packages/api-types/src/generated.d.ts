@@ -722,6 +722,7 @@ declare const AskCauseSchema: z.ZodObject<{
 		external_approval: "external_approval";
 		gate: "gate";
 		param: "param";
+		playbook: "playbook";
 		run: "run";
 	}>;
 	ref: z.ZodOptional<z.ZodObject<{
@@ -19888,7 +19889,7 @@ export interface SlotAskCause {
 	/** ISO — when the cause happened (the decision note's date). */
 	at?: string;
 }
-export type SlotAskCauseKind = "criterion" | "decision" | "external_approval" | "gate" | "param" | "run";
+export type SlotAskCauseKind = "criterion" | "decision" | "external_approval" | "gate" | "param" | "playbook" | "run";
 export interface SlotAskOption {
 	label: string;
 	/** Absent ⇒ the label IS the value. */
@@ -21875,6 +21876,7 @@ declare const OperationalEventTypes: {
 			kind: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
 			repose: import("zod").ZodOptional<import("zod").ZodLiteral<true>>;
 			sessionId: import("zod").ZodString;
+			slotKey: import("zod").ZodOptional<import("zod").ZodString>;
 			why: import("zod").ZodNullable<import("zod").ZodString>;
 		}, import("zod/v4/core").$loose>;
 		readonly reach: "fan-out";
@@ -58823,7 +58825,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					} | null | undefined;
 					askCause?: {
 						at?: string | undefined;
-						kind: "criterion" | "decision" | "external_approval" | "gate" | "param" | "run";
+						kind: "criterion" | "decision" | "external_approval" | "gate" | "param" | "playbook" | "run";
 						ref?: {
 							id: string;
 							kind: string;
@@ -60309,7 +60311,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					} | null | undefined;
 					askCause?: {
 						at?: string | undefined;
-						kind: "criterion" | "decision" | "external_approval" | "gate" | "param" | "run";
+						kind: "criterion" | "decision" | "external_approval" | "gate" | "param" | "playbook" | "run";
 						ref?: {
 							id: string;
 							kind: string;

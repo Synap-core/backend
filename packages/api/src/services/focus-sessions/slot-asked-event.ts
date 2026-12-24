@@ -34,7 +34,7 @@ import { eq, focusSessions } from "@synap/database";
 import { oweEvent, type OweExecutor, type OwedEvent } from "@synap/events";
 import { normalizeExpectedLabel } from "./expected-label.js";
 import { isOwedSlot } from "./owed-outputs.js";
-import { storedTwins } from "./slot-keys.js";
+import { deriveSlotKeys, storedTwins } from "./slot-keys.js";
 import {
   FOCUS_SESSION_SUBJECT_TYPE,
   FOCUS_SESSION_SLOT_ASK_ACTION,
@@ -250,17 +250,47 @@ export function unblocksAdvisedMessage(labels: readonly string[]): string {
   return `${named}: you did not say what the person's answer unblocks, so they read "${ASK_UNBLOCKS_DEFAULT}". Next time add \`unblocks\` (one line: the next step, session or PR that waits on the answer, e.g. "the EU launch deploy").`;
 }
 
+/**
+ * `slots` with `askCause: playbook` on each person-owned typed ask among
+ * `declared` (matched by label): the method asked it, no agent did, and a
+ * reader of the slot alone can tell it is an ask. A slot that already names
+ * what raised it (an asker, a cause, a param, a grade) keeps that. Call it on
+ * the list AS WRITTEN: the merge strips a cause from a slot it reads as new.
+ */
+export function stampPlaybookAsks(
+  slots: readonly ExpectedOutput[],
+  declared: readonly ExpectedOutput[]
+): ExpectedOutput[] {
+  const labels = new Set(
+    declared.map((o) => normalizeExpectedLabel(o?.label)).filter(Boolean)
+  );
+  return slots.map((o) =>
+    o?.owner === "human" &&
+    o.ask &&
+    !o.askedBy &&
+    !o.askCause &&
+    !o.paramName &&
+    !o.criterionKey &&
+    labels.has(normalizeExpectedLabel(o.label))
+      ? { ...o, askCause: { kind: "playbook" as const } }
+      : o
+  );
+}
+
 /** The event payload for one posed ask. Pure. */
 export function slotAskedEventData(
   sessionId: string,
   slot: ExpectedOutput,
   askedByAgentUserId: string | null,
-  repose = false
+  repose = false,
+  slotKey: string | null | undefined = slot.key
 ): Record<string, unknown> {
   return {
     ...(repose ? { repose: true } : {}),
     sessionId,
     expectedLabel: slot.label,
+    // What a consumer narrows to: a label can be renamed, a key cannot.
+    ...(slotKey ? { slotKey } : {}),
     kind: slot.kind,
     blockedReason: slot.blockedReason ?? null,
     why: slot.why ?? null,
@@ -270,6 +300,10 @@ export function slotAskedEventData(
     ...(slot.decisionId ? { decisionId: slot.decisionId } : {}),
   };
 }
+
+/** {@link oweSlotsAsked}'s `askerOf` for a birth: the stamp on the slot. */
+export const askerOnSlot = (slot: ExpectedOutput): string | null =>
+  slot.askedBy ?? null;
 
 /**
  * One `focus_session.slot_asked` fact per newly posed ask, OWED in `tx`: the
@@ -286,6 +320,11 @@ export async function oweSlotsAsked(
     before: readonly ExpectedOutput[];
     after: readonly ExpectedOutput[];
     agentUserId?: string | null;
+    /**
+     * Who asked EACH slot, in place of `agentUserId`: a birth files an agent's
+     * own declarations beside a playbook's, which no agent asked.
+     */
+    askerOf?: (slot: ExpectedOutput) => string | null | undefined;
   }
 ): Promise<OwedAsk[]> {
   const asked = newlyAskedSlots(p.before, p.after);
@@ -297,8 +336,10 @@ export async function oweSlotsAsked(
     .where(eq(focusSessions.id, p.sessionId))
     .limit(1);
   const owed: OwedAsk[] = [];
+  const keys = deriveSlotKeys(p.after);
   for (const slot of asked) {
     const repose = reposed(slot);
+    const agentUserId = (p.askerOf ? p.askerOf(slot) : p.agentUserId) ?? null;
     owed.push({
       repose,
       ...(await oweEvent(tx, {
@@ -308,13 +349,14 @@ export async function oweSlotsAsked(
         userId: p.userId,
         workspaceId: row?.workspaceId ?? null,
         sessionId: p.sessionId,
-        agentUserId: p.agentUserId ?? null,
-        source: p.agentUserId ? "intelligence" : "api",
+        agentUserId,
+        source: agentUserId ? "intelligence" : "api",
         data: slotAskedEventData(
           p.sessionId,
           slot,
-          p.agentUserId ?? null,
-          repose
+          agentUserId,
+          repose,
+          keys[p.after.indexOf(slot)]
         ),
         delivery: "full",
       })),

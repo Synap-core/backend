@@ -888,6 +888,7 @@ export function effectiveAskStakes(input: {
  *   `external_approval` — an external agent's approval request
  *   `param`             — a playbook input the run needs (`paramName`)
  *   `criterion`         — a failed check of the session (`criterionKey`)
+ *   `playbook`          — a typed ask the playbook declared on the slot
  */
 export const ASK_CAUSE_KINDS = [
   "decision",
@@ -896,6 +897,7 @@ export const ASK_CAUSE_KINDS = [
   "external_approval",
   "param",
   "criterion",
+  "playbook",
 ] as const;
 export type AskCauseKind = (typeof ASK_CAUSE_KINDS)[number];
 

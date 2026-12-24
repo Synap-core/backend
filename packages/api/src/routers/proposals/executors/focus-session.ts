@@ -72,6 +72,11 @@ import {
 } from "@synap-core/types/ask";
 import { updateExpectedOutputsLocked } from "../../../services/focus-sessions/delegate-output.js";
 import { postRoomAskCards } from "../../../services/focus-sessions/room-ask-card.js";
+import { dispatchOwed, type OwedEvent } from "@synap/events";
+import {
+  askerOnSlot,
+  oweSlotsAsked,
+} from "../../../services/focus-sessions/slot-asked-event.js";
 import { addCreateTimeBlockers } from "../../../services/focus-sessions/session-blocked-by.js";
 import { resolveSpawnTarget } from "../../../services/focus-sessions/lane-rollup.js";
 import { applyUnitBlockerEdits } from "../../../services/links/unit-blockers.js";
@@ -374,6 +379,7 @@ export function registerFocusSessionExecutors(): void {
               await import("../../../services/focus-sessions/hand-role.js")
             ).roleAtApproval(userId, innerData, criteriaRefusals)
           : null;
+      let asked: OwedEvent[] = [];
       const insertProposedSession = async (
         database: typeof db,
         correlationHolder: unknown
@@ -486,6 +492,16 @@ export function registerFocusSessionExecutors(): void {
           },
           { onConflict: "nothing" }
         );
+        // Each ask born on the row, recorded in the claim's transaction.
+        if (row) {
+          asked = await oweSlotsAsked(database, {
+            userId,
+            sessionId: row.id,
+            before: [],
+            after: (row.expectedOutputs ?? []) as ExpectedOutput[],
+            askerOf: askerOnSlot,
+          });
+        }
         return row ? [row] : [];
       };
 
@@ -598,6 +614,7 @@ export function registerFocusSessionExecutors(): void {
             : await insertProposedSession(t, correlationHolder),
         };
       });
+      await dispatchOwed(asked);
       const twin = claimed.twin;
       if (twin) {
         await transitionProposal(db, {
@@ -673,7 +690,10 @@ export function registerFocusSessionExecutors(): void {
       if (created) {
         const { fileDeclaredGradeSlots } =
           await import("../../../services/focus-sessions/evaluations/record.js");
-        await fileDeclaredGradeSlots(created.id);
+        const grades = await fileDeclaredGradeSlots(created.id, {
+          asked: { userId, agentUserId: null },
+        });
+        await dispatchOwed(grades.askedOwed);
       }
       const effect: ProposalEffect = {
         applied: "verified",

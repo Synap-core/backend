@@ -1069,7 +1069,13 @@ export interface SlotAskCause {
   at?: string;
 }
 export type SlotAskCauseKind =
-  "decision" | "gate" | "run" | "external_approval" | "param" | "criterion";
+  | "decision"
+  | "gate"
+  | "run"
+  | "external_approval"
+  | "param"
+  | "criterion"
+  | "playbook";
 
 export interface SlotAskOption {
   label: string;
