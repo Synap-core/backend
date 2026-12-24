@@ -6,6 +6,7 @@ import {
   eq,
   getWorkspaceMembership,
   transitionProposal,
+  withAdvisoryLock,
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { isSpaceWriteRole } from "@synap-core/types/workspaces";
@@ -120,46 +121,57 @@ async function executeTemplateApplyApproval({
     });
   }
 
+  // An update waits for the person who accepts the same one on pod admin
+  // (`applyWholeUpdateAsPerson` takes this lock).
+  const { UPDATE_LOCK } =
+    await import("../../../services/package-updates/update-halves.js");
+  const oneAtATime = <T>(apply: () => Promise<T>): Promise<T> =>
+    inner.operation === "template_update" && packageSlug
+      ? withAdvisoryLock(UPDATE_LOCK, packageSlug, apply)
+      : apply();
+
   // The ONE template apply, as the APPROVER: a fresh create, or the space
   // already holding the template re-synced (layer 1 from the catalog's fresh
   // copy, layer 2 from the same source), then the stamp — only if layer 2
   // converged. A layer-2 failure is recorded on the space and reported below,
   // never thrown: the space is in place.
   const applied = await approveTemplateApply(() =>
-    applyTemplate({
-      // The stored definition is both layers (the module reads layer 2 off it).
-      definition:
-        innerDefinition as import("@synap/database").WorkspaceDefinitionInput,
-      // Approver authority covers ONLY what the server resolved from the
-      // catalog; the agent's own body keeps the agent's governance (an
-      // automation lands as a draft, a floored write proposes). The agent is
-      // enrolled either way, so its follow-on writes don't collapse to joins.
-      actor: {
-        userId,
-        agentUserId: proposal.agentUserId ?? undefined,
-        approved: true,
-        scopes: [],
-      },
-      source: "approve:workspace/create",
-      alwaysRunLayerTwo: inner.source === "packages.apply",
-      identity: {
-        packageSlug,
-        // The version the apply door stamped onto the proposal — the FALLBACK
-        // for a private template the pod's catalog cache cannot resolve.
-        packageVersion: inner.packageVersion as string | undefined,
-        proposalId:
-          explicitKey ??
-          (isTemplateProposal ? packageSlug : undefined) ??
-          input.proposalId,
-        workspaceName: (inner.workspaceName as string | undefined) ?? name,
-        templateId: inner.templateId as string | undefined,
-        workspaceType: inner.workspaceType as
-          "personal" | "agent" | "project" | "operational" | undefined,
-        createdBy:
-          (inner.createdBy as "user" | "provisioning" | "plugin" | undefined) ??
-          "provisioning",
-      },
-    })
+    oneAtATime(() =>
+      applyTemplate({
+        // The stored definition is both layers (the module reads layer 2 off it).
+        definition:
+          innerDefinition as import("@synap/database").WorkspaceDefinitionInput,
+        // Approver authority covers ONLY what the server resolved from the
+        // catalog; the agent's own body keeps the agent's governance (an
+        // automation lands as a draft, a floored write proposes). The agent is
+        // enrolled either way, so its follow-on writes don't collapse to joins.
+        actor: {
+          userId,
+          agentUserId: proposal.agentUserId ?? undefined,
+          approved: true,
+          scopes: [],
+        },
+        source: "approve:workspace/create",
+        alwaysRunLayerTwo: inner.source === "packages.apply",
+        identity: {
+          packageSlug,
+          // The version the apply door stamped onto the proposal — the FALLBACK
+          // for a private template the pod's catalog cache cannot resolve.
+          packageVersion: inner.packageVersion as string | undefined,
+          proposalId:
+            explicitKey ??
+            (isTemplateProposal ? packageSlug : undefined) ??
+            input.proposalId,
+          workspaceName: (inner.workspaceName as string | undefined) ?? name,
+          templateId: inner.templateId as string | undefined,
+          workspaceType: inner.workspaceType as
+            "personal" | "agent" | "project" | "operational" | undefined,
+          createdBy:
+            (inner.createdBy as
+              "user" | "provisioning" | "plugin" | undefined) ?? "provisioning",
+        },
+      })
+    )
   );
   const workspaceId = applied.workspaceId;
   const refusals = layerTwoRefusals(applied, input.proposalId);

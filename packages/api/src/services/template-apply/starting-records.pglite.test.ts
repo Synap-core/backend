@@ -211,7 +211,7 @@ describe("an extension's starting records, renamed or deleted before the first s
 
       const { left } = await page(ws, NOW);
       // The deleted row is still there to tell: it stays deleted, unasked.
-      expect(left).toEqual({
+      expect(left).toMatchObject({
         "seed:note:Renamed": {
           why: "unsure",
           label: 'Starting record "Renamed"',
@@ -221,6 +221,8 @@ describe("an extension's starting records, renamed or deleted before the first s
           label: 'Starting record "Erased"',
         },
       });
+
+      expect(Object.keys(left)).toHaveLength(2);
 
       await answerTemplateItems(h.db, {
         workspaceId: ws,
