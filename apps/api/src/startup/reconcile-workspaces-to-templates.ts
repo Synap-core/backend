@@ -76,8 +76,7 @@ import {
   isSuperseded,
   noteBaseDefaultsAtStart,
   leaveAsIsAtStart,
-  installedTemplateOf,
-  markInstalledAutomations,
+  installedForStart,
   templateGuessOf,
   finishBootConvergence,
   overlayDefinitionForIdentifiedBase,
@@ -351,25 +350,18 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
       // A space older than the record of what its template gave: written now,
       // from the version it has, when that version is proven.
       const installed = guess
-        ? undefined
-        : await installedTemplateOf({
+        ? {}
+        : await installedForStart({
             workspaceId: ws.id,
             slug: templateKey,
             resolved,
             layer,
           });
-      // Before the record: once it is written, this is never done again.
-      if (installed)
-        await markInstalledAutomations({
-          workspaceId: ws.id,
-          slug: templateKey,
-          installed,
-        });
       const report = await reconcileWorkspaceFromDefinition({
         workspaceId: ws.id,
         userId: ws.ownerId,
         definition: layer(definition),
-        installed: installed?.option,
+        ...installed,
         ...(guess
           ? { installedByPackage: templateKey }
           : { packageSlug: templateKey }),

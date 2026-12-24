@@ -53,10 +53,7 @@ import {
   reconcileWorkspacePlaybooksToTemplate,
 } from "./playbooks/reconcile-installed-playbooks.js";
 import type { ResolvedWorkspaceTemplate } from "./capabilities/resolve-workspace-template.js";
-import {
-  installedTemplateOf,
-  markInstalledAutomations,
-} from "./template-apply/installed-template.js";
+import { installedForStart } from "./template-apply/installed-template.js";
 import { leaveAsIsAtStart } from "./template-apply/start-left-as-is.js";
 import {
   classifyTemplateLifecycle,
@@ -150,19 +147,12 @@ export async function reconcileInstalledPacks(opts: {
         out.push(unresolvedOverlay(slug, opts.catalog));
         continue;
       }
-      const installed = await installedTemplateOf({
+      const installed = await installedForStart({
         workspaceId: opts.workspaceId,
         slug,
         resolved,
         layer: overlayDefinitionForIdentifiedBase,
       });
-      // Before the record: once it is written, this is never done again.
-      if (installed)
-        await markInstalledAutomations({
-          workspaceId: opts.workspaceId,
-          slug,
-          installed,
-        });
       const report = await reconcileWorkspaceFromDefinition({
         validateFlow: unfilteredAiFanoutError,
         workspaceId: opts.workspaceId,
@@ -173,7 +163,7 @@ export async function reconcileInstalledPacks(opts: {
         mergeCapabilities: true,
         installedByPackage: slug,
         createdInPass: opts.createdInPass,
-        installed: installed?.option,
+        ...installed,
       });
       const recorded = report.recorded ? { recorded: report.recorded } : {};
       const pb = await reconcileWorkspacePlaybooksToTemplate({

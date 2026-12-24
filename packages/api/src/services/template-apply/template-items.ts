@@ -299,8 +299,8 @@ export function itemChoices(items: TemplateItems): PackageUpdateItemChoice[] {
 }
 
 const LEFT_NOTE: Record<TemplateItemLeft, string> = {
-  removed: "You removed it: tick it to bring it back",
-  unsure: "New, or removed by you: tick it if you want it",
+  removed: "Removed here: tick it to bring it back",
+  unsure: "New, or removed here: tick it if you want it",
   access:
     "It is already on your pod, in another space: tick it to let the people of this space use it too",
   waits: "New in the template",

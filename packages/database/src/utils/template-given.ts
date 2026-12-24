@@ -202,11 +202,13 @@ const ITEM =
  * What a space older than the record was given, from the version it last
  * received whole, as one pass read it on a space given nothing. Pure.
  *
- * `installed` lists what is here and what is not: both were given, so what is
- * not here was removed by a person. A value of theirs is recorded as what the
- * TEMPLATE said, which is what shows it was changed. A type that lives in
- * another space stays asked about, and so does what an install does not always
- * bring: the pod never says a person removed what may never have come.
+ * `installed` lists what is here: that was given. A value of theirs is
+ * recorded as what the TEMPLATE said, which is what shows it was changed.
+ *
+ * What is NOT here is unsure, unless `onceHere` proves it was. The recorded
+ * version does not: until 14 October 2026 (80b62f29df) a start wrote it before
+ * it made anything, and never looked at the automations. An item it failed to
+ * make would read as removed, and never be offered: a loss nobody sees.
  *
  * `later` is the version the space did not finish: what it alone has, and the
  * space lacks, may have been brought by a start and removed since. Unsure.
@@ -214,7 +216,8 @@ const ITEM =
 export function seenOfInstalled(
   installed: TemplateItemsSeen,
   later: TemplateItemsSeen | undefined,
-  automations: readonly string[]
+  automations: { here: readonly string[]; missing: readonly string[] },
+  onceHere: ReadonlySet<string>
 ): TemplateItemsSeen {
   const held: Record<string, string> = { ...installed.held };
   const left: TemplateItemsSeen["left"] = {};
@@ -223,19 +226,29 @@ export function seenOfInstalled(
     // A state's label is kept on the state itself (`templateItemKey`).
     else held[key.replace(/^label:/, "state:")] = item.says ?? "";
   }
-  for (const key of automations) held[key] = "";
-  const given = new Set([
-    ...Object.keys(held),
-    ...Object.keys(installed.added),
-  ]);
-  for (const key of Object.keys(later?.added ?? {}))
-    if (ITEM.test(key) && !given.has(key))
+  for (const key of automations.here) held[key] = "";
+  const added: Record<string, string> = {};
+  for (const [key, says] of Object.entries(installed.added))
+    if (!ITEM.test(key) || onceHere.has(key)) added[key] = says;
+    else {
       left[key] = { why: "unsure", label: key };
-  return { held, added: installed.added, left, views: installed.views };
+      // A state such a pass adds is listed as held too, with its label.
+      delete held[key];
+    }
+  for (const key of [
+    ...automations.missing,
+    ...Object.keys(later?.added ?? {}).filter((k) => ITEM.test(k)),
+  ])
+    if (!(key in held) && !(key in added))
+      left[key] = { why: "unsure", label: key };
+  return { held, added, left, views: installed.views };
 }
 
 /** What such a reading says of the person: what they changed and removed. */
-export function countOfInstalled(installed: TemplateItemsSeen): {
+export function countOfInstalled(
+  installed: TemplateItemsSeen,
+  onceHere: ReadonlySet<string>
+): {
   edited: number;
   removed: number;
 } {
@@ -243,7 +256,7 @@ export function countOfInstalled(installed: TemplateItemsSeen): {
     edited: Object.values(installed.left).filter(
       (i) => i.why !== "access" && i.why !== "unsure"
     ).length,
-    removed: Object.keys(installed.added).filter((key) => ITEM.test(key))
+    removed: Object.keys(installed.added).filter((key) => onceHere.has(key))
       .length,
   };
 }

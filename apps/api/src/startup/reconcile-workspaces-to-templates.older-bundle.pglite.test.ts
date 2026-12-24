@@ -119,15 +119,14 @@ vi.mock("@synap/api", async () => ({
       typeof import("../../../../packages/api/src/services/template-apply/template-guess.js")
     >("../../../../packages/api/src/services/template-apply/template-guess.js")
   ).templateGuessOf,
-  installedTemplateOf: async (input: never) =>
+  installedForStart: async (input: never) =>
     (
       await vi.importActual<
         typeof import("../../../../packages/api/src/services/template-apply/installed-template.js")
       >(
         "../../../../packages/api/src/services/template-apply/installed-template.js"
       )
-    ).installedTemplateOf(input),
-  markInstalledAutomations: async () => undefined,
+    ).installedForStart(input),
   overlayDefinitionForIdentifiedBase: <T>(d: T) => d,
   orderWorkspacesByTemplateDependencies: <T>(items: T[]) => items,
   reconcileWorkspacePlaybooksToTemplate: h.playbooks,
@@ -401,7 +400,7 @@ describe("a space older than the record of what its template gave", () => {
     ["the space's own template", false],
     ["an extension", true],
   ])(
-    "knows what the person deleted, and a new type then comes alone: %s",
+    "asks once about what is gone, and a new type then comes alone: %s",
     async (_name, asExtension) => {
       const id = await installed(
         asExtension,
@@ -410,8 +409,9 @@ describe("a space older than the record of what its template gave", () => {
       await catalogGives(ONE);
       await reconcileWorkspacesToTemplates();
       const { given, unsure } = await record(id);
-      expect(given).toMatchObject({ "kind:lead": "", "kind:quote": "" });
-      expect(unsure).toEqual([]);
+      expect(given).toMatchObject({ "kind:lead": "" });
+      // Deleted here, or never made by the start that recorded the version.
+      expect(unsure).toEqual(["kind:quote"]);
 
       await catalogGives(TWO);
       await reconcileWorkspacesToTemplates();

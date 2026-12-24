@@ -52,10 +52,13 @@ import {
 } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 
-/** Today's templates, from their source: the published package is an old one. */
+/**
+ * Today's templates, from their source: the published package is an old one.
+ * Not its `index.ts`, which needs that checkout's own packages (CI has none).
+ */
 const TEMPLATES = join(
   dirname(fileURLToPath(import.meta.url)),
-  "../../../../../../synap-app/packages/workspace-templates/src/index.ts"
+  "../../../../../../synap-app/packages/workspace-templates/src"
 );
 type Dependency = { slug: string; relation?: string };
 let listWorkspaceTemplates: () => Array<{
@@ -75,8 +78,11 @@ beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
   await q(`insert into users (id, email) values ($1, 'o@x.test')`, [OWNER]);
   await ensureSystemProfiles();
-  ({ listWorkspaceTemplates, toWorkspaceDefinition } = await import(
-    /* @vite-ignore */ TEMPLATES
+  ({ listWorkspaceTemplates } = await import(
+    /* @vite-ignore */ join(TEMPLATES, "templates.ts")
+  ));
+  ({ toWorkspaceDefinition } = await import(
+    /* @vite-ignore */ join(TEMPLATES, "define.ts")
   ));
 }, 120_000);
 
@@ -129,9 +135,22 @@ describe("a template installed and left alone", () => {
         userId: OWNER,
         definition,
         installedByPackage: slug,
-        installed: { definition, automations: [], current: true },
+        installed: {
+          definition,
+          automations: { here: [], missing: [] },
+          current: true,
+        },
       });
       const { edited, removed } = report.recorded!;
+      const [{ unsure }] = (await q<{ unsure: string[] }>(
+        `select settings->'templateGiven'->$2::text->'unsure' as unsure from workspaces where id = $1`,
+        [workspaceId, slug]
+      )) as [{ unsure: string[] }];
+      // What an install itself does not always make, and nothing else.
+      expect(
+        unsure.filter((k) => !/^(relation|state):/.test(k)),
+        slug
+      ).toEqual([]);
       // Accepting the version it has puts nothing in twice.
       const shown = () =>
         q(

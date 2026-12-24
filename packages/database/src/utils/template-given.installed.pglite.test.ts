@@ -64,6 +64,7 @@ import {
   KIND_NAME_STAMP_KEY,
   VIEW_NAME_STAMP_KEY,
 } from "./template-item-name.js";
+import { createUnifiedEvent } from "./create-unified-event.js";
 import { readTemplateNames } from "./template-names.js";
 import {
   AUTOMATIONS_LISTED,
@@ -190,7 +191,7 @@ const firstStart = (
   apply(definition, {
     installed: {
       definition: VERSION_1 as never,
-      automations: ["automation:chase"],
+      automations: { here: ["automation:chase"], missing: [] },
       current: true,
       ...installed,
     },
@@ -218,7 +219,25 @@ const setStage = async (options: any[]) =>
     `update property_defs set constraints = constraints || $1::jsonb where slug = 'stage'`,
     [JSON.stringify({ enumOptions: options, enum: options.map((o) => o.key) })]
   );
-/** The person's edits, one of each sort. */
+/** A board's creation, in the event log. */
+const createdBoard = (name: string, id: string, workspaceId = WS) => {
+  // As a repository writes it (`BaseRepository.emitCompleted`).
+  const event = createUnifiedEvent({
+    subjectType: "view",
+    action: "create",
+    phase: "completed",
+    subjectId: id,
+    data: { id, name, workspaceId },
+    userId: USER,
+  });
+  return q(
+    `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id)
+     values (gen_random_uuid(), now(), $4, $1, 'view', $2::jsonb, $3)`,
+    [id, JSON.stringify(event.data), USER, event.type]
+  );
+};
+/** The person's edits, one of each sort. Only the board leaves a trace: the
+ * event of its creation, which the install above really wrote. */
 async function edit() {
   await q(`delete from property_defs where slug = 'note'`);
   await q(`delete from views where name = 'Notes'`);
@@ -236,6 +255,7 @@ async function edit() {
 
 beforeEach(async () => {
   for (const t of [
+    "events",
     "views",
     "profile_properties",
     "property_defs",
@@ -261,15 +281,21 @@ const lines = (r: { items: { left: Record<string, { why: string }> } }) =>
   Object.fromEntries(Object.entries(r.items.left).map(([k, v]) => [k, v.why]));
 
 describe("a space older than the record, on a proven version", () => {
-  it("gets the very record a new pod has after the same edits", async () => {
+  it("gets the record a new pod has after the same edits; what is gone without a trace is unsure", async () => {
     await edit();
     // A new pod's next start writes nothing new on its record.
     await apply(VERSION_1);
     const { given, unsure } = await record();
+    expect(unsure).toEqual([]);
     await forget();
     await firstStart();
     const filled = await record();
-    expect(filled.unsure).toEqual(unsure);
+    const NO_TRACE = [
+      key.field("deal", "note"),
+      key.menu("profile:quote"),
+      key.state("deal", "stage", "lost"),
+    ];
+    expect(filled.unsure).toEqual(NO_TRACE);
     const {
       [AUTOMATIONS_LISTED]: _l,
       "automation:chase": chase,
@@ -277,6 +303,7 @@ describe("a space older than the record, on a proven version", () => {
     } = filled.given;
     expect(chase).toBe("");
     const { [AUTOMATIONS_LISTED]: _m, ...expected } = given;
+    for (const k of NO_TRACE) delete expected[k];
     expect(rest).toEqual(expected);
   });
 
@@ -287,13 +314,13 @@ describe("a space older than the record, on a proven version", () => {
     await forget();
     await firstStart();
     const r = await apply(VERSION_2, { accepted: "update", dryRun: true });
-    expect(lines(r)).toEqual(lines(newPod));
+    expect(Object.keys(lines(r))).toEqual(Object.keys(lines(newPod)));
     expect(r.items.added).toEqual(newPod.items.added);
     expect(lines(r)).toMatchObject({
-      [key.field("deal", "note")]: "removed",
+      [key.field("deal", "note")]: "unsure",
       [key.view("Notes")]: "removed",
-      [key.state("deal", "stage", "lost")]: "removed",
-      [key.menu("profile:quote")]: "removed",
+      [key.state("deal", "stage", "lost")]: "unsure",
+      [key.menu("profile:quote")]: "unsure",
       "label:deal.stage.won": "edited",
     });
     for (const k of [
@@ -303,9 +330,52 @@ describe("a space older than the record, on a proven version", () => {
       key.state("deal", "stage", "paused"),
     ])
       expect(r.items.added, k).toHaveProperty([k]);
-    // Nothing is left to "new, or removed by you".
-    expect(Object.values(lines(r))).not.toContain("unsure");
     expect(Object.values(lines(r))).not.toContain("maybe-edited");
+  });
+
+  it("what the former software never made is asked about, never called removed", async () => {
+    // The version was recorded, and then these were not made.
+    await q(`delete from events`);
+    await q(`delete from views where name = 'Notes'`);
+    await q(
+      `update views set config = jsonb_set(config, '{blocks}', '[]'::jsonb) where type = 'bento'`
+    );
+    // A board of that name in another space, or here under another name, is
+    // no trace of it.
+    await createdBoard(
+      "Notes",
+      globalThis.crypto.randomUUID(),
+      globalThis.crypto.randomUUID()
+    );
+    const [deals] = await q<{ id: string }>(
+      `select id from views where name = 'Deals'`
+    );
+    await createdBoard("Notes", deals!.id);
+    await forget();
+    const { recorded } = await firstStart(VERSION_1, {
+      automations: { here: [], missing: ["automation:chase"] },
+    });
+    expect(recorded).toMatchObject({ removed: 0 });
+    const { given, unsure } = await record();
+    for (const k of [key.view("Notes"), "automation:chase"]) {
+      expect(unsure).toContain(k);
+      expect(given).not.toHaveProperty([k]);
+    }
+    expect(unsure.filter((k) => k.startsWith("home:"))).toHaveLength(2);
+    const r = await apply(VERSION_2, { accepted: "update", dryRun: true });
+    expect(Object.values(lines(r))).not.toContain("removed");
+  });
+
+  it("the catalog did not answer: nothing is recorded, and the next start does it", async () => {
+    await edit();
+    await forget();
+    await apply(VERSION_1, { recordLater: true });
+    expect(await record()).toBeNull();
+    expect((await firstStart()).recorded).toMatchObject({ edited: 1 });
+    // An accepted update writes its own record, whatever the catalog did.
+    await forget();
+    await apply(VERSION_1, { recordLater: true, accepted: "update" });
+    expect(await record()).not.toBeNull();
   });
 
   it("the accepted update keeps every edit and brings the rest", async () => {
@@ -358,7 +428,7 @@ describe("a space older than the record, on a proven version", () => {
       [key.view("Won deals")]: "unsure",
       [key.state("deal", "stage", "paused")]: "unsure",
       // Known all the same, from the version it has.
-      [key.field("deal", "note")]: "removed",
+      [key.view("Notes")]: "removed",
       "label:deal.stage.won": "edited",
     });
     expect((await record()).given).not.toHaveProperty([AUTOMATIONS_LISTED]);
@@ -462,8 +532,8 @@ describe("a space older than the record, on a proven version", () => {
     expect(first.recorded).toEqual({
       given: Object.keys((await record()).given).length - 1, // the list mark
       edited: 1, // a renamed state
-      removed: 4, // a field, a board, a state, a menu item
-      unsure: 0,
+      removed: 1, // a board
+      unsure: 3, // a field, a state, a menu item
     });
     expect((await firstStart()).recorded).toBeUndefined();
   });
@@ -488,7 +558,7 @@ describe("a space older than the record, on a proven version", () => {
     }
     expect((await firstStart()).recorded).toMatchObject({
       edited: 1,
-      removed: 4,
+      removed: 1,
     });
     const stamps = await q<{ s: string | null }>(
       `select metadata->>$1 as s from views where name = 'Deals'`,
@@ -540,7 +610,7 @@ describe("a space older than the record, on a proven version", () => {
       dryRun: true,
       installed: {
         definition: VERSION_1 as never,
-        automations: [],
+        automations: { here: [], missing: [] },
         current: true,
       },
     });

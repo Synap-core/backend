@@ -54,9 +54,12 @@ vi.mock("../../../../database/src/client-pg.js", () => h.clientPgModule());
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { appliedPackageVersion } from "../applied-package-version.js";
 import {
+  CATALOG_SILENT,
+  installedForStart,
   installedTemplateOf,
   markInstalledAutomations,
 } from "./installed-template.js";
+import { judgeTemplateAutomation } from "../automations/template-automation-row.js";
 import type { ResolvedWorkspaceTemplate } from "../capabilities/resolve-workspace-template.js";
 
 const q = async <T = Record<string, unknown>>(
@@ -114,6 +117,18 @@ const installed = (r: ResolvedWorkspaceTemplate, slug = "crm") =>
     resolved: r,
     layer: (d) => d,
   });
+const proven = async (r: ResolvedWorkspaceTemplate) => {
+  const found = await installed(r);
+  if (found === CATALOG_SILENT) throw new Error("the catalog is silent");
+  return found;
+};
+const atStart = (r: ResolvedWorkspaceTemplate) =>
+  installedForStart({
+    workspaceId: WS,
+    slug: "crm",
+    resolved: r,
+    layer: (d) => d,
+  });
 const catalog = vi.fn();
 const gives = (d: object) =>
   catalog.mockImplementation(async () =>
@@ -136,11 +151,12 @@ afterEach(() => vi.unstubAllGlobals());
 describe("the version a space has is proven", () => {
   it("the start applies that very version: it is the installed one, and nothing is fetched", async () => {
     await space(has(versionOf(ONE)));
-    const found = await installed(resolved(ONE));
+    const found = await proven(resolved(ONE));
     expect(found?.option).toMatchObject({
       current: true,
       definition: { description: "one" },
-      automations: ["automation:chase"],
+      // It has none: never made, or deleted. Nothing can tell.
+      automations: { here: [], missing: ["automation:chase"] },
     });
     expect(catalog).not.toHaveBeenCalled();
   });
@@ -148,7 +164,7 @@ describe("the version a space has is proven", () => {
   it("the space is behind: its exact version is read again from the catalog", async () => {
     await space(has(versionOf(ONE)));
     gives(ONE);
-    const found = await installed(resolved(TWO));
+    const found = await proven(resolved(TWO));
     expect(String(catalog.mock.calls[0]![0])).toBe(
       `https://cp.example.test/api/packages/crm/${versionOf(ONE)}`
     );
@@ -168,7 +184,7 @@ describe("the version a space has is proven", () => {
         packs: [{ slug: "crm", version: versionOf(ONE), installedAt: "t" }],
       },
     });
-    expect((await installed(resolved(ONE)))?.option.current).toBe(true);
+    expect((await proven(resolved(ONE)))?.option.current).toBe(true);
   });
 });
 
@@ -182,12 +198,24 @@ describe("what is not proven leaves the person asked", () => {
     expect(await installed(resolved(definitionOf("three")))).toBeUndefined();
   });
 
-  it("a version the catalog no longer has, or a catalog that does not answer", async () => {
+  it("a version the catalog no longer has: for good", async () => {
     await space(has("h-000000000000"));
     expect(await installed(resolved(TWO))).toBeUndefined();
-    catalog.mockRejectedValue(new Error("down"));
-    expect(await installed(resolved(TWO))).toBeUndefined();
-    expect(catalog).toHaveBeenCalledTimes(2);
+    expect(catalog).toHaveBeenCalledTimes(1);
+  });
+
+  it("a catalog that does not answer: not now, and the next start asks again", async () => {
+    await space(has(versionOf(ONE)));
+    catalog.mockRejectedValueOnce(new Error("down"));
+    expect(await atStart(resolved(TWO))).toEqual({ recordLater: true });
+    catalog.mockImplementationOnce(
+      async () => new Response("no", { status: 503 })
+    );
+    expect(await atStart(resolved(TWO))).toEqual({ recordLater: true });
+    gives(ONE);
+    expect((await atStart(resolved(TWO))).installed).toMatchObject({
+      current: false,
+    });
   });
 
   it.each([
@@ -266,13 +294,43 @@ describe("the automations of the installed version", () => {
       )
     )[0]!.m;
 
+  it("an archived one is here; one with no row is missing, and an update asks about it", async () => {
+    await space(has(versionOf(ONE)));
+    const id = await automation();
+    await q(`update automations set status = 'archived' where id = $1`, [id]);
+    expect((await proven(resolved(ONE)))!.option.automations).toEqual({
+      here: ["automation:chase"],
+      missing: [],
+    });
+
+    const verdict = async (record: object) => {
+      await space({
+        ...has(versionOf(ONE)),
+        templateGiven: { crm: record },
+      });
+      return (
+        await judgeTemplateAutomation({
+          workspaceId: WS,
+          packageSlug: "crm",
+          automation: CHASE,
+          playbooks: [],
+        })
+      ).verdict;
+    };
+    const given = { "automations:": "" };
+    expect(await verdict({ given, unsure: ["automation:chase"] })).toBe(
+      "unsure"
+    );
+    expect(await verdict({ given, unsure: [] })).toBe("create");
+  });
+
   it("one nobody changed is marked as the template's; one they changed is not", async () => {
     await space(has(versionOf(ONE)));
     const same = await automation();
     await markInstalledAutomations({
       workspaceId: WS,
       slug: "crm",
-      installed: (await installed(resolved(ONE)))!,
+      installed: (await proven(resolved(ONE)))!,
     });
     expect(await marked(same)).toBe(true);
 
@@ -281,7 +339,7 @@ describe("the automations of the installed version", () => {
     await markInstalledAutomations({
       workspaceId: WS,
       slug: "crm",
-      installed: (await installed(resolved(ONE)))!,
+      installed: (await proven(resolved(ONE)))!,
     });
     expect(await marked(theirs)).toBe(false);
   });

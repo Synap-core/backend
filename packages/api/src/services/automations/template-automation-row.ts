@@ -136,12 +136,13 @@ async function judgeRow(input: AutomationToJudge): Promise<Judged> {
       .from(workspaces)
       .where(eq(workspaces.id, workspaceId))
       .limit(1);
-    const given = ws?.settings?.templateGiven?.[packageSlug]?.given;
-    const verdict = !given
+    const record = ws?.settings?.templateGiven?.[packageSlug];
+    const key = templateItemKey.automation(a);
+    const verdict = !record
       ? "create"
-      : templateItemKey.automation(a) in given
+      : key in record.given
         ? "removed"
-        : AUTOMATIONS_LISTED in given
+        : AUTOMATIONS_LISTED in record.given && !record.unsure.includes(key)
           ? "create"
           : "unsure";
     return { row, verdict };

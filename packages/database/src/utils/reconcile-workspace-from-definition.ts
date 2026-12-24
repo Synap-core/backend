@@ -63,6 +63,7 @@ import {
   type TemplateGiven,
   type TemplateItemsSeen,
 } from "./template-given.js";
+import { readEvents } from "../events/read-events.js";
 import { stableStringify } from "./stable-stringify.js";
 import { getDb, sql } from "../client-pg.js";
 import { eq, and, inArray, isNull, or, sql as drizzleSql } from "drizzle-orm";
@@ -275,11 +276,16 @@ export interface ReconcileOptions {
    */
   installed?: {
     definition: WorkspaceDefinitionInput;
-    /** Its automations, by `templateItemKey.automation`. */
-    automations: readonly string[];
+    /** Its automations, by `templateItemKey.automation`: with a row, or none. */
+    automations: { here: readonly string[]; missing: readonly string[] };
     /** It is also what this pass applies: nothing newer was ever here. */
     current: boolean;
   };
+  /**
+   * What the space last received could not be read NOW (the catalog did not
+   * answer): a start writes no record, so the next one tries again.
+   */
+  recordLater?: boolean;
   /** Internal: read what `definition` gives, as on a space given nothing. */
   readsGiven?: true;
 }
@@ -811,6 +817,44 @@ export function nextWorkspaceCapabilities(
 }
 
 /**
+ * Which of these missing items were here once: the event log says a board or a
+ * starting record of that name was created in this space. No other sort of
+ * item leaves such a trace. A board that is still here under another name was
+ * not removed, so it proves nothing.
+ */
+async function readOnceHere(
+  dbConn: any,
+  space: { id: string; createdAt: Date },
+  missing: Record<string, string>
+): Promise<Set<string>> {
+  const keys = Object.keys(missing).filter((k) => /^(view|seed):/.test(k));
+  if (keys.length === 0) return new Set();
+  const rows: Array<{ key: string }> = await readEvents(
+    {
+      types: ["view.create.completed", "entity.create.completed"],
+      since: space.createdAt,
+    },
+    ({ from, c, where }) => {
+      const key = drizzleSql<string>`case when ${c.subjectType} = 'view'
+        then 'view:' || (${c.data} ->> 'name')
+        else 'seed:' || (${c.data} ->> 'type') || ':' || (${c.data} ->> 'title') end`;
+      return dbConn
+        .select({ key })
+        .from(from)
+        .where(
+          and(
+            where,
+            drizzleSql`coalesce(${c.workspaceId}, ${c.data} ->> 'workspaceId') = ${space.id}`,
+            inArray(key, keys),
+            drizzleSql`not exists (select 1 from ${views} where ${views.id}::text = ${c.subjectId})`
+          )
+        );
+    }
+  );
+  return new Set(rows.map((r) => r.key));
+}
+
+/**
  * Which starting records of an extension the space has, deleted ones included:
  * by the installer's mark (`seedKey`, which a rename leaves), else by title,
  * the applying person's own or one the installer made here. `mark`: one the
@@ -897,7 +941,8 @@ async function recordInstalled(
   dbConn: unknown,
   opts: ReconcileOptions,
   packageSlug: string,
-  installed: NonNullable<ReconcileOptions["installed"]>
+  installed: NonNullable<ReconcileOptions["installed"]>,
+  space: { id: string; createdAt: Date }
 ): Promise<{
   record: TemplateGiven;
   recorded: NonNullable<ReconcileReport["recorded"]>;
@@ -917,12 +962,14 @@ async function recordInstalled(
       })
     ).items;
   const reading = await read(installed.definition);
+  const onceHere = await readOnceHere(dbConn, space, reading.added);
   const seen = seenOfInstalled(
     reading,
     // Starts of the former software brought parts of a newer version without
     // moving the recorded one: what only that version has may have been here.
     installed.current ? undefined : await read(opts.definition),
-    installed.automations
+    installed.automations,
+    onceHere
   );
   // A name that is still the template's is known as the template's.
   await stampTemplateNames(
@@ -945,7 +992,7 @@ async function recordInstalled(
   return {
     record,
     recorded: {
-      ...countOfInstalled(reading),
+      ...countOfInstalled(reading, onceHere),
       given: Object.keys(record.given).length,
       unsure: record.unsure.length,
     },
@@ -1044,7 +1091,8 @@ export async function reconcileWorkspaceFromDefinition(
       dbConn,
       opts,
       installer,
-      opts.installed
+      opts.installed,
+      ws
     );
     stored = wrote.record;
     report.recorded = wrote.recorded;
@@ -3212,7 +3260,8 @@ export async function reconcileWorkspaceFromDefinition(
   });
   report.names = names.changes;
   if (accepted && !dryRun) await stampTemplateNames(dbConn, names);
-  if (installer && !dryRun)
+  const later = !accepted && !stored && !!opts.recordLater;
+  if (installer && !dryRun && !later)
     await recordTemplateGiven(dbConn, {
       workspaceId,
       packageSlug: installer,

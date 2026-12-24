@@ -130,7 +130,13 @@ const start = (
     mergeCapabilities: true,
     installedByPackage: SLUG,
     ...(proven
-      ? { installed: { definition, automations: [], current: true } }
+      ? {
+          installed: {
+            definition,
+            automations: { here: [], missing: [] },
+            current: true,
+          },
+        }
       : {}),
   });
 const page = async (
@@ -163,8 +169,18 @@ const titles = async (workspaceId: string) =>
   ).map((r) => r.title);
 
 describe("an extension's starting records, renamed or deleted before the first start", () => {
-  it("its version is known: none comes back, nothing is asked, a new one arrives", async () => {
+  it("the event log says they were here: none comes back, nothing is asked, a new one arrives", async () => {
     const ws = await oldSpace();
+    for (const title of ["Renamed", "Erased"])
+      await q(
+        `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id)
+         values (gen_random_uuid(), now(), 'entity.create.completed', $1, 'entity', $2::jsonb, $3)`,
+        [
+          randomUUID(),
+          JSON.stringify({ type: "note", title, workspaceId: ws }),
+          OWNER,
+        ]
+      );
     await start(ws, NOW, true);
     expect(await titles(ws)).toEqual(["Kept", "My own words"]);
 
@@ -178,31 +194,40 @@ describe("an extension's starting records, renamed or deleted before the first s
     expect(await titles(ws)).toEqual(["Brand new", "Kept", "My own words"]);
   });
 
-  it("no version is known: the missing ones are asked about, and only a yes brings one", async () => {
-    const ws = await oldSpace();
-    await start(ws, NOW, false);
+  it.each([
+    ["its version is known, but nothing says they were made", true],
+    ["no version is known", false],
+  ])(
+    "%s: they are asked about, and only a yes brings one",
+    async (_, known) => {
+      const ws = await oldSpace();
+      await start(ws, NOW, known);
 
-    const { left } = await page(ws, NOW);
-    // The deleted row is still there to tell: it stays deleted, unasked.
-    expect(left).toEqual({
-      "seed:note:Renamed": {
-        why: "unsure",
-        label: 'Starting record "Renamed"',
-      },
-      "seed:note:Erased": { why: "unsure", label: 'Starting record "Erased"' },
-    });
+      const { left } = await page(ws, NOW);
+      // The deleted row is still there to tell: it stays deleted, unasked.
+      expect(left).toEqual({
+        "seed:note:Renamed": {
+          why: "unsure",
+          label: 'Starting record "Renamed"',
+        },
+        "seed:note:Erased": {
+          why: "unsure",
+          label: 'Starting record "Erased"',
+        },
+      });
 
-    await answerTemplateItems(h.db, {
-      workspaceId: ws,
-      packageSlug: SLUG,
-      left,
-      ticked: (key) => key === "seed:note:Erased",
-    });
-    await update(ws, NOW);
-    expect(await titles(ws)).toEqual(["Erased", "Kept", "My own words"]);
-    // Answered once.
-    expect((await page(ws, NOW)).left).toEqual({});
-  });
+      await answerTemplateItems(h.db, {
+        workspaceId: ws,
+        packageSlug: SLUG,
+        left,
+        ticked: (key) => key === "seed:note:Erased",
+      });
+      await update(ws, NOW);
+      expect(await titles(ws)).toEqual(["Erased", "Kept", "My own words"]);
+      // Answered once.
+      expect((await page(ws, NOW)).left).toEqual({});
+    }
+  );
 
   it("one renamed after the first start is known by its mark, and keeps its own title", async () => {
     const ws = await oldSpace();

@@ -13,10 +13,8 @@
  *     recorded wrongly names other content, or none.
  * Anything else answers nothing, and the person is asked, as before.
  *
- * NOT KNOWN from here: that an old version was recorded on content that had
- * lost a part on its way (a label written by the software of before October
- * 2026). The starts since then have put back what was missing, and what is
- * still not here is offered on the update page, as something they removed.
+ * It proves what the template SAID, not that all of it was made here: what is
+ * missing with no trace of having been here is asked about (`seenOfInstalled`).
  */
 import {
   db,
@@ -37,6 +35,7 @@ import type { PackageDefinitionOutput } from "@synap-core/workspace-templates";
 import { appliedPackageVersion } from "../applied-package-version.js";
 import { stampAsInstalled } from "../automations/server-metadata.js";
 import {
+  findTemplateAutomationRow,
   judgeTemplateAutomation,
   type DeclaredAutomation,
 } from "../automations/template-automation-row.js";
@@ -57,11 +56,14 @@ const isVersion = (definition: PackageDefinitionOutput, version: string) =>
   appliedPackageVersion(definition as unknown as Record<string, unknown>) ===
   version;
 
+/** The catalog did not answer: not the same as "it no longer has it". */
+export const CATALOG_SILENT = "catalog-silent";
+
 /** That exact version, from the official catalog, or null. */
 async function fetchVersion(
   slug: string,
   version: string
-): Promise<PackageDefinitionOutput | null> {
+): Promise<PackageDefinitionOutput | null | typeof CATALOG_SILENT> {
   if (officialCatalogEnvOff()) return null;
   const base = officialCatalogUrl().replace(/\/+$/, "");
   try {
@@ -69,13 +71,15 @@ async function fetchVersion(
       `${base}/api/packages/${encodeURIComponent(slug)}/${encodeURIComponent(version)}`,
       { headers: TEMPLATE_LEVEL_HEADERS, signal: AbortSignal.timeout(8000) }
     );
-    if (!res.ok) return null;
+    // It answers that it has no such version: for good.
+    if ([400, 404, 409, 410].includes(res.status)) return null;
+    if (!res.ok) return CATALOG_SILENT;
     const body = (await res.json()) as {
       package?: { definition?: PackageDefinitionOutput };
     } | null;
     return body?.package?.definition ?? null;
   } catch {
-    return null;
+    return CATALOG_SILENT;
   }
 }
 
@@ -86,7 +90,7 @@ export async function installedTemplateOf(input: {
   resolved: ResolvedWorkspaceTemplate;
   /** What the caller does to a definition before it applies it. */
   layer: (definition: Layered) => Layered;
-}): Promise<InstalledTemplate | undefined> {
+}): Promise<InstalledTemplate | typeof CATALOG_SILENT | undefined> {
   const { slug, resolved } = input;
   const [ws] = await db
     .select({
@@ -110,9 +114,17 @@ export async function installedTemplateOf(input: {
   const definition = current
     ? resolved.packageDefinition
     : await fetchVersion(slug, version);
+  if (definition === CATALOG_SILENT) return CATALOG_SILENT;
   if (!definition || !isVersion(definition, version)) return undefined;
   const automations = (definition.automations ??
     []) as unknown as DeclaredAutomation[];
+  const found = { here: [] as string[], missing: [] as string[] };
+  for (const a of automations)
+    // An archived one still has its row. A deleted one leaves no trace.
+    ((await findTemplateAutomationRow(input.workspaceId, a))
+      ? found.here
+      : found.missing
+    ).push(templateItemKey.automation(a));
   return {
     definition,
     option: {
@@ -121,10 +133,24 @@ export async function installedTemplateOf(input: {
           ? resolved.workspaceDefinition
           : toWorkspaceDefinitionInput(definition)) as unknown as Layered
       ),
-      automations: automations.map((a) => templateItemKey.automation(a)),
+      automations: found,
       current,
     },
   };
+}
+
+/**
+ * What a start does with that answer, for `reconcileWorkspaceFromDefinition`.
+ * The marks come before the record: once it is written, this is never redone.
+ */
+export async function installedForStart(
+  input: Parameters<typeof installedTemplateOf>[0]
+): Promise<Pick<ReconcileOptions, "installed" | "recordLater">> {
+  const installed = await installedTemplateOf(input);
+  if (installed === CATALOG_SILENT) return { recordLater: true };
+  if (!installed) return {};
+  await markInstalledAutomations({ ...input, installed });
+  return { installed: installed.option };
 }
 
 /**
