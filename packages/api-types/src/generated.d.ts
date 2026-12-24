@@ -34662,6 +34662,32 @@ export interface ReactionDeclaration {
 		workspaceId: string | null;
 	};
 }
+export interface Pack {
+	slug: string;
+	name: string;
+}
+export interface GuidesOff {
+	count: number;
+	/** What the door says, links included. */
+	message: string;
+	/** The ones the reader may turn on, each with its page. */
+	guides: Array<{
+		id: string;
+		name: string;
+		url: string;
+	}>;
+	/** The part of `message` about the ones they may not; null = none. */
+	forOthers: string | null;
+}
+export interface PackGuidesOff extends Pack {
+	/** When the newest of them came. */
+	at: Date;
+	guides: Array<{
+		description: string | null;
+		id: string;
+		name: string;
+	}>;
+}
 /** Which read paths the newly-created verb was wired into. */
 export interface WireCreatedVerbResult {
 	/** `skill --requires--> tool` edge written. */
@@ -44371,6 +44397,13 @@ export interface HeldAgentSignalInput {
 	/** When the fold held it. */
 	heldSince: Date;
 }
+/** One package that brought guides which are off, as `listGuidesOff` reads it. */
+export interface GuidesOffSignalInput {
+	slug: string;
+	name: string;
+	at: Date;
+	guides: ReadonlyArray<unknown>;
+}
 /** An open invite to another space, as `listOpenSpaceInvites` reads it. */
 export interface SpaceInviteSignalInput {
 	id: string;
@@ -49975,6 +50008,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: CreateCapabilityResult & {
 				dependencies?: ResolvedPackageDependency[];
+				guidesOff?: GuidesOff;
 				webhooks: InstalledToolWebhook[];
 			};
 		}>;
@@ -77414,6 +77448,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					accessRequests: {
 						applications: PendingAppRequestSignalInput[];
 						connections: BrokenConnectionSignalInput[];
+						guides: GuidesOffSignalInput[];
 						held: HeldAgentSignalInput[];
 						issuers: PendingIssuerSignalInput[];
 						keys: PendingKeyRequestSignalInput[];
@@ -77830,6 +77865,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				};
 			};
 		}>;
+		guidesOff: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				slug: string;
+			};
+			meta: object;
+			output: {
+				pack: PackGuidesOff;
+			};
+		}>;
 		installFromUrl: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				url: string;
@@ -77852,6 +77896,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				source: "custom" | "skill-md" | "skill-toml";
 				status: "installed";
 				version: string;
+			};
+		}>;
+		leaveGuidesOff: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				ids: string[];
+			};
+			meta: object;
+			output: {
+				left: string[];
 			};
 		}>;
 		list: import("@trpc/server").TRPCQueryProcedure<{
