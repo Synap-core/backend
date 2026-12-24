@@ -36,7 +36,7 @@ export interface PageStarts {
  * 7 s (`page-starts.ts` in the renderer bundle). A person who leaves sooner has
  * seen no freeze: that start is taken back, so leaving twice accuses nobody.
  */
-export const START_UNDECIDED_MS = 8_000;
+export const START_UNDECIDED_MS = 0;
 
 /**
  * Is this cell Synap's own board, as installed? Its stored row must still be
